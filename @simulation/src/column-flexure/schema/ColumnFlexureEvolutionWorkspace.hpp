@@ -17,7 +17,10 @@ struct ColumnFlexureEvolutionWorkspace {
     std::vector<double> baseFlexuralRigidityNewtonMeters;
     std::vector<double> flexuralRigidityNewtonMeters;
     std::vector<double> membraneStiffnessNewtonsPerCubicMeter;
+    std::vector<double> submarineFoundationStiffnessNewtonsPerCubicMeter;
     std::vector<double> unrelaxedLoadPascals;
+    std::vector<double> airyDownwardDeflectionMeters;
+    std::vector<double> nextRelaxedCrustalMassPerAreaKilogramsPerSquareMeter;
     std::vector<double> trenchDownwardForceNewtons;
     std::vector<double> rightHandSideNewtons;
     std::vector<double> downwardDeflectionMeters;
@@ -40,7 +43,10 @@ struct ColumnFlexureEvolutionWorkspace {
             baseFlexuralRigidityNewtonMeters.resize(cellCount);
             flexuralRigidityNewtonMeters.resize(cellCount);
             membraneStiffnessNewtonsPerCubicMeter.resize(cellCount);
+            submarineFoundationStiffnessNewtonsPerCubicMeter.resize(cellCount);
             unrelaxedLoadPascals.resize(cellCount);
+            airyDownwardDeflectionMeters.resize(cellCount);
+            nextRelaxedCrustalMassPerAreaKilogramsPerSquareMeter.resize(cellCount);
             trenchDownwardForceNewtons.resize(cellCount);
             rightHandSideNewtons.resize(cellCount);
             downwardDeflectionMeters.resize(cellCount);

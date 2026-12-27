@@ -5,6 +5,7 @@
 #include "column-flexure/fn/SolveSphericalFlexure.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
 #include "spherical-multigrid/fn/ScreenedHelmholtzSolver.hpp"
 
 #include <algorithm>
@@ -109,17 +110,22 @@ void applyElastoplasticFlexuralYielding(const world::voronoiSphere::VoronoiSpher
         const FlexureSolveReport yieldedReport = solveSphericalElasticFlexure(
             grid, workspace.flexuralRigidityNewtonMeters, foundationStiffnessDensity, workspace.rightHandSideNewtons,
             workspace.downwardDeflectionMeters, workspace.solverWorkspace, effectiveMaximumIterations,
-            flexureSolverRelativeTolerance, workQueue, true, workspace.membraneStiffnessNewtonsPerCubicMeter);
+            flexureSolverRelativeTolerance, workQueue, true, workspace.membraneStiffnessNewtonsPerCubicMeter,
+            workspace.submarineFoundationStiffnessNewtonsPerCubicMeter);
         report.iterations += yieldedReport.iterations;
         report.relativeResidual = yieldedReport.relativeResidual;
+        report.converged = yieldedReport.converged;
+        if (!yieldedReport.converged) {
+            break;
+        }
     }
 }
 
 ColumnFlexureStepSummary commitZeroMeanFlexuralDeflection(
     planetColumns::PlanetColumns& columns, std::uint32_t cellCount, std::size_t chunkSize, std::size_t chunkCount,
-    double foundationStiffnessDensity, double maximumElasticThickness, const FlexureSolveReport& report,
-    ColumnFlexureEvolutionWorkspace& workspace, core::WorkQueue* workQueue,
-    std::span<const double> priorCommittedFlexuralDeflectionMeters, double asthenosphericRelaxationDecay) {
+    double maximumElasticThickness, const FlexureSolveReport& report, ColumnFlexureEvolutionWorkspace& workspace,
+    core::WorkQueue* workQueue, std::span<const double> priorCommittedFlexuralDeflectionMeters,
+    double asthenosphericRelaxationDecay) {
     const auto& grid = *columns.grid;
     const bool blendWithPriorDeflection =
         (asthenosphericRelaxationDecay > 0.0) && (priorCommittedFlexuralDeflectionMeters.size() == cellCount);
@@ -132,8 +138,8 @@ ColumnFlexureStepSummary commitZeroMeanFlexuralDeflection(
             world::CompensatedSum localWeightedOffset{};
             world::CompensatedSum localSolidAngle{};
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                const double rawOffset = (workspace.unrelaxedLoadPascals[cellIndex] / foundationStiffnessDensity) -
-                                         workspace.downwardDeflectionMeters[cellIndex];
+                const double rawOffset =
+                    workspace.airyDownwardDeflectionMeters[cellIndex] - workspace.downwardDeflectionMeters[cellIndex];
                 workspace.rawFlexuralOffsetMeters[cellIndex] = rawOffset;
                 const double solidAngle = grid.cellSolidAnglesSteradians[cellIndex];
                 world::accumulate(localWeightedOffset, solidAngle * rawOffset);
@@ -196,9 +202,12 @@ ColumnFlexureStepSummary evaluateQuasiStaticFlexuralRelaxationStep(
                     columns, columnIndex, planetaryMeanSurfaceTemperatureKelvin, totalSpatialSurfaceWaterMassKilograms,
                     midpointElapsedSeconds);
                 localMaximumElasticThickness = std::max(localMaximumElasticThickness, elasticThickness);
+                const double carbonateRockMassKilograms =
+                    std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]) *
+                    planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass;
                 const double currentCrustMassPerArea =
                     (columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex] +
-                     columns.surfaceIronMassKilograms[columnIndex]) /
+                     columns.surfaceIronMassKilograms[columnIndex] + carbonateRockMassKilograms) /
                     area;
                 double relaxedMassPerArea = columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[columnIndex];
                 const double relaxationTimescale = computeFlexuralRelaxationTimescaleSeconds(

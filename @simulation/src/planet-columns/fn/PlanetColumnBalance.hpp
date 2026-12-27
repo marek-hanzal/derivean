@@ -14,7 +14,7 @@ class WorkQueue;
 namespace derivean::simulation::planetColumns {
 
 [[nodiscard]] PlanetColumnBalance computePlanetColumnBalance(const PlanetColumns& columns,
-                                                             core::WorkQueue* workQueue = nullptr) noexcept;
+                                                             core::WorkQueue* workQueue = nullptr);
 
 [[nodiscard]] world::SurfaceReference computeSurfaceReference(const PlanetColumns& columns,
                                                               core::WorkQueue* workQueue = nullptr) noexcept;

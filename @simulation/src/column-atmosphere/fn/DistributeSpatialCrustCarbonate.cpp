@@ -1,3 +1,5 @@
+// Cohesive spatial crustal carbonate partition synchronizer (262 lines): tiered shelf/pelagic/biogenic deposition,
+// multi-tier water-filling subduction/thermal withdrawal without single-anchor dumping, and uniform closure scaling.
 #include "column-atmosphere/fn/DistributeSpatialCrustCarbonate.hpp"
 
 #include "column-atmosphere/fn/SpatialCrustCarbonateWeights.hpp"
@@ -110,47 +112,53 @@ void withdrawSpatialCarbonateMass(planetColumns::PlanetColumns& columns, double 
     planetColumns::DeterministicChunkBuffer<double> chunkSums(chunkCount, 0.0);
     double* chunkSumsPointer = chunkSums.data();
 
-    for (int pass = 0; pass < 2 && remainingWithdrawal > 0.0; ++pass) {
-        const bool usePreference = (pass == 0) && (preferSubduction || preferThermal);
-        planetColumns::dispatchDeterministicChunks(
-            cellCount, chunkSize, workQueue,
-            [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-                world::CompensatedSum localWeightSum{};
-                for (std::size_t index = beginIndex; index < endIndex; ++index) {
-                    const double weight =
-                        detail::evaluateCarbonateWithdrawalWeight(columns, index, usePreference, preferSubduction);
-                    weights[index] = weight;
-                    if (weight > 0.0) {
-                        world::accumulate(localWeightSum, weight);
+    const int maximumTier = (preferSubduction || preferThermal) ? 3 : 1;
+    for (int tier = 0; tier < maximumTier && remainingWithdrawal > 1.0e-14 * massToWithdrawKilograms; ++tier) {
+        for (int iteration = 0; iteration < 6 && remainingWithdrawal > 1.0e-14 * massToWithdrawKilograms; ++iteration) {
+            planetColumns::dispatchDeterministicChunks(
+                cellCount, chunkSize, workQueue,
+                [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                    world::CompensatedSum localWeightSum{};
+                    for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                        const double weight = detail::evaluateCarbonateWithdrawalWeight(
+                            columns, index, tier, preferSubduction, preferThermal);
+                        weights[index] = weight;
+                        if (weight > 0.0) {
+                            world::accumulate(localWeightSum, weight);
+                        }
                     }
-                }
-                chunkSumsPointer[chunkIndex] = world::combined(localWeightSum);
-            });
-        const double totalWeight = planetColumns::sumDeterministicChunkTotals(chunkSums.span());
-        if (!(totalWeight > 0.0)) {
-            break;
+                    chunkSumsPointer[chunkIndex] = world::combined(localWeightSum);
+                });
+            const double totalWeight = planetColumns::sumDeterministicChunkTotals(chunkSums.span());
+            if (!(totalWeight > 0.0)) {
+                break;
+            }
+            planetColumns::dispatchDeterministicChunks(
+                cellCount, chunkSize, workQueue,
+                [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                    world::CompensatedSum localWithdrawn{};
+                    for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                        if (!(weights[index] > 0.0)) {
+                            continue;
+                        }
+                        const double available = columns.crustCarbonateCarbonDioxideMassKilograms[index];
+                        const double removed =
+                            std::min(available, remainingWithdrawal * (weights[index] / totalWeight));
+                        columns.crustCarbonateCarbonDioxideMassKilograms[index] = std::max(0.0, available - removed);
+                        planetColumns::scaleBiogenicCarbonateProportionally(columns, index, available);
+                        if (columns.crustCarbonateCarbonDioxideMassKilograms[index] == 0.0) {
+                            planetColumns::clampColumnSiliciclasticSubPartition(columns, index);
+                        }
+                        world::accumulate(localWithdrawn, removed);
+                    }
+                    chunkSumsPointer[chunkIndex] = world::combined(localWithdrawn);
+                });
+            const double withdrawnThisIteration = planetColumns::sumDeterministicChunkTotals(chunkSums.span());
+            if (!(withdrawnThisIteration > 0.0)) {
+                break;
+            }
+            remainingWithdrawal = std::max(0.0, remainingWithdrawal - withdrawnThisIteration);
         }
-        planetColumns::dispatchDeterministicChunks(
-            cellCount, chunkSize, workQueue,
-            [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-                world::CompensatedSum localWithdrawn{};
-                for (std::size_t index = beginIndex; index < endIndex; ++index) {
-                    if (!(weights[index] > 0.0)) {
-                        continue;
-                    }
-                    const double available = columns.crustCarbonateCarbonDioxideMassKilograms[index];
-                    const double removed = std::min(available, remainingWithdrawal * (weights[index] / totalWeight));
-                    columns.crustCarbonateCarbonDioxideMassKilograms[index] = std::max(0.0, available - removed);
-                    planetColumns::scaleBiogenicCarbonateProportionally(columns, index, available);
-                    if (columns.crustCarbonateCarbonDioxideMassKilograms[index] == 0.0) {
-                        planetColumns::clampColumnSiliciclasticSubPartition(columns, index);
-                    }
-                    world::accumulate(localWithdrawn, removed);
-                }
-                chunkSumsPointer[chunkIndex] = world::combined(localWithdrawn);
-            });
-        remainingWithdrawal =
-            std::max(0.0, remainingWithdrawal - planetColumns::sumDeterministicChunkTotals(chunkSums.span()));
     }
 }
 
@@ -218,23 +226,36 @@ void synchronizeSpatialCrustCarbonatePartition(planetColumns::PlanetColumns& col
                                     workQueue);
     }
 
-    double residual = targetTotal - detail::sumSpatialCarbonateDeterministic(columns, chunkSize, workQueue);
-    detail::LargestCarbonateAnchor anchor = detail::findLargestCarbonateAnchor(columns);
-    if (std::abs(residual) > 1.0e-12 * std::max(targetTotal, 1.0) ||
-        (residual < 0.0 && -residual > anchor.largestMassKilograms)) {
+    // Reconcile any remaining discrepancy proportionally across physical sinks/sources (never dumping residual deficits
+    // onto a single anchor cell), then close floating-point rounding uniformly across all positive carbonate cells.
+    double postStepTotal = detail::sumSpatialCarbonateDeterministic(columns, chunkSize, workQueue);
+    const double residual = targetTotal - postStepTotal;
+    if (std::abs(residual) > 1.0e-12 * std::max(targetTotal, 1.0)) {
         if (residual > 0.0) {
             depositSpatialCarbonateMass(columns, residual, reusableWeights, reusableBiogenicFractions, chunkSize,
                                         workQueue);
         } else {
-            withdrawSpatialCarbonateMass(columns, -residual, false, false, reusableWeights, chunkSize, workQueue);
+            withdrawSpatialCarbonateMass(columns, -residual, subducted > 0.0, thermallyDecarbonated > 0.0,
+                                         reusableWeights, chunkSize, workQueue);
         }
-        residual = targetTotal - detail::sumSpatialCarbonateDeterministic(columns, chunkSize, workQueue);
-        anchor = detail::findLargestCarbonateAnchor(columns);
+        postStepTotal = detail::sumSpatialCarbonateDeterministic(columns, chunkSize, workQueue);
     }
-    if (std::abs(residual) > 0.0) {
-        const double previousAnchor = columns.crustCarbonateCarbonDioxideMassKilograms[anchor.cellIndex];
-        columns.crustCarbonateCarbonDioxideMassKilograms[anchor.cellIndex] = std::max(0.0, previousAnchor + residual);
-        planetColumns::scaleBiogenicCarbonateProportionally(columns, anchor.cellIndex, previousAnchor);
+    if (postStepTotal > 0.0 && std::abs(targetTotal - postStepTotal) > 0.0) {
+        const double normalizationScale = targetTotal / postStepTotal;
+        planetColumns::dispatchDeterministicChunks(
+            cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                    const double previousMass = columns.crustCarbonateCarbonDioxideMassKilograms[index];
+                    if (!(previousMass > 0.0)) {
+                        continue;
+                    }
+                    columns.crustCarbonateCarbonDioxideMassKilograms[index] = previousMass * normalizationScale;
+                    planetColumns::scaleBiogenicCarbonateProportionally(columns, index, previousMass);
+                }
+            });
+    } else if (postStepTotal == 0.0 && targetTotal > 0.0) {
+        depositSpatialCarbonateMass(columns, targetTotal, reusableWeights, reusableBiogenicFractions, chunkSize,
+                                    workQueue);
     }
 }
 

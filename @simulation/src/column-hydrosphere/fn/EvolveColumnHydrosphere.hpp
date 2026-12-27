@@ -29,14 +29,15 @@ namespace derivean::simulation::columnHydrosphere {
     core::WorkQueue* workQueue = nullptr, bool applyClimateWeatherCycle = true,
     HydrosphereErosionClimateContext* erosionClimateOut = nullptr,
     std::vector<double>* oceanBasalHeatFluxCacheInOut = nullptr,
-    columnClimate::StepClimateTransferCache* stepClimateCache = nullptr, double seaIceDurationOverrideSeconds = -1.0);
+    columnClimate::StepClimateTransferCache* stepClimateCache = nullptr, double seaIceDurationOverrideSeconds = -1.0,
+    bool applyCoupledWaterLoadIsostasy = true);
 
 // Hydrostatically re-levels existing spatial surface water across sub-boiling basins onto fresh post-tectonics and
-// post-flexure topography (conserving 100% of spatial water mass, preserving flexuralDeflectionMeters, and clamping
-// stranded sea ice on newly emerged or shallowed columns with exact fusion latent heat closure) without running the
-// 2D atmospheric weather cycle or Stefan/Hibler sea-ice time integration.
-[[nodiscard]] std::expected<void, std::string> relevelHydrostaticSurfaceBasins(planetColumns::PlanetColumns& columns,
-                                                                               std::stop_token cancellation = {},
-                                                                               core::WorkQueue* workQueue = nullptr);
+// post-flexure topography (conserving 100% of spatial water & grounded continental ice mass, preserving
+// flexuralDeflectionMeters, and melting stranded sea ice locally with exact fusion latent heat closure) without
+// running the 2D atmospheric weather cycle or Stefan/Hibler sea-ice time integration.
+[[nodiscard]] std::expected<void, std::string> relevelHydrostaticSurfaceBasins(
+    planetColumns::PlanetColumns& columns, std::stop_token cancellation = {}, core::WorkQueue* workQueue = nullptr,
+    bool applyCoupledWaterLoadIsostasy = true);
 
 } // namespace derivean::simulation::columnHydrosphere

@@ -74,8 +74,13 @@ GlacialTransportStepResult evaluateGlacialAbrasionTransport(
                 const double cellArea = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
                 const double waterMass = columns.waterMassKilograms[cellIndex];
                 const double waterDepth = waterMass > 0.0 ? (waterMass / (cellArea * waterDensity)) : 0.0;
+                const double groundedIceWaterEquivalentDepth =
+                    !(waterMass > 0.0)
+                        ? (std::max(0.0, columns.surfaceIceMassKilograms[cellIndex]) / (cellArea * waterDensity))
+                        : 0.0;
                 workspace.unloadedBedrockElevationMeters[cellIndex] =
-                    columns.elevationMeters[cellIndex] + waterLoadFactor * waterDepth;
+                    columns.elevationMeters[cellIndex] +
+                    waterLoadFactor * (waterDepth + groundedIceWaterEquivalentDepth);
                 const double glacierFraction =
                     std::clamp(static_cast<double>(climateContext.equilibriumGlacierFraction[cellIndex]), 0.0, 1.0);
                 const double snowBalance = std::max(0.0, climateContext.snowfallMassBalanceMetersPerSecond[cellIndex]);

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace derivean::simulation::columnFlexure {
 
@@ -17,7 +18,8 @@ FlexureSolveReport solveSphericalElasticFlexure(
     double foundationDensityTimesGravityNewtonsPerCubicMeter, std::span<const double> rightHandSideNewtons,
     std::vector<double>& downwardDeflectionMeters, SphericalFlexureWorkspace& workspace,
     std::uint32_t maximumIterations, double relativeTolerance, core::WorkQueue* workQueue, bool warmStartFromDeflection,
-    std::span<const double> membraneStiffnessNewtonsPerCubicMeter) {
+    std::span<const double> membraneStiffnessNewtonsPerCubicMeter,
+    std::span<const double> perColumnFoundationStiffnessNewtonsPerCubicMeter) {
     const std::uint32_t cellCount = grid.totalCellCount;
     if (cellCount == 0U) {
         downwardDeflectionMeters.clear();
@@ -34,11 +36,19 @@ FlexureSolveReport solveSphericalElasticFlexure(
 
     const auto laplacianGeometry = sphericalMultigrid::acquireCompactScalarLaplacianGeometry(grid);
     double rightHandNormSquared = 0.0;
-    if (!detail::prepareSphericalFlexureSystem(*laplacianGeometry, cellCount, chunkSize, flexuralRigidityNewtonMeters,
-                                               foundationStiffnessDensity, rightHandSideNewtons,
-                                               membraneStiffnessNewtonsPerCubicMeter, useWarmStart,
-                                               downwardDeflectionMeters, workspace, workQueue, rightHandNormSquared)) {
-        return FlexureSolveReport{.iterations = 0U, .relativeResidual = 0.0};
+    const auto preparationStatus = detail::prepareSphericalFlexureSystem(
+        *laplacianGeometry, cellCount, chunkSize, flexuralRigidityNewtonMeters, foundationStiffnessDensity,
+        rightHandSideNewtons, membraneStiffnessNewtonsPerCubicMeter, perColumnFoundationStiffnessNewtonsPerCubicMeter,
+        useWarmStart, downwardDeflectionMeters, workspace, workQueue, rightHandNormSquared);
+    if (preparationStatus == detail::FlexureSystemPreparationStatus::InvalidInput) {
+        return FlexureSolveReport{
+            .iterations = 0U,
+            .relativeResidual = std::numeric_limits<double>::quiet_NaN(),
+            .converged = false,
+        };
+    }
+    if (preparationStatus == detail::FlexureSystemPreparationStatus::SolvedDirectly) {
+        return FlexureSolveReport{.iterations = 0U, .relativeResidual = 0.0, .converged = true};
     }
 
     const auto* cells = laplacianGeometry->cells.data();
@@ -112,17 +122,28 @@ FlexureSolveReport solveSphericalElasticFlexure(
     const double toleranceSquared = relativeTolerance * relativeTolerance * rightHandNormSquared;
     std::uint32_t completedIterations = 0U;
 
+    if (!std::isfinite(residualNormSquared)) {
+        return FlexureSolveReport{
+            .iterations = 0U,
+            .relativeResidual = std::numeric_limits<double>::quiet_NaN(),
+            .converged = false,
+        };
+    }
+
     if (residualNormSquared > toleranceSquared) {
         double rhoCurrent = planetColumns::sumDeterministicChunkTotals(workspace.chunkSecondarySums);
         for (std::uint32_t iteration = 0U; iteration < maximumIterations; ++iteration) {
-            if (!(rhoCurrent > 1.0e-60)) {
+            if (!std::isfinite(rhoCurrent) || !(rhoCurrent > 1.0e-60)) {
                 break;
             }
             const double denominator = applyBiharmonicOperatorAndDot(workspace.search, workspace.action);
-            if (!(denominator > 1.0e-60)) {
+            if (!std::isfinite(denominator) || !(denominator > 1.0e-60)) {
                 break;
             }
             const double stepAlpha = rhoCurrent / denominator;
+            if (!std::isfinite(stepAlpha)) {
+                break;
+            }
             planetColumns::dispatchDeterministicChunks(
                 cellCount, chunkSize, workQueue,
                 [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
@@ -144,11 +165,14 @@ FlexureSolveReport solveSphericalElasticFlexure(
             completedIterations = iteration + 1U;
 
             residualNormSquared = planetColumns::sumDeterministicChunkTotals(workspace.chunkPrimarySums);
-            if (residualNormSquared <= toleranceSquared) {
+            if (!std::isfinite(residualNormSquared) || residualNormSquared <= toleranceSquared) {
                 break;
             }
             const double rhoNext = planetColumns::sumDeterministicChunkTotals(workspace.chunkSecondarySums);
             const double beta = rhoNext / rhoCurrent;
+            if (!std::isfinite(beta)) {
+                break;
+            }
             rhoCurrent = rhoNext;
 
             planetColumns::dispatchDeterministicChunks(
@@ -162,9 +186,14 @@ FlexureSolveReport solveSphericalElasticFlexure(
         }
     }
 
+    const double finalRelativeResidual = std::isfinite(residualNormSquared) && residualNormSquared >= 0.0
+                                             ? std::sqrt(residualNormSquared / rightHandNormSquared)
+                                             : std::numeric_limits<double>::quiet_NaN();
+    const bool converged = std::isfinite(finalRelativeResidual) && (finalRelativeResidual <= relativeTolerance);
     return FlexureSolveReport{
         .iterations = completedIterations,
-        .relativeResidual = std::sqrt(residualNormSquared / rightHandNormSquared),
+        .relativeResidual = finalRelativeResidual,
+        .converged = converged,
     };
 }
 

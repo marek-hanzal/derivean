@@ -1,6 +1,7 @@
 #pragma once
 
 #include "column-flexure/constant/ColumnFlexureConstants.hpp"
+#include "math/fn/Smoothstep.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnGeotherm.hpp"
@@ -164,11 +165,26 @@ namespace derivean::simulation::columnFlexure {
     return (effectiveYoungModulus * thickness) / (planetRadiusMeters * planetRadiusMeters);
 }
 
-// Characteristic flexural length parameter alpha = (4 * D / (rho_m * g))^(1/4) [m] (Turcotte & Schubert 2014 Ch. 3).
+// Submarine vs subaerial hydrostatic restoring stiffness k_sub = (rho_m - f_sub * rho_w) * g [N/m^3] (Watts 2001
+// Ch. 3 Eq. 3.12; docs/credits.md), smoothly transitioning from dry rho_m * g to submerged (rho_m - rho_w) * g as
+// ocean water fills flexed troughs and trenches.
+[[nodiscard]] inline double computeSubmarineFoundationStiffnessNewtonsPerCubicMeter(
+    double waterDepthMeters, double gravityMetersPerSecondSquared) noexcept {
+    const double submergenceFraction =
+        math::evaluateSmoothStep(0.0, submarineFlexureTransitionDepthMeters, std::max(waterDepthMeters, 0.0));
+    const double effectiveDensityContrast =
+        planetColumns::referenceMantleDensityKilogramsPerCubicMeter -
+        submergenceFraction * planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+    return effectiveDensityContrast * std::max(gravityMetersPerSecondSquared, 1.0e-6);
+}
+
+// Characteristic flexural length parameter alpha = (4 * D / k_sub)^(1/4) [m] (Turcotte & Schubert 2014 Ch. 3;
+// Watts 2001 Ch. 3 Eq. 3.12), using submarine restoring stiffness (rho_m - rho_w) * g when submerged.
 [[nodiscard]] inline double computeFlexuralParameterMeters(double flexuralRigidityNewtonMeters,
-                                                           double gravityMetersPerSecondSquared) noexcept {
+                                                           double gravityMetersPerSecondSquared,
+                                                           double waterDepthMeters = 0.0) noexcept {
     const double restoringStiffness =
-        planetColumns::referenceMantleDensityKilogramsPerCubicMeter * std::max(gravityMetersPerSecondSquared, 1.0e-6);
+        computeSubmarineFoundationStiffnessNewtonsPerCubicMeter(waterDepthMeters, gravityMetersPerSecondSquared);
     if (!(flexuralRigidityNewtonMeters > 0.0)) {
         return 0.0;
     }

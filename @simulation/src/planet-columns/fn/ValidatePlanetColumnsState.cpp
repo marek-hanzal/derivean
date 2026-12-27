@@ -85,6 +85,7 @@ std::expected<void, std::string> validatePlanetColumnsScalarsAndLedgers(const Pl
         !(columns.core.specificHeatCapacityJoulesPerKilogramKelvin > 0.0) ||
         !std::isfinite(columns.core.temperatureKelvin) || !(columns.core.temperatureKelvin > 0.0) ||
         !std::isfinite(columns.core.internalEnergyJoules) || !(columns.core.internalEnergyJoules >= 0.0) ||
+        !std::isfinite(columns.core.internalEnergyCompensationJoules) ||
         !std::isfinite(columns.cumulativeRadiatedEnergyJoules) ||
         !std::isfinite(columns.cumulativeRadiatedEnergyCompensationJoules) ||
         !std::isfinite(columns.cumulativeSolarInputEnergyJoules) ||
@@ -149,7 +150,8 @@ std::expected<void, std::string> validatePlanetColumnsScalarsAndLedgers(const Pl
     }
     const double coreHeatCapacity =
         columns.core.massKilograms * columns.core.specificHeatCapacityJoulesPerKilogramKelvin;
-    const double expectedCoreTemperature = columns.core.internalEnergyJoules / coreHeatCapacity;
+    const double expectedCoreTemperature =
+        (columns.core.internalEnergyJoules + columns.core.internalEnergyCompensationJoules) / coreHeatCapacity;
     if (!std::isfinite(expectedCoreTemperature) || std::abs(columns.core.temperatureKelvin - expectedCoreTemperature) >
                                                        1.0e-4 * std::max(expectedCoreTemperature, 1.0) + 1.0e-6) {
         return std::unexpected("PlanetColumns core reservoir temperature disagrees with internal energy");

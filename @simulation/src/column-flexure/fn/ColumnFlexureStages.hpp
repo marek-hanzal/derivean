@@ -21,9 +21,9 @@ void applyElastoplasticFlexuralYielding(const world::voronoiSphere::VoronoiSpher
 
 [[nodiscard]] ColumnFlexureStepSummary commitZeroMeanFlexuralDeflection(
     planetColumns::PlanetColumns& columns, std::uint32_t cellCount, std::size_t chunkSize, std::size_t chunkCount,
-    double foundationStiffnessDensity, double maximumElasticThickness, const FlexureSolveReport& report,
-    ColumnFlexureEvolutionWorkspace& workspace, core::WorkQueue* workQueue,
-    std::span<const double> priorCommittedFlexuralDeflectionMeters = {}, double asthenosphericRelaxationDecay = 0.0);
+    double maximumElasticThickness, const FlexureSolveReport& report, ColumnFlexureEvolutionWorkspace& workspace,
+    core::WorkQueue* workQueue, std::span<const double> priorCommittedFlexuralDeflectionMeters = {},
+    double asthenosphericRelaxationDecay = 0.0);
 
 [[nodiscard]] ColumnFlexureStepSummary evaluateQuasiStaticFlexuralRelaxationStep(
     planetColumns::PlanetColumns& columns, std::span<const double> priorCommittedFlexuralDeflectionMeters,

@@ -1,3 +1,6 @@
+// Cohesive spherical thin-shell flexure orchestrator (293 lines): AT1 damage smoothing, submarine restoring stiffness
+// (Watts 2001), crust + carbonate + continental ice + water + trench loading, elastoplastic PCG solve with strict
+// convergence/finiteness rejection before state commit, and asthenospheric relaxation.
 #include "column-flexure/fn/EvolveColumnFlexure.hpp"
 
 #include "column-flexure/constant/ColumnFlexureConstants.hpp"
@@ -10,18 +13,21 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
 #include "spherical-multigrid/fn/ScreenedHelmholtzSolver.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 
 namespace derivean::simulation::columnFlexure {
 
 std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval, std::stop_token cancellation,
-    core::WorkQueue* workQueue, std::span<const double> priorCommittedFlexuralDeflectionMeters) {
+    core::WorkQueue* workQueue, std::span<const double> priorCommittedFlexuralDeflectionMeters,
+    std::uint32_t maximumSolverIterationsOverride) {
     if (!columns.grid || columns.columnCount() == 0U) {
         return std::unexpected("Column flexure evolution requires initialized PlanetColumns");
     }
@@ -129,9 +135,17 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(
                     computeSphericalMembraneStiffnessNewtonsPerCubicMeter(elasticThickness, flexuralDamage,
                                                                           planetRadiusMeters);
 
+                const double waterDepthMeters = std::max(0.0, columns.waterMassKilograms[columnIndex]) /
+                                                (area * planetColumns::referenceWaterDensityKilogramsPerCubicMeter);
+                workspace.submarineFoundationStiffnessNewtonsPerCubicMeter[columnIndex] =
+                    computeSubmarineFoundationStiffnessNewtonsPerCubicMeter(waterDepthMeters, gravity);
+
+                const double carbonateRockMassKilograms =
+                    std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]) *
+                    planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass;
                 const double currentCrustMassPerArea =
                     (columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex] +
-                     columns.surfaceIronMassKilograms[columnIndex]) /
+                     columns.surfaceIronMassKilograms[columnIndex] + carbonateRockMassKilograms) /
                     area;
                 double relaxedMassPerArea = columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[columnIndex];
                 if (durationSeconds > 0.0) {
@@ -143,9 +157,30 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(
                     } else {
                         relaxedMassPerArea = currentCrustMassPerArea;
                     }
-                    columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[columnIndex] = relaxedMassPerArea;
                 }
-                workspace.unrelaxedLoadPascals[columnIndex] = gravity * (currentCrustMassPerArea - relaxedMassPerArea);
+                // Stage relaxed crustal mass in workspace and commit into columns ONLY after PCG convergence passes.
+                workspace.nextRelaxedCrustalMassPerAreaKilogramsPerSquareMeter[columnIndex] = relaxedMassPerArea;
+
+                const double unrelaxedCrustAndCarbonateLoadPascals =
+                    gravity * (currentCrustMassPerArea - relaxedMassPerArea);
+                const double continentalIceMassKilograms =
+                    columns.waterMassKilograms[columnIndex] > 0.0
+                        ? 0.0
+                        : std::max(0.0, columns.surfaceIceMassKilograms[columnIndex]);
+                const double continentalIceLoadPascals = gravity * (continentalIceMassKilograms / area);
+                // Recover exact unflexed water depth (excluding flexural trench infill / forebulge displacement) so
+                // submarine restoring stiffness (rho_m - rho_w) * g handles ocean-infill coupling without double-
+                // counting water load over rigid plates while reducing identically to Airy in the T_e -> 0 limit.
+                const double unflexedWaterDepthMeters =
+                    waterDepthMeters > 0.0
+                        ? std::max(0.0, waterDepthMeters + columns.flexuralDeflectionMeters[columnIndex])
+                        : 0.0;
+                const double waterLoadPascals =
+                    planetColumns::referenceWaterDensityKilogramsPerCubicMeter * gravity * unflexedWaterDepthMeters;
+                const double totalAiryLoadPascals =
+                    unrelaxedCrustAndCarbonateLoadPascals + continentalIceLoadPascals + waterLoadPascals;
+                workspace.unrelaxedLoadPascals[columnIndex] = totalAiryLoadPascals;
+                workspace.airyDownwardDeflectionMeters[columnIndex] = totalAiryLoadPascals / foundationStiffnessDensity;
                 workspace.trenchDownwardForceNewtons[columnIndex] = 0.0;
 
                 const std::uint8_t hasTrenchLoad = columns.slabPullForceNewtonsPerMeter[columnIndex] > 1.0 ? 1U : 0U;
@@ -187,13 +222,17 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(
         }
     }
 
-    // Pass 2 (Cells): Assemble total vertical downward force right-hand side.
+    // Pass 2 (Cells): Assemble total vertical downward force right-hand side using submarine restoring stiffness
+    // k_sub,i = (rho_m - f_sub,i * rho_w) * g so submarine trenches, seamounts, continental ice sheets, carbonates,
+    // and narrow ocean/lake water loads satisfy one unified thin-shell PDE reducing exactly to Airy as T_e -> 0.
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
                 workspace.rightHandSideNewtons[cellIndex] =
-                    area * workspace.unrelaxedLoadPascals[cellIndex] + workspace.trenchDownwardForceNewtons[cellIndex];
+                    area * workspace.submarineFoundationStiffnessNewtonsPerCubicMeter[cellIndex] *
+                        workspace.airyDownwardDeflectionMeters[cellIndex] +
+                    workspace.trenchDownwardForceNewtons[cellIndex];
             }
         });
 
@@ -201,20 +240,44 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(
         return std::unexpected("Column flexure evolution cancelled");
     }
 
-    // Pass 3: Solve variational SPD spherical biharmonic flexure with the local shallow-shell (l >> 1) diagonal
-    // membrane restoring approximation (k_mem = E_eff * T_e / R^2 to Turcotte et al. 1981 Eq. 11), followed by up to
-    // two elastoplastic yield-curvature Picard passes (Goetze & Evans 1979; McNutt 1984; Burov & Diament 1995).
-    const std::uint32_t effectiveMaximumIterations =
+    // Pass 3: Solve variational SPD spherical biharmonic flexure with submarine restoring stiffness and the local
+    // shallow-shell (l >> 1) diagonal membrane restoring approximation (k_mem = E_eff * T_e / R^2 to Turcotte et al.
+    // 1981 Eq. 11), followed by up to two elastoplastic yield-curvature Picard passes (Goetze & Evans 1979; McNutt
+    // 1984; Burov & Diament 1995).
+    const std::uint32_t defaultMaximumIterations =
         std::max(maximumFlexureSolverIterations,
                  static_cast<std::uint32_t>(std::ceil(1.25 * std::sqrt(static_cast<double>(cellCount)))));
+    const std::uint32_t effectiveMaximumIterations =
+        maximumSolverIterationsOverride > 0U ? maximumSolverIterationsOverride : defaultMaximumIterations;
     FlexureSolveReport report = solveSphericalElasticFlexure(
         grid, workspace.flexuralRigidityNewtonMeters, foundationStiffnessDensity, workspace.rightHandSideNewtons,
         workspace.downwardDeflectionMeters, workspace.solverWorkspace, effectiveMaximumIterations,
-        flexureSolverRelativeTolerance, workQueue, false, workspace.membraneStiffnessNewtonsPerCubicMeter);
+        flexureSolverRelativeTolerance, workQueue, false, workspace.membraneStiffnessNewtonsPerCubicMeter,
+        workspace.submarineFoundationStiffnessNewtonsPerCubicMeter);
 
-    if (maximumElasticThickness > 1.0) {
+    if (report.converged && maximumElasticThickness > 1.0) {
         detail::applyElastoplasticFlexuralYielding(grid, cellCount, chunkSize, foundationStiffnessDensity,
                                                    effectiveMaximumIterations, workspace, report, workQueue);
+    }
+
+    // Reject cleanly without mutating columns if PCG failed to converge or produced any non-finite deflection.
+    bool allDeflectionsFinite = true;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (!std::isfinite(workspace.downwardDeflectionMeters[cellIndex])) {
+            allDeflectionsFinite = false;
+            break;
+        }
+    }
+    if (!report.converged || !std::isfinite(report.relativeResidual) || !allDeflectionsFinite) {
+        return std::unexpected(std::format(
+            "Column flexure PCG solver failed to converge (iterations={}, relativeResidual={:.3e}, tolerance={:.3e})",
+            report.iterations, report.relativeResidual, flexureSolverRelativeTolerance));
+    }
+
+    if (durationSeconds > 0.0) {
+        std::copy(workspace.nextRelaxedCrustalMassPerAreaKilogramsPerSquareMeter.begin(),
+                  workspace.nextRelaxedCrustalMassPerAreaKilogramsPerSquareMeter.end(),
+                  columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter.begin());
     }
 
     // Pass 4 (Cells): Convert flexural deflection to exact zero-mean elevation departure with asthenospheric viscous
@@ -222,8 +285,8 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(
     const double asthenosphericRelaxationDecay =
         hasPriorCommittedFlexure ? std::exp(-durationSeconds / asthenosphericFlexuralRelaxationTimescaleSeconds) : 0.0;
     return detail::commitZeroMeanFlexuralDeflection(
-        columns, cellCount, chunkSize, chunkCount, foundationStiffnessDensity, maximumElasticThickness, report,
-        workspace, workQueue, priorCommittedFlexuralDeflectionMeters,
+        columns, cellCount, chunkSize, chunkCount, maximumElasticThickness, report, workspace, workQueue,
+        priorCommittedFlexuralDeflectionMeters,
         asthenosphericRelaxationDecay > 1.0e-12 ? asthenosphericRelaxationDecay : 0.0);
 }
 

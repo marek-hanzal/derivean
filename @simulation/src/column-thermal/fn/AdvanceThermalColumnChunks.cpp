@@ -218,9 +218,11 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
         world::accumulate(weightedTemperatureSum, chunk.weightedSurfaceTemperature);
         world::accumulate(weightedBareAlbedoSum, chunk.weightedBareBondAlbedo);
     }
-    columns.core.internalEnergyJoules -= world::combined(coreExtractedSum);
+    accumulateCompensatedEnergy(columns.core.internalEnergyJoules, columns.core.internalEnergyCompensationJoules,
+                                -world::combined(coreExtractedSum));
     columns.core.temperatureKelvin =
-        columns.core.internalEnergyJoules / std::max(context.coreHeatCapacityJoulesPerKelvin, 1.0);
+        (columns.core.internalEnergyJoules + columns.core.internalEnergyCompensationJoules) /
+        std::max(context.coreHeatCapacityJoulesPerKelvin, 1.0);
     accumulateCompensatedEnergy(columns.cumulativeRadiatedEnergyJoules,
                                 columns.cumulativeRadiatedEnergyCompensationJoules, world::combined(radiatedSum));
     accumulateCompensatedEnergy(columns.cumulativeSolarInputEnergyJoules,

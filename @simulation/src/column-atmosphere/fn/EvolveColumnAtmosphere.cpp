@@ -41,11 +41,10 @@ std::expected<ColumnAtmosphereStepSummary, std::string> evolveColumnAtmosphere(
     // 1, 2, 3a, 3b. Magma-ocean exsolution, volcanic outgassing, subduction recycling, and thermal decarbonation.
     const AtmosphereOutgassingStepResult outgassingResult = detail::applyAtmosphereMagmaOceanAndVolcanicOutgassing(
         columns, workingSurface, volcanicForcing, durationSeconds, gravityMetersPerSecondSquared,
-        meanSurfaceTemperatureKelvin, meanMantleTemperatureKelvin, applySecularWeatheringAndEscape, summary);
+        meanSurfaceTemperatureKelvin, meanMantleTemperatureKelvin, applySecularWeatheringAndEscape, summary, workQueue);
 
     // 3c. Conservative mantle-volatile enthalpy exchange routed strictly to mantle columns.
-    detail::exchangeMantleVolatileEnthalpy(columns, workingSurface, summary,
-                                           outgassingResult.subductedMantleReturnCarbonDioxideKilograms,
+    detail::exchangeMantleVolatileEnthalpy(columns, workingSurface, summary, outgassingResult,
                                            meanSurfaceTemperatureKelvin, meanMantleTemperatureKelvin, workQueue);
 
     // 4-7. When secular weathering and escape are active, close coupled Dalton H2O/silicate vapor phases before
@@ -59,7 +58,7 @@ std::expected<ColumnAtmosphereStepSummary, std::string> evolveColumnAtmosphere(
         summary.spaceEscapedMassKilograms = applySecularAtmosphericEscape(columns, workingSurface, interval, workQueue);
         if (summary.spaceEscapedMassKilograms > 0.0 && workingSurface.totalSpatialSurfaceWaterMassKilograms > 0.0) {
             workingSurface.totalSpatialSurfaceWaterMassKilograms =
-                columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns, workQueue);
+                columnHydrosphere::sumTotalSpatialSurfaceWaterEquivalentMassKilograms(columns, workQueue);
             workingSurface.totalSpatialSurfaceIceMassKilograms =
                 columnHydrosphere::sumSpatialSurfaceIceMassKilograms(columns, workQueue);
         }

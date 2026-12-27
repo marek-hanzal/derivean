@@ -4,6 +4,7 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -26,6 +27,8 @@ constexpr double ironAiryBuoyancyFactor = (planetColumns::referenceMantleDensity
                                            planetColumns::referenceIronDensityKilogramsPerCubicMeter) /
                                           planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
 
+constexpr double inverseMantleDensity = 1.0 / planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+
 [[nodiscard]] double sampleColumnCrustalAiryMeters(const planetColumns::PlanetColumns& columns,
                                                    const world::voronoiSphere::VoronoiSphereGrid& grid,
                                                    std::size_t columnIndex, bool hasInverseAreas,
@@ -37,8 +40,12 @@ constexpr double ironAiryBuoyancyFactor = (planetColumns::referenceMantleDensity
     const double basaltThickness = columns.basaltMassKilograms[columnIndex] * inverseArea * inverseBasaltDensity;
     const double felsicThickness = columns.felsicMassKilograms[columnIndex] * inverseArea * inverseFelsicDensity;
     const double ironThickness = columns.surfaceIronMassKilograms[columnIndex] * inverseArea * inverseIronDensity;
+    const double carbonateRockMassKilograms =
+        std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]) *
+        planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass;
+    const double carbonateAiryDepressionMeters = carbonateRockMassKilograms * inverseArea * inverseMantleDensity;
     return basaltAiryBuoyancyFactor * basaltThickness + felsicAiryBuoyancyFactor * felsicThickness +
-           ironAiryBuoyancyFactor * ironThickness;
+           ironAiryBuoyancyFactor * ironThickness - carbonateAiryDepressionMeters;
 }
 
 } // namespace
@@ -95,7 +102,10 @@ void refreshQuasiStaticBedrockElevation(planetColumns::PlanetColumns& columns,
         planetColumns::refreshColumnIsostasyPreservingFlexure(columns, workQueue);
         return;
     }
-    planetColumns::computeColumnIsostasy(columns, workQueue);
+    // Restore snapshot flexure before evaluating equilibrium unflexed isostasy so submarine flexed trench water is
+    // excluded via unflexed water depth (no 1.435x trench double-counting during quasi-static Day-Time relaxation).
+    columns.flexuralDeflectionMeters = snapshot.flexuralDeflectionMeters;
+    planetColumns::refreshColumnIsostasyPreservingFlexure(columns, workQueue);
 
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
@@ -119,7 +129,8 @@ void refreshQuasiStaticBedrockElevation(planetColumns::PlanetColumns& columns,
                     sampleColumnCrustalAiryMeters(columns, grid, columnIndex, hasInverseAreas, inverseAreas);
                 const double quasiStaticUnflexedElevation =
                     unflexedLoadedElevationData[columnIndex] + (currentCrustalAiryMeters - priorAiryData[columnIndex]);
-                const double equilibriumUnflexedElevation = columns.elevationMeters[columnIndex];
+                const double equilibriumUnflexedElevation =
+                    columns.elevationMeters[columnIndex] - preservedFlexureData[columnIndex];
                 const double blendedUnflexedElevation =
                     equilibriumUnflexedElevation +
                     retention * (quasiStaticUnflexedElevation - equilibriumUnflexedElevation);

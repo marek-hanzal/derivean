@@ -11,14 +11,14 @@
 namespace derivean::simulation::columnAtmosphere::detail {
 
 [[nodiscard]] AtmosphereOutgassingStepResult applyAtmosphereMagmaOceanAndVolcanicOutgassing(
-    planetColumns::PlanetColumns& columns, const GlobalColumnSurfaceSummary& workingSurface,
+    planetColumns::PlanetColumns& columns, GlobalColumnSurfaceSummary& workingSurface,
     const VolcanicAtmosphereForcing& volcanicForcing, double durationSeconds, double gravityMetersPerSecondSquared,
     double meanSurfaceTemperatureKelvin, double meanMantleTemperatureKelvin, bool applySecularWeatheringAndEscape,
-    ColumnAtmosphereStepSummary& summary) noexcept;
+    ColumnAtmosphereStepSummary& summary, core::WorkQueue* workQueue);
 
 void exchangeMantleVolatileEnthalpy(planetColumns::PlanetColumns& columns, GlobalColumnSurfaceSummary& workingSurface,
                                     const ColumnAtmosphereStepSummary& summary,
-                                    double subductedMantleReturnCarbonDioxideKilograms,
+                                    const AtmosphereOutgassingStepResult& outgassingResult,
                                     double meanSurfaceTemperatureKelvin, double meanMantleTemperatureKelvin,
                                     core::WorkQueue* workQueue);
 
@@ -28,8 +28,9 @@ void exchangeMantleVolatileEnthalpy(planetColumns::PlanetColumns& columns, Globa
     double spatialVegetationCarbonMassKilograms = 0.0) noexcept;
 
 [[nodiscard]] double solveCoupledSurfacePhaseEquilibriumTemperatureKelvin(
-    const PlanetAtmosphereState& atmosphere, const GlobalColumnSurfaceSummary& surface,
-    double gravityMetersPerSecondSquared, double pendingAtmosphericCarbonDioxideKilograms = 0.0) noexcept;
+    const planetColumns::PlanetColumns& columns, const PlanetAtmosphereState& atmosphere,
+    const GlobalColumnSurfaceSummary& surface, double gravityMetersPerSecondSquared,
+    double pendingAtmosphericCarbonDioxideKilograms = 0.0);
 
 void runCoupledSurfacePhaseClosure(planetColumns::PlanetColumns& columns, GlobalColumnSurfaceSummary& workingSurface,
                                    ColumnAtmosphereStepSummary& summary, double gravityMetersPerSecondSquared,

@@ -44,10 +44,13 @@ namespace derivean::simulation::columnHydrosphere {
         }
         const double clampedSnowCover =
             std::isfinite(terrestrialSnowCoverFraction) ? std::clamp(terrestrialSnowCoverFraction, 0.0, 1.0) : 0.0;
-        if (!(clampedSnowCover > 0.0)) {
+        const double clampedContinentalIceCover =
+            std::isfinite(surfaceIceFraction) ? std::clamp(surfaceIceFraction, 0.0, 1.0) : 0.0;
+        const double effectiveFrozenCover = std::max(clampedSnowCover, clampedContinentalIceCover);
+        if (!(effectiveFrozenCover > 0.0)) {
             return dryLandAlbedo;
         }
-        return dryLandAlbedo + clampedSnowCover * (effectiveSnowAlbedo - dryLandAlbedo);
+        return dryLandAlbedo + effectiveFrozenCover * (effectiveSnowAlbedo - dryLandAlbedo);
     }
     const double waterOpticalCoverage =
         math::evaluateSmoothStep(0.0, waterSurfaceAlbedoOpticalDepthMeters, waterDepthMeters);

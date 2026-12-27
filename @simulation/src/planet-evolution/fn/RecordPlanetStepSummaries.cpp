@@ -69,6 +69,8 @@ void accumulateAtmosphereSummary(columnAtmosphere::ColumnAtmosphereStepSummary& 
     destination.volcanicOutgassedNitrogenMassKilograms += increment.volcanicOutgassedNitrogenMassKilograms;
     destination.weatheredCarbonDioxideMassKilograms += increment.weatheredCarbonDioxideMassKilograms;
     destination.subductedCarbonateRecycledMassKilograms += increment.subductedCarbonateRecycledMassKilograms;
+    destination.subductedWaterRegassedMassKilograms += increment.subductedWaterRegassedMassKilograms;
+    destination.subductedNitrogenRegassedMassKilograms += increment.subductedNitrogenRegassedMassKilograms;
     destination.thermallyDecarbonatedMassKilograms += increment.thermallyDecarbonatedMassKilograms;
     destination.condensedWaterMassChangeKilograms += increment.condensedWaterMassChangeKilograms;
     destination.condensedSilicateRainMassKilograms += increment.condensedSilicateRainMassKilograms;

@@ -12,167 +12,78 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <vector>
 
 namespace derivean::simulation::columnHydrosphere::detail {
 namespace {
 
-struct SeaIcePrepassTotals {
-    double solidAngle = 0.0;
-    double weightedSurfaceTemperature = 0.0;
-    double minimumSurfaceTemperature = std::numeric_limits<double>::infinity();
-    double crustHeatCapacity = 0.0;
-    double availableCrustWithdrawal = 0.0;
-    double initialIceMass = 0.0;
+struct LocalColumnFusionOutcome {
+    double energyIntoColumnJoules = 0.0;
+    double postSurfaceTemperatureKelvin = 0.0;
 };
 
-} // namespace
+struct LocalFusionChunkTotals {
+    double solidAngle = 0.0;
+    double weightedInitialTemperature = 0.0;
+    double weightedPostTemperature = 0.0;
+    double positiveEnergySum = 0.0;
+    double netEnergySum = 0.0;
+};
 
-double solveCoupledSeaIceFusionEnergyIntoCrust(const planetColumns::PlanetColumns& columns,
-                                               double previousTotalSurfaceIceMassKilograms, std::size_t chunkSize,
-                                               std::size_t chunkCount, core::WorkQueue* workQueue,
-                                               std::span<const double> oceanBasalHeatFluxWattsPerSquareMeter,
-                                               double durationSeconds) {
-    const auto& grid = *columns.grid;
-    const std::uint32_t cellCount = columns.columnCount();
-    const bool hasPerColumnOceanBasalHeatFlux = oceanBasalHeatFluxWattsPerSquareMeter.size() == cellCount;
-    const double initialMeanTemperature = planetColumns::computeSolidAngleWeightedMean(
-        grid.cellSolidAnglesSteradians, columns.surfaceTemperatureKelvin, 288.0, workQueue);
-    const double initialOceanCirculation = math::evaluateSmoothStep(245.0, 275.0, initialMeanTemperature);
-
-    planetColumns::DeterministicChunkBuffer<SeaIcePrepassTotals> chunkBuffer(chunkCount);
-    SeaIcePrepassTotals* chunkTotals = chunkBuffer.data();
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, chunkSize, workQueue,
-        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            world::CompensatedSum solidAngleSum{};
-            world::CompensatedSum weightedTemperatureSum{};
-            world::CompensatedSum heatCapacitySum{};
-            world::CompensatedSum withdrawalSum{};
-            world::CompensatedSum iceMassSum{};
-            double minimumTemperature = std::numeric_limits<double>::infinity();
-            for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
-                const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
-                const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
-                minimumTemperature = std::min(minimumTemperature, surfaceTemperature);
-                world::accumulate(solidAngleSum, solidAngle);
-                world::accumulate(weightedTemperatureSum, solidAngle * surfaceTemperature);
-                const auto capacity = columnAtmosphere::computeColumnCrustThermalCapacity(columns, columnIndex);
-                world::accumulate(heatCapacitySum, capacity.heatCapacityJoulesPerKelvin);
-                world::accumulate(withdrawalSum, columnAtmosphere::computeAvailableColumnCrustWithdrawalJoules(
-                                                     columns, columnIndex, capacity));
-                const bool molten =
-                    columns.surfaceLiquidFraction[columnIndex] > planetColumns::crustMeltPercolationThreshold;
-                const double localOceanHeatFlux = hasPerColumnOceanBasalHeatFlux
-                                                      ? oceanBasalHeatFluxWattsPerSquareMeter[columnIndex]
-                                                      : temperatePolarOceanHeatFluxWattsPerSquareMeter;
-                const auto sample = evaluateColumnSeaIceOverDuration(
-                    std::max(0.0, columns.waterMassKilograms[columnIndex]),
-                    std::max(grid.cellAreasSquareMeters[columnIndex], 0.0), molten, surfaceTemperature,
-                    columns.basalHeatFluxWattsPerSquareMeter[columnIndex], initialOceanCirculation, localOceanHeatFlux,
-                    columns.surfaceIceMassKilograms[columnIndex], columns.surfaceIceFraction[columnIndex],
-                    durationSeconds);
-                world::accumulate(iceMassSum, sample.iceMassKilograms);
-            }
-            chunkTotals[chunkIndex] = SeaIcePrepassTotals{
-                .solidAngle = world::combined(solidAngleSum),
-                .weightedSurfaceTemperature = world::combined(weightedTemperatureSum),
-                .minimumSurfaceTemperature = minimumTemperature,
-                .crustHeatCapacity = world::combined(heatCapacitySum),
-                .availableCrustWithdrawal = world::combined(withdrawalSum),
-                .initialIceMass = world::combined(iceMassSum),
-            };
-        });
-
-    world::CompensatedSum totalSolidAngleSum{};
-    world::CompensatedSum totalWeightedTemperatureSum{};
-    world::CompensatedSum totalHeatCapacitySum{};
-    world::CompensatedSum totalWithdrawalSum{};
-    world::CompensatedSum initialIceMassSum{};
-    double minimumSurfaceTemperature = std::numeric_limits<double>::infinity();
-    for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
-        world::accumulate(totalSolidAngleSum, chunkTotals[chunkIndex].solidAngle);
-        world::accumulate(totalWeightedTemperatureSum, chunkTotals[chunkIndex].weightedSurfaceTemperature);
-        world::accumulate(totalHeatCapacitySum, chunkTotals[chunkIndex].crustHeatCapacity);
-        world::accumulate(totalWithdrawalSum, chunkTotals[chunkIndex].availableCrustWithdrawal);
-        world::accumulate(initialIceMassSum, chunkTotals[chunkIndex].initialIceMass);
-        minimumSurfaceTemperature =
-            std::min(minimumSurfaceTemperature, chunkTotals[chunkIndex].minimumSurfaceTemperature);
+[[nodiscard]] LocalColumnFusionOutcome solveSingleColumnSeaIceFusion(const planetColumns::PlanetColumns& columns,
+                                                                     std::size_t columnIndex,
+                                                                     double cellAreaSquareMeters,
+                                                                     double oceanCirculation, double localOceanHeatFlux,
+                                                                     double durationSeconds) noexcept {
+    const double initialTemperature = columns.surfaceTemperatureKelvin[columnIndex];
+    const double waterMass = columns.waterMassKilograms[columnIndex];
+    if (!(waterMass > 0.0) || !(cellAreaSquareMeters > 0.0)) {
+        return {.energyIntoColumnJoules = 0.0, .postSurfaceTemperatureKelvin = initialTemperature};
     }
 
-    const double totalSolidAngle = std::max(world::combined(totalSolidAngleSum), 1.0e-12);
-    const double meanTemperatureAtZero = world::combined(totalWeightedTemperatureSum) / totalSolidAngle;
-    const double totalHeatCapacity = world::combined(totalHeatCapacitySum);
-    const double availableWithdrawal = world::combined(totalWithdrawalSum);
-    const double availableVolatileEnergy =
-        std::max(0.0, columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules * (1.0 - 1.0e-12));
-    const double clampedPreviousIce = std::max(0.0, previousTotalSurfaceIceMassKilograms);
-    const double initialFusionEnergy =
-        std::clamp((world::combined(initialIceMassSum) - clampedPreviousIce) * waterLatentHeatOfFusionJoulesPerKilogram,
-                   -availableWithdrawal, availableVolatileEnergy);
-    if (!(totalHeatCapacity > 0.0) || std::abs(initialFusionEnergy) <= 1.0) {
-        return initialFusionEnergy;
-    }
+    const bool molten = columns.surfaceLiquidFraction[columnIndex] > planetColumns::crustMeltPercolationThreshold;
+    const double priorIceMass = std::clamp(columns.surfaceIceMassKilograms[columnIndex], 0.0, waterMass);
+    const double priorIceFraction = columns.surfaceIceFraction[columnIndex];
+    const double basalHeatFlux = columns.basalHeatFluxWattsPerSquareMeter[columnIndex];
 
-    // Solve the strictly monotonic 1D coupled fusion energy balance C_crust * dT - E_fusion(T0 + dT) = 0 via
-    // bracketed bisection so steep Snowball ocean-heat transitions converge to a unique stable fixed point.
-    double lowerDelta = 0.0;
-    double upperDelta = 0.0;
-    if (initialFusionEnergy > 0.0) {
-        upperDelta = (initialFusionEnergy / totalHeatCapacity) + 1.0;
-    } else {
-        lowerDelta = (initialFusionEnergy / totalHeatCapacity) - 1.0;
-    }
-
-    std::vector<std::uint32_t> candidateCells;
-    const double candidateUpperTemperature = seaIceFreezingOnsetTemperatureKelvin - lowerDelta;
-    const bool finiteDurationMeltCandidate = durationSeconds > 0.0 && std::isfinite(durationSeconds);
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const bool molten = columns.surfaceLiquidFraction[cellIndex] > planetColumns::crustMeltPercolationThreshold;
-        if (!molten && columns.waterMassKilograms[cellIndex] > 0.0 &&
-            (columns.surfaceTemperatureKelvin[cellIndex] < candidateUpperTemperature ||
-             (finiteDurationMeltCandidate && columns.surfaceIceMassKilograms[cellIndex] > 0.0))) {
-            candidateCells.push_back(cellIndex);
-        }
-    }
-
-    const auto evaluateFusionEnergyAtDelta = [&](double deltaTemperatureKelvin) noexcept -> double {
-        double shiftedMeanTemperature = meanTemperatureAtZero + deltaTemperatureKelvin;
-        if (minimumSurfaceTemperature + deltaTemperatureKelvin < material::cosmicMicrowaveBackgroundTemperatureKelvin) {
-            world::CompensatedSum shiftedWeightedSum{};
-            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-                const double clampedTemperature =
-                    std::max(material::cosmicMicrowaveBackgroundTemperatureKelvin,
-                             columns.surfaceTemperatureKelvin[cellIndex] + deltaTemperatureKelvin);
-                world::accumulate(shiftedWeightedSum, grid.cellSolidAnglesSteradians[cellIndex] * clampedTemperature);
-            }
-            shiftedMeanTemperature = world::combined(shiftedWeightedSum) / totalSolidAngle;
-        }
-        const double oceanCirculation = math::evaluateSmoothStep(245.0, 275.0, shiftedMeanTemperature);
-        world::CompensatedSum iceMassSum{};
-        for (const std::uint32_t cellIndex : candidateCells) {
-            const double shiftedTemperature =
-                std::max(material::cosmicMicrowaveBackgroundTemperatureKelvin,
-                         columns.surfaceTemperatureKelvin[cellIndex] + deltaTemperatureKelvin);
-            const double localOceanHeatFlux = hasPerColumnOceanBasalHeatFlux
-                                                  ? oceanBasalHeatFluxWattsPerSquareMeter[cellIndex]
-                                                  : temperatePolarOceanHeatFluxWattsPerSquareMeter;
-            const auto sample = evaluateColumnSeaIceOverDuration(
-                columns.waterMassKilograms[cellIndex], std::max(grid.cellAreasSquareMeters[cellIndex], 0.0), false,
-                shiftedTemperature, columns.basalHeatFluxWattsPerSquareMeter[cellIndex], oceanCirculation,
-                localOceanHeatFlux, columns.surfaceIceMassKilograms[cellIndex], columns.surfaceIceFraction[cellIndex],
-                durationSeconds);
-            world::accumulate(iceMassSum, sample.iceMassKilograms);
-        }
-        const double rawEnergy =
-            (world::combined(iceMassSum) - clampedPreviousIce) * waterLatentHeatOfFusionJoulesPerKilogram;
-        return std::clamp(rawEnergy, -availableWithdrawal, availableVolatileEnergy);
+    const auto evaluateEnergyAtDelta = [&](double deltaTemperatureKelvin) noexcept -> double {
+        const double shiftedTemperature =
+            std::max(material::cosmicMicrowaveBackgroundTemperatureKelvin, initialTemperature + deltaTemperatureKelvin);
+        const auto sample = evaluateColumnSeaIceOverDuration(
+            waterMass, cellAreaSquareMeters, molten, shiftedTemperature, basalHeatFlux, oceanCirculation,
+            localOceanHeatFlux, priorIceMass, priorIceFraction, durationSeconds);
+        return (sample.iceMassKilograms - priorIceMass) * waterLatentHeatOfFusionJoulesPerKilogram;
     };
 
-    for (int iteration = 0; iteration < 48; ++iteration) {
+    const double rawInitialEnergy = evaluateEnergyAtDelta(0.0);
+    if (std::abs(rawInitialEnergy) <= 1.0) {
+        return {.energyIntoColumnJoules = 0.0, .postSurfaceTemperatureKelvin = initialTemperature};
+    }
+
+    const auto capacity = columnAtmosphere::computeColumnCrustThermalCapacity(columns, columnIndex);
+    const double heatCapacity = capacity.heatCapacityJoulesPerKelvin;
+    const double availableWithdrawal =
+        columnAtmosphere::computeAvailableColumnCrustWithdrawalJoules(columns, columnIndex, capacity);
+    if (!(heatCapacity > 0.0)) {
+        return {.energyIntoColumnJoules = 0.0, .postSurfaceTemperatureKelvin = initialTemperature};
+    }
+
+    // Solve the strictly monotonic 1D local column fusion energy balance:
+    //   C_i * dT_i - clamp(L_f * (m_ice,i(T_0,i + dT_i) - m_prior,i), -E_avail,i, +inf) = 0
+    // so every Joule of freezing/melting latent heat stays strictly inside column i without heating distant dry crust.
+    const double clampedInitialEnergy = std::max(rawInitialEnergy, -availableWithdrawal);
+    double lowerDelta = 0.0;
+    double upperDelta = 0.0;
+    if (clampedInitialEnergy > 0.0) {
+        upperDelta = (clampedInitialEnergy / heatCapacity) + 1.0;
+    } else {
+        lowerDelta = (clampedInitialEnergy / heatCapacity) - 1.0;
+    }
+
+    for (int iteration = 0; iteration < 44; ++iteration) {
         const double midpointDelta = 0.5 * (lowerDelta + upperDelta);
-        const double residual = totalHeatCapacity * midpointDelta - evaluateFusionEnergyAtDelta(midpointDelta);
+        const double fusionEnergy = std::max(evaluateEnergyAtDelta(midpointDelta), -availableWithdrawal);
+        const double residual = heatCapacity * midpointDelta - fusionEnergy;
         if (residual >= 0.0) {
             upperDelta = midpointDelta;
         } else {
@@ -182,7 +93,135 @@ double solveCoupledSeaIceFusionEnergyIntoCrust(const planetColumns::PlanetColumn
             break;
         }
     }
-    return evaluateFusionEnergyAtDelta(0.5 * (lowerDelta + upperDelta));
+
+    const double convergedDelta = 0.5 * (lowerDelta + upperDelta);
+    const double convergedEnergy = std::max(evaluateEnergyAtDelta(convergedDelta), -availableWithdrawal);
+    const double appliedEnergy = std::abs(convergedEnergy) > 1.0 ? convergedEnergy : 0.0;
+    const double postTemperature = std::max(material::cosmicMicrowaveBackgroundTemperatureKelvin,
+                                            initialTemperature + appliedEnergy / heatCapacity);
+    return {.energyIntoColumnJoules = appliedEnergy, .postSurfaceTemperatureKelvin = postTemperature};
+}
+
+} // namespace
+
+LocalSeaIceFusionSolution solveLocalCoupledSeaIceFusionEnergy(
+    const planetColumns::PlanetColumns& columns, std::size_t chunkSize, std::size_t chunkCount,
+    core::WorkQueue* workQueue, std::span<const double> oceanBasalHeatFluxWattsPerSquareMeter, double durationSeconds) {
+    LocalSeaIceFusionSolution solution{};
+    const auto& grid = *columns.grid;
+    const std::uint32_t cellCount = columns.columnCount();
+    const bool hasPerColumnOceanBasalHeatFlux = oceanBasalHeatFluxWattsPerSquareMeter.size() == cellCount;
+    solution.energyIntoColumnJoules.assign(cellCount, 0.0);
+
+    const double initialMeanTemperature = planetColumns::computeSolidAngleWeightedMean(
+        grid.cellSolidAnglesSteradians, columns.surfaceTemperatureKelvin, 288.0, workQueue);
+    const double initialCirculation = math::evaluateSmoothStep(245.0, 275.0, initialMeanTemperature);
+    solution.convergedOceanCirculation = initialCirculation;
+
+    planetColumns::DeterministicChunkBuffer<LocalFusionChunkTotals> chunkBuffer(chunkCount);
+    LocalFusionChunkTotals* chunkTotals = chunkBuffer.data();
+
+    const auto evaluatePassAtCirculation = [&](double oceanCirculation,
+                                               bool writePerColumnEnergies) -> LocalFusionChunkTotals {
+        planetColumns::dispatchDeterministicChunks(
+            cellCount, chunkSize, workQueue,
+            [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                world::CompensatedSum solidAngleSum{};
+                world::CompensatedSum initialTemperatureSum{};
+                world::CompensatedSum postTemperatureSum{};
+                world::CompensatedSum positiveEnergySum{};
+                world::CompensatedSum netEnergySum{};
+                for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
+                    const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
+                    const double initialTemperature = columns.surfaceTemperatureKelvin[columnIndex];
+                    const double area = std::max(grid.cellAreasSquareMeters[columnIndex], 0.0);
+                    const double localOceanHeatFlux = hasPerColumnOceanBasalHeatFlux
+                                                          ? oceanBasalHeatFluxWattsPerSquareMeter[columnIndex]
+                                                          : temperatePolarOceanHeatFluxWattsPerSquareMeter;
+                    const LocalColumnFusionOutcome outcome = solveSingleColumnSeaIceFusion(
+                        columns, columnIndex, area, oceanCirculation, localOceanHeatFlux, durationSeconds);
+                    if (writePerColumnEnergies) {
+                        solution.energyIntoColumnJoules[columnIndex] = outcome.energyIntoColumnJoules;
+                    }
+                    world::accumulate(solidAngleSum, solidAngle);
+                    world::accumulate(initialTemperatureSum, solidAngle * initialTemperature);
+                    world::accumulate(postTemperatureSum, solidAngle * outcome.postSurfaceTemperatureKelvin);
+                    if (outcome.energyIntoColumnJoules > 0.0) {
+                        world::accumulate(positiveEnergySum, outcome.energyIntoColumnJoules);
+                    }
+                    world::accumulate(netEnergySum, outcome.energyIntoColumnJoules);
+                }
+                chunkTotals[chunkIndex] = LocalFusionChunkTotals{
+                    .solidAngle = world::combined(solidAngleSum),
+                    .weightedInitialTemperature = world::combined(initialTemperatureSum),
+                    .weightedPostTemperature = world::combined(postTemperatureSum),
+                    .positiveEnergySum = world::combined(positiveEnergySum),
+                    .netEnergySum = world::combined(netEnergySum),
+                };
+            });
+
+        world::CompensatedSum totalSolidAngle{};
+        world::CompensatedSum totalInitialTemperature{};
+        world::CompensatedSum totalPostTemperature{};
+        world::CompensatedSum totalPositiveEnergy{};
+        world::CompensatedSum totalNetEnergy{};
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            world::accumulate(totalSolidAngle, chunkTotals[chunkIndex].solidAngle);
+            world::accumulate(totalInitialTemperature, chunkTotals[chunkIndex].weightedInitialTemperature);
+            world::accumulate(totalPostTemperature, chunkTotals[chunkIndex].weightedPostTemperature);
+            world::accumulate(totalPositiveEnergy, chunkTotals[chunkIndex].positiveEnergySum);
+            world::accumulate(totalNetEnergy, chunkTotals[chunkIndex].netEnergySum);
+        }
+        return LocalFusionChunkTotals{
+            .solidAngle = std::max(world::combined(totalSolidAngle), 1.0e-12),
+            .weightedInitialTemperature = world::combined(totalInitialTemperature),
+            .weightedPostTemperature = world::combined(totalPostTemperature),
+            .positiveEnergySum = world::combined(totalPositiveEnergy),
+            .netEnergySum = world::combined(totalNetEnergy),
+        };
+    };
+
+    LocalFusionChunkTotals totals = evaluatePassAtCirculation(initialCirculation, true);
+    const double postMeanTemperature = totals.weightedPostTemperature / totals.solidAngle;
+    const double postCirculation = math::evaluateSmoothStep(245.0, 275.0, postMeanTemperature);
+    if (std::abs(postCirculation - initialCirculation) > 1.0e-9) {
+        // Solve the strictly increasing 1D fixed point circ - smoothstep(245, 275, T_post(circ)) = 0 across the
+        // Snowball ocean-circulation transition window so repeated evaluateColumnSeaIce calls are idempotent.
+        double lowerCirculation = std::min(initialCirculation, postCirculation);
+        double upperCirculation = std::max(initialCirculation, postCirculation);
+        for (int iteration = 0; iteration < 32; ++iteration) {
+            const double midpointCirculation = 0.5 * (lowerCirculation + upperCirculation);
+            const LocalFusionChunkTotals midpointTotals = evaluatePassAtCirculation(midpointCirculation, false);
+            const double midpointMeanTemperature = midpointTotals.weightedPostTemperature / midpointTotals.solidAngle;
+            const double residual =
+                midpointCirculation - math::evaluateSmoothStep(245.0, 275.0, midpointMeanTemperature);
+            if (residual >= 0.0) {
+                upperCirculation = midpointCirculation;
+            } else {
+                lowerCirculation = midpointCirculation;
+            }
+            if ((upperCirculation - lowerCirculation) <= 1.0e-10) {
+                break;
+            }
+        }
+        solution.convergedOceanCirculation = 0.5 * (lowerCirculation + upperCirculation);
+        totals = evaluatePassAtCirculation(solution.convergedOceanCirculation, true);
+    }
+
+    // Cap aggregate positive freezing heat release so volatileAndAtmosphereInternalEnergyJoules remains strictly > 0.
+    const double availableVolatileEnergy =
+        std::max(0.0, columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules * (1.0 - 1.0e-12));
+    if (totals.netEnergySum > availableVolatileEnergy && totals.positiveEnergySum > 0.0) {
+        const double allowedPositiveEnergy =
+            std::max(0.0, availableVolatileEnergy - (totals.netEnergySum - totals.positiveEnergySum));
+        const double scale = std::clamp(allowedPositiveEnergy / totals.positiveEnergySum, 0.0, 1.0);
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            if (solution.energyIntoColumnJoules[cellIndex] > 0.0) {
+                solution.energyIntoColumnJoules[cellIndex] *= scale;
+            }
+        }
+    }
+    return solution;
 }
 
 } // namespace derivean::simulation::columnHydrosphere::detail

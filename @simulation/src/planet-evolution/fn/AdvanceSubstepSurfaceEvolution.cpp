@@ -56,8 +56,8 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
     // spatial marine carbonate / biogenic reef placement strictly match the updated coastline.
     double substepWeatheredCarbonDioxideMassKilograms = 0.0;
     if (hasActiveAtmospherePath(columns)) {
-        if (auto releveled =
-                columnHydrosphere::relevelHydrostaticSurfaceBasins(columns, inputs.cancellation, inputs.workQueue);
+        if (auto releveled = columnHydrosphere::relevelHydrostaticSurfaceBasins(columns, inputs.cancellation,
+                                                                                inputs.workQueue, true);
             !releveled) {
             return std::unexpected("Column hydrosphere (pre-atmosphere): " + releveled.error());
         }
@@ -80,7 +80,7 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
     auto preAeolianHydrosphere = columnHydrosphere::evolveColumnHydrosphere(
         columns, substepInterval, inputs.cancellation, inputs.workQueue, true,
         needHydrosphereClimateContext ? &erosionClimateContext : nullptr, &output.substepOceanBasalHeatFlux,
-        stepClimateCache, halfSubstepSeaIceDurationSeconds);
+        stepClimateCache, halfSubstepSeaIceDurationSeconds, true);
     if (!preAeolianHydrosphere) {
         return std::unexpected("Column hydrosphere: " + preAeolianHydrosphere.error());
     }

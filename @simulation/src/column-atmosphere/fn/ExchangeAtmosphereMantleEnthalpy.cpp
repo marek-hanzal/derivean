@@ -12,13 +12,13 @@ namespace derivean::simulation::columnAtmosphere::detail {
 
 void exchangeMantleVolatileEnthalpy(planetColumns::PlanetColumns& columns, GlobalColumnSurfaceSummary& workingSurface,
                                     const ColumnAtmosphereStepSummary& summary,
-                                    double subductedMantleReturnCarbonDioxideKilograms,
+                                    const AtmosphereOutgassingStepResult& outgassingResult,
                                     double meanSurfaceTemperatureKelvin, double meanMantleTemperatureKelvin,
                                     core::WorkQueue* workQueue) {
     // 3c. Conservative mantle-volatile enthalpy exchange: route isothermal-at-T_m magma-ocean exsolution, volcanic
-    //     degassing, subduction-return heating, and exact mantle-dissolved volatile sensible enthalpy changes directly
-    //     to mantle columns regardless of surface melt fraction so neither mantle cooling leaks into thin crust nor
-    //     surface/bolide heating leaks into the deep mantle.
+    //     degassing, subduction-return heating (CO2, H2O, N2), and exact mantle-dissolved volatile sensible enthalpy
+    //     changes directly to mantle columns regardless of surface melt fraction so neither mantle cooling leaks into
+    //     thin crust nor surface/bolide heating leaks into the deep mantle.
     auto& atmosphere = columns.atmosphere;
     const double totalMantleOutgassedWater =
         summary.magmaOceanDegassedWaterMassKilograms + summary.volcanicOutgassedWaterMassKilograms;
@@ -38,18 +38,27 @@ void exchangeMantleVolatileEnthalpy(planetColumns::PlanetColumns& columns, Globa
             (nitrogenGasSpecificHeatJoulesPerKilogramKelvin -
              mantleDissolvedVolatileSpecificHeatJoulesPerKilogramKelvin) *
             meanMantleTemperatureKelvin +
-        subductedMantleReturnCarbonDioxideKilograms *
+        outgassingResult.subductedMantleReturnCarbonDioxideKilograms *
             (mantleDissolvedVolatileSpecificHeatJoulesPerKilogramKelvin * meanMantleTemperatureKelvin -
-             crustalCarbonateSpecificHeatJoulesPerKilogramKelvin * meanSurfaceTemperatureKelvin);
+             crustalCarbonateSpecificHeatJoulesPerKilogramKelvin * meanSurfaceTemperatureKelvin) +
+        outgassingResult.subductedMantleReturnWaterKilograms *
+            (computeMantleDissolvedWaterSpecificEnthalpyJoulesPerKilogram(meanMantleTemperatureKelvin) -
+             computeCondensedWaterSpecificEnthalpyJoulesPerKilogram(meanSurfaceTemperatureKelvin)) +
+        outgassingResult.subductedMantleReturnNitrogenKilograms *
+            (mantleDissolvedVolatileSpecificHeatJoulesPerKilogramKelvin * meanMantleTemperatureKelvin -
+             nitrogenGasSpecificHeatJoulesPerKilogramKelvin * meanSurfaceTemperatureKelvin);
 
     double mantleVolatileSensibleIntoMantleJoules = 0.0;
     if (atmosphere.lastEquilibratedMantleTemperatureKelvin > 0.0) {
-        const double preReactionMantleWaterMass = atmosphere.mantleWaterMassKilograms + totalMantleOutgassedWater;
+        const double preReactionMantleWaterMass =
+            std::max(0.0, atmosphere.mantleWaterMassKilograms + totalMantleOutgassedWater -
+                              outgassingResult.subductedMantleReturnWaterKilograms);
         const double preReactionMantleCarbonDioxideMass =
             std::max(0.0, atmosphere.mantleCarbonDioxideMassKilograms + totalMantleOutgassedCarbonDioxide -
-                              subductedMantleReturnCarbonDioxideKilograms);
+                              outgassingResult.subductedMantleReturnCarbonDioxideKilograms);
         const double preReactionMantleNitrogenMass =
-            atmosphere.mantleNitrogenMassKilograms + totalMantleOutgassedNitrogen;
+            std::max(0.0, atmosphere.mantleNitrogenMassKilograms + totalMantleOutgassedNitrogen -
+                              outgassingResult.subductedMantleReturnNitrogenKilograms);
         const double preReactionMantleVolatileHeatCapacity =
             preReactionMantleWaterMass * waterVaporSpecificHeatJoulesPerKilogramKelvin +
             (preReactionMantleCarbonDioxideMass + preReactionMantleNitrogenMass) *

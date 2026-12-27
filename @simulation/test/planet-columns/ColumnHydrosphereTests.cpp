@@ -1226,8 +1226,9 @@ int runColumnHydrosphereCoreTests() {
         }
     }
 
-    // 14. Snowball-onset coupled fusion fixed-point stability (no period-2 freeze-thaw limit cycle) and strict
-    //     post-transfer warm-cell invariant (surfaceTemperatureKelvin >= 273.15 K => exact 0.0 kg ice).
+    // 14. Snowball-onset coupled local fusion fixed-point stability (no period-2 freeze-thaw limit cycle) and strict
+    //     post-transfer local thermal isolation (distant freezing cells at 244 K never superheat a 272.5 K marginal
+    //     cell above freezing or warm an ice-free 274 K cell).
     {
         auto snowballPlanet = buildTemperateSolidPlanet(2U, true, true);
         if (snowballPlanet) {
@@ -1239,8 +1240,10 @@ int runColumnHydrosphereCoreTests() {
                 columns.basalHeatFluxWattsPerSquareMeter[cellIndex] = 0.06;
             }
             refreshCrustAndVolatileEnergyForTemperature(columns, 244.0, 244.0);
-            // Place one marginal cell just below freezing so global latent warming pushes it strictly above 273.15 K.
+            // Place cell 0 just below freezing (local equilibrium stays below 273.15 K) and cell 1 above freezing
+            // (must remain strictly ice-free at exact 274.0 K with zero distant latent-heat leakage).
             columns.surfaceTemperatureKelvin[0U] = 272.5;
+            columns.surfaceTemperatureKelvin[1U] = 274.0;
             const auto beforeFirst = columns;
             const auto firstPass = columnHydrosphere::evaluateColumnSeaIce(columns, 0.0, nullptr);
             const auto firstVerified = planetColumns::verifyPlanetColumnStep(beforeFirst, columns);
@@ -1267,10 +1270,12 @@ int runColumnHydrosphereCoreTests() {
                     std::abs(secondPass.fusionLatentEnergyIntoCrustJoules) <=
                         1.0e-6 * firstPass.fusionLatentEnergyIntoCrustJoules &&
                     iceMassDrift <= 1.0e-6 * firstPass.totalSeaIceMassKilograms &&
-                    columns.surfaceTemperatureKelvin[0U] >= columnHydrosphere::seaIceFreezingOnsetTemperatureKelvin &&
+                    columns.surfaceTemperatureKelvin[0U] > 272.5 &&
+                    columns.surfaceTemperatureKelvin[0U] < columnHydrosphere::seaIceFreezingOnsetTemperatureKelvin &&
+                    columns.surfaceTemperatureKelvin[1U] == 274.0 && columns.surfaceIceMassKilograms[1U] == 0.0 &&
                     warmCellsStrictlyIceFree,
-                "Snowball-onset sea-ice fusion solver converges idempotently without limit-cycle oscillation and keeps "
-                "all post-transfer cells at >= 273.15 K strictly ice-free");
+                "Snowball-onset local sea-ice fusion solver converges idempotently without limit-cycle oscillation, "
+                "isolates warm ice-free columns, and keeps all post-transfer cells at >= 273.15 K strictly ice-free");
         }
     }
 
@@ -2063,10 +2068,10 @@ int runColumnHydrosphereCoreTests() {
                 std::memcmp(oceanWavesPrecomputed.columnSamples.data(), oceanWavesConvenience.columnSamples.data(),
                             oceanWavesPrecomputed.columnSamples.size() *
                                 sizeof(columnHydrosphere::ColumnOceanWindWaveSample)) == 0 &&
-                std::memcmp(&oceanWavesPrecomputed.airDensityKilogramsPerCubicMeter,
-                            &oceanWavesConvenience.airDensityKilogramsPerCubicMeter, sizeof(double)) == 0 &&
-                std::memcmp(&oceanWavesPrecomputed.airToWaterDensityRatio,
-                            &oceanWavesConvenience.airToWaterDensityRatio, sizeof(double)) == 0;
+                std::bit_cast<std::uint64_t>(oceanWavesPrecomputed.airDensityKilogramsPerCubicMeter) ==
+                    std::bit_cast<std::uint64_t>(oceanWavesConvenience.airDensityKilogramsPerCubicMeter) &&
+                std::bit_cast<std::uint64_t>(oceanWavesPrecomputed.airToWaterDensityRatio) ==
+                    std::bit_cast<std::uint64_t>(oceanWavesConvenience.airToWaterDensityRatio);
 
             const auto surfaceWindPrecomputedSerial =
                 columnHydrosphere::evaluatePlanetarySurfaceWindField(columns, earlyWindField);
@@ -2087,8 +2092,8 @@ int runColumnHydrosphereCoreTests() {
                                         surfaceWindConvenience.windNorthMetersPerSecond) &&
                 bitwiseFloatVectorEqual(surfaceWindPrecomputedParallel.windSpeedTenMetersPerSecond,
                                         surfaceWindConvenience.windSpeedTenMetersPerSecond) &&
-                std::memcmp(&surfaceWindPrecomputedSerial.referenceOceanWindSpeedMetersPerSecond,
-                            &surfaceWindConvenience.referenceOceanWindSpeedMetersPerSecond, sizeof(double)) == 0;
+                std::bit_cast<std::uint64_t>(surfaceWindPrecomputedSerial.referenceOceanWindSpeedMetersPerSecond) ==
+                    std::bit_cast<std::uint64_t>(surfaceWindConvenience.referenceOceanWindSpeedMetersPerSecond);
 
             requireSimulationCondition(
                 failures,

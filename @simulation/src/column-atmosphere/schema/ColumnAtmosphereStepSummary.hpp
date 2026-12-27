@@ -12,6 +12,8 @@ struct ColumnAtmosphereStepSummary {
     double volcanicOutgassedNitrogenMassKilograms = 0.0;
     double weatheredCarbonDioxideMassKilograms = 0.0;
     double subductedCarbonateRecycledMassKilograms = 0.0;
+    double subductedWaterRegassedMassKilograms = 0.0;
+    double subductedNitrogenRegassedMassKilograms = 0.0;
     double thermallyDecarbonatedMassKilograms = 0.0;
     double condensedWaterMassChangeKilograms = 0.0;
     double condensedSilicateRainMassKilograms = 0.0;

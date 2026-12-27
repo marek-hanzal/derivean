@@ -31,6 +31,7 @@ ColumnSeaIceEvaluationResult evaluateColumnSeaIce(planetColumns::PlanetColumns& 
                                                   core::WorkQueue* workQueue,
                                                   std::span<const double> oceanBasalHeatFluxWattsPerSquareMeter,
                                                   double durationSeconds) {
+    static_cast<void>(previousTotalSurfaceIceMassKilograms);
     ColumnSeaIceEvaluationResult result{};
     if (!columns.grid || columns.columnCount() == 0U) {
         return result;
@@ -40,25 +41,28 @@ ColumnSeaIceEvaluationResult evaluateColumnSeaIce(planetColumns::PlanetColumns& 
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
 
-    // 1. Solve and transfer conservative Feistel & Wagner (2006) fusion latent heat BEFORE committing per-column sea
-    //    ice so committed ice fields always agree strictly with the post-transfer surfaceTemperatureKelvin.
+    // 1. Solve and transfer conservative Feistel & Wagner (2006) fusion latent heat STRICTLY LOCALLY inside each
+    //    freezing or melting wet column BEFORE committing per-column sea ice so committed ice fields always agree
+    //    strictly with post-transfer surfaceTemperatureKelvin and dry continents receive exact 0.0 J.
+    double temperateOceanCirculation = 1.0;
     if (columns.parameters.enableAtmosphere) {
-        const double desiredEnergyIntoCrust = detail::solveCoupledSeaIceFusionEnergyIntoCrust(
-            columns, previousTotalSurfaceIceMassKilograms, chunkSize, chunkCount, workQueue,
-            oceanBasalHeatFluxWattsPerSquareMeter, durationSeconds);
-        if (std::abs(desiredEnergyIntoCrust) > 1.0) {
-            const double actualEnergyIntoCrust =
-                columnAtmosphere::transferGlobalCrustThermalEnergy(columns, desiredEnergyIntoCrust, workQueue);
+        const detail::LocalSeaIceFusionSolution fusionSolution = detail::solveLocalCoupledSeaIceFusionEnergy(
+            columns, chunkSize, chunkCount, workQueue, oceanBasalHeatFluxWattsPerSquareMeter, durationSeconds);
+        temperateOceanCirculation = fusionSolution.convergedOceanCirculation;
+        const double actualEnergyIntoCrust = columnAtmosphere::transferLocalColumnCrustThermalEnergy(
+            columns, fusionSolution.energyIntoColumnJoules, workQueue);
+        if (std::abs(actualEnergyIntoCrust) > 0.0) {
             columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules -= actualEnergyIntoCrust;
             result.fusionLatentEnergyIntoCrustJoules = actualEnergyIntoCrust;
         }
+    } else {
+        const double meanSurfaceTemperature = planetColumns::computeSolidAngleWeightedMean(
+            grid.cellSolidAnglesSteradians, columns.surfaceTemperatureKelvin, 288.0, workQueue);
+        temperateOceanCirculation = math::evaluateSmoothStep(245.0, 275.0, meanSurfaceTemperature);
     }
 
-    // 2. Commit authoritative Maykut & Untersteiner (1971) sea-ice mass and fractional cover from post-transfer state.
-    const double meanSurfaceTemperature = planetColumns::computeSolidAngleWeightedMean(
-        grid.cellSolidAnglesSteradians, columns.surfaceTemperatureKelvin, 288.0, workQueue);
-    const double temperateOceanCirculation = math::evaluateSmoothStep(245.0, 275.0, meanSurfaceTemperature);
-
+    // 2. Commit authoritative Maykut & Untersteiner (1971) sea-ice mass and fractional cover on wet columns from
+    //    post-transfer state (preserving grounded continental ice sheets on dry waterMassKilograms == 0 columns).
     const bool hasPerColumnOceanBasalHeatFlux = oceanBasalHeatFluxWattsPerSquareMeter.size() == cellCount;
 
     planetColumns::DeterministicChunkBuffer<SeaIceCommitTotals> chunkTotalsBuffer(chunkCount);
@@ -74,14 +78,18 @@ ColumnSeaIceEvaluationResult evaluateColumnSeaIce(planetColumns::PlanetColumns& 
             for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
                 const double area = std::max(grid.cellAreasSquareMeters[columnIndex], 0.0);
                 world::accumulate(localTotalArea, area);
+                const double columnWaterMass = columns.waterMassKilograms[columnIndex];
+                if (!(columnWaterMass > 0.0)) {
+                    // Dry subaerial column: preserve grounded continental ice sheets untouched.
+                    continue;
+                }
                 const bool molten =
                     columns.surfaceLiquidFraction[columnIndex] > planetColumns::crustMeltPercolationThreshold;
                 const double localOceanHeatFlux = hasPerColumnOceanBasalHeatFlux
                                                       ? oceanBasalHeatFluxWattsPerSquareMeter[columnIndex]
                                                       : temperatePolarOceanHeatFluxWattsPerSquareMeter;
                 const auto sample = detail::evaluateColumnSeaIceOverDuration(
-                    std::max(0.0, columns.waterMassKilograms[columnIndex]), area, molten,
-                    columns.surfaceTemperatureKelvin[columnIndex],
+                    columnWaterMass, area, molten, columns.surfaceTemperatureKelvin[columnIndex],
                     columns.basalHeatFluxWattsPerSquareMeter[columnIndex], temperateOceanCirculation,
                     localOceanHeatFlux, columns.surfaceIceMassKilograms[columnIndex],
                     columns.surfaceIceFraction[columnIndex], durationSeconds);

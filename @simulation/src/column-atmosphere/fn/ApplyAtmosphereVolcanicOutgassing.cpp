@@ -1,20 +1,27 @@
+// Cohesive magma-ocean exsolution, volcanic outgassing, and subduction volatile recycling (300 lines): couples
+// Dalton magma-ocean crystallization, ridge/arc volcanic degassing, oceanic carbonate recycling, hydrated-slab H2O &
+// sedimentary N2 deep-mantle regassing, metamorphic decarbonation, and surface thermal decarbonation.
 #include "column-atmosphere/fn/EvolveColumnAtmosphereInternal.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
 #include "column-atmosphere/fn/MagmaOceanVolatileEquilibrium.hpp"
+#include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "math/fn/Smoothstep.hpp"
+#include "planet-columns/fn/ColumnHydration.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace derivean::simulation::columnAtmosphere::detail {
 
 AtmosphereOutgassingStepResult applyAtmosphereMagmaOceanAndVolcanicOutgassing(
-    planetColumns::PlanetColumns& columns, const GlobalColumnSurfaceSummary& workingSurface,
+    planetColumns::PlanetColumns& columns, GlobalColumnSurfaceSummary& workingSurface,
     const VolcanicAtmosphereForcing& volcanicForcing, double durationSeconds, double gravityMetersPerSecondSquared,
     double meanSurfaceTemperatureKelvin, double meanMantleTemperatureKelvin, bool applySecularWeatheringAndEscape,
-    ColumnAtmosphereStepSummary& summary) noexcept {
+    ColumnAtmosphereStepSummary& summary, core::WorkQueue* workQueue) {
     AtmosphereOutgassingStepResult outgassingResult{};
     auto& atmosphere = columns.atmosphere;
     const double surfaceArea = workingSurface.totalSurfaceAreaSquareMeters;
@@ -137,6 +144,93 @@ AtmosphereOutgassingStepResult applyAtmosphereMagmaOceanAndVolcanicOutgassing(
         if (durationYears > 0.0) {
             resolvedArcDecarbonationRatePerYear =
                 (subductedRatio * oceanicCarbonateShare * subductionCarbonateArcDecarbonationFraction) / durationYears;
+        }
+    }
+
+    // 3a-ii. Subduction regassing of H2O (serpentinized oceanic crust/mantle surviving past arc dehydration; Rupke et
+    //        al. 2004; Hirschmann 2006; van Keken et al. 2011) and N2 (subducted ammonium in altered oceanic crust and
+    //        seafloor sediments; Busigny et al. 2011; Johnson & Goldblatt 2015) into the deep mantle, gated smoothly by
+    //        active planetary surface hydration and strictly conserving planetary H2O, N2, and fusion/mantle enthalpy.
+    if (volcanicForcing.subductedBasaltRecycledKilograms > 0.0) {
+        const double availableSurfaceWaterKilograms =
+            std::max(0.0, atmosphere.condensedSurfaceWaterMassKilograms) +
+            std::max(0.0, workingSurface.totalSpatialSurfaceWaterMassKilograms);
+        const double surfaceHydrationFraction =
+            availableSurfaceWaterKilograms > 0.0
+                ? planetColumns::computePlanetarySurfaceHydrationFraction(
+                      columns, meanSurfaceTemperatureKelvin, workingSurface.totalSpatialSurfaceWaterMassKilograms)
+                : 0.0;
+        if (surfaceHydrationFraction > 0.0) {
+            const double slabThermalRetentionFactor =
+                std::exp(-std::max(0.0, meanMantleTemperatureKelvin - slabDehydrationReferenceMantleTemperatureKelvin) /
+                         slabDehydrationTemperatureScaleKelvin);
+            const double hydratedSubductedBasaltKilograms = volcanicForcing.subductedBasaltRecycledKilograms *
+                                                            surfaceHydrationFraction * slabThermalRetentionFactor;
+
+            // Hydrated slab H2O return: withdraw from condensed buffer first, then spatial oceans.
+            if (availableSurfaceWaterKilograms > 0.0) {
+                const double rawDesiredWaterRegassing =
+                    hydratedSubductedBasaltKilograms * subductedBasaltDeepMantleWaterMassFraction;
+                const double maximumWaterDrawdown =
+                    maximumStepSubductionSurfaceWaterDrawdownFraction * availableSurfaceWaterKilograms;
+                const double targetWaterRegassing =
+                    maximumWaterDrawdown *
+                    (-std::expm1(-rawDesiredWaterRegassing / std::max(maximumWaterDrawdown, 1.0)));
+                const double fromBuffer =
+                    std::min(std::max(0.0, atmosphere.condensedSurfaceWaterMassKilograms), targetWaterRegassing);
+                atmosphere.condensedSurfaceWaterMassKilograms -= fromBuffer;
+                const double remainingFromSpatial = targetWaterRegassing - fromBuffer;
+                double fromSpatial = 0.0;
+                if (remainingFromSpatial > 0.0 && workingSurface.totalSpatialSurfaceWaterMassKilograms > 0.0) {
+                    std::vector<double> lostIcePerColumn;
+                    fromSpatial = columnHydrosphere::withdrawSpatialSurfaceWaterMassKilograms(
+                        columns, remainingFromSpatial, workQueue, nullptr, &lostIcePerColumn);
+                    bool anyLostIce = false;
+                    for (double& lostIceMass : lostIcePerColumn) {
+                        if (lostIceMass > 0.0) {
+                            lostIceMass *= -waterLatentHeatOfFusionJoulesPerKilogram;
+                            anyLostIce = true;
+                        }
+                    }
+                    if (anyLostIce) {
+                        const double actualMeltEnergyIntoCrust =
+                            transferLocalColumnCrustThermalEnergy(columns, lostIcePerColumn, workQueue);
+                        atmosphere.volatileAndAtmosphereInternalEnergyJoules -= actualMeltEnergyIntoCrust;
+                    }
+                    workingSurface.totalSpatialSurfaceWaterMassKilograms =
+                        columnHydrosphere::sumTotalSpatialSurfaceWaterEquivalentMassKilograms(columns, workQueue);
+                    workingSurface.totalSpatialSurfaceIceMassKilograms =
+                        columnHydrosphere::sumSpatialSurfaceIceMassKilograms(columns, workQueue);
+                }
+                const double totalRegassedWater = fromBuffer + fromSpatial;
+                if (totalRegassedWater > 0.0) {
+                    atmosphere.mantleWaterMassKilograms += totalRegassedWater;
+                    outgassingResult.subductedMantleReturnWaterKilograms = totalRegassedWater;
+                    summary.subductedWaterRegassedMassKilograms = totalRegassedWater;
+                }
+            }
+
+            // Sedimentary/altered-crust N2 return: smoothly scaled by atmospheric N2 partial pressure.
+            if (atmosphere.atmosphericNitrogenMassKilograms > 0.0 && surfaceArea > 0.0) {
+                const double nitrogenPartialPressurePascals =
+                    (atmosphere.atmosphericNitrogenMassKilograms * gravityMetersPerSecondSquared) / surfaceArea;
+                const double pressureSaturationFactor =
+                    (2.0 * nitrogenPartialPressurePascals) /
+                    (nitrogenPartialPressurePascals + nitrogenSubductionReferencePartialPressurePascals);
+                const double desiredNitrogenRegassing = hydratedSubductedBasaltKilograms *
+                                                        subductedBasaltDeepMantleNitrogenMassFraction *
+                                                        pressureSaturationFactor;
+                const double regassedNitrogen =
+                    atmosphere.atmosphericNitrogenMassKilograms *
+                    (-std::expm1(-desiredNitrogenRegassing /
+                                 std::max(atmosphere.atmosphericNitrogenMassKilograms, 1.0)));
+                if (regassedNitrogen > 0.0) {
+                    atmosphere.atmosphericNitrogenMassKilograms -= regassedNitrogen;
+                    atmosphere.mantleNitrogenMassKilograms += regassedNitrogen;
+                    outgassingResult.subductedMantleReturnNitrogenKilograms = regassedNitrogen;
+                    summary.subductedNitrogenRegassedMassKilograms = regassedNitrogen;
+                }
+            }
         }
     }
 

@@ -33,6 +33,8 @@ struct BasinFillSpillMergeWorkspace {
     std::vector<std::uint8_t> levelResolved;
     std::vector<world::CompensatedSum> rawBasinMassSums;
     std::vector<double> basinNormalizationScale;
+    std::vector<double> previousWaterMassKilograms;
+    std::vector<double> strandedSeaIceMeltEnergyJoules;
     std::vector<double> unshiftedLoadedElevations;
     std::vector<std::uint8_t> basinCounted;
 };

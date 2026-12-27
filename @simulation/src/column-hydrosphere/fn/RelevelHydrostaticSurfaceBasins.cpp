@@ -1,18 +1,13 @@
 #include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
 
-#include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
-#include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "column-hydrosphere/fn/BuildDepressionMergeTree.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicBoilingMask.hpp"
 #include "column-hydrosphere/fn/RouteBasinFillSpillMerge.hpp"
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "matter/fn/MaterialTotals.hpp"
-#include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
-#include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -20,7 +15,8 @@ namespace derivean::simulation::columnHydrosphere {
 
 std::expected<void, std::string> relevelHydrostaticSurfaceBasins(planetColumns::PlanetColumns& columns,
                                                                  std::stop_token cancellation,
-                                                                 core::WorkQueue* workQueue) {
+                                                                 core::WorkQueue* workQueue,
+                                                                 bool applyCoupledWaterLoadIsostasy) {
     if (!columns.grid || columns.columnCount() == 0U) {
         return std::unexpected("Hydrostatic basin re-leveling requires initialized PlanetColumns");
     }
@@ -35,12 +31,11 @@ std::expected<void, std::string> relevelHydrostaticSurfaceBasins(planetColumns::
 
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
-    const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
-    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
 
-    // 1. Reconstruct exact unloaded bedrock elevation preserving active flexuralDeflectionMeters identically.
-    thread_local std::vector<double> unloadedBedrockElevations;
-    reconstructUnloadedBedrockElevations(columns, unloadedBedrockElevations, workQueue);
+    // 1. Build routing bedrock elevations (unloading local Airy water depression when coupled Airy isostasy is active
+    //    and adding Archimedes flotation height on grounded continental ice sheets).
+    thread_local std::vector<double> routingBedrockElevations;
+    buildBasinRoutingBedrockElevations(columns, routingBedrockElevations, applyCoupledWaterLoadIsostasy, workQueue);
 
     if (cancellation.stop_requested()) {
         return std::unexpected("Hydrostatic basin re-leveling cancelled");
@@ -95,56 +90,15 @@ std::expected<void, std::string> relevelHydrostaticSurfaceBasins(planetColumns::
         }
     }
 
-    // 3. Re-level basins via exact coupled Fill-Spill-Merge with Airy water-load isostasy.
+    // 3. Re-level basins via exact Fill-Spill-Merge (which also conserves grounded continental ice across marine
+    //    transgressions and melts stranded sea ice strictly locally with exact fusion latent heat closure).
     thread_local DepressionMergeTree mergeTree{};
-    buildDepressionMergeTreeInto(grid, unloadedBedrockElevations, subBoilingMask, mergeTree);
+    buildDepressionMergeTreeInto(grid, routingBedrockElevations, subBoilingMask, mergeTree);
     if (cancellation.stop_requested()) {
         return std::unexpected("Hydrostatic basin re-leveling cancelled");
     }
-    static_cast<void>(routeBasinFillSpillMerge(columns, mergeTree, routedColumnWaterMass, true, workQueue));
-
-    // 4. Clamp any sea ice stranded on newly uplifted dry or shallowed columns with exact fusion latent heat closure.
-    planetColumns::DeterministicChunkBuffer<double> chunkMeltedIceMassBuffer(chunkCount, 0.0);
-    double* chunkMeltedIceMass = chunkMeltedIceMassBuffer.data();
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, chunkSize, workQueue,
-        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            world::CompensatedSum localMeltedIceMass{};
-            for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
-                const double priorIceMass = columns.surfaceIceMassKilograms[columnIndex];
-                if (!(priorIceMass > 0.0)) {
-                    if (!(columns.waterMassKilograms[columnIndex] > 0.0)) {
-                        columns.surfaceIceMassKilograms[columnIndex] = 0.0;
-                        columns.surfaceIceFraction[columnIndex] = 0.0;
-                    }
-                    continue;
-                }
-                const double availableWaterMass = std::max(0.0, columns.waterMassKilograms[columnIndex]);
-                if (!(availableWaterMass > 0.0)) {
-                    columns.surfaceIceMassKilograms[columnIndex] = 0.0;
-                    columns.surfaceIceFraction[columnIndex] = 0.0;
-                    world::accumulate(localMeltedIceMass, priorIceMass);
-                } else if (priorIceMass > availableWaterMass) {
-                    const double meltedMass = priorIceMass - availableWaterMass;
-                    const double retainedRatio = availableWaterMass / priorIceMass;
-                    columns.surfaceIceMassKilograms[columnIndex] = availableWaterMass;
-                    columns.surfaceIceFraction[columnIndex] =
-                        std::clamp(columns.surfaceIceFraction[columnIndex] * retainedRatio, 1.0e-12, 1.0);
-                    world::accumulate(localMeltedIceMass, meltedMass);
-                }
-            }
-            chunkMeltedIceMass[chunkIndex] = world::combined(localMeltedIceMass);
-        });
-
-    const double totalMeltedIceMass = planetColumns::sumDeterministicChunkTotals(chunkMeltedIceMassBuffer.span());
-    if (totalMeltedIceMass > 0.0 && columns.parameters.enableAtmosphere) {
-        const double fusionEnergyIntoCrustJoules = -totalMeltedIceMass * waterLatentHeatOfFusionJoulesPerKilogram;
-        if (std::abs(fusionEnergyIntoCrustJoules) > 1.0) {
-            const double actualEnergyIntoCrustJoules =
-                columnAtmosphere::transferGlobalCrustThermalEnergy(columns, fusionEnergyIntoCrustJoules, workQueue);
-            columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules -= actualEnergyIntoCrustJoules;
-        }
-    }
+    static_cast<void>(
+        routeBasinFillSpillMerge(columns, mergeTree, routedColumnWaterMass, applyCoupledWaterLoadIsostasy, workQueue));
     return {};
 }
 

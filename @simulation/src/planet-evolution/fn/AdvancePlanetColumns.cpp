@@ -1,4 +1,4 @@
-// Cohesive top-level coupled substep orchestrator (265 lines): owns exact Stage 1-8 operator splitting, Strang-split
+// Cohesive top-level coupled substep orchestrator (272 lines): owns exact Stage 1-8 operator splitting, Strang-split
 // flexure relaxation, quasi-static asthenospheric bedrock preservation, per-substep and full-interval balance closure.
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 
@@ -128,12 +128,15 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         }
         detail::accumulateMantleSummary(result.mantle, *mantle);
 
-        // Refresh derived isostatic thicknesses and elevation before unified visco-plastic plate evolution.
+        // Refresh derived isostatic thicknesses and elevation before unified visco-plastic plate evolution, saving
+        // prior flexure across Deep-Time tectonics so pre-surface submarine flexure sees exact unflexed water depths.
+        std::vector<double> priorStepFlexuralDeflectionMeters;
         if (activeQuasiStaticBedrock != nullptr) {
             detail::refreshQuasiStaticBedrockElevation(result.columns, *activeQuasiStaticBedrock,
                                                        activeBedrockRetentionFactor, inputs.workQueue);
         } else {
-            planetColumns::computeColumnIsostasy(result.columns, inputs.workQueue);
+            priorStepFlexuralDeflectionMeters = result.columns.flexuralDeflectionMeters;
+            planetColumns::refreshColumnIsostasyPreservingFlexure(result.columns, inputs.workQueue);
         }
 
         // Engine 3: Unified visco-plastic plate tectonics, damage evolution, crustal transport, and differentiation.
@@ -151,6 +154,8 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
             detail::refreshQuasiStaticBedrockElevation(result.columns, *activeQuasiStaticBedrock,
                                                        activeBedrockRetentionFactor, inputs.workQueue);
         } else {
+            result.columns.flexuralDeflectionMeters = priorStepFlexuralDeflectionMeters;
+            planetColumns::refreshColumnIsostasyPreservingFlexure(result.columns, inputs.workQueue);
             const time::PhysicalInterval preSurfaceFlexureInterval{
                 .beginSeconds = substepInterval.beginSeconds,
                 .durationSeconds = firstFlexureHalfDuration,
@@ -213,7 +218,7 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
             detail::refreshQuasiStaticBedrockElevation(result.columns, *activeQuasiStaticBedrock,
                                                        activeBedrockRetentionFactor, inputs.workQueue);
         } else {
-            planetColumns::computeColumnIsostasy(result.columns, inputs.workQueue);
+            planetColumns::refreshColumnIsostasyPreservingFlexure(result.columns, inputs.workQueue);
         }
         const std::span<const double> priorFlexureForSolve =
             activeQuasiStaticBedrock != nullptr ? std::span<const double>(bedrockSnapshot.flexuralDeflectionMeters)
@@ -225,11 +230,12 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         }
         detail::accumulateFlexureSummary(result.flexure, *flexure);
 
-        // Drain any incremental condensate from the second thermal half and re-level basins exactly over the newly
-        // flexed trenches/forebulges without re-applying climate P-E duration.
+        // Drain any incremental condensate from the second thermal half and re-level basins hydrostatically over the
+        // newly flexed trenches/forebulges with applyCoupledWaterLoadIsostasy = false (submarine flexure already
+        // incorporates true (rho_m - rho_w) * g water-infill coupling without local 1.435x Airy amplification).
         auto postFlexureHydrosphere = columnHydrosphere::evolveColumnHydrosphere(
             result.columns, substepInterval, inputs.cancellation, inputs.workQueue, false, nullptr,
-            &surfaceEvolution->substepOceanBasalHeatFlux, &stepClimateCache, 0.5 * substepDurationSeconds);
+            &surfaceEvolution->substepOceanBasalHeatFlux, &stepClimateCache, 0.5 * substepDurationSeconds, false);
         if (!postFlexureHydrosphere) {
             return std::unexpected("Column hydrosphere (post-flexure): " + postFlexureHydrosphere.error());
         }

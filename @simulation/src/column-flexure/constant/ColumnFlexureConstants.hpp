@@ -69,6 +69,18 @@ inline constexpr double trenchMomentMinimumCellSpacingFraction = 0.50;
 inline constexpr double trenchSupportGaussianCutoffSigmas = 3.0;
 inline constexpr double trenchSupportMinimumCellSpacingMultiple = 1.25;
 inline constexpr double trenchOuterRiseContinentalSuppressionScaleMeters = 10'000.0;
+// Grazing-stencil dipole variance floor (0.25 * sigma_M)^2 preventing 500x force spikes when seaward neighbors sit
+// nearly collinear with the trench strike line, while remaining exact to machine precision on all well-posed stencils.
+inline constexpr double trenchMomentMinimumVarianceSigmaSquaredFraction = 0.0625;
+// Multi-row parallel trench deduplication window so adjacent convergent rows stacked cross-strike do not stack 2x-3x
+// vertical slab shear while leaving every 1-cell-wide trench row untouched (multiplicity == 1.0).
+inline constexpr double trenchMultiRowDirectionAlignmentThreshold = 0.5;
+inline constexpr double trenchMultiRowStrikeWindowLowerCellFraction = 0.35;
+inline constexpr double trenchMultiRowStrikeWindowUpperCellFraction = 0.70;
+inline constexpr double trenchMultiRowMaximumCrossStrikeCellMultiple = 2.5;
+// Smooth transition depth [m] from dry mantle restoring stiffness rho_m * g to submarine restoring stiffness
+// (rho_m - rho_w) * g (Watts 2001 Ch. 3 Eq. 3.12; docs/credits.md).
+inline constexpr double submarineFlexureTransitionDepthMeters = 1.0;
 
 // Matrix-free SPD biharmonic Jacobi-PCG solver bounds (condition number kappa ~ 10 on L6 -> ~15-25 iters).
 inline constexpr std::uint32_t maximumFlexureSolverIterations = 240U;

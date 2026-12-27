@@ -1,5 +1,6 @@
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 
+#include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/PlanetColumnBalanceInternal.hpp"
 
@@ -114,33 +115,78 @@ namespace {
             bolideKineticResidual, bolideKineticTolerance, cumulativeBolideKineticResidual));
     }
 
-    // Account for 100% of non-escaping bolide kinetic energy inside planetary internal energy:
-    // atmosphericEscapeKineticEnergyJoules is deducted proportionally across (shockThermal, seismic, ejectaWork) in
-    // ApplyColumnImpactBasin.hpp, so (atmosphericHeating + shockThermal + seismic + ejectaWork) equals
-    // deliveredKineticEnergy - escapedEnergy - atmosphericEscapeKineticEnergy.
-    const double internalEnergyChange =
-        afterBalance.totalInternalEnergyJoules - beforeBalance.totalInternalEnergyJoules;
-    const double expectedInternalEnergyChange = radiogenicInput + solarInput + bolideIncomingEnthalpy +
-                                                bolideAtmosphericHeating + bolideShockThermal + bolideSeismic +
-                                                bolideEjectaWork - radiatedOutput - escapedAtmosphericEnergy;
+    // Account for 100% of non-escaping bolide kinetic energy inside planetary internal energy using 106-bit
+    // compensated reservoir deltas so subtracting ~1.9e31 J core+mantle totals never discards short-step energy
+    // changes below 1 ULP (~4.2e15 J).
+    const double coreEnergyChange = computeCompensatedScalarDelta(
+        beforeBalance.coreInternalEnergyJoules, beforeBalance.coreInternalEnergyCompensationJoules,
+        afterBalance.coreInternalEnergyJoules, afterBalance.coreInternalEnergyCompensationJoules);
+    const double mantleEnergyChange = computeCompensatedScalarDelta(
+        beforeBalance.mantleInternalEnergyJoules, beforeBalance.mantleInternalEnergyCompensationJoules,
+        afterBalance.mantleInternalEnergyJoules, afterBalance.mantleInternalEnergyCompensationJoules);
+    const double crustEnergyChange = computeCompensatedScalarDelta(
+        beforeBalance.crustInternalEnergyJoules, beforeBalance.crustInternalEnergyCompensationJoules,
+        afterBalance.crustInternalEnergyJoules, afterBalance.crustInternalEnergyCompensationJoules);
+    const double volatileEnergyChange = afterBalance.volatileAndAtmosphereInternalEnergyJoules -
+                                        beforeBalance.volatileAndAtmosphereInternalEnergyJoules;
+
+    world::CompensatedSum internalEnergyChangeSum{};
+    world::accumulate(internalEnergyChangeSum, coreEnergyChange);
+    world::accumulate(internalEnergyChangeSum, mantleEnergyChange);
+    world::accumulate(internalEnergyChangeSum, crustEnergyChange);
+    world::accumulate(internalEnergyChangeSum, volatileEnergyChange);
+    const double internalEnergyChange = world::combined(internalEnergyChangeSum);
+
+    world::CompensatedSum expectedEnergyChangeSum{};
+    world::accumulate(expectedEnergyChangeSum, radiogenicInput);
+    world::accumulate(expectedEnergyChangeSum, solarInput);
+    world::accumulate(expectedEnergyChangeSum, bolideIncomingEnthalpy);
+    world::accumulate(expectedEnergyChangeSum, bolideAtmosphericHeating);
+    world::accumulate(expectedEnergyChangeSum, bolideShockThermal);
+    world::accumulate(expectedEnergyChangeSum, bolideSeismic);
+    world::accumulate(expectedEnergyChangeSum, bolideEjectaWork);
+    world::accumulate(expectedEnergyChangeSum, -radiatedOutput);
+    world::accumulate(expectedEnergyChangeSum, -escapedAtmosphericEnergy);
+    const double expectedInternalEnergyChange = world::combined(expectedEnergyChangeSum);
+
     const double energyResidualJoules = std::abs(internalEnergyChange - expectedInternalEnergyChange);
-    constexpr double storedEnergyRelativeTolerance = 1.0e-13;
+    constexpr double deepTimeMantleStoredEnergyRelativeTolerance = 1.0e-13;
+    constexpr double crustAndVolatileStoredEnergyRelativeTolerance = 1.0e-15;
     constexpr double stepEnergyExchangeRelativeTolerance = 2.0e-13;
+    constexpr double geothermalToSurfaceFluxBoundRatio = 1.5e-4;
     constexpr double minimumAbsoluteEnergyToleranceJoules = 1.0e12;
-    const double storedEnergyScaleJoules = std::max(
-        {std::abs(beforeBalance.totalInternalEnergyJoules), std::abs(afterBalance.totalInternalEnergyJoules), 1.0});
+    const double storedMantleEnergyScaleJoules = std::max(
+        {std::abs(beforeBalance.mantleInternalEnergyJoules), std::abs(afterBalance.mantleInternalEnergyJoules), 1.0});
+    const double storedCrustAndVolatileScaleJoules =
+        std::max({std::abs(beforeBalance.crustInternalEnergyJoules), std::abs(afterBalance.crustInternalEnergyJoules),
+                  1.0}) +
+        std::max({std::abs(beforeBalance.volatileAndAtmosphereInternalEnergyJoules),
+                  std::abs(afterBalance.volatileAndAtmosphereInternalEnergyJoules), 1.0});
     const double stepEnergyExchangeScaleJoules =
         std::abs(radiogenicInput) + std::abs(solarInput) + std::abs(bolideIncomingEnthalpy) +
         std::abs(bolideAtmosphericHeating) + std::abs(bolideShockThermal) + std::abs(bolideSeismic) +
         std::abs(bolideEjectaWork) + std::abs(radiatedOutput) + std::abs(escapedAtmosphericEnergy);
-    const double energyToleranceJoules = std::max({storedEnergyRelativeTolerance * storedEnergyScaleJoules,
-                                                   stepEnergyExchangeRelativeTolerance * stepEnergyExchangeScaleJoules,
-                                                   minimumAbsoluteEnergyToleranceJoules});
+    // Activity-aware IEEE-754 rounding bound across reservoirs:
+    // - Core is 106-bit compensated (negligible rounding).
+    // - Mantle per-column float64 updates incur rounding bounded by min(1e-13 * E_mantle, independent mantle flux
+    //   drivers), eliminating the 1.9e18 J blind spot on 1s-60s Day-Time steps while preserving Deep-Time headroom.
+    // - Crust (~1e29 J) and volatile (~1e27 J) reservoirs incur <= 1e-15 * E_crust_volatile (~1e14 J).
+    const double independentMantleFluxDriverJoules =
+        std::max({radiogenicInput, std::abs(coreEnergyChange), bolideShockThermal + bolideIncomingEnthalpy,
+                  geothermalToSurfaceFluxBoundRatio * stepEnergyExchangeScaleJoules});
+    const double mantleRoundingToleranceJoules = std::min(
+        deepTimeMantleStoredEnergyRelativeTolerance * storedMantleEnergyScaleJoules, independentMantleFluxDriverJoules);
+    const double crustAndVolatileRoundingToleranceJoules =
+        crustAndVolatileStoredEnergyRelativeTolerance * storedCrustAndVolatileScaleJoules;
+    const double stepExchangeToleranceJoules = stepEnergyExchangeRelativeTolerance * stepEnergyExchangeScaleJoules;
+    const double energyToleranceJoules =
+        std::max(minimumAbsoluteEnergyToleranceJoules,
+                 mantleRoundingToleranceJoules + crustAndVolatileRoundingToleranceJoules + stepExchangeToleranceJoules);
     if (energyResidualJoules > energyToleranceJoules) {
         return std::unexpected(std::format(
-            "Energy conservation violated: residual {:.6e} J (tolerance {:.6e} J, stored scale {:.6e} J, "
+            "Energy conservation violated: residual {:.6e} J (tolerance {:.6e} J, mantle scale {:.6e} J, "
             "step exchange {:.6e} J)",
-            energyResidualJoules, energyToleranceJoules, storedEnergyScaleJoules, stepEnergyExchangeScaleJoules));
+            energyResidualJoules, energyToleranceJoules, storedMantleEnergyScaleJoules, stepEnergyExchangeScaleJoules));
     }
     return {};
 }

@@ -35,8 +35,13 @@ void accumulatePlanetColumnBalanceChunks(const PlanetColumns& columns, std::size
                 world::accumulate(accumulator.felsicMass, columns.felsicMassKilograms[columnIndex]);
                 world::accumulate(accumulator.surfaceIronMass, columns.surfaceIronMassKilograms[columnIndex]);
                 const double solidAngle = solidAngles[columnIndex];
-                world::accumulate(accumulator.waterMass, columns.waterMassKilograms[columnIndex]);
-                world::accumulate(accumulator.surfaceIceMass, columns.surfaceIceMassKilograms[columnIndex]);
+                const double columnWaterMass = columns.waterMassKilograms[columnIndex];
+                const double columnIceMass = columns.surfaceIceMassKilograms[columnIndex];
+                world::accumulate(accumulator.waterMass, columnWaterMass);
+                world::accumulate(accumulator.surfaceIceMass, columnIceMass);
+                if (!(columnWaterMass > 0.0) && columnIceMass > 0.0) {
+                    world::accumulate(accumulator.continentalIceMass, columnIceMass);
+                }
                 world::accumulate(accumulator.spatialCrustCarbonateMass,
                                   columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]);
                 world::accumulate(accumulator.spatialVegetationCarbonMass,
@@ -66,12 +71,13 @@ void accumulatePlanetColumnBalanceChunks(const PlanetColumns& columns, std::size
 
 } // namespace
 
-PlanetColumnBalance computePlanetColumnBalance(const PlanetColumns& columns, core::WorkQueue* workQueue) noexcept {
+PlanetColumnBalance computePlanetColumnBalance(const PlanetColumns& columns, core::WorkQueue* workQueue) {
     const std::uint32_t cellCount = columns.columnCount();
     if (cellCount == 0U) {
         PlanetColumnBalance balance{};
         balance.coreMassKilograms = columns.core.massKilograms;
         balance.coreInternalEnergyJoules = columns.core.internalEnergyJoules;
+        balance.coreInternalEnergyCompensationJoules = columns.core.internalEnergyCompensationJoules;
         balance.cumulativeRadiatedEnergyJoules = columns.cumulativeRadiatedEnergyJoules;
         balance.cumulativeRadiatedEnergyCompensationJoules = columns.cumulativeRadiatedEnergyCompensationJoules;
         balance.cumulativeSolarInputEnergyJoules = columns.cumulativeSolarInputEnergyJoules;

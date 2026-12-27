@@ -13,6 +13,7 @@ struct PlanetColumnBalance {
     double felsicMassKilograms = 0.0;
     double waterMassKilograms = 0.0;
     double surfaceIceMassKilograms = 0.0;
+    double continentalIceMassKilograms = 0.0;
     double seaIceAreaFraction = 0.0;
     double atmosphereGasMassKilograms = 0.0;
     double atmosphericOxygenMassKilograms = 0.0;
@@ -40,8 +41,11 @@ struct PlanetColumnBalance {
     double totalMassKilograms = 0.0;
 
     double coreInternalEnergyJoules = 0.0;
+    double coreInternalEnergyCompensationJoules = 0.0;
     double mantleInternalEnergyJoules = 0.0;
+    double mantleInternalEnergyCompensationJoules = 0.0;
     double crustInternalEnergyJoules = 0.0;
+    double crustInternalEnergyCompensationJoules = 0.0;
     double volatileAndAtmosphereInternalEnergyJoules = 0.0;
     double cumulativeEscapedAtmosphericEnergyJoules = 0.0;
     double totalInternalEnergyJoules = 0.0;

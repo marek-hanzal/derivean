@@ -1,4 +1,4 @@
-// Cohesive deterministic global surface column summary pass (261 lines): accumulates compensated mass, energy,
+// Cohesive deterministic global surface column summary pass (263 lines): accumulates compensated mass, energy,
 // temperature, weathering, and snow-aware bare Bond albedo totals with exact 1T == NT parity.
 #include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
 
@@ -185,7 +185,9 @@ GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(const planetColumns::Pl
                         .mantleMass = columns.mantleMassKilograms[columnIndex],
                         .mantleEnergy = columns.mantleInternalEnergyJoules[columnIndex],
                         .basaltMass = basaltMass,
-                        .spatialWaterMass = columns.waterMassKilograms[columnIndex],
+                        .spatialWaterMass = columns.waterMassKilograms[columnIndex] > 0.0
+                                                ? columns.waterMassKilograms[columnIndex]
+                                                : std::max(0.0, columns.surfaceIceMassKilograms[columnIndex]),
                         .spatialIceMass = columns.surfaceIceMassKilograms[columnIndex],
                         .spatialVegetationCarbonMass = vegetationCarbonMass,
                         .crustEnergy = columns.crustInternalEnergyJoules[columnIndex],

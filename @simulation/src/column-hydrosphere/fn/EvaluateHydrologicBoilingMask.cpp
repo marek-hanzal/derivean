@@ -1,3 +1,5 @@
+// Cohesive column boiling-mask and localized flash-vaporization pass (267 lines): evaluates pressure-dependent
+// IAPWS-95 boiling/sublimation mask and transfers local vaporization and stranded sea-ice fusion latent heat.
 #include "column-hydrosphere/fn/EvaluateHydrologicBoilingMask.hpp"
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
@@ -15,6 +17,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <span>
+#include <vector>
 
 namespace derivean::simulation::columnHydrosphere::detail {
 
@@ -59,10 +63,10 @@ double computeEffectiveLocalBoilingThresholdKelvin(const planetColumns::PlanetCo
 namespace {
 
 void vaporizeEntireInventoryIntoSuperheatedAtmosphere(planetColumns::PlanetColumns& columns,
+                                                      std::span<const double> boiledColumnWaterMassKilograms,
+                                                      std::span<const double> boiledColumnIceMassKilograms,
                                                       double totalBoiledSpatialMassKilograms,
-                                                      double drainedBufferMassKilograms,
-                                                      double previousTotalIceMassKilograms,
-                                                      core::WorkQueue* workQueue) {
+                                                      double drainedBufferMassKilograms, core::WorkQueue* workQueue) {
     const double totalVaporizedMass = totalBoiledSpatialMassKilograms + drainedBufferMassKilograms;
     if (!(totalVaporizedMass > 0.0)) {
         return;
@@ -71,17 +75,40 @@ void vaporizeEntireInventoryIntoSuperheatedAtmosphere(planetColumns::PlanetColum
     atmosphere.condensedSurfaceWaterMassKilograms = 0.0;
     atmosphere.atmosphericWaterVaporMassKilograms += totalVaporizedMass;
 
-    const auto surfaceSummary = columnAtmosphere::summarizeGlobalSurfaceColumns(columns, workQueue);
-    const double meanSurfaceTemperature = std::max(surfaceSummary.meanSurfaceTemperatureKelvin, 10.0);
-    const double latentHeatJoulesPerKilogram =
-        columnAtmosphere::computeWaterLatentHeatOfVaporizationJoulesPerKilogram(meanSurfaceTemperature);
-    const double requiredVaporizationEnthalpyJoules =
-        totalVaporizedMass * latentHeatJoulesPerKilogram +
-        std::max(0.0, previousTotalIceMassKilograms) * waterLatentHeatOfFusionJoulesPerKilogram;
-    if (requiredVaporizationEnthalpyJoules > 1.0) {
-        const double transferredFromCrust =
-            columnAtmosphere::transferGlobalCrustThermalEnergy(columns, -requiredVaporizationEnthalpyJoules, workQueue);
-        atmosphere.volatileAndAtmosphereInternalEnergyJoules -= transferredFromCrust;
+    const std::uint32_t cellCount = columns.columnCount();
+    if (boiledColumnWaterMassKilograms.size() == cellCount && boiledColumnIceMassKilograms.size() == cellCount) {
+        std::vector<double> localCoolingJoules(cellCount, 0.0);
+        double requestedLocalCooling = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double waterMass = std::max(0.0, boiledColumnWaterMassKilograms[cellIndex]);
+            const double iceMass = std::max(0.0, boiledColumnIceMassKilograms[cellIndex]);
+            if (waterMass > 0.0 || iceMass > 0.0) {
+                const double localLatentHeat = columnAtmosphere::computeWaterLatentHeatOfVaporizationJoulesPerKilogram(
+                    std::max(columns.surfaceTemperatureKelvin[cellIndex], 10.0));
+                const double columnEnthalpy =
+                    waterMass * localLatentHeat + iceMass * waterLatentHeatOfFusionJoulesPerKilogram;
+                localCoolingJoules[cellIndex] = -columnEnthalpy;
+                requestedLocalCooling += columnEnthalpy;
+            }
+        }
+        if (requestedLocalCooling > 1.0) {
+            const double actualLocalTransfer =
+                columnAtmosphere::transferLocalColumnCrustThermalEnergy(columns, localCoolingJoules, workQueue);
+            atmosphere.volatileAndAtmosphereInternalEnergyJoules -= actualLocalTransfer;
+        }
+    }
+
+    if (drainedBufferMassKilograms > 0.0) {
+        const auto surfaceSummary = columnAtmosphere::summarizeGlobalSurfaceColumns(columns, workQueue);
+        const double meanSurfaceTemperature = std::max(surfaceSummary.meanSurfaceTemperatureKelvin, 10.0);
+        const double latentHeatJoulesPerKilogram =
+            columnAtmosphere::computeWaterLatentHeatOfVaporizationJoulesPerKilogram(meanSurfaceTemperature);
+        const double bufferEnthalpyJoules = drainedBufferMassKilograms * latentHeatJoulesPerKilogram;
+        if (bufferEnthalpyJoules > 1.0) {
+            const double transferredFromCrust =
+                columnAtmosphere::transferGlobalCrustThermalEnergy(columns, -bufferEnthalpyJoules, workQueue);
+            atmosphere.volatileAndAtmosphereInternalEnergyJoules -= transferredFromCrust;
+        }
     }
     const double gravity = std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.1);
     const auto refreshedSurface = columnAtmosphere::summarizeGlobalSurfaceColumns(columns, workQueue);
@@ -113,7 +140,12 @@ struct BoilingClassificationScan {
         const bool locallySuperheated = columns.parameters.enableAtmosphere && boilingThresholdKelvin > 0.0 &&
                                         columns.surfaceTemperatureKelvin[cellIndex] > boilingThresholdKelvin;
         if (moltenOrSupercritical || locallySuperheated) {
-            const double boiledMass = std::max(0.0, routedColumnWaterMassInOut[cellIndex]);
+            const double liquidOrMarineMass = std::max(0.0, routedColumnWaterMassInOut[cellIndex]);
+            const double groundedIceMass =
+                (!(columns.waterMassKilograms[cellIndex] > 0.0) && cellIndex < columns.surfaceIceMassKilograms.size())
+                    ? std::max(0.0, columns.surfaceIceMassKilograms[cellIndex])
+                    : 0.0;
+            const double boiledMass = liquidOrMarineMass + groundedIceMass;
             if (boiledMass > 0.0) {
                 world::accumulate(boiledMassSum, boiledMass);
                 routedColumnWaterMassInOut[cellIndex] = 0.0;
@@ -160,13 +192,21 @@ HydrologicBoilingEvaluation evaluateHydrologicBoilingMask(planetColumns::PlanetC
         }
         if (scan.allMoltenOrSupercritical) {
             if (scan.totalBoiledMassKilograms > 0.0 || drainedBufferMass > 0.0) {
-                const double previousTotalIceMass = sumSpatialSurfaceIceMassKilograms(columns, workQueue);
+                std::vector<double> boiledColumnWater(cellCount, 0.0);
+                std::vector<double> boiledColumnIce(cellCount, 0.0);
+                for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                    const double marineWater = std::max(0.0, columns.waterMassKilograms[cellIndex]);
+                    const double columnIce = std::max(0.0, columns.surfaceIceMassKilograms[cellIndex]);
+                    boiledColumnWater[cellIndex] = marineWater > 0.0 ? marineWater : columnIce;
+                    boiledColumnIce[cellIndex] = columnIce;
+                }
                 std::fill(columns.waterMassKilograms.begin(), columns.waterMassKilograms.end(), 0.0);
                 std::fill(columns.surfaceIceMassKilograms.begin(), columns.surfaceIceMassKilograms.end(), 0.0);
                 std::fill(columns.surfaceIceFraction.begin(), columns.surfaceIceFraction.end(), 0.0);
                 routedColumnWaterMassOut.assign(cellCount, 0.0);
-                vaporizeEntireInventoryIntoSuperheatedAtmosphere(columns, scan.totalBoiledMassKilograms,
-                                                                 drainedBufferMass, previousTotalIceMass, workQueue);
+                vaporizeEntireInventoryIntoSuperheatedAtmosphere(columns, boiledColumnWater, boiledColumnIce,
+                                                                 scan.totalBoiledMassKilograms, drainedBufferMass,
+                                                                 workQueue);
                 evaluation.boiledWaterMassKilograms = scan.totalBoiledMassKilograms;
                 evaluation.drainedBufferMassKilograms = drainedBufferMass;
                 evaluation.boiledEntireInventoryToVapor = true;
@@ -178,7 +218,7 @@ HydrologicBoilingEvaluation evaluateHydrologicBoilingMask(planetColumns::PlanetC
         equilibratedVaporMass = columnAtmosphere::closeSurfaceWaterVaporEquilibrium(columns, workQueue);
         drainedBufferMass = std::max(0.0, columns.atmosphere.condensedSurfaceWaterMassKilograms);
         routedColumnWaterMassOut.assign(columns.waterMassKilograms.begin(), columns.waterMassKilograms.end());
-        const double remainingSpatialWater = sumSpatialSurfaceWaterMassKilograms(columns, workQueue);
+        const double remainingSpatialWater = sumTotalSpatialSurfaceWaterEquivalentMassKilograms(columns, workQueue);
         if (!(remainingSpatialWater > 0.0) && !(drainedBufferMass > 0.0)) {
             evaluation.boiledWaterMassKilograms = equilibratedVaporMass;
             evaluation.boiledEntireInventoryToVapor = true;
@@ -191,6 +231,28 @@ HydrologicBoilingEvaluation evaluateHydrologicBoilingMask(planetColumns::PlanetC
         if (scan.subBoilingColumnCount == 0U || !(scan.totalSubBoilingAreaSquareMeters > 0.0)) {
             routedColumnWaterMassOut.assign(columns.waterMassKilograms.begin(), columns.waterMassKilograms.end());
             scan = classifyBoilingColumns(columns, 0.0, routedColumnWaterMassOut, subBoilingMaskOut);
+        }
+    }
+
+    // Local flash-boiling of grounded continental ice on locally molten/superheated columns: convert grounded ice
+    // into routedColumnWaterMass / condensate and exchange exact local fusion latent heat with those boiling columns.
+    if (scan.subBoilingColumnCount > 0U && scan.totalBoiledMassKilograms > 0.0) {
+        std::vector<double> localMeltCoolingJoules(cellCount, 0.0);
+        bool anyGroundedIceFlashed = false;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            if (subBoilingMaskOut[cellIndex] == 0U && !(columns.waterMassKilograms[cellIndex] > 0.0) &&
+                columns.surfaceIceMassKilograms[cellIndex] > 0.0) {
+                const double meltedIceMass = columns.surfaceIceMassKilograms[cellIndex];
+                columns.surfaceIceMassKilograms[cellIndex] = 0.0;
+                columns.surfaceIceFraction[cellIndex] = 0.0;
+                localMeltCoolingJoules[cellIndex] = -meltedIceMass * waterLatentHeatOfFusionJoulesPerKilogram;
+                anyGroundedIceFlashed = true;
+            }
+        }
+        if (anyGroundedIceFlashed && columns.parameters.enableAtmosphere) {
+            const double actualTransfer =
+                columnAtmosphere::transferLocalColumnCrustThermalEnergy(columns, localMeltCoolingJoules, workQueue);
+            columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules -= actualTransfer;
         }
     }
 

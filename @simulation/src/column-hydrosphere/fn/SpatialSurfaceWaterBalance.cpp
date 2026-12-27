@@ -80,11 +80,64 @@ double sumSpatialSurfaceIceMassKilograms(const planetColumns::PlanetColumns& col
     return sumPositiveColumnMassParallel(columns.surfaceIceMassKilograms, workQueue);
 }
 
-void reconstructUnloadedBedrockElevations(const planetColumns::PlanetColumns& columns,
-                                          std::vector<double>& unloadedBedrockElevationsOut,
-                                          core::WorkQueue* workQueue) {
+double sumSpatialContinentalIceMassKilograms(const planetColumns::PlanetColumns& columns, core::WorkQueue* workQueue) {
+    const std::size_t cellCount = columns.columnCount();
+    if (cellCount == 0U || columns.waterMassKilograms.size() != cellCount ||
+        columns.surfaceIceMassKilograms.size() != cellCount) {
+        return 0.0;
+    }
+    const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
+    planetColumns::DeterministicChunkBuffer<double> chunkSumsBuffer(chunkCount, 0.0);
+    double* chunkSums = chunkSumsBuffer.data();
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, chunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            world::CompensatedSum localSum{};
+            for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
+                if (!(columns.waterMassKilograms[columnIndex] > 0.0) &&
+                    columns.surfaceIceMassKilograms[columnIndex] > 0.0) {
+                    world::accumulate(localSum, columns.surfaceIceMassKilograms[columnIndex]);
+                }
+            }
+            chunkSums[chunkIndex] = world::combined(localSum);
+        });
+    return planetColumns::sumDeterministicChunkTotals(chunkSumsBuffer.span());
+}
+
+double sumTotalSpatialSurfaceWaterEquivalentMassKilograms(const planetColumns::PlanetColumns& columns,
+                                                          core::WorkQueue* workQueue) {
+    const std::size_t cellCount = columns.columnCount();
+    if (cellCount == 0U || columns.waterMassKilograms.size() != cellCount) {
+        return 0.0;
+    }
+    const bool hasIce = columns.surfaceIceMassKilograms.size() == cellCount;
+    const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
+    planetColumns::DeterministicChunkBuffer<double> chunkSumsBuffer(chunkCount, 0.0);
+    double* chunkSums = chunkSumsBuffer.data();
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, chunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            world::CompensatedSum localSum{};
+            for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
+                const double waterMass = columns.waterMassKilograms[columnIndex];
+                if (waterMass > 0.0) {
+                    world::accumulate(localSum, waterMass);
+                } else if (hasIce && columns.surfaceIceMassKilograms[columnIndex] > 0.0) {
+                    world::accumulate(localSum, columns.surfaceIceMassKilograms[columnIndex]);
+                }
+            }
+            chunkSums[chunkIndex] = world::combined(localSum);
+        });
+    return planetColumns::sumDeterministicChunkTotals(chunkSumsBuffer.span());
+}
+
+void buildBasinRoutingBedrockElevations(const planetColumns::PlanetColumns& columns,
+                                        std::vector<double>& routingBedrockElevationsOut,
+                                        bool applyCoupledWaterLoadIsostasy, core::WorkQueue* workQueue) {
     if (!columns.grid || columns.columnCount() == 0U) {
-        unloadedBedrockElevationsOut.clear();
+        routingBedrockElevationsOut.clear();
         return;
     }
     const auto& grid = *columns.grid;
@@ -92,18 +145,35 @@ void reconstructUnloadedBedrockElevations(const planetColumns::PlanetColumns& co
     constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
     constexpr double waterLoadFactor = waterDensity / planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
 
-    unloadedBedrockElevationsOut.assign(cellCount, 0.0);
-    double* unloadedBedrockElevationData = unloadedBedrockElevationsOut.data();
+    routingBedrockElevationsOut.assign(cellCount, 0.0);
+    double* routingBedrockElevationData = routingBedrockElevationsOut.data();
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
                 const double area = std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
-                const double currentWaterDepth = columns.waterMassKilograms[columnIndex] / (area * waterDensity);
-                unloadedBedrockElevationData[columnIndex] =
-                    columns.elevationMeters[columnIndex] + waterLoadFactor * currentWaterDepth;
+                const double waterMass = columns.waterMassKilograms[columnIndex];
+                if (waterMass > 0.0) {
+                    const double currentWaterDepth = waterMass / (area * waterDensity);
+                    routingBedrockElevationData[columnIndex] =
+                        columns.elevationMeters[columnIndex] +
+                        (applyCoupledWaterLoadIsostasy ? (waterLoadFactor * currentWaterDepth) : 0.0);
+                } else {
+                    // Archimedes flotation surface for grounded continental ice sheets: liquid water cannot invade a
+                    // GIA-depressed subglacial basin until sea level exceeds z_bed + m_ice / (A * rho_w).
+                    const double groundedIceDraftMeters =
+                        std::max(0.0, columns.surfaceIceMassKilograms[columnIndex]) / (area * waterDensity);
+                    routingBedrockElevationData[columnIndex] =
+                        columns.elevationMeters[columnIndex] + groundedIceDraftMeters;
+                }
             }
         });
+}
+
+void reconstructUnloadedBedrockElevations(const planetColumns::PlanetColumns& columns,
+                                          std::vector<double>& unloadedBedrockElevationsOut,
+                                          core::WorkQueue* workQueue) {
+    buildBasinRoutingBedrockElevations(columns, unloadedBedrockElevationsOut, true, workQueue);
 }
 
 double computeWaterBoilingPointKelvin(double surfacePressurePascals) noexcept {

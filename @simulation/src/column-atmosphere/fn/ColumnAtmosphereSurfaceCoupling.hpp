@@ -6,6 +6,7 @@
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <cstddef>
+#include <span>
 
 namespace derivean::simulation::columnAtmosphere {
 
@@ -21,6 +22,13 @@ double transferGlobalCrustBasaltMass(planetColumns::PlanetColumns& columns, doub
                                      double totalSolidAngle, double totalBasaltMassKilograms,
                                      core::WorkQueue* workQueue);
 
+// Conservatively deposits or withdraws per-column basalt mass [kg] weighted by columnWeights (positive = silicate rain
+// onto cooler sub-saturation columns; negative = silicate vaporization strictly from hot/molten basalt columns).
+// Optionally records the exact signed per-column basalt delta [kg] for localized enthalpy coupling.
+double transferWeightedCrustBasaltMass(planetColumns::PlanetColumns& columns, double signedBasaltMassDeltaKilograms,
+                                       std::span<const double> columnWeights, core::WorkQueue* workQueue = nullptr,
+                                       std::vector<double>* appliedMassDeltaPerColumnOut = nullptr);
+
 void refreshColumnCrustTemperatureAfterEnergyTransfer(planetColumns::PlanetColumns& columns, std::size_t columnIndex,
                                                       double previousCrustTemperatureKelvin) noexcept;
 
@@ -32,6 +40,18 @@ void refreshColumnCrustTemperatureAfterEnergyTransfer(planetColumns::PlanetColum
 // strictly proportional to each column's effective crust heat capacity with exact CMB-floor water-filling clamping.
 double transferGlobalCrustThermalEnergy(planetColumns::PlanetColumns& columns, double signedEnergyIntoCrustJoules,
                                         core::WorkQueue* workQueue = nullptr);
+
+// Conservatively transfers signed thermal/latent energy [J] strictly across columns with positive weight in
+// columnWeights (zero-weight columns remain bitwise untouched) with exact CMB-floor water-filling clamping.
+double transferWeightedCrustThermalEnergy(planetColumns::PlanetColumns& columns, double signedEnergyIntoCrustJoules,
+                                          std::span<const double> columnWeights, core::WorkQueue* workQueue = nullptr);
+
+// Conservatively transfers per-column signed thermal/latent energy [J] strictly locally into each column (zero-delta
+// columns remain bitwise untouched; negative deltas clamp at each column's own CMB internal-energy floor without
+// drawing from other columns). Returns the exact compensated total applied signed energy [J].
+double transferLocalColumnCrustThermalEnergy(planetColumns::PlanetColumns& columns,
+                                             std::span<const double> desiredEnergyIntoColumnJoules,
+                                             core::WorkQueue* workQueue = nullptr);
 
 void refreshColumnMantleTemperatureAfterEnergyTransfer(planetColumns::PlanetColumns& columns,
                                                        std::size_t columnIndex) noexcept;

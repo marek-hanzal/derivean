@@ -96,6 +96,18 @@ inline constexpr double seaIceMinimumLeadConductionThicknessMeters =
 // h_0 = 1.0 m governing open-lead concentration growth dA/dt = (f(0) / h_0) * (A_eq - A) and melt concentration decay.
 inline constexpr double seaIceCoverConsolidationThicknessMeters = 1.0;
 
+// Grounded continental ice-sheet Vialov (1958) / Cuffey & Paterson (2010 Ch. 8 & Table 3.4) Shallow Ice Approximation
+// parameters: basal yield shear stress tau_0 = 100 kPa, cold polar ice Glen flow factor A_Glen(-20 C) = 1.0e-25 Pa^-3/s
+// (n = 3), characteristic continental sheet half-width L_ice = clamp(0.08 * R_planet, 100 km, 800 km) -> ~2-3.5 km
+// equilibrium ice sheets on Earth (Greenland/Antarctica/Laurentide) with conserved eustasy and GIA bedrock loading.
+inline constexpr double continentalIceBasalYieldShearStressPascals = 100'000.0;
+inline constexpr double continentalIceGlenFlowRatePerPascalCubedSecond = 1.0e-25;
+inline constexpr double continentalIceHalfWidthPlanetRadiusFraction = 0.08;
+inline constexpr double continentalIceMinimumHalfWidthMeters = 100'000.0;
+inline constexpr double continentalIceMaximumHalfWidthMeters = 800'000.0;
+inline constexpr double continentalIceCoverScaleThicknessMeters = 400.0;
+inline constexpr double continentalIceMinimumCreepRetreatRateMetersPerSecond = 0.01 / chronology::secondsPerJulianYear;
+
 // Deterministic sentinel indices for depression merge-tree topology.
 inline constexpr std::uint32_t invalidDepressionNodeIndex = std::numeric_limits<std::uint32_t>::max();
 inline constexpr std::uint32_t invalidHydrologicCellIndex = std::numeric_limits<std::uint32_t>::max();

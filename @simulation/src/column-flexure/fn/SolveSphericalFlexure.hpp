@@ -26,6 +26,7 @@ namespace derivean::simulation::columnFlexure {
     std::vector<double>& downwardDeflectionMeters, SphericalFlexureWorkspace& workspace,
     std::uint32_t maximumIterations = maximumFlexureSolverIterations,
     double relativeTolerance = flexureSolverRelativeTolerance, core::WorkQueue* workQueue = nullptr,
-    bool warmStartFromDeflection = false, std::span<const double> membraneStiffnessNewtonsPerCubicMeter = {});
+    bool warmStartFromDeflection = false, std::span<const double> membraneStiffnessNewtonsPerCubicMeter = {},
+    std::span<const double> perColumnFoundationStiffnessNewtonsPerCubicMeter = {});
 
 } // namespace derivean::simulation::columnFlexure

@@ -205,8 +205,9 @@ ImplicitTwoNodeResult solveImplicitTwoNodeFixedMobility(double initialMantleEner
     const double mantleToCrustEnergy = (finalCrustEnergy - initialCrustEnergyJoules) -
                                        parameters.crustRadiogenicEnergyJoules - solarEnergyJoules -
                                        lateralHeatEnergyJoules + emittedEnergy;
-    const double finalMantleEnergy =
-        initialMantleEnergyJoules + parameters.mantleRadiogenicEnergyJoules + coreHeatExtracted - mantleToCrustEnergy;
+    const double netMantleEnergyDelta =
+        parameters.mantleRadiogenicEnergyJoules + coreHeatExtracted - mantleToCrustEnergy;
+    const double finalMantleEnergy = initialMantleEnergyJoules + netMantleEnergyDelta;
     const auto finalCrustState =
         crustMass > 0.0 ? planetColumns::invertCrustSpecificEnthalpyWithProperties(finalCrustEnergy / crustMass, phase)
                         : planetColumns::CrustThermalState{crustTemperature, 0.0};

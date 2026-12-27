@@ -25,27 +25,8 @@ struct CarbonateDepositionWeights {
     double biogenicFraction = 0.0;
 };
 
-struct LargestCarbonateAnchor {
-    std::size_t cellIndex = 0U;
-    double largestMassKilograms = -1.0;
-};
-
-[[nodiscard]] inline LargestCarbonateAnchor findLargestCarbonateAnchor(
-    const planetColumns::PlanetColumns& columns) noexcept {
-    LargestCarbonateAnchor anchor{};
-    const std::size_t cellCount = columns.columnCount();
-    for (std::size_t index = 0U; index < cellCount; ++index) {
-        if (columns.crustCarbonateCarbonDioxideMassKilograms[index] > anchor.largestMassKilograms) {
-            anchor.largestMassKilograms = columns.crustCarbonateCarbonDioxideMassKilograms[index];
-            anchor.cellIndex = index;
-        }
-    }
-    return anchor;
-}
-
 [[nodiscard]] inline double sumSpatialCarbonateDeterministic(const planetColumns::PlanetColumns& columns,
-                                                             std::size_t chunkSize,
-                                                             core::WorkQueue* workQueue) noexcept {
+                                                             std::size_t chunkSize, core::WorkQueue* workQueue) {
     const std::size_t cellCount = columns.columnCount();
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
     planetColumns::DeterministicChunkBuffer<double> chunkSums(chunkCount, 0.0);
@@ -129,28 +110,46 @@ struct LargestCarbonateAnchor {
     };
 }
 
+// Multi-tier physical carbonate withdrawal weighting:
+//  - Subduction (preferSubduction): Tier 0 strictly drains active subducting columns (slabPullLoad > 0 or
+//    slabPullForce > 0); Tier 1 drains wet oceanic crust if subducting columns are exhausted; Tier 2 falls back to any
+//    remaining carbonate reservoir.
+//  - Thermal decarbonation (preferThermal): Tier 0 drains hot/molten columns (> 773 K or molten); Tier 1+ falls back.
+//  - Neutral: uniform proportional withdrawal across all carbonate-bearing columns.
 [[nodiscard]] inline double evaluateCarbonateWithdrawalWeight(const planetColumns::PlanetColumns& columns,
-                                                              std::size_t index, bool usePreference,
-                                                              bool preferSubduction) noexcept {
+                                                              std::size_t index, int tier, bool preferSubduction,
+                                                              bool preferThermal) noexcept {
     const double available = columns.crustCarbonateCarbonDioxideMassKilograms[index];
     if (!(available > 0.0)) {
         return 0.0;
     }
-    if (!usePreference) {
+    if (tier >= 2 || (!preferSubduction && !preferThermal)) {
         return available;
     }
     if (preferSubduction) {
-        const double slab = columns.slabPullLoadKilogramsPerSquareMeter[index] > 0.0
-                                ? (1.0 + columns.slabPullLoadKilogramsPerSquareMeter[index] / 5.0e5)
-                                : 0.0;
-        const double oceanic =
-            (columns.waterMassKilograms[index] > 0.0 && columns.felsicThicknessMeters[index] < 12'000.0) ? 1.0 : 0.05;
-        return available * oceanic * (0.25 + 2.0 * std::clamp(columns.brittleDamage[index], 0.0, 1.0) + slab);
+        const double slabLoad = std::max(0.0, columns.slabPullLoadKilogramsPerSquareMeter[index]);
+        const double slabForce = std::max(0.0, columns.slabPullForceNewtonsPerMeter[index]);
+        if (tier == 0) {
+            if (!(slabLoad > 0.0) && !(slabForce > 0.0)) {
+                return 0.0;
+            }
+            return available * (1.0 + slabLoad / 5.0e5 + slabForce / 1.0e12);
+        }
+        const bool isOceanicCrust =
+            columns.waterMassKilograms[index] > 0.0 && columns.felsicThicknessMeters[index] < 12'000.0;
+        if (!isOceanicCrust) {
+            return 0.0;
+        }
+        return available * (0.25 + 2.0 * std::clamp(columns.brittleDamage[index], 0.0, 1.0));
     }
-    const double peakTemperature =
-        std::max(columns.surfaceTemperatureKelvin[index], columns.crustTemperatureKelvin[index]);
-    return available * (0.01 + math::evaluateSmoothStep(773.0, 1200.0, peakTemperature) +
-                        2.0 * columns.surfaceLiquidFraction[index]);
+    if (tier == 0) {
+        const double peakTemperature =
+            std::max(columns.surfaceTemperatureKelvin[index], columns.crustTemperatureKelvin[index]);
+        const double thermalWeight =
+            math::evaluateSmoothStep(773.0, 1200.0, peakTemperature) + 2.0 * columns.surfaceLiquidFraction[index];
+        return thermalWeight > 0.0 ? (available * thermalWeight) : 0.0;
+    }
+    return available;
 }
 
 } // namespace derivean::simulation::columnAtmosphere::detail

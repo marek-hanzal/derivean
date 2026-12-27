@@ -124,4 +124,21 @@ inline constexpr double metamorphicDecarbonationHeatFluxExponent = 0.25;
 inline constexpr double maximumMetamorphicDecarbonationHeatFluxScale = 2.5;
 inline constexpr double referenceTectonicTurnoverHalfSaturationKilogramsPerYear = 2.0e11;
 
+// Deep-mantle subduction regassing of H2O and N2 carried in hydrated altered oceanic crust, serpentinized lithospheric
+// mantle, and ammonium-bearing seafloor clays/metasediments past arc dehydration (Rupke et al. 2004, EPSL 223:17-34;
+// Hirschmann 2006, AREPS 34:629-653; van Keken et al. 2011, JGR 116:B01401; Busigny, Cartigny & Philippot 2011, GCA
+// 75:7502-7521; Johnson & Goldblatt 2015, ESR 148:150-173; docs/credits.md):
+//  - H2O: 0.15 wt% net past-arc deep-mantle return per kg modern cold hydrated basalt (~0.9-1.2e11 kg/yr, matching
+//         steady-state MORB/hotspot H2O outgassing), attenuated exponentially for hotter Archean mantle temperatures
+//         (T_m > 1600 K, e-folding scale 120 K; Rupke et al. 2004 Fig. 8 antigorite dehydration).
+//  - N2:  2.5 ppm net past-arc deep-mantle return per kg modern cold hydrated basalt (~1.5e8 kg/yr at 0.79 bar N2,
+//         matching modern MORB N2 outgassing), attenuated by the same thermal slab devolatilization factor and scaled
+//         by a Michaelis-Menten partial-pressure factor around modern reference nitrogen partial pressure (79 kPa).
+inline constexpr double subductedBasaltDeepMantleWaterMassFraction = 0.0015;
+inline constexpr double subductedBasaltDeepMantleNitrogenMassFraction = 2.5e-6;
+inline constexpr double slabDehydrationReferenceMantleTemperatureKelvin = 1600.0;
+inline constexpr double slabDehydrationTemperatureScaleKelvin = 120.0;
+inline constexpr double nitrogenSubductionReferencePartialPressurePascals = 79'000.0;
+inline constexpr double maximumStepSubductionSurfaceWaterDrawdownFraction = 0.90;
+
 } // namespace derivean::simulation::columnAtmosphere

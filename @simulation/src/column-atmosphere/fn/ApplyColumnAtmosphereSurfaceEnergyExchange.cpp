@@ -1,3 +1,5 @@
+// Cohesive surface crust-atmosphere thermal energy exchange helpers (278 lines): owns uniform global, arbitrary
+// weighted localized, and exact per-column crust thermal energy transfer with strict positivity and 1T == NT parity.
 #include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
@@ -59,10 +61,9 @@ double applyGlobalCrustEnergyDeltas(planetColumns::PlanetColumns& columns, std::
     return planetColumns::sumDeterministicChunkTotals(std::span<const double>(chunkScratch, chunkCount));
 }
 
-} // namespace
-
-double transferGlobalCrustThermalEnergy(planetColumns::PlanetColumns& columns, double signedEnergyIntoCrustJoules,
-                                        core::WorkQueue* workQueue) {
+template <typename EvaluateColumnWeight>
+double transferCrustThermalEnergyWithWeights(planetColumns::PlanetColumns& columns, double signedEnergyIntoCrustJoules,
+                                             core::WorkQueue* workQueue, EvaluateColumnWeight&& evaluateColumnWeight) {
     if (!std::isfinite(signedEnergyIntoCrustJoules) || std::abs(signedEnergyIntoCrustJoules) <= 0.0) {
         return 0.0;
     }
@@ -76,21 +77,21 @@ double transferGlobalCrustThermalEnergy(planetColumns::PlanetColumns& columns, d
     double* chunkScratch = chunkScratchBuffer.data();
 
     if (signedEnergyIntoCrustJoules > 0.0) {
-        const double totalHeatCapacity = sumDeterministicColumnValues(
+        const double totalWeight = sumDeterministicColumnValues(
             cellCount, chunkSize, chunkScratch, chunkCount, workQueue, [&](std::size_t columnIndex) noexcept {
-                return computeColumnCrustThermalCapacity(columns, columnIndex).heatCapacityJoulesPerKelvin;
+                const double rawWeight = evaluateColumnWeight(columnIndex);
+                return (std::isfinite(rawWeight) && rawWeight > 0.0) ? rawWeight : 0.0;
             });
-        if (!(totalHeatCapacity > 0.0)) {
+        if (!(totalWeight > 0.0)) {
             return 0.0;
         }
-        return applyGlobalCrustEnergyDeltas(
-            columns, chunkSize, chunkScratch, chunkCount, workQueue, [&](std::size_t columnIndex) noexcept {
-                const double columnHeatCapacity =
-                    computeColumnCrustThermalCapacity(columns, columnIndex).heatCapacityJoulesPerKelvin;
-                return columnHeatCapacity > 0.0
-                           ? (signedEnergyIntoCrustJoules * (columnHeatCapacity / totalHeatCapacity))
-                           : 0.0;
-            });
+        return applyGlobalCrustEnergyDeltas(columns, chunkSize, chunkScratch, chunkCount, workQueue,
+                                            [&](std::size_t columnIndex) noexcept {
+                                                const double rawWeight = evaluateColumnWeight(columnIndex);
+                                                return (std::isfinite(rawWeight) && rawWeight > 0.0)
+                                                           ? (signedEnergyIntoCrustJoules * (rawWeight / totalWeight))
+                                                           : 0.0;
+                                            });
     }
 
     const double requestedWithdrawal = -signedEnergyIntoCrustJoules;
@@ -100,53 +101,65 @@ double transferGlobalCrustThermalEnergy(planetColumns::PlanetColumns& columns, d
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            world::CompensatedSum activeCapacitySum{};
+            world::CompensatedSum activeWeightSum{};
             world::CompensatedSum availableEnergySum{};
             double minimumRatio = std::numeric_limits<double>::infinity();
             for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
+                const double rawWeight = evaluateColumnWeight(columnIndex);
+                if (!std::isfinite(rawWeight) || !(rawWeight > 0.0)) {
+                    continue;
+                }
                 const ColumnCrustThermalCapacity columnCapacity =
                     computeColumnCrustThermalCapacity(columns, columnIndex);
                 const double availableEnergy =
                     computeAvailableColumnCrustWithdrawalJoules(columns, columnIndex, columnCapacity);
                 world::accumulate(availableEnergySum, availableEnergy);
                 if (availableEnergy > 0.0) {
-                    world::accumulate(activeCapacitySum, columnCapacity.heatCapacityJoulesPerKelvin);
-                    minimumRatio = std::min(minimumRatio, availableEnergy / columnCapacity.heatCapacityJoulesPerKelvin);
+                    world::accumulate(activeWeightSum, rawWeight);
+                    minimumRatio = std::min(minimumRatio, availableEnergy / rawWeight);
                 }
             }
             chunkSummary[chunkIndex] = WithdrawalChunkSummary{
-                .activeHeatCapacity = world::combined(activeCapacitySum),
+                .activeHeatCapacity = world::combined(activeWeightSum),
                 .availableEnergy = world::combined(availableEnergySum),
                 .minimumAvailablePerCapacity = minimumRatio,
             };
         });
 
-    world::CompensatedSum totalActiveCapacitySum{};
+    world::CompensatedSum totalActiveWeightSum{};
     world::CompensatedSum totalAvailableEnergySum{};
     double globalMinimumRatio = std::numeric_limits<double>::infinity();
     for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
-        world::accumulate(totalActiveCapacitySum, chunkSummary[chunkIndex].activeHeatCapacity);
+        world::accumulate(totalActiveWeightSum, chunkSummary[chunkIndex].activeHeatCapacity);
         world::accumulate(totalAvailableEnergySum, chunkSummary[chunkIndex].availableEnergy);
         globalMinimumRatio = std::min(globalMinimumRatio, chunkSummary[chunkIndex].minimumAvailablePerCapacity);
     }
-    const double totalActiveCapacity = world::combined(totalActiveCapacitySum);
+    const double totalActiveWeight = world::combined(totalActiveWeightSum);
     const double totalAvailableEnergy = world::combined(totalAvailableEnergySum);
-    if (!(totalActiveCapacity > 0.0) || !(totalAvailableEnergy > 0.0)) {
+    if (!(totalActiveWeight > 0.0) || !(totalAvailableEnergy > 0.0)) {
         return 0.0;
     }
 
     if (requestedWithdrawal >= totalAvailableEnergy) {
         return applyGlobalCrustEnergyDeltas(
             columns, chunkSize, chunkScratch, chunkCount, workQueue, [&](std::size_t columnIndex) noexcept {
+                const double rawWeight = evaluateColumnWeight(columnIndex);
+                if (!std::isfinite(rawWeight) || !(rawWeight > 0.0)) {
+                    return 0.0;
+                }
                 const ColumnCrustThermalCapacity columnCapacity =
                     computeColumnCrustThermalCapacity(columns, columnIndex);
                 return -computeAvailableColumnCrustWithdrawalJoules(columns, columnIndex, columnCapacity);
             });
     }
 
-    if ((requestedWithdrawal / totalActiveCapacity) <= globalMinimumRatio * (1.0 - 1.0e-12)) {
+    if ((requestedWithdrawal / totalActiveWeight) <= globalMinimumRatio * (1.0 - 1.0e-12)) {
         return applyGlobalCrustEnergyDeltas(
             columns, chunkSize, chunkScratch, chunkCount, workQueue, [&](std::size_t columnIndex) noexcept {
+                const double rawWeight = evaluateColumnWeight(columnIndex);
+                if (!std::isfinite(rawWeight) || !(rawWeight > 0.0)) {
+                    return 0.0;
+                }
                 const ColumnCrustThermalCapacity columnCapacity =
                     computeColumnCrustThermalCapacity(columns, columnIndex);
                 const double availableEnergy =
@@ -154,7 +167,7 @@ double transferGlobalCrustThermalEnergy(planetColumns::PlanetColumns& columns, d
                 if (!(availableEnergy > 0.0)) {
                     return 0.0;
                 }
-                const double share = columnCapacity.heatCapacityJoulesPerKelvin / totalActiveCapacity;
+                const double share = rawWeight / totalActiveWeight;
                 return -std::clamp(requestedWithdrawal * share, 0.0, availableEnergy);
             });
     }
@@ -166,21 +179,29 @@ double transferGlobalCrustThermalEnergy(planetColumns::PlanetColumns& columns, d
         if (!(remainingWithdrawal > 1.0e-15 * requestedWithdrawal)) {
             break;
         }
-        const double passActiveCapacity = sumDeterministicColumnValues(
+        const double passActiveWeight = sumDeterministicColumnValues(
             cellCount, chunkSize, chunkScratch, chunkCount, workQueue, [&](std::size_t columnIndex) noexcept {
+                const double rawWeight = evaluateColumnWeight(columnIndex);
+                if (!std::isfinite(rawWeight) || !(rawWeight > 0.0)) {
+                    return 0.0;
+                }
                 const ColumnCrustThermalCapacity columnCapacity =
                     computeColumnCrustThermalCapacity(columns, columnIndex);
                 const double availableEnergy =
                     computeAvailableColumnCrustWithdrawalJoules(columns, columnIndex, columnCapacity);
                 return (availableEnergy - columnWithdrawnEnergy[columnIndex] > 1.0e-15 * std::max(availableEnergy, 1.0))
-                           ? columnCapacity.heatCapacityJoulesPerKelvin
+                           ? rawWeight
                            : 0.0;
             });
-        if (!(passActiveCapacity > 0.0)) {
+        if (!(passActiveWeight > 0.0)) {
             break;
         }
         const double totalPassTaken = sumDeterministicColumnValues(
             cellCount, chunkSize, chunkScratch, chunkCount, workQueue, [&](std::size_t columnIndex) noexcept {
+                const double rawWeight = evaluateColumnWeight(columnIndex);
+                if (!std::isfinite(rawWeight) || !(rawWeight > 0.0)) {
+                    return 0.0;
+                }
                 const ColumnCrustThermalCapacity columnCapacity =
                     computeColumnCrustThermalCapacity(columns, columnIndex);
                 const double availableEnergy =
@@ -189,8 +210,7 @@ double transferGlobalCrustThermalEnergy(planetColumns::PlanetColumns& columns, d
                 if (!(remainingAvailable > 1.0e-15 * std::max(availableEnergy, 1.0))) {
                     return 0.0;
                 }
-                const double desiredTake =
-                    remainingWithdrawal * (columnCapacity.heatCapacityJoulesPerKelvin / passActiveCapacity);
+                const double desiredTake = remainingWithdrawal * (rawWeight / passActiveWeight);
                 const double actualTake = std::min(desiredTake, remainingAvailable);
                 columnWithdrawnEnergy[columnIndex] += actualTake;
                 return actualTake;
@@ -205,6 +225,54 @@ double transferGlobalCrustThermalEnergy(planetColumns::PlanetColumns& columns, d
                                         [&](std::size_t columnIndex) noexcept {
                                             return -columnWithdrawnEnergy[columnIndex];
                                         });
+}
+
+} // namespace
+
+double transferGlobalCrustThermalEnergy(planetColumns::PlanetColumns& columns, double signedEnergyIntoCrustJoules,
+                                        core::WorkQueue* workQueue) {
+    return transferCrustThermalEnergyWithWeights(
+        columns, signedEnergyIntoCrustJoules, workQueue, [&](std::size_t columnIndex) noexcept {
+            return computeColumnCrustThermalCapacity(columns, columnIndex).heatCapacityJoulesPerKelvin;
+        });
+}
+
+double transferWeightedCrustThermalEnergy(planetColumns::PlanetColumns& columns, double signedEnergyIntoCrustJoules,
+                                          std::span<const double> columnWeights, core::WorkQueue* workQueue) {
+    if (columnWeights.size() != columns.columnCount()) {
+        return 0.0;
+    }
+    return transferCrustThermalEnergyWithWeights(columns, signedEnergyIntoCrustJoules, workQueue,
+                                                 [&](std::size_t columnIndex) noexcept {
+                                                     return columnWeights[columnIndex];
+                                                 });
+}
+
+double transferLocalColumnCrustThermalEnergy(planetColumns::PlanetColumns& columns,
+                                             std::span<const double> desiredEnergyIntoColumnJoules,
+                                             core::WorkQueue* workQueue) {
+    const std::uint32_t cellCount = columns.columnCount();
+    if (cellCount == 0U || desiredEnergyIntoColumnJoules.size() != cellCount) {
+        return 0.0;
+    }
+    const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
+    planetColumns::DeterministicChunkBuffer<double> chunkScratchBuffer(chunkCount, 0.0);
+    return applyGlobalCrustEnergyDeltas(
+        columns, chunkSize, chunkScratchBuffer.data(), chunkCount, workQueue, [&](std::size_t columnIndex) noexcept {
+            const double desired = desiredEnergyIntoColumnJoules[columnIndex];
+            if (!std::isfinite(desired) || desired == 0.0) {
+                return 0.0;
+            }
+            if (desired > 0.0) {
+                const ColumnCrustThermalCapacity capacity = computeColumnCrustThermalCapacity(columns, columnIndex);
+                return capacity.heatCapacityJoulesPerKelvin > 0.0 ? desired : 0.0;
+            }
+            const ColumnCrustThermalCapacity capacity = computeColumnCrustThermalCapacity(columns, columnIndex);
+            const double availableWithdrawal =
+                computeAvailableColumnCrustWithdrawalJoules(columns, columnIndex, capacity);
+            return -std::min(-desired, availableWithdrawal);
+        });
 }
 
 } // namespace derivean::simulation::columnAtmosphere

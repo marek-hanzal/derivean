@@ -3,6 +3,7 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
 
 #include <algorithm>
 #include <array>
@@ -41,6 +42,7 @@ void computeColumnIsostasyInternal(PlanetColumns& columns, core::WorkQueue* work
     constexpr double inverseFelsicDensity = 1.0 / referenceFelsicDensityKilogramsPerCubicMeter;
     constexpr double inverseIronDensity = 1.0 / referenceIronDensityKilogramsPerCubicMeter;
     constexpr double inverseWaterDensity = 1.0 / referenceWaterDensityKilogramsPerCubicMeter;
+    constexpr double inverseMantleDensity = 1.0 / referenceMantleDensityKilogramsPerCubicMeter;
     const double basaltBuoyancyFactor =
         (referenceMantleDensityKilogramsPerCubicMeter - referenceBasaltDensityKilogramsPerCubicMeter) /
         referenceMantleDensityKilogramsPerCubicMeter;
@@ -112,8 +114,28 @@ void computeColumnIsostasyInternal(PlanetColumns& columns, core::WorkQueue* work
                     columns.felsicMassKilograms[columnIndex] * inverseArea * inverseFelsicDensity;
                 const double ironThickness =
                     columns.surfaceIronMassKilograms[columnIndex] * inverseArea * inverseIronDensity;
-                const double waterThickness =
+                const double rawWaterThickness =
                     columns.waterMassKilograms[columnIndex] * inverseArea * inverseWaterDensity;
+                // When preserving active flexural deflection, subtract flexural trench infill / forebulge displacement
+                // from water depth so water inside a submarine flexed trench is never double-counted into local Airy
+                // isostasy (Watts 2001 Ch. 3).
+                const double effectiveWaterThickness =
+                    (preserveFlexuralDeflection && rawWaterThickness > 0.0)
+                        ? std::max(0.0, rawWaterThickness + columns.flexuralDeflectionMeters[columnIndex])
+                        : rawWaterThickness;
+                // Stored CaCO3 carbonate rock (Morse & Mackenzie 1990; rho = 2710 kg/m^3, M_CaCO3/M_CO2 = 100.09/44.01)
+                // and grounded continental ice sheets (waterMass == 0; rho = 917 kg/m^3) depress silicate bedrock by
+                // -(rho_load / rho_m) * h_load = -(mass_load / (area * rho_m)). Floating sea ice (waterMass > 0) is
+                // already accounted for inside waterMassKilograms.
+                const double carbonateRockMassKilograms =
+                    std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]) *
+                    stoichiometricCarbonateMassPerCarbonDioxideMass;
+                const double continentalIceMassKilograms =
+                    columns.waterMassKilograms[columnIndex] > 0.0
+                        ? 0.0
+                        : std::max(0.0, columns.surfaceIceMassKilograms[columnIndex]);
+                const double surfaceSolidLoadDepressionMeters =
+                    (carbonateRockMassKilograms + continentalIceMassKilograms) * inverseArea * inverseMantleDensity;
                 columns.basaltThicknessMeters[columnIndex] = basaltThickness;
                 columns.felsicThicknessMeters[columnIndex] = felsicThickness;
 
@@ -147,10 +169,10 @@ void computeColumnIsostasyInternal(PlanetColumns& columns, core::WorkQueue* work
                                                      0.05 * thermalLidSubsidenceMeters)
                         : thermalLidSubsidenceMeters;
 
-                const double rawElevationMeters = basaltBuoyancyFactor * basaltThickness +
-                                                  felsicBuoyancyFactor * felsicThickness +
-                                                  ironBuoyancyFactor * ironThickness + plumeThermalElevationMeters -
-                                                  netThermalLidSubsidenceMeters - waterLoadFactor * waterThickness;
+                const double rawElevationMeters =
+                    basaltBuoyancyFactor * basaltThickness + felsicBuoyancyFactor * felsicThickness +
+                    ironBuoyancyFactor * ironThickness + plumeThermalElevationMeters - netThermalLidSubsidenceMeters -
+                    waterLoadFactor * effectiveWaterThickness - surfaceSolidLoadDepressionMeters;
                 columns.elevationMeters[columnIndex] = rawElevationMeters;
 
                 world::accumulate(localWeightedElevation,
