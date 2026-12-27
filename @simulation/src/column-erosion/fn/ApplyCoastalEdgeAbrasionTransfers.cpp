@@ -179,6 +179,7 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
                 double deltaSoil = 0.0;
                 double deltaCarbonate = 0.0;
                 double depositedFreshSediment = 0.0;
+                double depositedSedimentVolume = 0.0;
                 double erodedRockDepth = 0.0;
                 const auto& incidentEdges = grid.cellIncidentEdgeIndices[cellIndex];
                 const auto& incidentSigns = grid.cellIncidentEdgeSigns[cellIndex];
@@ -210,8 +211,13 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
                                                   edgeTransfer.receiverAddedFineKilograms +
                                                   planetColumns::computeStoichiometricCarbonateMassKilograms(
                                                       edgeTransfer.crustCarbonateCarbonDioxideMassKilograms);
+                        depositedSedimentVolume += computeDepositedSedimentVolumeCubicMeters(
+                            edgeTransfer.receiverAddedCoarseKilograms, edgeTransfer.receiverAddedFineKilograms,
+                            edgeTransfer.crustCarbonateCarbonDioxideMassKilograms);
                     }
                 }
+                workspace.deltaErodedRockDepthMeters[cellIndex] = erodedRockDepth;
+                workspace.deltaDepositedSedimentVolumeCubicMeters[cellIndex] = depositedSedimentVolume;
                 commitColumnErosionAndLithologyDeltas(columns, cellIndex, deltaBasalt, deltaFelsic, deltaEnergy,
                                                       deltaCoarse, deltaFine, deltaCarbonate, depositedFreshSediment,
                                                       erodedRockDepth, 0.0, deltaSoil);

@@ -23,5 +23,6 @@ bool verifyMagmaOceanCrustGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyCascadeShadowsAndOcclusionGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyVolumetricTerrainGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainVisualAuditGpu(render::device::GraphicsDevice& graphicsDevice);
+bool runTerrainFoundationAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 
 } // namespace derivean::application::test

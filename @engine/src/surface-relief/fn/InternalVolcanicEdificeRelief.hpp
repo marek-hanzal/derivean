@@ -1,6 +1,6 @@
 #pragma once
 
-#include "surface-relief/fn/EvaluateGlacialAndVolcanicRelief.hpp"
+#include "surface-relief/fn/InternalVolcanicVentFootprint.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -8,18 +8,17 @@
 
 namespace derivean::engine::surfaceExplorer::detail::glacialVolcanic {
 
-// Evaluates constructive mafic shield volcanoes (5-10 deg convex shields + radial lava flow ribs + flat-floored
-// collapsed summit caldera) and felsic/andesitic arc stratovolcanoes (20-33 deg concave-exponential cones + radial
-// barranco gullies + summit crater rim) with globally C^2 compact support and exact DualScalar analytical gradients
-// (Grosse et al. 2009; Rowland & Garbeil 2000; docs/credits.md).
+// Evaluates sparse macro-spaced mafic shield complexes and felsic arc stratovolcanoes deformed along local tectonic
+// strike with asymmetric ridge buttresses and gravitational sector-collapse horseshoe breaches, preserving exact
+// DualScalar analytical gradients and global C^2 compact support (Grosse et al. 2009; Rowland & Garbeil 2000).
 [[nodiscard]] inline DualScalar evaluateConstructiveVolcanicEdifices(const GlacialAndVolcanicReliefQuery& query,
+                                                                     const fluvial::SphericalTangentFrame& frame,
                                                                      const WarpedSpatialPoint& worldPoint,
                                                                      double radiusMeters, std::uint64_t seed,
                                                                      double& volcanicConeWeightOut,
                                                                      double& volcanicCalderaWeightOut) noexcept {
     using namespace fluvial;
     namespace constants = surfaceExplorer::glacialVolcanic;
-
     const double clampedWetDomain = std::clamp(query.wetDomainWeight, 0.0, 1.0);
     const double bathymetricTaper =
         clampedWetDomain > 0.0
@@ -30,127 +29,155 @@ namespace derivean::engine::surfaceExplorer::detail::glacialVolcanic {
     if (!(bathymetricTaper > 0.0)) {
         return {};
     }
-
-    DualScalar totalDelta{};
     const double maficMeters = std::max<double>(0.0, query.processSample.maficVolcanicEdificeThicknessMeters);
+    const double felsicMeters = std::max<double>(0.0, query.processSample.felsicVolcanicEdificeThicknessMeters);
     const double maficGate = bathymetricTaper * smoothStep(constants::maficShieldThicknessLowerMeters,
                                                            constants::maficShieldThicknessUpperMeters, maficMeters);
+    const double felsicGate = bathymetricTaper * smoothStep(constants::felsicConeThicknessLowerMeters,
+                                                            constants::felsicConeThicknessUpperMeters, felsicMeters);
+    if (!(maficGate > 0.0) && !(felsicGate > 0.0)) {
+        return {};
+    }
+    const VolcanicTectonicContext tectonicContext = buildVolcanicTectonicContext(query, frame);
+    DualScalar totalDelta{};
     if (maficGate > 0.0) {
         const double baseHeight =
             std::clamp(maficMeters * constants::maficShieldHeightThicknessRatio,
                        constants::maficShieldMinimumHeightMeters, constants::maficShieldMaximumHeightMeters);
-        forEachSphereShellCenter(
+        const double occupancyProbability =
+            constants::maficShieldBaseOccupancyProbability +
+            constants::maficShieldAdditionalOccupancyProbability *
+                std::clamp(0.65 * smoothStep(constants::maficShieldThicknessLowerMeters, 2'800.0, maficMeters) +
+                               0.35 * tectonicContext.tectonicActivity,
+                           0.0, 1.0);
+        forEachSparseVolcanicVentCenter(
             worldPoint.value, constants::maficShieldLatticeSpacingMeters, radiusMeters,
-            seed ^ constants::maficShieldLatticeSeedSalt,
-            [&](const glm::dvec3& centerMeters, std::uint64_t cellHash) noexcept {
-                const double shieldRadius =
+            seed ^ constants::maficShieldLatticeSeedSalt, constants::maficAttributeHashSalt, occupancyProbability,
+            [&](const glm::dvec3& centerMeters, std::uint64_t attributeHash, double occupancyWeight) noexcept {
+                const double baseRadius =
                     constants::maficShieldLatticeSpacingMeters *
                     (constants::maficShieldMinimumRadiusRatio +
-                     constants::maficShieldRadiusRatioSpan * extractHashUnitFloat(cellHash, 48U));
-                const glm::dvec3 offset = worldPoint.value - centerMeters;
-                const double squaredDistance = glm::dot(offset, offset);
-                if (squaredDistance >= shieldRadius * shieldRadius) {
+                     constants::maficShieldRadiusRatioSpan * extractHashUnitFloat(attributeHash, 48U));
+                const AnisotropicVentFootprint footprint = evaluateAnisotropicVentFootprint(
+                    tectonicContext, worldPoint, centerMeters, attributeHash, baseRadius,
+                    constants::maficShieldMinimumAspectRatio, constants::maficShieldAspectRatioSpan,
+                    constants::maficCenterRegularizationMeters);
+                if (!footprint.valid) {
                     return;
                 }
-                const double inverseRadiusSquared = 1.0 / (shieldRadius * shieldRadius);
-                const DualScalar normalizedSquared{
-                    squaredDistance * inverseRadiusSquared,
-                    {(2.0 * glm::dot(offset, worldPoint.eastDerivative)) * inverseRadiusSquared,
-                     (2.0 * glm::dot(offset, worldPoint.northDerivative)) * inverseRadiusSquared}};
-                const DualScalar radialDecay = evaluateCompactQuinticDecay(normalizedSquared);
-                const DualScalar domeProfile = radialDecay * (0.25 * normalizedSquared + 1.0);
-                DualScalar regularizedDistance{};
-                const WarpedSpatialPoint radialUnit = buildRadialUnitDirection(
-                    worldPoint, centerMeters, constants::maficCenterRegularizationMeters, regularizedDistance);
-                const WarpedSpatialPoint ribCoordinates{
-                    radialUnit.value * constants::maficRadialRibAngularFrequency +
-                        glm::dvec3{extractHashUnitFloat(cellHash, 0U) * 11.0},
-                    radialUnit.eastDerivative * constants::maficRadialRibAngularFrequency,
-                    radialUnit.northDerivative * constants::maficRadialRibAngularFrequency};
-                const DualScalar ribNoise =
-                    sampleQuinticNoise(ribCoordinates, 1.0, seed ^ constants::maficRibNoiseSeedSalt);
-                const DualScalar flankMask = normalizedSquared * radialDecay;
-                const double cellScale = 0.78 + 0.42 * extractHashUnitFloat(cellHash, 32U);
-                const double shieldHeight = baseHeight * cellScale * maficGate;
+                const std::uint64_t detailHash =
+                    mixVolcanicAttributeHash(attributeHash, constants::volcanicDetailHashSalt);
+                const DualScalar domeProfile =
+                    footprint.radialEnvelope * (0.25 * footprint.normalizedAnisotropicSquared + 1.0);
+                const double noiseOffset = extractHashUnitFloat(detailHash, 48U) * 11.0;
+                const DualScalar buttressMask =
+                    smoothStep(0.10, 0.36, footprint.normalizedRadius) * footprint.radialEnvelope;
+                const DualScalar buttressNoise =
+                    sampleQuinticNoise(scaleShiftedRadialPoint(footprint.radialUnit,
+                                                               constants::maficButtressAngularFrequency, noiseOffset),
+                                       1.0, seed ^ constants::maficButtressNoiseSeedSalt);
+                const DualScalar ribNoise = sampleQuinticNoise(
+                    scaleShiftedRadialPoint(footprint.radialUnit, constants::maficRadialRibAngularFrequency,
+                                            noiseOffset * 1.3),
+                    1.0, seed ^ constants::maficRibNoiseSeedSalt);
+                const double breachDepth =
+                    constants::maficSectorCollapseMinimumDepthFraction +
+                    constants::maficSectorCollapseDepthFractionSpan * extractHashUnitFloat(detailHash, 0U);
+                const DualScalar sculptedDome =
+                    domeProfile * (constants::maficButtressAmplitudeFraction * buttressMask * buttressNoise + 1.0) *
+                    (1.0 - breachDepth * footprint.sectorBreachMask);
+                const double cellScale = 0.80 + 0.40 * extractHashUnitFloat(detailHash, 32U);
+                const double activeWeight = maficGate * occupancyWeight;
+                const double shieldHeight = baseHeight * cellScale * activeWeight;
                 const double calderaRadius =
                     constants::maficCalderaMinimumRadiusMeters +
-                    constants::maficCalderaRadiusSpanMeters * extractHashUnitFloat(cellHash, 16U);
-                const DualScalar calderaMask =
-                    1.0 - smoothStep(0.72 * calderaRadius, 1.06 * calderaRadius, regularizedDistance);
+                    constants::maficCalderaRadiusSpanMeters * extractHashUnitFloat(detailHash, 16U);
+                const DualScalar calderaMask = 1.0 - smoothStep(0.72 * calderaRadius, 1.06 * calderaRadius,
+                                                                footprint.regularizedAnisotropicDistance);
                 const double calderaDrop =
                     (constants::maficCalderaBaseDropMeters +
                      constants::maficCalderaAdditionalDropMeters * smoothStep(250.0, 3'000.0, maficMeters)) *
-                    cellScale * maficGate;
+                    cellScale * activeWeight;
+                const DualScalar flankMask = footprint.normalizedAnisotropicSquared * footprint.radialEnvelope;
                 totalDelta =
                     totalDelta +
-                    shieldHeight * (domeProfile + constants::maficRadialRibAmplitudeFraction * flankMask * ribNoise) -
+                    shieldHeight * (sculptedDome + constants::maficRadialRibAmplitudeFraction * flankMask * ribNoise) -
                     calderaDrop * calderaMask;
-                volcanicConeWeightOut = std::max(volcanicConeWeightOut, maficGate * domeProfile.value);
-                volcanicCalderaWeightOut = std::max(volcanicCalderaWeightOut, maficGate * calderaMask.value);
+                volcanicConeWeightOut = std::max(volcanicConeWeightOut, activeWeight * sculptedDome.value);
+                volcanicCalderaWeightOut = std::max(volcanicCalderaWeightOut, activeWeight * calderaMask.value);
             });
     }
-
-    const double felsicMeters = std::max<double>(0.0, query.processSample.felsicVolcanicEdificeThicknessMeters);
-    const double felsicGate = bathymetricTaper * smoothStep(constants::felsicConeThicknessLowerMeters,
-                                                            constants::felsicConeThicknessUpperMeters, felsicMeters);
     if (felsicGate > 0.0) {
         const double baseProminence = constants::felsicConeBaseProminenceMeters +
                                       constants::felsicConeAdditionalProminenceMeters *
                                           smoothStep(constants::felsicConeThicknessLowerMeters,
                                                      constants::felsicConeThicknessSaturationMeters, felsicMeters);
-        forEachSphereShellCenter(
+        const double occupancyProbability =
+            constants::felsicConeBaseOccupancyProbability +
+            constants::felsicConeAdditionalOccupancyProbability *
+                std::clamp(0.55 * smoothStep(constants::felsicConeThicknessLowerMeters,
+                                             constants::felsicConeThicknessSaturationMeters, felsicMeters) +
+                               0.45 * tectonicContext.tectonicActivity,
+                           0.0, 1.0);
+        forEachSparseVolcanicVentCenter(
             worldPoint.value, constants::felsicConeLatticeSpacingMeters, radiusMeters,
-            seed ^ constants::felsicConeLatticeSeedSalt,
-            [&](const glm::dvec3& centerMeters, std::uint64_t cellHash) noexcept {
-                const double coneRadius = constants::felsicConeLatticeSpacingMeters *
-                                          (constants::felsicConeMinimumRadiusRatio +
-                                           constants::felsicConeRadiusRatioSpan * extractHashUnitFloat(cellHash, 48U));
-                const glm::dvec3 offset = worldPoint.value - centerMeters;
-                const double squaredDistance = glm::dot(offset, offset);
-                if (squaredDistance >= coneRadius * coneRadius) {
+            seed ^ constants::felsicConeLatticeSeedSalt, constants::felsicAttributeHashSalt, occupancyProbability,
+            [&](const glm::dvec3& centerMeters, std::uint64_t attributeHash, double occupancyWeight) noexcept {
+                const double baseRadius =
+                    constants::felsicConeLatticeSpacingMeters *
+                    (constants::felsicConeMinimumRadiusRatio +
+                     constants::felsicConeRadiusRatioSpan * extractHashUnitFloat(attributeHash, 48U));
+                const AnisotropicVentFootprint footprint = evaluateAnisotropicVentFootprint(
+                    tectonicContext, worldPoint, centerMeters, attributeHash, baseRadius,
+                    constants::felsicConeMinimumAspectRatio, constants::felsicConeAspectRatioSpan,
+                    constants::felsicCenterRegularizationMeters);
+                if (!footprint.valid) {
                     return;
                 }
-                DualScalar regularizedDistance{};
-                const WarpedSpatialPoint radialUnit = buildRadialUnitDirection(
-                    worldPoint, centerMeters, constants::felsicCenterRegularizationMeters, regularizedDistance);
-                const double inverseRadius = 1.0 / coneRadius;
-                const double inverseRadiusSquared = inverseRadius * inverseRadius;
-                const DualScalar normalizedRadius = inverseRadius * regularizedDistance;
-                const DualScalar radialEnvelope = evaluateCompactQuinticDecay(
-                    {squaredDistance * inverseRadiusSquared,
-                     {(2.0 * glm::dot(offset, worldPoint.eastDerivative)) * inverseRadiusSquared,
-                      (2.0 * glm::dot(offset, worldPoint.northDerivative)) * inverseRadiusSquared}});
-                const double powerArgument = std::pow(normalizedRadius.value, constants::felsicConeExponent);
+                const std::uint64_t detailHash =
+                    mixVolcanicAttributeHash(attributeHash, constants::volcanicDetailHashSalt);
+                const double powerArgument = std::pow(footprint.normalizedRadius.value, constants::felsicConeExponent);
                 const double exponentialValue = std::exp(-constants::felsicConeExponentialDecay * powerArgument);
                 const double exponentialSlope =
                     (-constants::felsicConeExponentialDecay * constants::felsicConeExponent *
-                     std::pow(normalizedRadius.value, constants::felsicConeExponent - 1.0)) *
+                     std::pow(footprint.normalizedRadius.value, constants::felsicConeExponent - 1.0)) *
                     exponentialValue;
                 const DualScalar coneProfile =
-                    radialEnvelope *
-                    DualScalar{exponentialValue, exponentialSlope * normalizedRadius.gradientEastNorth};
-                const WarpedSpatialPoint gullyCoordinates{
-                    radialUnit.value * constants::felsicBarrancoAngularFrequency +
-                        glm::dvec3{extractHashUnitFloat(cellHash, 0U) * 13.0},
-                    radialUnit.eastDerivative * constants::felsicBarrancoAngularFrequency,
-                    radialUnit.northDerivative * constants::felsicBarrancoAngularFrequency};
-                const DualScalar gullyNoise =
-                    sampleQuinticNoise(gullyCoordinates, 1.0, seed ^ constants::felsicBarrancoNoiseSeedSalt);
-                const DualScalar gullyMask =
-                    smoothStep(0.12, 0.32, normalizedRadius) * (1.0 - smoothStep(0.65, 0.96, normalizedRadius));
-                const double cellScale = 0.80 + 0.35 * extractHashUnitFloat(cellHash, 32U);
-                const double coneHeight = baseProminence * cellScale * felsicGate;
+                    footprint.radialEnvelope *
+                    DualScalar{exponentialValue, exponentialSlope * footprint.normalizedRadius.gradientEastNorth};
+                const double noiseOffset = extractHashUnitFloat(detailHash, 48U) * 13.0;
+                const DualScalar buttressMask =
+                    smoothStep(0.08, 0.30, footprint.normalizedRadius) * footprint.radialEnvelope;
+                const DualScalar buttressNoise =
+                    sampleQuinticNoise(scaleShiftedRadialPoint(footprint.radialUnit,
+                                                               constants::felsicButtressAngularFrequency, noiseOffset),
+                                       1.0, seed ^ constants::felsicButtressNoiseSeedSalt);
+                const DualScalar gullyNoise = sampleQuinticNoise(
+                    scaleShiftedRadialPoint(footprint.radialUnit, constants::felsicBarrancoAngularFrequency,
+                                            noiseOffset * 1.4),
+                    1.0, seed ^ constants::felsicBarrancoNoiseSeedSalt);
+                const DualScalar gullyMask = smoothStep(0.12, 0.32, footprint.normalizedRadius) *
+                                             (1.0 - smoothStep(0.65, 0.96, footprint.normalizedRadius));
+                const double breachDepth =
+                    constants::felsicSectorCollapseMinimumDepthFraction +
+                    constants::felsicSectorCollapseDepthFractionSpan * extractHashUnitFloat(detailHash, 0U);
+                const DualScalar sculptedCone =
+                    coneProfile * (constants::felsicButtressAmplitudeFraction * buttressMask * buttressNoise + 1.0) *
+                    (1.0 - breachDepth * footprint.sectorBreachMask);
+                const double cellScale = 0.80 + 0.40 * extractHashUnitFloat(detailHash, 32U);
+                const double activeWeight = felsicGate * occupancyWeight;
+                const double coneHeight = baseProminence * cellScale * activeWeight;
                 const double craterRadius =
                     constants::felsicCraterMinimumRadiusMeters +
-                    constants::felsicCraterRadiusSpanMeters * extractHashUnitFloat(cellHash, 16U);
-                const DualScalar craterMask =
-                    1.0 - smoothStep(0.55 * craterRadius, 1.05 * craterRadius, regularizedDistance);
+                    constants::felsicCraterRadiusSpanMeters * extractHashUnitFloat(detailHash, 16U);
+                const DualScalar craterMask = 1.0 - smoothStep(0.55 * craterRadius, 1.05 * craterRadius,
+                                                               footprint.regularizedAnisotropicDistance);
                 totalDelta =
                     totalDelta +
-                    coneHeight * (coneProfile + constants::felsicBarrancoDepthFraction * gullyMask * gullyNoise -
+                    coneHeight * (sculptedCone + constants::felsicBarrancoDepthFraction * gullyMask * gullyNoise -
                                   constants::felsicCraterDepthFraction * craterMask);
-                volcanicConeWeightOut = std::max(volcanicConeWeightOut, felsicGate * coneProfile.value);
-                volcanicCalderaWeightOut = std::max(volcanicCalderaWeightOut, felsicGate * craterMask.value);
+                volcanicConeWeightOut = std::max(volcanicConeWeightOut, activeWeight * sculptedCone.value);
+                volcanicCalderaWeightOut = std::max(volcanicCalderaWeightOut, activeWeight * craterMask.value);
             });
     }
     return totalDelta;

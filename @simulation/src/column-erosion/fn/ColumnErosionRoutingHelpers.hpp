@@ -32,6 +32,7 @@ inline void resetColumnErosionTransferCell(ColumnErosionWorkspace& workspace, st
     workspace.deltaSoilKilograms[cellIndex] = 0.0;
     workspace.deltaCarbonateKilograms[cellIndex] = 0.0;
     workspace.deltaDepositedFreshSedimentKilograms[cellIndex] = 0.0;
+    workspace.deltaDepositedSedimentVolumeCubicMeters[cellIndex] = 0.0;
     workspace.deltaErodedRockDepthMeters[cellIndex] = 0.0;
     workspace.deltaGlacialErosionDepthMeters[cellIndex] = 0.0;
     workspace.sortedCellIndices[cellIndex] = cellIndex;
@@ -49,6 +50,8 @@ inline void addDepositedSedimentLoadToCell(ColumnErosionWorkspace& workspace, st
     workspace.deltaCarbonateKilograms[cellIndex] += carbonate;
     workspace.deltaDepositedFreshSedimentKilograms[cellIndex] +=
         coarse + fine + planetColumns::computeStoichiometricCarbonateMassKilograms(carbonate);
+    workspace.deltaDepositedSedimentVolumeCubicMeters[cellIndex] +=
+        computeDepositedSedimentVolumeCubicMeters(coarse, fine, carbonate, soil);
 }
 
 inline void applyCellErosionAndRouteDownslope(ColumnErosionWorkspace& workspace, std::uint32_t cellIndex,
@@ -68,6 +71,8 @@ inline void applyCellErosionAndRouteDownslope(ColumnErosionWorkspace& workspace,
     workspace.deltaDepositedFreshSedimentKilograms[cellIndex] +=
         depositedCoarse + depositedFine +
         planetColumns::computeStoichiometricCarbonateMassKilograms(depositedCarbonate);
+    workspace.deltaDepositedSedimentVolumeCubicMeters[cellIndex] +=
+        computeDepositedSedimentVolumeCubicMeters(depositedCoarse, depositedFine, depositedCarbonate, depositedSoil);
     workspace.incomingSedimentBasaltKilograms[receiver] +=
         (incomingBasalt - depositedBasalt) + eroded.erodedBasaltKilograms;
     workspace.incomingSedimentFelsicKilograms[receiver] +=

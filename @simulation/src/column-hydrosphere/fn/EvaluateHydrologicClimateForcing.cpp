@@ -174,8 +174,11 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
                 if (!(columnWaterMass > 0.0)) {
                     continue;
                 }
-                world::accumulate(localSteadyWetVolumeRate, area * potentialRate);
                 const double workingDepthMeters = columnWaterMass / (area * waterDensity);
+                const double availableMoistureSupplyFlux =
+                    columnWaterMass / (area * atmosphericMoistureResidenceTimeSeconds);
+                const double evaporativeFlux = std::min(waterDensity * potentialRate, availableMoistureSupplyFlux);
+                world::accumulate(localSteadyWetVolumeRate, area * (evaporativeFlux / waterDensity));
                 const double rawFraction = -std::expm1(-(potentialRate * durationSeconds) / workingDepthMeters);
                 const double deepOceanCap = minimumDeepOceanTurnoverCapFraction +
                                             (1.0 - minimumDeepOceanTurnoverCapFraction) *
@@ -183,7 +186,10 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
                 const double evaporatedMass = columnWaterMass * std::min(rawFraction, deepOceanCap);
                 if (evaporatedMass > 0.0) {
                     routedColumnWaterMassOut[cellIndex] = std::max(0.0, columnWaterMass - evaporatedMass);
-                    evaporativeFluxData[cellIndex] = evaporatedMass / area;
+                    // Regularize steady-state PDE evaporative source [kg/(m^2*s)] by 9-day atmospheric moisture
+                    // residence time (Trenberth 1998) so flux vanishes continuously as water mass -> 0+ while
+                    // remaining dt-invariant across deep-time steps (unlike mass/dt which vanishes on Myr steps).
+                    evaporativeFluxData[cellIndex] = evaporativeFlux;
                     world::accumulate(localEvaporatedMass, evaporatedMass);
                 }
             }
@@ -236,7 +242,7 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
         evaporativeFluxKilogramsPerSquareMeter, potentialEvaporationMetersPerSecond, meanPotentialRate,
         boiling.totalSubBoilingAreaSquareMeters, totalEvaporatedMass, globalCondensateMass, totalPrecipitableWaterMass,
         routedColumnWaterMassOut, workQueue, steadyPrecipitationVolumeRateCubicMetersPerSecond, activeErosionClimateOut,
-        stepClimateCache);
+        stepClimateCache, durationSeconds);
     result.precipitatedWaterMassKilograms = totalPrecipitableWaterMass;
     return result;
 }

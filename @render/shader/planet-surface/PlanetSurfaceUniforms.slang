@@ -27,8 +27,8 @@ struct PlanetSurfaceUniforms {
     float4 flashlightConeAndReferenceDistance;
     float cameraExposureScale;
     float linearHdrOutput; // > 0.5 selects linear HDR radiance output.
-    float reservedOutputPaddingZero; // > 0.5 enables radial 3D CDLOD vertex geomorphing using chart*.w observer.
-    float reservedOutputPaddingOne;
+    float enableHeightfieldGeomorphing; // > 0.5 enables radial 3D CDLOD vertex geomorphing using chart*.w observer.
+    float isShadowDepthPass; // > 0.5 suppresses underwater closing skirts during directional shadow cascades.
     // x: reference initial skin/bulk temperature (K), y: quiescent ambient skin temperature (K),
     // z: skin cooling gate start (K), w: skin cooling gate end (K).
     float4 ambientMoltenSkinParameters;
@@ -53,7 +53,8 @@ struct PlanetSurfaceVertexOutput {
     float3 materialCoordinatesMeters : TEXCOORD1;
     float4 matteAlbedoAndOcclusion : TEXCOORD2;
     float2 liquidWaterAndGrainScale : TEXCOORD3;
-    // x: authoritative per-vertex molten-plate weight, y: bilinear corner bulk temperature (K), z: reserved, w: skin T (K).
+    // x: authoritative per-vertex molten-plate weight, y: bilinear corner bulk temperature (K),
+    // z: bilinear per-vertex glacial blue-ice share, w: skin T (K).
     float4 surfaceThermalAndMeltCrust : TEXCOORD4;
     float3 surfaceOffsetFromEyeMeters : TEXCOORD5;
     float3 planetCenteredPosition : TEXCOORD6;

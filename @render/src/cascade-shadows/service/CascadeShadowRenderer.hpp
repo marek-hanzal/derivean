@@ -54,7 +54,7 @@ class CascadeShadowRenderer {
             }
             PlanetSurfaceUniforms cascadeUniforms = baseSurfaceUniforms;
             cascadeUniforms.viewProjection = plan.shaderUniforms.lightViewProjectionMatrices[cascadeIndex];
-            cascadeUniforms.reservedOutputPaddingOne = 1.0f;
+            cascadeUniforms.isShadowDepthPass = 1.0f;
             recordGeometry(shadowRenderPass, commandBuffer, cascadeUniforms, SurfaceDepthPassMode::ShadowCascade);
             SDL_EndGPURenderPass(shadowRenderPass);
         }

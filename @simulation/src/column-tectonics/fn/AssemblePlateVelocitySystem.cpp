@@ -90,6 +90,7 @@ InitializedPlateVelocitySystem initializePlateVelocitySystem(
     workspace.chunkMaximumLogViscosityChange.resize(edgeChunkCount);
     workspace.chunkShiftedEdgeCount.resize(edgeChunkCount);
     workspace.chunkTopologyShiftedEdgeCount.resize(edgeChunkCount);
+    workspace.chunkStabilizationWeightsChanged.resize(edgeChunkCount);
     workspace.chunkVelocityDifferenceSquared.resize(cellChunkCount);
     workspace.chunkVelocityNormSquared.resize(cellChunkCount);
     workspace.chunkMaximumTensileStress.resize(edgeChunkCount);
@@ -179,6 +180,8 @@ InitializedPlateVelocitySystem initializePlateVelocitySystem(
                         .convergentTrenchFactor =
                             staticEdge.subductionTrenchContrast *
                             (positiveConvergence / (positiveConvergence + activeCollisionVelocityScaleMetersPerSecond)),
+                        .convergentThickeningWeight =
+                            computeTargetConvergentThickeningWeight(kinematics.edgeConvergenceMetersPerSecond),
                         .previousResidualLog = 0.0,
                         .previousStepLog = 0.0,
                         .logViscosityAtLastPreconditionerBuild = seededLogViscosity,
@@ -221,6 +224,7 @@ InitializedPlateVelocitySystem initializePlateVelocitySystem(
                     .logEffectiveViscosity = staticEdge.logDamagedViscosity,
                     .normalStrainWeight = 1.0,
                     .convergentTrenchFactor = 0.0,
+                    .convergentThickeningWeight = 1.0,
                     .previousResidualLog = 0.0,
                     .previousStepLog = 0.0,
                     .logViscosityAtLastPreconditionerBuild = staticEdge.logDamagedViscosity,

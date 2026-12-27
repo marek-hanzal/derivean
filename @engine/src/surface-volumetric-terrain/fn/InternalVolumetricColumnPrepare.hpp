@@ -2,6 +2,7 @@
 
 #include "math/fn/Smoothstep.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricRegionalCoupling.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricTerrainNoise.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnContext.hpp"
 
@@ -60,7 +61,7 @@ struct PreparedVolumetricColumn {
     prepared.planetSeed = column.planetSeed != 0U ? column.planetSeed : volumetricDefaultPlanetSeed;
 
     // Keep material soil thickness independent of LOD sculpting weight so soil/vegetation shading stays seamless
-    // across the 32 m -> 64 m LOD boundary and 512 m heightfield handoff.
+    // across the 64 m -> 128 m LOD boundary and 1,536 m heightfield handoff.
     const double soilSlopeRetention =
         1.0 - simulation::math::evaluateSmoothStep(volumetricSoilSheddingLowerSlope, volumetricSoilSheddingUpperSlope,
                                                    horizontalSlope);
@@ -71,33 +72,13 @@ struct PreparedVolumetricColumn {
 
     prepared.beddingDipOffsetMeters = column.beddingDipOffsetMeters;
     prepared.tectonicFoldWarpMeters = column.tectonicFoldWarpMeters;
-    prepared.compositionBias =
-        0.18 * (column.stratigraphyContext.sandstoneShare + 0.85 * column.stratigraphyContext.carbonateShare -
-                column.stratigraphyContext.shaleShare);
-
-    const double effectiveSlope = std::max(horizontalSlope, column.macroSlopeMagnitude);
-    const double cliffWeight = simulation::math::evaluateSmoothStep(
-        volumetricBedrockOverhangLowerSlope, volumetricBedrockOverhangUpperSlope, effectiveSlope);
-    const double exposedBedrockShare = 1.0 - simulation::math::evaluateSmoothStep(
-                                                 0.18, 0.65, static_cast<double>(column.layerStack.soilCoverFraction));
-    const double moderateOutcropWeight =
-        simulation::math::evaluateSmoothStep(volumetricBedrockOutcropLowerSlope, volumetricBedrockOutcropUpperSlope,
-                                             effectiveSlope) *
-        exposedBedrockShare * (1.0 - cliffWeight);
-    const double sedimentaryDominance =
-        0.04 + 0.96 * simulation::math::evaluateSmoothStep(0.18, 0.55,
-                                                           column.stratigraphyContext.sedimentaryStratigraphyWeight);
-    prepared.cliffWeight = cliffWeight;
-    prepared.strataStrength =
-        (cliffWeight + 0.14 * moderateOutcropWeight) * prepared.sculptingWeight * sedimentaryDominance *
-        (0.45 + 0.55 * std::max(column.stratigraphyContext.sedimentaryStratigraphyWeight, column.rockResistanceScale));
-
-    const double crystallineFractureBoost =
-        1.0 + 0.70 * (1.0 - std::clamp(column.stratigraphyContext.sedimentaryStratigraphyWeight, 0.0, 1.0));
-    prepared.fractureActivity = std::clamp((cliffWeight + 0.10 * moderateOutcropWeight) * prepared.sculptingWeight *
-                                               crystallineFractureBoost * (0.32 + 0.68 * column.brittleDamage) *
-                                               (1.0 - 0.65 * static_cast<double>(column.layerStack.soilCoverFraction)),
-                                           0.0, 1.35);
+    const VolumetricBedrockSculptingDrives rockDrives =
+        computeVolumetricBedrockSculptingDrives(column, horizontalSlope, prepared.sculptingWeight);
+    prepared.compositionBias = rockDrives.compositionBias;
+    prepared.cliffWeight = rockDrives.cliffWeight;
+    prepared.strataStrength = rockDrives.strataStrength;
+    prepared.fractureActivity = rockDrives.fractureActivity;
+    prepared.talusWeight = rockDrives.talusWeight;
     if (prepared.fractureActivity > 1.0e-3) {
         prepared.fractureHorizontalWarpMeters =
             3.1 * evaluateScaledVolumetricGradientNoise(column.planetFixedSurfaceMeters, 14.0,
@@ -105,13 +86,6 @@ struct PreparedVolumetricColumn {
             0.9 * evaluateScaledVolumetricGradientNoise(column.planetFixedSurfaceMeters + glm::dvec3{7.3, -2.9, -5.1},
                                                         4.8, prepared.planetSeed ^ 0x5BE0CD19137E2179ULL);
     }
-
-    const double talusSlopeWindow =
-        simulation::math::evaluateSmoothStep(0.36, volumetricTalusReposeLowerGradient, horizontalSlope) *
-        (1.0 - simulation::math::evaluateSmoothStep(volumetricTalusReposeUpperGradient, 1.18, horizontalSlope));
-    prepared.talusWeight = std::clamp(static_cast<double>(column.layerStack.talusScreeCoverFraction) *
-                                          (0.35 + 0.65 * talusSlopeWindow) * prepared.sculptingWeight,
-                                      0.0, 1.0);
 
     // Plant root mats bind cohesive soil against desiccation cracking; fissures emerge only on real cohesive bare clay.
     const bool cohesiveClayRegimeAllowed =
@@ -185,12 +159,14 @@ struct PreparedVolumetricColumn {
     prepared.snowThicknessScaleMeters = column.snowBlanketThicknessMeters * prepared.sculptingWeight;
     const double inverseCosineSlope = 1.0 / std::max(prepared.cosineSlope, 0.25);
     const double lateralVerticalScale = prepared.sineSlope * inverseCosineSlope;
+    const double maximumPositiveLateralMeters = computeStratigraphicLateralScaleMeters(prepared.strataStrength, 1.0);
+    const double maximumNegativeLateralMeters = computeStratigraphicLateralScaleMeters(prepared.strataStrength, -1.0);
     prepared.activeUndercutExtentMeters =
-        0.35 + std::max(prepared.strataStrength * volumetricMaximumShaleRecessionMeters * lateralVerticalScale +
+        0.35 + std::max(maximumNegativeLateralMeters * lateralVerticalScale +
                             prepared.fractureActivity * volumetricMaximumFractureCarveDepthMeters * inverseCosineSlope,
                         prepared.clayCrackCarveDepthMeters);
     prepared.activeOverhangExtentMeters =
-        0.35 + prepared.strataStrength * volumetricMaximumCaprockProtrusionMeters * lateralVerticalScale +
+        0.35 + maximumPositiveLateralMeters * lateralVerticalScale +
         prepared.talusWeight * (0.08 + volumetricMaximumTalusReliefMeters) * inverseCosineSlope +
         prepared.glacierThicknessMeters + prepared.snowThicknessScaleMeters;
     return prepared;
@@ -218,6 +194,7 @@ struct PreparedVolumetricColumn {
     output.sineSlope = mixScalar(first.sineSlope, second.sineSlope);
     output.beddingDipOffsetMeters = mixScalar(first.beddingDipOffsetMeters, second.beddingDipOffsetMeters);
     output.tectonicFoldWarpMeters = mixScalar(first.tectonicFoldWarpMeters, second.tectonicFoldWarpMeters);
+    output.compositionBias = mixScalar(first.compositionBias, second.compositionBias);
     output.strataStrength = mixScalar(first.strataStrength, second.strataStrength);
     output.fractureActivity = mixScalar(first.fractureActivity, second.fractureActivity);
     output.fractureHorizontalWarpMeters =

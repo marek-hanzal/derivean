@@ -109,11 +109,11 @@ struct OverhangColumnProbe {
     using namespace volumetricFixtures;
 
     const auto probeColumnInGrid = [&](const VolumetricTerrainColumnGrid& grid, glm::dvec2 chartMeters,
-                                       OverhangColumnProbe& probeOut) noexcept -> bool {
+                                       OverhangColumnProbe& probeOut) -> bool {
         const VolumetricTerrainColumnContext column = interpolateVolumetricTerrainColumn(grid, chartMeters);
-        const double scanStartElevationMeters = column.solidBedElevationMeters - 6.0;
-        constexpr int stepCount = 240;
-        constexpr double stepMeters = 12.0 / static_cast<double>(stepCount);
+        const double scanStartElevationMeters = column.solidBedElevationMeters - 9.0;
+        constexpr int stepCount = 360;
+        constexpr double stepMeters = 18.0 / static_cast<double>(stepCount);
         std::vector<double> crossings;
         std::vector<bool> enteringAir;
         double previousDistance = evaluateVolumetricTerrainSignedDistanceMeters(
@@ -136,7 +136,7 @@ struct OverhangColumnProbe {
             }
             const double cavityHeight = crossings[crossingIndex + 1U] - crossings[crossingIndex];
             const double caprockThickness = crossings[crossingIndex + 2U] - crossings[crossingIndex + 1U];
-            if (cavityHeight >= 1.95 && cavityHeight <= 2.95 && caprockThickness >= 0.35) {
+            if (cavityHeight >= 1.95 && cavityHeight <= 2.15 && caprockThickness >= 0.95) {
                 probeOut.chartMeters = chartMeters;
                 probeOut.lowerFloorMeters = crossings[crossingIndex];
                 probeOut.ceilingMeters = crossings[crossingIndex + 1U];
@@ -192,7 +192,10 @@ struct OverhangColumnProbe {
                         sampleSignedDistance(candidate.x, probe.lowerFloorMeters + 0.85, candidate.y);
                     const double headClearanceMeters =
                         sampleSignedDistance(candidate.x, probe.lowerFloorMeters + 1.45, candidate.y);
-                    if (waistClearanceMeters < 0.02 || headClearanceMeters < 0.02) {
+                    const double outerRoofSolidSignedDistance =
+                        sampleSignedDistance(candidate.x - 0.75, probe.ceilingMeters + 0.45, candidate.y);
+                    if (waistClearanceMeters < 0.02 || headClearanceMeters < 0.02 ||
+                        !(outerRoofSolidSignedDistance < 0.0)) {
                         continue;
                     }
                     const auto sampleFloorNormalY = [&](double sampleEastMeters,

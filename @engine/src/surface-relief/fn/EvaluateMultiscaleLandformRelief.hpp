@@ -20,9 +20,10 @@
 
 namespace derivean::engine::surfaceExplorer {
 
-// Canonical resolution-independent input bundle for the shared 3-stage multiscale landform pipeline (T3A tectonic ->
-// T3B fluvial/talus -> T3C coastal/aeolian). Deliberately omits any filter width or chunk spacing so voxels,
-// heightfields, clipmaps, Jolt collision tiles, and authoritative datum queries agree to < 1e-12 m.
+// Canonical input bundle for the shared Regional Physical Landscape Solver (and synthetic fallback cascade) coupled
+// with Stage 3 coastal & aeolian surficial laws. filterWidthMeters defaults to 0.0 so all 3D chunks, volumetric
+// terrain, Jolt collision, surface-flow patches, teleport, and inspector queries agree to < 1e-12 m, while coarse
+// whole-globe overview tiles (>= 7.5 km) skip mesoscale relief cleanly.
 struct MultiscaleLandformReliefInputs {
     const SurfaceProcessReliefFields* processFields = nullptr;
     std::span<const float> cellPlasticDamages{};
@@ -37,6 +38,7 @@ struct MultiscaleLandformReliefInputs {
     double surfaceTemperatureKelvin = 288.0;
     const std::array<SurfaceProcessPointSample, 3U>* cachedProcessCorners = nullptr;
     std::span<const core::Vector3Double> cellDirections{};
+    double filterWidthMeters = 0.0;
 };
 
 // Returns true strictly when all 3 Delaunay vertices are wet and the MINIMUM corner water surface across the 3 wet

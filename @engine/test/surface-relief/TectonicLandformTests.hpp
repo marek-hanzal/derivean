@@ -289,7 +289,7 @@ namespace derivean::engine::test {
     const PlateauStatistics quietPlateauStatistics = measurePlateau(quietHighPlateau, 4'500.0);
 
     // Flat elevated craton (+2,492 m ASL, thick 40 km crust, zero convergence/damage/shear, gentle 0.002 slope) must
-    // suppress orogen completely (gentle shield relief < 50 m, never a 500 m dome or bare grey crest blanket).
+    // stay genuinely calm (exact 0.0 m relief, zero isotropic Perlin shield bumps or false orogen domes).
     TectonicLandformQuery flatElevatedCraton = makeShieldQuery();
     flatElevatedCraton.macroElevationMeters = 2'492.0;
     flatElevatedCraton.elevationAboveWaterMeters = 1.0e6;
@@ -429,24 +429,24 @@ namespace derivean::engine::test {
         !(std::abs(unglaciatedStatistics.meanElevationMeters) < 0.15 * unglaciatedStatistics.standardDeviationMeters) ||
         !(std::abs(riftStatistics.meanElevationMeters) < 0.15 * riftStatistics.standardDeviationMeters) ||
         !(std::abs(faultStatistics.meanElevationMeters) < 0.15 * faultStatistics.standardDeviationMeters) ||
-        !(std::abs(shieldStatistics.meanElevationMeters) < 0.15 * shieldStatistics.standardDeviationMeters) ||
+        shieldStatistics.meanElevationMeters != 0.0 || shieldStatistics.standardDeviationMeters != 0.0 ||
         !(faultStatistics.maximumBrecciaWeight > 0.5f) ||
         !(riftStatistics.crossStrikeRootMeanSquareGradient > riftStatistics.alongStrikeRootMeanSquareGradient) ||
         !(quietPlateauStatistics.standardDeviationMeters < 0.35 * alpineStatistics.standardDeviationMeters) ||
-        !(flatCratonMaximumAbsoluteMeters < 14.0) || !(flatCratonStatistics.standardDeviationMeters < 6.0) ||
-        !(flatCratonStatistics.maximumBedrockBoost < 0.05f) || !(deadFlatCratonMaximumAbsoluteMeters < 14.0) ||
-        !(deadFlatCratonStatistics.standardDeviationMeters < 6.0) ||
-        !(deadFlatCratonStatistics.maximumBedrockBoost == 0.0f) ||
+        flatCratonMaximumAbsoluteMeters != 0.0 || flatCratonStatistics.standardDeviationMeters != 0.0 ||
+        flatCratonStatistics.maximumBedrockBoost != 0.0f || deadFlatCratonMaximumAbsoluteMeters != 0.0 ||
+        deadFlatCratonStatistics.standardDeviationMeters != 0.0 ||
+        deadFlatCratonStatistics.maximumBedrockBoost != 0.0f ||
         !(mountainSummitStatistics.standardDeviationMeters > 140.0) ||
         !(mountainSummitStatistics.maximumBedrockBoost > 0.80f) ||
         !(cordilleraMassifStatistics.standardDeviationMeters > 140.0) ||
         !(cordilleraMassifStatistics.maximumBedrockBoost > 0.80f) ||
-        !(highCratonControlStatistics.standardDeviationMeters < 6.0) ||
-        !(highCratonControlStatistics.maximumBedrockBoost == 0.0f) ||
+        highCratonControlStatistics.standardDeviationMeters != 0.0 ||
+        highCratonControlStatistics.maximumBedrockBoost != 0.0f ||
         !(planetaryAlpineStatistics.standardDeviationMeters > 120.0) ||
         !(planetaryAlpineStatistics.maximumSlopeDegrees > 35.0) ||
         !(planetaryAlpineStatistics.maximumBedrockBoost > 0.50f) ||
-        !(dryRiftStatistics.standardDeviationMeters > 30.0) || !(dryPlainStatistics.standardDeviationMeters < 6.0)) {
+        !(dryRiftStatistics.standardDeviationMeters > 30.0) || dryPlainStatistics.standardDeviationMeters != 0.0) {
         std::fprintf(stderr,
                      "[FAIL] TectonicLandformTests: plateau causality/zero-mean check failed "
                      "(alpine mean=%.2f std=%.2f slope=%.1f unglaciatedMean=%.2f quietPlateauStd=%.2f "
@@ -621,11 +621,10 @@ namespace derivean::engine::test {
                     interiorRampStatistics.standardDeviationMeters, interiorRampStatistics.maximumSlopeDegrees,
                     maximumPlayaReliefMeters, calmBasinFraction * 100.0, steepMassifFraction * 100.0, strikeAnisotropy,
                     fourTapFilterAnisotropy);
-        if (!(interiorRampStatistics.standardDeviationMeters < 6.0) ||
-            !(interiorRampStatistics.maximumSlopeDegrees < 1.2) ||
-            !(interiorRampStatistics.maximumBedrockBoost == 0.0f) || !(maximumPlayaReliefMeters < 0.5) ||
-            !(calmBasinFraction >= 0.20) || !(steepMassifFraction >= 0.15) || !(strikeAnisotropy > 1.4) ||
-            !(fourTapFilterAnisotropy > 1.70)) {
+        if (interiorRampStatistics.standardDeviationMeters != 0.0 ||
+            interiorRampStatistics.maximumSlopeDegrees != 0.0 || interiorRampStatistics.maximumBedrockBoost != 0.0f ||
+            !(maximumPlayaReliefMeters < 0.5) || !(calmBasinFraction >= 0.20) || !(steepMassifFraction >= 0.15) ||
+            !(strikeAnisotropy > 1.4) || !(fourTapFilterAnisotropy > 1.70)) {
             std::fprintf(stderr,
                          "[FAIL] TectonicLandformTests: Krok 3 plain/playa/massif-bimodality check failed "
                          "(rampStd=%.2f rampSlope=%.2f playa=%.3f calm=%.2f steep=%.2f aniso=%.2f)\n",

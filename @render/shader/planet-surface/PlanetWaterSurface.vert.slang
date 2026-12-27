@@ -195,7 +195,7 @@ PlanetWaterSurfaceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, u
         ? 0.0
         : evaluateSurfaceChunkMorphFactor(
               chartMeters, chunkHeader.z, observerChartMeters, uniforms.chartUpWorldAndReserved.w,
-              uniforms.reservedOutputPaddingZero > 0.5);
+              uniforms.enableHeightfieldGeomorphing > 0.5);
     int2 firstCorner;
     int2 secondCorner;
     const bool stitchRequired =

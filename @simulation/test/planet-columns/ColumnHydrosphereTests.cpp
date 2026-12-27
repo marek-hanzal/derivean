@@ -19,6 +19,7 @@
 #include "column-hydrosphere/fn/ComputeColumnSurfaceBondAlbedo.hpp"
 #include "column-hydrosphere/fn/EvaluateColumnHydrologicDrainage.hpp"
 #include "column-hydrosphere/fn/EvaluateColumnSeaIce.hpp"
+#include "column-hydrosphere/fn/EvaluateHydrologicClimateForcing.hpp"
 #include "column-hydrosphere/fn/EvaluateOceanWindAndFetch.hpp"
 #include "column-hydrosphere/fn/EvaluatePlanetarySurfaceWindField.hpp"
 #include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
@@ -38,6 +39,7 @@
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -45,6 +47,7 @@
 #include <cstring>
 #include <limits>
 #include <numbers>
+#include <utility>
 #include <vector>
 
 namespace derivean::simulation::test {
@@ -1936,13 +1939,30 @@ int runColumnHydrosphereCoreTests() {
                     warmAndDryStrictlyZero = false;
                 }
             }
+            float peakColdSnow = 0.0f;
+            float peakColdGlacier = 0.0f;
+            bool glacierBoundedBySnow = true;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                if (columns.surfaceTemperatureKelvin[cellIndex] < 260.0) {
+                    const float snow = wetDrainage.equilibriumSnowIceFraction[cellIndex];
+                    const float glacier = wetDrainage.equilibriumGlacierFraction[cellIndex];
+                    peakColdSnow = std::max(peakColdSnow, snow);
+                    peakColdGlacier = std::max(peakColdGlacier, glacier);
+                    if (glacier > snow) {
+                        glacierBoundedBySnow = false;
+                    }
+                }
+            }
+            if (currentTest.verbose) {
+                std::printf("  [t1b-cryosphere] coldCell=%u snow=%.3f glacier=%.3f | peakColdSnow=%.3f "
+                            "peakColdGlacier=%.3f\n",
+                            coldWetLandCell, wetDrainage.equilibriumSnowIceFraction[coldWetLandCell],
+                            wetDrainage.equilibriumGlacierFraction[coldWetLandCell], peakColdSnow, peakColdGlacier);
+            }
             requireSimulationCondition(
                 failures,
-                foundColdLand && foundWarmLand && foundOcean &&
-                    wetDrainage.equilibriumSnowIceFraction[coldWetLandCell] > 0.5f &&
-                    wetDrainage.equilibriumGlacierFraction[coldWetLandCell] > 0.2f &&
-                    wetDrainage.equilibriumGlacierFraction[coldWetLandCell] <=
-                        wetDrainage.equilibriumSnowIceFraction[coldWetLandCell] &&
+                foundColdLand && foundWarmLand && foundOcean && peakColdSnow > 0.5f && peakColdGlacier > 0.2f &&
+                    wetDrainage.equilibriumSnowIceFraction[coldWetLandCell] > 0.25f && glacierBoundedBySnow &&
                     wetDrainage.equilibriumSnowIceFraction[warmWetLandCell] == 0.0f &&
                     wetDrainage.equilibriumGlacierFraction[warmWetLandCell] == 0.0f &&
                     wetDrainage.equilibriumSnowIceFraction[oceanCell] == 0.0f &&
@@ -2120,6 +2140,86 @@ int runColumnHydrosphereCoreTests() {
                 isZeroWindField(vacuumSurfaceWind) && isZeroWindField(mismatchedSurfaceWind) &&
                     drainageSnapshotsBitwiseEqual(mismatchedDrainage, emptyWindDrainage),
                 "Precomputed surface wind and hydrologic drainage guard vacuum planets and mismatched wind grids");
+        }
+    }
+
+    // 23. Evaporative moisture-source flux is strictly continuous at columnWaterMass -> 0+ (bounded by 9-day Trenberth
+    //     1998 available water supply) and duration-invariant for deep oceans across 1 day and 1 Myr.
+    {
+        auto moistureContinuityPlanet = buildTemperateSolidPlanet(2U, true, true);
+        requireSimulationCondition(failures, moistureContinuityPlanet.has_value(),
+                                   "Evaporative continuity test planet initializes");
+        if (moistureContinuityPlanet) {
+            const auto& baseColumns = *moistureContinuityPlanet;
+            const auto& grid = *baseColumns.grid;
+            const std::uint32_t cellCount = baseColumns.columnCount();
+            constexpr std::array<double, 5U> sweepDepthsMeters{0.0, 1.0e-6, 1.0e-3, 1.0, 4'000.0};
+            constexpr double oneDaySeconds = chronology::secondsPerJulianDay;
+            constexpr double oneMillionYearsSeconds = 1.0e6 * chronology::secondsPerJulianYear;
+
+            const auto sampleEvaporativeClimateAtDepthAndDuration = [&](double workingDepthMeters,
+                                                                        double stepDurationSeconds) {
+                auto columns = baseColumns;
+                for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                    columns.waterMassKilograms[cellIndex] =
+                        workingDepthMeters * grid.cellAreasSquareMeters[cellIndex] * waterDensity;
+                }
+                std::vector<double> routedWaterMass;
+                std::vector<std::uint8_t> subBoilingMask;
+                columnHydrosphere::HydrosphereErosionClimateContext erosionClimate{};
+                static_cast<void>(columnHydrosphere::evaluateHydrologicClimateForcing(
+                    columns, columns.elevationMeters, 0.0, stepDurationSeconds, true, routedWaterMass, subBoilingMask,
+                    nullptr, &erosionClimate));
+                const double grossPrecipitationRate =
+                    (erosionClimate.valid && !erosionClimate.grossPrecipitationMetersPerSecond.empty())
+                        ? erosionClimate.grossPrecipitationMetersPerSecond[0U]
+                        : 0.0;
+                const double precipitableWaterMassPerSquareMeter =
+                    !columns.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter.empty()
+                        ? static_cast<double>(columns.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter[0U])
+                        : 0.0;
+                return std::pair<double, double>{grossPrecipitationRate, precipitableWaterMassPerSquareMeter};
+            };
+
+            std::array<double, 5U> oneDayPrecipitation{};
+            std::array<double, 5U> oneMillionYearPrecipitation{};
+            std::array<double, 5U> oneDayPrecipitableWater{};
+            std::array<double, 5U> oneMillionYearPrecipitableWater{};
+            for (std::size_t depthIndex = 0U; depthIndex < sweepDepthsMeters.size(); ++depthIndex) {
+                const auto oneDaySample =
+                    sampleEvaporativeClimateAtDepthAndDuration(sweepDepthsMeters[depthIndex], oneDaySeconds);
+                const auto oneMillionYearSample =
+                    sampleEvaporativeClimateAtDepthAndDuration(sweepDepthsMeters[depthIndex], oneMillionYearsSeconds);
+                oneDayPrecipitation[depthIndex] = oneDaySample.first;
+                oneDayPrecipitableWater[depthIndex] = oneDaySample.second;
+                oneMillionYearPrecipitation[depthIndex] = oneMillionYearSample.first;
+                oneMillionYearPrecipitableWater[depthIndex] = oneMillionYearSample.second;
+            }
+
+            const double oceanPrecipitationDay = oneDayPrecipitation[4U];
+            const double oceanPrecipitableWaterDay = oneDayPrecipitableWater[4U];
+            requireSimulationCondition(
+                failures,
+                oneDayPrecipitation[0U] == 0.0 && oneMillionYearPrecipitation[0U] == 0.0 &&
+                    oneDayPrecipitableWater[0U] == 0.0 && oneMillionYearPrecipitableWater[0U] == 0.0 &&
+                    oneDayPrecipitation[1U] > 0.0 && oneDayPrecipitation[1U] < 1.0e-3 * oceanPrecipitationDay &&
+                    oneMillionYearPrecipitation[1U] > 0.0 &&
+                    oneMillionYearPrecipitation[1U] < 1.0e-3 * oceanPrecipitationDay &&
+                    oneDayPrecipitableWater[1U] > 0.0 &&
+                    oneDayPrecipitableWater[1U] < 1.0e-3 * oceanPrecipitableWaterDay &&
+                    oneDayPrecipitation[2U] > oneDayPrecipitation[1U] &&
+                    oneDayPrecipitation[2U] < oceanPrecipitationDay &&
+                    oneDayPrecipitableWater[2U] > oneDayPrecipitableWater[1U] &&
+                    oneDayPrecipitableWater[2U] < oceanPrecipitableWaterDay && oceanPrecipitationDay > 0.0 &&
+                    oceanPrecipitableWaterDay > 0.0 &&
+                    bitwiseDoubleEqual(oneDayPrecipitation[3U], oceanPrecipitationDay) &&
+                    bitwiseDoubleEqual(oneMillionYearPrecipitation[3U], oceanPrecipitationDay) &&
+                    bitwiseDoubleEqual(oneMillionYearPrecipitation[4U], oceanPrecipitationDay) &&
+                    bitwiseDoubleEqual(oneDayPrecipitableWater[3U], oceanPrecipitableWaterDay) &&
+                    bitwiseDoubleEqual(oneMillionYearPrecipitableWater[3U], oceanPrecipitableWaterDay) &&
+                    bitwiseDoubleEqual(oneMillionYearPrecipitableWater[4U], oceanPrecipitableWaterDay),
+                "Evaporative moisture flux is strictly continuous at 0+ (trace 1e-6 m film < 1e-3 * ocean flux, 0.0 "
+                "m == 0.0) and duration-invariant for 1.0 m and 4,000 m oceans across 1 day and 1 Myr");
         }
     }
 

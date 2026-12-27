@@ -11,6 +11,10 @@
 #include <memory>
 #include <vector>
 
+namespace derivean::engine::regionalLandscape {
+class RegionalLandscapeCache;
+} // namespace derivean::engine::regionalLandscape
+
 namespace derivean::engine::surfaceExplorer {
 
 // Authoritative read-only per-column tectonic, wind, hydrologic, cryosphere, and aeolian process fields derived
@@ -28,6 +32,7 @@ struct SurfaceProcessReliefFields {
     simulation::columnHydrosphere::ColumnHydrologicDrainageSnapshot drainage{};
     simulation::columnAeolian::ColumnAeolianTransportSnapshot aeolian{};
     std::shared_ptr<const simulation::columnClimate::PlanetaryOceanCirculationField> oceanCirculation;
+    std::shared_ptr<regionalLandscape::RegionalLandscapeCache> regionalLandscapeCache;
     std::vector<float> cellSurfaceIronMassFraction;
     std::vector<float> cellBasaltFreshness;
     std::vector<float> cellCoarseSiliciclasticThicknessMeters;

@@ -80,6 +80,11 @@ void populateDualEdgeGeometry(const world::voronoiSphere::VoronoiSphereGrid& gri
             1.0 + baroclinicExtratropicalEddyDiffusivityBoost *
                       math::evaluateSmoothStep(baroclinicEddyLatitudeLowerDegrees, baroclinicEddyLatitudeUpperDegrees,
                                                edgeLatitudeDegrees);
+        const double thermalBaroclinicScale =
+            atmosphericThermalEddyTropicalScale +
+            (atmosphericThermalEddyExtratropicalScale - atmosphericThermalEddyTropicalScale) *
+                math::evaluateSmoothStep(atmosphericThermalEddyLatitudeLowerDegrees,
+                                         atmosphericThermalEddyLatitudeUpperDegrees, edgeLatitudeDegrees);
 
         topology.edges[edgeIndex] = VoronoiDualEdgeGeometry{
             .counterClockwiseStartTriangleIndex = startIndex,
@@ -88,6 +93,7 @@ void populateDualEdgeGeometry(const world::voronoiSphere::VoronoiSphereGrid& gri
             .deltaSineLatitudeStartMinusEnd = startDirection.coordinateY - endDirection.coordinateY,
             .edgeLengthOverCenterDistance = edge.edgeArcRadians / std::max(edge.centerArcRadians, 1.0e-12),
             .baroclinicEdgeDiffusivityScale = baroclinicScale,
+            .baroclinicThermalEdgeDiffusivityScale = thermalBaroclinicScale,
         };
     }
 }

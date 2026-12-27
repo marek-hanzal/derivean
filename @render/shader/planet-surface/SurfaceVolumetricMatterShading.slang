@@ -95,7 +95,7 @@ VolumetricMatterShadingResult evaluateVolumetricMatterShading(
         sharedParallaxCoordinate);
 
     const float closeContactEnvelope = 1.0 - smoothstep(10.0, 28.0, eyeDistanceMeters);
-    const float microBreakupFade = 1.0 - smoothstep(35.0, 220.0, eyeDistanceMeters) * 0.80;
+    const float microBreakupFade = 1.0 - smoothstep(35.0, 260.0, eyeDistanceMeters) * 0.65;
     if (secondaryWeight > 0.08 && primaryWeight + secondaryWeight > 1.0e-4) {
         const float secondaryLayerFloat = float(secondaryLayer);
         const float2 secondaryPhaseOffset = resolveVolumetricDetailPhaseOffset(secondaryLayer);
@@ -115,35 +115,40 @@ VolumetricMatterShadingResult evaluateVolumetricMatterShading(
         normalHeightCavityArray, detailFrame, primaryLayerFloat, primaryPhaseOffset, sharedParallaxCoordinate,
         blendedDetail.height);
 
-    // Strictly preserve authoritative per-vertex mineralogy albedo & iron-oxide strata bands with bounded micro-contrast.
+    // Strictly preserve authoritative per-vertex mineralogy albedo & iron-oxide strata bands with bounded micro-contrast
+    // aligned to SurfacePhysicalLayerStack so the 1,536 m volumetric-to-heightfield handoff has zero brightness step.
     const float3 authoritativeAlbedo = clamp(input.linearAlbedoAndBakedOcclusion.xyz, float3(0.015), float3(0.96));
-    const float bedrockMicroContrast = lerp(0.56, 0.44, soilAndTurfWeight);
-    const float microAlbedoAmplitude = lerp(bedrockMicroContrast, 0.24, snowIceCover);
-    const float broadWeatheringModulation =
-        1.0 + (0.08 * detailFrame.macroPatchVariation + 0.05 * detailFrame.mediumPatchVariation) *
-                  (1.0 - 0.60 * snowIceCover);
-    float3 shadedAlbedo = authoritativeAlbedo * broadWeatheringModulation *
-                          (1.0 + microAlbedoAmplitude * (blendedDetail.albedoModulation - 0.5));
+    const float mineralMicroContrast = lerp(0.70, 0.45, vegetationTurfWeight);
+    const float cryosphereIceShare = snowIceCover > 1.0e-4 ? saturate(glacialBlueIceWeight / snowIceCover) : 0.0;
+    const float cryosphereMicroContrast = lerp(0.24, 0.32, cryosphereIceShare);
+    const float microAlbedoAmplitude = lerp(mineralMicroContrast, cryosphereMicroContrast, snowIceCover);
+    const float snowEdgeHighlight = 0.08 * blendedDetail.edgeWear * snowFirnWeight;
+    float3 shadedAlbedo = authoritativeAlbedo *
+                          (1.0 + microAlbedoAmplitude * (blendedDetail.albedoModulation - 0.5) + snowEdgeHighlight);
     if (vegetationTurfWeight > 0.05) {
         // Match heightfield foliage tuft shading: warm sunlit grass tips vs deeper shaded roots & organic patch hues.
-        const float tuftLift = smoothstep(0.38, 0.90, blendedDetail.height);
+        const float tuftLift = smoothstep(0.42, 0.92, blendedDetail.height);
         const float3 turfModulated =
-            lerp(shadedAlbedo * float3(0.76, 0.74, 0.65), shadedAlbedo * float3(1.18, 1.14, 0.86), tuftLift) *
+            lerp(shadedAlbedo * float3(0.76, 0.74, 0.65), shadedAlbedo * float3(1.16, 1.12, 0.88), tuftLift) *
             (1.0 + 0.12 * blendedDetail.edgeWear);
         shadedAlbedo = lerp(shadedAlbedo, turfModulated, vegetationTurfWeight);
     }
-    if (bedrockWeight > 0.05) {
-        const float fractureEdgeWear = blendedDetail.edgeWear * bedrockWeight * (1.0 - snowIceCover);
-        shadedAlbedo = lerp(shadedAlbedo, max(shadedAlbedo * 1.24, float3(0.16, 0.155, 0.15)),
-                            fractureEdgeWear * 0.38);
+    const float mineralRockWeight = saturate(bedrockWeight + talusWeight);
+    if (mineralRockWeight > 0.05) {
+        const float fractureEdgeWear = blendedDetail.edgeWear * mineralRockWeight * (1.0 - snowIceCover);
+        const float edgeWearStrength = lerp(0.22, 0.36, saturate(talusWeight / mineralRockWeight));
+        shadedAlbedo = lerp(shadedAlbedo, max(shadedAlbedo * 1.28, float3(0.17, 0.165, 0.16)),
+                            fractureEdgeWear * edgeWearStrength);
     }
 
     const float stratigraphicBandPhase = saturate(input.opticalStrataAndTemperature.z);
     const float strataRoughnessOffset = (stratigraphicBandPhase - 0.5) * 0.10 * bedrockWeight;
-    const float detailRoughnessAmplitude = lerp(0.32, 0.16, snowIceCover);
+    const float mineralRoughnessAmplitude = lerp(lerp(0.40, 0.30, soilClayWeight), 0.16, vegetationTurfWeight);
+    const float cryosphereRoughnessAmplitude = lerp(0.26, 0.14, cryosphereIceShare);
+    const float detailRoughnessAmplitude = lerp(mineralRoughnessAmplitude, cryosphereRoughnessAmplitude, snowIceCover);
     float resolvedRoughness = clamp(
         input.opticalStrataAndTemperature.x + detailRoughnessAmplitude * (blendedDetail.roughnessOffset - 0.5) +
-            strataRoughnessOffset - 0.06 * blendedDetail.edgeWear * bedrockWeight,
+            strataRoughnessOffset - 0.08 * blendedDetail.edgeWear * bedrockWeight,
         0.14, 0.97);
 
     const float rawUpwardCosine = dot(surfaceNormalUnit, radialUpUnit);
@@ -153,9 +158,11 @@ VolumetricMatterShadingResult evaluateVolumetricMatterShading(
     const float wetness = saturate(input.opticalStrataAndTemperature.y);
     const float dryGroundWetness = wetness * (1.0 - snowIceCover);
     float effectiveFilmWetness = 0.0;
-    float3 normalTiltChart = blendedDetail.normalTiltChart * lerp(1.08, 0.78, max(vegetationTurfWeight, snowIceCover));
+    const float mineralNormalScale = lerp(1.15, 1.0, soilClayWeight);
+    const float detailNormalScale = lerp(lerp(mineralNormalScale, 0.72, vegetationTurfWeight), 0.85, snowIceCover);
+    float3 normalTiltChart = blendedDetail.normalTiltChart * detailNormalScale;
     if (dryGroundWetness > 0.12) {
-        shadedAlbedo *= lerp(1.0, 0.58, smoothstep(0.12, 0.65, dryGroundWetness) * (1.0 - 0.45 * vegetationTurfWeight));
+        shadedAlbedo *= lerp(1.0, 0.56, smoothstep(0.12, 0.65, dryGroundWetness) * (1.0 - 0.45 * vegetationTurfWeight));
         const float dampBlend = smoothstep(0.12, 0.70, dryGroundWetness);
         const float dampMineralRoughness = lerp(resolvedRoughness, clamp(0.46 + 0.10 * blendedDetail.height, 0.46, 0.56), dampBlend);
         const float dampTurfRoughness = lerp(resolvedRoughness, max(resolvedRoughness * 0.85, 0.74), dampBlend);

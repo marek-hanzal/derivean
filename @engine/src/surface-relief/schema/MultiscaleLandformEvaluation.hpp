@@ -2,9 +2,9 @@
 
 namespace derivean::engine::surfaceExplorer {
 
-// Combined canonical LOD-independent relief displacement, exact combined tangent slope magnitude, and optical
-// feedback weights produced by the 3-stage multiscale landform cascade (T3A tectonic -> T3B fluvial/talus ->
-// T3C coastal/aeolian). Strictly independent of mesh resolution or filter width.
+// Combined canonical relief displacement, exact combined tangent slope magnitude, and optical feedback weights
+// produced by the Regional Physical Landscape Solver (or synthetic fallback cascade) coupled with Stage 3 coastal &
+// aeolian surficial laws.
 struct MultiscaleLandformEvaluation {
     double elevationDeltaMeters = 0.0;
     double tectonicElevationDeltaMeters = 0.0;
@@ -29,6 +29,13 @@ struct MultiscaleLandformEvaluation {
     float volcanicConeWeight = 0.0f;
     float volcanicCalderaWeight = 0.0f;
     float sedimentaryBedResistance = 0.5f;
+    float regionalDrainageAreaLog = 0.0f;
+    float regionalSedimentAlluviumDepthMeters = 0.0f;
+    float regionalTalusDepthMeters = 0.0f;
+    float regionalValleyChannelWeight = 0.0f;
+    float regionalFaultFractureWeight = 0.0f;
+    float regionalLakeWaterDepthMeters = 0.0f;
+    bool usedRegionalLandscapeSolver = false;
     bool applied = false;
 };
 

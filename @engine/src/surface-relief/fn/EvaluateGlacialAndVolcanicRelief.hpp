@@ -41,17 +41,33 @@ struct GlacialAndVolcanicReliefSample {
     bool applied = false;
 };
 
-[[nodiscard]] inline bool isGlacialOrVolcanicReliefPotentiallyActive(
+[[nodiscard]] inline bool isConstructiveVolcanicReliefPotentiallyActive(
     const SurfaceProcessPointSample& process) noexcept {
-    return process.equilibriumGlacierFraction > 0.01f ||
-           process.glacialErosionDepthMeters >
-               static_cast<float>(glacialVolcanic::glacialErosionActivationLowerMeters) ||
-           process.maficVolcanicEdificeThicknessMeters >
+    return process.maficVolcanicEdificeThicknessMeters >
                static_cast<float>(glacialVolcanic::maficShieldThicknessLowerMeters) ||
            process.felsicVolcanicEdificeThicknessMeters >
                static_cast<float>(glacialVolcanic::felsicConeThicknessLowerMeters);
 }
 
+[[nodiscard]] inline bool isGlacialLandformReliefPotentiallyActive(const SurfaceProcessPointSample& process) noexcept {
+    return process.equilibriumGlacierFraction > 0.01f ||
+           process.glacialErosionDepthMeters > static_cast<float>(glacialVolcanic::glacialErosionActivationLowerMeters);
+}
+
+[[nodiscard]] inline bool isGlacialOrVolcanicReliefPotentiallyActive(
+    const SurfaceProcessPointSample& process) noexcept {
+    return isGlacialLandformReliefPotentiallyActive(process) || isConstructiveVolcanicReliefPotentiallyActive(process);
+}
+
+// Stage 1b: Constructive sparse tectonic-deformed volcanic shields, calderas, stratovolcanoes, and sector collapses.
+[[nodiscard]] GlacialAndVolcanicReliefSample evaluateConstructiveVolcanicRelief(
+    const GlacialAndVolcanicReliefQuery& query) noexcept;
+
+// Stage 2b: Destructive alpine glacial cirques, arêtes, pyramidal horns, drowned coastal fjords, and moraines.
+[[nodiscard]] GlacialAndVolcanicReliefSample evaluateGlacialLandformRelief(
+    const GlacialAndVolcanicReliefQuery& query) noexcept;
+
+// Combined legacy entry point running Stage 1b constructive volcanism followed causally by Stage 2b glacial relief.
 [[nodiscard]] GlacialAndVolcanicReliefSample evaluateGlacialAndVolcanicRelief(
     const GlacialAndVolcanicReliefQuery& query) noexcept;
 

@@ -1,10 +1,8 @@
 #include "surface-relief/fn/EvaluateMultiscaleLandformRelief.hpp"
 
-#include "surface-relief/fn/EvaluateCoastalAndAeolianRelief.hpp"
-#include "surface-relief/fn/EvaluateFluvialCanyonAndTalusRelief.hpp"
-#include "surface-relief/fn/EvaluateGlacialAndVolcanicRelief.hpp"
-#include "surface-relief/fn/EvaluateTectonicMountainRelief.hpp"
+#include "regional-landscape/service/RegionalLandscapeCache.hpp"
 #include "surface-relief/fn/EvaluateVegetatedHillslopeRelief.hpp"
+#include "surface-relief/fn/InternalMultiscaleStageQueries.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -28,110 +26,85 @@ MultiscaleLandformEvaluation evaluateActiveMultiscaleLandformRelief(const Multis
     const double macroElevationMeters = elevationMetersInOut;
     const glm::dvec2 macroGradientEastNorth{processSample.topographicGradientEast,
                                             processSample.topographicGradientNorth};
+
+    // Single Source of Truth on full planetary snapshots: query the deterministic Regional Physical Landscape Solver
+    // (tectonics, volcanism, FastScape drainage/canyons, glacial troughs, alluvial flats, Roering hillslopes/talus)
+    // and apply only physical Stage 3 coastal & aeolian surficial laws on top.
+    if (inputs.processFields->regionalLandscapeCache && inputs.processFields->regionalLandscapeCache->isValid()) {
+        const regionalLandscape::RegionalLandscapeSample regional =
+            inputs.processFields->regionalLandscapeCache->sample(
+                inputs.surfaceDirectionUnit, regionalLandscape::RegionalLandscapeQueryContext{
+                                                 .processFields = inputs.processFields,
+                                                 .hydrosphere = inputs.hydrosphere,
+                                                 .cellPlasticDamages = inputs.cellPlasticDamages,
+                                                 .cellLiquidMassFractions = inputs.cellLiquidMassFractions,
+                                                 .hasAuthoritativeSurfaceWater = inputs.hasAuthoritativeSurfaceWater,
+                                                 .filterWidthMeters = inputs.filterWidthMeters,
+                                             });
+        if (!regional.applied && inputs.filterWidthMeters >= 7'500.0) {
+            return {};
+        }
+        return detail::evaluateRegionalAndSurficialLandformRelief(inputs, base, regional, macroElevationMeters,
+                                                                  macroGradientEastNorth, liquidMassFraction,
+                                                                  elevationMetersInOut);
+    }
+
     const double elevationAboveWaterMeters =
         base.hasNearbyWater ? (macroElevationMeters - base.waterSurfaceElevationMeters) : 1.0e6;
     const double referenceBaseElevationMeters = std::isfinite(inputs.processFields->referenceBaseElevationMeters)
                                                     ? inputs.processFields->referenceBaseElevationMeters
                                                     : 0.0;
 
-    // Stage 1 (T3A): Tectonic fold-and-thrust mountains, extensional rift horsts, fault scarps, and craton shields.
-    const TectonicLandformSample tectonic = evaluateTectonicMountainRelief(TectonicLandformQuery{
-        .unitDirection = inputs.surfaceDirectionUnit,
-        .planetRadiusMeters = inputs.planetRadiusMeters,
-        .planetSeed = inputs.planetSeed,
-        .macroElevationMeters = macroElevationMeters - referenceBaseElevationMeters,
-        .elevationAboveWaterMeters = elevationAboveWaterMeters,
-        .surfaceTemperatureKelvin = inputs.surfaceTemperatureKelvin,
-        .liquidMassFraction = liquidMassFraction,
-        .processSample = processSample,
-        .crustalThicknessMeters = static_cast<double>(processSample.crustalThicknessMeters),
-        .deviatoricShearRatePerSecond = static_cast<double>(processSample.deviatoricShearRatePerSecond),
-        .principalStrikeEast = static_cast<double>(processSample.principalStrikeEast),
-        .principalStrikeNorth = static_cast<double>(processSample.principalStrikeNorth),
-        .principalStrikeCoherence = static_cast<double>(processSample.principalStrikeCoherence),
-        .scarpPolarityCrossStrike = static_cast<double>(processSample.scarpPolarityCrossStrike),
-        .topographicGradientEast = macroGradientEastNorth.x,
-        .topographicGradientNorth = macroGradientEastNorth.y,
-    });
+    // Stage 1a (Constructive): Tectonic fold-and-thrust mountains, extensional rift horsts, fault scarps, and shields.
+    const TectonicLandformSample tectonic = evaluateTectonicMountainRelief(
+        detail::buildTectonicLandformQuery(inputs, base, macroElevationMeters, referenceBaseElevationMeters,
+                                           elevationAboveWaterMeters, liquidMassFraction, macroGradientEastNorth));
     const double burialScale = detail::evaluateBedrockRoughnessBurialScale(
         processSample, inputs.processFields->hasAtmosphere, inputs.processFields->hasSurfaceHydrosphere);
     const double buriedLocalTectonicElevation =
         burialScale * (tectonic.elevationDeltaMeters - tectonic.basinFloorOffsetMeters);
     const glm::dvec2 buriedLocalTectonicGradient =
         burialScale * (tectonic.analyticalGradientEastNorth - tectonic.basinFloorOffsetGradientEastNorth);
-    const double preFluvialElevationMeters =
+    const double postTectonicElevationMeters =
         macroElevationMeters + tectonic.basinFloorOffsetMeters + buriedLocalTectonicElevation;
-    const glm::dvec2 preFluvialGradientEastNorth =
+    const glm::dvec2 postTectonicGradientEastNorth =
         macroGradientEastNorth + tectonic.basinFloorOffsetGradientEastNorth + buriedLocalTectonicGradient;
 
-    // Stage 2 (T3B): Fluvial valleys, differential stratigraphy canyons, glacial troughs, and hillslope talus.
     const double fluvialReferenceBaseLevelMeters =
         base.hasNearbyWater ? base.waterSurfaceElevationMeters
                             : (inputs.processFields->hasSurfaceHydrosphere ? referenceBaseElevationMeters : 0.0);
-    const FluvialCanyonSample fluvial = evaluateFluvialCanyonAndTalusRelief(FluvialCanyonQuery{
-        .unitDirection = inputs.surfaceDirectionUnit,
-        .planetRadiusMeters = inputs.planetRadiusMeters,
-        .planetSeed = inputs.planetSeed,
-        .preFluvialElevationMeters = preFluvialElevationMeters,
-        .waterSurfaceElevationMeters = fluvialReferenceBaseLevelMeters,
-        .hasNearbyWaterBaseLevel = base.hasNearbyWater,
-        .preFluvialGradientEastNorth = preFluvialGradientEastNorth,
-        .downhillFlowEastNorth = {processSample.downhillFlowEast, processSample.downhillFlowNorth},
-        .useGradientFlowFallback = false,
-        .surfaceTemperatureKelvin = inputs.surfaceTemperatureKelvin,
-        .liquidMassFraction = liquidMassFraction,
-        .processSample = processSample,
-        .hasSurfaceHydrosphere = inputs.processFields->hasSurfaceHydrosphere,
-        .aggradableLocalTectonicMeters = buriedLocalTectonicElevation,
-        .aggradableLocalTectonicGradientEastNorth = buriedLocalTectonicGradient,
-    });
+
+    // Stage 1b (Constructive): Sparse active volcanic shields, calderas, stratovolcanoes, and sector collapses.
+    const GlacialAndVolcanicReliefSample volcanic =
+        isConstructiveVolcanicReliefPotentiallyActive(processSample)
+            ? evaluateConstructiveVolcanicRelief(detail::buildGlacialOrVolcanicReliefQuery(
+                  inputs, base, postTectonicElevationMeters, macroElevationMeters, fluvialReferenceBaseLevelMeters,
+                  liquidMassFraction, postTectonicGradientEastNorth))
+            : GlacialAndVolcanicReliefSample{};
+    const double preFluvialElevationMeters = postTectonicElevationMeters + volcanic.elevationDeltaMeters;
+    const glm::dvec2 preFluvialGradientEastNorth = postTectonicGradientEastNorth + volcanic.analyticalGradientEastNorth;
+
+    // Stage 2a (Destructive): Fluvial valleys, canyons, stratigraphy, and talus dissecting tectonic & volcanic relief.
+    const FluvialCanyonSample fluvial = evaluateFluvialCanyonAndTalusRelief(detail::buildFluvialCanyonReliefQuery(
+        inputs, base, preFluvialElevationMeters, fluvialReferenceBaseLevelMeters, liquidMassFraction,
+        preFluvialGradientEastNorth, buriedLocalTectonicElevation, buriedLocalTectonicGradient));
     const double postFluvialElevationMeters = preFluvialElevationMeters + fluvial.elevationDeltaMeters;
     const glm::dvec2 postFluvialGradientEastNorth = preFluvialGradientEastNorth + fluvial.analyticalGradientEastNorth;
 
-    // Stage 2b: Alpine cirques/arêtes/horns/drowned fjords/moraines and constructive volcanic edifices.
-    GlacialAndVolcanicReliefSample glacialVolcanic{};
-    if (isGlacialOrVolcanicReliefPotentiallyActive(processSample)) {
-        glacialVolcanic = evaluateGlacialAndVolcanicRelief(GlacialAndVolcanicReliefQuery{
-            .unitDirection = inputs.surfaceDirectionUnit,
-            .planetRadiusMeters = inputs.planetRadiusMeters,
-            .planetSeed = inputs.planetSeed,
-            .preElevationMeters = postFluvialElevationMeters,
-            .macroBaseElevationMeters = macroElevationMeters,
-            .waterSurfaceElevationMeters = fluvialReferenceBaseLevelMeters,
-            .wetWeightSum = base.wetWeightSum,
-            .wetDomainWeight = base.wetDomainWeight,
-            .environmentalLapseRateKelvinPerMeter = inputs.processFields->environmentalLapseRateKelvinPerMeter,
-            .surfaceTemperatureKelvin = inputs.surfaceTemperatureKelvin,
-            .liquidMassFraction = liquidMassFraction,
-            .preGradientEastNorth = postFluvialGradientEastNorth,
-            .processSample = processSample,
-        });
-    }
-    const double preCoastalElevationMeters = postFluvialElevationMeters + glacialVolcanic.elevationDeltaMeters;
-    const glm::dvec2 preCoastalGradientEastNorth =
-        postFluvialGradientEastNorth + glacialVolcanic.analyticalGradientEastNorth;
+    // Stage 2b (Destructive): Alpine cirques, arêtes, pyramidal horns, drowned coastal fjords, and moraines.
+    const GlacialAndVolcanicReliefSample glacial =
+        isGlacialLandformReliefPotentiallyActive(processSample)
+            ? evaluateGlacialLandformRelief(detail::buildGlacialOrVolcanicReliefQuery(
+                  inputs, base, postFluvialElevationMeters, macroElevationMeters, fluvialReferenceBaseLevelMeters,
+                  liquidMassFraction, postFluvialGradientEastNorth))
+            : GlacialAndVolcanicReliefSample{};
+    const double preCoastalElevationMeters = postFluvialElevationMeters + glacial.elevationDeltaMeters;
+    const glm::dvec2 preCoastalGradientEastNorth = postFluvialGradientEastNorth + glacial.analyticalGradientEastNorth;
 
-    // Stage 3 (T3C): Coastal beaches, wave-cut sea cliffs, wind-sculpted aeolian dunes, and bedrock yardangs.
-    const CoastalAndAeolianLandformSample coastalAeolian = evaluateCoastalAndAeolianRelief(CoastalAndAeolianReliefQuery{
-        .surfaceDirectionUnit = inputs.surfaceDirectionUnit,
-        .planetRadiusMeters = inputs.planetRadiusMeters,
-        .planetSeed = inputs.planetSeed,
-        .preCoastalElevationMeters = preCoastalElevationMeters,
-        .waterSurfaceElevationMeters = base.waterSurfaceElevationMeters,
-        .preCoastalGradientEast = preCoastalGradientEastNorth.x,
-        .preCoastalGradientNorth = preCoastalGradientEastNorth.y,
-        .significantWaveHeightMeters = base.significantWaveHeightMeters,
-        .wetDomainWeight = base.wetDomainWeight,
-        .surfaceTemperatureKelvin = inputs.surfaceTemperatureKelvin,
-        .liquidMassFraction = liquidMassFraction,
-        .snowIceCover = static_cast<double>(processSample.equilibriumSnowIceFraction),
-        .windEastMetersPerSecond = static_cast<double>(processSample.windEastMetersPerSecond),
-        .windNorthMetersPerSecond = static_cast<double>(processSample.windNorthMetersPerSecond),
-        .aerodynamicDragLengthMeters = static_cast<double>(processSample.aerodynamicDragLengthMeters),
-        .hasNearbyWater = base.hasNearbyWater,
-        .hasAtmosphere = inputs.processFields->hasAtmosphere,
-        .process = processSample,
-    });
+    // Stage 3 (Surficial): Coastal beaches, wave-cut sea cliffs, wind-sculpted aeolian dunes, and bedrock yardangs.
+    const CoastalAndAeolianLandformSample coastalAeolian =
+        evaluateCoastalAndAeolianRelief(detail::buildCoastalAndAeolianReliefQuery(
+            inputs, base, preCoastalElevationMeters, liquidMassFraction, preCoastalGradientEastNorth));
     const double finalElevationMeters = preCoastalElevationMeters + coastalAeolian.elevationDeltaMeters;
     const glm::dvec2 finalGradientEastNorth =
         preCoastalGradientEastNorth + glm::dvec2{coastalAeolian.gradientEast, coastalAeolian.gradientNorth};
@@ -146,14 +119,14 @@ MultiscaleLandformEvaluation evaluateActiveMultiscaleLandformRelief(const Multis
         burialScale * (1.0 - fluvial.appliedAggradationWeight) * (1.0 - 0.50 * vegetatedMantleSmoothing), 0.0, 1.0));
     const float tectonicFractureBrecciaWeight = tectonic.fractureBrecciaWeight * tectonicOpticalRetention;
     const float exposedBedrockBoost =
-        std::max({tectonic.exposedBedrockBoost * tectonicOpticalRetention, fluvial.canyonWallExposure,
-                  glacialVolcanic.exposedBedrockBoost, coastalAeolian.seaCliffExposureWeight,
+        std::max({tectonic.exposedBedrockBoost * tectonicOpticalRetention, volcanic.exposedBedrockBoost,
+                  fluvial.canyonWallExposure, glacial.exposedBedrockBoost, coastalAeolian.seaCliffExposureWeight,
                   coastalAeolian.exposedBedrockBoost});
     const float talusApronWeight =
         std::max(tectonic.talusScreeHint * tectonicOpticalRetention, fluvial.talusApronWeight);
     const bool anyLandformActive =
-        tectonic.elevationDeltaMeters != 0.0 || fluvial.elevationDeltaMeters != 0.0 || glacialVolcanic.applied ||
-        coastalAeolian.elevationDeltaMeters != 0.0 ||
+        tectonic.elevationDeltaMeters != 0.0 || volcanic.applied || fluvial.elevationDeltaMeters != 0.0 ||
+        glacial.applied || coastalAeolian.elevationDeltaMeters != 0.0 ||
         glm::dot(tectonic.analyticalGradientEastNorth, tectonic.analyticalGradientEastNorth) > 0.0 ||
         glm::dot(fluvial.analyticalGradientEastNorth, fluvial.analyticalGradientEastNorth) > 0.0 ||
         coastalAeolian.gradientEast != 0.0 || coastalAeolian.gradientNorth != 0.0 || exposedBedrockBoost > 0.0f ||
@@ -168,9 +141,9 @@ MultiscaleLandformEvaluation evaluateActiveMultiscaleLandformRelief(const Multis
     elevationMetersInOut = finalElevationMeters;
     return MultiscaleLandformEvaluation{
         .elevationDeltaMeters = finalElevationMeters - macroElevationMeters,
-        .tectonicElevationDeltaMeters = preFluvialElevationMeters - macroElevationMeters,
+        .tectonicElevationDeltaMeters = postTectonicElevationMeters - macroElevationMeters,
         .fluvialElevationDeltaMeters = fluvial.elevationDeltaMeters,
-        .glacialVolcanicElevationDeltaMeters = glacialVolcanic.elevationDeltaMeters,
+        .glacialVolcanicElevationDeltaMeters = volcanic.elevationDeltaMeters + glacial.elevationDeltaMeters,
         .coastalAeolianElevationDeltaMeters = coastalAeolian.elevationDeltaMeters,
         .combinedSlopeMagnitude = glm::length(finalGradientEastNorth),
         .preBenchSlopeMagnitude = glm::length(finalGradientEastNorth - fluvial.stratigraphicBenchGradientEastNorth),
@@ -185,10 +158,10 @@ MultiscaleLandformEvaluation evaluateActiveMultiscaleLandformRelief(const Multis
         .shorePlatformWeight = coastalAeolian.shorePlatformWeight,
         .duneSandWeight = coastalAeolian.duneSandWeight,
         .yardangScourWeight = coastalAeolian.yardangScourWeight,
-        .glacialCirqueWallWeight = glacialVolcanic.glacialCirqueWallWeight,
-        .glacialMoraineWeight = glacialVolcanic.glacialMoraineWeight,
-        .volcanicConeWeight = glacialVolcanic.volcanicConeWeight,
-        .volcanicCalderaWeight = glacialVolcanic.volcanicCalderaWeight,
+        .glacialCirqueWallWeight = glacial.glacialCirqueWallWeight,
+        .glacialMoraineWeight = glacial.glacialMoraineWeight,
+        .volcanicConeWeight = volcanic.volcanicConeWeight,
+        .volcanicCalderaWeight = volcanic.volcanicCalderaWeight,
         .sedimentaryBedResistance = fluvial.sedimentaryBedResistance,
         .applied = true,
     };

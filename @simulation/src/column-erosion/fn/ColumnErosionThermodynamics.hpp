@@ -148,4 +148,21 @@ inline void commitColumnErosionAndLithologyDeltas(planetColumns::PlanetColumns& 
     planetColumns::clampColumnRockCycleBounds(columns, cellIndex);
 }
 
+// Converts deposited siliciclastic, stoichiometric carbonate, and alluvial soil masses [kg] into equivalent bulk
+// sediment burial volume [m^3] using the canonical lithology densities in CrustalLithologyTransferHelpers.hpp.
+[[nodiscard]] inline double computeDepositedSedimentVolumeCubicMeters(double coarseKilograms, double fineKilograms,
+                                                                      double carbonateCarbonDioxideKilograms,
+                                                                      double soilKilograms = 0.0) noexcept {
+    const double coarseVolumeCubicMeters =
+        std::max(0.0, coarseKilograms) / planetColumns::coarseSiliciclasticDensityKilogramsPerCubicMeter;
+    const double fineVolumeCubicMeters =
+        std::max(0.0, fineKilograms) / planetColumns::fineSiliciclasticDensityKilogramsPerCubicMeter;
+    const double carbonateVolumeCubicMeters =
+        planetColumns::computeStoichiometricCarbonateMassKilograms(carbonateCarbonDioxideKilograms) /
+        planetColumns::carbonateRockDensityKilogramsPerCubicMeter;
+    const double soilVolumeCubicMeters =
+        std::max(0.0, soilKilograms) / planetColumns::soilRegolithDensityKilogramsPerCubicMeter;
+    return coarseVolumeCubicMeters + fineVolumeCubicMeters + carbonateVolumeCubicMeters + soilVolumeCubicMeters;
+}
+
 } // namespace derivean::simulation::columnErosion::detail

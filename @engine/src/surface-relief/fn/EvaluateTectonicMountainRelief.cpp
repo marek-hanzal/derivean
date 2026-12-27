@@ -23,8 +23,6 @@ struct RegimeWeights {
     double orogen = 0.0;
     double rift = 0.0;
     double fault = 0.0;
-    double shield = 0.0;
-    double rockyShieldMicro = 0.0;
     double rockyShieldCrag = 0.0;
 };
 
@@ -96,15 +94,16 @@ struct RegimeWeights {
         const double coastal =
             tectonicCoastalPlainMinimumShieldFactor +
             (1.0 - tectonicCoastalPlainMinimumShieldFactor) * ramp(tectonicCoastalPlainElevationMeters, waterHeight);
-        weights.shield = ramp(tectonicShieldSubaerialElevationMeters, waterHeight) * solidPhase * coastal *
-                         (1.0 - ramp(tectonicPlayaSuppressionBounds, unit(process.closedBasinEvaporiteIndex))) *
-                         (1.0 - weights.orogen);
-        if (weights.shield > 0.0) {
-            weights.rockyShieldMicro =
-                weights.shield * ramp(tectonicRockyShieldElevationMeters, waterHeight) *
+        const double shieldMask =
+            ramp(tectonicShieldSubaerialElevationMeters, waterHeight) * solidPhase * coastal *
+            (1.0 - ramp(tectonicPlayaSuppressionBounds, unit(process.closedBasinEvaporiteIndex))) *
+            (1.0 - weights.orogen);
+        if (shieldMask > 0.0) {
+            const double rockyShieldExposure =
+                shieldMask * ramp(tectonicRockyShieldElevationMeters, waterHeight) *
                 (1.0 - ramp(tectonicShieldSandBurialBounds, unit(process.sandAccumulationPotential))) *
                 (1.0 - ramp(tectonicConcaveBasinLaplacianPerMeter, std::max(0.0, laplacianPerMeter)));
-            weights.rockyShieldCrag = weights.rockyShieldMicro * weights.subaerialScale *
+            weights.rockyShieldCrag = rockyShieldExposure * weights.subaerialScale *
                                       std::max(ramp(tectonicRockyShieldCragDamageBounds, weights.effectiveDamage),
                                                ramp(tectonicRockyShieldCragSlopeBounds, macroSlope));
         }
@@ -126,7 +125,7 @@ TectonicLandformSample evaluateTectonicMountainRelief(const TectonicLandformQuer
         return {};
     }
     const RegimeWeights weights = resolveRegimeWeights(query);
-    if (!(weights.orogen > 0.0 || weights.rift > 0.0 || weights.fault > 0.0 || weights.shield > 0.0)) {
+    if (!(weights.orogen > 0.0 || weights.rift > 0.0 || weights.fault > 0.0 || weights.rockyShieldCrag > 0.0)) {
         return {};
     }
 
@@ -207,19 +206,6 @@ TectonicLandformSample evaluateTectonicMountainRelief(const TectonicLandformQuer
                 evaluateSecondaryStrikeFracturedCragRib(frame, ScalarTangentGradient{}, shieldCragAmplitude);
             totalElevation += shieldBlend * shieldRib.elevationMeters;
             totalGradient += shieldBlend * shieldRib.gradientEastNorth - shieldRib.elevationMeters * cragMaskGradient;
-        }
-    }
-    if (weights.shield > 0.0) {
-        const double effectiveRockyShieldMicro =
-            smoothSoil ? (weights.rockyShieldMicro * hillslope.rockyShieldMicroRetention) : weights.rockyShieldMicro;
-        const std::size_t activeShieldOctaves = effectiveRockyShieldMicro > 0.0 ? 4U : 2U;
-        for (std::size_t octave = 0U; octave < activeShieldOctaves; ++octave) {
-            const auto noise = evaluateProjectedQuinticNoise(worldPoint, tectonicShieldInverseWavelengthsMeters[octave],
-                                                             frame.seed ^ tectonicShieldSeedSalts[octave]);
-            const double amplitude =
-                (octave < 2U ? weights.shield : effectiveRockyShieldMicro) * tectonicShieldAmplitudesMeters[octave];
-            totalElevation += amplitude * noise.value;
-            totalGradient += amplitude * noise.gradientEastNorth;
         }
     }
 

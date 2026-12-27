@@ -91,7 +91,10 @@ inline bool sampleVolumetricBrickHermiteGridInto(
                                                       maximumBrickY + projection.columnStratigraphicOffsetMeters + 0.5);
         }
     }
-    strataTableOut.build(minimumStratigraphicCoordinate, maximumStratigraphicCoordinate, commonSeed);
+    const double minimumTableStepMeters =
+        key.brickEdgeMeters >= 128U ? 0.5 : (key.brickEdgeMeters >= 32U ? 0.25 : volumetricStrataTableStepMeters);
+    strataTableOut.build(minimumStratigraphicCoordinate, maximumStratigraphicCoordinate, commonSeed,
+                         minimumTableStepMeters);
     const StratigraphicWaveTable* tablePointer = strataTableOut.valid ? &strataTableOut : nullptr;
 
     bool hasSolidCorner = false;

@@ -3,6 +3,7 @@
 #include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "column-climate/constant/ColumnClimateConstants.hpp"
 #include "column-climate/fn/EvaluateEnvironmentalLapseRate.hpp"
+#include "column-climate/fn/HumidityRadiativeForcingHelpers.hpp"
 #include "column-climate/fn/LateralClimateSurfaceScan.hpp"
 #include "column-climate/schema/LateralClimateHeatTransportInputs.hpp"
 #include "column-hydrosphere/fn/ComputeColumnSurfaceBondAlbedo.hpp"
@@ -26,6 +27,7 @@ namespace derivean::simulation::columnClimate::detail {
 struct LateralClimateColumnParameters {
     std::vector<double> effectiveRadiativeEmissivity;
     std::vector<double> absorbedSolarFluxWattsPerSquareMeter;
+    std::vector<double> cloudShortwaveFluxAnomalyWattsPerSquareMeter;
     std::vector<double> geothermalConductanceWattsPerSquareMeterKelvin;
     std::vector<double> crustTemperatureKelvin;
     std::vector<double> potentialTemperatureKelvin;
@@ -56,9 +58,15 @@ inline void prepareLateralClimateColumnParameters(
     elevationLapseCoolingOut.assign(cellCount, 0.0);
     parametersOut.effectiveRadiativeEmissivity.assign(cellCount, 0.94);
     parametersOut.absorbedSolarFluxWattsPerSquareMeter.assign(cellCount, 0.0);
+    parametersOut.cloudShortwaveFluxAnomalyWattsPerSquareMeter.assign(cellCount, 0.0);
     parametersOut.geothermalConductanceWattsPerSquareMeterKelvin.assign(cellCount, 0.0);
     parametersOut.crustTemperatureKelvin.assign(cellCount, 288.0);
     parametersOut.potentialTemperatureKelvin.assign(cellCount, 288.0);
+
+    thread_local HumidityRadiativeContrastState threadLocalHumidityContrast{};
+    auto& humidityContrast = threadLocalHumidityContrast;
+    prepareHumidityRadiativeContrastState(columns, surfaceScan, inputs.atmosphereActive, humidityContrast, workQueue);
+    const bool applyCloudShortwaveAnomaly = humidityContrast.active && (inputs.solarConstantWattsPerSquareMeter > 0.0);
 
     constexpr double stefanBoltzmann = material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth;
     constexpr double cosmicBackground = material::cosmicMicrowaveBackgroundTemperatureKelvin;
@@ -71,10 +79,17 @@ inline void prepareLateralClimateColumnParameters(
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 const double heightAboveSeaLevel =
                     std::max(0.0, surfaceScan.surfaceBoundaryHeightMeters[index] - surfaceScan.seaLevelReferenceMeters);
-                const double localGreenhouse =
+                const double baseLocalGreenhouse =
                     applyLapseRate ? evaluateLocalGreenhouseFactor(baseGreenhouse, heightAboveSeaLevel,
                                                                    lapseRateKelvinPerMeter, referenceTemperature)
                                    : baseGreenhouse;
+                const double localGreenhouse =
+                    humidityContrast.active
+                        ? std::max(1.0, 1.0 + (baseLocalGreenhouse - 1.0) *
+                                                  (1.0 + humidityGreenhouseBlanketingContrastFraction *
+                                                             humidityContrast.radiativeCouplingWeight *
+                                                             humidityContrast.centeredHumidityAnomaly[index]))
+                        : baseLocalGreenhouse;
                 const double lapseCooling =
                     applyLapseRate ? evaluateElevationLapseCoolingKelvin(baseGreenhouse, heightAboveSeaLevel,
                                                                          lapseRateKelvinPerMeter, referenceTemperature)
@@ -107,6 +122,14 @@ inline void prepareLateralClimateColumnParameters(
                     inputs.solarConstantWattsPerSquareMeter, rawLatitudeFactor, bareBondAlbedo,
                     inputs.atmosphericShortwaveAlbedo, inputs.meanBareBondAlbedo, inputs.globalEffectiveBondAlbedo,
                     inputs.atmosphereActive);
+                if (applyCloudShortwaveAnomaly) {
+                    const double deltaCloudAlbedo = humidityCloudShortwaveAlbedoContrast *
+                                                    humidityContrast.radiativeCouplingWeight *
+                                                    humidityContrast.centeredHumidityAnomaly[index];
+                    parametersOut.cloudShortwaveFluxAnomalyWattsPerSquareMeter[index] =
+                        -0.25 * inputs.solarConstantWattsPerSquareMeter * rawLatitudeFactor * (1.0 - bareBondAlbedo) *
+                        deltaCloudAlbedo;
+                }
 
                 const double crustConductivity =
                     basaltFraction * thermodynamics::basaltEquationOfState.thermalConductivityWattsPerMeterKelvin +
@@ -147,6 +170,18 @@ inline void prepareLateralClimateColumnParameters(
                 }
             }
         });
+
+    if (applyCloudShortwaveAnomaly) {
+        removeAreaWeightedMeanFluxAnomaly(*columns.grid, parametersOut.cloudShortwaveFluxAnomalyWattsPerSquareMeter,
+                                          workQueue);
+        planetColumns::dispatchDeterministicChunks(
+            cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                    parametersOut.absorbedSolarFluxWattsPerSquareMeter[index] +=
+                        parametersOut.cloudShortwaveFluxAnomalyWattsPerSquareMeter[index];
+                }
+            });
+    }
 }
 
 // Applies one damped Newton update to potentialTemperatureKelvin keeping T_s >= cosmicBackground, returning max |dT|.

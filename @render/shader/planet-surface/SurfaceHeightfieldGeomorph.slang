@@ -53,7 +53,7 @@ PlanetSurfaceVertexOutput buildStitchedHeightfieldVertexOutput(int2 firstCorner,
     const HeightfieldCornerSample secondSample =
         sampleHeightfieldCornerWithMorph(secondCorner, layout, normalMorphWeight);
     const float4 stitchedLayerCoverAndCurvature = float4(
-        0.5 * (firstSample.surfaceLayerCover + secondSample.surfaceLayerCover),
+        0.5 * (firstSample.surfaceLayerCover.xyz + secondSample.surfaceLayerCover.xyz),
         0.5 * (firstSample.macroCurvature + secondSample.macroCurvature));
     return buildHeightfieldVertexOutput(
         0.5 * (projectSurfaceClip(firstSample.point) + projectSurfaceClip(secondSample.point)),
@@ -67,7 +67,8 @@ PlanetSurfaceVertexOutput buildStitchedHeightfieldVertexOutput(int2 firstCorner,
         0.5 * (firstSample.mineralGrainScale + secondSample.mineralGrainScale), layout.geologicalStructure,
         stitchedLayerCoverAndCurvature, layout.chunkLayerRegimesAndIce,
         0.5 * (firstSample.magmaCrustWeight + secondSample.magmaCrustWeight),
-        0.5 * (firstSample.magmaBulkTemperatureKelvin + secondSample.magmaBulkTemperatureKelvin));
+        0.5 * (firstSample.magmaBulkTemperatureKelvin + secondSample.magmaBulkTemperatureKelvin),
+        0.5 * (firstSample.surfaceLayerCover.w + secondSample.surfaceLayerCover.w));
 }
 
 PlanetSurfaceVertexOutput buildMorphedHeightfieldOddVertexOutput(int2 gridCorner, int2 firstCorner, int2 secondCorner,
@@ -82,8 +83,8 @@ PlanetSurfaceVertexOutput buildMorphedHeightfieldOddVertexOutput(int2 gridCorner
     const float3 coarseNormal = normalize(firstSample.radialNormal + secondSample.radialNormal);
     const float3 coarsePoint = 0.5 * (firstSample.point + secondSample.point);
     const float4 morphedLayerCoverAndCurvature = float4(
-        lerp(fineSample.surfaceLayerCover, 0.5 * (firstSample.surfaceLayerCover + secondSample.surfaceLayerCover),
-             morphFactor),
+        lerp(fineSample.surfaceLayerCover.xyz,
+             0.5 * (firstSample.surfaceLayerCover.xyz + secondSample.surfaceLayerCover.xyz), morphFactor),
         lerp(fineSample.macroCurvature, 0.5 * (firstSample.macroCurvature + secondSample.macroCurvature), morphFactor));
     return buildHeightfieldVertexOutput(
         lerp(projectSurfaceClip(fineSample.point), coarseClip, morphFactor),
@@ -104,7 +105,9 @@ PlanetSurfaceVertexOutput buildMorphedHeightfieldOddVertexOutput(int2 gridCorner
         lerp(fineSample.magmaCrustWeight, 0.5 * (firstSample.magmaCrustWeight + secondSample.magmaCrustWeight),
              morphFactor),
         lerp(fineSample.magmaBulkTemperatureKelvin,
-             0.5 * (firstSample.magmaBulkTemperatureKelvin + secondSample.magmaBulkTemperatureKelvin), morphFactor));
+             0.5 * (firstSample.magmaBulkTemperatureKelvin + secondSample.magmaBulkTemperatureKelvin), morphFactor),
+        lerp(fineSample.surfaceLayerCover.w,
+             0.5 * (firstSample.surfaceLayerCover.w + secondSample.surfaceLayerCover.w), morphFactor));
 }
 
 PlanetSurfaceVertexOutput evaluateMorphedHeightfieldGridVertex(int2 gridCorner, uint coarseEdges,
@@ -126,7 +129,7 @@ PlanetSurfaceVertexOutput evaluateMorphedHeightfieldGridVertex(int2 gridCorner, 
         (gridCorner.x == cellsPerChunkSide && (finerEdges & 2u) != 0u) ||
         (gridCorner.y == 0 && (finerEdges & 4u) != 0u) ||
         (gridCorner.y == cellsPerChunkSide && (finerEdges & 8u) != 0u);
-    const bool morphEnabled = uniforms.reservedOutputPaddingZero > 0.5;
+    const bool morphEnabled = uniforms.enableHeightfieldGeomorphing > 0.5;
     const float2 observerChartMeters =
         float2(uniforms.chartEastWorldAndReserved.w, uniforms.chartSouthWorldAndReserved.w);
     const float morphFactor = onFinerEdgeBorder
@@ -144,8 +147,8 @@ PlanetSurfaceVertexOutput evaluateMorphedHeightfieldGridVertex(int2 gridCorner, 
         cornerSample.point, chart, cornerSample.elevation, cornerSample.matteAlbedo, cornerSample.temperatureKelvin,
         layout.radius, cornerSample.liquidWaterFraction, cornerSample.surfaceOpticalChannels,
         cornerSample.mineralGrainScale, layout.geologicalStructure,
-        float4(cornerSample.surfaceLayerCover, cornerSample.macroCurvature), layout.chunkLayerRegimesAndIce,
-        cornerSample.magmaCrustWeight, cornerSample.magmaBulkTemperatureKelvin);
+        float4(cornerSample.surfaceLayerCover.xyz, cornerSample.macroCurvature), layout.chunkLayerRegimesAndIce,
+        cornerSample.magmaCrustWeight, cornerSample.magmaBulkTemperatureKelvin, cornerSample.surfaceLayerCover.w);
 }
 
 bool isFinerWaterClosingSkirtEdge(float chunkEdgeMeters, uint coarseEdges, uint skirtSide,
@@ -159,7 +162,7 @@ void applyHeightfieldSkirtVertex(inout PlanetSurfaceVertexOutput output, float2 
     const bool isUnderwaterClosingSkirt =
         isFinerWaterClosingSkirtEdge(chunkEdgeMeters, coarseEdges, skirtSide, output.liquidWaterAndGrainScale.x);
     if (isUnderwaterClosingSkirt) {
-        if (uniforms.reservedOutputPaddingOne > 0.5) {
+        if (uniforms.isShadowDepthPass > 0.5) {
             // Underwater closing skirts seal Pass-2 refraction edges only and must never cast shadows onto the seabed.
             output.liquidWaterAndGrainScale.x = 1.0;
             return;
@@ -171,6 +174,7 @@ void applyHeightfieldSkirtVertex(inout PlanetSurfaceVertexOutput output, float2 
         output.surfaceOpticalChannels.y = 1.0;
         output.surfaceOpticalChannels.w = 0.0;
         output.surfaceLayerCoverAndCurvature.xyz = float3(0.0, 0.0, 0.0);
+        output.surfaceThermalAndMeltCrust.z = 0.0;
     }
     if (!isSkirtBottom) {
         return;
@@ -182,7 +186,7 @@ void applyHeightfieldSkirtVertex(inout PlanetSurfaceVertexOutput output, float2 
         // Only drop downward skirts on solid terrain: Pass-1 opaque water vertices on non-finer edges must never hang
         // sky-reflecting vertical curtains below waterline where adjacent Pass-2 refraction rays could sample them.
         const float solidSkirtMask = 1.0 - smoothstep(0.05, 0.20, output.liquidWaterAndGrainScale.x);
-        skirtDepthMeters = clamp(0.08 * chunkEdgeMeters, 0.06, 48.0) * solidSkirtMask;
+        skirtDepthMeters = clamp(0.10 * chunkEdgeMeters, 0.06, 160.0) * solidSkirtMask;
     }
     if (skirtDepthMeters <= 1.0e-4) {
         return;

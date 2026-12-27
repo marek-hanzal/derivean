@@ -73,7 +73,8 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
     const PlateDrivingForcePreparation drivingForcePreparation = detail::preparePlateDrivingForcesAndWarmStart(
         columns, adaptiveCellChunkSize, cellChunkCount, workspace, workQueue);
     detail::evaluateStaticPlateEdgeRheology(columns, drivingForcePreparation.dryYieldStiffeningMultiplier,
-                                            adaptiveEdgeChunkSize, workspace, workQueue);
+                                            drivingForcePreparation.meanMantleTemperatureKelvin, adaptiveEdgeChunkSize,
+                                            workspace, workQueue);
     const detail::InitializedPlateVelocitySystem initializedSystem = detail::initializePlateVelocitySystem(
         grid, *strainRateGeometry, drivingForcePreparation.hasCommittedPlateVelocity, reusePreviousHierarchyTopology,
         stabilizationDurationSeconds, adaptiveEdgeChunkSize, cellChunkCount, edgeChunkCount, workspace, workQueue);
@@ -215,8 +216,9 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
             consecutiveConvergedVelocityPasses = 0U;
         }
         const bool nonlinearConverged =
-            (edgeUpdate.globalMaximumLogChange < 0.02 && linearPassTightEnough) ||
-            (completedLiveSlabRefresh && linearPassTightEnough && consecutiveConvergedVelocityPasses >= 2U);
+            !edgeUpdate.stabilizationWeightsChanged &&
+            ((edgeUpdate.globalMaximumLogChange < 0.02 && linearPassTightEnough) ||
+             (completedLiveSlabRefresh && linearPassTightEnough && consecutiveConvergedVelocityPasses >= 2U));
         if (completedLiveSlabRefresh && nonlinearConverged && picardIteration + 2U < iterationCount) {
             picardIteration = iterationCount - 2U;
         }

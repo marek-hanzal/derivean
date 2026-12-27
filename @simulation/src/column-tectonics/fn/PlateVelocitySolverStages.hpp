@@ -1,6 +1,7 @@
 #pragma once
 
 #include "chronology/constant/JulianTime.hpp"
+#include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/CellStrainRateTensor.hpp"
 #include "column-tectonics/schema/PicardPlateEdgeState.hpp"
 #include "column-tectonics/schema/PlateDrivingForcePreparation.hpp"
@@ -9,6 +10,7 @@
 #include "column-tectonics/schema/PlateVelocitySolveOutput.hpp"
 #include "column-tectonics/schema/PlateVelocityWorkspace.hpp"
 #include "column-tectonics/schema/StaticPlateEdgeRheology.hpp"
+#include "math/fn/Smoothstep.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
@@ -29,6 +31,13 @@ inline constexpr double activeCollisionVelocityScaleMetersPerSecond = 0.005 / ch
 [[nodiscard]] inline double computeSolidYieldGate(double meanSolid) noexcept {
     const double ramp = std::clamp((meanSolid - 0.15) / 0.20, 0.0, 1.0);
     return ramp * ramp * (3.0 - 2.0 * ramp);
+}
+
+// Exact 0.0 on divergent or zero-convergence rifting edges and smooth C^1 ramp to 1.0 on physical convergent
+// thickening edges so floating-point sign noise on stationary interiors never chatters during Picard iterations.
+[[nodiscard]] inline double computeTargetConvergentThickeningWeight(double edgeConvergenceMetersPerSecond) noexcept {
+    return math::evaluateSmoothStep(0.0, convergentThickeningVelocityRampMetersPerSecond,
+                                    edgeConvergenceMetersPerSecond);
 }
 
 [[nodiscard]] inline PlateEdgeKinematics evaluatePlateEdgeKinematics(const StaticEdgeShearEntry& shearEntry,
@@ -55,19 +64,24 @@ inline constexpr double activeCollisionVelocityScaleMetersPerSecond = 0.005 / ch
 
 // L-stable backward-Euler Kaus, Muhlhaus & May (2010) theta = 1.0 free-surface GPE stabilization weighted by the
 // normal-strain fraction (zero artificial dt-dependent shear viscosity on pure strike-slip transform faults),
-// trench-gated so continental stiffness never leaks onto converging oceanic subduction trenches, and capped at
-// <= 2 * eta_intact * H_L.
+// convergence-gated so ruptured divergent continental rifts drop smoothly to intactFraction^2 (zero rift glue) while
+// convergent thickening retains an attenuated fault floor (0.20 + 0.80 * intactFraction^2), trench-gated so
+// continental stiffness never leaks onto oceanic subduction trenches, and capped at <= 2 * eta_intact * H_L.
 [[nodiscard]] inline double computeEdgeGravitationalPotentialEnergyStabilizationViscosityMeters(
     const StaticPlateEdgeRheology& staticEdge, const PicardPlateEdgeState& edgeState, double effectiveYieldFraction,
     double stabilizationDurationSeconds) noexcept {
     const double intactFraction = std::clamp(1.0 - effectiveYieldFraction, 0.0, 1.0);
+    const double intactWeight = intactFraction * intactFraction;
     const double trenchFactor = edgeState.convergentTrenchFactor;
     const double effectiveThickenedWeight =
         staticEdge.maximumThickenedCrustWeight + trenchFactor * staticEdge.deltaThickenedCrustWeight;
     const double effectiveGravitationalPotentialEnergyStiffness =
         staticEdge.meanGravitationalPotentialEnergyStiffness +
         trenchFactor * staticEdge.deltaGravitationalPotentialEnergyStiffness;
-    const double stabilizationGate = std::max(intactFraction * intactFraction, effectiveThickenedWeight);
+    const double convergentThickenedWeight = edgeState.convergentThickeningWeight * effectiveThickenedWeight *
+                                             (convergentThickenedFaultStabilizationFloor +
+                                              (1.0 - convergentThickenedFaultStabilizationFloor) * intactWeight);
+    const double stabilizationGate = std::max(intactWeight, convergentThickenedWeight);
     const double rawStabilizationViscosityMeters = stabilizationDurationSeconds * staticEdge.meanSolid *
                                                    stabilizationGate * edgeState.normalStrainWeight *
                                                    effectiveGravitationalPotentialEnergyStiffness;
@@ -99,8 +113,8 @@ inline constexpr double activeCollisionVelocityScaleMetersPerSecond = 0.005 / ch
                                                      PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue);
 
 void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns, double dryYieldStiffeningMultiplier,
-                                     std::size_t adaptiveEdgeChunkSize, PlateVelocityWorkspace& workspace,
-                                     core::WorkQueue* workQueue);
+                                     double planetMeanMantleTemperatureKelvin, std::size_t adaptiveEdgeChunkSize,
+                                     PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue);
 
 struct InitializedPlateVelocitySystem {
     bool canReuseTopology = false;

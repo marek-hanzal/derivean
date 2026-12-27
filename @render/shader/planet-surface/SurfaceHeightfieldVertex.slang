@@ -28,7 +28,7 @@ struct HeightfieldCornerSample {
     float liquidWaterFraction;
     float4 surfaceOpticalChannels;
     float mineralGrainScale;
-    float3 surfaceLayerCover;
+    float4 surfaceLayerCover;
     float macroCurvature;
     float magmaCrustWeight;
     float magmaBulkTemperatureKelvin;
@@ -61,11 +61,11 @@ float3 evaluateHeightfieldCornerNormal(int2 corner, float centerElevation, Heigh
                                      layout.radius);
 }
 
-float3 evaluateHeightfieldCornerLayerCover(int2 corner, HeightfieldStageLayout layout) {
-    if (!layout.layeredSurfaceEnabled) return float3(0.0, 0.0, 0.0);
+float4 evaluateHeightfieldCornerLayerCover(int2 corner, HeightfieldStageLayout layout) {
+    if (!layout.layeredSurfaceEnabled) return float4(0.0, 0.0, 0.0, 0.0);
     const float2 normalized = saturate(float2(corner) / max(float(layout.verticesPerSide - 1), 1.0));
-    return lerp(lerp(layout.northWestCornerLayerCover.xyz, layout.northEastCornerLayerCover.xyz, normalized.x),
-                lerp(layout.southWestCornerLayerCover.xyz, layout.southEastCornerLayerCover.xyz, normalized.x),
+    return lerp(lerp(layout.northWestCornerLayerCover, layout.northEastCornerLayerCover, normalized.x),
+                lerp(layout.southWestCornerLayerCover, layout.southEastCornerLayerCover, normalized.x),
                 normalized.y);
 }
 
@@ -81,7 +81,7 @@ PlanetSurfaceVertexOutput buildHeightfieldVertexOutput(float4 clipPosition, floa
     float2 chart, float elevation, float3 matteAlbedo, float temperatureKelvin, float radius,
     float liquidWaterFraction, float4 surfaceOpticalChannels, float mineralGrainScale, float4 geologicalStructure,
     float4 surfaceLayerCoverAndCurvature, float4 chunkLayerRegimesAndIce, float magmaCrustWeight,
-    float magmaBulkTemperatureKelvin) {
+    float magmaBulkTemperatureKelvin, float glacialBlueIce) {
     PlanetSurfaceVertexOutput output;
     output.clipPosition = clipPosition;
     output.radialNormal = radialNormal;
@@ -94,7 +94,8 @@ PlanetSurfaceVertexOutput buildHeightfieldVertexOutput(float4 clipPosition, floa
     output.geologicalStructure = geologicalStructure;
     output.surfaceLayerCoverAndCurvature = surfaceLayerCoverAndCurvature;
     output.chunkLayerRegimesAndIce = chunkLayerRegimesAndIce;
-    output.surfaceThermalAndMeltCrust = float4(magmaCrustWeight, magmaBulkTemperatureKelvin, 0.0, temperatureKelvin);
+    output.surfaceThermalAndMeltCrust =
+        float4(magmaCrustWeight, magmaBulkTemperatureKelvin, saturate(glacialBlueIce), temperatureKelvin);
     return output;
 }
 
@@ -152,11 +153,8 @@ HeightfieldStageLayout buildHeightfieldStageLayout(uint record, float4 chunk, in
             layout.northEastCornerLayerCover = unpackSurfaceChunkCornerLayerCover(temperatureTailWord.z);
             layout.southWestCornerLayerCover = unpackSurfaceChunkCornerLayerCover(temperatureTailWord.w);
             layout.southEastCornerLayerCover = unpackSurfaceChunkCornerLayerCover(albedoTailWord.y);
-            const float averageGlacialBlueIce =
-                0.25 * (layout.northWestCornerLayerCover.w + layout.northEastCornerLayerCover.w +
-                        layout.southWestCornerLayerCover.w + layout.southEastCornerLayerCover.w);
-            layout.chunkLayerRegimesAndIce = float4(float(lithologyFamily), float(soilRegime), float(vegetationRegime),
-                                                    1.0 + saturate(averageGlacialBlueIce));
+            layout.chunkLayerRegimesAndIce =
+                float4(float(lithologyFamily), float(soilRegime), float(vegetationRegime), 1.0);
             layout.layeredSurfaceEnabled = true;
         }
         unpackSurfaceChunkMagmaCrustHeader(albedoTailWord.w, layout.magmaCornerBulkTemperaturesKelvin,

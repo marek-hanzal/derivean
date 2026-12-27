@@ -4,6 +4,7 @@
 #include "surface-volumetric-terrain/fn/InternalVolumetricTerrainNoise.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <glm/geometric.hpp>
@@ -127,6 +128,75 @@ struct VolumetricPlanetBasisProjection {
     const glm::dvec3 derivativeTwo{glm::dot(tangentEast, volumetricTalusCleavageVectorTwo), 1.05,
                                    glm::dot(tangentSouth, volumetricTalusCleavageVectorTwo)};
     return (-facet) * (signOne * cosineOne * derivativeOne + signTwo * cosineTwo * derivativeTwo);
+}
+
+struct SphericalStrikeDipFoldOffsets {
+    double beddingDipOffsetMeters = 0.0;
+    double tectonicFoldWarpMeters = 0.0;
+};
+
+// Evaluates planet-fixed bedding dip and tectonic fold offsets along world-space strike and cross-strike axes using
+// cubic radial weighting over the 3 planet-fixed basis axes: moving dx along crossStrikeUnit advances each axis
+// coordinate u_k = -R * dot(axis_k, crossStrikeUnit) at rate +dot(directionUnit, axis_k), guaranteeing pole-free,
+// branch-cut-free, 50 km + 37-degree chart-rebase invariance and exact 180-degree nematic-flip invariance.
+[[nodiscard]] inline SphericalStrikeDipFoldOffsets evaluateSphericalStrikeDipAndFoldOffsets(
+    glm::dvec3 directionUnit, double radiusMeters, glm::dvec3 worldStrikeUnit, glm::dvec3 crossStrikeUnit,
+    double beddingDipRadians, double signedScarpPolarity, double foldEnvelope, std::uint64_t planetSeed) noexcept {
+    const double polarStrikeGate =
+        simulation::math::evaluateSmoothStep(0.05, 0.20, std::hypot(directionUnit.x, directionUnit.z));
+    if (polarStrikeGate <= 1.0e-8) {
+        return {};
+    }
+    const auto unitHashFromSeed = [](std::uint64_t seed) noexcept {
+        const std::uint64_t mixed = (seed ^ (seed >> 30U)) * 0xBF58476D1CE4E5B9ULL;
+        return static_cast<double>((mixed >> 40U) & 0xFFFFFFULL) / 16'777'216.0;
+    };
+    constexpr double twoPi = 2.0 * std::numbers::pi;
+    const double primaryDipWavelengthMeters = 128.0 + 32.0 * unitHashFromSeed(planetSeed ^ 0xA3C59AC31122ULL);
+    const double secondaryDipWavelengthMeters = 58.0 + 18.0 * unitHashFromSeed(planetSeed ^ 0x5D1E7F293344ULL);
+    const double strikePlungeWavelengthMeters = 220.0 + 80.0 * unitHashFromSeed(planetSeed ^ 0xD1B54A32D192ED03ULL);
+    const double primaryDipWaveNumber = twoPi / primaryDipWavelengthMeters;
+    const double secondaryDipWaveNumber = twoPi / secondaryDipWavelengthMeters;
+    const double strikePlungeWaveNumber = twoPi / strikePlungeWavelengthMeters;
+    const double dipAmplitudeMeters =
+        (primaryDipWavelengthMeters / twoPi) * std::tan(beddingDipRadians) * polarStrikeGate;
+    const double foldWavelengthMeters = 68.0 + 24.0 * unitHashFromSeed(planetSeed ^ 0x9E3779B97F4A7C15ULL);
+    const double foldCrossWaveNumber = twoPi / foldWavelengthMeters;
+    const double foldStrikeWaveNumber = twoPi / (2.6 * foldWavelengthMeters);
+    const double gatedFoldEnvelope = foldEnvelope * polarStrikeGate;
+
+    const std::array<glm::dvec3, 3U> basisAxes{
+        volumetricPlanetBasisAxisZero,
+        volumetricPlanetBasisAxisOne,
+        volumetricPlanetBasisAxisTwo,
+    };
+    double dipWaveSum = 0.0;
+    double foldWaveSum = 0.0;
+    double weightSum = 0.0;
+    for (const glm::dvec3& axis : basisAxes) {
+        const double radialProjection = glm::dot(directionUnit, axis);
+        const double cubicSignedWeight = radialProjection * radialProjection * radialProjection;
+        const double absoluteWeight = std::abs(cubicSignedWeight);
+        weightSum += absoluteWeight;
+        const double crossDistanceMeters = -radiusMeters * glm::dot(axis, crossStrikeUnit);
+        const double strikeDistanceMeters = -radiusMeters * glm::dot(axis, worldStrikeUnit);
+        dipWaveSum += cubicSignedWeight * (0.76 * std::sin(primaryDipWaveNumber * crossDistanceMeters) +
+                                           0.24 * std::sin(secondaryDipWaveNumber * crossDistanceMeters) *
+                                               std::cos(strikePlungeWaveNumber * strikeDistanceMeters));
+        if (gatedFoldEnvelope > 1.0e-5) {
+            const double primaryFold = std::cos(foldCrossWaveNumber * crossDistanceMeters) *
+                                       (0.72 + 0.28 * std::cos(foldStrikeWaveNumber * strikeDistanceMeters));
+            const double vergentOverfold =
+                signedScarpPolarity * 0.32 * std::sin(2.0 * foldCrossWaveNumber * crossDistanceMeters);
+            foldWaveSum += absoluteWeight * primaryFold + cubicSignedWeight * vergentOverfold;
+        }
+    }
+    const double inverseWeightSum = 1.0 / std::max(weightSum, 1.0e-6);
+    return SphericalStrikeDipFoldOffsets{
+        .beddingDipOffsetMeters = dipAmplitudeMeters * (dipWaveSum * inverseWeightSum),
+        .tectonicFoldWarpMeters =
+            gatedFoldEnvelope > 1.0e-5 ? (5.5 * gatedFoldEnvelope * (foldWaveSum * inverseWeightSum)) : 0.0,
+    };
 }
 
 } // namespace derivean::engine::surfaceVolumetricTerrain::detail

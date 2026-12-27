@@ -32,19 +32,26 @@ bool applyMantleOverturningSourceSubstep(planetColumns::PlanetColumns& columns, 
                     columns.felsicThicknessMeters[cellIndex] / continentalBlanketingHalfThicknessMeters;
                 const double blanketingFactor = (felsicRatio * felsicRatio) / (1.0 + felsicRatio * felsicRatio);
 
-                // Continental thermal blanketing (Gurnis 1988; Coltice et al. 2007): matures over ~350 Myr
-                // Wilson-cycle residence beneath thick supercontinents, active even without a CMB jump.
+                // Continental thermal blanketing (Gurnis 1988; Coltice et al. 2007; Rolf, Coltice & Tackley 2012):
+                // warms on the physical ~360 Myr whole-column timescale toward 1.65 * effectiveConvectionExcessKelvin
+                // (~85-110 K beneath thick supercontinents) without upperChannelEnergyFraction attenuation, while
+                // upper-channel overturning, slab cooling, and passive ridge upwelling scale by
+                // upperChannelEnergyFraction.
+                const double channelRateScale = context.upperChannelEnergyFraction;
                 const double blanketingRate = blanketingFactor / continentalThermalBlanketingTimescaleSeconds;
-                double totalRate = blanketingRate;
-                double weightedTargetAnomalyKelvin = blanketingRate * context.effectiveConvectionExcessKelvin;
+                const double blanketingTargetAnomalyKelvin =
+                    continentalThermalBlanketingExcessMultiplier * context.effectiveConvectionExcessKelvin;
+                double totalEffectiveRate = blanketingRate;
+                double weightedTargetAnomalyKelvin = blanketingRate * blanketingTargetAnomalyKelvin;
 
                 if (mantleDivergence > 0.0) {
-                    const double upwellingRate = 0.5 * mantleDivergence;
-                    totalRate += upwellingRate;
+                    const double upwellingRate = channelRateScale * 0.5 * mantleDivergence;
+                    totalEffectiveRate += upwellingRate;
                     weightedTargetAnomalyKelvin += upwellingRate * context.upwellingReturnExcessKelvin;
                 } else if (mantleDivergence < 0.0) {
-                    const double downwellingRate = 0.5 * std::abs(mantleDivergence) * (1.0 - blanketingFactor);
-                    totalRate += downwellingRate;
+                    const double downwellingRate =
+                        channelRateScale * 0.5 * std::abs(mantleDivergence) * (1.0 - blanketingFactor);
+                    totalEffectiveRate += downwellingRate;
                     weightedTargetAnomalyKelvin -= downwellingRate * context.effectiveConvectionExcessKelvin;
                 }
 
@@ -58,26 +65,26 @@ bool applyMantleOverturningSourceSubstep(planetColumns::PlanetColumns& columns, 
                             0.5 * std::max(0.0, currentTemperature - columns.surfaceTemperatureKelvin[cellIndex]);
                         const double thermalContrastRatio = std::clamp(
                             slabMeanDeficitKelvin / std::max(context.effectiveConvectionExcessKelvin, 10.0), 0.5, 6.0);
-                        const double slabCoolingRate = std::abs(plateDivergence) * lithosphereChannelRatio *
-                                                       slabSubductionWeight * thermalContrastRatio *
-                                                       (1.0 - blanketingFactor);
-                        totalRate += slabCoolingRate;
+                        const double slabCoolingRate = channelRateScale * std::abs(plateDivergence) *
+                                                       lithosphereChannelRatio * slabSubductionWeight *
+                                                       thermalContrastRatio * (1.0 - blanketingFactor);
+                        totalEffectiveRate += slabCoolingRate;
                         weightedTargetAnomalyKelvin -= slabCoolingRate * context.effectiveConvectionExcessKelvin;
                     }
                 } else if (plateDivergence > 0.0) {
                     // Passive mid-ocean ridge divergence upwells ambient meanMantleTemperature (zero CMB
                     // plume excess; Dalton, Langmuir & Gale 2014).
-                    totalRate += 2.0 * plateDivergence * lithosphereChannelRatio;
+                    totalEffectiveRate += channelRateScale * 2.0 * plateDivergence * lithosphereChannelRatio;
                 }
 
                 double rawEnergyDelta = 0.0;
-                if (totalRate > 0.0) {
-                    const double effectiveTargetTemperature = std::max(
-                        1.0, context.enthalpyMeanMantleTemperatureKelvin + (weightedTargetAnomalyKelvin / totalRate));
+                if (totalEffectiveRate > 0.0) {
+                    const double effectiveTargetTemperature =
+                        std::max(1.0, context.enthalpyMeanMantleTemperatureKelvin +
+                                          (weightedTargetAnomalyKelvin / totalEffectiveRate));
                     const double targetSpecificEnthalpy =
                         planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(effectiveTargetTemperature);
-                    const double relaxationFraction =
-                        -std::expm1(-context.upperChannelEnergyFraction * totalRate * context.substepDurationSeconds);
+                    const double relaxationFraction = -std::expm1(-totalEffectiveRate * context.substepDurationSeconds);
                     rawEnergyDelta = columns.mantleMassKilograms[cellIndex] * relaxationFraction *
                                      (targetSpecificEnthalpy - currentEnthalpy);
                 }

@@ -1,7 +1,9 @@
 #include "column-erosion/fn/EvolveColumnSedimentDiagenesis.hpp"
 
 #include "column-erosion/constant/RockCycleLithologyConstants.hpp"
+#include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
 #include "math/fn/Smoothstep.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
@@ -12,7 +14,8 @@
 namespace derivean::simulation::columnErosion {
 
 void evolveColumnSedimentDiagenesis(planetColumns::PlanetColumns& columns, double durationSeconds,
-                                    bool dissolveSubmergedEvaporites, core::WorkQueue* workQueue) {
+                                    bool dissolveSubmergedEvaporites, core::WorkQueue* workQueue,
+                                    const columnHydrosphere::HydrosphereErosionClimateContext* climateContext) {
     if (!columns.grid || columns.columnCount() == 0U || !(durationSeconds > 0.0)) {
         return;
     }
@@ -22,14 +25,61 @@ void evolveColumnSedimentDiagenesis(planetColumns::PlanetColumns& columns, doubl
     const double submergedEvaporiteRetention =
         dissolveSubmergedEvaporites ? std::exp(-std::min(durationSeconds / evaporiteDissolutionTimescaleSeconds, 80.0))
                                     : 1.0;
+    const bool hasActiveAtmosphere =
+        columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0;
+    const bool hasLocalClimateContext = hasActiveAtmosphere && climateContext != nullptr && climateContext->valid;
 
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                const double cellArea = std::max(grid.cellAreasSquareMeters[index], 1.0);
                 if (dissolveSubmergedEvaporites && columns.waterMassKilograms[index] > 0.0 &&
                     columns.evaporiteThicknessMeters[index] > 0.0) {
                     const double dissolved = columns.evaporiteThicknessMeters[index] * submergedEvaporiteRetention;
                     columns.evaporiteThicknessMeters[index] = dissolved > 1.0e-9 ? dissolved : 0.0;
+                }
+                // Local, continuous subaerial hydrologic volcanic edifice topographic decay (Karátson et al. 1999):
+                // vanishes smoothly underwater (>= 5 m depth), in freezing climates (<= 266 K), and in hyper-arid
+                // regions (zero local precipitation) while preserving exact semigroup invariance.
+                if (hasLocalClimateContext && index < climateContext->grossPrecipitationMetersPerSecond.size() &&
+                    (columns.felsicVolcanicEdificeThicknessMeters[index] > 0.0 ||
+                     columns.maficVolcanicEdificeThicknessMeters[index] > 0.0)) {
+                    const double cellWaterDepthMeters =
+                        std::max(0.0, columns.waterMassKilograms[index]) /
+                        (cellArea * planetColumns::referenceWaterDensityKilogramsPerCubicMeter);
+                    const double subaerialFactor =
+                        1.0 - math::evaluateSmoothStep(0.0, volcanicEdificeSubaerialSubmergenceDepthMeters,
+                                                       cellWaterDepthMeters);
+                    const double liquidClimateFactor = math::evaluateSmoothStep(
+                        volcanicEdificeLiquidClimateLowerTemperatureKelvin,
+                        volcanicEdificeLiquidClimateUpperTemperatureKelvin, columns.surfaceTemperatureKelvin[index]);
+                    const double rawPrecipitation = climateContext->grossPrecipitationMetersPerSecond[index];
+                    const double localPrecipitation =
+                        std::isfinite(rawPrecipitation) ? std::max(0.0, rawPrecipitation) : 0.0;
+                    const double localHydrologicIntensity =
+                        std::clamp(localPrecipitation / volcanicEdificeReferencePrecipitationMetersPerSecond, 0.0,
+                                   volcanicEdificeMaximumHydrologicIntensityFactor) *
+                        liquidClimateFactor * subaerialFactor;
+                    if (localHydrologicIntensity > 0.0) {
+                        const double effectiveDurationSeconds = localHydrologicIntensity * durationSeconds;
+                        if (columns.felsicVolcanicEdificeThicknessMeters[index] > 0.0) {
+                            const double felsicEdificeRetention = std::exp(-std::min(
+                                effectiveDurationSeconds / felsicVolcanicEdificeTopographicDecayTimescaleSeconds,
+                                60.0));
+                            const double decayedFelsic =
+                                columns.felsicVolcanicEdificeThicknessMeters[index] * felsicEdificeRetention;
+                            columns.felsicVolcanicEdificeThicknessMeters[index] =
+                                decayedFelsic >= volcanicEdificeTopographicDecayZeroSnapMeters ? decayedFelsic : 0.0;
+                        }
+                        if (columns.maficVolcanicEdificeThicknessMeters[index] > 0.0) {
+                            const double maficEdificeRetention = std::exp(-std::min(
+                                effectiveDurationSeconds / maficVolcanicEdificeTopographicDecayTimescaleSeconds, 60.0));
+                            const double decayedMafic =
+                                columns.maficVolcanicEdificeThicknessMeters[index] * maficEdificeRetention;
+                            columns.maficVolcanicEdificeThicknessMeters[index] =
+                                decayedMafic >= volcanicEdificeTopographicDecayZeroSnapMeters ? decayedMafic : 0.0;
+                        }
+                    }
                 }
 
                 const double crustTemperature = columns.crustTemperatureKelvin[index];
@@ -64,7 +114,6 @@ void evolveColumnSedimentDiagenesis(planetColumns::PlanetColumns& columns, doubl
                     planetColumns::clampColumnRockCycleBounds(columns, index);
                 }
 
-                const double cellArea = std::max(grid.cellAreasSquareMeters[index], 1.0);
                 const double sedimentThicknessMeters =
                     planetColumns::computeColumnSedimentThicknessMeters(columns, index, cellArea);
                 if (!(sedimentThicknessMeters > 0.0)) {

@@ -6,7 +6,7 @@
 #include "surface-chunk-cache/fn/ResolveProgressiveSurfaceChunks.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
-#include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
+#include "surface-volumetric-terrain/fn/PlanVolumetricTerrainBricks.hpp"
 #include "surface-volumetric-terrain/fn/VolumetricTerrainEligibility.hpp"
 
 #include <algorithm>
@@ -14,58 +14,28 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <tuple>
 #include <unordered_set>
 
 namespace derivean::render::world {
 namespace {
 
-constexpr std::size_t volumetricChunkPlanCacheMaximumEntries = 2'048U;
+constexpr std::size_t volumetricChunkPlanCacheMaximumEntries = 4'096U;
 
 [[nodiscard]] VolumetricTerrainChunkPlanEntry evaluateStaticChunkPlanEntry(
     const engine::surfaceExplorer::SurfaceExplorer& explorer,
     const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary, double planetRadiusMeters,
     const SurfaceChunkBoundsKey& boundsKey, std::uint32_t& triangleHintInOut) noexcept {
-    using namespace engine::surfaceVolumetricTerrain;
-    VolumetricTerrainChunkPlanEntry entry{};
-    const double minimumEast = static_cast<double>(boundsKey.westMeters);
-    const double edgeDouble = static_cast<double>(boundsKey.edgeMeters);
-    const double maximumEast = minimumEast + edgeDouble;
-    const double minimumSouth = static_cast<double>(boundsKey.northMeters);
-    const double maximumSouth = minimumSouth + edgeDouble;
-    const std::array<double, 3U> eastCoordinates{minimumEast, minimumEast + 0.5 * edgeDouble, maximumEast};
-    const std::array<double, 3U> southCoordinates{minimumSouth, minimumSouth + 0.5 * edgeDouble, maximumSouth};
-
-    double minimumBedMeters = std::numeric_limits<double>::infinity();
-    double maximumBedMeters = -std::numeric_limits<double>::infinity();
-    double maximumSlopeObserved = 0.0;
-    const double voxelSpacingMeters = edgeDouble / static_cast<double>(volumetricBrickCellsPerSide);
-    const double sculptingLevelOfDetailWeight =
-        computeVolumetricLevelOfDetailSculptingWeight(static_cast<std::uint32_t>(boundsKey.edgeMeters));
-    for (const double southCoordinate : southCoordinates) {
-        for (const double eastCoordinate : eastCoordinates) {
-            const VolumetricTerrainColumnContext sample = sampleVolumetricTerrainColumn(
-                explorer, planetary, planetRadiusMeters, {eastCoordinate, southCoordinate}, triangleHintInOut,
-                voxelSpacingMeters, sculptingLevelOfDetailWeight);
-            entry.hasWater = entry.hasWater || sample.hasWater;
-            entry.hasConsolidatedSeaIce = entry.hasConsolidatedSeaIce || sample.consolidatedSeaIce;
-            minimumBedMeters = std::min(minimumBedMeters, sample.solidBedElevationMeters);
-            maximumBedMeters = std::max(maximumBedMeters, sample.solidBedElevationMeters);
-            maximumSlopeObserved = std::max(maximumSlopeObserved, sample.macroSlopeMagnitude);
-        }
-    }
-    if (!std::isfinite(minimumBedMeters) || !std::isfinite(maximumBedMeters)) {
-        return entry;
-    }
-
-    const double interiorReliefPaddingMeters = 0.22 * edgeDouble * std::min(maximumSlopeObserved, 2.0);
-    entry.minimumSlabIndex = static_cast<std::int64_t>(std::floor(
-        (minimumBedMeters - volumetricMaximumUndercutMarginMeters - interiorReliefPaddingMeters) / edgeDouble));
-    entry.maximumSlabIndex = static_cast<std::int64_t>(std::floor(
-        (maximumBedMeters + volumetricMaximumOverhangAndSnowMarginMeters + interiorReliefPaddingMeters) / edgeDouble));
-    entry.valid = entry.minimumSlabIndex <= entry.maximumSlabIndex;
-    return entry;
+    const auto plan = engine::surfaceVolumetricTerrain::evaluateVolumetricHorizontalFootprintPlan(
+        explorer, planetary, planetRadiusMeters, boundsKey.westMeters, boundsKey.northMeters,
+        static_cast<std::uint32_t>(boundsKey.edgeMeters), triangleHintInOut);
+    return VolumetricTerrainChunkPlanEntry{
+        .minimumSlabIndex = plan.minimumSlabIndex,
+        .maximumSlabIndex = plan.maximumSlabIndex,
+        .hasWater = plan.hasWater,
+        .hasConsolidatedSeaIce = plan.hasConsolidatedSeaIce,
+        .valid = plan.valid,
+    };
 }
 
 } // namespace
@@ -169,7 +139,7 @@ void planVisibleVolumetricTerrainBricks(
         });
     }
 
-    // Seal every side bordering a coarser volumetric brick OR any heightfield chunk (512 m cutoff, coastal water,
+    // Seal every side bordering a coarser volumetric brick OR any heightfield chunk (volumetric cutoff, coastal water,
     // sea ice, fallback ancestors, or live craters) without disturbing interior same-LOD or finer-neighbor boundaries.
     const auto hasSameOrFinerNeighbor = [&](const SurfaceChunkBoundsKey& bounds, std::int32_t stepEast,
                                             std::int32_t stepSouth) noexcept -> bool {

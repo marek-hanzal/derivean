@@ -43,9 +43,9 @@ using VolumetricChunkPlanCacheMap =
 // Active gate: enables 3D volumetric terrain strictly on cooled solid planetary worlds with valid process fields.
 [[nodiscard]] bool isVolumetricTerrainEligible(const engine::surfaceExplorer::SurfaceRelief* relief) noexcept;
 
-// Plans vertical 3D volumetric brick keys for camera-independent 360-degree eligible static chunks (edge 4..64 m
-// within 512 m), excluding chunks covered by active static heightfield fallback ancestors, live bolide/seismic
-// overlays, floating sea ice, and 64 m open-water chunks that lack Pass-2 translucent water.
+// Plans vertical 3D volumetric brick keys for camera-independent 360-degree eligible static chunks (edge 4..128 m
+// within 1,536 m), excluding chunks covered by active static heightfield fallback ancestors, live bolide/seismic
+// overlays, floating sea ice, and open-water chunks wider than Pass-2 translucent water.
 void planVisibleVolumetricTerrainBricks(
     std::span<const glm::vec4> candidateStaticChunks, std::span<const SurfaceChunkCacheKey> staticFallbackAncestors,
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief& relief,

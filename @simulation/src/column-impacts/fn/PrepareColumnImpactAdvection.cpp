@@ -58,6 +58,11 @@ ColumnImpactAdvectionParameters prepareColumnImpactAdvectionParametersAndSynchro
         std::max(surfaceResurfacing.aeolianCraterDiffusivitySquareMetersPerSecond, 0.0);
     constexpr double mesoscaleReferenceRadiusMeters =
         0.5 * crustalImpacts::craterMesoscaleThermalRelaxationReferenceDiameterMeters;
+    const auto referenceCraterDimensions = crustalImpacts::computeVolumeConservingCraterDimensions(
+        crustalImpacts::craterMesoscaleThermalRelaxationReferenceDiameterMeters,
+        parameters.gravityMetersPerSecondSquared);
+    parameters.referenceDenudationReliefScaleMeters = computeCraterDenudationReliefScaleMeters(
+        referenceCraterDimensions.rimHeightMeters, referenceCraterDimensions.excavationDepthMeters);
     parameters.aeolianBaseOpticalIncrement = aeolianCraterDiffusivity > 0.0
                                                  ? ((4.0 * aeolianCraterDiffusivity * parameters.durationSeconds) /
                                                     (mesoscaleReferenceRadiusMeters * mesoscaleReferenceRadiusMeters))
@@ -69,6 +74,10 @@ ColumnImpactAdvectionParameters prepareColumnImpactAdvectionParametersAndSynchro
             std::sqrt(crustalImpacts::mesoscaleBandMinimumDiameterMeters[bandIndex] *
                       crustalImpacts::mesoscaleBandMaximumDiameterMeters[bandIndex]);
         parameters.bandCharacteristicDiameterMeters[bandIndex] = characteristicDiameterMeters;
+        const auto bandCraterDimensions = crustalImpacts::computeVolumeConservingCraterDimensions(
+            characteristicDiameterMeters, parameters.gravityMetersPerSecondSquared);
+        parameters.bandDenudationReliefScaleMeters[bandIndex] = computeCraterDenudationReliefScaleMeters(
+            bandCraterDimensions.rimHeightMeters, bandCraterDimensions.excavationDepthMeters);
         const double bandRadiusMeters = 0.5 * characteristicDiameterMeters;
         parameters.bandAeolianBaseOpticalIncrement[bandIndex] =
             aeolianCraterDiffusivity > 0.0 ? ((4.0 * aeolianCraterDiffusivity * parameters.durationSeconds) /

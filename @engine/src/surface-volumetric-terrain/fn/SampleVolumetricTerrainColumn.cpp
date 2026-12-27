@@ -7,7 +7,7 @@
 #include "surface-relief/fn/LocateSurfaceReliefTriangle.hpp"
 #include "surface-relief/fn/SphericalTangentFrame.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
-#include "surface-volumetric-terrain/fn/InternalVolumetricTerrainNoise.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricPlanetBasis.hpp"
 
 #include <algorithm>
 #include <array>
@@ -70,6 +70,15 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     context.matteAlbedoRgb = materialSample.matteAlbedoRgb;
     context.layerStack = materialSample.layerStack;
     context.opticalProperties = materialSample.opticalProperties;
+    const auto& landform = materialSample.landformEvaluation;
+    context.regionalSedimentaryBedResistance = std::clamp(landform.sedimentaryBedResistance, 0.0f, 1.0f);
+    context.regionalCanyonWallExposure = std::clamp(landform.canyonWallExposure, 0.0f, 1.0f);
+    context.regionalExposedBedrockBoost = std::clamp(landform.exposedBedrockBoost, 0.0f, 1.0f);
+    context.regionalFaultFractureWeight = std::clamp(landform.regionalFaultFractureWeight, 0.0f, 1.0f);
+    context.regionalValleyChannelWeight = std::clamp(landform.regionalValleyChannelWeight, 0.0f, 1.0f);
+    context.regionalSedimentAlluviumDepthMeters = std::max(0.0f, landform.regionalSedimentAlluviumDepthMeters);
+    context.regionalTalusDepthMeters = std::max(0.0f, landform.regionalTalusDepthMeters);
+    context.usedRegionalLandscapeSolver = landform.usedRegionalLandscapeSolver;
 
     const auto& ocean = materialSample.oceanSurfaceDecomposition;
     context.hasWater = ocean.hasWater;
@@ -111,7 +120,8 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
         (planetary.hasAuthoritativeMoltenSurface && moltenActivity > 0.05) || context.moltenSuppressionWeight < 0.5;
 
     context.brittleDamage = std::clamp<double>(context.processPoint.brittleDamage, 0.0, 1.0);
-    context.macroSlopeMagnitude = std::max<double>(0.0, static_cast<double>(context.processPoint.macroSlopeMagnitude));
+    context.macroSlopeMagnitude = std::max<double>({0.0, static_cast<double>(context.processPoint.macroSlopeMagnitude),
+                                                    static_cast<double>(landform.combinedSlopeMagnitude)});
 
     const double aridClimate =
         simulation::math::evaluateSmoothStep(0.85, 2.20, static_cast<double>(context.processPoint.budykoAridityIndex));
@@ -119,10 +129,11 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
                                         0.75, 1.85, static_cast<double>(context.processPoint.budykoAridityIndex));
     context.stratigraphyContext = surfaceExplorer::detail::fluvial::buildSedimentaryStratigraphyContext(
         context.processPoint, context.macroSlopeMagnitude, context.brittleDamage, aridClimate, humidRatio);
-    const double polaritySign = context.processPoint.scarpPolarityCrossStrike < 0.0f ? -1.0 : 1.0;
-    const double deformationTilt =
-        0.04 + 0.24 * context.brittleDamage + 0.14 * std::min(context.macroSlopeMagnitude, 1.0);
-    context.beddingDipRadians = polaritySign * std::clamp(deformationTilt, 0.02, 0.44);
+    const double signedScarpPolarity = std::clamp<double>(context.processPoint.scarpPolarityCrossStrike, -1.0, 1.0);
+    const double deformationTilt = 0.04 + 0.24 * context.brittleDamage +
+                                   0.12 * static_cast<double>(context.regionalFaultFractureWeight) +
+                                   0.14 * std::min(context.macroSlopeMagnitude, 1.0);
+    context.beddingDipRadians = signedScarpPolarity * std::clamp(deformationTilt, 0.02, 0.48);
     const double competentShare =
         std::clamp(context.stratigraphyContext.sandstoneShare + context.stratigraphyContext.carbonateShare, 0.0, 1.0);
     context.rockResistanceScale = std::clamp(
@@ -161,15 +172,6 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
         }
     }
 
-    const glm::dvec3 foldPoint =
-        context.planetFixedSurfaceMeters + directionUnit * (0.15 * context.solidBedElevationMeters);
-    const double foldAmplitude =
-        1.40 + 4.40 * context.brittleDamage + 2.60 * context.stratigraphyContext.sedimentaryStratigraphyWeight;
-    context.tectonicFoldWarpMeters =
-        foldAmplitude *
-        (0.66 * detail::evaluateScaledVolumetricGradientNoise(foldPoint, 64.0, context.planetSeed ^ 0xA3C59AC31122ULL) +
-         0.34 * detail::evaluateScaledVolumetricGradientNoise(foldPoint, 22.0, context.planetSeed ^ 0x5D1E7F293344ULL));
-
     glm::dvec3 sphereEast{};
     glm::dvec3 sphereNorth{};
     surfaceExplorer::detail::computeSphericalEastNorthAxes(directionUnit, sphereEast, sphereNorth);
@@ -180,21 +182,21 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
         (std::isfinite(rawStrikeLength) && rawStrikeLength > 1.0e-8)
             ? ((rawStrikeEast * sphereEast + rawStrikeNorth * sphereNorth) / rawStrikeLength)
             : sphereEast;
-    const double polarStrikeGate =
-        simulation::math::evaluateSmoothStep(0.05, 0.20, std::hypot(directionUnit.x, directionUnit.z));
-    constexpr double dipWavelengthMeters = 110.0;
-    const double dipAmplitudeMeters = 0.55 * dipWavelengthMeters * std::tan(context.beddingDipRadians);
-    const glm::dvec3 strikeSpanMeters = worldStrikeUnit * (42.0 * polarStrikeGate);
-    const double noiseCenter = detail::evaluateScaledVolumetricGradientNoise(
-        context.planetFixedSurfaceMeters, dipWavelengthMeters, context.planetSeed ^ 0xD1B54A32D192ED03ULL);
-    const double noisePlusStrike =
-        detail::evaluateScaledVolumetricGradientNoise(context.planetFixedSurfaceMeters + strikeSpanMeters,
-                                                      dipWavelengthMeters, context.planetSeed ^ 0xD1B54A32D192ED03ULL);
-    const double noiseMinusStrike =
-        detail::evaluateScaledVolumetricGradientNoise(context.planetFixedSurfaceMeters - strikeSpanMeters,
-                                                      dipWavelengthMeters, context.planetSeed ^ 0xD1B54A32D192ED03ULL);
-    context.beddingDipOffsetMeters =
-        dipAmplitudeMeters * (0.40 * noiseCenter + 0.30 * (noisePlusStrike + noiseMinusStrike));
+    const glm::dvec3 rawCrossStrike = glm::cross(worldStrikeUnit, directionUnit);
+    const double crossStrikeLength = glm::length(rawCrossStrike);
+    const glm::dvec3 crossStrikeUnit = crossStrikeLength > 1.0e-8 ? (rawCrossStrike / crossStrikeLength) : sphereNorth;
+    const double slopeDeformation = simulation::math::evaluateSmoothStep(0.08, 0.65, context.macroSlopeMagnitude);
+    const double tectonicDrive =
+        std::clamp(0.55 * context.brittleDamage + 0.45 * static_cast<double>(context.regionalFaultFractureWeight) +
+                       0.35 * slopeDeformation,
+                   0.0, 1.0);
+    const double foldEnvelope =
+        tectonicDrive * (0.25 + 0.75 * context.stratigraphyContext.sedimentaryStratigraphyWeight);
+    const detail::SphericalStrikeDipFoldOffsets structuralOffsets = detail::evaluateSphericalStrikeDipAndFoldOffsets(
+        directionUnit, radiusMeters, worldStrikeUnit, crossStrikeUnit, context.beddingDipRadians, signedScarpPolarity,
+        foldEnvelope, context.planetSeed);
+    context.beddingDipOffsetMeters = structuralOffsets.beddingDipOffsetMeters;
+    context.tectonicFoldWarpMeters = structuralOffsets.tectonicFoldWarpMeters;
     return context;
 }
 

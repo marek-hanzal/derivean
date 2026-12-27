@@ -1,7 +1,9 @@
 #pragma once
 
+#include "regional-landscape/fn/SampleRegionalLandscapeTile.hpp"
 #include "surface-explorer/fn/SampleVolumetricAimColumn.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/fn/EvaluatePlanetaryCascadePoint.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/SphericalTangentFrame.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainTestFixtures.hpp"
@@ -12,7 +14,9 @@
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -37,7 +41,8 @@ using namespace derivean::engine::test::volumetricFixtures;
     if (computeVolumetricLevelOfDetailSculptingWeight(4U) != 1.0 ||
         computeVolumetricLevelOfDetailSculptingWeight(32U) != 1.0 ||
         computeVolumetricLevelOfDetailSculptingWeight(64U) != 1.0 ||
-        computeVolumetricLevelOfDetailSculptingWeight(128U) != 0.0) {
+        computeVolumetricLevelOfDetailSculptingWeight(128U) != 1.0 ||
+        computeVolumetricLevelOfDetailSculptingWeight(256U) != 0.0) {
         std::fprintf(stderr, "[FAIL] VolumetricInvariance: LOD sculpting weights incorrect\n");
         return false;
     }
@@ -59,24 +64,24 @@ using namespace derivean::engine::test::volumetricFixtures;
                                   std::memcmp(firstBuild.vertices.data(), secondBuild.vertices.data(),
                                               firstBuild.vertices.size() * sizeof(VolumetricTerrainVertex)) == 0;
 
-    // Far heightfield handoff (edge > 64 m) has sculptingWeight == 0.0 and evaluates exact solidBedElevationMeters.
+    // Far heightfield handoff (edge > 128 m) has sculptingWeight == 0.0 and evaluates exact solidBedElevationMeters.
     std::uint32_t hint = surfaceExplorer::invalidDelaunayTriangleHint;
     const VolumetricTerrainColumnContext coarseColumn =
-        sampleVolumetricTerrainColumn(explorer, *canyonPlanet, testEarthRadiusMeters, {16.0, 16.0}, hint, 4.0,
-                                      computeVolumetricLevelOfDetailSculptingWeight(128U));
+        sampleVolumetricTerrainColumn(explorer, *canyonPlanet, testEarthRadiusMeters, {16.0, 16.0}, hint, 16.0,
+                                      computeVolumetricLevelOfDetailSculptingWeight(256U));
     const double coarseBedErrorMeters = std::abs(evaluateVolumetricTerrainSignedDistanceMeters(
         coarseColumn, {16.0, coarseColumn.solidBedElevationMeters, 16.0}));
 
-    // Verify snow, glacier, vegetation, soil, and talus continue shading on edge == 64 m (sculpting == 1.0) vs
-    // far-field edge == 128 m (sculpting == 0.0 checked above).
+    // Verify snow, glacier, vegetation, soil, and talus continue shading on edge == 128 m (sculpting == 1.0) vs
+    // far-field edge == 256 m (sculpting == 0.0 checked above).
     const auto checkCoarseMatterClass = [&](const SyntheticVolumetricPlanetConfiguration& configuration,
                                             std::uint8_t expectedClass, glm::dvec3 outwardNormal = {0.0, 1.0, 0.0},
-                                            bool forceTalusLayer = false) noexcept -> bool {
+                                            bool forceTalusLayer = false) -> bool {
         const auto planet = buildSyntheticVolumetricPlanet(explorer, configuration);
         std::uint32_t localHint = surfaceExplorer::invalidDelaunayTriangleHint;
         VolumetricTerrainColumnContext column =
-            sampleVolumetricTerrainColumn(explorer, *planet, testEarthRadiusMeters, {0.0, 0.0}, localHint, 4.0,
-                                          computeVolumetricLevelOfDetailSculptingWeight(64U));
+            sampleVolumetricTerrainColumn(explorer, *planet, testEarthRadiusMeters, {0.0, 0.0}, localHint, 8.0,
+                                          computeVolumetricLevelOfDetailSculptingWeight(128U));
         if (forceTalusLayer) {
             column.macroGradientEast = 0.65;
             column.layerStack.talusScreeCoverFraction = 0.75f;
@@ -118,8 +123,8 @@ using namespace derivean::engine::test::volumetricFixtures;
     const bool passed = bitwiseIdentical && coarseColumn.sculptingLevelOfDetailWeight == 0.0 &&
                         coarseBedErrorMeters < 1.0e-6 && coarseSnowMatched && coarseGlacierMatched &&
                         coarseVegetationMatched && coarseSoilMatched && coarseTalusMatched;
-    std::printf("[volumetric-terrain] observer-invariance-lod64 bitwise=%d bedErr=%.2e m "
-                "lod64Shade=(snow=%d,glacier=%d,veg=%d,soil=%d,talus=%d)\n",
+    std::printf("[volumetric-terrain] observer-invariance-lod128 bitwise=%d bedErr=%.2e m "
+                "lod128Shade=(snow=%d,glacier=%d,veg=%d,soil=%d,talus=%d)\n",
                 bitwiseIdentical ? 1 : 0, coarseBedErrorMeters, coarseSnowMatched ? 1 : 0, coarseGlacierMatched ? 1 : 0,
                 coarseVegetationMatched ? 1 : 0, coarseSoilMatched ? 1 : 0, coarseTalusMatched ? 1 : 0);
     return passed;
@@ -235,11 +240,81 @@ using namespace derivean::engine::test::volumetricFixtures;
         std::abs(baseStrikeColumn.beddingDipOffsetMeters - rotatedStrikeColumn.beddingDipOffsetMeters);
     const double nematicFlipDeltaMeters =
         std::abs(baseStrikeColumn.beddingDipOffsetMeters - flippedStrikeColumn.beddingDipOffsetMeters);
-    const bool strikeDrivenPassed = strikeRotationDeltaMeters > 0.1 && nematicFlipDeltaMeters < 1.0e-12;
+    const double nematicFoldFlipDeltaMeters =
+        std::abs(baseStrikeColumn.tectonicFoldWarpMeters - flippedStrikeColumn.tectonicFoldWarpMeters);
+    const auto undeformedPlainPlanet =
+        buildSyntheticVolumetricPlanet(firstExplorer, {.baseElevationMeters = 120.0, .eastSlopeGradient = 0.0});
+    const VolumetricTerrainColumnContext undeformedPlainColumn = sampleVolumetricTerrainColumn(
+        firstExplorer, *undeformedPlainPlanet, testEarthRadiusMeters, {12.5, -7.25}, strikeHint, 0.25, 1.0);
+    const auto zeroPolarityPlanet = buildSyntheticVolumetricPlanet(firstExplorer, canyonConfiguration);
+    zeroPolarityPlanet->processFields.deformation.scarpPolarityCrossStrike.assign(
+        zeroPolarityPlanet->grid->totalCellCount, 0.0f);
+    const VolumetricTerrainColumnContext zeroPolarityColumn = sampleVolumetricTerrainColumn(
+        firstExplorer, *zeroPolarityPlanet, testEarthRadiusMeters, {12.5, -7.25}, strikeHint, 0.25, 1.0);
+    const bool strikeDrivenPassed = strikeRotationDeltaMeters > 0.1 && nematicFlipDeltaMeters < 1.0e-12 &&
+                                    nematicFoldFlipDeltaMeters < 1.0e-12 &&
+                                    std::abs(undeformedPlainColumn.tectonicFoldWarpMeters) < 1.0e-6 &&
+                                    std::abs(zeroPolarityColumn.beddingDipOffsetMeters) < 1.0e-12;
     const bool passed = canyonPassed && clayPassed && glacierPassed && strikeDrivenPassed;
     std::printf("[volumetric-terrain] chart-rebase-invariance (50 km + 37 deg) maxSignedDistanceDelta=%.3e m "
-                "strikeRot90Delta=%.3f m flip180=%.2e m pass=%d\n",
-                maximumDeltaMeters, strikeRotationDeltaMeters, nematicFlipDeltaMeters, passed ? 1 : 0);
+                "strikeRot90Delta=%.3f m flip180=%.2e m foldFlip180=%.2e m plainFold=%.2e m zeroPolDip=%.2e m "
+                "pass=%d\n",
+                maximumDeltaMeters, strikeRotationDeltaMeters, nematicFlipDeltaMeters, nematicFoldFlipDeltaMeters,
+                std::abs(undeformedPlainColumn.tectonicFoldWarpMeters),
+                std::abs(zeroPolarityColumn.beddingDipOffsetMeters), passed ? 1 : 0);
+    return passed;
+}
+
+[[nodiscard]] inline bool checkThreeDimensionalMeshNyquistAttenuation() {
+    using namespace derivean::engine::regionalLandscape;
+    using namespace derivean::engine::surfaceExplorer;
+
+    bool fullNearFieldMatched = true;
+    for (const double fineSpacingMeters : {0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0}) {
+        const double attenuation = computeRegionalFilterWidthAttenuation(
+            computeThreeDimensionalMeshRegionalFilterWidthMeters(fineSpacingMeters));
+        if (attenuation != 1.0) {
+            fullNearFieldMatched = false;
+        }
+    }
+
+    bool zeroFarFieldMatched = true;
+    for (const double farSpacingMeters : {1'024.0, 2'048.0, 4'096.0}) {
+        const double attenuation = computeRegionalFilterWidthAttenuation(
+            computeThreeDimensionalMeshRegionalFilterWidthMeters(farSpacingMeters));
+        if (attenuation != 0.0) {
+            zeroFarFieldMatched = false;
+        }
+    }
+
+    constexpr std::array<double, 7U> octaveSpacingsMeters{32.0, 64.0, 128.0, 256.0, 512.0, 1'024.0, 2'048.0};
+    double previousAttenuation = computeRegionalFilterWidthAttenuation(
+        computeThreeDimensionalMeshRegionalFilterWidthMeters(octaveSpacingsMeters[0U]));
+    double maximumOctaveStep = 0.0;
+    bool monotoneAndSealedBySkirt = true;
+    constexpr double benchmarkReliefAmplitudeMeters = 400.0;
+    for (std::size_t index = 1U; index < octaveSpacingsMeters.size(); ++index) {
+        const double currentAttenuation = computeRegionalFilterWidthAttenuation(
+            computeThreeDimensionalMeshRegionalFilterWidthMeters(octaveSpacingsMeters[index]));
+        const double attenuationStep = previousAttenuation - currentAttenuation;
+        if (attenuationStep < -1.0e-12) {
+            monotoneAndSealedBySkirt = false;
+        }
+        maximumOctaveStep = std::max(maximumOctaveStep, attenuationStep);
+        const double fineChunkEdgeMeters = 16.0 * octaveSpacingsMeters[index - 1U];
+        const double skirtDepthMeters = std::clamp(0.10 * fineChunkEdgeMeters, 0.06, 160.0);
+        if (attenuationStep * benchmarkReliefAmplitudeMeters > skirtDepthMeters) {
+            monotoneAndSealedBySkirt = false;
+        }
+        previousAttenuation = currentAttenuation;
+    }
+
+    const bool passed =
+        fullNearFieldMatched && zeroFarFieldMatched && monotoneAndSealedBySkirt && maximumOctaveStep <= 0.30;
+    std::printf("[volumetric-terrain] nyquist-mesh-attenuation nearOne=%d farZero=%d maxOctaveStep=%.3f "
+                "sealed400m=%d pass=%d\n",
+                fullNearFieldMatched ? 1 : 0, zeroFarFieldMatched ? 1 : 0, maximumOctaveStep,
+                monotoneAndSealedBySkirt ? 1 : 0, passed ? 1 : 0);
     return passed;
 }
 

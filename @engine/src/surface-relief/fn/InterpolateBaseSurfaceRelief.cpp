@@ -121,6 +121,7 @@ SurfaceMaterialSample buildPlanetaryMaterialSample(const PlanetarySurfaceRelief&
     sample.opticalProperties =
         sanitizeSurfaceOpticalProperties(evaluated.opticalProperties, sample.surfaceTemperatureKelvin);
     sample.layerStack = evaluated.layerStack;
+    sample.landformEvaluation = evaluated.landformEvaluation;
     if (evaluated.hasOverhangGap && evaluated.overhangCeilingElevationMeters > evaluated.overhangFloorElevationMeters) {
         constexpr std::int32_t minimumRoofSlabLayers = 4; // >= 1.0 m solid intact bedrock roof slab
         const std::int32_t floorLayer =

@@ -1,13 +1,16 @@
 #include "surface-volumetric-terrain/fn/PlanVolumetricTerrainBricks.hpp"
 
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricRegionalCoupling.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <utility>
 
 namespace derivean::engine::surfaceVolumetricTerrain {
 namespace {
@@ -61,6 +64,89 @@ std::vector<VolumetricTerrainBrickKey> planVolumetricTerrainBricksFromColumnGrid
     return brickKeys;
 }
 
+VolumetricHorizontalFootprintPlan evaluateVolumetricHorizontalFootprintPlan(
+    const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
+    double radiusMeters, std::int32_t westMeters, std::int32_t northMeters, std::uint32_t brickEdgeMeters,
+    std::uint32_t& triangleHintInOut) noexcept {
+    VolumetricHorizontalFootprintPlan plan{};
+    if (brickEdgeMeters == 0U) {
+        return plan;
+    }
+    const double minimumEast = static_cast<double>(westMeters);
+    const double edgeDouble = static_cast<double>(brickEdgeMeters);
+    const double maximumEast = minimumEast + edgeDouble;
+    const double minimumSouth = static_cast<double>(northMeters);
+    const double maximumSouth = minimumSouth + edgeDouble;
+    const double centerEast = minimumEast + 0.5 * edgeDouble;
+    const double centerSouth = minimumSouth + 0.5 * edgeDouble;
+    const std::array<glm::dvec2, 5U> probePoints{{
+        {minimumEast, minimumSouth},
+        {maximumEast, minimumSouth},
+        {minimumEast, maximumSouth},
+        {maximumEast, maximumSouth},
+        {centerEast, centerSouth},
+    }};
+
+    double minimumBedMeters = std::numeric_limits<double>::infinity();
+    double maximumBedMeters = -std::numeric_limits<double>::infinity();
+    const double voxelSpacingMeters = edgeDouble / static_cast<double>(volumetricBrickCellsPerSide);
+    const double sculptingLevelOfDetailWeight = computeVolumetricLevelOfDetailSculptingWeight(brickEdgeMeters);
+    std::array<VolumetricTerrainColumnContext, 5U> probeSamples{};
+    for (std::size_t probeIndex = 0U; probeIndex < probePoints.size(); ++probeIndex) {
+        VolumetricTerrainColumnContext& sample = probeSamples[probeIndex];
+        sample = sampleVolumetricTerrainColumn(explorer, planetary, radiusMeters, probePoints[probeIndex],
+                                               triangleHintInOut, voxelSpacingMeters, sculptingLevelOfDetailWeight);
+        plan.hasWater = plan.hasWater || sample.hasWater;
+        plan.hasConsolidatedSeaIce = plan.hasConsolidatedSeaIce || sample.consolidatedSeaIce;
+        minimumBedMeters = std::min(minimumBedMeters, sample.solidBedElevationMeters);
+        maximumBedMeters = std::max(maximumBedMeters, sample.solidBedElevationMeters);
+    }
+    if (!std::isfinite(minimumBedMeters) || !std::isfinite(maximumBedMeters)) {
+        return plan;
+    }
+
+    const double northEdgeEastGradient =
+        (probeSamples[1U].solidBedElevationMeters - probeSamples[0U].solidBedElevationMeters) / edgeDouble;
+    const double southEdgeEastGradient =
+        (probeSamples[3U].solidBedElevationMeters - probeSamples[2U].solidBedElevationMeters) / edgeDouble;
+    const double westEdgeSouthGradient =
+        (probeSamples[2U].solidBedElevationMeters - probeSamples[0U].solidBedElevationMeters) / edgeDouble;
+    const double eastEdgeSouthGradient =
+        (probeSamples[3U].solidBedElevationMeters - probeSamples[1U].solidBedElevationMeters) / edgeDouble;
+    probeSamples[0U].macroGradientEast = northEdgeEastGradient;
+    probeSamples[0U].macroGradientSouth = westEdgeSouthGradient;
+    probeSamples[1U].macroGradientEast = northEdgeEastGradient;
+    probeSamples[1U].macroGradientSouth = eastEdgeSouthGradient;
+    probeSamples[2U].macroGradientEast = southEdgeEastGradient;
+    probeSamples[2U].macroGradientSouth = westEdgeSouthGradient;
+    probeSamples[3U].macroGradientEast = southEdgeEastGradient;
+    probeSamples[3U].macroGradientSouth = eastEdgeSouthGradient;
+    probeSamples[4U].macroGradientEast = 0.5 * (northEdgeEastGradient + southEdgeEastGradient);
+    probeSamples[4U].macroGradientSouth = 0.5 * (westEdgeSouthGradient + eastEdgeSouthGradient);
+
+    double maximumSlopeObserved = 0.0;
+    double maximumUndercutMarginMeters = 0.50;
+    double maximumOverhangMarginMeters = 0.50;
+    for (const VolumetricTerrainColumnContext& sample : probeSamples) {
+        maximumSlopeObserved = std::max({maximumSlopeObserved, sample.macroSlopeMagnitude,
+                                         std::hypot(sample.macroGradientEast, sample.macroGradientSouth)});
+        const detail::VolumetricColumnVerticalExtents extents =
+            detail::computeVolumetricColumnVerticalExtentsMeters(sample);
+        maximumUndercutMarginMeters = std::max(maximumUndercutMarginMeters, extents.undercutMeters);
+        maximumOverhangMarginMeters = std::max(maximumOverhangMarginMeters, extents.overhangAndCryosphereMeters);
+    }
+
+    // Pad conservatively for steep slopes and interior curvature between the 5 probe points so active bricks are
+    // never missed while O(1) vertical slab culling still discards empty air and deep solid slabs.
+    const double interiorReliefPadMeters = 0.14 * edgeDouble * std::min(maximumSlopeObserved, 1.5);
+    const double minimumEnvelopeMeters = minimumBedMeters - maximumUndercutMarginMeters - interiorReliefPadMeters;
+    const double maximumEnvelopeMeters = maximumBedMeters + maximumOverhangMarginMeters + interiorReliefPadMeters;
+    plan.minimumSlabIndex = static_cast<std::int64_t>(std::floor(minimumEnvelopeMeters / edgeDouble));
+    plan.maximumSlabIndex = static_cast<std::int64_t>(std::floor(maximumEnvelopeMeters / edgeDouble));
+    plan.valid = plan.minimumSlabIndex <= plan.maximumSlabIndex;
+    return plan;
+}
+
 std::vector<VolumetricTerrainBrickKey> planVolumetricTerrainBricks(
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
     double radiusMeters, const surfaceExplorer::SurfaceChunkStream& chunkStream, glm::dvec2 observerChartMeters) {
@@ -87,48 +173,14 @@ std::vector<VolumetricTerrainBrickKey> planVolumetricTerrainBricks(
             continue;
         }
 
-        const double centerEast = 0.5 * (minimumEast + maximumEast);
-        const double centerSouth = 0.5 * (minimumSouth + maximumSouth);
-        const std::array<glm::dvec2, 5U> probePoints{{
-            {minimumEast, minimumSouth},
-            {maximumEast, minimumSouth},
-            {minimumEast, maximumSouth},
-            {maximumEast, maximumSouth},
-            {centerEast, centerSouth},
-        }};
-
-        double minimumBedMeters = std::numeric_limits<double>::infinity();
-        double maximumBedMeters = -std::numeric_limits<double>::infinity();
-        double maximumSlopeObserved = 0.0;
-        const double voxelSpacingMeters =
-            static_cast<double>(chunk.edgeMeters) / static_cast<double>(volumetricBrickCellsPerSide);
-        const double sculptingLevelOfDetailWeight =
-            computeVolumetricLevelOfDetailSculptingWeight(static_cast<std::uint32_t>(chunk.edgeMeters));
-        for (const glm::dvec2& probePoint : probePoints) {
-            const VolumetricTerrainColumnContext sample =
-                sampleVolumetricTerrainColumn(explorer, planetary, radiusMeters, probePoint, triangleHint,
-                                              voxelSpacingMeters, sculptingLevelOfDetailWeight);
-            minimumBedMeters = std::min(minimumBedMeters, sample.solidBedElevationMeters);
-            maximumBedMeters = std::max(maximumBedMeters, sample.solidBedElevationMeters);
-            maximumSlopeObserved = std::max(maximumSlopeObserved, sample.macroSlopeMagnitude);
-        }
-        if (!std::isfinite(minimumBedMeters) || !std::isfinite(maximumBedMeters)) {
+        const VolumetricHorizontalFootprintPlan footprintPlan = evaluateVolumetricHorizontalFootprintPlan(
+            explorer, planetary, radiusMeters, chunk.westMeters, chunk.northMeters,
+            static_cast<std::uint32_t>(chunk.edgeMeters), triangleHint);
+        if (!footprintPlan.valid) {
             continue;
         }
-
-        // Pad conservatively for steep slopes and interior curvature between the 5 probe points so active bricks are
-        // never missed while O(1) vertical slab culling still discards empty air and deep solid slabs.
-        const double interiorReliefPadMeters =
-            0.12 * static_cast<double>(chunk.edgeMeters) * std::min(maximumSlopeObserved, 1.5);
-        const double minimumEnvelopeMeters =
-            minimumBedMeters - volumetricMaximumUndercutMarginMeters - interiorReliefPadMeters;
-        const double maximumEnvelopeMeters =
-            maximumBedMeters + volumetricMaximumOverhangAndSnowMarginMeters + interiorReliefPadMeters;
-
-        const double edgeDouble = static_cast<double>(chunk.edgeMeters);
-        const auto minimumSlab = static_cast<std::int64_t>(std::floor(minimumEnvelopeMeters / edgeDouble));
-        const auto maximumSlab = static_cast<std::int64_t>(std::floor(maximumEnvelopeMeters / edgeDouble));
-        for (std::int64_t slabIndex = minimumSlab; slabIndex <= maximumSlab; ++slabIndex) {
+        for (std::int64_t slabIndex = footprintPlan.minimumSlabIndex; slabIndex <= footprintPlan.maximumSlabIndex;
+             ++slabIndex) {
             brickKeys.push_back(VolumetricTerrainBrickKey{
                 .originEastMeters = chunk.westMeters,
                 .originElevationMeters = static_cast<std::int32_t>(slabIndex * chunk.edgeMeters),
@@ -151,13 +203,23 @@ std::vector<VolumetricTerrainBrickKey> selectVolumetricCollisionBricks(
     if (plannedBricks.empty() || !(selectionRadiusMeters > 0.0)) {
         return collisionBricks;
     }
+    std::vector<std::pair<double, VolumetricTerrainBrickKey>> prioritized;
+    prioritized.reserve(plannedBricks.size());
     for (const VolumetricTerrainBrickKey& key : plannedBricks) {
         if (key.brickEdgeMeters > volumetricMaximumCollisionBrickEdgeMeters) {
             continue;
         }
-        if (computeThreeDimensionalBrickDistanceMeters(key, playerChartMeters) <= selectionRadiusMeters) {
-            collisionBricks.push_back(key);
+        const double distanceMeters = computeThreeDimensionalBrickDistanceMeters(key, playerChartMeters);
+        if (distanceMeters <= selectionRadiusMeters) {
+            prioritized.emplace_back(distanceMeters, key);
         }
+    }
+    std::sort(prioritized.begin(), prioritized.end(), [](const auto& first, const auto& second) noexcept {
+        return first.first != second.first ? (first.first < second.first) : (first.second < second.second);
+    });
+    collisionBricks.reserve(prioritized.size());
+    for (const auto& entry : prioritized) {
+        collisionBricks.push_back(entry.second);
     }
     return collisionBricks;
 }

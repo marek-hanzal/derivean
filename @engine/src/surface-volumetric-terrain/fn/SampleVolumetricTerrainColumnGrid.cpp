@@ -4,44 +4,13 @@
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricRegionalCoupling.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 
 namespace derivean::engine::surfaceVolumetricTerrain {
-namespace {
-
-[[nodiscard]] double computeColumnUndercutExtentMeters(const VolumetricTerrainColumnContext& column) noexcept {
-    const double activeWeight =
-        std::clamp(column.sculptingLevelOfDetailWeight * column.moltenSuppressionWeight, 0.0, 1.0);
-    if (activeWeight <= 1.0e-5) {
-        return 0.35;
-    }
-    const double cliffWeight = simulation::math::evaluateSmoothStep(
-        volumetricBedrockOverhangLowerSlope, volumetricBedrockOverhangUpperSlope, column.macroSlopeMagnitude);
-    const double crackDepth = std::min(column.soilThicknessMeters * 1.15, 1.60);
-    const double bedrockRecess =
-        cliffWeight * (volumetricMaximumShaleRecessionMeters + volumetricMaximumFractureCarveDepthMeters);
-    return std::min(volumetricMaximumUndercutMarginMeters, 0.50 + activeWeight * std::max(bedrockRecess, crackDepth));
-}
-
-[[nodiscard]] double computeColumnOverhangAndCryosphereExtentMeters(
-    const VolumetricTerrainColumnContext& column) noexcept {
-    const double activeWeight =
-        std::clamp(column.sculptingLevelOfDetailWeight * column.moltenSuppressionWeight, 0.0, 1.0);
-    if (activeWeight <= 1.0e-5) {
-        return 0.35;
-    }
-    const double cliffWeight = simulation::math::evaluateSmoothStep(
-        volumetricBedrockOverhangLowerSlope, volumetricBedrockOverhangUpperSlope, column.macroSlopeMagnitude);
-    const double overhangReach = cliffWeight * volumetricMaximumCaprockProtrusionMeters;
-    const double cryosphereReach = column.snowBlanketThicknessMeters + column.glacialBlueIceThicknessMeters;
-    return std::min(volumetricMaximumOverhangAndSnowMarginMeters,
-                    0.50 + activeWeight * (overhangReach + cryosphereReach + volumetricMaximumTalusReliefMeters));
-}
-
-} // namespace
 
 VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplorer::SurfaceExplorer& explorer,
                                                               const surfaceExplorer::PlanetarySurfaceRelief& planetary,
@@ -121,12 +90,14 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
                 std::min(columnGrid.minimumSolidBedElevationMeters, interpolated.solidBedElevationMeters);
             columnGrid.maximumSolidBedElevationMeters =
                 std::max(columnGrid.maximumSolidBedElevationMeters, interpolated.solidBedElevationMeters);
+            const detail::VolumetricColumnVerticalExtents extents =
+                detail::computeVolumetricColumnVerticalExtentsMeters(interpolated);
             columnGrid.minimumEnvelopeElevationMeters =
                 std::min(columnGrid.minimumEnvelopeElevationMeters,
-                         interpolated.solidBedElevationMeters - computeColumnUndercutExtentMeters(interpolated));
-            columnGrid.maximumEnvelopeElevationMeters = std::max(
-                columnGrid.maximumEnvelopeElevationMeters,
-                interpolated.solidBedElevationMeters + computeColumnOverhangAndCryosphereExtentMeters(interpolated));
+                         interpolated.solidBedElevationMeters - extents.undercutMeters);
+            columnGrid.maximumEnvelopeElevationMeters =
+                std::max(columnGrid.maximumEnvelopeElevationMeters,
+                         interpolated.solidBedElevationMeters + extents.overhangAndCryosphereMeters);
         }
     }
     return columnGrid;

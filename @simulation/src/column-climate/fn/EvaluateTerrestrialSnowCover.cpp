@@ -2,6 +2,7 @@
 
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-climate/constant/ColumnClimateConstants.hpp"
+#include "column-climate/fn/HumidityRadiativeForcingHelpers.hpp"
 #include "column-climate/fn/LateralClimateSurfaceScan.hpp"
 #include "column-climate/fn/SparseVoronoiSolverPrimitives.hpp"
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
@@ -62,6 +63,14 @@ double evaluateTerrestrialSnowCoverAndMeanBareAlbedo(
     const bool allowTerrestrialSnow = atmosphereActive && !columns.parameters.uniformInsolationControl &&
                                       surfaceScan.hasCondensedSurfaceWater && (referenceOceanPrecipitationRate > 0.0);
     const bool hasLatitudeFactors = latitudeInsolationFactors.size() == cellCount;
+    const double meanCommittedPrecipitableWater =
+        allowTerrestrialSnow ? detail::computeAreaWeightedMeanCommittedPrecipitableWater(columns, activeWorkQueue)
+                             : 0.0;
+    const float* committedMoistureData =
+        (meanCommittedPrecipitableWater > 0.0 &&
+         columns.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter.size() == cellCount)
+            ? columns.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter.data()
+            : nullptr;
 
     planetColumns::DeterministicChunkBuffer<AlbedoChunkTotals> chunkTotalsBuffer(chunkCount);
     AlbedoChunkTotals* chunkTotals = chunkTotalsBuffer.data();
@@ -72,10 +81,19 @@ double evaluateTerrestrialSnowCoverAndMeanBareAlbedo(
             world::CompensatedSum weightedAlbedoSum{};
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 const bool molten = columns.surfaceLiquidFraction[index] > planetColumns::crustMeltPercolationThreshold;
+                double committedMoistureRatio = 0.0;
+                if (committedMoistureData != nullptr) {
+                    const float rawMoisture = committedMoistureData[index];
+                    const double localMoisture =
+                        (std::isfinite(rawMoisture) && rawMoisture > 0.0F) ? static_cast<double>(rawMoisture) : 0.0;
+                    committedMoistureRatio = std::clamp(localMoisture / meanCommittedPrecipitableWater,
+                                                        terrestrialSnowMoistureModulationMinimumFactor,
+                                                        terrestrialSnowMoistureModulationMaximumFactor);
+                }
                 const double snowCover = detail::evaluateTerrestrialSnowCoverForLandColumn(
                     columns.surfaceTemperatureKelvin[index], grid.cellDirections[index].coordinateY,
                     surfaceScan.waterDepthMeters[index], molten, allowTerrestrialSnow, referenceOceanPrecipitationRate,
-                    pressureActivation, referenceSaturationPressure);
+                    pressureActivation, referenceSaturationPressure, committedMoistureRatio);
                 terrestrialSnowCoverFractionOut[index] = snowCover;
                 const double bareAlbedo =
                     columnHydrosphere::computeColumnSurfaceBondAlbedoAtIndex(columns, index, snowCover);

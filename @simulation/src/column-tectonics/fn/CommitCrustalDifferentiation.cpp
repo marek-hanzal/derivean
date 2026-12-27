@@ -85,7 +85,7 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
         columns.maficVolcanicEdificeThicknessMeters[selfCell] =
             std::min(planetColumns::maximumVolcanicEdificeThicknessMeters,
                      columns.maficVolcanicEdificeThicknessMeters[selfCell] +
-                         (1.0 - decompressionMeltUnderplateFraction) * addedDecompressionBasaltMeters);
+                         decompressionMeltExtrusiveEdificeFraction * addedDecompressionBasaltMeters);
         if (columns.lithosphereThicknessMeters[selfCell] > decompressionMeltLithosphereThinningFloorMeters) {
             const double rejuvenationRetention =
                 std::exp(-addedDecompressionBasaltMeters / decompressionMeltLithosphereRejuvenationScaleMeters);
@@ -93,6 +93,11 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
                 decompressionMeltLithosphereThinningFloorMeters +
                 (columns.lithosphereThicknessMeters[selfCell] - decompressionMeltLithosphereThinningFloorMeters) *
                     rejuvenationRetention;
+        }
+        // Thermochemical cratonic keel erosion by plume & rift decompression magmatism (Buck 2004, 2006).
+        if (addedDecompressionBasaltMeters > 0.0 && columns.cratonicKeelThicknessMeters[selfCell] > 0.0) {
+            columns.cratonicKeelThicknessMeters[selfCell] *=
+                std::exp(-addedDecompressionBasaltMeters / decompressionMeltKeelRejuvenationScaleMeters);
         }
     }
 
@@ -117,14 +122,14 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
                          cratonicKeelPerFelsicThicknessRatio * maturityWeight * addedFelsicMeters);
     }
 
-    const double addedArcFelsicMassKilograms =
-        std::max(commitInputs.incomingArcFelsicMassKilograms,
-                 std::max(0.0, commitInputs.felsicChangeKilograms - commitInputs.archeanCratonMassKilograms));
-    if (addedArcFelsicMassKilograms > 0.0) {
-        const double addedArcFelsicMeters = (addedArcFelsicMassKilograms * inverseArea) / felsicDensity;
+    // Deep-Moho lower-crustal anatexis and Archean TTG crystallize as plutonic batholiths at depth (0.0 volcanic cone
+    // growth); only subduction arc magma contributes its extrusive fraction (0.15; Crisp 1984; White et al. 2006).
+    if (commitInputs.incomingArcFelsicMassKilograms > 0.0) {
+        const double addedArcFelsicMeters = (commitInputs.incomingArcFelsicMassKilograms * inverseArea) / felsicDensity;
         columns.felsicVolcanicEdificeThicknessMeters[selfCell] =
             std::min(planetColumns::maximumVolcanicEdificeThicknessMeters,
-                     columns.felsicVolcanicEdificeThicknessMeters[selfCell] + 0.50 * addedArcFelsicMeters);
+                     columns.felsicVolcanicEdificeThicknessMeters[selfCell] +
+                         subductionArcExtrusiveEdificeFraction * addedArcFelsicMeters);
     }
     // Edifices are already clamped above and resurfacing attenuates all lithology fractions identically; only when
     // basalt or felsic mass decreased can coarse + fine + soil exceed updated silicate mass.

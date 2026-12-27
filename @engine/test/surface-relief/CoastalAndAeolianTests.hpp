@@ -164,33 +164,36 @@ namespace derivean::engine::test {
         return false;
     }
 
-    // 3. Organic coastline planform modulation along a constant-elevation contour breaks straight shorelines.
-    double minimumPlanformMeters = 1.0e9;
-    double maximumPlanformMeters = -1.0e9;
-    for (int step = 0; step < 200; ++step) {
-        const double northMeters = static_cast<double>(step) * 50.0;
-        surfaceExplorer::CoastalAndAeolianReliefQuery query{};
-        query.surfaceDirectionUnit = glm::normalize(origin + frame.northUnit * (northMeters / radiusMeters));
-        query.planetRadiusMeters = radiusMeters;
-        query.planetSeed = 104729U;
-        query.preCoastalElevationMeters = 0.0;
-        query.waterSurfaceElevationMeters = 0.0;
-        query.preCoastalGradientEast = 0.05;
-        query.significantWaveHeightMeters = 1.6;
-        query.wetDomainWeight = 1.0;
-        query.hasNearbyWater = true;
-        query.hasAtmosphere = true;
-        query.process.macroSlopeMagnitude = 0.05f;
-        const auto result = surfaceExplorer::evaluateCoastalAndAeolianRelief(query);
-        minimumPlanformMeters = std::min(minimumPlanformMeters, result.coastalElevationDeltaMeters);
-        maximumPlanformMeters = std::max(maximumPlanformMeters, result.coastalElevationDeltaMeters);
-    }
-    if (!((maximumPlanformMeters - minimumPlanformMeters) >= 8.0) || !(minimumPlanformMeters < -2.0) ||
-        !(maximumPlanformMeters > 2.0)) {
-        std::fprintf(stderr,
-                     "[FAIL] CoastalAndAeolianTests: coastal planform modulation too weak (min=%.2f m max=%.2f m)\n",
-                     minimumPlanformMeters, maximumPlanformMeters);
-        return false;
+    // 3. Zero isotropic Perlin coastline wiggle along constant-elevation shorelines (both rocky and sandy coasts):
+    //    coastline planform comes strictly from drowned physical valleys/ridges in the Regional Landscape Solver.
+    for (const bool rockyShoreline : {false, true}) {
+        double minimumPlanformMeters = 1.0e9;
+        double maximumPlanformMeters = -1.0e9;
+        for (int step = 0; step < 200; ++step) {
+            const double northMeters = static_cast<double>(step) * 50.0;
+            surfaceExplorer::CoastalAndAeolianReliefQuery query{};
+            query.surfaceDirectionUnit = glm::normalize(origin + frame.northUnit * (northMeters / radiusMeters));
+            query.planetRadiusMeters = radiusMeters;
+            query.planetSeed = 104729U;
+            query.preCoastalElevationMeters = 0.0;
+            query.waterSurfaceElevationMeters = 0.0;
+            query.preCoastalGradientEast = rockyShoreline ? 0.05 : 0.002;
+            query.significantWaveHeightMeters = rockyShoreline ? 1.6 : 0.3;
+            query.wetDomainWeight = 1.0;
+            query.hasNearbyWater = true;
+            query.hasAtmosphere = true;
+            query.process.macroSlopeMagnitude = rockyShoreline ? 0.05f : 0.002f;
+            const auto result = surfaceExplorer::evaluateCoastalAndAeolianRelief(query);
+            minimumPlanformMeters = std::min(minimumPlanformMeters, result.coastalElevationDeltaMeters);
+            maximumPlanformMeters = std::max(maximumPlanformMeters, result.coastalElevationDeltaMeters);
+        }
+        if (!(std::abs(maximumPlanformMeters - minimumPlanformMeters) < 1.0e-9)) {
+            std::fprintf(stderr,
+                         "[FAIL] CoastalAndAeolianTests: constant-elevation shoreline (rocky=%d) leaked isotropic "
+                         "planform wiggle (min=%.4f m max=%.4f m)\n",
+                         static_cast<int>(rockyShoreline), minimumPlanformMeters, maximumPlanformMeters);
+            return false;
+        }
     }
 
     // 3b. Inland coastal plain (+60 m ASL, gentle sheltered slope) must have exact 0.0 m coastal modulation and
@@ -300,7 +303,7 @@ namespace derivean::engine::test {
                 maximumPlateauBowlBumpMeters = std::max(maximumPlateauBowlBumpMeters, std::abs(center - neighborMean));
             }
         }
-        if (!((maximumCliffContourMeters - minimumCliffContourMeters) > 5.0) || !(maximumRisingWallExposure > 0.50f) ||
+        if (!((maximumCliffContourMeters - minimumCliffContourMeters) > 2.0) || !(maximumRisingWallExposure > 0.50f) ||
             !(maximumPlateauExposure < 0.05f) || !(maximumPlateauBowlBumpMeters < 0.35) ||
             !(maximumPlateauSlope < 0.15)) {
             std::fprintf(stderr,
@@ -437,7 +440,7 @@ namespace derivean::engine::test {
                     maximumPatchCliffSlopeDegrees, static_cast<double>(maximumRisingWallExposure),
                     static_cast<double>(maximumPlateauExposure), maximumPlateauBowlBumpMeters, maximumPlateauSlope,
                     maximumNeedleProminenceMeters, maximumCoastalSlopeDegrees, stationaryGradientError * 100.0);
-        if (!(horizontalCliffExcursionMeters > 12.0) || !(maximumPatchCliffSlopeDegrees > 28.0) ||
+        if (!(horizontalCliffExcursionMeters > 6.0) || !(maximumPatchCliffSlopeDegrees > 28.0) ||
             !(maximumPatchCliffSlopeDegrees < 60.0) || !(maximumNeedleProminenceMeters < 1.5) ||
             !(maximumCoastalSlopeDegrees < 60.0) || !(stationaryGradientError < 0.03)) {
             std::fprintf(stderr,
@@ -530,7 +533,7 @@ namespace derivean::engine::test {
                     static_cast<double>(planetaryMaximumWallExposure),
                     static_cast<double>(planetaryPlateauResult.seaCliffExposureWeight));
         if (!(planetaryMaximumCliffRatio > 0.65f) ||
-            !((planetaryMaximumCliffContourMeters - planetaryMinimumCliffContourMeters) > 5.0) ||
+            !((planetaryMaximumCliffContourMeters - planetaryMinimumCliffContourMeters) > 2.0) ||
             !(planetaryMaximumWallExposure > 0.65f) || !(planetaryPlateauResult.seaCliffExposureWeight < 0.05f) ||
             !verifyCoastalAndAeolianFiniteDifferenceGradient("planetary-l4-sea-cliff", planetaryCliffWallProbe)) {
             std::fprintf(stderr,

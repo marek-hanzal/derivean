@@ -37,15 +37,13 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
                                                    0.28 * fastVolumetricSineRadians(foldPhase);
             const EvaluatedStrataResponse strata = evaluateStrataResponseAtCoordinate(
                 stratigraphicCoordinate, prepared.compositionBias, prepared.planetSeed, true, strataTable);
-            const double lateralScale = strata.combinedWave >= 0.0 ? volumetricMaximumCaprockProtrusionMeters
-                                                                   : volumetricMaximumShaleRecessionMeters;
-            const double lateralDisplacementMeters =
-                std::clamp(prepared.strataStrength * lateralScale * (strata.combinedWave / 1.25),
-                           -volumetricMaximumShaleRecessionMeters, volumetricMaximumCaprockProtrusionMeters);
+            const double lateralScale =
+                computeStratigraphicLateralScaleMeters(prepared.strataStrength, strata.combinedWave);
+            const double lateralDisplacementMeters = lateralScale * (strata.combinedWave / 1.25);
             const double projectedShiftMeters = lateralDisplacementMeters * prepared.sineSlope;
             gradient -= (projectedShiftMeters * attachment.derivativePerMeter) * baseGradient;
-            const double factor = -(prepared.strataStrength * (lateralScale / 1.25) * strata.combinedDerivative) *
-                                  prepared.sineSlope * attachment.weight;
+            const double factor =
+                -((lateralScale / 1.25) * strata.combinedDerivative) * prepared.sineSlope * attachment.weight;
             gradient.y += factor * (1.0 + 0.28 * 0.22 * fastVolumetricCosineRadians(foldPhase));
             gradient.x += factor * stratigraphicOffsetGradientEast;
             gradient.z += factor * stratigraphicOffsetGradientSouth;
@@ -158,16 +156,21 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
                     if (attachment <= 1.0e-4) {
                         return 0.0;
                     }
-                    const HoistedElevationAngleBasis level = buildHoistedElevationAngleBasis(elevationY);
+                    const double verticalWarp = 0.22 * fastVolumetricSineRadians(0.38 * elevationY);
+                    const double zeroAngle = verticalWarp * volumetricFractureInversePrimaryHalfPeriod;
+                    const double oneAngle =
+                        (0.45 * elevationY - 0.75 * verticalWarp) * volumetricFractureInverseConjugateHalfPeriod;
+                    const double twoAngle =
+                        (-0.35 * elevationY + 0.60 * verticalWarp) * volumetricFractureInverseTertiaryHalfPeriod;
                     const double primaryPhase =
-                        std::abs(baseProjection.fractureAxisZeroSine * level.fractureVerticalZeroCosine +
-                                 baseProjection.fractureAxisZeroCosine * level.fractureVerticalZeroSine);
+                        std::abs(baseProjection.fractureAxisZeroSine * fastVolumetricCosineRadians(zeroAngle) +
+                                 baseProjection.fractureAxisZeroCosine * fastVolumetricSineRadians(zeroAngle));
                     const double conjugatePhase =
-                        std::abs(baseProjection.fractureAxisOneSine * level.fractureVerticalOneCosine +
-                                 baseProjection.fractureAxisOneCosine * level.fractureVerticalOneSine);
+                        std::abs(baseProjection.fractureAxisOneSine * fastVolumetricCosineRadians(oneAngle) +
+                                 baseProjection.fractureAxisOneCosine * fastVolumetricSineRadians(oneAngle));
                     const double tertiaryPhase =
-                        std::abs(baseProjection.fractureAxisTwoSine * level.fractureVerticalTwoCosine +
-                                 baseProjection.fractureAxisTwoCosine * level.fractureVerticalTwoSine);
+                        std::abs(baseProjection.fractureAxisTwoSine * fastVolumetricCosineRadians(twoAngle) +
+                                 baseProjection.fractureAxisTwoCosine * fastVolumetricSineRadians(twoAngle));
                     const double cleftFactor = evaluatePlanetFixedFractureCleftFromPhases(
                         primaryPhase, conjugatePhase, tertiaryPhase, baseProjection.fractureWeightZero,
                         baseProjection.fractureWeightOne, baseProjection.fractureWeightTwo);

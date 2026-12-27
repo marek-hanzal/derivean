@@ -24,6 +24,7 @@ struct VoronoiDualEdgeGeometry {
     double deltaSineLatitudeStartMinusEnd = 0.0;
     double edgeLengthOverCenterDistance = 0.0;
     double baroclinicEdgeDiffusivityScale = 1.0;
+    double baroclinicThermalEdgeDiffusivityScale = 1.0;
 };
 
 // Precomputed per-cell static 1-ring least-squares surface gradient weights and Perot (2000) flux-moment transport

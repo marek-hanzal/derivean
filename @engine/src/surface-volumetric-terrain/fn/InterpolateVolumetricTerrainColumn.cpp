@@ -180,6 +180,27 @@ VolumetricTerrainColumnContext interpolateVolumetricTerrainColumn(const Volumetr
                                                   corner01.tectonicFoldWarpMeters, corner11.tectonicFoldWarpMeters);
     output.moltenSuppressionWeight = stencil.blend(corner00.moltenSuppressionWeight, corner10.moltenSuppressionWeight,
                                                    corner01.moltenSuppressionWeight, corner11.moltenSuppressionWeight);
+    output.regionalSedimentaryBedResistance =
+        stencil.blendFloat(corner00.regionalSedimentaryBedResistance, corner10.regionalSedimentaryBedResistance,
+                           corner01.regionalSedimentaryBedResistance, corner11.regionalSedimentaryBedResistance);
+    output.regionalCanyonWallExposure =
+        stencil.blendFloat(corner00.regionalCanyonWallExposure, corner10.regionalCanyonWallExposure,
+                           corner01.regionalCanyonWallExposure, corner11.regionalCanyonWallExposure);
+    output.regionalExposedBedrockBoost =
+        stencil.blendFloat(corner00.regionalExposedBedrockBoost, corner10.regionalExposedBedrockBoost,
+                           corner01.regionalExposedBedrockBoost, corner11.regionalExposedBedrockBoost);
+    output.regionalFaultFractureWeight =
+        stencil.blendFloat(corner00.regionalFaultFractureWeight, corner10.regionalFaultFractureWeight,
+                           corner01.regionalFaultFractureWeight, corner11.regionalFaultFractureWeight);
+    output.regionalValleyChannelWeight =
+        stencil.blendFloat(corner00.regionalValleyChannelWeight, corner10.regionalValleyChannelWeight,
+                           corner01.regionalValleyChannelWeight, corner11.regionalValleyChannelWeight);
+    output.regionalSedimentAlluviumDepthMeters =
+        stencil.blendFloat(corner00.regionalSedimentAlluviumDepthMeters, corner10.regionalSedimentAlluviumDepthMeters,
+                           corner01.regionalSedimentAlluviumDepthMeters, corner11.regionalSedimentAlluviumDepthMeters);
+    output.regionalTalusDepthMeters =
+        stencil.blendFloat(corner00.regionalTalusDepthMeters, corner10.regionalTalusDepthMeters,
+                           corner01.regionalTalusDepthMeters, corner11.regionalTalusDepthMeters);
     output.sculptingLevelOfDetailWeight = columnGrid.sculptingLevelOfDetailWeight;
     return output;
 }

@@ -80,19 +80,22 @@ namespace derivean::simulation::columnClimate::detail {
                       lateralClimateEisenstatWalkerMaximumTolerance);
 }
 
-// Gathers exact skew-symmetric edge heat fluxes into per-cell lateral convergence and ocean basal heat flux.
+// Gathers exact skew-symmetric edge heat fluxes, zero-sum Ekman upwelling, and zero-sum cloud shortwave anomalies
+// into per-cell lateral convergence and ocean basal heat flux (sum_i A_i F_lat[i] == 0 to < 1e-14).
 inline void finalizeLateralClimateHeatFluxes(const world::voronoiSphere::VoronoiSphereGrid& grid,
                                              const PlanetaryOceanCirculationField& oceanCirculationField,
                                              std::span<const double> atmosphericEdgeFluxWatts,
                                              std::span<const double> oceanEdgeFluxWatts,
-                                             std::span<const double> upwellingHeatFlux, std::size_t cellChunkSize,
-                                             std::size_t cellChunkCount, LateralClimateThermalForcing& forcing,
-                                             core::WorkQueue* activeWorkQueue) {
+                                             std::span<const double> upwellingHeatFlux,
+                                             std::span<const double> cloudShortwaveFluxAnomalyWattsPerSquareMeter,
+                                             std::size_t cellChunkSize, std::size_t cellChunkCount,
+                                             LateralClimateThermalForcing& forcing, core::WorkQueue* activeWorkQueue) {
     const std::size_t cellCount = grid.totalCellCount;
     planetColumns::DeterministicChunkBuffer<double> chunkResidualPower(cellChunkCount, 0.0);
     double* residualPowerPointer = chunkResidualPower.data();
     const bool hasActiveOceanMask =
         oceanCirculationField.hasActiveOceanCirculation && oceanCirculationField.activeOceanMask.size() == cellCount;
+    const bool hasCloudAnomaly = cloudShortwaveFluxAnomalyWattsPerSquareMeter.size() == cellCount;
 
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, activeWorkQueue,
@@ -109,7 +112,10 @@ inline void finalizeLateralClimateHeatFluxes(const world::voronoiSphere::Voronoi
                     totalOutwardWatts += sign * (atmosphericEdgeFluxWatts[edgeIndex] + oceanEdgeFluxWatts[edgeIndex]);
                     oceanOutwardWatts += sign * oceanEdgeFluxWatts[edgeIndex];
                 }
-                const double lateralHeatFlux = -(totalOutwardWatts / area) + upwellingHeatFlux[index];
+                const double cloudShortwaveAnomaly =
+                    hasCloudAnomaly ? cloudShortwaveFluxAnomalyWattsPerSquareMeter[index] : 0.0;
+                const double lateralHeatFlux =
+                    -(totalOutwardWatts / area) + upwellingHeatFlux[index] + cloudShortwaveAnomaly;
                 forcing.lateralHeatFluxWattsPerSquareMeter[index] = lateralHeatFlux;
                 world::accumulate(localSignedPowerSum, area * lateralHeatFlux);
 

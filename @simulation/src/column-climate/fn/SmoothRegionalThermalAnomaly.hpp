@@ -2,8 +2,8 @@
 
 #include "column-climate/constant/ColumnClimateConstants.hpp"
 #include "column-climate/fn/EvaluateEnvironmentalLapseRate.hpp"
+#include "column-climate/fn/OrographicWindDeflectionHelpers.hpp"
 #include "column-climate/fn/TwoDimensionalSurfaceWindHelpers.hpp"
-#include "column-climate/fn/VoronoiDualEdgeTopology.hpp"
 #include "column-hydrosphere/constant/OceanWindWaveConstants.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicBoilingMask.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -26,9 +26,28 @@ struct SurfaceWindGeometryScan {
     std::vector<std::uint8_t> openWaterMask;
     std::vector<double> surfaceBoundaryHeightMeters;
     std::vector<double> seaLevelReducedTemperatureKelvin;
+    std::vector<double> diabaticWindForcingTemperatureKelvin;
+    double seaLevelReferenceMeters = 0.0;
     double meanSeaLevelReducedTemperatureKelvin = 288.0;
+    double meanDiabaticWindForcingTemperatureKelvin = 288.0;
     double minimumTemperatureKelvin = std::numeric_limits<double>::infinity();
     double maximumTemperatureKelvin = -std::numeric_limits<double>::infinity();
+    double minimumDiabaticTemperatureKelvin = std::numeric_limits<double>::infinity();
+    double maximumDiabaticTemperatureKelvin = -std::numeric_limits<double>::infinity();
+};
+
+struct WindGeometryChunkTotals {
+    double totalAreaSquareMeters = 0.0;
+    double wetAreaSquareMeters = 0.0;
+    double deepOceanSolidAngle = 0.0;
+    double deepOceanElevationSum = 0.0;
+};
+
+struct WindTemperatureSpanChunk {
+    double minimumReducedKelvin = std::numeric_limits<double>::infinity();
+    double maximumReducedKelvin = -std::numeric_limits<double>::infinity();
+    double minimumDiabaticKelvin = std::numeric_limits<double>::infinity();
+    double maximumDiabaticKelvin = -std::numeric_limits<double>::infinity();
 };
 
 // Scans open-water exposure, air-surface boundary elevation (elevation + liquid water depth), and sea-level-reduced
@@ -46,6 +65,7 @@ struct SurfaceWindGeometryScan {
     scan.openWaterMask.assign(cellCount, 0U);
     scan.surfaceBoundaryHeightMeters.assign(cellCount, 0.0);
     scan.seaLevelReducedTemperatureKelvin.assign(cellCount, 0.0);
+    scan.diabaticWindForcingTemperatureKelvin.assign(cellCount, 0.0);
     thread_local std::vector<double> threadLocalWaterDepthMeters;
     auto& waterDepthMetersByCell = threadLocalWaterDepthMeters;
     waterDepthMetersByCell.assign(cellCount, 0.0);
@@ -55,23 +75,13 @@ struct SurfaceWindGeometryScan {
                                               ? columnHydrosphere::detail::computeEffectiveLocalBoilingThresholdKelvin(
                                                     columns, meanSurfaceTemperatureKelvin)
                                               : 0.0;
-    planetColumns::DeterministicChunkBuffer<double> chunkTotalArea(chunkCount, 0.0);
-    planetColumns::DeterministicChunkBuffer<double> chunkWetArea(chunkCount, 0.0);
-    planetColumns::DeterministicChunkBuffer<double> chunkDeepOceanSolidAngle(chunkCount, 0.0);
-    planetColumns::DeterministicChunkBuffer<double> chunkDeepOceanElevationSum(chunkCount, 0.0);
-    double* totalAreaPointer = chunkTotalArea.data();
-    double* wetAreaPointer = chunkWetArea.data();
-    double* deepOceanSolidAnglePointer = chunkDeepOceanSolidAngle.data();
-    double* deepOceanElevationPointer = chunkDeepOceanElevationSum.data();
-
+    planetColumns::DeterministicChunkBuffer<WindGeometryChunkTotals> chunkTotalsBuffer(chunkCount);
+    WindGeometryChunkTotals* chunkTotalsPointer = chunkTotalsBuffer.data();
     constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            double localTotalArea = 0.0;
-            double localWetArea = 0.0;
-            double localDeepOceanSolidAngle = 0.0;
-            double localDeepOceanElevation = 0.0;
+            WindGeometryChunkTotals localTotals{};
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 const double area = std::max(grid.cellAreasSquareMeters[index], 0.0);
                 const double waterDepthMeters = (area > 0.0 && columns.waterMassKilograms[index] > 0.0)
@@ -87,40 +97,42 @@ struct SurfaceWindGeometryScan {
                                                 : 0U;
                 const double boundaryHeight = columns.elevationMeters[index] + waterDepthMeters;
                 scan.surfaceBoundaryHeightMeters[index] = boundaryHeight;
-                localTotalArea += area;
+                localTotals.totalAreaSquareMeters += area;
                 const double temperature = columns.surfaceTemperatureKelvin[index];
                 const bool subBoiling = !columnHydrosphere::detail::isColumnMoltenOrSupercritical(columns, index) &&
                                         !(boilingThresholdKelvin > 0.0 && temperature > boilingThresholdKelvin);
                 if (waterDepthMeters > 0.0 && subBoiling) {
-                    localWetArea += area;
+                    localTotals.wetAreaSquareMeters += area;
                     if (waterDepthMeters > minimumActiveOceanDepthMeters) {
                         const double solidAngle = grid.cellSolidAnglesSteradians[index];
-                        localDeepOceanSolidAngle += solidAngle;
-                        localDeepOceanElevation += solidAngle * boundaryHeight;
+                        localTotals.deepOceanSolidAngle += solidAngle;
+                        localTotals.deepOceanElevationSum += solidAngle * boundaryHeight;
                     }
                 }
             }
-            totalAreaPointer[chunkIndex] = localTotalArea;
-            wetAreaPointer[chunkIndex] = localWetArea;
-            deepOceanSolidAnglePointer[chunkIndex] = localDeepOceanSolidAngle;
-            deepOceanElevationPointer[chunkIndex] = localDeepOceanElevation;
+            chunkTotalsPointer[chunkIndex] = localTotals;
         });
 
-    double totalArea = 0.0;
-    double wetArea = 0.0;
-    double deepOceanSolidAngle = 0.0;
-    double deepOceanElevation = 0.0;
+    WindGeometryChunkTotals globalTotals{};
     for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
-        totalArea += totalAreaPointer[chunkIndex];
-        wetArea += wetAreaPointer[chunkIndex];
-        deepOceanSolidAngle += deepOceanSolidAnglePointer[chunkIndex];
-        deepOceanElevation += deepOceanElevationPointer[chunkIndex];
+        globalTotals.totalAreaSquareMeters += chunkTotalsPointer[chunkIndex].totalAreaSquareMeters;
+        globalTotals.wetAreaSquareMeters += chunkTotalsPointer[chunkIndex].wetAreaSquareMeters;
+        globalTotals.deepOceanSolidAngle += chunkTotalsPointer[chunkIndex].deepOceanSolidAngle;
+        globalTotals.deepOceanElevationSum += chunkTotalsPointer[chunkIndex].deepOceanElevationSum;
     }
-    const double wetAreaFraction = totalArea > 0.0 ? std::clamp(wetArea / totalArea, 0.0, 1.0) : 0.0;
-    const double seaLevelReferenceMeters = deepOceanSolidAngle > 0.0 ? (deepOceanElevation / deepOceanSolidAngle) : 0.0;
+    const double wetAreaFraction =
+        globalTotals.totalAreaSquareMeters > 0.0
+            ? std::clamp(globalTotals.wetAreaSquareMeters / globalTotals.totalAreaSquareMeters, 0.0, 1.0)
+            : 0.0;
+    const double seaLevelReferenceMeters = globalTotals.deepOceanSolidAngle > 0.0
+                                               ? (globalTotals.deepOceanElevationSum / globalTotals.deepOceanSolidAngle)
+                                               : 0.0;
+    scan.seaLevelReferenceMeters = seaLevelReferenceMeters;
     const double baseGreenhouseFactor = std::max(columns.atmosphere.greenhouseBlanketingFactor, 1.0);
     const bool applyLapseRestoration =
         atmosphereActive && !columns.parameters.uniformInsolationControl && (baseGreenhouseFactor > 1.0);
+    const bool applyBowenLandContrast = atmosphereActive && !columns.parameters.uniformInsolationControl &&
+                                        (wetAreaFraction > landBowenContrastMinimumWetAreaFraction);
     const double specificHeat = computeAtmosphericMixtureSpecificHeatJoulesPerKilogramKelvin(columns.atmosphere);
     const double lapseRateKelvinPerMeter =
         applyLapseRestoration ? evaluateAtmosphericEnvironmentalLapseRateKelvinPerMeter(
@@ -128,53 +140,61 @@ struct SurfaceWindGeometryScan {
                                     columns.atmosphere.surfacePressurePascals, wetAreaFraction)
                               : 0.0;
 
-    planetColumns::DeterministicChunkBuffer<double> chunkMinimumTemperature(chunkCount,
-                                                                            std::numeric_limits<double>::infinity());
-    planetColumns::DeterministicChunkBuffer<double> chunkMaximumTemperature(chunkCount,
-                                                                            -std::numeric_limits<double>::infinity());
-    double* minimumTemperaturePointer = chunkMinimumTemperature.data();
-    double* maximumTemperaturePointer = chunkMaximumTemperature.data();
+    planetColumns::DeterministicChunkBuffer<WindTemperatureSpanChunk> chunkTemperatureSpans(chunkCount);
+    WindTemperatureSpanChunk* spanPointer = chunkTemperatureSpans.data();
 
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            double localMinimum = std::numeric_limits<double>::infinity();
-            double localMaximum = -std::numeric_limits<double>::infinity();
+            WindTemperatureSpanChunk localSpan{};
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                const bool hasSurfaceWater = waterDepthMetersByCell[index] > 0.0;
                 const double heightAboveSeaLevel =
-                    waterDepthMetersByCell[index] > 0.0
-                        ? 0.0
-                        : std::max(0.0, columns.elevationMeters[index] - seaLevelReferenceMeters);
+                    hasSurfaceWater ? 0.0 : std::max(0.0, columns.elevationMeters[index] - seaLevelReferenceMeters);
                 const double lapseCooling =
                     applyLapseRestoration
                         ? evaluateElevationLapseCoolingKelvin(baseGreenhouseFactor, heightAboveSeaLevel,
                                                               lapseRateKelvinPerMeter, meanSurfaceTemperatureKelvin)
                         : 0.0;
                 const double reducedTemperature = columns.surfaceTemperatureKelvin[index] + lapseCooling;
+                const double diabaticTemperature =
+                    reducedTemperature + (applyBowenLandContrast
+                                              ? evaluateColumnBowenDiabaticTemperatureShiftKelvin(
+                                                    columns, index, hasSurfaceWater, reducedTemperature,
+                                                    boilingThresholdKelvin, wetAreaFraction)
+                                              : 0.0);
                 scan.seaLevelReducedTemperatureKelvin[index] = reducedTemperature;
-                localMinimum = std::min(localMinimum, reducedTemperature);
-                localMaximum = std::max(localMaximum, reducedTemperature);
+                scan.diabaticWindForcingTemperatureKelvin[index] = diabaticTemperature;
+                localSpan.minimumReducedKelvin = std::min(localSpan.minimumReducedKelvin, reducedTemperature);
+                localSpan.maximumReducedKelvin = std::max(localSpan.maximumReducedKelvin, reducedTemperature);
+                localSpan.minimumDiabaticKelvin = std::min(localSpan.minimumDiabaticKelvin, diabaticTemperature);
+                localSpan.maximumDiabaticKelvin = std::max(localSpan.maximumDiabaticKelvin, diabaticTemperature);
             }
-            minimumTemperaturePointer[chunkIndex] = localMinimum;
-            maximumTemperaturePointer[chunkIndex] = localMaximum;
+            spanPointer[chunkIndex] = localSpan;
         });
 
     for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
-        scan.minimumTemperatureKelvin = std::min(scan.minimumTemperatureKelvin, minimumTemperaturePointer[chunkIndex]);
-        scan.maximumTemperatureKelvin = std::max(scan.maximumTemperatureKelvin, maximumTemperaturePointer[chunkIndex]);
+        const auto& chunkSpan = spanPointer[chunkIndex];
+        scan.minimumTemperatureKelvin = std::min(scan.minimumTemperatureKelvin, chunkSpan.minimumReducedKelvin);
+        scan.maximumTemperatureKelvin = std::max(scan.maximumTemperatureKelvin, chunkSpan.maximumReducedKelvin);
+        scan.minimumDiabaticTemperatureKelvin =
+            std::min(scan.minimumDiabaticTemperatureKelvin, chunkSpan.minimumDiabaticKelvin);
+        scan.maximumDiabaticTemperatureKelvin =
+            std::max(scan.maximumDiabaticTemperatureKelvin, chunkSpan.maximumDiabaticKelvin);
     }
     scan.meanSeaLevelReducedTemperatureKelvin = planetColumns::computeSolidAngleWeightedMean(
         grid.cellSolidAnglesSteradians, scan.seaLevelReducedTemperatureKelvin, meanSurfaceTemperatureKelvin, workQueue);
+    scan.meanDiabaticWindForcingTemperatureKelvin = planetColumns::computeSolidAngleWeightedMean(
+        grid.cellSolidAnglesSteradians, scan.diabaticWindForcingTemperatureKelvin, meanSurfaceTemperatureKelvin,
+        workQueue);
     return scan;
 }
 
 // Computes the 1,800 km screened-Helmholtz smoothed regional thermal anomaly T* = (I - L^2 Laplacian)^-1 (T - T_zonal)
-// alongside the 19-node zonal mean temperature profile T_zonal(latitude).
-// Returns false and leaves smoothedAnomalyOut zeroed when surface temperatures are zonally or globally uniform.
+// alongside the 19-node zonal mean profile. Leaves smoothedAnomalyOut zeroed when temperatures are zonally uniform.
 [[nodiscard]] inline bool computeSmoothedRegionalThermalAnomaly(
-    const world::voronoiSphere::VoronoiSphereGrid& grid, const VoronoiDualEdgeTopology& dualTopology,
-    std::span<const double> surfaceTemperatureKelvin, double meanSurfaceTemperatureKelvin,
-    double minimumTemperatureKelvin, double maximumTemperatureKelvin,
+    const world::voronoiSphere::VoronoiSphereGrid& grid, std::span<const double> surfaceTemperatureKelvin,
+    double meanSurfaceTemperatureKelvin, double minimumTemperatureKelvin, double maximumTemperatureKelvin,
     std::array<double, zonalTemperatureLatitudeNodeCount>& zonalProfileOut, std::vector<double>& smoothedAnomalyOut,
     core::WorkQueue* workQueue) {
     const std::size_t cellCount = grid.totalCellCount;
@@ -183,12 +203,10 @@ struct SurfaceWindGeometryScan {
     if ((maximumTemperatureKelvin - minimumTemperatureKelvin) <= thermalAnomalyMinimumSpanKelvin) {
         return false;
     }
-
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
     zonalProfileOut =
         computeZonalMeanTemperatureProfile(grid, surfaceTemperatureKelvin, meanSurfaceTemperatureKelvin, workQueue);
-
     thread_local std::vector<double> threadLocalRawThermalAnomaly;
     auto& rawThermalAnomaly = threadLocalRawThermalAnomaly;
     rawThermalAnomaly.assign(cellCount, 0.0);
@@ -216,7 +234,6 @@ struct SurfaceWindGeometryScan {
         return false;
     }
 
-    static_cast<void>(dualTopology);
     // T* is a 1,800 km regional thermal anomaly (~10 K) driving a 30% Matsuno-Gill wind perturbation; 1e-6 relative
     // residual delivers ~2e-6 K accuracy (~1e-7 m/s wind precision) in 6 geometric V-cycle PCG iterations.
     static_cast<void>(sphericalMultigrid::solveScreenedHelmholtzScalar(

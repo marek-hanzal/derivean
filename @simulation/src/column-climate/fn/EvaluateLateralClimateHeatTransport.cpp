@@ -236,8 +236,9 @@ LateralClimateThermalForcing evaluateLateralClimateHeatTransport(
                                       forcing.elevationLapseCoolingKelvin, atmosphericEdgeFluxWatts, oceanEdgeFluxWatts,
                                       activeWorkQueue);
     detail::finalizeLateralClimateHeatFluxes(grid, oceanCirculationField, atmosphericEdgeFluxWatts, oceanEdgeFluxWatts,
-                                             upwellingHeatFlux, cellChunkSize, cellChunkCount, forcing,
-                                             activeWorkQueue);
+                                             upwellingHeatFlux,
+                                             columnParameters.cloudShortwaveFluxAnomalyWattsPerSquareMeter,
+                                             cellChunkSize, cellChunkCount, forcing, activeWorkQueue);
     return forcing;
 }
 

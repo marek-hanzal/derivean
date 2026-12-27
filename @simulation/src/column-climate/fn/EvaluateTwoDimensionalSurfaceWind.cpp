@@ -2,6 +2,7 @@
 
 #include "column-aeolian/constant/ColumnAeolianConstants.hpp"
 #include "column-aeolian/fn/EvaluateAeolianTransportPhysics.hpp"
+#include "column-climate/fn/OrographicWindDeflectionHelpers.hpp"
 #include "column-climate/fn/SmoothRegionalThermalAnomaly.hpp"
 #include "column-climate/fn/SparseVoronoiSolverPrimitives.hpp"
 #include "column-climate/fn/TwoDimensionalSurfaceWindHelpers.hpp"
@@ -133,9 +134,9 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
     thread_local std::vector<double> threadLocalSmoothedThermalAnomaly;
     auto& smoothedThermalAnomaly = threadLocalSmoothedThermalAnomaly;
     const bool hasThermalAnomaly = detail::computeSmoothedRegionalThermalAnomaly(
-        grid, *dualTopology, geometryScan.seaLevelReducedTemperatureKelvin,
-        geometryScan.meanSeaLevelReducedTemperatureKelvin, geometryScan.minimumTemperatureKelvin,
-        geometryScan.maximumTemperatureKelvin, zonalTemperatureProfile, smoothedThermalAnomaly, activeWorkQueue);
+        grid, geometryScan.diabaticWindForcingTemperatureKelvin, geometryScan.meanDiabaticWindForcingTemperatureKelvin,
+        geometryScan.minimumDiabaticTemperatureKelvin, geometryScan.maximumDiabaticTemperatureKelvin,
+        zonalTemperatureProfile, smoothedThermalAnomaly, activeWorkQueue);
     const bool hasTemperatureContrast = (geometryScan.maximumTemperatureKelvin -
                                          geometryScan.minimumTemperatureKelvin) > thermalAnomalyMinimumSpanKelvin;
 
@@ -195,16 +196,11 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
                 double slopeNorth = 0.0;
                 computeCellSurfaceTangentGradient(*dualTopology, geometryScan.surfaceBoundaryHeightMeters, index,
                                                   slopeEast, slopeNorth);
-                const double slopeMagnitude = std::hypot(slopeEast, slopeNorth);
-                if (slopeMagnitude > 1.0e-12) {
-                    const double normalEast = slopeEast / slopeMagnitude;
-                    const double normalNorth = slopeNorth / slopeMagnitude;
-                    const double crossRidgeWind = windEast * normalEast + windNorth * normalNorth;
-                    const double slopeRatio = slopeMagnitude / orographicCrossRidgeBlockingSlopeScale;
-                    const double blockedCrossWind = (1.0 - 1.0 / (1.0 + slopeRatio * slopeRatio)) * crossRidgeWind;
-                    windEast -= blockedCrossWind * normalEast;
-                    windNorth -= blockedCrossWind * normalNorth;
-                }
+                const double elevationAboveSeaLevelMeters = std::max(
+                    0.0, geometryScan.surfaceBoundaryHeightMeters[index] - geometryScan.seaLevelReferenceMeters);
+                const double cellSpacingMeters = std::sqrt(std::max(grid.cellAreasSquareMeters[index], 1.0));
+                detail::applyDimensionlessMountainWindBlocking(elevationAboveSeaLevelMeters, cellSpacingMeters,
+                                                               slopeEast, slopeNorth, windEast, windNorth);
 
                 double windSpeed = std::hypot(windEast, windNorth);
                 if (windSpeed > columnHydrosphere::maximumOceanWindSpeedMetersPerSecond) {
@@ -228,6 +224,9 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
         });
 
     if (computeAtmosphericStreamfunction) {
+        detail::applyTopographicStreamfunctionDeflection(
+            grid, geometryScan.surfaceBoundaryHeightMeters, geometryScan.seaLevelReferenceMeters,
+            field.atmosphericStreamfunctionSquareMetersPerSecond, activeWorkQueue);
         detail::populateAtmosphericEdgeFluxesFromStreamfunction(
             grid, *dualTopology, field.atmosphericStreamfunctionSquareMetersPerSecond,
             field.atmosphericEdgeFluxCubicMetersPerSecond, activeWorkQueue);

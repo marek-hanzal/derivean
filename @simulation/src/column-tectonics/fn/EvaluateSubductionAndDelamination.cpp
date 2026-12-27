@@ -113,7 +113,7 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
     double recycledFelsicMass = preSubductionFelsicMass * subductionFelsicRecycleFraction;
 
     // Kay & Kay (1993) / Houseman & Molnar (1997) / Krystopowicz & Currie (2013) conservative nonlinear Rayleigh-Taylor
-    // lower-crustal eclogite delamination above 48 km felsic crust (~55 km total crust): exact closed-form Bernoulli
+    // lower-crustal eclogite delamination above 60 km felsic crust (~67 km total crust): exact closed-form Bernoulli
     // ODE solution for dx/du = -x * (1 + 2*(x/S)^2) with u = f_solid*dt/tau, strictly semigroup-invariant in substeps.
     if (delta.needsFelsicDelamination) {
         const double excessDelaminationMeters = felsicThickness - lowerCrustDelaminationFelsicThresholdMeters;

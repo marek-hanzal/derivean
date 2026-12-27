@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-impacts/constant/ColumnImpactConstants.hpp"
 #include "column-impacts/schema/ProjectileMaterialComposition.hpp"
 #include "crustal-impacts/fn/BolideImpactPhysics.hpp"
 #include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
@@ -7,6 +8,7 @@
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 
+#include <algorithm>
 #include <cstdint>
 
 namespace derivean::simulation::columnImpacts {
@@ -40,5 +42,15 @@ void resolveColumnAtmosphericEntryProfile(const planetColumns::PlanetColumns& co
                                                                        std::uint32_t cellIndex,
                                                                        double craterDiameterMeters,
                                                                        double gravityMetersPerSecondSquared) noexcept;
+
+// Characteristic crater denudation relief scale [m] for semigroup-invariant fluvial/glacial/coastal rim degradation
+// exp(-erodedRockDepthMeters / H) (Craddock & Howard 2002; Howard 2007).
+[[nodiscard]] inline double computeCraterDenudationReliefScaleMeters(double rimHeightMeters,
+                                                                     double excavationDepthMeters) noexcept {
+    const double characteristicReliefMeters =
+        craterDenudationRimHeightWeight * (std::max(rimHeightMeters, 0.0) + craterDenudationExcavationDepthFraction *
+                                                                                std::max(excavationDepthMeters, 0.0));
+    return std::max(minimumCraterDenudationReliefScaleMeters, characteristicReliefMeters);
+}
 
 } // namespace derivean::simulation::columnImpacts

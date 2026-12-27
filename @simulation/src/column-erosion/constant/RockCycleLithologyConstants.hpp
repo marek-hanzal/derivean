@@ -47,6 +47,23 @@ inline constexpr double magmaticLithologyResetLiquidFractionLowerThreshold = 0.0
 inline constexpr double magmaticLithologyResetLiquidFractionUpperThreshold = 0.25;
 inline constexpr double magmaticLithologyResetTimescaleSeconds = 1.0e5 * chronology::secondsPerJulianYear;
 
+// Karátson, Thouret, Moriya & Lomoschitz (1999) Bull. Volcanol. 61:174-193 semigroup exponential topographic decay of
+// dormant volcanic edifice morphology into ordinary igneous bedrock/batholiths driven by local subaerial liquid
+// precipitation (~0.79 m/yr temperate Earth humid reference; conserved basalt and felsic masses are untouched;
+// airless, arid, frozen, and submerged seamount edifices are preserved). The 5 m submergence taper, 266-275 K liquid
+// climate transition, and [0, 3]x precipitation clamp are DeRivean continuous boundary regularizations around the
+// Karátson et al. (1999) 25/50 Myr humid subaerial timescales.
+inline constexpr double felsicVolcanicEdificeTopographicDecayTimescaleSeconds =
+    25.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double maficVolcanicEdificeTopographicDecayTimescaleSeconds =
+    50.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double volcanicEdificeReferencePrecipitationMetersPerSecond = 2.5e-8;
+inline constexpr double volcanicEdificeSubaerialSubmergenceDepthMeters = 5.0;
+inline constexpr double volcanicEdificeLiquidClimateLowerTemperatureKelvin = 266.0;
+inline constexpr double volcanicEdificeLiquidClimateUpperTemperatureKelvin = 275.0;
+inline constexpr double volcanicEdificeMaximumHydrologicIntensityFactor = 3.0;
+inline constexpr double volcanicEdificeTopographicDecayZeroSnapMeters = 1.0e-3;
+
 // Warren (2010) Earth-Sci. Rev. 98:217-268 endorheic playa evaporite solute precipitation (~150 mg/L) and humid or
 // marine dissolution timescale (~1 Myr).
 inline constexpr double evaporiteRunoffSoluteConcentrationKilogramsPerCubicMeter = 0.15;

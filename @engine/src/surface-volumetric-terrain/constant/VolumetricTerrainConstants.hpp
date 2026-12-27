@@ -7,14 +7,14 @@
 namespace derivean::engine::surfaceVolumetricTerrain {
 
 // Sparse 3D volumetric brick hierarchy constants: 16^3 interior dual cells with a 1-cell 3D ghost apron (18^3 sampled
-// cells, 19^3 sampled corners) across LOD 0 (4 m / 0.25 m voxels) through LOD 4 (64 m / 4.0 m voxels) out to 512 m.
+// cells, 19^3 sampled corners) across LOD 0 (4 m / 0.25 m voxels) through LOD 5 (128 m / 8.0 m voxels) out to 1,536 m.
 inline constexpr std::uint32_t volumetricBrickCellsPerSide = 16U;
 inline constexpr std::uint32_t volumetricBrickApronCells = 1U;
 inline constexpr std::uint32_t volumetricBrickSampledCellsPerSide =
     volumetricBrickCellsPerSide + 2U * volumetricBrickApronCells;
 inline constexpr std::uint32_t volumetricBrickSampledCornersPerSide = volumetricBrickSampledCellsPerSide + 1U;
 
-// Coarse anchor grid sampling PlanetarySurfaceRelief once every 4 voxels (1.0 m at LOD 0, up to 16.0 m at LOD 4) with
+// Coarse anchor grid sampling PlanetarySurfaceRelief once every 4 voxels (1.0 m at LOD 0, up to 32.0 m at LOD 5) with
 // one anchor ring outside the brick on every side (7 x 7 = 49 anchors per tile) for bit-exact shared seam stencils.
 inline constexpr std::uint32_t volumetricColumnAnchorStrideVoxels = 4U;
 inline constexpr std::uint32_t volumetricColumnAnchorIntervalsPerBrick =
@@ -24,18 +24,18 @@ inline constexpr std::uint32_t volumetricColumnAnchorCountPerSide =
     volumetricColumnAnchorIntervalsPerBrick + 2U * volumetricColumnAnchorBorderRings + 1U;
 
 inline constexpr std::uint32_t volumetricMinimumBrickEdgeMeters = 4U;
-inline constexpr std::uint32_t volumetricMaximumBrickEdgeMeters = 64U;
-inline constexpr double volumetricTerrainCutoffRadiusMeters = 512.0;
+inline constexpr std::uint32_t volumetricMaximumBrickEdgeMeters = 128U;
+inline constexpr double volumetricTerrainCutoffRadiusMeters = 1'536.0;
 
-// Pure deterministic observer-independent LOD sculpting weight: uniform 1.0 across all volumetric bricks (4..64 m) for
-// zero cross-LOD geometric steps, dropping cleanly to 0.0 beyond the 64 m volumetric range into the far heightfield.
+// Pure deterministic observer-independent LOD sculpting weight: uniform 1.0 across all volumetric bricks (4..128 m) for
+// zero cross-LOD geometric steps, dropping cleanly to 0.0 beyond the 128 m volumetric range into the far heightfield.
 [[nodiscard]] constexpr double computeVolumetricLevelOfDetailSculptingWeight(std::uint32_t brickEdgeMeters) noexcept {
     return brickEdgeMeters <= volumetricMaximumBrickEdgeMeters ? 1.0 : 0.0;
 }
 
 // Conservative vertical envelope padding around solidBedElevationMeters for O(1) vertical brick slab culling.
-inline constexpr double volumetricMaximumUndercutMarginMeters = 5.0;
-inline constexpr double volumetricMaximumOverhangAndSnowMarginMeters = 6.5;
+inline constexpr double volumetricMaximumUndercutMarginMeters = 10.5;
+inline constexpr double volumetricMaximumOverhangAndSnowMarginMeters = 12.0;
 
 // Dual Contouring Hermite normal step and fast O(1) trilinear volumetric ambient occlusion probe configuration.
 inline constexpr double volumetricNormalFiniteDifferenceFraction = 0.08;
@@ -45,7 +45,7 @@ inline constexpr std::size_t volumetricAmbientOcclusionRayCount = 12U;
 inline constexpr double volumetricCreaseSplitAngleDegrees = 48.0;
 
 // Resident brick cache and progressive streaming budget defaults.
-inline constexpr std::size_t volumetricCacheMaximumResidentBricks = 2'048U;
+inline constexpr std::size_t volumetricCacheMaximumResidentBricks = 3'072U;
 inline constexpr std::uint32_t volumetricMaximumAsynchronousBuildsPerFrame = 16U;
 inline constexpr double volumetricCollisionSelectionRadiusMeters = 24.0;
 inline constexpr std::uint32_t volumetricMaximumCollisionBrickEdgeMeters = 8U;
@@ -72,13 +72,14 @@ inline constexpr double volumetricBedrockOverhangLowerSlope = 0.42;
 inline constexpr double volumetricBedrockOverhangUpperSlope = 0.82;
 inline constexpr double volumetricBedrockOutcropLowerSlope = 0.36;
 inline constexpr double volumetricBedrockOutcropUpperSlope = 0.66;
-inline constexpr double volumetricMaximumCaprockProtrusionMeters = 2.95;
-inline constexpr double volumetricMaximumShaleRecessionMeters = 2.65;
-inline constexpr double volumetricMaximumFractureCarveDepthMeters = 0.90;
-inline constexpr double volumetricPositiveStrataEnvelopeInnerMeters = 1.05;
-inline constexpr double volumetricPositiveStrataEnvelopeOuterMeters = 2.95;
-inline constexpr double volumetricNegativeStrataEnvelopeInnerMeters = 1.05;
-inline constexpr double volumetricNegativeStrataEnvelopeOuterMeters = 3.05;
+inline constexpr double volumetricMaximumCaprockProtrusionMeters = 6.8;
+inline constexpr double volumetricMaximumDynamicCaprockProtrusionMeters = 8.5;
+inline constexpr double volumetricMaximumShaleRecessionMeters = 6.0;
+inline constexpr double volumetricMaximumFractureCarveDepthMeters = 2.4;
+inline constexpr double volumetricPositiveStrataEnvelopeInnerMeters = 3.00;
+inline constexpr double volumetricPositiveStrataEnvelopeOuterMeters = 8.50;
+inline constexpr double volumetricNegativeStrataEnvelopeInnerMeters = 2.40;
+inline constexpr double volumetricNegativeStrataEnvelopeOuterMeters = 6.80;
 
 inline constexpr double volumetricTalusReposeLowerGradient = 0.48;
 inline constexpr double volumetricTalusReposeUpperGradient = 0.90;

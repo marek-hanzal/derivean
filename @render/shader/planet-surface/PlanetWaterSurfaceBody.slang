@@ -79,7 +79,7 @@ float4 shadePlanetWaterSurfaceFragment(PlanetWaterSurfaceVertexOutput input, flo
     }
     const float2 observerDeltaChartMeters = input.surfaceCoordinatesMeters.xz -
         float2(uniforms.chartEastWorldAndReserved.w, uniforms.chartSouthWorldAndReserved.w);
-    const float radialHandoffDistanceMeters = uniforms.reservedOutputPaddingZero > 0.5
+    const float radialHandoffDistanceMeters = uniforms.enableHeightfieldGeomorphing > 0.5
         ? length(float3(observerDeltaChartMeters.x, max(uniforms.chartUpWorldAndReserved.w, 0.0),
                         observerDeltaChartMeters.y))
         : eyeDistanceMeters;

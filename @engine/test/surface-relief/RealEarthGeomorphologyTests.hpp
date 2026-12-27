@@ -6,6 +6,7 @@
 #include "surface-relief/fn/EvaluateFluvialCanyonAndTalusRelief.hpp"
 #include "surface-relief/fn/EvaluateGeologicalSurfaceOptics.hpp"
 #include "surface-relief/fn/EvaluateGlacialAndVolcanicRelief.hpp"
+#include "surface-relief/fn/EvaluateMultiscaleLandformRelief.hpp"
 #include "surface-relief/fn/EvaluateTectonicMountainRelief.hpp"
 #include "surface-relief/fn/InternalSedimentaryStratigraphyProfile.hpp"
 #include "surface-relief/fn/InternalTectonicReliefComponents.hpp"
@@ -452,15 +453,15 @@ template <typename Evaluator>
         }
     }
 
-    // 3. Deglaciated hummocky moraine plain.
+    // 3. Deglaciated gentle inland plain: isotropic Quintic hummocky moraine Perlin noise is purged (exact 0.0 m).
     surfaceExplorer::GlacialAndVolcanicReliefQuery moraineQuery{};
     moraineQuery.planetRadiusMeters = earthRadiusMeters;
     moraineQuery.planetSeed = 11223ULL;
     moraineQuery.preElevationMeters = 180.0;
     moraineQuery.macroBaseElevationMeters = 180.0;
     moraineQuery.waterSurfaceElevationMeters = 0.0;
-    moraineQuery.wetWeightSum = 0.50;
-    moraineQuery.wetDomainWeight = 1.0;
+    moraineQuery.wetWeightSum = 0.0;
+    moraineQuery.wetDomainWeight = 0.0;
     moraineQuery.surfaceTemperatureKelvin = 282.0;
     moraineQuery.processSample.glacialErosionDepthMeters = 120.0f;
     moraineQuery.processSample.equilibriumGlacierFraction = 0.0f;
@@ -477,7 +478,7 @@ template <typename Evaluator>
         maximumMoraineWeight = std::max(maximumMoraineWeight, sample.glacialMoraineWeight);
     }
 
-    // 4. Mafic shield volcano + collapsed summit caldera.
+    // 4. Sparse macro-spaced mafic shield complexes (95 km spacing, sparse occupancy, tectonic elongation, caldera).
     surfaceExplorer::GlacialAndVolcanicReliefQuery shieldQuery{};
     shieldQuery.planetRadiusMeters = earthRadiusMeters;
     shieldQuery.planetSeed = 54321ULL;
@@ -485,16 +486,75 @@ template <typename Evaluator>
     shieldQuery.macroBaseElevationMeters = 600.0;
     shieldQuery.surfaceTemperatureKelvin = 290.0;
     shieldQuery.processSample.maficVolcanicEdificeThicknessMeters = 2'600.0f;
+    shieldQuery.processSample.brittleDamage = 0.45f;
+    shieldQuery.processSample.principalStrikeEast = 0.8660254f;
+    shieldQuery.processSample.principalStrikeNorth = 0.50f;
+    shieldQuery.processSample.principalStrikeCoherence = 0.90f;
+    shieldQuery.processSample.topographicGradientEast = -0.020f;
+    shieldQuery.processSample.topographicGradientNorth = 0.010f;
+    int shieldActiveCoarseSamples = 0;
+    int shieldTotalCoarseSamples = 0;
+    float bestCoarseShieldWeight = 0.0f;
+    glm::dvec3 bestCoarseShieldDirection = patchOrigin;
+    for (int northIndex = -20; northIndex <= 20; ++northIndex) {
+        for (int eastIndex = -20; eastIndex <= 20; ++eastIndex) {
+            shieldQuery.unitDirection =
+                offsetDirectionOnSphere(patchOrigin, earthRadiusMeters, eastIndex * 14'000.0, northIndex * 14'000.0);
+            const auto sample = surfaceExplorer::evaluateConstructiveVolcanicRelief(shieldQuery);
+            ++shieldTotalCoarseSamples;
+            if (sample.volcanicConeWeight > 0.05f) {
+                ++shieldActiveCoarseSamples;
+            }
+            if (sample.volcanicConeWeight > bestCoarseShieldWeight) {
+                bestCoarseShieldWeight = sample.volcanicConeWeight;
+                bestCoarseShieldDirection = shieldQuery.unitDirection;
+            }
+        }
+    }
+    const double shieldOccupiedFraction =
+        static_cast<double>(shieldActiveCoarseSamples) / static_cast<double>(std::max(shieldTotalCoarseSamples, 1));
     double maximumShieldDelta = 0.0;
     float maximumShieldConeWeight = 0.0f;
     float maximumShieldCalderaWeight = 0.0f;
     double bestShieldSlope = 0.0;
+    double bestShieldFlankSlope = 0.0;
+    glm::dvec3 shieldCenterDirection = bestCoarseShieldDirection;
+    glm::dvec3 shieldCalderaDirection = bestCoarseShieldDirection;
     surfaceExplorer::GlacialAndVolcanicReliefQuery bestShieldQuery = shieldQuery;
-    for (int northIndex = -18; northIndex <= 18; ++northIndex) {
-        for (int eastIndex = -18; eastIndex <= 18; ++eastIndex) {
+    surfaceExplorer::GlacialAndVolcanicReliefQuery bestShieldFlankQuery = shieldQuery;
+    for (int northIndex = -16; northIndex <= 16; ++northIndex) {
+        for (int eastIndex = -16; eastIndex <= 16; ++eastIndex) {
+            shieldQuery.unitDirection = offsetDirectionOnSphere(bestCoarseShieldDirection, earthRadiusMeters,
+                                                                eastIndex * 1'600.0, northIndex * 1'600.0);
+            const auto sample = surfaceExplorer::evaluateConstructiveVolcanicRelief(shieldQuery);
+            maximumShieldDelta = std::max(maximumShieldDelta, sample.elevationDeltaMeters);
+            if (sample.volcanicConeWeight > maximumShieldConeWeight) {
+                maximumShieldConeWeight = sample.volcanicConeWeight;
+                shieldCenterDirection = shieldQuery.unitDirection;
+            }
+            if (sample.volcanicCalderaWeight > maximumShieldCalderaWeight) {
+                maximumShieldCalderaWeight = sample.volcanicCalderaWeight;
+                shieldCalderaDirection = shieldQuery.unitDirection;
+            }
+            const double slope = glm::length(sample.analyticalGradientEastNorth);
+            if (slope > bestShieldSlope && sample.volcanicCalderaWeight > 0.1f) {
+                bestShieldSlope = slope;
+                bestShieldQuery = shieldQuery;
+            }
+            if (slope > bestShieldFlankSlope && sample.volcanicConeWeight > 0.15f &&
+                sample.volcanicCalderaWeight < 0.05f) {
+                bestShieldFlankSlope = slope;
+                bestShieldFlankQuery = shieldQuery;
+            }
+        }
+    }
+    const glm::dvec3 fineCalderaOrigin =
+        maximumShieldCalderaWeight > 0.0f ? shieldCalderaDirection : shieldCenterDirection;
+    for (int northIndex = -10; northIndex <= 10; ++northIndex) {
+        for (int eastIndex = -10; eastIndex <= 10; ++eastIndex) {
             shieldQuery.unitDirection =
-                offsetDirectionOnSphere(patchOrigin, earthRadiusMeters, eastIndex * 750.0, northIndex * 750.0);
-            const auto sample = surfaceExplorer::evaluateGlacialAndVolcanicRelief(shieldQuery);
+                offsetDirectionOnSphere(fineCalderaOrigin, earthRadiusMeters, eastIndex * 250.0, northIndex * 250.0);
+            const auto sample = surfaceExplorer::evaluateConstructiveVolcanicRelief(shieldQuery);
             maximumShieldDelta = std::max(maximumShieldDelta, sample.elevationDeltaMeters);
             maximumShieldConeWeight = std::max(maximumShieldConeWeight, sample.volcanicConeWeight);
             maximumShieldCalderaWeight = std::max(maximumShieldCalderaWeight, sample.volcanicCalderaWeight);
@@ -506,7 +566,8 @@ template <typename Evaluator>
         }
     }
 
-    // 5. Felsic arc stratovolcano + radial barranco gullies + summit crater.
+    // 5. Sparse macro-spaced felsic arc stratovolcanoes (72 km spacing, strike elongation, gravitational sector
+    //    collapse horseshoe breach, radial barranco gullies, and summit crater).
     surfaceExplorer::GlacialAndVolcanicReliefQuery stratovolcanoQuery{};
     stratovolcanoQuery.planetRadiusMeters = earthRadiusMeters;
     stratovolcanoQuery.planetSeed = 98765ULL;
@@ -514,23 +575,84 @@ template <typename Evaluator>
     stratovolcanoQuery.macroBaseElevationMeters = 900.0;
     stratovolcanoQuery.surfaceTemperatureKelvin = 285.0;
     stratovolcanoQuery.processSample.felsicVolcanicEdificeThicknessMeters = 2'400.0f;
+    stratovolcanoQuery.processSample.brittleDamage = 0.55f;
+    stratovolcanoQuery.processSample.signedConvergencePerSecond = 8.0e-16f;
+    stratovolcanoQuery.processSample.principalStrikeEast = 0.8660254f;
+    stratovolcanoQuery.processSample.principalStrikeNorth = 0.50f;
+    stratovolcanoQuery.processSample.principalStrikeCoherence = 0.92f;
+    stratovolcanoQuery.processSample.topographicGradientEast = -0.025f;
+    stratovolcanoQuery.processSample.topographicGradientNorth = 0.015f;
+    int stratovolcanoActiveCoarseSamples = 0;
+    int stratovolcanoTotalCoarseSamples = 0;
+    float bestCoarseStratovolcanoWeight = 0.0f;
+    glm::dvec3 bestCoarseStratovolcanoDirection = patchOrigin;
+    for (int northIndex = -22; northIndex <= 22; ++northIndex) {
+        for (int eastIndex = -22; eastIndex <= 22; ++eastIndex) {
+            stratovolcanoQuery.unitDirection =
+                offsetDirectionOnSphere(patchOrigin, earthRadiusMeters, eastIndex * 9'000.0, northIndex * 9'000.0);
+            const auto sample = surfaceExplorer::evaluateConstructiveVolcanicRelief(stratovolcanoQuery);
+            ++stratovolcanoTotalCoarseSamples;
+            if (sample.volcanicConeWeight > 0.05f) {
+                ++stratovolcanoActiveCoarseSamples;
+            }
+            if (sample.volcanicConeWeight > bestCoarseStratovolcanoWeight) {
+                bestCoarseStratovolcanoWeight = sample.volcanicConeWeight;
+                bestCoarseStratovolcanoDirection = stratovolcanoQuery.unitDirection;
+            }
+        }
+    }
+    const double stratovolcanoOccupiedFraction = static_cast<double>(stratovolcanoActiveCoarseSamples) /
+                                                 static_cast<double>(std::max(stratovolcanoTotalCoarseSamples, 1));
     double maximumStratovolcanoDelta = 0.0;
     double maximumStratovolcanoSlope = 0.0;
     float maximumStratovolcanoConeWeight = 0.0f;
+    glm::dvec3 stratovolcanoCenterDirection = bestCoarseStratovolcanoDirection;
     surfaceExplorer::GlacialAndVolcanicReliefQuery bestStratovolcanoQuery = stratovolcanoQuery;
-    for (int northIndex = -18; northIndex <= 18; ++northIndex) {
-        for (int eastIndex = -18; eastIndex <= 18; ++eastIndex) {
-            stratovolcanoQuery.unitDirection =
-                offsetDirectionOnSphere(patchOrigin, earthRadiusMeters, eastIndex * 500.0, northIndex * 500.0);
-            const auto sample = surfaceExplorer::evaluateGlacialAndVolcanicRelief(stratovolcanoQuery);
+    for (int northIndex = -14; northIndex <= 14; ++northIndex) {
+        for (int eastIndex = -14; eastIndex <= 14; ++eastIndex) {
+            stratovolcanoQuery.unitDirection = offsetDirectionOnSphere(
+                bestCoarseStratovolcanoDirection, earthRadiusMeters, eastIndex * 1'000.0, northIndex * 1'000.0);
+            const auto sample = surfaceExplorer::evaluateConstructiveVolcanicRelief(stratovolcanoQuery);
+            if (sample.volcanicConeWeight > maximumStratovolcanoConeWeight) {
+                maximumStratovolcanoConeWeight = sample.volcanicConeWeight;
+                stratovolcanoCenterDirection = stratovolcanoQuery.unitDirection;
+            }
+        }
+    }
+    glm::dvec3 refinedStratovolcanoCenter = stratovolcanoCenterDirection;
+    float refinedPeakConeWeight = 0.0f;
+    for (int northIndex = -12; northIndex <= 12; ++northIndex) {
+        for (int eastIndex = -12; eastIndex <= 12; ++eastIndex) {
+            stratovolcanoQuery.unitDirection = offsetDirectionOnSphere(stratovolcanoCenterDirection, earthRadiusMeters,
+                                                                       eastIndex * 200.0, northIndex * 200.0);
+            const auto sample = surfaceExplorer::evaluateConstructiveVolcanicRelief(stratovolcanoQuery);
             maximumStratovolcanoDelta = std::max(maximumStratovolcanoDelta, sample.elevationDeltaMeters);
-            maximumStratovolcanoConeWeight = std::max(maximumStratovolcanoConeWeight, sample.volcanicConeWeight);
+            if (sample.volcanicConeWeight > refinedPeakConeWeight) {
+                refinedPeakConeWeight = sample.volcanicConeWeight;
+                refinedStratovolcanoCenter = stratovolcanoQuery.unitDirection;
+            }
             const double slope = glm::length(sample.analyticalGradientEastNorth);
             if (slope > maximumStratovolcanoSlope) {
                 maximumStratovolcanoSlope = slope;
                 bestStratovolcanoQuery = stratovolcanoQuery;
             }
         }
+    }
+    maximumStratovolcanoConeWeight = std::max(maximumStratovolcanoConeWeight, refinedPeakConeWeight);
+
+    // Verify azimuthal asymmetry at equal radius (3.5 km) due to tectonic strike elongation + gravitational sector
+    // collapse horseshoe breach + asymmetric ridge buttresses (not a symmetric circular cone).
+    double minimumRingFlankDelta = 1.0e9;
+    double maximumRingFlankDelta = -1.0e9;
+    for (int azimuthIndex = 0; azimuthIndex < 16; ++azimuthIndex) {
+        const double angleRadians = (static_cast<double>(azimuthIndex) / 16.0) * (2.0 * std::numbers::pi);
+        stratovolcanoQuery.unitDirection =
+            offsetDirectionOnSphere(refinedStratovolcanoCenter, earthRadiusMeters, 3'500.0 * std::cos(angleRadians),
+                                    3'500.0 * std::sin(angleRadians));
+        const double delta =
+            surfaceExplorer::evaluateConstructiveVolcanicRelief(stratovolcanoQuery).elevationDeltaMeters;
+        minimumRingFlankDelta = std::min(minimumRingFlankDelta, delta);
+        maximumRingFlankDelta = std::max(maximumRingFlankDelta, delta);
     }
 
     // 6. Fast early-out benchmark when glacial & volcanic fields are inactive.
@@ -556,19 +678,24 @@ template <typename Evaluator>
 
     std::printf(
         "[real-earth-glacial-volcanic] cirqueMinimum=%.1f m highPeakMinimum=%.1f m hornMaximum=%.1f m cirqueWall=%.2f "
-        "fjordMinimum=%.1f m moraineSpan=%.1f m shieldMaximum=%.1f m calderaWeight=%.2f stratovolcanoMaximum=%.1f m "
-        "stratovolcanoSlope=%.1f deg earlyOut=%.2f ns\n",
+        "fjordMinimum=%.1f m moraineSpan=%.1f m shieldOcc=%.3f shieldMaximum=%.1f m calderaWeight=%.2f "
+        "stratoOcc=%.3f stratovolcanoMaximum=%.1f m flankAsymmetry=[%.1f, %.1f] m stratovolcanoSlope=%.1f deg "
+        "earlyOut=%.2f ns\n",
         minimumCirqueDelta, minimumHighPeakDelta, maximumHornDelta, static_cast<double>(maximumCirqueWallWeight),
-        minimumFjordElevation, maximumMoraineDelta - minimumMoraineDelta, maximumShieldDelta,
-        static_cast<double>(maximumShieldCalderaWeight), maximumStratovolcanoDelta,
-        std::atan(maximumStratovolcanoSlope) * (180.0 / std::numbers::pi), earlyOutNanoseconds);
+        minimumFjordElevation, maximumMoraineDelta - minimumMoraineDelta, shieldOccupiedFraction, maximumShieldDelta,
+        static_cast<double>(maximumShieldCalderaWeight), stratovolcanoOccupiedFraction, maximumStratovolcanoDelta,
+        minimumRingFlankDelta, maximumRingFlankDelta, std::atan(maximumStratovolcanoSlope) * (180.0 / std::numbers::pi),
+        earlyOutNanoseconds);
 
     if (!(minimumCirqueDelta < -60.0) || !(minimumHighPeakDelta >= -1.0e-6) || !(maximumHornDelta > 40.0) ||
-        !(maximumCirqueWallWeight > 0.40f) || !(minimumFjordElevation < -100.0) ||
-        !(maximumMoraineDelta - minimumMoraineDelta > 6.0) || !(maximumMoraineWeight > 0.50f) ||
-        !(maximumShieldDelta > 150.0) || !(maximumShieldConeWeight > 0.40f) || !(maximumShieldCalderaWeight > 0.40f) ||
-        !(maximumStratovolcanoDelta > 350.0) || !(maximumStratovolcanoConeWeight > 0.50f) ||
-        !(maximumStratovolcanoSlope > 0.30) || earlyOutApplied || earlyOutChecksum != 0.0 ||
+        !(maximumCirqueWallWeight > 0.40f) || !(minimumFjordElevation < -100.0) || minimumMoraineDelta != 0.0 ||
+        maximumMoraineDelta != 0.0 || maximumMoraineWeight != 0.0f || !(shieldActiveCoarseSamples > 0) ||
+        !(shieldOccupiedFraction < 0.30) || !(maximumShieldDelta > 150.0) || !(maximumShieldConeWeight > 0.40f) ||
+        !(maximumShieldCalderaWeight > 0.40f) || !(stratovolcanoActiveCoarseSamples > 0) ||
+        !(stratovolcanoOccupiedFraction < 0.25) || !(maximumStratovolcanoDelta > 350.0) ||
+        !(maximumStratovolcanoConeWeight > 0.50f) || !(maximumStratovolcanoSlope > 0.30) ||
+        !(maximumRingFlankDelta > minimumRingFlankDelta * 1.25) ||
+        !(maximumRingFlankDelta - minimumRingFlankDelta > 80.0) || earlyOutApplied || earlyOutChecksum != 0.0 ||
         (!isRealEarthSanitizerBuild() && !(earlyOutNanoseconds < 10.0))) {
         std::fprintf(stderr, "[FAIL] RealEarthGeomorphologyTests: glacial/volcanic morphology or early-out failed\n");
         return false;
@@ -720,9 +847,131 @@ template <typename Evaluator>
            verifyGlacialVolcanicGradient("alpine-high-peak-horn", bestHornQuery) &&
            verifyGlacialVolcanicGradient("drowned-coastal-fjord", bestFjordQuery) &&
            verifyGlacialVolcanicGradient("mafic-shield-caldera", bestShieldQuery) &&
+           verifyGlacialVolcanicGradient("mafic-shield-breached-flank", bestShieldFlankQuery) &&
            verifyGlacialVolcanicGradient("bathymetric-mafic-shield", midBathymetricShieldQuery) &&
            verifyGlacialVolcanicGradient("bathymetric-polar-cirque", midSubaerialCirqueQuery) &&
            verifyGlacialVolcanicGradient("felsic-stratovolcano", bestStratovolcanoQuery);
+}
+
+[[nodiscard]] inline bool checkVolcanicToFluvialAndGlacialCausalOrder() {
+    constexpr double earthRadiusMeters = 6'371'000.0;
+    const glm::dvec3 searchOrigin = glm::normalize(glm::dvec3{0.55, 0.57, 0.61});
+
+    surfaceExplorer::SurfaceProcessPointSample activeVolcanoProcess{};
+    activeVolcanoProcess.felsicSilicateFraction = 0.75f;
+    activeVolcanoProcess.crustalThicknessMeters = 25'000.0f;
+    activeVolcanoProcess.felsicVolcanicEdificeThicknessMeters = 2'400.0f;
+    activeVolcanoProcess.macroSlopeMagnitude = 0.025f;
+    activeVolcanoProcess.drainageAreaRatio = 12.0f;
+    activeVolcanoProcess.runoffDischargeCubicMetersPerSecond = 320.0f;
+    activeVolcanoProcess.grossPrecipitationMetersPerSecond = 3.0e-8f;
+    activeVolcanoProcess.budykoAridityIndex = 0.65f;
+    activeVolcanoProcess.downhillFlowEast = 1.0f;
+    activeVolcanoProcess.principalStrikeEast = 0.8660254f;
+    activeVolcanoProcess.principalStrikeNorth = 0.50f;
+    activeVolcanoProcess.principalStrikeCoherence = 0.90f;
+
+    // Locate an active sparse stratovolcano center.
+    surfaceExplorer::GlacialAndVolcanicReliefQuery probe{};
+    probe.planetRadiusMeters = earthRadiusMeters;
+    probe.planetSeed = 98765ULL;
+    probe.preElevationMeters = 40.0;
+    probe.macroBaseElevationMeters = 40.0;
+    probe.waterSurfaceElevationMeters = 0.0;
+    probe.surfaceTemperatureKelvin = 290.0;
+    probe.processSample = activeVolcanoProcess;
+    glm::dvec3 coarseCenter = searchOrigin;
+    float bestWeight = 0.0f;
+    for (int northIndex = -22; northIndex <= 22; ++northIndex) {
+        for (int eastIndex = -22; eastIndex <= 22; ++eastIndex) {
+            probe.unitDirection =
+                offsetDirectionOnSphere(searchOrigin, earthRadiusMeters, eastIndex * 9'000.0, northIndex * 9'000.0);
+            const auto sample = surfaceExplorer::evaluateConstructiveVolcanicRelief(probe);
+            if (sample.volcanicConeWeight > bestWeight) {
+                bestWeight = sample.volcanicConeWeight;
+                coarseCenter = probe.unitDirection;
+            }
+        }
+    }
+    glm::dvec3 volcanoCenter = coarseCenter;
+    for (int northIndex = -12; northIndex <= 12; ++northIndex) {
+        for (int eastIndex = -12; eastIndex <= 12; ++eastIndex) {
+            probe.unitDirection =
+                offsetDirectionOnSphere(coarseCenter, earthRadiusMeters, eastIndex * 1'000.0, northIndex * 1'000.0);
+            const auto sample = surfaceExplorer::evaluateConstructiveVolcanicRelief(probe);
+            if (sample.volcanicConeWeight > bestWeight) {
+                bestWeight = sample.volcanicConeWeight;
+                volcanoCenter = probe.unitDirection;
+            }
+        }
+    }
+
+    surfaceExplorer::SurfaceProcessReliefFields fields{};
+    fields.valid = true;
+    fields.hasAtmosphere = true;
+    fields.hasSurfaceHydrosphere = true;
+    fields.environmentalLapseRateKelvinPerMeter = 0.0065;
+    fields.referenceBaseElevationMeters = 0.0;
+    fields.deformation.signedConvergencePerSecond.assign(3U, 0.0f);
+
+    surfaceExplorer::SurfaceProcessPointSample controlProcess = activeVolcanoProcess;
+    controlProcess.felsicVolcanicEdificeThicknessMeters = 0.0f;
+    const std::array<surfaceExplorer::SurfaceProcessPointSample, 3U> activeCorners{
+        activeVolcanoProcess, activeVolcanoProcess, activeVolcanoProcess};
+    const std::array<surfaceExplorer::SurfaceProcessPointSample, 3U> controlCorners{controlProcess, controlProcess,
+                                                                                    controlProcess};
+
+    surfaceExplorer::MultiscaleLandformReliefInputs baseInputs{};
+    baseInputs.processFields = &fields;
+    baseInputs.vertexCellIndices = {0U, 1U, 2U};
+    baseInputs.barycentricWeights = {1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0};
+    baseInputs.planetRadiusMeters = earthRadiusMeters;
+    baseInputs.planetSeed = 98765ULL;
+    baseInputs.surfaceTemperatureKelvin = 290.0;
+
+    // Controlled perturbation across the volcanic flank: Stage 1b volcanism must feed into Stage 2a fluvial erosion
+    // so rivers dissect deeper valleys into the elevated volcanic edifice than into the low 40 m control plain.
+    double strongestExtraDissectionMeters = 0.0;
+    double maximumStageSumErrorMeters = 0.0;
+    for (int northIndex = -14; northIndex <= 14; ++northIndex) {
+        for (int eastIndex = -14; eastIndex <= 14; ++eastIndex) {
+            const glm::dvec3 direction =
+                offsetDirectionOnSphere(volcanoCenter, earthRadiusMeters, eastIndex * 480.0, northIndex * 480.0);
+            auto activeInputs = baseInputs;
+            activeInputs.surfaceDirectionUnit = direction;
+            activeInputs.cachedProcessCorners = &activeCorners;
+            double activeElevation = 40.0;
+            const auto activeEvaluation = surfaceExplorer::applyMultiscaleLandformRelief(activeInputs, activeElevation);
+
+            auto controlInputs = activeInputs;
+            controlInputs.cachedProcessCorners = &controlCorners;
+            double controlElevation = 40.0;
+            const auto controlEvaluation =
+                surfaceExplorer::applyMultiscaleLandformRelief(controlInputs, controlElevation);
+
+            const double stageSum = activeEvaluation.tectonicElevationDeltaMeters +
+                                    activeEvaluation.fluvialElevationDeltaMeters +
+                                    activeEvaluation.glacialVolcanicElevationDeltaMeters +
+                                    activeEvaluation.coastalAeolianElevationDeltaMeters;
+            maximumStageSumErrorMeters =
+                std::max(maximumStageSumErrorMeters, std::abs(activeEvaluation.elevationDeltaMeters - stageSum));
+            if (activeEvaluation.volcanicConeWeight > 0.15f) {
+                strongestExtraDissectionMeters =
+                    std::max(strongestExtraDissectionMeters, controlEvaluation.fluvialElevationDeltaMeters -
+                                                                 activeEvaluation.fluvialElevationDeltaMeters);
+            }
+        }
+    }
+    std::printf("[real-earth-causal-order] volcanicFluvialExtraDissection=%.1f m stageSumError=%.2e m\n",
+                strongestExtraDissectionMeters, maximumStageSumErrorMeters);
+    if (!(bestWeight > 0.50f) || !(strongestExtraDissectionMeters > 50.0) || !(maximumStageSumErrorMeters < 1.0e-9)) {
+        std::fprintf(stderr,
+                     "[FAIL] RealEarthGeomorphologyTests: Stage 1b volcanism -> Stage 2a fluvial causal order failed "
+                     "(peakWeight=%.2f extraDissection=%.1f m stageSumError=%.2e m)\n",
+                     static_cast<double>(bestWeight), strongestExtraDissectionMeters, maximumStageSumErrorMeters);
+        return false;
+    }
+    return true;
 }
 
 [[nodiscard]] inline bool checkUsgsMineralOpticsAndSeaCliffFix() {
@@ -1256,6 +1505,7 @@ namespace derivean::engine::test {
            detail::realEarth::checkTectonicBiotWavelengthAndStrikeAnisotropy() &&
            detail::realEarth::checkGrandCanyonDifferentialStratigraphyAndDrainage() &&
            detail::realEarth::checkAlpineGlacialAndVolcanicReliefAndEarlyOut() &&
+           detail::realEarth::checkVolcanicToFluvialAndGlacialCausalOrder() &&
            detail::realEarth::checkUsgsMineralOpticsAndSeaCliffFix() &&
            detail::realEarth::checkPedogenicSoilAndVegetationGroundcoverOptics() &&
            detail::realEarth::checkVegetatedRollingHillslopeReliefSmoothing() &&
