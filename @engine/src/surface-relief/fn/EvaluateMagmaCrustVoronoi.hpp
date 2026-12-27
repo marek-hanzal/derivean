@@ -83,22 +83,23 @@ inline constexpr double canonicalMagmaElevationFilterWidthMeters = 0.25;
             ? computeResolvedScaleRift(hit.edgeDistanceMeters, riftHalfWidth, canonicalMagmaElevationFilterWidthMeters)
             : 0.0;
 
-    const double effectivePeriod =
-        std::max(20.0, descriptor.cyclePeriodSeconds * hit.platePeriodJitter * (1.20 - 0.40 * superheatFraction));
+    // Temperature-independent convective turnover period prevents global phase-jump re-glowing when bulk temperature
+    // changes; slow margin-confined rollover replaces whole-plate flashing while cooling smoothly as sqrt(t).
+    const double effectivePeriod = std::max(45.0, descriptor.cyclePeriodSeconds * hit.platePeriodJitter * 1.45);
     const double cycleTotal = hit.platePhaseUnit + std::max(0.0, elapsedSeconds) / effectivePeriod;
     const double cycle = cycleTotal - std::floor(cycleTotal);
-    const double founderingEnd = 0.07 + 0.06 * superheatFraction;
-    const double founderingPulse = magmaCrustSmoothRamp(cycle, 0.0, 0.025) *
-                                   (1.0 - magmaCrustSmoothRamp(cycle, founderingEnd - 0.02, founderingEnd + 0.04));
-    const double marginBias =
-        0.35 + 0.65 * (1.0 - magmaCrustSmoothRamp(hit.edgeDistanceMeters, 0.05 * descriptor.cellSizeMeters,
-                                                  0.28 * descriptor.cellSizeMeters));
+    constexpr double founderingEnd = 0.16;
+    const double founderingPulse = magmaCrustSmoothRamp(cycle, 0.0, 0.08) *
+                                   (1.0 - magmaCrustSmoothRamp(cycle, founderingEnd - 0.06, founderingEnd + 0.10));
+    const double rawMargin = 1.0 - magmaCrustSmoothRamp(hit.edgeDistanceMeters, 0.0, 0.22 * descriptor.cellSizeMeters);
+    const double marginBias = rawMargin * rawMargin;
     const double resolvedFoundering = std::clamp(
-        std::max(founderingPulse * marginBias, magmaCrustSmoothRamp(cycle, 0.93, 1.0) * 0.30 * marginBias), 0.0, 1.0);
-    const double coolingProgress = std::clamp((cycle - founderingEnd) / std::max(0.1, 0.93 - founderingEnd), 0.0, 1.0);
+        std::max(founderingPulse * 0.58 * marginBias, magmaCrustSmoothRamp(cycle, 0.90, 1.0) * 0.20 * marginBias), 0.0,
+        1.0);
+    const double coolingProgress = std::clamp((cycle - founderingEnd) / std::max(0.1, 0.90 - founderingEnd), 0.0, 1.0);
     const double shapedCooling =
         (coolingProgress > 0.0 && coolingProgress < 1.0) ? std::pow(coolingProgress, 0.45) : coolingProgress;
-    const double resolvedAge = std::clamp(shapedCooling * (1.0 - 0.85 * resolvedFoundering) +
+    const double resolvedAge = std::clamp(shapedCooling * (1.0 - 0.55 * resolvedFoundering) +
                                               0.14 * hit.plateThicknessBias + 0.08 * hit.surfaceRoughness,
                                           0.0, 1.0);
 

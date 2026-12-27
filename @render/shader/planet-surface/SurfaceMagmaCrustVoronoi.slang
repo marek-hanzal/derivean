@@ -8,12 +8,14 @@
 
 struct GpuMagmaVoronoiPlateHit {
     float edgeDistanceMeters;
+    float secondaryEdgeDistanceMeters;
     float platePhaseUnit;
     float platePeriodJitter;
     float plateThicknessBias;
     float widthModulation;
     float surfaceRoughness;
     float3 fissureWallDirectionWorldUnit;
+    float3 secondaryFissureWallDirectionWorldUnit;
 };
 
 float3 evaluateGpuMagmaVectorNoise3d(int3 anchorCell, float3 anchorFraction, float3 deltaWorldMeters,
@@ -52,7 +54,8 @@ float3 evaluateGpuMagmaVectorNoise3d(int3 anchorCell, float3 anchorFraction, flo
     return lerp(lerp(blend00, blend10, smooth.y), lerp(blend01, blend11, smooth.y), smooth.z);
 }
 
-GpuMagmaVoronoiPlateHit evaluateGpuMagmaVoronoiPlate3d(float3 deltaWorldMeters, MagmaCrustScaleOriginUniforms scale) {
+GpuMagmaVoronoiPlateHit evaluateGpuMagmaVoronoiPlate3d(float3 deltaWorldMeters, MagmaCrustScaleOriginUniforms scale,
+                                                       bool evaluateSecondaryEdge, float maxSecondaryEdgeMeters) {
     const uint2 scaleSeed = scale.scaleSeedLowHighAndReserved.xy;
     const float cellSizeMeters = scale.baseFractionAndCellSizeMeters.w;
     const float3 coarseNoise = evaluateGpuMagmaVectorNoise3d(
@@ -89,8 +92,8 @@ GpuMagmaVoronoiPlateHit evaluateGpuMagmaVoronoiPlate3d(float3 deltaWorldMeters, 
     const float axisMinimumSquaredZ[3] = {
         (localPosition.z + 0.10) * (localPosition.z + 0.10), 0.0, (1.10 - localPosition.z) * (1.10 - localPosition.z)};
 
-    float bestDistanceSquared = 1.0e18, secondDistanceSquared = 1.0e18;
-    float3 bestOffset = float3(0.0, 0.0, 0.0), secondOffset = float3(1.0, 0.0, 0.0);
+    float bestDistanceSquared = 1.0e18, secondDistanceSquared = 1.0e18, thirdDistanceSquared = 1.0e18;
+    float3 bestOffset = float3(0.0, 0.0, 0.0), secondOffset = float3(1.0, 0.0, 0.0), thirdOffset = float3(0.0, 0.0, 1.0);
     uint2 bestCellHash = uint2(0u, 0u);
 
     const int nearIndexX = localPosition.x < 0.5 ? 0 : 2;
@@ -106,20 +109,32 @@ GpuMagmaVoronoiPlateHit evaluateGpuMagmaVoronoiPlate3d(float3 deltaWorldMeters, 
         const float3 offset = float3(index - 1) + (0.5 + 0.40 * magmaHashToSignedTriple(cellHash)) - localPosition;
         const float distanceSquared = dot(offset, offset);
         if (distanceSquared < bestDistanceSquared) {
+            thirdDistanceSquared = secondDistanceSquared; thirdOffset = secondOffset;
             secondDistanceSquared = bestDistanceSquared; secondOffset = bestOffset;
             bestDistanceSquared = distanceSquared; bestOffset = offset; bestCellHash = cellHash;
         } else if (distanceSquared < secondDistanceSquared) {
+            thirdDistanceSquared = secondDistanceSquared; thirdOffset = secondOffset;
             secondDistanceSquared = distanceSquared; secondOffset = offset;
+        } else if (distanceSquared < thirdDistanceSquared) {
+            thirdDistanceSquared = distanceSquared; thirdOffset = offset;
         }
+    }
+
+    const float maxSecondaryHalfDelta = 2.0 * (maxSecondaryEdgeMeters / max(cellSizeMeters, 0.25));
+    float pruneDistanceSquared = secondDistanceSquared;
+    if (evaluateSecondaryEdge) {
+        const float maxUsefulThirdDistance = sqrt(bestDistanceSquared) + maxSecondaryHalfDelta;
+        pruneDistanceSquared =
+            max(secondDistanceSquared, min(thirdDistanceSquared, maxUsefulThirdDistance * maxUsefulThirdDistance));
     }
 
     for (int indexZ = 0; indexZ < 3; ++indexZ) {
         const float minimumZSquared = axisMinimumSquaredZ[indexZ];
-        if (minimumZSquared >= secondDistanceSquared) continue;
+        if (minimumZSquared >= pruneDistanceSquared) continue;
         const uint2 seedZ = scaleSeed ^ termsZ[indexZ];
         for (int indexY = 0; indexY < 3; ++indexY) {
             const float minimumYZSquared = minimumZSquared + axisMinimumSquaredY[indexY];
-            if (minimumYZSquared >= secondDistanceSquared) continue;
+            if (minimumYZSquared >= pruneDistanceSquared) continue;
             const uint2 seedYZ = seedZ ^ termsY[indexY];
             for (int indexX = 0; indexX < 3; ++indexX) {
                 if ((indexX == 1 && indexY == 1 && indexZ == 1) ||
@@ -128,17 +143,41 @@ GpuMagmaVoronoiPlateHit evaluateGpuMagmaVoronoiPlate3d(float3 deltaWorldMeters, 
                     (indexX == 1 && indexY == 1 && indexZ == nearIndexZ)) {
                     continue;
                 }
-                if (minimumYZSquared + axisMinimumSquaredX[indexX] >= secondDistanceSquared) continue;
+                if (minimumYZSquared + axisMinimumSquaredX[indexX] >= pruneDistanceSquared) continue;
                 const uint2 cellHash = advanceMagmaSplitMix64(seedYZ ^ termsX[indexX]);
                 const float3 offset =
                     float3(float(indexX - 1), float(indexY - 1), float(indexZ - 1)) +
                     (0.5 + 0.40 * magmaHashToSignedTriple(cellHash)) - localPosition;
                 const float distanceSquared = dot(offset, offset);
                 if (distanceSquared < bestDistanceSquared) {
+                    thirdDistanceSquared = secondDistanceSquared; thirdOffset = secondOffset;
                     secondDistanceSquared = bestDistanceSquared; secondOffset = bestOffset;
                     bestDistanceSquared = distanceSquared; bestOffset = offset; bestCellHash = cellHash;
+                    if (evaluateSecondaryEdge) {
+                        const float maxUsefulThirdDistance = sqrt(bestDistanceSquared) + maxSecondaryHalfDelta;
+                        pruneDistanceSquared = max(
+                            secondDistanceSquared,
+                            min(thirdDistanceSquared, maxUsefulThirdDistance * maxUsefulThirdDistance));
+                    } else {
+                        pruneDistanceSquared = secondDistanceSquared;
+                    }
                 } else if (distanceSquared < secondDistanceSquared) {
+                    thirdDistanceSquared = secondDistanceSquared; thirdOffset = secondOffset;
                     secondDistanceSquared = distanceSquared; secondOffset = offset;
+                    if (evaluateSecondaryEdge) {
+                        const float maxUsefulThirdDistance = sqrt(bestDistanceSquared) + maxSecondaryHalfDelta;
+                        pruneDistanceSquared = max(
+                            secondDistanceSquared,
+                            min(thirdDistanceSquared, maxUsefulThirdDistance * maxUsefulThirdDistance));
+                    } else {
+                        pruneDistanceSquared = secondDistanceSquared;
+                    }
+                } else if (evaluateSecondaryEdge && distanceSquared < thirdDistanceSquared) {
+                    thirdDistanceSquared = distanceSquared; thirdOffset = offset;
+                    const float maxUsefulThirdDistance = sqrt(bestDistanceSquared) + maxSecondaryHalfDelta;
+                    pruneDistanceSquared = max(
+                        secondDistanceSquared,
+                        min(thirdDistanceSquared, maxUsefulThirdDistance * maxUsefulThirdDistance));
                 }
             }
         }
@@ -150,17 +189,29 @@ GpuMagmaVoronoiPlateHit evaluateGpuMagmaVoronoiPlate3d(float3 deltaWorldMeters, 
         separationLength > 1.0e-6 ? (separation / separationLength) : float3(1.0, 0.0, 0.0);
     const float normalizedEdge =
         separationLength > 1.0e-6 ? dot(0.5 * (bestOffset + secondOffset), wallDirectionWorldUnit) : 0.0;
+    float3 secondaryWallDirectionWorldUnit = float3(0.0, 0.0, 1.0);
+    float normalizedSecondaryEdge = 100.0;
+    if (evaluateSecondaryEdge) {
+        const float3 secondarySeparation = thirdOffset - bestOffset;
+        const float secondarySeparationLength = length(secondarySeparation);
+        if (secondarySeparationLength > 1.0e-6) {
+            secondaryWallDirectionWorldUnit = secondarySeparation / secondarySeparationLength;
+            normalizedSecondaryEdge = dot(0.5 * (bestOffset + thirdOffset), secondaryWallDirectionWorldUnit);
+        }
+    }
     const uint2 phaseHash = advanceMagmaSplitMix64(bestCellHash ^ uint2(0x963EE407u, 0xA24BAED4u));
     const uint2 periodHash = advanceMagmaSplitMix64(phaseHash);
     const uint2 thicknessHash = advanceMagmaSplitMix64(periodHash);
 
     GpuMagmaVoronoiPlateHit hit;
     hit.edgeDistanceMeters = max(0.0, normalizedEdge) * cellSizeMeters;
+    hit.secondaryEdgeDistanceMeters = max(0.0, normalizedSecondaryEdge) * cellSizeMeters;
     hit.platePhaseUnit = magmaHashToUnitFloat(phaseHash);
     hit.platePeriodJitter = 0.78 + 0.44 * magmaHashToUnitFloat(periodHash);
     hit.plateThicknessBias = 2.0 * magmaHashToUnitFloat(thicknessHash) - 1.0;
     hit.widthModulation = clamp(1.0 + 0.34 * fineNoise.x + 0.16 * microNoise.y, 0.55, 1.48);
     hit.surfaceRoughness = 0.6 * fineNoise.z + 0.4 * microNoise.z;
     hit.fissureWallDirectionWorldUnit = wallDirectionWorldUnit;
+    hit.secondaryFissureWallDirectionWorldUnit = secondaryWallDirectionWorldUnit;
     return hit;
 }

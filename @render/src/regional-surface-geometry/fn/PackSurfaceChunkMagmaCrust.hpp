@@ -133,4 +133,32 @@ inline void writeSurfaceChunkMagmaCrustPadding(
     }
 }
 
+// Smoothly interpolates chunk-level 4-corner magma bulk temperatures during temporal chunk morphs so thermal changes
+// cool or heat continuously instead of snapping at blendWeight = 0.5.
+[[nodiscard]] inline float blendPackedSurfaceChunkMagmaCrustHeaderWord(float sourceWord, float targetWord,
+                                                                       float blendWeight) noexcept {
+    if (sourceWord == targetWord) {
+        return sourceWord;
+    }
+    const UnpackedSurfaceChunkMagmaCrustHeader sourceHeader = unpackSurfaceChunkMagmaCrustHeaderWord(sourceWord);
+    const UnpackedSurfaceChunkMagmaCrustHeader targetHeader = unpackSurfaceChunkMagmaCrustHeaderWord(targetWord);
+    if (!sourceHeader.valid || !targetHeader.valid) {
+        return blendWeight >= 0.5f ? targetWord : sourceWord;
+    }
+    const float clampedWeight = std::clamp(blendWeight, 0.0f, 1.0f);
+    SurfaceChunkMagmaCrustAccumulator blendedAccumulator{};
+    constexpr int lastGridIndex = static_cast<int>(heightfieldVerticesPerSide - 1U);
+    constexpr std::array<std::array<int, 2U>, 4U> cornerCoordinates{
+        {{0, 0}, {0, lastGridIndex}, {lastGridIndex, 0}, {lastGridIndex, lastGridIndex}}};
+    for (std::size_t cornerIndex = 0U; cornerIndex < 4U; ++cornerIndex) {
+        const float blendedBulkKelvin = sourceHeader.cornerBulkTemperaturesKelvin[cornerIndex] +
+                                        clampedWeight * (targetHeader.cornerBulkTemperaturesKelvin[cornerIndex] -
+                                                         sourceHeader.cornerBulkTemperaturesKelvin[cornerIndex]);
+        accumulateSurfaceChunkMagmaCrustVertex(blendedAccumulator, cornerCoordinates[cornerIndex][0U],
+                                               cornerCoordinates[cornerIndex][1U],
+                                               AppliedMagmaCrustVertexSummary{1.0f, blendedBulkKelvin, false});
+    }
+    return packSurfaceChunkMagmaCrustHeaderWord(blendedAccumulator);
+}
+
 } // namespace derivean::render::world

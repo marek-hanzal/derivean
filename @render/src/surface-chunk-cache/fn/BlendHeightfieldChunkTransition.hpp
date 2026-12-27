@@ -3,6 +3,7 @@
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceChunkGeologicalStructure.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceChunkMagmaCrust.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/schema/CachedSurfaceChunkGeometry.hpp"
@@ -164,7 +165,10 @@ inline void blendHeightfieldRoofWords(std::span<const glm::vec4> sourceWords, st
         for (glm::length_t lane = 0; lane < 4; ++lane) {
             const std::size_t scalarIndex = wordOffset * 4U + static_cast<std::size_t>(lane);
             if (scalarIndex >= vertexCount) {
-                blended[lane] = blendWeight >= 0.5f ? target[lane] : source[lane];
+                blended[lane] =
+                    scalarIndex == surfaceChunkMagmaCrustAlbedoSlot
+                        ? blendPackedSurfaceChunkMagmaCrustHeaderWord(source[lane], target[lane], blendWeight)
+                        : (blendWeight >= 0.5f ? target[lane] : source[lane]);
                 continue;
             }
             if (source[lane] == target[lane]) {

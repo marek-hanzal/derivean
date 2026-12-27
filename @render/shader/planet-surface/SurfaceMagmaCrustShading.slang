@@ -8,6 +8,7 @@
 #include "planet-surface/SurfaceDielectricShading.slang"
 #include "planet-surface/SurfaceEmissionRadiance.slang"
 #include "planet-surface/SurfaceMagmaCrustField.slang"
+#include "planet-surface/SurfaceMagmaMoltenConvection.slang"
 
 struct MagmaCrustShadingResult {
     float3 reflectedRadianceRgb;
@@ -55,7 +56,8 @@ MagmaCrustShadingResult evaluateMagmaCrustSurfaceShading(
         return output;
     }
     const float distanceBlend = 1.0 - smoothstep(1050.0, 1550.0, eyeDistanceMeters);
-    const float activeWeight = authoritativePlateWeight * distanceBlend;
+    const float thermalActivationRamp = smoothstep(solidusKelvin, solidusKelvin + 80.0, bulkTemperatureKelvin);
+    const float activeWeight = authoritativePlateWeight * distanceBlend * thermalActivationRamp;
     if (activeWeight <= 1.0e-3) {
         return output;
     }
@@ -83,31 +85,33 @@ MagmaCrustShadingResult evaluateMagmaCrustSurfaceShading(
         magmaUniforms, deltaWorldMeters, chartEastWorld, chartUpWorld, chartSouthWorld, materialDerivativeX,
         materialDerivativeY, bulkTemperatureKelvin, visibilityFootprint, eyeDistanceMeters);
 
-    const float3 rawWallChart = float3(dot(field.dominantFissureWallDirectionWorldUnit, chartEastWorld),
-                                       dot(field.dominantFissureWallDirectionWorldUnit, chartUpWorld),
-                                       dot(field.dominantFissureWallDirectionWorldUnit, chartSouthWorld));
-    const float3 wallTangentRaw = rawWallChart - radialUpUnit * dot(rawWallChart, radialUpUnit);
-    const float wallTangentLength = length(wallTangentRaw);
-    const float3 wallTangentUnit = wallTangentLength > 1.0e-4
-        ? (wallTangentRaw / wallTangentLength)
-        : normalize(float3(1.0, 0.0, 0.0) - radialUpUnit * radialUpUnit.x);
-    const float clearDistanceMeters = max(field.dominantEdgeDistanceMeters - field.dominantRiftHalfWidthMeters, 0.0);
     const float liquidExposure = max(field.combinedRiftFactor, field.combinedFounderingFraction);
     const float solidCrustMask = (1.0 - smoothstep(0.16, 0.68, liquidExposure)) * (1.0 - field.meltoutFraction);
-    const float pixelTemperatureKelvin =
+    const float basePixelTemperatureKelvin =
         clamp(field.surfaceTemperatureKelvin, field.crustFloorKelvin, bulkTemperatureKelvin);
+    const MagmaMoltenConvectionSample convection = evaluateMagmaMoltenConvection(
+        voxelCoordinates, originCells, cellsPerMeterUnsigned, magmaUniforms.stateParameters.y, visibilityFootprint,
+        eyeDistanceMeters, liquidExposure, field.riftCoreDepth, solidCrustMask, field.nearestFissureClearMeters,
+        field.combinedSlabAgeUnit, fracturedRockDetail.height, fracturedRockDetail.cavityAmbientOcclusion,
+        field.incandescentRiftKelvin, bulkTemperatureKelvin, field.crustFloorKelvin, basePixelTemperatureKelvin,
+        field.meltoutFraction, detailFrame.fineStochasticFade);
+    const float pixelTemperatureKelvin = convection.resolvedTemperatureKelvin;
 
-    const float lipSteepBand = exp(-clearDistanceMeters * clearDistanceMeters / (0.16 * 0.16)) *
-                               smoothstep(0.0, 0.05, clearDistanceMeters + 0.03);
-    const float rimOuterRoll =
-        smoothstep(0.20, 0.55, clearDistanceMeters) * (1.0 - smoothstep(0.70, 1.75, clearDistanceMeters));
+    // C1-smooth multi-edge rim bevel + viscous molten surface convection ripples (zero Voronoi medial-axis snaps).
+    const float3 rawRimChart = float3(dot(field.rimNormalPerturbationWorld, chartEastWorld),
+                                      dot(field.rimNormalPerturbationWorld, chartUpWorld),
+                                      dot(field.rimNormalPerturbationWorld, chartSouthWorld));
     const float3 rimNormalPerturbation =
-        wallTangentUnit * ((1.20 * lipSteepBand - 0.30 * rimOuterRoll) * solidCrustMask * field.detailVisibility);
+        (rawRimChart - radialUpUnit * dot(rawRimChart, radialUpUnit)) * (solidCrustMask * field.detailVisibility);
     const float3 detailWorldTilt =
         (fracturedRockDetail.normalTiltChart.x * detailFrame.eastTangentUnit +
          fracturedRockDetail.normalTiltChart.y * detailFrame.radialUpUnit +
          fracturedRockDetail.normalTiltChart.z * detailFrame.southTangentUnit) * (1.42 * solidCrustMask);
-    const float3 combinedTilt = detailWorldTilt + rimNormalPerturbation;
+    const float3 moltenWorldTilt =
+        (convection.moltenNormalTiltChart.x * detailFrame.eastTangentUnit +
+         convection.moltenNormalTiltChart.y * detailFrame.radialUpUnit +
+         convection.moltenNormalTiltChart.z * detailFrame.southTangentUnit) * (1.0 - solidCrustMask);
+    const float3 combinedTilt = detailWorldTilt + moltenWorldTilt + rimNormalPerturbation;
     const float3 tangentTilt = combinedTilt - solidMacroNormal * dot(combinedTilt, solidMacroNormal);
     const float tiltLength = length(tangentTilt);
     const float3 boundedTilt =
@@ -121,10 +125,11 @@ MagmaCrustShadingResult evaluateMagmaCrustSurfaceShading(
     const float3 chilledCrustAlbedo =
         safeBaseAlbedo * (1.0 + 0.80 * (fracturedRockDetail.albedoModulation - 0.5)) +
         safeBaseAlbedo * (0.65 * fracturedRockDetail.edgeWear * solidCrustMask);
-    const float3 resolvedAlbedo = lerp(safeBaseAlbedo, chilledCrustAlbedo, solidCrustMask);
+    const float3 moltenSkinAlbedo = safeBaseAlbedo * convection.moltenAlbedoScale;
+    const float3 resolvedAlbedo = lerp(moltenSkinAlbedo, chilledCrustAlbedo, solidCrustMask);
     const float vitreousCrustRoughness = clamp(
         0.42 + 0.44 * (fracturedRockDetail.roughnessOffset - 0.5) - 0.16 * fracturedRockDetail.edgeWear, 0.22, 0.88);
-    const float resolvedRoughness = lerp(0.58, vitreousCrustRoughness, solidCrustMask);
+    const float resolvedRoughness = lerp(convection.moltenRoughness, vitreousCrustRoughness, solidCrustMask);
     const float cavityOcclusion =
         lerp(1.0, clamp(fracturedRockDetail.cavityAmbientOcclusion, 0.18, 1.0), solidCrustMask);
     const float4 meltCrustOpticalChannels = float4(resolvedRoughness, 0.0, solidCrustMask, 0.0);
@@ -136,27 +141,38 @@ MagmaCrustShadingResult evaluateMagmaCrustSurfaceShading(
         cavityOcclusion, saturate(cavityOcclusion * (1.0 - 0.65 * roofOcclusion) * screenSpaceAmbientOcclusion), 1.0,
         true, 0.0);
 
-    if (solidCrustMask > 0.02 && clearDistanceMeters < 7.0) {
+    // Smooth multi-edge radiative illumination from nearby incandescent rifts onto chilled basalt margins (zero V-seams).
+    const float totalFissureExposure = min(field.fissureTotalSolidAngle, 1.35) * field.detailVisibility * solidCrustMask;
+    if (totalFissureExposure > 1.0e-3) {
+        const float coreRadianceTemperature = min(field.incandescentRiftKelvin + 85.0, bulkTemperatureKelvin * 1.08);
         const float3 fissureRadiance =
-            resolveSurfaceEmissionRadiance(field.incandescentRiftKelvin, float4(0.0, 0.0, 0.0, 0.0));
-        const float effectiveWidth = max(2.0 * field.dominantRiftHalfWidthMeters, 0.35);
-        const float solidAngleFactor =
-            (effectiveWidth / sqrt((clearDistanceMeters + 0.26) * (clearDistanceMeters + 0.26) + effectiveWidth * effectiveWidth)) *
-            (1.0 - smoothstep(2.4, 6.8, clearDistanceMeters)) * field.detailVisibility * solidCrustMask;
-        const float3 fissureLightDirection = normalize(wallTangentUnit + 0.22 * radialUpUnit);
+            resolveSurfaceEmissionRadiance(coreRadianceTemperature, float4(0.0, 0.0, 0.0, 0.0));
+        const float3 rawFluxChart = float3(dot(field.fissureFluxVectorWorld, chartEastWorld),
+                                           dot(field.fissureFluxVectorWorld, chartUpWorld),
+                                           dot(field.fissureFluxVectorWorld, chartSouthWorld));
+        const float3 fluxTangent = rawFluxChart - radialUpUnit * dot(rawFluxChart, radialUpUnit);
+        const float rawFluxLength = length(fluxTangent);
+        const float fluxMagnitude =
+            (rawFluxLength / (1.0 + 0.45 * rawFluxLength)) * field.detailVisibility * solidCrustMask;
         // Visible-band volcanic glass refractive index n = 1.52..1.57 (midpoint n ~ 1.53 -> F0 = 0.044; Pollack et al. 1973).
         const float vitreousNormalReflectance = 0.044;
-        const float microfacetAlpha = clamp(resolvedRoughness * resolvedRoughness, 0.045, 0.88);
-        const float specularCoherence = 1.0 - smoothstep(0.22, 0.78, resolvedRoughness);
-        float3 fissureDiffuse = float3(0.0, 0.0, 0.0), fissureSpecular = float3(0.0, 0.0, 0.0);
-        accumulateDielectricSolidDirectLight(
-            shadingNormal, solidMacroNormal, viewDirectionUnit, fissureLightDirection,
-            fissureRadiance * (0.36 * solidAngleFactor), microfacetAlpha, 0.06, vitreousNormalReflectance,
-            specularCoherence, cavityOcclusion, 1.0, 1.05, fissureDiffuse, fissureSpecular);
-        const float rimGrazing = pow(1.0 - saturate(dot(shadingNormal, viewDirectionUnit)), 3.2);
-        const float rimFacing = saturate(dot(shadingNormal, wallTangentUnit) * 0.72 + 0.28);
-        reflectedRadiance += resolvedAlbedo * fissureDiffuse + fissureSpecular * 0.92 +
-            fissureRadiance * (vitreousNormalReflectance * 0.68 * rimGrazing * rimFacing * solidAngleFactor * (1.0 - resolvedRoughness));
+        if (fluxMagnitude > 1.0e-4) {
+            const float3 fluxDirectionUnit = fluxTangent / max(rawFluxLength, 1.0e-5);
+            const float3 fissureLightDirection = normalize(fluxDirectionUnit + 0.22 * radialUpUnit);
+            const float microfacetAlpha = clamp(resolvedRoughness * resolvedRoughness, 0.055, 0.88);
+            const float specularCoherence = 1.0 - smoothstep(0.22, 0.78, resolvedRoughness);
+            float3 fissureDiffuse = float3(0.0, 0.0, 0.0), fissureSpecular = float3(0.0, 0.0, 0.0);
+            accumulateDielectricSolidDirectLight(
+                shadingNormal, solidMacroNormal, viewDirectionUnit, fissureLightDirection,
+                fissureRadiance * (0.48 * fluxMagnitude), microfacetAlpha, 0.08, vitreousNormalReflectance,
+                specularCoherence, cavityOcclusion, 1.0, 1.05, fissureDiffuse, fissureSpecular);
+            const float rimGrazing = pow(1.0 - saturate(dot(shadingNormal, viewDirectionUnit)), 3.2);
+            const float rimFacing = saturate(dot(shadingNormal, fluxDirectionUnit) * 0.72 + 0.28);
+            reflectedRadiance += resolvedAlbedo * fissureDiffuse + fissureSpecular * 0.88 +
+                fissureRadiance * (vitreousNormalReflectance * 0.75 * rimGrazing * rimFacing * fluxMagnitude * (1.0 - resolvedRoughness));
+        }
+        const float isotropicWrapExposure = max(totalFissureExposure - 0.55 * fluxMagnitude, 0.0);
+        reflectedRadiance += resolvedAlbedo * fissureRadiance * (0.28 * isotropicWrapExposure * cavityOcclusion);
     }
 
     output.reflectedRadianceRgb = reflectedRadiance;

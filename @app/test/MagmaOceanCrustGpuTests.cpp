@@ -3,6 +3,7 @@
 // timing, physical thermal radiance distribution checks, and optional offscreen PNG captures.
 #include "GpuContractTests.hpp"
 #include "MagmaOceanCrustContractChecks.hpp"
+#include "MagmaOceanThermalContinuityChecks.hpp"
 
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/schema/DesktopScene.hpp"
@@ -141,7 +142,8 @@ bool verifyMagmaOceanCrustGpu(render::device::GraphicsDevice& graphicsDevice) {
         return false;
     }
 
-    bool passed = verifyMagmaOceanCrustContracts(*relief, snapshot->reference.meanSurfaceRadiusMeters);
+    bool passed = verifyMagmaOceanCrustContracts(*relief, snapshot->reference.meanSurfaceRadiusMeters) &&
+                  verifyMagmaOceanThermalContinuity();
 
     constexpr double latitudeRadians = -5.29 * std::numbers::pi / 180.0;
     constexpr double longitudeRadians = -70.64 * std::numbers::pi / 180.0;

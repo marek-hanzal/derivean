@@ -12,14 +12,46 @@ struct GpuMagmaCrustFieldSample {
     float combinedRiftFactor;
     float combinedFounderingFraction;
     float combinedSlabAgeUnit;
-    float dominantEdgeDistanceMeters;
-    float dominantRiftHalfWidthMeters;
-    float dominantCellSizeMeters;
-    float3 dominantFissureWallDirectionWorldUnit;
+    float nearestFissureClearMeters;
+    float riftCoreDepth;
+    float3 rimNormalPerturbationWorld;
+    float3 fissureFluxVectorWorld;
+    float fissureTotalSolidAngle;
     float surfaceRoughnessSignal;
     float detailVisibility;
     float meltoutFraction;
 };
+
+// Accumulates C1-continuous recessed-fissure rim bevel and radiative solid-angle flux from one Voronoi edge so
+// plate medial axes, corners, and scale overlaps never produce razor-sharp V-shaped specular discontinuities.
+void accumulateFissureEdgeInfluence(
+    float edgeDistanceMeters, float riftHalfWidthMeters, float scaleInfluenceWeight,
+    float3 wallDirectionWorldUnit, inout float nearestClearMetersInOut, inout float3 rimPerturbationWorldInOut,
+    inout float3 fluxVectorWorldInOut, inout float totalSolidAngleInOut
+) {
+    const float clearDistanceMeters = max(edgeDistanceMeters - riftHalfWidthMeters, 0.0);
+    nearestClearMetersInOut = min(nearestClearMetersInOut, clearDistanceMeters);
+    if (clearDistanceMeters >= 3.4) {
+        return;
+    }
+    const float lipSteepBand = exp(-clearDistanceMeters * clearDistanceMeters / (0.16 * 0.16)) *
+                               smoothstep(0.0, 0.05, clearDistanceMeters + 0.03);
+    const float rimOuterRoll =
+        smoothstep(0.20, 0.55, clearDistanceMeters) * (1.0 - smoothstep(0.70, 1.65, clearDistanceMeters));
+    rimPerturbationWorldInOut += wallDirectionWorldUnit * ((1.15 * lipSteepBand - 0.28 * rimOuterRoll) * scaleInfluenceWeight);
+
+    // Recessed magma rift sits ~0.20..0.48 m below the chilled basalt plate rim, so geometric radiative form factor
+    // decays as inverse-square across the flat plate interior while lighting tilted fissure banks intensely.
+    const float effectiveWidthMeters = max(2.0 * riftHalfWidthMeters, 0.30);
+    const float effectiveRimHeightMeters = clamp(0.18 + 0.24 * riftHalfWidthMeters, 0.18, 0.52);
+    const float stripAreaScale = effectiveWidthMeters * effectiveRimHeightMeters;
+    const float offsetDistance = clearDistanceMeters + 0.22;
+    const float edgeSolidAngle =
+        (stripAreaScale / (offsetDistance * offsetDistance + stripAreaScale)) *
+        (1.0 - smoothstep(0.95, 3.25, clearDistanceMeters)) * scaleInfluenceWeight;
+    fluxVectorWorldInOut += wallDirectionWorldUnit * edgeSolidAngle;
+    totalSolidAngleInOut += edgeSolidAngle;
+}
 
 float computeGpuMagmaPhotometricMeanKelvin(float crustSkinKelvin, float incandescentRiftKelvin, float exposedArea) {
     const float wienConstantKelvin = 26000.0;
@@ -82,22 +114,27 @@ GpuMagmaCrustFieldSample evaluateGpuMagmaCrustField(
     result.incandescentRiftKelvin = incandescentRiftKelvin;
     result.crustFloorKelvin = floorKelvin;
     result.meltoutFraction = meltoutFraction;
-    result.dominantEdgeDistanceMeters = 100.0;
-    result.dominantRiftHalfWidthMeters = 0.5;
-    result.dominantCellSizeMeters = 25.0;
-    result.dominantFissureWallDirectionWorldUnit = chartEastWorld;
+    result.nearestFissureClearMeters = 100.0;
+    result.riftCoreDepth = 0.0;
+    result.rimNormalPerturbationWorld = float3(0.0, 0.0, 0.0);
+    result.fissureFluxVectorWorld = float3(0.0, 0.0, 0.0);
+    result.fissureTotalSolidAngle = 0.0;
     if (meltoutFraction >= 0.9999) {
         result.surfaceTemperatureKelvin = photometricMeanKelvin;
         result.exposedMagmaFraction = exposedArea;
         result.combinedRiftFactor = 1.0;
+        result.riftCoreDepth = 1.0;
         result.detailVisibility = 1.0;
         return result;
     }
 
     // Distance-coupled effective footprint guarantees smooth C1 scale handoff across all altitudes (zero hard rings).
     const float effectiveVisibilityFootprint = max(visibilityFootprintMeters, eyeDistanceMeters * 0.0048);
+    const float nearRiftLightingFade = 1.0 - smoothstep(28.0, 52.0, eyeDistanceMeters);
     float visibilitySum = 0.0, combinedRift = 0.0, weightedFoundering = 0.0, weightedAge = 0.0, attributeWeightSum = 0.0;
-    float weightedRoughness = 0.0, bestEdgeScore = 1.0e9;
+    float weightedRoughness = 0.0, maximumRiftCoreDepth = 0.0;
+    float nearestClearMeters = 100.0, totalFissureSolidAngle = 0.0;
+    float3 rimPerturbationWorld = float3(0.0, 0.0, 0.0), fissureFluxWorld = float3(0.0, 0.0, 0.0);
 
     [unroll]
     for (int scaleIndex = 0; scaleIndex < 4; ++scaleIndex) {
@@ -107,7 +144,11 @@ GpuMagmaCrustFieldSample evaluateGpuMagmaCrustField(
             computeGpuMagmaScaleVisibility(cellSizeMeters, scale.scaleDescriptorParameters.w, effectiveVisibilityFootprint);
         if (detailVisibility <= 1.0e-4) continue;
 
-        const GpuMagmaVoronoiPlateHit hit = evaluateGpuMagmaVoronoiPlate3d(deltaWorldMeters, scale);
+        const bool evaluateSecondaryEdge = (scaleIndex < 2) && (nearRiftLightingFade > 1.0e-3) && (detailVisibility > 0.02);
+        const float maximumScaleRiftHalfWidth =
+            scale.scaleDescriptorParameters.x * (0.86 + 0.44 * superheatFraction) * 1.48;
+        const GpuMagmaVoronoiPlateHit hit = evaluateGpuMagmaVoronoiPlate3d(
+            deltaWorldMeters, scale, evaluateSecondaryEdge, maximumScaleRiftHalfWidth + 3.4);
         const float riftHalfWidth = scale.scaleDescriptorParameters.x * (0.86 + 0.44 * superheatFraction) * hit.widthModulation;
         const float3 wallChart = float3(dot(hit.fissureWallDirectionWorldUnit, chartEastWorld),
                                         dot(hit.fissureWallDirectionWorldUnit, chartUpWorld),
@@ -122,37 +163,46 @@ GpuMagmaCrustFieldSample evaluateGpuMagmaCrustField(
             0.008, 32.0);
         const float resolvedRift =
             computeGpuResolvedMagmaRift(hit.edgeDistanceMeters, riftHalfWidth, anisotropicEdgeFootprint);
+        const float scaleCoreDepth = saturate(1.0 - hit.edgeDistanceMeters / max(riftHalfWidth, 0.05));
+        maximumRiftCoreDepth = max(maximumRiftCoreDepth, scaleCoreDepth * detailVisibility * scale.combineWeightsAndReserved.x);
 
-        const float effectivePeriod =
-            max(20.0, scale.scaleDescriptorParameters.y * hit.platePeriodJitter * (1.20 - 0.40 * superheatFraction));
+        // Temperature-independent convective turnover period prevents global phase-jump re-glowing when temperature shifts;
+        // slow margin-confined rollover replaces whole-plate LED flashing while cooling smoothly as sqrt(t) (Hon et al. 1994).
+        const float effectivePeriod = max(45.0, scale.scaleDescriptorParameters.y * hit.platePeriodJitter * 1.45);
         const float cycleTotal = hit.platePhaseUnit + elapsedSeconds / effectivePeriod;
         const float cycle = cycleTotal - floor(cycleTotal);
-        const float founderingEnd = 0.07 + 0.06 * superheatFraction;
+        const float founderingEnd = 0.16;
         const float founderingPulse =
-            smoothstep(0.0, 0.025, cycle) * (1.0 - smoothstep(founderingEnd - 0.02, founderingEnd + 0.04, cycle));
-        const float marginBias = 0.35 + 0.65 * (1.0 - smoothstep(0.05 * cellSizeMeters, 0.28 * cellSizeMeters, hit.edgeDistanceMeters));
+            smoothstep(0.0, 0.08, cycle) * (1.0 - smoothstep(founderingEnd - 0.06, founderingEnd + 0.10, cycle));
+        const float rawMargin = 1.0 - smoothstep(0.0, 0.22 * cellSizeMeters, hit.edgeDistanceMeters);
+        const float marginBias = rawMargin * rawMargin;
         const float resolvedFoundering =
-            saturate(max(founderingPulse * marginBias, smoothstep(0.93, 1.0, cycle) * 0.30 * marginBias));
-        const float coolingProgress = saturate((cycle - founderingEnd) / max(0.1, 0.93 - founderingEnd));
+            saturate(max(founderingPulse * 0.58 * marginBias, smoothstep(0.90, 1.0, cycle) * 0.20 * marginBias));
+        const float coolingProgress = saturate((cycle - founderingEnd) / max(0.1, 0.90 - founderingEnd));
         const float shapedCooling = (coolingProgress > 0.0 && coolingProgress < 1.0) ? pow(coolingProgress, 0.45) : coolingProgress;
         const float resolvedAge =
-            saturate(shapedCooling * (1.0 - 0.85 * resolvedFoundering) + 0.14 * hit.plateThicknessBias + 0.08 * hit.surfaceRoughness);
+            saturate(shapedCooling * (1.0 - 0.55 * resolvedFoundering) + 0.14 * hit.plateThicknessBias + 0.08 * hit.surfaceRoughness);
 
         visibilitySum += detailVisibility;
-        combinedRift = max(combinedRift, scale.combineWeightsAndReserved.x * detailVisibility * resolvedRift);
+        const float scaleRiftWeight = scale.combineWeightsAndReserved.x * detailVisibility;
+        combinedRift = max(combinedRift, scaleRiftWeight * resolvedRift);
         const float attributeWeight = scale.combineWeightsAndReserved.y * detailVisibility;
         weightedFoundering += attributeWeight * (detailVisibility * resolvedFoundering);
         weightedAge += attributeWeight * (meanAgeUnit + detailVisibility * (resolvedAge - meanAgeUnit));
         weightedRoughness += attributeWeight * hit.surfaceRoughness;
         attributeWeightSum += attributeWeight;
 
-        const float clearEdgeMeters = max(hit.edgeDistanceMeters - riftHalfWidth, 0.0) / max(detailVisibility, 0.25);
-        if (detailVisibility > 0.05 && clearEdgeMeters < bestEdgeScore) {
-            bestEdgeScore = clearEdgeMeters;
-            result.dominantEdgeDistanceMeters = hit.edgeDistanceMeters;
-            result.dominantRiftHalfWidthMeters = riftHalfWidth;
-            result.dominantCellSizeMeters = cellSizeMeters;
-            result.dominantFissureWallDirectionWorldUnit = hit.fissureWallDirectionWorldUnit;
+        if (detailVisibility > 0.02 && nearRiftLightingFade > 1.0e-3) {
+            const float nearScaleInfluence = scaleRiftWeight * nearRiftLightingFade;
+            accumulateFissureEdgeInfluence(
+                hit.edgeDistanceMeters, riftHalfWidth, nearScaleInfluence, hit.fissureWallDirectionWorldUnit,
+                nearestClearMeters, rimPerturbationWorld, fissureFluxWorld, totalFissureSolidAngle);
+            if (evaluateSecondaryEdge) {
+                accumulateFissureEdgeInfluence(
+                    hit.secondaryEdgeDistanceMeters, riftHalfWidth, nearScaleInfluence,
+                    hit.secondaryFissureWallDirectionWorldUnit, nearestClearMeters, rimPerturbationWorld,
+                    fissureFluxWorld, totalFissureSolidAngle);
+            }
         }
     }
 
@@ -169,6 +219,11 @@ GpuMagmaCrustFieldSample evaluateGpuMagmaCrustField(
     result.combinedRiftFactor = saturate(combinedRift);
     result.combinedFounderingFraction = combinedFoundering;
     result.combinedSlabAgeUnit = combinedAge;
+    result.nearestFissureClearMeters = nearestClearMeters;
+    result.riftCoreDepth = saturate(maximumRiftCoreDepth);
+    result.rimNormalPerturbationWorld = rimPerturbationWorld;
+    result.fissureFluxVectorWorld = fissureFluxWorld;
+    result.fissureTotalSolidAngle = totalFissureSolidAngle;
     result.surfaceRoughnessSignal = attributeWeightSum > 1.0e-5 ? (weightedRoughness / attributeWeightSum) : 0.0;
     result.detailVisibility = clampedVisibility;
     return result;
