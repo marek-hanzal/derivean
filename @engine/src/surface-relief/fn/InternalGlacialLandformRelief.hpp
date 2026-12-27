@@ -82,7 +82,8 @@ namespace derivean::engine::surfaceExplorer::detail::glacialVolcanic {
     return (gate * subaerialGate) * (cirqueExcavation + alpineLift);
 }
 
-// Evaluates drowned coastal glacial fjords with submerged terminal moraine sills and deglaciated hummocky moraines
+// Evaluates drowned coastal glacial fjords with submerged terminal moraine sills strictly for synthetic fallback
+// tests; isotropic hummocky moraine noise has been purged in favor of the Regional Physical Landscape Solver
 // (MacGregor et al. 2000; Cuffey & Paterson 2010; docs/credits.md).
 [[nodiscard]] inline DualScalar evaluateDrownedFjordsAndMoraines(const GlacialAndVolcanicReliefQuery& query,
                                                                  const fluvial::SphericalTangentFrame& frame,
@@ -91,6 +92,7 @@ namespace derivean::engine::surfaceExplorer::detail::glacialVolcanic {
                                                                  double& moraineWeightOut) noexcept {
     using namespace fluvial;
     namespace constants = surfaceExplorer::glacialVolcanic;
+    moraineWeightOut = 0.0;
     DualScalar totalDelta{};
     const double glacialDepthMeters = std::max<double>(0.0, query.processSample.glacialErosionDepthMeters);
     const double fjordGate = smoothStep(0.02, 0.12, std::clamp(query.wetWeightSum, 0.0, 1.0)) *
@@ -141,29 +143,6 @@ namespace derivean::engine::surfaceExplorer::detail::glacialVolcanic {
                 cirqueWallWeightInOut = std::max(cirqueWallWeightInOut, fjordGate * coastBand.value * wallMask);
             }
         }
-    }
-    const double moraineGate =
-        smoothStep(constants::moraineGlacialErosionLowerMeters, constants::moraineGlacialErosionUpperMeters,
-                   glacialDepthMeters) *
-        (1.0 - smoothStep(0.15, 0.40, std::clamp<double>(query.processSample.equilibriumGlacierFraction, 0.0, 1.0))) *
-        (1.0 - smoothStep(constants::moraineGentleSlopeLowerGradient, constants::moraineGentleSlopeUpperGradient,
-                          std::max<double>(0.0, query.processSample.macroSlopeMagnitude)));
-    if (moraineGate > 0.0) {
-        const double clampedWetDomain = std::clamp(query.wetDomainWeight, 0.0, 1.0);
-        const DualScalar heightAboveWater{query.preElevationMeters - query.waterSurfaceElevationMeters,
-                                          query.preGradientEastNorth};
-        const DualScalar subaerial = clampedWetDomain > 0.0
-                                         ? (1.0 - clampedWetDomain * (1.0 - smoothStep(0.0, 12.0, heightAboveWater)))
-                                         : DualScalar{1.0, {0.0, 0.0}};
-        const DualScalar coarse = sampleQuinticNoise(worldPoint, constants::moraineCoarseInverseWavelengthMeters,
-                                                     seed ^ constants::moraineCoarseSeedSalt);
-        const DualScalar fine = sampleQuinticNoise(worldPoint, constants::moraineFineInverseWavelengthMeters,
-                                                   seed ^ constants::moraineFineSeedSalt);
-        const double amplitude =
-            constants::moraineBaseHalfAmplitudeMeters +
-            constants::moraineAdditionalHalfAmplitudeMeters * smoothStep(20.0, 240.0, glacialDepthMeters);
-        totalDelta = totalDelta + (moraineGate * amplitude) * subaerial * (0.68 * coarse + 0.32 * fine);
-        moraineWeightOut = std::clamp(moraineGate * subaerial.value, 0.0, 1.0);
     }
     return totalDelta;
 }

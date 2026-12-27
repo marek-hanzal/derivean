@@ -1,5 +1,6 @@
 #include "surface-relief/fn/EvaluateMultiscaleLandformRelief.hpp"
 
+#include "regional-landscape/service/RegionalLandscapeCache.hpp"
 #include "surface-relief/fn/EvaluateVegetatedHillslopeRelief.hpp"
 #include "surface-relief/fn/InternalMultiscaleStageQueries.hpp"
 
@@ -25,6 +26,29 @@ MultiscaleLandformEvaluation evaluateActiveMultiscaleLandformRelief(const Multis
     const double macroElevationMeters = elevationMetersInOut;
     const glm::dvec2 macroGradientEastNorth{processSample.topographicGradientEast,
                                             processSample.topographicGradientNorth};
+
+    // Single Source of Truth on full planetary snapshots: query the deterministic Regional Physical Landscape Solver
+    // (tectonics, volcanism, FastScape drainage/canyons, glacial troughs, alluvial flats, Roering hillslopes/talus)
+    // and apply only physical Stage 3 coastal & aeolian surficial laws on top.
+    if (inputs.processFields->regionalLandscapeCache && inputs.processFields->regionalLandscapeCache->isValid()) {
+        const regionalLandscape::RegionalLandscapeSample regional =
+            inputs.processFields->regionalLandscapeCache->sample(
+                inputs.surfaceDirectionUnit, regionalLandscape::RegionalLandscapeQueryContext{
+                                                 .processFields = inputs.processFields,
+                                                 .hydrosphere = inputs.hydrosphere,
+                                                 .cellPlasticDamages = inputs.cellPlasticDamages,
+                                                 .cellLiquidMassFractions = inputs.cellLiquidMassFractions,
+                                                 .hasAuthoritativeSurfaceWater = inputs.hasAuthoritativeSurfaceWater,
+                                                 .filterWidthMeters = inputs.filterWidthMeters,
+                                             });
+        if (!regional.applied && inputs.filterWidthMeters >= 7'500.0) {
+            return {};
+        }
+        return detail::evaluateRegionalAndSurficialLandformRelief(inputs, base, regional, macroElevationMeters,
+                                                                  macroGradientEastNorth, liquidMassFraction,
+                                                                  elevationMetersInOut);
+    }
+
     const double elevationAboveWaterMeters =
         base.hasNearbyWater ? (macroElevationMeters - base.waterSurfaceElevationMeters) : 1.0e6;
     const double referenceBaseElevationMeters = std::isfinite(inputs.processFields->referenceBaseElevationMeters)

@@ -8,6 +8,7 @@
 #include "column-tectonics/fn/EvaluateColumnDeformationField.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "regional-landscape/service/RegionalLandscapeCache.hpp"
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/EvaluateGeologicalSurfaceOptics.hpp"
@@ -86,6 +87,7 @@ void populateSurfaceProcessReliefFields(
     processFields.aeolian = simulation::columnAeolian::evaluateColumnAeolianTransport(
         *columns, processFields.surfaceWind, processFields.drainage, elapsedSeconds, workQueue);
     processFields.oceanCirculation.reset();
+    processFields.regionalLandscapeCache.reset();
     if (hasAtmosphere && anySurfaceWater) {
         auto oceanCirculation = std::make_shared<simulation::columnClimate::PlanetaryOceanCirculationField>(
             simulation::columnClimate::evaluatePlanetaryOceanCirculation(*columns, sharedSurfaceWindField, workQueue));
@@ -94,13 +96,10 @@ void populateSurfaceProcessReliefFields(
         }
     }
 
-    bool anyPrecipitation = false;
-    for (const float precipitation : processFields.drainage.grossPrecipitationMetersPerSecond) {
-        if (precipitation > 1.0e-12f) {
-            anyPrecipitation = true;
-            break;
-        }
-    }
+    const bool anyPrecipitation =
+        std::ranges::any_of(processFields.drainage.grossPrecipitationMetersPerSecond, [](float precipitation) noexcept {
+            return precipitation > 1.0e-12f;
+        });
     const bool hasSurfaceHydrosphere = anySurfaceWater || anyPrecipitation;
 
     bool anySolidNonAbyssalColumn = false;
@@ -232,6 +231,16 @@ void populateSurfaceProcessReliefFields(
                     sanitizeSurfaceOpticalProperties(cellOptical, static_cast<float>(temperatureKelvin));
             }
         });
+
+    if (processFields.hasActiveMultiscaleLandforms && snapshot.sample && snapshot.sample->columns && columns->grid) {
+        processFields.regionalLandscapeCache = std::make_shared<regionalLandscape::RegionalLandscapeCache>(
+            regionalLandscape::RegionalLandscapeCacheConfiguration{
+                .grid = columns->grid,
+                .sourceColumns = snapshot.sample->columns,
+                .planetRadiusMeters = relief.referenceRadiusMeters,
+                .planetSeed = relief.planetSeed,
+            });
+    }
 }
 
 } // namespace derivean::engine::surfaceExplorer

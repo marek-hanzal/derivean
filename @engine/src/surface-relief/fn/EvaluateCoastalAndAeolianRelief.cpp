@@ -8,10 +8,6 @@ namespace {
 
 using namespace detail::coastalAeolian;
 
-[[nodiscard]] glm::dvec3 warpDiagonal(double first, double second) noexcept {
-    return glm::dvec3{first, second, 0.7071067811865475 * (first - second)} * planformWarpMeters;
-}
-
 void accumulateCoastalGeomorphology(const CoastalAndAeolianReliefQuery& query, const SphericalTangentFrame& frame,
                                     const glm::dvec3& worldMeters, std::uint64_t seed, double solidCrustWeight,
                                     TangentJet elevationJet, CoastalAndAeolianLandformSample& sample) noexcept {
@@ -21,27 +17,10 @@ void accumulateCoastalGeomorphology(const CoastalAndAeolianReliefQuery& query, c
     const double macroCoastalSlope = std::isfinite(process.macroSlopeMagnitude)
                                          ? std::max(0.0, static_cast<double>(process.macroSlopeMagnitude))
                                          : 0.0;
-    const double coarseScale = planformCoarseWavelengthMeters;
-    const auto warpCell = buildQuinticLatticeCell(worldMeters, coarseScale);
-    const auto warpHashes = hashLatticeCubeCorners(warpCell, seed ^ planformWarpFirstSalt);
-    const auto firstWarp = evaluateQuinticNoiseFromHashes(warpCell, warpHashes, 0U, 1.0 / coarseScale),
-               secondWarp = evaluateQuinticNoiseFromHashes(warpCell, warpHashes, 8U, 1.0 / coarseScale);
-    const glm::dvec3 warped = worldMeters + warpDiagonal(firstWarp.value, secondWarp.value);
-    const glm::dvec3 eastAxis = frame.eastUnit + warpDiagonal(glm::dot(firstWarp.gradient, frame.eastUnit),
-                                                              glm::dot(secondWarp.gradient, frame.eastUnit));
-    const glm::dvec3 northAxis = frame.northUnit + warpDiagonal(glm::dot(firstWarp.gradient, frame.northUnit),
-                                                                glm::dot(secondWarp.gradient, frame.northUnit));
-    const auto coarse = sampleProjectedNoise(warped, coarseScale, seed ^ planformCoarseSalt, eastAxis, northAxis),
-               medium = sampleProjectedNoise(warped, planformMediumWavelengthMeters, seed ^ planformMediumSalt,
-                                             eastAxis, northAxis),
-               fine = sampleProjectedNoise(warped, planformFineWavelengthMeters, seed ^ planformFineSalt, eastAxis,
-                                           northAxis);
-    const double amplitude = (planformBaseAmplitudeMeters +
-                              planformSteepBonusMeters * quinticStep(planformSlopeBonusRamp, macroCoastalSlope)) *
-                             1.85;
-    const auto planformDelta =
-        quinticBand(planformElevationBand, elevationJet) * amplitude * (coarse * 0.56 + medium * 0.30 + fine * 0.14);
-    const auto organic = elevationJet + planformDelta;
+    // Zero isotropic coastal planform Perlin noise: shoreline planform comes strictly from drowned physical valleys
+    // and ridges produced by the Regional Physical Landscape Solver.
+    const TangentJet planformDelta{0.0, {0.0, 0.0}};
+    const TangentJet organic = elevationJet + planformDelta;
     const double waveHeight = std::max(0.0, query.significantWaveHeightMeters),
                  damage = clampUnit(process.brittleDamage);
     const double cliffBias = cliffWaveWeight * quinticStep(cliffWaveEnergyRamp, waveHeight) +
@@ -51,14 +30,13 @@ void accumulateCoastalGeomorphology(const CoastalAndAeolianReliefQuery& query, c
     const double cliffForcingContext = std::clamp(quinticStep(cliffForcingWaveRamp, waveHeight) +
                                                       quinticStep(cliffForcingSlopeRamp, macroCoastalSlope),
                                                   0.0, 1.0);
-    const auto cliffRatio = quinticRamp({0.0, 1.0}, TangentJet{cliffBias} + (coarse * 0.65 + medium * 0.35) *
-                                                                                (1.85 * cliffHeadlandWeight)) *
-                            cliffForcingContext;
+    const TangentJet cliffRatio{quinticStep({0.0, 1.0}, cliffBias) * cliffForcingContext, {0.0, 0.0}};
     // Sunamura (1992) wave-cut shore platform, horizontally shifted headland buttresses/clefts, and cliff strata
     // ledges.
     const auto cliffCragGate = quinticRamp(seaCliffCragGateRamp, cliffRatio);
     const auto cliffPlanformBand = quinticBand(seaCliffPlanformContourBand, organic);
     TangentJet headlandPlanformOffset{};
+    TangentJet cliffFaceCrag{};
     if (cliffRatio.value > seaCliffCragGateRamp.lowerEdge && cliffPlanformBand.value > 0.0) {
         const auto buttress =
             evaluateAngularCliffCrease(worldMeters, seaCliffButtressWavelengthMeters, seed ^ seaCliffButtressSalt,
@@ -69,6 +47,7 @@ void accumulateCoastalGeomorphology(const CoastalAndAeolianReliefQuery& query, c
         headlandPlanformOffset =
             cliffCragGate * cliffPlanformBand *
             (buttress * seaCliffButtressAmplitudeMeters + fracture * seaCliffFractureAmplitudeMeters);
+        cliffFaceCrag = cliffCragGate * (buttress * 0.65 + fracture * 0.35);
     }
     const auto cliffOrganic = organic + headlandPlanformOffset;
     const auto platformMask = quinticBand(shorePlatformElevationBand, cliffOrganic),
@@ -79,7 +58,7 @@ void accumulateCoastalGeomorphology(const CoastalAndAeolianReliefQuery& query, c
     const auto cliffWallRise = cliffWallMask * (seaCliffBaseHeightMeters + seaCliffWaveBonusMeters * waveScale);
     TangentJet cliffStrataLedges{};
     if (cliffRatio.value > seaCliffCragGateRamp.lowerEdge && cliffWallRiseMask.value > 0.0) {
-        const auto bedElevation = organic + cliffWallRise + coarse * seaCliffStrataDipMeters;
+        const auto bedElevation = organic + cliffWallRise;
         const auto majorLedge =
             evaluateSineJet(bedElevation * seaCliffMajorStrataRadiansPerMeter) * seaCliffMajorStrataAmplitudeMeters;
         const auto minorLedge =
@@ -88,7 +67,7 @@ void accumulateCoastalGeomorphology(const CoastalAndAeolianReliefQuery& query, c
     }
     const auto rockyDelta =
         platformMask * (TangentJet{shorePlatformDatumMeters} + organic * -1.0) * shorePlatformFlattenStrength +
-        cliffWallRise + cliffFace * seaCliffCragAmplitudeMeters * fine + cliffStrataLedges;
+        cliffWallRise + cliffFace * cliffFaceCrag * seaCliffCragAmplitudeMeters + cliffStrataLedges;
     // Dean (1991) concave-up sandy shoreface h(x) = -A * x^(2/3) and gentle sandy beach berm.
     TangentJet shelfDelta{};
     if (const double depth = -organic.value; depth > 0.0 && depth < deanShelfDepthBand.upperEnd) {
@@ -103,8 +82,7 @@ void accumulateCoastalGeomorphology(const CoastalAndAeolianReliefQuery& query, c
     }
     const double berm =
         beachBermBaseHeightMeters + beachBermWaveBonusMeters * quinticStep(beachBermWaveBonusRamp, waveHeight);
-    const auto sandyDelta =
-        shelfDelta + quinticBand(beachBermElevationBand, organic) * (TangentJet{berm} + fine * beachBermForeduneMeters);
+    const auto sandyDelta = shelfDelta + quinticBand(beachBermElevationBand, organic) * TangentJet{berm};
     const auto coastal = littoral * (planformDelta + sandyDelta + cliffRatio * (rockyDelta + sandyDelta * -1.0));
     const double mask = littoral.value, cliff = cliffRatio.value,
                  sandMask = quinticBand(beachSandMaskElevationBand, organic).value;

@@ -88,6 +88,7 @@ constexpr std::uint32_t bakeRowsPerStrip = globeTileTotalTexelsPerSide / bakeStr
                 .surfaceTemperatureKelvin = skinTemperatureKelvin,
                 .cachedProcessCorners = &cachedProcessCorners,
                 .cellDirections = std::span<const core::Vector3Double>(surfaceGrid.cellDirections),
+                .filterWidthMeters = texelSpacingMeters,
             },
             elevationMeters, &resolvedProcessSample, &hasResolvedProcessSample);
         engine::surfaceExplorer::applyGeologicalSurfaceOpticsOverlay(

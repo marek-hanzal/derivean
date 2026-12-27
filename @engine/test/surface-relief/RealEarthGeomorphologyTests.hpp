@@ -453,15 +453,15 @@ template <typename Evaluator>
         }
     }
 
-    // 3. Deglaciated hummocky moraine plain.
+    // 3. Deglaciated gentle inland plain: isotropic Quintic hummocky moraine Perlin noise is purged (exact 0.0 m).
     surfaceExplorer::GlacialAndVolcanicReliefQuery moraineQuery{};
     moraineQuery.planetRadiusMeters = earthRadiusMeters;
     moraineQuery.planetSeed = 11223ULL;
     moraineQuery.preElevationMeters = 180.0;
     moraineQuery.macroBaseElevationMeters = 180.0;
     moraineQuery.waterSurfaceElevationMeters = 0.0;
-    moraineQuery.wetWeightSum = 0.50;
-    moraineQuery.wetDomainWeight = 1.0;
+    moraineQuery.wetWeightSum = 0.0;
+    moraineQuery.wetDomainWeight = 0.0;
     moraineQuery.surfaceTemperatureKelvin = 282.0;
     moraineQuery.processSample.glacialErosionDepthMeters = 120.0f;
     moraineQuery.processSample.equilibriumGlacierFraction = 0.0f;
@@ -688,13 +688,13 @@ template <typename Evaluator>
         earlyOutNanoseconds);
 
     if (!(minimumCirqueDelta < -60.0) || !(minimumHighPeakDelta >= -1.0e-6) || !(maximumHornDelta > 40.0) ||
-        !(maximumCirqueWallWeight > 0.40f) || !(minimumFjordElevation < -100.0) ||
-        !(maximumMoraineDelta - minimumMoraineDelta > 6.0) || !(maximumMoraineWeight > 0.50f) ||
-        !(shieldActiveCoarseSamples > 0) || !(shieldOccupiedFraction < 0.30) || !(maximumShieldDelta > 150.0) ||
-        !(maximumShieldConeWeight > 0.40f) || !(maximumShieldCalderaWeight > 0.40f) ||
-        !(stratovolcanoActiveCoarseSamples > 0) || !(stratovolcanoOccupiedFraction < 0.25) ||
-        !(maximumStratovolcanoDelta > 350.0) || !(maximumStratovolcanoConeWeight > 0.50f) ||
-        !(maximumStratovolcanoSlope > 0.30) || !(maximumRingFlankDelta > minimumRingFlankDelta * 1.25) ||
+        !(maximumCirqueWallWeight > 0.40f) || !(minimumFjordElevation < -100.0) || minimumMoraineDelta != 0.0 ||
+        maximumMoraineDelta != 0.0 || maximumMoraineWeight != 0.0f || !(shieldActiveCoarseSamples > 0) ||
+        !(shieldOccupiedFraction < 0.30) || !(maximumShieldDelta > 150.0) || !(maximumShieldConeWeight > 0.40f) ||
+        !(maximumShieldCalderaWeight > 0.40f) || !(stratovolcanoActiveCoarseSamples > 0) ||
+        !(stratovolcanoOccupiedFraction < 0.25) || !(maximumStratovolcanoDelta > 350.0) ||
+        !(maximumStratovolcanoConeWeight > 0.50f) || !(maximumStratovolcanoSlope > 0.30) ||
+        !(maximumRingFlankDelta > minimumRingFlankDelta * 1.25) ||
         !(maximumRingFlankDelta - minimumRingFlankDelta > 80.0) || earlyOutApplied || earlyOutChecksum != 0.0 ||
         (!isRealEarthSanitizerBuild() && !(earlyOutNanoseconds < 10.0))) {
         std::fprintf(stderr, "[FAIL] RealEarthGeomorphologyTests: glacial/volcanic morphology or early-out failed\n");

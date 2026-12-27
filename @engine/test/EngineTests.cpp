@@ -8,6 +8,7 @@
 #include "planet-view/CausalAttributionAndReliefSharingTests.hpp"
 #include "planet-view/PlanetViewZoomAndMarkerTests.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "regional-landscape/RegionalLandscapeTests.hpp"
 #include "surface-explorer/SurfaceAimTeleportTests.hpp"
 #include "surface-relief/MovementAndChartHysteresisTests.hpp"
 #include "surface-relief/ShorelineSwashOverlayTests.hpp"
@@ -227,15 +228,19 @@ int main(int argumentCount, char** argumentValues) {
         !shouldRunSuite("causalAttribution") || derivean::engine::test::checkCausalAttributionAndReliefSharing();
     const bool volumetricTerrain =
         !shouldRunSuite("volumetricTerrain") || derivean::engine::test::checkSurfaceVolumetricTerrain();
+    const bool regionalLandscape =
+        !shouldRunSuite("regionalLandscape") || derivean::engine::test::runRegionalLandscapeTests();
     std::printf("Engine tests | camera=%s jolt=%s queue=%s planet=%s unifiedRelief=%s shorelineSwash=%s poi=%s "
-                "dualContouring=%s movement=%s surfaceAimTeleport=%s causalAttribution=%s volumetricTerrain=%s\n",
+                "dualContouring=%s movement=%s surfaceAimTeleport=%s causalAttribution=%s volumetricTerrain=%s "
+                "regionalLandscape=%s\n",
                 camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
                 planetEngine ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL", shorelineSwash ? "PASS" : "FAIL",
                 pointsOfInterest ? "PASS" : "FAIL", dualContouring ? "PASS" : "FAIL", movement ? "PASS" : "FAIL",
                 surfaceAimTeleport ? "PASS" : "FAIL", causalAttribution ? "PASS" : "FAIL",
-                volumetricTerrain ? "PASS" : "FAIL");
+                volumetricTerrain ? "PASS" : "FAIL", regionalLandscape ? "PASS" : "FAIL");
     return (camera && registration && queue && planetEngine && unifiedRelief && shorelineSwash && pointsOfInterest &&
-            dualContouring && movement && surfaceAimTeleport && causalAttribution && volumetricTerrain)
+            dualContouring && movement && surfaceAimTeleport && causalAttribution && volumetricTerrain &&
+            regionalLandscape)
                ? 0
                : 1;
 }
