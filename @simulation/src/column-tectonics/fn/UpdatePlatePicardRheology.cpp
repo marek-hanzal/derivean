@@ -61,6 +61,7 @@ PlatePicardEdgeUpdateSummary evaluateAndUpdatePlatePicardRheology(
                 workspace.chunkMaximumTensileStress[chunkIndex] = localMaximumTensileStress;
                 workspace.chunkShiftedEdgeCount[chunkIndex] = 0U;
                 workspace.chunkTopologyShiftedEdgeCount[chunkIndex] = 0U;
+                workspace.chunkStabilizationWeightsChanged[chunkIndex] = 0U;
                 return;
             }
 
@@ -75,6 +76,7 @@ PlatePicardEdgeUpdateSummary evaluateAndUpdatePlatePicardRheology(
             double localMaximumLogChange = 0.0;
             std::uint32_t localShiftedEdgeCount = 0U;
             std::uint32_t localTopologyShiftedEdgeCount = 0U;
+            std::uint8_t localStabilizationWeightsChanged = 0U;
 
             for (std::size_t tileBegin = beginEdge; tileBegin < endEdge; tileBegin += tileCapacity) {
                 const std::size_t tileEnd = std::min(tileBegin + tileCapacity, endEdge);
@@ -166,6 +168,9 @@ PlatePicardEdgeUpdateSummary evaluateAndUpdatePlatePicardRheology(
                     const bool stabilizationWeightChanged = updateEdgeStabilizationWeights(
                         staticEdge, edgeState, entry.edgeConvergenceMetersPerSecond, entry.normalStrainRatePerSecond,
                         entry.strainRatePerSecond, stabilizationRelaxation);
+                    if (stabilizationWeightChanged) {
+                        localStabilizationWeightsChanged = 1U;
+                    }
                     if (nextLogViscosity != currentLogViscosity) {
                         edgeState.logEffectiveViscosity = nextLogViscosity;
                         if (nextLogViscosity == staticEdge.logDamagedViscosity ||
@@ -216,6 +221,7 @@ PlatePicardEdgeUpdateSummary evaluateAndUpdatePlatePicardRheology(
             workspace.chunkMaximumTensileStress[chunkIndex] = 0.0;
             workspace.chunkShiftedEdgeCount[chunkIndex] = localShiftedEdgeCount;
             workspace.chunkTopologyShiftedEdgeCount[chunkIndex] = localTopologyShiftedEdgeCount;
+            workspace.chunkStabilizationWeightsChanged[chunkIndex] = localStabilizationWeightsChanged;
         });
 
     PlatePicardEdgeUpdateSummary summary{};
@@ -224,6 +230,9 @@ PlatePicardEdgeUpdateSummary evaluateAndUpdatePlatePicardRheology(
             std::max(summary.globalMaximumLogChange, workspace.chunkMaximumLogViscosityChange[chunkIndex]);
         summary.shiftedEdgeCount += workspace.chunkShiftedEdgeCount[chunkIndex];
         summary.topologyShiftedEdgeCount += workspace.chunkTopologyShiftedEdgeCount[chunkIndex];
+        if (workspace.chunkStabilizationWeightsChanged[chunkIndex] != 0U) {
+            summary.stabilizationWeightsChanged = true;
+        }
     }
     if (isFinalPicardPass) {
         for (const double value : workspace.chunkMaximumTensileStress) {

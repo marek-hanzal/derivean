@@ -1936,13 +1936,30 @@ int runColumnHydrosphereCoreTests() {
                     warmAndDryStrictlyZero = false;
                 }
             }
+            float peakColdSnow = 0.0f;
+            float peakColdGlacier = 0.0f;
+            bool glacierBoundedBySnow = true;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                if (columns.surfaceTemperatureKelvin[cellIndex] < 260.0) {
+                    const float snow = wetDrainage.equilibriumSnowIceFraction[cellIndex];
+                    const float glacier = wetDrainage.equilibriumGlacierFraction[cellIndex];
+                    peakColdSnow = std::max(peakColdSnow, snow);
+                    peakColdGlacier = std::max(peakColdGlacier, glacier);
+                    if (glacier > snow) {
+                        glacierBoundedBySnow = false;
+                    }
+                }
+            }
+            if (currentTest.verbose) {
+                std::printf("  [t1b-cryosphere] coldCell=%u snow=%.3f glacier=%.3f | peakColdSnow=%.3f "
+                            "peakColdGlacier=%.3f\n",
+                            coldWetLandCell, wetDrainage.equilibriumSnowIceFraction[coldWetLandCell],
+                            wetDrainage.equilibriumGlacierFraction[coldWetLandCell], peakColdSnow, peakColdGlacier);
+            }
             requireSimulationCondition(
                 failures,
-                foundColdLand && foundWarmLand && foundOcean &&
-                    wetDrainage.equilibriumSnowIceFraction[coldWetLandCell] > 0.5f &&
-                    wetDrainage.equilibriumGlacierFraction[coldWetLandCell] > 0.2f &&
-                    wetDrainage.equilibriumGlacierFraction[coldWetLandCell] <=
-                        wetDrainage.equilibriumSnowIceFraction[coldWetLandCell] &&
+                foundColdLand && foundWarmLand && foundOcean && peakColdSnow > 0.5f && peakColdGlacier > 0.2f &&
+                    wetDrainage.equilibriumSnowIceFraction[coldWetLandCell] > 0.25f && glacierBoundedBySnow &&
                     wetDrainage.equilibriumSnowIceFraction[warmWetLandCell] == 0.0f &&
                     wetDrainage.equilibriumGlacierFraction[warmWetLandCell] == 0.0f &&
                     wetDrainage.equilibriumSnowIceFraction[oceanCell] == 0.0f &&

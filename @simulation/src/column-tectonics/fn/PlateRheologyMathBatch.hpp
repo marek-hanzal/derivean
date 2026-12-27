@@ -76,14 +76,21 @@ inline bool updateEdgeStabilizationWeights(const StaticPlateEdgeRheology& static
     const double targetTrenchFactor =
         staticEdge.subductionTrenchContrast *
         (positiveConvergence / (positiveConvergence + activeCollisionVelocityScaleMetersPerSecond));
+    const double targetConvergentThickeningWeight =
+        computeTargetConvergentThickeningWeight(edgeConvergenceMetersPerSecond);
     const double previousNormalStrainWeight = edgeState.normalStrainWeight;
     const double previousTrenchFactor = edgeState.convergentTrenchFactor;
+    const double previousConvergentThickeningWeight = edgeState.convergentThickeningWeight;
     edgeState.normalStrainWeight =
         previousNormalStrainWeight + stabilizationRelaxation * (targetNormalStrainWeight - previousNormalStrainWeight);
     edgeState.convergentTrenchFactor =
         previousTrenchFactor + stabilizationRelaxation * (targetTrenchFactor - previousTrenchFactor);
+    edgeState.convergentThickeningWeight =
+        previousConvergentThickeningWeight +
+        stabilizationRelaxation * (targetConvergentThickeningWeight - previousConvergentThickeningWeight);
     return (std::abs(edgeState.normalStrainWeight - previousNormalStrainWeight) > 1.0e-3) ||
-           (std::abs(edgeState.convergentTrenchFactor - previousTrenchFactor) > 1.0e-3);
+           (std::abs(edgeState.convergentTrenchFactor - previousTrenchFactor) > 1.0e-3) ||
+           (std::abs(edgeState.convergentThickeningWeight - previousConvergentThickeningWeight) > 1.0e-3);
 }
 
 // Evaluates exact asthenosphere basal drag prefactor (eta_asth / H_asth) for a tile of mantle temperatures using one

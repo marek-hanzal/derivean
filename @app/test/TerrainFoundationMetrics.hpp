@@ -75,6 +75,15 @@ namespace derivean::application::test {
                                       ? static_cast<double>(cells.hydrosphere.cellWaterDepthMeters[cellIndex])
                                       : 0.0;
         const double relativeElevation = columns->elevationMeters[cellIndex] - seaLevelMeters;
+        const double absoluteCellLatitude = std::abs(
+            simulation::sphere::computeGeographicCoordinatesDegrees(grid.cellDirections[cellIndex]).latitudeDegrees);
+        if (absoluteCellLatitude >= 35.0 &&
+            columns->surfaceTemperatureKelvin[cellIndex] > metrics.midLatitudePeakTemperatureKelvin) {
+            metrics.midLatitudePeakTemperatureKelvin = columns->surfaceTemperatureKelvin[cellIndex];
+            metrics.midLatitudePeakCrustTemperatureKelvin = columns->crustTemperatureKelvin[cellIndex];
+            metrics.midLatitudePeakBasaltMeters = columns->basaltThicknessMeters[cellIndex];
+            metrics.midLatitudePeakElevationMeters = relativeElevation;
+        }
         const bool dry = waterDepth <= 0.05 && (!cells.hasAuthoritativeSurfaceWater || relativeElevation >= -0.5);
         isDryLand[cellIndex] = dry ? 1U : 0U;
         const double maficMeters = columns->maficVolcanicEdificeThicknessMeters[cellIndex];

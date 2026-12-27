@@ -5,6 +5,7 @@
 #include "column-climate/fn/BuildSparseVoronoiMultigrid.hpp"
 #include "column-climate/fn/SolveSparseVoronoiLinearSystem.hpp"
 #include "column-climate/fn/SparseVoronoiSolverPrimitives.hpp"
+#include "column-climate/fn/TopographicBarrierHelpers.hpp"
 #include "column-climate/fn/VoronoiDualEdgeTopology.hpp"
 #include "column-climate/schema/SparseVoronoiLinearSystem.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
@@ -128,10 +129,14 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
                         continue;
                     }
                     const auto& dualEdge = dualTopology->edges[edgeIndex];
+                    const double barrierAttenuation = detail::evaluateMoistureTopographicBarrierAttenuation(
+                        prepared.airSurfaceElevationMeters[edge.firstCellIndex],
+                        prepared.airSurfaceElevationMeters[edge.secondCellIndex], prepared.seaLevelReferenceMeters,
+                        isotropicControl);
                     const double edgeDiffusivitySquareMetersPerSecond =
                         isotropicControl ? effectiveMoistureDiffusivitySquareMetersPerSecond
                                          : (atmosphericMoistureDiffusivitySquareMetersPerSecond *
-                                            dualEdge.baroclinicEdgeDiffusivityScale);
+                                            dualEdge.baroclinicEdgeDiffusivityScale * barrierAttenuation);
                     const double diffusiveConductance =
                         edgeDiffusivitySquareMetersPerSecond * dualEdge.edgeLengthOverCenterDistance;
                     const double edgeLengthMeters = edge.edgeArcRadians * planetRadiusMeters;
@@ -161,27 +166,24 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
             }
             const float candidate = warmStartData[cellIndex];
             if (std::isfinite(candidate) && candidate > 0.0F) {
-                const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 0.0);
-                world::accumulate(warmStartNetSinkSum,
-                                  area * prepared.netRainoutRatePerSecond[cellIndex] * static_cast<double>(candidate));
+                world::accumulate(warmStartNetSinkSum, std::max(grid.cellAreasSquareMeters[cellIndex], 0.0) *
+                                                           prepared.netRainoutRatePerSecond[cellIndex] *
+                                                           static_cast<double>(candidate));
             }
         }
         const double warmStartNetSink = world::combined(warmStartNetSinkSum);
-        if (warmStartNetSink > 0.0 && std::isfinite(warmStartNetSink)) {
-            const double scaleFactor = totalEvaporationMassFlux / warmStartNetSink;
-            if (std::isfinite(scaleFactor) && scaleFactor > 0.0) {
-                for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-                    if (!useFullMask && subBoilingMask[cellIndex] == 0U) {
-                        continue;
-                    }
-                    const float candidate = warmStartData[cellIndex];
-                    if (std::isfinite(candidate) && candidate > 0.0F) {
-                        result.columnPrecipitableWaterKilogramsPerSquareMeter[cellIndex] =
-                            static_cast<double>(candidate) * scaleFactor;
-                    }
+        const double scaleFactor = (warmStartNetSink > 0.0 && std::isfinite(warmStartNetSink))
+                                       ? (totalEvaporationMassFlux / warmStartNetSink)
+                                       : 0.0;
+        if (std::isfinite(scaleFactor) && scaleFactor > 0.0) {
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const float candidate = warmStartData[cellIndex];
+                if ((useFullMask || subBoilingMask[cellIndex] != 0U) && std::isfinite(candidate) && candidate > 0.0F) {
+                    result.columnPrecipitableWaterKilogramsPerSquareMeter[cellIndex] =
+                        static_cast<double>(candidate) * scaleFactor;
                 }
-                hasMoistureWarmStart = true;
             }
+            hasMoistureWarmStart = true;
         }
     }
 

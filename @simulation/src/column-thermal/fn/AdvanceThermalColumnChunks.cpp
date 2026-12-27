@@ -77,8 +77,22 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
         const double temperatureRefreshThresholdKelvin = steamTransientRegime ? 2.0 : 0.5;
         const double relativeRefreshThreshold = steamTransientRegime ? 0.02 : 0.005;
         const double albedoRefreshThreshold = steamTransientRegime ? 0.008 : 0.002;
+        bool anyLocalSnowCoverShifted = false;
+        if (context.hasCachedLateralForcing && terrestrialSnowCoverFraction.size() == count &&
+            context.cachedLateralForcing.terrestrialSnowCoverFraction.size() == count) {
+            constexpr double localSnowRefreshThreshold = 0.12;
+            const double* cachedSnow = context.cachedLateralForcing.terrestrialSnowCoverFraction.data();
+            for (std::uint32_t cellIndex = 0U; cellIndex < count; ++cellIndex) {
+                if (std::abs(terrestrialSnowCoverFraction[cellIndex] - cachedSnow[cellIndex]) >=
+                    localSnowRefreshThreshold) {
+                    anyLocalSnowCoverShifted = true;
+                    break;
+                }
+            }
+        }
         const bool needsLateralRefresh =
-            !context.hasCachedLateralForcing || context.substepsSinceLateralForcingRefresh >= 10U ||
+            !context.hasCachedLateralForcing || anyLocalSnowCoverShifted ||
+            context.substepsSinceLateralForcingRefresh >= 10U ||
             std::abs(context.currentMeanSurfaceTemperatureKelvin - context.cachedLateralMeanTemperatureKelvin) >=
                 temperatureRefreshThresholdKelvin ||
             std::abs(substepGreenhouseBlanketing - context.cachedLateralGreenhouseFactor) >=
@@ -122,12 +136,12 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
         (activeLateralForcing != nullptr && activeLateralForcing->localGreenhouseFactor.size() == count)
             ? activeLateralForcing->localGreenhouseFactor.data()
             : nullptr;
+    // Pair cached lateral heat flux strictly with the snow-cover field used when solving it so a local snow-line flip
+    // between refreshes never mismatches absorbed solar flux against stale lateral convergence.
     const double* snowCoverData =
-        terrestrialSnowCoverFraction.size() == count
-            ? terrestrialSnowCoverFraction.data()
-            : ((activeLateralForcing != nullptr && activeLateralForcing->terrestrialSnowCoverFraction.size() == count)
-                   ? activeLateralForcing->terrestrialSnowCoverFraction.data()
-                   : nullptr);
+        (activeLateralForcing != nullptr && activeLateralForcing->terrestrialSnowCoverFraction.size() == count)
+            ? activeLateralForcing->terrestrialSnowCoverFraction.data()
+            : (terrestrialSnowCoverFraction.size() == count ? terrestrialSnowCoverFraction.data() : nullptr);
     const double* lateralHeatFluxData = nullptr;
     if (activeLateralForcing != nullptr && activeLateralForcing->lateralHeatFluxWattsPerSquareMeter.size() == count) {
         lateralHeatFluxData = activeLateralForcing->lateralHeatFluxWattsPerSquareMeter.data();

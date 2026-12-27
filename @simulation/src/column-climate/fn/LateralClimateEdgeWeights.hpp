@@ -4,6 +4,7 @@
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-climate/constant/ColumnClimateConstants.hpp"
 #include "column-climate/fn/LateralClimateSurfaceScan.hpp"
+#include "column-climate/fn/TopographicBarrierHelpers.hpp"
 #include "column-climate/fn/VoronoiDualEdgeTopology.hpp"
 #include "column-climate/schema/PlanetaryOceanCirculationField.hpp"
 #include "column-climate/schema/SparseVoronoiLinearSystem.hpp"
@@ -68,8 +69,9 @@ inline void prepareLateralClimateEdgeTransportWeightsInto(
         material::universalGasConstantJoulesPerMoleKelvin / columnAtmosphere::waterMolarMassKilogramsPerMole;
     const double molarMassRatio = columnAtmosphere::waterMolarMassKilogramsPerMole / meanMolarMass;
 
+    const bool uniformInsolationControl = columns.parameters.uniformInsolationControl;
     const bool atmosphericAdvectionActive =
-        atmosphereActive && !columns.parameters.uniformInsolationControl &&
+        atmosphereActive && !uniformInsolationControl &&
         surfaceWindField.surfaceAirDensityKilogramsPerCubicMeter > 0.0 &&
         surfaceWindField.atmosphericEdgeFluxCubicMetersPerSecond.size() == edgeCount;
     const double atmosphericAdvectiveHeatCapacity =
@@ -77,10 +79,9 @@ inline void prepareLateralClimateEdgeTransportWeightsInto(
             ? (surfaceWindField.surfaceAirDensityKilogramsPerCubicMeter * specificHeatAirJoulesPerKilogramKelvin *
                atmosphericBoundaryLayerThermalAdvectionFraction)
             : 0.0;
-
     const bool oceanActive = oceanCirculationField.hasActiveOceanCirculation &&
                              oceanCirculationField.activeOceanMask.size() == columns.columnCount();
-    const bool oceanAdvectionActive = oceanActive && !columns.parameters.uniformInsolationControl &&
+    const bool oceanAdvectionActive = oceanActive && !uniformInsolationControl &&
                                       oceanCirculationField.edgeVolumeFluxCubicMetersPerSecond.size() == edgeCount;
     constexpr double oceanVolumetricHeatCapacity =
         referenceSeawaterDensityKilogramsPerCubicMeter * seawaterSpecificHeatCapacityJoulesPerKilogramKelvin;
@@ -129,26 +130,30 @@ inline void prepareLateralClimateEdgeTransportWeightsInto(
                         }
                     }
                     weights.atmosphericDiffusionWattsPerKelvin[edgeIndex] =
-                        baseAtmosphericDiffusivityFactor * effectiveSpecificHeat * geometryFactor;
+                        baseAtmosphericDiffusivityFactor * effectiveSpecificHeat * geometryFactor *
+                        evaluateThermalEdgeDiffusionScale(
+                            dualTopology.edges[edgeIndex].baroclinicThermalEdgeDiffusivityScale,
+                            surfaceScan.surfaceBoundaryHeightMeters[firstIndex],
+                            surfaceScan.surfaceBoundaryHeightMeters[secondIndex], surfaceScan.seaLevelReferenceMeters,
+                            uniformInsolationControl);
                 }
-
                 if (atmosphericAdvectionActive) {
                     weights.atmosphericAdvectionWattsPerKelvin[edgeIndex] =
                         atmosphericAdvectiveHeatCapacity *
                         surfaceWindField.atmosphericEdgeFluxCubicMetersPerSecond[edgeIndex];
                 }
-
                 if (oceanActive && oceanCirculationField.activeOceanMask[firstIndex] != 0U &&
                     oceanCirculationField.activeOceanMask[secondIndex] != 0U) {
-                    const double effectiveDepthMeters = std::min(
-                        oceanThermoclineReferenceDepthMeters,
-                        std::min(surfaceScan.waterDepthMeters[firstIndex], surfaceScan.waterDepthMeters[secondIndex]));
-                    const double edgeIceCover = std::max(std::clamp(columns.surfaceIceFraction[firstIndex], 0.0, 1.0),
-                                                         std::clamp(columns.surfaceIceFraction[secondIndex], 0.0, 1.0));
-                    const double openOceanFraction = std::max(0.0, 1.0 - edgeIceCover);
+                    const double effectiveDepthMeters =
+                        std::min({oceanThermoclineReferenceDepthMeters, surfaceScan.waterDepthMeters[firstIndex],
+                                  surfaceScan.waterDepthMeters[secondIndex]});
+                    const double maximumIceFraction =
+                        std::max(std::clamp(columns.surfaceIceFraction[firstIndex], 0.0, 1.0),
+                                 std::clamp(columns.surfaceIceFraction[secondIndex], 0.0, 1.0));
                     weights.oceanDiffusionWattsPerKelvin[edgeIndex] =
                         oceanVolumetricHeatCapacity * effectiveDepthMeters *
-                        oceanEddyThermalDiffusivitySquareMetersPerSecond * openOceanFraction * geometryFactor;
+                        oceanEddyThermalDiffusivitySquareMetersPerSecond * std::max(0.0, 1.0 - maximumIceFraction) *
+                        geometryFactor;
                     if (oceanAdvectionActive) {
                         weights.oceanAdvectionWattsPerKelvin[edgeIndex] =
                             oceanVolumetricHeatCapacity * oceanThermoclineHeatTransportFraction *
@@ -216,13 +221,12 @@ inline void evaluateEdgeHeatFluxPair(const world::voronoiSphere::VoronoiSphereEd
 
     const double oceanDiffusion = weights.oceanDiffusionWattsPerKelvin[edgeIndex];
     const double oceanAdvection = weights.oceanAdvectionWattsPerKelvin[edgeIndex];
+    oceanFluxWattsOut = 0.0;
     if (oceanDiffusion != 0.0 || oceanAdvection != 0.0) {
         const double firstTemperature = std::max(cosmicBackground, firstPotential - lapseCooling[firstIndex]);
         const double secondTemperature = std::max(cosmicBackground, secondPotential - lapseCooling[secondIndex]);
-        const double oceanUpwind = (oceanAdvection >= 0.0) ? firstTemperature : secondTemperature;
-        oceanFluxWattsOut = oceanDiffusion * (firstTemperature - secondTemperature) + oceanAdvection * oceanUpwind;
-    } else {
-        oceanFluxWattsOut = 0.0;
+        oceanFluxWattsOut = oceanDiffusion * (firstTemperature - secondTemperature) +
+                            oceanAdvection * ((oceanAdvection >= 0.0) ? firstTemperature : secondTemperature);
     }
 }
 
@@ -232,10 +236,9 @@ inline void populateAllEdgeHeatFluxes(const world::voronoiSphere::VoronoiSphereG
                                       const std::vector<double>& elevationLapseCoolingKelvin,
                                       std::vector<double>& atmosphericEdgeFluxOut,
                                       std::vector<double>& oceanEdgeFluxOut, core::WorkQueue* workQueue) {
-    const std::size_t edgeCount = grid.edges.size();
-    const std::size_t edgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(edgeCount);
     planetColumns::dispatchDeterministicChunks(
-        edgeCount, edgeChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+        grid.edges.size(), planetColumns::chooseDeterministicEdgeChunkSize(grid.edges.size()), workQueue,
+        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t edgeIndex = beginIndex; edgeIndex < endIndex; ++edgeIndex) {
                 evaluateEdgeHeatFluxPair(grid.edges[edgeIndex], edgeWeights, edgeIndex,
                                          potentialTemperatureKelvin.data(), elevationLapseCoolingKelvin.data(),

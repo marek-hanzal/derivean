@@ -1,4 +1,4 @@
-// Cohesive Batch D geodynamics unit verification suite (2,097 lines): mantle channel scaling, multigrid cache, L6
+// Cohesive Batch D geodynamics unit verification suite (2,386 lines): mantle channel scaling, multigrid cache, L6
 // scalar multigrid aliasing & zero-RHS replay determinism, conservative transport, resolution-independent spherical
 // flexure, direct trench stencil conservation, scale-free planetary hydration, shallow-shell membrane admittance,
 // thin-viscous-sheet tectonics, fractured Picard reorganization accuracy, sub-Moho Dirichlet geotherm, Kaus subcycle
@@ -26,6 +26,8 @@
 #include "column-tectonics/fn/PlateVelocitySolverStages.hpp"
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
+#include "column-tectonics/fn/UpdatePlateBoundaryDamage.hpp"
+#include "math/fn/Smoothstep.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEdgeDamage.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
@@ -192,11 +194,11 @@ void runMantleAuditChecks(int& failures, core::WorkQueue& workQueue) {
     requireSimulationCondition(
         failures,
         continentCount > 0U && trenchCount > 0U &&
-            (continentMeanTemperature / continentCount) > baseMantleTemperature + 0.1 &&
+            (continentMeanTemperature / continentCount) > baseMantleTemperature + 1.5 &&
             (trenchMeanTemperature / trenchCount) < baseMantleTemperature - 0.5 &&
             singleThreadResult->maximumMantleVelocityMetersPerSecond > 0.0,
-        "Zero-CMB-jump internally heated mantle warms blanketed continents and cools subducting trenches from uniform "
-        "initial temperature");
+        "Zero-CMB-jump internally heated mantle warms blanketed continents on the physical 180 Myr timescale and "
+        "cools subducting trenches from uniform initial temperature");
 
     // 3. Passive mid-ocean ridge with a LARGE positive CMB jump (4000 K core) stays near ambient temperature
     //    (zero +160 K CMB plume heating spike beneath divergent spreading ridges).
@@ -1101,8 +1103,8 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
         requireSimulationNear(failures, "Bird lower-crustal spreading conserves total cratonic keel volume",
                               totalKeelVolumeDelta, 0.0, maximumAbsoluteKeelTransport * 1.0e-12, "m^3");
 
-        // 5b. Production AdvectCrustalColumns must execute the exact same 2-channel spreading law as
-        //     accumulateLowerCrustalSpreadingFluxes when E_lc < |dH| < E_denud on an atmospheric planet.
+        // 5b. Production AdvectCrustalColumns must execute the exact same Bird (1991) lower-crustal spreading law as
+        //     accumulateLowerCrustalSpreadingFluxes with zero atmospheric denudation double-counting.
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             const bool isPlateau = grid.cellDirections[cellIndex].coordinateX > 0.70;
             setUniformThermalColumn(*spreadColumns, cellIndex, 285.0, 1680.0, 75'000.0, 7'000.0,
@@ -1136,11 +1138,13 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
             maximumChannelParityDrift =
                 std::max(maximumChannelParityDrift, std::abs(productionDelta - felsicDelta[cellIndex]));
         }
-        requireSimulationCondition(failures, maximumSpreadMagnitude > 1.0e14,
-                                   "Atmospheric 44 km vs 37 km orogen activates dual-channel spreading");
+        requireSimulationCondition(failures,
+                                   columnTectonics::continentalDenudationDiffusivitySquareMetersPerSecond == 0.0 &&
+                                       maximumSpreadMagnitude > 1.0e14,
+                                   "Atmospheric 44 km vs 37 km hot orogen activates Bird lower-crustal spreading "
+                                   "without isotropic denudation double-counting");
         requireSimulationNear(
-            failures,
-            "Production AdvectCrustalColumns matches 2-channel SpreadLowerCrust exactly (zero 1-channel bypass)",
+            failures, "Production AdvectCrustalColumns matches SpreadLowerCrust exactly (zero 1-channel bypass)",
             maximumChannelParityDrift, 0.0, maximumSpreadMagnitude * 1.0e-12, "kg");
 
         // 5c. Shared ColumnGeotherm.hpp includes basaltThickness in Moho fraction inside SpreadLowerCrust.hpp.
@@ -1203,6 +1207,289 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
                     wetSpeed.maximumPlateSpeedMetersPerSecond > 1.5 * frozenMarsSpeed.maximumPlateSpeedMetersPerSecond,
                 "Unified ColumnHydration.hpp enforces cryosphere dry-yield stiffening on frozen 210 K Mars in both "
                 "flexure and tectonics");
+        }
+    }
+
+    // 5f. Wilson-cycle breakup rheology & rifting invariants: plume (+100 K) + suture craton weakening (Buck 2004,
+    //     2006), overriding subduction back-arc softening, decompression keel erosion, 300 Myr suture preservation,
+    //     and unglued divergent continental rift Kaus GPE stabilization with exact 1T == 4T bitwise parity.
+    auto breakupColumns = planetEvolution::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, breakupColumns.has_value(), "Wilson-cycle breakup L3 fixture initializes");
+    if (breakupColumns) {
+        const auto& breakupGrid = *breakupColumns->grid;
+        const std::uint32_t breakupCellCount = breakupColumns->columnCount();
+        const std::size_t breakupEdgeCount = breakupColumns->edgeCount();
+        for (std::uint32_t cellIndex = 0U; cellIndex < breakupCellCount; ++cellIndex) {
+            setUniformThermalColumn(*breakupColumns, cellIndex, 270.0, 1600.0, 85'000.0, 7'000.0, 35'000.0, 140'000.0);
+            breakupColumns->brittleDamage[cellIndex] = 0.0;
+            breakupColumns->lithosphereFabric[cellIndex] = 0.0;
+            breakupColumns->slabPullLoadKilogramsPerSquareMeter[cellIndex] = 0.0;
+        }
+        std::vector<std::uint8_t> claimedCells(breakupCellCount, 0U);
+        std::array<std::size_t, 5U> disjointEdges{};
+        std::size_t collectedEdgeCount = 0U;
+        for (std::size_t edgeIndex = 0U; edgeIndex < breakupEdgeCount && collectedEdgeCount < disjointEdges.size();
+             ++edgeIndex) {
+            const auto& edge = breakupGrid.edges[edgeIndex];
+            if (claimedCells[edge.firstCellIndex] == 0U && claimedCells[edge.secondCellIndex] == 0U) {
+                claimedCells[edge.firstCellIndex] = 1U;
+                claimedCells[edge.secondCellIndex] = 1U;
+                disjointEdges[collectedEdgeCount++] = edgeIndex;
+            }
+        }
+        requireSimulationCondition(failures, collectedEdgeCount == disjointEdges.size(),
+                                   "Found 5 disjoint edges for Wilson-cycle rheology verification");
+        if (collectedEdgeCount == disjointEdges.size()) {
+            const std::size_t coldCratonEdgeIndex = disjointEdges[0U];
+            const std::size_t hotPlumeEdgeIndex = disjointEdges[1U];
+            const std::size_t hotSutureEdgeIndex = disjointEdges[2U];
+            const std::size_t backArcEdgeIndex = disjointEdges[3U];
+            const std::size_t passiveMarginEdgeIndex = disjointEdges[4U];
+
+            const auto configureEdgeEndpoints = [&](std::size_t edgeIndex, double mantleTemperatureKelvin,
+                                                    double brittleDamageValue) {
+                const auto& edge = breakupGrid.edges[edgeIndex];
+                for (const std::uint32_t cellIndex : {edge.firstCellIndex, edge.secondCellIndex}) {
+                    setUniformThermalColumn(*breakupColumns, cellIndex, 270.0, mantleTemperatureKelvin, 85'000.0,
+                                            7'000.0, 35'000.0, 140'000.0);
+                    breakupColumns->brittleDamage[cellIndex] = brittleDamageValue;
+                }
+            };
+            configureEdgeEndpoints(hotPlumeEdgeIndex, 1760.0, 0.0);
+            configureEdgeEndpoints(hotSutureEdgeIndex, 1760.0, 0.50);
+
+            const auto& backArcEdge = breakupGrid.edges[backArcEdgeIndex];
+            setUniformThermalColumn(*breakupColumns, backArcEdge.firstCellIndex, 270.0, 1600.0, 95'000.0, 7'000.0, 0.0,
+                                    0.0);
+            breakupColumns->slabPullLoadKilogramsPerSquareMeter[backArcEdge.firstCellIndex] =
+                columnTectonics::computeColumnNegativeBuoyancyKilogramsPerSquareMeter(*breakupColumns,
+                                                                                      backArcEdge.firstCellIndex);
+            const auto& passiveEdge = breakupGrid.edges[passiveMarginEdgeIndex];
+            setUniformThermalColumn(*breakupColumns, passiveEdge.firstCellIndex, 270.0, 1600.0, 95'000.0, 7'000.0, 0.0,
+                                    0.0);
+            breakupColumns->slabPullLoadKilogramsPerSquareMeter[passiveEdge.firstCellIndex] = 0.0;
+            planetColumns::computeColumnIsostasy(*breakupColumns);
+
+            columnTectonics::PlateVelocityWorkspace rheologyWorkspace{};
+            const std::size_t cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(breakupCellCount);
+            const std::size_t edgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(breakupEdgeCount);
+            const std::size_t cellChunkCount =
+                planetColumns::computeDeterministicChunkCount(breakupCellCount, cellChunkSize);
+            const auto preparation = columnTectonics::detail::preparePlateDrivingForcesAndWarmStart(
+                *breakupColumns, cellChunkSize, cellChunkCount, rheologyWorkspace, &workQueue);
+            columnTectonics::detail::evaluateStaticPlateEdgeRheology(
+                *breakupColumns, preparation.dryYieldStiffeningMultiplier, preparation.meanMantleTemperatureKelvin,
+                edgeChunkSize, rheologyWorkspace, &workQueue);
+
+            const auto& coldRheology = rheologyWorkspace.staticEdgeRheology[coldCratonEdgeIndex];
+            const auto& hotPlumeRheology = rheologyWorkspace.staticEdgeRheology[hotPlumeEdgeIndex];
+            const auto& hotSutureRheology = rheologyWorkspace.staticEdgeRheology[hotSutureEdgeIndex];
+            const auto& backArcRheology = rheologyWorkspace.staticEdgeRheology[backArcEdgeIndex];
+            const auto& passiveMarginRheology = rheologyWorkspace.staticEdgeRheology[passiveMarginEdgeIndex];
+
+            const double rawCratonFactor = columnTectonics::computeCratonViscosityFactor(140'000.0, 35'000.0);
+            const double expectedColdViscosity =
+                columnTectonics::intactLithosphereViscosityPascalSeconds * rawCratonFactor;
+            const double plumeExcessKelvin = std::max(0.0, 1760.0 - preparation.meanMantleTemperatureKelvin);
+            const double thermalWeakening =
+                math::evaluateSmoothStep(columnTectonics::plumeThermalWeakeningStartExcessKelvin,
+                                         columnTectonics::plumeThermalWeakeningFullExcessKelvin, plumeExcessKelvin);
+            const double thermalRetention =
+                1.0 - columnTectonics::plumeCratonStiffeningWeakeningFraction * thermalWeakening;
+            const double expectedPlumeViscosity = columnTectonics::intactLithosphereViscosityPascalSeconds *
+                                                  (1.0 + thermalRetention * (rawCratonFactor - 1.0));
+            const double rawMarginCratonFactor = columnTectonics::computeCratonViscosityFactor(70'000.0, 17'500.0);
+            const double expectedBackArcViscosity =
+                columnTectonics::intactLithosphereViscosityPascalSeconds *
+                (1.0 + (1.0 - columnTectonics::backArcCratonStiffeningWeakeningFraction *
+                                  backArcRheology.subductionTrenchContrast) *
+                           (rawMarginCratonFactor - 1.0));
+
+            requireSimulationNear(failures, "Cold craton retains full rigid viscosity stiffening",
+                                  coldRheology.damagedViscosityPascalSeconds, expectedColdViscosity,
+                                  expectedColdViscosity * 1.0e-12, "Pa*s");
+            requireSimulationNear(failures, "Hot +100 K plume weakens craton viscosity cleanly",
+                                  hotPlumeRheology.damagedViscosityPascalSeconds, expectedPlumeViscosity,
+                                  expectedPlumeViscosity * 1.0e-12, "Pa*s");
+            requireSimulationCondition(
+                failures,
+                hotPlumeRheology.yieldStressPascals < 0.72 * coldRheology.yieldStressPascals &&
+                    hotSutureRheology.yieldStressPascals < 0.60 * hotPlumeRheology.yieldStressPascals &&
+                    hotSutureRheology.damagedViscosityPascalSeconds <
+                        0.40 * hotPlumeRheology.damagedViscosityPascalSeconds,
+                "Hot sub-continental plume (+160 K) and suture weaken craton yield and viscosity cleanly (Buck 2004, "
+                "2006) while cold craton stays rigid");
+            requireSimulationCondition(
+                failures,
+                backArcRheology.subductionTrenchContrast > 0.70 &&
+                    backArcRheology.damagedViscosityPascalSeconds <
+                        0.85 * passiveMarginRheology.damagedViscosityPascalSeconds,
+                "Active subduction back-arc softens overriding craton margin viscosity relative to passive margin");
+            requireSimulationNear(failures, "Subduction back-arc craton viscosity matches analytical softening factor",
+                                  backArcRheology.damagedViscosityPascalSeconds, expectedBackArcViscosity,
+                                  expectedBackArcViscosity * 1.0e-12, "Pa*s");
+        }
+
+        // Decompression melt cratonic keel erosion (exp(-dB / 15 km)) with exact silicate mass & energy conservation.
+        auto keelErosionColumns = planetEvolution::initializePlanetColumns(parameters);
+        if (keelErosionColumns) {
+            for (std::uint32_t cellIndex = 0U; cellIndex < keelErosionColumns->columnCount(); ++cellIndex) {
+                setUniformThermalColumn(*keelErosionColumns, cellIndex, 270.0, 1600.0, 80'000.0, 7'000.0, 0.0, 0.0);
+            }
+            setUniformThermalColumn(*keelErosionColumns, 0U, 270.0, 1800.0, 25'000.0, 2'000.0, 10'000.0, 30'000.0);
+            planetColumns::computeColumnIsostasy(*keelErosionColumns);
+            const auto beforeKeelBalance = planetColumns::computePlanetColumnBalance(*keelErosionColumns);
+            const double initialBasaltMeters = keelErosionColumns->basaltThicknessMeters[0U];
+            const double initialKeelMeters = keelErosionColumns->cratonicKeelThicknessMeters[0U];
+            columnTectonics::CrustalDifferentiationWorkspace keelWorkspace{};
+            columnTectonics::ColumnTectonicsStepSummary keelSummary{};
+            columnTectonics::differentiateCrustalColumnsSubstep(*keelErosionColumns, 0.0, 0.0, keelWorkspace,
+                                                                keelSummary, &workQueue, nullptr, 0.0, 0.5);
+            const auto afterKeelBalance = planetColumns::computePlanetColumnBalance(*keelErosionColumns);
+            const double addedDecompressionBasaltMeters =
+                keelErosionColumns->basaltThicknessMeters[0U] - initialBasaltMeters;
+            const double expectedKeelMeters =
+                initialKeelMeters * std::exp(-addedDecompressionBasaltMeters /
+                                             columnTectonics::decompressionMeltKeelRejuvenationScaleMeters);
+            const double keelMassDrift =
+                std::abs(afterKeelBalance.totalMassKilograms - beforeKeelBalance.totalMassKilograms) /
+                std::max(beforeKeelBalance.totalMassKilograms, 1.0);
+            const double keelEnergyDrift =
+                std::abs(afterKeelBalance.totalInternalEnergyJoules - beforeKeelBalance.totalInternalEnergyJoules) /
+                std::max(std::abs(beforeKeelBalance.totalInternalEnergyJoules), 1.0);
+            requireSimulationCondition(failures,
+                                       addedDecompressionBasaltMeters > 500.0 && keelMassDrift < 1.0e-13 &&
+                                           keelEnergyDrift < 1.0e-13,
+                                       "Plume decompression melting emplaces basalt while conserving mass and energy");
+            requireSimulationNear(failures, "Decompression melting erodes cratonic keel via exp(-dB / 15 km)",
+                                  keelErosionColumns->cratonicKeelThicknessMeters[0U], expectedKeelMeters,
+                                  expectedKeelMeters * 1.0e-12, "m");
+        }
+
+        // 300 Myr cratonic suture preservation: inactive cold cratonic scar retains > 50% damage over 100 Myr.
+        auto sutureColumns = planetEvolution::initializePlanetColumns(parameters);
+        if (sutureColumns) {
+            for (std::uint32_t cellIndex = 0U; cellIndex < sutureColumns->columnCount(); ++cellIndex) {
+                setUniformThermalColumn(*sutureColumns, cellIndex, 220.0, 1380.0, 85'000.0, 7'000.0, 35'000.0,
+                                        140'000.0);
+                sutureColumns->brittleDamage[cellIndex] = 0.0;
+            }
+            sutureColumns->brittleDamage[0U] = 0.80;
+            std::vector<double> zeroStrainRate(sutureColumns->edgeCount(), 0.0);
+            columnTectonics::updateAdvectedPlateDamage(*sutureColumns, zeroStrainRate,
+                                                       100.0e6 * chronology::secondsPerJulianYear, &workQueue);
+            requireSimulationCondition(
+                failures, sutureColumns->brittleDamage[0U] > 0.50 && sutureColumns->brittleDamage[0U] < 0.80,
+                "300 Myr cratonic suture healing preserves inactive collisional scars over "
+                "100 Myr Wilson-cycle residence");
+        }
+
+        // Ruptured divergent continental rift (D = 0.99) is NOT glued by Kaus GPE stabilization (direct law check +
+        // end-to-end 2 Myr vs 0 Myr plate velocity solve with exact 1T == 4T bitwise parity).
+        {
+            const double twoMillionYearsSeconds = columnTectonics::maximumKausStabilizationDurationSeconds;
+            const columnTectonics::StaticPlateEdgeRheology sampleContinentalEdge{
+                .meanSolid = 1.0,
+                .maximumStabilizationViscosityMeters = 1.0e30,
+                .maximumThickenedCrustWeight = 35'000.0 / (35'000.0 + 2'000.0),
+                .deltaThickenedCrustWeight = 0.0,
+                .meanGravitationalPotentialEnergyStiffness = 6.0e12,
+                .deltaGravitationalPotentialEnergyStiffness = 0.0,
+            };
+            const columnTectonics::PicardPlateEdgeState divergentRiftState{
+                .normalStrainWeight = 1.0,
+                .convergentTrenchFactor = 0.0,
+                .convergentThickeningWeight = 0.0,
+            };
+            const columnTectonics::PicardPlateEdgeState convergentThrustState{
+                .normalStrainWeight = 1.0,
+                .convergentTrenchFactor = 0.0,
+                .convergentThickeningWeight = 1.0,
+            };
+            const double divergentStabilization =
+                columnTectonics::detail::computeEdgeGravitationalPotentialEnergyStabilizationViscosityMeters(
+                    sampleContinentalEdge, divergentRiftState, 0.99, twoMillionYearsSeconds);
+            const double convergentStabilization =
+                columnTectonics::detail::computeEdgeGravitationalPotentialEnergyStabilizationViscosityMeters(
+                    sampleContinentalEdge, convergentThrustState, 0.99, twoMillionYearsSeconds);
+            const double expectedDivergentStabilization =
+                twoMillionYearsSeconds * (0.01 * 0.01) *
+                sampleContinentalEdge.meanGravitationalPotentialEnergyStiffness;
+            const double expectedConvergentStabilization =
+                twoMillionYearsSeconds * sampleContinentalEdge.maximumThickenedCrustWeight *
+                (columnTectonics::convergentThickenedFaultStabilizationFloor +
+                 (1.0 - columnTectonics::convergentThickenedFaultStabilizationFloor) * (0.01 * 0.01)) *
+                sampleContinentalEdge.meanGravitationalPotentialEnergyStiffness;
+            requireSimulationNear(failures, "Divergent D=0.99 rift Kaus GPE stabilization drops to intactFraction^2",
+                                  divergentStabilization, expectedDivergentStabilization,
+                                  expectedDivergentStabilization * 1.0e-12, "Pa*s*m");
+            requireSimulationNear(failures, "Convergent D=0.99 thrust Kaus GPE stabilization retains attenuated floor",
+                                  convergentStabilization, expectedConvergentStabilization,
+                                  expectedConvergentStabilization * 1.0e-12, "Pa*s*m");
+            requireSimulationCondition(failures, divergentStabilization < 1.0e-3 * convergentStabilization,
+                                       "Divergent ruptured continental rift drops >1,000x below convergent Kaus floor");
+
+            auto riftSolveColumns = planetEvolution::initializePlanetColumns(parameters);
+            if (riftSolveColumns) {
+                const auto& riftGrid = *riftSolveColumns->grid;
+                const std::uint32_t riftCellCount = riftSolveColumns->columnCount();
+                const std::size_t riftEdgeCount = riftSolveColumns->edgeCount();
+                for (std::uint32_t cellIndex = 0U; cellIndex < riftCellCount; ++cellIndex) {
+                    const double hemisphereSign = (riftGrid.cellDirections[cellIndex].coordinateY >= 0.0) ? 1.0 : -1.0;
+                    setUniformThermalColumn(*riftSolveColumns, cellIndex, 270.0, 1640.0, 85'000.0, 7'000.0, 35'000.0,
+                                            140'000.0);
+                    riftSolveColumns->brittleDamage[cellIndex] = 0.0;
+                    riftSolveColumns->mantleVelocityEastMetersPerSecond[cellIndex] = 0.0;
+                    riftSolveColumns->mantleVelocityNorthMetersPerSecond[cellIndex] =
+                        hemisphereSign * (0.06 / chronology::secondsPerJulianYear);
+                }
+                for (std::size_t edgeIndex = 0U; edgeIndex < riftEdgeCount; ++edgeIndex) {
+                    const auto& edge = riftGrid.edges[edgeIndex];
+                    if ((riftGrid.cellDirections[edge.firstCellIndex].coordinateY >= 0.0) !=
+                        (riftGrid.cellDirections[edge.secondCellIndex].coordinateY >= 0.0)) {
+                        riftSolveColumns->brittleDamage[edge.firstCellIndex] = 0.99;
+                        riftSolveColumns->brittleDamage[edge.secondCellIndex] = 0.99;
+                    }
+                }
+                planetColumns::computeColumnIsostasy(*riftSolveColumns);
+                std::vector<core::Vector3Double> zeroSlabForces(riftCellCount, core::Vector3Double{});
+                const auto zeroDurationVelocity = columnTectonics::solveThinViscousSheetPlateVelocity(
+                    *riftSolveColumns, zeroSlabForces, 0.0, nullptr);
+                const auto stabilizedSingleThread = columnTectonics::solveThinViscousSheetPlateVelocity(
+                    *riftSolveColumns, zeroSlabForces, twoMillionYearsSeconds, nullptr);
+                const auto stabilizedFourThreads = columnTectonics::solveThinViscousSheetPlateVelocity(
+                    *riftSolveColumns, zeroSlabForces, twoMillionYearsSeconds, &workQueue);
+
+                const auto measureEquatorialOpeningSpeed = [&](const columnTectonics::PlateVelocitySolveOutput& solve) {
+                    double openingSum = 0.0;
+                    std::size_t count = 0U;
+                    for (std::size_t edgeIndex = 0U; edgeIndex < riftEdgeCount; ++edgeIndex) {
+                        const auto& edge = riftGrid.edges[edgeIndex];
+                        if ((riftGrid.cellDirections[edge.firstCellIndex].coordinateY >= 0.0) !=
+                            (riftGrid.cellDirections[edge.secondCellIndex].coordinateY >= 0.0)) {
+                            const double convergence =
+                                core::computeDotProduct(solve.plateVelocity3dMetersPerSecond[edge.firstCellIndex],
+                                                        edge.outwardTangentFromFirst) +
+                                core::computeDotProduct(solve.plateVelocity3dMetersPerSecond[edge.secondCellIndex],
+                                                        edge.outwardTangentFromSecond);
+                            openingSum += std::max(0.0, -convergence);
+                            ++count;
+                        }
+                    }
+                    return openingSum / static_cast<double>(std::max<std::size_t>(count, 1U));
+                };
+                const double zeroDurationOpening = measureEquatorialOpeningSpeed(zeroDurationVelocity);
+                const double stabilizedOpening = measureEquatorialOpeningSpeed(stabilizedSingleThread);
+                const bool riftParityExact =
+                    std::memcmp(stabilizedSingleThread.plateVelocity3dMetersPerSecond.data(),
+                                stabilizedFourThreads.plateVelocity3dMetersPerSecond.data(),
+                                static_cast<std::size_t>(riftCellCount) * sizeof(core::Vector3Double)) == 0;
+                requireSimulationCondition(
+                    failures,
+                    zeroDurationOpening > 0.0 && stabilizedOpening > 0.90 * zeroDurationOpening && riftParityExact,
+                    "Ruptured D=0.99 divergent continental rift opens freely at dt=2 Myr without Kaus glue and "
+                    "preserves 1T == 4T bitwise parity");
+            }
         }
     }
 }
@@ -1569,9 +1856,9 @@ void runRigidPlateMultigridAuditChecks(int& failures, core::WorkQueue& workQueue
         const auto strainRateGeometry = columnTectonics::acquireStaticStrainRateGeometry(reorganizationGrid);
         const auto drivingPreparation = columnTectonics::detail::preparePlateDrivingForcesAndWarmStart(
             *reorganizationColumns, cellChunkSize, cellChunkCount, referenceWorkspace, &workQueue);
-        columnTectonics::detail::evaluateStaticPlateEdgeRheology(*reorganizationColumns,
-                                                                 drivingPreparation.dryYieldStiffeningMultiplier,
-                                                                 edgeChunkSize, referenceWorkspace, &workQueue);
+        columnTectonics::detail::evaluateStaticPlateEdgeRheology(
+            *reorganizationColumns, drivingPreparation.dryYieldStiffeningMultiplier,
+            drivingPreparation.meanMantleTemperatureKelvin, edgeChunkSize, referenceWorkspace, &workQueue);
         static_cast<void>(columnTectonics::detail::initializePlateVelocitySystem(
             reorganizationGrid, *strainRateGeometry, drivingPreparation.hasCommittedPlateVelocity, false,
             stepDurationSeconds, edgeChunkSize, cellChunkCount, edgeChunkCount, referenceWorkspace, &workQueue));

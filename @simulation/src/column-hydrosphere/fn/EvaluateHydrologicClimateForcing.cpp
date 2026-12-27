@@ -183,7 +183,10 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
                 const double evaporatedMass = columnWaterMass * std::min(rawFraction, deepOceanCap);
                 if (evaporatedMass > 0.0) {
                     routedColumnWaterMassOut[cellIndex] = std::max(0.0, columnWaterMass - evaporatedMass);
-                    evaporativeFluxData[cellIndex] = evaporatedMass / area;
+                    // Feed the physical dt-invariant Clausius-Clapeyron evaporation flux [kg/(m^2*s)] into the
+                    // steady-state atmospheric moisture transport PDE so Deep-Time deepOceanCap does not bias moisture
+                    // sources by ocean trench depth and Day-Time jumps preserve continuous precipitable water [kg/m^2].
+                    evaporativeFluxData[cellIndex] = waterDensity * potentialRate;
                     world::accumulate(localEvaporatedMass, evaporatedMass);
                 }
             }
@@ -236,7 +239,7 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
         evaporativeFluxKilogramsPerSquareMeter, potentialEvaporationMetersPerSecond, meanPotentialRate,
         boiling.totalSubBoilingAreaSquareMeters, totalEvaporatedMass, globalCondensateMass, totalPrecipitableWaterMass,
         routedColumnWaterMassOut, workQueue, steadyPrecipitationVolumeRateCubicMetersPerSecond, activeErosionClimateOut,
-        stepClimateCache);
+        stepClimateCache, durationSeconds);
     result.precipitatedWaterMassKilograms = totalPrecipitableWaterMass;
     return result;
 }

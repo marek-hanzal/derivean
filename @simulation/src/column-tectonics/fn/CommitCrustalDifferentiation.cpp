@@ -94,6 +94,11 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
                 (columns.lithosphereThicknessMeters[selfCell] - decompressionMeltLithosphereThinningFloorMeters) *
                     rejuvenationRetention;
         }
+        // Thermochemical cratonic keel erosion by plume & rift decompression magmatism (Buck 2004, 2006).
+        if (addedDecompressionBasaltMeters > 0.0 && columns.cratonicKeelThicknessMeters[selfCell] > 0.0) {
+            columns.cratonicKeelThicknessMeters[selfCell] *=
+                std::exp(-addedDecompressionBasaltMeters / decompressionMeltKeelRejuvenationScaleMeters);
+        }
     }
 
     if (commitInputs.recycleFraction > 0.0) {

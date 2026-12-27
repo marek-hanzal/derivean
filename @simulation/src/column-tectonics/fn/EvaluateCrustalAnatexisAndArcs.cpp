@@ -80,8 +80,8 @@ void routeCellSubductionArcMagma(const planetColumns::PlanetColumns& columns,
         const double neighborArcCeilingMeters = computeConfinedMagmaticFelsicCeilingMeters(
             computeNeighborMeanFelsicMeters(columns, incidentNeighbors, neighborIndex));
         // Bounded saturating continental focus (<= 3x) with lateral-backstop-confined hydrostatic magmatic ceiling
-        // (18 km unconfined -> 30 km continental margin; Stern 2002; Profeta et al. 2015; Ryan 1987) prevents isolated
-        // 1-cell oceanic arcs from towering to +7.5 km.
+        // (22 km unconfined -> 48 km Andean continental margin; Stern 2002; Profeta et al. 2015; Ryan 1987) prevents
+        // isolated 1-cell oceanic arcs from towering while enabling linear continental cordilleras.
         const double continentalFocus =
             overridingBaseWeight > 0.0 ? (1.0 + 2.0 * (neighborFelsic / (neighborFelsic + 8'000.0))) : 0.0;
         const double capacityTaper =

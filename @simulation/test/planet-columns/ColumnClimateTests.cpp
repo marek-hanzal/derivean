@@ -1,7 +1,7 @@
 // Cohesive Milestone 3 column-climate verification suite covering the deterministic sparse Voronoi BiCGSTAB PDE
 // solver, non-symmetric spherical multigrid preconditioner, intra-step transfer cache invalidation, environmental lapse
 // rate and cryosphere laws, 2D Matsuno-Gill surface winds, spherical Stommel-Ekman ocean gyres, coupled 2D lateral heat
-// transport, and conservative 2D advective moisture transport (686 lines).
+// transport, and conservative 2D advective moisture transport (750 lines).
 #include "SimulationTestSupport.hpp"
 #include "planet-columns/ColumnClimateCacheTests.hpp"
 #include "planet-columns/ColumnClimateHeatTests.hpp"
@@ -356,6 +356,66 @@ void checkTwoDimensionalMatsunoGillSurfaceWind(int& failures) {
     }
     const double blockingRatio = flatEastSpeedSum > 0.0 ? (blockedEastSpeedSum / flatEastSpeedSum) : 1.0;
 
+    // Realistic 3 km meridional mountain range with matching lapse cooling: verifies resolution-independent
+    // dimensionless mountain-height blocking (blockingRatio < 0.65), streamfunction ridge deflection, exact
+    // divergence-free Q_atm (< 1e-14), and bitwise 1T == 4T parity.
+    auto realisticMountainColumns = columns;
+    const double wetLapseRate = evaluateAtmosphericEnvironmentalLapseRateKelvinPerMeter(
+        realisticMountainColumns.parameters.surfaceGravityMetersPerSecondSquared,
+        computeAtmosphericMixtureSpecificHeatJoulesPerKilogramKelvin(realisticMountainColumns.atmosphere),
+        realisticMountainColumns.atmosphere.surfacePressurePascals, 0.35);
+    std::vector<std::uint32_t> realisticRidgeSlopeCells;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double latitudeDegrees = computeLatitudeDegrees(grid.cellDirections[cellIndex]);
+        const double longitudeDegrees = computeEastLongitudeDegrees(grid.cellDirections[cellIndex]);
+        if (std::abs(longitudeDegrees) > 60.0 && latitudeDegrees > 35.0 && latitudeDegrees < 58.0) {
+            const double ridgeOffsetDegrees = std::abs(longitudeDegrees - 120.0);
+            if (ridgeOffsetDegrees < 18.0) {
+                const double mountainElevation =
+                    300.0 + 3000.0 * std::exp(-0.5 * (ridgeOffsetDegrees / 4.5) * (ridgeOffsetDegrees / 4.5));
+                realisticMountainColumns.elevationMeters[cellIndex] = mountainElevation;
+                const double baseTemperature = columns.surfaceTemperatureKelvin[cellIndex];
+                realisticMountainColumns.surfaceTemperatureKelvin[cellIndex] =
+                    baseTemperature -
+                    evaluateElevationLapseCoolingKelvin(realisticMountainColumns.atmosphere.greenhouseBlanketingFactor,
+                                                        mountainElevation - 300.0, wetLapseRate, baseTemperature);
+            }
+            if (ridgeOffsetDegrees > 3.0 && ridgeOffsetDegrees < 10.0) {
+                realisticRidgeSlopeCells.push_back(cellIndex);
+            }
+        }
+    }
+    const auto realisticMountainWindSingle =
+        evaluateTwoDimensionalSurfaceWind(realisticMountainColumns, elapsedSeconds, nullptr, true);
+    const auto realisticMountainWindMulti =
+        evaluateTwoDimensionalSurfaceWind(realisticMountainColumns, elapsedSeconds, &workQueue, true);
+    double realisticFlatEastSpeedSum = 0.0;
+    double realisticBlockedEastSpeedSum = 0.0;
+    for (std::uint32_t cellIndex : realisticRidgeSlopeCells) {
+        realisticFlatEastSpeedSum += std::abs(zonalControlWind.windEastMetersPerSecond[cellIndex]);
+        realisticBlockedEastSpeedSum += std::abs(realisticMountainWindSingle.windEastMetersPerSecond[cellIndex]);
+    }
+    const double realisticBlockingRatio =
+        realisticFlatEastSpeedSum > 0.0 ? (realisticBlockedEastSpeedSum / realisticFlatEastSpeedSum) : 1.0;
+    const double realisticMountainAtmosphericDivergence =
+        computeMaximumRelativeFluxDivergence(grid, realisticMountainWindSingle.atmosphericEdgeFluxCubicMetersPerSecond);
+    double maximumStreamfunctionDeflection = 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (realisticMountainColumns.elevationMeters[cellIndex] > 1500.0) {
+            maximumStreamfunctionDeflection = std::max(
+                maximumStreamfunctionDeflection,
+                std::abs(realisticMountainWindSingle.atmosphericStreamfunctionSquareMetersPerSecond[cellIndex] -
+                         zonalControlWind.atmosphericStreamfunctionSquareMetersPerSecond[cellIndex]));
+        }
+    }
+    const bool realisticMountainParity =
+        realisticMountainWindSingle.windEastMetersPerSecond == realisticMountainWindMulti.windEastMetersPerSecond &&
+        realisticMountainWindSingle.windNorthMetersPerSecond == realisticMountainWindMulti.windNorthMetersPerSecond &&
+        realisticMountainWindSingle.atmosphericStreamfunctionSquareMetersPerSecond ==
+            realisticMountainWindMulti.atmosphericStreamfunctionSquareMetersPerSecond &&
+        realisticMountainWindSingle.atmosphericEdgeFluxCubicMetersPerSecond ==
+            realisticMountainWindMulti.atmosphericEdgeFluxCubicMetersPerSecond;
+
     const double relativeAtmosphericDivergence =
         computeMaximumRelativeFluxDivergence(grid, windSingle.atmosphericEdgeFluxCubicMetersPerSecond);
     const bool bitwiseParity =
@@ -369,21 +429,25 @@ void checkTwoDimensionalMatsunoGillSurfaceWind(int& failures) {
 
     if (currentTest.verbose) {
         std::printf("  [columnClimate-wind] NH_westCoast_dvN=%.2f NH_eastCoast_dvN=%.2f SH_westCoast_dvN=%.2f "
-                    "SH_eastCoast_dvN=%.2f ridgeRatio=%.3f atmDiv=%.3e\n",
+                    "SH_eastCoast_dvN=%.2f ridgeRatio=%.3f realistic3kmRatio=%.3f mtnAtmDiv=%.3e atmDiv=%.3e\n",
                     northernWestCoastMeanDeltaNorth, northernEastCoastMeanDeltaNorth, southernWestCoastMeanDeltaNorth,
-                    southernEastCoastMeanDeltaNorth, blockingRatio, relativeAtmosphericDivergence);
+                    southernEastCoastMeanDeltaNorth, blockingRatio, realisticBlockingRatio,
+                    realisticMountainAtmosphericDivergence, relativeAtmosphericDivergence);
     }
 
     requireSimulationCondition(
         failures,
-        bitwiseParity && northernWestCoastCount >= 4U && northernEastCoastCount >= 4U && southernWestCoastCount >= 4U &&
-            southernEastCoastCount >= 4U && northernWestCoastMeanDeltaNorth < -1.0 &&
+        bitwiseParity && realisticMountainParity && northernWestCoastCount >= 4U && northernEastCoastCount >= 4U &&
+            southernWestCoastCount >= 4U && southernEastCoastCount >= 4U && northernWestCoastMeanDeltaNorth < -1.0 &&
             northernEastCoastMeanDeltaNorth > 1.0 && southernWestCoastMeanDeltaNorth > 1.0 &&
             southernEastCoastMeanDeltaNorth < -1.0 && !ridgeSlopeCells.empty() && blockingRatio < 0.70 &&
+            !realisticRidgeSlopeCells.empty() && realisticBlockingRatio < 0.65 &&
+            maximumStreamfunctionDeflection > 1.0 && realisticMountainAtmosphericDivergence < 1.0e-14 &&
             relativeAtmosphericDivergence < 1.0e-14,
         "2D Matsuno-Gill wind drives clockwise NH / counter-clockwise SH anticyclones (equatorward continental west "
-        "coast & poleward east coast), blocks cross-ridge mountain flow, produces exact divergence-free Q_atm (< "
-        "1e-14), and preserves 1T == 4T bitwise parity");
+        "coast & poleward east coast), blocks cross-ridge flow on both 25 km and realistic 3 km mountain ranges "
+        "(< 0.65) with streamfunction ridge deflection, produces exact divergence-free Q_atm (< 1e-14), and preserves "
+        "1T == 4T bitwise parity");
 }
 
 void checkStommelOceanGyresAndEkmanUpwelling(int& failures) {

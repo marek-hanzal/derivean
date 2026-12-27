@@ -25,9 +25,31 @@ inline constexpr double referenceBaroclinicTemperatureGradientKelvinPerMeter = 1
 inline constexpr double baroclinicThermalWindVelocityBoostAmplitude = 0.35;
 inline constexpr std::uint32_t zonalTemperatureLatitudeNodeCount = 19U;
 
-// Mechanical cross-ridge orographic wind blocking slope scale (Roe 2005; Smith & Barstad 2004; docs/credits.md):
-//   beta = 1 / (1 + (|grad_s z| / 0.015)^2) attenuating cross-ridge wind while preserving along-barrier steering.
-inline constexpr double orographicCrossRidgeBlockingSlopeScale = 0.015;
+// Boundary-layer Bowen-ratio land-ocean diabatic sensible-heating contrast for Matsuno-Gill wind forcing (Gill 1980;
+// Rodwell & Hoskins 2001; North, Mengel & Short 1983; docs/credits.md): warm dry subaerial land (Bowen ratio ~1-5)
+// partitions far more net radiation into lower-troposphere sensible heating than evaporatively buffered open ocean
+// (Bowen ratio ~0.12), while cold high-latitude snow-prone continents (< 268 K) form radiative continental highs.
+inline constexpr double landBowenContrastMinimumWetAreaFraction = 0.01;
+inline constexpr double landBowenContrastFullWetAreaFraction = 0.15;
+inline constexpr double warmDryLandBowenDiabaticForcingKelvin = 13.5;
+inline constexpr double warmDryLandBowenLowerTemperatureKelvin = 248.0;
+inline constexpr double warmDryLandBowenUpperTemperatureKelvin = 278.0;
+inline constexpr double landBowenVegetationTranspirationReduction = 0.35;
+inline constexpr double coldContinentRadiativeHighForcingKelvin = 4.0;
+inline constexpr double coldContinentRadiativeHighLowerTemperatureKelvin = 235.0;
+inline constexpr double coldContinentRadiativeHighUpperTemperatureKelvin = 262.0;
+
+// Resolution-independent dimensionless mountain-height (inverse Froude number H_hat = N * Delta_h / max(U, 2 m/s))
+// orographic wind blocking and streamfunction ridge deflection (Smith & Barstad 2004; Roe 2005; docs/credits.md).
+inline constexpr double orographicBruntVaisalaFrequencyPerSecond = 0.01;
+inline constexpr double orographicBlockingMinimumWindSpeedMetersPerSecond = 2.0;
+inline constexpr double orographicProminenceSlopeScale = 0.003;
+inline constexpr double orographicBoundaryLayerClearanceLowerMeters = 350.0;
+inline constexpr double orographicBoundaryLayerClearanceUpperMeters = 850.0;
+inline constexpr double orographicStreamfunctionDeflectionLowerMeters = 800.0;
+inline constexpr double orographicStreamfunctionDeflectionUpperMeters = 3500.0;
+inline constexpr double orographicStreamfunctionDeflectionBlendStrength = 0.85;
+inline constexpr std::uint32_t orographicStreamfunctionDeflectionIterations = 6U;
 
 // Effective lower-troposphere moisture and thermal advection depth H_adv [m] (Trenberth 1998; Holton & Hakim 2013).
 inline constexpr double atmosphericTroposphereAdvectionScaleHeightMeters = 8.0e3;
@@ -62,7 +84,13 @@ inline constexpr double referenceDryAirSpecificHeatJoulesPerKilogramKelvin = 100
 // Lateral climate thermal transport, terrestrial snow albedo, and atmospheric moisture transport constants (North 1975;
 // Sellers 1969; Williams & Kasting 1997; Trenberth 1998; Smith & Barstad 2004 JAS 61; Roe 2005; Frierson et al. 2006;
 // Pierrehumbert 2010; Hartmann 2016; Vallis 2017; docs/credits.md).
-inline constexpr double atmosphericEddyThermalDiffusivitySquareMetersPerSecond = 1.5e6;
+inline constexpr double atmosphericEddyThermalDiffusivitySquareMetersPerSecond = 8.0e5;
+inline constexpr double atmosphericThermalEddyTropicalScale = 0.45;
+inline constexpr double atmosphericThermalEddyExtratropicalScale = 1.25;
+inline constexpr double atmosphericThermalEddyLatitudeLowerDegrees = 30.0;
+inline constexpr double atmosphericThermalEddyLatitudeUpperDegrees = 58.0;
+inline constexpr double thermalTopographicBarrierHeightScaleMeters = 6000.0;
+inline constexpr double thermalTopographicBarrierMinimumAttenuation = 0.12;
 // Lower-troposphere baroclinic eddy active column mass fraction (~400 hPa / 1000 hPa; Peixoto & Oort 1992;
 // Hartmann 2016; Vallis 2017) and water-vapor to dry-air scale-height ratio H_q / H_p (~2.5 km / 8.4 km; Trenberth
 // 1998; Pierrehumbert 2010) keeping 1-bar Earth dry+moist+ocean total diffusivity aligned with North (1975) 0.44
@@ -93,13 +121,23 @@ inline constexpr double lateralClimateNewtonLinearRelativeTolerance = 1.0e-5;
 inline constexpr double lateralClimateEisenstatWalkerMaximumTolerance = 1.0e-2;
 inline constexpr double lateralClimateEisenstatWalkerMinimumTolerance = 1.0e-3;
 inline constexpr double lateralClimateMaximumRelativeCoolingStepFraction = 0.5;
-inline constexpr double atmosphericMoistureDiffusivitySquareMetersPerSecond = 1.2e6;
+inline constexpr double atmosphericMoistureDiffusivitySquareMetersPerSecond = 6.0e5;
 // Extratropical baroclinic transient-eddy moisture diffusivity enhancement (Hartmann 2016 Ch. 6; Vallis 2017 Ch. 13):
-// K_moist stays 1.2e6 m^2/s across tropics/subtropics (<= 32 deg) and rises smoothly to 3.0e6 m^2/s in high-latitude
-// baroclinic storm tracks (>= 58 deg) so synoptic cyclones transport snowfall into polar caps against polar easterlies.
-inline constexpr double baroclinicExtratropicalEddyDiffusivityBoost = 1.5;
-inline constexpr double baroclinicEddyLatitudeLowerDegrees = 32.0;
-inline constexpr double baroclinicEddyLatitudeUpperDegrees = 58.0;
+// K_moist stays 6.0e5 m^2/s across tropics/subtropics (<= 28 deg, ~680 km smearing length — half the old 1.2e6) and
+// rises smoothly to 2.4e6 m^2/s in high-latitude baroclinic storm tracks (>= 48 deg) to transport synoptic snowfall
+// to polar caps without smearing subtropical rain shadows or coastal deserts.
+inline constexpr double baroclinicExtratropicalEddyDiffusivityBoost = 3.0;
+inline constexpr double baroclinicEddyLatitudeLowerDegrees = 28.0;
+inline constexpr double baroclinicEddyLatitudeUpperDegrees = 48.0;
+inline constexpr double topographicBarrierLowlandOffsetMeters = 800.0;
+inline constexpr double moistureTopographicBarrierHeightScaleMeters = 2200.0;
+inline constexpr double moistureTopographicBarrierMinimumAttenuation = 0.05;
+inline constexpr double terrestrialSnowMoistureModulationMinimumFactor = 0.12;
+inline constexpr double terrestrialSnowMoistureModulationMaximumFactor = 2.5;
+// Local humidity cloud-albedo and water-vapor infrared blanketing contrasts (Pierrehumbert 2010 Ch. 4).
+inline constexpr double humidityCloudShortwaveAlbedoContrast = 0.035;
+inline constexpr double humidityGreenhouseBlanketingContrastFraction = 0.04;
+inline constexpr double humidityAnomalyRelativeFloorFraction = 0.15;
 inline constexpr double atmosphericMoistureResidenceTimeSeconds =
     columnHydrosphere::atmosphericMoistureResidenceTimeSeconds;
 

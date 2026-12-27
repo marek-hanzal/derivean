@@ -63,6 +63,10 @@ struct FoundationEpochMetrics {
     double felsicVolcanicCoverageLandFraction = 0.0;
     double maximumMaficEdificeThicknessMeters = 0.0;
     double maximumFelsicEdificeThicknessMeters = 0.0;
+    double midLatitudePeakTemperatureKelvin = 0.0;
+    double midLatitudePeakCrustTemperatureKelvin = 0.0;
+    double midLatitudePeakBasaltMeters = 0.0;
+    double midLatitudePeakElevationMeters = 0.0;
     std::array<FoundationLatitudeBandMetrics, 4U> latitudeBands{};
     std::array<FoundationContourSite, 4U> contourSites{};
 };
@@ -210,6 +214,9 @@ inline void printFoundationEpochMetrics(std::FILE* stream, const char* epochLabe
                      band.temperatureSpanKelvin, band.precipitationStandardDeviationMillimetersPerYear,
                      band.precipitationSpanMillimetersPerYear);
     }
+    std::fprintf(stream, "MidLat(|lat|>=35) peak T=%.1f K (Tcrust=%.0f K basalt=%.0fm elev=%.0fm)\n",
+                 metrics.midLatitudePeakTemperatureKelvin, metrics.midLatitudePeakCrustTemperatureKelvin,
+                 metrics.midLatitudePeakBasaltMeters, metrics.midLatitudePeakElevationMeters);
     std::fflush(stream);
 }
 

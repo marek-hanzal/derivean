@@ -1,6 +1,6 @@
 // Cohesive Milestone 3B2 coupled 2D lateral heat transport, exact energy conservation, maritime/boundary-current
 // contrast, elevation lapse cooling, Mars/Venus pressure scaling, terrestrial snow albedo, and polar sea-ice coupling
-// test suite (677 lines).
+// test suite (889 lines).
 #pragma once
 
 #include "SimulationTestSupport.hpp"
@@ -669,8 +669,221 @@ inline void checkVacuumUniformPressureRegimesAndAsymmetricSeaIce(int& failures) 
     }
 }
 
+inline void checkCoupledSubtropicalAnticycloneAndHumidityRadiativeForcing(int& failures) {
+    auto built = buildCoupledHeatPlanet(3U, true, false);
+    requireSimulationCondition(failures, built.has_value(), "Coupled subtropical anticyclone planet initializes");
+    if (!built) {
+        return;
+    }
+    auto columns = std::move(*built);
+    const auto& grid = *columns.grid;
+    const std::uint32_t cellCount = columns.columnCount();
+    constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+
+    // Earth-proportioned planet (~70% ocean in longitude [-125 deg, +125 deg], ~30% bare felsic continent outside
+    // |lon| > 125 deg); uniform initial 288 K with zero manually prescribed warm-continent temperature offset. Coupled
+    // EBM equilibration naturally leaves high-albedo felsic land cooler than ocean, so boundary-layer Bowen sensible
+    // heating must restore clockwise NH / counter-clockwise SH oceanic subtropical anticyclones (equatorward
+    // continental west coast at lon ~ +125 deg, poleward continental east coast at lon ~ -125 deg).
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double longitudeDegrees = computeEastLongitudeDegrees(grid.cellDirections[cellIndex]);
+        const double area = grid.cellAreasSquareMeters[cellIndex];
+        if (std::abs(longitudeDegrees) <= 125.0) {
+            columns.elevationMeters[cellIndex] = -4000.0;
+            columns.waterMassKilograms[cellIndex] = 4000.0 * area * waterDensity;
+        } else {
+            columns.elevationMeters[cellIndex] = 300.0;
+            columns.waterMassKilograms[cellIndex] = 0.0;
+            columns.felsicMassKilograms[cellIndex] =
+                30'000.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * area;
+            columns.basaltMassKilograms[cellIndex] =
+                5'000.0 * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * area;
+        }
+    }
+    resetSolidThermalColumnsAtTemperature(columns, 288.0);
+    configureEarthOneBarAtmosphere(columns, 288.0, 100'000.0, 64.0, 0.0);
+
+    core::WorkQueue workQueue(4U);
+    const time::PhysicalInterval equilibrationInterval{
+        .beginSeconds = time::ExactSeconds{static_cast<std::int64_t>(chronology::planetGenerationEnd.epochSeconds)},
+        .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(2.0e6 * chronology::secondsPerJulianYear)},
+    };
+    const auto equilibrated = columnThermal::evolveColumnThermal(columns, equilibrationInterval, {}, &workQueue);
+    const double presentEpochSeconds = static_cast<double>(chronology::planetGenerationEnd.epochSeconds);
+    const auto coupledWind = columnClimate::evaluateTwoDimensionalSurfaceWind(columns, presentEpochSeconds, &workQueue);
+
+    double northernWestCoastNorthSum = 0.0;
+    std::uint32_t northernWestCoastCount = 0U;
+    double northernEastCoastNorthSum = 0.0;
+    std::uint32_t northernEastCoastCount = 0U;
+    double southernWestCoastNorthSum = 0.0;
+    std::uint32_t southernWestCoastCount = 0U;
+    double southernEastCoastNorthSum = 0.0;
+    std::uint32_t southernEastCoastCount = 0U;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double latitudeDegrees = computeLatitudeDegrees(grid.cellDirections[cellIndex]);
+        const double longitudeDegrees = computeEastLongitudeDegrees(grid.cellDirections[cellIndex]);
+        const double windNorth = coupledWind.windNorthMetersPerSecond[cellIndex];
+        if (latitudeDegrees > 15.0 && latitudeDegrees < 34.0) {
+            if (longitudeDegrees > 100.0 && longitudeDegrees < 132.0) {
+                northernWestCoastNorthSum += windNorth;
+                ++northernWestCoastCount;
+            } else if (longitudeDegrees < -100.0 && longitudeDegrees > -132.0) {
+                northernEastCoastNorthSum += windNorth;
+                ++northernEastCoastCount;
+            }
+        } else if (latitudeDegrees < -15.0 && latitudeDegrees > -34.0) {
+            if (longitudeDegrees > 100.0 && longitudeDegrees < 132.0) {
+                southernWestCoastNorthSum += windNorth;
+                ++southernWestCoastCount;
+            } else if (longitudeDegrees < -100.0 && longitudeDegrees > -132.0) {
+                southernEastCoastNorthSum += windNorth;
+                ++southernEastCoastCount;
+            }
+        }
+    }
+    const double northernWestCoastMeanNorth =
+        northernWestCoastCount > 0U ? (northernWestCoastNorthSum / static_cast<double>(northernWestCoastCount)) : 0.0;
+    const double northernEastCoastMeanNorth =
+        northernEastCoastCount > 0U ? (northernEastCoastNorthSum / static_cast<double>(northernEastCoastCount)) : 0.0;
+    const double southernWestCoastMeanNorth =
+        southernWestCoastCount > 0U ? (southernWestCoastNorthSum / static_cast<double>(southernWestCoastCount)) : 0.0;
+    const double southernEastCoastMeanNorth =
+        southernEastCoastCount > 0U ? (southernEastCoastNorthSum / static_cast<double>(southernEastCoastCount)) : 0.0;
+
+    // Verify 2D committed precipitable-water modulation of terrestrial snow cover and zero-sum local humidity
+    // cloud-albedo + water-vapor greenhouse radiative forcing with exact conservation (< 1e-14) and 1T == 4T parity.
+    auto moistureCoupledColumns = columns;
+    moistureCoupledColumns.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter.assign(cellCount, 20.0F);
+    std::vector<std::uint32_t> aridColdLandCells;
+    std::vector<std::uint32_t> humidColdLandCells;
+    std::vector<std::uint32_t> drySubtropicalLandCells;
+    std::vector<std::uint32_t> humidSubtropicalLandCells;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double absoluteLatitude = std::abs(computeLatitudeDegrees(grid.cellDirections[cellIndex]));
+        const double longitudeDegrees = computeEastLongitudeDegrees(grid.cellDirections[cellIndex]);
+        if (moistureCoupledColumns.waterMassKilograms[cellIndex] == 0.0) {
+            if (longitudeDegrees > 125.0) {
+                moistureCoupledColumns.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter[cellIndex] = 3.0F;
+                if (absoluteLatitude > 52.0 && absoluteLatitude < 74.0) {
+                    moistureCoupledColumns.surfaceTemperatureKelvin[cellIndex] = 268.0;
+                    aridColdLandCells.push_back(cellIndex);
+                } else if (absoluteLatitude > 15.0 && absoluteLatitude < 32.0) {
+                    drySubtropicalLandCells.push_back(cellIndex);
+                }
+            } else if (longitudeDegrees < -125.0) {
+                moistureCoupledColumns.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter[cellIndex] = 45.0F;
+                if (absoluteLatitude > 52.0 && absoluteLatitude < 74.0) {
+                    moistureCoupledColumns.surfaceTemperatureKelvin[cellIndex] = 268.0;
+                    humidColdLandCells.push_back(cellIndex);
+                } else if (absoluteLatitude > 15.0 && absoluteLatitude < 32.0) {
+                    humidSubtropicalLandCells.push_back(cellIndex);
+                }
+            }
+        }
+    }
+    const auto oceanField =
+        columnClimate::evaluatePlanetaryOceanCirculation(moistureCoupledColumns, coupledWind, &workQueue);
+    std::vector<double> latitudeFactors(cellCount, 1.0);
+    double solidAngleSum = 0.0;
+    double factorSum = 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double factor =
+            columnThermal::annualMeanLatitudeInsolationFactor(grid.cellDirections[cellIndex].coordinateY);
+        latitudeFactors[cellIndex] = factor;
+        solidAngleSum += grid.cellSolidAnglesSteradians[cellIndex];
+        factorSum += grid.cellSolidAnglesSteradians[cellIndex] * factor;
+    }
+    for (double& factor : latitudeFactors) {
+        factor *= solidAngleSum / factorSum;
+    }
+    const auto radiativeProperties = columnAtmosphere::evaluateAtmosphericRadiativeProperties(
+        moistureCoupledColumns.atmosphere, moistureCoupledColumns.parameters.surfaceGravityMetersPerSecondSquared,
+        288.0, 0.12, 1.0e21);
+    const columnClimate::LateralClimateHeatTransportInputs heatInputs{
+        .solarConstantWattsPerSquareMeter = moistureCoupledColumns.parameters.presentSolarConstantWattsPerSquareMeter,
+        .baseGreenhouseBlanketingFactor = radiativeProperties.greenhouseBlanketingFactor,
+        .atmosphericInfraredOpticalDepth = radiativeProperties.infraredOpticalDepth,
+        .atmosphericShortwaveAlbedo = radiativeProperties.atmosphericShortwaveAlbedo,
+        .meanBareBondAlbedo = 0.12,
+        .globalEffectiveBondAlbedo = radiativeProperties.effectiveBondAlbedo,
+        .meanSurfaceTemperatureKelvin = 288.0,
+        .totalSpatialSurfaceWaterMassKilograms = 1.0e21,
+        .latitudeInsolationFactors = latitudeFactors,
+        .atmosphereActive = true,
+    };
+    const auto humidityForcingSingle = columnClimate::evaluateLateralClimateHeatTransport(
+        moistureCoupledColumns, coupledWind, oceanField, heatInputs, nullptr);
+    const auto humidityForcingMulti = columnClimate::evaluateLateralClimateHeatTransport(
+        moistureCoupledColumns, coupledWind, oceanField, heatInputs, &workQueue);
+
+    double totalAbsolutePower = 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        totalAbsolutePower += grid.cellAreasSquareMeters[cellIndex] *
+                              std::abs(humidityForcingSingle.lateralHeatFluxWattsPerSquareMeter[cellIndex]);
+    }
+    const double humidityRelativeFluxResidual =
+        totalAbsolutePower > 0.0 ? (std::abs(humidityForcingSingle.edgeHeatFluxCheckResidualWatts) / totalAbsolutePower)
+                                 : 1.0;
+    double aridSnowSum = 0.0;
+    for (std::uint32_t cellIndex : aridColdLandCells) {
+        aridSnowSum += humidityForcingSingle.terrestrialSnowCoverFraction[cellIndex];
+    }
+    double humidSnowSum = 0.0;
+    for (std::uint32_t cellIndex : humidColdLandCells) {
+        humidSnowSum += humidityForcingSingle.terrestrialSnowCoverFraction[cellIndex];
+    }
+    const double aridMeanSnow =
+        !aridColdLandCells.empty() ? (aridSnowSum / static_cast<double>(aridColdLandCells.size())) : 0.0;
+    const double humidMeanSnow =
+        !humidColdLandCells.empty() ? (humidSnowSum / static_cast<double>(humidColdLandCells.size())) : 0.0;
+    double dryGreenhouseSum = 0.0;
+    for (std::uint32_t cellIndex : drySubtropicalLandCells) {
+        dryGreenhouseSum += humidityForcingSingle.localGreenhouseFactor[cellIndex];
+    }
+    double humidGreenhouseSum = 0.0;
+    for (std::uint32_t cellIndex : humidSubtropicalLandCells) {
+        humidGreenhouseSum += humidityForcingSingle.localGreenhouseFactor[cellIndex];
+    }
+    const double dryMeanGreenhouse = !drySubtropicalLandCells.empty()
+                                         ? (dryGreenhouseSum / static_cast<double>(drySubtropicalLandCells.size()))
+                                         : 0.0;
+    const double humidMeanGreenhouse =
+        !humidSubtropicalLandCells.empty()
+            ? (humidGreenhouseSum / static_cast<double>(humidSubtropicalLandCells.size()))
+            : 0.0;
+    const bool humidityParity =
+        humidityForcingSingle.lateralHeatFluxWattsPerSquareMeter ==
+            humidityForcingMulti.lateralHeatFluxWattsPerSquareMeter &&
+        humidityForcingSingle.localGreenhouseFactor == humidityForcingMulti.localGreenhouseFactor &&
+        humidityForcingSingle.terrestrialSnowCoverFraction == humidityForcingMulti.terrestrialSnowCoverFraction;
+
+    if (currentTest.verbose) {
+        std::printf("  [columnClimate-coupled-gyre] NH(west=%.2f east=%.2f) SH(west=%.2f east=%.2f) | "
+                    "snow(arid=%.3f humid=%.3f) G(dry=%.4f humid=%.4f) fluxRes=%.3e\n",
+                    northernWestCoastMeanNorth, northernEastCoastMeanNorth, southernWestCoastMeanNorth,
+                    southernEastCoastMeanNorth, aridMeanSnow, humidMeanSnow, dryMeanGreenhouse, humidMeanGreenhouse,
+                    humidityRelativeFluxResidual);
+    }
+
+    requireSimulationCondition(
+        failures,
+        equilibrated.has_value() && northernWestCoastCount >= 4U && northernEastCoastCount >= 4U &&
+            southernWestCoastCount >= 4U && southernEastCoastCount >= 4U &&
+            northernEastCoastMeanNorth > northernWestCoastMeanNorth + 0.25 &&
+            southernWestCoastMeanNorth > southernEastCoastMeanNorth + 0.25 && northernWestCoastMeanNorth < 0.0 &&
+            southernWestCoastMeanNorth > 0.0 && humidityParity && humidityRelativeFluxResidual < 1.0e-14 &&
+            !aridColdLandCells.empty() && !humidColdLandCells.empty() && humidMeanSnow > aridMeanSnow + 0.10 &&
+            !drySubtropicalLandCells.empty() && !humidSubtropicalLandCells.empty() &&
+            dryMeanGreenhouse < humidMeanGreenhouse,
+        "Coupled EBM-wind run without prescribed warm continent restores clockwise NH / counter-clockwise SH oceanic "
+        "subtropical anticyclones, 2D precipitable water modulates terrestrial snow cover, and zero-sum local humidity "
+        "radiative forcing conserves global energy (< 1e-14) with 1T == 4T parity");
+}
+
 inline void verifyColumnClimateHeat(int& failures) {
     checkHeterogeneousEarthConservationContrastLapseAndParity(failures);
+    checkCoupledSubtropicalAnticycloneAndHumidityRadiativeForcing(failures);
     checkVacuumUniformPressureRegimesAndAsymmetricSeaIce(failures);
 }
 

@@ -1,5 +1,5 @@
 // Cohesive Milestone 3B3 conservative 2D advective moisture transport, M-matrix positivity, cordillera orographic
-// rain-shadow, subtropical east-vs-west coastal moisture contrast, and 1T == 4T parity test suite (524 lines).
+// rain-shadow, subtropical east-vs-west coastal moisture contrast, and 1T == 4T parity test suite (722 lines).
 #pragma once
 
 #include "SimulationTestSupport.hpp"
@@ -512,11 +512,208 @@ inline void checkUniformInsolationControlAndBitwiseParity(int& failures) {
         "(independent of wind/relief, exact uniform closure < 1e-12, and exact 1T == 4T bitwise parity)");
 }
 
+inline void checkRealisticThreeKilometerRainShadowAndBarrierDiffusion(int& failures) {
+    auto built = buildMoistureTestPlanet(3U, false);
+    requireSimulationCondition(failures, built.has_value(), "Realistic 3 km rain-shadow planet initializes");
+    if (!built) {
+        return;
+    }
+    auto mountainColumns = std::move(*built);
+    const auto& grid = *mountainColumns.grid;
+    const std::uint32_t cellCount = mountainColumns.columnCount();
+    constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+
+    // Part A: Realistic 3,000 m meridional cordillera in mid-latitude westerlies must produce a crisp leeward rain
+    // shadow (windward / leeward > 3.0) with exact H2O conservation (< 1e-13) and 1T == 4T bitwise parity.
+    auto flatControlColumns = mountainColumns;
+    const double wetLapseRate = columnClimate::evaluateAtmosphericEnvironmentalLapseRateKelvinPerMeter(
+        mountainColumns.parameters.surfaceGravityMetersPerSecondSquared,
+        columnClimate::computeAtmosphericMixtureSpecificHeatJoulesPerKilogramKelvin(mountainColumns.atmosphere),
+        mountainColumns.atmosphere.surfacePressurePascals, 0.70);
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& direction = grid.cellDirections[cellIndex];
+        const double eastLongitude = eastLongitudeDegrees(direction);
+        const double absoluteLatitude = std::abs(latitudeDegrees(direction));
+        const double zonalTemperature = 296.0 - 30.0 * direction.coordinateY * direction.coordinateY;
+        const bool isContinent =
+            (eastLongitude >= -12.0 && eastLongitude <= 72.0 && absoluteLatitude >= 22.0 && absoluteLatitude <= 68.0);
+        if (isContinent) {
+            const double ridgeOffset = eastLongitude - 4.0;
+            const double ridgeWeight = std::exp(-0.5 * (ridgeOffset / 5.0) * (ridgeOffset / 5.0));
+            const double latitudeEnvelope = (absoluteLatitude >= 32.0 && absoluteLatitude <= 62.0) ? 1.0 : 0.0;
+            const double mountainElevation = 300.0 + 2700.0 * ridgeWeight * latitudeEnvelope;
+            mountainColumns.elevationMeters[cellIndex] = mountainElevation;
+            mountainColumns.waterMassKilograms[cellIndex] = 0.0;
+            flatControlColumns.elevationMeters[cellIndex] = 300.0;
+            flatControlColumns.waterMassKilograms[cellIndex] = 0.0;
+            mountainColumns.surfaceTemperatureKelvin[cellIndex] =
+                zonalTemperature - columnClimate::evaluateElevationLapseCoolingKelvin(
+                                       mountainColumns.atmosphere.greenhouseBlanketingFactor, mountainElevation,
+                                       wetLapseRate, zonalTemperature);
+            flatControlColumns.surfaceTemperatureKelvin[cellIndex] =
+                zonalTemperature -
+                columnClimate::evaluateElevationLapseCoolingKelvin(
+                    flatControlColumns.atmosphere.greenhouseBlanketingFactor, 300.0, wetLapseRate, zonalTemperature);
+        } else {
+            mountainColumns.elevationMeters[cellIndex] = -3000.0;
+            mountainColumns.waterMassKilograms[cellIndex] =
+                3000.0 * grid.cellAreasSquareMeters[cellIndex] * waterDensity;
+            mountainColumns.surfaceTemperatureKelvin[cellIndex] = zonalTemperature;
+            flatControlColumns.elevationMeters[cellIndex] = -3000.0;
+            flatControlColumns.waterMassKilograms[cellIndex] =
+                3000.0 * grid.cellAreasSquareMeters[cellIndex] * waterDensity;
+            flatControlColumns.surfaceTemperatureKelvin[cellIndex] = zonalTemperature;
+        }
+    }
+
+    const double elapsedSeconds = static_cast<double>(chronology::planetGenerationEnd.epochSeconds);
+    core::WorkQueue workQueue(4U);
+    const auto mountainWind =
+        columnClimate::evaluateTwoDimensionalSurfaceWind(mountainColumns, elapsedSeconds, &workQueue, false);
+    const auto flatWind =
+        columnClimate::evaluateTwoDimensionalSurfaceWind(flatControlColumns, elapsedSeconds, &workQueue, false);
+    std::vector<std::uint8_t> fullMask(cellCount, 1U);
+    std::vector<double> oceanEvaporation(cellCount, 0.0);
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (mountainColumns.waterMassKilograms[cellIndex] > 0.0) {
+            oceanEvaporation[cellIndex] = 3.6e-5;
+        }
+    }
+    const auto mountainMoistureSingle = columnClimate::evaluateAdvectiveMoistureTransport(
+        mountainColumns, mountainWind, mountainColumns.elevationMeters, fullMask, oceanEvaporation, nullptr);
+    const auto mountainMoistureMulti = columnClimate::evaluateAdvectiveMoistureTransport(
+        mountainColumns, mountainWind, mountainColumns.elevationMeters, fullMask, oceanEvaporation, &workQueue);
+    const auto flatMoisture = columnClimate::evaluateAdvectiveMoistureTransport(
+        flatControlColumns, flatWind, flatControlColumns.elevationMeters, fullMask, oceanEvaporation, &workQueue);
+
+    double windwardPrecipitationSum = 0.0;
+    std::uint32_t windwardCount = 0U;
+    double leewardPrecipitationSum = 0.0;
+    std::uint32_t leewardCount = 0U;
+    double downwindPlainsWaterSum = 0.0;
+    double flatPlainsWaterSum = 0.0;
+    std::uint32_t downwindPlainsCount = 0U;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (mountainColumns.waterMassKilograms[cellIndex] > 0.0) {
+            continue;
+        }
+        const auto& direction = grid.cellDirections[cellIndex];
+        const double eastLongitude = eastLongitudeDegrees(direction);
+        const double absoluteLatitude = std::abs(latitudeDegrees(direction));
+        if (absoluteLatitude < 38.0 || absoluteLatitude > 56.0) {
+            continue;
+        }
+        if (eastLongitude >= -10.0 && eastLongitude <= 3.0) {
+            windwardPrecipitationSum +=
+                mountainMoistureSingle.grossPrecipitationRateKilogramsPerSquareMeterPerSecond[cellIndex];
+            ++windwardCount;
+        } else if (eastLongitude >= 7.0 && eastLongitude <= 18.0) {
+            leewardPrecipitationSum +=
+                mountainMoistureSingle.grossPrecipitationRateKilogramsPerSquareMeterPerSecond[cellIndex];
+            ++leewardCount;
+        } else if (eastLongitude >= 18.0 && eastLongitude <= 38.0) {
+            downwindPlainsWaterSum += mountainMoistureSingle.columnPrecipitableWaterKilogramsPerSquareMeter[cellIndex];
+            flatPlainsWaterSum += flatMoisture.columnPrecipitableWaterKilogramsPerSquareMeter[cellIndex];
+            ++downwindPlainsCount;
+        }
+    }
+    const double meanWindwardPrecipitation =
+        windwardCount > 0U ? (windwardPrecipitationSum / static_cast<double>(windwardCount)) : 0.0;
+    const double meanLeewardPrecipitation =
+        leewardCount > 0U ? (leewardPrecipitationSum / static_cast<double>(leewardCount)) : 0.0;
+    const double threeKilometerWindwardToLeewardRatio =
+        meanLeewardPrecipitation > 0.0 ? (meanWindwardPrecipitation / meanLeewardPrecipitation) : 0.0;
+    const double threeKilometerPlainsWaterRatio =
+        flatPlainsWaterSum > 0.0 ? (downwindPlainsWaterSum / flatPlainsWaterSum) : 1.0;
+
+    // Part B: Pure zero-wind diffusive moisture barrier check: a 3,500 m meridional ridge must strongly attenuate
+    // cross-ridge diffusive transport into dry eastern interiors relative to a flat control while conserving H2O.
+    auto flatBarrierColumns = flatControlColumns;
+    auto ridgeBarrierColumns = flatControlColumns;
+    std::vector<double> westernSourceEvaporation(cellCount, 0.0);
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& direction = grid.cellDirections[cellIndex];
+        const double eastLongitude = eastLongitudeDegrees(direction);
+        const bool isWesternOcean = eastLongitude < -15.0;
+        const double uniformTemperature = 288.0;
+        flatBarrierColumns.surfaceTemperatureKelvin[cellIndex] = uniformTemperature;
+        ridgeBarrierColumns.surfaceTemperatureKelvin[cellIndex] = uniformTemperature;
+        if (isWesternOcean) {
+            flatBarrierColumns.elevationMeters[cellIndex] = -3000.0;
+            ridgeBarrierColumns.elevationMeters[cellIndex] = -3000.0;
+            flatBarrierColumns.waterMassKilograms[cellIndex] =
+                3000.0 * grid.cellAreasSquareMeters[cellIndex] * waterDensity;
+            ridgeBarrierColumns.waterMassKilograms[cellIndex] =
+                3000.0 * grid.cellAreasSquareMeters[cellIndex] * waterDensity;
+            westernSourceEvaporation[cellIndex] = 3.5e-5;
+        } else {
+            flatBarrierColumns.elevationMeters[cellIndex] = 200.0;
+            flatBarrierColumns.waterMassKilograms[cellIndex] = 0.0;
+            ridgeBarrierColumns.waterMassKilograms[cellIndex] = 0.0;
+            const double barrierElevation =
+                200.0 + 3300.0 * std::exp(-0.5 * (eastLongitude / 4.5) * (eastLongitude / 4.5));
+            ridgeBarrierColumns.elevationMeters[cellIndex] = barrierElevation;
+        }
+    }
+    columnClimate::TwoDimensionalSurfaceWindField zeroWind{};
+    zeroWind.meanSurfaceTemperatureKelvin = 288.0;
+    zeroWind.windEastMetersPerSecond.assign(cellCount, 0.0);
+    zeroWind.windNorthMetersPerSecond.assign(cellCount, 0.0);
+    zeroWind.windSpeedTenMetersPerSecond.assign(cellCount, 0.0);
+
+    const auto flatDiffusionMoisture = columnClimate::evaluateAdvectiveMoistureTransport(
+        flatBarrierColumns, zeroWind, flatBarrierColumns.elevationMeters, fullMask, westernSourceEvaporation,
+        &workQueue);
+    const auto ridgeDiffusionMoisture = columnClimate::evaluateAdvectiveMoistureTransport(
+        ridgeBarrierColumns, zeroWind, ridgeBarrierColumns.elevationMeters, fullMask, westernSourceEvaporation,
+        &workQueue);
+
+    double flatEastInteriorWaterSum = 0.0;
+    double ridgeEastInteriorWaterSum = 0.0;
+    std::uint32_t eastInteriorCount = 0U;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& direction = grid.cellDirections[cellIndex];
+        const double eastLongitude = eastLongitudeDegrees(direction);
+        const double absoluteLatitude = std::abs(latitudeDegrees(direction));
+        if (eastLongitude >= 12.0 && eastLongitude <= 45.0 && absoluteLatitude <= 45.0) {
+            flatEastInteriorWaterSum += flatDiffusionMoisture.columnPrecipitableWaterKilogramsPerSquareMeter[cellIndex];
+            ridgeEastInteriorWaterSum +=
+                ridgeDiffusionMoisture.columnPrecipitableWaterKilogramsPerSquareMeter[cellIndex];
+            ++eastInteriorCount;
+        }
+    }
+    const double barrierDiffusionRetentionRatio =
+        flatEastInteriorWaterSum > 0.0 ? (ridgeEastInteriorWaterSum / flatEastInteriorWaterSum) : 1.0;
+    const bool threeKilometerParity = mountainMoistureSingle.columnPrecipitableWaterKilogramsPerSquareMeter ==
+                                          mountainMoistureMulti.columnPrecipitableWaterKilogramsPerSquareMeter &&
+                                      mountainMoistureSingle.grossPrecipitationRateKilogramsPerSquareMeterPerSecond ==
+                                          mountainMoistureMulti.grossPrecipitationRateKilogramsPerSquareMeterPerSecond;
+
+    if (currentTest.verbose) {
+        std::printf("  [columnClimate-3km-barrier] windward/leeward=%.2fx plainsW=%.2fx barrierDiffRatio=%.3f "
+                    "3kmErr=%.3e barrierErr=%.3e\n",
+                    threeKilometerWindwardToLeewardRatio, threeKilometerPlainsWaterRatio,
+                    barrierDiffusionRetentionRatio, mountainMoistureSingle.relativeMassConservationError,
+                    ridgeDiffusionMoisture.relativeMassConservationError);
+    }
+    requireSimulationCondition(
+        failures,
+        threeKilometerParity && windwardCount >= 4U && leewardCount >= 4U && downwindPlainsCount >= 6U &&
+            eastInteriorCount >= 6U && threeKilometerWindwardToLeewardRatio > 3.0 &&
+            threeKilometerPlainsWaterRatio < 0.85 && barrierDiffusionRetentionRatio < 0.65 &&
+            mountainMoistureSingle.relativeMassConservationError < 1.0e-13 &&
+            ridgeDiffusionMoisture.relativeMassConservationError < 1.0e-13,
+        "Realistic 3 km cordillera produces crisp rain shadow (> 3.0x windward/leeward), topographic barrier "
+        "attenuates zero-wind cross-ridge moisture diffusion (< 0.65x flat control), and both conserve H2O (< 1e-13) "
+        "with 1T == 4T parity");
+}
+
 } // namespace moistureTests
 
 inline void verifyColumnClimateMoisture(int& failures) {
     moistureTests::checkDivergentWindConservationAndPositivity(failures);
     moistureTests::checkContinentalOrographicRainShadow(failures);
+    moistureTests::checkRealisticThreeKilometerRainShadowAndBarrierDiffusion(failures);
     moistureTests::checkSubtropicalEastWestCoastalContrast(failures);
     moistureTests::checkUniformInsolationControlAndBitwiseParity(failures);
 }

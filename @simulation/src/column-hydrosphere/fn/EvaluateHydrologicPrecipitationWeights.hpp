@@ -37,9 +37,10 @@ namespace derivean::simulation::columnHydrosphere::detail {
 [[nodiscard]] double computeGrossPrecipitationWeights(
     const planetColumns::PlanetColumns& columns, const columnClimate::TwoDimensionalSurfaceWindField& surfaceWindField,
     std::span<const double> bedrockElevationMeters, std::span<const std::uint8_t> subBoilingMask,
-    std::span<const double> evaporativeSourceField, bool hasSpatialEvaporativeSource, double globalCondensateFlux,
-    std::vector<double>& grossPrecipitationWeightOut, core::WorkQueue* workQueue,
-    double* grossToEvaporationRatioOut = nullptr, std::vector<float>* moistureWarmStartOut = nullptr);
+    std::span<const double> evaporativeSourceFluxKilogramsPerSquareMeterPerSecond, bool hasSpatialEvaporativeSource,
+    double globalCondensateFluxKilogramsPerSquareMeterPerSecond, std::vector<double>& grossPrecipitationWeightOut,
+    core::WorkQueue* workQueue, double* grossToEvaporationRatioOut = nullptr,
+    std::vector<float>* moistureWarmStartOut = nullptr);
 
 // Distributes totalPrecipitableWaterMassKilograms across cool sub-boiling columns using conservative 2D advective
 // atmospheric moisture transport and dimensionless Budyko P_gross - E_pot aridity closure so arid subtropical and
@@ -47,12 +48,12 @@ namespace derivean::simulation::columnHydrosphere::detail {
 void distributeAtmosphericPrecipitationMass(
     planetColumns::PlanetColumns& columns, const columnClimate::TwoDimensionalSurfaceWindField& surfaceWindField,
     std::span<const double> unloadedBedrockElevationMeters, std::span<const std::uint8_t> subBoilingMask,
-    std::span<const double> evaporativeFluxKilogramsPerSquareMeter,
+    std::span<const double> evaporativeFluxRateKilogramsPerSquareMeterPerSecond,
     std::span<const double> potentialEvaporationMetersPerSecond, double meanPotentialEvaporationMetersPerSecond,
     double totalSubBoilingArea, double totalEvaporatedMassKilograms, double globalCondensateMassKilograms,
     double totalPrecipitableWaterMassKilograms, std::vector<double>& routedColumnWaterMassInOut,
     core::WorkQueue* workQueue, double steadyPrecipitationVolumeRateCubicMetersPerSecond = 0.0,
     HydrosphereErosionClimateContext* erosionClimateOut = nullptr,
-    columnClimate::StepClimateTransferCache* stepClimateCache = nullptr);
+    columnClimate::StepClimateTransferCache* stepClimateCache = nullptr, double stepDurationSeconds = 0.0);
 
 } // namespace derivean::simulation::columnHydrosphere::detail

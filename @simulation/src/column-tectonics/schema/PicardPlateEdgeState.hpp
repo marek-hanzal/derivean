@@ -8,6 +8,7 @@ struct PicardPlateEdgeState {
     double logEffectiveViscosity = 0.0;
     double normalStrainWeight = 1.0;
     double convergentTrenchFactor = 0.0;
+    double convergentThickeningWeight = 1.0;
     double previousResidualLog = 0.0;
     double previousStepLog = 0.0;
     double logViscosityAtLastPreconditionerBuild = 0.0;

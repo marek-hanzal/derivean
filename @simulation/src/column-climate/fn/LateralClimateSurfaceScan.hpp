@@ -145,24 +145,28 @@ inline void scanLateralClimateSurfaceStateInto(const planetColumns::PlanetColumn
            pressureActivation;
 }
 
-[[nodiscard]] inline double evaluateTerrestrialSnowCoverForLandColumn(double surfaceTemperatureKelvin,
-                                                                      double sineLatitude, double waterDepthMeters,
-                                                                      bool molten, bool allowTerrestrialSnow,
-                                                                      double referenceOceanPrecipitationRate,
-                                                                      double pressureActivation,
-                                                                      double referenceSaturationPressure) noexcept {
+[[nodiscard]] inline double evaluateTerrestrialSnowCoverForLandColumn(
+    double surfaceTemperatureKelvin, double sineLatitude, double waterDepthMeters, bool molten,
+    bool allowTerrestrialSnow, double referenceOceanPrecipitationRate, double pressureActivation,
+    double referenceSaturationPressure, double committedMoistureRatio = 0.0) noexcept {
     if (!allowTerrestrialSnow || waterDepthMeters > 0.0 || molten ||
         surfaceTemperatureKelvin >= columnHydrosphere::cryosphereSnowfallTransitionUpperKelvin ||
         !(referenceOceanPrecipitationRate > 0.0)) {
         return 0.0;
     }
-    const double absoluteLatitudeDegrees =
-        std::asin(std::clamp(std::abs(sineLatitude), 0.0, 1.0)) * (180.0 / std::numbers::pi);
-    const double stormBeltOffset = (absoluteLatitudeDegrees - 52.0) / 28.0;
-    const double tropicalBeltOffset = absoluteLatitudeDegrees / 18.0;
-    const double latitudeMoistureWeight = 0.35 + 0.55 * std::exp(-0.5 * stormBeltOffset * stormBeltOffset) +
-                                          0.40 * std::exp(-0.5 * tropicalBeltOffset * tropicalBeltOffset);
-    const double grossPrecipitationRate = referenceOceanPrecipitationRate * latitudeMoistureWeight;
+    double moistureAvailabilityWeight = 0.0;
+    if (std::isfinite(committedMoistureRatio) && committedMoistureRatio > 0.0) {
+        moistureAvailabilityWeight = std::clamp(committedMoistureRatio, terrestrialSnowMoistureModulationMinimumFactor,
+                                                terrestrialSnowMoistureModulationMaximumFactor);
+    } else {
+        const double absoluteLatitudeDegrees =
+            std::asin(std::clamp(std::abs(sineLatitude), 0.0, 1.0)) * (180.0 / std::numbers::pi);
+        const double stormBeltOffset = (absoluteLatitudeDegrees - 52.0) / 28.0;
+        const double tropicalBeltOffset = absoluteLatitudeDegrees / 18.0;
+        moistureAvailabilityWeight = 0.35 + 0.55 * std::exp(-0.5 * stormBeltOffset * stormBeltOffset) +
+                                     0.40 * std::exp(-0.5 * tropicalBeltOffset * tropicalBeltOffset);
+    }
+    const double grossPrecipitationRate = referenceOceanPrecipitationRate * moistureAvailabilityWeight;
 
     const double localSaturationPressure =
         columnAtmosphere::computeWaterSaturationVaporPressurePascals(surfaceTemperatureKelvin);

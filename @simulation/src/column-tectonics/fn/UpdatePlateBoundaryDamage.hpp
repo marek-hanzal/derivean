@@ -98,8 +98,9 @@ inline void updateAdvectedPlateDamage(planetColumns::PlanetColumns& columns,
                     std::clamp(std::ceil(durationSeconds / maximumDamageIntegrationSubstepSeconds), 1.0, 64.0));
                 const double damageSubstepDuration = durationSeconds / static_cast<double>(damageSubsteps);
 
-                // Cold depleted cratonic interiors suture inactive scars over ~30 Myr once deformation ceases
-                // (Lenardic, Moresi & Muhlhaus 2003), without fighting actively rifting boundaries.
+                // Cold depleted cratonic interiors suture inactive scars slowly over ~300 Myr once deformation ceases
+                // (Buiter & Torsvik 2014; Bercovici & Ricard 2014; Lenardic, Moresi & Muhlhaus 2003), preserving
+                // collisional sutures as Wilson-cycle breakup seams without fighting actively rifting boundaries.
                 const double keelFraction = keelThickness / (keelThickness + cratonicSutureKeelScaleMeters);
                 const double activitySuppression = 1.0 / (1.0 + driveRate * cratonicSutureHealingTimescaleSeconds);
                 const double cratonSutureRate =

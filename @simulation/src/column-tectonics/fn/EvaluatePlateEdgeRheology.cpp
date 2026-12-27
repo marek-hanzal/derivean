@@ -2,6 +2,7 @@
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/PlateRheologyMathBatch.hpp"
+#include "math/fn/Smoothstep.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEdgeDamage.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
@@ -17,8 +18,8 @@
 namespace derivean::simulation::columnTectonics::detail {
 
 void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns, double dryYieldStiffeningMultiplier,
-                                     std::size_t adaptiveEdgeChunkSize, PlateVelocityWorkspace& workspace,
-                                     core::WorkQueue* workQueue) {
+                                     double planetMeanMantleTemperatureKelvin, std::size_t adaptiveEdgeChunkSize,
+                                     PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue) {
     const auto& grid = *columns.grid;
     const std::size_t edgeCount = columns.edgeCount();
     const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
@@ -62,43 +63,6 @@ void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns
                     const double meanFelsic =
                         0.5 * (columns.felsicThicknessMeters[first] + columns.felsicThicknessMeters[second]);
 
-                    const double cratonFactor = computeCratonViscosityFactor(meanKeel, meanFelsic);
-                    const double edgeFaultRatio = computeEdgeFaultViscosityRatio(edgeMetrics.centerDistanceMeters);
-                    const double seedDamage = planetColumns::evaluatePairEdgeDamage(columns.brittleDamage[first],
-                                                                                    columns.brittleDamage[second]);
-                    const double intactFraction = std::clamp(1.0 - seedDamage, 0.0, 1.0);
-
-                    const double intactViscosity = intactLithosphereViscosityPascalSeconds * cratonFactor;
-                    const double faultFloorViscosity = intactLithosphereViscosityPascalSeconds * edgeFaultRatio;
-                    const double damagedViscosity =
-                        intactLithosphereViscosityPascalSeconds *
-                        (intactFraction * intactFraction * (cratonFactor - edgeFaultRatio) + edgeFaultRatio);
-                    damagedViscosityBatch[localIndex] = std::max(damagedViscosity, 1.0);
-                    faultFloorViscosityBatch[localIndex] = std::max(faultFloorViscosity, 1.0);
-
-                    // Pressure-limited Byerlee/Tackley yield stress modulated by advected multi-octave fractal
-                    // lithospheric fabric (Turcotte 1989; Scholz 2002), unified dry-vs-wet planetary hydrothermal
-                    // stiffening, Lenardic (2003) intact-craton strengthening, and Lavier (2000) damage weakening.
-                    const double meanOverburdenPascals =
-                        0.5 * planetColumns::referenceMantleDensityKilogramsPerCubicMeter * gravity * meanBrittle;
-                    const double advectedFabric =
-                        0.5 * (columns.lithosphereFabric[first] + columns.lithosphereFabric[second]);
-                    const double fractalStrengthFactor =
-                        std::clamp(1.0 + fractalFabricYieldStrengthAmplitude * advectedFabric, 0.55, 1.55);
-                    const double baseYieldPascals =
-                        (tectonicEffectiveYieldCohesionPascals +
-                         tectonicEffectiveYieldSaturationPascals *
-                             (meanOverburdenPascals /
-                              (meanOverburdenPascals + tectonicEffectiveYieldOverburdenScalePascals))) *
-                        fractalStrengthFactor * dryYieldStiffeningMultiplier;
-                    const double interiorKeel = std::min(columns.cratonicKeelThicknessMeters[first],
-                                                         columns.cratonicKeelThicknessMeters[second]);
-                    const double keelFraction = interiorKeel / (interiorKeel + cratonicSutureKeelScaleMeters);
-                    const double cratonYieldMultiplier =
-                        1.0 + cratonicYieldStiffeningFactor * (keelFraction * keelFraction) * intactFraction;
-                    const double yieldStressPascals =
-                        (baseYieldPascals * cratonYieldMultiplier) * (1.0 - damageYieldWeakeningFraction * seedDamage);
-
                     const double excessFirst =
                         std::max(0.0, columns.basaltThicknessMeters[first] - equilibriumRidgeBasaltThicknessMeters) +
                         columns.felsicThicknessMeters[first];
@@ -117,6 +81,68 @@ void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns
                         excessFirst / (excessFirst + gpeStabilizationExcessCrustHalfScaleMeters);
                     const double secondExcessWeight =
                         excessSecond / (excessSecond + gpeStabilizationExcessCrustHalfScaleMeters);
+                    const double subductionTrenchContrast =
+                        std::max(firstSlabWeight * secondExcessWeight, secondSlabWeight * firstExcessWeight);
+
+                    // Thermal/magma-assisted plume weakening (Buck 2004, 2006; Buiter & Torsvik 2014) and overriding
+                    // subduction back-arc softening: cold craton interiors retain full rigid stiffening while hot
+                    // sub-continental plumes (+30..+130 K) and active continental arc back-arcs soften cleanly.
+                    const double meanMantleTemperatureKelvin =
+                        0.5 * (columns.mantleTemperatureKelvin[first] + columns.mantleTemperatureKelvin[second]);
+                    const double mantleExcessKelvin =
+                        std::max(0.0, meanMantleTemperatureKelvin - planetMeanMantleTemperatureKelvin);
+                    const double thermalWeakeningFraction =
+                        math::evaluateSmoothStep(plumeThermalWeakeningStartExcessKelvin,
+                                                 plumeThermalWeakeningFullExcessKelvin, mantleExcessKelvin);
+                    const double thermalCratonRetention =
+                        1.0 - plumeCratonStiffeningWeakeningFraction * thermalWeakeningFraction;
+                    const double backArcCratonRetention =
+                        1.0 - backArcCratonStiffeningWeakeningFraction * subductionTrenchContrast;
+                    const double cratonStiffeningRetention = thermalCratonRetention * backArcCratonRetention;
+                    const double magmaAssistedYieldFactor =
+                        1.0 - plumeMagmaAssistedYieldReductionFraction * thermalWeakeningFraction;
+
+                    const double rawCratonFactor = computeCratonViscosityFactor(meanKeel, meanFelsic);
+                    const double cratonFactor = 1.0 + cratonStiffeningRetention * (rawCratonFactor - 1.0);
+                    const double edgeFaultRatio = computeEdgeFaultViscosityRatio(edgeMetrics.centerDistanceMeters);
+                    const double seedDamage = planetColumns::evaluatePairEdgeDamage(columns.brittleDamage[first],
+                                                                                    columns.brittleDamage[second]);
+                    const double intactFraction = std::clamp(1.0 - seedDamage, 0.0, 1.0);
+
+                    const double intactViscosity = intactLithosphereViscosityPascalSeconds * cratonFactor;
+                    const double faultFloorViscosity = intactLithosphereViscosityPascalSeconds * edgeFaultRatio;
+                    const double damagedViscosity =
+                        intactLithosphereViscosityPascalSeconds *
+                        (intactFraction * intactFraction * (cratonFactor - edgeFaultRatio) + edgeFaultRatio);
+                    damagedViscosityBatch[localIndex] = std::max(damagedViscosity, 1.0);
+                    faultFloorViscosityBatch[localIndex] = std::max(faultFloorViscosity, 1.0);
+
+                    // Pressure-limited Byerlee/Tackley yield stress modulated by advected multi-octave fractal
+                    // lithospheric fabric (Turcotte 1989; Scholz 2002), unified dry-vs-wet planetary hydrothermal
+                    // stiffening, thermally/back-arc-modulated Lenardic (2003) craton strengthening, Buck (2004, 2006)
+                    // magma-assisted yield reduction, and Lavier (2000) damage weakening.
+                    const double meanOverburdenPascals =
+                        0.5 * planetColumns::referenceMantleDensityKilogramsPerCubicMeter * gravity * meanBrittle;
+                    const double advectedFabric =
+                        0.5 * (columns.lithosphereFabric[first] + columns.lithosphereFabric[second]);
+                    const double fractalStrengthFactor =
+                        std::clamp(1.0 + fractalFabricYieldStrengthAmplitude * advectedFabric, 0.55, 1.55);
+                    const double baseYieldPascals =
+                        (tectonicEffectiveYieldCohesionPascals +
+                         tectonicEffectiveYieldSaturationPascals *
+                             (meanOverburdenPascals /
+                              (meanOverburdenPascals + tectonicEffectiveYieldOverburdenScalePascals))) *
+                        fractalStrengthFactor * dryYieldStiffeningMultiplier;
+                    const double interiorKeel = std::min(columns.cratonicKeelThicknessMeters[first],
+                                                         columns.cratonicKeelThicknessMeters[second]);
+                    const double keelFraction = interiorKeel / (interiorKeel + cratonicSutureKeelScaleMeters);
+                    const double cratonYieldMultiplier = 1.0 + cratonStiffeningRetention *
+                                                                   cratonicYieldStiffeningFactor *
+                                                                   (keelFraction * keelFraction) * intactFraction;
+                    const double yieldStressPascals = (baseYieldPascals * cratonYieldMultiplier) *
+                                                      magmaAssistedYieldFactor *
+                                                      (1.0 - damageYieldWeakeningFraction * seedDamage);
+
                     const double maximumThickenedCrustWeight =
                         maximumExcessCrustMeters /
                         (maximumExcessCrustMeters + gpeStabilizationExcessCrustHalfScaleMeters);
@@ -149,8 +175,7 @@ void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns
                         .meanGravitationalPotentialEnergyStiffness = meanGravitationalPotentialEnergyStiffness,
                         .deltaGravitationalPotentialEnergyStiffness =
                             minimumGravitationalPotentialEnergyStiffness - meanGravitationalPotentialEnergyStiffness,
-                        .subductionTrenchContrast =
-                            std::max(firstSlabWeight * secondExcessWeight, secondSlabWeight * firstExcessWeight),
+                        .subductionTrenchContrast = subductionTrenchContrast,
                         .geometryFactor = edgeMetrics.edgeLengthOverCenterDistance,
                     };
                 }

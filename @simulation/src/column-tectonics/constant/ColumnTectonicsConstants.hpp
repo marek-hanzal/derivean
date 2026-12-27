@@ -41,7 +41,7 @@ inline constexpr double slabPullTransmissionEfficiency = 0.08;
 // Effective-channel Stokes slab-hinge viscous drag fraction (50% of Ra^(2/3)-scaled upper-mantle channel Stokes drag):
 // resists runaway Archean/Proterozoic subduction speeds while keeping mature terrestrial trenches at ~4-8 cm/yr.
 inline constexpr double residualSlabHingeStabilityDragFactor = 0.50;
-inline constexpr double slabSuctionToSlabPullRatio = 0.12;
+inline constexpr double slabSuctionToSlabPullRatio = 0.22;
 inline constexpr double eclogitizationMaturityLithosphereScaleMeters = 18'000.0;
 inline constexpr double eclogitizationMaturityTransitionWidthMeters = 10'000.0;
 inline constexpr double oceanicBathymetryContrastScaleMeters = 250.0;
@@ -62,17 +62,17 @@ inline constexpr double youngRidgeLithosphereThicknessMeters = 6'000.0;
 // 8-32 kbar metabasalt dehydration-melting and >= 12 kbar garnet/eclogitic restite regime) while relaxing 4x slower
 // (tau / 0.25 = 16 Myr) in intact shallow plate interiors so drifting hotspot chains persist across basins without
 // spawning spurious arc felsic differentiation. Model overriding-plate magmatic felsic ceilings saturate
-// hydrostatically with lateral continental backstop confinement: 18 km unconfined to 30 km continent-backed felsic
-// (~25-37 km total crust with 7 km mafic basement, motivated by Stern 2002 Sec. 6 ~20-35 km intra-oceanic arcs and
-// Profeta et al. 2015 Fig. 1 Moho-depth arc trends); higher collisional roots delaminate nonlinearly above 48 km.
+// hydrostatically with lateral continental backstop confinement: 22 km unconfined to 48 km continent-backed felsic
+// (Stern 2002 Sec. 6; Profeta et al. 2015 Fig. 1 Andean Moho-depth arc trends); higher collisional roots delaminate
+// nonlinearly above 60 km (12 km scale; Kay & Kay 1993; Houseman & Molnar 1997) so 4-6 km alpine/Andean ranges live.
 inline constexpr double subductionRecyclingBasaltThresholdMeters = 9'000.0;
 inline constexpr double lowerCrustEclogiteAnatexisBasaltThresholdMeters = 11'000.0;
-inline constexpr double lowerCrustDelaminationFelsicThresholdMeters = 48'000.0;
-inline constexpr double lowerCrustDelaminationNonlinearExcessScaleMeters = 8'000.0;
+inline constexpr double lowerCrustDelaminationFelsicThresholdMeters = 60'000.0;
+inline constexpr double lowerCrustDelaminationNonlinearExcessScaleMeters = 12'000.0;
 inline constexpr double subductionRecyclingTimescaleSeconds = 4.0e6 * chronology::secondsPerJulianYear;
 inline constexpr double subductionArcFelsicConversionFraction = 0.095;
-inline constexpr double unconfinedMagmaticFelsicCeilingMeters = 18'000.0;
-inline constexpr double confinedMagmaticFelsicCeilingMeters = 30'000.0;
+inline constexpr double unconfinedMagmaticFelsicCeilingMeters = 20'000.0;
+inline constexpr double confinedMagmaticFelsicCeilingMeters = 36'000.0;
 inline constexpr double intactInteriorCrustRecyclingMobility = 0.25;
 inline constexpr double recyclingBoundaryDamageScale = 0.25;
 inline constexpr double deepMohoEclogiteTotalCrustThresholdMeters = 24'000.0;
@@ -91,6 +91,7 @@ inline constexpr double decompressionMeltEmplacementTimescaleSeconds = 15.0e6 * 
 inline constexpr double decompressionMeltUnderplateFraction = 0.35;
 inline constexpr double decompressionMeltLithosphereThinningFloorMeters = 25'000.0;
 inline constexpr double decompressionMeltLithosphereRejuvenationScaleMeters = 20'000.0;
+inline constexpr double decompressionMeltKeelRejuvenationScaleMeters = 45'000.0;
 inline constexpr double decompressionAmbientReferenceFelsicScaleMeters = 5'000.0;
 // Model separation threshold for passive ambient upper-mantle convective scatter (+25 K within the ~250 K global
 // ridge temperature variability of Dalton, Langmuir & Gale 2014 and Farnetani 1997): prevents mild background
@@ -117,17 +118,16 @@ inline constexpr double archeanTtgDifferentiationTimescaleSeconds = 180.0e6 * ch
 inline constexpr double plateBoundaryPhaseFieldWidthMeters = planetColumns::plateBoundaryPhaseFieldWidthMeters;
 
 // Lower-crustal ductile gravitational spreading of hot thickened felsic orogens (Bird 1991; McKenzie et al. 2000;
-// Molnar & Lyon-Caen 1988; Gleason & Tullis 1995; Jaupart & Mareschal 2003) paired with mass-conserving subaerial
-// base-level denudation & intermontane basin fill (Culling 1960; Ahnert 1970; Flemings & Jordan 1989; Montgomery &
-// Brandon 2002; Christensen & Mooney 1995): dead mountain belts above the ~34 km cratonic shield freeboard (27 km
-// felsic + 7 km lower basalt) erode into adjacent continental basins and shelves without leaking across bare 0 km
-// abyssal ocean margins, building flat bimodal shields while active convergent orogens continue towering to +4..+7 km.
+// Molnar & Lyon-Caen 1988; Gleason & Tullis 1995; Jaupart & Mareschal 2003): climate-coupled fluvial, glacial, and
+// coastal erosion is owned exclusively by @simulation/src/column-erosion (continentalDenudationDiffusivity == 0.0 and
+// trappedBasinConfinementFloor == 0.0 prevent double-counted isotropic smoothing and felsic leakage into bays or
+// rifts).
 inline constexpr double lowerCrustContinentalConfinementScaleMeters = 5'000.0;
 inline constexpr double continentalPlatformBaseThicknessMeters = 27'000.0;
 inline constexpr double trappedBasinNeighborFelsicThresholdMeters = 12'000.0;
 inline constexpr std::uint8_t trappedBasinMaximumOpenNeighbors = 1U;
-inline constexpr double trappedBasinConfinementFloor = 0.18;
-inline constexpr double continentalDenudationDiffusivitySquareMetersPerSecond = 1.6e-5;
+inline constexpr double trappedBasinConfinementFloor = 0.0;
+inline constexpr double continentalDenudationDiffusivitySquareMetersPerSecond = 0.0;
 inline constexpr double lowerCrustReferenceViscosityPascalSeconds =
     thermodynamics::felsicEquationOfState.solidReferenceViscosityPascalSeconds;
 inline constexpr double lowerCrustReferenceTemperatureKelvin =
@@ -144,9 +144,9 @@ inline constexpr double cratonicKeelPerFelsicThicknessRatio = 4.0;
 inline constexpr double maximumCratonicKeelThicknessMeters = 200'000.0;
 
 // Smooth cratonic block stiffening (Lenardic, Moresi & Muhlhaus 2003, JGR 108, 2303: cold dry cratonic blocks are
-// ~16x more viscous than ambient oceanic lithosphere, preventing viscous spiral coffee-swirling so mature continents
-// drift as coherent rigid puzzle blocks while splitting cleanly along localized rifts).
-inline constexpr double cratonicViscosityStiffeningFactor = 15.0;
+// ~11x more viscous than ambient oceanic lithosphere, preventing viscous spiral coffee-swirling so mature continents
+// drift as coherent rigid puzzle blocks while splitting cleanly along hot plumes and localized sutures).
+inline constexpr double cratonicViscosityStiffeningFactor = 16.0;
 inline constexpr double cratonicKeelStiffeningScaleMeters = planetColumns::cratonicKeelStiffeningScaleMeters;
 inline constexpr double cratonicFelsicStiffeningScaleMeters = 20'000.0;
 
@@ -173,8 +173,16 @@ inline constexpr std::uint32_t viscoPlasticPicardIterationCount = 20U;
 inline constexpr double tectonicEffectiveYieldCohesionPascals = 1.45e6;
 inline constexpr double tectonicEffectiveYieldSaturationPascals = 12.8e6;
 inline constexpr double tectonicEffectiveYieldOverburdenScalePascals = 300.0e6;
-inline constexpr double cratonicYieldStiffeningFactor = 4.5;
+inline constexpr double cratonicYieldStiffeningFactor = 3.0;
 inline constexpr double cratonicSutureKeelScaleMeters = 40'000.0;
+// Plume thermal/magma-assisted rifting (Buck 2004, 2006; Buiter & Torsvik 2014) and overriding subduction back-arc
+// softening: cold craton interiors remain rigid while hot plume cores (+80..+200 K) weaken cratonic stiffening by up
+// to 55% with up to 25% Buck dike-assisted yield reduction, and active subduction back-arcs soften margins by 30%.
+inline constexpr double plumeThermalWeakeningStartExcessKelvin = 80.0;
+inline constexpr double plumeThermalWeakeningFullExcessKelvin = 200.0;
+inline constexpr double plumeCratonStiffeningWeakeningFraction = 0.55;
+inline constexpr double plumeMagmaAssistedYieldReductionFraction = 0.25;
+inline constexpr double backArcCratonStiffeningWeakeningFraction = 0.30;
 // Dry-vs-wet planetary hydrothermal fault-zone yield stiffening (Tackley 2000; Kohlstedt, Evans & Mackwell 1995;
 // Sandwell & Schubert 1992): desiccated, frozen (< 253.15 K), or supercritical (> 647.096 K) planets raise effective
 // Byerlee yield by up to 3.5x via planetColumns::computePlanetarySurfaceHydrationFraction.
@@ -182,7 +190,7 @@ inline constexpr double dryLithosphereYieldStiffeningFactor = 2.5;
 inline constexpr double fractalFabricYieldStrengthAmplitude = 0.35;
 inline constexpr double damageYieldWeakeningFraction = 0.80;
 inline constexpr double damageLocalizationSlipLengthMeters = 48'000.0;
-inline constexpr double cratonicSutureHealingTimescaleSeconds = 30.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double cratonicSutureHealingTimescaleSeconds = 300.0e6 * chronology::secondsPerJulianYear;
 // Shallow hot asthenosphere strictly beneath thin young mid-ocean ridges (H_L + H_keel < 24 km, smoothly ramped over
 // 14 km) shifts the brittle shear-zone root temperature by up to 25% of (T_mantle - T_root,baseline) so newly accreted
 // oceanic ridge flanks anneal rapidly into rigid plates without altering >= 24 km early oceans, slabs, or cratons.
@@ -194,6 +202,8 @@ inline constexpr double hotRidgeAnnealingRootTemperatureWeight = 0.25;
 // oceanic trenches and strike-slip transform faults unglued.
 inline constexpr double gpeStabilizationExcessCrustHalfScaleMeters = 2'000.0;
 inline constexpr double maximumKausStabilizationDurationSeconds = 2.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double convergentThickenedFaultStabilizationFloor = 0.20;
+inline constexpr double convergentThickeningVelocityRampMetersPerSecond = 1.0e-13;
 // Sub-geological quasi-static secular plate-flow horizon (10 yr << ~210 kyr lithospheric Maxwell time eta_plate/mu,
 // Turcotte & Schubert 2014 Ch. 7; Watts 2001): covers Day-Time / sub-decadal steps (seconds to years) where committed
 // secular velocities, strain rates, and active slab-pull tractions remain physically constant over dt and integrate

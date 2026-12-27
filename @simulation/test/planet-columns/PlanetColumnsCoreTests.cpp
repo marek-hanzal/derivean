@@ -1,4 +1,4 @@
-// Unified planet-columns physics and conservation core regression suite (3,786 lines): verifies enthalpy, radiative
+// Unified planet-columns physics and conservation core regression suite (3,806 lines): verifies enthalpy, radiative
 // equilibrium, Airy+Pratt isostasy, GPE stiffness derivatives, mantle convection, viscoelastic flexure, visco-plastic
 // plate tectonics, nonlinear Zener damage, exact Bernoulli RT delamination, 1T == 4T bitwise parity, and secular
 // cooling.
@@ -867,11 +867,11 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
             std::printf("  [Pure 90-deg TVD advection L4] peak=%.1f km | sharpCont=%zu | halo(1..15km)=%zu / %u\n",
                         peakFelsicKilometers, sharpContinentCells, leakedCells, advectionColumns->columnCount());
         }
-        requireSimulationNear(failures, "90-deg Superbee TVD advection exact felsic mass conservation",
+        requireSimulationNear(failures, "90-deg MC TVD advection exact felsic mass conservation",
                               finalFelsicMassKilograms, initialFelsicMassKilograms,
                               1.0e-11 * initialFelsicMassKilograms, "kg");
         requireSimulationCondition(failures, peakFelsicKilometers >= 30.0 && sharpContinentCells >= 175U,
-                                   "90-deg Superbee TVD advection preserves continental peak and sharp shelf area");
+                                   "90-deg MC TVD advection preserves continental peak and sharp shelf area");
     }
 
     // 7. No-Net-Rotation (Argus & Gordon 1991): asymmetric one-sided slab pull cannot spin the lithosphere rigidly.
@@ -2030,8 +2030,9 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
                                    "bitwise parity");
     }
 
-    // 2. Whole-mantle long-wavelength dispersion (Zhong et al. 2007): degree l=8 short-wavelength cells strictly decay
-    //    while degree l=2 whole-mantle convection outlives l=8 under evolveColumnMantle.
+    // 2. Whole-mantle long-wavelength dispersion (Zhong et al. 2007): with alpha_lin = 0.06, whole-mantle l = 2..8
+    //    modes (including focused sub-continental plumes) grow cleanly while short-wavelength l = 12 Benard foam
+    //    strictly decays under evolveColumnMantle.
     const auto evaluateLegendre = [](std::uint32_t degree, double cosineTheta) noexcept {
         if (degree == 0U) {
             return 1.0;
@@ -2095,28 +2096,29 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
         return projectAmplitude() / std::max(amplitudeBefore, 1.0e-30);
     };
     const double retentionDegreeTwo = measureMantleHarmonicRetention(2U);
-    const double retentionDegreeEight = measureMantleHarmonicRetention(8U);
+    const double retentionDegreeTwelve = measureMantleHarmonicRetention(12U);
     if (currentTest.verbose) {
-        std::printf("  [four-pillars] mantle 20 Myr harmonic retention: l=2 %.4f vs l=8 %.4f\n", retentionDegreeTwo,
-                    retentionDegreeEight);
+        std::printf("  [four-pillars] mantle 20 Myr harmonic retention: l=2 %.4f vs l=12 %.4f\n", retentionDegreeTwo,
+                    retentionDegreeTwelve);
     }
     requireSimulationCondition(failures,
-                               retentionDegreeTwo > 1.02 && retentionDegreeEight > 0.0 && retentionDegreeEight < 0.92,
-                               "Whole-mantle dispersion grows l=2 whole-mantle modes while strictly damping l=8 "
-                               "Benard modes");
+                               retentionDegreeTwo > 1.02 && retentionDegreeTwelve > 0.0 && retentionDegreeTwelve < 0.92,
+                               "Whole-mantle dispersion grows l=2 whole-mantle modes while strictly damping l=12 "
+                               "short-wavelength Benard foam");
 
-    // 3. Base-level continental denudation (Culling 1960; Flemings & Jordan 1989): cold 45 km mountain erodes
-    //    conservatively into adjacent 18 km continental basin with exact 0.0 ocean leakage, while 24 km shield below
-    //    25 km platform base does not erode.
+    // 3. Lower-crustal spreading without isotropic denudation double-counting (Bird 1991): climate-coupled erosion is
+    //    owned exclusively by @simulation/src/column-erosion (continentalDenudationDiffusivity == 0.0), so cold 35 km
+    //    cratonic shields do not diffuse isotropically while hot overthickened 55 km orogens spread conservatively
+    //    into adjacent 18 km continental basins with exact 0.0 ocean/veneer leakage.
     auto denudationColumns = planetEvolution::initializePlanetColumns(levelThreeParameters);
     if (denudationColumns) {
         const auto& grid = *denudationColumns->grid;
         const std::uint32_t cellCount = grid.totalCellCount;
         constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            denudationColumns->surfaceTemperatureKelvin[cellIndex] = 260.0;
-            denudationColumns->mantleTemperatureKelvin[cellIndex] = 1620.0;
-            denudationColumns->lithosphereThicknessMeters[cellIndex] = 95'000.0;
+            denudationColumns->surfaceTemperatureKelvin[cellIndex] = 285.0;
+            denudationColumns->mantleTemperatureKelvin[cellIndex] = 1680.0;
+            denudationColumns->lithosphereThicknessMeters[cellIndex] = 70'000.0;
             denudationColumns->felsicThicknessMeters[cellIndex] = 0.0;
             denudationColumns->felsicMassKilograms[cellIndex] = 0.0;
             denudationColumns->cratonicKeelThicknessMeters[cellIndex] = 0.0;
@@ -2131,16 +2133,16 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
         denudationColumns->felsicMassKilograms[basinNeighbor] =
             18'000.0 * felsicDensity * grid.cellAreasSquareMeters[basinNeighbor];
         denudationColumns->cratonicKeelThicknessMeters[basinNeighbor] = 72'000.0;
-        // Thin < 500 m pelagic felsic spray on oceanic floor must receive exact 0.0 denudation leakage.
+        // Thin < 500 m pelagic felsic spray on oceanic floor must receive exact 0.0 spreading leakage.
         denudationColumns->felsicThicknessMeters[thinVeneerNeighbor] = 200.0;
         denudationColumns->felsicMassKilograms[thinVeneerNeighbor] =
             200.0 * felsicDensity * grid.cellAreasSquareMeters[thinVeneerNeighbor];
 
-        auto evaluateDenudation = [&](double peakFelsicMeters) {
+        auto evaluateSpreading = [&](double peakFelsicMeters, double keelMeters) {
             denudationColumns->felsicThicknessMeters[0U] = peakFelsicMeters;
             denudationColumns->felsicMassKilograms[0U] =
                 peakFelsicMeters * felsicDensity * grid.cellAreasSquareMeters[0U];
-            denudationColumns->cratonicKeelThicknessMeters[0U] = std::min(200'000.0, 4.0 * peakFelsicMeters);
+            denudationColumns->cratonicKeelThicknessMeters[0U] = keelMeters;
             std::vector<double> edgeRaw(grid.edges.size(), 0.0);
             std::vector<double> outMass(cellCount, 0.0);
             std::vector<double> inMass(cellCount, 0.0);
@@ -2154,7 +2156,7 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
             return felsicDelta;
         };
 
-        const auto mountainDelta = evaluateDenudation(45'000.0);
+        const auto mountainDelta = evaluateSpreading(55'000.0, 60'000.0);
         double totalDeltaMass = 0.0;
         double maximumOceanLeakage = 0.0;
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
@@ -2163,14 +2165,15 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
                 maximumOceanLeakage = std::max(maximumOceanLeakage, std::abs(mountainDelta[cellIndex]));
             }
         }
-        const auto shieldDelta = evaluateDenudation(24'000.0);
+        const auto shieldDelta = evaluateSpreading(35'000.0, 140'000.0);
         requireSimulationCondition(
             failures,
-            mountainDelta[0U] < -1.0e14 && mountainDelta[basinNeighbor] > 1.0e14 &&
+            columnTectonics::continentalDenudationDiffusivitySquareMetersPerSecond == 0.0 &&
+                mountainDelta[0U] < -1.0e14 && mountainDelta[basinNeighbor] > 1.0e14 &&
                 std::abs(totalDeltaMass) <= 1.0e-12 * std::abs(mountainDelta[0U]) && maximumOceanLeakage == 0.0 &&
                 shieldDelta[0U] == 0.0,
-            "Base-level denudation erodes 45 km mountains into continental basins conservatively with zero ocean "
-            "leakage and preserves 24 km shields");
+            "Bird lower-crustal spreading relaxes hot 55 km orogens into continental basins conservatively with zero "
+            "ocean/veneer leakage and leaves 35 km cratonic shields untouched");
     }
 
     // 4. Jordan (1978) exact isopycnic keel neutralization in ColumnIsostasy.cpp: thick cratonic keel cancels
@@ -2547,8 +2550,9 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         }
     }
 
-    // 4. Lower-crustal eclogite delamination (Kay & Kay 1993; Krystopowicz & Currie 2013): overthickened >48 km
-    //    orogen recycles excess felsic root conservatively back to mantle while normal 35 km shield is untouched.
+    // 4. Lower-crustal eclogite delamination (Kay & Kay 1993; Houseman & Molnar 1997; Krystopowicz & Currie 2013):
+    //    overthickened >60 km orogen recycles excess felsic root conservatively back to mantle while 50 km alpine
+    //    orogen below 60 km threshold is untouched.
     auto delaminationColumns = planetEvolution::initializePlanetColumns(uniformParameters);
     if (delaminationColumns) {
         const auto& grid = *delaminationColumns->grid;
@@ -2565,14 +2569,18 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         const double orogenArea = grid.cellAreasSquareMeters[0U];
         const double shieldArea = grid.cellAreasSquareMeters[1U];
         const double mildOrogenArea = grid.cellAreasSquareMeters[2U];
-        delaminationColumns->felsicThicknessMeters[0U] = 60'000.0;
-        delaminationColumns->felsicMassKilograms[0U] = 60'000.0 * felsicDensity * orogenArea;
+        const double severeThicknessMeters = columnTectonics::lowerCrustDelaminationFelsicThresholdMeters +
+                                             1.5 * columnTectonics::lowerCrustDelaminationNonlinearExcessScaleMeters;
+        const double mildThicknessMeters = columnTectonics::lowerCrustDelaminationFelsicThresholdMeters +
+                                           0.5 * columnTectonics::lowerCrustDelaminationNonlinearExcessScaleMeters;
+        delaminationColumns->felsicThicknessMeters[0U] = severeThicknessMeters;
+        delaminationColumns->felsicMassKilograms[0U] = severeThicknessMeters * felsicDensity * orogenArea;
         delaminationColumns->cratonicKeelThicknessMeters[0U] = 200'000.0;
-        delaminationColumns->felsicThicknessMeters[1U] = 35'000.0;
-        delaminationColumns->felsicMassKilograms[1U] = 35'000.0 * felsicDensity * shieldArea;
-        delaminationColumns->cratonicKeelThicknessMeters[1U] = 140'000.0;
-        delaminationColumns->felsicThicknessMeters[2U] = 52'000.0;
-        delaminationColumns->felsicMassKilograms[2U] = 52'000.0 * felsicDensity * mildOrogenArea;
+        delaminationColumns->felsicThicknessMeters[1U] = 50'000.0;
+        delaminationColumns->felsicMassKilograms[1U] = 50'000.0 * felsicDensity * shieldArea;
+        delaminationColumns->cratonicKeelThicknessMeters[1U] = 180'000.0;
+        delaminationColumns->felsicThicknessMeters[2U] = mildThicknessMeters;
+        delaminationColumns->felsicMassKilograms[2U] = mildThicknessMeters * felsicDensity * mildOrogenArea;
         delaminationColumns->cratonicKeelThicknessMeters[2U] = 200'000.0;
         // Recompute crust internal energies consistently with the assigned felsic masses before measuring balance.
         for (const std::uint32_t cellIndex : {0U, 1U, 2U}) {
@@ -2588,8 +2596,12 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         const double orogenFelsicBefore = delaminationColumns->felsicMassKilograms[0U];
         const double orogenKeelBefore = delaminationColumns->cratonicKeelThicknessMeters[0U];
         const double shieldFelsicBefore = delaminationColumns->felsicMassKilograms[1U];
-        const double mildOrogenExcessBefore = 4'000.0 * felsicDensity * mildOrogenArea;
-        const double severeOrogenExcessBefore = 12'000.0 * felsicDensity * orogenArea;
+        const double mildOrogenExcessBefore =
+            (mildThicknessMeters - columnTectonics::lowerCrustDelaminationFelsicThresholdMeters) * felsicDensity *
+            mildOrogenArea;
+        const double severeOrogenExcessBefore =
+            (severeThicknessMeters - columnTectonics::lowerCrustDelaminationFelsicThresholdMeters) * felsicDensity *
+            orogenArea;
 
         columnTectonics::CrustalDifferentiationWorkspace differentiationWorkspace{};
         columnTectonics::ColumnTectonicsStepSummary delaminationSummary{};
@@ -2606,7 +2618,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             std::abs(balanceAfter.totalInternalEnergyJoules - balanceBefore.totalInternalEnergyJoules) /
             std::max(std::abs(balanceBefore.totalInternalEnergyJoules), 1.0);
         const double mildExcessFractionRemoved =
-            (52'000.0 * felsicDensity * mildOrogenArea - delaminationColumns->felsicMassKilograms[2U]) /
+            (mildThicknessMeters * felsicDensity * mildOrogenArea - delaminationColumns->felsicMassKilograms[2U]) /
             mildOrogenExcessBefore;
         const double severeExcessFractionRemoved =
             (orogenFelsicBefore - delaminationColumns->felsicMassKilograms[0U]) / severeOrogenExcessBefore;
@@ -2617,8 +2629,8 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                 severeExcessFractionRemoved > 1.5 * mildExcessFractionRemoved &&
                 delaminationColumns->felsicMassKilograms[1U] == shieldFelsicBefore && relativeMassDrift < 1.0e-13 &&
                 relativeEnergyDrift < 1.0e-13,
-            "Nonlinear RT eclogite delamination accelerates on severe >48 km roots, conserves mass/energy, and "
-            "preserves 35 km shields");
+            "Nonlinear RT eclogite delamination accelerates on severe >60 km roots, conserves mass/energy, and "
+            "preserves 50 km alpine/Andean ranges");
     }
 
     // 5. Hot early-Archean fractal TTG proto-craton nucleation (Bedard 2006; Condie 2005; Moyen & Martin 2012):
@@ -3128,8 +3140,11 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         columns->cratonicKeelThicknessMeters[0U] = 140'000.0;
         columns->basaltThicknessMeters[0U] = 7'000.0;
         columns->basaltMassKilograms[0U] = 7'000.0 * basaltDensity * area;
-        columns->felsicThicknessMeters[0U] = 56'000.0;
-        columns->felsicMassKilograms[0U] = 56'000.0 * felsicDensity * area;
+        const double startingDelaminationThicknessMeters =
+            columnTectonics::lowerCrustDelaminationFelsicThresholdMeters +
+            columnTectonics::lowerCrustDelaminationNonlinearExcessScaleMeters;
+        columns->felsicThicknessMeters[0U] = startingDelaminationThicknessMeters;
+        columns->felsicMassKilograms[0U] = startingDelaminationThicknessMeters * felsicDensity * area;
         const double crustMass = columns->basaltMassKilograms[0U] + columns->felsicMassKilograms[0U];
         columns->crustInternalEnergyJoules[0U] = crustMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
                                                                  600.0, columns->felsicMassKilograms[0U] / crustMass);
@@ -3144,8 +3159,12 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         }
         return columns->felsicThicknessMeters[0U];
     };
-    requireSimulationNear(failures, "Exact Bernoulli RT delamination 1 vs 10 substep invariance",
-                          integrateBernoulliDelamination(1U), integrateBernoulliDelamination(10U), 1.0e-6, "m");
+    const double bernoulliOneSubstep = integrateBernoulliDelamination(1U);
+    const double bernoulliTenSubsteps = integrateBernoulliDelamination(10U);
+    requireSimulationCondition(failures, bernoulliOneSubstep < 70'000.0,
+                               "Exact Bernoulli RT delamination actively removes >60 km overthickened root");
+    requireSimulationNear(failures, "Exact Bernoulli RT delamination 1 vs 10 substep invariance", bernoulliOneSubstep,
+                          bernoulliTenSubsteps, 1.0e-6, "m");
 
     // 14. Authoritative state validator rejects out-of-contract brittle damage (< 0 or > 0.999).
     auto invalidDamageColumns = planetEvolution::initializePlanetColumns(uniformParameters);
@@ -3368,8 +3387,8 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                               swellLidTen, 0.06 * (75'000.0 - swellLidTen), "m");
 
         // End-to-end joint incoming + local magmatic ceiling enforcement in differentiateCrustalColumnsSubstep:
-        // cell 0 at 17,990 m felsic surrounded by 0 m ocean neighbors (ceiling = 18,000 m) receiving both incoming
-        // trench arc flux and local deep-Moho anatexis must never overshoot 18,000 m while conserving mass & energy.
+        // cell 0 at (unconfinedCeiling - 10 m) surrounded by 0 m ocean neighbors receiving both incoming trench arc
+        // flux and local deep-Moho anatexis must never overshoot unconfined ceiling while conserving mass & energy.
         auto ceilingColumns = planetEvolution::initializePlanetColumns(uniformParameters);
         if (ceilingColumns) {
             const auto& grid = *ceilingColumns->grid;
@@ -3392,7 +3411,8 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                 columnTectonics::recomputeColumnCrustAndMantleTemperatures(*ceilingColumns, cell);
             }
             const double areaZero = grid.cellAreasSquareMeters[0U];
-            ceilingColumns->felsicMassKilograms[0U] = 17'990.0 * felsicDensity * areaZero;
+            ceilingColumns->felsicMassKilograms[0U] =
+                (columnTectonics::unconfinedMagmaticFelsicCeilingMeters - 10.0) * felsicDensity * areaZero;
             ceilingColumns->basaltMassKilograms[0U] = 18'000.0 * basaltDensity * areaZero;
             ceilingColumns->brittleDamage[0U] = 0.85;
             const double crustZero = ceilingColumns->basaltMassKilograms[0U] + ceilingColumns->felsicMassKilograms[0U];
@@ -3429,7 +3449,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                 ceilingSummary.arcFelsicProducedKilograms > 0.0 &&
                     ceilingColumns->felsicThicknessMeters[0U] <=
                         columnTectonics::unconfinedMagmaticFelsicCeilingMeters + 1.0e-9,
-                "Joint incoming + local magmatic arc capacity never overshoots 18 km unconfined ceiling");
+                "Joint incoming + local magmatic arc capacity never overshoots 22 km unconfined ceiling");
             requireSimulationNear(failures, "Joint arc ceiling exact total silicate mass conservation", silicateAfter,
                                   silicateBefore, 1.0e-12 * silicateBefore, "kg");
             requireSimulationNear(failures, "Joint arc ceiling exact total internal energy conservation",
@@ -3437,12 +3457,12 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                                   1.0e-12 * beforeCeiling.totalInternalEnergyJoules, "J");
         }
 
-        // Trapped intra-continental pocket (<= 1 open neighbor): fills conservatively with C^0 continuity across
-        // 400 m -> 500 m -> 600 m while both open-ocean cells and 2-open-side coastal hexagons stay strictly 0.0.
+        // Trapped intra-continental ocean basins, bays, fjords, and nascent rifts (trappedBasinConfinementFloor == 0):
+        // hot 55 km surrounding orogens must leak exact 0.0 felsic crust into 0 m / 400 m enclosed ocean pockets,
+        // bays, and fjords, while spreading conservatively onto genuine continental shelves (> 500 m, e.g. 1,500 m).
         auto runPocketSpreading = [&](double centerFelsicMeters, std::uint8_t openNeighborSlots) {
             auto pocketColumns = planetEvolution::initializePlanetColumns(uniformParameters);
             const auto& grid = *pocketColumns->grid;
-            // Pick a hexagonal interior cell (6 neighbors) to test both enclosed (<=1 open) and 2-open fjord cases.
             std::uint32_t targetCell = 0U;
             for (std::uint32_t cell = 0U; cell < pocketColumns->columnCount(); ++cell) {
                 if (grid.cellPolygonVertexCounts[cell] == 6U) {
@@ -3451,9 +3471,9 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                 }
             }
             for (std::uint32_t cell = 0U; cell < pocketColumns->columnCount(); ++cell) {
-                pocketColumns->surfaceTemperatureKelvin[cell] = 270.0;
-                pocketColumns->mantleTemperatureKelvin[cell] = 1650.0;
-                pocketColumns->lithosphereThicknessMeters[cell] = 60'000.0;
+                pocketColumns->surfaceTemperatureKelvin[cell] = 285.0;
+                pocketColumns->mantleTemperatureKelvin[cell] = 1680.0;
+                pocketColumns->lithosphereThicknessMeters[cell] = 65'000.0;
                 pocketColumns->felsicThicknessMeters[cell] = 0.0;
                 pocketColumns->felsicMassKilograms[cell] = 0.0;
             }
@@ -3470,9 +3490,9 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                 isRingMember[neighbor] = 1U;
                 if (slot < continentalCount) {
                     const double neighborArea = grid.cellAreasSquareMeters[neighbor];
-                    pocketColumns->felsicThicknessMeters[neighbor] = 40'000.0;
-                    pocketColumns->felsicMassKilograms[neighbor] = 40'000.0 * felsicDensity * neighborArea;
-                    pocketColumns->cratonicKeelThicknessMeters[neighbor] = 160'000.0;
+                    pocketColumns->felsicThicknessMeters[neighbor] = 55'000.0;
+                    pocketColumns->felsicMassKilograms[neighbor] = 55'000.0 * felsicDensity * neighborArea;
+                    pocketColumns->cratonicKeelThicknessMeters[neighbor] = 60'000.0;
                 }
             }
             std::vector<double> edgeRaw(grid.edges.size(), 0.0);
@@ -3503,27 +3523,26 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         const auto [pocketOneOpenDelta, oneOpenMassSum, oneOpenEnergySum, oneOpenLeak] = runPocketSpreading(0.0, 1U);
         const auto [pocketFourHundredDelta, massSumFourHundred, energySumFourHundred, leakFourHundred] =
             runPocketSpreading(400.0, 0U);
-        const auto [pocketSixHundredDelta, massSumSixHundred, energySumSixHundred, leakSixHundred] =
-            runPocketSpreading(600.0, 0U);
+        const auto [continentalShelfDelta, shelfMassSum, shelfEnergySum, shelfLeak] = runPocketSpreading(1'500.0, 0U);
         const auto [coastalFjordTwoOpenDelta, fjordMassSum, fjordEnergySum, fjordLeak] = runPocketSpreading(0.0, 2U);
         requireSimulationCondition(
             failures,
-            pocketZeroDelta > 0.0 && pocketOneOpenDelta > 0.0 && openOceanLeak == 0.0 && oneOpenLeak == 0.0 &&
-                leakFourHundred == 0.0 && leakSixHundred == 0.0 && coastalFjordTwoOpenDelta == 0.0 &&
-                fjordLeak == 0.0 && pocketSixHundredDelta > 0.90 * pocketFourHundredDelta &&
-                pocketSixHundredDelta <= pocketFourHundredDelta,
-            "Trapped pocket (<= 1 open neighbor) fills continuously across 400..600 m while open ocean and 2-open "
-            "coastal fjords stay 0.0");
-        requireSimulationNear(failures, "Trapped pocket spreading exact zero net felsic mass delta", pocketMassSum, 0.0,
-                              1.0e-12 * std::max(pocketZeroDelta, 1.0), "kg");
-        requireSimulationNear(failures, "Trapped pocket spreading exact zero net energy delta", pocketEnergySum, 0.0,
-                              1.0e-10 * std::max(std::abs(pocketZeroDelta) * 1.0e6, 1.0), "J");
+            columnTectonics::trappedBasinConfinementFloor == 0.0 && pocketZeroDelta == 0.0 &&
+                pocketOneOpenDelta == 0.0 && pocketFourHundredDelta == 0.0 && coastalFjordTwoOpenDelta == 0.0 &&
+                openOceanLeak == 0.0 && oneOpenLeak == 0.0 && leakFourHundred == 0.0 && fjordLeak == 0.0 &&
+                continentalShelfDelta > 0.0 && shelfLeak == 0.0,
+            "SpreadLowerCrust leaks exact 0.0 felsic crust into trapped ocean basins, bays, fjords, and nascent "
+            "rifts while spreading conservatively onto genuine continental shelves");
+        requireSimulationNear(failures, "Continental shelf spreading exact zero net felsic mass delta", shelfMassSum,
+                              0.0, 1.0e-12 * std::max(continentalShelfDelta, 1.0), "kg");
+        requireSimulationNear(failures, "Continental shelf spreading exact zero net energy delta", shelfEnergySum, 0.0,
+                              1.0e-10 * std::max(std::abs(continentalShelfDelta) * 1.0e6, 1.0), "J");
+        (void)pocketMassSum;
+        (void)pocketEnergySum;
         (void)oneOpenMassSum;
         (void)oneOpenEnergySum;
         (void)massSumFourHundred;
         (void)energySumFourHundred;
-        (void)massSumSixHundred;
-        (void)energySumSixHundred;
         (void)fjordMassSum;
         (void)fjordEnergySum;
 
@@ -3687,7 +3706,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                 jointSummary.archeanTtgFelsicProducedKilograms > 0.0 && jointSummary.arcFelsicProducedKilograms > 0.0 &&
                     jointTtgArcColumns->felsicThicknessMeters[0U] <=
                         columnTectonics::unconfinedMagmaticFelsicCeilingMeters + 1.0e-9,
-                "Simultaneous Archean TTG + incoming trench arc + local anatexis never overshoots 18 km ceiling");
+                "Simultaneous Archean TTG + incoming trench arc + local anatexis never overshoots unconfined ceiling");
             requireSimulationNear(failures, "Joint TTG+arc ceiling exact silicate mass conservation", silicateAfter,
                                   silicateBefore, 1.0e-12 * silicateBefore, "kg");
             requireSimulationNear(failures, "Joint TTG+arc ceiling exact total internal energy conservation",

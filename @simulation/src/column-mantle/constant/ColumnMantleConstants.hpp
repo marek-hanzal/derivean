@@ -27,8 +27,8 @@ inline constexpr double stokesChannelFlowGeometricFactor = 96.0;
 
 // Whole-mantle Helmholtz buoyancy smoothing length ratio l_conv / D_mantle = 0.60 (~1,734 km on Earth; Hager &
 // O'Connell 1981; Zhong et al. 2007; Dziewonski et al. 2010): paired with the whole-mantle linear-stability eddy
-// diffusivity floor below (alpha_lin = 0.14), places the exact Rayleigh-Benard growth peak at l = 3 (supporting 4-8
-// dynamic Earth-scale l = 2..4 cells instead of 2 static l=2 circular blobs) while strictly damping all l >= 6 foam.
+// diffusivity floor below (alpha_lin = 0.13), peaks at Earth-like degree l = 2..4 whole-mantle convection so major
+// continents remain coherent 3,000-6,000 km blocks while strictly damping short-wavelength l >= 8 popcorn foam.
 inline constexpr double wholeMantleSmoothingDepthRatio = 0.60;
 
 // Low-viscosity asthenospheric channel thickness and viscosity ratio relative to bulk convecting upper mantle
@@ -49,9 +49,8 @@ inline constexpr double maximumConvectingMantleViscosityPascalSeconds = 1.0e24;
 
 // Molecular mantle thermal diffusivity derived from credited forsterite EOS (k / (rho * c_p) ~= 1.01e-6 m^2/s) plus
 // Prandtl mixing-length convective eddy diffusivity (Tozer 1972; Turcotte & Schubert 2014):
-// max(alpha_eddy * v_rms * D_conv, alpha_lin * C_stokes * DeltaT). With l_conv = 0.60 * D_mantle and alpha_lin = 0.14
-// (0.5 / alpha_lin = 3.57), linear stability peaks strictly at spherical harmonic degree l = 3 (l = 2..4 growing) and
-// turns strictly negative for all l >= 6 (zero soap-bubble foam across all epochs).
+// max(alpha_eddy * v_rms * D_conv, alpha_lin * C_stokes * DeltaT). With l_conv = 0.60 * D_mantle and alpha_lin = 0.13,
+// linear stability peaks at Earth-like degree l = 2..4 superplumes while turning strictly negative for l >= 8 foam.
 inline constexpr double molecularMantleThermalDiffusivitySquareMetersPerSecond =
     thermodynamics::forsteriteEquationOfState.thermalConductivityWattsPerMeterKelvin /
     (thermodynamics::forsteriteEquationOfState.referenceDensityKilogramsPerCubicMeter *
@@ -76,9 +75,11 @@ inline constexpr double upperChannelCouettePlateEntrainmentFraction = 0.35;
 
 // Continental thermal blanketing & secular Wilson cycle insulation (Gurnis 1988; Coltice et al. 2007, Geology 35,
 // 391-394; Rolf, Coltice & Tackley 2012): insulating mature felsic continents suppress sub-continental downwelling and
-// accumulate gentle secular sub-supercontinent warming over ~350 Myr (never a fast 60 Myr radial explosion oscillator).
+// accumulate ~85-110 K sub-supercontinent warming (1.65x effectiveConvectionExcessKelvin) over the physical ~360 Myr
+// Wilson-cycle residence timescale while conserving total mantle energy identically.
 inline constexpr double continentalBlanketingHalfThicknessMeters = 22'000.0;
-inline constexpr double continentalThermalBlanketingTimescaleSeconds = 350.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double continentalThermalBlanketingTimescaleSeconds = 360.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double continentalThermalBlanketingExcessMultiplier = 1.65;
 
 // Screened Helmholtz solver parameters (well-conditioned SPD scalar solve; 200 iterations converges cleanly on L1..L7).
 inline constexpr std::uint32_t maximumHelmholtzSolverIterations = 200U;

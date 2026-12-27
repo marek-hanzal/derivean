@@ -217,6 +217,7 @@ PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(const planetC
 
     return PlateDrivingForcePreparation{
         .dryYieldStiffeningMultiplier = dryYieldStiffeningMultiplier,
+        .meanMantleTemperatureKelvin = referenceMantleTemperature,
         .hasCommittedPlateVelocity = hasCommittedPlateVelocity,
     };
 }

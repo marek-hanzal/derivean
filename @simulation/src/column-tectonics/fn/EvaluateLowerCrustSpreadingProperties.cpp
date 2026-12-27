@@ -39,12 +39,13 @@ ColumnLowerCrustSpreadingProperties computeColumnLowerCrustSpreadingProperties(
         return {};
     }
 
-    // 1. Subaerial base-level diffusive denudation above the ~34 km cratonic platform freeboard (Culling 1960;
-    //    Ahnert 1970; Flemings & Jordan 1989; Montgomery & Brandon 2002): gated strictly on atmospheric presence
-    //    (exact 0.0 in vacuum, scaling smoothly with P / (P + 1e4 Pa) and gravity g / 9.81) with a smooth C^1 onset
-    //    over [0, 200 m] excess thickness.
+    // 1. Subaerial base-level diffusive denudation (disabled at continentalDenudationDiffusivity == 0.0 because
+    //    climate-coupled fluvial/glacial/coastal erosion is owned by @simulation/src/column-erosion; retained
+    //    structurally so computeColumnLowerCrustSpreadingProperties stays C^1 continuous across P -> 0+ and 0 in
+    //    vacuum).
     double denudationAtmosphereWeight = 0.0;
-    if (columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0) {
+    if (continentalDenudationDiffusivitySquareMetersPerSecond > 0.0 && columns.parameters.enableAtmosphere &&
+        columns.atmosphere.surfacePressurePascals > 0.0) {
         const double surfacePressure = columns.atmosphere.surfacePressurePascals;
         const double pressureScale = surfacePressure / (surfacePressure + 1.0e4);
         const double gravityScale = std::max(gravity, 0.0) / 9.81;
@@ -125,6 +126,9 @@ ColumnLowerCrustSpreadingProperties computeColumnLowerCrustSpreadingProperties(
 double computeColumnContinentalEnclosureWeight(const planetColumns::PlanetColumns& columns,
                                                const planetColumns::CompactColumnGridGeometry& compactGeometry,
                                                std::uint32_t columnIndex) noexcept {
+    if (!(trappedBasinConfinementFloor > 0.0)) {
+        return 0.0;
+    }
     const double felsicThickness = columns.felsicThicknessMeters[columnIndex];
     const double shelfOnsetRamp = evaluateSpreadingSmoothStep((felsicThickness - 500.0) / 1000.0);
     const double confinementRatio = felsicThickness / (felsicThickness + lowerCrustContinentalConfinementScaleMeters);
