@@ -1,6 +1,5 @@
 #include "camera/fn/CameraOperations.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
-#include "live-surface-time/fn/GeologicalEpochTransition.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
@@ -8,6 +7,7 @@
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
+#include "surface-session/fn/ResolveSurfaceLocalClock.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -50,7 +50,8 @@ void PlanetControl::resetSurfaceState() {
 PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<core::Vector3Double> targetDirection,
                                                        bool startFlying, double startAltitudeMeters,
                                                        std::optional<double> yawRadians,
-                                                       std::optional<double> pitchRadians) {
+                                                       std::optional<double> pitchRadians,
+                                                       std::optional<double> requestedLocalElapsedSeconds) {
     const auto status = read();
     if (!status.snapshot || status.snapshot->columns() == nullptr) {
         return std::unexpected("No planet available to land on.");
@@ -91,57 +92,13 @@ PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<core::Vecto
         surfaceSession_.surfaceCollision->invalidateTerrain();
     }
 
-    const std::uint64_t matterRevision = snapshot.revision();
-    const auto nextSnapshotTimestamp =
-        engine::liveSurfaceTime::makeLiveSurfaceTimestampFromExactSeconds(snapshot.sample->time.elapsedSeconds);
-    const simulation::time::TimeMode nextTimeMode = snapshot.sample->time.mode;
-
-    bool sameRunSession = false;
-    bool matterRevisionChanged = true;
-    bool hasPriorEpochSnapshot = false;
-    engine::liveSurfaceTime::ExactLiveSurfaceTimestamp priorEpochSnapshotTimestamp{};
-    bool hasPriorEffectiveTimestamp = false;
-    engine::liveSurfaceTime::ExactLiveSurfaceTimestamp priorEffectiveTimestamp{};
-    const auto trackPriorEffective = [&](const engine::liveSurfaceTime::ExactLiveSurfaceTimestamp& candidate) noexcept {
-        if (!hasPriorEffectiveTimestamp ||
-            engine::liveSurfaceTime::liveSurfaceTimestampDifferenceSeconds(candidate, priorEffectiveTimestamp) > 0.0) {
-            priorEffectiveTimestamp = candidate;
-            hasPriorEffectiveTimestamp = true;
-        }
-    };
-    if (surfaceFlow_.store && surfaceFlow_.store->sourceRunIdentity == snapshot.runIdentity) {
-        sameRunSession = true;
-        matterRevisionChanged = surfaceFlow_.store->sourceMatterRevision != matterRevision;
-        if (surfaceFlow_.store->hasEpochClock) {
-            hasPriorEpochSnapshot = true;
-            priorEpochSnapshotTimestamp = surfaceFlow_.store->lastEpochTimestamp;
-            trackPriorEffective(engine::liveSurfaceTime::advanceLiveSurfaceTimestamp(
-                surfaceFlow_.store->lastEpochTimestamp, std::max(0.0, surface.localElapsedSeconds)));
-        }
-    }
-    if (liveHazards_.liveBolideSystem && liveHazards_.liveBolideSystem->initialized &&
-        liveHazards_.liveBolideSystem->sourceRunIdentity == snapshot.runIdentity) {
-        sameRunSession = true;
-        matterRevisionChanged =
-            matterRevisionChanged && (liveHazards_.liveBolideSystem->sourceMatterRevision != matterRevision);
-        trackPriorEffective(liveHazards_.liveBolideSystem->currentTimestamp);
-    }
-    if (liveHazards_.liveSeismicSystem && liveHazards_.liveSeismicSystem->initialized &&
-        liveHazards_.liveSeismicSystem->sourceRunIdentity == snapshot.runIdentity) {
-        sameRunSession = true;
-        matterRevisionChanged =
-            matterRevisionChanged && (liveHazards_.liveSeismicSystem->sourceMatterRevision != matterRevision);
-        trackPriorEffective(liveHazards_.liveSeismicSystem->currentTimestamp);
-    }
-
     surface.active = true;
     surface.mapOverlayOpen = false;
     surface.flatMap = false;
     surface.liveTimePlaying = true;
-    surface.localElapsedSeconds = engine::liveSurfaceTime::resolveReentryLocalElapsedSeconds(
-        sameRunSession, hasPriorEpochSnapshot, priorEpochSnapshotTimestamp, hasPriorEffectiveTimestamp,
-        priorEffectiveTimestamp, surface.localElapsedSeconds, nextSnapshotTimestamp, nextTimeMode,
-        matterRevisionChanged);
+    surface.localElapsedSeconds = engine::surfaceSession::resolveSurfaceLocalElapsedSecondsForSnapshot(
+        snapshot, surfaceFlow_.store.get(), liveHazards_.liveBolideSystem.get(), liveHazards_.liveSeismicSystem.get(),
+        surface.localElapsedSeconds, requestedLocalElapsedSeconds);
     surface.flashlightMode = render::world::SurfaceFlashlightMode::Off;
     surface.relief = std::move(relief);
     surface.explorer = placeSurfaceExplorer(landingDirection);

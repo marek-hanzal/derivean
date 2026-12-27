@@ -165,7 +165,7 @@ bool injectEmergentFissureMeltIntoPersistentSurfaceFlowStore(
     }
 
     store.coupledStateBufferResident = false;
-    if (addedOrRestoredActiveTile) {
+    if (addedOrRestoredActiveTile || restoredActiveFromArchive) {
         const WorldSurfaceFlowTileKey protectedKey =
             store.activeTileKey.value_or(firstModifiedTileKey.value_or(WorldSurfaceFlowTileKey{}));
         evictAndArchiveOldestTilesAboveLimit(store, true, std::max<std::size_t>(1U, store.maximumCachedActiveTiles),

@@ -7,6 +7,7 @@
 #include "surface-session/fn/BeginSurfaceTimeTransition.hpp"
 #include "surface-session/fn/BolideTargetSampling.hpp"
 #include "surface-session/fn/CoupleSurfaceHazards.hpp"
+#include "surface-session/fn/ResolveSurfaceLocalClock.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -86,17 +87,20 @@ PlanetControl::Result PlanetControl::finalizePendingWatchBolide(const UpcomingBo
                                                                 double targetSubSecondRemainder) {
     auto& surface = surfaceSession_.surface;
     const auto preLandingStatus = read();
-    if (preLandingStatus.snapshot && preLandingStatus.snapshot->columns() != nullptr && surfaceFlow_.store) {
-        static_cast<void>(engine::surfaceFlowPatch::synchronizePersistentSurfaceFlowStoreForSnapshot(
-            *surfaceFlow_.store, *preLandingStatus.snapshot, targetSubSecondRemainder));
-    }
 
     Result landingResult{};
     if (!surface.active) {
         landingResult =
             enterLocalSurface(forecast.safeLookoutDirectionUnit, false, 0.0, forecast.recommendedLookoutYawRadians,
-                              forecast.recommendedLookoutPitchRadians);
+                              forecast.recommendedLookoutPitchRadians, targetSubSecondRemainder);
     } else {
+        if (preLandingStatus.snapshot && preLandingStatus.snapshot->columns() != nullptr) {
+            surface.localElapsedSeconds = resolveSurfaceLocalElapsedSecondsForSnapshot(
+                *preLandingStatus.snapshot, surfaceFlow_.store.get(), liveHazards_.liveBolideSystem.get(),
+                liveHazards_.liveSeismicSystem.get(), surface.localElapsedSeconds, targetSubSecondRemainder);
+        } else {
+            surface.localElapsedSeconds = targetSubSecondRemainder;
+        }
         landingResult = teleportSurface(forecast.safeLookoutDirectionUnit);
         if (landingResult) {
             landingResult = setSurfaceFlying(false);
@@ -111,7 +115,6 @@ PlanetControl::Result PlanetControl::finalizePendingWatchBolide(const UpcomingBo
     }
 
     surface.liveTimePlaying = true;
-    surface.localElapsedSeconds = targetSubSecondRemainder;
 
     const auto status = read();
     if (status.snapshot && surface.relief) {

@@ -99,7 +99,8 @@ class PlanetControl final {
     [[nodiscard]] Result enterLocalSurface(std::optional<core::Vector3Double> targetDirection = {},
                                            bool startFlying = false, double startAltitudeMeters = 0.0,
                                            std::optional<double> yawRadians = {},
-                                           std::optional<double> pitchRadians = {});
+                                           std::optional<double> pitchRadians = {},
+                                           std::optional<double> requestedLocalElapsedSeconds = {});
     [[nodiscard]] Result leaveLocalSurface();
     [[nodiscard]] Result setSurfaceMapOverlay(bool open);
     [[nodiscard]] Result toggleSurfaceMapOverlay();

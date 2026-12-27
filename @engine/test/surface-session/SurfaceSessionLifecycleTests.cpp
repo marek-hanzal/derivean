@@ -222,6 +222,7 @@ bool checkSurfaceSessionLifecycleAndConcurrency() {
            detail::verifyArchivedTileAndSubThresholdFissureMelt() &&
            detail::verifyEjectaPreservationAndDeepTimeScarRetirement() &&
            detail::verifyDayTimeReentryClockAndDeferredAirborneSettlement() &&
+           detail::verifyWatchBolideClockTransitionNoOvershoot() &&
            detail::verifyGuardedLiveHazardsWhileBoundaryComputing() &&
            detail::verifyTwoThreadRunControllerHazardStress() &&
            detail::verifyNonBlockingAsynchronousTimeTransitionsAndUtilityQueue();

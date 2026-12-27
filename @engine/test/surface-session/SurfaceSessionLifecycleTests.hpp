@@ -20,6 +20,7 @@ namespace detail {
 
 [[nodiscard]] bool verifyEjectaPreservationAndDeepTimeScarRetirement();
 [[nodiscard]] bool verifyDayTimeReentryClockAndDeferredAirborneSettlement();
+[[nodiscard]] bool verifyWatchBolideClockTransitionNoOvershoot();
 [[nodiscard]] bool verifySeamFluxConservationAcrossDayTimeRekey();
 [[nodiscard]] bool verifyArchivedTileAndSubThresholdFissureMelt();
 [[nodiscard]] bool verifyGuardedLiveHazardsWhileBoundaryComputing();
