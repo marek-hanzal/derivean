@@ -35,6 +35,8 @@ struct MultiscaleLandformEvaluation {
     float regionalValleyChannelWeight = 0.0f;
     float regionalFaultFractureWeight = 0.0f;
     float regionalLakeWaterDepthMeters = 0.0f;
+    double regionalLakeSurfaceElevationMeters = 0.0;
+    bool hasRegionalLakeSurface = false;
     bool usedRegionalLandscapeSolver = false;
     bool applied = false;
 };

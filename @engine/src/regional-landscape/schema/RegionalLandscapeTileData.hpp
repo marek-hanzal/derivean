@@ -35,7 +35,9 @@ struct alignas(16) RegionalLandscapeNode {
     std::uint16_t glacialTroughWeightNormalized = 0U;
     std::uint16_t volcanicConeWeightNormalized = 0U;
     std::uint16_t volcanicCalderaWeightNormalized = 0U;
-    std::uint16_t reservedPadding = 0U;
+    // 0 = dry node; >= 1 indexes (lakeBasinIndexPlusOne - 1) in
+    // RegionalLandscapeTileData::lakeBasinSurfaceElevationsMeters.
+    std::uint16_t lakeBasinIndexPlusOne = 0U;
 };
 
 static_assert(sizeof(RegionalLandscapeNode) == 48U);
@@ -49,6 +51,7 @@ struct RegionalLandscapeTileData {
     std::uint32_t coreCells = 0U;
     double nodeSpacingMeters = 0.0;
     std::vector<RegionalLandscapeNode> nodes;
+    std::vector<float> lakeBasinSurfaceElevationsMeters;
 };
 
 } // namespace derivean::engine::regionalLandscape

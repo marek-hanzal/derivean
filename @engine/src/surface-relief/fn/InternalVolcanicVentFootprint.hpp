@@ -152,7 +152,9 @@ inline void forEachSparseVolcanicVentCenter(const glm::dvec3& worldPositionMeter
 
 struct AnisotropicVentFootprint {
     bool valid = false;
+    bool insideEdifice = false;
     DualScalar radialEnvelope{};
+    DualScalar flexuralMoatRing{};
     DualScalar normalizedAnisotropicSquared{};
     DualScalar regularizedAnisotropicDistance{};
     DualScalar normalizedRadius{};
@@ -163,14 +165,16 @@ struct AnisotropicVentFootprint {
 [[nodiscard]] inline AnisotropicVentFootprint evaluateAnisotropicVentFootprint(
     const VolcanicTectonicContext& context, const WarpedSpatialPoint& worldPoint, const glm::dvec3& centerMeters,
     std::uint64_t attributeHash, double baseRadiusMeters, double minimumAspectRatio, double aspectRatioSpan,
-    double regularizationMeters) noexcept {
+    double regularizationMeters, double flexuralMoatRadiusScale = 1.0) noexcept {
     using namespace fluvial;
     namespace constants = surfaceExplorer::glacialVolcanic;
     const double targetAspectRatio = minimumAspectRatio + aspectRatioSpan * extractHashUnitFloat(attributeHash, 16U);
     const DualScalar aspectRatio = (targetAspectRatio - 1.0) * context.effectiveCoherence + 1.0;
+    const double safeMoatRadiusScale = std::max(flexuralMoatRadiusScale, 1.0);
+    const double moatSupportSquaredScale = safeMoatRadiusScale * safeMoatRadiusScale;
     const glm::dvec3 offset = worldPoint.value - centerMeters;
     const double squaredDistance = glm::dot(offset, offset);
-    if (squaredDistance >= baseRadiusMeters * baseRadiusMeters * aspectRatio.value) {
+    if (squaredDistance >= baseRadiusMeters * baseRadiusMeters * aspectRatio.value * moatSupportSquaredScale) {
         return {};
     }
     const DualScalar chordSquared{
@@ -184,8 +188,19 @@ struct AnisotropicVentFootprint {
                                           (aspectRatio + (-1.0)) * (crossStrike * crossStrike);
     const double inverseBaseRadius = 1.0 / baseRadiusMeters;
     const DualScalar normalizedAnisotropicSquared = (inverseBaseRadius * inverseBaseRadius) * anisotropicSquared;
-    if (normalizedAnisotropicSquared.value >= 1.0) {
+    if (normalizedAnisotropicSquared.value >= moatSupportSquaredScale) {
         return {};
+    }
+    const DualScalar moatNormalizedSquared = (1.0 / moatSupportSquaredScale) * normalizedAnisotropicSquared;
+    const DualScalar flexuralMoatRing =
+        safeMoatRadiusScale > 1.0 ? (moatNormalizedSquared * evaluateCompactQuinticDecay(moatNormalizedSquared))
+                                  : DualScalar{};
+    const bool insideEdifice = normalizedAnisotropicSquared.value < 1.0;
+    if (!insideEdifice) {
+        return {.valid = true,
+                .insideEdifice = false,
+                .flexuralMoatRing = flexuralMoatRing,
+                .normalizedAnisotropicSquared = normalizedAnisotropicSquared};
     }
     const DualScalar regularizedAnisotropicDistance =
         evaluateRegularizedSquareRoot(anisotropicSquared, regularizationMeters * regularizationMeters);
@@ -206,7 +221,9 @@ struct AnisotropicVentFootprint {
     const DualScalar radialBreachMask =
         smoothStep(0.06, 0.22, normalizedRadius) * (1.0 - smoothStep(0.68, 0.94, normalizedRadius));
     return {.valid = true,
+            .insideEdifice = true,
             .radialEnvelope = evaluateCompactQuinticDecay(normalizedAnisotropicSquared),
+            .flexuralMoatRing = flexuralMoatRing,
             .normalizedAnisotropicSquared = normalizedAnisotropicSquared,
             .regularizedAnisotropicDistance = regularizedAnisotropicDistance,
             .normalizedRadius = normalizedRadius,

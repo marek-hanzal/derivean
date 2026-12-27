@@ -21,6 +21,7 @@ namespace derivean::engine::regionalLandscape::detail {
 
 struct CoarseStructuralSample {
     float stratigraphicTiltOffsetMeters = 0.0f;
+    float foldAnticlineCosine = 0.0f;
     float faultErodibilityMultiplier = 1.0f;
     float faultFractureWeight = 0.0f;
     float igneousDikeMultiplier = 1.0f;
@@ -72,7 +73,7 @@ inline void sampleCoarseStructuralGrid(const RegionalTileTangentTable& tangentTa
             const double volcanicRiftGate =
                 bilinearField(macroCorner00.volcanicRiftGate, macroCorner10.volcanicRiftGate,
                               macroCorner01.volcanicRiftGate, macroCorner11.volcanicRiftGate, fractionU, fractionV);
-            if (!(damageLevel > 0.15 && strikeCoherence > 0.20) &&
+            if (!(damageLevel > 0.12 && strikeCoherence > 0.15) &&
                 !(foldDipRadians > 1.0e-3 && strikeCoherence > 0.15) && !(volcanicRiftGate > 0.05)) {
                 structuralSamplesOut[structuralRow * structuralGridSide + structuralColumn] = CoarseStructuralSample{};
                 continue;
@@ -116,6 +117,7 @@ inline void sampleCoarseStructuralGrid(const RegionalTileTangentTable& tangentTa
                 siteCaches.dikeCache, damageLevel, strikeCoherence, foldDipRadians, volcanicRiftGate);
             structuralSamplesOut[structuralRow * structuralGridSide + structuralColumn] = CoarseStructuralSample{
                 .stratigraphicTiltOffsetMeters = static_cast<float>(structural.stratigraphicTiltOffsetMeters),
+                .foldAnticlineCosine = static_cast<float>(structural.foldAnticlineCosine),
                 .faultErodibilityMultiplier = static_cast<float>(structural.faultErodibilityMultiplier),
                 .faultFractureWeight = static_cast<float>(structural.faultFractureWeight),
                 .igneousDikeMultiplier = static_cast<float>(structural.igneousDikeMultiplier),

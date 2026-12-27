@@ -99,6 +99,8 @@ namespace detail::regionalLandscapeTests {
            bitsEqualFloat(first.valleyChannelWeight, second.valleyChannelWeight) &&
            bitsEqualFloat(first.faultFractureWeight, second.faultFractureWeight) &&
            bitsEqualFloat(first.lakeWaterDepthMeters, second.lakeWaterDepthMeters) &&
+           bitsEqualDouble(first.lakeSurfaceElevationMeters, second.lakeSurfaceElevationMeters) &&
+           first.hasLakeSurface == second.hasLakeSurface &&
            bitsEqualFloat(first.glacialTroughWeight, second.glacialTroughWeight) &&
            bitsEqualFloat(first.volcanicConeWeight, second.volcanicConeWeight) &&
            bitsEqualFloat(first.volcanicCalderaWeight, second.volcanicCalderaWeight);

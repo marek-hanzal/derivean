@@ -1,3 +1,5 @@
+// Cohesive regional-tile bicubic Catmull-Rom elevation/gradient sampling, bilinear process-weight interpolation,
+// horizontal basin water-level resolution, and 12-tile partition-of-unity blending (266 lines).
 #pragma once
 
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
@@ -28,6 +30,8 @@ struct SingleTileInterpolatedSample {
     double valleyChannelWeight = 0.0;
     double faultFractureWeight = 0.0;
     double lakeWaterDepthMeters = 0.0;
+    double lakeSurfaceElevationMeters = 0.0;
+    double lakeWetWeight = 0.0;
     double glacialTroughWeight = 0.0;
     double volcanicConeWeight = 0.0;
     double volcanicCalderaWeight = 0.0;
@@ -140,6 +144,25 @@ inline void evaluateCatmullRomWeightsAndDerivatives(double fraction, std::array<
     sample.sedimentAlluviumDepthMeters = bilinearFloat(&RegionalLandscapeNode::sedimentAlluviumDepthMeters);
     sample.talusDepthMeters = bilinearFloat(&RegionalLandscapeNode::talusDepthMeters);
     sample.lakeWaterDepthMeters = bilinearFloat(&RegionalLandscapeNode::lakeWaterDepthMeters);
+    const std::array<const RegionalLandscapeNode*, 4U> corners{&cornerZeroZero, &cornerOneZero, &cornerZeroOne,
+                                                               &cornerOneOne};
+    const std::array<double, 4U> cornerWeights{weightZeroZero, weightOneZero, weightZeroOne, weightOneOne};
+    double lakeWetWeightSum = 0.0;
+    double lakeSurfaceElevationSum = 0.0;
+    for (std::size_t cornerIndex = 0U; cornerIndex < 4U; ++cornerIndex) {
+        const std::uint16_t basinIndexPlusOne = corners[cornerIndex]->lakeBasinIndexPlusOne;
+        if (basinIndexPlusOne != 0U &&
+            static_cast<std::size_t>(basinIndexPlusOne - 1U) < tileData.lakeBasinSurfaceElevationsMeters.size()) {
+            const double cornerWeight = cornerWeights[cornerIndex];
+            lakeWetWeightSum += cornerWeight;
+            lakeSurfaceElevationSum +=
+                cornerWeight * static_cast<double>(tileData.lakeBasinSurfaceElevationsMeters[basinIndexPlusOne - 1U]);
+        }
+    }
+    if (lakeWetWeightSum > 1.0e-5) {
+        sample.lakeWetWeight = lakeWetWeightSum;
+        sample.lakeSurfaceElevationMeters = lakeSurfaceElevationSum / lakeWetWeightSum;
+    }
     sample.exposedBedrockResistance = bilinearPacked(&RegionalLandscapeNode::exposedBedrockResistanceNormalized);
     sample.exposedBedrockWeight = bilinearPacked(&RegionalLandscapeNode::exposedBedrockWeightNormalized);
     sample.valleyChannelWeight = bilinearPacked(&RegionalLandscapeNode::valleyChannelWeightNormalized);
@@ -173,6 +196,8 @@ inline void evaluateCatmullRomWeightsAndDerivatives(double fraction, std::array<
     double valleyChannel = 0.0;
     double faultFracture = 0.0;
     double lakeDepth = 0.0;
+    double lakeSurfaceWeightSum = 0.0;
+    double lakeSurfaceElevationWeightedSum = 0.0;
     double glacialTrough = 0.0;
     double volcanicCone = 0.0;
     double volcanicCaldera = 0.0;
@@ -200,6 +225,11 @@ inline void evaluateCatmullRomWeightsAndDerivatives(double fraction, std::array<
         valleyChannel += entry.weight * tileSample.valleyChannelWeight;
         faultFracture += entry.weight * tileSample.faultFractureWeight;
         lakeDepth += entry.weight * tileSample.lakeWaterDepthMeters;
+        if (tileSample.lakeWetWeight > 1.0e-5) {
+            const double weightedLake = entry.weight * tileSample.lakeWetWeight;
+            lakeSurfaceWeightSum += weightedLake;
+            lakeSurfaceElevationWeightedSum += weightedLake * tileSample.lakeSurfaceElevationMeters;
+        }
         glacialTrough += entry.weight * tileSample.glacialTroughWeight;
         volcanicCone += entry.weight * tileSample.volcanicConeWeight;
         volcanicCaldera += entry.weight * tileSample.volcanicCalderaWeight;
@@ -222,10 +252,13 @@ inline void evaluateCatmullRomWeightsAndDerivatives(double fraction, std::array<
         .talusDepthMeters = static_cast<float>(std::max(0.0, filterAttenuation * talusDepth)),
         .valleyChannelWeight = static_cast<float>(std::clamp(filterAttenuation * valleyChannel, 0.0, 1.0)),
         .faultFractureWeight = static_cast<float>(std::clamp(filterAttenuation * faultFracture, 0.0, 1.0)),
-        .lakeWaterDepthMeters = static_cast<float>(std::max(0.0, filterAttenuation * lakeDepth)),
+        .lakeWaterDepthMeters = static_cast<float>(std::max(0.0, lakeDepth)),
+        .lakeSurfaceElevationMeters =
+            lakeSurfaceWeightSum > 1.0e-5 ? (lakeSurfaceElevationWeightedSum / lakeSurfaceWeightSum) : 0.0,
         .glacialTroughWeight = static_cast<float>(std::clamp(filterAttenuation * glacialTrough, 0.0, 1.0)),
         .volcanicConeWeight = static_cast<float>(std::clamp(filterAttenuation * volcanicCone, 0.0, 1.0)),
         .volcanicCalderaWeight = static_cast<float>(std::clamp(filterAttenuation * volcanicCaldera, 0.0, 1.0)),
+        .hasLakeSurface = lakeSurfaceWeightSum > 1.0e-5,
         .applied = true,
     };
 }

@@ -59,16 +59,24 @@ inline void executeRegionalFastScapeEvolutionStep(std::uint32_t gridSide, double
         if (!(nodeInputs.solidCrustMask > 0.0f)) {
             continue;
         }
-        const bool isFixedBaseLevelOutlet =
-            nodeInputs.isBoundaryOutlet != 0U ||
-            (nodeInputs.hasSubmergedOceanBaseLevel != 0U && preElevation <= nodeInputs.effectiveBaseLevelMeters);
-        if (isFixedBaseLevelOutlet) {
+        const float upliftMeters =
+            std::max(0.0f, nodeInputs.tectonicUpliftRateMetersPerYear) * stepDurationFloat * nodeInputs.solidCrustMask;
+        // Pin only genuine submerged ocean base-level outlets at sea level; advance subaerial tile-perimeter outlets
+        // by their local tectonic surface uplift so arbitrary cube-tile boundaries never create artificial horst
+        // cliffs.
+        const bool isSubmergedOceanOutlet =
+            nodeInputs.hasSubmergedOceanBaseLevel != 0U && preElevation <= nodeInputs.effectiveBaseLevelMeters;
+        if (isSubmergedOceanOutlet) {
             routedElevation[nodeIndex] = preElevation;
             continue;
         }
+        if (nodeInputs.isBoundaryOutlet != 0U) {
+            const float liftedBoundaryElevation = preElevation + upliftMeters;
+            elevation[nodeIndex] = liftedBoundaryElevation;
+            routedElevation[nodeIndex] = liftedBoundaryElevation;
+            continue;
+        }
 
-        const float upliftMeters =
-            std::max(0.0f, nodeInputs.tectonicUpliftRateMetersPerYear) * stepDurationFloat * nodeInputs.solidCrustMask;
         const float liftedElevation = preElevation + upliftMeters;
         const std::uint32_t receiverIndex = receivers[nodeIndex];
         const float receiverPreElevation = preIncisionElevation[receiverIndex];

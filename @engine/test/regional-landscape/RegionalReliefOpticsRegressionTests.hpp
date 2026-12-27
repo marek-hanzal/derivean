@@ -1,10 +1,10 @@
-// Cohesive focused regression tests for Airy buoyancy uplift, Braun & Willett (2013) uniform-uplift plateau stability,
-// extensional intrusion rift gating, gentle continental plain relief, mass-conserving volcanic redistribution,
-// mesoscale ponded lake water wiring (ENG-TERRAIN-01), isotropic strike coherence, and ocean bathymetry optics (586
-// lines).
+// Cohesive focused regression tests for Airy buoyancy uplift, Braun & Willett (2013) uniform-uplift plateau stability
+// and two-tile sloping plateau seam/incision symmetry, extensional intrusion rift gating, gentle continental plain
+// relief, and Watts (2001) flexural-moat volcanic mass conservation with zero phantom tectonic attribution (550 lines).
 #pragma once
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "regional-landscape/RegionalLakeAndOpticsRegressionTests.hpp"
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
 #include "regional-landscape/fn/RegionalCubeProjection.hpp"
 #include "regional-landscape/fn/RegionalFastScapeStep.hpp"
@@ -13,9 +13,9 @@
 #include "regional-landscape/fn/RegionalTileForcingHelpers.hpp"
 #include "regional-landscape/fn/SolveRegionalLandscapeTile.hpp"
 #include "regional-landscape/service/RegionalLandscapeCache.hpp"
-#include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
-#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
-#include "surface-relief/fn/InterpolateSurfaceProcessFields.hpp"
+#include "surface-relief/fn/EvaluateGlacialAndVolcanicRelief.hpp"
+#include "surface-relief/fn/EvaluateMultiscaleLandformRelief.hpp"
+#include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
 #include <array>
@@ -25,14 +25,17 @@
 #include <cstdio>
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
+#include <limits>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace derivean::engine::test::detail::regionalLandscapeTests {
 
-// 10. Uniform-uplift gentle plateau must NOT carve phantom 45-degree canyons in RegionalFastScapeStep, and Airy
-//     buoyancy factor b_Airy = (rho_mantle - rho_crust) / rho_mantle must scale crustal-thickening surface uplift.
-[[nodiscard]] inline bool verifyUniformUpliftPlateauAndAiryBuoyancy() {
+// 10. Uniform-uplift gentle plateau must NOT carve phantom 45-degree canyons or periodic tile-perimeter horst scarps
+//     in RegionalFastScapeStep or across adjacent production tiles, and Airy buoyancy factor
+//     b_Airy = (rho_mantle - rho_crust) / rho_mantle must scale crustal-thickening surface uplift.
+[[nodiscard]] inline bool verifyUniformUpliftPlateauAndAiryBuoyancy(const SyntheticRegionalPlanetFixture& wetFixture) {
     using namespace regionalLandscape;
     constexpr double convergenceRate = 1.0e-15;
     constexpr double crustalThicknessMeters = 40'000.0;
@@ -64,7 +67,7 @@ namespace derivean::engine::test::detail::regionalLandscapeTests {
         !(felsicForcing.tectonicUpliftRateMetersPerYear > basaltForcing.tectonicUpliftRateMetersPerYear)) {
         std::fprintf(stderr,
                      "[FAIL] RegionalReliefOpticsTests: Airy buoyancy uplift mismatch "
-                     "(felsic=%.6e exp=%.6e basalt=%.6e exp=%.6e)\n",
+                     "(felsic=%.6e expected=%.6e basalt=%.6e expected=%.6e)\n",
                      felsicForcing.tectonicUpliftRateMetersPerYear, expectedFelsicUplift,
                      basaltForcing.tectonicUpliftRateMetersPerYear, expectedBasaltUplift);
         return false;
@@ -85,7 +88,8 @@ namespace derivean::engine::test::detail::regionalLandscapeTests {
             const bool isPerimeter = rowIndex == 0U || rowIndex + 1U == plateauGridSide || columnIndex == 0U ||
                                      columnIndex + 1U == plateauGridSide;
             const float initialElevation =
-                static_cast<float>(1'000.0 + plateauSlope * nodeSpacingMeters * static_cast<double>(columnIndex));
+                static_cast<float>(1'000.0 + plateauSlope * nodeSpacingMeters * static_cast<double>(columnIndex) +
+                                   0.0002 * nodeSpacingMeters * static_cast<double>(rowIndex));
             initialElevations[nodeIndex] = initialElevation;
             workspace.physicalInputs[nodeIndex] = RegionalNodePhysicalInputs{
                 .macroElevationMeters = initialElevation,
@@ -101,6 +105,7 @@ namespace derivean::engine::test::detail::regionalLandscapeTests {
                 .tectonicUpliftRateMetersPerYear = static_cast<float>(uniformUpliftMetersPerYear),
                 .isBoundaryOutlet = isPerimeter ? std::uint8_t{1U} : std::uint8_t{0U},
                 .hasSurfaceHydrosphere = 1U,
+                .hasSubmergedOceanBaseLevel = 0U,
             };
             workspace.elevationMeters[nodeIndex] = initialElevation;
             workspace.sedimentAlluviumDepthMeters[nodeIndex] = 0.0f;
@@ -112,66 +117,49 @@ namespace derivean::engine::test::detail::regionalLandscapeTests {
         }
     }
 
-    // Part A: single step with fixed perimeter verifies interior nodes upstream of the boundary do not suffer the
-    // lagged-receiver U*dt/dx phantom cliff (which carved >150 m in a single step everywhere on the plateau).
-    computePriorityFloodRouting(plateauGridSide, workspace);
-    executeRegionalFastScapeEvolutionStep(plateauGridSide, nodeSpacingMeters, evolutionStepDurationYears, 42U,
-                                          workspace);
-    const double singleStepUpliftMeters = uniformUpliftMetersPerYear * evolutionStepDurationYears;
-    double maximumSingleStepSlope = 0.0;
-    double maximumSingleStepIncisionMeters = 0.0;
-    for (std::uint32_t rowIndex = 44U; rowIndex <= 84U; ++rowIndex) {
-        for (std::uint32_t columnIndex = 64U; columnIndex <= 104U; ++columnIndex) {
-            const std::uint32_t nodeIndex = rowIndex * plateauGridSide + columnIndex;
-            const double expectedLifted = static_cast<double>(initialElevations[nodeIndex]) + singleStepUpliftMeters;
-            maximumSingleStepIncisionMeters =
-                std::max(maximumSingleStepIncisionMeters,
-                         std::max(0.0, expectedLifted - static_cast<double>(workspace.elevationMeters[nodeIndex])));
-            const double slopeHorizontal = std::abs(static_cast<double>(workspace.elevationMeters[nodeIndex]) -
-                                                    static_cast<double>(workspace.elevationMeters[nodeIndex - 1U])) /
-                                           nodeSpacingMeters;
-            const double slopeVertical =
-                std::abs(static_cast<double>(workspace.elevationMeters[nodeIndex]) -
-                         static_cast<double>(workspace.elevationMeters[nodeIndex - plateauGridSide])) /
-                nodeSpacingMeters;
-            maximumSingleStepSlope = std::max(maximumSingleStepSlope, std::hypot(slopeHorizontal, slopeVertical));
-        }
-    }
-    if (!(maximumSingleStepSlope < 0.02) || !(maximumSingleStepIncisionMeters < 15.0)) {
-        std::fprintf(stderr,
-                     "[FAIL] RegionalReliefOpticsTests: single-step uniform-uplift plateau carved phantom cliff "
-                     "(maxSlope=%.4f maxIncision=%.1f m)\n",
-                     maximumSingleStepSlope, maximumSingleStepIncisionMeters);
-        return false;
-    }
-
-    // Part B: 6 full steps of uniform plateau uplift where perimeter outlets track plateau uplift after each step so
-    // no cumulative 1.17 km boundary horst scarp builds up: interior nodes well upstream of the perimeter stay gently
-    // sloped with small physical 0.002-slope incision rather than carving >400 m phantom 45-degree canyons.
+    // Part A: 6 full production steps of uniform plateau uplift (U = 1 mm/yr) vs zero uplift control (U = 0) without
+    // any test-side perimeter lift workaround. Subaerial tile perimeters advance natively with local uplift, so uniform
+    // uplift must satisfy exact Galilean frame invariance z(U) == z(0) + 6 * U * dt across all 16,384 nodes (zero
+    // lagged-receiver phantom slope and zero perimeter horst cliff), while natural 0.002-slope fluvial grading stays
+    // gentle (< 5 deg slope, < 45 m incision rather than > 400 m 45-degree phantom canyons).
+    RegionalSolverWorkspace zeroUpliftWorkspace = workspace;
     for (std::uint32_t nodeIndex = 0U; nodeIndex < plateauNodeCount; ++nodeIndex) {
-        workspace.elevationMeters[nodeIndex] = initialElevations[nodeIndex];
-        workspace.sedimentAlluviumDepthMeters[nodeIndex] = 0.0f;
-        workspace.talusDepthMeters[nodeIndex] = 0.0f;
-        workspace.fluvialIncisionDeltaMeters[nodeIndex] = 0.0f;
-        workspace.glacialReliefDeltaMeters[nodeIndex] = 0.0f;
+        zeroUpliftWorkspace.physicalInputs[nodeIndex].tectonicUpliftRateMetersPerYear = 0.0f;
     }
+    double stepZeroMaximumFrameErrorMeters = 0.0;
     for (std::uint32_t stepIndex = 0U; stepIndex < landscapeEvolutionStepCount; ++stepIndex) {
         computePriorityFloodRouting(plateauGridSide, workspace);
         executeRegionalFastScapeEvolutionStep(plateauGridSide, nodeSpacingMeters, evolutionStepDurationYears, 42U,
                                               workspace);
-        for (std::uint32_t nodeIndex = 0U; nodeIndex < plateauNodeCount; ++nodeIndex) {
-            if (workspace.physicalInputs[nodeIndex].isBoundaryOutlet != 0U) {
-                workspace.elevationMeters[nodeIndex] += static_cast<float>(singleStepUpliftMeters);
+        computePriorityFloodRouting(plateauGridSide, zeroUpliftWorkspace);
+        executeRegionalFastScapeEvolutionStep(plateauGridSide, nodeSpacingMeters, evolutionStepDurationYears, 42U,
+                                              zeroUpliftWorkspace);
+        if (stepIndex == 0U) {
+            const double singleStepUpliftMeters = uniformUpliftMetersPerYear * evolutionStepDurationYears;
+            for (std::uint32_t nodeIndex = 0U; nodeIndex < plateauNodeCount; ++nodeIndex) {
+                const double frameError =
+                    std::abs((static_cast<double>(workspace.elevationMeters[nodeIndex]) -
+                              static_cast<double>(zeroUpliftWorkspace.elevationMeters[nodeIndex])) -
+                             singleStepUpliftMeters);
+                stepZeroMaximumFrameErrorMeters = std::max(stepZeroMaximumFrameErrorMeters, frameError);
             }
         }
     }
 
     const double totalUpliftMeters =
         uniformUpliftMetersPerYear * evolutionStepDurationYears * static_cast<double>(landscapeEvolutionStepCount);
+    double sixStepMeanFrameShiftSum = 0.0;
+    for (std::uint32_t nodeIndex = 0U; nodeIndex < plateauNodeCount; ++nodeIndex) {
+        sixStepMeanFrameShiftSum += static_cast<double>(workspace.elevationMeters[nodeIndex]) -
+                                    static_cast<double>(zeroUpliftWorkspace.elevationMeters[nodeIndex]);
+    }
+    const double sixStepMeanFrameErrorMeters =
+        std::abs((sixStepMeanFrameShiftSum / static_cast<double>(plateauNodeCount)) - totalUpliftMeters);
+
     double maximumInteriorSlope = 0.0;
     double maximumInteriorIncisionMeters = 0.0;
-    for (std::uint32_t rowIndex = 44U; rowIndex <= 84U; ++rowIndex) {
-        for (std::uint32_t columnIndex = 64U; columnIndex <= 104U; ++columnIndex) {
+    for (std::uint32_t rowIndex = 16U; rowIndex + 16U < plateauGridSide; ++rowIndex) {
+        for (std::uint32_t columnIndex = 16U; columnIndex + 16U < plateauGridSide; ++columnIndex) {
             const std::uint32_t nodeIndex = rowIndex * plateauGridSide + columnIndex;
             const double expectedLiftedElevation =
                 static_cast<double>(initialElevations[nodeIndex]) + totalUpliftMeters;
@@ -188,11 +176,114 @@ namespace derivean::engine::test::detail::regionalLandscapeTests {
             maximumInteriorSlope = std::max(maximumInteriorSlope, std::hypot(slopeHorizontal, slopeVertical));
         }
     }
-    if (!(maximumInteriorSlope < 0.05) || !(maximumInteriorIncisionMeters < 35.0)) {
+    if (!(stepZeroMaximumFrameErrorMeters < 0.01) || !(sixStepMeanFrameErrorMeters < 0.5) ||
+        !(maximumInteriorSlope < 0.08) || !(maximumInteriorIncisionMeters < 45.0)) {
         std::fprintf(stderr,
-                     "[FAIL] RegionalReliefOpticsTests: uniform-uplift gentle plateau carved phantom cliffs "
-                     "(maxInteriorSlope=%.4f maxInteriorIncision=%.1f m)\n",
-                     maximumInteriorSlope, maximumInteriorIncisionMeters);
+                     "[FAIL] RegionalReliefOpticsTests: native 6-step uniform-uplift plateau failed Galilean "
+                     "invariance or carved phantom cliffs (step0FrameError=%.4f m sixStepMeanError=%.4f m "
+                     "maximumInteriorSlope=%.4f maximumInteriorIncision=%.1f m)\n",
+                     stepZeroMaximumFrameErrorMeters, sixStepMeanFrameErrorMeters, maximumInteriorSlope,
+                     maximumInteriorIncisionMeters);
+        return false;
+    }
+
+    // Part B: production two-tile sloping uplifting plateau seam + column 32 vs column 192 incision-symmetry check.
+    constexpr double earthRadiusMeters = referenceEarthRadiusMeters;
+    SyntheticRegionalPlanetFixture plateauFixture = wetFixture;
+    plateauFixture.columns = std::make_shared<simulation::planetColumns::PlanetColumns>(*wetFixture.columns);
+    const std::uint32_t cellCount = plateauFixture.grid->totalCellCount;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& cellDirection = plateauFixture.grid->cellDirections[cellIndex];
+        if (cellDirection.coordinateX > 0.25) {
+            plateauFixture.columns->elevationMeters[cellIndex] =
+                1'400.0 + 0.002 * earthRadiusMeters * cellDirection.coordinateZ;
+            plateauFixture.columns->brittleDamage[cellIndex] = 0.0;
+            plateauFixture.plasticDamages[cellIndex] = 0.0f;
+            plateauFixture.hydrosphere.cellWaterDepthMeters[cellIndex] = 0.0f;
+            plateauFixture.processFields.deformation.signedConvergencePerSecond[cellIndex] = 2.0e-15f;
+            plateauFixture.processFields.deformation.deviatoricShearRatePerSecond[cellIndex] = 0.0f;
+            plateauFixture.processFields.deformation.crustalThicknessMeters[cellIndex] = 40'000.0f;
+            plateauFixture.processFields.deformation.felsicSilicateFraction[cellIndex] = 0.70f;
+            plateauFixture.processFields.deformation.maximumIncidentEdgeDamage[cellIndex] = 0.0f;
+            plateauFixture.processFields.deformation.topographicGradientEast[cellIndex] = -0.002f;
+            plateauFixture.processFields.deformation.topographicGradientNorth[cellIndex] = 0.0f;
+            plateauFixture.processFields.cellTopographicReliefSlope[cellIndex] = 0.002f;
+            plateauFixture.processFields.drainage.grossPrecipitationMetersPerSecond[cellIndex] = 2.8e-8f;
+            plateauFixture.processFields.drainage.budykoAridityIndex[cellIndex] = 0.75f;
+            plateauFixture.processFields.cellMaficVolcanicEdificeThicknessMeters[cellIndex] = 0.0f;
+            plateauFixture.processFields.cellFelsicVolcanicEdificeThicknessMeters[cellIndex] = 0.0f;
+            plateauFixture.processFields.cellGlacialErosionDepthMeters[cellIndex] = 0.0f;
+            plateauFixture.processFields.drainage.equilibriumGlacierFraction[cellIndex] = 0.0f;
+        }
+    }
+    const std::uint32_t tilesPerFace = computeRegionalTilesPerCubeFace(earthRadiusMeters);
+    const auto plateauContext = plateauFixture.makeQueryContext(0.0);
+    const RegionalLandscapeTileKey leftTileKey =
+        evaluateRegionalTileBlendSet(glm::dvec3{1.0, 0.0, 0.0}, earthRadiusMeters, tilesPerFace).entries[0U].tileKey;
+    const RegionalLandscapeTileKey rightTileKey{
+        leftTileKey.cubeFaceIndex,
+        leftTileKey.tileColumn + 1U < tilesPerFace ? (leftTileKey.tileColumn + 1U) : (leftTileKey.tileColumn - 1U),
+        leftTileKey.tileRow,
+    };
+    const RegionalTileSolveInputs plateauSolveInputs{
+        .grid = plateauFixture.grid.get(),
+        .sourceColumns = plateauFixture.columns.get(),
+        .queryContext = &plateauContext,
+        .planetRadiusMeters = earthRadiusMeters,
+        .planetSeed = 42U,
+        .tilesPerCubeFace = tilesPerFace,
+    };
+    const RegionalLandscapeTileData leftPlateauTile = solveRegionalLandscapeTile(leftTileKey, plateauSolveInputs);
+    const RegionalLandscapeTileData rightPlateauTile = solveRegionalLandscapeTile(rightTileKey, plateauSolveInputs);
+    if (leftPlateauTile.uniformZero || rightPlateauTile.uniformZero) {
+        std::fprintf(stderr, "[FAIL] RegionalReliefOpticsTests: sloping uplifting plateau tile unexpectedly empty\n");
+        return false;
+    }
+
+    const bool rightIsHigherColumn = rightTileKey.tileColumn > leftTileKey.tileColumn;
+    const std::uint32_t leftSeamColumn =
+        rightIsHigherColumn ? (regionalTileApronCells + regionalTileCoreCells) : regionalTileApronCells;
+    const std::uint32_t rightSeamColumn =
+        rightIsHigherColumn ? regionalTileApronCells : (regionalTileApronCells + regionalTileCoreCells);
+    double seamDifferenceSumMeters = 0.0;
+    double maximumSeamDifferenceMeters = 0.0;
+    double columnThirtyTwoDeltaSum = 0.0;
+    double columnOneNinetyTwoDeltaSum = 0.0;
+    double columnThirtyTwoIncisionSum = 0.0;
+    double columnOneNinetyTwoIncisionSum = 0.0;
+    std::uint32_t sampleRowCount = 0U;
+    for (std::uint32_t rowIndex = regionalTileApronCells; rowIndex < regionalTileApronCells + regionalTileCoreCells;
+         ++rowIndex) {
+        const float leftDelta =
+            leftPlateauTile.nodes[rowIndex * regionalTileGridSide + leftSeamColumn].elevationDeltaMeters;
+        const float rightDelta =
+            rightPlateauTile.nodes[rowIndex * regionalTileGridSide + rightSeamColumn].elevationDeltaMeters;
+        const double seamDifference = std::abs(static_cast<double>(leftDelta - rightDelta));
+        seamDifferenceSumMeters += seamDifference;
+        maximumSeamDifferenceMeters = std::max(maximumSeamDifferenceMeters, seamDifference);
+
+        const RegionalLandscapeNode& leftCoreEdgeNode =
+            leftPlateauTile.nodes[rowIndex * regionalTileGridSide + regionalTileApronCells];
+        const RegionalLandscapeNode& rightCoreEdgeNode =
+            leftPlateauTile.nodes[rowIndex * regionalTileGridSide + (regionalTileApronCells + regionalTileCoreCells)];
+        columnThirtyTwoDeltaSum += static_cast<double>(leftCoreEdgeNode.elevationDeltaMeters);
+        columnOneNinetyTwoDeltaSum += static_cast<double>(rightCoreEdgeNode.elevationDeltaMeters);
+        columnThirtyTwoIncisionSum += static_cast<double>(leftCoreEdgeNode.fluvialIncisionDeltaMeters);
+        columnOneNinetyTwoIncisionSum += static_cast<double>(rightCoreEdgeNode.fluvialIncisionDeltaMeters);
+        ++sampleRowCount;
+    }
+    const double meanSeamDifferenceMeters = seamDifferenceSumMeters / static_cast<double>(sampleRowCount);
+    const double edgeDeltaAsymmetryMeters =
+        std::abs(columnThirtyTwoDeltaSum - columnOneNinetyTwoDeltaSum) / static_cast<double>(sampleRowCount);
+    const double edgeIncisionAsymmetryMeters =
+        std::abs(columnThirtyTwoIncisionSum - columnOneNinetyTwoIncisionSum) / static_cast<double>(sampleRowCount);
+    if (!(meanSeamDifferenceMeters < 10.0) || !(maximumSeamDifferenceMeters < 35.0) ||
+        !(edgeDeltaAsymmetryMeters < 10.0) || !(edgeIncisionAsymmetryMeters < 15.0)) {
+        std::fprintf(stderr,
+                     "[FAIL] RegionalReliefOpticsTests: two-tile uplifting plateau perimeter cliff regression "
+                     "(meanSeam=%.2f m maximumSeam=%.2f m edgeDeltaAsymmetry=%.2f m edgeIncisionAsymmetry=%.2f m)\n",
+                     meanSeamDifferenceMeters, maximumSeamDifferenceMeters, edgeDeltaAsymmetryMeters,
+                     edgeIncisionAsymmetryMeters);
         return false;
     }
     return true;
@@ -211,15 +302,16 @@ namespace derivean::engine::test::detail::regionalLandscapeTests {
         orogenGate != 0.0 || !(activeEdificeGate > 0.999)) {
         std::fprintf(stderr,
                      "[FAIL] RegionalReliefOpticsTests: extensional intrusion gate sign invalid "
-                     "(rift=%.3f mid=%.3f craton=%.3f orogen=%.3f edifice=%.3f)\n",
+                     "(rift=%.3f moderate=%.3f craton=%.3f orogen=%.3f edifice=%.3f)\n",
                      riftGate, moderateRiftGate, cratonGate, orogenGate, activeEdificeGate);
         return false;
     }
     return true;
 }
 
-// 12. Gentle subaerial continental plains (slope=0.002, U=0, runoff>0, alt>95 m) produce subtle nonzero rolling relief
-//     instead of a 0.000 m billiard table, while volcanic cones redistribute mass with zero net rock invention.
+// 12. Gentle subaerial continental plains (slope=0.002, U=0, runoff>0, altitude>95 m) produce subtle nonzero rolling
+//     relief instead of a 0.000 m billiard table, while a centered mafic shield edifice retains full prominence with
+//     flexural-moat mass balance and exact 0.0 m phantom tectonic attribution on an undeformed plain.
 [[nodiscard]] inline bool verifyGentlePlainReliefAndVolcanicMassConservation(
     const SyntheticRegionalPlanetFixture& wetFixture) {
     using namespace regionalLandscape;
@@ -239,12 +331,13 @@ namespace derivean::engine::test::detail::regionalLandscapeTests {
 
     constexpr double earthRadiusMeters = referenceEarthRadiusMeters;
     SyntheticRegionalPlanetFixture gentlePlainFixture = wetFixture;
+    gentlePlainFixture.columns = std::make_shared<simulation::planetColumns::PlanetColumns>(*wetFixture.columns);
     const std::uint32_t cellCount = gentlePlainFixture.grid->totalCellCount;
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const auto& direction = gentlePlainFixture.grid->cellDirections[cellIndex];
-        if (direction.coordinateX < -0.35) {
+        const auto& cellDirection = gentlePlainFixture.grid->cellDirections[cellIndex];
+        if (cellDirection.coordinateX < -0.35) {
             gentlePlainFixture.columns->elevationMeters[cellIndex] =
-                240.0 + 0.002 * earthRadiusMeters * direction.coordinateY;
+                240.0 + 0.002 * earthRadiusMeters * cellDirection.coordinateY;
             gentlePlainFixture.processFields.deformation.signedConvergencePerSecond[cellIndex] = 0.0f;
             gentlePlainFixture.processFields.deformation.deviatoricShearRatePerSecond[cellIndex] = 0.0f;
             gentlePlainFixture.processFields.deformation.topographicGradientEast[cellIndex] = 0.0f;
@@ -287,300 +380,171 @@ namespace derivean::engine::test::detail::regionalLandscapeTests {
         !(maximumBedrockExposure < 0.15f)) {
         std::fprintf(stderr,
                      "[FAIL] RegionalReliefOpticsTests: gentle continental plain relief out of bounds "
-                     "(uniformZero=%d span=%.2f m maxRock=%.3f)\n",
+                     "(uniformZero=%d span=%.2f m maximumBedrock=%.3f)\n",
                      plainTile.uniformZero ? 1 : 0, plainReliefSpanMeters, static_cast<double>(maximumBedrockExposure));
         return false;
     }
 
-    // Mass-conserving volcanic edifice redistribution: core mean stays bounded near zero without +2.5 km rock
-    // invention.
-    const SyntheticRegionalPlanetFixture dryVolcanicFixture = buildSyntheticRegionalPlanetFixture(true);
-    const auto dryVolcanicContext = dryVolcanicFixture.makeQueryContext(0.0);
+    // Centered mafic shield vent on an undeformed flat airless plain: verifies Watts (2001) flexural-moat mass balance,
+    // retained shield prominence (NOT erased by the 10.3 km erosional box filter), and exact zero phantom tectonic
+    // attribution when evaluated through the full regional landform relief pipeline.
+    SyntheticRegionalPlanetFixture shieldFixture = buildSyntheticRegionalPlanetFixture(true);
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        shieldFixture.columns->elevationMeters[cellIndex] = 1'000.0;
+        shieldFixture.columns->surfaceTemperatureKelvin[cellIndex] = 288.0;
+        shieldFixture.columns->brittleDamage[cellIndex] = 0.0;
+        shieldFixture.plasticDamages[cellIndex] = 0.0f;
+        shieldFixture.processFields.deformation.signedConvergencePerSecond[cellIndex] = 0.0f;
+        shieldFixture.processFields.deformation.deviatoricShearRatePerSecond[cellIndex] = 0.0f;
+        shieldFixture.processFields.deformation.maximumIncidentEdgeDamage[cellIndex] = 0.0f;
+        shieldFixture.processFields.deformation.topographicGradientEast[cellIndex] = 0.0f;
+        shieldFixture.processFields.deformation.topographicGradientNorth[cellIndex] = 0.0f;
+        shieldFixture.processFields.cellTopographicReliefSlope[cellIndex] = 0.0f;
+        shieldFixture.processFields.cellMaficVolcanicEdificeThicknessMeters[cellIndex] = 2'500.0f;
+        shieldFixture.processFields.cellFelsicVolcanicEdificeThicknessMeters[cellIndex] = 0.0f;
+        shieldFixture.processFields.cellGlacialErosionDepthMeters[cellIndex] = 0.0f;
+        shieldFixture.processFields.drainage.equilibriumGlacierFraction[cellIndex] = 0.0f;
+    }
+
+    surfaceExplorer::GlacialAndVolcanicReliefQuery ventProbe{};
+    ventProbe.planetRadiusMeters = earthRadiusMeters;
+    ventProbe.planetSeed = 42U;
+    ventProbe.preElevationMeters = 1'000.0;
+    ventProbe.macroBaseElevationMeters = 1'000.0;
+    ventProbe.surfaceTemperatureKelvin = 288.0;
+    ventProbe.processSample.maficVolcanicEdificeThicknessMeters = 2'500.0f;
+    ventProbe.processSample.felsicSilicateFraction = 0.15f;
+    ventProbe.processSample.crustalThicknessMeters = 25'000.0f;
+
+    const glm::dvec3 searchOrigin = glm::normalize(glm::dvec3{1.0, 0.25, 0.10});
+    glm::dvec3 centeredShieldDirection = searchOrigin;
+    double bestShieldHeightMeters = -1.0e9;
+    for (int northIndex = -18; northIndex <= 18; ++northIndex) {
+        for (int eastIndex = -18; eastIndex <= 18; ++eastIndex) {
+            ventProbe.unitDirection =
+                offsetDirectionEastNorth(searchOrigin, earthRadiusMeters, static_cast<double>(eastIndex) * 9'000.0,
+                                         static_cast<double>(northIndex) * 9'000.0);
+            const auto candidate = surfaceExplorer::evaluateConstructiveVolcanicRelief(ventProbe);
+            if (candidate.volcanicConeWeight > 0.35f && candidate.elevationDeltaMeters > bestShieldHeightMeters) {
+                bestShieldHeightMeters = candidate.elevationDeltaMeters;
+                centeredShieldDirection = ventProbe.unitDirection;
+            }
+        }
+    }
+    const glm::dvec3 coarseShieldDirection = centeredShieldDirection;
+    for (int northIndex = -10; northIndex <= 10; ++northIndex) {
+        for (int eastIndex = -10; eastIndex <= 10; ++eastIndex) {
+            ventProbe.unitDirection = offsetDirectionEastNorth(coarseShieldDirection, earthRadiusMeters,
+                                                               static_cast<double>(eastIndex) * 1'200.0,
+                                                               static_cast<double>(northIndex) * 1'200.0);
+            const auto candidate = surfaceExplorer::evaluateConstructiveVolcanicRelief(ventProbe);
+            if (candidate.volcanicConeWeight > 0.50f && candidate.elevationDeltaMeters > bestShieldHeightMeters) {
+                bestShieldHeightMeters = candidate.elevationDeltaMeters;
+                centeredShieldDirection = ventProbe.unitDirection;
+            }
+        }
+    }
+    if (!(bestShieldHeightMeters > 400.0)) {
+        std::fprintf(stderr,
+                     "[FAIL] RegionalReliefOpticsTests: failed to locate centered mafic shield vent (best=%.1f m)\n",
+                     bestShieldHeightMeters);
+        return false;
+    }
+
+    // Integrate exact analytical shield + flexural moat volume over the 3x3 vent footprint (~120 km radius).
+    double ventFootprintSumMeters = 0.0;
+    double ventFootprintMinimumMeters = 1.0e9;
+    double ventFootprintMaximumMeters = -1.0e9;
+    std::uint32_t ventFootprintSamples = 0U;
+    for (int northIndex = -24; northIndex <= 24; ++northIndex) {
+        for (int eastIndex = -24; eastIndex <= 24; ++eastIndex) {
+            ventProbe.unitDirection = offsetDirectionEastNorth(centeredShieldDirection, earthRadiusMeters,
+                                                               static_cast<double>(eastIndex) * 4'000.0,
+                                                               static_cast<double>(northIndex) * 4'000.0);
+            const double delta = surfaceExplorer::evaluateConstructiveVolcanicRelief(ventProbe).elevationDeltaMeters;
+            ventFootprintSumMeters += delta;
+            ventFootprintMinimumMeters = std::min(ventFootprintMinimumMeters, delta);
+            ventFootprintMaximumMeters = std::max(ventFootprintMaximumMeters, delta);
+            ++ventFootprintSamples;
+        }
+    }
+    const double ventFootprintMeanMeters = ventFootprintSumMeters / static_cast<double>(ventFootprintSamples);
+
+    const auto shieldContext = shieldFixture.makeQueryContext(0.0);
     const RegionalLandscapeTileKey volcanicTileKey =
-        evaluateRegionalTileBlendSet(glm::normalize(glm::dvec3{1.0, 0.25, 0.0}), earthRadiusMeters, tilesPerFace)
-            .entries[0U]
-            .tileKey;
+        evaluateRegionalTileBlendSet(centeredShieldDirection, earthRadiusMeters, tilesPerFace).entries[0U].tileKey;
     const RegionalLandscapeTileData volcanicTile =
         solveRegionalLandscapeTile(volcanicTileKey, RegionalTileSolveInputs{
-                                                        .grid = dryVolcanicFixture.grid.get(),
-                                                        .sourceColumns = dryVolcanicFixture.columns.get(),
-                                                        .queryContext = &dryVolcanicContext,
+                                                        .grid = shieldFixture.grid.get(),
+                                                        .sourceColumns = shieldFixture.columns.get(),
+                                                        .queryContext = &shieldContext,
                                                         .planetRadiusMeters = earthRadiusMeters,
                                                         .planetSeed = 42U,
                                                         .tilesPerCubeFace = tilesPerFace,
                                                     });
-    double volcanicCoreDeltaSum = 0.0;
     double volcanicMaximumDelta = -1.0e9;
+    double volcanicMinimumDelta = 1.0e9;
     for (std::uint32_t rowIndex = regionalTileApronCells; rowIndex < regionalTileApronCells + regionalTileCoreCells;
          ++rowIndex) {
         for (std::uint32_t columnIndex = regionalTileApronCells;
              columnIndex < regionalTileApronCells + regionalTileCoreCells; ++columnIndex) {
             const double delta = static_cast<double>(
                 volcanicTile.nodes[rowIndex * regionalTileGridSide + columnIndex].elevationDeltaMeters);
-            volcanicCoreDeltaSum += delta;
             volcanicMaximumDelta = std::max(volcanicMaximumDelta, delta);
+            volcanicMinimumDelta = std::min(volcanicMinimumDelta, delta);
         }
     }
-    const double volcanicCoreMean =
-        volcanicCoreDeltaSum / static_cast<double>(regionalTileCoreCells * regionalTileCoreCells);
-    if (!(std::abs(volcanicCoreMean) < 15.0) || !(volcanicMaximumDelta < 1'200.0)) {
+
+    shieldFixture.processFields.regionalLandscapeCache =
+        std::make_shared<RegionalLandscapeCache>(RegionalLandscapeCacheConfiguration{
+            .grid = shieldFixture.grid,
+            .sourceColumns = shieldFixture.columns,
+            .planetRadiusMeters = earthRadiusMeters,
+            .planetSeed = 42U,
+            .maximumCachedActiveTiles = 16U,
+        });
+    std::uint32_t locationHint = std::numeric_limits<std::uint32_t>::max();
+    const auto location = world::voronoiSphere::locateDelaunayBarycentricWithHint(
+        *shieldFixture.grid,
+        core::Vector3Double{centeredShieldDirection.x, centeredShieldDirection.y, centeredShieldDirection.z},
+        locationHint);
+    double summitElevationMeters = 1'000.0;
+    const auto summitEvaluation = surfaceExplorer::applyMultiscaleLandformRelief(
+        surfaceExplorer::MultiscaleLandformReliefInputs{
+            .processFields = &shieldFixture.processFields,
+            .cellPlasticDamages = shieldFixture.plasticDamages,
+            .cellLiquidMassFractions = shieldFixture.liquidMassFractions,
+            .hydrosphere = nullptr,
+            .hasAuthoritativeSurfaceWater = false,
+            .vertexCellIndices = location.vertexCellIndices,
+            .barycentricWeights = location.barycentricWeights,
+            .surfaceDirectionUnit = centeredShieldDirection,
+            .planetRadiusMeters = earthRadiusMeters,
+            .planetSeed = 42U,
+            .surfaceTemperatureKelvin = 288.0,
+            .cellDirections = std::span<const core::Vector3Double>(shieldFixture.grid->cellDirections),
+        },
+        summitElevationMeters);
+    if (!(volcanicMaximumDelta > 350.0 && volcanicMaximumDelta < 1'200.0) || !(volcanicMinimumDelta < -30.0) ||
+        !(ventFootprintMinimumMeters < -30.0) || !(std::abs(ventFootprintMeanMeters) < 25.0) ||
+        !(std::abs(summitEvaluation.tectonicElevationDeltaMeters) < 1.0) ||
+        !(summitEvaluation.glacialVolcanicElevationDeltaMeters > 350.0)) {
         std::fprintf(stderr,
-                     "[FAIL] RegionalReliefOpticsTests: volcanic edifice violated mass conservation or prominence cap "
-                     "(coreMean=%.2f m maxDelta=%.1f m)\n",
-                     volcanicCoreMean, volcanicMaximumDelta);
-        return false;
-    }
-    return true;
-}
-
-// 13. ENG-TERRAIN-01: regionalLakeWaterDepthMeters produces actual warm liquid and frozen ice water surfaces,
-//     preserves dry terrain when 0, gates out arid closed depressions, and respects macro-ocean precedence.
-[[nodiscard]] inline bool verifyRegionalPondedLakeWaterSurface(const SyntheticRegionalPlanetFixture& wetFixture) {
-    using namespace surfaceExplorer;
-    const glm::vec3 dryDirtAlbedo{0.34f, 0.26f, 0.18f};
-
-    // Dry land (depth == 0.0 m) stays strictly untouched.
-    double dryElevation = 450.0;
-    glm::vec3 dryAlbedo = dryDirtAlbedo;
-    OceanAndSeaIceSurfaceDecomposition dryDecomposition{};
-    SurfaceOpticalProperties dryOptics{};
-    applyRegionalPondedWaterSurfaceOverlay(0.0, 288.0, dryElevation, &dryAlbedo, &dryDecomposition, &dryOptics);
-    if (dryElevation != 450.0 || glm::length(dryAlbedo - dryDirtAlbedo) > 0.0f || dryDecomposition.hasWater) {
-        std::fprintf(stderr, "[FAIL] RegionalReliefOpticsTests: zero lake depth modified dry terrain\n");
-        return false;
-    }
-
-    // Warm mesoscale lake (25 m at 288 K) raises water surface, sets hasWater, applies Pope & Fry optics, and matches
-    // elevation-only queries identically.
-    double warmElevation = 450.0;
-    double warmElevationOnly = 450.0;
-    glm::vec3 warmAlbedo = dryDirtAlbedo;
-    OceanAndSeaIceSurfaceDecomposition warmDecomposition{};
-    SurfaceOpticalProperties warmOptics{};
-    applyRegionalPondedWaterSurfaceOverlay(25.0, 288.0, warmElevation, &warmAlbedo, &warmDecomposition, &warmOptics);
-    applyRegionalPondedWaterSurfaceOverlay(25.0, 288.0, warmElevationOnly, nullptr, nullptr, nullptr);
-    if (std::abs(warmElevation - 475.0) > 1.0e-12 || std::abs(warmElevationOnly - warmElevation) > 1.0e-12 ||
-        !warmDecomposition.hasWater || std::abs(warmDecomposition.solidBedElevationMeters - 450.0) > 1.0e-12 ||
-        std::abs(warmDecomposition.effectiveWaterDepthMeters - 25.0) > 1.0e-12 ||
-        warmDecomposition.seaIceBlendWeight != 0.0f || !(warmAlbedo.b > warmAlbedo.r)) {
-        std::fprintf(stderr,
-                     "[FAIL] RegionalReliefOpticsTests: warm ponded lake evaluation invalid "
-                     "(elev=%.3f hasWater=%d albedo=(%.3f,%.3f,%.3f))\n",
-                     warmElevation, warmDecomposition.hasWater ? 1 : 0, warmAlbedo.r, warmAlbedo.g, warmAlbedo.b);
-        return false;
-    }
-
-    // Cold frozen alpine lake (25 m at 255 K) forms frozen ice cover.
-    double coldElevation = 2'400.0;
-    glm::vec3 coldAlbedo = dryDirtAlbedo;
-    OceanAndSeaIceSurfaceDecomposition coldDecomposition{};
-    SurfaceOpticalProperties coldOptics{};
-    applyRegionalPondedWaterSurfaceOverlay(25.0, 255.0, coldElevation, &coldAlbedo, &coldDecomposition, &coldOptics);
-    if (std::abs(coldElevation - 2'425.0) > 1.0e-12 || !coldDecomposition.hasWater ||
-        !(coldDecomposition.seaIceBlendWeight > 0.99f) || !(coldOptics.snowIceCover > 0.99f) ||
-        !(coldAlbedo.b > 0.55f)) {
-        std::fprintf(stderr,
-                     "[FAIL] RegionalReliefOpticsTests: frozen ponded lake evaluation invalid "
-                     "(ice=%.3f snow=%.3f albedoB=%.3f)\n",
-                     coldDecomposition.seaIceBlendWeight, coldOptics.snowIceCover, coldAlbedo.b);
-        return false;
-    }
-
-    // Existing macro ocean takes precedence (never double-adds regional lake depth).
-    double oceanElevation = 0.0;
-    glm::vec3 oceanAlbedo{0.01f, 0.02f, 0.04f};
-    OceanAndSeaIceSurfaceDecomposition oceanDecomposition{};
-    oceanDecomposition.hasWater = true;
-    applyRegionalPondedWaterSurfaceOverlay(30.0, 288.0, oceanElevation, &oceanAlbedo, &oceanDecomposition, nullptr);
-    if (oceanElevation != 0.0) {
-        std::fprintf(stderr, "[FAIL] RegionalReliefOpticsTests: regional lake overwrote existing macro ocean\n");
-        return false;
-    }
-
-    // End-to-end regional tile -> PlanetarySurfaceRelief -> samplePlanetarySurfaceWithHint check on a humid vs arid
-    // closed continental depression centered on an exact Voronoi vertex so the regional tile encloses the basin center.
-    struct BasinReliefBundle {
-        SyntheticRegionalPlanetFixture fixture{};
-        PlanetarySurfaceRelief relief{};
-        glm::dvec3 basinCenterDirection{0.0, 1.0, 0.0};
-    };
-
-    const auto buildBasinPlanetaryRelief = [&](bool humidBasin) -> BasinReliefBundle {
-        BasinReliefBundle bundle{.fixture = wetFixture};
-        auto& basinFixture = bundle.fixture;
-        basinFixture.columns = std::make_shared<simulation::planetColumns::PlanetColumns>(*wetFixture.columns);
-        const std::uint32_t cellCount = basinFixture.grid->totalCellCount;
-        std::uint32_t basinCenterCell = 0U;
-        double bestNorthAlignment = -2.0;
-        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            const auto& direction = basinFixture.grid->cellDirections[cellIndex];
-            if (direction.coordinateY > bestNorthAlignment) {
-                bestNorthAlignment = direction.coordinateY;
-                basinCenterCell = cellIndex;
-            }
-        }
-        const auto& centerCore = basinFixture.grid->cellDirections[basinCenterCell];
-        bundle.basinCenterDirection = {centerCore.coordinateX, centerCore.coordinateY, centerCore.coordinateZ};
-        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            const auto& direction = basinFixture.grid->cellDirections[cellIndex];
-            if (direction.coordinateY > 0.45) {
-                basinFixture.columns->elevationMeters[cellIndex] = (cellIndex == basinCenterCell) ? 100.0 : 1'600.0;
-                basinFixture.columns->surfaceTemperatureKelvin[cellIndex] = 288.0;
-                basinFixture.hydrosphere.cellWaterDepthMeters[cellIndex] = 0.0f;
-                basinFixture.processFields.deformation.signedConvergencePerSecond[cellIndex] = 0.0f;
-                basinFixture.processFields.drainage.grossPrecipitationMetersPerSecond[cellIndex] =
-                    humidBasin ? 3.5e-8f : 0.0f;
-                basinFixture.processFields.drainage.budykoAridityIndex[cellIndex] = humidBasin ? 0.65f : 100.0f;
-            }
-        }
-        auto& relief = bundle.relief;
-        relief.grid = basinFixture.grid;
-        relief.referenceRadiusMeters = regionalLandscape::referenceEarthRadiusMeters;
-        relief.planetSeed = 42U;
-        relief.interpolateDelaunay = true;
-        relief.hasAuthoritativeSurfaceWater = true;
-        relief.cellColumns.resize(cellCount);
-        relief.cellElevationsMeters = basinFixture.columns->elevationMeters;
-        relief.cellSurfaceTemperaturesKelvin.assign(cellCount, 288.0f);
-        relief.cellMatteAlbedoRgb.assign(cellCount, dryDirtAlbedo);
-        relief.cellPlasticDamages = basinFixture.plasticDamages;
-        relief.cellLiquidMassFractions = basinFixture.liquidMassFractions;
-        relief.hydrosphere = basinFixture.hydrosphere;
-        relief.processFields = basinFixture.processFields;
-        relief.processFields.regionalLandscapeCache = std::make_shared<regionalLandscape::RegionalLandscapeCache>(
-            regionalLandscape::RegionalLandscapeCacheConfiguration{
-                .grid = basinFixture.grid,
-                .sourceColumns = basinFixture.columns,
-                .planetRadiusMeters = relief.referenceRadiusMeters,
-                .planetSeed = 42U,
-                .maximumCachedActiveTiles = 16U,
-            });
-        return bundle;
-    };
-
-    const BasinReliefBundle humidBasin = buildBasinPlanetaryRelief(true);
-    const BasinReliefBundle aridBasin = buildBasinPlanetaryRelief(false);
-    std::uint32_t humidHint = invalidDelaunayTriangleHint;
-    std::uint32_t humidElevationOnlyHint = invalidDelaunayTriangleHint;
-    std::uint32_t aridHint = invalidDelaunayTriangleHint;
-    double humidSurfaceElevation = 0.0;
-    double humidElevationOnlyMeters = 0.0;
-    double aridSurfaceElevation = 0.0;
-    const auto humidSample = samplePlanetarySurfaceWithHint(humidBasin.relief, humidBasin.basinCenterDirection,
-                                                            humidHint, &humidSurfaceElevation);
-    static_cast<void>(samplePlanetarySurfaceWithHint(humidBasin.relief, humidBasin.basinCenterDirection,
-                                                     humidElevationOnlyHint, &humidElevationOnlyMeters, nullptr,
-                                                     nullptr, true));
-    const auto aridSample = samplePlanetarySurfaceWithHint(aridBasin.relief, aridBasin.basinCenterDirection, aridHint,
-                                                           &aridSurfaceElevation);
-    if (!humidSample.oceanSurfaceDecomposition.hasWater ||
-        !(humidSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters > 1.0) ||
-        !(humidSurfaceElevation > humidSample.oceanSurfaceDecomposition.solidBedElevationMeters + 1.0) ||
-        std::abs(humidElevationOnlyMeters - humidSurfaceElevation) > 1.0e-12 ||
-        !(humidSample.matteAlbedoRgb.b > humidSample.matteAlbedoRgb.r) ||
-        aridSample.oceanSurfaceDecomposition.hasWater) {
-        std::fprintf(stderr,
-                     "[FAIL] RegionalReliefOpticsTests: end-to-end regional lake wiring failed "
-                     "(humidWater=%d humidDepth=%.2f m humidAlbedoB=%.3f humidAlbedoR=%.3f aridWater=%d)\n",
-                     humidSample.oceanSurfaceDecomposition.hasWater ? 1 : 0,
-                     humidSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters, humidSample.matteAlbedoRgb.b,
-                     humidSample.matteAlbedoRgb.r, aridSample.oceanSurfaceDecomposition.hasWater ? 1 : 0);
-        return false;
-    }
-    return true;
-}
-
-// 14. Isotropic crust with (1, 0) fallback strike must yield exact principalStrikeCoherence == 0.0 and never bias
-//     neighboring anisotropic strike vectors toward East-West.
-[[nodiscard]] inline bool verifyIsotropicCrustZeroStrikeCoherence() {
-    using namespace surfaceExplorer;
-    SurfaceProcessReliefFields fields{};
-    fields.valid = true;
-    fields.deformation.signedConvergencePerSecond = {0.0f, 0.0f, 0.0f};
-    fields.deformation.deviatoricShearRatePerSecond = {0.0f, 0.0f, 0.0f};
-    fields.deformation.principalStrikeEast = {1.0f, 1.0f, 1.0f};
-    fields.deformation.principalStrikeNorth = {0.0f, 0.0f, 0.0f};
-    fields.deformation.topographicGradientEast = {0.0f, 0.0f, 0.0f};
-    fields.deformation.topographicGradientNorth = {0.0f, 0.0f, 0.0f};
-    fields.deformation.scarpPolarityCrossStrike = {0.0f, 0.0f, 0.0f};
-    fields.deformation.maximumIncidentEdgeDamage = {0.0f, 0.0f, 0.0f};
-    fields.deformation.crustalThicknessMeters = {35'000.0f, 35'000.0f, 35'000.0f};
-    fields.deformation.felsicSilicateFraction = {0.70f, 0.70f, 0.70f};
-    fields.cellTopographicReliefSlope = {0.0f, 0.0f, 0.0f};
-    const std::array<float, 3U> zeroDamage{0.0f, 0.0f, 0.0f};
-
-    const SurfaceProcessPointSample isotropicCorner = gatherSurfaceProcessCornerSample(fields, zeroDamage, 0U);
-    const SurfaceProcessPointSample isotropicInterpolated =
-        interpolateSurfaceProcessPoint(fields, zeroDamage, {0U, 1U, 2U}, {0.34, 0.33, 0.33}, true);
-    const SurfaceProcessPointSample isotropicScalarBlended =
-        interpolateSurfaceProcessPoint(fields, zeroDamage, {0U, 1U, 2U}, {0.34, 0.33, 0.33}, false);
-    if (isotropicCorner.principalStrikeCoherence != 0.0f || isotropicInterpolated.principalStrikeCoherence != 0.0f ||
-        isotropicScalarBlended.principalStrikeCoherence != 0.0f) {
-        std::fprintf(stderr,
-                     "[FAIL] RegionalReliefOpticsTests: isotropic crust leaked non-zero strike coherence "
-                     "(corner=%.4f nematic=%.4f scalar=%.4f)\n",
-                     isotropicCorner.principalStrikeCoherence, isotropicInterpolated.principalStrikeCoherence,
-                     isotropicScalarBlended.principalStrikeCoherence);
-        return false;
-    }
-
-    // Make corner 2 strongly anisotropic North-South while corners 0 & 1 stay isotropic (1, 0) fallback:
-    // isotropic corners must contribute zero East-West pull!
-    fields.deformation.signedConvergencePerSecond[2U] = 6.0e-16f;
-    fields.deformation.principalStrikeEast[2U] = 0.0f;
-    fields.deformation.principalStrikeNorth[2U] = 1.0f;
-    const SurfaceProcessPointSample mixedSample =
-        interpolateSurfaceProcessPoint(fields, zeroDamage, {0U, 1U, 2U}, {0.40, 0.40, 0.20}, true);
-    if (!(std::abs(mixedSample.principalStrikeNorth) > 0.99f) ||
-        !(mixedSample.principalStrikeCoherence > 0.15f && mixedSample.principalStrikeCoherence < 0.25f)) {
-        std::fprintf(stderr,
-                     "[FAIL] RegionalReliefOpticsTests: isotropic fallback corners biased anisotropic strike "
-                     "(strike=(%.3f, %.3f) coherence=%.3f)\n",
-                     mixedSample.principalStrikeEast, mixedSample.principalStrikeNorth,
-                     mixedSample.principalStrikeCoherence);
-        return false;
-    }
-    return true;
-}
-
-// 15. Ocean bathymetry optics preserve strictly monotone shelf -> slope -> ridge -> abyss -> trench tonal contrast
-//     while keeping orbital open-ocean albedo within physical Earth ~0.045-0.075 Bond luminance.
-[[nodiscard]] inline bool verifyOceanBathymetryTonalSeparation() {
-    using namespace surfaceExplorer;
-    const glm::vec3 brightSand{0.42f, 0.36f, 0.28f};
-    constexpr std::array<double, 5U> bathymetryDepthsMeters{200.0, 1'000.0, 2'500.0, 4'500.0, 8'000.0};
-    std::array<glm::vec3, 5U> subsurfaceColors{};
-    std::array<glm::vec3, 5U> orbitalColors{};
-    for (std::size_t index = 0U; index < bathymetryDepthsMeters.size(); ++index) {
-        subsurfaceColors[index] = evaluatePopeFryWaterAlbedoRgb(brightSand, bathymetryDepthsMeters[index]);
-        orbitalColors[index] =
-            evaluateOrbitalWaterAndIceAlbedoRgb(brightSand, bathymetryDepthsMeters[index], 0.0, 288.0);
-        if (index > 0U && (!(subsurfaceColors[index].b < subsurfaceColors[index - 1U].b) ||
-                           !(orbitalColors[index].b < orbitalColors[index - 1U].b))) {
-            std::fprintf(stderr,
-                         "[FAIL] RegionalReliefOpticsTests: ocean bathymetry failed monotone depth darkening at "
-                         "%.0f m (b=%.4f vs prev %.4f)\n",
-                         bathymetryDepthsMeters[index], subsurfaceColors[index].b, subsurfaceColors[index - 1U].b);
-            return false;
-        }
-    }
-    if (!(subsurfaceColors[0U].b > subsurfaceColors[2U].b * 1.45f) ||
-        !(subsurfaceColors[2U].b > subsurfaceColors[3U].b * 1.25f) ||
-        !(subsurfaceColors[3U].b > subsurfaceColors[4U].b * 1.50f)) {
-        std::fprintf(stderr,
-                     "[FAIL] RegionalReliefOpticsTests: insufficient shelf/ridge/abyss/trench contrast "
-                     "(shelf=%.4f ridge=%.4f abyss=%.4f trench=%.4f)\n",
-                     subsurfaceColors[0U].b, subsurfaceColors[2U].b, subsurfaceColors[3U].b, subsurfaceColors[4U].b);
+                     "[FAIL] RegionalReliefOpticsTests: centered mafic shield prominence/conservation/attribution "
+                     "failed (tileMax=%.1f m tileMin=%.1f m footprintMean=%.2f m footprintMin=%.1f m "
+                     "summitTectonic=%.2f m summitVolcanic=%.1f m)\n",
+                     volcanicMaximumDelta, volcanicMinimumDelta, ventFootprintMeanMeters, ventFootprintMinimumMeters,
+                     summitEvaluation.tectonicElevationDeltaMeters,
+                     summitEvaluation.glacialVolcanicElevationDeltaMeters);
         return false;
     }
     return true;
 }
 
 [[nodiscard]] inline bool runRegionalReliefOpticsRegressionTests(const SyntheticRegionalPlanetFixture& wetFixture) {
-    return verifyUniformUpliftPlateauAndAiryBuoyancy() && verifyExtensionalIntrusionGateSign() &&
+    return verifyUniformUpliftPlateauAndAiryBuoyancy(wetFixture) && verifyExtensionalIntrusionGateSign() &&
            verifyGentlePlainReliefAndVolcanicMassConservation(wetFixture) &&
-           verifyRegionalPondedLakeWaterSurface(wetFixture) && verifyIsotropicCrustZeroStrikeCoherence() &&
-           verifyOceanBathymetryTonalSeparation();
+           runRegionalLakeAndOpticsRegressionTests(wetFixture);
 }
 
 } // namespace derivean::engine::test::detail::regionalLandscapeTests

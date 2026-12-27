@@ -106,11 +106,16 @@ struct UnifiedAuthoritativeElevationSampler {
                                               location.barycentricWeights, surfaceDirectionUnit,
                                               meanSurfaceRadiusMeters, relief.planetSeed, skinKelvin, elevationMeters,
                                               evaluateSurfaceAlbedo ? &albedo : nullptr, 0.25, &decomposition);
-            if (!decomposition.hasWater && landformEvaluation.regionalLakeWaterDepthMeters > 0.0f) {
-                applyRegionalPondedWaterSurfaceOverlay(
-                    static_cast<double>(landformEvaluation.regionalLakeWaterDepthMeters), skinKelvin, elevationMeters,
-                    evaluateSurfaceAlbedo ? &albedo : nullptr, &decomposition,
-                    evaluateSurfaceAlbedo ? &sampledOpticalProperties : nullptr);
+            if (!decomposition.hasWater && landformEvaluation.hasRegionalLakeSurface) {
+                const double effectiveRegionalLakeDepthMeters = computeEffectiveRegionalPondedWaterDepthMeters(
+                    landformEvaluation.hasRegionalLakeSurface, landformEvaluation.regionalLakeSurfaceElevationMeters,
+                    elevationMeters);
+                if (effectiveRegionalLakeDepthMeters > 0.0) {
+                    applyRegionalPondedWaterSurfaceOverlay(effectiveRegionalLakeDepthMeters, skinKelvin,
+                                                           elevationMeters, evaluateSurfaceAlbedo ? &albedo : nullptr,
+                                                           &decomposition,
+                                                           evaluateSurfaceAlbedo ? &sampledOpticalProperties : nullptr);
+                }
             }
         }
 
@@ -186,10 +191,14 @@ struct AuthoritativeSurfaceDatumSample {
                                                   location.barycentricWeights, surfaceDirectionUnit,
                                                   result.meanSurfaceRadiusMeters, cachedRelief->relief.planetSeed,
                                                   skinKelvin, elevationMeters, nullptr, 0.25, &oceanDecomposition);
-                if (!oceanDecomposition.hasWater && landformEvaluation.regionalLakeWaterDepthMeters > 0.0f) {
-                    applyRegionalPondedWaterSurfaceOverlay(
-                        static_cast<double>(landformEvaluation.regionalLakeWaterDepthMeters), skinKelvin,
-                        elevationMeters, nullptr, &oceanDecomposition, nullptr);
+                if (!oceanDecomposition.hasWater && landformEvaluation.hasRegionalLakeSurface) {
+                    const double effectiveRegionalLakeDepthMeters = computeEffectiveRegionalPondedWaterDepthMeters(
+                        landformEvaluation.hasRegionalLakeSurface,
+                        landformEvaluation.regionalLakeSurfaceElevationMeters, elevationMeters);
+                    if (effectiveRegionalLakeDepthMeters > 0.0) {
+                        applyRegionalPondedWaterSurfaceOverlay(effectiveRegionalLakeDepthMeters, skinKelvin,
+                                                               elevationMeters, nullptr, &oceanDecomposition, nullptr);
+                    }
                 }
             }
         }

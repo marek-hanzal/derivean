@@ -110,6 +110,21 @@ std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(
             }
         }
     }
+    if (!(waterDepthMeters > 0.0) && relief.hasAuthoritativeSurfaceWater && landformEvaluation.hasRegionalLakeSurface) {
+        const double regionalLakeDepthMeters = surfaceExplorer::computeEffectiveRegionalPondedWaterDepthMeters(
+            landformEvaluation.hasRegionalLakeSurface, landformEvaluation.regionalLakeSurfaceElevationMeters,
+            localElevationMeters);
+        if (regionalLakeDepthMeters > 0.0) {
+            surfaceExplorer::OceanAndSeaIceSurfaceDecomposition lakeDecomposition{};
+            surfaceExplorer::applyRegionalPondedWaterSurfaceOverlay(regionalLakeDepthMeters, skinTemperatureKelvin,
+                                                                    localElevationMeters, &matteAlbedoRgb,
+                                                                    &lakeDecomposition, &opticalProperties);
+            if (lakeDecomposition.hasWater) {
+                waterDepthMeters = lakeDecomposition.effectiveWaterDepthMeters;
+                surfaceIceFraction = static_cast<double>(lakeDecomposition.seaIceBlendWeight);
+            }
+        }
+    }
 
     const auto sampleDouble = [&](std::span<const double> values) noexcept {
         return detail::interpolateBarycentricScalar(values, vertices, weights, 0.0);

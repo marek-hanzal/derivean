@@ -1,5 +1,5 @@
 // Cohesive triangle interpolation and corner gathering for SurfaceProcessReliefFields including intrinsic strike
-// coherence derivation and 180-degree nematic orientation blending (268 lines).
+// coherence derivation and 180-degree nematic orientation blending (267 lines).
 #pragma once
 
 #include "surface-relief/fn/InternalNematicOrientationInterpolation.hpp"

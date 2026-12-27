@@ -151,8 +151,17 @@ namespace derivean::engine::regionalLandscape {
             const float baseResistance = interpolateMacroField(&detail::CoarseMacroNodeSample::baseBedrockResistance);
             const bool isGridPerimeter =
                 isRowPerimeter || columnIndex == 0U || columnIndex + 1U == regionalTileGridSide;
+            const float foldAnticlineCosine =
+                interpolateStructuralField(&detail::CoarseStructuralSample::foldAnticlineCosine);
+            const float faultFractureWeight =
+                interpolateStructuralField(&detail::CoarseStructuralSample::faultFractureWeight);
+            // Partition Airy-compensated convergence uplift across world-space fold-and-thrust ridges vs synclinal /
+            // faulted valleys when brittle deformation is active (exact 1.0 uniform uplift on undeformed plateaus;
+            // exact linear scaling with convergence rate).
+            const float foldUpliftPartitionFactor =
+                std::clamp(1.0f + 0.92f * foldAnticlineCosine, 0.10f, 1.92f) * (1.0f - 0.58f * faultFractureWeight);
             const float tectonicUpliftRateMetersPerYear =
-                rawTectonicUpliftRateMetersPerYear * dryLandRedistributionMask;
+                rawTectonicUpliftRateMetersPerYear * dryLandRedistributionMask * foldUpliftPartitionFactor;
 
             workspace.physicalInputs[nodeIndex] = RegionalNodePhysicalInputs{
                 .macroElevationMeters = macroElevationMeters,

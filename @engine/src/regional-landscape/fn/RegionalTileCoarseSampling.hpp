@@ -1,5 +1,5 @@
 // Cohesive regional-tile coarse macro sampling pass evaluating Airy uplift, runoff, intrusion/symmetry gates, and
-// cubic Hermite macro elevation on the 4x coarse grid (272 lines).
+// cubic Hermite macro elevation on the 4x coarse grid (273 lines).
 #pragma once
 
 #include "planet-columns/schema/PlanetColumns.hpp"

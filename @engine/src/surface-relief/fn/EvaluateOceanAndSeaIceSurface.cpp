@@ -1,5 +1,5 @@
 // Cohesive authoritative surface water overlay owner: equipotential ocean shoreline, polygonal Voronoi sea-ice floes,
-// and Priority-Flood mesoscale ponded water/ice surfaces (295 lines).
+// and Priority-Flood mesoscale ponded water/ice surfaces (294 lines).
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"

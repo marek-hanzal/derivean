@@ -1,5 +1,5 @@
 // Cohesive planetary point evaluation owner combining multiscale relief, geological optics, craters, basalt crust,
-// macro ocean/sea-ice, and regional ponded water into UnifiedCrustalPointEvaluation (264 lines).
+// macro ocean/sea-ice, and regional ponded water into UnifiedCrustalPointEvaluation (269 lines).
 #pragma once
 
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
@@ -89,12 +89,13 @@ inline void applyImpactCraterCatalogEvaluation(
                                           regionalImpactCraters, preLocatedVertices, preLocatedWeights);
 }
 
-// Smooth log-linear Nyquist pre-filter across 256 m..8,000 m 3D mesh spacing: retains full 1.0 regional relief on
-// fine 3D chunks and near clipmap rings (<= 256 m), ~64% on mid-distance 1,024 m chunks/Ring 2 (aligned with coarse
-// Globe LOD 4-5 tiles at 2.5-5.0 km), and exact 0.0 on outer Ring 3 / orbital probes (>= 8,000 m) with <= 0.30 step.
+// Smooth 5-octave log-linear Nyquist pre-filter across 64 m..2,048 m 3D mesh spacing: retains full 1.0 regional relief
+// on near-field 3D chunks and volumetric bricks (<= 64 m), keeps mid-distance 1,024 m chunks active within the local
+// cached regional footprint, and zeroes out >= 2,048 m far-horizon chunks so camera yaw sweeps never trigger cold
+// synchronous regional tile solves (<= 0.30 per-octave step, sealed by 160 m skirts).
 [[nodiscard]] inline double computeThreeDimensionalMeshRegionalFilterWidthMeters(double meshSpacingMeters) noexcept {
-    constexpr double fullReliefSpacingCeilingMeters = 256.0;
-    constexpr double zeroReliefSpacingFloorMeters = 8'000.0;
+    constexpr double fullReliefSpacingCeilingMeters = 64.0;
+    constexpr double zeroReliefSpacingFloorMeters = 2'048.0;
     if (!std::isfinite(meshSpacingMeters) || meshSpacingMeters <= fullReliefSpacingCeilingMeters) {
         return 0.0;
     }
@@ -138,8 +139,7 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
                 .cachedProcessCorners = cachedProcessCorners,
                 .cellDirections =
                     relief.grid ? std::span(relief.grid->cellDirections) : std::span<const core::Vector3Double>{},
-                // Smooth log-linear Nyquist rolloff across 256 m..8,000 m chunks (1.0 <= 256 m, ~0.64 at 1,024 m, 0.0
-                // >= 8 km).
+                // Smooth 5-octave log-linear Nyquist rolloff across 64 m..2,048 m chunks (1.0 <= 64 m, 0.0 >= 2,048 m).
                 .filterWidthMeters = computeThreeDimensionalMeshRegionalFilterWidthMeters(filterWidthMeters),
             },
             evaluationInOut.elevationMeters, &resolvedProcessSample, &hasResolvedProcessSample);
@@ -210,12 +210,16 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
             relief.hydrosphere, *vertexCellIndices, barycentricWeights, directionUnit, relief.referenceRadiusMeters,
             relief.planetSeed, temperatureKelvin, evaluationInOut.elevationMeters, mutableAlbedo, filterWidthMeters,
             &evaluationInOut.oceanSurfaceDecomposition, elevationOnly ? nullptr : &evaluationInOut.opticalProperties);
-        if (!evaluationInOut.oceanSurfaceDecomposition.hasWater &&
-            landformEvaluation.regionalLakeWaterDepthMeters > 0.0f) {
-            applyRegionalPondedWaterSurfaceOverlay(static_cast<double>(landformEvaluation.regionalLakeWaterDepthMeters),
-                                                   temperatureKelvin, evaluationInOut.elevationMeters, mutableAlbedo,
-                                                   &evaluationInOut.oceanSurfaceDecomposition,
-                                                   elevationOnly ? nullptr : &evaluationInOut.opticalProperties);
+        if (!evaluationInOut.oceanSurfaceDecomposition.hasWater && landformEvaluation.hasRegionalLakeSurface) {
+            const double effectiveRegionalLakeDepthMeters = computeEffectiveRegionalPondedWaterDepthMeters(
+                landformEvaluation.hasRegionalLakeSurface, landformEvaluation.regionalLakeSurfaceElevationMeters,
+                evaluationInOut.elevationMeters);
+            if (effectiveRegionalLakeDepthMeters > 0.0) {
+                applyRegionalPondedWaterSurfaceOverlay(effectiveRegionalLakeDepthMeters, temperatureKelvin,
+                                                       evaluationInOut.elevationMeters, mutableAlbedo,
+                                                       &evaluationInOut.oceanSurfaceDecomposition,
+                                                       elevationOnly ? nullptr : &evaluationInOut.opticalProperties);
+            }
         }
     }
     if (!elevationOnly) {

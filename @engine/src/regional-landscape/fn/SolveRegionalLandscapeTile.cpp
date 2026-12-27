@@ -1,3 +1,5 @@
+// Cohesive regional-tile landscape solver orchestrating coarse initialization, coupled FastScape/diffusion evolution,
+// causal mass redistribution, connected-basin horizontal ponded lake resolution, and node packing (282 lines).
 #include "regional-landscape/fn/SolveRegionalLandscapeTile.hpp"
 
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
@@ -10,8 +12,11 @@
 #include "regional-landscape/schema/RegionalSolverWorkspace.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
+#include <vector>
 
 namespace derivean::engine::regionalLandscape {
 namespace {
@@ -101,6 +106,89 @@ RegionalLandscapeTileData solveRegionalLandscapeTile(const RegionalLandscapeTile
     buildEightDirectionReceiverGraphAndTopologicalStack(regionalTileGridSide, nodeSpacingMeters, workspace);
     accumulateRegionalDrainageDischarge(regionalTileGridSide, nodeSpacingMeters, workspace);
 
+    // Resolve each connected ponded closed basin to a single strictly horizontal water-surface elevation (applying
+    // climate runoff drawdown as a uniform horizontal level drop rather than fractional per-node depth scaling).
+    std::vector<std::uint16_t> nodeLakeBasinIndices(regionalTileNodeCount, 0U);
+    auto& visitedBasinNodes = workspace.priorityFloodClosed;
+    std::fill(visitedBasinNodes.begin(), visitedBasinNodes.begin() + regionalTileNodeCount, std::uint8_t{0U});
+    auto& floodQueue = workspace.traversalStack;
+    std::vector<std::uint32_t> componentNodes;
+    constexpr std::array<std::int32_t, 8U> neighborColumnOffsets{-1, 0, 1, -1, 1, -1, 0, 1};
+    constexpr std::array<std::int32_t, 8U> neighborRowOffsets{-1, -1, -1, 0, 0, 1, 1, 1};
+    const auto gridSideSigned = static_cast<std::int32_t>(regionalTileGridSide);
+    for (std::uint32_t seedNodeIndex = 0U; seedNodeIndex < regionalTileNodeCount; ++seedNodeIndex) {
+        if (visitedBasinNodes[seedNodeIndex] != 0U || !(workspace.lakeWaterDepthMeters[seedNodeIndex] > 0.0f)) {
+            continue;
+        }
+        visitedBasinNodes[seedNodeIndex] = 1U;
+        floodQueue.clear();
+        componentNodes.clear();
+        floodQueue.push_back(seedNodeIndex);
+        while (!floodQueue.empty()) {
+            const std::uint32_t currentNodeIndex = floodQueue.back();
+            floodQueue.pop_back();
+            componentNodes.push_back(currentNodeIndex);
+            const auto currentRow = static_cast<std::int32_t>(currentNodeIndex / regionalTileGridSide);
+            const auto currentColumn = static_cast<std::int32_t>(
+                currentNodeIndex - static_cast<std::uint32_t>(currentRow) * regionalTileGridSide);
+            for (std::uint32_t directionIndex = 0U; directionIndex < 8U; ++directionIndex) {
+                const std::int32_t neighborRow = currentRow + neighborRowOffsets[directionIndex];
+                const std::int32_t neighborColumn = currentColumn + neighborColumnOffsets[directionIndex];
+                if (neighborRow < 0 || neighborRow >= gridSideSigned || neighborColumn < 0 ||
+                    neighborColumn >= gridSideSigned) {
+                    continue;
+                }
+                const std::uint32_t neighborIndex = static_cast<std::uint32_t>(neighborRow) * regionalTileGridSide +
+                                                    static_cast<std::uint32_t>(neighborColumn);
+                if (visitedBasinNodes[neighborIndex] == 0U && workspace.lakeWaterDepthMeters[neighborIndex] > 0.0f) {
+                    visitedBasinNodes[neighborIndex] = 1U;
+                    floodQueue.push_back(neighborIndex);
+                }
+            }
+        }
+        double minimumSpillElevation = std::numeric_limits<double>::infinity();
+        double minimumBedElevation = std::numeric_limits<double>::infinity();
+        double maximumPreRedistributionDepth = 0.0;
+        double fillFractionSum = 0.0;
+        for (const std::uint32_t memberIndex : componentNodes) {
+            const RegionalNodePhysicalInputs& memberInputs = workspace.physicalInputs[memberIndex];
+            const double memberElevation = static_cast<double>(workspace.elevationMeters[memberIndex]);
+            const double memberPostDepth = static_cast<double>(workspace.lakeWaterDepthMeters[memberIndex]);
+            minimumSpillElevation = std::min(minimumSpillElevation, memberElevation + memberPostDepth);
+            minimumBedElevation = std::min(minimumBedElevation, memberElevation);
+            maximumPreRedistributionDepth = std::max(
+                maximumPreRedistributionDepth, std::max<double>(0.0, workspace.diffusionDeltaBuffer[memberIndex]));
+            fillFractionSum +=
+                static_cast<double>(memberInputs.solidCrustMask) *
+                detail::regionalSmoothStep(0.02, 0.20, static_cast<double>(memberInputs.localRunoffWeight));
+        }
+        const double fullBasinDepth = std::max(0.0, minimumSpillElevation - minimumBedElevation);
+        const double meanFillFraction =
+            fillFractionSum / static_cast<double>(std::max<std::size_t>(componentNodes.size(), 1U));
+        const double horizontalDepthCap = std::min(fullBasinDepth, maximumPreRedistributionDepth) * meanFillFraction;
+        if (!(horizontalDepthCap > 1.0e-3) || result.lakeBasinSurfaceElevationsMeters.size() >= 65'534U) {
+            continue;
+        }
+        const double horizontalLakeSurfaceElevation = minimumBedElevation + horizontalDepthCap;
+        bool assignedAnyInteriorNode = false;
+        const auto candidateBasinIndexPlusOne =
+            static_cast<std::uint16_t>(result.lakeBasinSurfaceElevationsMeters.size() + 1U);
+        for (const std::uint32_t memberIndex : componentNodes) {
+            const std::uint32_t memberRow = memberIndex / regionalTileGridSide;
+            const std::uint32_t memberColumn = memberIndex - memberRow * regionalTileGridSide;
+            const std::uint32_t edgeDistance = std::min({memberRow, memberColumn, regionalTileGridSide - 1U - memberRow,
+                                                         regionalTileGridSide - 1U - memberColumn});
+            if (edgeDistance >= regionalTileOuterRelaxationCells &&
+                horizontalLakeSurfaceElevation > static_cast<double>(workspace.elevationMeters[memberIndex])) {
+                nodeLakeBasinIndices[memberIndex] = candidateBasinIndexPlusOne;
+                assignedAnyInteriorNode = true;
+            }
+        }
+        if (assignedAnyInteriorNode) {
+            result.lakeBasinSurfaceElevationsMeters.push_back(static_cast<float>(horizontalLakeSurfaceElevation));
+        }
+    }
+
     result.uniformZero = false;
     result.nodes.resize(regionalTileNodeCount);
     const float inverseDoubleSpacing = static_cast<float>(0.5 / std::max(nodeSpacingMeters, 1.0));
@@ -157,13 +245,13 @@ RegionalLandscapeTileData solveRegionalLandscapeTile(const RegionalLandscapeTile
                     static_cast<double>(nodeInputs.solidCrustMask),
                 0.0, 1.0);
 
-            const double genuineBasinLakeDepthMeters =
-                std::min(std::max<double>(0.0, workspace.diffusionDeltaBuffer[nodeIndex]),
-                         std::max<double>(0.0, workspace.lakeWaterDepthMeters[nodeIndex]));
+            const std::uint16_t lakeBasinIndexPlusOne = nodeLakeBasinIndices[nodeIndex];
             const double exportedLakeWaterDepthMeters =
-                genuineBasinLakeDepthMeters * static_cast<double>(nodeInputs.solidCrustMask) *
-                detail::regionalSmoothStep(0.02, 0.20, static_cast<double>(nodeInputs.localRunoffWeight)) *
-                apronRelaxation;
+                lakeBasinIndexPlusOne != 0U
+                    ? std::max(0.0, static_cast<double>(
+                                        result.lakeBasinSurfaceElevationsMeters[lakeBasinIndexPlusOne - 1U]) -
+                                        static_cast<double>(workspace.elevationMeters[nodeIndex]))
+                    : 0.0;
             result.nodes[nodeIndex] = RegionalLandscapeNode{
                 .elevationDeltaMeters = static_cast<float>(totalDeltaMeters),
                 .constructiveVolcanicDeltaMeters = static_cast<float>(
@@ -184,7 +272,7 @@ RegionalLandscapeTileData solveRegionalLandscapeTile(const RegionalLandscapeTile
                 .glacialTroughWeightNormalized = packRegionalUnitWeight(workspace.glacialTroughWeight[nodeIndex]),
                 .volcanicConeWeightNormalized = packRegionalUnitWeight(nodeInputs.volcanicConeWeight),
                 .volcanicCalderaWeightNormalized = packRegionalUnitWeight(nodeInputs.volcanicCalderaWeight),
-                .reservedPadding = 0U,
+                .lakeBasinIndexPlusOne = lakeBasinIndexPlusOne,
             };
         }
     }

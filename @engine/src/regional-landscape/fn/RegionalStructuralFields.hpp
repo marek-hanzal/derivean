@@ -15,6 +15,7 @@ namespace derivean::engine::regionalLandscape {
 
 struct RegionalStructuralEvaluation {
     double stratigraphicTiltOffsetMeters = 0.0;
+    double foldAnticlineCosine = 0.0;
     double faultErodibilityMultiplier = 1.0;
     double faultFractureWeight = 0.0;
     double igneousDikeMultiplier = 1.0;
@@ -108,12 +109,22 @@ struct SymmetryBreakerWaveBasis {
             1.0 + (maximumFaultErodibilityMultiplier - 1.0) * evaluation.faultFractureWeight;
     }
 
-    if (foldDipRadians > 1.0e-3 && strikeCoherence > 0.15) {
+    const bool evaluateFoldField = (brittleDamage > 0.12 || foldDipRadians > 1.0e-3) && strikeCoherence > 0.15;
+    if (evaluateFoldField) {
         const double foldAmplitudeMeters =
-            (foldStratigraphicWavelengthMeters / twoPi) * std::tan(std::max(0.0, foldDipRadians));
+            foldDipRadians > 1.0e-3
+                ? ((foldStratigraphicWavelengthMeters / twoPi) * std::tan(std::max(0.0, foldDipRadians)))
+                : 0.0;
         const double baseWaveNumber = twoPi / foldStratigraphicWavelengthMeters;
+        // Orogenic thrust-ridge & imbricate uplift partitioning (~7.2 km main ridges + ~3.9 km imbricate spurs,
+        // well above 2x structural Nyquist ~1.95 km) driving world-space continuous valley/ridge relief without
+        // seeded initial elevation stamps.
+        const double thrustRidgeWaveNumber = twoPi / 7'200.0;
+        const double imbricateSpurWaveNumber = twoPi / 3'900.0;
         const double maximumDistanceSquared = foldHingeSupportRadiusMeters * foldHingeSupportRadiusMeters;
         double weightedCosineSum = 0.0;
+        double weightedThrustRidgeSum = 0.0;
+        double weightedImbricateSpurSum = 0.0;
         double weightSquaredSum = 0.0;
         foldCache.visitNeighborhood(
             worldPositionMeters, [&](const glm::dvec3& sitePosition, std::uint64_t /*siteHash*/) noexcept {
@@ -124,14 +135,24 @@ struct SymmetryBreakerWaveBasis {
                 }
                 const double kernelWeight =
                     detail::evaluateCompactQuinticWeight(std::sqrt(distanceSquared) / foldHingeSupportRadiusMeters);
-                weightedCosineSum += kernelWeight * std::cos(baseWaveNumber * glm::dot(offset, crossStrikeUnit));
+                const double crossDistance = glm::dot(offset, crossStrikeUnit);
+                weightedCosineSum += kernelWeight * std::cos(baseWaveNumber * crossDistance);
+                weightedThrustRidgeSum += kernelWeight * std::cos(thrustRidgeWaveNumber * crossDistance);
+                weightedImbricateSpurSum += kernelWeight * std::sin(imbricateSpurWaveNumber * crossDistance);
                 weightSquaredSum += kernelWeight * kernelWeight;
             });
         if (weightSquaredSum > 0.0) {
             constexpr double foldNormalizationRegularization = 0.0625;
-            const double normalizedCosine =
-                weightedCosineSum / std::sqrt(weightSquaredSum + foldNormalizationRegularization);
-            evaluation.stratigraphicTiltOffsetMeters = foldAmplitudeMeters * std::clamp(normalizedCosine, -1.0, 1.0);
+            const double inverseNorm = 1.0 / std::sqrt(weightSquaredSum + foldNormalizationRegularization);
+            const double normalizedCosine = std::clamp(weightedCosineSum * inverseNorm, -1.0, 1.0);
+            const double normalizedThrustRidge = std::clamp(weightedThrustRidgeSum * inverseNorm, -1.0, 1.0);
+            const double normalizedImbricateSpur = std::clamp(weightedImbricateSpurSum * inverseNorm, -1.0, 1.0);
+            evaluation.stratigraphicTiltOffsetMeters = foldAmplitudeMeters * normalizedCosine;
+            const double foldUpliftPartitionGate = detail::regionalSmoothStep(0.12, 0.55, brittleDamage) *
+                                                   detail::regionalSmoothStep(0.15, 0.55, strikeCoherence);
+            evaluation.foldAnticlineCosine =
+                foldUpliftPartitionGate *
+                std::clamp(0.55 * normalizedThrustRidge + 0.45 * normalizedImbricateSpur, -1.0, 1.0);
         }
     }
 

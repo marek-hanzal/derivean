@@ -9,8 +9,9 @@
 namespace derivean::engine::surfaceExplorer::detail::glacialVolcanic {
 
 // Evaluates sparse macro-spaced mafic shield complexes and felsic arc stratovolcanoes deformed along local tectonic
-// strike with asymmetric ridge buttresses and gravitational sector-collapse horseshoe breaches, preserving exact
-// DualScalar analytical gradients and global C^2 compact support (Grosse et al. 2009; Rowland & Garbeil 2000).
+// strike with asymmetric ridge buttresses, gravitational sector-collapse horseshoe breaches, and volume-conserving
+// lithospheric flexural moats (Watts 2001; Grosse et al. 2009; Rowland & Garbeil 2000), preserving exact DualScalar
+// analytical gradients and global C^2 compact support strictly inside the 3x3x3 shell lattice (<= 0.76 * L).
 [[nodiscard]] inline DualScalar evaluateConstructiveVolcanicEdifices(const GlacialAndVolcanicReliefQuery& query,
                                                                      const fluvial::SphericalTangentFrame& frame,
                                                                      const WarpedSpatialPoint& worldPoint,
@@ -61,12 +62,22 @@ namespace derivean::engine::surfaceExplorer::detail::glacialVolcanic {
                 const AnisotropicVentFootprint footprint = evaluateAnisotropicVentFootprint(
                     tectonicContext, worldPoint, centerMeters, attributeHash, baseRadius,
                     constants::maficShieldMinimumAspectRatio, constants::maficShieldAspectRatioSpan,
-                    constants::maficCenterRegularizationMeters);
+                    constants::maficCenterRegularizationMeters, constants::maficFlexuralMoatRadiusScale);
                 if (!footprint.valid) {
                     return;
                 }
                 const std::uint64_t detailHash =
                     mixVolcanicAttributeHash(attributeHash, constants::volcanicDetailHashSalt);
+                const double cellScale = 0.80 + 0.40 * extractHashUnitFloat(detailHash, 32U);
+                const double activeWeight = maficGate * occupancyWeight;
+                const double shieldHeight = baseHeight * cellScale * activeWeight;
+                // Analytical zero-mean flexural moat compensation around the shield load (Watts 2001): preserves
+                // summit prominence while balancing constructive volume over the [0, 2*R] flexural footprint.
+                totalDelta = totalDelta - (shieldHeight * constants::maficFlexuralMoatVolumeBalanceCoefficient) *
+                                              footprint.flexuralMoatRing;
+                if (!footprint.insideEdifice) {
+                    return;
+                }
                 const DualScalar domeProfile =
                     footprint.radialEnvelope * (0.25 * footprint.normalizedAnisotropicSquared + 1.0);
                 const double noiseOffset = extractHashUnitFloat(detailHash, 48U) * 11.0;
@@ -86,9 +97,6 @@ namespace derivean::engine::surfaceExplorer::detail::glacialVolcanic {
                 const DualScalar sculptedDome =
                     domeProfile * (constants::maficButtressAmplitudeFraction * buttressMask * buttressNoise + 1.0) *
                     (1.0 - breachDepth * footprint.sectorBreachMask);
-                const double cellScale = 0.80 + 0.40 * extractHashUnitFloat(detailHash, 32U);
-                const double activeWeight = maficGate * occupancyWeight;
-                const double shieldHeight = baseHeight * cellScale * activeWeight;
                 const double calderaRadius =
                     constants::maficCalderaMinimumRadiusMeters +
                     constants::maficCalderaRadiusSpanMeters * extractHashUnitFloat(detailHash, 16U);
@@ -130,12 +138,20 @@ namespace derivean::engine::surfaceExplorer::detail::glacialVolcanic {
                 const AnisotropicVentFootprint footprint = evaluateAnisotropicVentFootprint(
                     tectonicContext, worldPoint, centerMeters, attributeHash, baseRadius,
                     constants::felsicConeMinimumAspectRatio, constants::felsicConeAspectRatioSpan,
-                    constants::felsicCenterRegularizationMeters);
+                    constants::felsicCenterRegularizationMeters, constants::felsicFlexuralMoatRadiusScale);
                 if (!footprint.valid) {
                     return;
                 }
                 const std::uint64_t detailHash =
                     mixVolcanicAttributeHash(attributeHash, constants::volcanicDetailHashSalt);
+                const double cellScale = 0.80 + 0.40 * extractHashUnitFloat(detailHash, 32U);
+                const double activeWeight = felsicGate * occupancyWeight;
+                const double coneHeight = baseProminence * cellScale * activeWeight;
+                totalDelta = totalDelta - (coneHeight * constants::felsicFlexuralMoatVolumeBalanceCoefficient) *
+                                              footprint.flexuralMoatRing;
+                if (!footprint.insideEdifice) {
+                    return;
+                }
                 const double powerArgument = std::pow(footprint.normalizedRadius.value, constants::felsicConeExponent);
                 const double exponentialValue = std::exp(-constants::felsicConeExponentialDecay * powerArgument);
                 const double exponentialSlope =
@@ -164,9 +180,6 @@ namespace derivean::engine::surfaceExplorer::detail::glacialVolcanic {
                 const DualScalar sculptedCone =
                     coneProfile * (constants::felsicButtressAmplitudeFraction * buttressMask * buttressNoise + 1.0) *
                     (1.0 - breachDepth * footprint.sectorBreachMask);
-                const double cellScale = 0.80 + 0.40 * extractHashUnitFloat(detailHash, 32U);
-                const double activeWeight = felsicGate * occupancyWeight;
-                const double coneHeight = baseProminence * cellScale * activeWeight;
                 const double craterRadius =
                     constants::felsicCraterMinimumRadiusMeters +
                     constants::felsicCraterRadiusSpanMeters * extractHashUnitFloat(detailHash, 16U);

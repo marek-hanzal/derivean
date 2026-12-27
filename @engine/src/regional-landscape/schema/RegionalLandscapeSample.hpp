@@ -21,9 +21,11 @@ struct RegionalLandscapeSample {
     float valleyChannelWeight = 0.0f;
     float faultFractureWeight = 0.0f;
     float lakeWaterDepthMeters = 0.0f;
+    double lakeSurfaceElevationMeters = 0.0;
     float glacialTroughWeight = 0.0f;
     float volcanicConeWeight = 0.0f;
     float volcanicCalderaWeight = 0.0f;
+    bool hasLakeSurface = false;
     bool applied = false;
 };
 

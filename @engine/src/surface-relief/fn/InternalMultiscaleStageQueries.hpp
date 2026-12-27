@@ -148,6 +148,10 @@ namespace derivean::engine::surfaceExplorer::detail {
     const double tectonicElevationDeltaMeters = regional.elevationDeltaMeters -
                                                 regional.constructiveVolcanicDeltaMeters -
                                                 regional.fluvialIncisionDeltaMeters - regional.glacialReliefDeltaMeters;
+    const bool hasRegionalLakeSurface = regional.hasLakeSurface && std::isfinite(regional.lakeSurfaceElevationMeters) &&
+                                        (regional.lakeSurfaceElevationMeters > elevationMetersInOut);
+    const double regionalLakeWaterDepthMeters =
+        hasRegionalLakeSurface ? std::max(0.0, regional.lakeSurfaceElevationMeters - elevationMetersInOut) : 0.0;
     return MultiscaleLandformEvaluation{
         .elevationDeltaMeters = totalElevationDeltaMeters,
         .tectonicElevationDeltaMeters = tectonicElevationDeltaMeters,
@@ -182,7 +186,9 @@ namespace derivean::engine::surfaceExplorer::detail {
         .regionalTalusDepthMeters = regional.talusDepthMeters,
         .regionalValleyChannelWeight = regional.valleyChannelWeight,
         .regionalFaultFractureWeight = regional.faultFractureWeight,
-        .regionalLakeWaterDepthMeters = regional.lakeWaterDepthMeters,
+        .regionalLakeWaterDepthMeters = static_cast<float>(regionalLakeWaterDepthMeters),
+        .regionalLakeSurfaceElevationMeters = hasRegionalLakeSurface ? regional.lakeSurfaceElevationMeters : 0.0,
+        .hasRegionalLakeSurface = hasRegionalLakeSurface,
         .usedRegionalLandscapeSolver = regional.applied,
         .applied = true,
     };

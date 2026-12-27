@@ -4,7 +4,9 @@
 #include "surface-relief/schema/SurfaceHydrosphereReliefFields.hpp"
 #include "surface-relief/schema/SurfaceOpticalProperties.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <glm/vec3.hpp>
 
@@ -67,6 +69,18 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
                                        double filterWidthMeters = 0.25,
                                        OceanAndSeaIceSurfaceDecomposition* decompositionOut = nullptr,
                                        SurfaceOpticalProperties* opticalPropertiesInOut = nullptr) noexcept;
+
+// Computes post-crater/post-basalt ponded water depth from a strictly horizontal mesoscale lake water-surface elevation
+// so raised crater rims emerge dry above the lake surface instead of wearing draped water sheets.
+[[nodiscard]] inline double computeEffectiveRegionalPondedWaterDepthMeters(
+    bool hasRegionalLakeSurface, double regionalLakeSurfaceElevationMeters,
+    double postOverlaySolidBedElevationMeters) noexcept {
+    if (!hasRegionalLakeSurface || !std::isfinite(regionalLakeSurfaceElevationMeters) ||
+        !std::isfinite(postOverlaySolidBedElevationMeters)) {
+        return 0.0;
+    }
+    return std::max(0.0, regionalLakeSurfaceElevationMeters - postOverlaySolidBedElevationMeters);
+}
 
 // Applies Priority-Flood mesoscale ponded surface water depth from the regional landscape solver when no macro
 // hydrosphere water body already covers the point. Evaluates Pope & Fry (1997) water depth optics and freshwater ice

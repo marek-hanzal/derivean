@@ -114,6 +114,9 @@ inline constexpr double maficRadialRibAngularFrequency = 5.5;
 inline constexpr double maficSectorCollapseMinimumDepthFraction = 0.14;
 inline constexpr double maficSectorCollapseDepthFractionSpan = 0.22;
 inline constexpr double maficCenterRegularizationMeters = 260.0;
+// Lithospheric flexural moat compensation balancing mafic shield volume over [0, 2.0 * R] (<= 0.741 * L < 0.76 * L).
+inline constexpr double maficFlexuralMoatRadiusScale = 2.0;
+inline constexpr double maficFlexuralMoatVolumeBalanceCoefficient = 0.85;
 
 // Constructive felsic/andesitic arc stratovolcanoes, sector-collapse amphitheaters, radial barrancos & craters.
 inline constexpr double felsicConeThicknessLowerMeters = 250.0;
@@ -140,5 +143,8 @@ inline constexpr double felsicBarrancoAngularFrequency = 7.5;
 inline constexpr double felsicSectorCollapseMinimumDepthFraction = 0.24;
 inline constexpr double felsicSectorCollapseDepthFractionSpan = 0.34;
 inline constexpr double felsicCenterRegularizationMeters = 160.0;
+// Lithospheric flexural moat compensation balancing stratovolcano volume over [0, 2.5 * R] (<= 0.662 * L < 0.76 * L).
+inline constexpr double felsicFlexuralMoatRadiusScale = 2.5;
+inline constexpr double felsicFlexuralMoatVolumeBalanceCoefficient = 0.177;
 
 } // namespace derivean::engine::surfaceExplorer::glacialVolcanic

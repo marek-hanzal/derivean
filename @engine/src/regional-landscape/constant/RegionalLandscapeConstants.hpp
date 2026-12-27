@@ -46,14 +46,14 @@ inline constexpr std::size_t maximumCachedUniformZeroTiles = 4'096U;
 // Computers & Geosciences 17(3):413-422, DOI 10.1016/0098-3004(91)90048-I; Whipple & Tucker 1999, JGR Solid Earth
 // 104(B8):17661-17674; Stock & Montgomery 1999, JGR Solid Earth 104(B3):4983-4993; Willett & Brandon 2002, Geology
 // 30(2):175-178, DOI 10.1130/0091-7613(2002)030<0175:OSSIMB>2.0.CO;2).
-// Downstream-to-upstream implicit update z_i^{n+1} = (z_i^n + U_i * dt + C * z_{r(i)}^{n+1}) / (1 + C) is
-// unconditionally monotone (z_{r(i)}^{n+1} <= z_i^{n+1} <= z_i^n + U_i * dt) and eliminates uniform-uplift phantom
-// cliffs; bounded cross-seam agreement is verified experimentally in RegionalLandscapeTests.hpp (mean & p95 gates).
+// Downstream-to-upstream implicit update z_i^{n+1} = (z_i^n + U_i * dt + C * z_{r(i)}^{n+1}) / (1 + C) with subaerial
+// tile perimeters advancing at local U_i * dt is unconditionally monotone, eliminates uniform-uplift phantom cliffs and
+// perimeter horst scarps, and keeps diffusion + local zero-mean redistribution strictly inside the 22-cell apron
+// (cross-seam implicit drainage agreement is verified directly in RegionalLandscapeTests.hpp).
 inline constexpr std::uint32_t landscapeEvolutionStepCount = 6U;
 inline constexpr std::uint32_t hillslopeDiffusionSubstepCount = 1U;
 inline constexpr std::uint32_t localMassRedistributionHalfWindowCells = 10U;
-static_assert(landscapeEvolutionStepCount * (1U + hillslopeDiffusionSubstepCount) +
-                  localMassRedistributionHalfWindowCells <=
+static_assert(landscapeEvolutionStepCount * hillslopeDiffusionSubstepCount + localMassRedistributionHalfWindowCells <=
               regionalTileApronCells - regionalTileSeamBlendHalfCells);
 inline constexpr double streamPowerAreaExponent = 0.5;
 inline constexpr double streamPowerSlopeExponent = 1.0;
@@ -82,8 +82,8 @@ inline constexpr double lakeDepositionFraction = 0.25;
 inline constexpr double alluviumErodibilityBoostMultiplier = 2.4;
 
 // Glacial trough abrasion parameters (Harbor 1992, GSA Bulletin 104:1364-1375; Brozovic et al. 1997 glacial buzzsaw;
-// Hallet, Hunter & Bogen 1996, Global Planet. Change 12:213-235; Koppes & Montgomery 2009, Nature Geosci. 2:644-647:
-// active temperate alpine glacial abrasion exceeds fluvial bedrock incision by ~3-10x in crystalline orogens).
+// Hallet, Hunter & Bogen 1996, Global Planet. Change 12:213-235: active temperate alpine glacial abrasion during
+// glaciated phases exceeds fluvial crystalline bedrock incision by ~3-10x).
 inline constexpr double glacialErodibilityMultiplier = 4.5;
 inline constexpr double glacialParabolicWideningFraction = 0.10;
 inline constexpr double glacialMinimumTroughCellCount = 18.0;
