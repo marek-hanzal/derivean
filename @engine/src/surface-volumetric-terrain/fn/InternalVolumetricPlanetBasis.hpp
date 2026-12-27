@@ -23,6 +23,9 @@ inline constexpr glm::dvec3 volumetricTalusCleavageVectorOne{1.5871606781582008,
                                                              -0.043334046513916702};
 inline constexpr glm::dvec3 volumetricTalusCleavageVectorTwo{-1.0407415750922042, 0.75877830442732841,
                                                              0.8491834069298495};
+inline constexpr double volumetricFractureInversePrimaryHalfPeriod = std::numbers::pi / 4.8;
+inline constexpr double volumetricFractureInverseConjugateHalfPeriod = std::numbers::pi / 6.2;
+inline constexpr double volumetricFractureInverseTertiaryHalfPeriod = std::numbers::pi / 5.5;
 
 struct VolumetricPlanetBasisProjection {
     double axisZeroMeters = 0.0;
@@ -49,23 +52,35 @@ struct VolumetricPlanetBasisProjection {
 }
 
 // Pole-free planet-fixed 3-axis tectonic fracture cleft factor shared across fast SDF and full matter evaluators.
+[[nodiscard]] inline double evaluatePlanetFixedFractureCleftFromPhases(double primaryPhase, double conjugatePhase,
+                                                                       double tertiaryPhase, double weightZero,
+                                                                       double weightOne, double weightTwo) noexcept {
+    const double cleftZero = primaryPhase < 0.22
+                                 ? (weightZero * (1.0 - simulation::math::evaluateSmoothStep(0.0, 0.22, primaryPhase)))
+                                 : 0.0;
+    const double cleftOne =
+        conjugatePhase < 0.20
+            ? (weightOne * 0.90 * (1.0 - simulation::math::evaluateSmoothStep(0.0, 0.20, conjugatePhase)))
+            : 0.0;
+    const double cleftTwo =
+        tertiaryPhase < 0.21
+            ? (weightTwo * 0.85 * (1.0 - simulation::math::evaluateSmoothStep(0.0, 0.21, tertiaryPhase)))
+            : 0.0;
+    return std::max({cleftZero, cleftOne, cleftTwo});
+}
+
 [[nodiscard]] inline double evaluatePlanetFixedFractureCleftFactor(double axisZeroCoordinateMeters,
                                                                    double axisOneCoordinateMeters,
                                                                    double axisTwoCoordinateMeters, double weightZero,
                                                                    double weightOne, double weightTwo) noexcept {
-    constexpr double inversePrimaryHalfPeriod = std::numbers::pi / 4.8;
-    constexpr double inverseConjugateHalfPeriod = std::numbers::pi / 6.2;
-    constexpr double inverseTertiaryHalfPeriod = std::numbers::pi / 5.5;
     const double primaryPhase =
-        std::abs(fastVolumetricSineRadians(axisZeroCoordinateMeters * inversePrimaryHalfPeriod));
+        std::abs(fastVolumetricSineRadians(axisZeroCoordinateMeters * volumetricFractureInversePrimaryHalfPeriod));
     const double conjugatePhase =
-        std::abs(fastVolumetricSineRadians(axisOneCoordinateMeters * inverseConjugateHalfPeriod));
+        std::abs(fastVolumetricSineRadians(axisOneCoordinateMeters * volumetricFractureInverseConjugateHalfPeriod));
     const double tertiaryPhase =
-        std::abs(fastVolumetricSineRadians(axisTwoCoordinateMeters * inverseTertiaryHalfPeriod));
-    const double cleftZero = weightZero * (1.0 - simulation::math::evaluateSmoothStep(0.0, 0.22, primaryPhase));
-    const double cleftOne = weightOne * 0.90 * (1.0 - simulation::math::evaluateSmoothStep(0.0, 0.20, conjugatePhase));
-    const double cleftTwo = weightTwo * 0.85 * (1.0 - simulation::math::evaluateSmoothStep(0.0, 0.21, tertiaryPhase));
-    return std::max({cleftZero, cleftOne, cleftTwo});
+        std::abs(fastVolumetricSineRadians(axisTwoCoordinateMeters * volumetricFractureInverseTertiaryHalfPeriod));
+    return evaluatePlanetFixedFractureCleftFromPhases(primaryPhase, conjugatePhase, tertiaryPhase, weightZero,
+                                                      weightOne, weightTwo);
 }
 
 // Fast planet-fixed 3D polyhedral angular scree/rubble facet field in [0, 1] using constant planet-fixed cleavage

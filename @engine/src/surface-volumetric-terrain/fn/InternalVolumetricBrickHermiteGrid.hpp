@@ -68,17 +68,10 @@ inline bool sampleVolumetricBrickHermiteGridInto(
         specification.originMeters.y + static_cast<double>(specification.cellCountY) * spacingMeters;
     std::uint64_t commonSeed = volumetricDefaultPlanetSeed;
 
-    std::array<double, cornerCount> elevationLevelsMeters{};
-    std::array<double, cornerCount> fractureVerticalWarpMeters{};
-    std::array<double, cornerCount> conjugateVerticalOffsetMeters{};
-    std::array<double, cornerCount> tertiaryVerticalOffsetMeters{};
+    std::array<HoistedElevationAngleBasis, cornerCount> elevationLevels{};
     for (std::uint32_t cornerY = 0U; cornerY < cornerCount; ++cornerY) {
         const double elevationMeters = specification.originMeters.y + static_cast<double>(cornerY) * spacingMeters;
-        const double verticalWarp = 0.22 * fastVolumetricSineRadians(0.38 * elevationMeters);
-        elevationLevelsMeters[cornerY] = elevationMeters;
-        fractureVerticalWarpMeters[cornerY] = verticalWarp;
-        conjugateVerticalOffsetMeters[cornerY] = 0.45 * elevationMeters - 0.75 * verticalWarp;
-        tertiaryVerticalOffsetMeters[cornerY] = -0.35 * elevationMeters + 0.60 * verticalWarp;
+        elevationLevels[cornerY] = buildHoistedElevationAngleBasis(elevationMeters);
     }
 
     thread_local std::array<HoistedColumnVerticalProjection, horizontalCornerTotal> columnProjections;
@@ -122,16 +115,16 @@ inline bool sampleVolumetricBrickHermiteGridInto(
                 prepared.solidBedElevationMeters + prepared.activeOverhangExtentMeters + extraShellPadMeters;
 
             for (std::uint32_t cornerY = 0U; cornerY < cornerCount; ++cornerY) {
-                const double elevationMeters = elevationLevelsMeters[cornerY];
+                const HoistedElevationAngleBasis& level = elevationLevels[cornerY];
+                const double elevationMeters = level.elevationMeters;
                 double signedDistanceMeters = 0.0;
                 if (flatBypass) {
                     signedDistanceMeters = elevationMeters - prepared.solidBedElevationMeters;
                 } else if (elevationMeters < minimumActiveY || elevationMeters > maximumActiveY) {
                     signedDistanceMeters = (elevationMeters - prepared.solidBedElevationMeters) * prepared.cosineSlope;
                 } else {
-                    signedDistanceMeters = evaluatePreparedVolumetricSignedDistanceFast(
-                        prepared, projection, elevationMeters, fractureVerticalWarpMeters[cornerY],
-                        conjugateVerticalOffsetMeters[cornerY], tertiaryVerticalOffsetMeters[cornerY], tablePointer);
+                    signedDistanceMeters =
+                        evaluatePreparedVolumetricSignedDistanceFast(prepared, projection, level, tablePointer);
                 }
                 const std::size_t linearIndex = sliceOffset + static_cast<std::size_t>(cornerY) * strideY + cornerX;
                 cornerDistanceData[linearIndex] = signedDistanceMeters;
@@ -161,6 +154,7 @@ inline bool sampleVolumetricBrickHermiteGridInto(
         sampledGridInOut.edgeCrossingsAlongZ.resize(edgeZCount);
     }
 
+    const double inverseSpacing = 1.0 / spacingMeters;
     const double normalStepMeters =
         std::clamp(spacingMeters * volumetricNormalFiniteDifferenceFraction,
                    volumetricMinimumNormalFiniteDifferenceMeters, volumetricMaximumNormalFiniteDifferenceMeters);
@@ -175,20 +169,28 @@ inline bool sampleVolumetricBrickHermiteGridInto(
                                             ? std::clamp(startDistance / denominator, 0.0, 1.0)
                                             : 0.5;
         const glm::dvec3 crossingMeters = startMeters + crossingFraction * (endMeters - startMeters);
-        const PreparedVolumetricColumn& startPrepared =
-            preparedColumnsOut[static_cast<std::size_t>(startZ) * cornerCount + startX];
+        const std::size_t startSlot = static_cast<std::size_t>(startZ) * cornerCount + startX;
+        const PreparedVolumetricColumn& startPrepared = preparedColumnsOut[startSlot];
         PreparedVolumetricColumn mixedColumnStorage{};
         const PreparedVolumetricColumn* baseColumnPointer = &startPrepared;
+        const HoistedColumnVerticalProjection* precomputedProjection = &columnProjections[startSlot];
         if (startX != endX || startZ != endZ) {
             mixedColumnStorage = mixPreparedVolumetricColumns(
                 startPrepared, preparedColumnsOut[static_cast<std::size_t>(endZ) * cornerCount + endX],
                 crossingFraction);
             baseColumnPointer = &mixedColumnStorage;
+            precomputedProjection = nullptr;
         }
         const PreparedVolumetricColumn& baseColumn = *baseColumnPointer;
+        const glm::dvec2 stratigraphicOffsetGradient =
+            (baseColumn.sculptingWeight > 1.0e-6 && baseColumn.strataStrength > 1.0e-5)
+                ? computeEdgeStratigraphicOffsetHorizontalGradient(cornerStratigraphicOffsets.data(), cornerCount,
+                                                                   startX, startZ, endX, endZ, crossingFraction,
+                                                                   inverseSpacing)
+                : glm::dvec2{0.0, 0.0};
         const glm::dvec3 unitNormal = evaluateVolumetricEdgeCrossingNormal(
             columnGrid, baseColumn, crossingMeters, startMeters, endMeters, startDistance, normalStepMeters,
-            tablePointer, cornerStratigraphicOffsets.data());
+            tablePointer, stratigraphicOffsetGradient, precomputedProjection);
         return HermiteEdgeCrossing{.positionMeters = crossingMeters, .unitNormal = unitNormal, .valid = true};
     };
 

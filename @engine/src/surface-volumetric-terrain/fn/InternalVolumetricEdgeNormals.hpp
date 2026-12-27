@@ -63,48 +63,39 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
     return gradient;
 }
 
-// Computes O(1) analytical bilinear horizontal partial derivatives of (beddingDipOffsetMeters + tectonicFoldWarpMeters)
-// across the 4 enclosing corners of columnGrid.cornerColumns.
-[[nodiscard]] inline glm::dvec2 sampleStratigraphicOffsetHorizontalGradient(
-    const VolumetricTerrainColumnGrid& columnGrid, glm::dvec3 crossingMeters,
-    const double* hoistedStratigraphicOffsets = nullptr) noexcept {
-    const std::uint32_t cornerCount = columnGrid.cornerCountPerSide;
-    if (cornerCount < 2U || !(columnGrid.voxelSpacingMeters > 0.0) ||
-        (hoistedStratigraphicOffsets == nullptr &&
-         columnGrid.cornerColumns.size() < static_cast<std::size_t>(cornerCount) * cornerCount)) {
+// Computes O(1) exact bilinear horizontal partial derivatives of (beddingDipOffsetMeters + tectonicFoldWarpMeters)
+// directly from the integer grid edge endpoints and crossing fraction (bit-identical across shared brick seams).
+[[nodiscard]] inline glm::dvec2 computeEdgeStratigraphicOffsetHorizontalGradient(
+    const double* hoistedStratigraphicOffsets, std::uint32_t cornerCount, std::uint32_t startX, std::uint32_t startZ,
+    std::uint32_t endX, std::uint32_t endZ, double crossingFraction, double inverseSpacing) noexcept {
+    if (hoistedStratigraphicOffsets == nullptr || cornerCount < 2U || startX + 1U >= cornerCount ||
+        startZ + 1U >= cornerCount) {
         return {0.0, 0.0};
     }
-    const double inverseSpacing = 1.0 / columnGrid.voxelSpacingMeters;
-    const double apronOffset = static_cast<double>(volumetricBrickApronCells) * columnGrid.voxelSpacingMeters;
-    const double upperBound = static_cast<double>(cornerCount - 1U);
-    const double eastGrid = std::clamp(
-        (crossingMeters.x - (static_cast<double>(columnGrid.originEastMeters) - apronOffset)) * inverseSpacing, 0.0,
-        upperBound);
-    const double southGrid = std::clamp(
-        (crossingMeters.z - (static_cast<double>(columnGrid.originSouthMeters) - apronOffset)) * inverseSpacing, 0.0,
-        upperBound);
-    const auto cellEast = std::min<std::uint32_t>(static_cast<std::uint32_t>(std::floor(eastGrid)), cornerCount - 2U);
-    const auto cellSouth = std::min<std::uint32_t>(static_cast<std::uint32_t>(std::floor(southGrid)), cornerCount - 2U);
-    const double weightEast = eastGrid - static_cast<double>(cellEast);
-    const double weightSouth = southGrid - static_cast<double>(cellSouth);
-    const std::size_t row = static_cast<std::size_t>(cellSouth) * cornerCount + cellEast;
-    const auto stratigraphicOffset = [&](std::size_t slot) noexcept {
-        if (hoistedStratigraphicOffsets != nullptr) {
-            return hoistedStratigraphicOffsets[slot];
-        }
-        return columnGrid.cornerColumns[slot].beddingDipOffsetMeters +
-               columnGrid.cornerColumns[slot].tectonicFoldWarpMeters;
-    };
-    const double offsetNorthWest = stratigraphicOffset(row);
-    const double offsetNorthEast = stratigraphicOffset(row + 1U);
-    const double offsetSouthWest = stratigraphicOffset(row + cornerCount);
-    const double offsetSouthEast = stratigraphicOffset(row + cornerCount + 1U);
+    const std::size_t row = static_cast<std::size_t>(startZ) * cornerCount + startX;
+    const double offsetNorthWest = hoistedStratigraphicOffsets[row];
+    const double offsetNorthEast = hoistedStratigraphicOffsets[row + 1U];
+    const double offsetSouthWest = hoistedStratigraphicOffsets[row + cornerCount];
+    if (startX == endX && startZ == endZ) {
+        return {
+            (offsetNorthEast - offsetNorthWest) * inverseSpacing,
+            (offsetSouthWest - offsetNorthWest) * inverseSpacing,
+        };
+    }
+    const double offsetSouthEast = hoistedStratigraphicOffsets[row + cornerCount + 1U];
+    if (startZ == endZ) {
+        return {
+            (offsetNorthEast - offsetNorthWest) * inverseSpacing,
+            ((1.0 - crossingFraction) * (offsetSouthWest - offsetNorthWest) +
+             crossingFraction * (offsetSouthEast - offsetNorthEast)) *
+                inverseSpacing,
+        };
+    }
     return {
-        ((1.0 - weightSouth) * (offsetNorthEast - offsetNorthWest) +
-         weightSouth * (offsetSouthEast - offsetSouthWest)) *
+        ((1.0 - crossingFraction) * (offsetNorthEast - offsetNorthWest) +
+         crossingFraction * (offsetSouthEast - offsetSouthWest)) *
             inverseSpacing,
-        ((1.0 - weightEast) * (offsetSouthWest - offsetNorthWest) + weightEast * (offsetSouthEast - offsetNorthEast)) *
-            inverseSpacing,
+        (offsetSouthWest - offsetNorthWest) * inverseSpacing,
     };
 }
 
@@ -113,47 +104,80 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
 [[nodiscard]] inline glm::dvec3 evaluateVolumetricEdgeCrossingNormal(
     const VolumetricTerrainColumnGrid& columnGrid, const PreparedVolumetricColumn& baseColumn,
     glm::dvec3 crossingMeters, glm::dvec3 startMeters, glm::dvec3 endMeters, double startDistance,
-    double normalStepMeters, const StratigraphicWaveTable* strataTable,
-    const double* hoistedStratigraphicOffsets = nullptr) noexcept {
+    double normalStepMeters, const StratigraphicWaveTable* strataTable, glm::dvec2 stratigraphicOffsetGradient,
+    const HoistedColumnVerticalProjection* precomputedProjection = nullptr) noexcept {
     const auto sampleFastAtElevation = [&](const PreparedVolumetricColumn& column,
                                            const HoistedColumnVerticalProjection& projection,
                                            double elevationY) noexcept {
-        const double verticalWarp = 0.22 * fastVolumetricSineRadians(0.38 * elevationY);
-        const double conjugateOffset = 0.45 * elevationY - 0.75 * verticalWarp;
-        const double tertiaryOffset = -0.35 * elevationY + 0.60 * verticalWarp;
-        return evaluatePreparedVolumetricSignedDistanceFast(column, projection, elevationY, verticalWarp,
-                                                            conjugateOffset, tertiaryOffset, strataTable);
+        return evaluatePreparedVolumetricSignedDistanceFast(column, projection,
+                                                            buildHoistedElevationAngleBasis(elevationY), strataTable);
     };
     glm::dvec3 gradient{};
     if (baseColumn.clayCrackCarveDepthMeters > 0.0 || baseColumn.glacierCrevasseFraction > 0.0) {
+        const HoistedElevationAngleBasis crossingLevel = buildHoistedElevationAngleBasis(crossingMeters.y);
         const auto sampleHorizontal = [&](double offsetEast, double offsetSouth) noexcept {
             const glm::dvec2 point{crossingMeters.x + offsetEast, crossingMeters.z + offsetSouth};
             const PreparedVolumetricColumn neighbor =
                 prepareVolumetricColumn(interpolateVolumetricTerrainColumn(columnGrid, point));
-            return sampleFastAtElevation(neighbor, buildHoistedColumnVerticalProjection(neighbor), crossingMeters.y);
+            return evaluatePreparedVolumetricSignedDistanceFast(
+                neighbor, buildHoistedColumnVerticalProjection(neighbor), crossingLevel, strataTable);
         };
-        const HoistedColumnVerticalProjection baseProjection = buildHoistedColumnVerticalProjection(baseColumn);
+        const HoistedColumnVerticalProjection fallbackProjection =
+            precomputedProjection != nullptr ? *precomputedProjection
+                                             : buildHoistedColumnVerticalProjection(baseColumn);
         gradient = glm::dvec3{
             sampleHorizontal(normalStepMeters, 0.0) - sampleHorizontal(-normalStepMeters, 0.0),
-            sampleFastAtElevation(baseColumn, baseProjection, crossingMeters.y + normalStepMeters) -
-                sampleFastAtElevation(baseColumn, baseProjection, crossingMeters.y - normalStepMeters),
+            sampleFastAtElevation(baseColumn, fallbackProjection, crossingMeters.y + normalStepMeters) -
+                sampleFastAtElevation(baseColumn, fallbackProjection, crossingMeters.y - normalStepMeters),
             sampleHorizontal(0.0, normalStepMeters) - sampleHorizontal(0.0, -normalStepMeters),
         };
     } else {
-        const glm::dvec2 stratigraphicOffsetGradient =
-            (baseColumn.sculptingWeight > 1.0e-6 && baseColumn.strataStrength > 1.0e-5)
-                ? sampleStratigraphicOffsetHorizontalGradient(columnGrid, crossingMeters, hoistedStratigraphicOffsets)
-                : glm::dvec2{0.0, 0.0};
         gradient = evaluatePreparedVolumetricAnalyticalGradient(
             baseColumn, crossingMeters.y, columnGrid.chartEastUnit, columnGrid.chartSouthUnit,
             stratigraphicOffsetGradient.x, stratigraphicOffsetGradient.y, strataTable);
-        if (baseColumn.snowThicknessScaleMeters > 0.005 || baseColumn.fractureActivity > 0.01) {
-            const HoistedColumnVerticalProjection baseProjection = buildHoistedColumnVerticalProjection(baseColumn);
+        if (baseColumn.snowThicknessScaleMeters > 0.005) {
+            const HoistedColumnVerticalProjection baseProjection =
+                precomputedProjection != nullptr ? *precomputedProjection
+                                                 : buildHoistedColumnVerticalProjection(baseColumn);
             const double upperDistance =
                 sampleFastAtElevation(baseColumn, baseProjection, crossingMeters.y + normalStepMeters);
             const double lowerDistance =
                 sampleFastAtElevation(baseColumn, baseProjection, crossingMeters.y - normalStepMeters);
             gradient.y = (upperDistance - lowerDistance) / (2.0 * normalStepMeters);
+        } else if (baseColumn.fractureActivity > 0.01) {
+            const double baseDistance =
+                (crossingMeters.y - baseColumn.solidBedElevationMeters) * baseColumn.cosineSlope;
+            if (baseDistance < 0.35 + normalStepMeters * baseColumn.cosineSlope) {
+                const HoistedColumnVerticalProjection baseProjection =
+                    precomputedProjection != nullptr ? *precomputedProjection
+                                                     : buildHoistedColumnVerticalProjection(baseColumn);
+                const auto sampleFractureOffset = [&](double elevationY) noexcept {
+                    const double shiftedBase =
+                        (elevationY - baseColumn.solidBedElevationMeters) * baseColumn.cosineSlope;
+                    const double attachment = 1.0 - simulation::math::evaluateSmoothStep(-0.10, 0.35, shiftedBase);
+                    if (attachment <= 1.0e-4) {
+                        return 0.0;
+                    }
+                    const HoistedElevationAngleBasis level = buildHoistedElevationAngleBasis(elevationY);
+                    const double primaryPhase =
+                        std::abs(baseProjection.fractureAxisZeroSine * level.fractureVerticalZeroCosine +
+                                 baseProjection.fractureAxisZeroCosine * level.fractureVerticalZeroSine);
+                    const double conjugatePhase =
+                        std::abs(baseProjection.fractureAxisOneSine * level.fractureVerticalOneCosine +
+                                 baseProjection.fractureAxisOneCosine * level.fractureVerticalOneSine);
+                    const double tertiaryPhase =
+                        std::abs(baseProjection.fractureAxisTwoSine * level.fractureVerticalTwoCosine +
+                                 baseProjection.fractureAxisTwoCosine * level.fractureVerticalTwoSine);
+                    const double cleftFactor = evaluatePlanetFixedFractureCleftFromPhases(
+                        primaryPhase, conjugatePhase, tertiaryPhase, baseProjection.fractureWeightZero,
+                        baseProjection.fractureWeightOne, baseProjection.fractureWeightTwo);
+                    return (cleftFactor * baseColumn.fractureActivity * attachment) *
+                           volumetricMaximumFractureCarveDepthMeters;
+                };
+                const double upperFracture = sampleFractureOffset(crossingMeters.y + normalStepMeters);
+                const double lowerFracture = sampleFractureOffset(crossingMeters.y - normalStepMeters);
+                gradient.y += (upperFracture - lowerFracture) / (2.0 * normalStepMeters);
+            }
         }
     }
 
