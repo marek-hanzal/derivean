@@ -1,4 +1,4 @@
-// Cohesive finite-volume crustal advection transfer accumulator (272 lines): couples Pass-1 tectonic rock/surface
+// Cohesive finite-volume crustal advection transfer accumulator (274 lines): couples Pass-1 tectonic rock/surface
 // advection with Pass-2 Bird (1991) lower-crustal Poiseuille flow and intensive relaxed-crust material-derivative
 // advection in one owner so edge conservation signs stay provably matched.
 #pragma once
@@ -183,12 +183,14 @@ inline CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfersInline(
                 totals.keelVolumeDeltaCubicMeters += movedKeelVolume;
                 totals.crustEnergyDeltaJoules += movedCrustMass * neighborSnapshot.crustSpecificEnergyJoulesPerKilogram;
                 totals.ageMassDeltaKilogramSeconds += movedCrustMass * neighborSnapshot.crustAgeSeconds;
-                // Intensive material-derivative upwind advection (D sigma_rel / Dt = 0): preserves nonzero unrelaxed
-                // load q_unrelaxed = sigma_crust - sigma_rel under convergence (forelands) and rifting (rift flanks).
-                totals.totalRelaxedInflowAreaSquareMeters += effectiveSweptArea;
+                // Intensive material-derivative upwind advection (D sigma_rel / Dt = 0) gated by riftRetention so
+                // continental relaxed memory never leaks across an open rift into new oceanic crust while preserving
+                // nonzero unrelaxed load q_unrelaxed = sigma_crust - sigma_rel under convergence and rifting.
+                const double relaxedInflowArea = commitEdge.riftRetention * effectiveSweptArea;
+                totals.totalRelaxedInflowAreaSquareMeters += relaxedInflowArea;
                 totals.relaxedInflowWeightedDifference +=
-                    effectiveSweptArea * (neighborSnapshot.relaxedCrustalMassPerAreaKilogramsPerSquareMeter -
-                                          selfSnapshot.relaxedCrustalMassPerAreaKilogramsPerSquareMeter);
+                    relaxedInflowArea * (neighborSnapshot.relaxedCrustalMassPerAreaKilogramsPerSquareMeter -
+                                         selfSnapshot.relaxedCrustalMassPerAreaKilogramsPerSquareMeter);
                 selfIncomingCrustMass += movedCrustMass;
                 if (globalActiveLithologyMask != 0U && neighborSnapshot.activeLithologyMask != 0U) {
                     accumulateLithologyDelta(1.0, movedSilicateMass, lithologySnapshotsPointer[neighborIndex],

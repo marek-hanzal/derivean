@@ -1,4 +1,4 @@
-// Cohesive sub-decadal quasi-static secular plate kinematics and committed-flux evaluator (300 lines).
+// Cohesive sub-decadal quasi-static secular plate kinematics and committed-flux evaluator (293 lines).
 #include "column-tectonics/fn/EvaluateSecularPlateKinematics.hpp"
 
 #include "column-fracture/constant/ColumnFractureConstants.hpp"
@@ -8,7 +8,6 @@
 #include "column-tectonics/fn/CellStrainRateTensor.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/PlateVelocitySolverStages.hpp"
-#include "column-tectonics/fn/RefreshSubcycleWaterLoadedElevation.hpp"
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
 #include "column-tectonics/fn/SynchronizeAdvectedEdgeDamage.hpp"
 #include "column-tectonics/fn/UpdatePlateBoundaryDamage.hpp"
@@ -271,8 +270,6 @@ void executeQuasiStaticSecularTectonicsStep(planetColumns::PlanetColumns& column
     scratch.previousBrittleDamage = columns.brittleDamage;
     updateAdvectedPlateDamage(columns, scratch.velocityOutput.edgePlasticStrainRatePerSecond, durationSeconds,
                               workQueue);
-    const double authoritativeWaterVolumeCubicMeters =
-        refreshIsostasy ? computeAuthoritativeLiquidWaterVolumeCubicMeters(columns, workQueue) : 0.0;
     const double maximumLowerCrustDiffusionRatePerSecond =
         computeMaximumLowerCrustDiffusionRatePerSecond(columns, compactGeometry, workQueue, elapsedSeconds);
     const double advectionSubsteps =
@@ -290,10 +287,6 @@ void executeQuasiStaticSecularTectonicsStep(planetColumns::PlanetColumns& column
     synchronizeAdvectedEdgeDamage(columns, compactGeometry, edgeChunkSize, edgeChunkCount, scratch, summary, workQueue);
     if (refreshIsostasy) {
         planetColumns::computeColumnIsostasy(columns, workQueue);
-        if (authoritativeWaterVolumeCubicMeters > 0.0) {
-            refreshSubcycleWaterLoadedElevation(columns, authoritativeWaterVolumeCubicMeters,
-                                                scratch.subcycleDryElevationMeters, workQueue);
-        }
     }
 }
 

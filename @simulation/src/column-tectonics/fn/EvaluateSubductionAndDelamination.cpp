@@ -1,5 +1,5 @@
 // Cohesive convergent subduction recycling, Katz et al. (2003) hydrous sub-arc wedge melting, and gravity-scaled
-// Kay & Kay (1993) / Bird (1979) dense sub-Moho eclogite root delamination evaluator (315 lines).
+// Kay & Kay (1993) / Bird (1979) dense sub-Moho eclogite root delamination evaluator (318 lines).
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
@@ -123,9 +123,12 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
     const double preSubductionFelsicMass = columns.felsicMassKilograms[cellIndex];
     const double preSubductionCrustMass =
         preSubductionBasaltMass + preSubductionFelsicMass + columns.surfaceIronMassKilograms[cellIndex];
-    const double preSubductionCrustEnergy = columns.crustInternalEnergyJoules[cellIndex];
+    const double currentCrustMassKilograms =
+        std::max(0.0, preSubductionCrustMass + delta.basaltMassDeltaKilograms + delta.felsicMassDeltaKilograms);
+    const double currentCrustEnergyJoules =
+        std::max(0.0, columns.crustInternalEnergyJoules[cellIndex] + delta.crustEnergyDeltaJoules);
     const double crustSpecificEnergy =
-        preSubductionCrustMass > 0.0 ? (preSubductionCrustEnergy / preSubductionCrustMass) : 0.0;
+        currentCrustMassKilograms > 0.0 ? (currentCrustEnergyJoules / currentCrustMassKilograms) : 0.0;
     const double baseRetention = std::clamp(1.0 - parameters.subductionRateFactor, 1.0e-12, 1.0);
 
     double localRecycledBasaltMass = 0.0;
@@ -221,7 +224,7 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
     const double recycledFelsicMass = preSubductionFelsicMass * subductionFelsicRecycleFraction;
 
     // Gravity-scaled Kay & Kay (1993) / Bird (1979) / Houseman & Molnar (1997) Rayleigh-Taylor delamination of dense
-    // sub-Moho mantle lithosphere + eclogitized mafic lower-crustal root above P_ecl = 1.40 GPa (z_ecl =
+    // sub-Moho mantle lithosphere + eclogitized mafic lower-crustal root above P_ecl = 1.50 GPa (z_ecl =
     // P_ecl/(rho*g)): removes ZERO buoyant felsic crust and ZERO surface soil/vegetation, guaranteeing net isostatic
     // uplift.
     double delaminatedLidMeters = 0.0;
@@ -271,8 +274,8 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
     if (totalRemovedBasaltMass > 0.0 || recycledFelsicMass > 0.0 || delaminatedLidMeters > 0.0 ||
         totalArcFelsicMass > 0.0) {
         const double transferredEnergyJoules = computeConservativeCrustToMantleTransferEnergyJoules(
-            columns.crustTemperatureKelvin[cellIndex], crustSpecificEnergy, preSubductionCrustMass,
-            preSubductionCrustEnergy, totalDirectToMantleMass);
+            columns.crustTemperatureKelvin[cellIndex], crustSpecificEnergy, currentCrustMassKilograms,
+            currentCrustEnergyJoules, totalDirectToMantleMass);
         delta.basaltMassDeltaKilograms -= totalRemovedBasaltMass;
         delta.felsicMassDeltaKilograms -= recycledFelsicMass;
         delta.mantleMassDeltaKilograms += totalDirectToMantleMass;

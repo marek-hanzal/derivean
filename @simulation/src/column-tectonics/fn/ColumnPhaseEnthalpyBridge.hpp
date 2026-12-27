@@ -3,10 +3,12 @@
 #include "atmosphere-state/fn/OxidizeOrBuryDestroyedVegetationCarbon.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <numbers>
 
@@ -80,9 +82,22 @@ inline void reconcileTectonicDestroyedVegetationCarbon(planetColumns::PlanetColu
             std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.1);
         const double planetRadiusMeters = std::max(columns.parameters.referenceRadiusMeters, 1.0);
         const double surfaceAreaSquareMeters = 4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters;
-        const double referenceTemperatureKelvin = !columns.surfaceTemperatureKelvin.empty()
-                                                      ? std::clamp(columns.surfaceTemperatureKelvin[0U], 50.0, 6000.0)
-                                                      : 288.0;
+        double referenceTemperatureKelvin = 288.0;
+        const std::size_t columnCount = columns.surfaceTemperatureKelvin.size();
+        if (columnCount > 0U) {
+            world::CompensatedSum weightedTemperature{};
+            world::CompensatedSum totalWeight{};
+            const bool hasSolidAngles = columns.grid && (columns.grid->cellSolidAnglesSteradians.size() == columnCount);
+            for (std::size_t cellIndex = 0U; cellIndex < columnCount; ++cellIndex) {
+                const double weight = hasSolidAngles ? columns.grid->cellSolidAnglesSteradians[cellIndex] : 1.0;
+                world::accumulate(weightedTemperature, weight * columns.surfaceTemperatureKelvin[cellIndex]);
+                world::accumulate(totalWeight, weight);
+            }
+            const double weightSum = world::combined(totalWeight);
+            if (weightSum > 0.0) {
+                referenceTemperatureKelvin = std::clamp(world::combined(weightedTemperature) / weightSum, 50.0, 6000.0);
+            }
+        }
         columnAtmosphere::refreshHydrostaticAtmosphereState(columns.atmosphere, gravityMetersPerSecondSquared,
                                                             surfaceAreaSquareMeters, referenceTemperatureKelvin);
     }

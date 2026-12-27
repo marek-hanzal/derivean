@@ -1,4 +1,4 @@
-// Cohesive quantitative verification suite for subduction, orogeny, foreland flexure, and magmatism (1058 lines).
+// Cohesive quantitative verification suite for subduction, orogeny, foreland flexure, and magmatism (1326 lines).
 #include "SimulationTestSupport.hpp"
 #include "chronology/constant/JulianTime.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
@@ -9,10 +9,13 @@
 #include "column-tectonics/fn/DifferentiateCrustalColumns.hpp"
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
 #include "column-tectonics/fn/PlateVelocitySolverStages.hpp"
+#include "column-tectonics/fn/PropagateBackArcWeakening.hpp"
 #include "column-tectonics/fn/RefreshSubcycleWaterLoadedElevation.hpp"
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
+#include "math/fn/Smoothstep.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnEdgeDamage.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
@@ -211,28 +214,47 @@ void checkOneSidedEdgeSubductionAndOceanicGuard(int& failures) {
 }
 
 void checkBackArcSofteningAndHydrousGeodesicArcs(int& failures) {
-    // 2A. Back-arc hydrous/thermal softening propagates 1-2+ rings (~150-350 km) behind active subduction trenches on
-    //     L5 continent-continent edges while leaving passive margins and deep craton interiors unsoftened.
+    // 2A. Hydrous/thermal overriding back-arc softening propagates ~180-350 km geodesically behind ACTIVE damaged
+    //     trenches onto L5 continent-continent edges while leaving undamaged mature Atlantic-style passive margins
+    //     (85 km old ocean, brittleDamage == 0) and deep craton interiors strictly unsoftened; L6 geodesic tie-breaking
+    //     selects the true nearest trench midpoint without slot-order bias on ring-2/3 cells.
     planetColumns::PlanetParameters levelFiveParameters{};
     levelFiveParameters.subdivisionLevel = 5U;
     levelFiveParameters.seed = 0U;
     levelFiveParameters.mixingAmplitude = 0.0;
     auto activeMargin = planetEvolution::initializePlanetColumns(levelFiveParameters);
+    auto undamagedMatureMargin = planetEvolution::initializePlanetColumns(levelFiveParameters);
     auto passiveMargin = planetEvolution::initializePlanetColumns(levelFiveParameters);
-    requireSimulationCondition(failures, activeMargin.has_value() && passiveMargin.has_value(),
-                               "Task 2A L5 back-arc fixtures initialize");
-    if (!activeMargin || !passiveMargin) {
+    requireSimulationCondition(
+        failures, activeMargin.has_value() && undamagedMatureMargin.has_value() && passiveMargin.has_value(),
+        "Task 2A L5 back-arc fixtures initialize");
+    if (!activeMargin || !undamagedMatureMargin || !passiveMargin) {
         return;
     }
 
     const auto& gridFive = *activeMargin->grid;
     const std::uint32_t cellCountFive = activeMargin->columnCount();
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCountFive; ++cellIndex) {
-        const bool isContinent = gridFive.cellDirections[cellIndex].coordinateX >= 0.0;
+        const double coordinateX = gridFive.cellDirections[cellIndex].coordinateX;
+        const bool isContinent = coordinateX >= 0.0;
         configureThermalColumnState(*activeMargin, cellIndex, 280.0, 1600.0, 520.0, isContinent ? 160'000.0 : 85'000.0,
                                     7'000.0, isContinent ? 35'000.0 : 0.0, isContinent ? 110'000.0 : 0.0);
+        configureThermalColumnState(*undamagedMatureMargin, cellIndex, 280.0, 1600.0, 520.0,
+                                    isContinent ? 160'000.0 : 85'000.0, 7'000.0, isContinent ? 35'000.0 : 0.0,
+                                    isContinent ? 110'000.0 : 0.0);
         configureThermalColumnState(*passiveMargin, cellIndex, 280.0, 1600.0, 520.0, isContinent ? 160'000.0 : 18'000.0,
                                     7'000.0, isContinent ? 35'000.0 : 0.0, isContinent ? 110'000.0 : 0.0);
+    }
+    // Damage strictly the active ocean-continent trench edge endpoints (brittleDamage = 0.50) so all interior
+    // continent-continent edges stay undamaged (0.0) and softening in 100-320 km comes purely from back-arc
+    // propagation, whereas undamagedMatureMargin has 0.0 damage everywhere (Atlantic-style passive margin).
+    for (const auto& edge : gridFive.edges) {
+        const bool firstContinent = gridFive.cellDirections[edge.firstCellIndex].coordinateX >= 0.0;
+        const bool secondContinent = gridFive.cellDirections[edge.secondCellIndex].coordinateX >= 0.0;
+        if (firstContinent != secondContinent) {
+            activeMargin->brittleDamage[edge.firstCellIndex] = 0.50;
+            activeMargin->brittleDamage[edge.secondCellIndex] = 0.50;
+        }
     }
 
     auto evaluateRheology = [](const planetColumns::PlanetColumns& state) {
@@ -245,26 +267,45 @@ void checkBackArcSofteningAndHydrousGeodesicArcs(int& failures) {
         return workspace;
     };
     const auto activeWorkspace = evaluateRheology(*activeMargin);
+    const auto undamagedMatureWorkspace = evaluateRheology(*undamagedMatureMargin);
     const auto passiveWorkspace = evaluateRheology(*passiveMargin);
 
     std::uint32_t softenedBackArcContinentEdgeCount = 0U;
+    std::uint32_t softenedUndamagedMatureInteriorEdgeCount = 0U;
+    std::uint32_t softenedMatureMarginInitiationEdgeCount = 0U;
     double minimumBackArcYieldRatio = 1.0;
     double maximumDeepInteriorYieldDifference = 0.0;
     for (std::size_t edgeIndex = 0U; edgeIndex < gridFive.edges.size(); ++edgeIndex) {
         const auto& edge = gridFive.edges[edgeIndex];
         const double firstX = gridFive.cellDirections[edge.firstCellIndex].coordinateX;
         const double secondX = gridFive.cellDirections[edge.secondCellIndex].coordinateX;
+        const bool isMarginEdge = (firstX >= 0.0) != (secondX >= 0.0);
+        if (isMarginEdge) {
+            if (undamagedMatureWorkspace.staticEdgeRheology[edgeIndex].damagedViscosityPascalSeconds <
+                passiveWorkspace.staticEdgeRheology[edgeIndex].damagedViscosityPascalSeconds) {
+                ++softenedMatureMarginInitiationEdgeCount;
+            }
+            continue;
+        }
         if (!(firstX >= 0.0 && secondX >= 0.0)) {
             continue;
         }
         const double meanDistanceFromTrenchMeters =
             gridFive.planetRadiusMeters * std::asin(std::clamp(0.5 * (firstX + secondX), 0.0, 1.0));
         const double activeYield = activeWorkspace.staticEdgeRheology[edgeIndex].yieldStressPascals;
+        const double undamagedMatureYield = undamagedMatureWorkspace.staticEdgeRheology[edgeIndex].yieldStressPascals;
         const double passiveYield = passiveWorkspace.staticEdgeRheology[edgeIndex].yieldStressPascals;
         const double activeViscosity = activeWorkspace.staticEdgeRheology[edgeIndex].damagedViscosityPascalSeconds;
+        const double undamagedMatureViscosity =
+            undamagedMatureWorkspace.staticEdgeRheology[edgeIndex].damagedViscosityPascalSeconds;
         const double passiveViscosity = passiveWorkspace.staticEdgeRheology[edgeIndex].damagedViscosityPascalSeconds;
+        if (undamagedMatureYield < passiveYield - 1.0e-6 || undamagedMatureViscosity < passiveViscosity - 1.0e-6) {
+            ++softenedUndamagedMatureInteriorEdgeCount;
+        }
+        const double edgePairDamage = planetColumns::evaluatePairEdgeDamage(
+            activeMargin->brittleDamage[edge.firstCellIndex], activeMargin->brittleDamage[edge.secondCellIndex]);
         if (meanDistanceFromTrenchMeters > 100'000.0 && meanDistanceFromTrenchMeters < 320'000.0 &&
-            activeYield < passiveYield && activeViscosity < passiveViscosity) {
+            edgePairDamage == 0.0 && activeYield < passiveYield && activeViscosity < passiveViscosity) {
             ++softenedBackArcContinentEdgeCount;
             minimumBackArcYieldRatio = std::min(minimumBackArcYieldRatio, activeYield / std::max(passiveYield, 1.0));
         }
@@ -274,15 +315,136 @@ void checkBackArcSofteningAndHydrousGeodesicArcs(int& failures) {
         }
     }
     if (currentTest.verbose) {
-        std::printf("  [Task 2A back-arc L5] softenedContEdges=%u minYieldRatio=%.3f deepInteriorDiff=%.2e Pa\n",
-                    softenedBackArcContinentEdgeCount, minimumBackArcYieldRatio, maximumDeepInteriorYieldDifference);
+        std::printf("  [Task 2A back-arc L5] activeSoftened=%u minYieldRatio=%.3f undamagedPassiveInterior=%u "
+                    "matureMarginInit=%u deepInteriorDiff=%.2e Pa\n",
+                    softenedBackArcContinentEdgeCount, minimumBackArcYieldRatio,
+                    softenedUndamagedMatureInteriorEdgeCount, softenedMatureMarginInitiationEdgeCount,
+                    maximumDeepInteriorYieldDifference);
     }
     requireSimulationCondition(
         failures,
         softenedBackArcContinentEdgeCount > 10U && minimumBackArcYieldRatio < 0.85 &&
+            softenedUndamagedMatureInteriorEdgeCount == 0U && softenedMatureMarginInitiationEdgeCount > 10U &&
             maximumDeepInteriorYieldDifference < 1.0e-6,
-        "Back-arc hydrous/thermal softening weakens continent-continent edges 150-350 km behind active trenches while "
-        "leaving passive margins and deep cratons unsoftened");
+        "Back-arc hydrous/thermal softening weakens undamaged continent-continent edges 150-350 km behind active "
+        "damaged trenches while leaving undamaged mature passive-margin interiors (0 edges) and deep cratons "
+        "unsoftened");
+
+    // Verify L6 multi-hop geodesic distance tie-breaking inside the <= 180 km plateau eliminates slot-order bias on
+    // ring-2/3 overriding cells by comparing against exact nearest-trench-midpoint geodesic distance.
+    planetColumns::PlanetParameters levelSixTieParameters{};
+    levelSixTieParameters.subdivisionLevel = 6U;
+    levelSixTieParameters.seed = 0U;
+    levelSixTieParameters.mixingAmplitude = 0.0;
+    auto levelSixBackArc = planetEvolution::initializePlanetColumns(levelSixTieParameters);
+    requireSimulationCondition(failures, levelSixBackArc.has_value(), "Task 2A L6 tie-breaking fixture initializes");
+    if (levelSixBackArc) {
+        const auto& gridSix = *levelSixBackArc->grid;
+        const std::uint32_t cellCountSix = levelSixBackArc->columnCount();
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCountSix; ++cellIndex) {
+            const double coordinateX = gridSix.cellDirections[cellIndex].coordinateX;
+            const bool isContinent = coordinateX >= 0.0;
+            configureThermalColumnState(*levelSixBackArc, cellIndex, 280.0, 1600.0, 520.0,
+                                        isContinent ? 160'000.0 : 85'000.0, 7'000.0, isContinent ? 35'000.0 : 0.0,
+                                        isContinent ? 110'000.0 : 0.0);
+        }
+        for (const auto& edge : gridSix.edges) {
+            const bool firstContinent = gridSix.cellDirections[edge.firstCellIndex].coordinateX >= 0.0;
+            const bool secondContinent = gridSix.cellDirections[edge.secondCellIndex].coordinateX >= 0.0;
+            if (firstContinent != secondContinent) {
+                levelSixBackArc->brittleDamage[edge.firstCellIndex] = 0.50;
+                levelSixBackArc->brittleDamage[edge.secondCellIndex] = 0.50;
+            }
+        }
+        const auto compactGeometrySix = planetColumns::acquireCompactColumnGridGeometry(gridSix);
+        columnTectonics::PlateVelocityWorkspace workspaceSix{};
+        const bool hasActiveTrenchSix = columnTectonics::detail::propagateOverridingBackArcWeakening(
+            *levelSixBackArc, *compactGeometrySix, workspaceSix, nullptr);
+
+        // Permute neighbor slot order (reverse every cell's incident neighbor list) and verify exact bitwise
+        // invariance across all 40,962 L6 cells (zero slot-order tie-breaking bias inside <= 180 km or ring-2/3).
+        auto reversedGeometrySix = *compactGeometrySix;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCountSix; ++cellIndex) {
+            const std::uint8_t neighborCount = gridSix.cellPolygonVertexCounts[cellIndex];
+            const std::size_t baseSlot = static_cast<std::size_t>(cellIndex) * 6U;
+            std::reverse(reversedGeometrySix.cellIncidentNeighbors.begin() + static_cast<std::ptrdiff_t>(baseSlot),
+                         reversedGeometrySix.cellIncidentNeighbors.begin() +
+                             static_cast<std::ptrdiff_t>(baseSlot + neighborCount));
+        }
+        columnTectonics::PlateVelocityWorkspace reversedWorkspaceSix{};
+        const bool hasReversedActiveTrenchSix = columnTectonics::detail::propagateOverridingBackArcWeakening(
+            *levelSixBackArc, reversedGeometrySix, reversedWorkspaceSix, nullptr);
+        double maximumSlotPermutationDifference = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCountSix; ++cellIndex) {
+            maximumSlotPermutationDifference = std::max(maximumSlotPermutationDifference,
+                                                        std::abs(workspaceSix.cellBackArcWeakening[cellIndex] -
+                                                                 reversedWorkspaceSix.cellBackArcWeakening[cellIndex]));
+        }
+
+        // Compare outer-belt cells against exact nearest Pass-1 seeded trench midpoint geodesic distance.
+        std::vector<core::Vector3Double> seededMidpoints;
+        double referenceSourceStrength = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCountSix; ++cellIndex) {
+            if (levelSixBackArc->brittleDamage[cellIndex] > 0.0 &&
+                levelSixBackArc->felsicThicknessMeters[cellIndex] > 0.0 &&
+                workspaceSix.cellBackArcSourceStrength[cellIndex] > 0.0) {
+                seededMidpoints.push_back(workspaceSix.cellBackArcTrenchMidpoint[cellIndex]);
+                referenceSourceStrength =
+                    std::max(referenceSourceStrength, workspaceSix.cellBackArcSourceStrength[cellIndex]);
+            }
+        }
+
+        double maximumTieBreakWeakeningError = 0.0;
+        double sumTieBreakWeakeningError = 0.0;
+        double maximumGeodesicDistanceErrorMeters = 0.0;
+        std::uint32_t checkedOuterBeltCells = 0U;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCountSix; ++cellIndex) {
+            if (!(gridSix.cellDirections[cellIndex].coordinateX >= 0.0)) {
+                continue;
+            }
+            double nearestDistanceMeters = gridSix.planetRadiusMeters * std::numbers::pi;
+            for (const auto& midpoint : seededMidpoints) {
+                const double cosine =
+                    std::clamp(core::computeDotProduct(gridSix.cellDirections[cellIndex], midpoint), -1.0, 1.0);
+                nearestDistanceMeters = std::min(nearestDistanceMeters, gridSix.planetRadiusMeters * std::acos(cosine));
+            }
+            if (nearestDistanceMeters > columnTectonics::backArcWeakeningInnerDistanceMeters &&
+                nearestDistanceMeters < columnTectonics::backArcWeakeningOuterDistanceMeters) {
+                const double expectedKernel =
+                    1.0 - math::evaluateSmoothStep(columnTectonics::backArcWeakeningInnerDistanceMeters,
+                                                   columnTectonics::backArcWeakeningOuterDistanceMeters,
+                                                   nearestDistanceMeters);
+                const double expectedWeakening = referenceSourceStrength * expectedKernel;
+                const double error = std::abs(workspaceSix.cellBackArcWeakening[cellIndex] - expectedWeakening);
+                maximumTieBreakWeakeningError = std::max(maximumTieBreakWeakeningError, error);
+                sumTieBreakWeakeningError += error;
+                maximumGeodesicDistanceErrorMeters =
+                    std::max(maximumGeodesicDistanceErrorMeters,
+                             std::abs(workspaceSix.cellBackArcDistanceMeters[cellIndex] - nearestDistanceMeters));
+                ++checkedOuterBeltCells;
+            }
+        }
+        const double meanTieBreakWeakeningError =
+            checkedOuterBeltCells > 0U ? (sumTieBreakWeakeningError / static_cast<double>(checkedOuterBeltCells)) : 1.0;
+        const double meanLevelSixSpacingMeters =
+            std::sqrt((8.0 * std::numbers::pi) / (1.7320508075688772935 * static_cast<double>(cellCountSix))) *
+            gridSix.planetRadiusMeters;
+        if (currentTest.verbose) {
+            std::printf("  [Task 2A L6 tie-break] outerBeltCells=%u slotPermDiff=%.3e maxDistErr=%.0f m (%.2f dx) "
+                        "meanWeakErr=%.3e maxWeakErr=%.3e\n",
+                        checkedOuterBeltCells, maximumSlotPermutationDifference, maximumGeodesicDistanceErrorMeters,
+                        maximumGeodesicDistanceErrorMeters / meanLevelSixSpacingMeters, meanTieBreakWeakeningError,
+                        maximumTieBreakWeakeningError);
+        }
+        requireSimulationCondition(
+            failures,
+            hasActiveTrenchSix && hasReversedActiveTrenchSix && checkedOuterBeltCells > 50U &&
+                maximumSlotPermutationDifference == 0.0 &&
+                maximumGeodesicDistanceErrorMeters < 0.25 * meanLevelSixSpacingMeters &&
+                meanTieBreakWeakeningError < 0.01,
+            "L6 back-arc geodesic tie-breaking is bitwise invariant under neighbor slot permutation and tracks "
+            "nearest trench midpoint within < 0.25 dx across ring-2/3");
+    }
 
     // 2B. Katz (2003) hydrous sub-arc melting depends monotonically on slab water: dry planet yields exact 0.0 arc melt
     //     at 1600 K while wet ocean yields positive arc felsic with < 1e-13 conservation.
@@ -729,6 +891,8 @@ void checkMantleMeltingLatentHeatMorbRiftRetentionAndOxicFlora(int& failures) {
         const std::uint32_t receiverCell = edgeZero.secondCellIndex;
         configureThermalColumnState(*riftColumns, donorCell, 280.0, 1600.0, 520.0, 140'000.0, 7'000.0, 30'000.0,
                                     90'000.0);
+        const double receiverRelaxedBefore =
+            riftColumns->relaxedCrustalMassPerAreaKilogramsPerSquareMeter[receiverCell];
         std::vector<double> velocity(riftColumns->edgeCount(), 0.0);
         std::vector<double> riftOpening(riftColumns->edgeCount(), 0.0);
         velocity[0U] = 0.05 / chronology::secondsPerJulianYear;
@@ -739,8 +903,11 @@ void checkMantleMeltingLatentHeatMorbRiftRetentionAndOxicFlora(int& failures) {
         requireSimulationCondition(
             failures,
             riftColumns->felsicMassKilograms[receiverCell] == 0.0 &&
-                riftColumns->cratonicKeelThicknessMeters[receiverCell] == 0.0,
-            "riftRetention == 0 across actively opening rift blocks felsic and cratonic keel flux identically");
+                riftColumns->cratonicKeelThicknessMeters[receiverCell] == 0.0 &&
+                riftColumns->relaxedCrustalMassPerAreaKilogramsPerSquareMeter[receiverCell] <=
+                    receiverRelaxedBefore + 1.0e-9,
+            "riftRetention == 0 across actively opening rift blocks felsic, cratonic keel, and continental relaxed "
+            "crustal memory flux identically");
     }
 
     // 6D: Volcanic resurfacing oxidizes destroyed flora to CO2 under oxic pO2 and buries under anoxic pO2 == 0.
@@ -890,6 +1057,107 @@ void checkSubcycleWaterLoadedElevationConsistency(int& failures) {
             refreshedSubsidedElevation < staleSubsidedElevation - 500.0,
         "Subcycle water-loaded elevation refresh sheds stale ocean load on uplifted cells and loads newly subsided "
         "basins without mutating authoritative waterMassKilograms");
+
+    // Verify evolveColumnTectonics(..., refreshIsostasy = true) ALWAYS restores authoritative elevationMeters
+    // consistent with columns.waterMassKilograms on exit across both Deep-Time (5 Myr wet L4 subduction) and Day-Time
+    // (1 yr secular step with an 800 m inland lake), leaving zero phantom bedrock discrepancy for downstream
+    // hydrosphere re-leveling.
+    auto measureAuthoritativeBedrockMismatchMeters = [](const planetColumns::PlanetColumns& state) -> double {
+        planetColumns::PlanetColumns referenceCopy = state;
+        planetColumns::computeColumnIsostasy(referenceCopy);
+        const auto& stateGrid = *state.grid;
+        const std::uint32_t count = state.columnCount();
+        constexpr double waterLoadFactor = planetColumns::referenceWaterDensityKilogramsPerCubicMeter /
+                                           planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+        double actualWeightedMean = 0.0;
+        double referenceWeightedMean = 0.0;
+        double totalSolidAngle = 0.0;
+        std::vector<double> actualUnloaded(count, 0.0);
+        std::vector<double> referenceUnloaded(count, 0.0);
+        for (std::uint32_t cellIndex = 0U; cellIndex < count; ++cellIndex) {
+            const double area = std::max(stateGrid.cellAreasSquareMeters[cellIndex], 1.0);
+            const double currentWaterDepthMeters =
+                std::max(0.0, state.waterMassKilograms[cellIndex]) / (area * waterDensity);
+            const double waterDepressionMeters = waterLoadFactor * currentWaterDepthMeters;
+            actualUnloaded[cellIndex] = state.elevationMeters[cellIndex] + waterDepressionMeters;
+            referenceUnloaded[cellIndex] = referenceCopy.elevationMeters[cellIndex] + waterDepressionMeters;
+            const double solidAngle = stateGrid.cellSolidAnglesSteradians[cellIndex];
+            actualWeightedMean += solidAngle * actualUnloaded[cellIndex];
+            referenceWeightedMean += solidAngle * referenceUnloaded[cellIndex];
+            totalSolidAngle += solidAngle;
+        }
+        const double meanActual = totalSolidAngle > 0.0 ? (actualWeightedMean / totalSolidAngle) : 0.0;
+        const double meanReference = totalSolidAngle > 0.0 ? (referenceWeightedMean / totalSolidAngle) : 0.0;
+        double maximumErrorMeters = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < count; ++cellIndex) {
+            maximumErrorMeters = std::max(maximumErrorMeters, std::abs((actualUnloaded[cellIndex] - meanActual) -
+                                                                       (referenceUnloaded[cellIndex] - meanReference)));
+        }
+        return maximumErrorMeters;
+    };
+
+    planetColumns::PlanetParameters deepTimeParameters{};
+    deepTimeParameters.subdivisionLevel = 4U;
+    deepTimeParameters.seed = 0U;
+    deepTimeParameters.mixingAmplitude = 0.0;
+    auto deepTimeColumns = planetEvolution::initializePlanetColumns(deepTimeParameters);
+    requireSimulationCondition(failures, deepTimeColumns.has_value(), "Task 7 Deep-Time wet L4 fixture initializes");
+    if (deepTimeColumns) {
+        const auto& deepGrid = *deepTimeColumns->grid;
+        const std::uint32_t deepCount = deepTimeColumns->columnCount();
+        for (std::uint32_t cellIndex = 0U; cellIndex < deepCount; ++cellIndex) {
+            const bool isContinent = deepGrid.cellDirections[cellIndex].coordinateX > 0.15;
+            configureThermalColumnState(*deepTimeColumns, cellIndex, 285.0, 1600.0, 540.0,
+                                        isContinent ? 150'000.0 : 85'000.0, 7'000.0, isContinent ? 36'000.0 : 0.0,
+                                        isContinent ? 90'000.0 : 0.0);
+            deepTimeColumns->waterMassKilograms[cellIndex] =
+                isContinent ? 0.0 : (3'500.0 * waterDensity * deepGrid.cellAreasSquareMeters[cellIndex]);
+            deepTimeColumns->brittleDamage[cellIndex] =
+                std::abs(deepGrid.cellDirections[cellIndex].coordinateX - 0.15) < 0.12 ? 0.70 : 0.0;
+        }
+        planetColumns::computeColumnIsostasy(*deepTimeColumns);
+        const std::vector<double> waterBeforeDeep = deepTimeColumns->waterMassKilograms;
+        const time::PhysicalInterval deepInterval{
+            .beginSeconds = time::ExactSeconds{static_cast<std::int64_t>(chronology::planetGenerationEnd.epochSeconds)},
+            .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(5.0e6 * chronology::secondsPerJulianYear)},
+        };
+        const auto deepResult =
+            columnTectonics::evolveColumnTectonics(*deepTimeColumns, deepInterval, {}, nullptr, nullptr, true);
+        const double deepMismatchMeters =
+            deepResult.has_value() ? measureAuthoritativeBedrockMismatchMeters(*deepTimeColumns) : 1.0e9;
+
+        // Day-Time (1 yr) secular step with an 800 m inland lake perched on high continental plateau + ocean.
+        auto dayTimeColumns = *deepTimeColumns;
+        for (std::uint32_t cellIndex = 0U; cellIndex < deepCount; ++cellIndex) {
+            if (deepGrid.cellDirections[cellIndex].coordinateX > 0.75) {
+                dayTimeColumns.waterMassKilograms[cellIndex] =
+                    800.0 * waterDensity * deepGrid.cellAreasSquareMeters[cellIndex];
+            }
+        }
+        planetColumns::computeColumnIsostasy(dayTimeColumns);
+        const std::vector<double> waterBeforeDay = dayTimeColumns.waterMassKilograms;
+        const time::PhysicalInterval dayInterval{
+            .beginSeconds = time::ExactSeconds{static_cast<std::int64_t>(chronology::planetGenerationEnd.epochSeconds +
+                                                                         5.0e6 * chronology::secondsPerJulianYear)},
+            .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(chronology::secondsPerJulianYear)},
+        };
+        const auto dayResult =
+            columnTectonics::evolveColumnTectonics(dayTimeColumns, dayInterval, {}, nullptr, nullptr, true);
+        const double dayMismatchMeters =
+            dayResult.has_value() ? measureAuthoritativeBedrockMismatchMeters(dayTimeColumns) : 1.0e9;
+        if (currentTest.verbose) {
+            std::printf("  [Task 7 exit consistency] deep5MyrMismatch=%.3e m | day1YrInlandLakeMismatch=%.3e m\n",
+                        deepMismatchMeters, dayMismatchMeters);
+        }
+        requireSimulationCondition(
+            failures,
+            deepResult.has_value() && dayResult.has_value() &&
+                doubleVectorsBitwiseIdentical(deepTimeColumns->waterMassKilograms, waterBeforeDeep) &&
+                doubleVectorsBitwiseIdentical(dayTimeColumns.waterMassKilograms, waterBeforeDay) &&
+                deepMismatchMeters < 1.0e-9 && dayMismatchMeters < 1.0e-9,
+            "evolveColumnTectonics restores water-consistent authoritative isostasy on exit (< 1e-9 m) for both "
+            "Deep-Time 5 Myr wet subduction and Day-Time 1 yr inland-lake secular steps");
+    }
 }
 
 void checkDeAliasedSeedSpectrumArcheanBasaltTtgAndDeterminism(int& failures) {

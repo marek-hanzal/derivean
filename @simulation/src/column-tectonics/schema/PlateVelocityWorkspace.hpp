@@ -53,8 +53,11 @@ struct PlateVelocityWorkspace {
     std::vector<double> chunkVelocityNormSquared;
     std::vector<double> chunkMaximumTensileStress;
     std::vector<double> cellBackArcWeakening;
+    std::vector<double> cellBackArcWeakeningScratch;
     std::vector<double> cellBackArcSourceStrength;
     std::vector<double> cellBackArcSourceStrengthScratch;
+    std::vector<double> cellBackArcDistanceMeters;
+    std::vector<double> cellBackArcDistanceMetersScratch;
     std::vector<core::Vector3Double> cellBackArcTrenchMidpoint;
     std::vector<core::Vector3Double> cellBackArcTrenchMidpointScratch;
     std::vector<std::uint8_t> chunkHasActiveTrench;
