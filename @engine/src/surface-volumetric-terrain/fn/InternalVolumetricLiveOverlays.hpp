@@ -1,4 +1,4 @@
-// Cohesive single-owner live-overlay compositor (367 lines): footprint overlap, vertical envelope expansion, and
+// Cohesive single-owner live-overlay compositor (404 lines): footprint overlap, vertical envelope expansion, and
 // per-column live magma/water/bolide/seismic overlay application for 3D volumetric terrain.
 #pragma once
 
@@ -120,6 +120,21 @@ struct VolumetricLiveOverlayFootprintOverlap {
     return expansionMeters;
 }
 
+inline void applySubmergedSeabedWetnessAndAbyssalAlbedo(VolumetricTerrainColumnContext& contextInOut,
+                                                        float previousSeabedWetnessFraction,
+                                                        const glm::vec3& dryBedAlbedoRgb) noexcept {
+    const float depthWetnessFraction =
+        static_cast<float>(simulation::math::evaluateSmoothStep(0.0, 0.05, contextInOut.waterDepthMeters));
+    contextInOut.seabedWetnessFraction =
+        std::clamp(std::max(previousSeabedWetnessFraction, depthWetnessFraction), 0.0f, 1.0f);
+    const glm::vec3 wettedAlbedoRgb = surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(
+        dryBedAlbedoRgb, static_cast<double>(contextInOut.seabedWetnessFraction));
+    const float abyssalBlendWeight = static_cast<float>(
+        simulation::math::evaluateSmoothStep(volumetricAbyssalSeabedBlendStartDepthMeters,
+                                             volumetricOpaqueSeabedMaximumDepthMeters, contextInOut.waterDepthMeters));
+    contextInOut.matteAlbedoRgb = glm::mix(wettedAlbedoRgb, volumetricDeepOceanAbyssalScatterRgb, abyssalBlendWeight);
+}
+
 inline void finalizeLiveEditedVolumetricColumn(VolumetricTerrainColumnContext& contextInOut,
                                                double previousSolidBedElevationMeters,
                                                double preEditTrueBedElevationMeters,
@@ -166,20 +181,11 @@ inline void finalizeLiveEditedVolumetricColumn(VolumetricTerrainColumnContext& c
             }
         }
         contextInOut.waterDepthMeters = std::max(0.0, updatedDepthMeters);
-        const float depthWetnessFraction =
-            static_cast<float>(simulation::math::evaluateSmoothStep(0.0, 0.05, contextInOut.waterDepthMeters));
-        contextInOut.seabedWetnessFraction =
-            std::clamp(std::max(previousSeabedWetnessFraction, depthWetnessFraction), 0.0f, 1.0f);
         const glm::vec3 updatedDryBedAlbedoRgb =
             (wasConsolidatedSeaIce && hasPreservedDryBedAlbedo) ? preservedDryBedAlbedoRgb : editedAlbedoRgb;
         contextInOut.dryBedAlbedoRgb = updatedDryBedAlbedoRgb;
-        const glm::vec3 wettedAlbedoRgb = surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(
-            updatedDryBedAlbedoRgb, static_cast<double>(contextInOut.seabedWetnessFraction));
-        const float abyssalBlendWeight = static_cast<float>(simulation::math::evaluateSmoothStep(
-            volumetricAbyssalSeabedBlendStartDepthMeters, volumetricOpaqueSeabedMaximumDepthMeters,
-            contextInOut.waterDepthMeters));
-        contextInOut.matteAlbedoRgb =
-            glm::mix(wettedAlbedoRgb, volumetricDeepOceanAbyssalScatterRgb, abyssalBlendWeight);
+        applySubmergedSeabedWetnessAndAbyssalAlbedo(contextInOut, previousSeabedWetnessFraction,
+                                                    updatedDryBedAlbedoRgb);
         contextInOut.opticalProperties = surfaceExplorer::applyVolcanicOverlaySurfaceOpticalProperties(
             contextInOut.opticalProperties, 1.0f, contextInOut.surfaceTemperatureKelvin);
         surfaceExplorer::applyCoastalSwashSurfaceOpticalProperties(
@@ -278,11 +284,18 @@ inline bool applyVolumetricLiveReliefOverlaysToColumn(const surfaceExplorer::Sur
                 modified = true;
             }
         } else {
+            const bool wasConsolidatedSeaIce = contextInOut.hasWater && contextInOut.consolidatedSeaIce;
             const double trueBedElevationMeters =
                 contextInOut.hasWater ? (contextInOut.waterSurfaceElevationMeters - contextInOut.waterDepthMeters)
                                       : contextInOut.solidBedElevationMeters;
+            const double preFlowFreeboardMeters =
+                wasConsolidatedSeaIce
+                    ? std::max(0.0, contextInOut.solidBedElevationMeters - contextInOut.waterSurfaceElevationMeters)
+                    : 0.0;
             const double baseSurfaceElevationMeters =
-                contextInOut.hasWater ? contextInOut.waterSurfaceElevationMeters : trueBedElevationMeters;
+                wasConsolidatedSeaIce
+                    ? contextInOut.solidBedElevationMeters
+                    : (contextInOut.hasWater ? contextInOut.waterSurfaceElevationMeters : trueBedElevationMeters);
             double blendedElevationMeters = baseSurfaceElevationMeters;
             double flowBlendWeight = 0.0, dynamicWaterDepthMeters = 0.0, appliedFreeboardMeters = 0.0,
                    appliedDraftMeters = 0.0;
@@ -294,8 +307,11 @@ inline bool applyVolumetricLiveReliefOverlaysToColumn(const surfaceExplorer::Sur
                 .effectiveWaterDepthMeters = contextInOut.waterDepthMeters,
                 .planetaryWaterDepthMeters = contextInOut.waterDepthMeters,
                 .waterSurfaceReferenceElevationMeters = contextInOut.waterSurfaceElevationMeters,
+                .seaIceFreeboardDeltaMeters = preFlowFreeboardMeters,
+                .seaIceBlendWeight = wasConsolidatedSeaIce ? contextInOut.seaIceBlendWeight : 0.0f,
                 .seabedWetnessFraction = contextInOut.seabedWetnessFraction,
                 .dryBedAlbedoRgb = contextInOut.dryBedAlbedoRgb,
+                .seaIceSurfaceAlbedoRgb = wasConsolidatedSeaIce ? contextInOut.matteAlbedoRgb : glm::vec3{0.0f},
                 .hasWater = contextInOut.hasWater,
                 .hasNearbyWaterSurface = contextInOut.hasWater,
             };
@@ -313,12 +329,33 @@ inline bool applyVolumetricLiveReliefOverlaysToColumn(const surfaceExplorer::Sur
                     contextInOut.hasWater = true;
                     contextInOut.waterSurfaceElevationMeters = pureLiquidElevationMeters;
                     contextInOut.waterDepthMeters = std::max(0.0, pureLiquidElevationMeters - trueBedElevationMeters);
+                    if (wasConsolidatedSeaIce) {
+                        if (effectiveSeaIceBlend >= volumetricConsolidatedSeaIceThreshold) {
+                            contextInOut.consolidatedSeaIce = true;
+                            contextInOut.seaIceBlendWeight = std::clamp(effectiveSeaIceBlend, 0.0f, 1.0f);
+                            contextInOut.solidBedElevationMeters =
+                                pureLiquidElevationMeters + std::max(0.0, appliedFreeboardMeters);
+                        } else {
+                            contextInOut.consolidatedSeaIce = false;
+                            contextInOut.seaIceBlendWeight = 0.0f;
+                            contextInOut.solidBedElevationMeters = clampVolumetricSubmergedBedElevationMeters(
+                                trueBedElevationMeters, pureLiquidElevationMeters);
+                            applySubmergedSeabedWetnessAndAbyssalAlbedo(
+                                contextInOut, contextInOut.seabedWetnessFraction, contextInOut.dryBedAlbedoRgb);
+                        }
+                    }
                 } else {
                     contextInOut.hasWater = false;
                     contextInOut.consolidatedSeaIce = false;
                     contextInOut.seaIceBlendWeight = 0.0f;
                     contextInOut.waterDepthMeters = 0.0;
                     contextInOut.waterSurfaceElevationMeters = -1.0e6;
+                    contextInOut.seabedWetnessFraction = 0.0f;
+                    if (wasConsolidatedSeaIce) {
+                        contextInOut.solidBedElevationMeters = trueBedElevationMeters;
+                        contextInOut.matteAlbedoRgb = contextInOut.dryBedAlbedoRgb;
+                        contextInOut.opticalProperties.snowIceCover = 0.0f;
+                    }
                 }
             }
         }

@@ -1,13 +1,15 @@
-// Cohesive volumetric sea-ice Jolt companion water-surface collision invalidation, punch-through parity, and Scale C
-// 3D voxel retained sea-ice optics regression suite (290 lines).
+// Cohesive volumetric sea-ice Jolt companion water-surface collision invalidation, punch-through parity, Scale C
+// 3D voxel retained sea-ice optics, and active Water SWE wave/drawdown regression suite (488 lines).
 #pragma once
 
 #include "jolt/service/JoltLibrary.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
+#include "surface-explorer/fn/EvaluateVolumetricSurfaceSupport.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-player-collision/fn/RefreshVolumetricWaterSurfaceCollisionBody.hpp"
 #include "surface-player-collision/service/JoltSurfaceWorldLayers.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 #include "surface-volumetric-terrain/SubmergedLiveOverlayParityTests.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainTestFixtures.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
@@ -18,6 +20,7 @@
 
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/Shape/SubShapeID.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
 #include <cmath>
@@ -108,12 +111,63 @@ namespace derivean::engine::test::volumetricSeaIceParity {
     const bool distantRebuilt = refreshVolumetricWaterSurfaceCollisionBody(
         waterState, world, waterSurfaceBody, explorer, fjordRelief, testEarthRadiusMeters, feetMeters);
 
+    // Swapping directly from a distant ledger (rev=1) to an overlapping punching ledger with the SAME ledgerRevision=1
+    // on the same brick must still invalidate and emit the 0.0 m water surface.
+    const auto sameRevisionPunchCraterLedger =
+        buildSyntheticLiveCraterLedger(floeDirection, 5.0f, 4.0f, 0.8f, 1900.0, 252.0, 1U);
+    const auto shiftedSameRevisionCraterLedger = buildSyntheticLiveCraterLedger(
+        directionAtChart({floeChartMeters.x + 5.0, floeChartMeters.y}), 4.0f, 4.0f, 0.8f, 1900.0, 252.0, 1U);
+    const auto sameRevisionPunchFissureLedger = buildSyntheticLiveFissureLedger(explorer, floeDirection, 2.75, 1U);
+    if (!sameRevisionPunchCraterLedger || !shiftedSameRevisionCraterLedger || !sameRevisionPunchFissureLedger) {
+        return false;
+    }
+    fjordRelief.liveBolideCraters = sameRevisionPunchCraterLedger;
+    fjordRelief.liveSeismicEdits.reset();
+    const bool sameRevisionCraterRebuilt = refreshVolumetricWaterSurfaceCollisionBody(
+        waterState, world, waterSurfaceBody, explorer, fjordRelief, testEarthRadiusMeters, feetMeters);
+    world.OptimizeBroadPhase();
+    double sameRevisionCraterHitMeters = -999.0;
+    const bool sameRevisionCraterHit =
+        castDownwardWorldRayElevationMeters(world, floeChartMeters.x, floeChartMeters.y, sameRevisionCraterHitMeters);
+
+    // Thermal cooling tick (new copy-on-write shared_ptr, bumped thermalBucketRevision, identical geometry & revision)
+    // must NOT trigger a spurious water-surface rebuild.
+    auto cooledSameRevisionCraterLedger =
+        std::make_shared<surfaceBolides::LiveBolideCraterLedger>(*sameRevisionPunchCraterLedger);
+    cooledSameRevisionCraterLedger->thermalBucketRevision = 4U;
+    cooledSameRevisionCraterLedger->currentTimestamp.wholeSeconds += 120;
+    fjordRelief.liveBolideCraters = cooledSameRevisionCraterLedger;
+    const bool thermalCoolingRebuilt = refreshVolumetricWaterSurfaceCollisionBody(
+        waterState, world, waterSurfaceBody, explorer, fjordRelief, testEarthRadiusMeters, feetMeters);
+
+    // Swapping directly between two distinct overlapping ledgers with identical ledgerRevision=1 must rebuild.
+    fjordRelief.liveBolideCraters = shiftedSameRevisionCraterLedger;
+    const bool shiftedSameRevisionRebuilt = refreshVolumetricWaterSurfaceCollisionBody(
+        waterState, world, waterSurfaceBody, explorer, fjordRelief, testEarthRadiusMeters, feetMeters);
+    world.OptimizeBroadPhase();
+    double shiftedCraterHitMeters = -999.0;
+    const bool shiftedCraterHit =
+        castDownwardWorldRayElevationMeters(world, floeChartMeters.x + 5.0, floeChartMeters.y, shiftedCraterHitMeters);
+
+    // Same-revision overlap transition for seismic ledger (distant rev=1 -> punching rev=1).
+    fjordRelief.liveBolideCraters.reset();
+    fjordRelief.liveSeismicEdits = distantFissureLedger;
+    static_cast<void>(refreshVolumetricWaterSurfaceCollisionBody(waterState, world, waterSurfaceBody, explorer,
+                                                                 fjordRelief, testEarthRadiusMeters, feetMeters));
+    fjordRelief.liveSeismicEdits = sameRevisionPunchFissureLedger;
+    const bool sameRevisionFissureRebuilt = refreshVolumetricWaterSurfaceCollisionBody(
+        waterState, world, waterSurfaceBody, explorer, fjordRelief, testEarthRadiusMeters, feetMeters);
+    world.OptimizeBroadPhase();
+    double sameRevisionFissureHitMeters = -999.0;
+    const bool sameRevisionFissureHit =
+        castDownwardWorldRayElevationMeters(world, floeChartMeters.x, floeChartMeters.y, sameRevisionFissureHitMeters);
+
     // Non-punching shallow dent on floating sea ice keeps consolidated ice solid (zero water body triangles).
     fjordRelief.liveBolideCraters = shallowDentLedger;
     fjordRelief.liveSeismicEdits.reset();
     const bool shallowDentRebuilt = refreshVolumetricWaterSurfaceCollisionBody(
         waterState, world, waterSurfaceBody, explorer, fjordRelief, testEarthRadiusMeters, feetMeters);
-    const bool shallowDentHasNoWaterBody = !shallowDentRebuilt && !waterState.active && waterSurfaceBody.IsInvalid();
+    const bool shallowDentHasNoWaterBody = shallowDentRebuilt && !waterState.active && waterSurfaceBody.IsInvalid();
 
     // Punching bolide crater rebuilds waterSurfaceBody on ledger revision bump and emits a 0.0 m liquid water triangle.
     fjordRelief.liveBolideCraters = punchingCraterLedger;
@@ -153,9 +207,14 @@ namespace derivean::engine::test::volumetricSeaIceParity {
     const bool retiredBodyRemoved = retiredRebuilt && !waterState.active && waterSurfaceBody.IsInvalid();
     deactivateVolumetricWaterSurfaceCollisionBody(waterState, world, waterSurfaceBody);
 
+    const bool sameRevisionTransitionsValid =
+        sameRevisionCraterRebuilt && sameRevisionCraterHit && std::abs(sameRevisionCraterHitMeters) < 1.0e-3 &&
+        !thermalCoolingRebuilt && shiftedSameRevisionRebuilt && shiftedCraterHit &&
+        std::abs(shiftedCraterHitMeters) < 1.0e-3 && sameRevisionFissureRebuilt && sameRevisionFissureHit &&
+        std::abs(sameRevisionFissureHitMeters) < 1.0e-3;
     const bool joltWaterCollisionParityValid =
-        intactIceHasNoWaterBody && !distantRebuilt && shallowDentHasNoWaterBody && punchingCraterRebuilt &&
-        !steadyCraterRebuilt && craterWaterHit && std::abs(craterWaterHitMeters) < 1.0e-3 &&
+        intactIceHasNoWaterBody && !distantRebuilt && sameRevisionTransitionsValid && shallowDentHasNoWaterBody &&
+        punchingCraterRebuilt && !steadyCraterRebuilt && craterWaterHit && std::abs(craterWaterHitMeters) < 1.0e-3 &&
         minimumEdgeHitMeters > -0.05 && punchingFissureRebuilt && fissureWaterHit &&
         std::abs(fissureWaterHitMeters) < 1.0e-3 && retiredBodyRemoved;
 
@@ -266,24 +325,163 @@ namespace derivean::engine::test::volumetricSeaIceParity {
         std::abs(fjordFissureColumn.solidBedElevationMeters - expectedFjordBedMeters) < 1.0e-4 &&
         fjordFissureMatter.primaryMatterClass != volumetricMatterSnowFirn;
 
-    if (!joltWaterCollisionParityValid || !volumetricRetainedIceValid || !volumetricPunchedHoleValid) {
-        std::fprintf(stderr,
-                     "[FAIL] VolumetricSeaIceLiveOverlayParity: joltWater=%d retainedIce=%d punchedHole=%d "
-                     "(craterHit=%d@%.3f edgeMin=%.3f fissureHit=%d@%.3f dentClass=%u rimClass=%u deepBed=%.2f "
-                     "fjordBed=%.2f)\n",
-                     joltWaterCollisionParityValid ? 1 : 0, volumetricRetainedIceValid ? 1 : 0,
-                     volumetricPunchedHoleValid ? 1 : 0, craterWaterHit ? 1 : 0, craterWaterHitMeters,
-                     minimumEdgeHitMeters, fissureWaterHit ? 1 : 0, fissureWaterHitMeters,
-                     static_cast<unsigned>(dentMatter.primaryMatterClass),
-                     static_cast<unsigned>(rimMatter.primaryMatterClass), deepPunchedColumn.solidBedElevationMeters,
-                     fjordPunchedColumn.solidBedElevationMeters);
+    // 3. Scale C active Water SWE flow parity on floating polar sea ice:
+    //    (a) +0.50 m SWE wave crest + shallow dent & raised rim retain consolidated sea ice (no liquid water body);
+    //    (b) -0.50 m SWE wave trough + -0.45 m crater punch through to -0.50 m liquid water across column, support,
+    //        and Jolt waterSurfaceBody;
+    //    (c) shallow coastal sea-ice drawdown restores true seafloor bed elevation, dryBedAlbedoRgb, and 0 wetness.
+    const auto makePolarWaterFlow = [&](double surfaceElevationMeters, float mobileDepthMeters,
+                                        std::uint64_t patchRevision) {
+        auto snapshot = std::make_shared<LocalSurfaceFlowSnapshot>();
+        snapshot->fluidKind = SurfaceFlowFluidKind::Water;
+        snapshot->centerDirectionUnit = floeDirection;
+        snapshot->eastAxisUnit = explorer.east;
+        snapshot->southAxisUnit = explorer.south;
+        snapshot->planetRadiusMeters = testEarthRadiusMeters;
+        snapshot->halfExtentMeters = 16.0;
+        snapshot->cellSpacingMeters = 2.0;
+        snapshot->edgeBlendMarginMeters = 2.0;
+        snapshot->minimumNormalDot = std::cos(32.0 / testEarthRadiusMeters);
+        snapshot->gridSideCells = 16U;
+        snapshot->patchRevision = patchRevision;
+        snapshot->hasActiveMobileFlow = true;
+        snapshot->carriesObstacleAwareWaves = true;
+        snapshot->surfaceElevationMeters.assign(256U, surfaceElevationMeters);
+        snapshot->temperatureKelvin.assign(256U, 252.0f);
+        snapshot->liquidMassFraction.assign(256U, 1.0f);
+        snapshot->mobileDepthMeters.assign(256U, mobileDepthMeters);
+        snapshot->matteAlbedoRgb.assign(256U, glm::vec3{0.02f, 0.05f, 0.09f});
+        snapshot->initialWaterMask.assign(256U, 1U);
+        snapshot->waveExposureFraction.assign(256U, 0.0f);
+        snapshot->breakingFoamFraction.assign(256U, 0.0f);
+        return snapshot;
+    };
+
+    const auto waveCrestFlow = makePolarWaterFlow(0.50, 80.5f, 1U);
+    const auto waveTroughFlow = makePolarWaterFlow(-0.50, 79.5f, 2U);
+    const auto drawdownFlow = makePolarWaterFlow(-2.0, 0.0f, 3U);
+    const auto mediumTroughCraterLedger =
+        buildSyntheticLiveCraterLedger(floeDirection, 6.0f, 0.45f, 0.10f, 252.0, 252.0, 4U);
+    if (!mediumTroughCraterLedger) {
         return false;
     }
-    std::printf("[volumetric-seaice-parity] PASS craterWaterY=%.3f m fissureWaterY=%.3f m edgeMinY=%.3f m "
-                "dentLuma=%.3f rimClass=%u deepBed=%.1f m fjordBed=%.1f m\n",
-                craterWaterHitMeters, fissureWaterHitMeters, minimumEdgeHitMeters,
-                computeLuminance(dentMatter.mineralogyAlbedoRgb), static_cast<unsigned>(rimMatter.primaryMatterClass),
-                deepPunchedColumn.solidBedElevationMeters, fjordPunchedColumn.solidBedElevationMeters);
+
+    const SurfaceRelief waveCrestDentRelief{
+        .planetaryCells = deepPolarPlanet,
+        .localFlow = waveCrestFlow,
+        .liveBolideCraters = shallowDentLedger,
+        .baseRevision = 1U,
+        .revision = 7U,
+    };
+    const SurfaceRelief waveCrestRimRelief{
+        .planetaryCells = deepPolarPlanet,
+        .localFlow = waveCrestFlow,
+        .liveBolideCraters = punchingCraterLedger,
+        .baseRevision = 1U,
+        .revision = 8U,
+    };
+    const auto crestDentColumn =
+        sampleVolumetricTerrainColumn(explorer, *deepPolarPlanet, testEarthRadiusMeters, floeChartMeters, hint, 0.25,
+                                      1.0, nullptr, nullptr, &waveCrestDentRelief, true);
+    const auto crestDentMatter = evaluateMatterAtSurface(crestDentColumn);
+    const auto crestDentSupport = surfaceExplorer::detail::evaluateVolumetricColumnTopSurfaceElevationMeters(
+        explorer, waveCrestDentRelief, testEarthRadiusMeters, floeChartMeters, hint);
+    const double patchOriginEastMeters = std::floor(floeChartMeters.x / 4.0) * 4.0 - 8.0;
+    const double patchOriginSouthMeters = std::floor(floeChartMeters.y / 4.0) * 4.0 - 8.0;
+    const auto crestDentWaterShape =
+        buildVolumetricWaterSurfaceCollisionShape(explorer, waveCrestDentRelief, waveCrestFlow.get(), true,
+                                                  testEarthRadiusMeters, patchOriginEastMeters, patchOriginSouthMeters);
+    const auto crestRimColumn =
+        sampleVolumetricTerrainColumn(explorer, *deepPolarPlanet, testEarthRadiusMeters, rimChartMeters, hint, 0.25,
+                                      1.0, nullptr, nullptr, &waveCrestRimRelief, true);
+    const auto crestRimMatter = evaluateMatterAtSurface(crestRimColumn);
+    const auto crestRimSupport = surfaceExplorer::detail::evaluateVolumetricColumnTopSurfaceElevationMeters(
+        explorer, waveCrestRimRelief, testEarthRadiusMeters, rimChartMeters, hint);
+    const bool waveCrestParityValid = isRetainedVolumetricSeaIce(crestDentColumn, crestDentMatter) &&
+                                      crestDentColumn.solidBedElevationMeters > 0.55 &&
+                                      std::abs(crestDentColumn.waterSurfaceElevationMeters - 0.50) < 1.0e-3 &&
+                                      !crestDentSupport.has_value() && !crestDentWaterShape &&
+                                      isRetainedVolumetricSeaIce(crestRimColumn, crestRimMatter) &&
+                                      crestRimColumn.solidBedElevationMeters > 0.85 && !crestRimSupport.has_value();
+
+    const SurfaceRelief waveTroughPunchRelief{
+        .planetaryCells = deepPolarPlanet,
+        .localFlow = waveTroughFlow,
+        .liveBolideCraters = mediumTroughCraterLedger,
+        .baseRevision = 1U,
+        .revision = 9U,
+    };
+    const auto troughPunchColumn =
+        sampleVolumetricTerrainColumn(explorer, *deepPolarPlanet, testEarthRadiusMeters, floeChartMeters, hint, 0.25,
+                                      1.0, nullptr, nullptr, &waveTroughPunchRelief, true);
+    const auto troughPunchSupport = surfaceExplorer::detail::evaluateVolumetricColumnTopSurfaceElevationMeters(
+        explorer, waveTroughPunchRelief, testEarthRadiusMeters, floeChartMeters, hint);
+    const auto troughWaterShape =
+        buildVolumetricWaterSurfaceCollisionShape(explorer, waveTroughPunchRelief, waveTroughFlow.get(), true,
+                                                  testEarthRadiusMeters, patchOriginEastMeters, patchOriginSouthMeters);
+    double troughWaterHitMeters = -999.0;
+    bool troughWaterHit = false;
+    if (troughWaterShape) {
+        const JPH::RayCast localRay{
+            JPH::Vec3{static_cast<float>(floeChartMeters.x - patchOriginEastMeters), 8.0f,
+                      static_cast<float>(floeChartMeters.y - patchOriginSouthMeters)},
+            JPH::Vec3{0.0f, -32.0f, 0.0f},
+        };
+        JPH::RayCastResult localHit{};
+        if (troughWaterShape->CastRay(localRay, JPH::SubShapeIDCreator(), localHit)) {
+            troughWaterHit = true;
+            troughWaterHitMeters = 8.0 - 32.0 * static_cast<double>(localHit.mFraction);
+        }
+    }
+    const bool waveTroughPunchValid = troughPunchColumn.overriddenByLiveSurfaceEdit && troughPunchColumn.hasWater &&
+                                      !troughPunchColumn.consolidatedSeaIce &&
+                                      std::abs(troughPunchColumn.waterSurfaceElevationMeters + 0.50) < 1.0e-3 &&
+                                      troughPunchSupport.has_value() && std::abs(*troughPunchSupport + 0.50) < 1.0e-3 &&
+                                      troughWaterHit && std::abs(troughWaterHitMeters + 0.50) < 1.0e-3;
+
+    const auto coastalDrawdownPlanet = buildSyntheticWaterBasinPlanet(explorer, -1.5, 252.0f, 0.99f, 1.2f);
+    const SurfaceRelief coastalBaseRelief{.planetaryCells = coastalDrawdownPlanet, .baseRevision = 2U, .revision = 1U};
+    const auto coastalBaseColumn =
+        sampleVolumetricTerrainColumn(explorer, *coastalDrawdownPlanet, testEarthRadiusMeters, floeChartMeters, hint,
+                                      0.25, 1.0, nullptr, nullptr, &coastalBaseRelief, true);
+    const double expectedCoastalTrueBedMeters =
+        coastalBaseColumn.waterSurfaceElevationMeters - coastalBaseColumn.waterDepthMeters;
+    const SurfaceRelief coastalDrawdownRelief{
+        .planetaryCells = coastalDrawdownPlanet,
+        .localFlow = drawdownFlow,
+        .baseRevision = 2U,
+        .revision = 2U,
+    };
+    const auto coastalDrawdownColumn =
+        sampleVolumetricTerrainColumn(explorer, *coastalDrawdownPlanet, testEarthRadiusMeters, floeChartMeters, hint,
+                                      0.25, 1.0, nullptr, nullptr, &coastalDrawdownRelief, true);
+    const bool coastalDrawdownValid =
+        coastalBaseColumn.consolidatedSeaIce && !coastalDrawdownColumn.hasWater &&
+        !coastalDrawdownColumn.consolidatedSeaIce && coastalDrawdownColumn.seaIceBlendWeight == 0.0f &&
+        coastalDrawdownColumn.seabedWetnessFraction == 0.0f &&
+        std::abs(coastalDrawdownColumn.solidBedElevationMeters - expectedCoastalTrueBedMeters) < 1.0e-4 &&
+        glm::length(coastalDrawdownColumn.matteAlbedoRgb - coastalBaseColumn.dryBedAlbedoRgb) < 1.0e-5f;
+
+    if (!joltWaterCollisionParityValid || !volumetricRetainedIceValid || !volumetricPunchedHoleValid ||
+        !waveCrestParityValid || !waveTroughPunchValid || !coastalDrawdownValid) {
+        std::fprintf(stderr,
+                     "[FAIL] VolumetricSeaIceLiveOverlayParity: joltWater=%d sameRev=%d retainedIce=%d punchedHole=%d "
+                     "waveCrest=%d waveTrough=%d drawdown=%d (craterHit=%d@%.3f edgeMin=%.3f fissureHit=%d@%.3f "
+                     "crestDentY=%.3f troughHit=%d@%.3f drawdownBed=%.3f expBed=%.3f)\n",
+                     joltWaterCollisionParityValid ? 1 : 0, sameRevisionTransitionsValid ? 1 : 0,
+                     volumetricRetainedIceValid ? 1 : 0, volumetricPunchedHoleValid ? 1 : 0,
+                     waveCrestParityValid ? 1 : 0, waveTroughPunchValid ? 1 : 0, coastalDrawdownValid ? 1 : 0,
+                     craterWaterHit ? 1 : 0, craterWaterHitMeters, minimumEdgeHitMeters, fissureWaterHit ? 1 : 0,
+                     fissureWaterHitMeters, crestDentColumn.solidBedElevationMeters, troughWaterHit ? 1 : 0,
+                     troughWaterHitMeters, coastalDrawdownColumn.solidBedElevationMeters, expectedCoastalTrueBedMeters);
+        return false;
+    }
+    std::printf(
+        "[volumetric-seaice-parity] PASS craterWaterY=%.3f m fissureWaterY=%.3f m sameRev=ok "
+        "crestDentY=%.3f m troughWaterY=%.3f m drawdownBed=%.3f m dentLuma=%.3f deepBed=%.1f m fjordBed=%.1f m\n",
+        craterWaterHitMeters, fissureWaterHitMeters, crestDentColumn.solidBedElevationMeters, troughWaterHitMeters,
+        coastalDrawdownColumn.solidBedElevationMeters, computeLuminance(dentMatter.mineralogyAlbedoRgb),
+        deepPunchedColumn.solidBedElevationMeters, fjordPunchedColumn.solidBedElevationMeters);
     return true;
 }
 
