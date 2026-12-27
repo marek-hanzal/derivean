@@ -57,8 +57,6 @@ struct CachedScalarHelmholtzMultigrid {
     const ScalarMatrixView matrixView{
         .cellCount = cellCount,
         .columnCount = cellCount,
-        .radialLayerCount = 1U,
-        .hasCentralCore = false,
         .conductanceScale = lengthSquared,
         .diagonalEntries = multigridCache.diagonalEntries,
         .rowOffsets = geometry.csrRowOffsets,

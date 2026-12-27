@@ -57,7 +57,6 @@ void checkColumnPlanetHistoryCommitAndRollback(int& failures) {
 
 int runHistoryCoreTests() {
     int failures = 0;
-    checkPagedAndScratchArenas(failures);
     checkPagedHistoryChannelAndCausalLedger(failures);
     checkColumnPlanetHistoryCommitAndRollback(failures);
     return failures;

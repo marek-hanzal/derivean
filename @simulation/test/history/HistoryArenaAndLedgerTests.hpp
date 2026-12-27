@@ -1,6 +1,6 @@
-// Cohesive arena, paged history channel, and causal ledger test helpers (~355 lines):
-// checks 64-byte alignment, pointer stability, O(1) rollback, cumulative ScratchArena overflow high-water growth,
-// runaway caps, ASan poisoning, binary seek, consumer cursors, FORWARD_REF rejection, and causal DAG queries.
+// Cohesive paged history channel and causal ledger test helpers (330 lines):
+// checks pointer stability, O(1) rollback, runaway caps, ASan poisoning, binary seek, consumer cursors,
+// FORWARD_REF rejection, and causal DAG queries.
 #pragma once
 
 #include "SimulationTestSupport.hpp"
@@ -9,143 +9,12 @@
 #include "history/schema/HistoryConsumerCursor.hpp"
 #include "history/schema/HistoryEventRecord.hpp"
 #include "history/service/CausalHistoryLedger.hpp"
-#include "history/service/PagedArena.hpp"
 #include "history/service/PagedHistoryChannel.hpp"
-#include "history/service/ScratchArena.hpp"
 
 #include <cstdint>
-#include <cstring>
 #include <vector>
 
 namespace derivean::simulation::test {
-
-inline void checkPagedAndScratchArenas(int& failures) {
-    using namespace derivean::simulation::history;
-
-    constexpr std::size_t smallPageBytes = 4096U;
-    constexpr std::size_t arenaLimitBytes = smallPageBytes * 3U;
-    PagedArena arena(smallPageBytes, arenaLimitBytes);
-
-    auto* firstBlock = arena.allocateArray<double>(16U);
-    requireSimulationCondition(
-        failures,
-        firstBlock != nullptr && (reinterpret_cast<std::uintptr_t>(firstBlock) % historyCacheLineAlignmentBytes) == 0U,
-        "PagedArena returns 64-byte-aligned allocation");
-    if (firstBlock == nullptr) {
-        return;
-    }
-    for (std::size_t index = 0U; index < 16U; ++index) {
-        firstBlock[index] = static_cast<double>(index + 1U) * 1.25;
-    }
-
-    auto* secondBlock = arena.allocateArray<double>(16U, 128U);
-    requireSimulationCondition(failures,
-                               secondBlock != nullptr && (reinterpret_cast<std::uintptr_t>(secondBlock) % 128U) == 0U,
-                               "PagedArena honors explicit 128-byte alignment");
-    if (isAddressSanitizerActive() && secondBlock != nullptr) {
-        const auto* firstEndByte = reinterpret_cast<const std::byte*>(firstBlock + 16U);
-        const auto* pageBase = static_cast<const std::byte*>(arena.pageBasePointer(0U));
-        requireSimulationCondition(failures,
-                                   !isMemoryAddressPoisoned(firstBlock) && isMemoryAddressPoisoned(firstEndByte) &&
-                                       isMemoryAddressPoisoned(pageBase + (smallPageBytes - 1U)),
-                                   "ASan poisons PagedArena inter-allocation redzone and unused page tail");
-    }
-
-    const void* initialPageZeroBase = arena.pageBasePointer(0U);
-    const PagedArenaMark committedMark = arena.mark();
-    const std::size_t committedLiveBytes = arena.liveBytes();
-
-    // Force multi-page growth into page 1 and page 2, then verify pointer stability and runaway cap rejection.
-    auto* pageOneBlock = arena.allocateArray<double>(485U);
-    auto* pageTwoBlock = arena.allocateArray<double>(485U);
-    requireSimulationCondition(failures,
-                               pageOneBlock != nullptr && pageTwoBlock != nullptr && arena.pageCount() == 3U &&
-                                   arena.pageBasePointer(0U) == initialPageZeroBase && firstBlock[15] == 20.0,
-                               "PagedArena keeps earlier page addresses and values stable across multi-page growth");
-
-    const std::size_t committedBytesBeforeOverflow = arena.committedBytes();
-    const std::size_t liveBytesBeforeOverflow = arena.liveBytes();
-    void* overflowPointer = arena.allocateBytes(smallPageBytes);
-    requireSimulationCondition(failures,
-                               overflowPointer == nullptr && arena.committedBytes() == committedBytesBeforeOverflow &&
-                                   arena.liveBytes() == liveBytesBeforeOverflow && firstBlock[0] == 1.25,
-                               "PagedArena technical runaway cap rejects overflow without corrupting committed state");
-
-    // O(1) rollbackToMark restores committed watermark and poisons rolled-back spans under ASan.
-    arena.rollbackToMark(committedMark);
-    requireSimulationCondition(failures, arena.liveBytes() == committedLiveBytes && firstBlock[15] == 20.0,
-                               "PagedArena rollbackToMark restores committed byte accounting and committed contents");
-    if (isAddressSanitizerActive()) {
-        requireSimulationCondition(
-            failures,
-            !isMemoryAddressPoisoned(firstBlock) && isMemoryAddressPoisoned(pageOneBlock) &&
-                isMemoryAddressPoisoned(pageTwoBlock),
-            "ASan poisons PagedArena rolled-back spans while leaving committed bytes accessible");
-    }
-
-    auto* reusedBlock = arena.allocateArray<double>(32U);
-    requireSimulationCondition(failures, reusedBlock != nullptr && arena.pageCount() == 3U,
-                               "PagedArena reuses rolled-back slabs cleanly without leaking pages");
-
-    // ScratchArena: 64-byte SIMD alignment, overflow coalescing, and ASan poisoning on O(1) reset.
-    ScratchArena scratch(2048U, 16384U);
-    auto* lanesA = scratch.allocateAligned<double>(64U);
-    auto* lanesB = scratch.allocateAligned<double>(64U);
-    requireSimulationCondition(failures,
-                               lanesA != nullptr && lanesB != nullptr &&
-                                   (reinterpret_cast<std::uintptr_t>(lanesA) % historyCacheLineAlignmentBytes) == 0U &&
-                                   (reinterpret_cast<std::uintptr_t>(lanesB) % historyCacheLineAlignmentBytes) == 0U,
-                               "ScratchArena returns 64-byte-aligned buffers for Highway SIMD");
-    if (lanesA != nullptr && lanesB != nullptr) {
-        lanesA[0] = 42.0;
-        lanesB[63] = -7.0;
-        if (isAddressSanitizerActive()) {
-            const auto* redzoneAfterA = reinterpret_cast<const std::byte*>(lanesA + 64U);
-            requireSimulationCondition(failures,
-                                       !isMemoryAddressPoisoned(lanesA) && isMemoryAddressPoisoned(redzoneAfterA),
-                                       "ASan poisons ScratchArena inter-allocation redzone");
-        }
-    }
-    scratch.reset();
-    requireSimulationCondition(failures, scratch.usedBytes() == 0U, "ScratchArena reset reclaims entire scratch span");
-    if (isAddressSanitizerActive() && lanesA != nullptr) {
-        requireSimulationCondition(failures, isMemoryAddressPoisoned(lanesA),
-                                   "ASan poisons ScratchArena released span after O(1) reset");
-    }
-    requireSimulationCondition(failures, scratch.allocateBytes(32768U) == nullptr,
-                               "ScratchArena rejects allocations exceeding maximumCapacityBytes");
-
-    // P2-3: Multiple overflow blocks accumulate into highWaterMarkBytes() and coalesce cleanly on reset().
-    ScratchArena overflowScratch(1024U, 16384U);
-    void* primaryChunk = overflowScratch.allocateBytes(512U);
-    void* firstOverflow = overflowScratch.allocateBytes(1536U);
-    void* secondOverflow = overflowScratch.allocateBytes(1536U);
-    void* thirdOverflow = overflowScratch.allocateBytes(1024U);
-    const std::size_t expectedCumulativeMinimumBytes = 512U + 1536U + 1536U + 1024U;
-    const std::size_t peakHighWaterBytes = overflowScratch.highWaterMarkBytes();
-    const std::size_t usedBytesWithOverflows = overflowScratch.usedBytes();
-    requireSimulationCondition(
-        failures,
-        primaryChunk != nullptr && firstOverflow != nullptr && secondOverflow != nullptr && thirdOverflow != nullptr &&
-            peakHighWaterBytes >= expectedCumulativeMinimumBytes &&
-            usedBytesWithOverflows == expectedCumulativeMinimumBytes && usedBytesWithOverflows <= peakHighWaterBytes,
-        "P2-3: ScratchArena tracks cumulative overflow bytes across >= 2 overflow blocks in highWaterMarkBytes");
-
-    overflowScratch.reset();
-    const std::size_t grownPrimaryCapacity = overflowScratch.capacityBytes();
-    void* reusedPrimary = overflowScratch.allocateBytes(512U);
-    void* reusedFirst = overflowScratch.allocateBytes(1536U);
-    void* reusedSecond = overflowScratch.allocateBytes(1536U);
-    void* reusedThird = overflowScratch.allocateBytes(1024U);
-    requireSimulationCondition(
-        failures,
-        grownPrimaryCapacity >= peakHighWaterBytes && reusedPrimary != nullptr && reusedFirst != nullptr &&
-            reusedSecond != nullptr && reusedThird != nullptr &&
-            overflowScratch.usedBytes() == expectedCumulativeMinimumBytes &&
-            overflowScratch.highWaterMarkBytes() == peakHighWaterBytes,
-        "P2-3: ScratchArena reset grows primary slab to exact cumulative overflow high-water mark with zero repeat "
-        "overflow");
-}
 
 inline void checkPagedHistoryChannelAndCausalLedger(int& failures) {
     using namespace derivean::simulation::history;

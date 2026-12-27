@@ -1,5 +1,4 @@
 #include "SimulationTestSupport.hpp"
-#include "interval/fn/Intervals.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 
@@ -10,7 +9,6 @@ namespace derivean::simulation::test {
 
 int runSampleTimeTests() {
     using namespace time;
-    using namespace interval;
     int failures = 0;
 
     constexpr std::uint64_t deepTimeSeconds = chronology::planetGenerationYears * chronology::secondsPerJulianYear;
@@ -130,13 +128,6 @@ int runSampleTimeTests() {
         (clock.localSeconds - static_cast<double>(unsignedDeepTime & std::uint64_t{0xFFFFFFFFULL}));
     requireSimulationNear(failures, "SimulationClock preserves 1 s offset at 4.568 Gyr", reconstructedDelta, 1.0,
                           1.0e-12, "s");
-
-    const auto root = rootInterval(1U);
-    const auto half = intervalPart(root, 1U, 2U).value();
-    const auto mapped = physicalInterval(firstSample.physical, half).value();
-    requireSimulationCondition(failures,
-                               mapped.beginSeconds + mapped.durationSeconds == firstSample.after.elapsedSeconds,
-                               "second half subinterval meets sample end exactly");
 
     // 7. Rejections and bounds validation.
     requireSimulationCondition(failures, !deepTimeBoundary(0U, 0U).has_value(), "zero stepCount rejected");

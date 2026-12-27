@@ -6,8 +6,6 @@
 
 namespace derivean::engine::planetRun {
 
-inline constexpr std::uint32_t defaultRadialLayerCount = 8U;
-
 [[nodiscard]] constexpr std::uint32_t minimumSubdivisionLevel() noexcept {
     return world::voronoiSphere::minimumPlanetarySubdivisionLevel;
 }

@@ -16,8 +16,6 @@ namespace derivean::simulation::sphericalMultigrid {
 struct ScalarMatrixView {
     std::size_t cellCount = 0U;
     std::uint32_t columnCount = 0U;
-    std::uint32_t radialLayerCount = 1U;
-    bool hasCentralCore = false;
     double conductanceScale = 1.0;
     std::span<const double> diagonalEntries;
     std::span<const std::size_t> rowOffsets;
@@ -38,8 +36,6 @@ struct ScalarMultigridLevel {
 
 struct ScalarMultigridHierarchy {
     std::shared_ptr<const SphericalGridHierarchy> geometry;
-    std::uint32_t radialLayerCount = 1U;
-    bool hasCentralCore = false;
     std::uint32_t coarseCycleCount = 2U; // 1 = V-cycle, 2 = W-cycle (O(N) work for 4:1 spherical coarsening).
     // Precomputed finest-level smoother helpers (avoids duplicating the finest CSR arrays).
     std::vector<double> finestInverseDiagonalEntries;

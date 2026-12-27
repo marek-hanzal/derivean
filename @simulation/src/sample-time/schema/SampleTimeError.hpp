@@ -9,7 +9,6 @@ enum class SampleTimeError {
     InconsistentTime,
     DeepTimeComplete,
     InvalidDuration,
-    MissingInterval,
     InconsistentSample
 };
 } // namespace derivean::simulation::time

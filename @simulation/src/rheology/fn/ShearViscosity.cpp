@@ -16,11 +16,6 @@ double computeSmoothFluidMobilityFactor(double liquidFraction, double percolatio
                                                 defaultRheologicalTransitionWidth);
 }
 
-double computeSmoothFluidMobilityDerivative(double liquidFraction, double percolationThreshold) noexcept {
-    return evaluateNormalizedMeltMobilityDerivative(liquidFraction, percolationThreshold,
-                                                    defaultRheologicalTransitionWidth);
-}
-
 double computeLogEffectiveShearViscosityWithCachedLogs(const ShearViscosityInputs& inputs,
                                                        double logLiquidReferenceViscosity,
                                                        double logSolidReferenceViscosity) noexcept {
@@ -136,26 +131,6 @@ double computeEffectiveShearViscosityFromEquationOfState(const thermodynamics::M
         .highPressureCreepTransitionWidthPascals = equation.highPressureCreepTransitionWidthPascals,
         .highPressureCreepViscosityMultiplier = equation.highPressureCreepViscosityMultiplier,
     });
-}
-
-double computeViscousShearHeatingPowerWatts(double dynamicViscosityPascalSeconds,
-                                            double unitDischargeSquareMetersPerSecond, double mobileDepthMeters,
-                                            double edgeLengthMeters, double centerDistanceMeters,
-                                            double minimumDepthMeters) noexcept {
-    if (!std::isfinite(dynamicViscosityPascalSeconds) || !(dynamicViscosityPascalSeconds > 0.0) ||
-        !std::isfinite(unitDischargeSquareMetersPerSecond) || unitDischargeSquareMetersPerSecond == 0.0 ||
-        !std::isfinite(mobileDepthMeters) || !(mobileDepthMeters > 0.0) || !std::isfinite(edgeLengthMeters) ||
-        !(edgeLengthMeters > 0.0) || !std::isfinite(centerDistanceMeters) || !(centerDistanceMeters > 0.0)) {
-        return 0.0;
-    }
-    const double safeMinimumDepth =
-        (std::isfinite(minimumDepthMeters) && minimumDepthMeters > 0.0) ? minimumDepthMeters : 1.0e-3;
-    const double effectiveDepth = std::max(mobileDepthMeters, safeMinimumDepth);
-    const double depthCubed = effectiveDepth * effectiveDepth * effectiveDepth;
-    const double powerWatts = (3.0 * dynamicViscosityPascalSeconds / depthCubed) *
-                              (unitDischargeSquareMetersPerSecond * unitDischargeSquareMetersPerSecond) *
-                              edgeLengthMeters * centerDistanceMeters;
-    return (std::isfinite(powerWatts) && powerWatts > 0.0) ? powerWatts : 0.0;
 }
 
 } // namespace derivean::simulation::rheology

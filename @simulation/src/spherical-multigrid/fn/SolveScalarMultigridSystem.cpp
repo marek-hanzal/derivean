@@ -19,7 +19,7 @@ namespace highway = hwy::HWY_NAMESPACE;
 // excess mass diagonal exactly (1.0x). Scaling only coarse Laplacian conductances by 0.5^depth yields an exact
 // SPD coarse operator matching barycentric P1^T A P1 across both mass-dominated and Laplacian-dominated modes.
 void rescaleTwoDimensionalCoarseLaplacianHierarchy(ScalarMultigridHierarchy& hierarchy) {
-    if (hierarchy.hasCentralCore || hierarchy.radialLayerCount != 1U || hierarchy.coarseLevels.empty()) {
+    if (hierarchy.coarseLevels.empty()) {
         return;
     }
     constexpr double perLevelLaplacianEnergyFactor = 0.5;

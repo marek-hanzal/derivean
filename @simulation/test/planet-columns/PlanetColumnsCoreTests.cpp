@@ -3753,10 +3753,8 @@ void checkDeterministicChunkBufferAndBoundaryGuards(int& failures) {
     const double stepBelow = rheology::smoothMeltMobilityFactor(0.2, 0.4, 0.0);
     const double stepAbove = rheology::smoothMeltMobilityFactor(0.6, 0.4, -0.1);
     const double normalizedStep = rheology::evaluateNormalizedMeltMobilityFactor(0.5, 0.4, 0.0);
-    const double derivativeDegenerate = rheology::evaluateNormalizedMeltMobilityDerivative(0.4, 0.4, 0.0);
-    requireSimulationCondition(
-        failures, stepBelow == 0.0 && stepAbove == 1.0 && normalizedStep == 1.0 && derivativeDegenerate == 0.0,
-        "MeltMobility guards non-positive transitionWidth without NaN or inversion");
+    requireSimulationCondition(failures, stepBelow == 0.0 && stepAbove == 1.0 && normalizedStep == 1.0,
+                               "MeltMobility guards non-positive transitionWidth without NaN or inversion");
 
     // 3. allocateInitialPlanetColumns rejects negative or excessive volatile masses cleanly.
     const planetColumns::PlanetParameters earthParameters{};

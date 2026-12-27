@@ -22,7 +22,6 @@ struct CarrierReference {
     std::uint32_t gridLevel = 0U;
     std::uint32_t gridGeneration = 0U;
     std::uint32_t localIndex = 0U;
-    std::uint32_t radialLayerIndex = 0U;
     std::uint32_t speciesIndex = 0U;
     std::int32_t surfaceTileHorizontalIndex = 0;
     std::int32_t surfaceTileVerticalIndex = 0;

@@ -37,8 +37,6 @@ int runDayTimeContinuityTests();
 int runEclipseAstronomyTests();
 int runGeographicCoordinatesTests();
 int runHistoryCoreTests();
-int runInsolationTests();
-int runIntervalTests();
 int runLunarAstronomyTests();
 int runMaterialPropertiesTests();
 int runOceanWaveGpuFieldCoreTests();
@@ -56,7 +54,6 @@ int runSimulationClockTickAndToleranceTests();
 int runSolarCoronaTests();
 int runSolarOrbitTests();
 int runSolarSystemEphemerisTests();
-int runSphereBvhTests();
 int runSurfaceFlowCoreTests();
 int runSynchronousTidalSpinTests();
 int runThermodynamicsTests();
@@ -104,8 +101,6 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "eclipseAstronomy", .integration = runEclipseAstronomyTests},
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},
     {.name = "historyCore", .core = runHistoryCoreTests},
-    {.name = "insolation", .core = runInsolationTests},
-    {.name = "interval", .core = runIntervalTests},
     {.name = "lunarAstronomy", .integration = runLunarAstronomyTests},
     {.name = "materialProperties", .core = runMaterialPropertiesTests},
     {.name = "oceanWaveGpuField", .core = runOceanWaveGpuFieldCoreTests},
@@ -122,7 +117,6 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "simulationClockTickTolerance", .core = runSimulationClockTickAndToleranceTests},
     {.name = "solarCorona", .core = runSolarCoronaTests},
     {.name = "solarOrbit", .core = runSolarOrbitTests},
-    {.name = "sphereBvh", .core = runSphereBvhTests},
     {.name = "surfaceFlow", .core = runSurfaceFlowCoreTests},
     {.name = "synchronousTidalSpin", .core = runSynchronousTidalSpinTests},
     {.name = "thermodynamics", .core = runThermodynamicsTests},

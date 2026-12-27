@@ -23,29 +23,13 @@ struct CoarsenedScalarChunk {
     std::vector<double> neighborConductances;
 };
 
-[[nodiscard]] std::uint32_t mapFineCellToCoarseCell(std::uint32_t fineCellIndex, bool hasCentralCore,
-                                                    std::uint32_t radialLayerCount,
-                                                    std::span<const std::uint32_t> parentCoarseColumns) noexcept {
-    if (hasCentralCore) {
-        if (fineCellIndex == 0U) {
-            return 0U;
-        }
-        const std::uint32_t shifted = fineCellIndex - 1U;
-        return 1U + parentCoarseColumns[shifted / radialLayerCount] * radialLayerCount + (shifted % radialLayerCount);
-    }
-    return parentCoarseColumns[fineCellIndex / radialLayerCount] * radialLayerCount +
-           (fineCellIndex % radialLayerCount);
-}
-
 } // namespace
 
 std::expected<ScalarMultigridLevel, std::string> coarsenScalarLevel(const ScalarMatrixView& fineMatrix,
                                                                     const SphericalHierarchyTransfer& transfer,
                                                                     core::WorkQueue* workQueue) {
     const std::uint32_t coarseColumnCount = transfer.coarseCellCount;
-    const std::uint32_t layerCount = fineMatrix.radialLayerCount;
-    const bool hasCore = fineMatrix.hasCentralCore;
-    const std::size_t coarseCellCount = (hasCore ? 1U : 0U) + static_cast<std::size_t>(coarseColumnCount) * layerCount;
+    const std::size_t coarseCellCount = coarseColumnCount;
 
     ScalarMultigridLevel coarseLevel{};
     coarseLevel.cellCount = coarseCellCount;
@@ -74,8 +58,7 @@ std::expected<ScalarMultigridLevel, std::string> coarsenScalarLevel(const Scalar
                     continue;
                 }
                 fineOffDiagonalSum += conductance;
-                const std::uint32_t coarseNeighbor =
-                    mapFineCellToCoarseCell(fineMatrix.neighborCells[entry], hasCore, layerCount, parentColumns);
+                const std::uint32_t coarseNeighbor = parentColumns[fineMatrix.neighborCells[entry]];
                 if (coarseNeighbor == static_cast<std::uint32_t>(coarseCell)) {
                     continue;
                 }
@@ -94,18 +77,10 @@ std::expected<ScalarMultigridLevel, std::string> coarsenScalarLevel(const Scalar
             excessDiagonalSum += std::max(0.0, fineMatrix.diagonalEntries[fineCell] - fineOffDiagonalSum);
         };
 
-        if (hasCore && coarseCell == 0U) {
-            processFineCell(0U);
-        } else {
-            const std::size_t shifted = hasCore ? (coarseCell - 1U) : coarseCell;
-            const std::uint32_t coarseColumn = static_cast<std::uint32_t>(shifted / layerCount);
-            const std::uint32_t layer = static_cast<std::uint32_t>(shifted % layerCount);
-            const std::uint32_t cellOffset = hasCore ? 1U : 0U;
-            const std::uint32_t childBegin = childOffsets[coarseColumn];
-            const std::uint32_t childEnd = childOffsets[static_cast<std::size_t>(coarseColumn) + 1U];
-            for (std::uint32_t slot = childBegin; slot < childEnd; ++slot) {
-                processFineCell(cellOffset + fineChildren[slot] * layerCount + layer);
-            }
+        const std::uint32_t childBegin = childOffsets[coarseCell];
+        const std::uint32_t childEnd = childOffsets[coarseCell + 1U];
+        for (std::uint32_t slot = childBegin; slot < childEnd; ++slot) {
+            processFineCell(fineChildren[slot]);
         }
 
         std::ranges::sort(rowBuffer, {}, &NeighborConductancePair::neighborCell);

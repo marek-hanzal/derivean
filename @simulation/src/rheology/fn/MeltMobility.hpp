@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 
 namespace derivean::simulation::rheology {
 
@@ -53,23 +52,6 @@ namespace derivean::simulation::rheology {
     }
     const double evaluated = exactErrorFunctionFastPath((clampedFraction - clampedThreshold) * inverseWidth);
     return std::clamp((evaluated - lowerBound) / span, 0.0, 1.0);
-}
-
-// Exact analytic derivative d(evaluateNormalizedMeltMobilityFactor)/d(liquidFraction) >= 0 on (0, 1).
-[[nodiscard]] inline double evaluateNormalizedMeltMobilityDerivative(
-    double liquidFraction, double percolationThreshold = defaultMeltPercolationThreshold,
-    double transitionWidth = defaultRheologicalTransitionWidth) noexcept {
-    if (!(liquidFraction > 0.0) || !(liquidFraction < 1.0) || !(transitionWidth > 0.0)) {
-        return 0.0;
-    }
-    const double clampedThreshold = std::clamp(percolationThreshold, 0.0, 1.0);
-    const double inverseWidth = 1.0 / transitionWidth;
-    const double span = exactErrorFunctionFastPath((1.0 - clampedThreshold) * inverseWidth) -
-                        exactErrorFunctionFastPath(-clampedThreshold * inverseWidth);
-    const double scaledOffset = (liquidFraction - clampedThreshold) * inverseWidth;
-    return (span > 0.0)
-               ? ((2.0 * std::numbers::inv_sqrtpi * inverseWidth * std::exp(-(scaledOffset * scaledOffset))) / span)
-               : 1.0;
 }
 
 } // namespace derivean::simulation::rheology

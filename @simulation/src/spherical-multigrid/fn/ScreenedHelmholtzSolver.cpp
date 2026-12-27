@@ -30,8 +30,6 @@ ScalarMultigridHierarchy buildGeometricScalarHelmholtzHierarchy(const ScalarMatr
                                                                 std::span<const double> finestCellMassWeights) {
     ScalarMultigridHierarchy hierarchy{};
     const std::size_t finestCount = finestMatrix.cellCount;
-    hierarchy.radialLayerCount = 1U;
-    hierarchy.hasCentralCore = false;
     hierarchy.coarseCycleCount = 1U;
     hierarchy.finestInverseDiagonalEntries.resize(finestCount, 0.0);
     for (std::size_t row = 0U; row < finestCount; ++row) {

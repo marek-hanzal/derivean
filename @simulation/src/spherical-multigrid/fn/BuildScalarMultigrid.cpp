@@ -47,8 +47,6 @@ std::expected<ScalarMultigridHierarchy, std::string> buildScalarMultigridHierarc
     }
 
     ScalarMultigridHierarchy hierarchy{};
-    hierarchy.radialLayerCount = std::max<std::uint32_t>(finestMatrix.radialLayerCount, 1U);
-    hierarchy.hasCentralCore = finestMatrix.hasCentralCore;
     hierarchy.coarseCycleCount = std::clamp(coarseCycleCount, 1U, 2U);
     hierarchy.finestInverseDiagonalEntries.resize(finestCells);
     hierarchy.finestLowerTriangleEnds.resize(finestCells);
@@ -111,8 +109,6 @@ std::expected<ScalarMultigridHierarchy, std::string> buildScalarMultigridHierarc
         currentFineView = ScalarMatrixView{
             .cellCount = coarse.cellCount,
             .columnCount = coarse.columnCount,
-            .radialLayerCount = hierarchy.radialLayerCount,
-            .hasCentralCore = hierarchy.hasCentralCore,
             .conductanceScale = 1.0,
             .diagonalEntries = coarse.diagonalEntries,
             .rowOffsets = coarse.rowOffsets,

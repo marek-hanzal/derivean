@@ -3,7 +3,6 @@
 #include "vector/schema/Vector3Double.hpp"
 
 #include <cstdint>
-#include <vector>
 
 namespace derivean::simulation::crustalImpacts {
 
@@ -42,60 +41,6 @@ struct BolideSpeciesCatalog {
     double metallicSpeciesIronMassFraction = 1.0;
 
     bool operator==(const BolideSpeciesCatalog&) const = default;
-};
-
-// Conservative stratigraphic overturning entry emitted whenever a resolved basin or evicted macro crater is baked
-// permanently into the authoritative L_surface Voronoi shell.
-struct BakedCraterCellTransfer {
-    std::uint32_t cellIndex = 0U;
-    double targetElevationDeltaMeters = 0.0;
-    double excavationThicknessDemandMeters = 0.0;
-    double ejectaDepositWeight = 0.0;
-};
-
-struct BakedCraterStratigraphyTransfer {
-    std::vector<BakedCraterCellTransfer> cells;
-};
-
-// Conservative accreted projectile material deposited onto surfaceCap by one physical bolide (solid crust OR molten
-// magma ocean).
-struct BolideAccretionCellDeposit {
-    std::uint32_t cellIndex = 0U;
-    double thicknessMeters = 0.0;
-};
-
-struct BolideAccretionDeposit {
-    std::uint8_t projectileSpeciesKey = 0U;
-    double accretedMassKilograms = 0.0;
-    double accretedVolumeCubicMeters = 0.0;
-    std::vector<BolideAccretionCellDeposit> cells;
-};
-
-// Complete physical coupling feedback emitted by evolveCrustalImpacts for CrustalSurfaceState and 3D MaterialFields
-// mass/energy coupling. Tracks 100% of incoming bolide mass (accreted + escaped) and kinetic energy partition
-// (impact melt enthalpy + residual shock heat + seismic radiation + ejecta/excavation mechanical work + escape).
-struct CrustalImpactSurfaceFeedback {
-    std::vector<BakedCraterStratigraphyTransfer> bakedCraterTransfers;
-    std::vector<BolideAccretionDeposit> bolideAccretionDeposits;
-    // Flat per-cell double-precision total shock thermal energy [J] (impactMeltEnthalpy + residualShockHeat) for
-    // O(cellCount) conservative 2D->3D MaterialFields energy closure (CEB-26).
-    std::vector<double> cellShockThermalEnergyJoules;
-    std::vector<float> cellPlasticDamageBoost;
-    std::vector<float> cellImpactMeltThicknessMeters;
-    std::vector<float> cellShockHeatFluxWattsPerSquareMeter;
-    double stepDurationSeconds = 0.0;
-    double deliveredImpactorMassKilograms = 0.0;
-    double escapedImpactorMassKilograms = 0.0;
-    double deliveredKineticEnergyJoules = 0.0;
-    double deliveredShockThermalEnergyJoules = 0.0;
-    double deliveredImpactMeltEnthalpyJoules = 0.0;
-    double deliveredResidualShockHeatEnergyJoules = 0.0;
-    double deliveredSeismicRadiatedEnergyJoules = 0.0;
-    double deliveredEjectaAndExcavationEnergyJoules = 0.0;
-    double escapedEjectaKineticEnergyJoules = 0.0;
-    bool hasAnyStratigraphyOrReliefChange = false;
-    bool hasAnyThermalOrMeltChange = false;
-    bool hasAnyDamageChange = false;
 };
 
 } // namespace derivean::simulation::crustalImpacts

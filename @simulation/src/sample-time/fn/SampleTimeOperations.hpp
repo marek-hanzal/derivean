@@ -1,6 +1,5 @@
 #pragma once
 
-#include "interval/schema/Interval.hpp"
 #include "sample-time/schema/PreparedSample.hpp"
 #include "sample-time/schema/SampleTimeError.hpp"
 
@@ -26,8 +25,5 @@ void prepareDayTimeSample(const SampleTime&, std::floating_point auto) = delete;
 [[nodiscard]] std::expected<void, SampleTimeError> validateSampleTime(const SampleTime& time) noexcept;
 [[nodiscard]] std::expected<void, SampleTimeError> validatePreparedSample(const SampleTime& time,
                                                                           const PreparedSample& sample) noexcept;
-
-[[nodiscard]] std::expected<PhysicalInterval, SampleTimeError> physicalInterval(const PhysicalInterval& sample,
-                                                                                const interval::Interval& interval);
 
 } // namespace derivean::simulation::time

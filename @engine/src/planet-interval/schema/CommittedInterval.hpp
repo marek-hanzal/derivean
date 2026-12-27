@@ -1,7 +1,7 @@
 #pragma once
-#include "planet-interval/schema/CornerDisplacement.hpp"
 #include "planet-interval/schema/EndpointBalance.hpp"
 #include "planet-run/schema/Revision.hpp"
+#include "vector/schema/Vector3Double.hpp"
 #include <cstddef>
 #include <optional>
 
@@ -15,7 +15,6 @@ struct CommittedInterval {
     // Signed endpoint difference of the S05 numerical estimates.
     double gravitationalPotentialEnergyChangeJoules;
     std::optional<double> gravitationalRemapAllowanceJoules;
-    std::optional<CornerDisplacement> maximumCornerDisplacement{};
     std::optional<core::Vector3Double> centerOfMassDisplacementMeters{};
 };
 } // namespace derivean::engine::planetInterval
