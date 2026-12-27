@@ -579,14 +579,6 @@ bool verifyRendererPerformance(render::device::GraphicsDevice&) {
                                            scene.planet.stepSurfaceMotion(coastCruiseMotion, 1.0 / 30.0).has_value();
                                 },
                                 passed, true));
-                            passed &= scene.planet.setSurfaceWaterRenderingVisible(false).has_value();
-                            static_cast<void>(runMeasuredLoop(
-                                "live-ocean-water-off-retina", headless, desktop, frame, scene, 30,
-                                [&](int) {
-                                    return scene.planet.stepSurfaceLiveTime(1.0 / 30.0).has_value();
-                                },
-                                passed, true));
-                            passed &= scene.planet.setSurfaceWaterRenderingVisible(true).has_value();
                             passed &= scene.planet.setSurfaceCruiseSpeed(120.0).has_value();
                             static_cast<void>(runMeasuredLoop(
                                 "ocean-coast-flight-retina", headless, desktop, frame, scene, 60,

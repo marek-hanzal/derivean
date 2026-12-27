@@ -22,8 +22,8 @@ inline void preparePlanetSurfaceGeometry(SurfaceChunkGeometryCache& chunkCache,
                                          const engine::surfaceExplorer::SurfaceChunkStream& stream, double radiusMeters,
                                          const engine::surfaceExplorer::SurfaceRelief* relief,
                                          double displayTimeSeconds, bool allowProgressiveChunkStreaming,
-                                         bool waterRenderingVisible, core::WorkQueue* workQueue,
-                                         bool& staticTransitionsUpdatedOut, bool& dynamicChangedOut) {
+                                         core::WorkQueue* workQueue, bool& staticTransitionsUpdatedOut,
+                                         bool& dynamicChangedOut) {
     using namespace engine::surfaceExplorer;
     const auto remeshStarted = std::chrono::steady_clock::now();
     chunkCache.beginFrame(displayTimeSeconds, allowProgressiveChunkStreaming);
@@ -46,13 +46,11 @@ inline void preparePlanetSurfaceGeometry(SurfaceChunkGeometryCache& chunkCache,
     } else {
         partitionVisibleSurfaceChunksByLocalFlow(geometryState.visibleChunks, *activeFlow, explorer, radiusMeters,
                                                  geometryState.staticChunks, geometryState.dynamicCandidates);
-        const bool skipDynamicWaterPass =
-            !waterRenderingVisible && activeFlow->fluidKind == SurfaceFlowFluidKind::Water;
         chunkCache.resolveDynamicChunks(geometryState.dynamicCandidates, explorer, radiusMeters, *relief, *activeFlow,
                                         workQueue, geometryState.staticFallbackChunks,
                                         geometryState.resolvedDynamicEntries,
                                         geometryState.lastRemeshedDynamicChunkCount, dynamicChangedOut,
-                                        &geometryState.resolvedDynamicStaticOpaqueEntries, skipDynamicWaterPass);
+                                        &geometryState.resolvedDynamicStaticOpaqueEntries);
         geometryState.staticChunks.insert(geometryState.staticChunks.end(), geometryState.staticFallbackChunks.begin(),
                                           geometryState.staticFallbackChunks.end());
     }

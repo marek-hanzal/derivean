@@ -92,15 +92,19 @@ VolumetricHorizontalFootprintPlan evaluateVolumetricHorizontalFootprintPlan(
     const double voxelSpacingMeters = edgeDouble / static_cast<double>(volumetricBrickCellsPerSide);
     const double sculptingLevelOfDetailWeight = computeVolumetricLevelOfDetailSculptingWeight(brickEdgeMeters);
     std::array<VolumetricTerrainColumnContext, 5U> probeSamples{};
+    bool allProbesAbyssalWater = true;
     for (std::size_t probeIndex = 0U; probeIndex < probePoints.size(); ++probeIndex) {
         VolumetricTerrainColumnContext& sample = probeSamples[probeIndex];
         sample = sampleVolumetricTerrainColumn(explorer, planetary, radiusMeters, probePoints[probeIndex],
                                                triangleHintInOut, voxelSpacingMeters, sculptingLevelOfDetailWeight);
         plan.hasWater = plan.hasWater || sample.hasWater;
         plan.hasConsolidatedSeaIce = plan.hasConsolidatedSeaIce || sample.consolidatedSeaIce;
+        allProbesAbyssalWater = allProbesAbyssalWater && sample.hasWater && !sample.consolidatedSeaIce &&
+                                sample.waterDepthMeters >= volumetricAbyssalExclusionDepthMeters;
         minimumBedMeters = std::min(minimumBedMeters, sample.solidBedElevationMeters);
         maximumBedMeters = std::max(maximumBedMeters, sample.solidBedElevationMeters);
     }
+    plan.allProbesAbyssalWater = allProbesAbyssalWater;
     if (!std::isfinite(minimumBedMeters) || !std::isfinite(maximumBedMeters)) {
         return plan;
     }

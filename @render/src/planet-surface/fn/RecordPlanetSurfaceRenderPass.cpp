@@ -94,7 +94,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         return false;
     }
 
-    const bool hasTranslucentWater = options.waterRenderingVisible && inputs.waterSurfaceRenderer != nullptr &&
+    const bool hasTranslucentWater = inputs.waterSurfaceRenderer != nullptr &&
                                      (inputs.staticGeometryBuffer->drawCounts.waterSurfaceChunkCount != 0U ||
                                       inputs.dynamicGeometryBuffer->drawCounts.waterSurfaceChunkCount != 0U);
     const bool hasVolumetricPlumes = inputs.volumetricPlumeRenderer->uploadedInstanceCount() != 0U;

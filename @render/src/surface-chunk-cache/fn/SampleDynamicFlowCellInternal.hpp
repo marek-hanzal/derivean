@@ -94,11 +94,10 @@ inline void rotatePatchVelocityToChartMetersPerSecond(float patchVelocityEastMet
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
     const engine::surfaceExplorer::OceanAndSeaIceSurfaceDecomposition& oceanDecomposition, double effectiveBlendDouble,
     float blendedMobileDepthMeters, double solidBedElevationMeters, double pureLiquidWaterElevationMeters) noexcept {
-    const double rawDepthMeters =
-        resolveDynamicWaterDepthMeters(localFlow, oceanDecomposition, effectiveBlendDouble, blendedMobileDepthMeters);
-    return engine::surfaceExplorer::clampDynamicWaterDepthOverDryBedMeters(localFlow.fluidKind, oceanDecomposition,
-                                                                           rawDepthMeters, solidBedElevationMeters,
-                                                                           pureLiquidWaterElevationMeters);
+    return engine::surfaceExplorer::clampDynamicWaterDepthOverDryBedMeters(
+        localFlow.fluidKind, oceanDecomposition,
+        resolveDynamicWaterDepthMeters(localFlow, oceanDecomposition, effectiveBlendDouble, blendedMobileDepthMeters),
+        solidBedElevationMeters, pureLiquidWaterElevationMeters);
 }
 
 [[nodiscard]] inline glm::vec3 resolveTemplateDryBedAlbedoRgb(const DynamicFlowCellTemplate& cellTemplate) noexcept {
@@ -123,26 +122,26 @@ inline void rotatePatchVelocityToChartMetersPerSecond(float patchVelocityEastMet
         resolveClampedDynamicWaterDepthMeters(localFlow, ocean, effectiveBlendDouble, blendedMobileDepthMeters,
                                               solidBedElevationMeters, pureLiquidWaterElevationMeters);
     const bool hasWater = resolvedDynamicWaterDepthMeters > 1.0e-4;
-    const glm::vec3 dryBedAlbedoRgb = resolveTemplateDryBedAlbedoRgb(cellTemplate);
+    const double totalWaterColumnDepthMeters = resolveTotalDynamicWaterColumnDepthMeters(
+        ocean, resolvedDynamicWaterDepthMeters, solidBedElevationMeters, pureLiquidWaterElevationMeters);
     const double resolvedLiquidElevation =
         hasWater
             ? pureLiquidWaterElevationMeters
             : (ocean.hasWater ? std::min(pureLiquidWaterElevationMeters, ocean.waterSurfaceReferenceElevationMeters)
                               : (ocean.hasNearbyWaterSurface ? ocean.waterSurfaceReferenceElevationMeters
                                                              : pureLiquidWaterElevationMeters));
-    const double stillWaterReferenceElevationMeters =
-        ocean.hasWater ? ocean.waterSurfaceReferenceElevationMeters : resolvedLiquidElevation;
     const float seabedWetnessFraction =
         ocean.hasWater ? ocean.seabedWetnessFraction
                        : (hasWater ? engine::surfaceExplorer::computeSubmergedWaterFlowWetnessFraction(
-                                         cellTemplate.baseOpticalProperties.wetness, resolvedDynamicWaterDepthMeters,
+                                         cellTemplate.baseOpticalProperties.wetness, totalWaterColumnDepthMeters,
                                          waterTemperatureKelvin, effectiveBlendDouble, effectiveSeaIceBlend)
                                    : cellTemplate.baseOpticalProperties.wetness);
     return TranslucentWaterSample{
         .solidBedElevationMeters = solidBedElevationMeters,
-        .stillWaterReferenceElevationMeters = stillWaterReferenceElevationMeters,
+        .stillWaterReferenceElevationMeters =
+            ocean.hasWater ? ocean.waterSurfaceReferenceElevationMeters : resolvedLiquidElevation,
         .liquidWaterElevationMeters = resolvedLiquidElevation,
-        .waterDepthMeters = hasWater ? resolvedDynamicWaterDepthMeters : 0.0,
+        .waterDepthMeters = totalWaterColumnDepthMeters,
         .seaIceFreeboardDeltaMeters = hasWater ? std::max(0.0, appliedFreeboardMeters) : 0.0,
         .seaIceDraftMeters = hasWater ? std::max(0.0, appliedDraftMeters) : 0.0,
         .effectiveSeaIceBlend = hasWater ? std::clamp(effectiveSeaIceBlend, 0.0f, 1.0f) : 0.0f,
@@ -154,7 +153,7 @@ inline void rotatePatchVelocityToChartMetersPerSecond(float patchVelocityEastMet
             (hasWater && std::isfinite(velocitySouthChartMetersPerSecond)) ? velocitySouthChartMetersPerSecond : 0.0f,
         .waterTemperatureKelvin = waterTemperatureKelvin,
         .seabedWetnessFraction = seabedWetnessFraction,
-        .dryBedAlbedoRgb = dryBedAlbedoRgb,
+        .dryBedAlbedoRgb = resolveTemplateDryBedAlbedoRgb(cellTemplate),
         .seaIceSurfaceAlbedoRgb = ocean.seaIceSurfaceAlbedoRgb,
         .hasWater = hasWater,
         .hasNearbyWaterSurface = hasWater || ocean.hasNearbyWaterSurface,

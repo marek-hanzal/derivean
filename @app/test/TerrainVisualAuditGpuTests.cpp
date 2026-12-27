@@ -443,12 +443,11 @@ bool runTerrainVisualAuditGpu(render::device::GraphicsDevice& graphicsDevice) {
         std::fflush(stdout);
         const core::Vector3Double targetDirection{site.directionUnit.x, site.directionUnit.y, site.directionUnit.z};
 
-        auto capturePose = [&](bool flying, double altitudeMeters, double pitchRadians, bool waterVisible,
-                               const std::string& suffix, bool measurePerformance) {
+        auto capturePose = [&](bool flying, double altitudeMeters, double pitchRadians, const std::string& suffix,
+                               bool measurePerformance) {
             passed &=
                 scene.planet.enterLocalSurface(targetDirection, flying, altitudeMeters, site.yawRadians, pitchRadians)
                     .has_value();
-            passed &= scene.planet.setSurfaceWaterRenderingVisible(waterVisible).has_value();
             // Warm up progressive chunk streaming until fully converged.
             for (int warmup = 0; warmup < 48; ++warmup) {
                 if (drawDesktop(graphicsDevice, desktop, &frame, &scene) != DesktopFrameResult::Complete) {
@@ -485,11 +484,8 @@ bool runTerrainVisualAuditGpu(render::device::GraphicsDevice& graphicsDevice) {
             }
         };
 
-        capturePose(true, site.aerialAltitudeMeters, site.aerialPitchRadians, false, "aerial_dry", true);
-        capturePose(true, site.closeAltitudeMeters, site.closePitchRadians, false, "closeup_dry", true);
-        if (std::string(site.identifier) == "03_coastal_cliff_dry") {
-            capturePose(true, site.aerialAltitudeMeters, site.aerialPitchRadians, true, "aerial_water_on", false);
-        }
+        capturePose(true, site.aerialAltitudeMeters, site.aerialPitchRadians, "aerial", true);
+        capturePose(true, site.closeAltitudeMeters, site.closePitchRadians, "closeup", true);
     }
 
     scene.releaseRenderResources();

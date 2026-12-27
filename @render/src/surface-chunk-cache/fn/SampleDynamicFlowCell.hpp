@@ -6,6 +6,7 @@
 #include "surface-chunk-cache/schema/TranslucentWaterSample.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 
+#include <algorithm>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
@@ -43,6 +44,20 @@ struct PackedAlbedoCache {
         oceanDecomposition.hasWater ? oceanDecomposition.effectiveWaterDepthMeters : 0.0;
     return outerWaterDepthMeters +
            effectiveBlendWeight * (static_cast<double>(blendedMobileDepthMeters) - outerWaterDepthMeters);
+}
+
+// Preserves the full ocean column depth above solid bedrock across the 16 m SWE free-surface layer cap.
+[[nodiscard]] inline double resolveTotalDynamicWaterColumnDepthMeters(
+    const engine::surfaceExplorer::OceanAndSeaIceSurfaceDecomposition& oceanDecomposition,
+    double resolvedDynamicWaterDepthMeters, double solidBedElevationMeters,
+    double pureLiquidWaterElevationMeters) noexcept {
+    if (!(resolvedDynamicWaterDepthMeters > 1.0e-4)) {
+        return 0.0;
+    }
+    return oceanDecomposition.hasWater
+               ? std::max(resolvedDynamicWaterDepthMeters,
+                          std::max(0.0, pureLiquidWaterElevationMeters - solidBedElevationMeters))
+               : resolvedDynamicWaterDepthMeters;
 }
 
 [[nodiscard]] inline float packDynamicWaterCellAlbedo(

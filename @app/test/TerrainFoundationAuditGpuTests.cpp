@@ -75,7 +75,6 @@ void saveFoundationPng(const PresentedFrame::Surface& surface, const std::filesy
         const auto capturePose = [&](double altitudeMeters, double pitchRadians, const char* suffix, bool timeFrames) {
             bool rendered =
                 scene.planet.enterLocalSurface(direction, true, altitudeMeters, 0.35, pitchRadians).has_value();
-            static_cast<void>(scene.planet.setSurfaceWaterRenderingVisible(false));
             for (int warmupFrameIndex = 0; rendered && warmupFrameIndex < 40; ++warmupFrameIndex) {
                 rendered = drawFrame();
             }

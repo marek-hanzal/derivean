@@ -164,8 +164,7 @@ void SurfaceChunkGeometryCache::resolveDynamicChunks(
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, core::WorkQueue* workQueue,
     std::vector<glm::vec4>& staticFallbackChunksOut,
     std::vector<const CachedSurfaceChunkGeometry*>& resolvedDynamicEntriesOut, std::size_t& remeshedDynamicCountOut,
-    bool& dynamicGeometryChangedOut, std::vector<const CachedSurfaceChunkGeometry*>* resolvedStaticOpaqueEntriesOut,
-    bool skipDynamicWaterPass) {
+    bool& dynamicGeometryChangedOut, std::vector<const CachedSurfaceChunkGeometry*>* resolvedStaticOpaqueEntriesOut) {
     synchronizeBaseIdentity(explorer, radiusMeters, &relief);
     synchronizeLiveBolideCraters(explorer, radiusMeters, &relief);
     synchronizeLiveSeismicEdits(explorer, radiusMeters, &relief);
@@ -199,14 +198,6 @@ void SurfaceChunkGeometryCache::resolveDynamicChunks(
     std::vector<const CachedDynamicChunkBase*> activeBases;
     partitionDynamicChunkCandidates(dynamicCandidates, frameCounter_, dynamicBases_, staticFallbackChunksOut,
                                     activeKeys, activeChunks, activeBases, &lastDeferredDynamicKeys_);
-    if (skipDynamicWaterPass && localFlow.fluidKind == engine::surfaceExplorer::SurfaceFlowFluidKind::Water) {
-        collectStaticOpaqueEntriesWhenWaterPassSkipped(activeChunks, activeBases, staticFallbackChunksOut,
-                                                       resolvedStaticOpaqueEntriesOut);
-        dynamicGeometryChangedOut = !lastDynamicKeys_.empty();
-        lastDynamicKeys_.clear();
-        hasDynamicBaked_ = false;
-        return;
-    }
 
     std::vector<std::size_t> missingIndices;
     std::vector<bool> missingActiveFluidFlags;

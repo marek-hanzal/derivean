@@ -65,3 +65,50 @@ float3 recoverPreAerialPerspectiveSeabedRadianceRgb(float3 sampledOpaqueRgb, flo
         (linearOpaqueCopyRadiance - seabedAirInscatter) / max(seabedAirTransmittance, float3(0.02, 0.02, 0.02));
     return clamp(recoveredRadiance, float3(0.0, 0.0, 0.0), float3(65000.0, 65000.0, 65000.0));
 }
+
+// Computes the continuous scale in [0, 1] that foreshortens a screen-space Snell refraction probe smoothly inside
+// the viewport margin instead of hard-snapping across a curved viewport-clipping arc near grazing bottom edges.
+float resolveViewportBoundedRefractionProbeScale(float2 currentViewportFraction, float2 rawRefractedViewportFraction) {
+    static const float2 minimumMargin = float2(0.015, 0.015);
+    static const float2 maximumMargin = float2(0.985, 0.985);
+    const float2 delta = rawRefractedViewportFraction - currentViewportFraction;
+    float maximumScale = 1.0;
+    if (delta.x > 1.0e-5) {
+        maximumScale = min(maximumScale, (maximumMargin.x - currentViewportFraction.x) / delta.x);
+    } else if (delta.x < -1.0e-5) {
+        maximumScale = min(maximumScale, (minimumMargin.x - currentViewportFraction.x) / delta.x);
+    }
+    if (delta.y > 1.0e-5) {
+        maximumScale = min(maximumScale, (maximumMargin.y - currentViewportFraction.y) / delta.y);
+    } else if (delta.y < -1.0e-5) {
+        maximumScale = min(maximumScale, (minimumMargin.y - currentViewportFraction.y) / delta.y);
+    }
+    return saturate(maximumScale);
+}
+
+// Projects a 3D Snell refraction probe into viewport coordinates and foreshortens it continuously inside margins.
+bool projectViewportBoundedRefractionProbe(float4x4 viewProjection, float3 surfaceOffsetFromEyeMeters,
+                                           float3 refractedRayUnit, float2 currentViewportFraction,
+                                           inout float probePathMetersInOut, out float3 refractedOffsetFromEyeMetersOut,
+                                           out float2 refractedViewportFractionOut) {
+    refractedOffsetFromEyeMetersOut = surfaceOffsetFromEyeMeters + refractedRayUnit * probePathMetersInOut;
+    float4 refractedClip = mul(viewProjection, float4(refractedOffsetFromEyeMetersOut, 1.0));
+    float2 refractedNormalizedDevice = refractedClip.xy / max(abs(refractedClip.w), 1.0e-5);
+    refractedViewportFractionOut =
+        float2(0.5 + 0.5 * refractedNormalizedDevice.x, 0.5 - 0.5 * refractedNormalizedDevice.y);
+    if (probePathMetersInOut > 1.0e-4 && refractedClip.w > 0.0) {
+        const float boundedScale =
+            resolveViewportBoundedRefractionProbeScale(currentViewportFraction, refractedViewportFractionOut);
+        if (boundedScale < 0.999) {
+            probePathMetersInOut *= boundedScale;
+            refractedOffsetFromEyeMetersOut = surfaceOffsetFromEyeMeters + refractedRayUnit * probePathMetersInOut;
+            refractedClip = mul(viewProjection, float4(refractedOffsetFromEyeMetersOut, 1.0));
+            refractedNormalizedDevice = refractedClip.xy / max(abs(refractedClip.w), 1.0e-5);
+            refractedViewportFractionOut =
+                float2(0.5 + 0.5 * refractedNormalizedDevice.x, 0.5 - 0.5 * refractedNormalizedDevice.y);
+        }
+    }
+    return probePathMetersInOut > 1.0e-4 && refractedClip.w > 0.0 &&
+           all(refractedViewportFractionOut >= float2(0.0, 0.0)) &&
+           all(refractedViewportFractionOut <= float2(1.0, 1.0));
+}

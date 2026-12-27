@@ -53,8 +53,14 @@ struct PreparedVolumetricColumn {
     prepared.solidBedElevationMeters = column.solidBedElevationMeters;
     prepared.macroGradientEast = column.macroGradientEast;
     prepared.macroGradientSouth = column.macroGradientSouth;
-    prepared.sculptingWeight =
-        std::clamp(column.sculptingLevelOfDetailWeight * column.moltenSuppressionWeight, 0.0, 1.0);
+    const double abyssalSculptSuppression =
+        (column.hasWater && !column.consolidatedSeaIce)
+            ? (1.0 - simulation::math::evaluateSmoothStep(volumetricAbyssalSeabedBlendStartDepthMeters,
+                                                          volumetricOpaqueSeabedMaximumDepthMeters,
+                                                          column.waterDepthMeters))
+            : 1.0;
+    prepared.sculptingWeight = std::clamp(
+        column.sculptingLevelOfDetailWeight * column.moltenSuppressionWeight * abyssalSculptSuppression, 0.0, 1.0);
     const double horizontalSlope = std::hypot(column.macroGradientEast, column.macroGradientSouth);
     prepared.cosineSlope = 1.0 / std::sqrt(1.0 + horizontalSlope * horizontalSlope);
     prepared.sineSlope = horizontalSlope * prepared.cosineSlope;

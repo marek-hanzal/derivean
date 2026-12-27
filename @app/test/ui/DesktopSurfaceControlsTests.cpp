@@ -97,23 +97,13 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
     if (scene.planet.view().daylight != daylightBefore) {
         return fail("D unexpectedly toggled daylight in 3D surface.");
     }
-    // O toggles translucent Pass-2 water rendering visibility and displays WATER OFF in HUD when disabled.
-    if (!scene.planet.surfaceState().waterRenderingVisible) {
-        return fail("Expected waterRenderingVisible enabled by default when entering 3D surface.");
-    }
+    // O is unbound in 3D surface mode and must never disable water rendering or display WATER OFF in HUD.
     sendKeyDown(desktop, SDLK_O, SDL_KMOD_NONE, SDL_SCANCODE_O);
     sendKeyUp(desktop, SDLK_O, SDL_SCANCODE_O);
-    if (scene.planet.surfaceState().waterRenderingVisible || !drawTestFrame(graphics, desktop, scene) ||
-        desktop.document()->GetElementById("localTerrainStatus")->GetInnerRML().find("WATER OFF") ==
-            std::string::npos) {
-        return fail("O did not toggle waterRenderingVisible OFF and display WATER OFF in HUD.");
-    }
-    sendKeyDown(desktop, SDLK_O, SDL_KMOD_NONE, SDL_SCANCODE_O);
-    sendKeyUp(desktop, SDLK_O, SDL_SCANCODE_O);
-    if (!scene.planet.surfaceState().waterRenderingVisible || !drawTestFrame(graphics, desktop, scene) ||
+    if (!drawTestFrame(graphics, desktop, scene) ||
         desktop.document()->GetElementById("localTerrainStatus")->GetInnerRML().find("WATER OFF") !=
             std::string::npos) {
-        return fail("Second O did not restore waterRenderingVisible ON and clear WATER OFF from HUD.");
+        return fail("O unexpectedly changed HUD status or showed WATER OFF in 3D surface.");
     }
     // P toggles Live Day-Time playback (LIVE <-> PAUSED) cleanly in 3D surface mode.
     if (!scene.planet.surfaceState().liveTimePlaying) {

@@ -485,22 +485,177 @@ namespace derivean::application::test {
                                                  sunlitShelfPatch.meanLuminance > 15.0 &&
                                                  shelfHandoffLuminanceSpike < 3.5 && shelfHandoffBlueSpike < 6.0;
 
+    // 6. Early-epoch 92-bar steam-atmosphere deep ocean (2,353.59 m) with active 16 m-capped dynamic SWE patch and
+    //    volumetric-eligible processFields: must emit 0 abyssal volumetric bricks and render seamlessly with zero
+    //    128 m/288 m staircase jumps, zero curved viewport-refraction arc, zero 4% edge strips, and zero corner slits.
+    PlanetAtmosphereState earlySteamAtmosphereState{};
+    earlySteamAtmosphereState.atmosphericCarbonDioxideMassKilograms = 56.0 * massPerBar;
+    earlySteamAtmosphereState.atmosphericWaterVaporMassKilograms = 35.0 * massPerBar;
+    earlySteamAtmosphereState.atmosphericNitrogenMassKilograms = 1.65 * massPerBar;
+    earlySteamAtmosphereState.condensedSurfaceWaterMassKilograms = earthReferenceOceanMassKilograms;
+    refreshDerivedAtmosphereState(earlySteamAtmosphereState, gravity, area, 576.0, 0.08);
+    auto earlySteamOptics = render::world::computeAtmosphericOpticalUniformsFromPlanet(
+        earlySteamAtmosphereState, earthReferenceSurfaceGravityMetersPerSecondSquared, 576.0);
+    earlySteamOptics.cloudDeckAltitudeCoverageAndExtinction.z = 0.0f;
+    earlySteamOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z = 0.0f;
+
+    auto earlyDeepOceanBase = buildPlanetaryWaterRelief(-2353.59, 2353.59f, {0.20f, 0.17f, 0.14f}, 0.0f, 0.0f, 9821U);
+    auto earlyDeepPlanetary = std::make_shared<PlanetarySurfaceRelief>(*earlyDeepOceanBase.planetaryCells);
+    earlyDeepPlanetary->cellSurfaceTemperaturesKelvin.assign(cellCount, 576.0f);
+    earlyDeepPlanetary->processFields.valid = true;
+    earlyDeepPlanetary->processFields.hasAtmosphere = true;
+    earlyDeepPlanetary->processFields.hasSurfaceHydrosphere = true;
+    earlyDeepPlanetary->processFields.referenceBaseElevationMeters = 0.0;
+    earlyDeepPlanetary->processFields.deformation.felsicSilicateFraction.assign(cellCount, 0.40f);
+    earlyDeepPlanetary->processFields.deformation.crustalThicknessMeters.assign(cellCount, 28'000.0f);
+    earlyDeepPlanetary->processFields.deformation.maximumIncidentEdgeDamage.assign(cellCount, 0.25f);
+    earlyDeepPlanetary->processFields.deformation.signedConvergencePerSecond.assign(cellCount, 0.0f);
+    earlyDeepPlanetary->processFields.deformation.deviatoricShearRatePerSecond.assign(cellCount, 0.0f);
+    earlyDeepPlanetary->processFields.deformation.principalStrikeEast.assign(cellCount, 0.0f);
+    earlyDeepPlanetary->processFields.deformation.principalStrikeNorth.assign(cellCount, 1.0f);
+    earlyDeepPlanetary->processFields.deformation.scarpPolarityCrossStrike.assign(cellCount, 1.0f);
+    earlyDeepPlanetary->processFields.deformation.topographicGradientEast.assign(cellCount, 0.0f);
+    earlyDeepPlanetary->processFields.deformation.topographicGradientNorth.assign(cellCount, 0.0f);
+    earlyDeepPlanetary->processFields.cellSoilThicknessMeters.assign(cellCount, 0.80f);
+    earlyDeepPlanetary->processFields.cellTopographicReliefSlope.assign(cellCount, 0.02f);
+    earlyDeepPlanetary->processFields.drainage.budykoAridityIndex.assign(cellCount, 1.0f);
+    earlyDeepPlanetary->processFields.drainage.runoffDischargeCubicMetersPerSecond.assign(cellCount, 0.0f);
+    earlyDeepPlanetary->processFields.surfaceWind.windSpeedTenMetersPerSecond.assign(cellCount, 4.0f);
+    earlyDeepPlanetary->processFields.surfaceWind.windEastMetersPerSecond.assign(cellCount, 4.0f);
+    earlyDeepPlanetary->processFields.surfaceWind.windNorthMetersPerSecond.assign(cellCount, 0.0f);
+    earlyDeepOceanBase.planetaryCells = std::move(earlyDeepPlanetary);
+
+    const auto earlyOceanZeroMeterExplorer =
+        makeTestSurfaceExplorer(false, 0.0, 0.5 * std::numbers::pi, -0.22, {0.0, 0.0});
+    const auto earlyOceanTwentyMeterExplorer =
+        makeTestSurfaceExplorer(true, 20.0, 0.5 * std::numbers::pi, -0.25, {0.0, 0.0});
+    auto earlyDeepOceanFlowRelief = attachShallowWaterFlowPatch(earlyDeepOceanBase, earlyOceanZeroMeterExplorer, 2.0,
+                                                                128U, 0.0, 16.0f, 1.0f, 0.0f, 9822U);
+    if (earlyDeepOceanFlowRelief.localFlow) {
+        auto mutableFlow = std::make_shared<LocalSurfaceFlowSnapshot>(*earlyDeepOceanFlowRelief.localFlow);
+        mutableFlow->temperatureKelvin.assign(mutableFlow->temperatureKelvin.size(), 576.0f);
+        mutableFlow->bulkTemperatureKelvin.assign(mutableFlow->bulkTemperatureKelvin.size(), 576.0f);
+        earlyDeepOceanFlowRelief.localFlow = std::move(mutableFlow);
+    }
+    const auto earlyNoonSunSky = makeDirectionalSunSkyLayout(glm::normalize(glm::dvec3{0.25, 0.96, 0.10}));
+    const auto renderEarlySteamOceanFrame = [&](const SurfaceExplorer& explorer,
+                                                render::world::SurfaceFlashlightMode flashlightMode) {
+        constexpr std::uint32_t widthPixels = 320U;
+        constexpr std::uint32_t heightPixels = 200U;
+        SurfaceChunkStream stream{};
+        updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
+        render::world::PlanetSurfaceDrawOptions options{};
+        options.exposureAdaptationDeltaSeconds = 0.0f;
+        options.flashlightMode = flashlightMode;
+        options.surfaceAtmosphericPressureScale =
+            static_cast<float>(earlySteamAtmosphereState.surfacePressurePascals / standardAtmospherePascals);
+        options.atmosphericScaleHeightMeters = static_cast<float>(earlySteamAtmosphereState.scaleHeightMeters);
+        options.atmosphericOptics = earlySteamOptics;
+        SDL_GPUTexture* depthTarget = graphicsDevice.prepareDepthTarget(widthPixels, heightPixels);
+        const float aspectRatio = static_cast<float>(widthPixels) / static_cast<float>(heightPixels);
+        auto image = readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
+                                  [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
+                                      return renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer,
+                                                           stream, planetRadiusMeters, aspectRatio, earlyNoonSunSky,
+                                                           &earlyDeepOceanFlowRelief, options);
+                                  });
+        renderer.finishSubmission(static_cast<bool>(image));
+        return image;
+    };
+
+    const auto earlyFloodZeroMeterFrame =
+        renderEarlySteamOceanFrame(earlyOceanZeroMeterExplorer, render::world::SurfaceFlashlightMode::Flood);
+    const std::size_t earlyAbyssalVolumetricBricksZeroMeters = renderer.volumetricVisibleBrickCount();
+    const std::size_t earlyAbyssalVolumetricChunksZeroMeters = renderer.volumetricCoveredStaticChunkCount();
+    const auto earlyOffZeroMeterFrame =
+        renderEarlySteamOceanFrame(earlyOceanZeroMeterExplorer, render::world::SurfaceFlashlightMode::Off);
+    const auto earlyFloodTwentyMeterFrame =
+        renderEarlySteamOceanFrame(earlyOceanTwentyMeterExplorer, render::world::SurfaceFlashlightMode::Flood);
+    const std::size_t earlyAbyssalVolumetricBricksTwentyMeters = renderer.volumetricVisibleBrickCount();
+    if (!earlyFloodZeroMeterFrame || !earlyOffZeroMeterFrame || !earlyFloodTwentyMeterFrame) {
+        return false;
+    }
+
+    const auto measureHorizontalColumnSeamSpikes = [](const SDL_Surface& frame, int startColumn, int endColumn,
+                                                      int startRow, int endRow, double& maximumLuminanceSpikeOut,
+                                                      double& maximumBlueSpikeOut) {
+        std::vector<double> columnLuminances(static_cast<std::size_t>(endColumn - startColumn), 0.0);
+        std::vector<double> columnBlues(static_cast<std::size_t>(endColumn - startColumn), 0.0);
+        for (int column = startColumn; column < endColumn; ++column) {
+            const auto strip = measureSurfacePatchColor(frame, column, startRow, 1, endRow - startRow);
+            columnLuminances[static_cast<std::size_t>(column - startColumn)] = strip.meanLuminance;
+            columnBlues[static_cast<std::size_t>(column - startColumn)] = strip.meanBlue;
+        }
+        for (std::size_t index = 2U; index + 2U < columnLuminances.size(); ++index) {
+            const double neighborLuminance = 0.5 * (columnLuminances[index - 2U] + columnLuminances[index + 2U]);
+            const double neighborBlue = 0.5 * (columnBlues[index - 2U] + columnBlues[index + 2U]);
+            maximumLuminanceSpikeOut =
+                std::max(maximumLuminanceSpikeOut, std::abs(columnLuminances[index] - neighborLuminance));
+            maximumBlueSpikeOut = std::max(maximumBlueSpikeOut, std::abs(columnBlues[index] - neighborBlue));
+        }
+    };
+
+    double earlyFloodZeroMeterLuminanceSpike = 0.0;
+    double earlyFloodZeroMeterBlueSpike = 0.0;
+    double earlyOffZeroMeterLuminanceSpike = 0.0;
+    double earlyOffZeroMeterBlueSpike = 0.0;
+    double earlyFloodTwentyMeterLuminanceSpike = 0.0;
+    double earlyFloodTwentyMeterBlueSpike = 0.0;
+    int earlyFloodZeroMeterPeakRow = 0;
+    int earlyOffZeroMeterPeakRow = 0;
+    int earlyFloodTwentyMeterPeakRow = 0;
+    measureVerticalSeamSpikes(*earlyFloodZeroMeterFrame, 105, 195, earlyFloodZeroMeterLuminanceSpike,
+                              earlyFloodZeroMeterBlueSpike, earlyFloodZeroMeterPeakRow);
+    measureVerticalSeamSpikes(*earlyOffZeroMeterFrame, 105, 195, earlyOffZeroMeterLuminanceSpike,
+                              earlyOffZeroMeterBlueSpike, earlyOffZeroMeterPeakRow);
+    measureVerticalSeamSpikes(*earlyFloodTwentyMeterFrame, 105, 195, earlyFloodTwentyMeterLuminanceSpike,
+                              earlyFloodTwentyMeterBlueSpike, earlyFloodTwentyMeterPeakRow);
+
+    double earlyEdgeLuminanceSpike = 0.0;
+    double earlyEdgeBlueSpike = 0.0;
+    measureHorizontalColumnSeamSpikes(*earlyFloodZeroMeterFrame, 2, 42, 125, 190, earlyEdgeLuminanceSpike,
+                                      earlyEdgeBlueSpike);
+    measureHorizontalColumnSeamSpikes(*earlyFloodZeroMeterFrame, 278, 318, 125, 190, earlyEdgeLuminanceSpike,
+                                      earlyEdgeBlueSpike);
+    double earlyCornerLuminanceSpike = 0.0;
+    double earlyCornerBlueSpike = 0.0;
+    measureHorizontalColumnSeamSpikes(*earlyFloodTwentyMeterFrame, 2, 42, 168, 198, earlyCornerLuminanceSpike,
+                                      earlyCornerBlueSpike);
+    measureHorizontalColumnSeamSpikes(*earlyFloodTwentyMeterFrame, 278, 318, 168, 198, earlyCornerLuminanceSpike,
+                                      earlyCornerBlueSpike);
+
+    const bool earlySteamAbyssalOceanPassed =
+        earlyAbyssalVolumetricBricksZeroMeters == 0U && earlyAbyssalVolumetricChunksZeroMeters == 0U &&
+        earlyAbyssalVolumetricBricksTwentyMeters == 0U && earlyFloodZeroMeterLuminanceSpike < 3.0 &&
+        earlyFloodZeroMeterBlueSpike < 3.5 && earlyOffZeroMeterLuminanceSpike < 3.0 &&
+        earlyOffZeroMeterBlueSpike < 3.5 && earlyFloodTwentyMeterLuminanceSpike < 3.0 &&
+        earlyFloodTwentyMeterBlueSpike < 3.5 && earlyEdgeLuminanceSpike < 3.0 && earlyEdgeBlueSpike < 3.5 &&
+        earlyCornerLuminanceSpike < 3.0 && earlyCornerBlueSpike < 3.5;
+
     std::printf(
         "[surface-lighting] zero-cheat-water beachL=(noWave=%.1f calmWavy=%.1f surf=%.1f) "
         "cliffL=(noWave=%.1f calmWavy=%.1f surf=%.1f) | "
         "shelteredCapillary=(maxDelta=%.2f contrast=%.2f) exposedCapillary=(maxDelta=%.1f contrast=%.2f) | "
         "clipmapShelter=(unshelteredContrast=%.2f activeCrestContrast=%.2f shelteredContrast=%.2f) | "
         "leewardPass2To1=(pass1Contrast=%.2f lowSeamL=%.2f@r%d lowSeamB=%.2f elevSeamL=%.2f@r%d elevSeamB=%.2f) | "
-        "shelf31mHandoff=(meanRGB=%.1f,%.1f,%.1f L=%.1f spikeL=%.2f@r%d spikeB=%.2f)\n",
+        "shelf31mHandoff=(meanRGB=%.1f,%.1f,%.1f L=%.1f spikeL=%.2f@r%d spikeB=%.2f) | "
+        "earlySteam92bar=(volBricks=%zu,%zu volChunks=%zu flood0m=%.2f/%.2f@r%d off0m=%.2f/%.2f@r%d "
+        "flood20m=%.2f/%.2f@r%d edge=%.2f/%.2f corner=%.2f/%.2f)\n",
         calmBeachNoWavesPatch.meanLuminance, calmBeachWavyPatch.meanLuminance, activeBeachPatch.meanLuminance,
         calmCliffNoWavesPatch.meanLuminance, calmCliffWavyPatch.meanLuminance, activeCliffPatch.meanLuminance,
         shelteredNearTemporalDelta, shelteredNearContrast, exposedNearTemporalDelta, exposedNearContrast,
         unshelteredFarWaveContrast, activeWaveCrestFarContrast, shelteredFarWaveContrast, leewardPassOneContrast,
         maximumSeamLuminanceSpike, lowPeakRow, maximumSeamBlueSpike, elevatedSeamLuminanceSpike, elevatedPeakRow,
         elevatedSeamBlueSpike, sunlitShelfPatch.meanRed, sunlitShelfPatch.meanGreen, sunlitShelfPatch.meanBlue,
-        sunlitShelfPatch.meanLuminance, shelfHandoffLuminanceSpike, shelfPeakRow, shelfHandoffBlueSpike);
+        sunlitShelfPatch.meanLuminance, shelfHandoffLuminanceSpike, shelfPeakRow, shelfHandoffBlueSpike,
+        earlyAbyssalVolumetricBricksZeroMeters, earlyAbyssalVolumetricBricksTwentyMeters,
+        earlyAbyssalVolumetricChunksZeroMeters, earlyFloodZeroMeterLuminanceSpike, earlyFloodZeroMeterBlueSpike,
+        earlyFloodZeroMeterPeakRow, earlyOffZeroMeterLuminanceSpike, earlyOffZeroMeterBlueSpike,
+        earlyOffZeroMeterPeakRow, earlyFloodTwentyMeterLuminanceSpike, earlyFloodTwentyMeterBlueSpike,
+        earlyFloodTwentyMeterPeakRow, earlyEdgeLuminanceSpike, earlyEdgeBlueSpike, earlyCornerLuminanceSpike,
+        earlyCornerBlueSpike);
     return zeroFakeSurfFoamPassed && zeroShelteredMicroCapillaryPassed && clipmapUpwindShelteringPassed &&
-           leewardPassTwoToPassOneSeamPassed && sunlitCoastalShelfHandoffPassed;
+           leewardPassTwoToPassOneSeamPassed && sunlitCoastalShelfHandoffPassed && earlySteamAbyssalOceanPassed;
 }
 
 } // namespace derivean::application::test

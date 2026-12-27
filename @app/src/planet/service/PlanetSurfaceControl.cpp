@@ -92,7 +92,6 @@ PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<core::Vecto
     surface.active = true;
     surface.mapOverlayOpen = false;
     surface.flatMap = false;
-    surface.waterRenderingVisible = true;
     surface.liveTimePlaying = true;
     surface.localElapsedSeconds = sameFlowSession ? surfaceFlow_.store->sessionElapsedSeconds : 0.0;
     surface.flashlightMode = render::world::SurfaceFlashlightMode::Off;
@@ -193,23 +192,6 @@ PlanetControl::Result PlanetControl::setSurfaceFlatMap(bool enabled) {
 
 PlanetControl::Result PlanetControl::toggleSurfaceFlatMap() {
     return toggleSurfaceMapOverlay();
-}
-
-PlanetControl::Result PlanetControl::setSurfaceWaterRenderingVisible(bool visible) {
-    auto& surface = surfaceSession_.surface;
-    if (!surface.active) {
-        return std::unexpected("Not in 3D surface mode.");
-    }
-    if (surface.waterRenderingVisible != visible) {
-        surface.waterRenderingVisible = visible;
-        surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
-        presentation_.prepared.reset();
-    }
-    return {};
-}
-
-PlanetControl::Result PlanetControl::toggleSurfaceWaterRenderingVisible() {
-    return setSurfaceWaterRenderingVisible(!surfaceSession_.surface.waterRenderingVisible);
 }
 
 } // namespace derivean::application

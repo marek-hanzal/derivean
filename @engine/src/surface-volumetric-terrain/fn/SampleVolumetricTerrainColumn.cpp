@@ -2,6 +2,7 @@
 
 #include "math/fn/Smoothstep.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/InterpolateSurfaceProcessFields.hpp"
 #include "surface-relief/fn/LocateSurfaceReliefTriangle.hpp"
@@ -99,9 +100,21 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
             8.0;
         const double clampedFloor = std::min(quantizedFloor, ocean.waterSurfaceReferenceElevationMeters);
         context.solidBedElevationMeters = std::max(ocean.solidBedElevationMeters, clampedFloor);
-        if (glm::dot(ocean.dryBedAlbedoRgb, ocean.dryBedAlbedoRgb) > 1.0e-12f) {
-            context.matteAlbedoRgb = ocean.dryBedAlbedoRgb;
-        }
+        const double trueWaterDepthMeters =
+            std::max(ocean.effectiveWaterDepthMeters,
+                     ocean.waterSurfaceReferenceElevationMeters - ocean.solidBedElevationMeters);
+        context.waterDepthMeters = std::max(0.0, trueWaterDepthMeters);
+        context.seabedWetnessFraction = std::clamp(ocean.seabedWetnessFraction, 0.0f, 1.0f);
+        const glm::vec3 dryBedAlbedoRgb = glm::dot(ocean.dryBedAlbedoRgb, ocean.dryBedAlbedoRgb) > 1.0e-12f
+                                              ? ocean.dryBedAlbedoRgb
+                                              : context.matteAlbedoRgb;
+        const glm::vec3 wettedRockAlbedoRgb = surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(
+            dryBedAlbedoRgb, static_cast<double>(context.seabedWetnessFraction));
+        const float abyssalBlendWeight = static_cast<float>(
+            simulation::math::evaluateSmoothStep(volumetricAbyssalSeabedBlendStartDepthMeters,
+                                                 volumetricOpaqueSeabedMaximumDepthMeters, context.waterDepthMeters));
+        context.matteAlbedoRgb =
+            glm::mix(wettedRockAlbedoRgb, volumetricDeepOceanAbyssalScatterRgb, abyssalBlendWeight);
     }
 
     const double moltenTemperatureGate = simulation::math::evaluateSmoothStep(

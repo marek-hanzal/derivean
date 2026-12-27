@@ -144,21 +144,6 @@ inline void collectDecoupledDynamicStaticOpaqueEntries(
     }
 }
 
-inline void collectStaticOpaqueEntriesWhenWaterPassSkipped(
-    std::span<const glm::vec4> activeChunks, std::span<const CachedDynamicChunkBase* const> activeBases,
-    std::vector<glm::vec4>& staticFallbackChunksOut,
-    std::vector<const CachedSurfaceChunkGeometry*>* resolvedStaticOpaqueEntriesOut) {
-    for (std::size_t activeIndex = 0U; activeIndex < activeBases.size(); ++activeIndex) {
-        const CachedDynamicChunkBase& base = *activeBases[activeIndex];
-        if (resolvedStaticOpaqueEntriesOut != nullptr && base.staticWaterHeightfieldOpaquePass &&
-            base.staticWaterHeightfieldOpaquePass->valid) {
-            resolvedStaticOpaqueEntriesOut->push_back(&base.staticWaterHeightfieldOpaquePass->opaqueGeometry);
-        } else {
-            staticFallbackChunksOut.push_back(activeChunks[activeIndex]);
-        }
-    }
-}
-
 inline void synchronizeDynamicFlowAnchorState(
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, DynamicChunkBaseMap& dynamicBases,
     SurfaceChunkGeometryMap& dynamicBakedEntries, std::vector<SurfaceChunkCacheKey>& lastDynamicKeys,

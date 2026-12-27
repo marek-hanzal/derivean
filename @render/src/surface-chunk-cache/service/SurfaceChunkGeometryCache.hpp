@@ -63,8 +63,7 @@ class SurfaceChunkGeometryCache {
                               core::WorkQueue* workQueue, std::vector<glm::vec4>& staticFallbackChunksOut,
                               std::vector<const CachedSurfaceChunkGeometry*>& resolvedDynamicEntriesOut,
                               std::size_t& remeshedDynamicCountOut, bool& dynamicGeometryChangedOut,
-                              std::vector<const CachedSurfaceChunkGeometry*>* resolvedStaticOpaqueEntriesOut = nullptr,
-                              bool skipDynamicWaterPass = false);
+                              std::vector<const CachedSurfaceChunkGeometry*>* resolvedStaticOpaqueEntriesOut = nullptr);
 
     void setLandingGeneration(std::uint64_t landingGeneration) noexcept {
         currentLandingGeneration_ = landingGeneration;

@@ -34,6 +34,7 @@ constexpr std::size_t volumetricChunkPlanCacheMaximumEntries = 4'096U;
         .maximumSlabIndex = plan.maximumSlabIndex,
         .hasWater = plan.hasWater,
         .hasConsolidatedSeaIce = plan.hasConsolidatedSeaIce,
+        .allProbesAbyssalWater = plan.allProbesAbyssalWater,
         .valid = plan.valid,
     };
 }
@@ -117,7 +118,8 @@ void planVisibleVolumetricTerrainBricks(
                 evaluateStaticChunkPlanEntry(explorer, planetary, planetRadiusMeters, boundsKey, triangleHint);
         }
         const VolumetricTerrainChunkPlanEntry& entry = iterator->second;
-        if (!entry.valid || entry.hasConsolidatedSeaIce || (entry.hasWater && edgeMeters > maximumWaterBrickEdge)) {
+        if (!entry.valid || entry.hasConsolidatedSeaIce || entry.allProbesAbyssalWater ||
+            (entry.hasWater && edgeMeters > maximumWaterBrickEdge)) {
             continue;
         }
 
