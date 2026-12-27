@@ -47,8 +47,8 @@ inline void accumulateSurfaceChunkMagmaCrustVertex(SurfaceChunkMagmaCrustAccumul
         static_cast<double>(clampedWeight) * static_cast<double>(summary.bulkTemperatureKelvin);
 }
 
-[[nodiscard]] inline float packSurfaceChunkMagmaCrustHeaderWord(
-    const SurfaceChunkMagmaCrustAccumulator& accumulator) noexcept {
+[[nodiscard]] inline float packSurfaceChunkMagmaCrustHeaderWord(const SurfaceChunkMagmaCrustAccumulator& accumulator,
+                                                                bool forceWideStep = false) noexcept {
     if (accumulator.authoritativeVertexCount == 0U || !(accumulator.bulkTemperatureWeightSum > 1.0e-5)) {
         return 0.0f;
     }
@@ -69,8 +69,8 @@ inline void accumulateSurfaceChunkMagmaCrustVertex(SurfaceChunkMagmaCrustAccumul
     }
     // Quantize every corner independently onto the same global quantum so adjacent chunks sharing a corner reconstruct
     // identical bulk temperatures with zero chunk-border luminance seams.
-    const bool useWideStep =
-        (maximumCornerKelvin - minimumCornerKelvin) > (15.0f * surfaceChunkMagmaCrustFineCornerStepKelvin);
+    const bool useWideStep = forceWideStep || (maximumCornerKelvin - minimumCornerKelvin) >
+                                                  (15.0f * surfaceChunkMagmaCrustFineCornerStepKelvin);
     const float cornerStepKelvin =
         useWideStep ? surfaceChunkMagmaCrustWideCornerStepKelvin : surfaceChunkMagmaCrustFineCornerStepKelvin;
     std::array<float, 4U> quantizedCorners{};
@@ -131,6 +131,84 @@ inline void writeSurfaceChunkMagmaCrustPadding(
     if (packedWord != 0.0f) {
         primaryAlbedosInOut[surfaceChunkMagmaCrustAlbedoSlot] = packedWord;
     }
+}
+
+// Smoothly interpolates chunk-level 4-corner magma bulk temperatures during temporal chunk morphs: locks wide
+// quantization across mixed-quantum morphs to prevent mid-transition reversals, and ramps molten<->cold boundaries
+// smoothly through solidus to 2 K before the synchronized 0.5 binary plate-flag switch while keeping cold chunks 0.0.
+[[nodiscard]] inline float blendPackedSurfaceChunkMagmaCrustHeaderWord(float sourceWord, float targetWord,
+                                                                       float blendWeight) noexcept {
+    if (sourceWord == targetWord) {
+        return sourceWord;
+    }
+    const float clampedWeight = std::clamp(blendWeight, 0.0f, 1.0f);
+    if (clampedWeight <= 0.0f) {
+        return sourceWord;
+    }
+    if (clampedWeight >= 1.0f) {
+        return targetWord;
+    }
+    const UnpackedSurfaceChunkMagmaCrustHeader sourceHeader = unpackSurfaceChunkMagmaCrustHeaderWord(sourceWord);
+    const UnpackedSurfaceChunkMagmaCrustHeader targetHeader = unpackSurfaceChunkMagmaCrustHeaderWord(targetWord);
+    if (!sourceHeader.valid && !targetHeader.valid) {
+        return 0.0f;
+    }
+    constexpr int lastGridIndex = static_cast<int>(heightfieldVerticesPerSide - 1U);
+    constexpr std::array<std::array<int, 2U>, 4U> cornerCoordinates{
+        {{0, 0}, {0, lastGridIndex}, {lastGridIndex, 0}, {lastGridIndex, lastGridIndex}}};
+    SurfaceChunkMagmaCrustAccumulator blendedAccumulator{};
+    if (sourceHeader.valid && targetHeader.valid) {
+        const bool lockWideStep = sourceHeader.cornerStepKelvin > surfaceChunkMagmaCrustFineCornerStepKelvin ||
+                                  targetHeader.cornerStepKelvin > surfaceChunkMagmaCrustFineCornerStepKelvin;
+        const float wideStep = surfaceChunkMagmaCrustWideCornerStepKelvin;
+        for (std::size_t cornerIndex = 0U; cornerIndex < 4U; ++cornerIndex) {
+            const float sourceCorner = sourceHeader.cornerBulkTemperaturesKelvin[cornerIndex];
+            const float targetCorner = targetHeader.cornerBulkTemperaturesKelvin[cornerIndex];
+            const float blendedBulkKelvin = sourceCorner + clampedWeight * (targetCorner - sourceCorner);
+            float resolvedBulkKelvin = blendedBulkKelvin;
+            if (lockWideStep) {
+                // Clamp wide-grid rounding into the closed interval of 16 K multiples bounded by [min, max] so
+                // fine<->wide transitions remain strictly monotonic in both heating and cooling across all residues.
+                const float snapped = std::clamp(std::round(blendedBulkKelvin / wideStep) * wideStep, 0.0f, 8190.0f);
+                const float lowerMultiple = std::ceil(std::min(sourceCorner, targetCorner) / wideStep) * wideStep;
+                const float upperMultiple = std::floor(std::max(sourceCorner, targetCorner) / wideStep) * wideStep;
+                resolvedBulkKelvin =
+                    lowerMultiple <= upperMultiple ? std::clamp(snapped, lowerMultiple, upperMultiple) : snapped;
+            }
+            accumulateSurfaceChunkMagmaCrustVertex(blendedAccumulator, cornerCoordinates[cornerIndex][0U],
+                                                   cornerCoordinates[cornerIndex][1U],
+                                                   AppliedMagmaCrustVertexSummary{1.0f, resolvedBulkKelvin, false});
+        }
+        return packSurfaceChunkMagmaCrustHeaderWord(blendedAccumulator, lockWideStep);
+    }
+    if (sourceHeader.valid) {
+        if (clampedWeight >= 0.5f) {
+            return targetWord;
+        }
+        const float activeFraction = std::clamp(1.0f - clampedWeight * 2.0f, 0.0f, 1.0f);
+        const bool lockWideStep = sourceHeader.cornerStepKelvin > surfaceChunkMagmaCrustFineCornerStepKelvin;
+        for (std::size_t cornerIndex = 0U; cornerIndex < 4U; ++cornerIndex) {
+            const float rampedKelvin =
+                std::max(2.0f, sourceHeader.cornerBulkTemperaturesKelvin[cornerIndex] * activeFraction);
+            accumulateSurfaceChunkMagmaCrustVertex(blendedAccumulator, cornerCoordinates[cornerIndex][0U],
+                                                   cornerCoordinates[cornerIndex][1U],
+                                                   AppliedMagmaCrustVertexSummary{1.0f, rampedKelvin, false});
+        }
+        return packSurfaceChunkMagmaCrustHeaderWord(blendedAccumulator, lockWideStep);
+    }
+    if (clampedWeight < 0.5f) {
+        return sourceWord;
+    }
+    const float activeFraction = std::clamp((clampedWeight - 0.5f) * 2.0f, 0.0f, 1.0f);
+    const bool lockWideStep = targetHeader.cornerStepKelvin > surfaceChunkMagmaCrustFineCornerStepKelvin;
+    for (std::size_t cornerIndex = 0U; cornerIndex < 4U; ++cornerIndex) {
+        const float rampedKelvin =
+            std::max(2.0f, targetHeader.cornerBulkTemperaturesKelvin[cornerIndex] * activeFraction);
+        accumulateSurfaceChunkMagmaCrustVertex(blendedAccumulator, cornerCoordinates[cornerIndex][0U],
+                                               cornerCoordinates[cornerIndex][1U],
+                                               AppliedMagmaCrustVertexSummary{1.0f, rampedKelvin, false});
+    }
+    return packSurfaceChunkMagmaCrustHeaderWord(blendedAccumulator, lockWideStep);
 }
 
 } // namespace derivean::render::world
