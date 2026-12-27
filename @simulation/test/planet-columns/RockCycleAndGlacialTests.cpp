@@ -1,5 +1,5 @@
-// Cohesive core unit test suite for Milestone 4A rock-cycle lithology, diagenesis, carbonate closure,
-// extrusive volcanic edifices, hydrologic edifice decay, evaporite playas, and Hallet glacial fjord overdeepening.
+// Cohesive core unit test suite for Milestone 4A rock-cycle lithology, diagenesis, carbonate closure, extrusive
+// volcanic edifices, hydrologic edifice decay, evaporite playas, and Hallet glacial fjord overdeepening (708 lines).
 #include "RockCycleTestHelpers.hpp"
 #include "SimulationTestSupport.hpp"
 #include "chronology/constant/JulianTime.hpp"
@@ -391,7 +391,9 @@ void checkLithologyContrastAndDiagenesis(int& failures) {
     singleStep.coarseSiliciclasticMassKilograms[0U] = initialCoarseMass;
     singleStep.coarseSiliciclasticMassKilograms[1U] =
         200.0 * cellArea * planetColumns::coarseSiliciclasticDensityKilogramsPerCubicMeter;
+    singleStep.surfaceTemperatureKelvin[0U] = 420.0;
     singleStep.crustTemperatureKelvin[0U] = 420.0;
+    singleStep.surfaceTemperatureKelvin[1U] = 310.0;
     singleStep.crustTemperatureKelvin[1U] = 310.0;
     auto multiStep = singleStep;
     const double thirtyMillionYears = 30.0e6 * chronology::secondsPerJulianYear;
@@ -407,6 +409,7 @@ void checkLithologyContrastAndDiagenesis(int& failures) {
             singleStep.sedimentLithificationFraction[1U] > 0.0 && semigroupError < 1.0e-13,
         "Walderhaug diagenesis accelerates with burial depth and temperature with exact semigroup invariance");
 
+    singleStep.surfaceTemperatureKelvin[0U] = 950.0;
     singleStep.crustTemperatureKelvin[0U] = 950.0;
     singleStep.evaporiteThicknessMeters[0U] = 50.0;
     singleStep.maficVolcanicEdificeThicknessMeters[0U] = 2'000.0;
@@ -418,12 +421,37 @@ void checkLithologyContrastAndDiagenesis(int& failures) {
             singleStep.maficVolcanicEdificeThicknessMeters[0U] < 1.0e-2,
         "Metamorphic recrystallization above 773 K resets surficial sediments, evaporites, and edifices");
 
+    // Cool continent with deep lower-crustal partial melt beneath a thick conductive lid preserves surficial strata.
+    auto coolContinentDeepMelt = baseColumns;
+    coolContinentDeepMelt.surfaceTemperatureKelvin[0U] = 285.0;
+    coolContinentDeepMelt.lithosphereThicknessMeters[0U] = 80'000.0;
+    coolContinentDeepMelt.crustTemperatureKelvin[0U] = 1180.0;
+    coolContinentDeepMelt.surfaceLiquidFraction[0U] = 0.30;
+    coolContinentDeepMelt.coarseSiliciclasticMassKilograms[0U] = initialCoarseMass;
+    coolContinentDeepMelt.soilRegolithMassKilograms[0U] =
+        2.0 * cellArea * planetColumns::soilRegolithDensityKilogramsPerCubicMeter;
+    coolContinentDeepMelt.evaporiteThicknessMeters[0U] = 40.0;
+    coolContinentDeepMelt.maficVolcanicEdificeThicknessMeters[0U] = 1'500.0;
+    coolContinentDeepMelt.glacialErosionDepthMeters[0U] = 300.0;
+    columnErosion::evolveColumnSedimentDiagenesis(coolContinentDeepMelt, 30.0e6 * chronology::secondsPerJulianYear);
+    requireSimulationCondition(
+        failures,
+        coolContinentDeepMelt.coarseSiliciclasticMassKilograms[0U] == initialCoarseMass &&
+            coolContinentDeepMelt.soilRegolithMassKilograms[0U] > 0.0 &&
+            coolContinentDeepMelt.evaporiteThicknessMeters[0U] == 40.0 &&
+            coolContinentDeepMelt.maficVolcanicEdificeThicknessMeters[0U] == 1'500.0 &&
+            coolContinentDeepMelt.glacialErosionDepthMeters[0U] == 300.0,
+        "Cool continent with deep lower-crustal melt under an 80 km conductive lid preserves surficial sediments, "
+        "soils, evaporites, volcanic edifices, and glacial erosion");
+
     // Continuous Walderhaug lithification across the 773 K metamorphic recrystallization onset (772.5 K vs 773.5 K).
     auto belowOnset = baseColumns;
     belowOnset.coarseSiliciclasticMassKilograms[0U] = initialCoarseMass;
     belowOnset.sedimentLithificationFraction[0U] = 0.20;
+    belowOnset.surfaceTemperatureKelvin[0U] = 772.5;
     belowOnset.crustTemperatureKelvin[0U] = 772.5;
     auto aboveOnset = belowOnset;
+    aboveOnset.surfaceTemperatureKelvin[0U] = 773.5;
     aboveOnset.crustTemperatureKelvin[0U] = 773.5;
     const double twoHundredThousandYears = 2.0e5 * chronology::secondsPerJulianYear;
     columnErosion::evolveColumnSedimentDiagenesis(belowOnset, twoHundredThousandYears);

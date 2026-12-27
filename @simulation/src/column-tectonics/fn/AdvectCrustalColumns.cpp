@@ -103,7 +103,7 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(
             columns, ridgeRateFactor, subductionRateFactor, workspace.differentiationWorkspace, summary, workQueue,
             compactGeometry.get(), archeanCratonRateFactor, decompressionMeltRateFactor, surfaceResurfacingOut,
             workspace.cellEdgeSubductedBasaltMassKilograms, workspace.cellExtensionalDivergenceGate,
-            workspace.cellLateralDivergenceFraction);
+            workspace.cellLateralDivergenceFraction, elapsedSeconds);
 
         // Subsequent substeps only re-scan lithology fields present on earlier substeps plus volcanic edifices
         // (differentiation can emplace fresh mafic/felsic volcanic edifices, never soil/veg/evaporite/glacial).

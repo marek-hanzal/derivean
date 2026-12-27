@@ -5,6 +5,7 @@
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
@@ -50,7 +51,9 @@ BiosphereHabitabilitySummary sampleBiosphereHabitability(const planetColumns::Pl
                 const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
                 const double area = std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
                 const double surfaceTemperatureKelvin = columns.surfaceTemperatureKelvin[columnIndex];
-                const double liquidCrustFraction = std::clamp(columns.surfaceLiquidFraction[columnIndex], 0.0, 1.0);
+                const double liquidCrustFraction = planetColumns::computeSurfaceAccessibleCrustMeltFraction(
+                    surfaceTemperatureKelvin, columns.surfaceLiquidFraction[columnIndex],
+                    columns.lithosphereThicknessMeters[columnIndex]);
                 const double waterDepthMeters =
                     columns.waterMassKilograms[columnIndex] > 0.0
                         ? (columns.waterMassKilograms[columnIndex] /

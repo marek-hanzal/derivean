@@ -6,6 +6,7 @@
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
@@ -83,8 +84,9 @@ ColumnSeaIceEvaluationResult evaluateColumnSeaIce(planetColumns::PlanetColumns& 
                     // Dry subaerial column: preserve grounded continental ice sheets untouched.
                     continue;
                 }
-                const bool molten =
-                    columns.surfaceLiquidFraction[columnIndex] > planetColumns::crustMeltPercolationThreshold;
+                const bool molten = planetColumns::hasSurfaceAccessiblePercolatingMelt(
+                    columns.surfaceTemperatureKelvin[columnIndex], columns.surfaceLiquidFraction[columnIndex],
+                    columns.lithosphereThicknessMeters[columnIndex]);
                 const double localOceanHeatFlux = hasPerColumnOceanBasalHeatFlux
                                                       ? oceanBasalHeatFluxWattsPerSquareMeter[columnIndex]
                                                       : temperatePolarOceanHeatFluxWattsPerSquareMeter;

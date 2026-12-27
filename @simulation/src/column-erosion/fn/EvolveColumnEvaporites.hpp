@@ -5,6 +5,7 @@
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 
@@ -39,12 +40,13 @@ inline void evolveColumnEvaporiteForFluvialCell(planetColumns::PlanetColumns& co
         return;
     }
 
-    if (!isSubBoiling ||
-        columns.surfaceLiquidFraction[cellIndex] > magmaticLithologyResetLiquidFractionLowerThreshold) {
+    const double surfaceTemperature = columns.surfaceTemperatureKelvin[cellIndex];
+    const double surfaceAccessibleLiquidFraction = planetColumns::computeSurfaceAccessibleCrustMeltFraction(
+        surfaceTemperature, columns.surfaceLiquidFraction[cellIndex], columns.lithosphereThicknessMeters[cellIndex]);
+    if (!isSubBoiling || surfaceAccessibleLiquidFraction > magmaticLithologyResetLiquidFractionLowerThreshold) {
         return;
     }
 
-    const double surfaceTemperature = columns.surfaceTemperatureKelvin[cellIndex];
     const double unfrozenFactor = math::evaluateSmoothStep(
         fluvialFrozenRunoffLowerTemperatureKelvin, fluvialFrozenRunoffUpperTemperatureKelvin, surfaceTemperature);
     const double aridityIndex =

@@ -72,6 +72,7 @@ namespace derivean::simulation::columnTectonics::detail {
 
     const bool firstSubducts = (polarity > 0.0);
     const std::uint32_t subductingCell = firstSubducts ? first : second;
+    const std::uint32_t overridingCell = firstSubducts ? second : first;
     const double subductingFelsicMeters = columns.felsicThicknessMeters[subductingCell];
     const double oceanicGuard =
         1.0 - math::evaluateSmoothStep(subductableOceanicVeneerThicknessLimitMeters -
@@ -106,8 +107,22 @@ namespace derivean::simulation::columnTectonics::detail {
 
     packet.rawSubductedBasaltMassKilograms =
         subductedArea * columns.basaltThicknessMeters[subductingCell] * basaltDensity;
-    packet.rawSubductedVeneerFelsicMassKilograms =
+    // Partition incoming buoyant felsic trench veneer between deep horst-and-graben subduction-channel burial into the
+    // mantle and mechanical offscraping into an overriding continental accretionary prism (Hilde 1983; von Huene &
+    // Scholl 1991; Clift & Vannucchi 2004): intra-oceanic trenches without a continental backstop (overriding felsic
+    // <= 2.5 km, e.g. Mariana/Tonga) are non-accretionary so abyssal seafloor remains mafic basalt, whereas thick
+    // trench fill arriving at continental/arc margins (overriding felsic > 2.5..10 km) offscrapes onto the margin.
+    const double baseSubductableVeneerFelsicMass =
         subductedArea * subductingFelsicMeters * felsicDensity * oceanicGuard;
+    const double overridingBackstopWeight = math::evaluateSmoothStep(
+        subductableOceanicVeneerThicknessLimitMeters, 10'000.0, columns.felsicThicknessMeters[overridingCell]);
+    const double channelSubductionShare = subductingFelsicMeters > 0.0
+                                              ? (subductionChannelSedimentCapacityMeters /
+                                                 (subductingFelsicMeters + subductionChannelSedimentCapacityMeters))
+                                              : 1.0;
+    const double offscrapeFraction = overridingBackstopWeight * (1.0 - channelSubductionShare);
+    packet.rawSubductedVeneerFelsicMassKilograms = baseSubductableVeneerFelsicMass * (1.0 - offscrapeFraction);
+    packet.rawOffscrapedVeneerFelsicMassKilograms = baseSubductableVeneerFelsicMass * offscrapeFraction;
     packet.subductedAreaSquareMeters = subductedArea;
     packet.effectiveLateralSweptAreaSquareMeters = effectiveLateralSweptArea;
     packet.subductingEndSign = firstSubducts ? std::int8_t{1} : std::int8_t{-1};

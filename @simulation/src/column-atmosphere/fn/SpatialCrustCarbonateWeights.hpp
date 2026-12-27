@@ -5,6 +5,7 @@
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -50,7 +51,9 @@ struct CarbonateDepositionWeights {
     }
     const double waterMass = columns.waterMassKilograms[index];
     const double surfaceTemperature = columns.surfaceTemperatureKelvin[index];
-    if (!(waterMass > 0.0) || columns.surfaceLiquidFraction[index] > planetColumns::crustMeltPercolationThreshold ||
+    if (!(waterMass > 0.0) ||
+        planetColumns::hasSurfaceAccessiblePercolatingMelt(surfaceTemperature, columns.surfaceLiquidFraction[index],
+                                                           columns.lithosphereThicknessMeters[index]) ||
         surfaceTemperature >= waterCriticalPointTemperatureKelvin) {
         return CarbonateDepositionWeights{};
     }

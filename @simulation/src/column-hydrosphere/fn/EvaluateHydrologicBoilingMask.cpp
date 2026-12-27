@@ -1,4 +1,4 @@
-// Cohesive column boiling-mask and localized flash-vaporization pass (307 lines): evaluates pressure-dependent
+// Cohesive column boiling-mask and localized flash-vaporization pass (310 lines): evaluates pressure-dependent
 // IAPWS-95 boiling/sublimation mask and transfers local vaporization and stranded sea-ice fusion latent heat.
 #include "column-hydrosphere/fn/EvaluateHydrologicBoilingMask.hpp"
 
@@ -11,6 +11,7 @@
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
@@ -26,7 +27,9 @@ bool isColumnMoltenOrSupercritical(const planetColumns::PlanetColumns& columns, 
     if (!columns.parameters.enableAtmosphere) {
         return false;
     }
-    return columns.surfaceLiquidFraction[columnIndex] > planetColumns::crustMeltPercolationThreshold ||
+    return planetColumns::hasSurfaceAccessiblePercolatingMelt(columns.surfaceTemperatureKelvin[columnIndex],
+                                                              columns.surfaceLiquidFraction[columnIndex],
+                                                              columns.lithosphereThicknessMeters[columnIndex]) ||
            columns.surfaceTemperatureKelvin[columnIndex] >= columnAtmosphere::waterCriticalPointTemperatureKelvin;
 }
 

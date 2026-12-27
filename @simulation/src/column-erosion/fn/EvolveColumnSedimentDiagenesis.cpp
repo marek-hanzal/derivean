@@ -4,6 +4,8 @@
 #include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnGeotherm.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
@@ -82,35 +84,70 @@ void evolveColumnSedimentDiagenesis(planetColumns::PlanetColumns& columns, doubl
                     }
                 }
 
-                const double crustTemperature = columns.crustTemperatureKelvin[index];
-                const double liquidFraction = columns.surfaceLiquidFraction[index];
-                const double metamorphicIntensity =
-                    crustTemperature > metamorphicRecrystallizationLowerTemperatureKelvin
+                const double surfaceTemperatureKelvin = columns.surfaceTemperatureKelvin[index];
+                const double lithosphereThicknessMeters = columns.lithosphereThicknessMeters[index];
+                const double surfaceAccessibleLiquidFraction = planetColumns::computeSurfaceAccessibleCrustMeltFraction(
+                    surfaceTemperatureKelvin, columns.surfaceLiquidFraction[index], lithosphereThicknessMeters);
+                const double initialSedimentThicknessMeters =
+                    planetColumns::computeColumnSedimentThicknessMeters(columns, index, cellArea);
+                const auto lithosphereGeometry =
+                    planetColumns::computeColumnLithosphereGeometry(columns, static_cast<std::uint32_t>(index));
+                const double surfaceGeothermKelvinPerMeter = planetColumns::computeColumnSurfaceGeothermKelvinPerMeter(
+                    surfaceTemperatureKelvin, columns.mantleTemperatureKelvin[index],
+                    columns.felsicThicknessMeters[index], lithosphereGeometry.thermalLithosphereThicknessMeters);
+                // Upper-crustal sedimentary burial temperature along the 1D conductive geotherm (Walderhaug 1996):
+                // surficial soils, reefs, evaporites, and volcanic edifices experience surfaceTemperatureKelvin,
+                // whereas buried clastics experience mid-pile burial temperature rather than deep 40 km Moho heat.
+                const double upperCrustTemperatureCeilingKelvin =
+                    std::max(surfaceTemperatureKelvin, columns.mantleTemperatureKelvin[index]);
+                const double sedimentBurialTemperatureKelvin = std::min(
+                    upperCrustTemperatureCeilingKelvin,
+                    surfaceTemperatureKelvin + surfaceGeothermKelvinPerMeter * (0.5 * initialSedimentThicknessMeters));
+                const double surfaceMetamorphicIntensity =
+                    surfaceTemperatureKelvin > metamorphicRecrystallizationLowerTemperatureKelvin
                         ? math::evaluateSmoothStep(metamorphicRecrystallizationLowerTemperatureKelvin,
-                                                   metamorphicRecrystallizationUpperTemperatureKelvin, crustTemperature)
+                                                   metamorphicRecrystallizationUpperTemperatureKelvin,
+                                                   surfaceTemperatureKelvin)
+                        : 0.0;
+                const double burialMetamorphicIntensity =
+                    sedimentBurialTemperatureKelvin > metamorphicRecrystallizationLowerTemperatureKelvin
+                        ? math::evaluateSmoothStep(metamorphicRecrystallizationLowerTemperatureKelvin,
+                                                   metamorphicRecrystallizationUpperTemperatureKelvin,
+                                                   sedimentBurialTemperatureKelvin)
                         : 0.0;
                 const double magmaticIntensity =
-                    liquidFraction > magmaticLithologyResetLiquidFractionLowerThreshold
+                    surfaceAccessibleLiquidFraction > magmaticLithologyResetLiquidFractionLowerThreshold
                         ? math::evaluateSmoothStep(magmaticLithologyResetLiquidFractionLowerThreshold,
-                                                   magmaticLithologyResetLiquidFractionUpperThreshold, liquidFraction)
+                                                   magmaticLithologyResetLiquidFractionUpperThreshold,
+                                                   surfaceAccessibleLiquidFraction)
                         : 0.0;
-                const double resetRatePerSecond =
-                    (metamorphicIntensity / metamorphicRecrystallizationTimescaleSeconds) +
+                const double surfaceResetRatePerSecond =
+                    (surfaceMetamorphicIntensity / metamorphicRecrystallizationTimescaleSeconds) +
                     (magmaticIntensity / magmaticLithologyResetTimescaleSeconds);
-                if (resetRatePerSecond > 0.0) {
-                    const double retention = std::exp(-std::min(resetRatePerSecond * durationSeconds, 80.0));
-                    auto attenuateAndSnap = [retention](double& field) noexcept {
+                const double burialResetRatePerSecond =
+                    (burialMetamorphicIntensity / metamorphicRecrystallizationTimescaleSeconds) +
+                    (magmaticIntensity / magmaticLithologyResetTimescaleSeconds);
+                if (surfaceResetRatePerSecond > 0.0 || burialResetRatePerSecond > 0.0) {
+                    auto attenuateAndSnap = [](double& field, double retention) noexcept {
                         const double updated = field * retention;
                         field = updated > 1.0e-12 ? updated : 0.0;
                     };
-                    attenuateAndSnap(columns.coarseSiliciclasticMassKilograms[index]);
-                    attenuateAndSnap(columns.fineSiliciclasticMassKilograms[index]);
-                    attenuateAndSnap(columns.soilRegolithMassKilograms[index]);
-                    attenuateAndSnap(columns.biogenicCarbonateCarbonDioxideMassKilograms[index]);
-                    attenuateAndSnap(columns.evaporiteThicknessMeters[index]);
-                    attenuateAndSnap(columns.maficVolcanicEdificeThicknessMeters[index]);
-                    attenuateAndSnap(columns.felsicVolcanicEdificeThicknessMeters[index]);
-                    attenuateAndSnap(columns.glacialErosionDepthMeters[index]);
+                    if (burialResetRatePerSecond > 0.0) {
+                        const double burialRetention =
+                            std::exp(-std::min(burialResetRatePerSecond * durationSeconds, 80.0));
+                        attenuateAndSnap(columns.coarseSiliciclasticMassKilograms[index], burialRetention);
+                        attenuateAndSnap(columns.fineSiliciclasticMassKilograms[index], burialRetention);
+                    }
+                    if (surfaceResetRatePerSecond > 0.0) {
+                        const double surfaceRetention =
+                            std::exp(-std::min(surfaceResetRatePerSecond * durationSeconds, 80.0));
+                        attenuateAndSnap(columns.soilRegolithMassKilograms[index], surfaceRetention);
+                        attenuateAndSnap(columns.biogenicCarbonateCarbonDioxideMassKilograms[index], surfaceRetention);
+                        attenuateAndSnap(columns.evaporiteThicknessMeters[index], surfaceRetention);
+                        attenuateAndSnap(columns.maficVolcanicEdificeThicknessMeters[index], surfaceRetention);
+                        attenuateAndSnap(columns.felsicVolcanicEdificeThicknessMeters[index], surfaceRetention);
+                        attenuateAndSnap(columns.glacialErosionDepthMeters[index], surfaceRetention);
+                    }
                     planetColumns::clampColumnRockCycleBounds(columns, index);
                 }
 
@@ -122,7 +159,7 @@ void evolveColumnSedimentDiagenesis(planetColumns::PlanetColumns& columns, doubl
                 }
                 const double burialAcceleration = 1.0 + sedimentThicknessMeters / diagenesisBurialDepthScaleMeters;
                 const double thermalExponent =
-                    std::clamp(std::max(0.0, crustTemperature - diagenesisReferenceTemperatureKelvin) /
+                    std::clamp(std::max(0.0, sedimentBurialTemperatureKelvin - diagenesisReferenceTemperatureKelvin) /
                                    diagenesisThermalAccelerationScaleKelvin,
                                0.0, 6.0);
                 const double thermalAcceleration = std::exp(thermalExponent);

@@ -87,7 +87,10 @@ crustalImpacts::LocalImpactTargetProperties sampleColumnImpactTargetProperties(
     target.structuralLiquidusTemperatureKelvin = phase.liquidusTemperatureKelvin;
     target.targetSpecificHeatJoulesPerKilogramKelvin = phase.specificHeatJoulesPerKilogramKelvin;
     target.targetLatentHeatJoulesPerKilogram = phase.latentHeatJoulesPerKilogram;
-    target.surfaceFluidMobilityFactor = rheology::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[cellIndex]);
+    const double surfaceAccessibleLiquidFraction = planetColumns::computeSurfaceAccessibleCrustMeltFraction(
+        columns.surfaceTemperatureKelvin[cellIndex], columns.surfaceLiquidFraction[cellIndex],
+        columns.lithosphereThicknessMeters[cellIndex]);
+    target.surfaceFluidMobilityFactor = rheology::smoothMeltMobilityFactor(surfaceAccessibleLiquidFraction);
     target.lithosphereThicknessMeters = columns.lithosphereThicknessMeters[cellIndex];
     target.localPlasticDamage =
         cellIndex < columns.brittleDamage.size() ? std::clamp(columns.brittleDamage[cellIndex], 0.0, 1.0) : 0.0;

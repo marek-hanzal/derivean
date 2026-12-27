@@ -1,5 +1,5 @@
 // Cohesive Bird (1991) ductile lower-crustal Poiseuille diffusivity, continental confinement, and parabolic CFL rate
-// evaluator using the shared Karato & Wu (1993) / Gleason & Tullis (1995) solid creep law (288 lines).
+// evaluator using the shared Karato & Wu (1993) / Gleason & Tullis (1995) solid creep law (293 lines).
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
@@ -23,11 +23,14 @@ namespace {
     return clamped * clamped * (3.0 - 2.0 * clamped);
 }
 
-// Smooth C^1 shelf-onset ramp over [500 m, 1500 m] replaces the hard > 500 m receiver cutoff while keeping thin
-// <= 500 m pelagic ocean veneers at exact 0.0 leakage.
+// Smooth C^1 continental-margin channel onset over [4 km, 8 km] stretched continental margin thickness (Bird 1991;
+// Clark & Royden 2000; Christensen & Mooney 1995; Gleason & Tullis 1995): cold oceanic basalt and <= 4 km marine
+// sediment veneers sit above the quartz brittle-ductile transition and receive exact 0.0 ductile lower-crustal ooze.
 [[nodiscard]] double computeReceiverContinentalConfinement(double receiverFelsicMeters,
                                                            double enclosureWeight) noexcept {
-    const double shelfOnsetRamp = evaluateSpreadingSmoothStep((receiverFelsicMeters - 500.0) / 1000.0);
+    const double shelfOnsetRamp =
+        evaluateSpreadingSmoothStep((receiverFelsicMeters - lowerCrustContinentalMarginOnsetThicknessMeters) /
+                                    lowerCrustContinentalMarginTransitionWidthMeters);
     const double confinementRatio =
         receiverFelsicMeters / (receiverFelsicMeters + lowerCrustContinentalConfinementScaleMeters);
     const double openShelfConfinement = shelfOnsetRamp * confinementRatio * confinementRatio;
@@ -138,7 +141,9 @@ double computeColumnContinentalEnclosureWeight(const planetColumns::PlanetColumn
         return 0.0;
     }
     const double felsicThickness = columns.felsicThicknessMeters[columnIndex];
-    const double shelfOnsetRamp = evaluateSpreadingSmoothStep((felsicThickness - 500.0) / 1000.0);
+    const double shelfOnsetRamp =
+        evaluateSpreadingSmoothStep((felsicThickness - lowerCrustContinentalMarginOnsetThicknessMeters) /
+                                    lowerCrustContinentalMarginTransitionWidthMeters);
     const double confinementRatio = felsicThickness / (felsicThickness + lowerCrustContinentalConfinementScaleMeters);
     if (shelfOnsetRamp * confinementRatio * confinementRatio >= trappedBasinConfinementFloor) {
         return 0.0;

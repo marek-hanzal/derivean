@@ -29,18 +29,28 @@ inline constexpr double silicateMantleMeltingLatentHeatJoulesPerKilogram = 4.0e5
 //   - intactInteriorCrustRecyclingMobility = 0.0 eliminates spontaneous basalt disappearance inside immobile plate
 //     interiors; oceanic basalt recycles physically at convergent subduction edges or deep eclogitic roots.
 //   - subductableOceanicVeneerThicknessLimitMeters = 2.5 km guards continental felsic crust from slab-load subduction.
-//   - eclogiteDelaminationPressureThresholdPascals = 1.50 GPa (within 1.2-1.5 GPa) scales eclogitization depth
-//     inversely with planetary gravity z_ecl = P_ecl / (rho * g).
+//   - eclogiteDelaminationPressureThresholdPascals = 1.80 GPa (Ito & Kennedy 1971 plagioclase-out dense eclogite
+//     crossover) scales eclogitization depth inversely with planetary gravity z_ecl = P_ecl/(rho*g).
 inline constexpr double subductionRecyclingBasaltThresholdMeters = 9'000.0;
 inline constexpr double lowerCrustEclogiteAnatexisBasaltThresholdMeters = 11'000.0;
 inline constexpr double subductableOceanicVeneerThicknessLimitMeters = 2'500.0;
 inline constexpr double subductableOceanicVeneerTransitionWidthMeters = 1'000.0;
-inline constexpr double eclogiteDelaminationPressureThresholdPascals = 1.50e9;
-inline constexpr double eclogiteDelaminationPressureRampPascals = 0.25e9;
+// Downgoing oceanic horst-and-graben subduction-channel sediment capacity (~500 m; Hilde 1983; von Huene & Scholl
+// 1991; Clift & Vannucchi 2004): thin pelagic ooze (<= 500 m) is predominantly carried into the mantle, whereas thick
+// (> 1 km) trench turbidite aprons and immature island arcs are predominantly offscraped onto the overriding margin.
+inline constexpr double subductionChannelSedimentCapacityMeters = 500.0;
+// Gabbro -> garnet-granulite -> dense eclogite density crossover (Ito & Kennedy 1971, AGU Monogr. 14:303-314; Jull &
+// Kelemen 2001, JGR 106(B4):6423-6446): mafic lower crust crosses mantle peridotite density at the plagioclase-out
+// eclogite boundary (~1.80-1.95 GPa, ~60-65 km crustal depth on Earth, matching docs/credits.md 1.85 GPa at 1,000 K)
+// and requires Moho temperatures above the cold cratonic shield floor (> 673-773 K) for Rayleigh-Taylor convective
+// instability on geological timescales, keeping 35-53 km Archean cratons stable.
+inline constexpr double eclogiteDelaminationPressureThresholdPascals = 1.80e9;
+inline constexpr double eclogiteDelaminationPressureRampPascals = 0.15e9;
+inline constexpr double eclogiteDelaminationMinimumMohoTemperatureKelvin = 673.15;
+inline constexpr double eclogiteDelaminationFullMohoTemperatureKelvin = 773.15;
 inline constexpr double eclogiteDelaminationNonlinearExcessScaleMeters = 15'000.0;
 inline constexpr double minimumDelaminatedSubMohoLidMeters = 5'000.0;
 inline constexpr double subductionRecyclingTimescaleSeconds = 4.0e6 * chronology::secondsPerJulianYear;
-inline constexpr double subductionArcFelsicConversionFraction = 0.095;
 inline constexpr double primaryArcMeltToFelsicEfficiency = 0.75;
 inline constexpr double maximumSubductionArcFelsicConversionFraction = 0.12;
 inline constexpr double subductionWedgeMeltingPressurePascals = 2.5e9;
@@ -74,17 +84,19 @@ inline constexpr double decompressionMeltAmbientScatterBandKelvin = 25.0;
 
 // Physical Archean tonalite-trondhjemite-granodiorite (TTG) differentiation by partial melting of thickened hydrated
 // basaltic oceanic plateaus / volcanic roots (Moyen & Martin 2012, Lithos 148:312-336; Rapp & Watson 1995, J. Petrol.
-// 36:891-931; Bedard 2006, EPSL 241:89-105): draws mass strictly from thickened basalt (30% TTG felsic + 70% dense
-// garnet-amphibolite/eclogitic restite returning to mantle), never directly from mantle peridotite or static fabric.
+// 36:891-931; Bedard 2006, GCA 70(5):1188-1214; Dhuime et al. 2012, Science 335:1334-1336): draws mass strictly from
+// thickened basalt (30% TTG felsic + 70% dense garnet-amphibolite/eclogitic restite returning to mantle), localized to
+// buoyant Archean mantle plumes (+25..50 K; Farnetani 1997; Dalton et al. 2014) or deep garnet-amphibolite sagduction
+// roots (0.80-1.15 GPa, Rapp & Watson 1995 8 kbar onset to Moyen & Martin 2012 medium-pressure TTG field).
 inline constexpr double archeanTtgMinimumMantleTemperatureKelvin = 1810.0;
 inline constexpr double archeanTtgTemperatureRampKelvin = 50.0;
 inline constexpr double archeanTtgPlumeExcessThresholdKelvin = 25.0;
-inline constexpr double archeanTtgPlumeExcessRampKelvin = 30.0;
-inline constexpr double archeanTtgMinimumBasaltThicknessMeters = 10'000.0;
+inline constexpr double archeanTtgPlumeExcessRampKelvin = 25.0;
+inline constexpr double archeanTtgMinimumBasaltThicknessMeters = 12'000.0;
 inline constexpr double archeanTtgFullBasaltThicknessMeters = 18'000.0;
-inline constexpr double archeanTtgMinimumMohoPressurePascals = 0.36e9;
+inline constexpr double archeanTtgMinimumMohoPressurePascals = 0.40e9;
 inline constexpr double archeanTtgFullMohoPressurePascals = 0.80e9;
-inline constexpr double archeanTtgDeepRootMinimumPressurePascals = 0.85e9;
+inline constexpr double archeanTtgDeepRootMinimumPressurePascals = 0.80e9;
 inline constexpr double archeanTtgDeepRootFullPressurePascals = 1.15e9;
 inline constexpr double archeanTtgTargetThicknessMeters = 18'000.0;
 inline constexpr double archeanTtgDifferentiationTimescaleSeconds = 180.0e6 * chronology::secondsPerJulianYear;

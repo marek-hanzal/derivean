@@ -52,7 +52,7 @@ void refreshCachedMagmaOceanLateralHeatFlux(const planetColumns::PlanetColumns& 
 [[nodiscard]] const columnClimate::LateralClimateThermalForcing* refreshCachedLateralClimateForcing(
     const planetColumns::PlanetColumns& columns, ThermalEvolutionContext& context,
     double solarConstantWattsPerSquareMeter, double substepGreenhouseBlanketing, double substepInfraredOpticalDepth,
-    double substepAtmosphericShortwaveAlbedo, double substepGlobalEffectiveBondAlbedo,
+    double substepAtmosphericShortwaveAlbedo, double substepGlobalEffectiveBondAlbedo, double substepDurationSeconds,
     std::span<const double> latitudeFactors, std::span<const double> terrestrialSnowCoverFraction,
     bool hasPrecomputedSurfaceScan, core::WorkQueue* workQueue);
 

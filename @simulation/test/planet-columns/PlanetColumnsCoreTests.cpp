@@ -1,4 +1,4 @@
-// Unified planet-columns physics and conservation core regression suite (3,829 lines): verifies enthalpy, radiative
+// Unified planet-columns physics and conservation core regression suite (3,863 lines): verifies enthalpy, radiative
 // equilibrium, Airy+Pratt isostasy, GPE stiffness derivatives, mantle convection, viscoelastic flexure, visco-plastic
 // plate tectonics, nonlinear Zener damage, exact Bernoulli RT delamination, 1T == 4T bitwise parity, and secular
 // cooling.
@@ -3515,9 +3515,11 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                                   1.0e-12 * beforeCeiling.totalInternalEnergyJoules, "J");
         }
 
-        // Trapped intra-continental ocean basins, bays, fjords, and nascent rifts (trappedBasinConfinementFloor == 0):
-        // hot 55 km surrounding orogens must leak exact 0.0 felsic crust into 0 m / 400 m enclosed ocean pockets,
-        // bays, and fjords, while spreading conservatively onto genuine continental shelves (> 500 m, e.g. 1,500 m).
+        // Trapped intra-continental ocean basins, bays, fjords, and thin turbidite aprons (trappedBasinConfinementFloor
+        // == 0, Bird 1991 / Clark & Royden 2000 / Christensen & Mooney 1995 continental-margin onset at 4 km): hot 55
+        // km surrounding orogens must leak exact 0.0 felsic crust into 0 m / 400 m / 2,000 m enclosed ocean pockets and
+        // turbidite aprons, while spreading conservatively onto genuine stretched continental shelves (> 4 km, e.g. 18
+        // km).
         auto runPocketSpreading = [&](double centerFelsicMeters, std::uint8_t openNeighborSlots) {
             auto pocketColumns = planetEvolution::initializePlanetColumns(uniformParameters);
             const auto& grid = *pocketColumns->grid;
@@ -3579,18 +3581,18 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
 
         const auto [pocketZeroDelta, pocketMassSum, pocketEnergySum, openOceanLeak] = runPocketSpreading(0.0, 0U);
         const auto [pocketOneOpenDelta, oneOpenMassSum, oneOpenEnergySum, oneOpenLeak] = runPocketSpreading(0.0, 1U);
-        const auto [pocketFourHundredDelta, massSumFourHundred, energySumFourHundred, leakFourHundred] =
-            runPocketSpreading(400.0, 0U);
-        const auto [continentalShelfDelta, shelfMassSum, shelfEnergySum, shelfLeak] = runPocketSpreading(1'500.0, 0U);
+        const auto [pocketTurbiditeDelta, massSumTurbidite, energySumTurbidite, leakTurbidite] =
+            runPocketSpreading(2'000.0, 0U);
+        const auto [continentalShelfDelta, shelfMassSum, shelfEnergySum, shelfLeak] = runPocketSpreading(18'000.0, 0U);
         const auto [coastalFjordTwoOpenDelta, fjordMassSum, fjordEnergySum, fjordLeak] = runPocketSpreading(0.0, 2U);
         requireSimulationCondition(
             failures,
             columnTectonics::trappedBasinConfinementFloor == 0.0 && pocketZeroDelta == 0.0 &&
-                pocketOneOpenDelta == 0.0 && pocketFourHundredDelta == 0.0 && coastalFjordTwoOpenDelta == 0.0 &&
-                openOceanLeak == 0.0 && oneOpenLeak == 0.0 && leakFourHundred == 0.0 && fjordLeak == 0.0 &&
+                pocketOneOpenDelta == 0.0 && pocketTurbiditeDelta == 0.0 && coastalFjordTwoOpenDelta == 0.0 &&
+                openOceanLeak == 0.0 && oneOpenLeak == 0.0 && leakTurbidite == 0.0 && fjordLeak == 0.0 &&
                 continentalShelfDelta > 0.0 && shelfLeak == 0.0,
-            "SpreadLowerCrust leaks exact 0.0 felsic crust into trapped ocean basins, bays, fjords, and nascent "
-            "rifts while spreading conservatively onto genuine continental shelves");
+            "SpreadLowerCrust leaks exact 0.0 felsic crust into trapped ocean basins, turbidite aprons, bays, fjords, "
+            "and nascent rifts while spreading conservatively onto genuine stretched continental shelves");
         requireSimulationNear(failures, "Continental shelf spreading exact zero net felsic mass delta", shelfMassSum,
                               0.0, 1.0e-12 * std::max(continentalShelfDelta, 1.0), "kg");
         requireSimulationNear(failures, "Continental shelf spreading exact zero net energy delta", shelfEnergySum, 0.0,
@@ -3599,8 +3601,8 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         (void)pocketEnergySum;
         (void)oneOpenMassSum;
         (void)oneOpenEnergySum;
-        (void)massSumFourHundred;
-        (void)energySumFourHundred;
+        (void)massSumTurbidite;
+        (void)energySumTurbidite;
         (void)fjordMassSum;
         (void)fjordEnergySum;
 

@@ -19,6 +19,7 @@ struct LateralClimateHeatTransportInputs {
     std::span<const double> latitudeInsolationFactors{};
     std::span<const double> precomputedTerrestrialSnowCoverFraction{};
     const LateralClimateSurfaceScan* precomputedSurfaceScan = nullptr;
+    double thermalSubstepDurationSeconds = 0.0;
     bool atmosphereActive = false;
 };
 

@@ -4,6 +4,7 @@
 #include "column-impacts/fn/ColumnImpactExcavationInternal.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "rheology/fn/MeltMobility.hpp"
 
 #include <algorithm>
@@ -66,10 +67,13 @@ void refreshColumnThermalStateAfterImpact(planetColumns::PlanetColumns& columns,
                 currentSkin + meltMobility * std::max(0.0, columns.crustTemperatureKelvin[cellIndex] - currentSkin);
             columns.surfaceTemperatureKelvin[cellIndex] = std::max(currentSkin, targetSkin);
         }
+        const double surfaceAccessibleMeltFraction = planetColumns::computeSurfaceAccessibleCrustMeltFraction(
+            columns.surfaceTemperatureKelvin[cellIndex], columns.surfaceLiquidFraction[cellIndex],
+            columns.lithosphereThicknessMeters[cellIndex]);
         if (columns.surfaceTemperatureKelvin[cellIndex] > columnBiosphere::terrestrialSterilizationTemperatureKelvin ||
-            columns.surfaceLiquidFraction[cellIndex] > columnBiosphere::moltenCrustCutoffLiquidFraction) {
+            surfaceAccessibleMeltFraction > columnBiosphere::moltenCrustCutoffLiquidFraction) {
             columns.soilRegolithMassKilograms[cellIndex] = 0.0;
-            if (columns.surfaceLiquidFraction[cellIndex] > columnBiosphere::moltenCrustCutoffLiquidFraction) {
+            if (surfaceAccessibleMeltFraction > columnBiosphere::moltenCrustCutoffLiquidFraction) {
                 columns.biogenicCarbonateCarbonDioxideMassKilograms[cellIndex] = 0.0;
             }
             static_cast<void>(detail::oxidizeOrBuryColumnDestroyedVegetationCarbon(columns, cellIndex, true));

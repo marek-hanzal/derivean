@@ -6,6 +6,7 @@
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
@@ -41,7 +42,9 @@ struct LocalFusionChunkTotals {
         return {.energyIntoColumnJoules = 0.0, .postSurfaceTemperatureKelvin = initialTemperature};
     }
 
-    const bool molten = columns.surfaceLiquidFraction[columnIndex] > planetColumns::crustMeltPercolationThreshold;
+    const bool molten = planetColumns::hasSurfaceAccessiblePercolatingMelt(
+        initialTemperature, columns.surfaceLiquidFraction[columnIndex],
+        columns.lithosphereThicknessMeters[columnIndex]);
     const double priorIceMass = std::clamp(columns.surfaceIceMassKilograms[columnIndex], 0.0, waterMass);
     const double priorIceFraction = columns.surfaceIceFraction[columnIndex];
     const double basalHeatFlux = columns.basalHeatFluxWattsPerSquareMeter[columnIndex];

@@ -1,4 +1,4 @@
-// Cohesive quantitative verification suite for subduction, orogeny, foreland flexure, and magmatism (1425 lines).
+// Cohesive quantitative verification suite for subduction, orogeny, foreland flexure, and magmatism (1,578 lines).
 #include "SimulationTestSupport.hpp"
 #include "chronology/constant/JulianTime.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
@@ -1407,6 +1407,158 @@ void checkDeAliasedSeedSpectrumArcheanBasaltTtgAndDeterminism(int& failures) {
     }
 }
 
+void checkArcheanRidgeProtectionTrenchOffscrapingAndCratonKeelStability(int& failures) {
+    planetColumns::PlanetParameters parameters{};
+    parameters.subdivisionLevel = 3U;
+    parameters.seed = 0U;
+    parameters.mixingAmplitude = 0.0;
+    parameters.enableAtmosphere = true;
+
+    // 1. Positively buoyant hot Archean damaged 20 km spreading ridge (slabLoad == 0) emits exact 0.0 kg fake arc
+    //    felsic and retains equilibrium Archean MORB thickness rather than self-recycling in an infinite loop.
+    {
+        auto columns = planetEvolution::initializePlanetColumns(parameters);
+        requireSimulationCondition(failures, columns.has_value(), "Archean ridge protection fixture initializes");
+        if (columns) {
+            const auto& grid = *columns->grid;
+            for (std::uint32_t cellIndex = 0U; cellIndex < columns->columnCount(); ++cellIndex) {
+                configureThermalColumnState(*columns, cellIndex, 300.0, 1850.0, 620.0, 28'000.0, 20'000.0, 0.0, 0.0);
+                columns->waterMassKilograms[cellIndex] = 3'000.0 *
+                                                         planetColumns::referenceWaterDensityKilogramsPerCubicMeter *
+                                                         grid.cellAreasSquareMeters[cellIndex];
+                columns->brittleDamage[cellIndex] = 0.90;
+                columns->slabPullLoadKilogramsPerSquareMeter[cellIndex] = 0.0;
+            }
+            const double initialBasaltMass = columns->basaltMassKilograms[0U];
+            const double stepDuration = 1.0e6 * chronology::secondsPerJulianYear;
+            const double ridgeRateFactor =
+                1.0 - std::exp(-stepDuration / columnTectonics::ridgeDecompressionEmplacementTimescaleSeconds);
+            const double subductionRateFactor =
+                1.0 - std::exp(-stepDuration / columnTectonics::subductionRecyclingTimescaleSeconds);
+            columnTectonics::CrustalDifferentiationWorkspace workspace{};
+            columnTectonics::ColumnTectonicsStepSummary summary{};
+            columnTectonics::differentiateCrustalColumnsSubstep(*columns, ridgeRateFactor, subductionRateFactor,
+                                                                workspace, summary, nullptr, nullptr, 0.0, 0.0, nullptr,
+                                                                {}, {}, {}, 5.0e8 * chronology::secondsPerJulianYear);
+            requireSimulationCondition(
+                failures,
+                summary.arcFelsicProducedKilograms == 0.0 && columns->felsicMassKilograms[0U] == 0.0 &&
+                    columns->basaltMassKilograms[0U] >= initialBasaltMass * 0.999,
+                "Buoyant Archean damaged 20 km ridge (slabLoad == 0) emits exact 0.0 kg fake arc felsic and retains "
+                "equilibrium MORB");
+        }
+    }
+
+    // 2. Continental-backstop trench sediment offscraping (Hilde 1983; von Huene & Scholl 1991; Clift & Vannucchi
+    //    2004): thick >500 m trench veneer offscrapes conservatively onto a continental backstop while an
+    //    intra-oceanic overriding plate (felsic == 0) subducts the veneer without continental accretion.
+    {
+        auto runOffscrapingCase = [&](bool continentalBackstop) {
+            auto columns = planetEvolution::initializePlanetColumns(parameters);
+            const auto& grid = *columns->grid;
+            const std::uint32_t cellCount = columns->columnCount();
+            const std::size_t edgeCount = columns->edgeCount();
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const bool isOverriding = grid.cellDirections[cellIndex].coordinateX >= 0.0;
+                configureThermalColumnState(*columns, cellIndex, 280.0, 1600.0, 520.0,
+                                            isOverriding ? 60'000.0 : 120'000.0, 7'000.0,
+                                            isOverriding ? (continentalBackstop ? 35'000.0 : 0.0) : 2'000.0,
+                                            isOverriding && continentalBackstop ? 20'000.0 : 0.0);
+                columns->brittleDamage[cellIndex] = 0.85;
+            }
+            planetColumns::computeColumnIsostasy(*columns);
+            std::vector<double> edgeNormalVelocity(edgeCount, 0.0);
+            std::vector<double> edgeConvergence(edgeCount, 0.0);
+            std::vector<double> edgeYield(edgeCount, 0.0);
+            const double convergentSpeed = 0.04 / chronology::secondsPerJulianYear;
+            for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+                const auto& edge = grid.edges[edgeIndex];
+                const bool firstOverriding = grid.cellDirections[edge.firstCellIndex].coordinateX >= 0.0;
+                const bool secondOverriding = grid.cellDirections[edge.secondCellIndex].coordinateX >= 0.0;
+                if (firstOverriding == secondOverriding) {
+                    continue;
+                }
+                edgeNormalVelocity[edgeIndex] = firstOverriding ? (-0.5 * convergentSpeed) : (0.5 * convergentSpeed);
+                edgeConvergence[edgeIndex] = convergentSpeed;
+                edgeYield[edgeIndex] = 0.85;
+            }
+            double overridingFelsicBefore = 0.0;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                if (grid.cellDirections[cellIndex].coordinateX >= 0.0) {
+                    overridingFelsicBefore += columns->felsicMassKilograms[cellIndex];
+                }
+            }
+            const auto balanceBefore = planetColumns::computePlanetColumnBalance(*columns);
+            columnTectonics::ColumnTectonicsStepSummary summary{};
+            columnTectonics::advectAndDifferentiateCrustalColumns(
+                *columns, edgeNormalVelocity, 2.0e6 * chronology::secondsPerJulianYear, 4U, summary, nullptr, {},
+                nullptr, chronology::planetGenerationEnd.epochSeconds, edgeConvergence, edgeYield);
+            const auto balanceAfter = planetColumns::computePlanetColumnBalance(*columns);
+            double overridingFelsicAfter = 0.0;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                if (grid.cellDirections[cellIndex].coordinateX >= 0.0) {
+                    overridingFelsicAfter += columns->felsicMassKilograms[cellIndex];
+                }
+            }
+            struct OffscrapingOutcome {
+                double overridingFelsicGainKilograms = 0.0;
+                double relativeMassDrift = 0.0;
+                double relativeEnergyDrift = 0.0;
+            };
+            return OffscrapingOutcome{
+                .overridingFelsicGainKilograms = overridingFelsicAfter - overridingFelsicBefore,
+                .relativeMassDrift = std::abs(balanceAfter.totalMassKilograms - balanceBefore.totalMassKilograms) /
+                                     std::max(balanceBefore.totalMassKilograms, 1.0),
+                .relativeEnergyDrift =
+                    std::abs(balanceAfter.totalInternalEnergyJoules - balanceBefore.totalInternalEnergyJoules) /
+                    std::max(std::abs(balanceBefore.totalInternalEnergyJoules), 1.0),
+            };
+        };
+        const auto continentalOutcome = runOffscrapingCase(true);
+        const auto intraOceanicOutcome = runOffscrapingCase(false);
+        requireSimulationCondition(
+            failures,
+            continentalOutcome.overridingFelsicGainKilograms > 1.0e17 &&
+                continentalOutcome.overridingFelsicGainKilograms >
+                    2.0 * std::max(intraOceanicOutcome.overridingFelsicGainKilograms, 0.0) &&
+                continentalOutcome.relativeMassDrift < 1.0e-13 && continentalOutcome.relativeEnergyDrift < 1.0e-13 &&
+                intraOceanicOutcome.relativeMassDrift < 1.0e-13 && intraOceanicOutcome.relativeEnergyDrift < 1.0e-13,
+            "Continental-backstop trenches offscrape thick >500 m sediment veneers conservatively (< 1e-13 drift) "
+            "while intra-oceanic trenches remain predominantly non-accretionary");
+    }
+
+    // 3. Archean cratonic shield (48 km total crust, P_Moho < 1.80 GPa) retains 100% of its 90 km cratonic keel, and
+    //    bottom-up delamination of fertile lower lithosphere on a 70 km orogen preserves an upper 25 km depleted keel
+    //    whenever post-delamination H_L remains deeper than H_c + H_keel.
+    {
+        auto columns = planetEvolution::initializePlanetColumns(parameters);
+        if (columns) {
+            for (std::uint32_t cellIndex = 0U; cellIndex < columns->columnCount(); ++cellIndex) {
+                configureThermalColumnState(*columns, cellIndex, 275.0, 1600.0, 560.0, 90'000.0, 7'000.0, 0.0, 0.0);
+            }
+            configureThermalColumnState(*columns, 0U, 275.0, 1600.0, 560.0, 160'000.0, 6'000.0, 42'000.0, 90'000.0);
+            configureThermalColumnState(*columns, 1U, 275.0, 1600.0, 620.0, 200'000.0, 8'000.0, 62'000.0, 15'000.0);
+            columnTectonics::CrustalDifferentiationWorkspace workspace{};
+            columnTectonics::ColumnTectonicsStepSummary summary{};
+            const double rateFactor = 1.0 - std::exp(-(1.0e6 * chronology::secondsPerJulianYear) /
+                                                     columnTectonics::subductionRecyclingTimescaleSeconds);
+            columnTectonics::differentiateCrustalColumnsSubstep(*columns, 0.0, rateFactor, workspace, summary, nullptr,
+                                                                nullptr, 0.0, 0.0);
+            const double postDelaminationSubMohoLidMeters =
+                columns->lithosphereThicknessMeters[1U] -
+                (columns->felsicThicknessMeters[1U] + columns->basaltThicknessMeters[1U]);
+            requireSimulationCondition(
+                failures,
+                columns->cratonicKeelThicknessMeters[0U] == 90'000.0 &&
+                    columns->lithosphereThicknessMeters[0U] == 160'000.0 &&
+                    columns->lithosphereThicknessMeters[1U] < 190'000.0 &&
+                    postDelaminationSubMohoLidMeters > 15'000.0 && columns->cratonicKeelThicknessMeters[1U] == 15'000.0,
+                "48 km Archean craton retains 100% of its 90 km keel below 1.80 GPa and bottom-up fertile-lid "
+                "delamination preserves an overlying 15 km depleted keel intact");
+        }
+    }
+}
+
 } // namespace
 
 int runColumnSubductionOrogenyCoreTests() {
@@ -1419,6 +1571,7 @@ int runColumnSubductionOrogenyCoreTests() {
     checkMantleMeltingLatentHeatMorbRiftRetentionAndOxicFlora(failures);
     checkSubcycleWaterLoadedElevationConsistency(failures);
     checkDeAliasedSeedSpectrumArcheanBasaltTtgAndDeterminism(failures);
+    checkArcheanRidgeProtectionTrenchOffscrapingAndCratonKeelStability(failures);
     return failures;
 }
 

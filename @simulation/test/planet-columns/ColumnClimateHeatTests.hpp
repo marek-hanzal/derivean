@@ -1,6 +1,6 @@
 // Cohesive Milestone 3B2 coupled 2D lateral heat transport, exact energy conservation, maritime/boundary-current
-// contrast, elevation lapse cooling, Mars/Venus pressure scaling, terrestrial snow albedo, and polar sea-ice coupling
-// test suite (889 lines).
+// contrast, elevation lapse cooling, Mars/Venus pressure scaling, terrestrial snow albedo, thin-crust geothermal
+// regularization, and polar sea-ice coupling test suite (964 lines).
 #pragma once
 
 #include "SimulationTestSupport.hpp"
@@ -10,6 +10,7 @@
 #include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-climate/constant/ColumnClimateConstants.hpp"
+#include "column-climate/fn/EffectiveClimateGeothermalCoupling.hpp"
 #include "column-climate/fn/EvaluateLateralClimateHeatTransport.hpp"
 #include "column-climate/fn/EvaluatePlanetaryOceanCirculation.hpp"
 #include "column-climate/fn/EvaluateTwoDimensionalSurfaceWind.hpp"
@@ -881,10 +882,83 @@ inline void checkCoupledSubtropicalAnticycloneAndHumidityRadiativeForcing(int& f
         "radiative forcing conserves global energy (< 1e-14) with 1T == 4T parity");
 }
 
+inline void checkThinCrustGeothermalConductanceRegularization(int& failures) {
+    constexpr double cellAreaSquareMeters = 5.0e10;
+    constexpr double halfMillionYearSeconds = 0.5e6 * chronology::secondsPerJulianYear;
+    constexpr double lithosphereMeters = 30'000.0;
+
+    // 1. Excavated 176 m shock crater at 4,500 K over 30 km lithosphere: exact 2-node Backward-Euler coupling caps
+    //    effective conductance by C_c/(A*dt) + G_mc rather than the bare 0.50 W/(m^2*K) upper-crust ceiling.
+    planetColumns::ColumnCrustBulkProperties shockedCraterBulk{};
+    shockedCraterBulk.totalThicknessMeters = 176.0;
+    shockedCraterBulk.totalMassKilograms =
+        176.0 * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * cellAreaSquareMeters;
+    const auto craterCoupling = columnClimate::detail::evaluateEffectiveClimateGeothermalCoupling(
+        shockedCraterBulk, cellAreaSquareMeters, lithosphereMeters, 2.5, 4500.0, 1850.0, halfMillionYearSeconds);
+    const double craterGeothermalFlux =
+        craterCoupling.conductanceWattsPerSquareMeterKelvin * (craterCoupling.interiorTemperatureKelvin - 300.0);
+
+    // 2. Iron-rich subducted trench stripped to 0.2 m crust (k_c = 20 W/(m*K)) over 30 km lithosphere.
+    planetColumns::ColumnCrustBulkProperties ironTrenchBulk{};
+    ironTrenchBulk.totalThicknessMeters = 0.2;
+    ironTrenchBulk.ironMassFraction = 0.5;
+    ironTrenchBulk.totalMassKilograms = 0.2 * 5'000.0 * cellAreaSquareMeters;
+    const auto trenchCoupling = columnClimate::detail::evaluateEffectiveClimateGeothermalCoupling(
+        ironTrenchBulk, cellAreaSquareMeters, lithosphereMeters, 20.0, 500.0, 1600.0, halfMillionYearSeconds);
+    const auto steadyStateCoupling = columnClimate::detail::evaluateEffectiveClimateGeothermalCoupling(
+        ironTrenchBulk, cellAreaSquareMeters, lithosphereMeters, 20.0, 500.0, 1600.0, 0.0);
+    const double expectedSteadyConductance =
+        1.0 / (1.0 / 20.0 + (lithosphereMeters - 1.0) / planetColumns::mantleThermalConductivityWattsPerMeterKelvin);
+
+    // 3. Live 0.5 Myr thermal evolution on a planet with a single 176 m, 4,500 K shocked crater cell stays warm and
+    //    physically bounded (no T_surf -> 2.7 K or mantle-freeze pinhole) with exact step conservation.
+    auto craterPlanet = buildCoupledHeatPlanet(2U, true, false);
+    bool liveCraterThermalBounded = false;
+    if (craterPlanet) {
+        auto& columns = *craterPlanet;
+        const double area0 = columns.grid->cellAreasSquareMeters[0U];
+        columns.basaltThicknessMeters[0U] = 176.0;
+        columns.basaltMassKilograms[0U] = 176.0 * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * area0;
+        columns.felsicThicknessMeters[0U] = 0.0;
+        columns.felsicMassKilograms[0U] = 0.0;
+        columns.lithosphereThicknessMeters[0U] = lithosphereMeters;
+        columns.crustTemperatureKelvin[0U] = 4500.0;
+        columns.surfaceTemperatureKelvin[0U] = 1200.0;
+        columns.mantleTemperatureKelvin[0U] = 1850.0;
+        columns.crustInternalEnergyJoules[0U] =
+            columns.basaltMassKilograms[0U] * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(4500.0, 0.0, 0.0);
+        columns.mantleInternalEnergyJoules[0U] =
+            columns.mantleMassKilograms[0U] * planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(1850.0);
+        columns.surfaceLiquidFraction[0U] = 1.0;
+        configureEarthOneBarAtmosphere(columns, 288.0, 100'000.0, 400.0, 0.0);
+        const auto beforeCrater = columns;
+        const time::PhysicalInterval halfMillionYearInterval{
+            .beginSeconds = time::ExactSeconds{static_cast<std::int64_t>(chronology::planetGenerationEnd.epochSeconds)},
+            .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(halfMillionYearSeconds)},
+        };
+        const auto evolved = columnThermal::evolveColumnThermal(columns, halfMillionYearInterval, {}, nullptr);
+        const auto verified = planetColumns::verifyPlanetColumnStep(beforeCrater, columns);
+        liveCraterThermalBounded = evolved.has_value() && verified.has_value() &&
+                                   columns.surfaceTemperatureKelvin[0U] > 200.0 &&
+                                   columns.mantleTemperatureKelvin[0U] > 1400.0;
+    }
+
+    requireSimulationCondition(
+        failures,
+        craterCoupling.conductanceWattsPerSquareMeterKelvin < 2.0e-4 && craterGeothermalFlux < 1.0 &&
+            trenchCoupling.conductanceWattsPerSquareMeterKelvin < 2.0e-4 &&
+            std::abs(steadyStateCoupling.conductanceWattsPerSquareMeterKelvin - expectedSteadyConductance) <
+                1.0e-12 * expectedSteadyConductance &&
+            std::abs(steadyStateCoupling.interiorTemperatureKelvin - 1600.0) < 1.0e-12 && liveCraterThermalBounded,
+        "Exact 2-node Backward-Euler climate geothermal coupling eliminates thin-crust crater/trench conductance "
+        "singularities (< 2e-4 W/(m^2*K)), matches steady Fourier conduction at dt == 0, and preserves conservation");
+}
+
 inline void verifyColumnClimateHeat(int& failures) {
     checkHeterogeneousEarthConservationContrastLapseAndParity(failures);
     checkCoupledSubtropicalAnticycloneAndHumidityRadiativeForcing(failures);
     checkVacuumUniformPressureRegimesAndAsymmetricSeaIce(failures);
+    checkThinCrustGeothermalConductanceRegularization(failures);
 }
 
 } // namespace derivean::simulation::test::columnClimateHeatDetail

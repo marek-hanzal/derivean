@@ -69,10 +69,15 @@ std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetC
                     }
                     if (hasAnyEdgeSubduction) {
                         const auto& subduction = edgeSubductionPointer[edgeIndex];
-                        if (subduction.subductingEndSign != 0 &&
-                            (sign * static_cast<double>(subduction.subductingEndSign) > 0.0)) {
-                            outgoingBasalt += subduction.rawSubductedBasaltMassKilograms;
-                            outgoingFelsic += subduction.rawSubductedVeneerFelsicMassKilograms;
+                        if (subduction.subductingEndSign != 0) {
+                            const double subductionSign = sign * static_cast<double>(subduction.subductingEndSign);
+                            if (subductionSign > 0.0) {
+                                outgoingBasalt += subduction.rawSubductedBasaltMassKilograms;
+                                outgoingFelsic += subduction.rawSubductedVeneerFelsicMassKilograms +
+                                                  subduction.rawOffscrapedVeneerFelsicMassKilograms;
+                            } else if (subductionSign < 0.0) {
+                                incomingCrust += subduction.rawOffscrapedVeneerFelsicMassKilograms;
+                            }
                         }
                     }
                     if (hasAnyActiveOrogen) {

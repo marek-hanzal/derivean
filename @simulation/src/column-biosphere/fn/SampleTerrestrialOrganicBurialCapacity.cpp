@@ -6,6 +6,7 @@
 #include "column-biosphere/fn/InternalTerrestrialBiosphereHelpers.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
@@ -54,9 +55,11 @@ TerrestrialBurialCapacitySample sampleTerrestrialOrganicBurialCapacity(
                 if (!isSubBoiling || !(grossPrecipitation > 0.0)) {
                     continue;
                 }
-                const double solidGate =
-                    1.0 - math::evaluateSmoothStep(0.0, moltenCrustCutoffLiquidFraction,
-                                                   std::clamp(columns.surfaceLiquidFraction[index], 0.0, 1.0));
+                const double surfaceAccessibleLiquidFraction = planetColumns::computeSurfaceAccessibleCrustMeltFraction(
+                    columns.surfaceTemperatureKelvin[index], columns.surfaceLiquidFraction[index],
+                    columns.lithosphereThicknessMeters[index]);
+                const double solidGate = 1.0 - math::evaluateSmoothStep(0.0, moltenCrustCutoffLiquidFraction,
+                                                                        surfaceAccessibleLiquidFraction);
                 if (!(solidGate > 0.0)) {
                     continue;
                 }

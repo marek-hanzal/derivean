@@ -1,5 +1,6 @@
 // Cohesive convergent subduction recycling, Katz et al. (2003) hydrous sub-arc wedge melting, and gravity-scaled
-// Kay & Kay (1993) / Bird (1979) dense sub-Moho eclogite root delamination evaluator (318 lines).
+// Kay & Kay (1993) / Bird (1979) / Jull & Kelemen (2001) dense sub-Moho eclogite root delamination evaluator (318
+// lines).
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
@@ -7,6 +8,7 @@
 #include "column-tectonics/fn/ColumnPhaseEnthalpyBridge.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnGeotherm.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
@@ -172,28 +174,15 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
 
     const double hydrousMeltFraction =
         computeSubductionWedgeHydrousMeltFraction(columns, cellIndex, area, parameters.planetaryHydrationFraction);
-    const double boundaryBasaltAnatexisScale =
-        std::clamp((basaltThickness - 0.85 * lowerCrustEclogiteAnatexisBasaltThresholdMeters) /
-                       std::max(0.25 * lowerCrustEclogiteAnatexisBasaltThresholdMeters, 1.0),
-                   0.0, 1.0);
-    const double boundaryBasaltAnatexisWeight = boundaryDamageWeight * boundaryBasaltAnatexisScale *
-                                                boundaryBasaltAnatexisScale * (3.0 - 2.0 * boundaryBasaltAnatexisScale);
-    const double deepMohoAnatexisScale = std::clamp((totalCrustThickness - deepMohoEclogiteTotalCrustThresholdMeters) /
-                                                        std::max(deepMohoEclogiteTotalCrustRampMeters, 1.0),
-                                                    0.0, 1.0);
-    const double deepAnatexisWeight =
-        deepMohoAnatexisScale * deepMohoAnatexisScale * (3.0 - 2.0 * deepMohoAnatexisScale);
-    const double dryDeepAnatexisConversion =
-        subductionArcFelsicConversionFraction * deepAnatexisWeight *
-        math::evaluateSmoothStep(1550.0, 1750.0, columns.mantleTemperatureKelvin[cellIndex]);
     // Hydrothermal seawater alteration hydrates the upper ~7 km of oceanic crust (Alt 1995; Schmidt & Poli 1998);
     // thicker Archean oceanic plateaus (> 7 km) do not scale slab water flux proportionally with dry lower gabbro.
     const double hydratedSlabBasaltFraction = std::min(
         1.0, equilibriumRidgeBasaltThicknessMeters / std::max(basaltThickness, equilibriumRidgeBasaltThicknessMeters));
+    // Hydrous subduction arc magmatism (Katz et al. 2003; Grove et al. 2006; Reymer & Schubert 1984; Stern 2002)
+    // requires a genuinely negatively buoyant descending hydrated oceanic slab (slabLoadCoupling > 0 or one-sided edge
+    // subduction); buoyant spreading ridges, transform faults, and dry continental roots never fabricate arcs.
     const double localEffectiveArcConversion =
-        std::max(hydrousMeltFraction * hydratedSlabBasaltFraction *
-                     std::max(slabLoadCoupling * boundaryDamageWeight, boundaryBasaltAnatexisWeight),
-                 dryDeepAnatexisConversion);
+        hydrousMeltFraction * hydratedSlabBasaltFraction * slabLoadCoupling * boundaryDamageWeight;
     const double localArcFelsicMass = localEffectiveArcConversion * localRecycledBasaltMass;
     const double edgeArcFelsicMass =
         hydrousMeltFraction * hydratedSlabBasaltFraction * delta.edgeSubductedBasaltMassKilograms;
@@ -212,8 +201,8 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
         const double thinFraction = std::clamp((subductableOceanicVeneerThicknessLimitMeters - felsicThickness) /
                                                    subductableOceanicVeneerThicknessLimitMeters,
                                                0.0, 1.0);
-        veneerSubductability = thinFraction * thinFraction * delta.eclogiteMaturityFraction *
-                               std::max(slabLoadCoupling, boundaryDamageWeight);
+        veneerSubductability =
+            thinFraction * thinFraction * delta.eclogiteMaturityFraction * slabLoadCoupling * boundaryDamageWeight;
     }
     const double subductionFelsicRecycleFraction =
         (localRecycledBasaltMass > 0.0 && oceanicVeneerGuard > 0.0)
@@ -223,10 +212,10 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
             : 0.0;
     const double recycledFelsicMass = preSubductionFelsicMass * subductionFelsicRecycleFraction;
 
-    // Gravity-scaled Kay & Kay (1993) / Bird (1979) / Houseman & Molnar (1997) Rayleigh-Taylor delamination of dense
-    // sub-Moho mantle lithosphere + eclogitized mafic lower-crustal root above P_ecl = 1.50 GPa (z_ecl =
-    // P_ecl/(rho*g)): removes ZERO buoyant felsic crust and ZERO surface soil/vegetation, guaranteeing net isostatic
-    // uplift.
+    // Gravity-scaled Kay & Kay (1993) / Bird (1979) / Houseman & Molnar (1997) / Jull & Kelemen (2001) Rayleigh-Taylor
+    // delamination of dense sub-Moho mantle lithosphere + eclogitized mafic lower-crustal root above P_ecl = 1.80 GPa
+    // (z_ecl = P_ecl/(rho*g)): removes ZERO buoyant felsic crust and ZERO surface soil/vegetation, guaranteeing net
+    // isostatic uplift.
     double delaminatedLidMeters = 0.0;
     double delaminatedBasaltMass = 0.0;
     if (delta.needsEclogiteDelamination) {
@@ -240,9 +229,20 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
         const double subMohoLidMeters =
             std::max(0.0, columns.lithosphereThicknessMeters[cellIndex] - totalCrustThickness);
         const double excessLidMeters = std::max(0.0, subMohoLidMeters - minimumDelaminatedSubMohoLidMeters);
-        if (pressureOverdrive > 0.0 && excessLidMeters > 0.0) {
+        const auto lithosphereGeometry = planetColumns::computeColumnLithosphereGeometryForCrustThickness(
+            columns, static_cast<std::uint32_t>(cellIndex), totalCrustThickness);
+        const double mohoTemperatureKelvin = planetColumns::computeColumnMohoTemperatureKelvin(
+            columns.surfaceTemperatureKelvin[cellIndex], columns.mantleTemperatureKelvin[cellIndex], felsicThickness,
+            totalCrustThickness, lithosphereGeometry.thermalLithosphereThicknessMeters, parameters.elapsedSeconds);
+        // Jull & Kelemen (2001, JGR 106(B4):6423-6446): Rayleigh-Taylor lower-crustal/sub-Moho convective instability
+        // requires both eclogitization pressure (>= 1.80 GPa) and ductile Moho temperatures above the cold cratonic
+        // shield floor (> 673-773 K), preserving exact Bernoulli semigroup invariance across substeps.
+        const double thermalDelaminationMobility =
+            math::evaluateSmoothStep(eclogiteDelaminationMinimumMohoTemperatureKelvin,
+                                     eclogiteDelaminationFullMohoTemperatureKelvin, mohoTemperatureKelvin);
+        if (pressureOverdrive > 0.0 && thermalDelaminationMobility > 0.0 && excessLidMeters > 0.0) {
             const double normalizedExcess = excessLidMeters / eclogiteDelaminationNonlinearExcessScaleMeters;
-            const double rateExponent = delta.solidFraction * pressureOverdrive;
+            const double rateExponent = delta.solidFraction * pressureOverdrive * thermalDelaminationMobility;
             const double decayFactor = (rateExponent == 1.0) ? baseRetention : std::pow(baseRetention, rateExponent);
             const double decayFactorSquared = decayFactor * decayFactor;
             const double remainingExcessLidMeters =

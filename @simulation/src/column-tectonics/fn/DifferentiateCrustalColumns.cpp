@@ -65,7 +65,7 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
                                         ColumnSurfaceResurfacingOutput* surfaceResurfacingOut,
                                         std::span<const double> cellEdgeSubductedBasaltMassKilograms,
                                         std::span<const double> cellExtensionalDivergenceGate,
-                                        std::span<const double> cellLateralDivergenceFraction) {
+                                        std::span<const double> cellLateralDivergenceFraction, double elapsedSeconds) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t cellChunkCount =
@@ -99,6 +99,7 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
         .planetaryHydrationFraction = referenceTemperatures.planetaryHydrationFraction,
         .surfaceGravityMetersPerSecondSquared = columns.parameters.surfaceGravityMetersPerSecondSquared,
         .zeroLiquidSolidFraction = 1.0 - rheology::smoothMeltMobilityFactor(0.0),
+        .elapsedSeconds = elapsedSeconds,
         .cellEdgeSubductedBasaltMassKilograms = cellEdgeSubductedBasaltMassKilograms,
         .cellExtensionalDivergenceGate = cellExtensionalDivergenceGate,
         .cellLateralDivergenceFraction = cellLateralDivergenceFraction,

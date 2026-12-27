@@ -6,6 +6,7 @@
 #include "rheology/fn/MeltMobility.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 namespace derivean::simulation::planetColumns {
@@ -86,6 +87,18 @@ namespace derivean::simulation::planetColumns {
                                                               double lithosphereThicknessMeters) noexcept {
     return surfaceLiquidFraction > crustMeltPercolationThreshold &&
            isCrustMeltSurfaceAccessible(surfaceTemperatureKelvin, lithosphereThicknessMeters);
+}
+
+// Surface-accessible crustal melt fraction in [0, 1]: equals clamped surfaceLiquidFraction when melt is exposed at a
+// hot surface (> 800 K) or thin lid (< 5 km), and 0.0 when insulated deep beneath a cool thick solid lithosphere.
+[[nodiscard]] inline double computeSurfaceAccessibleCrustMeltFraction(double surfaceTemperatureKelvin,
+                                                                      double surfaceLiquidFraction,
+                                                                      double lithosphereThicknessMeters) noexcept {
+    if (!std::isfinite(surfaceLiquidFraction) ||
+        !isCrustMeltSurfaceAccessible(surfaceTemperatureKelvin, lithosphereThicknessMeters)) {
+        return 0.0;
+    }
+    return std::clamp(surfaceLiquidFraction, 0.0, 1.0);
 }
 
 } // namespace derivean::simulation::planetColumns

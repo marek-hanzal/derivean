@@ -71,6 +71,20 @@ inline constexpr double waterLatentHeatOfFusionJoulesPerKilogram =
 inline constexpr double seaIceDensityKilogramsPerCubicMeter = 916.7;
 inline constexpr double referenceSeawaterDensityKilogramsPerCubicMeter = 1025.0;
 inline constexpr double seaIceThermalConductivityWattsPerMeterKelvin = 2.1;
+// Snow blanket thermal insulation and annual-mean seasonal summer surface ablation flux on multi-year sea ice (Maykut
+// & Untersteiner 1971, JGR 76(6):1550-1575, Table 1 & standard central Arctic equilibrium h_eq ~ 2.9-3.5 m at F_w = 2
+// W/m^2, k_s = 0.31 W/(m*K), h_s ~ 0.30 m, annual summer surface ablation ~0.40 m/yr = 3.9 W/m^2 equivalent flux;
+// Warren et al. 1999, J. Climate 12:1814-1829; docs/credits.md). Seasonal ablation scales with
+// temperateOceanCirculation so Snowball Earth oceans (circ -> 0) still thicken to geothermal-flux-limited
+// kilometer-scale sea ice.
+inline constexpr double seaIceSnowThermalConductivityWattsPerMeterKelvin = 0.31;
+inline constexpr double seaIceMaximumSnowBlanketThicknessMeters = 0.30;
+inline constexpr double seaIceSnowToIceThicknessRatio = 0.10;
+inline constexpr double seaIceSeasonalSurfaceAblationHeatFluxWattsPerSquareMeter = 3.9;
+// Multi-year pack-ice dynamic wind/gyre export residence timescale (~8 yr; Kwok, Cunningham & Pang 2004, JGR
+// 109(C1):C01009; Hibler 1979): exports polar pack ice into lower-latitude melt zones on open temperate oceans
+// (vanishing identically in ice-locked Snowball Earth as temperateOceanCirculation -> 0).
+inline constexpr double seaIceTemperateDriftExportTimescaleSeconds = 8.0 * chronology::secondsPerJulianYear;
 inline constexpr double seaIceFreezingOnsetTemperatureKelvin = 273.15;
 inline constexpr double seaIceFullCoverTemperatureKelvin = 263.15;
 inline constexpr double seaIceColdSnowAlbedoTemperatureKelvin = 258.15;

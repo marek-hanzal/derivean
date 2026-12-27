@@ -10,6 +10,7 @@
 #include "column-biosphere/fn/InternalTerrestrialBiosphereHelpers.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
@@ -70,10 +71,11 @@ TerrestrialEvolutionOutput evolveColumnTerrestrialSoilAndFlora(
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 const double area = std::max(grid.cellAreasSquareMeters[index], 1.0);
                 const double temperatureKelvin = columns.surfaceTemperatureKelvin[index];
-                const double liquidFraction = std::clamp(columns.surfaceLiquidFraction[index], 0.0, 1.0);
+                const double surfaceAccessibleLiquidFraction = planetColumns::computeSurfaceAccessibleCrustMeltFraction(
+                    temperatureKelvin, columns.surfaceLiquidFraction[index], columns.lithosphereThicknessMeters[index]);
                 const bool isSubmerged = columns.waterMassKilograms[index] > 0.0;
                 const bool isHotOrMolten = temperatureKelvin > terrestrialSterilizationTemperatureKelvin ||
-                                           liquidFraction > moltenCrustCutoffLiquidFraction;
+                                           surfaceAccessibleLiquidFraction > moltenCrustCutoffLiquidFraction;
                 const double oldVegetationMass = std::max(0.0, columns.vegetationCarbonMassKilograms[index]);
                 double soilThicknessMeters = std::max(0.0, columns.soilRegolithMassKilograms[index]) /
                                              (area * soilRegolithDensityKilogramsPerCubicMeter);
@@ -107,8 +109,8 @@ TerrestrialEvolutionOutput evolveColumnTerrestrialSoilAndFlora(
                     for (std::uint32_t substep = 0U; substep < localSubsteps; ++substep) {
                         const double targetBiomass =
                             isSubBoiling ? evaluateEquilibriumTerrestrialBiomassDensityKilogramsPerSquareMeter(
-                                               temperatureKelvin, liquidFraction, grossPrecipitation, aridity,
-                                               carbonDioxidePascals, ozoneDobsonUnits, oxygenMoleFraction,
+                                               temperatureKelvin, surfaceAccessibleLiquidFraction, grossPrecipitation,
+                                               aridity, carbonDioxidePascals, ozoneDobsonUnits, oxygenMoleFraction,
                                                soilThicknessMeters, cryosphereFraction, false)
                                          : 0.0;
                         const double relaxation =

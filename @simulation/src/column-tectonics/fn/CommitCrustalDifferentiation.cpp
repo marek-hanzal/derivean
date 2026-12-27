@@ -102,16 +102,16 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
     }
 
     if (commitInputs.delaminatedLithosphereMeters > 0.0) {
-        // Dense sub-Moho mantle-lithosphere root delamination (Kay & Kay 1993; Bird 1979) thins H_L without disturbing
-        // surface soils, sediments, or vegetation carbon.
+        // Dense sub-Moho mantle-lithosphere root delamination (Kay & Kay 1993; Bird 1979) detaches material from the
+        // base of the lithosphere (H_L -> H_L') without disturbing surface soils, sediments, or vegetation; the
+        // depleted sub-Moho cratonic keel [H_c, H_c + H_keel] is only truncated where H_L' rises above its base.
         const double updatedLithosphereMeters =
             std::max(minimumLithosphereMeters,
                      columns.lithosphereThicknessMeters[selfCell] - commitInputs.delaminatedLithosphereMeters);
         columns.lithosphereThicknessMeters[selfCell] = updatedLithosphereMeters;
-        const double remainingSubMohoLidMeters =
-            std::max(0.0, updatedLithosphereMeters - updatedTotalCrustThicknessMeters);
         columns.cratonicKeelThicknessMeters[selfCell] =
-            std::min(columns.cratonicKeelThicknessMeters[selfCell], remainingSubMohoLidMeters);
+            std::min(columns.cratonicKeelThicknessMeters[selfCell],
+                     std::max(0.0, updatedLithosphereMeters - updatedTotalCrustThicknessMeters));
     }
 
     if (commitInputs.decompressionMeltMassKilograms > 0.0) {
@@ -157,18 +157,25 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
         if (addedMantleFelsicMassPerArea > 0.0) {
             columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] += 0.5 * addedMantleFelsicMassPerArea;
         }
+        // Archean TTG differentiation extracts felsic melt directly from high-degree mantle-derived Archean plateau
+        // basalt, leaving a co-genetic depleted harzburgite cratonic root without waiting for prior continental
+        // thickness (Jordan 1978; Lee, Luffi & Chin 2011; Bedard 2006); non-TTG arc magmatism scales keel maturity
+        // smoothly with crustal thickness and hot Archean mantle T_m (smooth ramp across [1720 K, 1850 K]).
+        const double archeanTtgFelsicMeters =
+            std::min(addedFelsicMeters, (commitInputs.archeanCratonMassKilograms * inverseArea) / felsicDensity);
+        const double otherAddedFelsicMeters = std::max(0.0, addedFelsicMeters - archeanTtgFelsicMeters);
         const double maturityRatio = newFelsicMeters / cratonicKeelMaturityFelsicScaleMeters;
         const double maturityWeight = (maturityRatio * maturityRatio) / (1.0 + maturityRatio * maturityRatio);
-        // Gate chemically depleted cratonic keel formation strictly on the hot Archean high-degree melting regime
-        // (Jordan 1978; Lee, Luffi & Chin 2011; smooth ramp across T_m in [1720 K, 1850 K]): modern cool Phanerozoic
-        // subduction arcs (~1600 K) remain thin deformable crust without growing Archean cratonic roots.
         const double highDegreeMeltingTemperatureWeight = math::evaluateSmoothStep(
             cratonicKeelFormationMinimumMantleTemperatureKelvin, cratonicKeelFormationFullMantleTemperatureKelvin,
             columns.mantleTemperatureKelvin[selfCell]);
-        columns.cratonicKeelThicknessMeters[selfCell] = std::min(
+        const double maximumFeasibleKeelMeters = std::min(
             maximumCratonicKeelThicknessMeters,
-            columns.cratonicKeelThicknessMeters[selfCell] + cratonicKeelPerFelsicThicknessRatio * maturityWeight *
-                                                                highDegreeMeltingTemperatureWeight * addedFelsicMeters);
+            std::max(0.0, planetColumns::maximumLithosphereThicknessMeters - updatedTotalCrustThicknessMeters));
+        columns.cratonicKeelThicknessMeters[selfCell] = std::min(
+            maximumFeasibleKeelMeters, columns.cratonicKeelThicknessMeters[selfCell] +
+                                           cratonicKeelPerFelsicThicknessRatio * highDegreeMeltingTemperatureWeight *
+                                               (archeanTtgFelsicMeters + maturityWeight * otherAddedFelsicMeters));
     }
 
     // Deep-Moho lower-crustal anatexis and Archean TTG crystallize as plutonic batholiths at depth (0.0 volcanic cone

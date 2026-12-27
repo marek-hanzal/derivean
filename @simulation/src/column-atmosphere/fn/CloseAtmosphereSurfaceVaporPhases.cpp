@@ -1,4 +1,4 @@
-// Cohesive localized surface vapor-phase equilibrium & enthalpy closure (458 lines): owns Dalton H2O evaporation and
+// Cohesive localized surface vapor-phase equilibrium & enthalpy closure (463 lines): owns Dalton H2O evaporation and
 // condensation latent heat localization, local hot-column silicate rock-vapor equilibrium (Hertz-Knudsen area-weighted
 // saturation), and reservoir-partitioned sensible enthalpy closure.
 #include "column-atmosphere/fn/EvolveColumnAtmosphereInternal.hpp"
@@ -10,6 +10,7 @@
 #include "column-atmosphere/schema/VaporPhaseEquilibriumDelta.hpp"
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
@@ -49,7 +50,9 @@ void buildWaterCondensationWeights(const planetColumns::PlanetColumns& columns, 
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             const double surfaceTemperature = columns.surfaceTemperatureKelvin[cellIndex];
             if (surfaceTemperature >= waterCriticalPointTemperatureKelvin ||
-                columns.surfaceLiquidFraction[cellIndex] > planetColumns::crustMeltPercolationThreshold) {
+                planetColumns::hasSurfaceAccessiblePercolatingMelt(surfaceTemperature,
+                                                                   columns.surfaceLiquidFraction[cellIndex],
+                                                                   columns.lithosphereThicknessMeters[cellIndex])) {
                 continue;
             }
             const double localSaturation = computeWaterSaturationVaporPressurePascals(surfaceTemperature);
@@ -69,7 +72,9 @@ void buildWaterCondensationWeights(const planetColumns::PlanetColumns& columns, 
             const double surfaceTemperature = columns.surfaceTemperatureKelvin[cellIndex];
             if (surfaceTemperature < waterCriticalPointTemperatureKelvin &&
                 surfaceTemperature <= equilibriumTemperatureKelvin &&
-                columns.surfaceLiquidFraction[cellIndex] <= planetColumns::crustMeltPercolationThreshold) {
+                !planetColumns::hasSurfaceAccessiblePercolatingMelt(surfaceTemperature,
+                                                                    columns.surfaceLiquidFraction[cellIndex],
+                                                                    columns.lithosphereThicknessMeters[cellIndex])) {
                 const double capacity =
                     computeColumnCrustThermalCapacity(columns, cellIndex).heatCapacityJoulesPerKelvin;
                 weightsOut[cellIndex] = capacity;

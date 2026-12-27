@@ -1,6 +1,6 @@
-// Cohesive finite-volume crustal advection transfer accumulator (274 lines): couples Pass-1 tectonic rock/surface
-// advection with Pass-2 Bird (1991) lower-crustal Poiseuille flow and intensive relaxed-crust material-derivative
-// advection in one owner so edge conservation signs stay provably matched.
+// Cohesive finite-volume crustal advection transfer accumulator (303 lines): couples Pass-1 tectonic rock/surface
+// advection and trench offscraping with Pass-2 Bird (1991) lower-crustal Poiseuille flow and intensive relaxed-crust
+// material-derivative advection in one owner so edge conservation signs stay provably matched.
 #pragma once
 
 #include "column-tectonics/fn/CrustalAdvectionStages.hpp"
@@ -210,22 +210,51 @@ inline CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfersInline(
 
         if (hasAnyEdgeSubduction) {
             const auto& subduction = edgeSubductionPointer[edgeIndex];
-            if (subduction.subductingEndSign != 0 && (sign * static_cast<double>(subduction.subductingEndSign) > 0.0)) {
-                const double subductedBasalt =
-                    subduction.rawSubductedBasaltMassKilograms * selfSnapshot.basaltOutLimiter;
-                const double subductedVeneerFelsic =
-                    subduction.rawSubductedVeneerFelsicMassKilograms * selfSnapshot.felsicOutLimiter;
-                const double appliedAreaScale = subduction.rawSubductedBasaltMassKilograms > 0.0
-                                                    ? selfSnapshot.basaltOutLimiter
-                                                    : selfSnapshot.felsicOutLimiter;
-                const double appliedSubductedArea = subduction.subductedAreaSquareMeters * appliedAreaScale;
-                totals.basaltDeltaKilograms -= subductedBasalt;
-                totals.felsicDeltaKilograms -= subductedVeneerFelsic;
-                totals.mantleDeltaKilograms += subductedBasalt + subductedVeneerFelsic;
-                totals.edgeSubductedBasaltMassKilograms += subductedBasalt;
-                totals.edgeSubductedVeneerFelsicMassKilograms += subductedVeneerFelsic;
-                totals.edgeSubductedAreaSquareMeters += appliedSubductedArea;
-                totals.netOutflowAreaSquareMeters += appliedSubductedArea;
+            if (subduction.subductingEndSign != 0) {
+                const double subductionSign = sign * static_cast<double>(subduction.subductingEndSign);
+                if (subductionSign > 0.0) {
+                    const double subductedBasalt =
+                        subduction.rawSubductedBasaltMassKilograms * selfSnapshot.basaltOutLimiter;
+                    const double subductedVeneerFelsic =
+                        subduction.rawSubductedVeneerFelsicMassKilograms * selfSnapshot.felsicOutLimiter;
+                    const double offscrapedVeneerFelsic =
+                        subduction.rawOffscrapedVeneerFelsicMassKilograms *
+                        std::min(selfSnapshot.felsicOutLimiter, neighborSnapshot.inLimiter);
+                    const double appliedAreaScale = subduction.rawSubductedBasaltMassKilograms > 0.0
+                                                        ? selfSnapshot.basaltOutLimiter
+                                                        : selfSnapshot.felsicOutLimiter;
+                    const double appliedSubductedArea = subduction.subductedAreaSquareMeters * appliedAreaScale;
+                    totals.basaltDeltaKilograms -= subductedBasalt;
+                    totals.felsicDeltaKilograms -= (subductedVeneerFelsic + offscrapedVeneerFelsic);
+                    totals.mantleDeltaKilograms += subductedBasalt + subductedVeneerFelsic + offscrapedVeneerFelsic;
+                    totals.edgeSubductedBasaltMassKilograms += subductedBasalt;
+                    totals.edgeSubductedVeneerFelsicMassKilograms += subductedVeneerFelsic;
+                    totals.edgeSubductedAreaSquareMeters += appliedSubductedArea;
+                    totals.netOutflowAreaSquareMeters += appliedSubductedArea;
+                    if (offscrapedVeneerFelsic > 0.0) {
+                        totals.mantleEnergyDeltaJoules +=
+                            offscrapedVeneerFelsic * neighborSnapshot.mantleSpecificEnergyJoulesPerKilogram;
+                        selfOutgoingCrustMass += offscrapedVeneerFelsic;
+                        selfOutgoingSilicateMass += offscrapedVeneerFelsic;
+                    }
+                } else if (subductionSign < 0.0 && subduction.rawOffscrapedVeneerFelsicMassKilograms > 0.0) {
+                    const double offscrapedVeneerFelsic =
+                        subduction.rawOffscrapedVeneerFelsicMassKilograms *
+                        std::min(neighborSnapshot.felsicOutLimiter, selfSnapshot.inLimiter);
+                    if (offscrapedVeneerFelsic > 0.0) {
+                        totals.felsicDeltaKilograms += offscrapedVeneerFelsic;
+                        totals.mantleDeltaKilograms -= offscrapedVeneerFelsic;
+                        totals.crustEnergyDeltaJoules +=
+                            offscrapedVeneerFelsic * neighborSnapshot.crustSpecificEnergyJoulesPerKilogram;
+                        totals.ageMassDeltaKilogramSeconds += offscrapedVeneerFelsic * neighborSnapshot.crustAgeSeconds;
+                        selfIncomingCrustMass += offscrapedVeneerFelsic;
+                        if (globalActiveLithologyMask != 0U && neighborSnapshot.activeLithologyMask != 0U) {
+                            accumulateLithologyDelta(1.0, offscrapedVeneerFelsic,
+                                                     lithologySnapshotsPointer[neighborIndex],
+                                                     neighborSnapshot.activeLithologyMask);
+                        }
+                    }
+                }
             }
         }
 

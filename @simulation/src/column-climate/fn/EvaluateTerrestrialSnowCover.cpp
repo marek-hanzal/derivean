@@ -10,6 +10,7 @@
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
@@ -80,7 +81,9 @@ double evaluateTerrestrialSnowCoverAndMeanBareAlbedo(
             world::CompensatedSum insolationWeightSum{};
             world::CompensatedSum weightedAlbedoSum{};
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
-                const bool molten = columns.surfaceLiquidFraction[index] > planetColumns::crustMeltPercolationThreshold;
+                const bool molten = planetColumns::hasSurfaceAccessiblePercolatingMelt(
+                    columns.surfaceTemperatureKelvin[index], columns.surfaceLiquidFraction[index],
+                    columns.lithosphereThicknessMeters[index]);
                 double committedMoistureRatio = 0.0;
                 if (committedMoistureData != nullptr) {
                     const float rawMoisture = committedMoistureData[index];

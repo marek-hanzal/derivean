@@ -3,6 +3,7 @@
 #include "column-erosion/fn/ColumnErosionThermodynamics.hpp"
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
@@ -19,13 +20,15 @@ namespace {
     const planetColumns::PlanetColumns& columns,
     const columnHydrosphere::HydrosphereErosionClimateContext* climateContext, std::uint32_t cellIndex) noexcept {
     const double surfaceTemperature = columns.surfaceTemperatureKelvin[cellIndex];
+    const double surfaceAccessibleLiquidFraction = planetColumns::computeSurfaceAccessibleCrustMeltFraction(
+        surfaceTemperature, columns.surfaceLiquidFraction[cellIndex], columns.lithosphereThicknessMeters[cellIndex]);
     const double cryosphereCover =
         detail::computeEffectiveBioturbationCryosphereCover(columns, climateContext, cellIndex);
     return !(columns.waterMassKilograms[cellIndex] > 0.0) &&
            surfaceTemperature > fluvialFrozenRunoffLowerTemperatureKelvin &&
            surfaceTemperature < bioturbationHotCrustCutoffTemperatureKelvin &&
-           columns.surfaceLiquidFraction[cellIndex] <= bioturbationMoltenCrustCutoffLiquidFraction &&
-           cryosphereCover < 1.0 && columnImpacts::computeColumnSolidCrustCompetence(columns, cellIndex) > 0.0;
+           surfaceAccessibleLiquidFraction <= bioturbationMoltenCrustCutoffLiquidFraction && cryosphereCover < 1.0 &&
+           columnImpacts::computeColumnSolidCrustCompetence(columns, cellIndex) > 0.0;
 }
 
 [[nodiscard]] double computeOutgoingCellSoilMassKilograms(const world::voronoiSphere::VoronoiSphereGrid& grid,

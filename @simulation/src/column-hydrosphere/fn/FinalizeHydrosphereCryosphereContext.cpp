@@ -2,6 +2,7 @@
 
 #include "column-climate/fn/EvaluateEnvironmentalLapseRate.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 
 #include <cstdint>
 
@@ -27,7 +28,9 @@ void finalizeHydrosphereTerrestrialCryosphereContext(const planetColumns::Planet
         }
         const bool subaerialSolidLand =
             !(columns.waterMassKilograms[cellIndex] > 0.0) &&
-            columns.surfaceLiquidFraction[cellIndex] <= planetColumns::crustMeltPercolationThreshold;
+            !planetColumns::hasSurfaceAccessiblePercolatingMelt(columns.surfaceTemperatureKelvin[cellIndex],
+                                                                columns.surfaceLiquidFraction[cellIndex],
+                                                                columns.lithosphereThicknessMeters[cellIndex]);
         if (!subaerialSolidLand) {
             continue;
         }

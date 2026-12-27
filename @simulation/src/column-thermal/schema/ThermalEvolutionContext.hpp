@@ -41,6 +41,7 @@ struct ThermalEvolutionContext {
     double cachedLateralGreenhouseFactor = 1.0;
     double cachedLateralSolarConstantWattsPerSquareMeter = 0.0;
     double cachedLateralBareBondAlbedo = 0.0;
+    double cachedLateralSubstepDurationSeconds = 0.0;
     std::uint32_t substepsSinceLateralForcingRefresh = 0U;
     std::vector<double> magmaOceanAbsorbedSolarFluxScratch{};
     std::vector<double> magmaOceanRedistributionEfficiencyScratch{};

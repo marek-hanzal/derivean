@@ -1,4 +1,4 @@
-// Cohesive Slice H1 verification suite (2,230 lines): validates IAPWS-95 boiling curve, exact Barnes-Callaghan-Wickert
+// Cohesive Slice H1 verification suite (2,475 lines): validates IAPWS-95 boiling curve, exact Barnes-Callaghan-Wickert
 // (2020, 2021) spherical Fill-Spill-Merge disconnected basins, dry sub-zero basins (zero elevation <= 0 water cheats) &
 // subaerial aeolian exposure, exact saddle overflow & basin merge (including k >= 3 saddles, nested sub-basins, global
 // ocean, coupled Airy isostasy, trace 100 kg precision & flat plateaus), molten/supercritical vacuum & local pit
@@ -19,6 +19,8 @@
 #include "column-hydrosphere/fn/ComputeColumnSurfaceBondAlbedo.hpp"
 #include "column-hydrosphere/fn/EvaluateColumnHydrologicDrainage.hpp"
 #include "column-hydrosphere/fn/EvaluateColumnSeaIce.hpp"
+#include "column-hydrosphere/fn/EvaluateColumnSeaIceInternal.hpp"
+#include "column-hydrosphere/fn/EvaluateHydrologicBoilingMask.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicClimateForcing.hpp"
 #include "column-hydrosphere/fn/EvaluateOceanWindAndFetch.hpp"
 #include "column-hydrosphere/fn/EvaluatePlanetarySurfaceWindField.hpp"
@@ -2228,6 +2230,75 @@ int runColumnHydrosphereCoreTests() {
         }
     }
 
+    // 24. Maykut & Untersteiner (1971) / Warren et al. (1999) / Kwok et al. (2004) snow-insulated polar sea-ice
+    //     equilibrium stays within multi-year Arctic thickness bounds (~2-6 m) on temperate oceans while preserving
+    //     kilometer-scale geothermal-flux-limited sea ice in ice-locked Snowball Earth (circulation == 0).
+    {
+        constexpr double unitArea = 1.0e10;
+        constexpr double deepOceanWaterMass = 3'000.0 * unitArea * waterDensity;
+        const auto centralArctic = columnHydrosphere::detail::evaluateColumnSeaIceAtTemperature(
+            deepOceanWaterMass, unitArea, false, 255.0, 0.06, 1.0, 2.0);
+        const auto severePolar = columnHydrosphere::detail::evaluateColumnSeaIceAtTemperature(
+            deepOceanWaterMass, unitArea, false, 225.0, 0.06, 1.0, 2.0);
+        const auto snowballEarth = columnHydrosphere::detail::evaluateColumnSeaIceAtTemperature(
+            deepOceanWaterMass, unitArea, false, 225.0, 0.06, 0.0, 2.0);
+        const double centralArcticThickness =
+            centralArctic.iceMassKilograms / (unitArea * columnHydrosphere::seaIceDensityKilogramsPerCubicMeter *
+                                              std::max(centralArctic.iceFraction, 1.0e-12));
+        const double severePolarThickness =
+            severePolar.iceMassKilograms / (unitArea * columnHydrosphere::seaIceDensityKilogramsPerCubicMeter *
+                                            std::max(severePolar.iceFraction, 1.0e-12));
+        const double snowballThickness =
+            snowballEarth.iceMassKilograms / (unitArea * columnHydrosphere::seaIceDensityKilogramsPerCubicMeter *
+                                              std::max(snowballEarth.iceFraction, 1.0e-12));
+        requireSimulationCondition(
+            failures,
+            centralArcticThickness >= 1.5 && centralArcticThickness <= 4.0 && severePolarThickness >= 2.0 &&
+                severePolarThickness <= 6.5 && severePolarThickness > centralArcticThickness &&
+                snowballThickness > 500.0,
+            "Snow-insulated Maykut-Untersteiner / Kwok polar sea ice equilibrates at ~2-6 m on temperate oceans "
+            "while Snowball Earth (circulation == 0) still grows > 500 m geothermal sea ice");
+    }
+
+    // 25. Hydrologic boiling mask gates crustal melt strictly on surface accessibility: deep Moho melt (phi = 0.55)
+    //     beneath a cool 270 K, 80 km continent stays sub-boiling and retains grounded ice, whereas an exposed 1.5 km
+    //     molten lid flashes to boiling.
+    {
+        auto boilingGatePlanet = buildTemperateSolidPlanet(2U, true, true);
+        if (boilingGatePlanet) {
+            auto& columns = *boilingGatePlanet;
+            const auto& grid = *columns.grid;
+            columns.surfaceTemperatureKelvin[0U] = 270.0;
+            columns.lithosphereThicknessMeters[0U] = 80'000.0;
+            columns.surfaceLiquidFraction[0U] = 0.55;
+            columns.waterMassKilograms[0U] = 0.0;
+            columns.surfaceIceMassKilograms[0U] = 500.0 * grid.cellAreasSquareMeters[0U] * waterDensity;
+            columns.surfaceIceFraction[0U] = 1.0;
+
+            columns.surfaceTemperatureKelvin[1U] = 270.0;
+            columns.lithosphereThicknessMeters[1U] = 1'500.0;
+            columns.surfaceLiquidFraction[1U] = 0.55;
+            columns.waterMassKilograms[1U] = 0.0;
+            columns.surfaceIceMassKilograms[1U] = 500.0 * grid.cellAreasSquareMeters[1U] * waterDensity;
+            columns.surfaceIceFraction[1U] = 1.0;
+
+            const bool thickLidMolten = columnHydrosphere::detail::isColumnMoltenOrSupercritical(columns, 0U);
+            const bool thinLidMolten = columnHydrosphere::detail::isColumnMoltenOrSupercritical(columns, 1U);
+            const double thickIceBefore = columns.surfaceIceMassKilograms[0U];
+            std::vector<double> routedWater;
+            std::vector<std::uint8_t> subBoilingMask;
+            const auto boilingEvaluation =
+                columnHydrosphere::detail::evaluateHydrologicBoilingMask(columns, routedWater, subBoilingMask, nullptr);
+            requireSimulationCondition(
+                failures,
+                !thickLidMolten && thinLidMolten && boilingEvaluation.hasSubBoilingSurface &&
+                    subBoilingMask[0U] == 1U && subBoilingMask[1U] == 0U &&
+                    columns.surfaceIceMassKilograms[0U] == thickIceBefore && columns.surfaceIceMassKilograms[1U] == 0.0,
+                "Hydrologic boiling mask preserves grounded ice on cool 80 km lithosphere with deep Moho melt while "
+                "flashing exposed 1.5 km molten lid");
+        }
+    }
+
     return failures;
 }
 
@@ -2329,6 +2400,75 @@ int runColumnHydrosphereIntegrationTests() {
             bitwiseColumnsWaterAndElevationEqual(nextSingle->columns, nextMulti->columns),
         "Full coupled wet L3 Earth evolution condenses ocean into spatial columns with zero unrouted buffer, "
         "machine-precision equipotential wet surfaces over flexural relief, and bitwise 1T == 4T parity");
+    // 24. Maykut & Untersteiner (1971) / Warren et al. (1999) / Kwok et al. (2004) snow-insulated polar sea-ice
+    //     equilibrium stays within multi-year Arctic thickness bounds (~2-6 m) on temperate oceans while preserving
+    //     kilometer-scale geothermal-flux-limited sea ice in ice-locked Snowball Earth (circulation == 0).
+    {
+        constexpr double unitArea = 1.0e10;
+        constexpr double deepOceanWaterMass = 3'000.0 * unitArea * waterDensity;
+        const auto centralArctic = columnHydrosphere::detail::evaluateColumnSeaIceAtTemperature(
+            deepOceanWaterMass, unitArea, false, 255.0, 0.06, 1.0, 2.0);
+        const auto severePolar = columnHydrosphere::detail::evaluateColumnSeaIceAtTemperature(
+            deepOceanWaterMass, unitArea, false, 225.0, 0.06, 1.0, 2.0);
+        const auto snowballEarth = columnHydrosphere::detail::evaluateColumnSeaIceAtTemperature(
+            deepOceanWaterMass, unitArea, false, 225.0, 0.06, 0.0, 2.0);
+        const double centralArcticThickness =
+            centralArctic.iceMassKilograms / (unitArea * columnHydrosphere::seaIceDensityKilogramsPerCubicMeter *
+                                              std::max(centralArctic.iceFraction, 1.0e-12));
+        const double severePolarThickness =
+            severePolar.iceMassKilograms / (unitArea * columnHydrosphere::seaIceDensityKilogramsPerCubicMeter *
+                                            std::max(severePolar.iceFraction, 1.0e-12));
+        const double snowballThickness =
+            snowballEarth.iceMassKilograms / (unitArea * columnHydrosphere::seaIceDensityKilogramsPerCubicMeter *
+                                              std::max(snowballEarth.iceFraction, 1.0e-12));
+        requireSimulationCondition(
+            failures,
+            centralArcticThickness >= 1.5 && centralArcticThickness <= 4.0 && severePolarThickness >= 2.0 &&
+                severePolarThickness <= 6.5 && severePolarThickness > centralArcticThickness &&
+                snowballThickness > 500.0,
+            "Snow-insulated Maykut-Untersteiner / Kwok polar sea ice equilibrates at ~2-6 m on temperate oceans "
+            "while Snowball Earth (circulation == 0) still grows > 500 m geothermal sea ice");
+    }
+
+    // 25. Hydrologic boiling mask gates crustal melt strictly on surface accessibility: deep Moho melt (phi = 0.55)
+    //     beneath a cool 270 K, 80 km continent stays sub-boiling and retains grounded ice, whereas an exposed 1.5 km
+    //     molten lid flashes to boiling.
+    {
+        auto boilingGatePlanet = buildTemperateSolidPlanet(2U, true, true);
+        if (boilingGatePlanet) {
+            auto& columns = *boilingGatePlanet;
+            const auto& grid = *columns.grid;
+            columns.surfaceTemperatureKelvin[0U] = 270.0;
+            columns.lithosphereThicknessMeters[0U] = 80'000.0;
+            columns.surfaceLiquidFraction[0U] = 0.55;
+            columns.waterMassKilograms[0U] = 0.0;
+            columns.surfaceIceMassKilograms[0U] = 500.0 * grid.cellAreasSquareMeters[0U] * waterDensity;
+            columns.surfaceIceFraction[0U] = 1.0;
+
+            columns.surfaceTemperatureKelvin[1U] = 270.0;
+            columns.lithosphereThicknessMeters[1U] = 1'500.0;
+            columns.surfaceLiquidFraction[1U] = 0.55;
+            columns.waterMassKilograms[1U] = 0.0;
+            columns.surfaceIceMassKilograms[1U] = 500.0 * grid.cellAreasSquareMeters[1U] * waterDensity;
+            columns.surfaceIceFraction[1U] = 1.0;
+
+            const bool thickLidMolten = columnHydrosphere::detail::isColumnMoltenOrSupercritical(columns, 0U);
+            const bool thinLidMolten = columnHydrosphere::detail::isColumnMoltenOrSupercritical(columns, 1U);
+            const double thickIceBefore = columns.surfaceIceMassKilograms[0U];
+            std::vector<double> routedWater;
+            std::vector<std::uint8_t> subBoilingMask;
+            const auto boilingEvaluation =
+                columnHydrosphere::detail::evaluateHydrologicBoilingMask(columns, routedWater, subBoilingMask, nullptr);
+            requireSimulationCondition(
+                failures,
+                !thickLidMolten && thinLidMolten && boilingEvaluation.hasSubBoilingSurface &&
+                    subBoilingMask[0U] == 1U && subBoilingMask[1U] == 0U &&
+                    columns.surfaceIceMassKilograms[0U] == thickIceBefore && columns.surfaceIceMassKilograms[1U] == 0.0,
+                "Hydrologic boiling mask preserves grounded ice on cool 80 km lithosphere with deep Moho melt while "
+                "flashing exposed 1.5 km molten lid");
+        }
+    }
+
     return failures;
 }
 

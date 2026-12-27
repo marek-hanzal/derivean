@@ -1,5 +1,6 @@
 // Cohesive Slice B1 terrestrial soil, continuous flora, UV-O3 gating, GEOCARB biotic weathering, canopy/snow-masking
-// Bond albedo, M-matrix stomatal ET recycling, and conservative tectonics/bolide transfer unit checks (729 lines).
+// Bond albedo, M-matrix stomatal ET recycling, surface-melt gating, and conservative tectonics/bolide checks (872
+// lines).
 #pragma once
 
 #include "SimulationTestSupport.hpp"
@@ -603,6 +604,99 @@ inline void checkTectonicsAndBolideConservativeBiosphereTransfer(int& failures) 
             anoxicSurfaceHeatingBuriedConservatively,
         "Impact thermal refresh preserves 290 K forest over 750 K craton, oxidizes flora under oxic air, and buries "
         "flora under anoxic air");
+
+    // 4. Deep lower-crustal partial melt beneath a cool thick solid lithosphere (288-290 K, H_L = 80 km) preserves
+    //    terrestrial flora, soil, and biogenic reefs across both EvolveColumnTerrestrialBiosphere and zero-shock
+    //    impact thermal refresh, while an exposed thin molten lid (H_L = 1.5 km) still sterilizes them to zero.
+    auto deepMeltPlanet = buildTerrestrialTestPlanet(290.0, 2'500.0, 0.02, 0.78, 0.21, true, 2U);
+    requireSimulationCondition(failures, deepMeltPlanet.has_value(),
+                               "Deep lower-crustal melt biosphere & impact gating fixture builds");
+    if (deepMeltPlanet) {
+        std::uint32_t thickContinentCell = 0U;
+        std::uint32_t thinMoltenCell = 0U;
+        std::uint32_t foundDryCells = 0U;
+        for (std::uint32_t cellIndex = 0U; cellIndex < deepMeltPlanet->columnCount(); ++cellIndex) {
+            if (deepMeltPlanet->waterMassKilograms[cellIndex] == 0.0) {
+                if (foundDryCells == 0U) {
+                    thickContinentCell = cellIndex;
+                } else if (foundDryCells == 1U) {
+                    thinMoltenCell = cellIndex;
+                }
+                ++foundDryCells;
+            }
+        }
+        if (foundDryCells >= 2U) {
+            const auto configureDeepPartialMeltCell = [&](std::uint32_t cellIndex,
+                                                          double lithosphereThicknessMeters) noexcept {
+                const double cellArea = deepMeltPlanet->grid->cellAreasSquareMeters[cellIndex];
+                const double crustMass = deepMeltPlanet->basaltMassKilograms[cellIndex] +
+                                         deepMeltPlanet->felsicMassKilograms[cellIndex] +
+                                         deepMeltPlanet->surfaceIronMassKilograms[cellIndex];
+                const double felsicFraction = deepMeltPlanet->felsicMassKilograms[cellIndex] / crustMass;
+                const double ironFraction = deepMeltPlanet->surfaceIronMassKilograms[cellIndex] / crustMass;
+                const auto phase = planetColumns::computeCrustPhaseProperties(felsicFraction, ironFraction);
+                const double partialMeltTemperature =
+                    phase.solidusTemperatureKelvin +
+                    0.30 * (phase.liquidusTemperatureKelvin - phase.solidusTemperatureKelvin);
+                const double specificEnthalpy = planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
+                    partialMeltTemperature, felsicFraction, ironFraction);
+                const auto thermalState =
+                    planetColumns::invertCrustSpecificEnthalpy(specificEnthalpy, felsicFraction, ironFraction);
+                deepMeltPlanet->surfaceTemperatureKelvin[cellIndex] = 290.0;
+                deepMeltPlanet->lithosphereThicknessMeters[cellIndex] = lithosphereThicknessMeters;
+                deepMeltPlanet->crustTemperatureKelvin[cellIndex] = thermalState.temperatureKelvin;
+                deepMeltPlanet->crustInternalEnergyJoules[cellIndex] = crustMass * specificEnthalpy;
+                deepMeltPlanet->surfaceLiquidFraction[cellIndex] = thermalState.liquidFraction;
+                deepMeltPlanet->soilRegolithMassKilograms[cellIndex] =
+                    0.8 * cellArea * planetColumns::soilRegolithDensityKilogramsPerCubicMeter;
+                deepMeltPlanet->vegetationCarbonMassKilograms[cellIndex] = 8.0 * cellArea;
+                deepMeltPlanet->crustCarbonateCarbonDioxideMassKilograms[cellIndex] = 2.0e14;
+                deepMeltPlanet->biogenicCarbonateCarbonDioxideMassKilograms[cellIndex] = 1.0e14;
+            };
+            configureDeepPartialMeltCell(thickContinentCell, 80'000.0);
+            configureDeepPartialMeltCell(thinMoltenCell, 1'500.0);
+
+            const double thickSoilBefore = deepMeltPlanet->soilRegolithMassKilograms[thickContinentCell];
+            const double thickVegetationBefore = deepMeltPlanet->vegetationCarbonMassKilograms[thickContinentCell];
+            const double thickReefBefore =
+                deepMeltPlanet->biogenicCarbonateCarbonDioxideMassKilograms[thickContinentCell];
+
+            columnImpacts::refreshColumnThermalStateAfterImpact(*deepMeltPlanet, thickContinentCell, 0.0, 0.0);
+            columnImpacts::refreshColumnThermalStateAfterImpact(*deepMeltPlanet, thinMoltenCell, 0.0, 0.0);
+            const bool impactRefreshGatedProperly =
+                deepMeltPlanet->surfaceLiquidFraction[thickContinentCell] > 0.15 &&
+                deepMeltPlanet->soilRegolithMassKilograms[thickContinentCell] == thickSoilBefore &&
+                deepMeltPlanet->vegetationCarbonMassKilograms[thickContinentCell] == thickVegetationBefore &&
+                deepMeltPlanet->biogenicCarbonateCarbonDioxideMassKilograms[thickContinentCell] == thickReefBefore &&
+                deepMeltPlanet->soilRegolithMassKilograms[thinMoltenCell] == 0.0 &&
+                deepMeltPlanet->vegetationCarbonMassKilograms[thinMoltenCell] == 0.0 &&
+                deepMeltPlanet->biogenicCarbonateCarbonDioxideMassKilograms[thinMoltenCell] == 0.0;
+
+            configureDeepPartialMeltCell(thinMoltenCell, 1'500.0);
+            const auto humidClimate = buildUniformHumidClimateContext(deepMeltPlanet->columnCount(), 4.0e-8, 2.2e-8);
+            const columnBiosphere::BiosphereStepForcing deepMeltForcing{
+                .weatheredCarbonDioxideMassKilograms = 3.5e17,
+                .climateContext = &humidClimate,
+            };
+            const time::PhysicalInterval halfMillionYearStep{
+                .beginSeconds = time::ExactSeconds{0LL},
+                .durationSeconds =
+                    time::ExactSeconds{static_cast<std::int64_t>(0.5e6 * chronology::secondsPerJulianYear)},
+            };
+            const auto biosphereStep =
+                columnBiosphere::evolveColumnBiosphere(*deepMeltPlanet, halfMillionYearStep, deepMeltForcing);
+            const bool biosphereGatedProperly =
+                biosphereStep.has_value() &&
+                deepMeltPlanet->soilRegolithMassKilograms[thickContinentCell] > 0.5 * thickSoilBefore &&
+                deepMeltPlanet->vegetationCarbonMassKilograms[thickContinentCell] > 0.5 * thickVegetationBefore &&
+                deepMeltPlanet->soilRegolithMassKilograms[thinMoltenCell] == 0.0 &&
+                deepMeltPlanet->vegetationCarbonMassKilograms[thinMoltenCell] == 0.0;
+            requireSimulationCondition(
+                failures, impactRefreshGatedProperly && biosphereGatedProperly,
+                "Deep lower-crustal melt beneath cool 80 km lithosphere preserves soil, flora, and reefs in both "
+                "biosphere evolution and impact refresh while exposed 1.5 km molten lid sterilizes them");
+        }
+    }
 }
 
 inline void checkCoupledContinentalGreeningAndBiomeSpread(int& failures) {

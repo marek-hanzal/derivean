@@ -93,7 +93,9 @@ ZeroCompetenceMoltenStatus inspectZeroCompetenceMagmaOcean(const planetColumns::
     status.allZeroCompetence = true;
     status.allDeepMolten = true;
     for (std::uint32_t columnIndex = 0U; columnIndex < cellCount; ++columnIndex) {
-        const double liquidFraction = columns.surfaceLiquidFraction[columnIndex];
+        const double liquidFraction = planetColumns::computeSurfaceAccessibleCrustMeltFraction(
+            columns.surfaceTemperatureKelvin[columnIndex], columns.surfaceLiquidFraction[columnIndex],
+            columns.lithosphereThicknessMeters[columnIndex]);
         if (liquidFraction < zeroCompetenceSafetyMeltThreshold) {
             status.allZeroCompetence = false;
             status.allDeepMolten = false;

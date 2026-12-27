@@ -2,6 +2,7 @@
 
 #include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "column-climate/constant/ColumnClimateConstants.hpp"
+#include "column-climate/fn/EffectiveClimateGeothermalCoupling.hpp"
 #include "column-climate/fn/EvaluateEnvironmentalLapseRate.hpp"
 #include "column-climate/fn/HumidityRadiativeForcingHelpers.hpp"
 #include "column-climate/fn/LateralClimateSurfaceScan.hpp"
@@ -138,14 +139,13 @@ inline void prepareLateralClimateColumnParameters(
                     ironFraction * thermodynamics::ironEquationOfState.thermalConductivityWattsPerMeterKelvin;
                 const auto lithosphereGeometry = planetColumns::computeColumnLithosphereGeometryForCrustThickness(
                     columns, static_cast<std::uint32_t>(index), bulk.totalThicknessMeters);
-                const double thermalLidMeters = lithosphereGeometry.thermalLithosphereThicknessMeters;
-                const double crustThicknessMeters = std::max(1.0, bulk.totalThicknessMeters);
-                const double crustHalfDepthMeters =
-                    std::max(1.0, 0.5 * std::min(crustThicknessMeters, thermalLidMeters));
-                const double climateGeothermalConductance =
-                    std::min(crustConductivity / crustHalfDepthMeters,
-                             climateBalanceMaximumGeothermalConductanceWattsPerSquareMeterKelvin);
-                const double crustTemperature = std::max(columns.crustTemperatureKelvin[index], cosmicBackground);
+                const double cellArea = std::max(columns.grid->cellAreasSquareMeters[index], 1.0);
+                const auto geothermalCoupling = evaluateEffectiveClimateGeothermalCoupling(
+                    bulk, cellArea, lithosphereGeometry.thermalLithosphereThicknessMeters, crustConductivity,
+                    columns.crustTemperatureKelvin[index], columns.mantleTemperatureKelvin[index],
+                    inputs.thermalSubstepDurationSeconds);
+                const double climateGeothermalConductance = geothermalCoupling.conductanceWattsPerSquareMeterKelvin;
+                const double crustTemperature = geothermalCoupling.interiorTemperatureKelvin;
 
                 parametersOut.effectiveRadiativeEmissivity[index] = effectiveEmissivity;
                 parametersOut.absorbedSolarFluxWattsPerSquareMeter[index] = absorbedSolarFlux;

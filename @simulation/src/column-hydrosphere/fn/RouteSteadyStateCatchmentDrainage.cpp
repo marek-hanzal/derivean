@@ -6,6 +6,7 @@
 #include "column-hydrosphere/fn/RouteBasinFillSpillMergeInternal.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -82,7 +83,9 @@ void routeSteadyStateCatchmentDrainage(const planetColumns::PlanetColumns& colum
         snapshotInOut.catchmentAreaSquareMeters[cellIndex] = static_cast<float>(catchmentArea[cellIndex]);
         snapshotInOut.runoffDischargeCubicMetersPerSecond[cellIndex] = static_cast<float>(runoffDischarge[cellIndex]);
         if (!hasActiveHydrology || subBoilingMask[cellIndex] == 0U ||
-            columns.surfaceLiquidFraction[cellIndex] > planetColumns::crustMeltPercolationThreshold) {
+            planetColumns::hasSurfaceAccessiblePercolatingMelt(columns.surfaceTemperatureKelvin[cellIndex],
+                                                               columns.surfaceLiquidFraction[cellIndex],
+                                                               columns.lithosphereThicknessMeters[cellIndex])) {
             continue;
         }
         const std::uint32_t pitCell = mergeTree.leafPitCellIndices[cellIndex];

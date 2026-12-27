@@ -150,7 +150,7 @@ void refreshCachedMagmaOceanLateralHeatFlux(const planetColumns::PlanetColumns& 
 const columnClimate::LateralClimateThermalForcing* refreshCachedLateralClimateForcing(
     const planetColumns::PlanetColumns& columns, ThermalEvolutionContext& context,
     double solarConstantWattsPerSquareMeter, double substepGreenhouseBlanketing, double substepInfraredOpticalDepth,
-    double substepAtmosphericShortwaveAlbedo, double substepGlobalEffectiveBondAlbedo,
+    double substepAtmosphericShortwaveAlbedo, double substepGlobalEffectiveBondAlbedo, double substepDurationSeconds,
     std::span<const double> latitudeFactors, std::span<const double> terrestrialSnowCoverFraction,
     bool hasPrecomputedSurfaceScan, core::WorkQueue* workQueue) {
     const std::uint32_t count = columns.columnCount();
@@ -178,9 +178,13 @@ const columnClimate::LateralClimateThermalForcing* refreshCachedLateralClimateFo
     }
     const bool staleSnowOnWarmSurface = context.hasCachedLateralForcing && context.cachedLateralHasAnySnowCover &&
                                         (terrestrialSnowCoverFraction.empty() || snowFreeWarmRegime);
+    const bool substepDurationShifted =
+        context.hasCachedLateralForcing &&
+        std::abs(substepDurationSeconds - context.cachedLateralSubstepDurationSeconds) >=
+            0.25 * std::max(context.cachedLateralSubstepDurationSeconds, 1.0);
     const bool needsLateralRefresh =
         !context.hasCachedLateralForcing || anyLocalSnowCoverShifted || staleSnowOnWarmSurface ||
-        context.substepsSinceLateralForcingRefresh >= 10U ||
+        substepDurationShifted || context.substepsSinceLateralForcingRefresh >= 10U ||
         std::abs(context.currentMeanSurfaceTemperatureKelvin - context.cachedLateralMeanTemperatureKelvin) >=
             temperatureRefreshThresholdKelvin ||
         std::abs(substepGreenhouseBlanketing - context.cachedLateralGreenhouseFactor) >=
@@ -201,6 +205,7 @@ const columnClimate::LateralClimateThermalForcing* refreshCachedLateralClimateFo
             .latitudeInsolationFactors = latitudeFactors,
             .precomputedTerrestrialSnowCoverFraction = terrestrialSnowCoverFraction,
             .precomputedSurfaceScan = hasPrecomputedSurfaceScan ? &context.surfaceScan : nullptr,
+            .thermalSubstepDurationSeconds = substepDurationSeconds,
             .atmosphereActive = context.atmosphereActive,
         };
         context.cachedLateralForcing = columnClimate::evaluateLateralClimateHeatTransport(
@@ -219,6 +224,7 @@ const columnClimate::LateralClimateThermalForcing* refreshCachedLateralClimateFo
         context.cachedLateralGreenhouseFactor = substepGreenhouseBlanketing;
         context.cachedLateralSolarConstantWattsPerSquareMeter = solarConstantWattsPerSquareMeter;
         context.cachedLateralBareBondAlbedo = context.meanBareBondAlbedo;
+        context.cachedLateralSubstepDurationSeconds = substepDurationSeconds;
         context.substepsSinceLateralForcingRefresh = 0U;
     } else {
         ++context.substepsSinceLateralForcingRefresh;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
+
 #include <span>
 
 namespace derivean::simulation::columnTectonics {
@@ -15,6 +17,7 @@ struct CrustalDifferentiationParameters {
     double planetaryHydrationFraction = 1.0;
     double surfaceGravityMetersPerSecondSquared = 0.0;
     double zeroLiquidSolidFraction = 1.0;
+    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds;
     std::span<const double> cellEdgeSubductedBasaltMassKilograms;
     std::span<const double> cellExtensionalDivergenceGate;
     std::span<const double> cellLateralDivergenceFraction;

@@ -1,4 +1,4 @@
-// Cohesive grounded continental ice sheet solver (440 lines): Vialov (1958) / Cuffey & Paterson (2010) bed-slope
+// Cohesive grounded continental ice sheet solver (443 lines): Vialov (1958) / Cuffey & Paterson (2010) bed-slope
 // plastic and Arrhenius Glen n = 3 Shallow Ice Approximation equilibrium thickness, Bassis & Walker (2012)
 // marine-margin calving boundary, Hock (2003) degree-day melt, exact eustatic ocean withdrawal/return, and local
 // Feistel & Wagner (2006) fusion latent-heat exchange.
@@ -9,6 +9,7 @@
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
@@ -228,7 +229,9 @@ ContinentalIceStepResult evaluateColumnContinentalIceSheets(planetColumns::Plane
                 const double priorIceMass = std::max(0.0, columns.surfaceIceMassKilograms[columnIndex]);
                 const bool moltenOrBoiling =
                     climateContext.subBoilingMask[columnIndex] == 0U ||
-                    columns.surfaceLiquidFraction[columnIndex] > planetColumns::crustMeltPercolationThreshold;
+                    planetColumns::hasSurfaceAccessiblePercolatingMelt(columns.surfaceTemperatureKelvin[columnIndex],
+                                                                       columns.surfaceLiquidFraction[columnIndex],
+                                                                       columns.lithosphereThicknessMeters[columnIndex]);
                 const double currentThickness = priorIceMass / (area * seaIceDensityKilogramsPerCubicMeter);
                 double equilibriumThickness = 0.0;
                 if (!moltenOrBoiling) {

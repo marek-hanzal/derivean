@@ -26,9 +26,44 @@ ColumnSeaIceSample evaluateColumnSeaIceAtTemperature(double waterMassKilograms, 
     const double localOceanHeatFlux = std::isfinite(oceanBasalHeatFluxWattsPerSquareMeter)
                                           ? std::max(0.0, oceanBasalHeatFluxWattsPerSquareMeter)
                                           : temperatePolarOceanHeatFluxWattsPerSquareMeter;
-    const double effectiveBaseHeatFlux = basalHeatFlux + localOceanHeatFlux * temperateOceanCirculation;
+    const double effectiveEquilibriumHeatFlux =
+        basalHeatFlux +
+        (localOceanHeatFlux + seaIceSeasonalSurfaceAblationHeatFluxWattsPerSquareMeter) * temperateOceanCirculation;
+    // Two-layer Maykut & Untersteiner (1971, JGR 76(6):1550-1575) / Warren et al. (1999) snow-insulated conductive
+    // equilibrium balanced against basal oceanic heat, seasonal summer ablation, and Kwok et al. (2004) / Hibler
+    // (1979) temperate wind/gyre pack-ice export (vanishing identically in Snowball Earth as temperateOceanCirculation
+    // -> 0):
+    //   k_ice * dT / (h + h_snow(h) * k_ice / k_snow) = F_total + (rho_ice * L_f / tau_export) * c_ocean * h
+    // Closed-form cancellation-free positive root max(h_thin, h_thick), C^0 continuous and strictly non-increasing in
+    // surfaceTemperatureKelvin.
+    constexpr double iceToSnowConductivityRatio =
+        seaIceThermalConductivityWattsPerMeterKelvin / seaIceSnowThermalConductivityWattsPerMeterKelvin;
+    constexpr double snowResistanceSlope = seaIceSnowToIceThicknessRatio * iceToSnowConductivityRatio;
+    constexpr double saturatedSnowIceEquivalentMeters =
+        seaIceMaximumSnowBlanketThicknessMeters * iceToSnowConductivityRatio;
+    const double exportFluxPerMeterThickness =
+        ((seaIceDensityKilogramsPerCubicMeter * waterLatentHeatOfFusionJoulesPerKilogram) /
+         seaIceTemperateDriftExportTimescaleSeconds) *
+        temperateOceanCirculation;
+    const double conductiveDemandWattsPerMeter = seaIceThermalConductivityWattsPerMeterKelvin * freezingDeltaKelvin;
+    const double reducedThinDemand = conductiveDemandWattsPerMeter / (1.0 + snowResistanceSlope);
+    const double thinDiscriminant = effectiveEquilibriumHeatFlux * effectiveEquilibriumHeatFlux +
+                                    4.0 * exportFluxPerMeterThickness * reducedThinDemand;
+    const double snowInsulatedThinThicknessMeters =
+        (2.0 * reducedThinDemand) / (effectiveEquilibriumHeatFlux + std::sqrt(std::max(thinDiscriminant, 0.0)));
+    const double thickResidualDemand =
+        conductiveDemandWattsPerMeter - effectiveEquilibriumHeatFlux * saturatedSnowIceEquivalentMeters;
+    double snowInsulatedThickThicknessMeters = 0.0;
+    if (thickResidualDemand > 0.0) {
+        const double thickLinearTerm =
+            effectiveEquilibriumHeatFlux + exportFluxPerMeterThickness * saturatedSnowIceEquivalentMeters;
+        const double thickDiscriminant =
+            thickLinearTerm * thickLinearTerm + 4.0 * exportFluxPerMeterThickness * thickResidualDemand;
+        snowInsulatedThickThicknessMeters =
+            (2.0 * thickResidualDemand) / (thickLinearTerm + std::sqrt(std::max(thickDiscriminant, 0.0)));
+    }
     const double equilibriumThicknessMeters =
-        (seaIceThermalConductivityWattsPerMeterKelvin * freezingDeltaKelvin) / effectiveBaseHeatFlux;
+        std::max(snowInsulatedThinThicknessMeters, snowInsulatedThickThicknessMeters);
     const double targetIceMass =
         iceFraction * seaIceDensityKilogramsPerCubicMeter * cellAreaSquareMeters * equilibriumThicknessMeters;
     const double clampedIceMass = std::min(waterMassKilograms, std::max(0.0, targetIceMass));
@@ -66,8 +101,13 @@ ColumnSeaIceSample evaluateColumnSeaIceOverDuration(double waterMassKilograms, d
     const double currentFloeThicknessMeters = (currentIceFraction > 0.0 && iceMassPerMeterThickness > 0.0)
                                                   ? (currentIceMass / (currentIceFraction * iceMassPerMeterThickness))
                                                   : 0.0;
+    constexpr double iceToSnowConductivityRatio =
+        seaIceThermalConductivityWattsPerMeterKelvin / seaIceSnowThermalConductivityWattsPerMeterKelvin;
+    const double currentSnowBlanketMeters =
+        std::min(seaIceMaximumSnowBlanketThicknessMeters, seaIceSnowToIceThicknessRatio * currentFloeThicknessMeters);
     const double effectiveConductionThicknessMeters =
-        std::max(currentFloeThicknessMeters, seaIceMinimumLeadConductionThicknessMeters);
+        std::max(currentFloeThicknessMeters + currentSnowBlanketMeters * iceToSnowConductivityRatio,
+                 seaIceMinimumLeadConductionThicknessMeters);
 
     // Partition Stefan (1891) / Maykut (1978) / Hibler (1979, Section 4, Eq. 6) freezing strictly into open-lead
     // consolidation (A_lead = max(0, A_eq - A_c), integrating dA/dt = (f(0)/h_0)*(A_eq - A) analytically over
@@ -81,7 +121,9 @@ ColumnSeaIceSample evaluateColumnSeaIceOverDuration(double waterMassKilograms, d
     const double localOceanHeatFlux = std::isfinite(oceanBasalHeatFluxWattsPerSquareMeter)
                                           ? std::max(0.0, oceanBasalHeatFluxWattsPerSquareMeter)
                                           : temperatePolarOceanHeatFluxWattsPerSquareMeter;
-    const double effectiveBaseHeatFlux = basalHeatFlux + localOceanHeatFlux * temperateOceanCirculation;
+    const double effectiveEquilibriumHeatFlux =
+        basalHeatFlux +
+        (localOceanHeatFlux + seaIceSeasonalSurfaceAblationHeatFluxWattsPerSquareMeter) * temperateOceanCirculation;
 
     const double inverseVolumetricFusionLatentHeat =
         1.0 / (seaIceDensityKilogramsPerCubicMeter * waterLatentHeatOfFusionJoulesPerKilogram);
@@ -118,7 +160,8 @@ ColumnSeaIceSample evaluateColumnSeaIceOverDuration(double waterMassKilograms, d
     const double maximumFreezeMassKilograms = maximumFreezeThicknessMeters * iceMassPerMeterThickness;
 
     const double maximumMeltingFluxWattsPerSquareMeter =
-        effectiveBaseHeatFlux + seaIceAirSeaHeatTransferCoefficientWattsPerSquareMeterKelvin * warmingDeltaKelvin;
+        effectiveEquilibriumHeatFlux +
+        seaIceAirSeaHeatTransferCoefficientWattsPerSquareMeterKelvin * warmingDeltaKelvin;
     const double maximumMeltThicknessMeters =
         maximumMeltingFluxWattsPerSquareMeter * durationSeconds * inverseVolumetricFusionLatentHeat;
 
@@ -138,10 +181,10 @@ ColumnSeaIceSample evaluateColumnSeaIceOverDuration(double waterMassKilograms, d
         return {};
     }
 
-    double nextIceFraction = currentIceFraction;
-    if (equilibrium.iceFraction >= currentIceFraction) {
-        nextIceFraction = std::clamp(currentIceFraction + leadCloseFractionDelta, 0.0, 1.0);
-    } else {
+    double nextIceFraction = [&]() {
+        if (equilibrium.iceFraction >= currentIceFraction) {
+            return std::clamp(currentIceFraction + leadCloseFractionDelta, 0.0, 1.0);
+        }
         const double meltCoverScaleThicknessMeters =
             std::max(currentFloeThicknessMeters, seaIceCoverConsolidationThicknessMeters);
         const double exponentialCoverDecayFraction =
@@ -151,8 +194,8 @@ ColumnSeaIceSample evaluateColumnSeaIceOverDuration(double waterMassKilograms, d
             const double hiblerMeltFraction = currentIceFraction * std::sqrt(nextIceMassKilograms / currentIceMass);
             decayedFraction = std::min(hiblerMeltFraction, exponentialCoverDecayFraction);
         }
-        nextIceFraction = std::clamp(std::max(equilibrium.iceFraction, decayedFraction), 0.0, 1.0);
-    }
+        return std::clamp(std::max(equilibrium.iceFraction, decayedFraction), 0.0, 1.0);
+    }();
     if (!(nextIceFraction > 0.0)) {
         nextIceFraction = std::clamp(
             (nextIceMassKilograms / iceMassPerMeterThickness) / seaIceCoverConsolidationThicknessMeters, 1.0e-12, 1.0);

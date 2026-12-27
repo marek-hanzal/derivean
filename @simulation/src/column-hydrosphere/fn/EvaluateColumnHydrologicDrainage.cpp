@@ -12,6 +12,7 @@
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
@@ -216,7 +217,9 @@ ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(
 
             const bool subaerialSolidLand =
                 !(columns.waterMassKilograms[cellIndex] > 0.0) &&
-                columns.surfaceLiquidFraction[cellIndex] <= planetColumns::crustMeltPercolationThreshold;
+                !planetColumns::hasSurfaceAccessiblePercolatingMelt(columns.surfaceTemperatureKelvin[cellIndex],
+                                                                    columns.surfaceLiquidFraction[cellIndex],
+                                                                    columns.lithosphereThicknessMeters[cellIndex]);
             if (hasActiveHydrology && subaerialSolidLand) {
                 const auto cryosphere = columnClimate::evaluateTerrestrialCryosphereEquilibrium(
                     columns.surfaceTemperatureKelvin[cellIndex], grossRate, potentialRate);

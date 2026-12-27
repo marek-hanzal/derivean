@@ -1,4 +1,4 @@
-// Cohesive Milestone 5 Slice B2 mechanical biotic geomorphology verification suite (792 lines): controlled A/B fluvial
+// Cohesive Milestone 5 Slice B2 mechanical biotic geomorphology verification suite (801 lines): controlled A/B fluvial
 // root-cohesion & top-down soil stripping, Raupach/Okin aeolian stabilization, and Gabet/Roering bioturbation creep.
 #include "planet-columns/ColumnBioticGeomorphologyTests.hpp"
 
@@ -679,7 +679,13 @@ void checkGabetRoeringBioturbationSoilCreep(int& failures) {
 
     auto liquidMeltPlanet = snowCoveredOxic;
     liquidMeltPlanet.surfaceLiquidFraction[ridgeCell] = 0.08;
+    liquidMeltPlanet.lithosphereThicknessMeters[ridgeCell] = 2'000.0;
     const auto liquidMeltResult = runBlockedCase(liquidMeltPlanet, nullptr);
+
+    auto deepLowerCrustMeltPlanet = snowCoveredOxic;
+    deepLowerCrustMeltPlanet.surfaceLiquidFraction[ridgeCell] = 0.30;
+    deepLowerCrustMeltPlanet.lithosphereThicknessMeters[ridgeCell] = 80'000.0;
+    const auto deepLowerCrustMeltResult = runBlockedCase(deepLowerCrustMeltPlanet, nullptr);
 
     auto submergedRidgePlanet = snowCoveredOxic;
     submergedRidgePlanet.waterMassKilograms[ridgeCell] =
@@ -695,8 +701,11 @@ void checkGabetRoeringBioturbationSoilCreep(int& failures) {
             glacierCoveredResult.transportedSoilMassKilograms == 0.0 && glacierCoveredResult.activeEdgeCount == 0U &&
             hotMoltenResult.transportedSoilMassKilograms == 0.0 && hotMoltenResult.activeEdgeCount == 0U &&
             liquidMeltResult.transportedSoilMassKilograms == 0.0 && liquidMeltResult.activeEdgeCount == 0U &&
-            submergedRidgeResult.transportedSoilMassKilograms == 0.0 && submergedRidgeResult.activeEdgeCount == 0U,
-        "bioturbation creep is strictly zero on frozen, ice/snow/glacier-covered, molten, and submerged columns");
+            deepLowerCrustMeltResult.transportedSoilMassKilograms > 0.0 &&
+            deepLowerCrustMeltResult.activeEdgeCount > 0U && submergedRidgeResult.transportedSoilMassKilograms == 0.0 &&
+            submergedRidgeResult.activeEdgeCount == 0U,
+        "bioturbation creep is strictly zero on frozen, ice/snow/glacier-covered, surface-molten, and submerged "
+        "columns while persisting above deep lower-crustal melt beneath an 80 km conductive lid");
     requireSimulationNear(failures, "partial 50% snow cover halves bioturbation soil creep smoothly",
                           partialSnowResult.transportedSoilMassKilograms /
                               std::max(warmBaselineResult.transportedSoilMassKilograms, 1.0),

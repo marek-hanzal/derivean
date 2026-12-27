@@ -59,11 +59,15 @@ inline constexpr double slabPullConvergenceReferenceVelocityMetersPerSecond = 0.
 // terrestrial plate-boundary widths) without triggering sideways viscous halo broadening or 1-pixel knife cliffs.
 inline constexpr double plateBoundaryPhaseFieldWidthMeters = planetColumns::plateBoundaryPhaseFieldWidthMeters;
 
-// Lower-crustal ductile gravitational spreading of hot thickened felsic orogens (Bird 1991; McKenzie et al. 2000;
-// Molnar & Lyon-Caen 1988; Gleason & Tullis 1995; Jaupart & Mareschal 2003): climate-coupled fluvial, glacial, and
-// coastal erosion is owned exclusively by @simulation/src/column-erosion (continentalDenudationDiffusivity == 0.0 and
-// trappedBasinConfinementFloor == 0.0 prevent double-counted isotropic smoothing and felsic leakage into bays or
-// rifts).
+// Lower-crustal ductile gravitational spreading of hot thickened felsic orogens (Bird 1991; Clark & Royden 2000;
+// McKenzie et al. 2000; Molnar & Lyon-Caen 1988; Gleason & Tullis 1995; Christensen & Mooney 1995): ductile channel
+// flow requires receiver continental crust exceeding the stretched passive-margin / marine-veneer threshold (~4-8 km,
+// keeping <= 4 km oceanic basalt and marine turbidite veneers at exact 0.0 ooze while allowing full intra-continental
+// relaxation of overthickened 55+ km plateaus onto 15-40 km shelves and shields). Climate-coupled fluvial, glacial,
+// and coastal erosion is owned exclusively by @simulation/src/column-erosion (continentalDenudationDiffusivity == 0.0
+// and trappedBasinConfinementFloor == 0.0).
+inline constexpr double lowerCrustContinentalMarginOnsetThicknessMeters = 4'000.0;
+inline constexpr double lowerCrustContinentalMarginTransitionWidthMeters = 4'000.0;
 inline constexpr double lowerCrustContinentalConfinementScaleMeters = 5'000.0;
 inline constexpr double continentalPlatformBaseThicknessMeters = 27'000.0;
 inline constexpr double trappedBasinNeighborFelsicThresholdMeters = 12'000.0;

@@ -1,4 +1,4 @@
-// Cohesive passive MORB ridge magmatism, buoyant plume decompression melting, and Archean basalt-melting TTG (341
+// Cohesive passive MORB ridge magmatism, buoyant plume decompression melting, and Archean basalt-melting TTG (345
 // lines).
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 
@@ -203,15 +203,19 @@ void evaluateCellRidgeAndDecompressionMagmatism(const planetColumns::PlanetColum
     const double baselineRidgeBasaltMeters = std::max(0.0, equilibriumRidgeBasaltThicknessMeters - felsicThickness);
     const double decompressionTargetBasaltMeters =
         decompressionExcessMeters > 0.0 ? (baselineRidgeBasaltMeters + decompressionExcessMeters) : 0.0;
-    // Protect undamaged ambient Archean oceanic crust (up to ridgeTargetBasaltThicknessMeters) from self-recycling on
-    // the same substep while keeping damaged convergent trenches and ridgeRateFactor == 0 controls at
-    // effectiveThreshold.
+    // Protect equilibrium Archean oceanic crust (up to ambientRidgeTargetMeters) on positively buoyant ridges and
+    // transform faults (slabLoad == 0) from self-recycling on the same substep, while letting damaged negatively
+    // buoyant subducting trenches (slabLoad > 0) and isolated ridgeRateFactor == 0 controls recycle at
+    // effectiveThreshold (Herzberg, Condie & Korenaga 2010; Korenaga 2008; Cloos 1993).
     const double damageRatio = std::clamp(columns.brittleDamage[cellIndex] / recyclingBoundaryDamageScale, 0.0, 1.0);
     const double boundaryDamageWeight = damageRatio * damageRatio * (3.0 - 2.0 * damageRatio);
-    const double undamagedEquilibriumOceanThreshold =
-        (parameters.ridgeRateFactor > 0.0) ? ((1.0 - boundaryDamageWeight) * ambientRidgeTargetMeters) : 0.0;
+    const double slabLoad = columns.slabPullLoadKilogramsPerSquareMeter[cellIndex];
+    const double slabLoadCoupling = slabLoad > 0.0 ? (slabLoad / (slabLoad + 5.0e5)) : 0.0;
+    const double activeSubductionWeight = slabLoadCoupling * boundaryDamageWeight;
+    const double equilibriumOceanProtectionMeters =
+        (parameters.ridgeRateFactor > 0.0) ? ((1.0 - activeSubductionWeight) * ambientRidgeTargetMeters) : 0.0;
     const double effectiveRecyclingThreshold =
-        std::max({effectiveThreshold, undamagedEquilibriumOceanThreshold, decompressionTargetBasaltMeters});
+        std::max({effectiveThreshold, equilibriumOceanProtectionMeters, decompressionTargetBasaltMeters});
     const bool needsBasaltSubduction =
         (parameters.subductionRateFactor > 0.0) && (basaltThickness > effectiveRecyclingThreshold);
 

@@ -9,6 +9,7 @@
 #include "column-tectonics/schema/ColumnSurfaceResurfacingOutput.hpp"
 #include "column-tectonics/schema/ColumnTectonicsResult.hpp"
 #include "column-tectonics/schema/CrustalDifferentiationWorkspace.hpp"
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
@@ -70,6 +71,7 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
                                         ColumnSurfaceResurfacingOutput* surfaceResurfacingOut = nullptr,
                                         std::span<const double> cellEdgeSubductedBasaltMassKilograms = {},
                                         std::span<const double> cellExtensionalDivergenceGate = {},
-                                        std::span<const double> cellLateralDivergenceFraction = {});
+                                        std::span<const double> cellLateralDivergenceFraction = {},
+                                        double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds);
 
 } // namespace derivean::simulation::columnTectonics

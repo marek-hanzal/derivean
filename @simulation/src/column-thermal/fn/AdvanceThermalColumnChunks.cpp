@@ -77,10 +77,11 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
         (context.atmosphereActive || context.oceanCirculationField.hasActiveOceanCirculation);
     const columnClimate::LateralClimateThermalForcing* activeLateralForcing =
         hasLateralClimateTransport
-            ? refreshCachedLateralClimateForcing(
-                  columns, context, substep.solarConstantWattsPerSquareMeter, substepGreenhouseBlanketing,
-                  substepInfraredOpticalDepth, substepAtmosphericShortwaveAlbedo, substepGlobalEffectiveBondAlbedo,
-                  latitudeFactors, terrestrialSnowCoverFraction, hasPrecomputedSurfaceScan, workQueue)
+            ? refreshCachedLateralClimateForcing(columns, context, substep.solarConstantWattsPerSquareMeter,
+                                                 substepGreenhouseBlanketing, substepInfraredOpticalDepth,
+                                                 substepAtmosphericShortwaveAlbedo, substepGlobalEffectiveBondAlbedo,
+                                                 substep.durationSeconds, latitudeFactors, terrestrialSnowCoverFraction,
+                                                 hasPrecomputedSurfaceScan, workQueue)
             : nullptr;
 
     const double* latitudeFactorData = latitudeFactors.empty() ? nullptr : latitudeFactors.data();
