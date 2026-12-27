@@ -123,6 +123,12 @@ inline constexpr double minimumLithosphereThicknessMeters = 100.0;
 inline constexpr double maximumLithosphereThicknessMeters = 250'000.0;
 inline constexpr double isostaticCompensationDepthMeters = maximumLithosphereThicknessMeters;
 
+// Surface-accessibility thresholds distinguishing an exposed or thin-lid molten magma surface from deep radiogenic
+// or lower-crustal partial melt insulated beneath a cool solid lithosphere lid.
+inline constexpr double surfaceAccessibleFluidLidTemperatureKelvin = 800.0;
+inline constexpr double surfaceAccessibleFluidLidThicknessMeters = 5'000.0;
+inline constexpr double activeFluidLidMeltMobilityThreshold = 0.05;
+
 // Valid planetary parameter bounds.
 inline constexpr double minimumPlanetMassKilograms = 1.0e21;
 inline constexpr double maximumPlanetMassKilograms = 1.0e26;

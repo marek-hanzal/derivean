@@ -3,6 +3,7 @@
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -114,7 +115,10 @@ bool hasActiveFluidLidSolidification(const planetColumns::PlanetColumns& columns
     const std::uint32_t thresholdCount = (cellCount + 99U) / 100U;
     std::uint32_t fluidLidCount = 0U;
     for (std::uint32_t columnIndex = 0U; columnIndex < cellCount; ++columnIndex) {
-        if (columnImpacts::computeColumnSolidCrustCompetence(columns, columnIndex) < 0.99) {
+        if (planetColumns::hasSurfaceAccessibleFluidLidMelt(columns.surfaceTemperatureKelvin[columnIndex],
+                                                            columns.surfaceLiquidFraction[columnIndex],
+                                                            columns.lithosphereThicknessMeters[columnIndex]) &&
+            columnImpacts::computeColumnSolidCrustCompetence(columns, columnIndex) < 0.99) {
             ++fluidLidCount;
             if (fluidLidCount >= thresholdCount) {
                 return true;
@@ -132,8 +136,10 @@ bool requiresThinLithosphereSubwindowing(const planetColumns::PlanetColumns& col
     const std::uint32_t thresholdCount = (cellCount + 99U) / 100U;
     std::uint32_t thinLidCount = 0U;
     for (std::uint32_t columnIndex = 0U; columnIndex < cellCount; ++columnIndex) {
-        if (columns.surfaceLiquidFraction[columnIndex] > planetColumns::crustMeltPercolationThreshold ||
-            columns.lithosphereThicknessMeters[columnIndex] < 2000.0) {
+        if (columns.lithosphereThicknessMeters[columnIndex] < 2000.0 ||
+            planetColumns::hasSurfaceAccessiblePercolatingMelt(columns.surfaceTemperatureKelvin[columnIndex],
+                                                               columns.surfaceLiquidFraction[columnIndex],
+                                                               columns.lithosphereThicknessMeters[columnIndex])) {
             ++thinLidCount;
             if (thinLidCount >= thresholdCount) {
                 return true;

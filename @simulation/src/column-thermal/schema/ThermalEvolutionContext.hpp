@@ -36,6 +36,7 @@ struct ThermalEvolutionContext {
     columnClimate::LateralClimateHeatTransportWorkspace lateralClimateWorkspace{};
     columnClimate::LateralClimateThermalForcing cachedLateralForcing{};
     bool hasCachedLateralForcing = false;
+    bool cachedLateralHasAnySnowCover = false;
     double cachedLateralMeanTemperatureKelvin = 0.0;
     double cachedLateralGreenhouseFactor = 1.0;
     double cachedLateralSolarConstantWattsPerSquareMeter = 0.0;

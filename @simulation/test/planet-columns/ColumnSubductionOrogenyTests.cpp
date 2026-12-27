@@ -1,4 +1,4 @@
-// Cohesive quantitative verification suite for subduction, orogeny, foreland flexure, and magmatism (1417 lines).
+// Cohesive quantitative verification suite for subduction, orogeny, foreland flexure, and magmatism (1425 lines).
 #include "SimulationTestSupport.hpp"
 #include "chronology/constant/JulianTime.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
@@ -1147,6 +1147,14 @@ void checkSubcycleWaterLoadedElevationConsistency(int& failures) {
             failures, worstCaseDifferenceMeters < 1.0e-9 && allRegimesBitwiseParity,
             "Safeguarded Newton-secant-bisection subcycle water-load refresh matches 52-iteration pure bisection to < "
             "1e-9 m across smooth, shelf-kink, global-ocean, and puddle regimes with exact 1T == 4T bitwise parity");
+
+        auto nonFiniteVolumeState = *columns;
+        std::vector<double> scratchNonFinite;
+        columnTectonics::detail::refreshSubcycleWaterLoadedElevation(
+            nonFiniteVolumeState, std::numeric_limits<double>::infinity(), scratchNonFinite, nullptr);
+        requireSimulationCondition(
+            failures, doubleVectorsBitwiseIdentical(nonFiniteVolumeState.elevationMeters, columns->elevationMeters),
+            "Subcycle water-load refresh ignores non-finite (+Inf) water volume without corrupting elevations");
     }
 
     // Verify evolveColumnTectonics(..., refreshIsostasy = true) ALWAYS restores authoritative elevationMeters

@@ -1,4 +1,4 @@
-// Cohesive magma-ocean and hot-atmosphere lateral heat redistribution regression suite (709 lines): verifies zero-sum
+// Cohesive magma-ocean and hot-atmosphere lateral heat redistribution regression suite (1060 lines): verifies zero-sum
 // lateral energy conservation, non-negative downwelling forcing, solid airless invariance, partial melt pool isolation,
 // uniform-insolation control invariance, surface-accessible fluid-lid gating and warm lower-crust fast path, 1T == 4T
 // bitwise parity, and elimination of the early magma-ocean polar mantle imprint and polar continent lock-in.
@@ -7,9 +7,11 @@
 #include "chronology/constant/JulianTime.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "column-hydrosphere/fn/ComputeColumnSurfaceBondAlbedo.hpp"
+#include "column-impacts/fn/SampleColumnImpactProperties.hpp"
 #include "column-tectonics/fn/DifferentiateCrustalColumns.hpp"
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 #include "column-thermal/fn/ColumnThermalEvolutionSteps.hpp"
+#include "column-thermal/fn/ColumnThermalSolver.hpp"
 #include "column-thermal/fn/EvaluateMagmaOceanLateralHeatTransport.hpp"
 #include "column-thermal/fn/EvolveColumnThermal.hpp"
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
@@ -18,8 +20,10 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
+#include "planet-evolution/fn/EvaluatePlanetCoolingRegime.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -540,6 +544,352 @@ void checkSurfaceAccessibleFluidLidAndWarmLowerCrustFastPath(int& failures, core
         "Surface-accessible magma ocean (T_surf > solidus) retains full multi-substep geometric thermal ramp");
 }
 
+void checkHighMeltColumnAdaptiveSubIntegrationAndSnowCacheInvalidation(int& failures, core::WorkQueue& workQueue) {
+    planetColumns::PlanetParameters parameters{};
+    parameters.seed = 42U;
+    parameters.subdivisionLevel = 3U;
+    parameters.enableAtmosphere = true;
+    auto initialized = planetEvolution::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, initialized.has_value(),
+                               "L3 Earth initializes for high-melt adaptive sub-integration and snow-cache checks");
+    if (!initialized) {
+        return;
+    }
+
+    // 1. High-melt Archean ridge basalt (phi ~ 0.55, T_c = 1430 K, H_L = 15 km) embedded in a warm equilibrated
+    //    Archean ocean planet (phi ~ 0.25, H_L = 40 km, solid 1800 K mantle) with active 2D climate circulation:
+    //    compare 1 global 0.5 Myr substep (with per-column adaptive sub-integration) against a 40-substep geometric
+    //    reference and verify |dTc| < 5 K, |dTs| < 2 K, exact VerifyPlanetColumnStep conservation, and 1T == 4T parity.
+    auto highMeltPlanet = *initialized;
+    const auto& grid = *highMeltPlanet.grid;
+    const std::uint32_t cellCount = highMeltPlanet.columnCount();
+    constexpr double highMeltCrustTemperatureKelvin = 1430.0;
+    constexpr double warmLowerCrustTemperatureKelvin = 1370.0;
+    constexpr double solidArcheanMantleTemperatureKelvin = 1800.0;
+    const double solidSpinUpEnthalpy = planetColumns::crustSpecificEnthalpyJoulesPerKilogram(900.0, 0.0, 0.0);
+    const auto solidSpinUpCrustState = planetColumns::invertCrustSpecificEnthalpy(solidSpinUpEnthalpy, 0.0, 0.0);
+    const double highMeltSpecificEnthalpy =
+        planetColumns::crustSpecificEnthalpyJoulesPerKilogram(highMeltCrustTemperatureKelvin, 0.0, 0.0);
+    const auto highMeltCrustState = planetColumns::invertCrustSpecificEnthalpy(highMeltSpecificEnthalpy, 0.0, 0.0);
+    const double warmLowerSpecificEnthalpy =
+        planetColumns::crustSpecificEnthalpyJoulesPerKilogram(warmLowerCrustTemperatureKelvin, 0.0, 0.0);
+    const auto warmLowerCrustState = planetColumns::invertCrustSpecificEnthalpy(warmLowerSpecificEnthalpy, 0.0, 0.0);
+    const double solidMantleSpecificEnthalpy =
+        planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(solidArcheanMantleTemperatureKelvin);
+    const auto solidMantleState = planetColumns::invertMantleSpecificEnthalpy(solidMantleSpecificEnthalpy);
+    double totalSurfaceAreaSquareMeters = 0.0;
+    double totalSurfaceWaterMassKilograms = 0.0;
+    for (std::uint32_t columnIndex = 0U; columnIndex < cellCount; ++columnIndex) {
+        const double area = std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
+        totalSurfaceAreaSquareMeters += area;
+        const bool ridgeColumn = (columnIndex % 4U == 0U);
+        const double basaltThicknessMeters = ridgeColumn ? 15'000.0 : 21'000.0;
+        const double lithosphereThicknessMeters = ridgeColumn ? 15'000.0 : 40'000.0;
+        const double basaltMass =
+            basaltThicknessMeters * area * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+        highMeltPlanet.basaltMassKilograms[columnIndex] = basaltMass;
+        highMeltPlanet.felsicMassKilograms[columnIndex] = 0.0;
+        highMeltPlanet.surfaceIronMassKilograms[columnIndex] = 0.0;
+        highMeltPlanet.basaltThicknessMeters[columnIndex] = basaltThicknessMeters;
+        highMeltPlanet.felsicThicknessMeters[columnIndex] = 0.0;
+        highMeltPlanet.crustInternalEnergyJoules[columnIndex] = basaltMass * solidSpinUpEnthalpy;
+        highMeltPlanet.crustTemperatureKelvin[columnIndex] = solidSpinUpCrustState.temperatureKelvin;
+        highMeltPlanet.surfaceLiquidFraction[columnIndex] = solidSpinUpCrustState.liquidFraction;
+        highMeltPlanet.surfaceTemperatureKelvin[columnIndex] = 290.0;
+        highMeltPlanet.lithosphereThicknessMeters[columnIndex] = lithosphereThicknessMeters;
+        highMeltPlanet.mantleInternalEnergyJoules[columnIndex] =
+            highMeltPlanet.mantleMassKilograms[columnIndex] * solidMantleSpecificEnthalpy;
+        highMeltPlanet.mantleTemperatureKelvin[columnIndex] = solidMantleState.temperatureKelvin;
+        const double columnWaterMass =
+            (columnIndex % 3U != 0U) ? (3'000.0 * area * planetColumns::referenceWaterDensityKilogramsPerCubicMeter)
+                                     : 0.0;
+        highMeltPlanet.waterMassKilograms[columnIndex] = columnWaterMass;
+        totalSurfaceWaterMassKilograms += columnWaterMass;
+        highMeltPlanet.surfaceIceMassKilograms[columnIndex] = 0.0;
+        highMeltPlanet.surfaceIceFraction[columnIndex] = 0.0;
+    }
+    const double gravity = highMeltPlanet.parameters.surfaceGravityMetersPerSecondSquared;
+    highMeltPlanet.atmosphere.atmosphericNitrogenMassKilograms = (1.0e5 * totalSurfaceAreaSquareMeters) / gravity;
+    highMeltPlanet.atmosphere.atmosphericCarbonDioxideMassKilograms = (1.0e6 * totalSurfaceAreaSquareMeters) / gravity;
+    highMeltPlanet.atmosphere.atmosphericWaterVaporMassKilograms = 0.0;
+    highMeltPlanet.atmosphere.atmosphericOxygenMassKilograms = 0.0;
+    highMeltPlanet.atmosphere.atmosphericSilicateVaporMassKilograms = 0.0;
+    highMeltPlanet.atmosphere.condensedSurfaceWaterMassKilograms = totalSurfaceWaterMassKilograms;
+    columnAtmosphere::refreshHydrostaticAtmosphereState(highMeltPlanet.atmosphere, gravity,
+                                                        totalSurfaceAreaSquareMeters, 290.0);
+    highMeltPlanet.core.temperatureKelvin = 3800.0;
+    highMeltPlanet.core.internalEnergyJoules = highMeltPlanet.core.massKilograms *
+                                               highMeltPlanet.core.specificHeatCapacityJoulesPerKilogramKelvin *
+                                               highMeltPlanet.core.temperatureKelvin;
+
+    const std::int64_t halfMillionYearWholeSeconds =
+        static_cast<std::int64_t>(5.0e5 * chronology::secondsPerJulianYear);
+    const time::PhysicalInterval halfMillionYearInterval{
+        .beginSeconds = time::ExactSeconds{0},
+        .durationSeconds = time::ExactSeconds{halfMillionYearWholeSeconds},
+    };
+    // Spin up surface radiative-climate equilibrium before emplacing hot Archean ridge basalt into the crust.
+    bool spinUpSucceeded = true;
+    for (int spinUpStep = 0; spinUpStep < 3; ++spinUpStep) {
+        if (!columnThermal::evolveColumnThermal(highMeltPlanet, halfMillionYearInterval, {}, &workQueue).has_value()) {
+            spinUpSucceeded = false;
+            break;
+        }
+    }
+    requireSimulationCondition(failures, spinUpSucceeded,
+                               "High-melt Archean ocean fixture reaches surface radiative-climate equilibrium");
+    for (std::uint32_t columnIndex = 0U; columnIndex < cellCount; ++columnIndex) {
+        const bool ridgeColumn = (columnIndex % 4U == 0U);
+        highMeltPlanet.lithosphereThicknessMeters[columnIndex] = ridgeColumn ? 15'000.0 : 40'000.0;
+        highMeltPlanet.crustInternalEnergyJoules[columnIndex] =
+            highMeltPlanet.basaltMassKilograms[columnIndex] *
+            (ridgeColumn ? highMeltSpecificEnthalpy : warmLowerSpecificEnthalpy);
+        highMeltPlanet.crustTemperatureKelvin[columnIndex] =
+            ridgeColumn ? highMeltCrustState.temperatureKelvin : warmLowerCrustState.temperatureKelvin;
+        highMeltPlanet.surfaceLiquidFraction[columnIndex] =
+            ridgeColumn ? highMeltCrustState.liquidFraction : warmLowerCrustState.liquidFraction;
+    }
+    std::vector<double> latitudeFactors;
+    const auto highMeltContext = columnThermal::detail::prepareThermalColumnRadiativeInputs(
+        highMeltPlanet, 0.0, static_cast<double>(halfMillionYearWholeSeconds), latitudeFactors, &workQueue);
+    const auto highMeltSubsteps = columnThermal::detail::buildThermalSubstepForcings(
+        0.0, static_cast<double>(halfMillionYearWholeSeconds),
+        highMeltPlanet.parameters.presentSolarConstantWattsPerSquareMeter, highMeltContext.needsThinLidResolution,
+        highMeltContext.hasActiveFluidLidMelt, highMeltContext.initialGreenhouseBlanketingFactor);
+
+    const auto initialBalance = planetColumns::computePlanetColumnBalance(highMeltPlanet, &workQueue);
+    auto singleSubstepSingleThread = highMeltPlanet;
+    auto singleSubstepMultiThread = highMeltPlanet;
+    const auto singleOutcome = columnThermal::evolveColumnThermal(singleSubstepSingleThread, halfMillionYearInterval);
+    const auto multiOutcome =
+        columnThermal::evolveColumnThermal(singleSubstepMultiThread, halfMillionYearInterval, {}, &workQueue);
+    const auto verifiedBalance =
+        planetColumns::verifyPlanetColumnStepFromBalance(initialBalance, singleSubstepMultiThread, &workQueue);
+
+    // Resolved 40-substep geometric reference spanning the exact same 0.5 Myr interval.
+    auto referencePlanet = highMeltPlanet;
+    constexpr std::uint32_t referenceSubstepCount = 40U;
+    constexpr double geometricGrowthRatio = 1.24;
+    double weightSum = 0.0;
+    double weightTerm = 1.0;
+    for (std::uint32_t stepIndex = 0U; stepIndex < referenceSubstepCount; ++stepIndex) {
+        weightSum += weightTerm;
+        weightTerm *= geometricGrowthRatio;
+    }
+    std::int64_t elapsedWholeSeconds = 0;
+    weightTerm = 1.0;
+    bool referenceSucceeded = true;
+    for (std::uint32_t stepIndex = 0U; stepIndex < referenceSubstepCount; ++stepIndex) {
+        const std::int64_t remainingWholeSeconds = halfMillionYearWholeSeconds - elapsedWholeSeconds;
+        const std::int64_t stepWholeSeconds =
+            (stepIndex + 1U == referenceSubstepCount)
+                ? remainingWholeSeconds
+                : std::clamp(static_cast<std::int64_t>(std::llround(static_cast<double>(halfMillionYearWholeSeconds) *
+                                                                    (weightTerm / weightSum))),
+                             std::int64_t{1}, remainingWholeSeconds);
+        const time::PhysicalInterval subInterval{
+            .beginSeconds = time::ExactSeconds{elapsedWholeSeconds},
+            .durationSeconds = time::ExactSeconds{stepWholeSeconds},
+        };
+        if (!columnThermal::evolveColumnThermal(referencePlanet, subInterval, {}, &workQueue).has_value()) {
+            referenceSucceeded = false;
+            break;
+        }
+        elapsedWholeSeconds += stepWholeSeconds;
+        weightTerm *= geometricGrowthRatio;
+    }
+
+    double maximumCrustTemperatureDifferenceKelvin = 0.0;
+    double maximumSurfaceTemperatureDifferenceKelvin = 0.0;
+    for (std::uint32_t columnIndex = 0U; columnIndex < cellCount; ++columnIndex) {
+        maximumCrustTemperatureDifferenceKelvin =
+            std::max(maximumCrustTemperatureDifferenceKelvin,
+                     std::abs(singleSubstepMultiThread.crustTemperatureKelvin[columnIndex] -
+                              referencePlanet.crustTemperatureKelvin[columnIndex]));
+        maximumSurfaceTemperatureDifferenceKelvin =
+            std::max(maximumSurfaceTemperatureDifferenceKelvin,
+                     std::abs(singleSubstepMultiThread.surfaceTemperatureKelvin[columnIndex] -
+                              referencePlanet.surfaceTemperatureKelvin[columnIndex]));
+    }
+    const bool highMeltBitwiseParity = doubleBuffersBitwiseEqual(singleSubstepSingleThread.crustTemperatureKelvin,
+                                                                 singleSubstepMultiThread.crustTemperatureKelvin) &&
+                                       doubleBuffersBitwiseEqual(singleSubstepSingleThread.surfaceTemperatureKelvin,
+                                                                 singleSubstepMultiThread.surfaceTemperatureKelvin) &&
+                                       doubleBuffersBitwiseEqual(singleSubstepSingleThread.crustInternalEnergyJoules,
+                                                                 singleSubstepMultiThread.crustInternalEnergyJoules) &&
+                                       doubleBuffersBitwiseEqual(singleSubstepSingleThread.mantleInternalEnergyJoules,
+                                                                 singleSubstepMultiThread.mantleInternalEnergyJoules);
+    if (currentTest.verbose) {
+        std::printf("  [columnThermal-phi055-ode] phi=%.3f globalSubsteps=%zu max|dTc|=%.3f K max|dTs|=%.3f K "
+                    "Tc0=%.1f->%.1f K (ref %.1f K) parity=%d\n",
+                    highMeltCrustState.liquidFraction, highMeltSubsteps.size(), maximumCrustTemperatureDifferenceKelvin,
+                    maximumSurfaceTemperatureDifferenceKelvin, highMeltCrustState.temperatureKelvin,
+                    singleSubstepMultiThread.crustTemperatureKelvin[0], referencePlanet.crustTemperatureKelvin[0],
+                    highMeltBitwiseParity ? 1 : 0);
+    }
+    requireSimulationCondition(
+        failures,
+        highMeltCrustState.liquidFraction > 0.50 && highMeltSubsteps.size() == 1U && singleOutcome.has_value() &&
+            multiOutcome.has_value() && referenceSucceeded && verifiedBalance.has_value() &&
+            maximumCrustTemperatureDifferenceKelvin < 5.0 && maximumSurfaceTemperatureDifferenceKelvin < 2.0 &&
+            highMeltBitwiseParity,
+        "High-melt phi ~ 0.55 ridge column on a 0.5 Myr single global substep matches 40-substep geometric reference "
+        "(|dTc| < 5 K, |dTs| < 2 K), closes VerifyPlanetColumnStep conservation, and preserves 1T == 4T parity");
+
+    // 2. Cold-pole -> hot-surface substep transition must invalidate cached polar snow cover immediately so stale
+    //    high-albedo snow never leaks onto hot snow-free land across surfaceHotAndSnowFree.
+    auto snowTransitionPlanet = highMeltPlanet;
+    const double solidCoolCrustEnthalpy = planetColumns::crustSpecificEnthalpyJoulesPerKilogram(290.0, 0.0, 0.0);
+    const auto solidCoolCrustState = planetColumns::invertCrustSpecificEnthalpy(solidCoolCrustEnthalpy, 0.0, 0.0);
+    for (std::uint32_t columnIndex = 0U; columnIndex < cellCount; ++columnIndex) {
+        const double absLatitude = std::abs(grid.cellDirections[columnIndex].coordinateY);
+        const bool isPolarLand = absLatitude > 0.65;
+        snowTransitionPlanet.surfaceTemperatureKelvin[columnIndex] = isPolarLand ? 255.0 : 285.0;
+        snowTransitionPlanet.waterMassKilograms[columnIndex] =
+            isPolarLand ? 0.0
+                        : (3'000.0 * std::max(grid.cellAreasSquareMeters[columnIndex], 1.0) *
+                           planetColumns::referenceWaterDensityKilogramsPerCubicMeter);
+        snowTransitionPlanet.crustInternalEnergyJoules[columnIndex] =
+            snowTransitionPlanet.basaltMassKilograms[columnIndex] * solidCoolCrustEnthalpy;
+        snowTransitionPlanet.crustTemperatureKelvin[columnIndex] = solidCoolCrustState.temperatureKelvin;
+        snowTransitionPlanet.surfaceLiquidFraction[columnIndex] = solidCoolCrustState.liquidFraction;
+    }
+    snowTransitionPlanet.atmosphere.surfacePressurePascals = 1.0e5;
+    snowTransitionPlanet.atmosphere.nitrogenPartialPressurePascals = 9.9e4;
+    snowTransitionPlanet.atmosphere.carbonDioxidePartialPressurePascals = 1.0e3;
+    std::vector<double> snowLatitudeFactors;
+    const double shortSubstepSeconds = 10.0 * chronology::secondsPerJulianYear;
+    auto snowContext = columnThermal::detail::prepareThermalColumnRadiativeInputs(
+        snowTransitionPlanet, 0.0, shortSubstepSeconds, snowLatitudeFactors, &workQueue);
+    const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
+    planetColumns::DeterministicChunkBuffer<columnThermal::ColumnThermalTotals> chunkTotals(chunkCount);
+    const auto firstSubstepForcing = columnThermal::detail::buildSingleThermalSubstepForcing(
+        0.0, shortSubstepSeconds, snowTransitionPlanet.parameters.presentSolarConstantWattsPerSquareMeter);
+    const auto coldSubstepResult = columnThermal::detail::advanceThermalColumnSubstep(
+        snowTransitionPlanet, snowContext, firstSubstepForcing, snowLatitudeFactors, chunkSize, chunkTotals.span(), {},
+        &workQueue);
+    double maximumCachedColdSnow = 0.0;
+    for (const double snowFraction : snowContext.cachedLateralForcing.terrestrialSnowCoverFraction) {
+        maximumCachedColdSnow = std::max(maximumCachedColdSnow, snowFraction);
+    }
+
+    // Warm the entire planet above the surfaceHotAndSnowFree gate (meanT > 380 K, minT > 300 K) before substep 1.
+    for (std::uint32_t columnIndex = 0U; columnIndex < cellCount; ++columnIndex) {
+        snowTransitionPlanet.surfaceTemperatureKelvin[columnIndex] = 390.0;
+    }
+    snowContext.currentMeanSurfaceTemperatureKelvin = 390.0;
+    snowContext.currentMinimumSurfaceTemperatureKelvin = 390.0;
+    const auto secondSubstepForcing = columnThermal::detail::buildSingleThermalSubstepForcing(
+        shortSubstepSeconds, shortSubstepSeconds,
+        snowTransitionPlanet.parameters.presentSolarConstantWattsPerSquareMeter);
+    const auto hotSubstepResult = columnThermal::detail::advanceThermalColumnSubstep(
+        snowTransitionPlanet, snowContext, secondSubstepForcing, snowLatitudeFactors, chunkSize, chunkTotals.span(), {},
+        &workQueue);
+    double maximumCachedHotSnow = 0.0;
+    for (const double snowFraction : snowContext.cachedLateralForcing.terrestrialSnowCoverFraction) {
+        maximumCachedHotSnow = std::max(maximumCachedHotSnow, snowFraction);
+    }
+    requireSimulationCondition(
+        failures,
+        coldSubstepResult.has_value() && hotSubstepResult.has_value() && maximumCachedColdSnow > 0.5 &&
+            !snowContext.cachedLateralHasAnySnowCover && maximumCachedHotSnow == 0.0,
+        "Cold-pole to hot-surface thermal substep transition immediately invalidates cached polar snow cover");
+
+    // 3. Shared surface-accessible melt gate across EvaluatePlanetCoolingRegime & computeColumnSolidCrustCompetence:
+    //    a cool 290 K, 30 km lid with bulk lower-crust phi = 0.45 must stay in solid-lid mode with competence == 1.0,
+    //    whereas a genuine thin or hot molten lid (H_L = 2 km, phi = 0.45 or T_surf = 1400 K) activates subwindowing.
+    auto coolingRegimePlanet = highMeltPlanet;
+    const double bulkPartialMeltEnthalpy = planetColumns::crustSpecificEnthalpyJoulesPerKilogram(1410.0, 0.0, 0.0);
+    const auto bulkPartialMeltState = planetColumns::invertCrustSpecificEnthalpy(bulkPartialMeltEnthalpy, 0.0, 0.0);
+    for (std::uint32_t columnIndex = 0U; columnIndex < cellCount; ++columnIndex) {
+        coolingRegimePlanet.surfaceTemperatureKelvin[columnIndex] = 290.0;
+        coolingRegimePlanet.lithosphereThicknessMeters[columnIndex] = 30'000.0;
+        coolingRegimePlanet.crustInternalEnergyJoules[columnIndex] =
+            coolingRegimePlanet.basaltMassKilograms[columnIndex] * bulkPartialMeltEnthalpy;
+        coolingRegimePlanet.crustTemperatureKelvin[columnIndex] = bulkPartialMeltState.temperatureKelvin;
+        coolingRegimePlanet.surfaceLiquidFraction[columnIndex] = bulkPartialMeltState.liquidFraction;
+    }
+    const time::PhysicalInterval oneMillionYearStep{
+        .beginSeconds = time::ExactSeconds{0},
+        .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(1.0e6 * chronology::secondsPerJulianYear)},
+    };
+    const bool coolDeepMeltSolidMode =
+        bulkPartialMeltState.liquidFraction > planetColumns::crustMeltPercolationThreshold &&
+        !planetEvolution::detail::hasActiveFluidLidSolidification(coolingRegimePlanet) &&
+        !planetEvolution::detail::requiresThinLithosphereSubwindowing(coolingRegimePlanet) &&
+        !planetEvolution::detail::shouldUseSubwindowedThermalBolidePath(coolingRegimePlanet, oneMillionYearStep,
+                                                                        true) &&
+        columnImpacts::computeColumnSolidCrustCompetence(coolingRegimePlanet, 0U) == 1.0;
+
+    auto thinMoltenLidPlanet = coolingRegimePlanet;
+    std::fill(thinMoltenLidPlanet.lithosphereThicknessMeters.begin(),
+              thinMoltenLidPlanet.lithosphereThicknessMeters.end(), 2'000.0);
+    const bool thinMoltenLidSubwindowed =
+        planetEvolution::detail::hasActiveFluidLidSolidification(thinMoltenLidPlanet) &&
+        planetEvolution::detail::requiresThinLithosphereSubwindowing(thinMoltenLidPlanet) &&
+        planetEvolution::detail::shouldUseSubwindowedThermalBolidePath(thinMoltenLidPlanet, oneMillionYearStep, true) &&
+        columnImpacts::computeColumnSolidCrustCompetence(thinMoltenLidPlanet, 0U) < 0.99;
+    requireSimulationCondition(
+        failures, coolDeepMeltSolidMode && thinMoltenLidSubwindowed,
+        "Shared surface-accessible melt gate keeps cool 290 K 30 km lid with phi = 0.45 in solid-lid mode "
+        "(competence == 1.0) while thin/hot molten lids still activate subwindowing and fluid-lid competence");
+
+    // 4. Direct adaptive 2-node sub-integration exact compensated lateral & solar energy closure (< 1e-14).
+    const double testAreaSquareMeters = std::max(grid.cellAreasSquareMeters[0], 1.0);
+    const double testDurationSeconds = 5.0e5 * chronology::secondsPerJulianYear;
+    const double testBasaltMassKilograms =
+        15'000.0 * testAreaSquareMeters * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+    const double testMantleMassKilograms = highMeltPlanet.mantleMassKilograms[0];
+    const double initialCrustEnergyJoules = testBasaltMassKilograms * highMeltSpecificEnthalpy;
+    const double initialMantleEnergyJoules = testMantleMassKilograms * solidMantleSpecificEnthalpy;
+    const columnThermal::ImplicitTwoNodeParameters adaptiveParameters{
+        .areaSquareMeters = testAreaSquareMeters,
+        .coreBoundaryAreaSquareMeters = 0.25 * testAreaSquareMeters,
+        .coreBoundaryLayerThicknessMeters = 100'000.0,
+        .durationSeconds = testDurationSeconds,
+        .mantleMassKilograms = testMantleMassKilograms,
+        .crustMassKilograms = testBasaltMassKilograms,
+        .felsicMassFraction = 0.0,
+        .ironMassFraction = 0.0,
+        .crustThicknessMeters = 15'000.0,
+        .lithosphereThicknessMeters = 15'000.0,
+        .crustConductivityWattsPerMeterKelvin = 2.5,
+        .emissivity = 0.94,
+        .effectiveRadiativeEmissivity = 0.20,
+        .absorbedSolarFluxWattsPerSquareMeter = 220.0,
+        .lateralHeatFluxWattsPerSquareMeter = -47.5,
+        .coreTemperatureKelvin = 3800.0,
+        .surfaceGravityMetersPerSecondSquared = 9.81,
+        .mantleDepthMeters = 2.89e6,
+        .mantleRadiogenicEnergyJoules = 1.0e20,
+        .crustRadiogenicEnergyJoules = 2.0e19,
+    };
+    const auto adaptiveSolved = columnThermal::solveImplicitTwoNodeThermalStep(
+        initialMantleEnergyJoules, initialCrustEnergyJoules, highMeltCrustState.liquidFraction, adaptiveParameters);
+    const double expectedSolarEnergyJoules =
+        adaptiveParameters.absorbedSolarFluxWattsPerSquareMeter * testAreaSquareMeters * testDurationSeconds;
+    const double expectedLateralEnergyJoules =
+        adaptiveParameters.lateralHeatFluxWattsPerSquareMeter * testAreaSquareMeters * testDurationSeconds;
+    const double solarRelativeError =
+        std::abs(adaptiveSolved.solarEnergyJoules - expectedSolarEnergyJoules) / expectedSolarEnergyJoules;
+    const double lateralRelativeError = std::abs(adaptiveSolved.lateralHeatEnergyJoules - expectedLateralEnergyJoules) /
+                                        std::abs(expectedLateralEnergyJoules);
+    const double totalEnergyClosureResidual =
+        std::abs((adaptiveSolved.crustEnergyJoules + adaptiveSolved.mantleEnergyJoules) -
+                 (initialCrustEnergyJoules + initialMantleEnergyJoules) -
+                 (adaptiveParameters.crustRadiogenicEnergyJoules + adaptiveParameters.mantleRadiogenicEnergyJoules +
+                  adaptiveSolved.coreHeatExtractedJoules + adaptiveSolved.solarEnergyJoules +
+                  adaptiveSolved.lateralHeatEnergyJoules - adaptiveSolved.radiatedEnergyJoules));
+    const double relativeEnergyClosureError =
+        totalEnergyClosureResidual / (initialCrustEnergyJoules + initialMantleEnergyJoules);
+    requireSimulationCondition(
+        failures,
+        solarRelativeError < 1.0e-14 && lateralRelativeError < 1.0e-14 && relativeEnergyClosureError < 1.0e-14,
+        "Adaptive per-column thermal sub-integration closes solar, zero-sum lateral, and total 2-node energy to < "
+        "1e-14");
+}
+
 void checkEarlyMagmaOceanConservationAndBitwiseParity(int& failures, core::WorkQueue& workQueue) {
     planetColumns::PlanetParameters parameters{};
     parameters.seed = 42U;
@@ -695,6 +1045,7 @@ int runColumnThermalCoreTests() {
     checkMagmaOceanRedistributionLawsAndZeroSumConservation(failures, workQueue);
     checkSolidAirlessPartialMeltAndUniformBounds(failures, workQueue);
     checkSurfaceAccessibleFluidLidAndWarmLowerCrustFastPath(failures, workQueue);
+    checkHighMeltColumnAdaptiveSubIntegrationAndSnowCacheInvalidation(failures, workQueue);
     checkEarlyMagmaOceanConservationAndBitwiseParity(failures, workQueue);
     return failures;
 }

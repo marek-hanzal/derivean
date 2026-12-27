@@ -3,6 +3,7 @@
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "rheology/fn/MeltMobility.hpp"
 
 #include <algorithm>
@@ -32,17 +33,21 @@ ProjectileMaterialComposition resolveProjectileMaterialComposition(
 
 double computeColumnSolidCrustCompetence(const planetColumns::PlanetColumns& columns,
                                          std::uint32_t cellIndex) noexcept {
+    const double surfaceTemperatureKelvin = columns.surfaceTemperatureKelvin[cellIndex];
+    const double liquidFraction = columns.surfaceLiquidFraction[cellIndex];
+    const double lithosphereThicknessMeters = columns.lithosphereThicknessMeters[cellIndex];
     // Minimum possible solidus across basalt (1320 K), felsic (1120 K), and iron (1811 K) is felsicSolidus;
-    // at liquidFraction == 0.0, smoothMeltMobilityFactor(0.0) = 7.69e-13 < 0.25 -> competence is identically 1.0.
-    if (columns.surfaceTemperatureKelvin[cellIndex] <= planetColumns::felsicSolidusTemperatureKelvin &&
-        columns.surfaceLiquidFraction[cellIndex] == 0.0) {
+    // deep bulk lower-crustal partial melt insulated beneath a cool thick solid lid (T_surf <= 800 K && H_L >= 5 km)
+    // remains load-bearing solid rock for surface bolides and cratering.
+    if (surfaceTemperatureKelvin <= planetColumns::felsicSolidusTemperatureKelvin &&
+        (liquidFraction == 0.0 ||
+         !planetColumns::isCrustMeltSurfaceAccessible(surfaceTemperatureKelvin, lithosphereThicknessMeters))) {
         return 1.0;
     }
     const auto bulk = planetColumns::computeColumnCrustBulkProperties(columns, cellIndex);
     const auto phase = planetColumns::computeCrustPhaseProperties(bulk.felsicMassFraction, bulk.ironMassFraction);
-    const double fluidMobility = rheology::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[cellIndex]);
-    return crustalImpacts::computeSolidCrustCompetenceFactor(columns.surfaceTemperatureKelvin[cellIndex],
-                                                             phase.solidusTemperatureKelvin,
+    const double fluidMobility = rheology::smoothMeltMobilityFactor(liquidFraction);
+    return crustalImpacts::computeSolidCrustCompetenceFactor(surfaceTemperatureKelvin, phase.solidusTemperatureKelvin,
                                                              phase.liquidusTemperatureKelvin, fluidMobility);
 }
 

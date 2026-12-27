@@ -47,7 +47,8 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
     const bool surfaceHotAndSnowFree =
         context.currentMeanSurfaceTemperatureKelvin > hotSnowFreeMeanTemperatureThresholdKelvin &&
         context.currentMinimumSurfaceTemperatureKelvin > hotSnowFreeMinimumTemperatureThresholdKelvin;
-    if (context.atmosphereActive && !columns.parameters.uniformInsolationControl && !surfaceHotAndSnowFree &&
+    const bool skipSnowEvaluation = surfaceHotAndSnowFree && !context.cachedLateralHasAnySnowCover;
+    if (context.atmosphereActive && !columns.parameters.uniformInsolationControl && !skipSnowEvaluation &&
         (context.totalSpatialSurfaceWaterMassKilograms > 0.0 ||
          columns.atmosphere.condensedSurfaceWaterMassKilograms > 0.0)) {
         context.meanBareBondAlbedo = columnClimate::evaluateTerrestrialSnowCoverAndMeanBareAlbedo(

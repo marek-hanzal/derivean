@@ -176,8 +176,10 @@ const columnClimate::LateralClimateThermalForcing* refreshCachedLateralClimateFo
             }
         }
     }
+    const bool staleSnowOnWarmSurface = context.hasCachedLateralForcing && context.cachedLateralHasAnySnowCover &&
+                                        (terrestrialSnowCoverFraction.empty() || snowFreeWarmRegime);
     const bool needsLateralRefresh =
-        !context.hasCachedLateralForcing || anyLocalSnowCoverShifted ||
+        !context.hasCachedLateralForcing || anyLocalSnowCoverShifted || staleSnowOnWarmSurface ||
         context.substepsSinceLateralForcingRefresh >= 10U ||
         std::abs(context.currentMeanSurfaceTemperatureKelvin - context.cachedLateralMeanTemperatureKelvin) >=
             temperatureRefreshThresholdKelvin ||
@@ -205,6 +207,14 @@ const columnClimate::LateralClimateThermalForcing* refreshCachedLateralClimateFo
             columns, context.surfaceWindField, context.oceanCirculationField, heatInputs, workQueue,
             &context.lateralClimateWorkspace);
         context.hasCachedLateralForcing = true;
+        bool hasAnyCachedSnow = false;
+        for (const double snowFraction : context.cachedLateralForcing.terrestrialSnowCoverFraction) {
+            if (snowFraction > 0.0) {
+                hasAnyCachedSnow = true;
+                break;
+            }
+        }
+        context.cachedLateralHasAnySnowCover = hasAnyCachedSnow;
         context.cachedLateralMeanTemperatureKelvin = context.currentMeanSurfaceTemperatureKelvin;
         context.cachedLateralGreenhouseFactor = substepGreenhouseBlanketing;
         context.cachedLateralSolarConstantWattsPerSquareMeter = solarConstantWattsPerSquareMeter;

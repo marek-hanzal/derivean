@@ -10,6 +10,7 @@
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 
@@ -29,8 +30,6 @@ constexpr double fluidLidThermalGrowthRatio = 1.25;
 constexpr double solidThinLidSteamThermalGrowthRatio = 1.50;
 constexpr double hotAtmosphericSkinThresholdTemperatureKelvin = 2000.0;
 constexpr double hotAtmosphericSilicateVaporPressureThresholdPascals = 100.0;
-constexpr double surfaceAccessibleFluidLidTemperatureKelvin = 800.0;
-constexpr double surfaceAccessibleFluidLidThicknessMeters = 5'000.0;
 
 } // namespace
 
@@ -141,10 +140,8 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
         maximumSurfaceTemperature = std::max(maximumSurfaceTemperature, surfaceTemperature);
         // Restrict thin-lid and 5 yr magma-ocean geometric ramps strictly to surface-accessible molten or thin lids
         // (never cool ocean/continental planets carrying deep lower-crustal partial melt beneath a thick solid lid).
-        const bool hasSurfaceAccessibleMelt = surfaceTemperature > surfaceAccessibleFluidLidTemperatureKelvin ||
-                                              lithosphereMeters < surfaceAccessibleFluidLidThicknessMeters;
         if (lithosphereMeters < 2000.0 ||
-            (liquidFraction > planetColumns::crustMeltPercolationThreshold && hasSurfaceAccessibleMelt)) {
+            planetColumns::hasSurfaceAccessiblePercolatingMelt(surfaceTemperature, liquidFraction, lithosphereMeters)) {
             ++thinLidColumnCount;
         }
         if (liquidFraction > 0.0 ||
@@ -152,10 +149,7 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
             surfaceTemperature > planetColumns::basaltSolidusTemperatureKelvin) {
             hasAnyMoltenSurfaceColumn = true;
         }
-        const bool hasSurfaceAccessibleFluidLid =
-            surfaceTemperature > planetColumns::basaltSolidusTemperatureKelvin ||
-            (smoothMeltMobilityFactor(liquidFraction) > 0.05 && hasSurfaceAccessibleMelt);
-        if (hasSurfaceAccessibleFluidLid) {
+        if (planetColumns::hasSurfaceAccessibleFluidLidMelt(surfaceTemperature, liquidFraction, lithosphereMeters)) {
             ++activeFluidLidColumnCount;
         }
         const double columnBareAlbedo = columnHydrosphere::computeColumnSurfaceBondAlbedoAtIndex(columns, columnIndex);

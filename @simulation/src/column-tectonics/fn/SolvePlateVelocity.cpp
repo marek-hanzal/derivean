@@ -1,4 +1,4 @@
-// Cohesive visco-plastic thin-viscous-sheet Picard plate velocity solver driver (270 lines).
+// Cohesive visco-plastic thin-viscous-sheet Picard plate velocity solver driver (268 lines).
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
 
 #include "column-fracture/fn/MatrixFreeMembraneSolver.hpp"
@@ -231,8 +231,7 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
 
         // Skip remaining intermediate passes only when linear solve, slab-pull forcing, velocity step, AND boundary
         // edge log-viscosities have all converged (never early-exit while boundary viscosities are still jumping).
-        const bool linearPassTightEnough = (report.relativeResidual <= minimumIntermediatePicardTolerance) &&
-                                           (report.iterations > 0U || report.relativeResidual <= solveTolerance);
+        const bool linearPassTightEnough = (report.relativeResidual <= minimumIntermediatePicardTolerance);
         if (slabPullConverged && picardIteration >= aitkenStartIteration && linearPassTightEnough &&
             relativeVelocityChange < 4.5e-3) {
             ++consecutiveConvergedVelocityPasses;
@@ -244,7 +243,7 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
             ((edgeUpdate.globalMaximumLogChange < 0.02 && relativeVelocityChange < 5.0e-3) ||
              (consecutiveConvergedVelocityPasses >= 2U && edgeUpdate.globalMaximumLogChange < 0.08) ||
              (consecutiveConvergedVelocityPasses >= 3U && relativeVelocityChange < 2.5e-3 &&
-              edgeUpdate.rootMeanSquareLogChange < 0.045));
+              edgeUpdate.rootMeanSquareLogChange < 0.045 && edgeUpdate.globalMaximumLogChange < 1.5));
         if (nonlinearConverged && picardIteration + 2U < iterationCount) {
             picardIteration = iterationCount - 2U;
         }

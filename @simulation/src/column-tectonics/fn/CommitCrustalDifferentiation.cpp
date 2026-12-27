@@ -6,6 +6,7 @@
 #include "column-tectonics/fn/DifferentiateCrustalColumns.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 
 #include <algorithm>
@@ -218,11 +219,10 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
     // Wipe surficial soil, biogenic reefs, and flora only on an actually thermally sterilized or molten-lid surface
     // (never on a cool ocean/continental skin sitting over deep radiogenic or lower-crustal partial melt; partial
     // ridge/subduction resurfacing already attenuated lithology proportionally above).
-    constexpr double surfaceAccessibleMoltenLidThicknessMeters = 5'000.0;
     const double currentSurfaceTemperatureKelvin = columns.surfaceTemperatureKelvin[selfCell];
-    const bool hasSurfaceAccessibleMelt =
-        columns.surfaceLiquidFraction[selfCell] > planetColumns::crustMeltPercolationThreshold &&
-        columns.lithosphereThicknessMeters[selfCell] < surfaceAccessibleMoltenLidThicknessMeters;
+    const bool hasSurfaceAccessibleMelt = planetColumns::hasSurfaceAccessiblePercolatingMelt(
+        currentSurfaceTemperatureKelvin, columns.surfaceLiquidFraction[selfCell],
+        columns.lithosphereThicknessMeters[selfCell]);
     const bool hasSterilizedOrMoltenSurface =
         currentSurfaceTemperatureKelvin > columnBiosphere::terrestrialSterilizationTemperatureKelvin ||
         hasSurfaceAccessibleMelt;

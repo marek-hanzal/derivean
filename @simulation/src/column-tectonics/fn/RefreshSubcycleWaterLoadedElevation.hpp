@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -42,18 +43,15 @@ namespace derivean::simulation::columnTectonics::detail {
     return totalWaterMassKilograms / planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
 }
 
-// Refreshes columns.elevationMeters during multi-subcycle tectonic stepping using the current subcycle's hydrostatic
-// Airy ocean equilibrium against authoritativeWaterVolumeCubicMeters WITHOUT mutating columns.waterMassKilograms:
-//   - Removes the stale pre-subcycle water load (rho_w/rho_m * d_stale) from columns.elevationMeters.
-//   - Solves sum_i A_i * max(0, z_sea - h_dry,i) / (1 - rho_w/rho_m) = V_water via safeguarded bracketed
-//     Newton-secant-bisection (exact < 1e-10 m sea-level precision in ~5-8 iterations).
-//   - Writes zero-mean equilibrium water-loaded elevations so newly uplifted mountains shed stale ocean load and newly
-//     subsided basins receive consistent water load for subduction polarity and GPE on subsequent subcycles.
+// Refreshes columns.elevationMeters during multi-subcycle tectonic stepping using hydrostatic Airy ocean equilibrium
+// against authoritativeWaterVolumeCubicMeters without mutating waterMassKilograms via safeguarded bracketed
+// Newton-secant-bisection (< 1e-10 m sea-level precision in ~5-8 iterations).
 inline void refreshSubcycleWaterLoadedElevation(planetColumns::PlanetColumns& columns,
                                                 double authoritativeWaterVolumeCubicMeters,
                                                 std::vector<double>& dryElevationScratch,
                                                 core::WorkQueue* workQueue = nullptr) {
-    if (!columns.grid || columns.columnCount() == 0U || !(authoritativeWaterVolumeCubicMeters > 0.0)) {
+    if (!columns.grid || columns.columnCount() == 0U || !std::isfinite(authoritativeWaterVolumeCubicMeters) ||
+        !(authoritativeWaterVolumeCubicMeters > 0.0)) {
         return;
     }
     const auto& grid = *columns.grid;
@@ -122,7 +120,7 @@ inline void refreshSubcycleWaterLoadedElevation(planetColumns::PlanetColumns& co
         equilibriumSeaLevel = allWetSeaLevel;
     } else {
         // Safeguarded bracketed Newton-secant-bisection hybrid on strictly increasing, convex, piecewise-linear V(z).
-        constexpr std::uint32_t maximumSeaLevelIterations = 52U;
+        constexpr std::uint32_t maximumSeaLevelIterations = 128U;
         constexpr double seaLevelToleranceMeters = 1.0e-10;
         double lowVolume = 0.0;
         double highVolume = 0.0;

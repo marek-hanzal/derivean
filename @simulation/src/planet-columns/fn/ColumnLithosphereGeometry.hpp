@@ -3,6 +3,7 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/schema/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "rheology/fn/MeltMobility.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -53,6 +54,38 @@ namespace derivean::simulation::planetColumns {
                                              std::max(0.0, columns.felsicThicknessMeters[columnIndex]) +
                                              computeColumnSurfaceIronThicknessMeters(columns, columnIndex);
     return computeColumnLithosphereGeometryForCrustThickness(columns, columnIndex, totalCrustThicknessMeters);
+}
+
+// True when crustal melt is accessible at the planetary surface (hot skin > 800 K or thin lid < 5 km) rather than
+// insulated deep beneath a cool thick solid lithosphere.
+[[nodiscard]] inline bool isCrustMeltSurfaceAccessible(double surfaceTemperatureKelvin,
+                                                       double lithosphereThicknessMeters) noexcept {
+    return surfaceTemperatureKelvin > surfaceAccessibleFluidLidTemperatureKelvin ||
+           lithosphereThicknessMeters < surfaceAccessibleFluidLidThicknessMeters;
+}
+
+// Canonical shared predicate for an active surface-accessible molten lid (used uniformly by thermal substep
+// scheduling, planetary cooling-regime subwindowing, impact crust competence, and differentiation surface clearing).
+[[nodiscard]] inline bool hasSurfaceAccessibleFluidLidMelt(double surfaceTemperatureKelvin,
+                                                           double surfaceLiquidFraction,
+                                                           double lithosphereThicknessMeters) noexcept {
+    if (surfaceTemperatureKelvin > basaltSolidusTemperatureKelvin) {
+        return true;
+    }
+    if (!isCrustMeltSurfaceAccessible(surfaceTemperatureKelvin, lithosphereThicknessMeters)) {
+        return false;
+    }
+    return rheology::smoothMeltMobilityFactor(surfaceLiquidFraction, crustMeltPercolationThreshold,
+                                              rheology::defaultRheologicalTransitionWidth) >
+           activeFluidLidMeltMobilityThreshold;
+}
+
+// True when percolating crust melt (phi > crustMeltPercolationThreshold) is exposed through a surface-accessible lid.
+[[nodiscard]] inline bool hasSurfaceAccessiblePercolatingMelt(double surfaceTemperatureKelvin,
+                                                              double surfaceLiquidFraction,
+                                                              double lithosphereThicknessMeters) noexcept {
+    return surfaceLiquidFraction > crustMeltPercolationThreshold &&
+           isCrustMeltSurfaceAccessible(surfaceTemperatureKelvin, lithosphereThicknessMeters);
 }
 
 } // namespace derivean::simulation::planetColumns

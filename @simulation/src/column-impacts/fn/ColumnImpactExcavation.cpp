@@ -1,3 +1,4 @@
+// Cohesive resolved impact basin excavation, ejecta deposition, and 4-component crustal load transfer (258 lines).
 #include "column-impacts/fn/ColumnImpactExcavation.hpp"
 
 #include "column-impacts/fn/ColumnImpactExcavationInternal.hpp"
@@ -117,12 +118,12 @@ bool excavateResolvedColumnImpactBasin(
             std::min(columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex],
                      columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] * silicateRemovedFraction);
 
+        const double priorFlexuralMassPerArea =
+            planetColumns::computeColumnFlexuralCrustMassPerAreaKilogramsPerSquareMeter(columns, cellIndex, 1.0 / area);
         columns.felsicMassKilograms[cellIndex] -= felsicRemoved;
         columns.basaltMassKilograms[cellIndex] -= basaltRemoved;
         columns.surfaceIronMassKilograms[cellIndex] -= ironRemoved;
         columns.crustInternalEnergyJoules[cellIndex] -= removedEnergy;
-        columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex] =
-            std::max(0.0, columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex] - removedMass / area);
         columns.coarseSiliciclasticMassKilograms[cellIndex] =
             std::max(0.0, columns.coarseSiliciclasticMassKilograms[cellIndex] - detachment.donorRemovedCoarseKilograms);
         columns.fineSiliciclasticMassKilograms[cellIndex] =
@@ -132,6 +133,11 @@ bool excavateResolvedColumnImpactBasin(
         const double previousCarbonate = columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex];
         columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] -= removedCarbonate;
         planetColumns::scaleBiogenicCarbonateProportionally(columns, cellIndex, previousCarbonate);
+        const double updatedFlexuralMassPerArea =
+            planetColumns::computeColumnFlexuralCrustMassPerAreaKilogramsPerSquareMeter(columns, cellIndex, 1.0 / area);
+        columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex] =
+            std::max(0.0, columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex] -
+                              std::max(0.0, priorFlexuralMassPerArea - updatedFlexuralMassPerArea));
         const double surfaceRetention = std::clamp(1.0 - removedFraction, 0.0, 1.0);
         columns.evaporiteThicknessMeters[cellIndex] *= surfaceRetention;
         columns.maficVolcanicEdificeThicknessMeters[cellIndex] *= surfaceRetention;
@@ -199,16 +205,22 @@ bool excavateResolvedColumnImpactBasin(
         remainingCarbonate -= addCarbonate;
 
         const double existingSediment = planetColumns::computeColumnSedimentMassKilograms(columns, cellIndex);
-        const double receiverArea = std::max(workspace.quadratureCellAreasSquareMeters[entry], 1.0);
+        const double inverseReceiverArea = 1.0 / std::max(workspace.quadratureCellAreasSquareMeters[entry], 1.0);
+        const double priorFlexuralMassPerArea =
+            planetColumns::computeColumnFlexuralCrustMassPerAreaKilogramsPerSquareMeter(columns, cellIndex,
+                                                                                        inverseReceiverArea);
         columns.felsicMassKilograms[cellIndex] += addFelsic;
         columns.basaltMassKilograms[cellIndex] += addBasalt;
         columns.surfaceIronMassKilograms[cellIndex] += addIron;
         columns.crustInternalEnergyJoules[cellIndex] += addEnergy;
-        columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex] +=
-            (addFelsic + addBasalt + addIron) / receiverArea;
         columns.coarseSiliciclasticMassKilograms[cellIndex] += addCoarse;
         columns.fineSiliciclasticMassKilograms[cellIndex] += addFine;
         columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] += addCarbonate;
+        const double updatedFlexuralMassPerArea =
+            planetColumns::computeColumnFlexuralCrustMassPerAreaKilogramsPerSquareMeter(columns, cellIndex,
+                                                                                        inverseReceiverArea);
+        columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex] +=
+            std::max(0.0, updatedFlexuralMassPerArea - priorFlexuralMassPerArea);
         planetColumns::blendColumnSedimentLithification(
             columns, cellIndex, existingSediment,
             addCoarse + addFine + planetColumns::computeStoichiometricCarbonateMassKilograms(addCarbonate), 0.0);
