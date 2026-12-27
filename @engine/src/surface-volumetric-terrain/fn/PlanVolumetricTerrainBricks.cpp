@@ -180,7 +180,7 @@ std::vector<VolumetricTerrainBrickKey> planVolumetricTerrainBricks(
         const VolumetricHorizontalFootprintPlan footprintPlan = evaluateVolumetricHorizontalFootprintPlan(
             explorer, planetary, radiusMeters, chunk.westMeters, chunk.northMeters,
             static_cast<std::uint32_t>(chunk.edgeMeters), triangleHint);
-        if (!footprintPlan.valid) {
+        if (!footprintPlan.valid || footprintPlan.allProbesAbyssalWater) {
             continue;
         }
         for (std::int64_t slabIndex = footprintPlan.minimumSlabIndex; slabIndex <= footprintPlan.maximumSlabIndex;

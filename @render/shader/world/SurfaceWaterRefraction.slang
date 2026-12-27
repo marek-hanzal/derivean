@@ -113,7 +113,7 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
         float3 refractedOffsetFromEyeMeters = surfaceOffsetFromEyeMeters;
         float2 refractedViewportFraction = currentViewportFraction;
         const bool refractedProbeValid = projectViewportBoundedRefractionProbe(
-            viewProjection, surfaceOffsetFromEyeMeters, refractedRayUnit, currentViewportFraction, probePathMeters,
+            viewProjection, surfaceOffsetFromEyeMeters, refractedRayUnit, probePathMeters,
             refractedOffsetFromEyeMeters, refractedViewportFraction);
 
         bool refractedDepthSafe = false;

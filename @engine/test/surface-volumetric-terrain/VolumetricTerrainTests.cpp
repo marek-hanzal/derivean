@@ -458,13 +458,21 @@ using namespace derivean::engine::test::volumetricFixtures;
                                   deepColumn.waterDepthMeters > 2'300.0 && deepPrepared.sculptingWeight == 0.0 &&
                                   deepAbyssalColorError < 1.0e-4f && deepMatter.wetness == 0.0f;
 
-    const bool passed = footprintExclusionValid && shallowSubmergedValid && deepAbyssalValid;
+    surfaceExplorer::SurfaceChunkStream singleChunkStream{};
+    singleChunkStream.chunks.push_back(surfaceExplorer::SurfaceChunk{0, 0, 32, 0U, 0U});
+    const std::vector<VolumetricTerrainBrickKey> shallowPlannedBricks = planVolumetricTerrainBricks(
+        explorer, *shallowOceanPlanet, testEarthRadiusMeters, singleChunkStream, {0.0, 0.0});
+    const std::vector<VolumetricTerrainBrickKey> deepPlannedBricks =
+        planVolumetricTerrainBricks(explorer, *deepAbyssalPlanet, testEarthRadiusMeters, singleChunkStream, {0.0, 0.0});
+    const bool brickPlannerParityValid = !shallowPlannedBricks.empty() && deepPlannedBricks.empty();
+
+    const bool passed = footprintExclusionValid && shallowSubmergedValid && deepAbyssalValid && brickPlannerParityValid;
     std::printf(
-        "[volumetric-terrain] submerged-seabed shallowAbyssal=%d deepAbyssal=%d shallowLuma=(dry=%.3f wet=%.3f) "
-        "deepBed=%.1f m deepDepth=%.1f m deepSculpt=%.2f deepErr=%.5f pass=%d\n",
-        shallowPlan.allProbesAbyssalWater ? 1 : 0, deepPlan.allProbesAbyssalWater ? 1 : 0, dryBedrockLuminance,
-        shallowSeabedLuminance, deepColumn.solidBedElevationMeters, deepColumn.waterDepthMeters,
-        deepPrepared.sculptingWeight, deepAbyssalColorError, passed ? 1 : 0);
+        "[volumetric-terrain] submerged-seabed shallowAbyssal=%d deepAbyssal=%d shallowBricks=%zu deepBricks=%zu "
+        "shallowLuma=(dry=%.3f wet=%.3f) deepBed=%.1f m deepDepth=%.1f m deepSculpt=%.2f deepErr=%.5f pass=%d\n",
+        shallowPlan.allProbesAbyssalWater ? 1 : 0, deepPlan.allProbesAbyssalWater ? 1 : 0, shallowPlannedBricks.size(),
+        deepPlannedBricks.size(), dryBedrockLuminance, shallowSeabedLuminance, deepColumn.solidBedElevationMeters,
+        deepColumn.waterDepthMeters, deepPrepared.sculptingWeight, deepAbyssalColorError, passed ? 1 : 0);
     return passed;
 }
 

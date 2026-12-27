@@ -632,6 +632,44 @@ namespace derivean::application::test {
         earlyFloodTwentyMeterBlueSpike < 3.5 && earlyEdgeLuminanceSpike < 3.0 && earlyEdgeBlueSpike < 3.5 &&
         earlyCornerLuminanceSpike < 3.0 && earlyCornerBlueSpike < 3.5;
 
+    // 7. Low-altitude grazing shallow shelf (Alt 1.6 m, pitch -0.10 rad, 20 m depth) + volumetric submerged shelf
+    //    (55 m depth, processFields.valid = true): verify exact perspective-correct homogeneous clip-space refraction
+    //    foreshortening emits zero bottom-edge curved arc across rows 105..198 and volumetric-to-heightfield seabed
+    //    stays seamless without dry-rock edge-wear lifting.
+    const auto grazingShallowShelfRelief =
+        buildPlanetaryWaterRelief(-20.0, 20.0f, {0.32f, 0.28f, 0.22f}, 0.0f, 0.0f, 9823U);
+    const auto grazingShallowShelfExplorer =
+        makeTestSurfaceExplorer(true, 1.6, 0.5 * std::numbers::pi, -0.10, {0.0, 0.0});
+    const auto grazingShallowShelfFrame =
+        renderClearEarthWaterFrame(grazingShallowShelfExplorer, grazingShallowShelfRelief, sunlitShelfSky);
+
+    auto volumetricSubmergedShelfRelief =
+        buildPlanetaryWaterRelief(-55.0, 55.0f, {0.22f, 0.20f, 0.16f}, 0.0f, 0.0f, 9824U);
+    auto volumetricShelfPlanetary =
+        std::make_shared<PlanetarySurfaceRelief>(*volumetricSubmergedShelfRelief.planetaryCells);
+    volumetricShelfPlanetary->processFields = earlyDeepOceanBase.planetaryCells->processFields;
+    volumetricSubmergedShelfRelief.planetaryCells = std::move(volumetricShelfPlanetary);
+    const auto volumetricShelfExplorer = makeTestSurfaceExplorer(true, 40.0, 0.5 * std::numbers::pi, -0.30, {0.0, 0.0});
+    const auto volumetricShelfFrame =
+        renderClearEarthWaterFrame(volumetricShelfExplorer, volumetricSubmergedShelfRelief, sunlitShelfSky);
+    const std::size_t volumetricShelfBrickCount = renderer.volumetricVisibleBrickCount();
+    if (!grazingShallowShelfFrame || !volumetricShelfFrame) {
+        return false;
+    }
+    double grazingShallowLuminanceSpike = 0.0;
+    double grazingShallowBlueSpike = 0.0;
+    int grazingShallowPeakRow = 0;
+    measureVerticalSeamSpikes(*grazingShallowShelfFrame, 105, 198, grazingShallowLuminanceSpike,
+                              grazingShallowBlueSpike, grazingShallowPeakRow);
+    double volumetricShelfLuminanceSpike = 0.0;
+    double volumetricShelfBlueSpike = 0.0;
+    int volumetricShelfPeakRow = 0;
+    measureVerticalSeamSpikes(*volumetricShelfFrame, 90, 195, volumetricShelfLuminanceSpike, volumetricShelfBlueSpike,
+                              volumetricShelfPeakRow);
+    const bool grazingShallowAndVolumetricShelfPassed =
+        grazingShallowLuminanceSpike < 3.0 && grazingShallowBlueSpike < 3.5 && volumetricShelfBrickCount > 0U &&
+        volumetricShelfLuminanceSpike < 3.0 && volumetricShelfBlueSpike < 3.5;
+
     std::printf(
         "[surface-lighting] zero-cheat-water beachL=(noWave=%.1f calmWavy=%.1f surf=%.1f) "
         "cliffL=(noWave=%.1f calmWavy=%.1f surf=%.1f) | "
@@ -640,7 +678,8 @@ namespace derivean::application::test {
         "leewardPass2To1=(pass1Contrast=%.2f lowSeamL=%.2f@r%d lowSeamB=%.2f elevSeamL=%.2f@r%d elevSeamB=%.2f) | "
         "shelf31mHandoff=(meanRGB=%.1f,%.1f,%.1f L=%.1f spikeL=%.2f@r%d spikeB=%.2f) | "
         "earlySteam92bar=(volBricks=%zu,%zu volChunks=%zu flood0m=%.2f/%.2f@r%d off0m=%.2f/%.2f@r%d "
-        "flood20m=%.2f/%.2f@r%d edge=%.2f/%.2f corner=%.2f/%.2f)\n",
+        "flood20m=%.2f/%.2f@r%d edge=%.2f/%.2f corner=%.2f/%.2f) | "
+        "grazingShelf20m=(%.2f/%.2f@r%d) volShelf55m=(bricks=%zu %.2f/%.2f@r%d)\n",
         calmBeachNoWavesPatch.meanLuminance, calmBeachWavyPatch.meanLuminance, activeBeachPatch.meanLuminance,
         calmCliffNoWavesPatch.meanLuminance, calmCliffWavyPatch.meanLuminance, activeCliffPatch.meanLuminance,
         shelteredNearTemporalDelta, shelteredNearContrast, exposedNearTemporalDelta, exposedNearContrast,
@@ -653,9 +692,11 @@ namespace derivean::application::test {
         earlyFloodZeroMeterPeakRow, earlyOffZeroMeterLuminanceSpike, earlyOffZeroMeterBlueSpike,
         earlyOffZeroMeterPeakRow, earlyFloodTwentyMeterLuminanceSpike, earlyFloodTwentyMeterBlueSpike,
         earlyFloodTwentyMeterPeakRow, earlyEdgeLuminanceSpike, earlyEdgeBlueSpike, earlyCornerLuminanceSpike,
-        earlyCornerBlueSpike);
+        earlyCornerBlueSpike, grazingShallowLuminanceSpike, grazingShallowBlueSpike, grazingShallowPeakRow,
+        volumetricShelfBrickCount, volumetricShelfLuminanceSpike, volumetricShelfBlueSpike, volumetricShelfPeakRow);
     return zeroFakeSurfFoamPassed && zeroShelteredMicroCapillaryPassed && clipmapUpwindShelteringPassed &&
-           leewardPassTwoToPassOneSeamPassed && sunlitCoastalShelfHandoffPassed && earlySteamAbyssalOceanPassed;
+           leewardPassTwoToPassOneSeamPassed && sunlitCoastalShelfHandoffPassed && earlySteamAbyssalOceanPassed &&
+           grazingShallowAndVolumetricShelfPassed;
 }
 
 } // namespace derivean::application::test

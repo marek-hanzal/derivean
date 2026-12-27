@@ -27,6 +27,7 @@
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeDynamicWaterFromStaticBase.hpp"
 #include "surface-chunk-cache/fn/BlendHeightfieldChunkTransition.hpp"
+#include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
 #include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicFlowPassHelpers.hpp"
@@ -47,6 +48,7 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-flow-patch/fn/ComputeSnapshotWaveExposureAndFoam.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
 #include "surface-relief/fn/EvaluateCachedMagmaCrust.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
@@ -501,15 +503,50 @@ struct SharedEdgeAuditMetrics {
         probeWaterColumn(makeWaterSnapshot(1.25f, 11.25, false), 10.0, 0.0, false);
 
     const float deepOpticalDepthHint = std::clamp(static_cast<float>(deepAbyssalSample.waterDepthMeters), 0.0f, 256.0f);
+    const auto probeUncachedFlowOverlayFallback = [](double solidBedElevationMeters, double planetaryWaterDepthMeters,
+                                                     double dynamicWaterDepthMeters,
+                                                     double pureLiquidWaterElevationMeters) {
+        SurfaceMaterialSample materialSample{};
+        materialSample.column = makeSurfaceVoxelColumn(pureLiquidWaterElevationMeters);
+        materialSample.surfaceTemperatureKelvin = 576.0f;
+        materialSample.matteAlbedoRgb = {0.20f, 0.17f, 0.14f};
+        materialSample.oceanSurfaceDecomposition.hasWater = planetaryWaterDepthMeters > 0.0;
+        materialSample.oceanSurfaceDecomposition.hasNearbyWaterSurface = planetaryWaterDepthMeters > 0.0;
+        materialSample.oceanSurfaceDecomposition.solidBedElevationMeters = solidBedElevationMeters;
+        materialSample.oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters = 0.0;
+        materialSample.oceanSurfaceDecomposition.planetaryWaterDepthMeters = planetaryWaterDepthMeters;
+        materialSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters = planetaryWaterDepthMeters;
+        materialSample.oceanSurfaceDecomposition.dryBedAlbedoRgb = {0.20f, 0.17f, 0.14f};
+        materialSample.oceanSurfaceDecomposition.seabedWetnessFraction = 1.0f;
+        updateSurfaceSampleOceanStateFromFlowOverlay(SurfaceFlowFluidKind::Water, dynamicWaterDepthMeters, 0.0f, 0.0f,
+                                                     materialSample, pureLiquidWaterElevationMeters, 0.0, 0.0, true);
+        TranslucentWaterSample fallbackWaterSample{};
+        static_cast<void>(resolveOpaquePassCellFromMaterialSample(materialSample, pureLiquidWaterElevationMeters,
+                                                                  &fallbackWaterSample, nullptr));
+        return fallbackWaterSample;
+    };
+    const TranslucentWaterSample uncachedDeepFallback =
+        probeUncachedFlowOverlayFallback(-2'353.59, 2'353.59, 16.0, 0.0);
+    const TranslucentWaterSample uncachedShallowFallback = probeUncachedFlowOverlayFallback(-5.0, 5.0, 5.0, 0.0);
+    const TranslucentWaterSample uncachedTroughFallback = probeUncachedFlowOverlayFallback(-5.0, 5.0, 0.5, -4.5);
+    const TranslucentWaterSample uncachedDrainedFallback = probeUncachedFlowOverlayFallback(-5.0, 5.0, 0.0, -5.0);
+
+    const bool uncachedFallbackPassed =
+        uncachedDeepFallback.hasWater && uncachedDeepFallback.waterDepthMeters > 2'350.0 &&
+        uncachedShallowFallback.hasWater && std::abs(uncachedShallowFallback.waterDepthMeters - 5.0) < 1.0e-3 &&
+        uncachedTroughFallback.hasWater && std::abs(uncachedTroughFallback.waterDepthMeters - 0.5) < 1.0e-3 &&
+        !uncachedDrainedFallback.hasWater && uncachedDrainedFallback.waterDepthMeters == 0.0;
     const bool passed = deepAbyssalSample.hasWater && deepAbyssalSample.waterDepthMeters > 2'350.0 &&
                         deepOpticalDepthHint == 256.0f && shallowShelfSample.hasWater &&
                         std::abs(shallowShelfSample.waterDepthMeters - 5.0) < 1.0e-3 && !drainedCellSample.hasWater &&
                         drainedCellSample.waterDepthMeters == 0.0 && dryOverlandFloodSample.hasWater &&
-                        std::abs(dryOverlandFloodSample.waterDepthMeters - 1.25) < 1.0e-3;
+                        std::abs(dryOverlandFloodSample.waterDepthMeters - 1.25) < 1.0e-3 && uncachedFallbackPassed;
     std::printf("  [dynamic-water-depth] deep2354m=%.2f m (hint=%.1f m) shallow5m=%.2f m drained=%.2f m "
-                "overland1.25m=%.2f m pass=%d\n",
+                "overland1.25m=%.2f m | uncached(deep=%.2f m shallow=%.2f m trough=%.2f m drained=%.2f m) pass=%d\n",
                 deepAbyssalSample.waterDepthMeters, deepOpticalDepthHint, shallowShelfSample.waterDepthMeters,
-                drainedCellSample.waterDepthMeters, dryOverlandFloodSample.waterDepthMeters, passed ? 1 : 0);
+                drainedCellSample.waterDepthMeters, dryOverlandFloodSample.waterDepthMeters,
+                uncachedDeepFallback.waterDepthMeters, uncachedShallowFallback.waterDepthMeters,
+                uncachedTroughFallback.waterDepthMeters, uncachedDrainedFallback.waterDepthMeters, passed ? 1 : 0);
     if (!passed) {
         std::fprintf(stderr, "[dynamic-water-depth] FAILED full water column depth preservation check.\n");
     }

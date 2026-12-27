@@ -60,7 +60,7 @@ SurfacePhysicalLayerResult evaluatePhysicalSurfaceLayerStack(
         normalHeightCavityArray, detailFrame, dominantLayerAndOffset.x, dominantLayerAndOffset.yz);
 
     SurfacePhysicalLayerAccumulator state = {
-        max(mineralSubstrateAlbedoRgb, float3(0.015, 0.015, 0.015)), macroMicroRelief.macroBedrockNormalTiltChart,
+        max(mineralSubstrateAlbedoRgb, float3(0.0015, 0.0015, 0.0015)), macroMicroRelief.macroBedrockNormalTiltChart,
         clamp(surfaceOpticalChannels.x, 0.25, 0.96), 0.5, 1.0, 0.0, 1.0, 0.0, 0.0, bedrockLayerIndex, float2(0.0, 0.0)
     };
 
@@ -72,7 +72,10 @@ SurfacePhysicalLayerResult evaluatePhysicalSurfaceLayerStack(
         const float3 bedrockAlbedo = state.albedoRgb * macroMicroRelief.albedoTintMultiplier *
                                      (1.0 + 0.70 * (bedrockDetail.albedoModulation - 0.5));
         const float bedrockEdgeWear = bedrockDetail.edgeWear * saturate(-macroCurvature * 1.5 + 0.35);
-        const float3 wornBedrockRgb = lerp(bedrockAlbedo, max(bedrockAlbedo * 1.32, float3(0.18, 0.175, 0.17)), 0.35);
+        const float dryBedrockEdgeFloorWeight = smoothstep(
+            0.028, 0.050, max(mineralSubstrateAlbedoRgb.r, max(mineralSubstrateAlbedoRgb.g, mineralSubstrateAlbedoRgb.b)));
+        const float3 wornBedrockRgb = lerp(
+            bedrockAlbedo, max(bedrockAlbedo * 1.32, float3(0.18, 0.175, 0.17) * dryBedrockEdgeFloorWeight), 0.35);
         state.albedoRgb = lerp(bedrockAlbedo, wornBedrockRgb, bedrockEdgeWear * 0.65);
         state.normalTiltChart += bedrockDetail.normalTiltChart * 1.15;
         state.roughness = clamp(

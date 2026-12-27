@@ -6,6 +6,7 @@
 #include "surface-chunk-cache/schema/TranslucentWaterChunkGrid.hpp"
 #include "surface-chunk-cache/schema/TranslucentWaterSample.hpp"
 #include "surface-relief/schema/OceanAndSeaIceSurfaceDecomposition.hpp"
+#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 
 #include <algorithm>
 #include <array>
@@ -19,13 +20,17 @@
 namespace derivean::render::world {
 
 // Clamps abyssal Pass 1 seabed depth below waterline so deep oceans stay well within reversed-Z precision while
-// smoothly blending seabed albedo to abyssal scatter across [40, 64] m.
-inline constexpr double maximumOpaqueSeabedDepthBelowWaterMeters = 64.0;
-inline constexpr double abyssalSeabedAlbedoBlendStartDepthMeters = 40.0;
-inline constexpr float floatingSeaIceOpaquePassThreshold = 0.5f;
+// smoothly blending seabed albedo to abyssal scatter across [40, 64] m (single owner in @engine volumetric constants).
+inline constexpr double maximumOpaqueSeabedDepthBelowWaterMeters =
+    engine::surfaceVolumetricTerrain::volumetricOpaqueSeabedMaximumDepthMeters;
+inline constexpr double abyssalSeabedAlbedoBlendStartDepthMeters =
+    engine::surfaceVolumetricTerrain::volumetricAbyssalSeabedBlendStartDepthMeters;
+inline constexpr float floatingSeaIceOpaquePassThreshold =
+    engine::surfaceVolumetricTerrain::volumetricConsolidatedSeaIceThreshold;
 inline constexpr float consolidatedSeaIceOpaquePassConcentrationThreshold = 0.12f;
 inline constexpr float consolidatedSeaIceOpaquePassBlendThreshold = 0.15f;
-inline constexpr glm::vec3 deepOceanAbyssalScatterRgb{0.0022f, 0.0105f, 0.0260f};
+inline constexpr glm::vec3 deepOceanAbyssalScatterRgb =
+    engine::surfaceVolumetricTerrain::volumetricDeepOceanAbyssalScatterRgb;
 
 // Continuous 4..32 m heightfield chunks carrying consolidated floating sea ice stay on the combined Pass 1 water+ice
 // path so dense floes and leads share one flat waterline without seabed plunge curtains, while marginal trace ice tails

@@ -66,49 +66,57 @@ float3 recoverPreAerialPerspectiveSeabedRadianceRgb(float3 sampledOpaqueRgb, flo
     return clamp(recoveredRadiance, float3(0.0, 0.0, 0.0), float3(65000.0, 65000.0, 65000.0));
 }
 
-// Computes the continuous scale in [0, 1] that foreshortens a screen-space Snell refraction probe smoothly inside
-// the viewport margin instead of hard-snapping across a curved viewport-clipping arc near grazing bottom edges.
-float resolveViewportBoundedRefractionProbeScale(float2 currentViewportFraction, float2 rawRefractedViewportFraction) {
-    static const float2 minimumMargin = float2(0.015, 0.015);
-    static const float2 maximumMargin = float2(0.985, 0.985);
-    const float2 delta = rawRefractedViewportFraction - currentViewportFraction;
-    float maximumScale = 1.0;
-    if (delta.x > 1.0e-5) {
-        maximumScale = min(maximumScale, (maximumMargin.x - currentViewportFraction.x) / delta.x);
-    } else if (delta.x < -1.0e-5) {
-        maximumScale = min(maximumScale, (minimumMargin.x - currentViewportFraction.x) / delta.x);
+// Clips a homogeneous clip-space segment against a single linear half-space clearance >= 0 when moving outward.
+void clipHomogeneousRefractionHalfSpace(float startClearance, float endClearance, inout float maximumParameterInOut) {
+    const float deltaClearance = endClearance - startClearance;
+    if (deltaClearance < -1.0e-6 && endClearance < 0.0) {
+        maximumParameterInOut = min(maximumParameterInOut, max(startClearance, 0.0) / (-deltaClearance));
     }
-    if (delta.y > 1.0e-5) {
-        maximumScale = min(maximumScale, (maximumMargin.y - currentViewportFraction.y) / delta.y);
-    } else if (delta.y < -1.0e-5) {
-        maximumScale = min(maximumScale, (minimumMargin.y - currentViewportFraction.y) / delta.y);
-    }
-    return saturate(maximumScale);
 }
 
-// Projects a 3D Snell refraction probe into viewport coordinates and foreshortens it continuously inside margins.
+// Computes the exact perspective-correct parameter in [0, 1] along the homogeneous clip-space Snell ray segment so
+// the projected probe stays smoothly inside [0.015, 0.985] viewport margins and strictly in front of the near plane.
+float resolveHomogeneousRefractionProbeParameter(float4 surfaceClip, float4 rawRefractedClip) {
+    static const float marginNormalizedDeviceLimit = 0.97;
+    const float minimumClipW = max(0.01 * surfaceClip.w, 1.0e-4);
+    float maximumParameter = 1.0;
+    clipHomogeneousRefractionHalfSpace(surfaceClip.w - minimumClipW, rawRefractedClip.w - minimumClipW,
+                                       maximumParameter);
+    clipHomogeneousRefractionHalfSpace(marginNormalizedDeviceLimit * surfaceClip.w - surfaceClip.x,
+                                       marginNormalizedDeviceLimit * rawRefractedClip.w - rawRefractedClip.x,
+                                       maximumParameter);
+    clipHomogeneousRefractionHalfSpace(marginNormalizedDeviceLimit * surfaceClip.w + surfaceClip.x,
+                                       marginNormalizedDeviceLimit * rawRefractedClip.w + rawRefractedClip.x,
+                                       maximumParameter);
+    clipHomogeneousRefractionHalfSpace(marginNormalizedDeviceLimit * surfaceClip.w - surfaceClip.y,
+                                       marginNormalizedDeviceLimit * rawRefractedClip.w - rawRefractedClip.y,
+                                       maximumParameter);
+    clipHomogeneousRefractionHalfSpace(marginNormalizedDeviceLimit * surfaceClip.w + surfaceClip.y,
+                                       marginNormalizedDeviceLimit * rawRefractedClip.w + rawRefractedClip.y,
+                                       maximumParameter);
+    return saturate(maximumParameter);
+}
+
+// Projects a 3D Snell refraction probe in homogeneous clip space and foreshortens it perspective-correctly inside margins.
 bool projectViewportBoundedRefractionProbe(float4x4 viewProjection, float3 surfaceOffsetFromEyeMeters,
-                                           float3 refractedRayUnit, float2 currentViewportFraction,
-                                           inout float probePathMetersInOut, out float3 refractedOffsetFromEyeMetersOut,
+                                           float3 refractedRayUnit, inout float probePathMetersInOut,
+                                           out float3 refractedOffsetFromEyeMetersOut,
                                            out float2 refractedViewportFractionOut) {
+    const float4 surfaceClip = mul(viewProjection, float4(surfaceOffsetFromEyeMeters, 1.0));
     refractedOffsetFromEyeMetersOut = surfaceOffsetFromEyeMeters + refractedRayUnit * probePathMetersInOut;
-    float4 refractedClip = mul(viewProjection, float4(refractedOffsetFromEyeMetersOut, 1.0));
-    float2 refractedNormalizedDevice = refractedClip.xy / max(abs(refractedClip.w), 1.0e-5);
+    if (!(probePathMetersInOut > 1.0e-4) || !(surfaceClip.w > 1.0e-4)) {
+        refractedViewportFractionOut = float2(0.5, 0.5);
+        return false;
+    }
+    const float4 rawRefractedClip = mul(viewProjection, float4(refractedOffsetFromEyeMetersOut, 1.0));
+    const float boundedParameter = resolveHomogeneousRefractionProbeParameter(surfaceClip, rawRefractedClip);
+    probePathMetersInOut *= boundedParameter;
+    refractedOffsetFromEyeMetersOut = surfaceOffsetFromEyeMeters + refractedRayUnit * probePathMetersInOut;
+    const float4 boundedClip = lerp(surfaceClip, rawRefractedClip, boundedParameter);
+    const float2 refractedNormalizedDevice = boundedClip.xy / max(abs(boundedClip.w), 1.0e-5);
     refractedViewportFractionOut =
         float2(0.5 + 0.5 * refractedNormalizedDevice.x, 0.5 - 0.5 * refractedNormalizedDevice.y);
-    if (probePathMetersInOut > 1.0e-4 && refractedClip.w > 0.0) {
-        const float boundedScale =
-            resolveViewportBoundedRefractionProbeScale(currentViewportFraction, refractedViewportFractionOut);
-        if (boundedScale < 0.999) {
-            probePathMetersInOut *= boundedScale;
-            refractedOffsetFromEyeMetersOut = surfaceOffsetFromEyeMeters + refractedRayUnit * probePathMetersInOut;
-            refractedClip = mul(viewProjection, float4(refractedOffsetFromEyeMetersOut, 1.0));
-            refractedNormalizedDevice = refractedClip.xy / max(abs(refractedClip.w), 1.0e-5);
-            refractedViewportFractionOut =
-                float2(0.5 + 0.5 * refractedNormalizedDevice.x, 0.5 - 0.5 * refractedNormalizedDevice.y);
-        }
-    }
-    return probePathMetersInOut > 1.0e-4 && refractedClip.w > 0.0 &&
+    return probePathMetersInOut > 1.0e-4 && boundedClip.w > 0.0 &&
            all(refractedViewportFractionOut >= float2(0.0, 0.0)) &&
            all(refractedViewportFractionOut <= float2(1.0, 1.0));
 }
