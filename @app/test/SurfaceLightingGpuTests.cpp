@@ -20,7 +20,6 @@
 #include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "planet-view/fn/PlanetView.hpp"
-#include "planet/fn/DetectNearbyMoltenPlanetarySurface.hpp"
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackWaterSurfaceAttributes.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
@@ -30,6 +29,7 @@
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
+#include "surface-session/fn/DetectNearbyMoltenPlanetarySurface.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 #include "ui/SurfaceWaterHudContractTestHelper.hpp"
 #include "ui/service/DiagnosticHud.hpp"
@@ -881,13 +881,13 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     flowSnapshot->useUniformAmbientShaderCooling = true;
     const auto coldLegacyUniforms = render::world::withAmbientMoltenSkinUniforms(baseUniforms, &coldContinentRelief);
     const bool coldContinentProtected = coldLegacyUniforms.ambientMoltenSkinParameters == glm::vec4{0.0f};
-    const bool coldNearbyMolten =
-        hasNearbyMoltenPlanetarySurface(&coldContinentRelief, explorer, testPlanetRadiusMeters, 1400.0);
+    const bool coldNearbyMolten = engine::surfaceSession::hasNearbyMoltenPlanetarySurface(
+        &coldContinentRelief, explorer, testPlanetRadiusMeters, 1400.0);
 
     // 3. Genuine molten ocean is detected by hasNearbyMoltenPlanetarySurface.
     planetary->cellSurfaceTemperaturesKelvin.assign(planetary->grid->totalCellCount, 2200.0f);
-    const bool hotNearbyMolten =
-        hasNearbyMoltenPlanetarySurface(&coldContinentRelief, explorer, testPlanetRadiusMeters, 1400.0);
+    const bool hotNearbyMolten = engine::surfaceSession::hasNearbyMoltenPlanetarySurface(
+        &coldContinentRelief, explorer, testPlanetRadiusMeters, 1400.0);
 
     std::printf("[surface-lighting] bolide-crust-uniform-isolation bakedUnmodified=%d coldProtected=%d "
                 "coldNearby=%d hotNearby=%d\n",
@@ -1123,7 +1123,7 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     std::size_t evenRowCount = 0U, oddRowCount = 0U, pairCount = 0U;
     for (int row = startRow; row < endRow; ++row) {
         const std::size_t index = static_cast<std::size_t>(row - startRow);
-        if ((row & 1) == 0) {
+        if ((row % 2) == 0) {
             evenLuminanceSum += rowMeanLuminances[index];
             evenRedSum += rowMeanReds[index];
             ++evenRowCount;
@@ -1132,7 +1132,7 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
             oddRedSum += rowMeanReds[index];
             ++oddRowCount;
         }
-        if (row > startRow && row + 1 < endRow && (row & 1) == 0) {
+        if (row > startRow && row + 1 < endRow && (row % 2) == 0) {
             const double neighborAverage = 0.5 * (rowMeanLuminances[index - 1U] + rowMeanLuminances[index + 1U]);
             centeredSecondDifferenceSum += std::abs(rowMeanLuminances[index] - neighborAverage);
             ++pairCount;

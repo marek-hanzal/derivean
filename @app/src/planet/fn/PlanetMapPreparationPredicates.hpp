@@ -4,16 +4,7 @@
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMapBuildOptions.hpp"
 
-#include <algorithm>
-#include <cstddef>
-#include <thread>
-
 namespace derivean::application {
-
-[[nodiscard]] inline std::size_t computePreparationWorkerThreadCount() noexcept {
-    const auto hardwareConcurrency = static_cast<std::size_t>(std::thread::hardware_concurrency());
-    return std::clamp<std::size_t>(hardwareConcurrency / 4U, 1U, 2U);
-}
 
 [[nodiscard]] inline bool completedSatisfiesBuildOptions(
     const render::world::PlanetSurfaceMap* surfaceMap,

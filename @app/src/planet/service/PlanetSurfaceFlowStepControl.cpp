@@ -1,4 +1,3 @@
-#include "planet/fn/SampleSurfaceExplorerSkinTemperature.hpp"
 #include "planet/fn/SurfaceFlowSessionOperations.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
@@ -56,15 +55,14 @@ bool PlanetControl::pollAsynchronousSurfaceFlowCatchUp() {
     }
     const auto status = read();
     auto committed = commitPreparedPersistentSurfaceFlowDomain(*surfaceFlow_.store, std::move(completed->domain),
-                                                               ensureSurfaceFlowWorkQueue(surfaceFlow_.workQueue),
-                                                               status.snapshot.get());
+                                                               ensureInteractiveWorkQueue(), status.snapshot.get());
     if (!committed) {
         return false;
     }
     const double radiusMeters = status.snapshot ? status.snapshot->reference.meanSurfaceRadiusMeters : 0.0;
     attachActiveFlowState(surface, *surfaceFlow_.store, *committed, radiusMeters);
     if (status.snapshot) {
-        refreshSurfaceGroundReadings(surface, radiusMeters);
+        applySurfaceExplorerGroundReadings(surface, radiusMeters);
     }
     surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
     presentation_.prepared.reset();
@@ -78,6 +76,9 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
     }
     if (!std::isfinite(deltaSeconds) || !(deltaSeconds > 0.0)) {
         return std::unexpected("Live surface step duration must be finite and positive.");
+    }
+    if (hasPendingSurfaceTimeTransition()) {
+        return {};
     }
     const auto status = read();
     if (!status.snapshot) {
@@ -98,7 +99,7 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
     } else {
         const auto flowStart = std::chrono::steady_clock::now();
         auto stepped = stepActivePersistentSurfaceFlowTile(*surfaceFlow_.store, startClock, deltaSeconds,
-                                                           ensureSurfaceFlowWorkQueue(surfaceFlow_.workQueue));
+                                                           ensureInteractiveWorkQueue());
         surfaceFlow_.lastStepMilliseconds =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - flowStart).count();
         if (!stepped) {
@@ -146,7 +147,7 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - collisionStart).count();
         updateSurfaceChunkStream(surface.chunkStream, surface.explorer.chartMeters, surface.explorer.altitudeMeters);
     }
-    refreshSurfaceGroundReadings(surface, radiusMeters);
+    applySurfaceExplorerGroundReadings(surface, radiusMeters);
     surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
     presentation_.prepared.reset();
     return {};

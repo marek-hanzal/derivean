@@ -14,11 +14,12 @@ namespace derivean::engine::surfaceFlowPatch {
 void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept;
 
 // Allocates and populates per-cell authoritative topography, melt depth, thermodynamics, albedo, and open-boundary
-// geometry on patch. Returns true iff at least one cell exceeds the wetting threshold; otherwise resets patch.
+// geometry on patch. Returns true when at least one cell exceeds the wetting threshold or when
+// allowDryScaffoldInitialization keeps dry-crust geometry ready for emergent melt injection; otherwise resets patch.
 [[nodiscard]] bool populateInitialLocalSurfaceFlowPatchCells(
     LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot,
     const surfaceExplorer::UnifiedAuthoritativeElevationSampler& authoritativeElevation,
     std::map<std::uint32_t, AuthoritativeFlowColumnData>& columnCache, bool isCanonicalWorldTile,
-    double tileStrideMeters, double halfExtentMeters);
+    double tileStrideMeters, double halfExtentMeters, bool allowDryScaffoldInitialization = false);
 
 } // namespace derivean::engine::surfaceFlowPatch

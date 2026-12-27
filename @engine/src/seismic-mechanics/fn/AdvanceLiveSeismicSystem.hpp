@@ -73,7 +73,8 @@ void synchronizeLiveSeismicSystem(LiveSeismicSystem& system, std::uint64_t runId
                                   std::uint64_t planetSeed, double planetRadiusMeters,
                                   double surfaceGravityMetersPerSecondSquared,
                                   const liveSurfaceTime::ExactLiveSurfaceTimestamp& currentTimestamp,
-                                  LiveSeismicStepOutcome* settledOutcomeOut = nullptr);
+                                  LiveSeismicStepOutcome* settledOutcomeOut = nullptr,
+                                  simulation::time::TimeMode currentTimeMode = simulation::time::TimeMode::DayTime);
 
 void registerSeismicWaveEvent(LiveSeismicSystem& system, const SeismicWaveEvent& waveEvent);
 

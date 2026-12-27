@@ -1,7 +1,8 @@
-#include "planet/fn/EvaluatePlanetSpaceSky.hpp"
 #include "planet/fn/PlanetMapCacheOperations.hpp"
 #include "planet/service/PlanetControl.hpp"
+#include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
 #include "space-sky/fn/ExtractPlanetEarthshineState.hpp"
+#include "surface-session/fn/EvaluatePlanetSkyObservation.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
 #include "world/fn/ExtractPlanetAtmosphericRenderingState.hpp"
 
@@ -148,9 +149,14 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
             status.snapshot->planetSeed != 0U ? status.snapshot->planetSeed : status.configuration.seed;
         const auto earthshineState =
             render::world::extractPlanetEarthshineState(mapCache_.surfaceMap.get(), meanSurfaceTemperatureKelvin);
-        frame->spaceSky = evaluatePlanetSpaceSkyLayout(
-            status.snapshot->sample->time, viewport_.view, surfaceSession_.surface,
-            status.snapshot->reference.meanSurfaceRadiusMeters, astronomySeed, earthshineState);
+        const auto skyObservation = engine::surfaceSession::evaluatePlanetSkyObservation(
+            status.snapshot->sample->time, viewport_.view, surfaceSession_.surface.active,
+            surfaceSession_.surface.mapOverlayOpen, surfaceSession_.surface.localElapsedSeconds,
+            surfaceSession_.surface.explorer, surfaceSession_.surface.relief.get(),
+            status.snapshot->reference.meanSurfaceRadiusMeters, astronomySeed);
+        frame->spaceSky = render::world::buildPlanetSpaceSkyLayout(
+            skyObservation.sky, skyObservation.moonObservation, skyObservation.solarEclipse,
+            skyObservation.lunarEclipse, status.snapshot->reference.meanSurfaceRadiusMeters, earthshineState);
         if (viewport_.view.selection) {
             // Never run a synchronous full-process-relief build on the main UI thread while Deep-Time is stepping
             // or while an asynchronous full-relief upgrade is already in flight on the background map worker.
@@ -161,8 +167,10 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
                 surfaceMapPinsExactFullRelief || (!engine::planetRun::isActivePlanetRunPhase(status.phase) &&
                                                   !(allowAsynchronousPreparation && mapCache_.mapPreparationWorker &&
                                                     mapCache_.mapPreparationWorker->isWorkInFlight()));
+            core::WorkQueue* const selectionWorkQueue =
+                includeFullSelectionRelief ? ensureInteractiveWorkQueue() : nullptr;
             if (includeFullSelectionRelief) {
-                ensureActiveSelectionRelief(mapCache_, *status.snapshot);
+                ensureActiveSelectionRelief(mapCache_, *status.snapshot, selectionWorkQueue);
             }
             const bool canReuseCachedSelection =
                 presentation_.cachedSelectionReading.has_value() &&
@@ -184,8 +192,9 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
                         frame->view.selection = *reprojectedSelection;
                     }
                 }
-                frame->selection = engine::planetView::inspectPosition(
-                    *status.snapshot, viewport_.view.selection->positionMeters, includeFullSelectionRelief);
+                frame->selection =
+                    engine::planetView::inspectPosition(*status.snapshot, viewport_.view.selection->positionMeters,
+                                                        includeFullSelectionRelief, selectionWorkQueue);
                 retireOffMainThread(std::move(presentation_.cachedSelectionSnapshot));
                 presentation_.cachedSelectionSnapshot = status.snapshot;
                 presentation_.cachedSelection = viewport_.view.selection;
@@ -203,7 +212,13 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
         frame->surface = surfaceSession_.surface;
         frame->surface.surfaceRevision = surfaceSession_.surfaceRevision;
         frame->surface.surfaceLandingGeneration = surfaceSession_.surfaceLandingGeneration;
-        frame->spaceSky = evaluatePlanetSpaceSkyLayout({}, viewport_.view, surfaceSession_.surface, 6.371e6, 0U, {});
+        const auto fallbackObservation = engine::surfaceSession::evaluatePlanetSkyObservation(
+            {}, viewport_.view, surfaceSession_.surface.active, surfaceSession_.surface.mapOverlayOpen,
+            surfaceSession_.surface.localElapsedSeconds, surfaceSession_.surface.explorer,
+            surfaceSession_.surface.relief.get(), 6.371e6, 0U);
+        frame->spaceSky = render::world::buildPlanetSpaceSkyLayout(
+            fallbackObservation.sky, fallbackObservation.moonObservation, fallbackObservation.solarEclipse,
+            fallbackObservation.lunarEclipse, 6.371e6, {});
     }
 
     retireOffMainThread(std::move(presentation_.prepared));

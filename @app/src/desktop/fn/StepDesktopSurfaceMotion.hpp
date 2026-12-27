@@ -24,7 +24,8 @@ namespace derivean::application {
     if ((driving || airborne || transitioning) && scene.planet.stepSurfaceMotion(motion, elapsedSeconds)) {
         activeMotion = true;
     }
-    if (scene.planet.surfaceState().liveTimePlaying && scene.planet.stepSurfaceLiveTime(elapsedSeconds)) {
+    if (scene.planet.surfaceState().liveTimePlaying && !scene.planet.hasPendingSurfaceTimeTransition() &&
+        scene.planet.stepSurfaceLiveTime(elapsedSeconds)) {
         activeMotion = true;
     }
     return activeMotion;

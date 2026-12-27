@@ -20,7 +20,8 @@ std::expected<nlohmann::json, std::string> queryPlanet(const PlanetControl& plan
     }
     const auto& snapshot = *status.snapshot;
     // Pin the authoritative relief once across site selection, depth projection, inspection, and reading serialization.
-    const auto cachedRelief = engine::surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot);
+    const auto cachedRelief =
+        engine::surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot, planet.interactiveWorkQueue());
     static_cast<void>(cachedRelief);
     auto selected = detail::selectSite(planet, snapshot, planet.view(), arguments);
     if (!selected) {
@@ -33,7 +34,8 @@ std::expected<nlohmann::json, std::string> queryPlanet(const PlanetControl& plan
         }
     }
 
-    const auto reading = engine::planetView::inspectPosition(snapshot, selected->positionMeters);
+    const auto reading =
+        engine::planetView::inspectPosition(snapshot, selected->positionMeters, true, planet.interactiveWorkQueue());
     const auto boundary = engine::planetRun::describeRevision(snapshot);
     nlohmann::json result = describeBoundary(boundary);
     result["initializationVersion"] = snapshot.version;

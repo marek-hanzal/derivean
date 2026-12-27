@@ -176,6 +176,19 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
     if (!scene.planet.stepSurfaceLiveTime(1.25)) {
         return fail("stepSurfaceLiveTime(1.25) failed before 3D Day-Time jump.");
     }
+    const auto waitSurfaceTimeTransition = [&](const char* failureLabel) -> bool {
+        const auto transitionDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        while (scene.planet.hasPendingSurfaceTimeTransition() &&
+               std::chrono::steady_clock::now() < transitionDeadline) {
+            static_cast<void>(scene.planet.pollBackgroundState());
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        static_cast<void>(scene.planet.pollBackgroundState());
+        if (scene.planet.hasPendingSurfaceTimeTransition()) {
+            return fail(failureLabel);
+        }
+        return true;
+    };
     const auto beforeFirstJumpSnapshot = scene.planet.read().snapshot;
     if (!beforeFirstJumpSnapshot ||
         beforeFirstJumpSnapshot->sample->time.mode != simulation::time::TimeMode::DeepTime) {
@@ -183,6 +196,9 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
     }
     sendKeyDown(desktop, SDLK_T, SDL_KMOD_NONE, SDL_SCANCODE_T);
     sendKeyUp(desktop, SDLK_T, SDL_SCANCODE_T);
+    if (!waitSurfaceTimeTransition("Timed out waiting for async Day-Time jump after first T.")) {
+        return false;
+    }
     const auto afterFirstJumpSnapshot = scene.planet.read().snapshot;
     if (!afterFirstJumpSnapshot || afterFirstJumpSnapshot->sample->time.mode != simulation::time::TimeMode::DayTime ||
         (afterFirstJumpSnapshot->sample->time.elapsedSeconds - beforeFirstJumpSnapshot->sample->time.elapsedSeconds) !=
@@ -204,6 +220,9 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
     sendKeyUp(desktop, SDLK_PERIOD, SDL_SCANCODE_PERIOD);
     sendKeyDown(desktop, SDLK_T, SDL_KMOD_NONE, SDL_SCANCODE_T);
     sendKeyUp(desktop, SDLK_T, SDL_SCANCODE_T);
+    if (!waitSurfaceTimeTransition("Timed out waiting for async Day-Time jump while paused.")) {
+        return false;
+    }
     const auto catchUpDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while (scene.planet.surfaceFlowCatchUpPending() && std::chrono::steady_clock::now() < catchUpDeadline) {
         static_cast<void>(scene.planet.pollBackgroundState());
@@ -267,6 +286,9 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
     sendKeyDown(desktop, SDLK_T, SDL_KMOD_NONE, SDL_SCANCODE_T);
     sendKeyUp(desktop, SDLK_T, SDL_SCANCODE_T);
+    if (!waitSurfaceTimeTransition("Timed out waiting for async Day-Time jump after active Deep-Time.")) {
+        return false;
+    }
     const auto afterActiveDeepTimeJumpSnapshot = scene.planet.read().snapshot;
     if (!afterActiveDeepTimeJumpSnapshot ||
         afterActiveDeepTimeJumpSnapshot->sample->time.mode != simulation::time::TimeMode::DayTime) {

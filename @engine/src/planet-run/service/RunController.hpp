@@ -50,6 +50,12 @@ template <class Model> class RunController final {
         return status;
     }
 
+    // Returns true while the background worker is initializing, computing, or holding an open boundary candidate.
+    [[nodiscard]] bool isBoundaryCandidateActive() const noexcept {
+        const std::lock_guard lock(mutex);
+        return detail::isBoundaryCandidateActiveLocked(control, status.phase);
+    }
+
     [[nodiscard]] CommandResult start(Configuration configuration) {
         if (auto valid = checkConfiguration(configuration); !valid) {
             return valid;

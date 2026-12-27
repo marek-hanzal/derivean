@@ -1,7 +1,7 @@
 #pragma once
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
-#include "planet/fn/SampleSurfaceExplorerSkinTemperature.hpp"
+#include "planet/fn/SurfaceFlowSessionOperations.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
@@ -168,7 +168,7 @@ namespace derivean::application::test {
         frame.surface.active = true;
         frame.surface.relief = relief;
         frame.surface.explorer = relocateSurfaceExplorer({}, unitDirection, radiusMeters);
-        refreshSurfaceGroundReadings(frame.surface, radiusMeters);
+        applySurfaceExplorerGroundReadings(frame.surface, radiusMeters);
         groundElevationOut = frame.surface.groundElevationMeters;
         waterDepthOut = frame.surface.surfaceWaterDepthMeters;
         seaIceFractionOut = frame.surface.surfaceSeaIceFraction;

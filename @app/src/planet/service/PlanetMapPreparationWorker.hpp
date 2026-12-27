@@ -4,7 +4,6 @@
 #include "planet-run/schema/Snapshot.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMapBuildOptions.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <condition_variable>
 #include <cstdint>
@@ -16,7 +15,7 @@
 
 namespace derivean::application {
 
-// Dedicated asynchronous background worker that builds PlanetSurfaceMap (using a parallel WorkQueue) and
+// Dedicated asynchronous background worker that builds PlanetSurfaceMap (leasing the shared Utility WorkQueue) and
 // PlanetPointOfInterestCatalog off the main UI thread, with latest-pending request coalescing so Deep-Time
 // stepping never stalls desktop rendering.
 class PlanetMapPreparationWorker final {
@@ -93,8 +92,6 @@ class PlanetMapPreparationWorker final {
                                                bool immediate);
     void runWorkerLoop();
 
-    // Declared before workerThread_ so workerThread_ joins cleanly before preparationWorkQueue_ is destroyed.
-    std::unique_ptr<core::WorkQueue> preparationWorkQueue_;
     mutable std::mutex mutex_;
     std::condition_variable wakeCondition_;
     std::condition_variable completedCondition_;

@@ -66,12 +66,16 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
         if (planet_ == nullptr || !mapOverlay_.lastUpcomingBolide.has_value()) {
             return;
         }
-        auto outcome = planet_->watchUpcomingBolideImpact(*mapOverlay_.lastUpcomingBolide);
+        auto outcome = planet_->requestWatchUpcomingBolideImpact(*mapOverlay_.lastUpcomingBolide);
         if (outcome) {
-            panelVisibility_.surfaceModeActive = planet_->surfaceActive();
-            panelVisibility_.surfaceMapOverlayOpen = planet_->surfaceMapOverlayOpen();
-            closeAllMapOverlays();
-            updateLayout();
+            if (planet_->surfaceActive() && !planet_->surfaceMapOverlayOpen()) {
+                panelVisibility_.surfaceModeActive = true;
+                panelVisibility_.surfaceMapOverlayOpen = false;
+                closeAllMapOverlays();
+                updateLayout();
+            } else {
+                closeBolidePopover();
+            }
         }
         setFeedback(outcome ? std::string{} : outcome.error());
     };

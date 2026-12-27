@@ -1,13 +1,19 @@
 #pragma once
 
+#include "planet-run/schema/Snapshot.hpp"
 #include "seismic-mechanics/fn/TriggerCoseismicFissureAndRockfall.hpp"
 #include "seismic-mechanics/schema/SeismicWaveEvent.hpp"
 #include "seismic-mechanics/schema/SubsurfaceMeltDonorReservoir.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
+#include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
 
 #include <cstdint>
 #include <span>
 #include <unordered_map>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::surfaceFlowPatch {
 
@@ -38,6 +44,16 @@ namespace derivean::engine::surfaceFlowPatch {
     LocalSurfaceFlowPatch& patch, const seismicMechanics::PersistentSeismicFissureEdit& fissure,
     const seismicMechanics::ConservedFissureMeltTransaction& transaction, double* transferredMassKilogramsOut = nullptr,
     double* transferredEnthalpyJoulesOut = nullptr,
+    std::unordered_map<std::uint32_t, seismicMechanics::SubsurfaceMeltDonorReservoir>* donorLedgerForRollback =
+        nullptr);
+
+// Materializes covering dry-crust tile scaffolds inside store when needed and transfers emergent fissure melt once
+// across owning tiles, activating mobile flow (hasActiveMobileFlow = true) with zero lost melt mass.
+[[nodiscard]] bool injectEmergentFissureMeltIntoPersistentSurfaceFlowStore(
+    PersistentSurfaceFlowStore& store, const planetRun::Snapshot* planetSnapshot,
+    const seismicMechanics::PersistentSeismicFissureEdit& fissure,
+    const seismicMechanics::ConservedFissureMeltTransaction& transaction, core::WorkQueue* workQueue = nullptr,
+    double* transferredMassKilogramsOut = nullptr, double* transferredEnthalpyJoulesOut = nullptr,
     std::unordered_map<std::uint32_t, seismicMechanics::SubsurfaceMeltDonorReservoir>* donorLedgerForRollback =
         nullptr);
 

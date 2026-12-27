@@ -5,6 +5,7 @@
 #include "surface-flow-patch/fn/InitializeAmbientOceanWaves.hpp"
 #include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
+#include "surface-flow/constant/SurfaceFlowConstants.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -87,11 +88,11 @@ bool restoreArchivedSurfaceFlowTile(
     patch.enableAstronomicalForcing = archivedState.enableAstronomicalForcing;
     patch.enableOpenBoundaryOceanWaves = archivedState.enableOpenBoundaryOceanWaves;
     initializeLocalSurfaceFlowPatch(patch, planetSnapshot, canonicalCenter, baseClock, nullptr, 0U, false,
-                                    populateBaseOverlay, sharedElevationSampler, workQueue, false);
+                                    populateBaseOverlay, sharedElevationSampler, workQueue, false, true);
 
     const std::size_t expectedCells = patch.state.cells.size();
     const std::size_t expectedEdges = patch.state.edgeUnitDischargesSquareMetersPerSecond.size();
-    if (!patch.hasActiveMobileFlow || patch.gridSideCells != archivedState.gridSideCells ||
+    if (!patch.sharedGraph || patch.gridSideCells != archivedState.gridSideCells ||
         archivedState.cellBedElevationsMeters.size() != expectedCells ||
         archivedState.cellMobileDepthsMeters.size() != expectedCells ||
         archivedState.cellAccretedBedThicknessesMeters.size() != expectedCells ||
@@ -104,6 +105,11 @@ bool restoreArchivedSurfaceFlowTile(
     }
 
     patch.fluidKind = archivedState.fluidKind;
+    const bool isWaterFluid = patch.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water;
+    patch.solverConfiguration.freeSurfaceImplicitnessTheta = isWaterFluid ? 0.51 : 1.0;
+    patch.solverConfiguration.enableThermalEvolution = !isWaterFluid;
+    patch.solverConfiguration.enablePhaseExchange = !isWaterFluid;
+    patch.solverConfiguration.coolDryBedSurface = !isWaterFluid;
     patch.initializedWithAmbientOceanWaves = archivedState.initializedWithAmbientOceanWaves;
     patch.impermeableBorderMask = archivedState.impermeableBorderMask;
     patch.oceanWaveForcing = archivedState.oceanWaveForcing;
@@ -132,6 +138,8 @@ bool restoreArchivedSurfaceFlowTile(
         patch.cellBreakingFoamFraction.clear();
     }
     patch.cellSkinTemperaturesKelvin.resize(expectedCells);
+    std::uint32_t restoredWetCells = 0U;
+    double restoredMaximumLiquidFraction = 0.0;
     for (std::size_t cellIndex = 0U; cellIndex < expectedCells; ++cellIndex) {
         auto& cell = patch.state.cells[cellIndex];
         cell.bedElevationMeters = archivedState.cellBedElevationsMeters[cellIndex];
@@ -141,7 +149,14 @@ bool restoreArchivedSurfaceFlowTile(
         patch.cellSkinTemperaturesKelvin[cellIndex] = archivedState.cellSkinTemperaturesKelvin[cellIndex];
         cell.densityKilogramsPerCubicMeter = archivedState.cellDensitiesKilogramsPerCubicMeter[cellIndex];
         cell.liquidMassFraction = archivedState.cellLiquidMassFractions[cellIndex];
+        if (cell.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters) {
+            ++restoredWetCells;
+            restoredMaximumLiquidFraction = std::max(restoredMaximumLiquidFraction, cell.liquidMassFraction);
+        }
     }
+    patch.wetCellCount = restoredWetCells;
+    patch.maximumLiquidFractionInPatch = restoredMaximumLiquidFraction;
+    patch.hasActiveMobileFlow = restoredWetCells > 0U;
     patch.state.edgeUnitDischargesSquareMetersPerSecond = archivedState.edgeUnitDischargesSquareMetersPerSecond;
     patch.localElapsedSeconds = archivedState.localElapsedSeconds;
     patch.completedCanonicalSubsteps = archivedState.completedCanonicalSubsteps;

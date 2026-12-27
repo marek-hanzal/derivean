@@ -9,21 +9,13 @@
 #include <cstdint>
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
-#include <mutex>
 #include <numbers>
-#include <thread>
 #include <utility>
 
 namespace derivean::render::world {
 namespace {
 
 constexpr std::size_t gradientCellChunkSize = 2048U;
-constexpr std::size_t parallelGradientMinimumCells = 16384U;
-
-[[nodiscard]] std::size_t computeGradientSharedWorkerCount() noexcept {
-    const auto hardwareConcurrency = static_cast<std::size_t>(std::thread::hardware_concurrency());
-    return std::clamp<std::size_t>(hardwareConcurrency / 2U, 2U, 6U);
-}
 
 template <typename Callback>
 void runGradientChunks(core::WorkQueue* workQueue, std::size_t chunkCount, Callback&& callback) {
@@ -48,17 +40,7 @@ std::vector<glm::vec4> computeGlobeReliefGradients(const derivean::world::vorono
         return gradients;
     }
 
-    static std::mutex sharedQueueMutex;
-    static core::WorkQueue sharedQueue{computeGradientSharedWorkerCount()};
-    std::unique_lock<std::mutex> sharedQueueLock;
     core::WorkQueue* activeWorkQueue = workQueue;
-    if (activeWorkQueue == nullptr && cellCount >= parallelGradientMinimumCells) {
-        sharedQueueLock = std::unique_lock<std::mutex>(sharedQueueMutex, std::try_to_lock);
-        if (sharedQueueLock.owns_lock()) {
-            activeWorkQueue = &sharedQueue;
-        }
-    }
-
     const bool hasDirectNeighborTable = grid.cellNeighborIndices.size() == cellCount;
     const std::size_t chunkCount = (cellCount + gradientCellChunkSize - 1U) / gradientCellChunkSize;
 

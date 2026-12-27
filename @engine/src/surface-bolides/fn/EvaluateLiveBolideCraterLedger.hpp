@@ -25,9 +25,11 @@ using depositedVoxelGrid::chartBoundsOverlapSphericalCap;
 
 // Retires live Day-Time macro-stream crater overlays once the committed planetary PlanetColumns::impactCraters has
 // advanced past their impact timestamp so watched macro impacts are never double-excavated across planetary commits.
+// When retireNonMacroLocalEntries is true (geological epoch / Deep-Time jump), also retires sub-meter Day-Time local
+// craters and deposited voxel patches so they do not persist immortally across continental drift or ocean migration.
 [[nodiscard]] std::shared_ptr<const LiveBolideCraterLedger> reconcileLiveBolideCraterLedgerWithCommittedBombardment(
     const std::shared_ptr<const LiveBolideCraterLedger>& ledger,
-    const ExactBolideTimestamp& committedBombardmentTimestamp);
+    const ExactBolideTimestamp& committedBombardmentTimestamp, bool retireNonMacroLocalEntries = false);
 
 // Maxwell (1977) / Melosh (1989) gravity-regime excavation duration tau_exc = clamp(0.7 * sqrt(D_tc / g), 0.35, 1.40)
 // s.

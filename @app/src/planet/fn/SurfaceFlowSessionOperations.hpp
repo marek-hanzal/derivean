@@ -1,27 +1,31 @@
 #pragma once
 
 #include "planet-run/schema/Snapshot.hpp"
-#include "planet/fn/DetectNearbyMoltenPlanetarySurface.hpp"
+#include "planet/schema/PlanetSurfaceFlowSession.hpp"
 #include "planet/schema/PlanetSurfaceFrame.hpp"
+#include "planet/schema/PlanetSurfaceSessionState.hpp"
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 #include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
+#include "surface-session/fn/DetectNearbyMoltenPlanetarySurface.hpp"
+#include "surface-session/fn/SampleSurfaceExplorerGroundReadings.hpp"
+#include "surface-session/schema/SurfaceSessionCouplingTarget.hpp"
+#include "threading/schema/ThreadQualityOfService.hpp"
 #include "work-queue/service/WorkQueue.hpp"
+#include "worker-pool/fn/WorkerPoolBudget.hpp"
 
-#include <algorithm>
-#include <cstddef>
 #include <memory>
-#include <thread>
 #include <utility>
 
 namespace derivean::application {
 
-[[nodiscard]] inline core::WorkQueue* ensureSurfaceFlowWorkQueue(std::unique_ptr<core::WorkQueue>& workQueue) {
+[[nodiscard]] inline std::shared_ptr<core::WorkQueue>& ensureInteractiveWorkQueue(
+    std::shared_ptr<core::WorkQueue>& workQueue) {
     if (!workQueue) {
-        workQueue = std::make_unique<core::WorkQueue>(
-            std::clamp<std::size_t>(std::thread::hardware_concurrency() / 2U, 1U, 6U));
+        workQueue = std::make_shared<core::WorkQueue>(engine::workerPool::computeInteractiveWorkQueueThreadCount(),
+                                                      core::threading::ThreadQualityOfService::PerformanceCore);
     }
-    return workQueue.get();
+    return workQueue;
 }
 
 [[nodiscard]] inline bool matchesFlowStoreSnapshot(
@@ -29,6 +33,27 @@ namespace derivean::application {
     const engine::surfaceFlowPatch::PersistentSurfaceFlowStore& store) noexcept {
     return snapshot && snapshot->runIdentity == store.sourceRunIdentity && snapshot->columns() != nullptr &&
            snapshot->revision() == store.sourceMatterRevision;
+}
+
+inline void applySurfaceExplorerGroundReadings(PlanetSurfaceFrame& surface, double planetRadiusMeters) noexcept {
+    const auto readings = engine::surfaceSession::sampleSurfaceExplorerGroundReadings(
+        surface.relief.get(), surface.explorer, planetRadiusMeters);
+    surface.groundElevationMeters = readings.groundElevationMeters;
+    surface.surfaceSkinTemperatureKelvin = readings.surfaceSkinTemperatureKelvin;
+    surface.surfaceWaterDepthMeters = readings.surfaceWaterDepthMeters;
+    surface.surfaceSeaIceFraction = readings.surfaceSeaIceFraction;
+}
+
+[[nodiscard]] inline engine::surfaceSession::SurfaceSessionCouplingTarget makeSurfaceCouplingTarget(
+    PlanetSurfaceSessionState& surfaceSession, PlanetSurfaceFlowSession& surfaceFlow) noexcept {
+    return engine::surfaceSession::SurfaceSessionCouplingTarget{
+        .relief = &surfaceSession.surface.relief,
+        .explorer = &surfaceSession.surface.explorer,
+        .hasActiveSurfaceFlow = &surfaceSession.surface.hasActiveSurfaceFlow,
+        .surfaceCollision = surfaceSession.surfaceCollision.get(),
+        .surfaceFlowStore = surfaceFlow.store.get(),
+        .workQueue = surfaceFlow.workQueue.get(),
+    };
 }
 
 inline void attachActiveFlowState(PlanetSurfaceFrame& surface,
@@ -46,7 +71,7 @@ inline void attachActiveFlowState(PlanetSurfaceFrame& surface,
     if (hasActiveLiveFlow) {
         snapshotToAttach = activePatch->snapshot;
     } else if (store.lastAmbientOceanReference.valid &&
-               hasNearbyMoltenPlanetarySurface(
+               engine::surfaceSession::hasNearbyMoltenPlanetarySurface(
                    surface.relief.get(), surface.explorer, planetRadiusMeters,
                    store.lastAmbientOceanReference.referenceCell.solidusTemperatureKelvin)) {
         snapshotToAttach = engine::surfaceFlowPatch::publishAmbientOnlySurfaceFlowSnapshot(

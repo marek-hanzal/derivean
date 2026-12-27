@@ -5,6 +5,7 @@
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
+#include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
@@ -25,6 +26,7 @@ using namespace engine::surfaceExplorer;
 PlanetControl::~PlanetControl() = default;
 
 void PlanetControl::resetSurfaceState() {
+    cancelPendingSurfaceTimeTransition();
     cancelAsynchronousSurfaceFlowCatchUp();
     surfaceSession_.surface = {};
     if (surfaceSession_.surfaceCollision) {
@@ -76,6 +78,8 @@ PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<core::Vecto
     }
 
     auto& surface = surfaceSession_.surface;
+    const auto warmedCrustalRelief = acquireAuthoritativeCrustalReliefData(snapshot, ensureInteractiveWorkQueue());
+    static_cast<void>(warmedCrustalRelief);
     auto relief = prepareSurfaceRelief(snapshot, surface.relief);
     if (!relief) {
         return std::unexpected("Could not prepare Voronoi surface relief.");

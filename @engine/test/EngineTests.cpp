@@ -14,6 +14,7 @@
 #include "surface-relief/ShorelineSwashOverlayTests.hpp"
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 #include "surface-relief/WaveFlowAndCollisionPerformanceContracts.hpp"
+#include "surface-session/SurfaceSessionLifecycleTests.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainTests.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "work-queue/WorkQueueTests.hpp"
@@ -192,7 +193,7 @@ bool checkJolt() {
 
 } // namespace
 
-int main(int argumentCount, char** argumentValues) {
+int main(int argumentCount, char** argumentValues) try {
     using namespace derivean::core::threading;
     std::set<std::string> selectedSuites;
     for (int argumentIndex = 1; argumentIndex < argumentCount; ++argumentIndex) {
@@ -230,17 +231,22 @@ int main(int argumentCount, char** argumentValues) {
         !shouldRunSuite("volumetricTerrain") || derivean::engine::test::checkSurfaceVolumetricTerrain();
     const bool regionalLandscape =
         !shouldRunSuite("regionalLandscape") || derivean::engine::test::runRegionalLandscapeTests();
+    const bool surfaceSession =
+        !shouldRunSuite("surfaceSession") || derivean::engine::test::checkSurfaceSessionLifecycleAndConcurrency();
     std::printf("Engine tests | camera=%s jolt=%s queue=%s planet=%s unifiedRelief=%s shorelineSwash=%s poi=%s "
                 "dualContouring=%s movement=%s surfaceAimTeleport=%s causalAttribution=%s volumetricTerrain=%s "
-                "regionalLandscape=%s\n",
+                "regionalLandscape=%s surfaceSession=%s\n",
                 camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
                 planetEngine ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL", shorelineSwash ? "PASS" : "FAIL",
                 pointsOfInterest ? "PASS" : "FAIL", dualContouring ? "PASS" : "FAIL", movement ? "PASS" : "FAIL",
                 surfaceAimTeleport ? "PASS" : "FAIL", causalAttribution ? "PASS" : "FAIL",
-                volumetricTerrain ? "PASS" : "FAIL", regionalLandscape ? "PASS" : "FAIL");
+                volumetricTerrain ? "PASS" : "FAIL", regionalLandscape ? "PASS" : "FAIL",
+                surfaceSession ? "PASS" : "FAIL");
     return (camera && registration && queue && planetEngine && unifiedRelief && shorelineSwash && pointsOfInterest &&
             dualContouring && movement && surfaceAimTeleport && causalAttribution && volumetricTerrain &&
-            regionalLandscape)
+            regionalLandscape && surfaceSession)
                ? 0
                : 1;
+} catch (...) {
+    return 1;
 }

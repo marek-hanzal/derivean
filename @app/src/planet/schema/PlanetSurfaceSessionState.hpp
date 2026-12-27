@@ -2,11 +2,14 @@
 
 #include "planet/schema/PlanetSurfaceFrame.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
+#include "surface-session/schema/SurfaceTimeTransitionState.hpp"
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <string>
 
 namespace derivean::application {
 
@@ -22,6 +25,8 @@ struct PlanetSurfaceSessionState {
     double lastHorizontalSpeedMetersPerSecond = 0.0;
     std::chrono::steady_clock::time_point lastHorizontalMotionTimestamp{};
     bool hasHorizontalMotionTimestamp = false;
+    engine::surfaceSession::SurfaceTimeTransitionRequest pendingTimeTransition{};
+    std::optional<std::string> pendingTimeTransitionError{};
 };
 
 } // namespace derivean::application

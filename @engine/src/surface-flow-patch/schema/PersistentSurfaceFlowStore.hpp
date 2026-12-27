@@ -1,6 +1,8 @@
 #pragma once
 
 #include "history/schema/HistoryConsumerCursor.hpp"
+#include "live-surface-time/schema/ExactLiveSurfaceTimestamp.hpp"
+#include "sample-time/schema/SampleTime.hpp"
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow-patch/schema/ArchivedSurfaceFlowTileState.hpp"
 #include "surface-flow-patch/schema/CoupledSurfaceFlowDomainLayout.hpp"
@@ -33,6 +35,9 @@ namespace derivean::engine::surfaceFlowPatch {
 struct PersistentSurfaceFlowStore {
     std::uint64_t sourceRunIdentity = 0U;
     std::uint64_t sourceMatterRevision = 0U;
+    bool hasEpochClock = false;
+    liveSurfaceTime::ExactLiveSurfaceTimestamp lastEpochTimestamp{};
+    simulation::time::TimeMode lastEpochTimeMode = simulation::time::TimeMode::DeepTime;
     double sessionElapsedSeconds = 0.0;
     std::uint64_t completedCanonicalSubsteps = 0U;
     double maximumCatchUpSeconds = defaultLocalFlowMaximumCatchUpSeconds;

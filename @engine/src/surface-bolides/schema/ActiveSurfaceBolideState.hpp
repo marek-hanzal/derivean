@@ -4,6 +4,7 @@
 #include "history/constant/HistoryConstants.hpp"
 #include "history/schema/CausalEventBatch.hpp"
 #include "history/service/PagedHistoryChannel.hpp"
+#include "sample-time/schema/SampleTime.hpp"
 #include "surface-bolides/constant/SurfaceBolideConstants.hpp"
 #include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
 #include "surface-bolides/schema/UpcomingBolideForecast.hpp"
@@ -60,6 +61,7 @@ struct LiveSurfaceBolideSystem {
     double surfaceGravityMetersPerSecondSquared = 9.81;
     double escapeVelocityMetersPerSecond = 11'186.0;
     ExactBolideTimestamp currentTimestamp{};
+    simulation::time::TimeMode lastTimeMode = simulation::time::TimeMode::DeepTime;
     std::vector<ActiveIncomingBolide> incomingBolides;
     std::vector<ActiveBallisticEjectaVoxel> ejectaVoxels;
     ProcessedBolideEventHistoryChannel processedImpactEventIdentifiers{};

@@ -1,5 +1,5 @@
 #include "planet/fn/BuildSurfacePlayerMarker.hpp"
-#include "planet/fn/SampleSurfaceExplorerSkinTemperature.hpp"
+#include "planet/fn/SurfaceFlowSessionOperations.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
@@ -8,6 +8,7 @@
 #include "surface-explorer/fn/ResolveSurfaceAimTeleport.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
+#include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -37,6 +38,11 @@ void PlanetControl::synchronizeSurfaceWithSnapshot(const engine::planetRun::Snap
     }
     const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
     const std::uint64_t previousBaseRevision = surface.relief ? surface.relief->baseRevision : 0U;
+    const auto warmedCrustalRelief = (!surface.relief || surface.relief->sourceRunIdentity != snapshot.runIdentity ||
+                                      surface.relief->sourceMatterRevision != snapshot.revision())
+                                         ? acquireAuthoritativeCrustalReliefData(snapshot, ensureInteractiveWorkQueue())
+                                         : nullptr;
+    static_cast<void>(warmedCrustalRelief);
     auto nextRelief = prepareSurfaceRelief(snapshot, surface.relief);
     const bool baseChanged =
         nextRelief && nextRelief != surface.relief && nextRelief->baseRevision != previousBaseRevision;
@@ -54,7 +60,7 @@ void PlanetControl::synchronizeSurfaceWithSnapshot(const engine::planetRun::Snap
     refreshLocalSurfaceFlowPatch(snapshot, baseChanged);
     synchronizeLiveBolideState(snapshot);
     synchronizeLiveSeismicState(snapshot);
-    refreshSurfaceGroundReadings(surface, radiusMeters);
+    applySurfaceExplorerGroundReadings(surface, radiusMeters);
     updateSurfaceChunkStream(surface.chunkStream, surface.explorer.chartMeters, surface.explorer.altitudeMeters);
     surface.playerMarker = buildSurfacePlayerMarker(surface.explorer, radiusMeters);
     const auto direction = surfaceExplorerDirection(surface.explorer, radiusMeters);

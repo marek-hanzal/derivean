@@ -23,14 +23,15 @@
 
 namespace derivean::engine::planetView {
 
-std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(
-    const planetRun::Snapshot& snapshot, const core::Vector3Double& unitDirection) noexcept {
+std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(const planetRun::Snapshot& snapshot,
+                                                                      const core::Vector3Double& unitDirection,
+                                                                      core::WorkQueue* workQueue) noexcept {
     const auto* columns = snapshot.columns();
     if (columns == nullptr || !columns->grid || columns->columnCount() == 0U) {
         return std::nullopt;
     }
 
-    const auto cachedRelief = surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot);
+    const auto cachedRelief = surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot, workQueue);
     if (!cachedRelief || !cachedRelief->relief.grid || cachedRelief->relief.grid->totalCellCount == 0U) {
         return std::nullopt;
     }

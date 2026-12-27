@@ -2,25 +2,14 @@
 
 #include "globe-tiles/fn/BakeGlobeTile.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
+#include "worker-pool/service/SharedUtilityWorkQueue.hpp"
 
 #include <algorithm>
-#include <cstddef>
 #include <utility>
 
 namespace derivean::render::world {
-namespace {
 
-[[nodiscard]] std::size_t chooseGlobeTileBakeWorkerThreadCount() noexcept {
-    const auto hardwareConcurrency = static_cast<std::size_t>(std::thread::hardware_concurrency());
-    return std::clamp<std::size_t>(hardwareConcurrency / 2U, 2U, 8U);
-}
-
-} // namespace
-
-GlobeTileBakeWorker::GlobeTileBakeWorker()
-    : bakeWorkQueue_(std::make_unique<core::WorkQueue>(chooseGlobeTileBakeWorkerThreadCount(),
-                                                       core::threading::ThreadQualityOfService::Utility)),
-      coordinatorThread_(&GlobeTileBakeWorker::runCoordinatorLoop, this) {
+GlobeTileBakeWorker::GlobeTileBakeWorker() : coordinatorThread_(&GlobeTileBakeWorker::runCoordinatorLoop, this) {
 }
 
 GlobeTileBakeWorker::~GlobeTileBakeWorker() {
@@ -133,8 +122,9 @@ void GlobeTileBakeWorker::runCoordinatorLoop() {
             jobRelief = activeRelief_;
         }
 
-        BakedGlobeTileData bakedTile =
-            bakeGlobeTile(*jobRelief, nextTileKey, jobSourceRevision, jobRadiusMeters, bakeWorkQueue_.get());
+        auto utilityWorkQueueLease = engine::workerPool::tryAcquireSharedUtilityWorkQueueLease();
+        BakedGlobeTileData bakedTile = bakeGlobeTile(*jobRelief, nextTileKey, jobSourceRevision, jobRadiusMeters,
+                                                     utilityWorkQueueLease.workQueue());
 
         {
             const std::lock_guard lock(mutex_);

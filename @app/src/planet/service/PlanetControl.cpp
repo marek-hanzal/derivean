@@ -1,6 +1,7 @@
 #include "planet/service/PlanetControl.hpp"
 
 #include "planet/fn/PlanetMapCacheOperations.hpp"
+#include "planet/fn/SurfaceFlowSessionOperations.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
 
 namespace derivean::application {
@@ -16,8 +17,17 @@ std::uint64_t PlanetControl::pollBackgroundState() {
     if (runIdentity != viewport_.viewRunIdentity) {
         resetView(runIdentity);
     }
+    static_cast<void>(pollPendingSurfaceTimeTransition());
     static_cast<void>(pollAsynchronousSurfaceFlowCatchUp());
     return runIdentity;
+}
+
+std::shared_ptr<core::WorkQueue> PlanetControl::sharedInteractiveWorkQueue() {
+    return ::derivean::application::ensureInteractiveWorkQueue(surfaceFlow_.workQueue);
+}
+
+core::WorkQueue* PlanetControl::ensureInteractiveWorkQueue() {
+    return ::derivean::application::ensureInteractiveWorkQueue(surfaceFlow_.workQueue).get();
 }
 
 PlanetControl::Result PlanetControl::savePlanet(std::optional<std::string_view> /*slot*/) {

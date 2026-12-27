@@ -4,6 +4,7 @@
 #include "surface-bolides/fn/DepositedBolideVoxelGrid.hpp"
 #include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 #include "surface-flow-patch/fn/TransferSurfaceFlowCellMassAndEnthalpy.hpp"
+#include "surface-flow/constant/SurfaceFlowConstants.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -37,8 +38,8 @@ bool injectEmergentFissureMeltAcrossSurfaceFlowPatches(
     if (!fissure.hasEmergentMelt || !(transaction.meltTemperatureKelvin >= transaction.solidusTemperatureKelvin)) {
         return rejectAndRollback();
     }
-    const std::vector<LocalSurfaceFlowPatch*> activePatches = collectUniqueActiveSurfaceFlowPatches(patches);
-    if (activePatches.empty()) {
+    const std::vector<LocalSurfaceFlowPatch*> candidatePatches = collectUniqueMeltReceivableSurfaceFlowPatches(patches);
+    if (candidatePatches.empty()) {
         return rejectAndRollback();
     }
 
@@ -50,9 +51,9 @@ bool injectEmergentFissureMeltAcrossSurfaceFlowPatches(
 
     std::vector<FootprintCell> footprintCells;
     world::CompensatedSum totalWeightedAreaSum{};
-    for (std::size_t patchIndex = 0U; patchIndex < activePatches.size(); ++patchIndex) {
-        LocalSurfaceFlowPatch& patch = *activePatches[patchIndex];
-        // Never inject silicate fissure magma into a liquid-water ocean tile (preserves seawater EOS and boiling cap).
+    for (std::size_t patchIndex = 0U; patchIndex < candidatePatches.size(); ++patchIndex) {
+        LocalSurfaceFlowPatch& patch = *candidatePatches[patchIndex];
+        // Never inject silicate fissure melt into a liquid-water tile (preserves seawater EOS and boiling cap).
         if (patch.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water) {
             continue;
         }
@@ -83,11 +84,15 @@ bool injectEmergentFissureMeltAcrossSurfaceFlowPatches(
         return rejectAndRollback();
     }
 
-    std::vector<bool> patchModified(activePatches.size(), false);
+    std::vector<bool> patchWasInactive(candidatePatches.size(), false);
+    for (std::size_t patchIndex = 0U; patchIndex < candidatePatches.size(); ++patchIndex) {
+        patchWasInactive[patchIndex] = !candidatePatches[patchIndex]->hasActiveMobileFlow;
+    }
+    std::vector<bool> patchModified(candidatePatches.size(), false);
     world::CompensatedSum transferredMassCheck{};
     world::CompensatedSum transferredEnthalpyCheck{};
     for (const auto& entry : footprintCells) {
-        LocalSurfaceFlowPatch& patch = *activePatches[entry.patchIndex];
+        LocalSurfaceFlowPatch& patch = *candidatePatches[entry.patchIndex];
         auto& cell = patch.state.cells[entry.cellIndex];
         const double share = entry.weightedArea / totalWeightedArea;
         const double preMass = computeSurfaceFlowCellMassKilograms(patch, entry.cellIndex);
@@ -110,11 +115,45 @@ bool injectEmergentFissureMeltAcrossSurfaceFlowPatches(
         patchModified[entry.patchIndex] = true;
     }
 
-    for (std::size_t patchIndex = 0U; patchIndex < activePatches.size(); ++patchIndex) {
-        if (patchModified[patchIndex]) {
-            activePatches[patchIndex]->hasExternalPhysicalInput = true;
-            markCommittedTileStateDigest(*activePatches[patchIndex]);
+    for (std::size_t patchIndex = 0U; patchIndex < candidatePatches.size(); ++patchIndex) {
+        if (!patchModified[patchIndex]) {
+            continue;
         }
+        LocalSurfaceFlowPatch& modifiedPatch = *candidatePatches[patchIndex];
+        const double safeLiquidusKelvin =
+            std::max(transaction.liquidusTemperatureKelvin, transaction.solidusTemperatureKelvin + 50.0);
+        std::uint32_t wetCellCount = 0U;
+        double maximumLiquidFraction = 0.0;
+        for (auto& cell : modifiedPatch.state.cells) {
+            if (patchWasInactive[patchIndex] && !(cell.mobileDepthMeters > 0.0) &&
+                !(cell.accretedBedThicknessMeters > 0.0)) {
+                // Prime empty dry cells on a newly activated dry-crust tile with the emergent melt EOS so sub-threshold
+                // wetting fronts advancing across cell boundaries conserve mass exactly against the SWE solver check.
+                cell.solidusTemperatureKelvin = transaction.solidusTemperatureKelvin;
+                cell.liquidusTemperatureKelvin = safeLiquidusKelvin;
+                cell.specificHeatCapacityJoulesPerKilogramKelvin = transaction.specificHeatJoulesPerKilogramKelvin;
+                cell.latentHeatOfFusionJoulesPerKilogram = transaction.latentHeatOfFusionJoulesPerKilogram;
+                cell.densityKilogramsPerCubicMeter = transaction.densityKilogramsPerCubicMeter;
+            }
+            if (cell.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters) {
+                ++wetCellCount;
+                maximumLiquidFraction = std::max(maximumLiquidFraction, cell.liquidMassFraction);
+            }
+        }
+        modifiedPatch.wetCellCount = wetCellCount;
+        modifiedPatch.maximumLiquidFractionInPatch =
+            std::max(modifiedPatch.maximumLiquidFractionInPatch, maximumLiquidFraction);
+        if (wetCellCount > 0U) {
+            modifiedPatch.fluidKind = surfaceExplorer::SurfaceFlowFluidKind::Magma;
+            modifiedPatch.hasActiveMobileFlow = true;
+            modifiedPatch.hasActiveNeighborhoodFlow = true;
+            modifiedPatch.solverConfiguration.freeSurfaceImplicitnessTheta = 1.0;
+            modifiedPatch.solverConfiguration.enableThermalEvolution = true;
+            modifiedPatch.solverConfiguration.enablePhaseExchange = true;
+            modifiedPatch.solverConfiguration.coolDryBedSurface = true;
+        }
+        modifiedPatch.hasExternalPhysicalInput = true;
+        markCommittedTileStateDigest(modifiedPatch);
     }
     if (transferredMassKilogramsOut != nullptr) {
         *transferredMassKilogramsOut = world::combined(transferredMassCheck);

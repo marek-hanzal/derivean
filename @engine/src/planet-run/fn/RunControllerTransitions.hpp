@@ -23,6 +23,9 @@ namespace derivean::engine::planetRun::detail {
 
 [[nodiscard]] bool isWorkerWakeablePhase(bool closing, Phase phase) noexcept;
 
+[[nodiscard]] bool isBoundaryCandidateActiveLocked(const RunControllerControlState& controlState,
+                                                   Phase currentPhase) noexcept;
+
 void swapRunControllerControlState(RunControllerControlState& controlState, std::stop_source& replacementCancellation,
                                    std::shared_ptr<PlanetRunHistory>& replacementHistory) noexcept;
 

@@ -1,4 +1,4 @@
-#include "planet/fn/DetectNearbyMoltenPlanetarySurface.hpp"
+#include "surface-session/fn/DetectNearbyMoltenPlanetarySurface.hpp"
 
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
@@ -10,11 +10,11 @@
 #include <glm/vec3.hpp>
 #include <limits>
 
-namespace derivean::application {
+namespace derivean::engine::surfaceSession {
 
-bool hasNearbyMoltenPlanetarySurface(const engine::surfaceExplorer::SurfaceRelief* relief,
-                                     const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                     double planetRadiusMeters, double solidusTemperatureKelvin) noexcept {
+bool hasNearbyMoltenPlanetarySurface(const surfaceExplorer::SurfaceRelief* relief,
+                                     const surfaceExplorer::SurfaceExplorer& explorer, double planetRadiusMeters,
+                                     double solidusTemperatureKelvin) noexcept {
     if (relief == nullptr || !relief->planetaryCells || !relief->planetaryCells->grid ||
         relief->planetaryCells->cellSurfaceTemperaturesKelvin.empty() || !(planetRadiusMeters > 0.0) ||
         !(solidusTemperatureKelvin > 0.0)) {
@@ -26,7 +26,7 @@ bool hasNearbyMoltenPlanetarySurface(const engine::surfaceExplorer::SurfaceRelie
         return static_cast<double>(temperatures.front()) > solidusTemperatureKelvin;
     }
 
-    const glm::dvec3 groundDirection = engine::surfaceExplorer::surfaceGroundDirection(explorer, planetRadiusMeters);
+    const glm::dvec3 groundDirection = surfaceExplorer::surfaceGroundDirection(explorer, planetRadiusMeters);
     std::uint32_t hintTriangleIndex = std::numeric_limits<std::uint32_t>::max();
     const auto probeDirectionIsMolten = [&](glm::dvec3 unitDirection) noexcept {
         const core::Vector3Double queryDirection{unitDirection.x, unitDirection.y, unitDirection.z};
@@ -68,4 +68,4 @@ bool hasNearbyMoltenPlanetarySurface(const engine::surfaceExplorer::SurfaceRelie
     return false;
 }
 
-} // namespace derivean::application
+} // namespace derivean::engine::surfaceSession

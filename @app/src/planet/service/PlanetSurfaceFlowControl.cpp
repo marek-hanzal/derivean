@@ -1,4 +1,3 @@
-#include "planet/fn/SampleSurfaceExplorerSkinTemperature.hpp"
 #include "planet/fn/SurfaceFlowSessionOperations.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
@@ -67,11 +66,16 @@ void PlanetControl::refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapsh
     if (!surfaceFlow_.store) {
         surfaceFlow_.store = std::make_unique<PersistentSurfaceFlowStore>();
     }
+    const auto synchronizationResult = synchronizePersistentSurfaceFlowStoreForSnapshot(
+        *surfaceFlow_.store, snapshot, std::max(0.0, surface.localElapsedSeconds));
     const bool sessionReset =
-        synchronizePersistentSurfaceFlowStoreSession(*surfaceFlow_.store, snapshot.runIdentity, matterRevision);
+        synchronizationResult == PersistentSurfaceFlowSessionSynchronizationResult::ResetForGeologicalEpoch;
     if (sessionReset) {
         cancelAsynchronousSurfaceFlowCatchUp();
         surface.localElapsedSeconds = 0.0;
+    } else if (synchronizationResult == PersistentSurfaceFlowSessionSynchronizationResult::PreservedAcrossDayTime) {
+        cancelAsynchronousSurfaceFlowCatchUp();
+        surface.localElapsedSeconds = surfaceFlow_.store->sessionElapsedSeconds;
     }
     if (surfaceFlow_.catchUpWorker) {
         surfaceFlow_.catchUpWorker->updateLatestSessionElapsedSeconds(surfaceFlow_.store->sessionElapsedSeconds);
@@ -107,9 +111,9 @@ void PlanetControl::refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapsh
             } else if (surfaceFlow_.catchUpWorker) {
                 surfaceFlow_.catchUpWorker->cancelIfDomainMatches(targetDomainKey);
             }
-            auto selected = selectOrAcquirePersistentSurfaceFlowTile(
-                *surfaceFlow_.store, snapshot, currentDirection, effectiveSessionSeconds, forceReinitialize,
-                ensureSurfaceFlowWorkQueue(surfaceFlow_.workQueue));
+            auto selected = selectOrAcquirePersistentSurfaceFlowTile(*surfaceFlow_.store, snapshot, currentDirection,
+                                                                     effectiveSessionSeconds, forceReinitialize,
+                                                                     ensureInteractiveWorkQueue());
             attachActiveFlowState(surface, *surfaceFlow_.store, selected ? *selected : nullptr, radiusMeters);
         } else {
             surfaceFlow_.store->sessionElapsedSeconds = effectiveSessionSeconds;
@@ -121,11 +125,11 @@ void PlanetControl::refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapsh
                     if (!preparedSurfaceFlowDomainExceedsSyncTopUpBudget(readyDomain->domain, targetKey,
                                                                          effectiveSessionSeconds)) {
                         if (auto committed = commitPreparedPersistentSurfaceFlowDomain(
-                                *surfaceFlow_.store, std::move(readyDomain->domain),
-                                ensureSurfaceFlowWorkQueue(surfaceFlow_.workQueue), &snapshot);
+                                *surfaceFlow_.store, std::move(readyDomain->domain), ensureInteractiveWorkQueue(),
+                                &snapshot);
                             committed) {
                             attachActiveFlowState(surface, *surfaceFlow_.store, *committed, radiusMeters);
-                            refreshSurfaceGroundReadings(surface, radiusMeters);
+                            applySurfaceExplorerGroundReadings(surface, radiusMeters);
                             surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
                             presentation_.prepared.reset();
                             promotedReadyPrefetch = true;
@@ -155,7 +159,12 @@ void PlanetControl::refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapsh
                 return;
             }
         }
-    } else if (const auto* activePatch = activePersistentSurfaceFlowTile(*surfaceFlow_.store)) {
+    } else if (auto* activePatch = activePersistentSurfaceFlowTile(*surfaceFlow_.store)) {
+        if ((activePatch->hasActiveMobileFlow || activePatch->hasActiveNeighborhoodFlow) && !activePatch->snapshot) {
+            activePatch->snapshot = publishPersistentSurfaceFlowNeighborhoodSnapshot(
+                *surfaceFlow_.store, *activePatch, ++surfaceFlow_.store->nextPatchRevision,
+                ensureInteractiveWorkQueue());
+        }
         attachActiveFlowState(surface, *surfaceFlow_.store, activePatch, radiusMeters);
     }
 

@@ -2,6 +2,8 @@
 #include "surface-bolides/fn/InternalLiveSurfaceBolideHelpers.hpp"
 
 #include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
+#include "live-surface-time/constant/LiveSurfaceTimeConstants.hpp"
+#include "live-surface-time/fn/GeologicalEpochTransition.hpp"
 #include "surface-bolides/constant/SurfaceBolideConstants.hpp"
 #include "surface-bolides/fn/BuildDynamicBolideVoxels.hpp"
 #include "surface-bolides/fn/ClassifyBolideMeteorite.hpp"
@@ -64,65 +66,92 @@ void activateForecastedBolidesInHorizon(
 
 } // namespace detail
 
-void synchronizeLiveSurfaceBolideSystem(LiveSurfaceBolideSystem& system, std::uint64_t runIdentity,
-                                        std::uint64_t matterRevision, std::uint64_t planetSeed,
-                                        double planetRadiusMeters, double surfaceGravityMetersPerSecondSquared,
-                                        double escapeVelocityMetersPerSecond,
-                                        const ExactBolideTimestamp& currentTimestamp,
-                                        const ExactBolideTimestamp& committedBombardmentTimestamp) {
-    const bool runOrRevisionChanged =
-        !system.initialized || system.sourceRunIdentity != runIdentity || system.sourceMatterRevision != matterRevision;
-    const double deltaFromCurrent =
-        system.initialized ? bolideTimestampDifferenceSeconds(currentTimestamp, system.currentTimestamp) : 0.0;
-    const bool clockJumped = !runOrRevisionChanged && (deltaFromCurrent < -1.0e-3 || deltaFromCurrent > 120.0);
+void synchronizeLiveSurfaceBolideSystem(
+    LiveSurfaceBolideSystem& system, std::uint64_t runIdentity, std::uint64_t matterRevision, std::uint64_t planetSeed,
+    double planetRadiusMeters, double surfaceGravityMetersPerSecondSquared, double escapeVelocityMetersPerSecond,
+    const ExactBolideTimestamp& currentTimestamp, const ExactBolideTimestamp& committedBombardmentTimestamp,
+    simulation::time::TimeMode currentTimeMode, LiveSurfaceBolideStepOutcome* settledOutcomeOut) {
     const ExactBolideTimestamp safeTimestamp =
         currentTimestamp.wholeSeconds < 0 ? ExactBolideTimestamp{0, 0.0} : currentTimestamp;
+    const bool sameRun = system.initialized && system.sourceRunIdentity == runIdentity;
+    const bool matterRevisionChanged = !system.initialized || system.sourceMatterRevision != matterRevision;
+    const double deltaFromCurrent =
+        system.initialized ? bolideTimestampDifferenceSeconds(safeTimestamp, system.currentTimestamp) : 0.0;
+    const bool geologicalEpochJump = liveSurfaceTime::isGeologicalEpochJump(
+        sameRun, system.initialized, system.currentTimestamp, safeTimestamp, currentTimeMode, matterRevisionChanged);
+    const bool transientClockJumped = sameRun && !geologicalEpochJump &&
+                                      deltaFromCurrent > liveSurfaceTime::liveSurfaceTransientClockJumpThresholdSeconds;
 
-    if (runOrRevisionChanged) {
-        const bool sameRun = system.initialized && system.sourceRunIdentity == runIdentity;
+    system.planetRadiusMeters = std::max(planetRadiusMeters, 10'000.0);
+    system.surfaceGravityMetersPerSecondSquared = std::clamp(surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
+    system.escapeVelocityMetersPerSecond = std::max(escapeVelocityMetersPerSecond, 100.0);
+
+    if (!sameRun) {
         system.sourceRunIdentity = runIdentity;
         system.sourceMatterRevision = matterRevision;
         system.planetSeed = planetSeed;
-        system.planetRadiusMeters = std::max(planetRadiusMeters, 10'000.0);
-        system.surfaceGravityMetersPerSecondSquared = std::clamp(surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
-        system.escapeVelocityMetersPerSecond = std::max(escapeVelocityMetersPerSecond, 100.0);
         system.currentTimestamp = safeTimestamp;
+        system.lastTimeMode = currentTimeMode;
+        system.forcedWatchEventIdentifier = 0U;
         system.incomingBolides.clear();
         system.ejectaVoxels.clear();
-        if (!sameRun) {
-            system.forcedWatchEventIdentifier = 0U;
-            system.processedImpactEventIdentifiers.clear();
-            system.processedImpactEventIdentifierIndex.clear();
-            system.craterLedger.reset();
-        } else if (system.craterLedger && hasActiveLiveBolideCraters(system.craterLedger.get())) {
-            const auto reconciled = reconcileLiveBolideCraterLedgerWithCommittedBombardment(
-                system.craterLedger, committedBombardmentTimestamp);
-            if (reconciled) {
-                auto updatedLedger = std::make_shared<LiveBolideCraterLedger>(*reconciled);
-                updatedLedger->currentTimestamp = system.currentTimestamp;
-                system.craterLedger = std::move(updatedLedger);
-            } else {
-                system.craterLedger.reset();
-            }
-        }
+        system.processedImpactEventIdentifiers.clear();
+        system.processedImpactEventIdentifierIndex.clear();
+        system.craterLedger.reset();
         system.initialized = true;
         ++system.visualRevision;
         return;
     }
 
-    system.planetRadiusMeters = std::max(planetRadiusMeters, 10'000.0);
-    system.surfaceGravityMetersPerSecondSquared = std::clamp(surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
-    system.escapeVelocityMetersPerSecond = std::max(escapeVelocityMetersPerSecond, 100.0);
-    if (clockJumped) {
+    system.sourceMatterRevision = matterRevision;
+    system.planetSeed = planetSeed;
+    system.lastTimeMode = currentTimeMode;
+
+    const auto reconcileCraterLedger = [&](bool retireNonMacroLocalEntries) {
+        if (!system.craterLedger || !hasActiveLiveBolideCraters(system.craterLedger.get())) {
+            return;
+        }
+        const auto reconciled = reconcileLiveBolideCraterLedgerWithCommittedBombardment(
+            system.craterLedger, committedBombardmentTimestamp, retireNonMacroLocalEntries);
+        if (reconciled) {
+            auto updatedLedger = std::make_shared<LiveBolideCraterLedger>(*reconciled);
+            updatedLedger->currentTimestamp = system.currentTimestamp;
+            system.craterLedger = std::move(updatedLedger);
+        } else {
+            system.craterLedger.reset();
+        }
+    };
+
+    if (geologicalEpochJump) {
         system.currentTimestamp = safeTimestamp;
         system.forcedWatchEventIdentifier = 0U;
         system.incomingBolides.clear();
         system.ejectaVoxels.clear();
-        if (system.craterLedger) {
-            auto updatedLedger = std::make_shared<LiveBolideCraterLedger>(*system.craterLedger);
-            updatedLedger->currentTimestamp = system.currentTimestamp;
-            system.craterLedger = std::move(updatedLedger);
+        system.processedImpactEventIdentifiers.clear();
+        system.processedImpactEventIdentifierIndex.clear();
+        reconcileCraterLedger(true);
+        ++system.visualRevision;
+        return;
+    }
+
+    if (transientClockJumped) {
+        system.currentTimestamp = safeTimestamp;
+        system.forcedWatchEventIdentifier = 0U;
+        system.incomingBolides.clear();
+        detail::settleAirborneBolideEjectaIntoLedger(system, safeTimestamp, settledOutcomeOut);
+        system.ejectaVoxels.clear();
+        reconcileCraterLedger(false);
+        ++system.visualRevision;
+        return;
+    }
+
+    if (matterRevisionChanged) {
+        // Small Day-Time revision advance: preserve in-flight bolides and ballistic ejecta trajectories intact while
+        // reconciling any macro craters already committed into PlanetColumns::impactCraters.
+        if (deltaFromCurrent > 0.0) {
+            system.currentTimestamp = safeTimestamp;
         }
+        reconcileCraterLedger(false);
         ++system.visualRevision;
     }
 }
@@ -200,34 +229,6 @@ void activateIncomingBolideForForecast(LiveSurfaceBolideSystem& system, const Up
         static_cast<double>(meteoriteProfile.radiativeEmissivity));
     system.incomingBolides.push_back(std::move(entry));
     ++system.visualRevision;
-}
-
-std::optional<ActiveInboundBolideWarning> findNearbyInboundBolideWarning(
-    const LiveSurfaceBolideSystem& system, const glm::dvec3& observerDirectionUnit) noexcept {
-    std::optional<ActiveInboundBolideWarning> nearest;
-    for (const auto& bolide : system.incomingBolides) {
-        if (bolide.impacted) {
-            continue;
-        }
-        const double remainingSeconds =
-            bolideTimestampDifferenceSeconds(bolide.forecast.impactTimestamp, system.currentTimestamp);
-        if (remainingSeconds <= 0.0 || remainingSeconds > localBolideHudWarningSeconds) {
-            continue;
-        }
-        const double surfaceDistanceMeters = detail::computeSurfaceDistanceMeters(
-            observerDirectionUnit, bolide.forecast.impactDirectionUnit, system.planetRadiusMeters);
-        if (surfaceDistanceMeters > localBolideHudWarningRangeMeters) {
-            continue;
-        }
-        if (!nearest || remainingSeconds < nearest->remainingSeconds) {
-            nearest = ActiveInboundBolideWarning{
-                .forecast = bolide.forecast,
-                .remainingSeconds = remainingSeconds,
-                .surfaceDistanceMeters = surfaceDistanceMeters,
-            };
-        }
-    }
-    return nearest;
 }
 
 } // namespace derivean::engine::surfaceBolides

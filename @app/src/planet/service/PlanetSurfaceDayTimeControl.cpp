@@ -1,13 +1,16 @@
 #include "planet/fn/SurfaceDayTimeJumpPresets.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
+#include "surface-session/fn/AdvanceSurfaceTimeTransition.hpp"
+#include "surface-session/fn/BeginSurfaceTimeTransition.hpp"
 
-#include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <string>
 #include <thread>
+#include <utility>
 
 namespace derivean::application {
 
@@ -25,141 +28,149 @@ PlanetControl::Result PlanetControl::stepSurfaceDayTimeJumpPreset(int deltaSteps
     return {};
 }
 
-PlanetControl::Result PlanetControl::jumpSurfaceDayTime() {
+bool PlanetControl::hasPendingSurfaceTimeTransition() const noexcept {
+    return surfaceSession_.pendingTimeTransition.isActive();
+}
+
+std::optional<std::string> PlanetControl::takePendingSurfaceTimeTransitionError() {
+    auto error = std::move(surfaceSession_.pendingTimeTransitionError);
+    surfaceSession_.pendingTimeTransitionError.reset();
+    return error;
+}
+
+void PlanetControl::cancelPendingSurfaceTimeTransition() noexcept {
+    surfaceSession_.pendingTimeTransition = {};
+    surfaceSession_.pendingTimeTransitionError.reset();
+}
+
+PlanetControl::Result PlanetControl::finalizePendingDayTimeJump(const engine::planetRun::Snapshot& snapshot,
+                                                                double targetSubSecondRemainder) {
     auto& surface = surfaceSession_.surface;
-    if (!surface.active || surface.mapOverlayOpen) {
-        return std::unexpected("Not in active 3D surface mode.");
-    }
-    auto status = read();
-    if (status.phase == engine::planetRun::Phase::initializing) {
-        return std::unexpected("Wait for the planet to finish initializing.");
-    }
-    if (status.phase == engine::planetRun::Phase::failed) {
-        return std::unexpected(status.error.empty() ? "Planet calculation failed." : status.error);
-    }
-    if (!status.snapshot || status.snapshot->columns() == nullptr) {
-        return std::unexpected("No planet available.");
-    }
-    const std::uint64_t initialRunIdentity = status.runIdentity;
-
-    if (engine::planetRun::isActivePlanetRunPhase(status.phase)) {
-        if (status.snapshot->sample->time.mode == simulation::time::TimeMode::DayTime) {
-            return std::unexpected("Wait for the current Day Time jump to finish.");
-        }
-        if (status.phase == engine::planetRun::Phase::running) {
-            static_cast<void>(pause());
-        }
-        const auto pauseDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
-        do {
-            status = read();
-            if (status.runIdentity != initialRunIdentity || !engine::planetRun::isActivePlanetRunPhase(status.phase)) {
-                break;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        } while (std::chrono::steady_clock::now() < pauseDeadline);
-        if (status.runIdentity != initialRunIdentity) {
-            return std::unexpected("Planet run changed before Day Time jump.");
-        }
-        if (engine::planetRun::isActivePlanetRunPhase(status.phase)) {
-            return std::unexpected("Could not pause planet calculation before Day Time jump.");
-        }
-        if (status.phase == engine::planetRun::Phase::failed) {
-            return std::unexpected(status.error.empty() ? "Planet calculation failed before Day Time jump."
-                                                        : status.error);
-        }
-        if (status.phase != engine::planetRun::Phase::paused || !status.snapshot ||
-            status.snapshot->columns() == nullptr) {
-            return std::unexpected("No paused planet available for Day Time jump.");
-        }
-    }
-
-    // Drop stale local elapsed seconds if a Deep-Time step committed before the run paused.
-    if (!surface.relief || surface.relief->sourceRunIdentity != status.snapshot->runIdentity ||
-        surface.relief->sourceMatterRevision != status.snapshot->revision()) {
-        synchronizeSurfaceWithSnapshot(*status.snapshot);
-    }
-
-    if (status.snapshot->sample->time.mode != simulation::time::TimeMode::DayTime) {
-        if (auto entered = enterDayTime(); !entered) {
-            return entered;
-        }
-        const auto modeDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
-        do {
-            status = read();
-            if (status.runIdentity != initialRunIdentity) {
-                return std::unexpected("Planet run changed while entering Day Time.");
-            }
-            if (status.phase == engine::planetRun::Phase::failed) {
-                return std::unexpected(status.error.empty() ? "Failed entering Day Time." : status.error);
-            }
-            if (status.phase == engine::planetRun::Phase::paused && status.snapshot &&
-                status.snapshot->columns() != nullptr &&
-                status.snapshot->sample->time.mode == simulation::time::TimeMode::DayTime) {
-                break;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        } while (std::chrono::steady_clock::now() < modeDeadline);
-        if (status.runIdentity != initialRunIdentity || status.phase != engine::planetRun::Phase::paused ||
-            !status.snapshot || status.snapshot->columns() == nullptr ||
-            status.snapshot->sample->time.mode != simulation::time::TimeMode::DayTime) {
-            return std::unexpected("Timed out entering Day Time.");
-        }
-    }
-
-    const double safeLocalElapsedSeconds =
-        (std::isfinite(surface.localElapsedSeconds) && surface.localElapsedSeconds > 0.0) ? surface.localElapsedSeconds
-                                                                                          : 0.0;
-    if (safeLocalElapsedSeconds > 1.0e15) {
-        return std::unexpected("Local elapsed surface time exceeds safe Day Time jump range.");
-    }
-    const auto carriedWholeSeconds = static_cast<std::int64_t>(std::floor(safeLocalElapsedSeconds));
-    const double subSecondRemainder =
-        std::clamp(safeLocalElapsedSeconds - static_cast<double>(carriedWholeSeconds), 0.0, 0.999999);
-    const std::int64_t jumpSeconds = surfaceDayTimeJumpSeconds(surface.dayTimeJumpPresetIndex);
-    const std::int64_t totalWholeAdvanceSeconds = carriedWholeSeconds + jumpSeconds;
-    const std::uint64_t previousRevision = status.snapshot->revision();
-
-    if (auto jumped = advanceDayTime(simulation::time::ExactSeconds{totalWholeAdvanceSeconds}, initialRunIdentity,
-                                     previousRevision);
-        !jumped) {
-        return jumped;
-    }
-    const auto jumpDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(12000);
-    do {
-        status = read();
-        if (status.runIdentity != initialRunIdentity) {
-            return std::unexpected("Planet run changed while advancing Day Time.");
-        }
-        if (status.phase == engine::planetRun::Phase::failed) {
-            return std::unexpected(status.error.empty() ? "Failed advancing Day Time." : status.error);
-        }
-        if (status.phase == engine::planetRun::Phase::paused && status.snapshot &&
-            status.snapshot->columns() != nullptr && status.snapshot->revision() != previousRevision) {
-            break;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    } while (std::chrono::steady_clock::now() < jumpDeadline);
-    if (status.runIdentity != initialRunIdentity || status.phase != engine::planetRun::Phase::paused ||
-        !status.snapshot || status.snapshot->columns() == nullptr || status.snapshot->revision() == previousRevision) {
-        return std::unexpected("Timed out advancing Day Time.");
-    }
-
-    // Seed the new flow session, sub-second clock remainder, and cleared seismic displacement BEFORE synchronizing
-    // so flow catch-up, bolide timestamps, and seismic forecasts all initialize coherently at {T_after, remainder}.
     cancelAsynchronousSurfaceFlowCatchUp();
     if (!surfaceFlow_.store) {
         surfaceFlow_.store = std::make_unique<engine::surfaceFlowPatch::PersistentSurfaceFlowStore>();
     }
-    static_cast<void>(engine::surfaceFlowPatch::synchronizePersistentSurfaceFlowStoreSession(
-        *surfaceFlow_.store, status.snapshot->runIdentity, status.snapshot->revision()));
-    surfaceFlow_.store->sessionElapsedSeconds = subSecondRemainder;
-    surface.localElapsedSeconds = subSecondRemainder;
+    // Preserve resident shallow-water waves, tsunami, emergent fissure melt, and accreted solid beds across Day-Time
+    // advances on the same geological epoch while rebasing session elapsed seconds to the carried sub-second remainder.
+    static_cast<void>(engine::surfaceFlowPatch::synchronizePersistentSurfaceFlowStoreForSnapshot(
+        *surfaceFlow_.store, snapshot, targetSubSecondRemainder));
+    surfaceFlow_.store->sessionElapsedSeconds = targetSubSecondRemainder;
+    surface.localElapsedSeconds = targetSubSecondRemainder;
     surface.seismicCameraDisplacementChartMeters = {0.0, 0.0, 0.0};
-    synchronizeSurfaceWithSnapshot(*status.snapshot);
-    refreshSurfaceSelection(*status.snapshot);
+    synchronizeSurfaceWithSnapshot(snapshot);
+    refreshSurfaceSelection(snapshot);
     surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
     presentation_.prepared.reset();
     return {};
+}
+
+bool PlanetControl::pollPendingSurfaceTimeTransition() {
+    auto& request = surfaceSession_.pendingTimeTransition;
+    if (!request.isActive()) {
+        return false;
+    }
+    auto& surface = surfaceSession_.surface;
+    if (request.kind == engine::surfaceSession::SurfaceTimeTransitionKind::DayTimeJump &&
+        (!surface.active || surface.mapOverlayOpen)) {
+        request = {};
+        return true;
+    }
+
+    const auto synchronizeBeforeJump = [&](const engine::planetRun::Snapshot& snapshot) {
+        if (!surface.relief || surface.relief->sourceRunIdentity != snapshot.runIdentity ||
+            surface.relief->sourceMatterRevision != snapshot.revision()) {
+            synchronizeSurfaceWithSnapshot(snapshot);
+        }
+    };
+    const auto readLocalElapsedSeconds = [&]() noexcept {
+        return surface.localElapsedSeconds;
+    };
+
+    auto stepped = engine::surfaceSession::advanceSurfaceTimeTransition(request, run_, surface.active,
+                                                                        synchronizeBeforeJump, readLocalElapsedSeconds);
+    if (stepped.failed) {
+        if (request.kind == engine::surfaceSession::SurfaceTimeTransitionKind::WatchUpcomingBolide) {
+            liveHazards_.cachedUpcomingBolide.reset();
+        }
+        surfaceSession_.pendingTimeTransitionError = std::move(stepped.errorMessage);
+        request = {};
+        return true;
+    }
+    if (!stepped.readyToFinalize) {
+        return stepped.stateChanged;
+    }
+
+    const auto kind = request.kind;
+    const double targetSubSecondRemainder = request.targetSubSecondRemainder;
+    const auto forecast = request.bolideForecast;
+    request = {};
+
+    Result finalized{};
+    if (kind == engine::surfaceSession::SurfaceTimeTransitionKind::DayTimeJump) {
+        const auto status = read();
+        if (!status.snapshot || status.snapshot->columns() == nullptr) {
+            finalized = std::unexpected("No committed planet available after Day Time jump.");
+        } else {
+            finalized = finalizePendingDayTimeJump(*status.snapshot, targetSubSecondRemainder);
+        }
+    } else if (kind == engine::surfaceSession::SurfaceTimeTransitionKind::WatchUpcomingBolide && forecast.has_value()) {
+        finalized = finalizePendingWatchBolide(*forecast, targetSubSecondRemainder);
+    }
+    if (!finalized) {
+        surfaceSession_.pendingTimeTransitionError = std::move(finalized.error());
+    }
+    return true;
+}
+
+PlanetControl::Result PlanetControl::requestJumpSurfaceDayTime() {
+    auto& surface = surfaceSession_.surface;
+    if (!surface.active || surface.mapOverlayOpen) {
+        return std::unexpected("Not in active 3D surface mode.");
+    }
+    surfaceSession_.pendingTimeTransitionError.reset();
+    const auto synchronizeBeforeJump = [&](const engine::planetRun::Snapshot& snapshot) {
+        if (!surface.relief || surface.relief->sourceRunIdentity != snapshot.runIdentity ||
+            surface.relief->sourceMatterRevision != snapshot.revision()) {
+            synchronizeSurfaceWithSnapshot(snapshot);
+        }
+    };
+    const auto readLocalElapsedSeconds = [&]() noexcept {
+        return surface.localElapsedSeconds;
+    };
+    const std::int64_t jumpSeconds = surfaceDayTimeJumpSeconds(surface.dayTimeJumpPresetIndex);
+    auto started = engine::surfaceSession::beginDayTimeJumpTransition(
+        surfaceSession_.pendingTimeTransition, run_, jumpSeconds, synchronizeBeforeJump, readLocalElapsedSeconds);
+    if (!started) {
+        return std::unexpected(std::move(started.error()));
+    }
+    if (started->readyToFinalize) {
+        static_cast<void>(pollPendingSurfaceTimeTransition());
+        if (auto error = takePendingSurfaceTimeTransitionError(); error) {
+            return std::unexpected(std::move(*error));
+        }
+    }
+    return {};
+}
+
+PlanetControl::Result PlanetControl::waitForPendingSurfaceTimeTransition() {
+    // Strictly for synchronous headless/MCP commands; interactive desktop UI drives pollBackgroundState() each frame.
+    while (hasPendingSurfaceTimeTransition()) {
+        static_cast<void>(pollPendingSurfaceTimeTransition());
+        if (hasPendingSurfaceTimeTransition()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    if (auto error = takePendingSurfaceTimeTransitionError(); error) {
+        return std::unexpected(std::move(*error));
+    }
+    return {};
+}
+
+PlanetControl::Result PlanetControl::jumpSurfaceDayTime() {
+    if (auto started = requestJumpSurfaceDayTime(); !started) {
+        return started;
+    }
+    return waitForPendingSurfaceTimeTransition();
 }
 
 } // namespace derivean::application

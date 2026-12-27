@@ -31,7 +31,9 @@ inline constexpr double bolideSpaceEquilibriumTemperatureKelvin = 278.0;
 
 inline void recordProcessedImpactEvent(LiveSurfaceBolideSystem& system, std::uint64_t eventIdentifier) {
     if (system.processedImpactEventIdentifierIndex.insert(eventIdentifier).second) {
-        static_cast<void>(system.processedImpactEventIdentifiers.append(eventIdentifier));
+        if (!system.processedImpactEventIdentifiers.append(eventIdentifier)) {
+            return;
+        }
     }
 }
 
@@ -158,5 +160,8 @@ void conserveCraterAndDiscreteEjectaVolume(LiveSurfaceBolideSystem& system, cons
 
 void compactActiveEjectaAndRemapLiquidPackets(std::vector<ActiveBallisticEjectaVoxel>& ejectaVoxels,
                                               std::vector<LandedLiquidEjectaPacket>& landedPackets);
+
+void settleAirborneBolideEjectaIntoLedger(LiveSurfaceBolideSystem& system, const ExactBolideTimestamp& safeTimestamp,
+                                          LiveSurfaceBolideStepOutcome* settledOutcomeOut);
 
 } // namespace derivean::engine::surfaceBolides::detail

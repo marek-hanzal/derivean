@@ -1,3 +1,4 @@
+#include "planet/service/PlanetControl.hpp"
 #include "ui/constant/NoticeTimings.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/service/DiagnosticHud.hpp"
@@ -65,6 +66,12 @@ bool DiagnosticHud::pollNotices(std::optional<std::uint64_t> nowNanoseconds) {
     }
     const std::uint64_t now = nowNanoseconds.value_or(SDL_GetTicksNS());
     bool feedbackChanged = false;
+    if (planet_ != nullptr) {
+        if (auto transitionError = planet_->takePendingSurfaceTimeTransitionError(); transitionError) {
+            setFeedback(std::move(*transitionError));
+            return true;
+        }
+    }
     if (noticeBanner_.feedbackDeadlineNanoseconds && now >= *noticeBanner_.feedbackDeadlineNanoseconds) {
         noticeBanner_.feedback.clear();
         noticeBanner_.feedbackDeadlineNanoseconds.reset();

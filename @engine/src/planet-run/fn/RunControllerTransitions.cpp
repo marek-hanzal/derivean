@@ -34,6 +34,11 @@ bool isWorkerWakeablePhase(bool closing, Phase phase) noexcept {
     return closing || phase == Phase::initializing || phase == Phase::running || phase == Phase::pauseRequested;
 }
 
+bool isBoundaryCandidateActiveLocked(const RunControllerControlState& controlState, Phase currentPhase) noexcept {
+    return controlState.computing || currentPhase == Phase::initializing || isActivePlanetRunPhase(currentPhase) ||
+           (controlState.activeRunHistory && controlState.activeRunHistory->ledger.hasActiveCandidate());
+}
+
 void swapRunControllerControlState(RunControllerControlState& controlState, std::stop_source& replacementCancellation,
                                    std::shared_ptr<PlanetRunHistory>& replacementHistory) noexcept {
     std::swap(controlState.activeRunHistory, replacementHistory);

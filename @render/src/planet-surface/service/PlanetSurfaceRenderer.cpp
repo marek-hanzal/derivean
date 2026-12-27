@@ -72,15 +72,18 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
         acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::Surface, swapchainFormat_);
     constexpr auto indices = buildSurfaceIndexGridWithSkirts();
     indices_ = device::uploadGpuBuffer(device_, SDL_GPU_BUFFERUSAGE_INDEX, std::as_bytes(std::span{indices}));
-    workQueue_ = workQueue_ ? std::move(workQueue_) : createPlanetSurfaceWorkQueue();
+    if (!sharedWorkQueue_ && !workQueue_) {
+        workQueue_ = createPlanetSurfaceWorkQueue();
+    }
+    core::WorkQueue* const activeWorkQueue = sharedWorkQueue_ ? sharedWorkQueue_.get() : workQueue_.get();
     if (surfacePipeline_ == nullptr || sdrSurfacePipeline_ == nullptr || indices_ == nullptr ||
         !skyRenderer_.initialize(graphicsDevice) || !surfaceClipmap_.initialize(graphicsDevice) ||
         !hdrBloom_.initialize(graphicsDevice) || !cascadeShadowRenderer_.initialize(graphicsDevice) ||
         !screenSpaceOcclusion_.initialize(graphicsDevice) || !volumetricTerrainRenderer_.initialize(graphicsDevice) ||
         !dynamicVoxelRenderer_.initialize(graphicsDevice) || !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
-        !volumetricCloudNoise_.initialize(device_, workQueue_.get()) || !oceanWaveFieldTextures_.initialize(device_) ||
+        !volumetricCloudNoise_.initialize(device_, activeWorkQueue) || !oceanWaveFieldTextures_.initialize(device_) ||
         !atmosphereLookupTextures_.initialize(graphicsDevice) ||
-        !surfaceDetailTextures_.initialize(device_, workQueue_.get()) ||
+        !surfaceDetailTextures_.initialize(device_, activeWorkQueue) ||
         !waterSurfaceRenderer_.initialize(graphicsDevice)) {
         release();
         return false;
@@ -96,9 +99,10 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     if (device_ == nullptr || surfacePipeline_ == nullptr || colorTarget == nullptr || depthTarget == nullptr) {
         return false;
     }
+    core::WorkQueue* const activeWorkQueue = sharedWorkQueue_ ? sharedWorkQueue_.get() : workQueue_.get();
     PlanetSurfacePreparedFrame preparedFrame{};
     if (!preparePlanetSurfaceFrame(
-            commands, explorer, stream, radiusMeters, aspectRatio, skyLayout, relief, options, workQueue_.get(),
+            commands, explorer, stream, radiusMeters, aspectRatio, skyLayout, relief, options, activeWorkQueue,
             cullingCache_, surfaceClipmap_, oceanWaveFieldTextures_, exposureAdaptationState_, displayClockOrigin_,
             hasDisplayClockOrigin_, lastExposureFrameTimestamp_, hasExposureFrameTimestamp_,
             lastTargetCameraExposureScale_, lastCameraExposureScale_, geometryState_.visibleChunks, preparedFrame)) {
@@ -107,7 +111,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     bool staticTransitionsUpdated = false, dynamicChanged = false;
     preparePlanetSurfaceGeometry(chunkCache_, geometryState_, explorer, stream, radiusMeters, relief,
                                  preparedFrame.displayTimeSeconds, options.allowProgressiveChunkStreaming,
-                                 workQueue_.get(), staticTransitionsUpdated, dynamicChanged);
+                                 activeWorkQueue, staticTransitionsUpdated, dynamicChanged);
 
     const auto gpuEncodeStarted = std::chrono::steady_clock::now();
     lastUploadedGeometryBytes_ = 0U;
@@ -133,7 +137,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
                                                  &preparedFrame.explorerView,
                                                  relief,
                                                  &preparedFrame.surfaceUniforms,
-                                                 workQueue_.get(),
+                                                 activeWorkQueue,
                                                  radiusMeters,
                                                  &options};
     if (!uploadPlanetSurfaceFrameResources(uploadInputs, staticUploadRequired, dynamicUploadRequired,

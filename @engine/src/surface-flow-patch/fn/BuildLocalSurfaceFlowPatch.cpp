@@ -32,7 +32,7 @@ void initializeLocalSurfaceFlowPatch(
     std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowGraph> sharedGraph, std::uint64_t explicitPatchRevision,
     bool publishInitialSnapshot, bool populateBaseOverlay,
     const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler, core::WorkQueue* workQueue,
-    bool initializeWithAmbientOceanWaves) {
+    bool initializeWithAmbientOceanWaves, bool allowDryScaffoldInitialization) {
     resetPatchToInactive(patch);
     const auto* columns = planetSnapshot.columns();
     if (columns == nullptr || !columns->grid) {
@@ -110,7 +110,7 @@ void initializeLocalSurfaceFlowPatch(
         sharedElevationSampler != nullptr
             ? *sharedElevationSampler
             : (ownedElevationSampler = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(planetSnapshot));
-    if (!anyOverlappingLiquid && overlappingColumns.size() == 3U) {
+    if (!allowDryScaffoldInitialization && !anyOverlappingLiquid && overlappingColumns.size() == 3U) {
         return;
     }
 
@@ -132,7 +132,8 @@ void initializeLocalSurfaceFlowPatch(
     }
 
     if (!populateInitialLocalSurfaceFlowPatchCells(patch, planetSnapshot, authoritativeElevation, columnCache,
-                                                   isCanonicalWorldTile, tileStrideMeters, halfExtent)) {
+                                                   isCanonicalWorldTile, tileStrideMeters, halfExtent,
+                                                   allowDryScaffoldInitialization)) {
         return;
     }
 
@@ -155,14 +156,16 @@ void initializeLocalSurfaceFlowPatch(
     }
     applyPatchAstronomicalForcing(patch, initialClock);
 
-    patch.hasActiveMobileFlow = true;
-    patch.quiescentAmbientReference = buildQuiescentAmbientOceanReference(patch);
+    patch.hasActiveMobileFlow = patch.wetCellCount > 0U;
+    if (patch.hasActiveMobileFlow) {
+        patch.quiescentAmbientReference = buildQuiescentAmbientOceanReference(patch);
+    }
     markCommittedTileStateDigest(patch);
-    if (isCanonicalWorldTile && populateBaseOverlay) {
+    if (isCanonicalWorldTile && populateBaseOverlay && patch.hasActiveMobileFlow) {
         static_cast<void>(
             populateNeighborhoodBaseOverlay(patch, planetSnapshot, columnCache, &authoritativeElevation, workQueue));
     }
-    if (publishInitialSnapshot) {
+    if (publishInitialSnapshot && patch.hasActiveMobileFlow) {
         patch.snapshot = publishLocalSurfaceFlowSnapshot(patch, explicitPatchRevision);
     }
 }

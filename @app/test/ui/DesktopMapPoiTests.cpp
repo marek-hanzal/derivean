@@ -364,8 +364,17 @@ bool runMapPointOfInterestVerification(render::device::GraphicsDevice& graphics)
                                            bolidePopoverMarkup.find("No crater") == std::string::npos)) {
         return fail("Airbursting bolide popover did not display Airburst / No crater readout.");
     }
-    if (!clickElementByIdentifier(desktop, "watchBolideImpact") || !drawTestFrame(graphics, desktop, scene)) {
-        return fail("Clicking #watchBolideImpact failed to transition to 3D lookout.");
+    if (!clickElementByIdentifier(desktop, "watchBolideImpact")) {
+        return fail("Clicking #watchBolideImpact failed to start async transition to 3D lookout.");
+    }
+    const auto watchDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while (scene.planet.hasPendingSurfaceTimeTransition() && std::chrono::steady_clock::now() < watchDeadline) {
+        static_cast<void>(scene.planet.pollBackgroundState());
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    static_cast<void>(scene.planet.pollBackgroundState());
+    if (scene.planet.hasPendingSurfaceTimeTransition() || !drawTestFrame(graphics, desktop, scene)) {
+        return fail("Clicking #watchBolideImpact failed to complete async transition to 3D lookout.");
     }
     const auto watchedStatus = scene.planet.read();
     const auto& watchedSurface = scene.planet.surfaceState();
@@ -380,7 +389,8 @@ bool runMapPointOfInterestVerification(render::device::GraphicsDevice& graphics)
 
     // Step live surface time past T = 0 and confirm permanent crater excavation + ballistic ejecta voxels!
     const double stepThroughSeconds = watchedSurface.activeInboundBolide->remainingSeconds + 1.5;
-    for (double elapsed = 0.0; elapsed < stepThroughSeconds; elapsed += 0.5) {
+    const int liveStepCount = std::max(1, static_cast<int>(std::ceil(stepThroughSeconds / 0.5)));
+    for (int stepIndex = 0; stepIndex < liveStepCount; ++stepIndex) {
         if (!scene.planet.stepSurfaceLiveTime(0.5)) {
             return fail("stepSurfaceLiveTime failed during live bolide approach and impact.");
         }

@@ -30,7 +30,8 @@ inline void resetPlanetMapCache(PlanetMapCacheState& mapCache) noexcept {
     mapCache.pointOfInterestRevision = 0U;
 }
 
-inline void ensureActiveSelectionRelief(PlanetMapCacheState& mapCache, const engine::planetRun::Snapshot& snapshot) {
+inline void ensureActiveSelectionRelief(PlanetMapCacheState& mapCache, const engine::planetRun::Snapshot& snapshot,
+                                        core::WorkQueue* workQueue = nullptr) {
     const std::uint64_t revision = snapshot.revision();
     if (mapCache.surfaceMap && mapCache.surfaceMap->hasFullProcessRelief && mapCache.surfaceMap->authoritativeRelief &&
         mapCache.mapRunIdentity == snapshot.runIdentity && mapCache.mapRevision == revision) {
@@ -45,7 +46,7 @@ inline void ensureActiveSelectionRelief(PlanetMapCacheState& mapCache, const eng
         return;
     }
     retirePlanetMapCacheObject(mapCache, std::move(mapCache.selectionRelief));
-    mapCache.selectionRelief = engine::surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot);
+    mapCache.selectionRelief = engine::surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot, workQueue);
     mapCache.selectionReliefRunIdentity = snapshot.runIdentity;
     mapCache.selectionReliefRevision = revision;
 }

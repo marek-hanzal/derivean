@@ -19,12 +19,33 @@ namespace derivean::engine::surfaceFlowPatch {
            patch->planetRadiusMeters > 0.0;
 }
 
+[[nodiscard]] inline bool isValidMeltReceivableSurfaceFlowPatch(const LocalSurfaceFlowPatch* patch) noexcept {
+    return patch != nullptr && patch->sharedGraph && patch->state.cells.size() == patch->cellDirectionsUnit.size() &&
+           patch->sharedGraph->cellAreasSquareMeters.size() == patch->state.cells.size() &&
+           patch->planetRadiusMeters > 0.0;
+}
+
 [[nodiscard]] inline std::vector<LocalSurfaceFlowPatch*> collectUniqueActiveSurfaceFlowPatches(
     std::span<LocalSurfaceFlowPatch*> patches) {
     std::vector<LocalSurfaceFlowPatch*> uniquePatches;
     uniquePatches.reserve(patches.size());
     for (LocalSurfaceFlowPatch* patch : patches) {
         if (!isValidActiveSurfaceFlowPatch(patch)) {
+            continue;
+        }
+        if (std::ranges::find(uniquePatches, patch) == uniquePatches.end()) {
+            uniquePatches.push_back(patch);
+        }
+    }
+    return uniquePatches;
+}
+
+[[nodiscard]] inline std::vector<LocalSurfaceFlowPatch*> collectUniqueMeltReceivableSurfaceFlowPatches(
+    std::span<LocalSurfaceFlowPatch*> patches) {
+    std::vector<LocalSurfaceFlowPatch*> uniquePatches;
+    uniquePatches.reserve(patches.size());
+    for (LocalSurfaceFlowPatch* patch : patches) {
+        if (!isValidMeltReceivableSurfaceFlowPatch(patch)) {
             continue;
         }
         if (std::ranges::find(uniquePatches, patch) == uniquePatches.end()) {

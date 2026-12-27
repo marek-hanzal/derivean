@@ -9,6 +9,10 @@ namespace derivean::application {
 
 // Desktop-thread owner of the orbital globe, 3D voxel surface, and space sky GPU state.
 struct DesktopScene {
+    DesktopScene() {
+        surfaceRenderer.setSharedWorkQueue(planet.sharedInteractiveWorkQueue());
+    }
+
     PlanetControl planet;
     PlanetControl::Frame prepared;
     render::world::SpaceSkyTextures skyTextures;

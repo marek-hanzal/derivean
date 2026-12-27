@@ -68,14 +68,15 @@ struct LiveSurfaceBolideStepOutcome {
     std::vector<LiveBolideHistoryBinding> pendingHistoryBindings{};
 };
 
-// Synchronizes live bolide system identity and physical clock (resetting cleanly if planet run or matter revision
-// changes, or clearing stale transient flight when clock jumps backward or across large skips).
-void synchronizeLiveSurfaceBolideSystem(LiveSurfaceBolideSystem& system, std::uint64_t runIdentity,
-                                        std::uint64_t matterRevision, std::uint64_t planetSeed,
-                                        double planetRadiusMeters, double surfaceGravityMetersPerSecondSquared,
-                                        double escapeVelocityMetersPerSecond,
-                                        const ExactBolideTimestamp& currentTimestamp,
-                                        const ExactBolideTimestamp& committedBombardmentTimestamp = {});
+// Synchronizes live bolide system identity and physical clock: preserves in-flight bolides and ejecta trajectories
+// across small Day-Time revision advances, settles airborne ejecta across medium Day-Time jumps, and retires
+// non-macro Day-Time scars on run changes or geological epoch / Deep-Time jumps.
+void synchronizeLiveSurfaceBolideSystem(
+    LiveSurfaceBolideSystem& system, std::uint64_t runIdentity, std::uint64_t matterRevision, std::uint64_t planetSeed,
+    double planetRadiusMeters, double surfaceGravityMetersPerSecondSquared, double escapeVelocityMetersPerSecond,
+    const ExactBolideTimestamp& currentTimestamp, const ExactBolideTimestamp& committedBombardmentTimestamp = {},
+    simulation::time::TimeMode currentTimeMode = simulation::time::TimeMode::DayTime,
+    LiveSurfaceBolideStepOutcome* settledOutcomeOut = nullptr);
 
 // Evaluates exact gravitational ballistic position of an approaching bolide at timestamp so that
 // position(impactTimestamp) == impactGroundWorldPositionMeters identically (< 1e-6 m arrival error).

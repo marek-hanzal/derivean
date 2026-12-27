@@ -11,7 +11,7 @@
 #include <cmath>
 #include <cstdint>
 
-namespace derivean::application {
+namespace derivean::engine::surfaceSession {
 
 [[nodiscard]] inline const simulation::crustalImpacts::BolideSpeciesCatalog& sharedBolideSpeciesCatalog() {
     static const auto catalog =
@@ -25,7 +25,7 @@ namespace derivean::application {
 }
 
 [[nodiscard]] inline simulation::crustalImpacts::LocalImpactTargetProperties sampleSnapshotImpactTargetProperties(
-    const engine::planetRun::Snapshot& snapshot, double surfaceGravityMetersPerSecondSquared,
+    const planetRun::Snapshot& snapshot, double surfaceGravityMetersPerSecondSquared,
     double escapeVelocityMetersPerSecond, const core::Vector3Double& directionUnit) noexcept {
     if (const auto* columns = snapshot.columns();
         columns != nullptr && columns->grid != nullptr && columns->columnCount() > 0U) {
@@ -40,4 +40,4 @@ namespace derivean::application {
     return properties;
 }
 
-} // namespace derivean::application
+} // namespace derivean::engine::surfaceSession

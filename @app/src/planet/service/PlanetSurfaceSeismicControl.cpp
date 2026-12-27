@@ -1,9 +1,11 @@
-#include "planet/fn/CoupleSeismicSurfaceFlow.hpp"
+#include "planet/fn/SurfaceFlowSessionOperations.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "seismic-mechanics/fn/AdvanceLiveSeismicSystem.hpp"
 #include "seismic-mechanics/fn/GenerateSeismicEvents.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
+#include "surface-session/fn/CoupleSurfaceHazards.hpp"
+#include "surface-session/fn/StepLiveSurfaceHazards.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -17,6 +19,7 @@ namespace {
 
 using namespace engine::seismicMechanics;
 using namespace engine::surfaceExplorer;
+using namespace engine::surfaceSession;
 
 } // namespace
 
@@ -34,21 +37,31 @@ void PlanetControl::synchronizeLiveSeismicState(const engine::planetRun::Snapsho
     const std::uint64_t matterRevision = snapshot.revision();
     const double radiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
     const auto effectiveTimestamp = computeEffectiveBolideTimestamp(snapshot);
+    const simulation::time::TimeMode currentTimeMode =
+        snapshot.sample ? snapshot.sample->time.mode : simulation::time::TimeMode::DayTime;
+    const bool boundaryActive = run_.isBoundaryCandidateActive();
+    const auto couplingTarget = makeSurfaceCouplingTarget(surfaceSession_, surfaceFlow_);
+
     LiveSeismicStepOutcome settledOutcome{};
     synchronizeLiveSeismicSystem(seismicSystem, snapshot.runIdentity, matterRevision, planetSeed, radiusMeters,
                                  resolvePlanetSurfaceGravityMetersPerSecondSquared(snapshot), effectiveTimestamp,
-                                 &settledOutcome);
-    if (!settledOutcome.pendingHistoryEvents.empty()) {
-        static_cast<void>(commitLiveSeismicHistoryBatch(run_, seismicSystem, settledOutcome));
+                                 boundaryActive ? nullptr : &settledOutcome, currentTimeMode);
+    if (!boundaryActive && !settledOutcome.pendingHistoryEvents.empty()) {
+        if (const auto commitResult = commitLiveSeismicHistoryBatch(run_, seismicSystem, settledOutcome);
+            !commitResult) {
+            // A planetary boundary candidate became active concurrently; still attach the synchronized ledger below.
+        }
     }
     if (settledOutcome.seismicLedgerChanged || !settledOutcome.landedIntoLiquidRockfallBoulders.empty()) {
         bool settledTerrainChanged = false;
         LiveSeismicStepOutcome settledFallbackOutcome{};
-        applySeismicOutcomeToSurfaceAndFlow(
-            surface, &seismicSystem, settledOutcome, radiusMeters, surfaceSession_.surfaceCollision.get(),
-            surfaceFlow_.store.get(), surfaceFlow_.workQueue.get(), settledTerrainChanged, &settledFallbackOutcome);
-        if (!settledFallbackOutcome.pendingHistoryEvents.empty()) {
-            static_cast<void>(commitLiveSeismicHistoryBatch(run_, seismicSystem, settledFallbackOutcome));
+        applySeismicOutcomeToSurfaceAndFlow(couplingTarget, &snapshot, &seismicSystem, settledOutcome, radiusMeters,
+                                            settledTerrainChanged, &settledFallbackOutcome);
+        if (!boundaryActive && !settledFallbackOutcome.pendingHistoryEvents.empty()) {
+            if (const auto fallbackCommit = commitLiveSeismicHistoryBatch(run_, seismicSystem, settledFallbackOutcome);
+                !fallbackCommit) {
+                // Concurrent boundary activation; visual relief synchronization continues below.
+            }
         }
     }
     if (surface.relief) {
@@ -58,7 +71,7 @@ void PlanetControl::synchronizeLiveSeismicState(const engine::planetRun::Snapsho
                 ? (radiusMeters * std::acos(std::clamp(
                                       glm::dot(observerUnit, seismicSystem.lastCatchUpRegionDirectionUnit), -1.0, 1.0)))
                 : std::numeric_limits<double>::infinity();
-        if (!seismicSystem.hasCaughtUpRegion || distanceFromLastCatchUpMeters > 25'000.0) {
+        if (!boundaryActive && (!seismicSystem.hasCaughtUpRegion || distanceFromLastCatchUpMeters > 25'000.0)) {
             const auto historyStart =
                 engine::surfaceBolides::makeBolideTimestampFromExactSeconds(snapshot.sample->time.elapsedSeconds, 0.0);
             const double atmosphericPressureScale = readSnapshotAtmosphericPressureScale(snapshot);
@@ -68,12 +81,14 @@ void PlanetControl::synchronizeLiveSeismicState(const engine::planetRun::Snapsho
             if (commitLiveSeismicHistoryBatch(run_, seismicSystem, catchUpOutcome).has_value()) {
                 bool seismicTerrainChanged = false;
                 LiveSeismicStepOutcome catchUpFallbackOutcome{};
-                applySeismicOutcomeToSurfaceAndFlow(surface, &seismicSystem, catchUpOutcome, radiusMeters,
-                                                    surfaceSession_.surfaceCollision.get(), surfaceFlow_.store.get(),
-                                                    surfaceFlow_.workQueue.get(), seismicTerrainChanged,
-                                                    &catchUpFallbackOutcome);
+                applySeismicOutcomeToSurfaceAndFlow(couplingTarget, &snapshot, &seismicSystem, catchUpOutcome,
+                                                    radiusMeters, seismicTerrainChanged, &catchUpFallbackOutcome);
                 if (!catchUpFallbackOutcome.pendingHistoryEvents.empty()) {
-                    static_cast<void>(commitLiveSeismicHistoryBatch(run_, seismicSystem, catchUpFallbackOutcome));
+                    if (const auto fallbackCommit =
+                            commitLiveSeismicHistoryBatch(run_, seismicSystem, catchUpFallbackOutcome);
+                        !fallbackCommit) {
+                        // Concurrent boundary activation; relief attachment proceeds below.
+                    }
                 }
             }
         }
@@ -101,43 +116,14 @@ PlanetControl::Result PlanetControl::advanceLiveSeismicStateForStep(const engine
     if (!liveHazards_.liveSeismicSystem) {
         synchronizeLiveSeismicState(snapshot);
     }
-    auto& seismicSystem = *liveHazards_.liveSeismicSystem;
-    const double radiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
-    const double atmosphericPressureScale = readSnapshotAtmosphericPressureScale(snapshot);
-    auto outcome = advanceLiveSeismicSystem(seismicSystem, computeEffectiveBolideTimestamp(snapshot), &snapshot,
-                                            *surface.relief, surface.explorer, atmosphericPressureScale);
-    if (auto committed = commitLiveSeismicHistoryBatch(run_, seismicSystem, outcome); !committed) {
-        return std::unexpected(std::move(committed.error()));
+    const auto couplingTarget = makeSurfaceCouplingTarget(surfaceSession_, surfaceFlow_);
+    auto stepped = advanceGuardedLiveSeismicStep(
+        run_, *liveHazards_.liveSeismicSystem, snapshot, computeEffectiveBolideTimestamp(snapshot), couplingTarget,
+        deltaSeconds, surface.localGravityMetersPerSecondSquared, surface.seismicCameraDisplacementChartMeters);
+    if (!stepped) {
+        return std::unexpected(std::move(stepped.error()));
     }
-    LiveSeismicStepOutcome fallbackOutcome{};
-    applySeismicOutcomeToSurfaceAndFlow(surface, &seismicSystem, outcome, radiusMeters,
-                                        surfaceSession_.surfaceCollision.get(), surfaceFlow_.store.get(),
-                                        surfaceFlow_.workQueue.get(), seismicTerrainChangedOut, &fallbackOutcome);
-    if (!fallbackOutcome.pendingHistoryEvents.empty()) {
-        if (auto committedFallback = commitLiveSeismicHistoryBatch(run_, seismicSystem, fallbackOutcome);
-            !committedFallback) {
-            return std::unexpected(std::move(committedFallback.error()));
-        }
-    }
-
-    const auto& motion = seismicSystem.latestObserverGroundMotion;
-    const double altitudeAttenuation =
-        surface.explorer.flying ? std::exp(-std::max(surface.explorer.altitudeMeters, 0.0) / 18.0) : 1.0;
-    surface.seismicCameraDisplacementChartMeters = motion.displacementChartMeters * altitudeAttenuation;
-    if (!surface.explorer.flying && surface.explorer.grounded &&
-        motion.peakGroundAccelerationMetersPerSecondSquared > 0.15) {
-        const double impulseStepSeconds = std::min(deltaSeconds, 0.05);
-        surface.explorer.horizontalVelocityMetersPerSecond +=
-            glm::dvec2{motion.accelerationChartMetersPerSecondSquared.x,
-                       motion.accelerationChartMetersPerSecondSquared.z} *
-            (0.35 * impulseStepSeconds);
-        const double verticalLift =
-            motion.accelerationChartMetersPerSecondSquared.y - surface.localGravityMetersPerSecondSquared;
-        if (verticalLift > 0.0) {
-            surface.explorer.radialVelocityMetersPerSecond += verticalLift * impulseStepSeconds;
-        }
-        seismicTerrainChangedOut = true;
-    }
+    seismicTerrainChangedOut = stepped->seismicTerrainChanged;
     refreshSurfaceDynamicBolidePresentation(snapshot);
     return {};
 }

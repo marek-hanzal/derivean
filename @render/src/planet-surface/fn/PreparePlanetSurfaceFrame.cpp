@@ -10,6 +10,7 @@
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/PlanVisibleVolumetricChunks.hpp"
+#include "worker-pool/fn/WorkerPoolBudget.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -18,15 +19,11 @@
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <numbers>
-#include <thread>
 
 namespace derivean::render::world {
 
 std::unique_ptr<core::WorkQueue> createPlanetSurfaceWorkQueue() {
-    const std::size_t hardwareThreads = std::thread::hardware_concurrency();
-    const std::size_t workerThreadCount =
-        std::clamp<std::size_t>(hardwareThreads > 2U ? (hardwareThreads - 2U) : 1U, 1U, 12U);
-    return std::make_unique<core::WorkQueue>(workerThreadCount,
+    return std::make_unique<core::WorkQueue>(engine::workerPool::computeInteractiveWorkQueueThreadCount(),
                                              core::threading::ThreadQualityOfService::PerformanceCore);
 }
 

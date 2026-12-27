@@ -77,7 +77,8 @@ PlanetControl::Result editPlanetView(PlanetControl& planet, const nlohmann::json
     }
     std::shared_ptr<const engine::surfaceExplorer::AuthoritativeCrustalReliefData> cachedRelief;
     if (arguments.contains("positionMeters") || arguments.contains("screen") || arguments.contains("depthMeters")) {
-        cachedRelief = engine::surfaceExplorer::acquireAuthoritativeCrustalReliefData(*snapshot);
+        cachedRelief =
+            engine::surfaceExplorer::acquireAuthoritativeCrustalReliefData(*snapshot, planet.interactiveWorkQueue());
     }
     if (arguments.contains("positionMeters") || arguments.contains("screen")) {
         auto selected = detail::selectSite(planet, *snapshot, next, arguments);

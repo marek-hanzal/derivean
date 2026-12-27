@@ -11,56 +11,6 @@
 
 namespace derivean::engine::surfaceBolides {
 
-std::shared_ptr<const LiveBolideCraterLedger> reconcileLiveBolideCraterLedgerWithCommittedBombardment(
-    const std::shared_ptr<const LiveBolideCraterLedger>& ledger,
-    const ExactBolideTimestamp& committedBombardmentTimestamp) {
-    if (!ledger || (ledger->craters.empty() && ledger->depositedVoxelPatches.empty()) ||
-        (committedBombardmentTimestamp.wholeSeconds <= 0 && !(committedBombardmentTimestamp.fractionalSeconds > 0.0))) {
-        return ledger;
-    }
-    bool anyRetiredMacroItem = false;
-    for (const auto& craterEdit : ledger->craters) {
-        if (craterEdit.isMacroStreamEvent && craterEdit.impactTimestamp < committedBombardmentTimestamp) {
-            anyRetiredMacroItem = true;
-            break;
-        }
-    }
-    if (!anyRetiredMacroItem) {
-        for (const auto& patch : ledger->depositedVoxelPatches) {
-            if (patch.isMacroStreamEvent && patch.sourceImpactTimestamp < committedBombardmentTimestamp) {
-                anyRetiredMacroItem = true;
-                break;
-            }
-        }
-    }
-    if (!anyRetiredMacroItem) {
-        return ledger;
-    }
-    auto reconciled = std::make_shared<LiveBolideCraterLedger>();
-    reconciled->ledgerRevision = ledger->ledgerRevision + 1U;
-    reconciled->thermalBucketRevision = ledger->thermalBucketRevision;
-    reconciled->currentTimestamp = ledger->currentTimestamp;
-    reconciled->craters.setMaximumRecordCount(ledger->craters.maximumRecordCount());
-    reconciled->depositedVoxelPatches.setMaximumRecordCount(ledger->depositedVoxelPatches.maximumRecordCount());
-    for (const auto& craterEdit : ledger->craters) {
-        if (craterEdit.isMacroStreamEvent && craterEdit.impactTimestamp < committedBombardmentTimestamp) {
-            continue;
-        }
-        if (auto appended = reconciled->craters.append(craterEdit); !appended) {
-            return ledger;
-        }
-    }
-    for (const auto& patch : ledger->depositedVoxelPatches) {
-        if (patch.isMacroStreamEvent && patch.sourceImpactTimestamp < committedBombardmentTimestamp) {
-            continue;
-        }
-        if (auto appended = reconciled->depositedVoxelPatches.append(patch); !appended) {
-            return ledger;
-        }
-    }
-    return hasActiveLiveBolideCraters(reconciled.get()) ? std::move(reconciled) : nullptr;
-}
-
 bool chartBoundsOverlapLiveBolideCraters(const LiveBolideCraterLedger& ledger,
                                          const surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                                          glm::dvec2 minimumChartMeters, glm::dvec2 maximumChartMeters,

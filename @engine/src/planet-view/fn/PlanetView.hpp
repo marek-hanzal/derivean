@@ -8,6 +8,10 @@
 #include <expected>
 #include <string>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::engine::planetView {
 
 [[nodiscard]] camera::CameraState toCameraState(const View& view) noexcept;
@@ -22,7 +26,7 @@ namespace derivean::engine::planetView {
 [[nodiscard]] View zoomView(View view, double factor, double aspectRatio = 1.6) noexcept;
 
 [[nodiscard]] Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3Double& positionMeters,
-                                      bool includeFullSurfaceAttribution = true);
+                                      bool includeFullSurfaceAttribution = true, core::WorkQueue* workQueue = nullptr);
 
 [[nodiscard]] std::expected<Selection, std::string> selectAtPosition(const planetRun::Snapshot& snapshot,
                                                                      const core::Vector3Double& positionMeters,

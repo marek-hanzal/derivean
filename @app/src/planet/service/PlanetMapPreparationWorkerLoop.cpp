@@ -2,6 +2,7 @@
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet/service/PlanetMapPreparationWorker.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
+#include "worker-pool/service/SharedUtilityWorkQueue.hpp"
 
 #include <chrono>
 #include <memory>
@@ -112,9 +113,13 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
 
         PrimaryPreparationJobResult primary{};
         const bool buildPointsOfInterestNow = request.buildOptions.buildAllDiagnosticLayers;
-        // Run live-stepping orbital maps strictly on this single Utility worker thread so PlanetRun keeps all P-cores.
-        core::WorkQueue* const primaryWorkQueue =
-            request.buildOptions.buildAllDiagnosticLayers ? preparationWorkQueue_.get() : nullptr;
+        // Run live-stepping orbital maps strictly on this single Utility worker thread so PlanetRun keeps all P-cores;
+        // paused full-diagnostic builds lease the shared Utility WorkQueue without spawning a competing thread pool.
+        engine::workerPool::SharedUtilityWorkQueueLease utilityWorkQueueLease{};
+        if (request.buildOptions.buildAllDiagnosticLayers) {
+            utilityWorkQueueLease = engine::workerPool::tryAcquireSharedUtilityWorkQueueLease();
+        }
+        core::WorkQueue* const primaryWorkQueue = utilityWorkQueueLease.workQueue();
         if (request.snapshot) {
             primary = executePrimaryPreparationJob(*request.snapshot, request.planetSeed, request.buildOptions,
                                                    primaryWorkQueue);

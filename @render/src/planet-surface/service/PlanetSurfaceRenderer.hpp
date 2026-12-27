@@ -54,6 +54,11 @@ class PlanetSurfaceRenderer {
     [[nodiscard]] bool initialize(const device::GraphicsDevice& graphicsDevice);
     void release() noexcept;
 
+    // Shares the main-thread interactive WorkQueue with PlanetControl so surface rendering spawns zero duplicate pools.
+    void setSharedWorkQueue(std::shared_ptr<core::WorkQueue> sharedWorkQueue) noexcept {
+        sharedWorkQueue_ = std::move(sharedWorkQueue);
+    }
+
     [[nodiscard]] bool draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget, SDL_GPUTexture* depthTarget,
                             const SpaceSkyTextures& skyTextures,
                             const engine::surfaceExplorer::SurfaceExplorer& explorer,
@@ -217,6 +222,7 @@ class PlanetSurfaceRenderer {
     PlanetWaterSurfaceRenderer waterSurfaceRenderer_{};
     SurfaceGeometryGpuBuffer staticBuffer_{};
     SurfaceGeometryGpuBuffer dynamicBuffer_{};
+    std::shared_ptr<core::WorkQueue> sharedWorkQueue_;
     std::unique_ptr<core::WorkQueue> workQueue_;
     SurfaceChunkCullingCache cullingCache_{};
     SurfaceChunkGeometryCache chunkCache_{};

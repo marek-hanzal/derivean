@@ -17,6 +17,12 @@ class WorkQueue;
 
 namespace derivean::engine::surfaceFlowPatch {
 
+enum class PersistentSurfaceFlowSessionSynchronizationResult : std::uint8_t {
+    Unchanged = 0U,
+    PreservedAcrossDayTime = 1U,
+    ResetForGeologicalEpoch = 2U,
+};
+
 // Clears all cached world tiles and resets session elapsed time.
 void clearPersistentSurfaceFlowStore(PersistentSurfaceFlowStore& store) noexcept;
 
@@ -24,6 +30,13 @@ void clearPersistentSurfaceFlowStore(PersistentSurfaceFlowStore& store) noexcept
 // session continuity across flight, teleports, 2D map views, pause menus, and leaving/re-entering 3D.
 bool synchronizePersistentSurfaceFlowStoreSession(PersistentSurfaceFlowStore& store, std::uint64_t sourceRunIdentity,
                                                   std::uint64_t sourceMatterRevision) noexcept;
+
+// Synchronizes store with a committed planet snapshot. Preserves resident SWE waves, tsunami, emergent fissure melt,
+// and accreted beds across continuous Day-Time revisions on the same run, resetting only when the run changes or a
+// geological epoch jump occurs (Deep-Time step or >= 1 kyr elapsed).
+PersistentSurfaceFlowSessionSynchronizationResult synchronizePersistentSurfaceFlowStoreForSnapshot(
+    PersistentSurfaceFlowStore& store, const planetRun::Snapshot& planetSnapshot,
+    double rebasedSessionElapsedSeconds = 0.0);
 
 // Returns true when moving to currentDirectionUnit warrants switching to a different world-space tile.
 [[nodiscard]] bool shouldSwitchPersistentSurfaceFlowTile(const PersistentSurfaceFlowStore& store,

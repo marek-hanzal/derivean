@@ -1,21 +1,23 @@
-#include "planet/fn/BolideTargetSampling.hpp"
-#include "planet/fn/CoupleSeismicSurfaceFlow.hpp"
-#include "planet/fn/SampleSurfaceExplorerSkinTemperature.hpp"
+#include "planet/fn/SurfaceFlowSessionOperations.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "surface-bolides/constant/SurfaceBolideConstants.hpp"
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
 #include "surface-bolides/fn/ForecastUpcomingBolideImpacts.hpp"
+#include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
+#include "surface-session/fn/BeginSurfaceTimeTransition.hpp"
+#include "surface-session/fn/BolideTargetSampling.hpp"
+#include "surface-session/fn/CoupleSurfaceHazards.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <optional>
-#include <thread>
+#include <utility>
 
 namespace derivean::application {
 namespace {
 
 using namespace engine::surfaceBolides;
+using namespace engine::surfaceSession;
 
 } // namespace
 
@@ -80,90 +82,13 @@ void PlanetControl::refreshUpcomingBolideForecast(const engine::planetRun::Snaps
         forecasts.empty() ? std::nullopt : std::optional<UpcomingBolideForecast>{forecasts.front()};
 }
 
-PlanetControl::Result PlanetControl::watchUpcomingBolideImpact(const UpcomingBolideForecast& forecast) {
-    auto status = read();
-    if (!status.snapshot || status.snapshot->columns() == nullptr) {
-        return std::unexpected("No planet available.");
-    }
-
-    const auto waitUntilIdle = [&](std::chrono::milliseconds timeout) -> engine::planetRun::Status {
-        const auto deadline = std::chrono::steady_clock::now() + timeout;
-        auto current = read();
-        while (current.phase == engine::planetRun::Phase::running && std::chrono::steady_clock::now() < deadline) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            current = read();
-        }
-        return current;
-    };
-
-    if (status.phase == engine::planetRun::Phase::running) {
-        static_cast<void>(pause());
-        status = waitUntilIdle(std::chrono::milliseconds(3000));
-        if (status.phase == engine::planetRun::Phase::running) {
-            return std::unexpected("Could not pause planet calculation before watching impact.");
-        }
-    }
-
-    if (status.snapshot->sample->time.mode != simulation::time::TimeMode::DayTime) {
-        if (auto entered = enterDayTime(); !entered) {
-            return entered;
-        }
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
-        do {
-            status = read();
-            if (status.snapshot && status.snapshot->sample->time.mode == simulation::time::TimeMode::DayTime &&
-                status.phase != engine::planetRun::Phase::running) {
-                break;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        } while (std::chrono::steady_clock::now() < deadline);
-        if (!status.snapshot || status.snapshot->sample->time.mode != simulation::time::TimeMode::DayTime) {
-            return std::unexpected("Timed out entering Day Time for bolide watch.");
-        }
-    }
-
+PlanetControl::Result PlanetControl::finalizePendingWatchBolide(const UpcomingBolideForecast& forecast,
+                                                                double targetSubSecondRemainder) {
     auto& surface = surfaceSession_.surface;
-    const ExactBolideTimestamp snapshotTimestamp =
-        makeBolideTimestampFromExactSeconds(status.snapshot->sample->time.elapsedSeconds);
-    const ExactBolideTimestamp currentEffectiveTimestamp =
-        surface.active ? advanceBolideTimestamp(snapshotTimestamp, surface.localElapsedSeconds) : snapshotTimestamp;
-    const double leadTimeSeconds =
-        bolideTimestampDifferenceSeconds(forecast.impactTimestamp, currentEffectiveTimestamp);
-    if (leadTimeSeconds <= 0.25) {
-        liveHazards_.cachedUpcomingBolide.reset();
-        return std::unexpected("This bolide has already impacted.");
-    }
-
-    double targetSubSecondRemainder = surface.active ? surface.localElapsedSeconds : 0.0;
-    if (leadTimeSeconds > localBolideWatchLeadTimeSeconds) {
-        const ExactBolideTimestamp targetTimestamp =
-            advanceBolideTimestamp(forecast.impactTimestamp, -localBolideWatchLeadTimeSeconds);
-        const double jumpFromSnapshotSeconds = bolideTimestampDifferenceSeconds(targetTimestamp, snapshotTimestamp);
-        const auto wholeJumpSeconds = static_cast<std::int64_t>(std::floor(jumpFromSnapshotSeconds));
-        targetSubSecondRemainder =
-            std::clamp(jumpFromSnapshotSeconds - static_cast<double>(wholeJumpSeconds), 0.0, 0.999999);
-        if (wholeJumpSeconds >= 1) {
-            const std::uint64_t previousRevision = status.snapshot->revision();
-            if (auto jumped = advanceDayTime(simulation::time::ExactSeconds{wholeJumpSeconds}); !jumped) {
-                return jumped;
-            }
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(12000);
-            do {
-                status = read();
-                if (status.phase == engine::planetRun::Phase::failed) {
-                    return std::unexpected(status.error.empty() ? "Failed advancing Day Time to bolide approach."
-                                                                : status.error);
-                }
-                if (status.phase != engine::planetRun::Phase::running && status.snapshot &&
-                    status.snapshot->revision() != previousRevision) {
-                    break;
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            } while (std::chrono::steady_clock::now() < deadline);
-            if (!status.snapshot || status.phase == engine::planetRun::Phase::running) {
-                return std::unexpected("Timed out advancing Day Time to T-30s.");
-            }
-        }
+    const auto preLandingStatus = read();
+    if (preLandingStatus.snapshot && preLandingStatus.snapshot->columns() != nullptr && surfaceFlow_.store) {
+        static_cast<void>(engine::surfaceFlowPatch::synchronizePersistentSurfaceFlowStoreForSnapshot(
+            *surfaceFlow_.store, *preLandingStatus.snapshot, targetSubSecondRemainder));
     }
 
     Result landingResult{};
@@ -194,7 +119,7 @@ PlanetControl::Result PlanetControl::watchUpcomingBolideImpact(const UpcomingBol
         surfaceFlow_.store->sessionElapsedSeconds = targetSubSecondRemainder;
     }
 
-    status = read();
+    const auto status = read();
     if (status.snapshot && surface.relief) {
         synchronizeLiveBolideState(*status.snapshot);
         if (liveHazards_.liveBolideSystem) {
@@ -205,11 +130,38 @@ PlanetControl::Result PlanetControl::watchUpcomingBolideImpact(const UpcomingBol
         }
         refreshUpcomingBolideForecast(*status.snapshot, status.configuration.seed);
         refreshSurfaceDynamicBolidePresentation(*status.snapshot);
-        refreshSurfaceGroundReadings(surface, status.snapshot->reference.meanSurfaceRadiusMeters);
+        applySurfaceExplorerGroundReadings(surface, status.snapshot->reference.meanSurfaceRadiusMeters);
     }
     surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
     presentation_.prepared.reset();
     return {};
+}
+
+PlanetControl::Result PlanetControl::requestWatchUpcomingBolideImpact(const UpcomingBolideForecast& forecast) {
+    surfaceSession_.pendingTimeTransitionError.reset();
+    auto started =
+        beginWatchBolideTransition(surfaceSession_.pendingTimeTransition, run_, forecast,
+                                   surfaceSession_.surface.active, surfaceSession_.surface.localElapsedSeconds);
+    if (!started) {
+        if (started.error() == "This bolide has already impacted.") {
+            liveHazards_.cachedUpcomingBolide.reset();
+        }
+        return std::unexpected(std::move(started.error()));
+    }
+    if (started->readyToFinalize) {
+        static_cast<void>(pollPendingSurfaceTimeTransition());
+        if (auto error = takePendingSurfaceTimeTransitionError(); error) {
+            return std::unexpected(std::move(*error));
+        }
+    }
+    return {};
+}
+
+PlanetControl::Result PlanetControl::watchUpcomingBolideImpact(const UpcomingBolideForecast& forecast) {
+    if (auto started = requestWatchUpcomingBolideImpact(forecast); !started) {
+        return started;
+    }
+    return waitForPendingSurfaceTimeTransition();
 }
 
 PlanetControl::Result PlanetControl::watchNextUpcomingBolide() {

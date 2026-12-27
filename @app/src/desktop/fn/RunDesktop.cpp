@@ -140,6 +140,8 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
     };
 
     while (!stopRequested.load(std::memory_order_relaxed) && (!desktop || desktop->running())) {
+        synchronizeRun(scene.planet.pollBackgroundState());
+
         if (window) {
             if (handleDesktopEvents(events, *desktop)) {
                 redraw = true;
@@ -148,8 +150,6 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                 redraw = true;
             }
         }
-
-        synchronizeRun(scene.planet.pollBackgroundState());
 
         const auto nowClock = std::chrono::steady_clock::now();
         const double elapsedSeconds =
@@ -212,7 +212,8 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                 SDL_PumpEvents();
             } else {
                 const bool backgroundWorkInFlight =
-                    scene.planet.hasMapPreparationInFlight() || (!windowConcealed && hasPendingGlobeTileStreaming());
+                    scene.planet.hasMapPreparationInFlight() || scene.planet.hasPendingSurfaceTimeTransition() ||
+                    scene.planet.surfaceFlowCatchUpPending() || (!windowConcealed && hasPendingGlobeTileStreaming());
                 int waitMilliseconds = connection ? 2 : (backgroundWorkInFlight ? 4 : 16);
                 if (pacing.runningSnapshotDeferred) {
                     waitMilliseconds = std::min(waitMilliseconds, pacing.deferredWaitMilliseconds);

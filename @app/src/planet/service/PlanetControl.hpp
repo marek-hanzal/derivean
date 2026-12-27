@@ -91,6 +91,8 @@ class PlanetControl final {
         const engine::planetPointOfInterest::PlanetPointOfInterest& pointOfInterest);
     [[nodiscard]] Result watchUpcomingBolideImpact(const engine::surfaceBolides::UpcomingBolideForecast& forecast);
     [[nodiscard]] Result watchNextUpcomingBolide();
+    [[nodiscard]] Result requestWatchUpcomingBolideImpact(
+        const engine::surfaceBolides::UpcomingBolideForecast& forecast);
     [[nodiscard]] Result applyView(engine::planetView::View nextView);
 
     // 3D surface landing, walking/flying navigation, and chunk streaming controls.
@@ -118,8 +120,17 @@ class PlanetControl final {
     [[nodiscard]] Result toggleSurfaceLiveTime();
     [[nodiscard]] Result stepSurfaceLiveTime(double deltaSeconds);
     [[nodiscard]] Result stepSurfaceDayTimeJumpPreset(int deltaSteps);
+    [[nodiscard]] Result requestJumpSurfaceDayTime();
     [[nodiscard]] Result jumpSurfaceDayTime();
     [[nodiscard]] Result stepSurfaceMotion(const engine::surfaceExplorer::SurfaceMotion& motion, double deltaSeconds);
+
+    [[nodiscard]] bool hasPendingSurfaceTimeTransition() const noexcept;
+    [[nodiscard]] std::optional<std::string> takePendingSurfaceTimeTransitionError();
+    [[nodiscard]] std::shared_ptr<core::WorkQueue> sharedInteractiveWorkQueue();
+
+    [[nodiscard]] core::WorkQueue* interactiveWorkQueue() const noexcept {
+        return surfaceFlow_.workQueue.get();
+    }
 
     [[nodiscard]] bool surfaceActive() const noexcept {
         return surfaceSession_.surface.active;
@@ -188,8 +199,16 @@ class PlanetControl final {
     void resetView(std::uint64_t runIdentity);
     void invalidatePreparedFrame() noexcept;
     void resetSurfaceState();
+    void cancelPendingSurfaceTimeTransition() noexcept;
+    [[nodiscard]] bool pollPendingSurfaceTimeTransition();
+    [[nodiscard]] Result waitForPendingSurfaceTimeTransition();
+    [[nodiscard]] Result finalizePendingDayTimeJump(const engine::planetRun::Snapshot& snapshot,
+                                                    double targetSubSecondRemainder);
+    [[nodiscard]] Result finalizePendingWatchBolide(const engine::surfaceBolides::UpcomingBolideForecast& forecast,
+                                                    double targetSubSecondRemainder);
     void cancelAsynchronousSurfaceFlowCatchUp() noexcept;
     [[nodiscard]] bool pollAsynchronousSurfaceFlowCatchUp();
+    [[nodiscard]] core::WorkQueue* ensureInteractiveWorkQueue();
     void refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapshot& snapshot, bool forceReinitialize);
     void synchronizeSurfaceWithSnapshot(const engine::planetRun::Snapshot& snapshot);
     void refreshSurfaceSelection(const engine::planetRun::Snapshot& snapshot);
@@ -200,9 +219,6 @@ class PlanetControl final {
     [[nodiscard]] Result advanceLiveBolideStateForStep(const engine::planetRun::Snapshot& snapshot, double deltaSeconds,
                                                        bool& craterExcavatedOut);
     void synchronizeLiveSeismicState(const engine::planetRun::Snapshot& snapshot);
-    [[nodiscard]] Result coupleBolideImpactsToSeismicsAndFlow(
-        const engine::planetRun::Snapshot& snapshot,
-        const engine::surfaceBolides::LiveSurfaceBolideStepOutcome& outcome);
     [[nodiscard]] Result advanceLiveSeismicStateForStep(const engine::planetRun::Snapshot& snapshot,
                                                         double deltaSeconds, bool& seismicTerrainChangedOut);
     void refreshSurfaceDynamicBolidePresentation(const engine::planetRun::Snapshot& snapshot);

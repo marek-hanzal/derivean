@@ -1,14 +1,13 @@
-#include "planet/fn/BolideTargetSampling.hpp"
-#include "planet/fn/CoupleSeismicSurfaceFlow.hpp"
+#include "planet/fn/SurfaceFlowSessionOperations.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "seismic-mechanics/fn/AdvanceLiveSeismicSystem.hpp"
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
 #include "surface-bolides/fn/BuildDynamicBolideVoxels.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
-#include "surface-flow-patch/fn/InjectBolideImpactHeat.hpp"
-#include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
-#include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
+#include "surface-session/fn/BolideTargetSampling.hpp"
+#include "surface-session/fn/CoupleSurfaceHazards.hpp"
+#include "surface-session/fn/StepLiveSurfaceHazards.hpp"
 
 #include <algorithm>
 #include <memory>
@@ -20,6 +19,7 @@ namespace {
 
 using namespace engine::surfaceBolides;
 using namespace engine::surfaceExplorer;
+using namespace engine::surfaceSession;
 
 } // namespace
 
@@ -39,12 +39,24 @@ void PlanetControl::synchronizeLiveBolideState(const engine::planetRun::Snapshot
     const double escapeVelocityMetersPerSecond =
         computePlanetEscapeVelocityMetersPerSecond(gravityMetersPerSecondSquared, radiusMeters);
     const ExactBolideTimestamp currentTimestamp = computeEffectiveBolideTimestamp(snapshot);
+    const simulation::time::TimeMode currentTimeMode =
+        snapshot.sample ? snapshot.sample->time.mode : simulation::time::TimeMode::DayTime;
 
+    LiveSurfaceBolideStepOutcome settledOutcome{};
+    const bool boundaryActive = run_.isBoundaryCandidateActive();
     synchronizeLiveSurfaceBolideSystem(
         *liveHazards_.liveBolideSystem, snapshot.runIdentity, matterRevision, planetSeed, radiusMeters,
         gravityMetersPerSecondSquared, escapeVelocityMetersPerSecond, currentTimestamp,
         ExactBolideTimestamp{snapshot.columns()->impactCraters.elapsedBombardmentWholeSeconds,
-                             snapshot.columns()->impactCraters.elapsedBombardmentFractionalSeconds});
+                             snapshot.columns()->impactCraters.elapsedBombardmentFractionalSeconds},
+        currentTimeMode, boundaryActive ? nullptr : &settledOutcome);
+    if (!boundaryActive && !settledOutcome.pendingHistoryEvents.empty()) {
+        if (const auto commitResult =
+                commitLiveSurfaceBolideHistoryBatch(run_, *liveHazards_.liveBolideSystem, settledOutcome);
+            !commitResult) {
+            // A planetary boundary candidate became active concurrently; preserve the already-updated visual ledger.
+        }
+    }
     if (surface.relief) {
         surface.relief = attachLiveBolideCraterLedger(surface.relief, liveHazards_.liveBolideSystem->craterLedger);
     }
@@ -61,58 +73,20 @@ PlanetControl::Result PlanetControl::advanceLiveBolideStateForStep(const engine:
     if (!liveHazards_.liveBolideSystem) {
         synchronizeLiveBolideState(snapshot);
     }
-    const ExactBolideTimestamp targetTimestamp = computeEffectiveBolideTimestamp(snapshot);
-    const double atmosphericPressureScale = readSnapshotAtmosphericPressureScale(snapshot);
-    const glm::dvec3 observerDirectionUnit =
-        surfaceGroundDirection(surface.explorer, snapshot.reference.meanSurfaceRadiusMeters);
-    const double radiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
-    const double gravityMetersPerSecondSquared = resolvePlanetSurfaceGravityMetersPerSecondSquared(snapshot);
-    const double escapeVelocityMetersPerSecond =
-        computePlanetEscapeVelocityMetersPerSecond(gravityMetersPerSecondSquared, radiusMeters);
-    const auto sampleTargetAtDirection = [&](const core::Vector3Double& directionUnit) {
-        return sampleSnapshotImpactTargetProperties(snapshot, gravityMetersPerSecondSquared,
-                                                    escapeVelocityMetersPerSecond, directionUnit);
+    const auto ensureSeismicSystem = [&]() -> engine::seismicMechanics::LiveSeismicSystem& {
+        if (!liveHazards_.liveSeismicSystem) {
+            synchronizeLiveSeismicState(snapshot);
+        }
+        return *liveHazards_.liveSeismicSystem;
     };
-    const core::Vector3Double observerUnit{observerDirectionUnit.x, observerDirectionUnit.y, observerDirectionUnit.z};
-    auto outcome = advanceLiveSurfaceBolideSystem(
-        *liveHazards_.liveBolideSystem, targetTimestamp, *surface.relief, sampleTargetAtDirection(observerUnit),
-        sharedBolideSpeciesCatalog(), observerDirectionUnit, atmosphericPressureScale,
-        liveHazards_.liveBolideSystem->forcedWatchEventIdentifier, nullptr, sampleTargetAtDirection);
-    if (auto committed = commitLiveSurfaceBolideHistoryBatch(run_, *liveHazards_.liveBolideSystem, outcome);
-        !committed) {
-        return std::unexpected(std::move(committed.error()));
+    const auto couplingTarget = makeSurfaceCouplingTarget(surfaceSession_, surfaceFlow_);
+    auto stepped =
+        advanceGuardedLiveBolideStep(run_, *liveHazards_.liveBolideSystem, ensureSeismicSystem, snapshot,
+                                     computeEffectiveBolideTimestamp(snapshot), couplingTarget, deltaSeconds);
+    if (!stepped) {
+        return std::unexpected(std::move(stepped.error()));
     }
-
-    if (outcome.craterLedgerChanged || outcome.thermalCoolingBucketChanged) {
-        const auto previousRelief = surface.relief;
-        surface.relief = attachLiveBolideCraterLedger(surface.relief, liveHazards_.liveBolideSystem->craterLedger);
-        if (outcome.craterLedgerChanged) {
-            craterExcavatedOut = true;
-            if (!surface.explorer.flying && previousRelief && surface.relief) {
-                reconcileSurfaceSupport(surface.explorer, snapshot.reference.meanSurfaceRadiusMeters, *previousRelief,
-                                        *surface.relief);
-            }
-            if (surfaceFlow_.store) {
-                if (auto* activePatch = engine::surfaceFlowPatch::activePersistentSurfaceFlowTile(*surfaceFlow_.store);
-                    activePatch != nullptr && activePatch->hasActiveMobileFlow) {
-                    bool heatedAnyCell = false;
-                    for (const auto& newCrater : outcome.newlyImpactedCraters) {
-                        heatedAnyCell |= engine::surfaceFlowPatch::injectBolideImpactHeatIntoSurfaceFlowPatch(
-                            *activePatch, newCrater);
-                    }
-                    if (heatedAnyCell) {
-                        activePatch->snapshot = engine::surfaceFlowPatch::publishLocalSurfaceFlowSnapshot(*activePatch);
-                        surface.relief = attachLocalSurfaceFlowSnapshot(surface.relief, activePatch->snapshot);
-                    }
-                }
-            }
-        }
-    }
-    if (!outcome.newlyImpactedEvents.empty() || !outcome.landedIntoLiquidEjecta.empty()) {
-        if (auto coupled = coupleBolideImpactsToSeismicsAndFlow(snapshot, outcome); !coupled) {
-            return coupled;
-        }
-    }
+    craterExcavatedOut = stepped->bolideCraterExcavated;
     refreshSurfaceDynamicBolidePresentation(snapshot);
     return {};
 }

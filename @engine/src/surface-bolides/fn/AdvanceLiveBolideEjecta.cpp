@@ -61,7 +61,7 @@ std::optional<std::string> advanceLiveBolideEjectaVoxels(
         meteoriteBoulder.settled = false;
         outcome.landedIntoLiquidEjecta.push_back(ballisticVoxels::buildLandedLiquidVoxelPacket(
             meteoriteBoulder, ejectaIndex, physicalVolumeCubicMeters, false));
-        system.ejectaVoxels.push_back(std::move(meteoriteBoulder));
+        system.ejectaVoxels.push_back(meteoriteBoulder);
     }
     return std::nullopt;
 }
@@ -76,7 +76,7 @@ void compactActiveEjectaAndRemapLiquidPackets(std::vector<ActiveBallisticEjectaV
         }
         remappedIndices[readIndex] = writeIndex;
         if (writeIndex != readIndex) {
-            ejectaVoxels[writeIndex] = std::move(ejectaVoxels[readIndex]);
+            ejectaVoxels[writeIndex] = ejectaVoxels[readIndex];
         }
         ++writeIndex;
     }
@@ -85,6 +85,51 @@ void compactActiveEjectaAndRemapLiquidPackets(std::vector<ActiveBallisticEjectaV
         if (packet.ejectaVoxelIndex < remappedIndices.size()) {
             packet.ejectaVoxelIndex = remappedIndices[packet.ejectaVoxelIndex];
         }
+    }
+}
+
+void settleAirborneBolideEjectaIntoLedger(LiveSurfaceBolideSystem& system, const ExactBolideTimestamp& safeTimestamp,
+                                          LiveSurfaceBolideStepOutcome* settledOutcomeOut) {
+    if (system.ejectaVoxels.empty()) {
+        return;
+    }
+    LiveBolideStepMutationState mutationState{};
+    LiveSurfaceBolideStepOutcome localOutcome{};
+    LiveSurfaceBolideStepOutcome& targetOutcome = settledOutcomeOut != nullptr ? *settledOutcomeOut : localOutcome;
+    for (const auto& ejecta : system.ejectaVoxels) {
+        if (ejecta.settled) {
+            continue;
+        }
+        if (auto depositError = commitBolideDepositedEjectaVoxel(system, mutationState, targetOutcome, ejecta);
+            depositError) {
+            targetOutcome.mandatoryWriteFailed = true;
+            targetOutcome.historyCommitError = std::move(*depositError);
+            targetOutcome.pendingHistoryEvents.clear();
+            targetOutcome.pendingHistoryBindings.clear();
+            return;
+        }
+    }
+    if (system.historyLedger != nullptr && !targetOutcome.pendingHistoryEvents.empty()) {
+        auto committed =
+            system.historyLedger->recordEventBatch(targetOutcome.pendingHistoryEvents, system.sourceRunIdentity, 0U);
+        if (!committed) {
+            targetOutcome.mandatoryWriteFailed = true;
+            targetOutcome.historyCommitError = std::move(committed.error());
+            targetOutcome.pendingHistoryEvents.clear();
+            targetOutcome.pendingHistoryBindings.clear();
+            return;
+        }
+        targetOutcome.skippedOptionalHistoryEventCount += committed->skippedOptionalEventCount;
+        applyCommittedBolideHistoryBindings(mutationState.mutableLedger.get(), system.ejectaVoxels, targetOutcome,
+                                            *committed);
+        targetOutcome.pendingHistoryEvents.clear();
+        targetOutcome.pendingHistoryBindings.clear();
+    }
+    if (mutationState.ledgerGeometryModified && mutationState.mutableLedger) {
+        ++mutationState.mutableLedger->ledgerRevision;
+        mutationState.mutableLedger->currentTimestamp = safeTimestamp;
+        system.craterLedger = std::move(mutationState.mutableLedger);
+        targetOutcome.craterLedgerChanged = true;
     }
 }
 

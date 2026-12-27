@@ -2,9 +2,9 @@
 #include "lunar-observation/fn/ObserveMoon.hpp"
 #include "mcp/fn/SurfaceMcpTools.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
-#include "planet/fn/EvaluatePlanetSpaceSky.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-session/fn/EvaluatePlanetSkyObservation.hpp"
 
 #include <cstdint>
 #include <string>
@@ -48,10 +48,10 @@ nlohmann::json describeSurfaceStateMcp(const PlanetControl& planet,
         const std::uint64_t astronomySeed =
             snapshot->planetSeed != 0U ? snapshot->planetSeed : planet.read().configuration.seed;
         const auto sampleTime = snapshot->sample ? snapshot->sample->time : simulation::time::SampleTime{};
-        const auto sky =
-            evaluatePlanetSkyAstronomy(sampleTime, surface.active, surface.localElapsedSeconds, astronomySeed);
-        const auto observerPositionMeters =
-            computeSurfaceObserverPositionMeters(surface.explorer, view.eyeMeters, radiusMeters);
+        const auto sky = engine::surfaceSession::evaluatePlanetSkyAstronomy(sampleTime, surface.active,
+                                                                            surface.localElapsedSeconds, astronomySeed);
+        const auto observerPositionMeters = engine::surfaceSession::computeSurfaceObserverPositionMeters(
+            surface.explorer, view.eyeMeters, radiusMeters);
         const auto moon = simulation::astronomy::observeMoon(sky, observerPositionMeters);
         data["sunDirectionUnit"] = {sky.planet.sunDirectionUnit.coordinateX, sky.planet.sunDirectionUnit.coordinateY,
                                     sky.planet.sunDirectionUnit.coordinateZ};

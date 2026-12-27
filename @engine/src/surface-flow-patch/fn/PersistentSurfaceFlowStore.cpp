@@ -1,8 +1,10 @@
 #include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
 
+#include "live-surface-time/fn/GeologicalEpochTransition.hpp"
 #include "surface-flow-patch/fn/ArchiveSurfaceFlowTileState.hpp"
 #include "surface-flow-patch/fn/LocalizedNeighborhoodSurfaceFlowDomains.hpp"
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
+#include "surface-flow-patch/fn/RekeyPersistentSurfaceFlowStore.hpp"
 #include "surface-flow-patch/fn/ResolveSurfaceFlowNeighborhood.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
@@ -30,6 +32,9 @@ void releaseDormantSnapshotIfDifferent(PersistentSurfaceFlowStore& store,
 void clearPersistentSurfaceFlowStore(PersistentSurfaceFlowStore& store) noexcept {
     store.sourceRunIdentity = 0U;
     store.sourceMatterRevision = 0U;
+    store.hasEpochClock = false;
+    store.lastEpochTimestamp = {};
+    store.lastEpochTimeMode = simulation::time::TimeMode::DeepTime;
     store.sessionElapsedSeconds = 0.0;
     store.completedCanonicalSubsteps = 0U;
     store.activeTileKey.reset();
@@ -64,6 +69,56 @@ bool synchronizePersistentSurfaceFlowStoreSession(PersistentSurfaceFlowStore& st
     return true;
 }
 
+PersistentSurfaceFlowSessionSynchronizationResult synchronizePersistentSurfaceFlowStoreForSnapshot(
+    PersistentSurfaceFlowStore& store, const planetRun::Snapshot& planetSnapshot, double rebasedSessionElapsedSeconds) {
+    const auto* columns = planetSnapshot.columns();
+    if (columns == nullptr || !planetSnapshot.sample) {
+        clearPersistentSurfaceFlowStore(store);
+        return PersistentSurfaceFlowSessionSynchronizationResult::ResetForGeologicalEpoch;
+    }
+    const std::uint64_t nextRunIdentity = planetSnapshot.runIdentity;
+    const std::uint64_t nextMatterRevision = columns->revision;
+    const auto nextTimestamp =
+        liveSurfaceTime::makeLiveSurfaceTimestampFromExactSeconds(planetSnapshot.sample->time.elapsedSeconds);
+    const auto nextTimeMode = planetSnapshot.sample->time.mode;
+
+    if (store.sourceRunIdentity == nextRunIdentity && store.sourceMatterRevision == nextMatterRevision) {
+        if (!store.hasEpochClock) {
+            store.hasEpochClock = true;
+            store.lastEpochTimestamp = nextTimestamp;
+            store.lastEpochTimeMode = nextTimeMode;
+            return PersistentSurfaceFlowSessionSynchronizationResult::Unchanged;
+        }
+        const bool sameRevisionClockJumped = liveSurfaceTime::isGeologicalEpochJump(
+            true, store.hasEpochClock, store.lastEpochTimestamp, nextTimestamp, nextTimeMode, false);
+        if (!sameRevisionClockJumped) {
+            store.lastEpochTimestamp = nextTimestamp;
+            store.lastEpochTimeMode = nextTimeMode;
+            return PersistentSurfaceFlowSessionSynchronizationResult::Unchanged;
+        }
+    }
+
+    const bool sameRun = store.sourceRunIdentity != 0U && store.sourceRunIdentity == nextRunIdentity;
+    const bool geologicalJump =
+        !sameRun || !store.hasEpochClock ||
+        liveSurfaceTime::isGeologicalEpochJump(true, store.hasEpochClock, store.lastEpochTimestamp, nextTimestamp,
+                                               nextTimeMode, store.sourceMatterRevision != nextMatterRevision);
+    if (!geologicalJump && nextTimeMode == simulation::time::TimeMode::DayTime) {
+        const auto nextBaseClock = planetSnapshot.sample->time.elapsedSeconds.toSimulationClock();
+        rekeyPersistentSurfaceFlowStoreForDayTimeAdvance(store, nextMatterRevision, nextTimestamp, nextBaseClock,
+                                                         rebasedSessionElapsedSeconds);
+        return PersistentSurfaceFlowSessionSynchronizationResult::PreservedAcrossDayTime;
+    }
+
+    clearPersistentSurfaceFlowStore(store);
+    store.sourceRunIdentity = nextRunIdentity;
+    store.sourceMatterRevision = nextMatterRevision;
+    store.hasEpochClock = true;
+    store.lastEpochTimestamp = nextTimestamp;
+    store.lastEpochTimeMode = nextTimeMode;
+    return PersistentSurfaceFlowSessionSynchronizationResult::ResetForGeologicalEpoch;
+}
+
 bool shouldSwitchPersistentSurfaceFlowTile(const PersistentSurfaceFlowStore& store, glm::dvec3 currentDirectionUnit,
                                            double planetRadiusMeters, bool /*forceCanonicalSelection*/) noexcept {
     if (activePersistentSurfaceFlowTile(store) == nullptr || !(planetRadiusMeters > 0.0)) {
@@ -89,11 +144,13 @@ std::expected<LocalSurfaceFlowPatch*, std::string> selectOrAcquirePersistentSurf
 
     const std::uint64_t matterRevision = columns->revision;
     const double radiusMeters = planetSnapshot.reference.meanSurfaceRadiusMeters;
+    const double sanitizedRequestedSeconds =
+        std::max(0.0, std::isfinite(currentSessionElapsedSeconds) ? currentSessionElapsedSeconds : 0.0);
+    const auto synchronizationResult =
+        synchronizePersistentSurfaceFlowStoreForSnapshot(store, planetSnapshot, sanitizedRequestedSeconds);
     const bool sessionReset =
-        synchronizePersistentSurfaceFlowStoreSession(store, planetSnapshot.runIdentity, matterRevision);
-    const double effectiveSessionSeconds =
-        sessionReset ? 0.0
-                     : std::max(0.0, std::isfinite(currentSessionElapsedSeconds) ? currentSessionElapsedSeconds : 0.0);
+        synchronizationResult == PersistentSurfaceFlowSessionSynchronizationResult::ResetForGeologicalEpoch;
+    const double effectiveSessionSeconds = sessionReset ? 0.0 : sanitizedRequestedSeconds;
     store.sessionElapsedSeconds = effectiveSessionSeconds;
     const std::uint64_t targetSubsteps = computeCanonicalSurfaceFlowSubstepCount(effectiveSessionSeconds);
     store.completedCanonicalSubsteps = targetSubsteps;

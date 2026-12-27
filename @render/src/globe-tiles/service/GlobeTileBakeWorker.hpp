@@ -3,7 +3,6 @@
 #include "globe-tiles/schema/BakedGlobeTileData.hpp"
 #include "globe-tiles/schema/GlobeTileKey.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <condition_variable>
 #include <cstdint>
@@ -17,7 +16,7 @@
 namespace derivean::render::world {
 
 // Asynchronous background baker for equiangular cubed-sphere LOD tiles. Owns a single Utility-QoS coordinator
-// jthread driving a dedicated parallel WorkQueue so interactive orbital rendering never blocks on tile baking.
+// jthread that leases the shared Utility WorkQueue so interactive orbital rendering never blocks or oversubscribes.
 class GlobeTileBakeWorker final {
   public:
     GlobeTileBakeWorker();
@@ -48,8 +47,6 @@ class GlobeTileBakeWorker final {
   private:
     void runCoordinatorLoop();
 
-    // Declared before coordinatorThread_ so coordinatorThread_ joins cleanly before bakeWorkQueue_ is destroyed.
-    std::unique_ptr<core::WorkQueue> bakeWorkQueue_;
     mutable std::mutex mutex_;
     std::condition_variable wakeCondition_;
     std::condition_variable idleCondition_;

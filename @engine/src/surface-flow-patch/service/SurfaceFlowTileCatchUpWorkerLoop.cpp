@@ -5,12 +5,11 @@
 #include "surface-flow-patch/fn/EvaluateProactiveSurfaceFlowPrefetch.hpp"
 #include "surface-flow-patch/fn/PreparedSurfaceFlowDomainMetrics.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
-#include "work-queue/service/WorkQueue.hpp"
+#include "worker-pool/service/SharedUtilityWorkQueue.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <thread>
 #include <utility>
 
 namespace derivean::engine::surfaceFlowPatch {
@@ -54,8 +53,6 @@ void SurfaceFlowTileCatchUpWorker::requestPreparedDomainTopUp(const WorldSurface
 
 void SurfaceFlowTileCatchUpWorker::runWorkerLoop(std::stop_token threadStopToken) {
     core::threading::applyCurrentThreadQualityOfService(core::threading::ThreadQualityOfService::Utility);
-    core::WorkQueue privateWorkQueue{std::clamp<std::size_t>(std::thread::hardware_concurrency() / 4U, 1U, 2U),
-                                     core::threading::ThreadQualityOfService::Utility};
     PersistentSurfaceFlowStore keepWarmScratchStore{};
 
     const auto shouldKeepWarmLocked = [&]() noexcept {
@@ -106,16 +103,17 @@ void SurfaceFlowTileCatchUpWorker::runWorkerLoop(std::stop_token threadStopToken
         }
 
         if (pendingBuildRequest) {
+            auto utilityWorkQueueLease = workerPool::tryAcquireSharedUtilityWorkQueueLease();
             auto prepared = buildAndCatchUpSurfaceFlowDomainPrivately(
                 *pendingBuildRequest->snapshot, pendingBuildRequest->tileKey,
                 std::move(pendingBuildRequest->archivedDomain), pendingBuildRequest->targetSessionElapsedSeconds,
-                jobStopToken, &privateWorkQueue, &latestRequestedSessionSeconds_);
+                jobStopToken, utilityWorkQueueLease.workQueue(), &latestRequestedSessionSeconds_);
             if (prepared && preparedDomainHasActiveMobileTile(*prepared)) {
                 const double latestTargetSeconds = latestRequestedSessionSeconds_.load(std::memory_order_acquire);
                 if ((latestTargetSeconds - readPreparedDomainElapsedSeconds(*prepared)) >
                     (maximumPollSynchronousTopUpSeconds + 1.0e-6)) {
                     auto toppedUp = advancePreparedSurfaceFlowDomainPrivately(
-                        *prepared, latestTargetSeconds, jobStopToken, &privateWorkQueue,
+                        *prepared, latestTargetSeconds, jobStopToken, utilityWorkQueueLease.workQueue(),
                         &latestRequestedSessionSeconds_, &keepWarmScratchStore);
                     if (!toppedUp) {
                         prepared = std::unexpected(std::move(toppedUp.error()));
@@ -144,9 +142,10 @@ void SurfaceFlowTileCatchUpWorker::runWorkerLoop(std::stop_token threadStopToken
             }
             refreshAtomicsLocked();
         } else if (keepWarmEntry) {
+            auto utilityWorkQueueLease = workerPool::tryAcquireSharedUtilityWorkQueueLease();
             const double latestTargetSeconds = latestRequestedSessionSeconds_.load(std::memory_order_acquire);
             auto advanced = advancePreparedSurfaceFlowDomainPrivately(
-                keepWarmEntry->domain, latestTargetSeconds, jobStopToken, &privateWorkQueue,
+                keepWarmEntry->domain, latestTargetSeconds, jobStopToken, utilityWorkQueueLease.workQueue(),
                 &latestRequestedSessionSeconds_, &keepWarmScratchStore);
 
             const std::lock_guard lock{mutex_};

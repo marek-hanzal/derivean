@@ -7,9 +7,7 @@
 namespace derivean::application {
 
 PlanetMapPreparationWorker::PlanetMapPreparationWorker()
-    : preparationWorkQueue_(std::make_unique<core::WorkQueue>(computePreparationWorkerThreadCount(),
-                                                              core::threading::ThreadQualityOfService::Utility)),
-      workerThread_([this]() {
+    : workerThread_([this]() {
           runWorkerLoop();
       }) {
 }
@@ -176,7 +174,7 @@ void PlanetMapPreparationWorker::cancelAndReset() {
 
 void PlanetMapPreparationWorker::cancelPendingLiveRequest() noexcept {
     bool wakeForRetirement = false;
-    {
+    try {
         const std::lock_guard lock(mutex_);
         if (pendingRequest_.has_value() && !pendingRequest_->immediate &&
             !pendingRequest_->buildOptions.buildAllDiagnosticLayers) {
@@ -186,6 +184,8 @@ void PlanetMapPreparationWorker::cancelPendingLiveRequest() noexcept {
             }
             pendingRequest_.reset();
         }
+    } catch (...) {
+        return;
     }
     if (wakeForRetirement) {
         wakeCondition_.notify_one();
@@ -197,12 +197,14 @@ void PlanetMapPreparationWorker::retireObject(std::shared_ptr<const void> object
         return;
     }
     bool queued = false;
-    {
+    try {
         const std::lock_guard lock(mutex_);
         if (!stopRequested_) {
             retiredObjects_.push_back(std::move(object));
             queued = true;
         }
+    } catch (...) {
+        return;
     }
     if (queued) {
         wakeCondition_.notify_one();

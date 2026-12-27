@@ -169,7 +169,7 @@ void DiagnosticHud::handleSurfaceKeyboard(const SDL_KeyboardEvent& event) {
         reportIfFailed(planet_->stepSurfaceDayTimeJumpPreset(1));
         break;
     case SDLK_T:
-        reportIfFailed(planet_->jumpSurfaceDayTime());
+        reportIfFailed(planet_->requestJumpSurfaceDayTime());
         break;
     case SDLK_LEFTBRACKET:
         reportIfFailed(planet_->adjustSurfaceCruiseSpeed(-1.0));

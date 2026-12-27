@@ -1,6 +1,8 @@
 #include "seismic-mechanics/fn/AdvanceLiveSeismicSystem.hpp"
 
 #include "history/service/CausalHistoryLedger.hpp"
+#include "live-surface-time/constant/LiveSurfaceTimeConstants.hpp"
+#include "live-surface-time/fn/GeologicalEpochTransition.hpp"
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 
@@ -98,55 +100,72 @@ void synchronizeLiveSeismicSystem(LiveSeismicSystem& system, std::uint64_t runId
                                   std::uint64_t planetSeed, double planetRadiusMeters,
                                   double surfaceGravityMetersPerSecondSquared,
                                   const liveSurfaceTime::ExactLiveSurfaceTimestamp& currentTimestamp,
-                                  LiveSeismicStepOutcome* settledOutcomeOut) {
-    const bool runOrRevisionChanged =
-        !system.initialized || system.sourceRunIdentity != runIdentity || system.sourceMatterRevision != matterRevision;
-    const double deltaSeconds =
-        system.initialized
-            ? liveSurfaceTime::liveSurfaceTimestampDifferenceSeconds(currentTimestamp, system.currentTimestamp)
-            : 0.0;
-    const bool clockJumped = !runOrRevisionChanged && (deltaSeconds < -1.0e-3 || deltaSeconds > 120.0);
+                                  LiveSeismicStepOutcome* settledOutcomeOut,
+                                  simulation::time::TimeMode currentTimeMode) {
     const liveSurfaceTime::ExactLiveSurfaceTimestamp safeTimestamp =
         currentTimestamp.wholeSeconds < 0 ? liveSurfaceTime::ExactLiveSurfaceTimestamp{0, 0.0} : currentTimestamp;
+    const bool sameRun = system.initialized && system.sourceRunIdentity == runIdentity;
+    const bool matterRevisionChanged = !system.initialized || system.sourceMatterRevision != matterRevision;
+    const double deltaSeconds =
+        system.initialized
+            ? liveSurfaceTime::liveSurfaceTimestampDifferenceSeconds(safeTimestamp, system.currentTimestamp)
+            : 0.0;
+    const bool geologicalEpochJump = liveSurfaceTime::isGeologicalEpochJump(
+        sameRun, system.initialized, system.currentTimestamp, safeTimestamp, currentTimeMode, matterRevisionChanged);
+    const bool transientClockJumped = sameRun && !geologicalEpochJump &&
+                                      deltaSeconds > liveSurfaceTime::liveSurfaceTransientClockJumpThresholdSeconds;
 
-    if (runOrRevisionChanged) {
-        const bool sameRun = system.initialized && system.sourceRunIdentity == runIdentity;
+    system.planetRadiusMeters = std::max(planetRadiusMeters, 10'000.0);
+    system.surfaceGravityMetersPerSecondSquared = std::clamp(surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
+
+    if (!sameRun || geologicalEpochJump) {
         system.sourceRunIdentity = runIdentity;
         system.sourceMatterRevision = matterRevision;
         system.planetSeed = planetSeed;
-        system.planetRadiusMeters = std::max(planetRadiusMeters, 10'000.0);
-        system.surfaceGravityMetersPerSecondSquared = std::clamp(surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
         system.currentTimestamp = safeTimestamp;
+        system.lastTimeMode = currentTimeMode;
         system.activeWaves.clear();
         system.activePlumes.clear();
         system.latestObserverGroundMotion = {};
-        if (!sameRun) {
-            system.subsurfaceMeltDonors.clear();
-            system.rockfallBoulders.clear();
-            system.processedTectonicEventIdentifiers.clear();
-            system.processedTectonicEventIdentifierIndex.clear();
-            system.caughtUpRegionRecords.clear();
-            system.seismicLedger.reset();
-            system.latestStrongestMagnitude = 0.0;
-            system.hasCaughtUpRegion = false;
-        } else {
-            settleAirborneRockfallBouldersIntoLedger(system, safeTimestamp, settledOutcomeOut);
-            system.rockfallBoulders.clear();
-        }
+        system.subsurfaceMeltDonors.clear();
+        system.rockfallBoulders.clear();
+        system.processedTectonicEventIdentifiers.clear();
+        system.processedTectonicEventIdentifierIndex.clear();
+        system.caughtUpRegionRecords.clear();
+        system.seismicLedger.reset();
+        system.latestStrongestMagnitude = 0.0;
+        system.hasCaughtUpRegion = false;
         system.initialized = true;
         ++system.visualRevision;
         return;
     }
 
-    system.planetRadiusMeters = std::max(planetRadiusMeters, 10'000.0);
-    system.surfaceGravityMetersPerSecondSquared = std::clamp(surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
-    if (clockJumped) {
+    system.sourceMatterRevision = matterRevision;
+    system.planetSeed = planetSeed;
+    system.lastTimeMode = currentTimeMode;
+
+    if (transientClockJumped) {
         system.currentTimestamp = safeTimestamp;
         system.activeWaves.clear();
         settleAirborneRockfallBouldersIntoLedger(system, safeTimestamp, settledOutcomeOut);
         system.rockfallBoulders.clear();
         system.activePlumes.clear();
         system.latestObserverGroundMotion = {};
+        ++system.visualRevision;
+        return;
+    }
+
+    if (matterRevisionChanged) {
+        // Small Day-Time revision advance: preserve active waves, airborne rockfall boulders, plumes, fissures, and
+        // melt donor ledgers continuously across the Day-Time boundary.
+        if (deltaSeconds > 0.0) {
+            system.currentTimestamp = safeTimestamp;
+            if (system.seismicLedger) {
+                auto updatedLedger = std::make_shared<LiveSeismicLedger>(*system.seismicLedger);
+                updatedLedger->currentTimestamp = system.currentTimestamp;
+                system.seismicLedger = std::move(updatedLedger);
+            }
+        }
         ++system.visualRevision;
     }
 }
@@ -176,7 +195,7 @@ void registerVolumetricPlumeTrack(LiveSeismicSystem& system, std::uint64_t event
     };
     track.instance.elapsedAgeSeconds = static_cast<float>(
         std::max(0.0, liveSurfaceTime::liveSurfaceTimestampDifferenceSeconds(system.currentTimestamp, spawnTimestamp)));
-    system.activePlumes.push_back(std::move(track));
+    system.activePlumes.push_back(track);
     ++system.visualRevision;
 }
 

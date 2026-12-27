@@ -3,6 +3,7 @@
 #include "ballistic-voxels/schema/ActiveBallisticVoxel.hpp"
 #include "history/service/PagedHistoryChannel.hpp"
 #include "live-surface-time/schema/ExactLiveSurfaceTimestamp.hpp"
+#include "sample-time/schema/SampleTime.hpp"
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
 #include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
 #include "seismic-mechanics/schema/SeismicWaveEvent.hpp"
@@ -47,6 +48,7 @@ struct LiveSeismicSystem {
     double planetRadiusMeters = 6.371e6;
     double surfaceGravityMetersPerSecondSquared = 9.81;
     liveSurfaceTime::ExactLiveSurfaceTimestamp currentTimestamp{};
+    simulation::time::TimeMode lastTimeMode = simulation::time::TimeMode::DeepTime;
     std::vector<SeismicWaveEvent> activeWaves;
     std::vector<ballisticVoxels::ActiveBallisticVoxel> rockfallBoulders;
     std::vector<ActiveVolumetricPlumeTrack> activePlumes;

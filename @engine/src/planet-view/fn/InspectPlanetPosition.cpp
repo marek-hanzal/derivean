@@ -65,7 +65,7 @@ double authoritativeSurfaceRadiusMeters(const planetRun::Snapshot& snapshot, con
 } // namespace detail
 
 Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3Double& positionMeters,
-                        bool includeFullSurfaceAttribution) {
+                        bool includeFullSurfaceAttribution, core::WorkQueue* workQueue) {
     Reading reading{};
     const auto* columns = snapshot.columns();
     if (columns == nullptr || !columns->grid || columns->columnCount() == 0U) {
@@ -78,8 +78,9 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
                                                   : core::Vector3Double{1.0, 0.0, 0.0};
     const std::uint32_t columnIndex = world::voronoiSphere::locateVoronoiCell(*columns->grid, unitDirection);
     // Keep authoritative relief alive across datum sampling and causal attribution without pinning it globally.
-    const auto cachedRelief =
-        includeFullSurfaceAttribution ? surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot) : nullptr;
+    const auto cachedRelief = includeFullSurfaceAttribution
+                                  ? surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot, workQueue)
+                                  : nullptr;
     const double surfaceRadius =
         detail::authoritativeSurfaceRadiusMeters(snapshot, unitDirection, columnIndex, includeFullSurfaceAttribution);
     const auto geographic = simulation::sphere::computeGeographicCoordinatesDegrees(
@@ -205,7 +206,7 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
                                       liquidMantleVolume, mantleSpecificEnthalpy});
     }
     if (!reading.isCentralCore && includeFullSurfaceAttribution) {
-        reading.surfaceAttribution = buildSurfaceCausalAttribution(snapshot, unitDirection);
+        reading.surfaceAttribution = buildSurfaceCausalAttribution(snapshot, unitDirection, workQueue);
     }
     return reading;
 }

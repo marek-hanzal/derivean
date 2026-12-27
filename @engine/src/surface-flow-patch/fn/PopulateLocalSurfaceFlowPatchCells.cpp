@@ -18,52 +18,11 @@
 
 namespace derivean::engine::surfaceFlowPatch {
 
-void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept {
-    patch.fluidKind = surfaceExplorer::SurfaceFlowFluidKind::Magma;
-    patch.hasActiveMobileFlow = false;
-    patch.hasActiveNeighborhoodFlow = false;
-    patch.neighborhoodFluidProbeCompleted = false;
-    patch.usesCubeFaceLattice = false;
-    patch.hasExternalPhysicalInput = false;
-    patch.initializedWithAmbientOceanWaves = false;
-    patch.wetCellCount = 0U;
-    patch.lastCommittedStateDigest = 0U;
-    patch.quiescentAmbientReference = {};
-    patch.oceanWaveForcing = {};
-    patch.initialBorderAmbientWaveState = {};
-    patch.maximumLiquidFractionInPatch = 0.0;
-    patch.meanAvailableLiquidDepthMeters = 0.0;
-    patch.surfaceGravityMetersPerSecondSquared = 0.0;
-    patch.greenhouseBlanketingFactor = 1.0;
-    patch.orbitConfiguration.reset();
-    patch.cellBaseElevationsMeters.clear();
-    patch.cellAvailableLiquidDepthsMeters.clear();
-    patch.cellInitialBedsMeters.clear();
-    patch.cellThermalExpansivitiesPerKelvin.clear();
-    patch.cellBoundaryOpenFaceLengthsMeters.clear();
-    patch.cellSkinTemperaturesKelvin.clear();
-    patch.cellDirectionsUnit.clear();
-    patch.cellInitialGlobalTangentVelocitiesMetersPerSecond.clear();
-    patch.cellIronFractions.clear();
-    patch.cellBaseMatteAlbedosRgb.clear();
-    patch.cellInitialSkinTemperaturesKelvin.clear();
-    patch.cellInitialBulkTemperaturesKelvin.clear();
-    patch.cellOpenBoundaryMask.clear();
-    patch.cellSubmergedAbyssalDepthsMeters.clear();
-    patch.cellBreakingFoamFraction.clear();
-    patch.state = {};
-    patch.cumulativeLedger = {};
-    patch.neighborhoodBaseOverlay = {};
-    patch.neighborhoodGatherTable = {};
-    patch.coriolisRotationCache = {};
-    patch.snapshot.reset();
-}
-
 bool populateInitialLocalSurfaceFlowPatchCells(
     LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot,
     const surfaceExplorer::UnifiedAuthoritativeElevationSampler& authoritativeElevation,
     std::map<std::uint32_t, AuthoritativeFlowColumnData>& columnCache, bool isCanonicalWorldTile,
-    double tileStrideMeters, double halfExtentMeters) {
+    double tileStrideMeters, double halfExtentMeters, bool allowDryScaffoldInitialization) {
     const std::uint32_t side = patch.gridSideCells;
     const std::size_t cellCount = static_cast<std::size_t>(side) * static_cast<std::size_t>(side);
     const double spacing = patch.cellSpacingMeters;
@@ -194,8 +153,19 @@ bool populateInitialLocalSurfaceFlowPatchCells(
     }
 
     if (!(maximumMobileDepth > simulation::surfaceFlow::defaultWettingThresholdMeters)) {
-        resetPatchToInactive(patch);
-        return false;
+        if (!allowDryScaffoldInitialization) {
+            resetPatchToInactive(patch);
+            return false;
+        }
+        patch.fluidKind = surfaceExplorer::SurfaceFlowFluidKind::Magma;
+        patch.cellSubmergedAbyssalDepthsMeters.clear();
+        patch.oceanWaveForcing = {};
+        patch.wetCellCount = 0U;
+        patch.maximumLiquidFractionInPatch = 0.0;
+        patch.surfaceGravityMetersPerSecondSquared = world::combined(gravitySum) / static_cast<double>(cellCount);
+        patch.meanAvailableLiquidDepthMeters =
+            world::combined(availableLiquidDepthSum) / static_cast<double>(cellCount);
+        return true;
     }
 
     patch.fluidKind = (anyWetWaterCell && !anyWetMagmaCell) ? surfaceExplorer::SurfaceFlowFluidKind::Water
