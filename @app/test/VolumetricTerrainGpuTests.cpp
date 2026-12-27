@@ -1,4 +1,5 @@
 #include "GpuContractTests.hpp"
+#include "VolumetricChunkPlanCacheTests.hpp"
 #include "VolumetricTerrainTestHelpers.hpp"
 #include "VolumetricTerrainWarmPanCheck.hpp"
 
@@ -205,6 +206,9 @@ bool verifyVolumetricTerrainGpu(render::device::GraphicsDevice& graphicsDevice) 
         return false;
     }
     std::printf("[volumetric-terrain] 32-byte vertex packing round-trip PASS\n");
+    if (!verifyVolumetricChunkPlanCacheDrawdownReboundAndIsolation()) {
+        return false;
+    }
 
     const char* auditEnvironment = std::getenv("DERIVEAN_VOLUMETRIC_AUDIT_DIR");
     const std::filesystem::path auditDirectory =

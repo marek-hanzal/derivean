@@ -75,6 +75,7 @@ class VolumetricTerrainBrickCache final {
         VolumetricTerrainBrickKey key{};
         std::shared_ptr<const VolumetricTerrainBrickMesh> mesh;
         std::uint8_t liveOverlayMask = 0U;
+        bool hasPlanetaryConsolidatedSeaIce = false;
     };
 
     using SlotList = std::list<CacheSlot>;
@@ -85,7 +86,8 @@ class VolumetricTerrainBrickCache final {
                                          std::vector<VolumetricTerrainBrickKey>* evictedKeysOut = nullptr,
                                          bool* fullCacheClearedOut = nullptr);
     void storeBrickLocked(const VolumetricTerrainBrickKey& brickKey,
-                          std::shared_ptr<const VolumetricTerrainBrickMesh> brickMesh, std::uint8_t liveOverlayMask);
+                          std::shared_ptr<const VolumetricTerrainBrickMesh> brickMesh, std::uint8_t liveOverlayMask,
+                          bool hasPlanetaryConsolidatedSeaIce);
 
     std::size_t maximumResidentBricks_ = volumetricCacheMaximumResidentBricks;
     mutable std::mutex mutex_;

@@ -8,8 +8,10 @@ namespace derivean::render::world {
 struct VolumetricTerrainChunkPlanEntry {
     std::int64_t minimumSlabIndex = 0;
     std::int64_t maximumSlabIndex = -1;
+    std::uint8_t liveOverlayMask = 0U;
     bool hasWater = false;
     bool hasConsolidatedSeaIce = false;
+    bool hasPlanetaryConsolidatedSeaIce = false;
     bool allProbesAbyssalWater = false;
     bool valid = false;
 };

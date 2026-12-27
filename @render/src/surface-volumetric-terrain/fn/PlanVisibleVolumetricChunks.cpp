@@ -28,11 +28,15 @@ constexpr std::size_t volumetricChunkPlanCacheMaximumEntries = 4'096U;
     const auto plan = engine::surfaceVolumetricTerrain::evaluateVolumetricHorizontalFootprintPlan(
         explorer, planetary, planetRadiusMeters, boundsKey.westMeters, boundsKey.northMeters,
         static_cast<std::uint32_t>(boundsKey.edgeMeters), triangleHintInOut, &relief);
+    const bool footprintHasSeaIce = plan.hasConsolidatedSeaIce || plan.hasPlanetaryConsolidatedSeaIce;
     return VolumetricTerrainChunkPlanEntry{
         .minimumSlabIndex = plan.minimumSlabIndex,
         .maximumSlabIndex = plan.maximumSlabIndex,
+        .liveOverlayMask =
+            computeChunkPlanLiveOverlayMask(boundsKey, footprintHasSeaIce, relief, explorer, planetRadiusMeters),
         .hasWater = plan.hasWater,
         .hasConsolidatedSeaIce = plan.hasConsolidatedSeaIce,
+        .hasPlanetaryConsolidatedSeaIce = plan.hasPlanetaryConsolidatedSeaIce,
         .allProbesAbyssalWater = plan.allProbesAbyssalWater,
         .valid = plan.valid,
     };

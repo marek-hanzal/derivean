@@ -25,7 +25,8 @@ struct VolumetricTerrainCacheRevision {
     std::uint64_t liveSeismicLedgerRevision = 0U;
     std::uint64_t liveSeismicThermalBucketRevision = 0U;
     std::uint64_t localFlowPatchRevision = 0U;
-    std::uint64_t localWaterFlowSolidStateSignature = 0U;
+    std::uint64_t localWaterFlowDrawdownSignature = 0U;
+    std::uint64_t localWaterFlowSeaIceWaveSignature = 0U;
 
     [[nodiscard]] bool matchesBasePlanetaryRevision(const VolumetricTerrainCacheRevision& other) const noexcept {
         return sourceMatterRevision == other.sourceMatterRevision &&
@@ -68,7 +69,10 @@ struct VolumetricTerrainCacheRevision {
         if (relief.localFlow->fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water) {
             revision.localFlowPatchRevision = std::max<std::uint64_t>(relief.localFlow->patchRevision, 1U);
         } else {
-            revision.localWaterFlowSolidStateSignature = detail::computeLocalWaterFlowSolidStateSignature(&relief);
+            const detail::LocalWaterFlowSolidStateSignatures waterSignatures =
+                detail::computeLocalWaterFlowSolidStateSignatures(&relief);
+            revision.localWaterFlowDrawdownSignature = waterSignatures.drawdownSignature;
+            revision.localWaterFlowSeaIceWaveSignature = waterSignatures.seaIceWaveSignature;
         }
     }
     return revision;

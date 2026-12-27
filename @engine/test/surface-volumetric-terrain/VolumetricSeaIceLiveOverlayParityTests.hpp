@@ -11,7 +11,7 @@
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 #include "surface-volumetric-terrain/SubmergedLiveOverlayParityTests.hpp"
-#include "surface-volumetric-terrain/VolumetricSweAndAnchorParityTests.hpp"
+#include "surface-volumetric-terrain/VolumetricShallowWaterAndAnchorParityTests.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainTestFixtures.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/EvaluateVolumetricTerrainMatter.hpp"
@@ -477,8 +477,8 @@ namespace derivean::engine::test::volumetricSeaIceParity {
                      troughWaterHitMeters, coastalDrawdownColumn.solidBedElevationMeters, expectedCoastalTrueBedMeters);
         return false;
     }
-    if (!volumetricSweParity::verifyVolumetricWaterBrickGridSeamAndEligibility() ||
-        !volumetricSweParity::verifyMagmaCoastalBilinearStillWaterAndHotRimParity()) {
+    if (!volumetricShallowWaterParity::verifyVolumetricWaterBrickGridSeamAndEligibility() ||
+        !volumetricShallowWaterParity::verifyMagmaCoastalBilinearStillWaterAndHotRimParity()) {
         return false;
     }
     std::printf(

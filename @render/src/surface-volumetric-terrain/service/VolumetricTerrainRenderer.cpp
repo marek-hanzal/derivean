@@ -1,4 +1,4 @@
-// Cohesive single-owner renderer service (277 lines): owns GPU pipeline lifecycle, selective live-overlay cache
+// Cohesive single-owner renderer service (253 lines): owns GPU pipeline lifecycle, selective live-overlay cache
 // synchronization, arena upload orchestration, and depth/opaque draw dispatch for 3D volumetric terrain bricks.
 #include "surface-volumetric-terrain/service/VolumetricTerrainRenderer.hpp"
 
@@ -12,13 +12,11 @@
 #include "surface-detail-textures/service/SurfaceDetailTextures.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainRenderConstants.hpp"
 #include "surface-volumetric-terrain/fn/AcquireVolumetricTerrainPipelines.hpp"
-#include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlays.hpp"
 #include "surface-volumetric-terrain/fn/VolumetricTerrainDrawDispatch.hpp"
 #include "surface-volumetric-terrain/fn/VolumetricTerrainGpuArenaOperations.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainGpuVertex.hpp"
 
 #include <cstdint>
-#include <unordered_set>
 
 namespace derivean::render::world {
 
@@ -121,34 +119,12 @@ void VolumetricTerrainRenderer::synchronizeFrameIdentity(const engine::surfaceEx
         chunkPlanCache_.clear();
         initialWarmupCompleted_ = false;
     } else {
-        std::unordered_set<SurfaceChunkBoundsKey, SurfaceChunkBoundsKeyHash> evictedChunkBounds;
-        evictedChunkBounds.reserve(evictedBrickKeys.size() * 2U + 1U);
         for (const auto& evictedKey : evictedBrickKeys) {
             gpuArena_.residentBricks.erase(evictedKey);
-            evictedChunkBounds.insert(SurfaceChunkBoundsKey{
-                .westMeters = evictedKey.originEastMeters,
-                .northMeters = evictedKey.originSouthMeters,
-                .edgeMeters = static_cast<std::int32_t>(evictedKey.brickEdgeMeters),
-            });
         }
-        const bool waterFlowSolidStateChanged = activeFrameSignature_.revision.localWaterFlowSolidStateSignature !=
-                                                nextSignature.revision.localWaterFlowSolidStateSignature;
-        std::erase_if(chunkPlanCache_, [&](const auto& cacheEntry) noexcept {
-            const SurfaceChunkBoundsKey& bounds = cacheEntry.first;
-            if (evictedChunkBounds.contains(bounds)) {
-                return true;
-            }
-            if (waterFlowSolidStateChanged && (cacheEntry.second.hasWater || cacheEntry.second.hasConsolidatedSeaIce)) {
-                return true;
-            }
-            const glm::dvec2 minimumChart{static_cast<double>(bounds.westMeters),
-                                          static_cast<double>(bounds.northMeters)};
-            const glm::dvec2 maximumChart{static_cast<double>(bounds.westMeters + bounds.edgeMeters),
-                                          static_cast<double>(bounds.northMeters + bounds.edgeMeters)};
-            return engine::surfaceVolumetricTerrain::detail::detectVolumetricLiveOverlayFootprintOverlap(
-                       &relief, explorer, planetRadiusMeters, minimumChart, maximumChart)
-                .anyActive();
-        });
+        invalidateVolumetricChunkPlanCacheForOverlayRevisionChange(chunkPlanCache_, activeFrameSignature_.revision,
+                                                                   nextSignature.revision, evictedBrickKeys, explorer,
+                                                                   relief, planetRadiusMeters);
     }
     activeFrameSignature_ = nextSignature;
 }

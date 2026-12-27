@@ -104,6 +104,7 @@ VolumetricHorizontalFootprintPlan evaluateVolumetricHorizontalFootprintPlan(
                                                nullptr, nullptr, liveRelief, includeDepositedVoxels);
         plan.hasWater = plan.hasWater || sample.hasWater;
         plan.hasConsolidatedSeaIce = plan.hasConsolidatedSeaIce || sample.consolidatedSeaIce;
+        plan.hasPlanetaryConsolidatedSeaIce = plan.hasPlanetaryConsolidatedSeaIce || sample.planetaryConsolidatedSeaIce;
         allProbesAbyssalWater = allProbesAbyssalWater && sample.hasWater && !sample.consolidatedSeaIce &&
                                 sample.waterDepthMeters >= volumetricAbyssalExclusionDepthMeters;
         minimumBedMeters = std::min(minimumBedMeters, sample.solidBedElevationMeters);

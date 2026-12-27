@@ -101,6 +101,7 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
                                       : context.matteAlbedoRgb;
         if (ocean.seaIceBlendWeight >= volumetricConsolidatedSeaIceThreshold) {
             context.consolidatedSeaIce = true;
+            context.planetaryConsolidatedSeaIce = true;
             context.seaIceBlendWeight = std::clamp(ocean.seaIceBlendWeight, 0.0f, 1.0f);
             context.solidBedElevationMeters = ocean.waterSurfaceReferenceElevationMeters +
                                               ocean.liquidWaveDisplacementMeters +

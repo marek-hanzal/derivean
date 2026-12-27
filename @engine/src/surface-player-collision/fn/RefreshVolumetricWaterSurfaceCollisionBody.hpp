@@ -86,14 +86,20 @@ inline void deactivateVolumetricWaterSurfaceCollisionBody(VolumetricWaterSurface
     const bool activeNonWaterFlowOverlapsPatch =
         activeFlow != nullptr && activeFlow->fluidKind != SurfaceFlowFluidKind::Water &&
         chartBoundsOverlapLocalSurfaceFlow(*activeFlow, explorer, radiusMeters, patchMinimumMeters, patchMaximumMeters);
-    const bool localFlowAffectsSolidCollision =
-        (activeWaterFlow &&
-         doesLocalSurfaceFlowAffectSolidCollision(explorer, &relief, activeFlow, radiusMeters, feetMeters)) ||
-        activeNonWaterFlowOverlapsPatch;
+    const std::uint64_t observedMagmaOccupancySignature =
+        activeNonWaterFlowOverlapsPatch
+            ? detail::computeLocalMagmaOccupancyCollisionSignature(*activeFlow, explorer, radiusMeters,
+                                                                   patchMinimumMeters, patchMaximumMeters)
+            : 0U;
+    const bool activeWaterFlowAffectsPatch =
+        activeWaterFlow &&
+        doesLocalSurfaceFlowAffectSolidCollision(explorer, &relief, activeFlow, radiusMeters, feetMeters);
+    const bool localFlowAffectsSolidCollision = activeWaterFlowAffectsPatch || observedMagmaOccupancySignature != 0U;
     const std::uint64_t observedLocalFlowRevision =
-        localFlowAffectsSolidCollision ? std::max<std::uint64_t>(activeFlow->patchRevision, 1U) : 0U;
+        activeWaterFlowAffectsPatch ? std::max<std::uint64_t>(activeFlow->patchRevision, 1U) : 0U;
     const std::uint64_t observedLocalFlowAnchorSignature =
-        localFlowAffectsSolidCollision ? detail::computeLocalFlowWaterCollisionSignature(*activeFlow) : 0U;
+        activeWaterFlowAffectsPatch ? detail::computeLocalFlowWaterCollisionSignature(*activeFlow)
+                                    : observedMagmaOccupancySignature;
     const surfaceBolides::LiveBolideCraterLedger* activeBolideLedger =
         (relief.liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get()))
             ? relief.liveBolideCraters.get()

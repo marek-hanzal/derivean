@@ -5,15 +5,14 @@
 #include "surface-chunk-cache/schema/SurfaceChunkCacheKey.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
+#include "surface-volumetric-terrain/fn/InvalidateVolumetricChunkPlanCache.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
-#include "surface-volumetric-terrain/schema/VolumetricTerrainChunkPlanEntry.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <glm/vec2.hpp>
 #include <glm/vec4.hpp>
 #include <span>
-#include <unordered_map>
 #include <vector>
 
 namespace derivean::render::world {
@@ -24,9 +23,6 @@ struct PlannedVolumetricStaticChunk {
     double distanceFromObserverMeters = 0.0;
     std::vector<engine::surfaceVolumetricTerrain::VolumetricTerrainBrickKey> brickKeys;
 };
-
-using VolumetricChunkPlanCacheMap =
-    std::unordered_map<SurfaceChunkBoundsKey, VolumetricTerrainChunkPlanEntry, SurfaceChunkBoundsKeyHash>;
 
 // Computes horizontal Euclidean distance in meters from observerChartMeters to a chart-space chunk rectangle.
 [[nodiscard]] inline double computeHorizontalChunkDistanceMeters(glm::dvec2 observerChartMeters,

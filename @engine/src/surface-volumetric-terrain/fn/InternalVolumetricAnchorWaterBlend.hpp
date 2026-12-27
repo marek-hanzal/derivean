@@ -94,7 +94,7 @@ inline void blendAnchorWaterAndSeaIceState(const std::array<const VolumetricTerr
         const double geometricDepthMeters = std::max(0.0, waterSurfaceMeters - outputInOut.solidBedElevationMeters);
         const double abyssalExcessWeight =
             simulation::math::evaluateSmoothStep(volumetricAbyssalSeabedBlendStartDepthMeters,
-                                                 volumetricOpaqueSeabedMaximumDepthMeters, geometricDepthMeters);
+                                                 volumetricOpaqueSeabedMaximumDepthMeters - 4.0, geometricDepthMeters);
         outputInOut.hasWater = true;
         outputInOut.consolidatedSeaIce = false;
         outputInOut.seaIceBlendWeight = 0.0f;

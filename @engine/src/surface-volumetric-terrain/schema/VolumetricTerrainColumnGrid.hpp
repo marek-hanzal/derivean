@@ -32,6 +32,7 @@ struct VolumetricTerrainColumnGrid {
     double maximumSolidBedElevationMeters = -std::numeric_limits<double>::infinity();
     double minimumEnvelopeElevationMeters = std::numeric_limits<double>::infinity();
     double maximumEnvelopeElevationMeters = -std::numeric_limits<double>::infinity();
+    bool hasPlanetaryConsolidatedSeaIce = false;
     bool valid = false;
 };
 

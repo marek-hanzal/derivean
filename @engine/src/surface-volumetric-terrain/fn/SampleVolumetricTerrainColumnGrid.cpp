@@ -76,9 +76,21 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
         }
     }
 
+    bool hasPlanetaryConsolidatedSeaIce = false;
+    for (const VolumetricTerrainColumnContext& anchor : columnGrid.anchorColumns) {
+        if (anchor.consolidatedSeaIce) {
+            hasPlanetaryConsolidatedSeaIce = true;
+            break;
+        }
+    }
+    columnGrid.hasPlanetaryConsolidatedSeaIce = hasPlanetaryConsolidatedSeaIce;
+
     const detail::VolumetricLiveOverlayFootprintOverlap liveOverlayOverlap =
-        detail::detectVolumetricLiveOverlayFootprintOverlap(
-            liveRelief, explorer, radiusMeters, columnGrid.anchorOriginChartMeters, maximumAnchorChartMeters);
+        detail::detectVolumetricLiveOverlayFootprintOverlap(liveRelief, explorer, radiusMeters,
+                                                            columnGrid.anchorOriginChartMeters,
+                                                            maximumAnchorChartMeters, hasPlanetaryConsolidatedSeaIce);
+    const bool applyLiveWaterFlowOverlay =
+        liveOverlayOverlap.touchesLiveWaterDrawdown || liveOverlayOverlap.touchesLiveSeaIceWave;
     const bool applyPerCornerLiveOverlays = liveOverlayOverlap.anyActive();
     const bool includeDepositedVoxels =
         brickEdgeMeters <= static_cast<std::uint32_t>(surfaceExplorer::smallestSurfaceChunkMeters);
@@ -112,7 +124,7 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
         interpolated.planetFixedSurfaceMeters = exactDirectionUnit * radiusMeters;
         modifiedOut = detail::applyVolumetricLiveReliefOverlaysToColumn(
             liveRelief, exactDirectionUnit, columnGrid.voxelSpacingMeters, includeDepositedVoxels, interpolated,
-            &interpolated.dryBedAlbedoRgb, liveOverlayOverlap.touchesLiveWaterFlow);
+            &interpolated.dryBedAlbedoRgb, applyLiveWaterFlowOverlay, true);
         return interpolated;
     };
 
