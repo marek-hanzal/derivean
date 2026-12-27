@@ -79,7 +79,8 @@ inline void refreshSurfaceCollisionPatchBody(SurfaceCollisionPatchState& state, 
     const auto baseRevision = relief ? relief->baseRevision : 0U;
     const auto revision = relief ? relief->revision : 0U;
     const auto localFlowRevision = activeFlow ? activeFlow->patchRevision : 0U;
-    const auto bolideLedgerRevision = activeBolideLedger ? activeBolideLedger->ledgerRevision : 0U;
+    const auto bolideLedgerRevision =
+        activeBolideLedger ? std::max<std::uint64_t>(activeBolideLedger->ledgerRevision, 1U) : 0U;
     const auto seismicLedgerRevision =
         activeSeismicLedger ? std::max<std::uint64_t>(activeSeismicLedger->ledgerRevision, 1U) : 0U;
     const bool localFlowAffectsSolidCollision =

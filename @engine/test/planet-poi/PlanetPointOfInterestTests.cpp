@@ -1,6 +1,7 @@
 #include "planet-poi/PlanetPointOfInterestTests.hpp"
 
 #include "planet-poi/fn/ExtractPlanetPointsOfInterest.hpp"
+#include "planet-poi/fn/InternalPointOfInterestScoring.hpp"
 #include "planet-run/schema/Configuration.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -10,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <stop_token>
 
@@ -142,9 +144,11 @@ bool checkPlanetPointsOfInterest() {
 
     const std::uint32_t shieldColumn = findColumnNearestDirection(1.0, 0.0, 0.0);
     const std::uint32_t eruptiveVentColumn = findColumnNearestDirection(0.0, 1.0, 0.0);
+    const std::uint32_t pureVentColumn = findColumnNearestDirection(0.0, -1.0, 0.0);
     const std::uint32_t convergentFaultColumn = findColumnNearestDirection(-1.0, 0.0, 0.0);
     const std::uint32_t transformFaultColumn = findColumnNearestDirection(0.0, 0.0, 1.0);
 
+    // High-relief intact shield edifice (2,850 m relief contrast, low damage): Volcano POI, never a Fault POI.
     activeColumns->maficVolcanicEdificeThicknessMeters[shieldColumn] = 2'400.0;
     activeColumns->elevationMeters[shieldColumn] = 3'100.0;
     activeColumns->felsicVolcanicEdificeThicknessMeters[eruptiveVentColumn] = 950.0;
@@ -153,13 +157,20 @@ bool checkPlanetPointsOfInterest() {
     activeColumns->surfaceHeatFluxWattsPerSquareMeter[eruptiveVentColumn] = 12.0;
     activeColumns->elevationMeters[eruptiveVentColumn] = 2'850.0;
 
-    // Convergent plate boundary belt around convergentFaultColumn with high brittle damage and topographic scarp.
+    // Pure edifice-free localized magmatic vent (zero mafic/felsic edifice, active melt + high surface temperature).
+    activeColumns->surfaceLiquidFraction[pureVentColumn] = 0.28;
+    activeColumns->surfaceTemperatureKelvin[pureVentColumn] = 1'280.0;
+    activeColumns->surfaceHeatFluxWattsPerSquareMeter[pureVentColumn] = 9.0;
+
+    // Disjoint convergent belt around convergentFaultColumn and strike-slip shear belt around transformFaultColumn.
     const double radiusMeters = activeColumns->parameters.referenceRadiusMeters;
     for (std::uint32_t columnIndex = 0U; columnIndex < cellCount; ++columnIndex) {
         const auto& direction = grid.cellDirections[columnIndex];
-        if (direction.coordinateX < -0.55) {
-            const double latitudeRadians = std::asin(std::clamp(direction.coordinateY, -1.0, 1.0));
+        const double latitudeRadians = std::asin(std::clamp(direction.coordinateY, -1.0, 1.0));
+        if (direction.coordinateX < -0.75) {
             activeColumns->plateVelocityNorthMetersPerSecond[columnIndex] = -1.8e-15 * radiusMeters * latitudeRadians;
+        } else if (direction.coordinateZ > 0.75) {
+            activeColumns->plateVelocityEastMetersPerSecond[columnIndex] = 2.4e-15 * radiusMeters * latitudeRadians;
         }
     }
     activeColumns->brittleDamage[convergentFaultColumn] = 0.88;
@@ -169,10 +180,7 @@ bool checkPlanetPointsOfInterest() {
         activeColumns->brittleDamage[neighbor] = 0.45;
         activeColumns->elevationMeters[neighbor] = 750.0;
     }
-
-    // Strike-slip transform fault zone around transformFaultColumn.
     activeColumns->brittleDamage[transformFaultColumn] = 0.82;
-    activeColumns->strainRatePerSecond[transformFaultColumn] = 1.6e-15;
     activeColumns->elevationMeters[transformFaultColumn] = 1'600.0;
 
     const auto activeSnapshot = cloneWithModifiedColumns(baseSnapshot, activeColumns);
@@ -187,15 +195,22 @@ bool checkPlanetPointsOfInterest() {
         countCategory(activeCatalogFirst, planetPointOfInterest::PointOfInterestCategory::Fault);
     bool foundShieldVolcano = false;
     bool foundEruptiveVent = false;
+    bool foundPureVent = false;
     bool foundConvergentFault = false;
     bool foundTransformFault = false;
+    bool shieldClassifiedAsFault = false;
     for (const auto& entry : activeCatalogFirst.pointsOfInterest) {
         if (entry.category == planetPointOfInterest::PointOfInterestCategory::Volcano) {
             foundShieldVolcano = foundShieldVolcano || entry.columnIndex == shieldColumn;
             foundEruptiveVent = foundEruptiveVent || entry.columnIndex == eruptiveVentColumn;
+            foundPureVent = foundPureVent ||
+                            (entry.columnIndex == pureVentColumn && entry.detailSummary.starts_with("Magmatic vent"));
         } else if (entry.category == planetPointOfInterest::PointOfInterestCategory::Fault) {
-            foundConvergentFault = foundConvergentFault || entry.columnIndex == convergentFaultColumn;
-            foundTransformFault = foundTransformFault || entry.columnIndex == transformFaultColumn;
+            foundConvergentFault = foundConvergentFault || (entry.columnIndex == convergentFaultColumn &&
+                                                            entry.detailSummary.starts_with("Convergent fault"));
+            foundTransformFault = foundTransformFault || (entry.columnIndex == transformFaultColumn &&
+                                                          entry.detailSummary.starts_with("Transform fault"));
+            shieldClassifiedAsFault = shieldClassifiedAsFault || entry.columnIndex == shieldColumn;
         }
     }
     const bool deterministic =
@@ -206,13 +221,27 @@ bool checkPlanetPointsOfInterest() {
                                       left.detailSummary == right.detailSummary &&
                                       left.primaryMetricValue == right.primaryMetricValue;
                            });
-    if (volcanoCount < 2U || faultCount < 2U || !foundShieldVolcano || !foundEruptiveVent || !foundConvergentFault ||
-        !foundTransformFault || !deterministic) {
-        std::fprintf(stderr,
-                     "[FAIL] PlanetPointOfInterestTests: active Volcano/Fault POI extraction failed "
-                     "(volcanoes=%zu faults=%zu shield=%d vent=%d convergent=%d transform=%d deterministic=%d)\n",
-                     volcanoCount, faultCount, foundShieldVolcano ? 1 : 0, foundEruptiveVent ? 1 : 0,
-                     foundConvergentFault ? 1 : 0, foundTransformFault ? 1 : 0, deterministic ? 1 : 0);
+
+    // 5. Scoring helpers reject empty/null-grid columns and non-finite inputs.
+    const std::vector<double> nonFiniteSamples{std::numeric_limits<double>::quiet_NaN(),
+                                               std::numeric_limits<double>::infinity()};
+    simulation::planetColumns::PlanetColumns emptyColumns{};
+    std::vector<planetPointOfInterest::detail::MagmaticActivitySummary> emptyMagmatic;
+    std::vector<planetPointOfInterest::detail::BrittleFaultZoneSummary> emptyFaults;
+    const bool guardsValid =
+        planetPointOfInterest::detail::readColumnDouble(nonFiniteSamples, 0U) == 0.0 &&
+        planetPointOfInterest::detail::readColumnDouble(nonFiniteSamples, 1U) == 0.0 &&
+        planetPointOfInterest::detail::computeMagmaticCenterScores(emptyColumns, emptyMagmatic).empty() &&
+        planetPointOfInterest::detail::computeBrittleFaultZoneScores(emptyColumns, emptyFaults).empty();
+    if (volcanoCount < 3U || faultCount < 2U || !foundShieldVolcano || !foundEruptiveVent || !foundPureVent ||
+        !foundConvergentFault || !foundTransformFault || shieldClassifiedAsFault || !deterministic || !guardsValid) {
+        std::fprintf(
+            stderr,
+            "[FAIL] PlanetPointOfInterestTests: active Volcano/Fault POI failed (volcanoes=%zu faults=%zu "
+            "shield=%d vent=%d pure=%d convergent=%d transform=%d shieldFault=%d deterministic=%d guards=%d)\n",
+            volcanoCount, faultCount, foundShieldVolcano ? 1 : 0, foundEruptiveVent ? 1 : 0, foundPureVent ? 1 : 0,
+            foundConvergentFault ? 1 : 0, foundTransformFault ? 1 : 0, shieldClassifiedAsFault ? 1 : 0,
+            deterministic ? 1 : 0, guardsValid ? 1 : 0);
         return false;
     }
     return true;

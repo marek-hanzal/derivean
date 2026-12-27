@@ -115,9 +115,7 @@ template <class Controller, class EnsureSeismicSystem>
         if (fallbackCraterLedgerChanged && liveBolideSystem.craterLedger) {
             *target.relief =
                 surfaceExplorer::attachLiveBolideCraterLedger(*target.relief, liveBolideSystem.craterLedger);
-            if (target.surfaceCollision != nullptr) {
-                target.surfaceCollision->invalidateTerrain();
-            }
+            // Both 2.5D and 3D collision paths selectively invalidate affected regions on liveBolideLedgerRevision.
             result.bolideCraterExcavated = true;
         }
     }

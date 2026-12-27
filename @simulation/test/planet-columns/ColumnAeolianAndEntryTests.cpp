@@ -1,4 +1,4 @@
-// Cohesive Slice A2 verification suite (1633 lines): validates Collins/Chyba/Hills atmospheric bolide entry & airburst
+// Cohesive Slice A2 verification suite (2153 lines): validates Collins/Chyba/Hills atmospheric bolide entry & airburst
 // filtering (Tunguska, Barringer, Chicxulub, Venusian screening, sub-hypervelocity falls), exact vacuum invariance,
 // Shao & Lu (2000) / Kok et al. (2012) aeolian thresholds, Golombek et al. (2014) Mars & Venus regimes, P -> 0+
 // continuity, coastal Hermite taper & shallow hypsometric ocean/sea-ice gating, Pratt mixed-crust uphill guard, 500 m
@@ -1390,6 +1390,109 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
             "Unburied impact-gardened regolith fluence boosts aeolian transport while volcanic burial suppresses it");
     }
 
+    // 2f. Stratified surficial sediment provenance: windblown felsic sand resting over thick basaltic crust must
+    //     transport felsic-provenance silicate mass instead of transmuting into deep-crustal basalt while conserving
+    //     basalt, felsic, sediment cover, and crustal internal energy to < 1e-14 with exact 1T == 4T parity.
+    auto provenancePlanet = buildSolidOneBarPlanet(2U, 101'325.0, true);
+    if (provenancePlanet) {
+        normalizeUniformCrustAndMantle(*provenancePlanet, 500.0, 290.0);
+        const auto& grid = *provenancePlanet->grid;
+        for (std::uint32_t cellIndex = 0U; cellIndex < provenancePlanet->columnCount(); ++cellIndex) {
+            const double cellArea = grid.cellAreasSquareMeters[cellIndex];
+            const double basaltMass = 10'000.0 * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * cellArea;
+            provenancePlanet->basaltMassKilograms[cellIndex] = basaltMass;
+            provenancePlanet->felsicMassKilograms[cellIndex] = 0.0;
+            provenancePlanet->surfaceIronMassKilograms[cellIndex] = 0.0;
+            provenancePlanet->coarseSiliciclasticMassKilograms[cellIndex] = 0.0;
+            provenancePlanet->fineSiliciclasticMassKilograms[cellIndex] = 0.0;
+            provenancePlanet->soilRegolithMassKilograms[cellIndex] = 0.0;
+            provenancePlanet->crustInternalEnergyJoules[cellIndex] =
+                basaltMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 0.0, 0.0);
+            provenancePlanet->crustTemperatureKelvin[cellIndex] = 500.0;
+            provenancePlanet->surfaceLiquidFraction[cellIndex] = 0.0;
+        }
+        const double cellZeroArea = grid.cellAreasSquareMeters[0U];
+        const double surficialFelsicSandMass =
+            2'500.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * cellZeroArea;
+        provenancePlanet->felsicMassKilograms[0U] = surficialFelsicSandMass;
+        provenancePlanet->coarseSiliciclasticMassKilograms[0U] = surficialFelsicSandMass;
+        provenancePlanet->brittleDamage[0U] = 0.8;
+        const auto donorBulk = planetColumns::computeColumnCrustBulkProperties(*provenancePlanet, 0U);
+        provenancePlanet->crustInternalEnergyJoules[0U] =
+            donorBulk.totalMassKilograms * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
+                                               500.0, donorBulk.felsicMassFraction, donorBulk.ironMassFraction);
+        planetColumns::computeColumnIsostasy(*provenancePlanet);
+
+        const auto provenanceBefore = *provenancePlanet;
+        const auto beforeBalance = planetColumns::computePlanetColumnBalance(provenanceBefore);
+        auto provenanceSingle = provenanceBefore;
+        auto provenanceMulti = provenanceBefore;
+        const auto provenanceSingleResult =
+            columnAeolian::evolveColumnAeolian(provenanceSingle, tenMillionYearInterval);
+        const auto provenanceMultiResult =
+            columnAeolian::evolveColumnAeolian(provenanceMulti, tenMillionYearInterval, {}, &workQueue);
+        const auto provenanceVerified = planetColumns::verifyPlanetColumnStep(provenanceBefore, provenanceSingle);
+        const auto afterBalance = planetColumns::computePlanetColumnBalance(provenanceSingle);
+
+        const double donorFelsicLoss =
+            provenanceBefore.felsicMassKilograms[0U] - provenanceSingle.felsicMassKilograms[0U];
+        const double donorBasaltChange =
+            std::abs(provenanceSingle.basaltMassKilograms[0U] - provenanceBefore.basaltMassKilograms[0U]);
+        const double basaltRelativeError =
+            std::abs(afterBalance.basaltMassKilograms - beforeBalance.basaltMassKilograms) /
+            std::max(beforeBalance.basaltMassKilograms, 1.0);
+        const double felsicRelativeError =
+            std::abs(afterBalance.felsicMassKilograms - beforeBalance.felsicMassKilograms) /
+            std::max(beforeBalance.felsicMassKilograms, 1.0);
+        const double energyRelativeError =
+            std::abs(afterBalance.crustInternalEnergyJoules - beforeBalance.crustInternalEnergyJoules) /
+            std::max(beforeBalance.crustInternalEnergyJoules, 1.0);
+
+        world::CompensatedSum beforeCoverSum{};
+        world::CompensatedSum afterCoverSum{};
+        for (std::uint32_t cellIndex = 0U; cellIndex < provenanceBefore.columnCount(); ++cellIndex) {
+            world::accumulate(beforeCoverSum, provenanceBefore.coarseSiliciclasticMassKilograms[cellIndex] +
+                                                  provenanceBefore.fineSiliciclasticMassKilograms[cellIndex]);
+            world::accumulate(afterCoverSum, provenanceSingle.coarseSiliciclasticMassKilograms[cellIndex] +
+                                                 provenanceSingle.fineSiliciclasticMassKilograms[cellIndex]);
+        }
+        const double coverRelativeError = std::abs(world::combined(afterCoverSum) - world::combined(beforeCoverSum)) /
+                                          std::max(world::combined(beforeCoverSum), 1.0);
+
+        bool allNeighborsReceivedPureFelsicSand = true;
+        world::CompensatedSum neighborFelsicGainSum{};
+        const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[0U];
+        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+            const std::uint32_t neighborIndex = grid.cellNeighborIndices[0U][slot];
+            world::accumulate(neighborFelsicGainSum, provenanceSingle.felsicMassKilograms[neighborIndex]);
+            if (!(provenanceSingle.felsicMassKilograms[neighborIndex] > 0.0) ||
+                provenanceSingle.basaltMassKilograms[neighborIndex] !=
+                    provenanceBefore.basaltMassKilograms[neighborIndex] ||
+                !(provenanceSingle.coarseSiliciclasticMassKilograms[neighborIndex] > 0.0)) {
+                allNeighborsReceivedPureFelsicSand = false;
+            }
+        }
+        const double totalNeighborFelsicGain = world::combined(neighborFelsicGainSum);
+        requireSimulationCondition(
+            failures,
+            provenanceSingleResult.has_value() && provenanceMultiResult.has_value() && provenanceVerified.has_value() &&
+                provenanceSingleResult->transportedCrustMassKilograms > 0.0 && donorFelsicLoss > 0.0 &&
+                donorBasaltChange == 0.0 &&
+                std::abs(totalNeighborFelsicGain - provenanceSingleResult->transportedCrustMassKilograms) <=
+                    1.0e-14 * provenanceSingleResult->transportedCrustMassKilograms &&
+                std::abs(donorFelsicLoss - totalNeighborFelsicGain) <=
+                    1.0e-14 * provenanceBefore.felsicMassKilograms[0U] &&
+                allNeighborsReceivedPureFelsicSand && basaltRelativeError < 1.0e-14 && felsicRelativeError < 1.0e-14 &&
+                coverRelativeError < 1.0e-14 && energyRelativeError < 1.0e-14 &&
+                provenanceSingle.basaltMassKilograms == provenanceMulti.basaltMassKilograms &&
+                provenanceSingle.felsicMassKilograms == provenanceMulti.felsicMassKilograms &&
+                provenanceSingle.coarseSiliciclasticMassKilograms == provenanceMulti.coarseSiliciclasticMassKilograms &&
+                provenanceSingle.fineSiliciclasticMassKilograms == provenanceMulti.fineSiliciclasticMassKilograms &&
+                provenanceSingle.crustInternalEnergyJoules == provenanceMulti.crustInternalEnergyJoules,
+            "Aeolian transport moves surficial felsic sediment provenance over basaltic crust without transmuting "
+            "deep basalt while conserving basalt, felsic, cover, and energy to < 1e-14 with 1T == 4T parity");
+    }
+
     // Molten magma ocean control: zero solid competence -> strictly zero aeolian transport.
     planetColumns::PlanetParameters magmaParameters{};
     magmaParameters.seed = 42U;
@@ -1420,8 +1523,12 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
             record.hostCellIndex = 0U;
             return record;
         };
-        (void)singleCraterPlanet->impactCraters.macroCraters.append(makeCrater(1'000.0F, 400.0F, 120.0F));
-        (void)singleCraterPlanet->impactCraters.macroCraters.append(makeCrater(10'000.0F, 1'800.0F, 500.0F));
+        requireSimulationCondition(
+            failures,
+            singleCraterPlanet->impactCraters.macroCraters.append(makeCrater(1'000.0F, 400.0F, 120.0F)).has_value() &&
+                singleCraterPlanet->impactCraters.macroCraters.append(makeCrater(10'000.0F, 1'800.0F, 500.0F))
+                    .has_value(),
+            "Aeolian abrasion test appends 1 km and 10 km macro crater records");
         auto splitCraterPlanet = *singleCraterPlanet;
 
         const columnImpacts::ColumnImpactSurfaceResurfacing aeolianOnly{

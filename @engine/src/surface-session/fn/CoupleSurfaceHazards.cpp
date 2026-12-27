@@ -145,9 +145,8 @@ void applySeismicOutcomeToSurfaceAndFlow(const SurfaceSessionCouplingTarget& tar
         *target.relief = surfaceExplorer::attachLiveSeismicLedger(*target.relief, updatedLedger);
         if (outcome.seismicLedgerChanged || ledgerMeltTransferredToFlow || fallbackTalusLedgerChanged) {
             seismicTerrainChangedOut = true;
-            if (target.surfaceCollision != nullptr) {
-                target.surfaceCollision->invalidateTerrain();
-            }
+            // Both 2.5D SurfaceCollisionPatch and 3D VolumetricTerrainCollision track liveSeismicLedgerRevision and
+            // selectively rebuild only tiles/bricks whose chart bounds overlap edited seismic footprints.
             if (target.explorer != nullptr && !target.explorer->flying && previousRelief && *target.relief) {
                 surfaceExplorer::reconcileSurfaceSupport(*target.explorer, planetRadiusMeters, *previousRelief,
                                                          **target.relief);

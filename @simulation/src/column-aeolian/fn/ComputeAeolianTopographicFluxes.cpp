@@ -1,6 +1,7 @@
 #include "column-aeolian/fn/ColumnAeolianTransportSteps.hpp"
 
 #include "column-aeolian/constant/ColumnAeolianConstants.hpp"
+#include "column-erosion/fn/ColumnErosionDetachmentHelpers.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
@@ -154,21 +155,27 @@ void computeAeolianTopographicFluxesAndLimiters(const planetColumns::PlanetColum
                                                        std::max(0.0, silicateMass - donorSoilMass));
                 workspace.cellDonorCoverStripRatio[cellIndex] =
                     postSoilOutgoing > 0.0 ? std::clamp(donorCoverMass / postSoilOutgoing, 0.0, 1.0) : 0.0;
+                const auto donorCompositionSplit = columnErosion::detail::computeStratifiedSilicateCompositionSplit(
+                    basaltMass, felsicMass, donorSoilMass + donorCoverMass, totalLimitedOutgoing);
+                const double totalSplitSilicateMass =
+                    donorCompositionSplit.erodedBasaltKilograms + donorCompositionSplit.erodedFelsicKilograms;
+                const double donorTransferredFelsicFraction =
+                    totalSplitSilicateMass > 0.0
+                        ? std::clamp(donorCompositionSplit.erodedFelsicKilograms / totalSplitSilicateMass, 0.0, 1.0)
+                        : 0.0;
+                workspace.cellDonorFelsicFraction[cellIndex] = donorTransferredFelsicFraction;
 
                 double donorSurfaceSpecificEnthalpy = 0.0;
-                if (outgoingSilicateMass > 0.0 && massLimiter > 0.0 && silicateMass > 0.0) {
-                    const double transferredFelsicFraction = std::clamp(felsicMass / silicateMass, 0.0, 1.0);
+                if (totalLimitedOutgoing > 0.0 && silicateMass > 0.0) {
                     const double rawSurfaceSpecificEnthalpy = planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
-                        columns.surfaceTemperatureKelvin[cellIndex], transferredFelsicFraction, 0.0);
-                    const double limitedOutgoingSilicateMass = outgoingSilicateMass * massLimiter;
-                    const double remainingSilicateFraction =
-                        std::clamp(1.0 - (limitedOutgoingSilicateMass / silicateMass), 0.0, 1.0);
-                    const double remainingCrustMass =
-                        std::max(0.0, silicateMass * remainingSilicateFraction + surfaceIronMass);
+                        columns.surfaceTemperatureKelvin[cellIndex], donorTransferredFelsicFraction, 0.0);
+                    const double remainingBasaltMass =
+                        std::max(0.0, basaltMass - donorCompositionSplit.erodedBasaltKilograms);
+                    const double remainingFelsicMass =
+                        std::max(0.0, felsicMass - donorCompositionSplit.erodedFelsicKilograms);
+                    const double remainingCrustMass = remainingBasaltMass + remainingFelsicMass + surfaceIronMass;
                     const double remainingFelsicFraction =
-                        remainingCrustMass > 0.0
-                            ? std::clamp((felsicMass * remainingSilicateFraction) / remainingCrustMass, 0.0, 1.0)
-                            : 0.0;
+                        remainingCrustMass > 0.0 ? std::clamp(remainingFelsicMass / remainingCrustMass, 0.0, 1.0) : 0.0;
                     const double remainingIronFraction =
                         remainingCrustMass > 0.0 ? std::clamp(surfaceIronMass / remainingCrustMass, 0.0, 1.0) : 0.0;
                     const auto remainingPhase =
@@ -179,9 +186,7 @@ void computeAeolianTopographicFluxesAndLimiters(const planetColumns::PlanetColum
                     const double availableWithdrawalEnergyJoules =
                         std::max(0.0, columns.crustInternalEnergyJoules[cellIndex] - minimumRetainedEnergyJoules);
                     const double maximumSpecificEnthalpy =
-                        limitedOutgoingSilicateMass > 0.0
-                            ? ((0.95 * availableWithdrawalEnergyJoules) / limitedOutgoingSilicateMass)
-                            : 0.0;
+                        (0.95 * availableWithdrawalEnergyJoules) / totalLimitedOutgoing;
                     donorSurfaceSpecificEnthalpy = std::clamp(rawSurfaceSpecificEnthalpy, 0.0, maximumSpecificEnthalpy);
                 }
                 workspace.cellDonorSurfaceSpecificEnthalpyJoulesPerKilogram[cellIndex] = donorSurfaceSpecificEnthalpy;

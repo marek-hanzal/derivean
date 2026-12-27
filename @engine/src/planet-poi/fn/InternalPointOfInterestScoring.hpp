@@ -47,7 +47,11 @@ struct BrittleFaultZoneSummary {
 };
 
 [[nodiscard]] inline double readColumnDouble(const std::vector<double>& values, std::uint32_t columnIndex) noexcept {
-    return columnIndex < values.size() ? values[columnIndex] : 0.0;
+    if (columnIndex >= values.size()) {
+        return 0.0;
+    }
+    const double value = values[columnIndex];
+    return std::isfinite(value) ? value : 0.0;
 }
 
 [[nodiscard]] inline bool isLocalColumnExtremum(const world::voronoiSphere::VoronoiSphereGrid& grid,
@@ -78,11 +82,14 @@ struct BrittleFaultZoneSummary {
         return 0.0;
     }
     const double centerElevation = elevationsMeters[columnIndex];
+    if (!std::isfinite(centerElevation)) {
+        return 0.0;
+    }
     double maximumContrast = 0.0;
     const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[columnIndex];
     for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
         const std::uint32_t neighborIndex = grid.cellNeighborIndices[columnIndex][slot];
-        if (neighborIndex >= elevationsMeters.size()) {
+        if (neighborIndex >= elevationsMeters.size() || !std::isfinite(elevationsMeters[neighborIndex])) {
             continue;
         }
         maximumContrast = std::max(maximumContrast, std::abs(elevationsMeters[neighborIndex] - centerElevation));
@@ -122,6 +129,9 @@ struct BrittleFaultZoneSummary {
     const std::uint32_t count = columns.columnCount();
     std::vector<double> scores(count, 0.0);
     summariesOut.assign(count, MagmaticActivitySummary{});
+    if (count == 0U || !columns.grid) {
+        return scores;
+    }
     double totalLiquidFractionSum = 0.0;
     for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
         totalLiquidFractionSum += std::clamp(readColumnDouble(columns.surfaceLiquidFraction, columnIndex), 0.0, 1.0);
@@ -167,11 +177,14 @@ struct BrittleFaultZoneSummary {
 
 [[nodiscard]] inline std::vector<double> computeBrittleFaultZoneScores(
     const simulation::planetColumns::PlanetColumns& columns, std::vector<BrittleFaultZoneSummary>& summariesOut) {
-    const auto& grid = *columns.grid;
     const std::uint32_t count = columns.columnCount();
-    const auto deformation = simulation::columnTectonics::evaluateColumnDeformationField(columns);
     std::vector<double> scores(count, 0.0);
     summariesOut.assign(count, BrittleFaultZoneSummary{});
+    if (count == 0U || !columns.grid) {
+        return scores;
+    }
+    const auto& grid = *columns.grid;
+    const auto deformation = simulation::columnTectonics::evaluateColumnDeformationField(columns);
     for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
         const double liquidFraction =
             std::clamp(readColumnDouble(columns.surfaceLiquidFraction, columnIndex), 0.0, 1.0);

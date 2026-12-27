@@ -15,6 +15,7 @@ struct ColumnAeolianWorkspace {
     std::vector<double> cellDonorSurfaceSpecificEnthalpyJoulesPerKilogram;
     std::vector<double> cellDonorSoilStripRatio;
     std::vector<double> cellDonorCoverStripRatio;
+    std::vector<double> cellDonorFelsicFraction;
     std::vector<double> edgeRawSignedMassKilograms;
     std::vector<EdgeAeolianTransfer> edgeTransfers;
     std::vector<double> chunkMaximumFluxRatePerSecond;

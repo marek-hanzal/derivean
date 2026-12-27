@@ -53,10 +53,10 @@ double finalizeAeolianEdgeTransfers(const planetColumns::PlanetColumns& columns,
                     workspace.edgeTransfers[edgeIndex] = EdgeAeolianTransfer{};
                     continue;
                 }
-                const double limitedMass = std::abs(rawSignedMass) * donorLimiter;
+                const double limitedMass = std::min(std::abs(rawSignedMass) * donorLimiter, donorSilicateMass);
                 const double transferFraction = std::clamp(limitedMass / donorSilicateMass, 0.0, 1.0);
-                const double movedBasalt = donorBasaltMass * transferFraction;
-                const double movedFelsic = donorFelsicMass * transferFraction;
+                const double movedFelsic = limitedMass * workspace.cellDonorFelsicFraction[donor];
+                const double movedBasalt = std::max(0.0, limitedMass - movedFelsic);
                 const double movedSilicate = movedBasalt + movedFelsic;
                 const double movedEnergy =
                     movedSilicate * workspace.cellDonorSurfaceSpecificEnthalpyJoulesPerKilogram[donor];
