@@ -6,6 +6,7 @@
 #include "surface-clipmap/fn/EncodeHalfFloat.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-relief/fn/ApplyLiveSurfaceEditLedgers.hpp"
 #include "surface-relief/fn/ApplyLocalFlowOverlayToSurfaceSample.hpp"
 #include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -110,11 +111,25 @@ inline void sampleSurfaceClipmapTexel(
                     // Store wave-free equilibrium sea level for open liquid ocean cells so transient SWE wave crests
                     // frozen in the static clipmap never self-shelter downwind far-field ocean waves; preserve full
                     // elevation for solid terrain, coastal cliffs, floating sea-ice floes, and magma flows.
-                    const bool isOpenLiquidOceanCell =
-                        isWaterFlow && oceanSurfaceDecomposition.hasWater && !(appliedFreeboardMeters > 1.0e-4);
-                    elevationMeters = isOpenLiquidOceanCell
-                                          ? oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters
-                                          : blendedElevationMeters;
+                    const bool isOpenLiquidOceanCell = isWaterFlow && oceanSurfaceDecomposition.hasWater &&
+                                                       dynamicWaterDepthMeters > 1.0e-4 &&
+                                                       !(appliedFreeboardMeters > 1.0e-4);
+                    const double nextElevationMeters =
+                        isOpenLiquidOceanCell ? oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters
+                                              : blendedElevationMeters;
+                    if (!isWaterFlow || !(dynamicWaterDepthMeters > 1.0e-4)) {
+                        oceanSurfaceDecomposition = {};
+                    } else if (!oceanSurfaceDecomposition.hasWater) {
+                        oceanSurfaceDecomposition.solidBedElevationMeters = elevationMeters;
+                        oceanSurfaceDecomposition.dryBedAlbedoRgb = matteAlbedo;
+                        oceanSurfaceDecomposition.hasWater = true;
+                        oceanSurfaceDecomposition.hasNearbyWaterSurface = true;
+                        oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters = pureLiquidWaterElevationMeters;
+                        oceanSurfaceDecomposition.liquidWaveDisplacementMeters = 0.0;
+                        oceanSurfaceDecomposition.effectiveWaterDepthMeters = dynamicWaterDepthMeters;
+                        oceanSurfaceDecomposition.seaIceFreeboardDeltaMeters = appliedFreeboardMeters;
+                    }
+                    elevationMeters = nextElevationMeters;
                     skinTemperatureKelvin = blendedTemperatureKelvin;
                     matteAlbedo = blendedAlbedo;
                     if (impactCraterOptical.active) {
@@ -130,9 +145,20 @@ inline void sampleSurfaceClipmapTexel(
     if (sampleLiveBolides && relief != nullptr && relief->liveBolideCraters &&
         engine::surfaceBolides::hasActiveLiveBolideCraters(relief->liveBolideCraters.get())) {
         const glm::dvec3 direction = resolveDirection();
-        static_cast<void>(engine::surfaceBolides::applyLiveBolideCraterLedgerOverlay(
-            *relief->liveBolideCraters, direction, elevationMeters, skinTemperatureKelvin, matteAlbedo, false,
-            &impactCraterOptical));
+        SurfaceMaterialSample liveSample{
+            .surfaceTemperatureKelvin = skinTemperatureKelvin,
+            .matteAlbedoRgb = matteAlbedo,
+            .impactCraterOptical = impactCraterOptical,
+            .oceanSurfaceDecomposition = oceanSurfaceDecomposition,
+            .opticalProperties = opticalProperties,
+        };
+        if (applyLiveSurfaceEditLedgersToSample(*relief, direction, false, liveSample, elevationMeters, false)) {
+            skinTemperatureKelvin = liveSample.surfaceTemperatureKelvin;
+            matteAlbedo = liveSample.matteAlbedoRgb;
+            impactCraterOptical = liveSample.impactCraterOptical;
+            oceanSurfaceDecomposition = liveSample.oceanSurfaceDecomposition;
+            opticalProperties = liveSample.opticalProperties;
+        }
     }
 
     glm::vec3 emissionRadiance{0.0f, 0.0f, 0.0f};

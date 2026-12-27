@@ -1,4 +1,4 @@
-// Cohesive ocean Fresnel reflection and aerial exposure GPU contract test suite (720 lines).
+// Cohesive ocean Fresnel reflection, live-overlay water/clipmap parity, and aerial exposure GPU test suite (906 lines).
 #pragma once
 
 #include "SurfaceLightingFixtures.hpp"
@@ -13,11 +13,13 @@
 #include "regional-surface-geometry/fn/PackWaterSurfaceAttributes.hpp"
 #include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
 #include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
+#include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/BlendHeightfieldChunkTransition.hpp"
 #include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
+#include "surface-clipmap/fn/SampleClipmapTexel.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -343,14 +345,116 @@ namespace derivean::application::test {
                                  shoalOceanPlanetary.get(), minimalWaterFlow, waterExplorer, unitCheckRadiusMeters,
                                  true);
 
+    // Verify adjacent two-chunk Pass-1 cohesion across a punched-through polar sea-ice fissure:
+    // chunk A ([-2, 2] x [0, 4]) lies completely inside the punched fissure while adjacent chunk B ([2, 6] x [0, 4])
+    // straddles into unedited polar sea ice. Preserving seaIceConcentrationFraction keeps BOTH on Pass 1 with 0.0 m
+    // seam elevation (zero 64 m Pass-1/Pass-2 vertical tear).
+    auto polarSeaIcePlanetary = std::make_shared<PlanetarySurfaceRelief>(*flatOceanPlanetary);
+    std::fill(polarSeaIcePlanetary->cellElevationsMeters.begin(), polarSeaIcePlanetary->cellElevationsMeters.end(),
+              -80.0);
+    std::fill(polarSeaIcePlanetary->cellColumns.begin(), polarSeaIcePlanetary->cellColumns.end(),
+              makeSurfaceVoxelColumn(-80.0));
+    std::fill(polarSeaIcePlanetary->cellSurfaceTemperaturesKelvin.begin(),
+              polarSeaIcePlanetary->cellSurfaceTemperaturesKelvin.end(), 252.0f);
+    std::fill(polarSeaIcePlanetary->hydrosphere.cellWaterDepthMeters.begin(),
+              polarSeaIcePlanetary->hydrosphere.cellWaterDepthMeters.end(), 80.0f);
+    polarSeaIcePlanetary->hasAuthoritativeSeaIce = true;
+    polarSeaIcePlanetary->hydrosphere.cellSurfaceIceFraction.assign(polarSeaIcePlanetary->grid->totalCellCount, 0.99f);
+    polarSeaIcePlanetary->hydrosphere.cellSeaIceThicknessMeters.assign(polarSeaIcePlanetary->grid->totalCellCount,
+                                                                       2.4f);
+    refreshPlanetarySurfaceReliefBounds(*polarSeaIcePlanetary);
+
+    const glm::dvec3 polarFissureCenter =
+        computeSurfaceChartDirection(waterExplorer, glm::dvec2{0.0, 2.0}, unitCheckRadiusMeters);
+    const glm::dvec3 polarFissureEast = glm::normalize(
+        computeSurfaceChartDirection(waterExplorer, glm::dvec2{1.0, 2.0}, unitCheckRadiusMeters) - polarFissureCenter);
+    const glm::dvec3 polarFissureSouth = glm::normalize(
+        computeSurfaceChartDirection(waterExplorer, glm::dvec2{0.0, 3.0}, unitCheckRadiusMeters) - polarFissureCenter);
+    auto polarFissureLedger = std::make_shared<engine::seismicMechanics::LiveSeismicLedger>();
+    engine::seismicMechanics::PersistentSeismicFissureEdit polarFissureEdit{};
+    polarFissureEdit.centerDirectionUnit = polarFissureCenter;
+    polarFissureEdit.strikeAxisUnit = polarFissureEast;
+    polarFissureEdit.crossAxisUnit = polarFissureSouth;
+    polarFissureEdit.boundingCenterDirection = {polarFissureCenter.x, polarFissureCenter.y, polarFissureCenter.z};
+    polarFissureEdit.planetRadiusMeters = unitCheckRadiusMeters;
+    polarFissureEdit.boundingRadiusMeters = 20.0;
+    polarFissureEdit.minimumNormalDot = -1.0;
+    polarFissureEdit.halfLengthMeters = 6.0;
+    polarFissureEdit.maximumHalfWidthMeters = 8.0;
+    polarFissureEdit.maximumDepthMeters = 4.0;
+    polarFissureEdit.roughnessSeed = 1U;
+    static_cast<void>(polarFissureLedger->fissures.append(polarFissureEdit));
+    SurfaceRelief polarFissureRelief{};
+    polarFissureRelief.planetaryCells = polarSeaIcePlanetary;
+    polarFissureRelief.liveSeismicEdits = polarFissureLedger;
+
+    CachedSurfaceChunkGeometry polarPunchedChunkA{};
+    bakeContinuousHeightfieldChunk(polarPunchedChunkA, glm::vec4{-2.0f, 0.0f, 4.0f, 0.0f}, invalidDelaunayTriangleHint,
+                                   polarFissureRelief, *polarSeaIcePlanetary, waterExplorer, unitCheckRadiusMeters,
+                                   true, &emptyCrustContext, true);
+    CachedSurfaceChunkGeometry polarStraddlingChunkB{};
+    bakeContinuousHeightfieldChunk(polarStraddlingChunkB, glm::vec4{2.0f, 0.0f, 4.0f, 0.0f},
+                                   invalidDelaunayTriangleHint, polarFissureRelief, *polarSeaIcePlanetary,
+                                   waterExplorer, unitCheckRadiusMeters, true, &emptyCrustContext, true);
+    bool polarAdjacentOpaquePassSeamValid =
+        polarPunchedChunkA.roofKind == SurfaceChunkRoofKind::Heightfield &&
+        polarStraddlingChunkB.roofKind == SurfaceChunkRoofKind::Heightfield &&
+        polarPunchedChunkA.heightfieldRoofWords.size() == heightfieldSurfaceChunkDrawWords &&
+        polarStraddlingChunkB.heightfieldRoofWords.size() == heightfieldSurfaceChunkDrawWords &&
+        polarPunchedChunkA.waterSurfaceWords.empty() && polarStraddlingChunkB.waterSurfaceWords.empty() &&
+        unpackSurfaceLiquidWaterFractionFromSafeFloat(readPackedScalar(
+            polarPunchedChunkA.heightfieldRoofWords, heightfieldAlbedoBaseWord, centerVertexIndex)) == 1.0f;
+    for (std::size_t seamRow = 0U; seamRow < heightfieldVerticesPerSide && polarAdjacentOpaquePassSeamValid;
+         ++seamRow) {
+        const std::size_t paddedRow = seamRow + 1U;
+        const float eastBorderElevationA =
+            readPackedScalar(polarPunchedChunkA.heightfieldRoofWords, 2U,
+                             paddedRow * heightfieldPaddedVerticesPerSide + heightfieldVerticesPerSide);
+        const float westBorderElevationB = readPackedScalar(polarStraddlingChunkB.heightfieldRoofWords, 2U,
+                                                            paddedRow * heightfieldPaddedVerticesPerSide + 1U);
+        if (std::abs(eastBorderElevationA) > 1.0e-3f || std::abs(westBorderElevationB) > 1.0e-3f ||
+            std::abs(eastBorderElevationA - westBorderElevationB) > 1.0e-4f) {
+            polarAdjacentOpaquePassSeamValid = false;
+        }
+    }
+
+    // Verify far-field clipmap sampling over -2000 m ocean keeps decoded elevation at 0.0 m on both submerged crater
+    // bowl and submerged crater rim (zero -8 m hole or +2 m phantom island), while emerging cleanly on a -0.6 m shoal.
+    std::uint32_t clipmapHint = invalidDelaunayTriangleHint;
+    std::array<std::uint16_t, 4U> deepCenterHalfs{};
+    std::array<std::uint8_t, 4U> deepCenterAlbedo{};
+    sampleSurfaceClipmapTexel(&bolideOceanRelief, flatOceanPlanetary.get(), nullptr, false, waterExplorer,
+                              unitCheckRadiusMeters, glm::dvec2{2.0, 2.0}, 0.0, clipmapHint, deepCenterHalfs.data(),
+                              deepCenterAlbedo.data());
+    std::array<std::uint16_t, 4U> deepRimHalfs{};
+    std::array<std::uint8_t, 4U> deepRimAlbedo{};
+    sampleSurfaceClipmapTexel(&bolideOceanRelief, flatOceanPlanetary.get(), nullptr, false, waterExplorer,
+                              unitCheckRadiusMeters, shoalRimChart, 0.0, clipmapHint, deepRimHalfs.data(),
+                              deepRimAlbedo.data());
+    std::array<std::uint16_t, 4U> shoalBowlClipmapHalfs{};
+    std::array<std::uint8_t, 4U> shoalBowlClipmapAlbedo{};
+    sampleSurfaceClipmapTexel(&shoalBolideRelief, shoalOceanPlanetary.get(), nullptr, false, waterExplorer,
+                              unitCheckRadiusMeters, glm::dvec2{2.0, 2.0}, 0.0, clipmapHint,
+                              shoalBowlClipmapHalfs.data(), shoalBowlClipmapAlbedo.data());
+    std::array<std::uint16_t, 4U> shoalRimClipmapHalfs{};
+    std::array<std::uint8_t, 4U> shoalRimClipmapAlbedo{};
+    sampleSurfaceClipmapTexel(&shoalBolideRelief, shoalOceanPlanetary.get(), nullptr, false, waterExplorer,
+                              unitCheckRadiusMeters, shoalRimChart, 0.0, clipmapHint, shoalRimClipmapHalfs.data(),
+                              shoalRimClipmapAlbedo.data());
+    const bool clipmapSubmergedWaterValid =
+        std::abs(core::decodeHalfBitsToSinglePrecision(deepCenterHalfs[0U])) < 1.0e-3f &&
+        std::abs(core::decodeHalfBitsToSinglePrecision(deepRimHalfs[0U])) < 1.0e-3f &&
+        std::abs(core::decodeHalfBitsToSinglePrecision(shoalBowlClipmapHalfs[0U])) < 1.0e-3f &&
+        core::decodeHalfBitsToSinglePrecision(shoalRimClipmapHalfs[0U]) > 0.5f;
+
     const bool liveOverlayWaterClearingValid =
         bolideStaticSample.primary.oceanSurfaceDecomposition.hasWater &&
         std::abs(bolideStaticSample.primaryElevationMeters) < 1.0e-6 &&
         bolideStaticSample.primary.oceanSurfaceDecomposition.solidBedElevationMeters < -2004.0 &&
         computeSurfaceMaterialLiquidWaterFraction(bolideStaticSample.primary) == 1.0f &&
         bolideDynamicBase.continuousHeightfieldTemplates.empty() && verifyDynamicBakedCenterWet(bolideDynamicBaked) &&
-        seismicOceanPreserved && shoalBowlTranslucentWaterValid &&
-        !shoalRimStaticSample.primary.oceanSurfaceDecomposition.hasWater &&
+        seismicOceanPreserved && shoalBowlTranslucentWaterValid && polarAdjacentOpaquePassSeamValid &&
+        clipmapSubmergedWaterValid && !shoalRimStaticSample.primary.oceanSurfaceDecomposition.hasWater &&
         shoalRimStaticSample.primaryElevationMeters > 0.5 &&
         computeSurfaceMaterialLiquidWaterFraction(shoalRimStaticSample.primary) == 0.0f &&
         verifyDynamicBakedCenterDry(shoalRimDynamicBaked);

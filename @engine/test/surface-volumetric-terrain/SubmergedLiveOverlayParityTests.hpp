@@ -1,5 +1,5 @@
-// Cohesive submerged live-edit water preservation, shoal emerging-rim clearing, and polar sea-ice 2.5D/Jolt collision
-// punch-through parity regression suite (300 lines).
+// Cohesive submerged live-edit water preservation, shoal emerging-rim clearing, polar sea-ice punch-through & dent
+// retention, and SWE coastal wave run-up parity regression suite (416 lines).
 #pragma once
 
 #include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
@@ -12,6 +12,7 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-player-collision/fn/RefreshVolumetricTerrainCollisionBody.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
+#include "surface-relief/fn/ApplyLiveSurfaceEditLedgers.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -61,26 +62,29 @@ namespace derivean::engine::test::submergedOverlayParity {
             explorer, {chartMeters.x / testEarthRadiusMeters, 1.0, chartMeters.y / testEarthRadiusMeters}));
     };
 
-    const auto makeCraterLedgerAt = [&](glm::dvec3 centerDirectionUnit, float rimRadiusMeters,
-                                        float excavationDepthMeters, float rimHeightMeters) {
-        auto ledger = std::make_shared<surfaceBolides::LiveBolideCraterLedger>();
-        ledger->ledgerRevision = 1U;
-        surfaceBolides::PersistentBolideCraterEdit edit{};
-        edit.crater.centerDirectionX = static_cast<float>(centerDirectionUnit.x);
-        edit.crater.centerDirectionY = static_cast<float>(centerDirectionUnit.y);
-        edit.crater.centerDirectionZ = static_cast<float>(centerDirectionUnit.z);
-        edit.crater.rimRadiusMeters = rimRadiusMeters;
-        edit.crater.excavationDepthMeters = excavationDepthMeters;
-        edit.crater.rimHeightMeters = rimHeightMeters;
-        edit.preparedGeometry = simulation::crustalImpacts::prepareObliqueCraterGeometry(edit.crater);
-        edit.planetRadiusMeters = testEarthRadiusMeters;
-        edit.outerBoundingRadiusMeters = static_cast<double>(rimRadiusMeters) * 2.5;
-        edit.minimumNormalDot = std::cos(edit.outerBoundingRadiusMeters / testEarthRadiusMeters);
-        if (!ledger->craters.append(edit).has_value()) {
-            return std::shared_ptr<surfaceBolides::LiveBolideCraterLedger>{};
-        }
-        return ledger;
-    };
+    const auto makeCraterLedgerAt =
+        [&](glm::dvec3 centerDirectionUnit, float rimRadiusMeters, float excavationDepthMeters, float rimHeightMeters,
+            double peakShockFloorTemperatureKelvin = 1900.0, double ambientFloorTemperatureKelvin = 290.0) {
+            auto ledger = std::make_shared<surfaceBolides::LiveBolideCraterLedger>();
+            ledger->ledgerRevision = 1U;
+            surfaceBolides::PersistentBolideCraterEdit edit{};
+            edit.crater.centerDirectionX = static_cast<float>(centerDirectionUnit.x);
+            edit.crater.centerDirectionY = static_cast<float>(centerDirectionUnit.y);
+            edit.crater.centerDirectionZ = static_cast<float>(centerDirectionUnit.z);
+            edit.crater.rimRadiusMeters = rimRadiusMeters;
+            edit.crater.excavationDepthMeters = excavationDepthMeters;
+            edit.crater.rimHeightMeters = rimHeightMeters;
+            edit.preparedGeometry = simulation::crustalImpacts::prepareObliqueCraterGeometry(edit.crater);
+            edit.planetRadiusMeters = testEarthRadiusMeters;
+            edit.outerBoundingRadiusMeters = static_cast<double>(rimRadiusMeters) * 2.5;
+            edit.minimumNormalDot = std::cos(edit.outerBoundingRadiusMeters / testEarthRadiusMeters);
+            edit.peakShockFloorTemperatureKelvin = peakShockFloorTemperatureKelvin;
+            edit.ambientFloorTemperatureKelvin = ambientFloorTemperatureKelvin;
+            if (!ledger->craters.append(edit).has_value()) {
+                return std::shared_ptr<surfaceBolides::LiveBolideCraterLedger>{};
+            }
+            return ledger;
+        };
 
     const auto makeFissureLedgerAt = [&](glm::dvec3 centerDirectionUnit, double maximumDepthMeters) {
         auto ledger = std::make_shared<seismicMechanics::LiveSeismicLedger>();
@@ -262,38 +266,150 @@ namespace derivean::engine::test::submergedOverlayParity {
 
     const bool usesTwoDimensionalFallback =
         !shouldUseVolumetricTerrainCollision(polarWalker, &polarCraterRelief, testEarthRadiusMeters, walkFeet);
+    const float preEditPolarIceConcentration = preEditIceSample.oceanSurfaceDecomposition.seaIceConcentrationFraction;
     const bool polarSeaIcePunchThroughValid =
         usesTwoDimensionalFallback && punchedCraterSample.oceanSurfaceDecomposition.hasWater &&
         punchedCraterSample.oceanSurfaceDecomposition.seaIceBlendWeight == 0.0f &&
-        punchedCraterSample.oceanSurfaceDecomposition.seaIceConcentrationFraction == 0.0f &&
+        punchedCraterSample.oceanSurfaceDecomposition.seaIceFreeboardDeltaMeters == 0.0 &&
+        std::abs(punchedCraterSample.oceanSurfaceDecomposition.seaIceConcentrationFraction -
+                 preEditPolarIceConcentration) < 1.0e-5f &&
+        preEditPolarIceConcentration >= 0.90f &&
         punchedCraterSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters >= 79.0 &&
         std::abs(punchedCraterElevationMeters) < 1.0e-6 && punchedFissureSample.oceanSurfaceDecomposition.hasWater &&
         punchedFissureSample.oceanSurfaceDecomposition.seaIceBlendWeight == 0.0f &&
+        std::abs(punchedFissureSample.oceanSurfaceDecomposition.seaIceConcentrationFraction -
+                 preEditPolarIceConcentration) < 1.0e-5f &&
         std::abs(punchedFissureElevationMeters) < 1.0e-6 && std::abs(tileCenterElevationMeters) < 1.0e-4 &&
         volumetricCraterSupport.has_value() && std::abs(*volumetricCraterSupport) < 1.0e-4 &&
-        !polarRimSample.oceanSurfaceDecomposition.hasWater && polarRimElevationMeters > 0.5 &&
+        polarRimSample.oceanSurfaceDecomposition.hasWater &&
+        polarRimSample.oceanSurfaceDecomposition.seaIceBlendWeight >= 0.50f &&
+        polarRimSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters >= 79.0 &&
+        std::abs(polarRimSample.oceanSurfaceDecomposition.seaIceFreeboardDeltaMeters - polarRimElevationMeters) <
+            1.0e-6 &&
+        polarRimSample.opticalProperties.snowIceCover > 0.5f && polarRimElevationMeters > 0.5 &&
         volumetricRimSupport.has_value() && std::abs(*volumetricRimSupport - polarRimElevationMeters) < 0.05 &&
         !collision.hasActiveVolumetricTerrainCollision() && lastWalkStep.onGround && std::abs(walkFeet.y) < 0.12;
 
-    if (!shallowSubmergedValid || !shoalEmergingRimValid || !polarSeaIcePunchThroughValid) {
+    // 4. Shallow non-punching crater dent, shallow non-punching fissure, and outer ejecta apron on thick polar sea ice
+    //    retain floating ocean+sea-ice state, updated freeboard, and snow/ice optics with exact collision parity.
+    const auto shallowPolarDentLedger = makeCraterLedgerAt(floeCenterDirection, 8.0f, 0.12f, 0.05f, 252.0, 252.0);
+    const auto shallowPolarFissureLedger = makeFissureLedgerAt(floeCenterDirection, 0.16);
+    if (!shallowPolarDentLedger || !shallowPolarFissureLedger) {
+        return false;
+    }
+    const SurfaceRelief shallowPolarDentRelief{
+        .planetaryCells = polarSeaIcePlanet,
+        .liveBolideCraters = shallowPolarDentLedger,
+        .baseRevision = 2U,
+        .revision = 4U,
+    };
+    const SurfaceRelief shallowPolarFissureRelief{
+        .planetaryCells = polarSeaIcePlanet,
+        .liveSeismicEdits = shallowPolarFissureLedger,
+        .baseRevision = 2U,
+        .revision = 5U,
+    };
+    double shallowDentElevationMeters = 0.0;
+    const auto shallowDentSample =
+        sampleSurfaceReliefWithHint(shallowPolarDentRelief, floeCenterDirection, hint, &shallowDentElevationMeters);
+    const double shallowDentTileElevationMeters = detail::sampleSurfaceCollisionCornerElevationMeters(
+        explorer, shallowPolarDentRelief, *polarSeaIcePlanet, testEarthRadiusMeters, centerCollisionCell, true,
+        collisionHint, nullptr, nullptr);
+    double shallowFissureDentElevationMeters = 0.0;
+    const auto shallowFissureDentSample = sampleSurfaceReliefWithHint(shallowPolarFissureRelief, floeCenterDirection,
+                                                                      hint, &shallowFissureDentElevationMeters);
+    const glm::dvec2 polarApronChartMeters{floeChartMeters.x + 11.0, floeChartMeters.y};
+    double polarApronElevationMeters = 0.0;
+    const auto polarApronSample = sampleSurfaceReliefWithHint(
+        polarCraterRelief, directionAtChart(polarApronChartMeters), hint, &polarApronElevationMeters);
+    const bool shallowPolarIceRetentionValid =
+        shallowDentSample.oceanSurfaceDecomposition.hasWater &&
+        shallowDentSample.oceanSurfaceDecomposition.seaIceBlendWeight >= 0.50f && shallowDentElevationMeters > 0.02 &&
+        shallowDentElevationMeters < preEditIceElevationMeters - 0.03 &&
+        std::abs(shallowDentSample.oceanSurfaceDecomposition.seaIceFreeboardDeltaMeters - shallowDentElevationMeters) <
+            1.0e-6 &&
+        shallowDentSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters >= 79.0 &&
+        shallowDentSample.oceanSurfaceDecomposition.seaIceThicknessMeters > 0.1f &&
+        shallowDentSample.opticalProperties.snowIceCover > 0.5f &&
+        std::abs(shallowDentTileElevationMeters - shallowDentElevationMeters) < 1.0e-4 &&
+        shallowFissureDentSample.oceanSurfaceDecomposition.hasWater &&
+        shallowFissureDentSample.oceanSurfaceDecomposition.seaIceBlendWeight >= 0.50f &&
+        shallowFissureDentElevationMeters > 0.02 && shallowFissureDentSample.opticalProperties.snowIceCover > 0.5f &&
+        polarApronSample.oceanSurfaceDecomposition.hasWater &&
+        polarApronSample.oceanSurfaceDecomposition.seaIceBlendWeight >= 0.50f &&
+        polarApronSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters >= 79.0 &&
+        polarApronSample.opticalProperties.snowIceCover > 0.5f;
+
+    // 5. SWE coastal wave run-up onto dry beach (solidBed=+0.20 m, waterRef=0.0 m, waveDisp=+0.50 m, depth=0.30 m):
+    //    preEditTrueBedElevationMeters must compare against liquidWaterElevationMeters (+0.50 m), not waterRef (0.0 m),
+    //    so bowl excavation preserves the exact +0.20 m bed and a +0.50 m rim emerges dry above the +0.50 m run-up.
+    const auto runupCraterLedger = makeCraterLedgerAt(explorer.up, 8.0f, 1.0f, 0.6f, 286.0, 286.0);
+    if (!runupCraterLedger) {
+        return false;
+    }
+    const SurfaceRelief runupCraterRelief{.liveBolideCraters = runupCraterLedger, .baseRevision = 3U, .revision = 1U};
+    const auto makeRunupBeachSample = [&]() noexcept {
+        SurfaceMaterialSample sample{};
+        sample.surfaceTemperatureKelvin = 286.0f;
+        sample.matteAlbedoRgb = {0.06f, 0.12f, 0.16f};
+        sample.oceanSurfaceDecomposition = OceanAndSeaIceSurfaceDecomposition{
+            .solidBedElevationMeters = 0.20,
+            .effectiveWaterDepthMeters = 0.30,
+            .planetaryWaterDepthMeters = 0.0,
+            .waterSurfaceReferenceElevationMeters = 0.0,
+            .liquidWaveDisplacementMeters = 0.50,
+            .seabedWetnessFraction = 1.0f,
+            .dryBedAlbedoRgb = {0.28f, 0.25f, 0.20f},
+            .hasWater = true,
+            .hasNearbyWaterSurface = true,
+        };
+        return sample;
+    };
+    SurfaceMaterialSample runupBowlSample = makeRunupBeachSample();
+    double runupBowlElevationMeters = 0.50;
+    const bool runupBowlApplied = applyLiveSurfaceEditLedgersToSample(runupCraterRelief, explorer.up, false,
+                                                                      runupBowlSample, runupBowlElevationMeters);
+    SurfaceMaterialSample runupRimSample = makeRunupBeachSample();
+    double runupRimElevationMeters = 0.50;
+    const bool runupRimApplied = applyLiveSurfaceEditLedgersToSample(runupCraterRelief, directionAtChart({8.0, 0.0}),
+                                                                     false, runupRimSample, runupRimElevationMeters);
+    const bool coastalRunupWaveValid =
+        runupBowlApplied && runupBowlSample.oceanSurfaceDecomposition.hasWater &&
+        std::abs(runupBowlElevationMeters - 0.50) < 1.0e-6 &&
+        runupBowlSample.oceanSurfaceDecomposition.solidBedElevationMeters > -0.95 &&
+        runupBowlSample.oceanSurfaceDecomposition.solidBedElevationMeters < -0.55 &&
+        std::abs(runupBowlSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters -
+                 (0.50 - runupBowlSample.oceanSurfaceDecomposition.solidBedElevationMeters)) < 1.0e-6 &&
+        runupRimApplied && !runupRimSample.oceanSurfaceDecomposition.hasWater && runupRimElevationMeters > 0.55;
+
+    if (!shallowSubmergedValid || !shoalEmergingRimValid || !polarSeaIcePunchThroughValid ||
+        !shallowPolarIceRetentionValid || !coastalRunupWaveValid) {
         std::fprintf(stderr,
-                     "[FAIL] SubmergedLiveOverlayParity: shallow=%d shoalRim=%d polarSeaIce=%d "
-                     "(craterWater=%d craterElev=%.3f craterDepth=%.2f fissureWater=%d rimWater=%d rimElev=%.3f "
-                     "polarWater=%d polarIce=%.2f polarElev=%.3f tileElev=%.3f walkY=%.3f)\n",
+                     "[FAIL] SubmergedLiveOverlayParity: shallow=%d shoalRim=%d polarSeaIce=%d shallowDent=%d "
+                     "runupWave=%d (craterWater=%d craterElev=%.3f craterDepth=%.2f fissureWater=%d rimWater=%d "
+                     "rimElev=%.3f polarWater=%d polarIce=%.2f polarConc=%.2f polarElev=%.3f tileElev=%.3f "
+                     "walkY=%.3f dentElev=%.3f dentIce=%.2f dentSnow=%.2f runupBowlBed=%.3f runupRimElev=%.3f)\n",
                      shallowSubmergedValid ? 1 : 0, shoalEmergingRimValid ? 1 : 0, polarSeaIcePunchThroughValid ? 1 : 0,
+                     shallowPolarIceRetentionValid ? 1 : 0, coastalRunupWaveValid ? 1 : 0,
                      craterSample.oceanSurfaceDecomposition.hasWater ? 1 : 0, craterElevationMeters,
                      craterSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters,
                      fissureSample.oceanSurfaceDecomposition.hasWater ? 1 : 0,
                      shoalRimSample.oceanSurfaceDecomposition.hasWater ? 1 : 0, shoalRimElevationMeters,
                      punchedCraterSample.oceanSurfaceDecomposition.hasWater ? 1 : 0,
-                     punchedCraterSample.oceanSurfaceDecomposition.seaIceBlendWeight, punchedCraterElevationMeters,
-                     tileCenterElevationMeters, walkFeet.y);
+                     punchedCraterSample.oceanSurfaceDecomposition.seaIceBlendWeight,
+                     punchedCraterSample.oceanSurfaceDecomposition.seaIceConcentrationFraction,
+                     punchedCraterElevationMeters, tileCenterElevationMeters, walkFeet.y, shallowDentElevationMeters,
+                     shallowDentSample.oceanSurfaceDecomposition.seaIceBlendWeight,
+                     shallowDentSample.opticalProperties.snowIceCover,
+                     runupBowlSample.oceanSurfaceDecomposition.solidBedElevationMeters, runupRimElevationMeters);
         return false;
     }
     std::printf("[submerged-overlay-parity] PASS shallowDepth=%.2f m shoalRim=%.2f m polarPunchElev=%.3f m "
-                "tileElev=%.3f m joltWalkY=%.3f m\n",
+                "polarConc=%.2f dentElev=%.3f m dentSnow=%.2f runupBed=%.3f m runupRim=%.3f m joltWalkY=%.3f m\n",
                 craterSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters, shoalRimElevationMeters,
-                punchedCraterElevationMeters, tileCenterElevationMeters, walkFeet.y);
+                punchedCraterElevationMeters, punchedCraterSample.oceanSurfaceDecomposition.seaIceConcentrationFraction,
+                shallowDentElevationMeters, shallowDentSample.opticalProperties.snowIceCover,
+                runupBowlSample.oceanSurfaceDecomposition.solidBedElevationMeters, runupRimElevationMeters, walkFeet.y);
     return true;
 }
 
