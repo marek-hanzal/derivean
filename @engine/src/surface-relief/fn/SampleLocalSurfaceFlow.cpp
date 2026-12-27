@@ -49,7 +49,9 @@ bool sampleLocalSurfaceFlowOverlay(
     double* flowOverlayBlendWeightOut, glm::vec3* flowOverlayPatchAlbedoOut, float* blendedMobileDepthMetersOut,
     float* blendedWaveExposureFractionOut, float* blendedBreakingFoamFractionOut,
     float* blendedSurfaceVelocityEastMetersPerSecondOut, float* blendedSurfaceVelocitySouthMetersPerSecondOut,
-    float* blendedMoltenPlateWeightOut, float* blendedMoltenBulkTemperatureKelvinOut) noexcept {
+    float* blendedMoltenPlateWeightOut, float* blendedMoltenBulkTemperatureKelvinOut,
+    float* blendedMagmaLiquidMassFractionOut, bool* hasAuthoritativeMagmaLiquidFractionOut,
+    double* patchOverlayBlendWeightOut) noexcept {
     glm::dvec2 localMeters{};
     if (!projectDirectionOntoLocalFlowPatch(patch, surfaceDirection, localMeters)) {
         return false;
@@ -154,6 +156,16 @@ bool sampleLocalSurfaceFlowOverlay(
             : 0.0f;
     assignOutput(blendedMoltenPlateWeightOut, combinedMoltenWeight);
     assignOutput(blendedMoltenBulkTemperatureKelvinOut, combinedMoltenBulkKelvin);
+    const std::size_t expectedCells = stride * stride;
+    const bool hasAuthoritativeMagmaLiquidFraction =
+        patch.fluidKind == SurfaceFlowFluidKind::Magma && patch.liquidMassFraction.size() >= expectedCells;
+    const float clampedMagmaLiquidFraction =
+        (hasAuthoritativeMagmaLiquidFraction && std::isfinite(blended.liquidMassFraction))
+            ? std::clamp(blended.liquidMassFraction, 0.0f, 1.0f)
+            : 0.0f;
+    assignOutput(blendedMagmaLiquidMassFractionOut, clampedMagmaLiquidFraction);
+    assignOutput(hasAuthoritativeMagmaLiquidFractionOut, hasAuthoritativeMagmaLiquidFraction);
+    assignOutput(patchOverlayBlendWeightOut, blendWeight);
     return true;
 }
 

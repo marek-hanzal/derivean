@@ -92,10 +92,13 @@ inline void applyDryAboveWaterlineCapillarySwashToSurface(const OceanAndSeaIceSu
     }
     double blendedElevation = elevationMetersInOut;
     double flowBlendWeight = 0.0;
+    double patchOverlayBlendWeight = 0.0;
     double dynamicWaterDepthMeters = 0.0;
     double appliedFreeboardMeters = 0.0;
     double appliedDraftMeters = 0.0;
     float blendedTemperature = sampleInOut.surfaceTemperatureKelvin;
+    float blendedMagmaLiquidMassFraction = 0.0f;
+    bool hasAuthoritativeMagmaLiquidFraction = false;
     float breakingFoamFraction = 0.0f;
     float effectiveSeaIceBlend = 0.0f;
     glm::vec3 blendedAlbedo = sampleInOut.matteAlbedoRgb;
@@ -105,7 +108,8 @@ inline void applyDryAboveWaterlineCapillarySwashToSurface(const OceanAndSeaIceSu
             sampleInOut.surfaceTemperatureKelvin, sampleInOut.matteAlbedoRgb, blendedElevation, blendedTemperature,
             blendedAlbedo, filterWidthMeters, photometricAreaAverageOnly, &flowBlendWeight, &flowPatchAlbedo,
             &breakingFoamFraction, &effectiveSeaIceBlend, &dynamicWaterDepthMeters, &appliedFreeboardMeters,
-            &appliedDraftMeters, moltenPlateWeightOut, moltenBulkTemperatureKelvinOut)) {
+            &appliedDraftMeters, moltenPlateWeightOut, moltenBulkTemperatureKelvinOut, &blendedMagmaLiquidMassFraction,
+            &hasAuthoritativeMagmaLiquidFraction, &patchOverlayBlendWeight)) {
         return false;
     }
 
@@ -142,6 +146,17 @@ inline void applyDryAboveWaterlineCapillarySwashToSurface(const OceanAndSeaIceSu
     sampleInOut.surfaceTemperatureKelvin = blendedTemperature;
     sampleInOut.matteAlbedoRgb = blendedAlbedo;
     if (!isWaterFlow) {
+        if (hasAuthoritativeMagmaLiquidFraction) {
+            const double baseLiquidFraction =
+                std::isfinite(sampleInOut.liquidMassFraction)
+                    ? std::clamp(static_cast<double>(sampleInOut.liquidMassFraction), 0.0, 1.0)
+                    : 0.0;
+            const double clampedPatchWeight = std::clamp(patchOverlayBlendWeight, 0.0, 1.0);
+            const double mergedLiquidFraction =
+                baseLiquidFraction +
+                clampedPatchWeight * (static_cast<double>(blendedMagmaLiquidMassFraction) - baseLiquidFraction);
+            sampleInOut.liquidMassFraction = static_cast<float>(std::clamp(mergedLiquidFraction, 0.0, 1.0));
+        }
         opticalProperties = applyVolcanicOverlaySurfaceOpticalProperties(
             opticalProperties, static_cast<float>(flowBlendWeight), blendedTemperature);
         opticalProperties.snowIceCover = 0.0f;

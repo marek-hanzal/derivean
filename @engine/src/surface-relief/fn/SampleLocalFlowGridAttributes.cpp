@@ -46,6 +46,7 @@ BlendedShorelineOverlayAttributes sampleLocalFlowGridAttributes(const LocalSurfa
         return BlendedShorelineOverlayAttributes{
             .temperatureKelvin = temperature,
             .bulkTemperatureKelvin = temperature,
+            .liquidMassFraction = interpolateUnitField(patch.liquidMassFraction, 0.0f),
             .waveExposureFraction = blendedWaveExposureFraction,
             .shallowWaterBreakingFoamFraction = blendedBreakingFoamFraction,
             .surfaceVelocityEastMetersPerSecond =

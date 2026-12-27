@@ -139,7 +139,9 @@ inline void applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
     glm::vec3* flowOverlayPatchAlbedoOut = nullptr, float* breakingFractionOut = nullptr,
     float* effectiveSeaIceBlendOut = nullptr, double* dynamicWaterDepthMetersOut = nullptr,
     double* appliedFreeboardMetersOut = nullptr, double* appliedDraftMetersOut = nullptr,
-    float* moltenPlateWeightOut = nullptr, float* moltenBulkTemperatureKelvinOut = nullptr) noexcept {
+    float* moltenPlateWeightOut = nullptr, float* moltenBulkTemperatureKelvinOut = nullptr,
+    float* blendedMagmaLiquidMassFractionOut = nullptr, bool* hasAuthoritativeMagmaLiquidFractionOut = nullptr,
+    double* patchOverlayBlendWeightOut = nullptr) noexcept {
     const bool hasFloatingSeaIce =
         localFlow.fluidKind == SurfaceFlowFluidKind::Water && hasFloatingSeaIceDecomposition(seaIce);
     const bool hasDryCoastalReferenceWaterSurface = localFlow.fluidKind == SurfaceFlowFluidKind::Water &&
@@ -161,7 +163,8 @@ inline void applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
             localFlow, surfaceDirection, baseLiquidElevationMeters, baseTemperatureKelvin, baseLiquidAlbedoRgb,
             outElevationMeters, outTemperatureKelvin, outAlbedoRgb, filterWidthMeters, photometricAreaAverageOnly,
             &localBlendWeight, flowOverlayPatchAlbedoOut, &patchMobileDepthMeters, &patchWaveExposureFraction,
-            &patchBreakingFoamFraction, nullptr, nullptr, moltenPlateWeightOut, moltenBulkTemperatureKelvinOut)) {
+            &patchBreakingFoamFraction, nullptr, nullptr, moltenPlateWeightOut, moltenBulkTemperatureKelvinOut,
+            blendedMagmaLiquidMassFractionOut, hasAuthoritativeMagmaLiquidFractionOut, patchOverlayBlendWeightOut)) {
         return false;
     }
     if (localFlow.fluidKind == SurfaceFlowFluidKind::Water && !(patchMobileDepthMeters > 0.0f) && !seaIce.hasWater) {

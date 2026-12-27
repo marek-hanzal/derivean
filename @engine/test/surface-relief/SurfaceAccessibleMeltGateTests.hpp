@@ -1,6 +1,6 @@
 // Cohesive regression suite verifying surface-accessible melt gates across cool thick-lid continental anatexis,
-// thin fresh rift lids, and hot magma oceans across relief, optics, coastal/aeolian, seismic, POI, and HUD ground
-// readings (410 lines).
+// thin fresh rift lids, hot magma oceans, and live SWE lava/water overlays across relief, optics, coastal/aeolian,
+// seismic, POI, and HUD ground readings (526 lines).
 #pragma once
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <glm/geometric.hpp>
@@ -175,6 +176,114 @@ namespace detail {
                      "(coolOptics=%d hotOptics=%d coolCoastal=%.4f solidCoastal=%.4f hotCoastal=%.4f)\n",
                      coolOptics.applied ? 1 : 0, hotOptics.applied ? 1 : 0, coolCoastal.elevationDeltaMeters,
                      solidCoastal.elevationDeltaMeters, hotCoastal.elevationDeltaMeters);
+        return false;
+    }
+    return true;
+}
+
+[[nodiscard]] inline bool verifyLocalSurfaceFlowOverlayMeltPropagation(
+    const std::shared_ptr<const surfaceExplorer::SurfaceRelief>& coolRelief,
+    const std::shared_ptr<const surfaceExplorer::SurfaceRelief>& magmaRelief, const glm::dvec3& centerDirectionUnit,
+    const glm::dvec3& eastTangentUnit, double planetRadiusMeters) {
+    const glm::dvec3 normalizedEast = glm::normalize(eastTangentUnit);
+    const glm::dvec3 southTangentUnit = glm::normalize(glm::cross(centerDirectionUnit, normalizedEast));
+    constexpr std::uint32_t gridSideCells = 16U;
+    constexpr std::size_t cellCount = static_cast<std::size_t>(gridSideCells) * gridSideCells;
+    constexpr double cellSpacingMeters = 4.0;
+    constexpr double halfExtentMeters = 32.0;
+    constexpr double edgeBlendMarginMeters = 8.0;
+
+    const auto makeFlowPatch = [&](surfaceExplorer::SurfaceFlowFluidKind fluidKind, double baseElevationMeters,
+                                   bool populateLiquidFraction) {
+        auto snapshot = std::make_shared<surfaceExplorer::LocalSurfaceFlowSnapshot>();
+        snapshot->centerDirectionUnit = centerDirectionUnit;
+        snapshot->eastAxisUnit = normalizedEast;
+        snapshot->southAxisUnit = southTangentUnit;
+        snapshot->planetRadiusMeters = planetRadiusMeters;
+        snapshot->minimumNormalDot = 0.999;
+        snapshot->gridSideCells = gridSideCells;
+        snapshot->cellSpacingMeters = cellSpacingMeters;
+        snapshot->halfExtentMeters = halfExtentMeters;
+        snapshot->edgeBlendMarginMeters = edgeBlendMarginMeters;
+        snapshot->fluidKind = fluidKind;
+        snapshot->hasActiveMobileFlow = true;
+        snapshot->surfaceElevationMeters.assign(cellCount, baseElevationMeters);
+        snapshot->temperatureKelvin.assign(cellCount, 280.0f);
+        snapshot->bulkTemperatureKelvin.assign(cellCount, 280.0f);
+        snapshot->mobileDepthMeters.assign(cellCount, 0.0f);
+        snapshot->matteAlbedoRgb.assign(cellCount, glm::vec3{0.08f, 0.08f, 0.08f});
+        if (populateLiquidFraction) {
+            snapshot->liquidMassFraction.assign(cellCount, 0.0f);
+        }
+        return snapshot;
+    };
+    const auto directionAtEastOffset = [&](double eastMeters) noexcept {
+        return glm::normalize(centerDirectionUnit + normalizedEast * (eastMeters / planetRadiusMeters));
+    };
+    const auto sampleMeltAtEastOffset = [&](const std::shared_ptr<const surfaceExplorer::SurfaceRelief>& relief,
+                                            double eastMeters) noexcept {
+        const auto explorer = surfaceExplorer::placeSurfaceExplorer(directionAtEastOffset(eastMeters));
+        return surfaceSession::sampleSurfaceExplorerGroundReadings(relief.get(), explorer, planetRadiusMeters)
+            .surfaceLiquidMassFraction;
+    };
+
+    // (a) Active SWE lava flow on cool dry crust (wet east half at 1450 K / 0.85 melt, dry west half at 280 K / 0.0).
+    const double coolBaseElevation =
+        surfaceExplorer::sampleSurfaceReliefElevationMeters(*coolRelief, centerDirectionUnit, planetRadiusMeters);
+    auto activeMagmaPatch = makeFlowPatch(surfaceExplorer::SurfaceFlowFluidKind::Magma, coolBaseElevation, true);
+    for (std::uint32_t row = 0U; row < gridSideCells; ++row) {
+        for (std::uint32_t column = gridSideCells / 2U; column < gridSideCells; ++column) {
+            const std::size_t cellIndex = static_cast<std::size_t>(row) * gridSideCells + column;
+            activeMagmaPatch->surfaceElevationMeters[cellIndex] = coolBaseElevation + 1.5;
+            activeMagmaPatch->temperatureKelvin[cellIndex] = 1'450.0f;
+            activeMagmaPatch->bulkTemperatureKelvin[cellIndex] = 1'450.0f;
+            activeMagmaPatch->mobileDepthMeters[cellIndex] = 1.5f;
+            activeMagmaPatch->liquidMassFraction[cellIndex] = 0.85f;
+        }
+    }
+    const auto coolWithActiveLava = surfaceExplorer::attachLocalSurfaceFlowSnapshot(coolRelief, activeMagmaPatch);
+    const double wetLavaMelt = sampleMeltAtEastOffset(coolWithActiveLava, 12.0);
+    const double marginLavaMelt = sampleMeltAtEastOffset(coolWithActiveLava, 28.0);
+    const double dryAdjacentMelt = sampleMeltAtEastOffset(coolWithActiveLava, -12.0);
+
+    // Omitting liquidMassFraction on a Magma patch must never leak the internal 1.0f fallback onto cool solid crust.
+    auto missingLiquidMagmaPatch =
+        makeFlowPatch(surfaceExplorer::SurfaceFlowFluidKind::Magma, coolBaseElevation, false);
+    const auto coolWithMissingLiquid =
+        surfaceExplorer::attachLocalSurfaceFlowSnapshot(coolRelief, missingLiquidMagmaPatch);
+    const double missingLiquidFallbackMelt = sampleMeltAtEastOffset(coolWithMissingLiquid, 12.0);
+
+    // (b) Solidified SWE magma crust (liquidMassFraction == 0.0f) over a molten planetary column (0.80 melt) must
+    //     report 0.0 in the solidified interior and smoothly taper back toward 0.80 across edgeBlendMarginMeters.
+    const double magmaBaseElevation =
+        surfaceExplorer::sampleSurfaceReliefElevationMeters(*magmaRelief, centerDirectionUnit, planetRadiusMeters);
+    auto solidifiedMagmaPatch = makeFlowPatch(surfaceExplorer::SurfaceFlowFluidKind::Magma, magmaBaseElevation, true);
+    std::fill(solidifiedMagmaPatch->temperatureKelvin.begin(), solidifiedMagmaPatch->temperatureKelvin.end(), 600.0f);
+    std::fill(solidifiedMagmaPatch->bulkTemperatureKelvin.begin(), solidifiedMagmaPatch->bulkTemperatureKelvin.end(),
+              600.0f);
+    const auto magmaWithSolidifiedCrust =
+        surfaceExplorer::attachLocalSurfaceFlowSnapshot(magmaRelief, solidifiedMagmaPatch);
+    const double solidifiedInteriorMelt = sampleMeltAtEastOffset(magmaWithSolidifiedCrust, 0.0);
+    const double solidifiedMarginMelt = sampleMeltAtEastOffset(magmaWithSolidifiedCrust, 28.0);
+
+    // (c) Active SWE Water patch (liquidMassFraction == 1.0f water flag) must never leak into silicate melt.
+    auto activeWaterPatch = makeFlowPatch(surfaceExplorer::SurfaceFlowFluidKind::Water, coolBaseElevation + 4.0, true);
+    std::fill(activeWaterPatch->temperatureKelvin.begin(), activeWaterPatch->temperatureKelvin.end(), 285.0f);
+    std::fill(activeWaterPatch->mobileDepthMeters.begin(), activeWaterPatch->mobileDepthMeters.end(), 4.0f);
+    std::fill(activeWaterPatch->liquidMassFraction.begin(), activeWaterPatch->liquidMassFraction.end(), 1.0f);
+    activeWaterPatch->initialWaterMask.assign(cellCount, 1U);
+    const auto coolWithActiveWater = surfaceExplorer::attachLocalSurfaceFlowSnapshot(coolRelief, activeWaterPatch);
+    const double activeWaterSilicateMelt = sampleMeltAtEastOffset(coolWithActiveWater, 0.0);
+
+    if (std::abs(wetLavaMelt - 0.85) > 1.0e-3 || !(marginLavaMelt > 0.05 && marginLavaMelt < 0.80) ||
+        dryAdjacentMelt != 0.0 || missingLiquidFallbackMelt != 0.0 || solidifiedInteriorMelt != 0.0 ||
+        !(solidifiedMarginMelt > 0.05 && solidifiedMarginMelt < 0.75) || activeWaterSilicateMelt != 0.0) {
+        std::fprintf(stderr,
+                     "[FAIL] SurfaceAccessibleMeltGateTests: SWE overlay melt propagation failed "
+                     "(wetLava=%.4f marginLava=%.4f dryAdjacent=%.4f missing=%.4f solidInterior=%.4f "
+                     "solidMargin=%.4f waterMelt=%.4f)\n",
+                     wetLavaMelt, marginLavaMelt, dryAdjacentMelt, missingLiquidFallbackMelt, solidifiedInteriorMelt,
+                     solidifiedMarginMelt, activeWaterSilicateMelt);
         return false;
     }
     return true;
@@ -401,6 +510,13 @@ namespace detail {
                      "[FAIL] SurfaceAccessibleMeltGateTests: thin fresh rift lid failed to expose surface melt "
                      "(groundMelt=%.3f)\n",
                      thinRiftGround.surfaceLiquidMassFraction);
+        return false;
+    }
+
+    const glm::dvec3 alpineEast{alpineEastTangent.coordinateX, alpineEastTangent.coordinateY,
+                                alpineEastTangent.coordinateZ};
+    if (!detail::verifyLocalSurfaceFlowOverlayMeltPropagation(coolRelief, magmaRelief, alpineDirection, alpineEast,
+                                                              radiusMeters)) {
         return false;
     }
 
