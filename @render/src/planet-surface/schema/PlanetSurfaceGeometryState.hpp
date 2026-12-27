@@ -14,7 +14,7 @@ struct PlanetSurfaceGeometryState {
     std::vector<glm::vec4> staticChunks;
     std::vector<glm::vec4> dynamicCandidates;
     std::vector<glm::vec4> staticFallbackChunks;
-    std::size_t pureStaticChunkCount = 0U;
+    std::vector<glm::vec4> volumetricCandidateChunks;
     std::vector<const CachedSurfaceChunkGeometry*> resolvedStaticEntries;
     std::vector<const CachedSurfaceChunkGeometry*> resolvedDynamicStaticOpaqueEntries;
     std::vector<const CachedSurfaceChunkGeometry*> resolvedDynamicEntries;

@@ -83,6 +83,16 @@ VolumetricTerrainColumnContext interpolateVolumetricTerrainColumn(const Volumetr
 
     VolumetricTerrainColumnContext output = dominant;
     output.chartPositionMeters = chartPositionMeters;
+    output.planetFixedSurfaceMeters =
+        stencil.weight00 * corner00.planetFixedSurfaceMeters + stencil.weight10 * corner10.planetFixedSurfaceMeters +
+        stencil.weight01 * corner01.planetFixedSurfaceMeters + stencil.weight11 * corner11.planetFixedSurfaceMeters;
+    const glm::dvec3 blendedDirection =
+        stencil.weight00 * corner00.surfaceDirectionUnit + stencil.weight10 * corner10.surfaceDirectionUnit +
+        stencil.weight01 * corner01.surfaceDirectionUnit + stencil.weight11 * corner11.surfaceDirectionUnit;
+    const double directionLength = glm::length(blendedDirection);
+    if (directionLength > 1.0e-12) {
+        output.surfaceDirectionUnit = blendedDirection / directionLength;
+    }
     output.solidBedElevationMeters = stencil.blend(corner00.solidBedElevationMeters, corner10.solidBedElevationMeters,
                                                    corner01.solidBedElevationMeters, corner11.solidBedElevationMeters);
     output.macroGradientEast =
@@ -160,6 +170,8 @@ VolumetricTerrainColumnContext interpolateVolumetricTerrainColumn(const Volumetr
                       corner01.glacialBlueIceThicknessMeters, corner11.glacialBlueIceThicknessMeters);
     output.beddingDipRadians = stencil.blend(corner00.beddingDipRadians, corner10.beddingDipRadians,
                                              corner01.beddingDipRadians, corner11.beddingDipRadians);
+    output.beddingDipOffsetMeters = stencil.blend(corner00.beddingDipOffsetMeters, corner10.beddingDipOffsetMeters,
+                                                  corner01.beddingDipOffsetMeters, corner11.beddingDipOffsetMeters);
     output.brittleDamage =
         stencil.blend(corner00.brittleDamage, corner10.brittleDamage, corner01.brittleDamage, corner11.brittleDamage);
     output.rockResistanceScale = stencil.blend(corner00.rockResistanceScale, corner10.rockResistanceScale,
@@ -168,17 +180,7 @@ VolumetricTerrainColumnContext interpolateVolumetricTerrainColumn(const Volumetr
                                                   corner01.tectonicFoldWarpMeters, corner11.tectonicFoldWarpMeters);
     output.moltenSuppressionWeight = stencil.blend(corner00.moltenSuppressionWeight, corner10.moltenSuppressionWeight,
                                                    corner01.moltenSuppressionWeight, corner11.moltenSuppressionWeight);
-    output.horizonTaperWeight =
-        detail::computeVolumetricHorizonTaperWeight(chartPositionMeters, columnGrid.observerChartMeters);
-    const glm::dvec2 blendedStrike{
-        stencil.blend(corner00.strikeEast, corner10.strikeEast, corner01.strikeEast, corner11.strikeEast),
-        stencil.blend(corner00.strikeSouth, corner10.strikeSouth, corner01.strikeSouth, corner11.strikeSouth),
-    };
-    const double strikeLength = glm::length(blendedStrike);
-    if (strikeLength > 1.0e-8) {
-        output.strikeEast = blendedStrike.x / strikeLength;
-        output.strikeSouth = blendedStrike.y / strikeLength;
-    }
+    output.sculptingLodWeight = columnGrid.sculptingLodWeight;
     return output;
 }
 

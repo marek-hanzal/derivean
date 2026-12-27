@@ -105,7 +105,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         return false;
     }
     bool staticTransitionsUpdated = false, dynamicChanged = false;
-    preparePlanetSurfaceGeometry(chunkCache_, geometryState_, explorer, radiusMeters, relief,
+    preparePlanetSurfaceGeometry(chunkCache_, geometryState_, explorer, stream, radiusMeters, relief,
                                  preparedFrame.displayTimeSeconds, options.allowProgressiveChunkStreaming,
                                  options.waterRenderingVisible, workQueue_.get(), staticTransitionsUpdated,
                                  dynamicChanged);
@@ -113,30 +113,30 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     const auto gpuEncodeStarted = std::chrono::steady_clock::now();
     lastUploadedGeometryBytes_ = 0U;
     bool staticUploadRequired = false, dynamicUploadRequired = false;
-    const PlanetSurfaceUploadInputs uploadInputs{
-        device_,
-        commands,
-        {geometryState_.staticChunks.data(), geometryState_.pureStaticChunkCount},
-        geometryState_.resolvedStaticEntries,
-        geometryState_.resolvedDynamicEntries,
-        staticTransitionsUpdated,
-        dynamicChanged,
-        chunkCache_.cacheEpoch(),
-        currentLandingGeneration_,
-        options.allowProgressiveChunkStreaming,
-        &uploadState_,
-        &staticBuffer_,
-        &dynamicBuffer_,
-        &volumetricTerrainRenderer_,
-        &dynamicVoxelRenderer_,
-        &volumetricPlumeRenderer_,
-        &explorer,
-        &preparedFrame.explorerView,
-        relief,
-        &preparedFrame.surfaceUniforms,
-        workQueue_.get(),
-        radiusMeters,
-        &options};
+    const PlanetSurfaceUploadInputs uploadInputs{device_,
+                                                 commands,
+                                                 geometryState_.volumetricCandidateChunks,
+                                                 chunkCache_.lastStaticFallbackAncestors(),
+                                                 geometryState_.resolvedStaticEntries,
+                                                 geometryState_.resolvedDynamicEntries,
+                                                 staticTransitionsUpdated,
+                                                 dynamicChanged,
+                                                 chunkCache_.cacheEpoch(),
+                                                 currentLandingGeneration_,
+                                                 options.allowProgressiveChunkStreaming,
+                                                 &uploadState_,
+                                                 &staticBuffer_,
+                                                 &dynamicBuffer_,
+                                                 &volumetricTerrainRenderer_,
+                                                 &dynamicVoxelRenderer_,
+                                                 &volumetricPlumeRenderer_,
+                                                 &explorer,
+                                                 &preparedFrame.explorerView,
+                                                 relief,
+                                                 &preparedFrame.surfaceUniforms,
+                                                 workQueue_.get(),
+                                                 radiusMeters,
+                                                 &options};
     if (!uploadPlanetSurfaceFrameResources(uploadInputs, staticUploadRequired, dynamicUploadRequired,
                                            lastUploadedGeometryBytes_)) {
         finishSubmission(false);

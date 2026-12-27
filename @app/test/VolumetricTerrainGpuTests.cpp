@@ -1,12 +1,11 @@
 #include "GpuContractTests.hpp"
 #include "VolumetricTerrainTestHelpers.hpp"
+#include "VolumetricTerrainWarmPanCheck.hpp"
 
 #include "world/fn/ComputeAtmosphericOpticalUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
-#include <chrono>
-#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -34,27 +33,9 @@ constexpr std::uint32_t volumetricTestHeightPixels = 720U;
         static_cast<float>(volumetricTestWidthPixels) / static_cast<float>(volumetricTestHeightPixels);
 
     const auto drawOneFrame = [&](double* frameMillisecondsOut = nullptr) -> bool {
-        SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-        if (commands == nullptr) {
-            return false;
-        }
-        const auto started = std::chrono::steady_clock::now();
-        const bool encoded =
-            renderer.draw(commands, target.colorTexture(), target.depthTexture(), skyTextures, explorer, stream,
-                          planetRadiusMeters, aspectRatio, skyLayout, &relief, options);
-        if (!encoded) {
-            SDL_CancelGPUCommandBuffer(commands);
-            renderer.finishSubmission(false);
-            return false;
-        }
-        bool submitted = false;
-        const bool completed = target.submitAndWait(commands, nullptr, &submitted);
-        renderer.finishSubmission(submitted);
-        if (frameMillisecondsOut != nullptr) {
-            *frameMillisecondsOut =
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-        }
-        return completed;
+        return drawSingleVolumetricFrame(graphicsDevice, target, renderer, skyTextures, explorer, stream,
+                                         planetRadiusMeters, aspectRatio, skyLayout, relief, options,
+                                         frameMillisecondsOut);
     };
 
     for (int warmupFrame = 0; warmupFrame < 200; ++warmupFrame) {
@@ -174,6 +155,11 @@ constexpr std::uint32_t volumetricTestHeightPixels = 720U;
                   metrics.totalSteadyUploadedBytes == 0U && metrics.shadowCascadesActive && groundLuminance > 10.0;
         if (benchmarkSite) {
             passed &= (metrics.medianMilliseconds > 0.0 && metrics.medianMilliseconds < 16.6);
+        }
+        if (siteIndex == 0U) {
+            passed &= verifyVolumetricWarmPanZeroUpload(graphicsDevice, target, renderer, skyTextures, explorer,
+                                                        *relief, planetRadiusMeters, volumetricTestWidthPixels,
+                                                        volumetricTestHeightPixels, skyLayout, progressiveOptions);
         }
     }
     return passed;

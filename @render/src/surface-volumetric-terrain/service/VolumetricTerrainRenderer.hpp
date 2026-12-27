@@ -6,6 +6,7 @@
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-chunk-cache/schema/SurfaceChunkBoundsKey.hpp"
+#include "surface-chunk-cache/schema/SurfaceChunkCacheKey.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainRenderConstants.hpp"
@@ -41,7 +42,8 @@ class VolumetricCloudNoiseTextures;
 using CoveredVolumetricStaticChunkSet = std::unordered_set<SurfaceChunkBoundsKey, SurfaceChunkBoundsKeyHash>;
 
 // Owns sparse 16^3 3D volumetric terrain brick streaming, compact 32-byte GPU vertex/index arena uploads, atomic
-// zero-hole Pass-1 heightfield coverage tracking, 3-cascade shadow depth casting, and Early-Z shaded brick draws.
+// zero-hole Pass-1 heightfield coverage tracking, 3-cascade shadow depth casting, reversed-Z CameraDepthPrepass draws
+// feeding half-resolution compute GTAO, and LOADOP_CLEAR + depthWrite + GREATER Pass-1 shaded brick draws.
 class VolumetricTerrainRenderer {
   public:
     VolumetricTerrainRenderer() = default;
@@ -54,6 +56,7 @@ class VolumetricTerrainRenderer {
 
     [[nodiscard]] bool prepareAndUploadFrame(SDL_GPUCommandBuffer* commandBuffer,
                                              std::span<const glm::vec4> candidateStaticChunks,
+                                             std::span<const SurfaceChunkCacheKey> staticFallbackAncestors,
                                              const engine::surfaceExplorer::SurfaceExplorer& explorer,
                                              const engine::surfaceExplorer::SurfaceRelief* relief,
                                              double planetRadiusMeters, const PlanetSurfaceUniforms& surfaceUniforms,
@@ -63,14 +66,16 @@ class VolumetricTerrainRenderer {
     void drawDepthOnly(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                        const PlanetSurfaceUniforms& passUniforms, SurfaceDepthPassMode depthPassMode) const noexcept;
 
-    void drawOpaque(
-        SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-        const PlanetSurfaceUniforms& surfaceUniforms, const AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
-        const CascadeShadowShaderUniforms& cascadeShadowUniforms, const SurfaceLightingClipmap* surfaceClipmap,
-        const VolumetricCloudNoiseTextures* volumetricCloudNoise,
-        const AtmosphereLookupTextures* atmosphereLookupTextures, const SurfaceDetailTextures* surfaceDetailTextures,
-        const CascadeShadowRenderer* cascadeShadowRenderer, const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
-        bool useLinearHdrPipeline, bool depthPrepassExecuted) const noexcept;
+    void drawOpaque(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
+                    const PlanetSurfaceUniforms& surfaceUniforms,
+                    const AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
+                    const CascadeShadowShaderUniforms& cascadeShadowUniforms,
+                    const SurfaceLightingClipmap* surfaceClipmap,
+                    const VolumetricCloudNoiseTextures* volumetricCloudNoise,
+                    const AtmosphereLookupTextures* atmosphereLookupTextures,
+                    const SurfaceDetailTextures* surfaceDetailTextures,
+                    const CascadeShadowRenderer* cascadeShadowRenderer,
+                    const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion, bool useLinearHdrPipeline) const noexcept;
 
     void finishSubmission(bool wasSubmitted) noexcept;
 
@@ -80,6 +85,10 @@ class VolumetricTerrainRenderer {
 
     [[nodiscard]] bool hasDrawableBricks() const noexcept {
         return !activeCameraDrawableBricks_.empty();
+    }
+
+    [[nodiscard]] bool hasShadowCastingBricks() const noexcept {
+        return !activeCoveredBrickSlots_.empty();
     }
 
     [[nodiscard]] bool hasPendingProgressiveBricks() const noexcept {
@@ -127,8 +136,6 @@ class VolumetricTerrainRenderer {
                                   double planetRadiusMeters, std::uint64_t landingGeneration) noexcept;
 
     SDL_GPUDevice* device_ = nullptr;
-    SDL_GPUGraphicsPipeline* hdrEarlyZPipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* sdrEarlyZPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* hdrDepthWritePipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* sdrDepthWritePipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* shadowDepthPipeline_ = nullptr;

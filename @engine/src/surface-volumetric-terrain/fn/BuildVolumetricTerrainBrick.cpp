@@ -2,6 +2,7 @@
 
 #include "dual-contouring/fn/ExtractDualContouringMesh.hpp"
 #include "surface-volumetric-terrain/fn/EvaluateVolumetricTerrainMatter.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricAmbientOcclusion.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricBrickHermiteGrid.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricBrickPostProcess.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
@@ -10,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <glm/geometric.hpp>
 #include <limits>
 
 namespace derivean::engine::surfaceVolumetricTerrain {
@@ -88,10 +90,26 @@ VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const VolumetricTerra
         const detail::PreparedVolumetricColumn& preparedZeroOne = scratchPreparedColumns[upperRowOffset];
         const detail::PreparedVolumetricColumn& preparedOneOne = scratchPreparedColumns[upperRowOffset + 1U];
         detail::PreparedVolumetricColumn prepared = scratchPreparedColumns[nearestSlot];
+        prepared.planetFixedSurfaceMeters = weightZeroZero * preparedZeroZero.planetFixedSurfaceMeters +
+                                            weightOneZero * preparedOneZero.planetFixedSurfaceMeters +
+                                            weightZeroOne * preparedZeroOne.planetFixedSurfaceMeters +
+                                            weightOneOne * preparedOneOne.planetFixedSurfaceMeters;
+        const glm::dvec3 blendedDirection = weightZeroZero * preparedZeroZero.surfaceDirectionUnit +
+                                            weightOneZero * preparedOneZero.surfaceDirectionUnit +
+                                            weightZeroOne * preparedZeroOne.surfaceDirectionUnit +
+                                            weightOneOne * preparedOneOne.surfaceDirectionUnit;
+        const double directionLength = glm::length(blendedDirection);
+        if (directionLength > 1.0e-12) {
+            prepared.surfaceDirectionUnit = blendedDirection / directionLength;
+        }
         prepared.solidBedElevationMeters = weightZeroZero * preparedZeroZero.solidBedElevationMeters +
                                            weightOneZero * preparedOneZero.solidBedElevationMeters +
                                            weightZeroOne * preparedZeroOne.solidBedElevationMeters +
                                            weightOneOne * preparedOneOne.solidBedElevationMeters;
+        prepared.beddingDipOffsetMeters = weightZeroZero * preparedZeroZero.beddingDipOffsetMeters +
+                                          weightOneZero * preparedOneZero.beddingDipOffsetMeters +
+                                          weightZeroOne * preparedZeroOne.beddingDipOffsetMeters +
+                                          weightOneOne * preparedOneOne.beddingDipOffsetMeters;
         prepared.clayCrackCarveFraction = weightZeroZero * preparedZeroZero.clayCrackCarveFraction +
                                           weightOneZero * preparedOneZero.clayCrackCarveFraction +
                                           weightZeroOne * preparedZeroOne.clayCrackCarveFraction +
@@ -130,23 +148,20 @@ VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const VolumetricTerra
         maximumElevation = std::max(maximumElevation, rawVertex.positionMeters.y);
     }
 
-    if (key.coarseEdgesMask != 0U) {
-        detail::projectAndSealCoarseNeighborBoundaries(key, scratchHermiteGrid, brickMesh);
-    }
-
     brickMesh.minimumElevationMeters = std::isfinite(minimumElevation) ? minimumElevation : 0.0f;
     brickMesh.maximumElevationMeters = std::isfinite(maximumElevation) ? maximumElevation : 0.0f;
+    if (key.coarseEdgesMask != 0U) {
+        detail::projectAndSealCoarseNeighborBoundaries(key, scratchHermiteGrid, columnGrid, brickMesh);
+    }
     brickMesh.empty = brickMesh.triangleIndices.empty();
     return brickMesh;
 }
 
 VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const surfaceExplorer::SurfaceExplorer& explorer,
                                                            const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-                                                           double radiusMeters, glm::dvec2 observerChartMeters,
-                                                           const VolumetricTerrainBrickKey& key) {
-    const VolumetricTerrainColumnGrid columnGrid =
-        sampleVolumetricTerrainColumnGrid(explorer, planetary, radiusMeters, key.originEastMeters,
-                                          key.originSouthMeters, key.brickEdgeMeters, observerChartMeters);
+                                                           double radiusMeters, const VolumetricTerrainBrickKey& key) {
+    const VolumetricTerrainColumnGrid columnGrid = sampleVolumetricTerrainColumnGrid(
+        explorer, planetary, radiusMeters, key.originEastMeters, key.originSouthMeters, key.brickEdgeMeters);
     return buildVolumetricTerrainBrickMesh(columnGrid, key);
 }
 

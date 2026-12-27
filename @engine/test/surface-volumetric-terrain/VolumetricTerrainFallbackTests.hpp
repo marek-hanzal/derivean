@@ -2,10 +2,14 @@
 
 #include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
+#include "surface-explorer/fn/SampleVolumetricAimColumn.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-player-collision/fn/RefreshVolumetricTerrainCollisionBody.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
+#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainTestFixtures.hpp"
+#include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -117,7 +121,99 @@ namespace derivean::engine::test::volumetricCollision {
 
     static_cast<void>(collision.move(probeExplorer, &volumetricRelief, testEarthRadiusMeters, probeFeet,
                                      {0.0, 0.0, 0.0}, 0.0, 0.0, false, 9.81, 0.05));
-    return collision.hasActiveVolumetricTerrainCollision();
+    if (!collision.hasActiveVolumetricTerrainCollision()) {
+        return false;
+    }
+
+    // Polar consolidated sea-ice WALK collision parity: 0.0 m extra snow/glacier thickness and 2D patch fallback.
+    auto seaIcePlanetary = buildSyntheticVolumetricPlanet(baseExplorer, SyntheticVolumetricPlanetConfiguration{
+                                                                            .baseElevationMeters = -80.0,
+                                                                            .eastSlopeGradient = 0.0,
+                                                                            .surfaceTemperatureKelvin = 252.0f,
+                                                                            .snowIceFraction = 0.92f,
+                                                                            .glacierFraction = 0.85f,
+                                                                        });
+    const std::size_t cellCount = seaIcePlanetary->grid->totalCellCount;
+    seaIcePlanetary->hasAuthoritativeSurfaceWater = true;
+    seaIcePlanetary->hasAuthoritativeSeaIce = true;
+    seaIcePlanetary->hydrosphere.cellWaterDepthMeters.assign(cellCount, 80.0f);
+    seaIcePlanetary->hydrosphere.cellWaterSurfaceElevationMeters.assign(cellCount, 0.0);
+    seaIcePlanetary->hydrosphere.cellSurfaceIceFraction.assign(cellCount, 0.99f);
+    seaIcePlanetary->hydrosphere.cellSeaIceThicknessMeters.assign(cellCount, 2.4f);
+    refreshPlanetarySurfaceReliefBounds(*seaIcePlanetary);
+    const SurfaceRelief seaIceRelief{.planetaryCells = seaIcePlanetary, .baseRevision = 4U, .revision = 4U};
+
+    std::uint32_t seaIceHint = invalidDelaunayTriangleHint;
+    glm::dvec2 seaIceChartMeters{0.0, 0.0};
+    surfaceVolumetricTerrain::VolumetricTerrainColumnContext seaIceColumn{};
+    for (int probeStep = 0; probeStep < 24; ++probeStep) {
+        seaIceChartMeters = {static_cast<double>(probeStep) * 3.0, 0.0};
+        seaIceColumn = surfaceVolumetricTerrain::sampleVolumetricTerrainColumn(
+            probeExplorer, *seaIcePlanetary, testEarthRadiusMeters, seaIceChartMeters, seaIceHint, 0.25, 1.0);
+        if (seaIceColumn.consolidatedSeaIce) {
+            break;
+        }
+    }
+    if (!seaIceColumn.consolidatedSeaIce || seaIceColumn.snowBlanketThicknessMeters != 0.0 ||
+        seaIceColumn.glacialBlueIceThicknessMeters != 0.0) {
+        std::fprintf(stderr,
+                     "[FAIL] VolumetricCollision: consolidated sea ice stacked extra snow/glacier (ice=%d snow=%.3f "
+                     "glacier=%.3f)\n",
+                     seaIceColumn.consolidatedSeaIce ? 1 : 0, seaIceColumn.snowBlanketThicknessMeters,
+                     seaIceColumn.glacialBlueIceThicknessMeters);
+        return false;
+    }
+    const glm::dvec3 seaIceFeet{seaIceChartMeters.x, seaIceColumn.solidBedElevationMeters + 0.05, seaIceChartMeters.y};
+    if (shouldUseVolumetricTerrainCollision(probeExplorer, &seaIceRelief, testEarthRadiusMeters, seaIceFeet)) {
+        std::fprintf(stderr, "[FAIL] VolumetricCollision: consolidated sea ice did not disable volumetric WALK\n");
+        return false;
+    }
+    static_cast<void>(collision.move(probeExplorer, &seaIceRelief, testEarthRadiusMeters, seaIceFeet, {0.0, 0.0, 0.0},
+                                     0.0, 0.0, false, 9.81, 0.10));
+    if (collision.hasActiveVolumetricTerrainCollision()) {
+        std::fprintf(stderr, "[FAIL] VolumetricCollision: consolidated sea ice retained active volumetric body\n");
+        return false;
+    }
+
+    // FLY -> WALK resume inside solid volumetric rock must gently push the player out into air (sdf > 0.0).
+    const auto cliffPlanetary = buildSyntheticVolumetricPlanet(baseExplorer, SyntheticVolumetricPlanetConfiguration{
+                                                                                 .baseElevationMeters = 120.0,
+                                                                                 .eastSlopeGradient = 1.15,
+                                                                                 .coarseSiliciclasticMeters = 240.0f,
+                                                                                 .fineSiliciclasticMeters = 160.0f,
+                                                                                 .lithificationFraction = 0.90f,
+                                                                                 .brittleDamage = 0.45f,
+                                                                             });
+    const SurfaceRelief cliffRelief{.planetaryCells = cliffPlanetary, .baseRevision = 5U, .revision = 5U};
+    SurfaceExplorer embeddedWalker = baseExplorer;
+    embeddedWalker.flying = false;
+    embeddedWalker.chartMeters = {0.0, 0.0};
+    const double cliffGroundMeters =
+        readSurfaceExplorerGroundElevationMeters(embeddedWalker, testEarthRadiusMeters, &cliffRelief);
+    embeddedWalker.altitudeMeters = -1.75; // Buried 1.75 m inside solid cliff bedrock.
+    collision.deactivateVolumetricTerrainCollision();
+    advanceSurfaceExplorer(collision, embeddedWalker, SurfaceMotion{}, testEarthRadiusMeters, 9.81,
+                           maximumSurfaceAltitudeMeters, 1.0 / 60.0, &cliffRelief);
+    const double escapedFeetMeters =
+        readSurfaceExplorerGroundElevationMeters(embeddedWalker, testEarthRadiusMeters, &cliffRelief) +
+        embeddedWalker.altitudeMeters;
+    std::uint32_t escapeHint = invalidDelaunayTriangleHint;
+    const auto escapedColumn = detail::sampleVolumetricColumnWithSlopeGradient(
+        embeddedWalker, *cliffPlanetary, testEarthRadiusMeters, embeddedWalker.chartMeters, escapeHint);
+    const double escapedFeetSignedDistance = surfaceVolumetricTerrain::evaluateVolumetricTerrainSignedDistanceMeters(
+        escapedColumn, {embeddedWalker.chartMeters.x, escapedFeetMeters, embeddedWalker.chartMeters.y});
+    const double escapedHeadSignedDistance = surfaceVolumetricTerrain::evaluateVolumetricTerrainSignedDistanceMeters(
+        escapedColumn,
+        {embeddedWalker.chartMeters.x, escapedFeetMeters + static_cast<double>(surfacePlayerHeightMeters),
+         embeddedWalker.chartMeters.y});
+    if (!(escapedFeetSignedDistance > 0.0) || !(escapedHeadSignedDistance > 0.0)) {
+        std::fprintf(stderr,
+                     "[FAIL] VolumetricCollision: FLY->WALK inside-solid escape failed (feetSdf=%.3f headSdf=%.3f "
+                     "startGround=%.2f escapedFeet=%.2f)\n",
+                     escapedFeetSignedDistance, escapedHeadSignedDistance, cliffGroundMeters, escapedFeetMeters);
+        return false;
+    }
+    return true;
 }
 
 } // namespace derivean::engine::test::volumetricCollision

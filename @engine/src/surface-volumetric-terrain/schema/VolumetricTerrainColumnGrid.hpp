@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
 #include <limits>
 #include <vector>
 
@@ -22,7 +23,9 @@ struct VolumetricTerrainColumnGrid {
     double anchorSpacingMeters = 1.0;
     std::uint32_t anchorCountPerSide = volumetricColumnAnchorCountPerSide;
     std::uint32_t cornerCountPerSide = volumetricBrickSampledCornersPerSide;
-    glm::dvec2 observerChartMeters{0.0, 0.0};
+    double sculptingLodWeight = 1.0;
+    glm::dvec3 chartEastUnit{1.0, 0.0, 0.0};
+    glm::dvec3 chartSouthUnit{0.0, 0.0, 1.0};
     std::vector<VolumetricTerrainColumnContext> anchorColumns;
     std::vector<VolumetricTerrainColumnContext> cornerColumns;
     double minimumSolidBedElevationMeters = std::numeric_limits<double>::infinity();

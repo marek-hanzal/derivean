@@ -16,6 +16,7 @@ namespace derivean::engine::surfaceVolumetricTerrain {
 struct VolumetricTerrainColumnContext {
     glm::dvec2 chartPositionMeters{0.0, 0.0};
     glm::dvec3 surfaceDirectionUnit{0.0, 1.0, 0.0};
+    glm::dvec3 planetFixedSurfaceMeters{0.0, 0.0, 0.0};
     double solidBedElevationMeters = 0.0;
     double macroGradientEast = 0.0;
     double macroGradientSouth = 0.0;
@@ -34,12 +35,11 @@ struct VolumetricTerrainColumnContext {
     double snowBlanketThicknessMeters = 0.0;
     double glacialBlueIceThicknessMeters = 0.0;
     double beddingDipRadians = 0.0;
-    double strikeEast = 1.0;
-    double strikeSouth = 0.0;
+    double beddingDipOffsetMeters = 0.0;
     double brittleDamage = 0.0;
     double rockResistanceScale = 0.5;
     double tectonicFoldWarpMeters = 0.0;
-    double horizonTaperWeight = 1.0;
+    double sculptingLodWeight = 1.0;
     double moltenSuppressionWeight = 1.0;
     std::uint64_t planetSeed = 0U;
 };

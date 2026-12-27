@@ -40,8 +40,8 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
     sample.mineralogyAlbedoRgb = bedrockAlbedo;
 
     if (column.hasAuthoritativeMoltenSurface || column.moltenSuppressionWeight < 0.5) {
-        sample.primaryMatterClass = volumetricMatterMoltenVolcanicCrust;
-        sample.secondaryMatterClass = volumetricMatterBasaltMafic;
+        sample.primaryMatterClass = volumetricMatterMoltenSilicateCrust;
+        sample.secondaryMatterClass = volumetricMatterMaficCrystalline;
         sample.secondaryMatterBlend = static_cast<float>(std::clamp(column.moltenSuppressionWeight, 0.0, 1.0));
         sample.mineralogyAlbedoRgb = column.matteAlbedoRgb;
         sample.roughness = column.opticalProperties.roughness;
@@ -53,9 +53,10 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
     const double upwardNormal = std::clamp(outwardUnitNormal.y, -1.0, 1.0);
     const bool aboveSnowRepose = upwardNormal >= volumetricSnowReposeMinimumUpwardNormal;
     const double macroPatchVariation = detail::evaluateScaledVolumetricGradientNoise(
-        {pointChartMeters.x, 0.0, pointChartMeters.z}, 28.0, prepared.planetSeed ^ 0x510E527FADE682D1ULL);
-    const double mediumPatchVariation = detail::evaluateScaledVolumetricGradientNoise(
-        {pointChartMeters.x + 11.7, 0.0, pointChartMeters.z - 8.3}, 9.5, prepared.planetSeed ^ 0x9B05688C2B3E6C1FULL);
+        prepared.planetFixedSurfaceMeters, 28.0, prepared.planetSeed ^ 0x510E527FADE682D1ULL);
+    const double mediumPatchVariation =
+        detail::evaluateScaledVolumetricGradientNoise(prepared.planetFixedSurfaceMeters + glm::dvec3{11.7, -4.9, -8.3},
+                                                      9.5, prepared.planetSeed ^ 0x9B05688C2B3E6C1FULL);
     const auto modulateOrganicCover = [&](double baseDrive, double amplitude) noexcept {
         const double window = simulation::math::evaluateSmoothStep(0.03, 0.22, baseDrive) *
                               (1.0 - simulation::math::evaluateSmoothStep(0.84, 0.99, baseDrive));
@@ -63,15 +64,18 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
                           0.0, 1.0);
     };
 
+    const bool unsculptedCoarseLevelOfDetail = prepared.sculptingWeight <= 1.0e-6;
     const bool inGlacierVolume =
         column.consolidatedSeaIce ||
-        (layers.glacierThicknessMeters > 0.05 && pointChartMeters.y >= column.solidBedElevationMeters - 0.15) ||
-        (column.glacialBlueIceThicknessMeters > 0.05 && column.layerStack.glacialBlueIceFraction > 0.45f &&
-         pointChartMeters.y >= column.solidBedElevationMeters - 0.15);
+        (layers.glacierThicknessMeters > 0.05 && pointChartMeters.y >= prepared.solidBedElevationMeters - 0.15) ||
+        (column.glacialBlueIceThicknessMeters > 0.05 &&
+         (column.layerStack.glacialBlueIceFraction > 0.45f || unsculptedCoarseLevelOfDetail) &&
+         pointChartMeters.y >= prepared.solidBedElevationMeters - 0.15);
     if (inGlacierVolume) {
         const bool snowCappedGlacierTop =
             aboveSnowRepose &&
-            (layers.snowLayerThicknessMeters > 0.03 || column.layerStack.snowBlanketFraction > 0.48f) &&
+            (layers.snowLayerThicknessMeters > 0.03 || column.layerStack.snowBlanketFraction > 0.48f ||
+             (unsculptedCoarseLevelOfDetail && column.snowBlanketThicknessMeters > 0.03)) &&
             column.layerStack.glacialBlueIceFraction < 0.55f && layers.glacierCrevasseFraction < 0.20;
         if (snowCappedGlacierTop) {
             sample.primaryMatterClass = volumetricMatterSnowFirn;
@@ -96,8 +100,9 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
     const bool hasSnowBlanketMaterial =
         (layers.snowLayerThicknessMeters > 0.025 &&
          layers.depthBelowSnowTopMeters <= layers.snowLayerThicknessMeters + 0.14) ||
-        (column.snowBlanketThicknessMeters > 0.025 && column.layerStack.snowBlanketFraction > 0.46f &&
-         pointChartMeters.y >= column.solidBedElevationMeters - 0.20);
+        (column.snowBlanketThicknessMeters > 0.025 &&
+         (column.layerStack.snowBlanketFraction > 0.46f || unsculptedCoarseLevelOfDetail) &&
+         pointChartMeters.y >= prepared.solidBedElevationMeters - 0.20);
     if (hasSnowBlanketMaterial && aboveSnowRepose) {
         sample.primaryMatterClass = volumetricMatterSnowFirn;
         sample.secondaryMatterClass = bedrockClass;
@@ -115,10 +120,10 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
     const double vegetationDrive =
         modulateOrganicCover(static_cast<double>(column.layerStack.vegetationCoverFraction) *
                                  (1.0 - 0.75 * exposedBedrockShare) * vegetationSlopeRetention,
-                             0.24);
+                             0.09);
     if (column.layerStack.vegetationRegime != surfaceVegetationRegimeNone && vegetationDrive > 0.42 &&
         upwardNormal > 0.52 && layers.crackCarveFraction < 0.18 &&
-        pointChartMeters.y >= column.solidBedElevationMeters - 0.45) {
+        pointChartMeters.y >= prepared.solidBedElevationMeters - 0.45) {
         const float edgeBlend = static_cast<float>(simulation::math::evaluateSmoothStep(0.42, 0.62, vegetationDrive));
         const glm::vec3 turfAlbedo =
             detail::resolveSoilMantleAlbedoRgb(column, volumetricMatterOrganicTurfMoss, macroPatchVariation);
@@ -133,7 +138,7 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
     const double soilSlopeRetention = 1.0 - simulation::math::evaluateSmoothStep(0.55, 0.85, horizontalSlope);
     const double soilCoverDrive = modulateOrganicCover(static_cast<double>(column.layerStack.soilCoverFraction) *
                                                            (1.0 - 0.65 * exposedBedrockShare) * soilSlopeRetention,
-                                                       0.24);
+                                                       0.13);
     const bool hasDeepSimulationSoil = layers.effectiveSoilThicknessMeters > 0.18;
     const bool hasSurficialSoilCover =
         (column.layerStack.soilRegime != surfaceSoilRegimeNone && soilCoverDrive > 0.42) || hasDeepSimulationSoil;
@@ -191,8 +196,7 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
 VolumetricTerrainMatterSample evaluateVolumetricTerrainMatter(const VolumetricTerrainColumnContext& column,
                                                               glm::dvec3 pointChartMeters,
                                                               glm::dvec3 outwardUnitNormal) noexcept {
-    const detail::PreparedVolumetricColumn prepared =
-        detail::prepareVolumetricColumn(column, {pointChartMeters.x, pointChartMeters.z});
+    const detail::PreparedVolumetricColumn prepared = detail::prepareVolumetricColumn(column);
     return evaluateVolumetricTerrainMatterPrepared(column, prepared, pointChartMeters, outwardUnitNormal);
 }
 

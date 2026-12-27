@@ -15,7 +15,7 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
 
 inline constexpr double volumetricStrataTableStepMeters = 0.125;
 inline constexpr double volumetricStrataTableInverseStep = 1.0 / volumetricStrataTableStepMeters;
-inline constexpr std::size_t volumetricStrataTableMaximumEntries = 256U;
+inline constexpr std::size_t volumetricStrataTableMaximumEntries = 512U;
 
 struct StratigraphicTableEntry {
     float rawWave = 0.0f;
@@ -138,24 +138,5 @@ struct StratigraphicWaveTable {
         return shapeAperiodicStratigraphicWave(rawWave);
     }
 };
-
-// Analytical 3D gradient of evaluateAngularTalusRubbleField for zero-extra-evaluation Hermite normals.
-[[nodiscard]] inline glm::dvec3 evaluateAngularTalusRubbleGradient(glm::dvec3 pointMeters,
-                                                                   std::uint64_t seed) noexcept {
-    const double phaseOne = static_cast<double>(seed & 0xFFFFULL) * 0.0001;
-    const double phaseTwo = static_cast<double>((seed >> 16U) & 0xFFFFULL) * 0.0001;
-    const double angleOne = 1.15 * pointMeters.x + 0.85 * pointMeters.y - 0.95 * pointMeters.z + phaseOne;
-    const double angleTwo = -0.90 * pointMeters.x + 1.05 * pointMeters.y + 1.10 * pointMeters.z + phaseTwo;
-    const double sineOne = fastVolumetricSineRadians(angleOne);
-    const double sineTwo = fastVolumetricSineRadians(angleTwo);
-    const double cosineOne = fastVolumetricCosineRadians(angleOne);
-    const double cosineTwo = fastVolumetricCosineRadians(angleTwo);
-    const double facet = std::clamp(1.0 - 0.5 * (std::abs(sineOne) + std::abs(sineTwo)), 0.0, 1.0);
-    const double signOne = sineOne >= 0.0 ? 1.0 : -1.0;
-    const double signTwo = sineTwo >= 0.0 ? 1.0 : -1.0;
-    const glm::dvec3 gradientWaveOne = signOne * cosineOne * glm::dvec3{1.15, 0.85, -0.95};
-    const glm::dvec3 gradientWaveTwo = signTwo * cosineTwo * glm::dvec3{-0.90, 1.05, 1.10};
-    return (-facet) * (gradientWaveOne + gradientWaveTwo);
-}
 
 } // namespace derivean::engine::surfaceVolumetricTerrain::detail

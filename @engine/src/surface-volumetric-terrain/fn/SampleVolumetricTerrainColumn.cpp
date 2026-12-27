@@ -5,7 +5,6 @@
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/InterpolateSurfaceProcessFields.hpp"
 #include "surface-relief/fn/LocateSurfaceReliefTriangle.hpp"
-#include "surface-relief/fn/SphericalTangentFrame.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricTerrainNoise.hpp"
 
@@ -14,38 +13,16 @@
 #include <glm/geometric.hpp>
 
 namespace derivean::engine::surfaceVolumetricTerrain {
-namespace {
-
-[[nodiscard]] glm::dvec2 projectStrikeToChartBasis(const surfaceExplorer::SurfaceExplorer& explorer,
-                                                   const glm::dvec3& directionUnit, double strikeEast,
-                                                   double strikeNorth) noexcept {
-    glm::dvec3 sphereEast{}, sphereNorth{};
-    surfaceExplorer::detail::computeSphericalEastNorthAxes(directionUnit, sphereEast, sphereNorth);
-    const glm::dvec3 worldStrike = strikeEast * sphereEast + strikeNorth * sphereNorth;
-    glm::dvec2 chartStrike{glm::dot(worldStrike, explorer.east), glm::dot(worldStrike, explorer.south)};
-    const double length = glm::length(chartStrike);
-    if (!std::isfinite(length) || length <= 1.0e-8) {
-        return {1.0, 0.0};
-    }
-    chartStrike /= length;
-    if (chartStrike.x < 0.0 || (chartStrike.x == 0.0 && chartStrike.y < 0.0)) {
-        chartStrike = -chartStrike;
-    }
-    return chartStrike;
-}
-
-} // namespace
 
 VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-    double radiusMeters, glm::dvec2 chartPositionMeters, glm::dvec2 observerChartMeters,
-    std::uint32_t& triangleHintInOut, double filterWidthMeters,
-    const surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion,
+    double radiusMeters, glm::dvec2 chartPositionMeters, std::uint32_t& triangleHintInOut, double filterWidthMeters,
+    double sculptingLodWeight, const surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters) noexcept {
     VolumetricTerrainColumnContext context{};
     context.chartPositionMeters = chartPositionMeters;
     context.planetSeed = planetary.planetSeed != 0U ? planetary.planetSeed : volumetricDefaultPlanetSeed;
-    context.horizonTaperWeight = detail::computeVolumetricHorizonTaperWeight(chartPositionMeters, observerChartMeters);
+    context.sculptingLodWeight = std::clamp(sculptingLodWeight, 0.0, 1.0);
     if (!planetary.grid || !(radiusMeters > 0.0)) {
         return context;
     }
@@ -54,6 +31,7 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     const glm::dvec3 directionUnit =
         glm::normalize(surfaceExplorer::surfaceDirectionToWorld(explorer, {angularOffset.x, 1.0, angularOffset.y}));
     context.surfaceDirectionUnit = directionUnit;
+    context.planetFixedSurfaceMeters = directionUnit * radiusMeters;
 
     const auto located = surfaceExplorer::locatePlanetaryDelaunayTriangleWithHint(
         planetary, directionUnit, triangleHintInOut, false, singleTriangleRegion);
@@ -116,11 +94,6 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     context.hasAuthoritativeMoltenSurface =
         (planetary.hasAuthoritativeMoltenSurface && moltenActivity > 0.05) || context.moltenSuppressionWeight < 0.5;
 
-    const glm::dvec2 strikeChart = projectStrikeToChartBasis(
-        explorer, directionUnit, static_cast<double>(context.processPoint.principalStrikeEast),
-        static_cast<double>(context.processPoint.principalStrikeNorth));
-    context.strikeEast = strikeChart.x;
-    context.strikeSouth = strikeChart.y;
     context.brittleDamage = std::clamp<double>(context.processPoint.brittleDamage, 0.0, 1.0);
     context.macroSlopeMagnitude = std::max<double>(0.0, static_cast<double>(context.processPoint.macroSlopeMagnitude));
 
@@ -141,14 +114,15 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
             0.25 * context.stratigraphyContext.shaleShare,
         0.15, 0.95);
 
-    const bool openWaterSubmerged = context.hasWater && !context.consolidatedSeaIce;
     const double rawSoilMeters = std::max<double>(0.0, static_cast<double>(context.processPoint.soilThicknessMeters));
-    context.soilThicknessMeters = (openWaterSubmerged || context.hasAuthoritativeMoltenSurface)
+    context.soilThicknessMeters = (context.hasWater || context.hasAuthoritativeMoltenSurface)
                                       ? 0.0
                                       : std::clamp(rawSoilMeters, 0.0, volumetricMaximumClaySoilThicknessMeters);
 
+    // Consolidated sea ice carries exact Archimedes freeboard in solidBedElevationMeters; never stack extra
+    // continental snow or glacier thickness on water-bearing columns.
     const bool cryosphereThermallyAllowed =
-        !openWaterSubmerged && !context.hasAuthoritativeMoltenSurface &&
+        !context.hasWater && !context.hasAuthoritativeMoltenSurface &&
         static_cast<double>(context.surfaceTemperatureKelvin) <= volumetricCryosphereWarmCutoffKelvin;
     if (cryosphereThermallyAllowed) {
         const double snowFraction = std::clamp(
@@ -171,13 +145,20 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
         }
     }
 
-    const glm::dvec3 foldPoint{chartPositionMeters.x, context.solidBedElevationMeters * 0.15, chartPositionMeters.y};
+    const glm::dvec3 foldPoint =
+        context.planetFixedSurfaceMeters + directionUnit * (0.15 * context.solidBedElevationMeters);
     const double foldAmplitude =
         1.40 + 4.40 * context.brittleDamage + 2.60 * context.stratigraphyContext.sedimentaryStratigraphyWeight;
     context.tectonicFoldWarpMeters =
         foldAmplitude *
         (0.66 * detail::evaluateScaledVolumetricGradientNoise(foldPoint, 64.0, context.planetSeed ^ 0xA3C59AC31122ULL) +
          0.34 * detail::evaluateScaledVolumetricGradientNoise(foldPoint, 22.0, context.planetSeed ^ 0x5D1E7F293344ULL));
+
+    constexpr double dipWavelengthMeters = 140.0;
+    const double dipAmplitudeMeters = 0.48 * dipWavelengthMeters * std::tan(context.beddingDipRadians);
+    context.beddingDipOffsetMeters = dipAmplitudeMeters * detail::evaluateScaledVolumetricGradientNoise(
+                                                              context.planetFixedSurfaceMeters, dipWavelengthMeters,
+                                                              context.planetSeed ^ 0xD1B54A32D192ED03ULL);
     return context;
 }
 

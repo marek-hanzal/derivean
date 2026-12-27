@@ -101,6 +101,8 @@ inline void copyFilteredSurfaceChunkWordVectors(glm::vec4*& writeCursor,
     }
 }
 
+// Copies opaque-pass per-chunk word vectors (e.g. gapWords), skipping any chunk whose opaque roof pass is omitted
+// (either inherently or via volumetric roof suppression) to stay bit-exact with tallySurfaceGeometryChunkRecords.
 template <typename ReadWords>
 inline void copySurfaceChunkWordVectors(glm::vec4*& writeCursor,
                                         std::span<const CachedSurfaceChunkGeometry* const> chunks,
@@ -111,7 +113,7 @@ inline void copySurfaceChunkWordVectors(glm::vec4*& writeCursor,
     }
     for (std::size_t chunkIndex = 0U; chunkIndex < chunks.size(); ++chunkIndex) {
         const CachedSurfaceChunkGeometry* entry = chunks[chunkIndex];
-        if (chunkIndex < suppressOpaqueRoofMask.size() && suppressOpaqueRoofMask[chunkIndex] != 0U) {
+        if (isSurfaceChunkOpaqueRoofOmitted(*entry, chunkIndex, suppressOpaqueRoofMask)) {
             continue;
         }
         const std::vector<glm::vec4>& words = readWords(*entry);

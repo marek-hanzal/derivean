@@ -36,8 +36,14 @@ inline void recordOpaqueSurfaceDepthGeometry(SDL_GPURenderPass* depthRenderPass,
                                          false);
         }
     }
-    if (inputs.volumetricTerrainRenderer != nullptr && inputs.volumetricTerrainRenderer->hasDrawableBricks()) {
-        inputs.volumetricTerrainRenderer->drawDepthOnly(depthRenderPass, commandBuffer, passUniforms, depthPassMode);
+    if (inputs.volumetricTerrainRenderer != nullptr) {
+        const bool hasVolumetricForPass = (depthPassMode == SurfaceDepthPassMode::ShadowCascade)
+                                              ? inputs.volumetricTerrainRenderer->hasShadowCastingBricks()
+                                              : inputs.volumetricTerrainRenderer->hasDrawableBricks();
+        if (hasVolumetricForPass) {
+            inputs.volumetricTerrainRenderer->drawDepthOnly(depthRenderPass, commandBuffer, passUniforms,
+                                                            depthPassMode);
+        }
     }
     if (inputs.dynamicVoxelRenderer != nullptr && inputs.dynamicVoxelRenderer->uploadedInstanceCount() != 0U) {
         inputs.dynamicVoxelRenderer->drawDepthOnly(depthRenderPass, commandBuffer, passUniforms, depthPassMode);
@@ -48,12 +54,14 @@ inline void recordOpaqueSurfaceDepthGeometry(SDL_GPURenderPass* depthRenderPass,
 [[nodiscard]] inline bool recordSurfaceShadowPrepassAndOcclusion(
     const PlanetSurfacePassInputs& inputs, const PlanetSurfaceUniforms& surfaceUniforms,
     std::uint32_t resolvedDepthWidthPixels, std::uint32_t resolvedDepthHeightPixels, bool hasSurfaceGeometry,
-    bool hasVolumetricTerrain, bool hasDynamicVoxels, bool& depthPrepassExecutedOut,
-    CascadeShadowShaderUniforms& cascadeShadowUniformsOut) noexcept {
-    depthPrepassExecutedOut = false;
+    bool hasVolumetricTerrain, bool hasDynamicVoxels, CascadeShadowShaderUniforms& cascadeShadowUniformsOut) noexcept {
+    bool depthPrepassExecuted = false;
     const PlanetSurfaceDrawOptions& options = *inputs.drawOptions;
     const PlanetSurfacePreparedFrame& preparedFrame = *inputs.preparedFrame;
-    const bool hasOpaqueDepthGeometry = hasSurfaceGeometry || hasVolumetricTerrain || hasDynamicVoxels;
+    const bool hasVolumetricShadowCasters =
+        inputs.volumetricTerrainRenderer != nullptr && inputs.volumetricTerrainRenderer->hasShadowCastingBricks();
+    const bool hasOpaqueDepthGeometry =
+        hasSurfaceGeometry || hasVolumetricTerrain || hasVolumetricShadowCasters || hasDynamicVoxels;
     const bool hasResolvedDepthExtent = resolvedDepthWidthPixels > 0U && resolvedDepthHeightPixels > 0U;
     const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
 
@@ -82,11 +90,11 @@ inline void recordOpaqueSurfaceDepthGeometry(SDL_GPURenderPass* depthRenderPass,
                                                               options.viewport, surfaceUniforms, recordDepthGeometry)) {
             return false;
         }
-        depthPrepassExecutedOut = true;
+        depthPrepassExecuted = true;
     }
 
     if (inputs.screenSpaceOcclusion != nullptr) {
-        if (depthPrepassExecutedOut && hasResolvedDepthExtent) {
+        if (depthPrepassExecuted && hasResolvedDepthExtent) {
             if (!inputs.screenSpaceOcclusion->computeOcclusion(
                     inputs.commandBuffer, inputs.depthTarget, resolvedDepthWidthPixels, resolvedDepthHeightPixels,
                     options.viewport, preparedFrame.verticalFieldOfViewRadians, preparedFrame.aspectRatio,

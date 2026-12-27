@@ -6,8 +6,6 @@
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickMesh.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnGrid.hpp"
 
-#include <glm/vec2.hpp>
-
 namespace derivean::engine::surfaceVolumetricTerrain {
 
 // Builds one watertight 16x16x16 3D volumetric Dual Contouring brick mesh from a pre-hoisted horizontal column grid,
@@ -18,6 +16,6 @@ namespace derivean::engine::surfaceVolumetricTerrain {
 // Convenience overload hoisting the horizontal column grid for the brick footprint before extracting the brick mesh.
 [[nodiscard]] VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-    double radiusMeters, glm::dvec2 observerChartMeters, const VolumetricTerrainBrickKey& key);
+    double radiusMeters, const VolumetricTerrainBrickKey& key);
 
 } // namespace derivean::engine::surfaceVolumetricTerrain

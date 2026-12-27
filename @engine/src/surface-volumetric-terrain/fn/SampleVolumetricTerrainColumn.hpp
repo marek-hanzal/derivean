@@ -16,8 +16,8 @@ namespace derivean::engine::surfaceVolumetricTerrain {
 // Evaluates a single authoritative 2D volumetric terrain column context at chart coordinates (east, south).
 [[nodiscard]] VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-    double radiusMeters, glm::dvec2 chartPositionMeters, glm::dvec2 observerChartMeters,
-    std::uint32_t& triangleHintInOut, double filterWidthMeters = 0.25,
+    double radiusMeters, glm::dvec2 chartPositionMeters, std::uint32_t& triangleHintInOut,
+    double filterWidthMeters = 0.25, double sculptingLodWeight = 1.0,
     const surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion = nullptr,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters = nullptr) noexcept;
 
@@ -25,8 +25,7 @@ namespace derivean::engine::surfaceVolumetricTerrain {
 // elevation envelope once per horizontal (originEastMeters, originSouthMeters, brickEdgeMeters) brick footprint.
 [[nodiscard]] VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-    double radiusMeters, std::int32_t originEastMeters, std::int32_t originSouthMeters, std::uint32_t brickEdgeMeters,
-    glm::dvec2 observerChartMeters);
+    double radiusMeters, std::int32_t originEastMeters, std::int32_t originSouthMeters, std::uint32_t brickEdgeMeters);
 
 // O(1) bilinear interpolation from the hoisted 7x7 anchor grid for bit-exact off-corner Hermite crossings and normals.
 [[nodiscard]] VolumetricTerrainColumnContext interpolateVolumetricTerrainColumn(

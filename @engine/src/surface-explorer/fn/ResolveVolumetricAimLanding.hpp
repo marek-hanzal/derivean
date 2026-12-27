@@ -1,13 +1,10 @@
 #pragma once
 
+#include "surface-explorer/fn/SampleVolumetricAimColumn.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
-#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
-#include "surface-volumetric-terrain/fn/EvaluateVolumetricTerrainMatter.hpp"
-#include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 
 #include <algorithm>
 #include <array>
@@ -38,80 +35,8 @@ struct NearFieldVolumetricRaySample {
 struct ResolvedVolumetricWalkLanding {
     glm::dvec3 targetDirectionUnit{0.0, 1.0, 0.0};
     double targetFeetElevationMeters = 0.0;
+    bool valid = false;
 };
-
-[[nodiscard]] inline double sampleSolidBedElevationForVolumetricSlopeMeters(const SurfaceExplorer& explorer,
-                                                                            const PlanetarySurfaceRelief& planetary,
-                                                                            double radiusMeters,
-                                                                            glm::dvec2 chartPositionMeters,
-                                                                            std::uint32_t& triangleHintInOut) noexcept {
-    const glm::dvec2 angularOffset = chartPositionMeters / radiusMeters;
-    const glm::dvec3 directionUnit =
-        glm::normalize(surfaceDirectionToWorld(explorer, {angularOffset.x, 1.0, angularOffset.y}));
-    double sampledElevationMeters = 0.0;
-    const SurfaceMaterialSample materialSample = samplePlanetarySurfaceWithHint(
-        planetary, directionUnit, triangleHintInOut, &sampledElevationMeters, nullptr, nullptr, false, nullptr, 0.25);
-    const auto& ocean = materialSample.oceanSurfaceDecomposition;
-    if (!ocean.hasWater) {
-        return sampledElevationMeters;
-    }
-    if (ocean.seaIceBlendWeight >= surfaceVolumetricTerrain::volumetricConsolidatedSeaIceThreshold) {
-        return ocean.waterSurfaceReferenceElevationMeters + ocean.liquidWaveDisplacementMeters +
-               std::max(0.0, ocean.seaIceFreeboardDeltaMeters);
-    }
-    const double quantizedFloor = std::round((ocean.waterSurfaceReferenceElevationMeters -
-                                              surfaceVolumetricTerrain::volumetricOpaqueSeabedMaximumDepthMeters) /
-                                             8.0) *
-                                  8.0;
-    return std::max(ocean.solidBedElevationMeters,
-                    std::min(quantizedFloor, ocean.waterSurfaceReferenceElevationMeters));
-}
-
-// Populates finite-difference macro slope gradients matching InterpolateVolumetricTerrainColumn so overhangs,
-// talus, clay cracks, and snow shedding match the 3D brick mesher identically during single-ray queries.
-[[nodiscard]] inline surfaceVolumetricTerrain::VolumetricTerrainColumnContext sampleVolumetricColumnWithSlopeGradient(
-    const SurfaceExplorer& explorer, const PlanetarySurfaceRelief& planetary, double radiusMeters,
-    glm::dvec2 chartPositionMeters, std::uint32_t& triangleHintInOut) noexcept {
-    auto column = surfaceVolumetricTerrain::sampleVolumetricTerrainColumn(
-        explorer, planetary, radiusMeters, chartPositionMeters, explorer.chartMeters, triangleHintInOut, 0.25);
-    constexpr double halfStepMeters = 0.5;
-    const double eastPlusMeters = sampleSolidBedElevationForVolumetricSlopeMeters(
-        explorer, planetary, radiusMeters, {chartPositionMeters.x + halfStepMeters, chartPositionMeters.y},
-        triangleHintInOut);
-    const double eastMinusMeters = sampleSolidBedElevationForVolumetricSlopeMeters(
-        explorer, planetary, radiusMeters, {chartPositionMeters.x - halfStepMeters, chartPositionMeters.y},
-        triangleHintInOut);
-    const double southPlusMeters = sampleSolidBedElevationForVolumetricSlopeMeters(
-        explorer, planetary, radiusMeters, {chartPositionMeters.x, chartPositionMeters.y + halfStepMeters},
-        triangleHintInOut);
-    const double southMinusMeters = sampleSolidBedElevationForVolumetricSlopeMeters(
-        explorer, planetary, radiusMeters, {chartPositionMeters.x, chartPositionMeters.y - halfStepMeters},
-        triangleHintInOut);
-    column.macroGradientEast = eastPlusMeters - eastMinusMeters;
-    column.macroGradientSouth = southPlusMeters - southMinusMeters;
-    column.macroSlopeMagnitude =
-        std::max(column.macroSlopeMagnitude, std::hypot(column.macroGradientEast, column.macroGradientSouth));
-    return column;
-}
-
-[[nodiscard]] inline double evaluateCombinedVolumetricAimSignedDistanceMeters(
-    const surfaceVolumetricTerrain::VolumetricTerrainColumnContext& column, glm::dvec3 chartPointMeters,
-    bool* hitOpenWaterOut = nullptr) noexcept {
-    double signedDistanceMeters =
-        surfaceVolumetricTerrain::evaluateVolumetricTerrainSignedDistanceMeters(column, chartPointMeters);
-    bool hitOpenWater = false;
-    if (column.hasWater && !column.consolidatedSeaIce && std::isfinite(column.waterSurfaceElevationMeters)) {
-        const double waterSignedDistanceMeters = chartPointMeters.y - column.waterSurfaceElevationMeters;
-        if (waterSignedDistanceMeters < signedDistanceMeters) {
-            signedDistanceMeters = waterSignedDistanceMeters;
-            hitOpenWater = true;
-        }
-    }
-    if (hitOpenWaterOut != nullptr) {
-        *hitOpenWaterOut = hitOpenWater;
-    }
-    return signedDistanceMeters;
-}
 
 [[nodiscard]] inline glm::dvec3 computeVolumetricAimHitNormal(const SurfaceExplorer& explorer,
                                                               const PlanetarySurfaceRelief& planetary,
@@ -215,10 +140,30 @@ struct ResolvedVolumetricWalkLanding {
         }
     }
 
-    if (evaluatePointSignedDistance(targetChartMeters, targetFeetElevationMeters) <= 0.0 && fallbackAirSample.valid &&
-        fallbackAirSample.signedDistanceMeters > 0.0) {
-        targetChartMeters = {fallbackAirSample.chartPointMeters.x, fallbackAirSample.chartPointMeters.z};
-        targetFeetElevationMeters = fallbackAirSample.chartPointMeters.y;
+    const auto hasFeetAndHeadClearance = [&](glm::dvec2 chartMeters, double feetElevationMeters) noexcept -> bool {
+        const auto column =
+            sampleVolumetricColumnWithSlopeGradient(explorer, planetary, radiusMeters, chartMeters, triangleHintInOut);
+        const double feetDistance = evaluateCombinedVolumetricAimSignedDistanceMeters(
+            column, {chartMeters.x, feetElevationMeters, chartMeters.y});
+        if (!(feetDistance > 0.0)) {
+            return false;
+        }
+        const double headDistance = evaluateCombinedVolumetricAimSignedDistanceMeters(
+            column,
+            {chartMeters.x, feetElevationMeters + static_cast<double>(surfacePlayerHeightMeters), chartMeters.y});
+        return headDistance > 0.0;
+    };
+
+    bool validLanding = hasFeetAndHeadClearance(targetChartMeters, targetFeetElevationMeters);
+    if (!validLanding && fallbackAirSample.valid && fallbackAirSample.signedDistanceMeters > 0.0) {
+        const glm::dvec2 fallbackChartMeters{fallbackAirSample.chartPointMeters.x,
+                                             fallbackAirSample.chartPointMeters.z};
+        const double fallbackFeetElevationMeters = fallbackAirSample.chartPointMeters.y;
+        if (hasFeetAndHeadClearance(fallbackChartMeters, fallbackFeetElevationMeters)) {
+            targetChartMeters = fallbackChartMeters;
+            targetFeetElevationMeters = fallbackFeetElevationMeters;
+            validLanding = true;
+        }
     }
 
     const glm::dvec3 targetDirectionUnit = glm::normalize(surfaceDirectionToWorld(
@@ -226,6 +171,7 @@ struct ResolvedVolumetricWalkLanding {
     return ResolvedVolumetricWalkLanding{
         .targetDirectionUnit = targetDirectionUnit,
         .targetFeetElevationMeters = targetFeetElevationMeters,
+        .valid = validLanding,
     };
 }
 

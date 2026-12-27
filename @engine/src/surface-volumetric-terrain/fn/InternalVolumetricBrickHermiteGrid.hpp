@@ -71,26 +71,24 @@ inline bool sampleVolumetricBrickHermiteGridInto(
     std::array<double, cornerCount> elevationLevelsMeters{};
     std::array<double, cornerCount> fractureVerticalWarpMeters{};
     std::array<double, cornerCount> conjugateVerticalOffsetMeters{};
+    std::array<double, cornerCount> tertiaryVerticalOffsetMeters{};
     for (std::uint32_t cornerY = 0U; cornerY < cornerCount; ++cornerY) {
         const double elevationMeters = specification.originMeters.y + static_cast<double>(cornerY) * spacingMeters;
         const double verticalWarp = 0.22 * fastVolumetricSineRadians(0.38 * elevationMeters);
         elevationLevelsMeters[cornerY] = elevationMeters;
         fractureVerticalWarpMeters[cornerY] = verticalWarp;
         conjugateVerticalOffsetMeters[cornerY] = 0.45 * elevationMeters - 0.75 * verticalWarp;
+        tertiaryVerticalOffsetMeters[cornerY] = -0.35 * elevationMeters + 0.60 * verticalWarp;
     }
 
     thread_local std::array<HoistedColumnVerticalProjection, horizontalCornerTotal> columnProjections;
     for (std::uint32_t cornerZ = 0U; cornerZ < cornerCount; ++cornerZ) {
-        const double chartSouthMeters = specification.originMeters.z + static_cast<double>(cornerZ) * spacingMeters;
         for (std::uint32_t cornerX = 0U; cornerX < cornerCount; ++cornerX) {
-            const double chartEastMeters = specification.originMeters.x + static_cast<double>(cornerX) * spacingMeters;
             const std::size_t slot = static_cast<std::size_t>(cornerZ) * cornerCount + cornerX;
-            const PreparedVolumetricColumn prepared =
-                prepareVolumetricColumn(columnGrid.cornerColumns[slot], {chartEastMeters, chartSouthMeters});
+            const PreparedVolumetricColumn prepared = prepareVolumetricColumn(columnGrid.cornerColumns[slot]);
             preparedColumnsOut[slot] = prepared;
             commonSeed = prepared.planetSeed;
-            const HoistedColumnVerticalProjection projection =
-                buildHoistedColumnVerticalProjection(prepared, chartEastMeters, chartSouthMeters);
+            const HoistedColumnVerticalProjection projection = buildHoistedColumnVerticalProjection(prepared);
             columnProjections[slot] = projection;
             minimumStratigraphicCoordinate = std::min(minimumStratigraphicCoordinate,
                                                       minimumBrickY + projection.columnStratigraphicOffsetMeters - 0.5);
@@ -131,7 +129,7 @@ inline bool sampleVolumetricBrickHermiteGridInto(
                 } else {
                     signedDistanceMeters = evaluatePreparedVolumetricSignedDistanceFast(
                         prepared, projection, elevationMeters, fractureVerticalWarpMeters[cornerY],
-                        conjugateVerticalOffsetMeters[cornerY], tablePointer);
+                        conjugateVerticalOffsetMeters[cornerY], tertiaryVerticalOffsetMeters[cornerY], tablePointer);
                 }
                 const std::size_t linearIndex = sliceOffset + static_cast<std::size_t>(cornerY) * strideY + cornerX;
                 cornerDistanceData[linearIndex] = signedDistanceMeters;

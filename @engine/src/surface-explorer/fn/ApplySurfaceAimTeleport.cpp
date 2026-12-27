@@ -9,6 +9,7 @@
 #include "surface-explorer/fn/SurfaceExplorerSmoothing.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-volumetric-terrain/fn/VolumetricTerrainEligibility.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -31,8 +32,7 @@ constexpr double minimumSignedVolumetricWalkAltitudeMeters = -256.0;
 }
 
 [[nodiscard]] bool hasSignedVolumetricWalkTerrain(const SurfaceRelief* relief) noexcept {
-    return relief != nullptr && relief->planetaryCells && hasValidPlanetarySurfaceRelief(*relief->planetaryCells) &&
-           relief->planetaryCells->processFields.valid && !relief->planetaryCells->hasAuthoritativeMoltenSurface;
+    return surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(relief);
 }
 
 } // namespace

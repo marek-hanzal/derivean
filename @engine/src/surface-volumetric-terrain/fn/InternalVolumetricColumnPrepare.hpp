@@ -8,21 +8,22 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <glm/vec2.hpp>
+#include <glm/geometric.hpp>
+#include <glm/vec3.hpp>
 
 namespace derivean::engine::surfaceVolumetricTerrain::detail {
 
-// Compact column-hoisted 3D sculpting state precomputed once per (east, south) column to eliminate per-Y trig,
-// smoothstep, Voronoi clay-crack, and fracture-warp recomputation during 18^3 Dual Contouring brick sampling.
+// Compact column-hoisted 3D sculpting state precomputed once per planet-fixed column to eliminate per-Y trig,
+// smoothstep, 3D Voronoi clay-crack, and fracture-warp recomputation during 18^3 Dual Contouring brick sampling.
 struct PreparedVolumetricColumn {
+    glm::dvec3 planetFixedSurfaceMeters{0.0, 0.0, 0.0};
+    glm::dvec3 surfaceDirectionUnit{0.0, 1.0, 0.0};
     double solidBedElevationMeters = 0.0;
     double macroGradientEast = 0.0;
     double macroGradientSouth = 0.0;
     double cosineSlope = 1.0;
     double sineSlope = 0.0;
-    double strikeEast = 1.0;
-    double strikeSouth = 0.0;
-    double tangentBeddingDip = 0.0;
+    double beddingDipOffsetMeters = 0.0;
     double tectonicFoldWarpMeters = 0.0;
     double compositionBias = 0.0;
     double strataStrength = 0.0;
@@ -43,24 +44,31 @@ struct PreparedVolumetricColumn {
     std::uint64_t planetSeed = volumetricDefaultPlanetSeed;
 };
 
-[[nodiscard]] inline PreparedVolumetricColumn prepareVolumetricColumn(const VolumetricTerrainColumnContext& column,
-                                                                      glm::dvec2 chartPositionMeters) noexcept {
+[[nodiscard]] inline PreparedVolumetricColumn prepareVolumetricColumn(
+    const VolumetricTerrainColumnContext& column) noexcept {
     PreparedVolumetricColumn prepared{};
+    prepared.planetFixedSurfaceMeters = column.planetFixedSurfaceMeters;
+    prepared.surfaceDirectionUnit = column.surfaceDirectionUnit;
     prepared.solidBedElevationMeters = column.solidBedElevationMeters;
     prepared.macroGradientEast = column.macroGradientEast;
     prepared.macroGradientSouth = column.macroGradientSouth;
-    prepared.sculptingWeight = std::clamp(column.horizonTaperWeight * column.moltenSuppressionWeight, 0.0, 1.0);
+    prepared.sculptingWeight = std::clamp(column.sculptingLodWeight * column.moltenSuppressionWeight, 0.0, 1.0);
     const double horizontalSlope = std::hypot(column.macroGradientEast, column.macroGradientSouth);
     prepared.cosineSlope = 1.0 / std::sqrt(1.0 + horizontalSlope * horizontalSlope);
     prepared.sineSlope = horizontalSlope * prepared.cosineSlope;
     prepared.planetSeed = column.planetSeed != 0U ? column.planetSeed : volumetricDefaultPlanetSeed;
+
+    // Keep material soil thickness independent of LOD sculpting weight so soil/vegetation shading stays seamless
+    // across the 32 m -> 64 m LOD boundary and 512 m heightfield handoff.
+    const double soilSlopeRetention =
+        1.0 - simulation::math::evaluateSmoothStep(volumetricSoilSheddingLowerSlope, volumetricSoilSheddingUpperSlope,
+                                                   horizontalSlope);
+    prepared.effectiveSoilThicknessMeters = column.soilThicknessMeters * soilSlopeRetention;
     if (prepared.sculptingWeight <= 1.0e-6) {
         return prepared;
     }
 
-    prepared.strikeEast = column.strikeEast;
-    prepared.strikeSouth = column.strikeSouth;
-    prepared.tangentBeddingDip = std::tan(column.beddingDipRadians);
+    prepared.beddingDipOffsetMeters = column.beddingDipOffsetMeters;
     prepared.tectonicFoldWarpMeters = column.tectonicFoldWarpMeters;
     prepared.compositionBias =
         0.18 * (column.stratigraphyContext.sandstoneShare + 0.85 * column.stratigraphyContext.carbonateShare -
@@ -75,8 +83,6 @@ struct PreparedVolumetricColumn {
         simulation::math::evaluateSmoothStep(volumetricBedrockOutcropLowerSlope, volumetricBedrockOutcropUpperSlope,
                                              effectiveSlope) *
         exposedBedrockShare * (1.0 - cliffWeight);
-    // Sedimentary provinces form bold differential caprock ledges; crystalline granite/basalt peaks favor angular
-    // diagonal jointing and fractured crags with virtually zero horizontal bedding shelves.
     const double sedimentaryDominance =
         0.04 + 0.96 * simulation::math::evaluateSmoothStep(0.18, 0.55,
                                                            column.stratigraphyContext.sedimentaryStratigraphyWeight);
@@ -93,9 +99,9 @@ struct PreparedVolumetricColumn {
                                            0.0, 1.35);
     if (prepared.fractureActivity > 1.0e-3) {
         prepared.fractureHorizontalWarpMeters =
-            3.1 * evaluateScaledVolumetricGradientNoise({chartPositionMeters.x, 0.0, chartPositionMeters.y}, 14.0,
+            3.1 * evaluateScaledVolumetricGradientNoise(column.planetFixedSurfaceMeters, 14.0,
                                                         prepared.planetSeed ^ 0x3C6EF372FE94F82BULL) +
-            0.9 * evaluateScaledVolumetricGradientNoise({chartPositionMeters.x + 7.3, 0.0, chartPositionMeters.y - 5.1},
+            0.9 * evaluateScaledVolumetricGradientNoise(column.planetFixedSurfaceMeters + glm::dvec3{7.3, -2.9, -5.1},
                                                         4.8, prepared.planetSeed ^ 0x5BE0CD19137E2179ULL);
     }
 
@@ -106,15 +112,7 @@ struct PreparedVolumetricColumn {
                                           (0.35 + 0.65 * talusSlopeWindow) * prepared.sculptingWeight,
                                       0.0, 1.0);
 
-    const double soilSlopeRetention =
-        1.0 - simulation::math::evaluateSmoothStep(volumetricSoilSheddingLowerSlope, volumetricSoilSheddingUpperSlope,
-                                                   horizontalSlope);
-    // Keep material soil thickness independent of radial horizon taper so soil/vegetation cover never strips to bare
-    // rock in the 460-512 m ring; only geometric crack/strata/snow displacement tapers to 0.0 at 512 m.
-    prepared.effectiveSoilThicknessMeters = column.soilThicknessMeters * soilSlopeRetention;
-
-    // Plant root mats bind cohesive soil against desiccation cracking; fissures emerge only on real cohesive bare clay
-    // soil (never on bare bedrock, glacial rock flour, deflation lag, or loose aeolian sand).
+    // Plant root mats bind cohesive soil against desiccation cracking; fissures emerge only on real cohesive bare clay.
     const bool cohesiveClayRegimeAllowed =
         column.layerStack.soilRegime != surfaceExplorer::surfaceSoilRegimeGlacialRockFlour &&
         column.layerStack.soilRegime != surfaceExplorer::surfaceSoilRegimeAeolianBeachSand &&
@@ -139,22 +137,16 @@ struct PreparedVolumetricColumn {
             simulation::math::evaluateSmoothStep(0.05, 0.22, horizontalSlope);
         const double crackIntensity = cohesiveClayGate * std::clamp(std::max(desiccationDrive, runoffDrive), 0.0, 1.0);
         if (crackIntensity > 1.0e-3) {
-            const glm::dvec2 warpOffset{
-                1.55 * evaluateScaledVolumetricGradientNoise({chartPositionMeters.x, 0.0, chartPositionMeters.y}, 6.5,
-                                                             prepared.planetSeed ^ 0x6A09E667F3BCC908ULL) +
-                    0.55 * evaluateScaledVolumetricGradientNoise({chartPositionMeters.x, 0.0, chartPositionMeters.y},
-                                                                 2.4, prepared.planetSeed ^ 0x9B05688C2B3E6C1FULL),
-                1.55 * evaluateScaledVolumetricGradientNoise(
-                           {chartPositionMeters.x + 19.3, 0.0, chartPositionMeters.y - 11.7}, 6.5,
-                           prepared.planetSeed ^ 0x3C6EF372FE94F82AULL) +
-                    0.55 * evaluateScaledVolumetricGradientNoise(
-                               {chartPositionMeters.x - 7.1, 0.0, chartPositionMeters.y + 13.4}, 2.4,
-                               prepared.planetSeed ^ 0x1F83D9ABFB41BD6BULL),
-            };
-            const double edgeDistanceMeters = evaluateVoronoiCrackEdgeDistanceMeters(
-                chartPositionMeters + warpOffset, volumetricClayCrackCellWavelengthMeters,
+            const glm::dvec3 surfaceMeters = column.planetFixedSurfaceMeters;
+            glm::dvec3 warpOffsetMeters =
+                evaluatePlanetFixedWarpVector3DMeters(surfaceMeters, 7.2, 1.15, prepared.planetSeed) +
+                evaluatePlanetFixedWarpVector3DMeters(surfaceMeters, 2.8, 0.35,
+                                                      prepared.planetSeed ^ 0x9B05688C2B3E6C1FULL);
+            warpOffsetMeters -= glm::dot(warpOffsetMeters, column.surfaceDirectionUnit) * column.surfaceDirectionUnit;
+            const double edgeDistanceMeters = evaluateVoronoiCrackEdgeDistance3DMeters(
+                surfaceMeters + warpOffsetMeters, volumetricClayCrackCellWavelengthMeters,
                 prepared.planetSeed ^ 0x61C8864680B583EBULL);
-            const double crackHalfWidth = volumetricClayCrackHalfWidthMeters * (0.82 + 0.28 * crackIntensity);
+            const double crackHalfWidth = volumetricClayCrackHalfWidthMeters * (0.50 + 0.18 * crackIntensity);
             if (edgeDistanceMeters < crackHalfWidth) {
                 const double normalizedTrench =
                     1.0 - simulation::math::evaluateSmoothStep(0.0, crackHalfWidth, edgeDistanceMeters);
@@ -175,12 +167,11 @@ struct PreparedVolumetricColumn {
     if (prepared.glacierThicknessMeters > 0.02) {
         const double crevasseSlopeGate = simulation::math::evaluateSmoothStep(0.08, 0.35, horizontalSlope);
         if (crevasseSlopeGate > 1.0e-3) {
-            const double crossStrike =
-                chartPositionMeters.x * (-prepared.strikeSouth) + chartPositionMeters.y * prepared.strikeEast;
-            const double alongStrike =
-                chartPositionMeters.x * prepared.strikeEast + chartPositionMeters.y * prepared.strikeSouth;
-            const double crevasseEdgeMeters = evaluateVoronoiCrackEdgeDistanceMeters(
-                {alongStrike * 0.75, crossStrike * 1.25}, 9.0, prepared.planetSeed ^ 0xA54FF53A5F1D36F1ULL);
+            const glm::dvec3 surfaceMeters = column.planetFixedSurfaceMeters;
+            const glm::dvec3 crevasseWarpMeters = evaluatePlanetFixedWarpVector3DMeters(
+                surfaceMeters, 11.0, 1.35, prepared.planetSeed ^ 0xA54FF53A5F1D36F1ULL);
+            const double crevasseEdgeMeters = evaluateVoronoiCrackEdgeDistance3DMeters(
+                surfaceMeters + crevasseWarpMeters, 9.0, prepared.planetSeed ^ 0xA54FF53A5F1D36F1ULL);
             if (crevasseEdgeMeters < 0.72) {
                 const double crevasseProfile =
                     1.0 - simulation::math::evaluateSmoothStep(0.0, 0.72, crevasseEdgeMeters);
@@ -211,17 +202,28 @@ struct PreparedVolumetricColumn {
         return lowerValue + fraction * (upperValue - lowerValue);
     };
     PreparedVolumetricColumn output = fraction < 0.5 ? first : second;
+    output.planetFixedSurfaceMeters =
+        first.planetFixedSurfaceMeters + fraction * (second.planetFixedSurfaceMeters - first.planetFixedSurfaceMeters);
+    const glm::dvec3 blendedDirection =
+        first.surfaceDirectionUnit + fraction * (second.surfaceDirectionUnit - first.surfaceDirectionUnit);
+    const double directionLength = glm::length(blendedDirection);
+    if (directionLength > 1.0e-12) {
+        output.surfaceDirectionUnit = blendedDirection / directionLength;
+    }
     output.solidBedElevationMeters = mixScalar(first.solidBedElevationMeters, second.solidBedElevationMeters);
     output.macroGradientEast = mixScalar(first.macroGradientEast, second.macroGradientEast);
     output.macroGradientSouth = mixScalar(first.macroGradientSouth, second.macroGradientSouth);
     output.cosineSlope = mixScalar(first.cosineSlope, second.cosineSlope);
     output.sineSlope = mixScalar(first.sineSlope, second.sineSlope);
+    output.beddingDipOffsetMeters = mixScalar(first.beddingDipOffsetMeters, second.beddingDipOffsetMeters);
     output.tectonicFoldWarpMeters = mixScalar(first.tectonicFoldWarpMeters, second.tectonicFoldWarpMeters);
     output.strataStrength = mixScalar(first.strataStrength, second.strataStrength);
     output.fractureActivity = mixScalar(first.fractureActivity, second.fractureActivity);
     output.fractureHorizontalWarpMeters =
         mixScalar(first.fractureHorizontalWarpMeters, second.fractureHorizontalWarpMeters);
     output.talusWeight = mixScalar(first.talusWeight, second.talusWeight);
+    output.effectiveSoilThicknessMeters =
+        mixScalar(first.effectiveSoilThicknessMeters, second.effectiveSoilThicknessMeters);
     output.clayCrackCarveDepthMeters = mixScalar(first.clayCrackCarveDepthMeters, second.clayCrackCarveDepthMeters);
     output.clayCrackCarveFraction = mixScalar(first.clayCrackCarveFraction, second.clayCrackCarveFraction);
     output.glacierEffectiveThicknessMeters =

@@ -78,11 +78,12 @@ void computeFrustumSliceBoundingSphere(double nearMeters, double farMeters, doub
     boundingRadiusMetersOut = std::ceil(boundingRadiusMetersOut * 16.0) / 16.0 + 0.0625;
 }
 
-[[nodiscard]] glm::mat4 buildEyeRelativeLightOrthoMatrix(const glm::dvec3& lightRightUnit,
-                                                         const glm::dvec3& lightUpUnit, const glm::dvec3& lightBackUnit,
-                                                         const glm::dvec3& eyeRelativeOriginOffsetsMeters,
-                                                         double halfExtentMeters, double nearTowardLightMeters,
-                                                         double depthRangeMeters) noexcept {
+[[nodiscard]] glm::mat4 buildEyeRelativeLightOrthographicMatrix(const glm::dvec3& lightRightUnit,
+                                                                const glm::dvec3& lightUpUnit,
+                                                                const glm::dvec3& lightBackUnit,
+                                                                const glm::dvec3& eyeRelativeOriginOffsetsMeters,
+                                                                double halfExtentMeters, double nearTowardLightMeters,
+                                                                double depthRangeMeters) noexcept {
     const double inverseHalfExtent = 1.0 / halfExtentMeters;
     const double inverseDepthRange = 1.0 / depthRangeMeters;
 
@@ -181,8 +182,8 @@ CascadeShadowFramePlan buildCascadeShadowFramePlan(const engine::surfaceExplorer
         const double depthRangeMeters = nearTowardLightMeters + farAwayFromLightMeters;
 
         plan.shaderUniforms.lightViewProjectionMatrices[cascadeIndex] =
-            buildEyeRelativeLightOrthoMatrix(lightRightUnit, lightUpUnit, lightBackUnit, eyeRelativeOffsets,
-                                             boundingRadiusMeters, nearTowardLightMeters, depthRangeMeters);
+            buildEyeRelativeLightOrthographicMatrix(lightRightUnit, lightUpUnit, lightBackUnit, eyeRelativeOffsets,
+                                                    boundingRadiusMeters, nearTowardLightMeters, depthRangeMeters);
         plan.shaderUniforms.cascadeMetrics[cascadeIndex] = {
             static_cast<float>(sliceFarMeters),
             static_cast<float>(worldUnitsPerTexel),

@@ -3,13 +3,13 @@
 #include "math/fn/Smoothstep.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricColumnPrepare.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricPlanetBasis.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStrataTable.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricTerrainNoise.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <glm/vec3.hpp>
-#include <numbers>
 
 namespace derivean::engine::surfaceVolumetricTerrain::detail {
 
@@ -77,17 +77,15 @@ struct EvaluatedStrataResponse {
     const PreparedVolumetricColumn& prepared, glm::dvec3 pointChartMeters, bool computeMetadata = true,
     const StratigraphicWaveTable* strataTable = nullptr) noexcept {
     VolumetricTerrainLayerBreakdown layers{};
-    const double elevationOffsetMeters = pointChartMeters.y - prepared.solidBedElevationMeters;
+    const double elevationMeters = pointChartMeters.y;
+    const double elevationOffsetMeters = elevationMeters - prepared.solidBedElevationMeters;
+    layers.effectiveSoilThicknessMeters = prepared.effectiveSoilThicknessMeters;
+    layers.depthBelowSoilTopMeters = std::max(0.0, prepared.solidBedElevationMeters - elevationMeters);
     if (prepared.sculptingWeight <= 1.0e-6) {
         layers.signedDistanceMeters = elevationOffsetMeters;
         layers.rockUpwardNormalEstimate = prepared.cosineSlope;
         return layers;
     }
-
-    const double crossStrikeMeters =
-        pointChartMeters.x * (-prepared.strikeSouth) + pointChartMeters.z * prepared.strikeEast;
-    const double alongStrikeMeters =
-        pointChartMeters.x * prepared.strikeEast + pointChartMeters.z * prepared.strikeSouth;
 
     const double baseDistance = elevationOffsetMeters * prepared.cosineSlope;
     double signedDistance = baseDistance;
@@ -97,9 +95,9 @@ struct EvaluatedStrataResponse {
 
     if (needsStratigraphy) {
         const double verticalFoldWave =
-            0.28 * fastVolumetricSineRadians(0.22 * pointChartMeters.y + 0.35 * prepared.tectonicFoldWarpMeters);
-        const double stratigraphicCoordinate = pointChartMeters.y + crossStrikeMeters * prepared.tangentBeddingDip +
-                                               prepared.tectonicFoldWarpMeters + verticalFoldWave;
+            0.28 * fastVolumetricSineRadians(0.22 * elevationMeters + 0.35 * prepared.tectonicFoldWarpMeters);
+        const double stratigraphicCoordinate =
+            elevationMeters + prepared.beddingDipOffsetMeters + prepared.tectonicFoldWarpMeters + verticalFoldWave;
         layers.stratigraphicCoordinateMeters = stratigraphicCoordinate;
         const EvaluatedStrataResponse strata =
             evaluateStrataResponseAtCoordinate(stratigraphicCoordinate, prepared.compositionBias, prepared.planetSeed,
@@ -132,19 +130,18 @@ struct EvaluatedStrataResponse {
         // Confine tectonic joint carving to the bedrock body so fractures never slice protruding caprock tips off.
         const double fractureAttachment = 1.0 - simulation::math::evaluateSmoothStep(-0.10, 0.35, baseDistance);
         if (fractureAttachment > 1.0e-4) {
-            const double jointWarp =
-                prepared.fractureHorizontalWarpMeters + 0.22 * fastVolumetricSineRadians(0.38 * pointChartMeters.y);
-            constexpr double conjugateCosine = 0.4694715627858908;
-            constexpr double conjugateSine = 0.8829475928589270;
-            const double conjugateCoordinate =
-                alongStrikeMeters * conjugateCosine + crossStrikeMeters * conjugateSine + 0.45 * pointChartMeters.y;
-            const double primaryPhase =
-                std::abs(fastVolumetricSineRadians((crossStrikeMeters + jointWarp) * (std::numbers::pi / 4.8)));
-            const double conjugatePhase = std::abs(
-                fastVolumetricSineRadians((conjugateCoordinate - 0.75 * jointWarp) * (std::numbers::pi / 6.2)));
+            const VolumetricPlanetBasisProjection basis =
+                projectPlanetFixedBasis(prepared.planetFixedSurfaceMeters, prepared.surfaceDirectionUnit);
+            const double verticalWarp = 0.22 * fastVolumetricSineRadians(0.38 * elevationMeters);
+            const double axisZeroCoordinate =
+                basis.axisZeroMeters + prepared.fractureHorizontalWarpMeters + verticalWarp;
+            const double axisOneCoordinate = basis.axisOneMeters - 0.75 * prepared.fractureHorizontalWarpMeters +
+                                             0.45 * elevationMeters - 0.75 * verticalWarp;
+            const double axisTwoCoordinate = basis.axisTwoMeters + 0.60 * prepared.fractureHorizontalWarpMeters -
+                                             0.35 * elevationMeters + 0.60 * verticalWarp;
             const double cleftFactor =
-                std::max(1.0 - simulation::math::evaluateSmoothStep(0.0, 0.22, primaryPhase),
-                         0.85 * (1.0 - simulation::math::evaluateSmoothStep(0.0, 0.20, conjugatePhase)));
+                evaluatePlanetFixedFractureCleftFactor(axisZeroCoordinate, axisOneCoordinate, axisTwoCoordinate,
+                                                       basis.weightZero, basis.weightOne, basis.weightTwo);
             layers.fractureCarveWeight = cleftFactor * prepared.fractureActivity * fractureAttachment;
             signedDistance += layers.fractureCarveWeight * volumetricMaximumFractureCarveDepthMeters;
         }
@@ -154,15 +151,13 @@ struct EvaluatedStrataResponse {
     if (prepared.talusWeight > 1.0e-3) {
         const double talusAttachment = 1.0 - simulation::math::evaluateSmoothStep(0.25, 0.95, std::abs(baseDistance));
         if (talusAttachment > 1.0e-4) {
-            const double clastRelief =
-                evaluateAngularTalusRubbleField(pointChartMeters, prepared.planetSeed ^ 0xBB67AE8584CAA73BULL);
+            const double clastRelief = evaluateAngularTalusRubbleField(
+                prepared.planetFixedSurfaceMeters, elevationMeters, prepared.planetSeed ^ 0xBB67AE8584CAA73BULL);
             signedDistance -=
                 prepared.talusWeight * talusAttachment * (0.08 + volumetricMaximumTalusReliefMeters * clastRelief);
         }
     }
 
-    layers.effectiveSoilThicknessMeters = prepared.effectiveSoilThicknessMeters;
-    layers.depthBelowSoilTopMeters = std::max(0.0, prepared.solidBedElevationMeters - pointChartMeters.y);
     layers.crackCarveFraction = prepared.clayCrackCarveFraction;
     if (prepared.clayCrackCarveDepthMeters > 0.0) {
         signedDistance += prepared.clayCrackCarveDepthMeters * prepared.cosineSlope;
@@ -187,7 +182,7 @@ struct EvaluatedStrataResponse {
         if (layers.snowLayerThicknessMeters > 0.005) {
             const double snowTopElevationMeters =
                 prepared.solidBedElevationMeters + prepared.glacierThicknessMeters + layers.snowLayerThicknessMeters;
-            layers.depthBelowSnowTopMeters = std::max(0.0, snowTopElevationMeters - pointChartMeters.y);
+            layers.depthBelowSnowTopMeters = std::max(0.0, snowTopElevationMeters - elevationMeters);
             signedDistance -= layers.snowLayerThicknessMeters * std::max(0.35, layers.rockUpwardNormalEstimate);
         }
     } else {
@@ -200,7 +195,7 @@ struct EvaluatedStrataResponse {
 
 [[nodiscard]] inline VolumetricTerrainLayerBreakdown evaluateVolumetricTerrainLayers(
     const VolumetricTerrainColumnContext& column, glm::dvec3 pointChartMeters) noexcept {
-    const PreparedVolumetricColumn prepared = prepareVolumetricColumn(column, {pointChartMeters.x, pointChartMeters.z});
+    const PreparedVolumetricColumn prepared = prepareVolumetricColumn(column);
     return evaluatePreparedVolumetricLayers(prepared, pointChartMeters);
 }
 

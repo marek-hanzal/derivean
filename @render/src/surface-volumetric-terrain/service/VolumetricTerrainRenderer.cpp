@@ -31,15 +31,13 @@ bool VolumetricTerrainRenderer::initialize(const device::GraphicsDevice& graphic
         return false;
     }
     const SDL_GPUTextureFormat swapchainFormat = graphicsDevice.swapchainFormat();
-    hdrEarlyZPipeline_ = acquireVolumetricTerrainOpaquePipeline(graphicsDevice, hdrSceneTextureFormat, false);
-    sdrEarlyZPipeline_ = acquireVolumetricTerrainOpaquePipeline(graphicsDevice, swapchainFormat, false);
-    hdrDepthWritePipeline_ = acquireVolumetricTerrainOpaquePipeline(graphicsDevice, hdrSceneTextureFormat, true);
-    sdrDepthWritePipeline_ = acquireVolumetricTerrainOpaquePipeline(graphicsDevice, swapchainFormat, true);
+    hdrDepthWritePipeline_ = acquireVolumetricTerrainOpaquePipeline(graphicsDevice, hdrSceneTextureFormat);
+    sdrDepthWritePipeline_ = acquireVolumetricTerrainOpaquePipeline(graphicsDevice, swapchainFormat);
     shadowDepthPipeline_ = acquireVolumetricTerrainDepthPipeline(graphicsDevice, SurfaceDepthPassMode::ShadowCascade);
     prepassDepthPipeline_ =
         acquireVolumetricTerrainDepthPipeline(graphicsDevice, SurfaceDepthPassMode::CameraDepthPrepass);
-    if (hdrEarlyZPipeline_ == nullptr || sdrEarlyZPipeline_ == nullptr || hdrDepthWritePipeline_ == nullptr ||
-        sdrDepthWritePipeline_ == nullptr || shadowDepthPipeline_ == nullptr || prepassDepthPipeline_ == nullptr) {
+    if (hdrDepthWritePipeline_ == nullptr || sdrDepthWritePipeline_ == nullptr || shadowDepthPipeline_ == nullptr ||
+        prepassDepthPipeline_ == nullptr) {
         release();
         return false;
     }
@@ -57,7 +55,7 @@ void VolumetricTerrainRenderer::release() noexcept {
     activeCameraDrawableBricks_.clear();
     activeFrameSignature_ = {};
     device_ = nullptr;
-    hdrEarlyZPipeline_ = sdrEarlyZPipeline_ = hdrDepthWritePipeline_ = sdrDepthWritePipeline_ = nullptr;
+    hdrDepthWritePipeline_ = sdrDepthWritePipeline_ = nullptr;
     shadowDepthPipeline_ = prepassDepthPipeline_ = nullptr;
     frameCounter_ = chartReanchorEpoch_ = 0U;
     initialWarmupCompleted_ = false;
@@ -106,6 +104,7 @@ void VolumetricTerrainRenderer::synchronizeFrameIdentity(
 
 bool VolumetricTerrainRenderer::prepareAndUploadFrame(
     SDL_GPUCommandBuffer* commandBuffer, std::span<const glm::vec4> candidateStaticChunks,
+    std::span<const SurfaceChunkCacheKey> staticFallbackAncestors,
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief* relief,
     double planetRadiusMeters, const PlanetSurfaceUniforms& surfaceUniforms, core::WorkQueue* workQueue,
     bool allowProgressiveStreaming, std::uint64_t landingGeneration) {
@@ -124,8 +123,8 @@ bool VolumetricTerrainRenderer::prepareAndUploadFrame(
     ++frameCounter_;
     synchronizeFrameIdentity(explorer, planetary, planetRadiusMeters, landingGeneration);
 
-    planVisibleVolumetricTerrainBricks(candidateStaticChunks, explorer, *relief, planetRadiusMeters,
-                                       explorer.chartMeters, chunkPlanCache_, plannedStaticChunks_,
+    planVisibleVolumetricTerrainBricks(candidateStaticChunks, staticFallbackAncestors, explorer, *relief,
+                                       planetRadiusMeters, explorer.chartMeters, chunkPlanCache_, plannedStaticChunks_,
                                        requestedBrickKeys_);
     if (requestedBrickKeys_.empty()) {
         return true;
@@ -135,9 +134,9 @@ bool VolumetricTerrainRenderer::prepareAndUploadFrame(
         allowProgressiveStreaming
             ? (initialWarmupCompleted_ ? volumetricSteadyBuildBudgetPerFrame : volumetricWarmupBuildBudgetPerFrame)
             : static_cast<std::uint32_t>(requestedBrickKeys_.size());
-    const auto visibleMeshes = brickCache_.requestVisibleBricks(
-        explorer, planetary, planetRadiusMeters, explorer.chartMeters, activeFrameSignature_.revision,
-        requestedBrickKeys_, workQueue, buildBudget, &remainingUnbuiltBrickCount_);
+    const auto visibleMeshes =
+        brickCache_.requestVisibleBricks(explorer, planetary, planetRadiusMeters, activeFrameSignature_.revision,
+                                         requestedBrickKeys_, workQueue, buildBudget, &remainingUnbuiltBrickCount_);
     if (remainingUnbuiltBrickCount_ == 0U) {
         initialWarmupCompleted_ = true;
     }
@@ -179,14 +178,11 @@ void VolumetricTerrainRenderer::drawOpaque(
     const CascadeShadowShaderUniforms& cascadeShadowUniforms, const SurfaceLightingClipmap* surfaceClipmap,
     const VolumetricCloudNoiseTextures* volumetricCloudNoise, const AtmosphereLookupTextures* atmosphereLookupTextures,
     const SurfaceDetailTextures* surfaceDetailTextures, const CascadeShadowRenderer* cascadeShadowRenderer,
-    const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion, bool useLinearHdrPipeline,
-    bool depthPrepassExecuted) const noexcept {
+    const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion, bool useLinearHdrPipeline) const noexcept {
     if (activeCameraDrawableBricks_.empty()) {
         return;
     }
-    SDL_GPUGraphicsPipeline* pipeline = depthPrepassExecuted
-                                            ? (useLinearHdrPipeline ? hdrEarlyZPipeline_ : sdrEarlyZPipeline_)
-                                            : (useLinearHdrPipeline ? hdrDepthWritePipeline_ : sdrDepthWritePipeline_);
+    SDL_GPUGraphicsPipeline* pipeline = useLinearHdrPipeline ? hdrDepthWritePipeline_ : sdrDepthWritePipeline_;
     if (pipeline == nullptr) {
         return;
     }

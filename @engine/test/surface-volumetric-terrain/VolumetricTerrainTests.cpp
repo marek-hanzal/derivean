@@ -2,6 +2,7 @@
 
 #include "surface-volumetric-terrain/VolumetricTerrainBenchmarkTests.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainCollisionTests.hpp"
+#include "surface-volumetric-terrain/VolumetricTerrainInvarianceTests.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainSeamTests.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainTestFixtures.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
@@ -35,7 +36,7 @@ using namespace derivean::engine::test::volumetricFixtures;
                                                                        });
 
     const VolumetricTerrainColumnGrid columnGrid =
-        sampleVolumetricTerrainColumnGrid(explorer, *canyonPlanet, testEarthRadiusMeters, 0, 0, 4U, {0.0, 0.0});
+        sampleVolumetricTerrainColumnGrid(explorer, *canyonPlanet, testEarthRadiusMeters, 0, 0, 4U);
     std::uint32_t maximumVerticalCrossings = 0U;
     for (std::uint32_t cornerZ = 1U; cornerZ <= 17U; ++cornerZ) {
         for (std::uint32_t cornerX = 1U; cornerX <= 17U; ++cornerX) {
@@ -126,7 +127,7 @@ using namespace derivean::engine::test::volumetricFixtures;
     for (std::int32_t originSouth : {0, 4}) {
         for (std::int32_t originEast : {0, 4}) {
             const VolumetricTerrainColumnGrid grid = sampleVolumetricTerrainColumnGrid(
-                explorer, *clayPlanet, testEarthRadiusMeters, originEast, originSouth, 4U, {0.0, 0.0});
+                explorer, *clayPlanet, testEarthRadiusMeters, originEast, originSouth, 4U);
             for (const VolumetricTerrainBrickKey& key : planVolumetricTerrainBricksFromColumnGrid(grid)) {
                 const VolumetricTerrainBrickMesh mesh = buildVolumetricTerrainBrickMesh(grid, key);
                 for (const VolumetricTerrainVertex& vertex : mesh.vertices) {
@@ -166,33 +167,27 @@ using namespace derivean::engine::test::volumetricFixtures;
 
 [[nodiscard]] bool checkSnowSheddingAndGlacierContinuity() {
     const auto explorer = makeMidLatitudeVolumetricExplorer();
-    const auto flatSnowPlanet = buildSyntheticVolumetricPlanet(explorer, SyntheticVolumetricPlanetConfiguration{
-                                                                             .baseElevationMeters = 120.0,
-                                                                             .eastSlopeGradient = 0.04,
+    const auto flatSnowPlanet = buildSyntheticVolumetricPlanet(explorer, {.baseElevationMeters = 120.0,
+                                                                          .eastSlopeGradient = 0.04,
+                                                                          .surfaceTemperatureKelvin = 256.0f,
+                                                                          .snowIceFraction = 0.92f});
+    const auto alpineCliffPlanet = buildSyntheticVolumetricPlanet(explorer, {.baseElevationMeters = 120.0,
+                                                                             .eastSlopeGradient = 1.25,
                                                                              .surfaceTemperatureKelvin = 256.0f,
-                                                                             .snowIceFraction = 0.92f,
-                                                                         });
-    const auto alpineCliffPlanet = buildSyntheticVolumetricPlanet(explorer, SyntheticVolumetricPlanetConfiguration{
-                                                                                .baseElevationMeters = 120.0,
-                                                                                .eastSlopeGradient = 1.25,
-                                                                                .surfaceTemperatureKelvin = 256.0f,
-                                                                                .coarseSiliciclasticMeters = 200.0f,
-                                                                                .fineSiliciclasticMeters = 100.0f,
-                                                                                .lithificationFraction = 0.85f,
-                                                                                .brittleDamage = 0.40f,
-                                                                                .snowIceFraction = 0.92f,
-                                                                            });
-    const auto glacierPlanet = buildSyntheticVolumetricPlanet(explorer, SyntheticVolumetricPlanetConfiguration{
-                                                                            .baseElevationMeters = 120.0,
-                                                                            .eastSlopeGradient = 0.22,
-                                                                            .surfaceTemperatureKelvin = 248.0f,
-                                                                            .snowIceFraction = 0.90f,
-                                                                            .glacierFraction = 0.95f,
-                                                                        });
+                                                                             .coarseSiliciclasticMeters = 200.0f,
+                                                                             .fineSiliciclasticMeters = 100.0f,
+                                                                             .lithificationFraction = 0.85f,
+                                                                             .brittleDamage = 0.40f,
+                                                                             .snowIceFraction = 0.92f});
+    const auto glacierPlanet = buildSyntheticVolumetricPlanet(explorer, {.baseElevationMeters = 120.0,
+                                                                         .eastSlopeGradient = 0.22,
+                                                                         .surfaceTemperatureKelvin = 248.0f,
+                                                                         .snowIceFraction = 0.90f,
+                                                                         .glacierFraction = 0.95f});
 
     std::uint32_t flatSnowTopCount = 0U;
     const VolumetricTerrainColumnGrid flatGrid =
-        sampleVolumetricTerrainColumnGrid(explorer, *flatSnowPlanet, testEarthRadiusMeters, 0, 0, 4U, {0.0, 0.0});
+        sampleVolumetricTerrainColumnGrid(explorer, *flatSnowPlanet, testEarthRadiusMeters, 0, 0, 4U);
     for (const VolumetricTerrainBrickKey& key : planVolumetricTerrainBricksFromColumnGrid(flatGrid)) {
         for (const VolumetricTerrainVertex& vertex : buildVolumetricTerrainBrickMesh(flatGrid, key).vertices) {
             if (vertex.primaryMatterClass == volumetricMatterSnowFirn) {
@@ -204,7 +199,7 @@ using namespace derivean::engine::test::volumetricFixtures;
     std::uint32_t steepRockVertices = 0U;
     std::uint32_t steepSnowViolations = 0U;
     const VolumetricTerrainColumnGrid cliffGrid =
-        sampleVolumetricTerrainColumnGrid(explorer, *alpineCliffPlanet, testEarthRadiusMeters, 0, 0, 4U, {0.0, 0.0});
+        sampleVolumetricTerrainColumnGrid(explorer, *alpineCliffPlanet, testEarthRadiusMeters, 0, 0, 4U);
     for (const VolumetricTerrainBrickKey& key : planVolumetricTerrainBricksFromColumnGrid(cliffGrid)) {
         for (const VolumetricTerrainVertex& vertex : buildVolumetricTerrainBrickMesh(cliffGrid, key).vertices) {
             if (vertex.unitNormal.y < 0.60f) {
@@ -218,8 +213,8 @@ using namespace derivean::engine::test::volumetricFixtures;
 
     std::uint32_t glacierBlueIceVertices = 0U;
     for (std::int32_t originEast : {0, 4}) {
-        const VolumetricTerrainColumnGrid glacierGrid = sampleVolumetricTerrainColumnGrid(
-            explorer, *glacierPlanet, testEarthRadiusMeters, originEast, 0, 4U, {0.0, 0.0});
+        const VolumetricTerrainColumnGrid glacierGrid =
+            sampleVolumetricTerrainColumnGrid(explorer, *glacierPlanet, testEarthRadiusMeters, originEast, 0, 4U);
         for (const VolumetricTerrainBrickKey& key : planVolumetricTerrainBricksFromColumnGrid(glacierGrid)) {
             for (const VolumetricTerrainVertex& vertex : buildVolumetricTerrainBrickMesh(glacierGrid, key).vertices) {
                 if (vertex.primaryMatterClass == volumetricMatterGlacialBlueIce) {
@@ -239,12 +234,16 @@ using namespace derivean::engine::test::volumetricFixtures;
 } // namespace
 
 bool checkSurfaceVolumetricTerrain() {
-    return checkTrueThreeDimensionalOverhangs() && checkSmoothClayHillAndLocalCracks() &&
-           checkSnowSheddingAndGlacierContinuity() &&
-           volumetricSeams::checkWatertightHorizontalAndVerticalBrickSeams() &&
-           volumetricBenchmarks::checkHorizonTaperAndMagmaOceanIsolation() &&
-           volumetricBenchmarks::checkPerformancePlanningAndCache() &&
-           volumetricCollision::checkVolumetricTerrainCollisionAndFlight();
+    bool allPassed = checkTrueThreeDimensionalOverhangs();
+    allPassed = checkSmoothClayHillAndLocalCracks() && allPassed;
+    allPassed = checkSnowSheddingAndGlacierContinuity() && allPassed;
+    allPassed = volumetricInvariance::checkObserverInvarianceAndCoarseLodHandoff() && allPassed;
+    allPassed = volumetricInvariance::checkChartRebaseInvariance() && allPassed;
+    allPassed = volumetricSeams::checkWatertightHorizontalAndVerticalBrickSeams() && allPassed;
+    allPassed = volumetricBenchmarks::checkHorizonTaperAndMagmaOceanIsolation() && allPassed;
+    allPassed = volumetricBenchmarks::checkPerformancePlanningAndCache() && allPassed;
+    allPassed = volumetricCollision::checkVolumetricTerrainCollisionAndFlight() && allPassed;
+    return allPassed;
 }
 
 } // namespace derivean::engine::test

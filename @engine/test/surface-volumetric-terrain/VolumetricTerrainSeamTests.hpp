@@ -1,15 +1,20 @@
 #pragma once
 
+#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainTestFixtures.hpp"
 #include "surface-volumetric-terrain/fn/BuildVolumetricTerrainBrick.hpp"
+#include "surface-volumetric-terrain/fn/PlanVolumetricTerrainBricks.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <glm/geometric.hpp>
 #include <limits>
+#include <map>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -17,6 +22,130 @@ namespace derivean::engine::test::volumetricSeams {
 
 using namespace derivean::engine::surfaceVolumetricTerrain;
 using namespace derivean::engine::test::volumetricFixtures;
+
+[[nodiscard]] inline bool checkCreasedCliffCoarseEdgeSkirts() {
+    const auto explorer = makeMidLatitudeVolumetricExplorer();
+    const auto canyonPlanet = buildSyntheticVolumetricPlanet(explorer, SyntheticVolumetricPlanetConfiguration{
+                                                                           .baseElevationMeters = 120.0,
+                                                                           .eastSlopeGradient = 1.25,
+                                                                           .coarseSiliciclasticMeters = 240.0f,
+                                                                           .fineSiliciclasticMeters = 160.0f,
+                                                                           .lithificationFraction = 0.90f,
+                                                                           .brittleDamage = 0.55f,
+                                                                       });
+    const VolumetricTerrainColumnGrid grid =
+        sampleVolumetricTerrainColumnGrid(explorer, *canyonPlanet, testEarthRadiusMeters, 0, 0, 4U);
+    const std::uint8_t coarseMask = surfaceExplorer::eastCoarseEdge | surfaceExplorer::southCoarseEdge;
+
+    auto quantizeKey = [](const glm::vec3& position) noexcept {
+        constexpr double scale = 10'000.0;
+        return std::tuple{static_cast<std::int64_t>(std::llround(static_cast<double>(position.x) * scale)),
+                          static_cast<std::int64_t>(std::llround(static_cast<double>(position.y) * scale)),
+                          static_cast<std::int64_t>(std::llround(static_cast<double>(position.z) * scale))};
+    };
+
+    std::uint32_t testedBricks = 0U;
+    std::uint32_t observedCreaseSplitPairs = 0U;
+    float maximumCreaseTearMeters = 0.0f;
+    bool exactSkirtVertexCountMatched = true;
+    bool boundsEnclosedAllVertices = true;
+
+    for (const VolumetricTerrainBrickKey& baseKey : planVolumetricTerrainBricksFromColumnGrid(grid, 0U)) {
+        const VolumetricTerrainBrickMesh unmasked = buildVolumetricTerrainBrickMesh(grid, baseKey);
+        if (unmasked.empty || unmasked.vertices.empty()) {
+            continue;
+        }
+        VolumetricTerrainBrickKey maskedKey = baseKey;
+        maskedKey.coarseEdgesMask = coarseMask;
+        const VolumetricTerrainBrickMesh masked = buildVolumetricTerrainBrickMesh(grid, maskedKey);
+        if (masked.vertices.size() < unmasked.vertices.size()) {
+            return false;
+        }
+        ++testedBricks;
+
+        // Group pre-projection crease-split copies by quantized geometric coordinates.
+        std::map<std::tuple<std::int64_t, std::int64_t, std::int64_t>, std::vector<std::uint32_t>> groups;
+        std::vector<std::uint32_t> weldedIdentifiers(unmasked.vertices.size(), 0U);
+        std::vector<glm::dvec3> weldedPositions;
+        std::map<std::tuple<std::int64_t, std::int64_t, std::int64_t>, std::uint32_t> keyToWelded;
+        for (std::size_t index = 0U; index < unmasked.vertices.size(); ++index) {
+            const auto key = quantizeKey(unmasked.vertices[index].positionChartMeters);
+            groups[key].push_back(static_cast<std::uint32_t>(index));
+            const auto [iterator, inserted] =
+                keyToWelded.emplace(key, static_cast<std::uint32_t>(weldedPositions.size()));
+            if (inserted) {
+                weldedPositions.emplace_back(unmasked.vertices[index].positionChartMeters);
+            }
+            weldedIdentifiers[index] = iterator->second;
+        }
+
+        // (a) Every split crease vertex pair sharing the same geometric coordinate must stay coincident (gap == 0.0 m).
+        for (const auto& [key, indices] : groups) {
+            if (indices.size() < 2U) {
+                continue;
+            }
+            ++observedCreaseSplitPairs;
+            const glm::vec3 referencePosition = masked.vertices[indices[0U]].positionChartMeters;
+            for (std::size_t slot = 1U; slot < indices.size(); ++slot) {
+                const float tearDistance =
+                    glm::length(masked.vertices[indices[slot]].positionChartMeters - referencePosition);
+                maximumCreaseTearMeters = std::max(maximumCreaseTearMeters, tearDistance);
+            }
+        }
+
+        // (b) Count true welded open boundary edges touching masked east/south edges; interior creases get 0 skirts.
+        std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> directedWeldedEdges;
+        for (std::size_t offset = 0U; offset + 2U < unmasked.triangleIndices.size(); offset += 3U) {
+            const std::array<std::uint32_t, 3U> corners{
+                weldedIdentifiers[unmasked.triangleIndices[offset]],
+                weldedIdentifiers[unmasked.triangleIndices[offset + 1U]],
+                weldedIdentifiers[unmasked.triangleIndices[offset + 2U]],
+            };
+            for (std::size_t slot = 0U; slot < 3U; ++slot) {
+                if (corners[slot] != corners[(slot + 1U) % 3U]) {
+                    ++directedWeldedEdges[{corners[slot], corners[(slot + 1U) % 3U]}];
+                }
+            }
+        }
+        const double highSideBandMeters = 1.05 * grid.voxelSpacingMeters;
+        const double maximumEast =
+            static_cast<double>(baseKey.originEastMeters + static_cast<std::int32_t>(baseKey.brickEdgeMeters));
+        const double maximumSouth =
+            static_cast<double>(baseKey.originSouthMeters + static_cast<std::int32_t>(baseKey.brickEdgeMeters));
+        const auto isMaskedBoundary = [&](std::uint32_t weldedIdentifier) noexcept {
+            const glm::dvec3 point = weldedPositions[weldedIdentifier];
+            return (maximumEast - point.x <= highSideBandMeters) || (maximumSouth - point.z <= highSideBandMeters);
+        };
+        std::size_t expectedOpenBoundaryEdges = 0U;
+        for (const auto& [edge, count] : directedWeldedEdges) {
+            if (count == 1U && !directedWeldedEdges.contains({edge.second, edge.first}) &&
+                isMaskedBoundary(edge.first) && isMaskedBoundary(edge.second)) {
+                ++expectedOpenBoundaryEdges;
+            }
+        }
+        const std::size_t appendedSkirtVertices = masked.vertices.size() - unmasked.vertices.size();
+        if (appendedSkirtVertices != expectedOpenBoundaryEdges * 4U) {
+            exactSkirtVertexCountMatched = false;
+        }
+
+        // (c) Post-skirt elevation bounds must enclose every vertex (including projected & skirt vertices).
+        for (const VolumetricTerrainVertex& vertex : masked.vertices) {
+            if (vertex.positionChartMeters.y < masked.minimumElevationMeters - 1.0e-5f ||
+                vertex.positionChartMeters.y > masked.maximumElevationMeters + 1.0e-5f) {
+                boundsEnclosedAllVertices = false;
+                break;
+            }
+        }
+    }
+
+    const bool passed = testedBricks > 0U && observedCreaseSplitPairs > 0U && maximumCreaseTearMeters == 0.0f &&
+                        exactSkirtVertexCountMatched && boundsEnclosedAllVertices;
+    std::printf(
+        "[volumetric-terrain] creased-skirts bricks=%u splitPairs=%u maxTear=%.3e m exactSkirts=%d boundsOk=%d\n",
+        testedBricks, observedCreaseSplitPairs, maximumCreaseTearMeters, exactSkirtVertexCountMatched ? 1 : 0,
+        boundsEnclosedAllVertices ? 1 : 0);
+    return passed;
+}
 
 [[nodiscard]] inline bool checkWatertightHorizontalAndVerticalBrickSeams() {
     const auto explorer = makeMidLatitudeVolumetricExplorer();
@@ -48,7 +177,7 @@ using namespace derivean::engine::test::volumetricFixtures;
     };
 
     const VolumetricTerrainColumnGrid rightProbeGrid =
-        sampleVolumetricTerrainColumnGrid(explorer, *canyonPlanet, testEarthRadiusMeters, 4, 0, 4U, {0.0, 0.0});
+        sampleVolumetricTerrainColumnGrid(explorer, *canyonPlanet, testEarthRadiusMeters, 4, 0, 4U);
     const VolumetricTerrainColumnContext seamCenter = interpolateVolumetricTerrainColumn(rightProbeGrid, {4.0, 2.0});
     const VolumetricTerrainColumnContext rightMidpoint = interpolateVolumetricTerrainColumn(rightProbeGrid, {6.0, 2.0});
     const auto lowerElevationOrigin =
@@ -57,15 +186,15 @@ using namespace derivean::engine::test::volumetricFixtures;
     const std::int32_t upperElevationOrigin = lowerElevationOrigin + 8;
 
     const VolumetricTerrainBrickMesh lowerLeftMesh = buildVolumetricTerrainBrickMesh(
-        explorer, *canyonPlanet, testEarthRadiusMeters, {0.0, 0.0}, {0, lowerElevationOrigin, 0, 4U, 0U});
+        explorer, *canyonPlanet, testEarthRadiusMeters, {0, lowerElevationOrigin, 0, 4U, 0U});
     const VolumetricTerrainBrickMesh middleLeftMesh = buildVolumetricTerrainBrickMesh(
-        explorer, *canyonPlanet, testEarthRadiusMeters, {0.0, 0.0}, {0, middleElevationOrigin, 0, 4U, 0U});
+        explorer, *canyonPlanet, testEarthRadiusMeters, {0, middleElevationOrigin, 0, 4U, 0U});
     const VolumetricTerrainBrickMesh lowerRightMesh = buildVolumetricTerrainBrickMesh(
-        explorer, *canyonPlanet, testEarthRadiusMeters, {0.0, 0.0}, {4, lowerElevationOrigin, 0, 4U, 0U});
+        explorer, *canyonPlanet, testEarthRadiusMeters, {4, lowerElevationOrigin, 0, 4U, 0U});
     const VolumetricTerrainBrickMesh middleRightMesh = buildVolumetricTerrainBrickMesh(
-        explorer, *canyonPlanet, testEarthRadiusMeters, {0.0, 0.0}, {4, middleElevationOrigin, 0, 4U, 0U});
+        explorer, *canyonPlanet, testEarthRadiusMeters, {4, middleElevationOrigin, 0, 4U, 0U});
     const VolumetricTerrainBrickMesh upperRightMesh = buildVolumetricTerrainBrickMesh(
-        explorer, *canyonPlanet, testEarthRadiusMeters, {0.0, 0.0}, {4, upperElevationOrigin, 0, 4U, 0U});
+        explorer, *canyonPlanet, testEarthRadiusMeters, {4, upperElevationOrigin, 0, 4U, 0U});
 
     auto leftBoundary = collectBrickOpenBoundaryVertices(lowerLeftMesh);
     const auto middleLeftBoundary = collectBrickOpenBoundaryVertices(middleLeftMesh);
@@ -94,7 +223,7 @@ using namespace derivean::engine::test::volumetricFixtures;
     std::printf(
         "[volumetric-terrain] brick-seams seamY=%.2f horiz=(%u verts, gap=%.3e m) vert=(%u verts, gap=%.3e m)\n",
         seamCenter.solidBedElevationMeters, horizontalCount, horizontalGap, verticalCount, verticalGap);
-    return passed;
+    return passed && checkCreasedCliffCoarseEdgeSkirts();
 }
 
 } // namespace derivean::engine::test::volumetricSeams

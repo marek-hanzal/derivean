@@ -5,6 +5,7 @@
 #include "planet-surface/schema/PlanetSurfaceUploadState.hpp"
 #include "planet-surface/schema/SurfaceGeometryGpuBuffer.hpp"
 #include "surface-chunk-cache/schema/CachedSurfaceChunkGeometry.hpp"
+#include "surface-chunk-cache/schema/SurfaceChunkCacheKey.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-explorer/schema/SurfaceExplorerView.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
@@ -28,7 +29,8 @@ class VolumetricTerrainRenderer;
 struct PlanetSurfaceUploadInputs {
     SDL_GPUDevice* device = nullptr;
     SDL_GPUCommandBuffer* commandBuffer = nullptr;
-    std::span<const glm::vec4> pureStaticChunks{};
+    std::span<const glm::vec4> volumetricCandidateChunks{};
+    std::span<const SurfaceChunkCacheKey> staticFallbackAncestors{};
     std::span<const CachedSurfaceChunkGeometry* const> resolvedStaticEntries{};
     std::span<const CachedSurfaceChunkGeometry* const> resolvedDynamicEntries{};
     bool staticTransitionsUpdated = false;

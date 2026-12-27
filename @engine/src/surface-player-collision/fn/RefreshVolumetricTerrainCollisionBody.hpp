@@ -7,6 +7,7 @@
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-volumetric-terrain/fn/VolumetricTerrainEligibility.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainCacheRevision.hpp"
 #include "surface-volumetric-terrain/service/VolumetricTerrainBrickCache.hpp"
@@ -51,16 +52,15 @@ struct VolumetricTerrainCollisionState {
 };
 
 [[nodiscard]] inline bool hasVolumetricTerrainPlanet(const SurfaceRelief* relief) noexcept {
-    return relief != nullptr && relief->planetaryCells && hasValidPlanetarySurfaceRelief(*relief->planetaryCells) &&
-           relief->planetaryCells->processFields.valid && !relief->planetaryCells->hasAuthoritativeMoltenSurface;
+    return surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(relief);
 }
 
 [[nodiscard]] inline bool shouldUseVolumetricTerrainCollision(const SurfaceExplorer& explorer,
                                                               const SurfaceRelief* relief, double radiusMeters,
                                                               glm::dvec3 feetMeters) noexcept {
-    if (explorer.flying || !hasVolumetricTerrainPlanet(relief) || !std::isfinite(radiusMeters) ||
-        !(radiusMeters > 0.0) || !std::isfinite(feetMeters.x) || !std::isfinite(feetMeters.y) ||
-        !std::isfinite(feetMeters.z)) {
+    if (explorer.flying || !surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(relief) ||
+        !std::isfinite(radiusMeters) || !(radiusMeters > 0.0) || !std::isfinite(feetMeters.x) ||
+        !std::isfinite(feetMeters.y) || !std::isfinite(feetMeters.z)) {
         return false;
     }
 
@@ -80,6 +80,10 @@ struct VolumetricTerrainCollisionState {
         if (doesLocalSurfaceFlowAffectSolidCollision(explorer, relief, activeFlow, radiusMeters, feetMeters)) {
             return false;
         }
+    }
+    if (surfaceVolumetricTerrain::footprintTouchesConsolidatedSeaIce(explorer, *relief->planetaryCells, radiusMeters,
+                                                                     minimumChartMeters, maximumChartMeters, 0.25)) {
+        return false;
     }
     return true;
 }
@@ -155,10 +159,9 @@ inline void refreshVolumetricTerrainCollisionBody(VolumetricTerrainCollisionStat
 
     const std::vector<surfaceVolumetricTerrain::VolumetricTerrainBrickKey> requestedBrickKeys =
         collectVolumetricCollisionBrickKeys(centerBrickCoordinates);
-    const glm::dvec2 observerChartMeters{feetMeters.x, feetMeters.z};
-    const auto residentBricks = state.brickCache.requestVisibleBricks(
-        explorer, planetary, radiusMeters, observerChartMeters, nextCacheRevision, requestedBrickKeys, nullptr,
-        static_cast<std::uint32_t>(requestedBrickKeys.size()));
+    const auto residentBricks =
+        state.brickCache.requestVisibleBricks(explorer, planetary, radiusMeters, nextCacheRevision, requestedBrickKeys,
+                                              nullptr, static_cast<std::uint32_t>(requestedBrickKeys.size()));
 
     constexpr double brickEdgeMeters = static_cast<double>(surfaceVolumetricTerrain::volumetricMinimumBrickEdgeMeters);
     const glm::dvec3 bodyOriginMeters{

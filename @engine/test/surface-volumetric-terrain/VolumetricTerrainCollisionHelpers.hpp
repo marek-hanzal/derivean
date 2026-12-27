@@ -58,7 +58,7 @@ struct OverhangColumnProbe {
     for (std::int32_t originSouth = minimumOriginSouth; originSouth <= maximumOriginSouth; originSouth += 4) {
         for (std::int32_t originEast = minimumOriginEast; originEast <= maximumOriginEast; originEast += 4) {
             const VolumetricTerrainColumnGrid grid = sampleVolumetricTerrainColumnGrid(
-                explorer, planetary, testEarthRadiusMeters, originEast, originSouth, 4U, chartMeters);
+                explorer, planetary, testEarthRadiusMeters, originEast, originSouth, 4U);
             for (const VolumetricTerrainBrickKey& key : planVolumetricTerrainBricksFromColumnGrid(grid)) {
                 const VolumetricTerrainBrickMesh mesh = buildVolumetricTerrainBrickMesh(grid, key);
                 for (std::size_t offset = 0U; offset + 2U < mesh.triangleIndices.size(); offset += 3U) {
@@ -151,10 +151,10 @@ struct OverhangColumnProbe {
     OverhangColumnProbe bestProbe{};
     double bestScore = -1.0e9;
     double largestObservedCavityMeters = 0.0;
-    for (std::int32_t originSouth : {-8, -4, 0, 4, 8}) {
-        for (std::int32_t originEast : {-8, -4, 0, 4, 8, 12}) {
+    for (std::int32_t originSouth : {-12, -8, -4, 0, 4, 8, 12}) {
+        for (std::int32_t originEast : {-16, -12, -8, -4, 0, 4, 8, 12, 16, 20}) {
             const VolumetricTerrainColumnGrid grid = sampleVolumetricTerrainColumnGrid(
-                explorer, planetary, testEarthRadiusMeters, originEast, originSouth, 4U, {0.0, 0.0});
+                explorer, planetary, testEarthRadiusMeters, originEast, originSouth, 4U);
             for (int localSouth = 1; localSouth <= 7; ++localSouth) {
                 for (int localEast = 1; localEast <= 7; ++localEast) {
                     const glm::dvec2 candidate{static_cast<double>(originEast) + static_cast<double>(localEast) * 0.5,
@@ -170,9 +170,15 @@ struct OverhangColumnProbe {
                         probe.upperCaprockTopMeters - probe.ceilingMeters < 0.35) {
                         continue;
                     }
+                    OverhangColumnProbe northNeighbor{};
                     OverhangColumnProbe southNeighbor{};
-                    if (!probeColumnInGrid(grid, {candidate.x, candidate.y + 0.5}, southNeighbor) ||
-                        southNeighbor.ceilingMeters - southNeighbor.lowerFloorMeters < 1.85) {
+                    OverhangColumnProbe farSouthNeighbor{};
+                    if (!probeColumnInGrid(grid, {candidate.x, candidate.y - 0.5}, northNeighbor) ||
+                        northNeighbor.ceilingMeters - northNeighbor.lowerFloorMeters < 1.85 ||
+                        !probeColumnInGrid(grid, {candidate.x, candidate.y + 0.5}, southNeighbor) ||
+                        southNeighbor.ceilingMeters - southNeighbor.lowerFloorMeters < 1.85 ||
+                        !probeColumnInGrid(grid, {candidate.x, candidate.y + 1.0}, farSouthNeighbor) ||
+                        farSouthNeighbor.ceilingMeters - farSouthNeighbor.lowerFloorMeters < 1.85) {
                         continue;
                     }
                     const auto sampleSignedDistance = [&](double eastMeters, double elevationMeters,

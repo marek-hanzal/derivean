@@ -87,11 +87,10 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     const bool hasDynamicVoxels =
         inputs.dynamicVoxelRenderer != nullptr && inputs.dynamicVoxelRenderer->uploadedInstanceCount() != 0U;
     const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
-    bool depthPrepassExecuted = false;
     CascadeShadowShaderUniforms cascadeShadowUniforms{};
     if (!recordSurfaceShadowPrepassAndOcclusion(inputs, surfaceUniforms, resolvedDepthWidthPixels,
                                                 resolvedDepthHeightPixels, hasSurfaceGeometry, hasVolumetricTerrain,
-                                                hasDynamicVoxels, depthPrepassExecuted, cascadeShadowUniforms)) {
+                                                hasDynamicVoxels, cascadeShadowUniforms)) {
         return false;
     }
 
@@ -171,7 +170,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             inputs.atmosphereLookupTextures != nullptr ? &lookupUniforms : nullptr, cascadeShadowUniforms,
             inputs.surfaceClipmap, inputs.volumetricCloudNoise, inputs.atmosphereLookupTextures,
             inputs.surfaceDetailTextures, inputs.cascadeShadowRenderer, inputs.screenSpaceOcclusion,
-            useLinearHdrPipeline, false);
+            useLinearHdrPipeline);
     }
     if (hasDynamicVoxels) {
         inputs.dynamicVoxelRenderer->draw(renderPass, inputs.commandBuffer, surfaceUniforms, cascadeShadowUniforms,

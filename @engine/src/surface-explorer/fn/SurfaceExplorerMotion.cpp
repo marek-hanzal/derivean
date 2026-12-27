@@ -3,6 +3,7 @@
 #include "surface-chart/fn/EquiangularChartAnchor.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
+#include "surface-explorer/fn/ResolveVolumetricWalkResumeEscape.hpp"
 #include "surface-explorer/fn/SurfaceExplorerFlightStep.hpp"
 #include "surface-explorer/fn/SurfaceExplorerSmoothing.hpp"
 #include "surface-explorer/fn/SurfaceSupport.hpp"
@@ -120,6 +121,22 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
         if (explorer.flying && !hasActiveAbsoluteFlightElevation(explorer)) {
             synchronizeFlightElevationState(explorer, feetElevationMeters, maximumAltitudeMeters);
         }
+        if (!explorer.flying && !collision.hasActiveVolumetricTerrainCollision() &&
+            shouldUseVolumetricTerrainCollision(
+                explorer, relief, radiusMeters,
+                {explorer.chartMeters.x, feetElevationMeters, explorer.chartMeters.y})) {
+            double escapedFeetElevationMeters = feetElevationMeters;
+            if (detail::resolveVolumetricWalkResumeEscape(explorer, *relief, radiusMeters,
+                                                          escapedFeetElevationMeters)) {
+                applyVolumetricSurfaceContact(explorer, radiusMeters, relief, escapedFeetElevationMeters);
+                explorer.radialVelocityMetersPerSecond = 0.0;
+                explorer.horizontalVelocityMetersPerSecond = {0.0, 0.0};
+            }
+        }
+        const double resolvedFeetElevationMeters =
+            hasActiveAbsoluteFlightElevation(explorer)
+                ? explorer.absoluteFlightElevationMeters
+                : (readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) + explorer.altitudeMeters);
         const auto view = readSurfaceExplorerView(explorer, radiusMeters);
         const auto forward = explorer.flying ? view.look : glm::normalize(glm::cross(view.radialUp, view.right));
         const double inputScale = std::max(1.0, std::hypot(motion.forward, motion.lateral));
@@ -129,7 +146,8 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
                                              : (motion.accelerated ? sprintMetersPerSecond : walkMetersPerSecond);
         const double radialMotion =
             explorer.flying ? motion.forward * std::sin(explorer.pitchRadians) * speed / inputScale : 0.0;
-        const auto tangent = (direction * speed - radialMotion * view.radialUp) / (radiusMeters + feetElevationMeters);
+        const auto tangent =
+            (direction * speed - radialMotion * view.radialUp) / (radiusMeters + resolvedFeetElevationMeters);
         const auto projectedVelocity =
             (radiusMeters * glm::dvec2{tangent.x, tangent.z} - explorer.chartMeters * tangent.y) / view.radialUp.y;
         const double verticalSpeed =
@@ -137,7 +155,7 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
                 ? motion.vertical * computeSurfaceVerticalFlightSpeed(motion.cruiseMetersPerSecond,
                                                                       explorer.altitudeMeters, motion.accelerated)
                 : explorer.radialVelocityMetersPerSecond;
-        const auto feet = glm::dvec3{explorer.chartMeters.x, feetElevationMeters, explorer.chartMeters.y};
+        const auto feet = glm::dvec3{explorer.chartMeters.x, resolvedFeetElevationMeters, explorer.chartMeters.y};
 
         if (explorer.flying) {
             collision.deactivateVolumetricTerrainCollision();

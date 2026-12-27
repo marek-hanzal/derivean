@@ -102,9 +102,11 @@ std::vector<VolumetricTerrainBrickKey> planVolumetricTerrainBricks(
         double maximumSlopeObserved = 0.0;
         const double voxelSpacingMeters =
             static_cast<double>(chunk.edgeMeters) / static_cast<double>(volumetricBrickCellsPerSide);
+        const double sculptingLodWeight =
+            computeVolumetricLodSculptingWeight(static_cast<std::uint32_t>(chunk.edgeMeters));
         for (const glm::dvec2& probePoint : probePoints) {
             const VolumetricTerrainColumnContext sample = sampleVolumetricTerrainColumn(
-                explorer, planetary, radiusMeters, probePoint, observerChartMeters, triangleHint, voxelSpacingMeters);
+                explorer, planetary, radiusMeters, probePoint, triangleHint, voxelSpacingMeters, sculptingLodWeight);
             minimumBedMeters = std::min(minimumBedMeters, sample.solidBedElevationMeters);
             maximumBedMeters = std::max(maximumBedMeters, sample.solidBedElevationMeters);
             maximumSlopeObserved = std::max(maximumSlopeObserved, sample.macroSlopeMagnitude);

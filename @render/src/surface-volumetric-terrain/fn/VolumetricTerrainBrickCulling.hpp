@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
 
 #include <algorithm>
@@ -43,15 +44,22 @@ inline void computeVolumetricBrickCurvedBounds(const engine::surfaceVolumetricTe
     const double maximumEast = minimumEast + static_cast<double>(key.brickEdgeMeters);
     const double minimumSouth = static_cast<double>(key.originSouthMeters);
     const double maximumSouth = minimumSouth + static_cast<double>(key.brickEdgeMeters);
-    const double paddingMeters = std::max(0.25, 0.08 * static_cast<double>(key.brickEdgeMeters));
-    const double lowerElevation = static_cast<double>(minimumElevationMeters) - paddingMeters;
-    const double upperElevation = static_cast<double>(maximumElevationMeters) + paddingMeters;
+    const double voxelSpacingMeters =
+        static_cast<double>(key.brickEdgeMeters) /
+        static_cast<double>(engine::surfaceVolumetricTerrain::volumetricBrickCellsPerSide);
+    const double verticalPaddingMeters = std::max(0.25, 0.08 * static_cast<double>(key.brickEdgeMeters));
+    const double horizontalPaddingMeters =
+        key.coarseEdgesMask != 0U ? std::max(0.25, 2.75 * voxelSpacingMeters) : verticalPaddingMeters;
+    const double lowerElevation = static_cast<double>(minimumElevationMeters) - verticalPaddingMeters;
+    const double upperElevation = static_cast<double>(maximumElevationMeters) + verticalPaddingMeters;
 
     glm::vec3 minimumBounds{std::numeric_limits<float>::infinity()};
     glm::vec3 maximumBounds{-std::numeric_limits<float>::infinity()};
-    const std::array<double, 2U> eastCoordinates{minimumEast - paddingMeters, maximumEast + paddingMeters};
+    const std::array<double, 2U> eastCoordinates{minimumEast - horizontalPaddingMeters,
+                                                 maximumEast + horizontalPaddingMeters};
     const std::array<double, 2U> elevationCoordinates{lowerElevation, upperElevation};
-    const std::array<double, 2U> southCoordinates{minimumSouth - paddingMeters, maximumSouth + paddingMeters};
+    const std::array<double, 2U> southCoordinates{minimumSouth - horizontalPaddingMeters,
+                                                  maximumSouth + horizontalPaddingMeters};
     for (const double east : eastCoordinates) {
         for (const double elevation : elevationCoordinates) {
             for (const double south : southCoordinates) {

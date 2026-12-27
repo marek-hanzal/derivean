@@ -24,14 +24,11 @@ inline constexpr device::ShaderLoadSpecification volumetricTerrainFragmentSpecif
 };
 
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireVolumetricTerrainOpaquePipeline(
-    const device::GraphicsDevice& graphicsDevice, SDL_GPUTextureFormat requestedColorFormat, bool enableDepthWrite) {
-    const char* cacheIdentifier = enableDepthWrite ? "planet-surface-volumetric-terrain-depth-write"
-                                                   : "planet-surface-volumetric-terrain-early-z";
-    const SDL_GPUCompareOp depthCompareOperation =
-        enableDepthWrite ? SDL_GPU_COMPAREOP_GREATER : SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
-    return acquireSurfaceDepthGraphicsPipeline(
-        graphicsDevice, cacheIdentifier, requestedColorFormat, volumetricTerrainVertexSpecification,
-        volumetricTerrainFragmentSpecification, enableDepthWrite, depthCompareOperation, SDL_GPU_CULLMODE_BACK);
+    const device::GraphicsDevice& graphicsDevice, SDL_GPUTextureFormat requestedColorFormat) {
+    return acquireSurfaceDepthGraphicsPipeline(graphicsDevice, "planet-surface-volumetric-terrain-depth-write",
+                                               requestedColorFormat, volumetricTerrainVertexSpecification,
+                                               volumetricTerrainFragmentSpecification, true, SDL_GPU_COMPAREOP_GREATER,
+                                               SDL_GPU_CULLMODE_BACK);
 }
 
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireVolumetricTerrainDepthPipeline(

@@ -39,15 +39,39 @@ class VolumetricTerrainBrickCache final {
 
     [[nodiscard]] std::shared_ptr<const VolumetricTerrainBrickMesh> acquireBrickSynchronously(
         const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-        double radiusMeters, glm::dvec2 observerChartMeters, const VolumetricTerrainCacheRevision& cacheRevision,
+        double radiusMeters, const VolumetricTerrainCacheRevision& cacheRevision,
         const VolumetricTerrainBrickKey& brickKey);
 
     [[nodiscard]] std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> requestVisibleBricks(
         const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-        double radiusMeters, glm::dvec2 observerChartMeters, const VolumetricTerrainCacheRevision& cacheRevision,
-        std::span<const VolumetricTerrainBrickKey> requestedBricks, core::WorkQueue* workerQueue = nullptr,
-        std::uint32_t maximumNewBuildsThisFrame = volumetricMaximumAsynchronousBuildsPerFrame,
-        std::size_t* remainingUnbuiltCountOut = nullptr);
+        double radiusMeters, const VolumetricTerrainCacheRevision& revision,
+        std::span<const VolumetricTerrainBrickKey> requestedKeys, core::WorkQueue* workQueue = nullptr,
+        std::uint32_t maximumBuildsPerCall = volumetricMaximumAsynchronousBuildsPerFrame,
+        std::uint32_t* remainingUnbuiltCountOut = nullptr);
+
+    [[nodiscard]] std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> requestVisibleBricks(
+        const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
+        double radiusMeters, const VolumetricTerrainCacheRevision& revision,
+        std::span<const VolumetricTerrainBrickKey> requestedKeys, core::WorkQueue* workQueue,
+        std::uint32_t maximumBuildsPerCall, std::size_t* remainingUnbuiltCountOut) {
+        std::uint32_t remainingCount = 0U;
+        auto result =
+            requestVisibleBricks(explorer, planetary, radiusMeters, revision, requestedKeys, workQueue,
+                                 maximumBuildsPerCall, remainingUnbuiltCountOut != nullptr ? &remainingCount : nullptr);
+        if (remainingUnbuiltCountOut != nullptr) {
+            *remainingUnbuiltCountOut = static_cast<std::size_t>(remainingCount);
+        }
+        return result;
+    }
+
+    [[nodiscard]] std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> requestVisibleBricks(
+        const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
+        double radiusMeters, const VolumetricTerrainCacheRevision& revision,
+        std::span<const VolumetricTerrainBrickKey> requestedKeys, core::WorkQueue* workQueue,
+        std::uint32_t maximumBuildsPerCall, std::nullptr_t) {
+        return requestVisibleBricks(explorer, planetary, radiusMeters, revision, requestedKeys, workQueue,
+                                    maximumBuildsPerCall, static_cast<std::uint32_t*>(nullptr));
+    }
 
   private:
     struct FrameSignature {

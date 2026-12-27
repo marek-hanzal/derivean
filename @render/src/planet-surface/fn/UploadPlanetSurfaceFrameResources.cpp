@@ -21,9 +21,9 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
     VolumetricPlumeRenderer& volumetricPlumeRenderer = *inputs.volumetricPlumeRenderer;
 
     if (!volumetricTerrainRenderer.prepareAndUploadFrame(
-            inputs.commandBuffer, inputs.pureStaticChunks, *inputs.explorer, inputs.relief, inputs.radiusMeters,
-            *inputs.surfaceUniforms, inputs.workQueue, inputs.allowProgressiveChunkStreaming,
-            inputs.landingGeneration)) {
+            inputs.commandBuffer, inputs.volumetricCandidateChunks, inputs.staticFallbackAncestors, *inputs.explorer,
+            inputs.relief, inputs.radiusMeters, *inputs.surfaceUniforms, inputs.workQueue,
+            inputs.allowProgressiveChunkStreaming, inputs.landingGeneration)) {
         return false;
     }
     buildStaticOpaqueRoofSuppressionMask(inputs.resolvedStaticEntries,

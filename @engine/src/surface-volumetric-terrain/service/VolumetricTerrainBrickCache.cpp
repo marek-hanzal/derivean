@@ -85,7 +85,7 @@ std::shared_ptr<const VolumetricTerrainBrickMesh> VolumetricTerrainBrickCache::f
 
 std::shared_ptr<const VolumetricTerrainBrickMesh> VolumetricTerrainBrickCache::acquireBrickSynchronously(
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-    double radiusMeters, glm::dvec2 observerChartMeters, const VolumetricTerrainCacheRevision& cacheRevision,
+    double radiusMeters, const VolumetricTerrainCacheRevision& cacheRevision,
     const VolumetricTerrainBrickKey& brickKey) {
     std::uint64_t observedGeneration = 0U;
     {
@@ -98,7 +98,7 @@ std::shared_ptr<const VolumetricTerrainBrickMesh> VolumetricTerrainBrickCache::a
     }
 
     auto builtBrick = std::make_shared<VolumetricTerrainBrickMesh>(
-        buildVolumetricTerrainBrickMesh(explorer, planetary, radiusMeters, observerChartMeters, brickKey));
+        buildVolumetricTerrainBrickMesh(explorer, planetary, radiusMeters, brickKey));
     {
         const std::lock_guard lock{mutex_};
         if (generationCounter_ == observedGeneration) {
@@ -110,22 +110,22 @@ std::shared_ptr<const VolumetricTerrainBrickMesh> VolumetricTerrainBrickCache::a
 
 std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> VolumetricTerrainBrickCache::requestVisibleBricks(
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-    double radiusMeters, glm::dvec2 observerChartMeters, const VolumetricTerrainCacheRevision& cacheRevision,
-    std::span<const VolumetricTerrainBrickKey> requestedBricks, core::WorkQueue* workerQueue,
-    std::uint32_t maximumNewBuildsThisFrame, std::size_t* remainingUnbuiltCountOut) {
+    double radiusMeters, const VolumetricTerrainCacheRevision& revision,
+    std::span<const VolumetricTerrainBrickKey> requestedKeys, core::WorkQueue* workQueue,
+    std::uint32_t maximumBuildsPerCall, std::uint32_t* remainingUnbuiltCountOut) {
     std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> visibleBricks;
-    visibleBricks.reserve(requestedBricks.size());
+    visibleBricks.reserve(requestedKeys.size());
     std::vector<VolumetricTerrainBrickKey> bricksToBuild;
-    bricksToBuild.reserve(maximumNewBuildsThisFrame);
+    bricksToBuild.reserve(maximumBuildsPerCall);
 
     std::unordered_set<VolumetricTerrainBrickKey, VolumetricTerrainBrickKeyHash> deduplicatedKeys;
-    deduplicatedKeys.reserve(requestedBricks.size());
+    deduplicatedKeys.reserve(requestedKeys.size());
     std::uint64_t observedGeneration = 0U;
     std::size_t missingCount = 0U;
     {
         const std::lock_guard lock{mutex_};
-        observedGeneration = synchronizeFrameLocked(cacheRevision, explorer, radiusMeters);
-        for (const VolumetricTerrainBrickKey& brickKey : requestedBricks) {
+        observedGeneration = synchronizeFrameLocked(revision, explorer, radiusMeters);
+        for (const VolumetricTerrainBrickKey& brickKey : requestedKeys) {
             if (!deduplicatedKeys.insert(brickKey).second) {
                 continue;
             }
@@ -137,7 +137,7 @@ std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> VolumetricTerrain
                 continue;
             }
             ++missingCount;
-            if (bricksToBuild.size() < static_cast<std::size_t>(maximumNewBuildsThisFrame)) {
+            if (bricksToBuild.size() < static_cast<std::size_t>(maximumBuildsPerCall)) {
                 bricksToBuild.push_back(brickKey);
             }
         }
@@ -167,14 +167,14 @@ std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> VolumetricTerrain
             const HorizontalFootprintBatch& batch = batches[batchIndex];
             const VolumetricTerrainColumnGrid columnGrid =
                 sampleVolumetricTerrainColumnGrid(explorer, planetary, radiusMeters, batch.originEastMeters,
-                                                  batch.originSouthMeters, batch.brickEdgeMeters, observerChartMeters);
+                                                  batch.originSouthMeters, batch.brickEdgeMeters);
             for (const std::size_t outputSlot : batch.outputIndices) {
                 builtBricks[outputSlot] = std::make_shared<VolumetricTerrainBrickMesh>(
                     buildVolumetricTerrainBrickMesh(columnGrid, bricksToBuild[outputSlot]));
             }
         };
-        if (workerQueue != nullptr && batches.size() >= 2U) {
-            workerQueue->runBatch(batches.size(), bakeFootprintBatch);
+        if (workQueue != nullptr && batches.size() >= 2U) {
+            workQueue->runBatch(batches.size(), bakeFootprintBatch);
         } else {
             for (std::size_t batchIndex = 0U; batchIndex < batches.size(); ++batchIndex) {
                 bakeFootprintBatch(batchIndex);
@@ -193,7 +193,8 @@ std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> VolumetricTerrain
     }
 
     if (remainingUnbuiltCountOut != nullptr) {
-        *remainingUnbuiltCountOut = missingCount > bricksToBuild.size() ? (missingCount - bricksToBuild.size()) : 0U;
+        const std::size_t remaining = missingCount > bricksToBuild.size() ? (missingCount - bricksToBuild.size()) : 0U;
+        *remainingUnbuiltCountOut = static_cast<std::uint32_t>(remaining);
     }
     return visibleBricks;
 }

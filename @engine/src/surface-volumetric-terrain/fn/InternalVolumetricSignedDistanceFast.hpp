@@ -5,6 +5,7 @@
 #include "math/fn/Smoothstep.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricColumnPrepare.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricPlanetBasis.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStrataSculpting.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStrataTable.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricTerrainNoise.hpp"
@@ -13,27 +14,28 @@
 #include <cmath>
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
-#include <numbers>
 
 namespace derivean::engine::surfaceVolumetricTerrain::detail {
 
-// Column-constant geometric projections precomputed once per (east, south) column before sweeping vertical Y levels.
+// Column-constant planet-fixed geometric projections precomputed once per column before sweeping vertical Y levels.
 struct HoistedColumnVerticalProjection {
     double columnStratigraphicOffsetMeters = 0.0;
     double foldPhaseHorizontalOffset = 0.0;
-    double fractureHorizontalCoordinateMeters = 0.0;
-    double conjugateHorizontalBaseMeters = 0.0;
+    double fractureAxisZeroBaseMeters = 0.0;
+    double fractureAxisOneBaseMeters = 0.0;
+    double fractureAxisTwoBaseMeters = 0.0;
+    double fractureWeightZero = 1.0;
+    double fractureWeightOne = 1.0;
+    double fractureWeightTwo = 1.0;
     double talusPhaseHorizontalOne = 0.0;
     double talusPhaseHorizontalTwo = 0.0;
     double constantSurfaceShiftMeters = 0.0;
 };
 
 [[nodiscard]] inline HoistedColumnVerticalProjection buildHoistedColumnVerticalProjection(
-    const PreparedVolumetricColumn& prepared, double chartEastMeters, double chartSouthMeters) noexcept {
-    constexpr double conjugateCosine = 0.4694715627858908;
-    constexpr double conjugateSine = 0.8829475928589270;
-    const double crossStrikeMeters = chartEastMeters * (-prepared.strikeSouth) + chartSouthMeters * prepared.strikeEast;
-    const double alongStrikeMeters = chartEastMeters * prepared.strikeEast + chartSouthMeters * prepared.strikeSouth;
+    const PreparedVolumetricColumn& prepared) noexcept {
+    const VolumetricPlanetBasisProjection basis =
+        projectPlanetFixedBasis(prepared.planetFixedSurfaceMeters, prepared.surfaceDirectionUnit);
     const std::uint64_t talusSeed = prepared.planetSeed ^ 0xBB67AE8584CAA73BULL;
     const double talusSeedPhaseOne = static_cast<double>(talusSeed & 0xFFFFULL) * 0.0001;
     const double talusSeedPhaseTwo = static_cast<double>((talusSeed >> 16U) & 0xFFFFULL) * 0.0001;
@@ -42,14 +44,18 @@ struct HoistedColumnVerticalProjection {
             ? (prepared.glacierEffectiveThicknessMeters * std::max(0.25, prepared.cosineSlope))
             : 0.0;
     return HoistedColumnVerticalProjection{
-        .columnStratigraphicOffsetMeters =
-            crossStrikeMeters * prepared.tangentBeddingDip + prepared.tectonicFoldWarpMeters,
+        .columnStratigraphicOffsetMeters = prepared.beddingDipOffsetMeters + prepared.tectonicFoldWarpMeters,
         .foldPhaseHorizontalOffset = 0.35 * prepared.tectonicFoldWarpMeters,
-        .fractureHorizontalCoordinateMeters = crossStrikeMeters + prepared.fractureHorizontalWarpMeters,
-        .conjugateHorizontalBaseMeters = alongStrikeMeters * conjugateCosine + crossStrikeMeters * conjugateSine -
-                                         0.75 * prepared.fractureHorizontalWarpMeters,
-        .talusPhaseHorizontalOne = 1.15 * chartEastMeters - 0.95 * chartSouthMeters + talusSeedPhaseOne,
-        .talusPhaseHorizontalTwo = -0.90 * chartEastMeters + 1.10 * chartSouthMeters + talusSeedPhaseTwo,
+        .fractureAxisZeroBaseMeters = basis.axisZeroMeters + prepared.fractureHorizontalWarpMeters,
+        .fractureAxisOneBaseMeters = basis.axisOneMeters - 0.75 * prepared.fractureHorizontalWarpMeters,
+        .fractureAxisTwoBaseMeters = basis.axisTwoMeters + 0.60 * prepared.fractureHorizontalWarpMeters,
+        .fractureWeightZero = basis.weightZero,
+        .fractureWeightOne = basis.weightOne,
+        .fractureWeightTwo = basis.weightTwo,
+        .talusPhaseHorizontalOne =
+            glm::dot(prepared.planetFixedSurfaceMeters, volumetricTalusCleavageVectorOne) + talusSeedPhaseOne,
+        .talusPhaseHorizontalTwo =
+            glm::dot(prepared.planetFixedSurfaceMeters, volumetricTalusCleavageVectorTwo) + talusSeedPhaseTwo,
         .constantSurfaceShiftMeters = prepared.clayCrackCarveDepthMeters * prepared.cosineSlope - glacierShiftMeters,
     };
 }
@@ -58,7 +64,7 @@ struct HoistedColumnVerticalProjection {
 // allocating or populating per-vertex metadata fields during the 19^3 Dual Contouring corner sweep.
 [[nodiscard]] inline double evaluatePreparedVolumetricSignedDistanceFast(
     const PreparedVolumetricColumn& prepared, const HoistedColumnVerticalProjection& projection, double elevationMeters,
-    double fractureVerticalWarpMeters, double conjugateVerticalOffsetMeters,
+    double fractureVerticalWarpMeters, double conjugateVerticalOffsetMeters, double tertiaryVerticalOffsetMeters,
     const StratigraphicWaveTable* strataTable) noexcept {
     const double elevationOffsetMeters = elevationMeters - prepared.solidBedElevationMeters;
     if (prepared.sculptingWeight <= 1.0e-6) {
@@ -117,17 +123,11 @@ struct HoistedColumnVerticalProjection {
     if (prepared.fractureActivity > 1.0e-3) {
         const double fractureAttachment = 1.0 - simulation::math::evaluateSmoothStep(-0.10, 0.35, baseDistance);
         if (fractureAttachment > 1.0e-4) {
-            constexpr double inversePrimaryHalfPeriod = std::numbers::pi / 4.8;
-            constexpr double inverseConjugateHalfPeriod = std::numbers::pi / 6.2;
-            const double primaryPhase = std::abs(
-                fastVolumetricSineRadians((projection.fractureHorizontalCoordinateMeters + fractureVerticalWarpMeters) *
-                                          inversePrimaryHalfPeriod));
-            const double conjugatePhase = std::abs(
-                fastVolumetricSineRadians((projection.conjugateHorizontalBaseMeters + conjugateVerticalOffsetMeters) *
-                                          inverseConjugateHalfPeriod));
-            const double cleftFactor =
-                std::max(1.0 - simulation::math::evaluateSmoothStep(0.0, 0.22, primaryPhase),
-                         0.85 * (1.0 - simulation::math::evaluateSmoothStep(0.0, 0.20, conjugatePhase)));
+            const double cleftFactor = evaluatePlanetFixedFractureCleftFactor(
+                projection.fractureAxisZeroBaseMeters + fractureVerticalWarpMeters,
+                projection.fractureAxisOneBaseMeters + conjugateVerticalOffsetMeters,
+                projection.fractureAxisTwoBaseMeters + tertiaryVerticalOffsetMeters, projection.fractureWeightZero,
+                projection.fractureWeightOne, projection.fractureWeightTwo);
             signedDistance += (cleftFactor * prepared.fractureActivity * fractureAttachment) *
                               volumetricMaximumFractureCarveDepthMeters;
         }

@@ -18,7 +18,8 @@ namespace derivean::render::world {
 // meshes and transition fallback cut keys.
 inline void preparePlanetSurfaceGeometry(SurfaceChunkGeometryCache& chunkCache,
                                          PlanetSurfaceGeometryState& geometryState,
-                                         const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+                                         const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                         const engine::surfaceExplorer::SurfaceChunkStream& stream, double radiusMeters,
                                          const engine::surfaceExplorer::SurfaceRelief* relief,
                                          double displayTimeSeconds, bool allowProgressiveChunkStreaming,
                                          bool waterRenderingVisible, core::WorkQueue* workQueue,
@@ -37,14 +38,14 @@ inline void preparePlanetSurfaceGeometry(SurfaceChunkGeometryCache& chunkCache,
          !relief->localFlow->ambientOnly)
             ? relief->localFlow.get()
             : nullptr;
+    collectVolumetricStaticCandidateChunks(stream, activeFlow, explorer, radiusMeters,
+                                           geometryState.volumetricCandidateChunks);
     dynamicChangedOut = false;
     if (activeFlow == nullptr) {
         geometryState.staticChunks.assign(geometryState.visibleChunks.begin(), geometryState.visibleChunks.end());
-        geometryState.pureStaticChunkCount = geometryState.staticChunks.size();
     } else {
         partitionVisibleSurfaceChunksByLocalFlow(geometryState.visibleChunks, *activeFlow, explorer, radiusMeters,
                                                  geometryState.staticChunks, geometryState.dynamicCandidates);
-        geometryState.pureStaticChunkCount = geometryState.staticChunks.size();
         const bool skipDynamicWaterPass =
             !waterRenderingVisible && activeFlow->fluidKind == SurfaceFlowFluidKind::Water;
         chunkCache.resolveDynamicChunks(geometryState.dynamicCandidates, explorer, radiusMeters, *relief, *activeFlow,

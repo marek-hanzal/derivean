@@ -183,9 +183,51 @@ namespace derivean::engine::test {
         return false;
     }
 
+    // 5. Aiming from inside solid rock looking deeper into solid rock never exits solid and returns std::nullopt.
+    SurfaceExplorer buriedViewer = baseExplorer;
+    buriedViewer.flying = false;
+    buriedViewer.chartMeters = {0.0, 0.0};
+    buriedViewer.yawRadians = 0.5 * std::numbers::pi - buriedViewer.terrainChartYawOffsetRadians.value_or(0.0);
+    buriedViewer.pitchRadians = -10.0 * degreesToRadians;
+    buriedViewer.altitudeMeters = -4.5;
+    if (resolveSurfaceAimTeleport(buriedViewer, &canyonRelief, testEarthRadiusMeters).has_value()) {
+        std::fprintf(stderr, "[FAIL] VolumetricAimTeleport: ray trapped inside solid rock unexpectedly hit\n");
+        return false;
+    }
+
+    // 6. Tight-overhang head-clearance check: reject landing if feet clear rock but head is inside solid roof.
+    std::uint32_t tightHint = invalidDelaunayTriangleHint;
+    const auto tightColumn = surfaceExplorer::detail::sampleVolumetricColumnWithSlopeGradient(
+        baseExplorer, *canyonPlanetary, testEarthRadiusMeters, overhang.chartMeters, tightHint);
+    const double tightFloorElevationMeters = overhang.ceilingMeters - 0.80;
+    const surfaceExplorer::detail::NearFieldVolumetricRaySample tightHitSample{
+        .unitDirection = surfaceDirectionToWorld(baseExplorer, {overhang.chartMeters.x / testEarthRadiusMeters, 1.0,
+                                                                overhang.chartMeters.y / testEarthRadiusMeters}),
+        .chartPointMeters = {overhang.chartMeters.x, tightFloorElevationMeters, overhang.chartMeters.y},
+        .column = tightColumn,
+        .signedDistanceMeters = 0.0,
+        .hitOpenWaterSurface = false,
+        .valid = true,
+    };
+    const surfaceExplorer::detail::NearFieldVolumetricRaySample tightFallbackSample{
+        .unitDirection = tightHitSample.unitDirection,
+        .chartPointMeters = {overhang.chartMeters.x, tightFloorElevationMeters + 0.15, overhang.chartMeters.y},
+        .column = tightColumn,
+        .signedDistanceMeters = 0.15,
+        .hitOpenWaterSurface = false,
+        .valid = true,
+    };
+    const auto tightLanding = surfaceExplorer::detail::resolveVolumetricAimWalkLanding(
+        baseExplorer, *canyonPlanetary, testEarthRadiusMeters, baseExplorer.east, tightHitSample, tightFallbackSample,
+        tightHint);
+    if (tightLanding.valid) {
+        std::fprintf(stderr, "[FAIL] VolumetricAimTeleport: tight overhang accepted landing with head inside rock\n");
+        return false;
+    }
+
     std::printf("[volumetric-aim-teleport] PASS cliffDistance=%.1fm(clearDistance=%.3fm) "
                 "overhangLedge=%.2fm(ceiling=%.2fm) plateauDistance=%.1fm(hitDistance=%.4fm) skyMiss=ok "
-                "farDistance=%.1fm\n",
+                "farDistance=%.1fm insideSolidReject=ok tightHeadReject=ok\n",
                 cliffDestination->rayHitDistanceMeters, landedSignedDistanceMeters,
                 overhangDestination->hitSurfaceElevationMeters, overhang.ceilingMeters,
                 plateauDestination->rayHitDistanceMeters, plateauHitSignedDistanceMeters,

@@ -36,12 +36,15 @@ using namespace derivean::engine::test::volumetricFixtures;
                                                                        });
 
     std::uint32_t hint = surfaceExplorer::invalidDelaunayTriangleHint;
-    const VolumetricTerrainColumnContext nearColumn = sampleVolumetricTerrainColumn(
-        explorer, *canyonPlanet, testEarthRadiusMeters, {20.0, 0.0}, {0.0, 0.0}, hint, 0.25);
-    const VolumetricTerrainColumnContext midColumn = sampleVolumetricTerrainColumn(
-        explorer, *canyonPlanet, testEarthRadiusMeters, {448.0, 0.0}, {0.0, 0.0}, hint, 0.25);
-    const VolumetricTerrainColumnContext cutoffColumn = sampleVolumetricTerrainColumn(
-        explorer, *canyonPlanet, testEarthRadiusMeters, {512.0, 0.0}, {0.0, 0.0}, hint, 0.25);
+    const VolumetricTerrainColumnContext nearColumn =
+        sampleVolumetricTerrainColumn(explorer, *canyonPlanet, testEarthRadiusMeters, {20.0, 0.0}, hint, 0.25,
+                                      computeVolumetricLodSculptingWeight(4U));
+    const VolumetricTerrainColumnContext midColumn =
+        sampleVolumetricTerrainColumn(explorer, *canyonPlanet, testEarthRadiusMeters, {448.0, 0.0}, hint, 4.0,
+                                      computeVolumetricLodSculptingWeight(64U));
+    const VolumetricTerrainColumnContext cutoffColumn =
+        sampleVolumetricTerrainColumn(explorer, *canyonPlanet, testEarthRadiusMeters, {512.0, 0.0}, hint, 8.0,
+                                      computeVolumetricLodSculptingWeight(128U));
 
     const double cutoffErrorMeters = std::abs(evaluateVolumetricTerrainSignedDistanceMeters(
         cutoffColumn, {512.0, cutoffColumn.solidBedElevationMeters, 0.0}));
@@ -56,21 +59,20 @@ using namespace derivean::engine::test::volumetricFixtures;
                                                                           .lithificationFraction = 0.85f,
                                                                           .brittleDamage = 0.50f,
                                                                       });
-    const VolumetricTerrainColumnContext magmaColumn = sampleVolumetricTerrainColumn(
-        explorer, *magmaPlanet, testEarthRadiusMeters, {4.0, 2.0}, {0.0, 0.0}, hint, 0.25);
+    const VolumetricTerrainColumnContext magmaColumn =
+        sampleVolumetricTerrainColumn(explorer, *magmaPlanet, testEarthRadiusMeters, {4.0, 2.0}, hint, 0.25, 1.0);
     const double magmaDisplacementMeters = std::abs(
         evaluateVolumetricTerrainSignedDistanceMeters(magmaColumn, {4.0, magmaColumn.solidBedElevationMeters, 2.0}));
     const VolumetricTerrainMatterSample magmaMatter =
         evaluateVolumetricTerrainMatter(magmaColumn, {4.0, magmaColumn.solidBedElevationMeters, 2.0}, {0.0, 1.0, 0.0});
 
-    const bool passed = nearColumn.horizonTaperWeight > 0.999 && midColumn.horizonTaperWeight > 0.35 &&
-                        midColumn.horizonTaperWeight < 0.65 && cutoffColumn.horizonTaperWeight == 0.0 &&
-                        cutoffErrorMeters < 1.0e-6 && magmaDisplacementMeters < 1.0e-6 &&
-                        magmaMatter.authoritativeMoltenPlate &&
-                        magmaMatter.primaryMatterClass == volumetricMatterMoltenVolcanicCrust;
-    std::printf("[volumetric-terrain] horizon-and-magma taper=(%.3f,%.3f,%.3f) cutoffErr=%.2e m magmaErr=%.2e m "
+    const bool passed = nearColumn.sculptingLodWeight == 1.0 && midColumn.sculptingLodWeight == 1.0 &&
+                        cutoffColumn.sculptingLodWeight == 0.0 && cutoffErrorMeters < 1.0e-6 &&
+                        magmaDisplacementMeters < 1.0e-6 && magmaMatter.authoritativeMoltenPlate &&
+                        magmaMatter.primaryMatterClass == volumetricMatterMoltenSilicateCrust;
+    std::printf("[volumetric-terrain] lod-taper-and-magma weight=(%.3f,%.3f,%.3f) cutoffErr=%.2e m magmaErr=%.2e m "
                 "moltenPlate=%d\n",
-                nearColumn.horizonTaperWeight, midColumn.horizonTaperWeight, cutoffColumn.horizonTaperWeight,
+                nearColumn.sculptingLodWeight, midColumn.sculptingLodWeight, cutoffColumn.sculptingLodWeight,
                 cutoffErrorMeters, magmaDisplacementMeters, magmaMatter.authoritativeMoltenPlate ? 1 : 0);
     return passed;
 }
@@ -89,7 +91,7 @@ using namespace derivean::engine::test::volumetricFixtures;
 
     // 1. Measure O(1) pure-air / pure-solid slab culling across 1,000 culled vertical bricks.
     const VolumetricTerrainColumnGrid hoistedGrid =
-        sampleVolumetricTerrainColumnGrid(explorer, *planet, testEarthRadiusMeters, 0, 0, 4U, {0.0, 0.0});
+        sampleVolumetricTerrainColumnGrid(explorer, *planet, testEarthRadiusMeters, 0, 0, 4U);
     const VolumetricTerrainElevationRange activeRange = computeActiveVolumetricBrickElevationRange(hoistedGrid);
     const auto cullStart = std::chrono::steady_clock::now();
     std::uint32_t culledEmptyCount = 0U;
@@ -153,22 +155,22 @@ using namespace derivean::engine::test::volumetricFixtures;
     core::WorkQueue workerQueue{2U};
     VolumetricTerrainBrickCache cache{64U};
     VolumetricTerrainCacheRevision revision{1U, 1U, 1U};
-    std::size_t remainingUnbuilt = 0U;
+    std::uint32_t remainingUnbuilt = 0U;
     const std::size_t requestedCount = std::min<std::size_t>(collisionBricks.size(), 12U);
     const auto firstFrame =
-        cache.requestVisibleBricks(explorer, *planet, testEarthRadiusMeters, {0.0, 0.0}, revision,
+        cache.requestVisibleBricks(explorer, *planet, testEarthRadiusMeters, revision,
                                    std::span<const VolumetricTerrainBrickKey>{collisionBricks.data(), requestedCount},
                                    &workerQueue, 6U, &remainingUnbuilt);
     const std::size_t residentAfterFirst = cache.residentBrickCount();
     const auto secondFrame =
-        cache.requestVisibleBricks(explorer, *planet, testEarthRadiusMeters, {0.0, 0.0}, revision,
+        cache.requestVisibleBricks(explorer, *planet, testEarthRadiusMeters, revision,
                                    std::span<const VolumetricTerrainBrickKey>{collisionBricks.data(), requestedCount},
                                    &workerQueue, 12U, &remainingUnbuilt);
     const bool cachedAllAfterSecond = remainingUnbuilt == 0U && cache.residentBrickCount() == requestedCount;
 
     VolumetricTerrainCacheRevision bumpedRevision = revision;
     bumpedRevision.chartReanchorEpoch = 2U;
-    static_cast<void>(cache.requestVisibleBricks(explorer, *planet, testEarthRadiusMeters, {0.0, 0.0}, bumpedRevision,
+    static_cast<void>(cache.requestVisibleBricks(explorer, *planet, testEarthRadiusMeters, bumpedRevision,
                                                  std::span<const VolumetricTerrainBrickKey>{collisionBricks.data(), 1U},
                                                  nullptr, 1U, nullptr));
     const bool invalidatedOnEpochBump = cache.residentBrickCount() == 1U;

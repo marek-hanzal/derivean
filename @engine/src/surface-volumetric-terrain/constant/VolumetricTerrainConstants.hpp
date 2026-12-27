@@ -25,8 +25,13 @@ inline constexpr std::uint32_t volumetricColumnAnchorCountPerSide =
 
 inline constexpr std::uint32_t volumetricMinimumBrickEdgeMeters = 4U;
 inline constexpr std::uint32_t volumetricMaximumBrickEdgeMeters = 64U;
-inline constexpr double volumetricTerrainHorizonTaperStartMeters = 384.0;
 inline constexpr double volumetricTerrainCutoffRadiusMeters = 512.0;
+
+// Pure deterministic observer-independent LOD sculpting weight: uniform 1.0 across all volumetric bricks (4..64 m) for
+// zero cross-LOD geometric steps, dropping cleanly to 0.0 beyond the 64 m volumetric range into the far heightfield.
+[[nodiscard]] constexpr double computeVolumetricLodSculptingWeight(std::uint32_t brickEdgeMeters) noexcept {
+    return brickEdgeMeters <= volumetricMaximumBrickEdgeMeters ? 1.0 : 0.0;
+}
 
 // Conservative vertical envelope padding around solidBedElevationMeters for O(1) vertical brick slab culling.
 inline constexpr double volumetricMaximumUndercutMarginMeters = 5.0;
@@ -48,7 +53,7 @@ inline constexpr std::uint32_t volumetricMaximumCollisionBrickEdgeMeters = 8U;
 // Authoritative per-vertex 3D matter class identifiers (4-bit packed 0..12 for Pillar C GPU vertex streaming).
 inline constexpr std::uint8_t volumetricMatterIgneousGranite = 0U;
 inline constexpr std::uint8_t volumetricMatterSandstoneSedimentary = 1U;
-inline constexpr std::uint8_t volumetricMatterBasaltMafic = 2U;
+inline constexpr std::uint8_t volumetricMatterMaficCrystalline = 2U;
 inline constexpr std::uint8_t volumetricMatterCarbonateLimestone = 3U;
 inline constexpr std::uint8_t volumetricMatterShaleFine = 4U;
 inline constexpr std::uint8_t volumetricMatterEvaporiteSalt = 5U;
@@ -58,7 +63,7 @@ inline constexpr std::uint8_t volumetricMatterSandAeolian = 8U;
 inline constexpr std::uint8_t volumetricMatterOrganicTurfMoss = 9U;
 inline constexpr std::uint8_t volumetricMatterSnowFirn = 10U;
 inline constexpr std::uint8_t volumetricMatterGlacialBlueIce = 11U;
-inline constexpr std::uint8_t volumetricMatterMoltenVolcanicCrust = 12U;
+inline constexpr std::uint8_t volumetricMatterMoltenSilicateCrust = 12U;
 
 // Physical slope, angle-of-repose, stratigraphic sculpting, soil cracking, and cryosphere bounds
 // (Selby 1993; Roering, Kirchner & Dietrich 1999; Wiscombe & Warren 1980; Warren 1982; Kokaly et al. 2017;
@@ -85,7 +90,8 @@ inline constexpr double volumetricSoilSheddingUpperSlope = 0.78;
 inline constexpr double volumetricClayCohesionCrackAridityLower = 0.45;
 inline constexpr double volumetricClayCohesionCrackAridityUpper = 1.65;
 inline constexpr double volumetricClayCohesionCrackSlopeCeiling = 0.55;
-inline constexpr double volumetricClayCrackCellWavelengthMeters = 6.8;
+// 3D planet-fixed Voronoi wavelength (9.2 m) yields sparse polygonal surface desiccation cracks.
+inline constexpr double volumetricClayCrackCellWavelengthMeters = 9.2;
 inline constexpr double volumetricClayCrackHalfWidthMeters = 0.24;
 
 inline constexpr double volumetricSnowReposeAngleDegrees = 42.0;

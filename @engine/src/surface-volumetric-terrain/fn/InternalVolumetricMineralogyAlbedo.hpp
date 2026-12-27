@@ -32,7 +32,7 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
     case surfaceLithologyFamilySandstoneSedimentary:
         return volumetricMatterSandstoneSedimentary;
     case surfaceLithologyFamilyBasaltMafic:
-        return volumetricMatterBasaltMafic;
+        return volumetricMatterMaficCrystalline;
     case surfaceLithologyFamilyLimestoneCarbonate:
         return volumetricMatterCarbonateLimestone;
     case surfaceLithologyFamilyShaleFine:
@@ -51,7 +51,7 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
         return felsicGraniteRoughness;
     case volumetricMatterSandstoneSedimentary:
         return aridSandstoneOchreRoughness;
-    case volumetricMatterBasaltMafic:
+    case volumetricMatterMaficCrystalline:
         return freshMaficBasaltRoughness;
     case volumetricMatterCarbonateLimestone:
         return limestoneBedrockRoughness;

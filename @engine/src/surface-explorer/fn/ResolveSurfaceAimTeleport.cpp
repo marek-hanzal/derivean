@@ -1,12 +1,16 @@
 #include "surface-explorer/fn/ResolveSurfaceAimTeleport.hpp"
 
+#include "surface-collision-tile/fn/InternalSurfaceCollisionTileHelpers.hpp"
+#include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/ApplySurfaceAimTeleport.hpp"
 #include "surface-explorer/fn/NearFieldVolumetricAimRaycast.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerFlightStep.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-player-collision/fn/EvaluateLocalFlowCollisionInvalidation.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-volumetric-terrain/fn/VolumetricTerrainEligibility.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -22,6 +26,7 @@ constexpr double outerReliefEnvelopeFloorMeters = 25'000.0;
 constexpr double maximumRayStepMeters = 2'500.0;
 constexpr int maximumRayMarchSteps = 360;
 constexpr int bisectionIterationCount = 6;
+constexpr double nearFieldOverlayPaddingMeters = 4.0;
 
 struct RayMarchSample {
     glm::dvec3 unitDirection{0.0, 1.0, 0.0};
@@ -68,6 +73,48 @@ struct RayMarchSample {
     return std::isfinite(supportMeters) ? supportMeters : 0.0;
 }
 
+[[nodiscard]] bool shouldUseNearFieldVolumetricAimRaycast(const SurfaceExplorer& explorer, const SurfaceRelief& relief,
+                                                          double radiusMeters, glm::dvec3 eyeRadialUnit,
+                                                          glm::dvec3 lookWorldUnit, double eyeElevationMeters,
+                                                          double nearFieldStartMeters,
+                                                          double nearFieldEndMeters) noexcept {
+    const double eyeRadialMeters = radiusMeters + eyeElevationMeters;
+    const auto projectRayEndpointToChart = [&](double distanceMeters) noexcept -> glm::dvec2 {
+        const glm::dvec3 directionUnit =
+            glm::normalize(eyeRadialUnit * eyeRadialMeters + lookWorldUnit * distanceMeters);
+        const double projectionUp = glm::dot(directionUnit, explorer.up);
+        if (!std::isfinite(projectionUp) || projectionUp <= 0.1) {
+            return explorer.chartMeters;
+        }
+        return {radiusMeters * (glm::dot(directionUnit, explorer.east) / projectionUp),
+                radiusMeters * (glm::dot(directionUnit, explorer.south) / projectionUp)};
+    };
+    const glm::dvec2 startChart = projectRayEndpointToChart(nearFieldStartMeters);
+    const glm::dvec2 endChart = projectRayEndpointToChart(nearFieldEndMeters);
+    const glm::dvec2 minimumChartMeters{std::min(startChart.x, endChart.x) - nearFieldOverlayPaddingMeters,
+                                        std::min(startChart.y, endChart.y) - nearFieldOverlayPaddingMeters};
+    const glm::dvec2 maximumChartMeters{std::max(startChart.x, endChart.x) + nearFieldOverlayPaddingMeters,
+                                        std::max(startChart.y, endChart.y) + nearFieldOverlayPaddingMeters};
+
+    const detail::DynamicCollisionOverlayOverlap overlap = detail::detectDynamicCollisionOverlayOverlap(
+        relief, explorer, radiusMeters, minimumChartMeters, maximumChartMeters);
+    if (overlap.touchesLiveBolideCraters || overlap.touchesLiveSeismicEdits) {
+        return false;
+    }
+    if (overlap.touchesLocalFlow) {
+        const LocalSurfaceFlowSnapshot* activeFlow =
+            (relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow)) ? relief.localFlow.get()
+                                                                                      : nullptr;
+        const glm::dvec3 feetMeters{explorer.chartMeters.x, eyeElevationMeters - eyeHeightMeters,
+                                    explorer.chartMeters.y};
+        if (doesLocalSurfaceFlowAffectSolidCollision(explorer, &relief, activeFlow, radiusMeters, feetMeters)) {
+            return false;
+        }
+    }
+    return !surfaceVolumetricTerrain::footprintTouchesConsolidatedSeaIce(explorer, *relief.planetaryCells, radiusMeters,
+                                                                         minimumChartMeters, maximumChartMeters, 0.25);
+}
+
 } // namespace
 
 std::optional<SurfaceAimTeleportDestination> resolveSurfaceAimTeleport(const SurfaceExplorer& explorer,
@@ -95,20 +142,25 @@ std::optional<SurfaceAimTeleportDestination> resolveSurfaceAimTeleport(const Sur
 
     double startDistanceMeters = std::max(minimumRayDistanceMeters, nearDistanceMeters);
     const double endDistanceMeters = std::min(farDistanceMeters, startDistanceMeters + maximumRayMarchSpanMeters);
-    if (relief != nullptr && relief->planetaryCells && hasValidPlanetarySurfaceRelief(*relief->planetaryCells) &&
-        relief->planetaryCells->processFields.valid && !relief->planetaryCells->hasAuthoritativeMoltenSurface) {
+    if (surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(relief)) {
         const double nearFieldStartMeters =
             std::max(detail::nearFieldVolumetricMinimumRayDistanceMeters, nearDistanceMeters);
         const double nearFieldEndMeters =
             std::min(farDistanceMeters, detail::nearFieldVolumetricMaximumRayDistanceMeters);
-        if (nearFieldStartMeters <= nearFieldEndMeters) {
+        if (nearFieldStartMeters <= nearFieldEndMeters &&
+            shouldUseNearFieldVolumetricAimRaycast(explorer, *relief, radiusMeters, eyeRadialUnit, lookWorldUnit,
+                                                   eyeElevationMeters, nearFieldStartMeters, nearFieldEndMeters)) {
+            bool blockedWithoutValidLanding = false;
             if (const auto volumetricHit = detail::resolveNearFieldVolumetricAimHit(
                     explorer, *relief, radiusMeters, eyeRadialUnit, lookWorldUnit, eyeElevationMeters,
-                    nearFieldStartMeters, nearFieldEndMeters)) {
+                    nearFieldStartMeters, nearFieldEndMeters, &blockedWithoutValidLanding)) {
                 return finalizeVolumetricSurfaceAimTeleportDestination(
                     explorer, relief, radiusMeters, volumetricHit->hitDirectionUnit,
                     volumetricHit->walkTargetDirectionUnit, volumetricHit->hitSurfaceElevationMeters,
                     volumetricHit->walkTargetFeetElevationMeters, volumetricHit->rayHitDistanceMeters);
+            }
+            if (blockedWithoutValidLanding) {
+                return std::nullopt;
             }
             startDistanceMeters = std::max(startDistanceMeters, nearFieldEndMeters);
             if (startDistanceMeters >= endDistanceMeters) {
