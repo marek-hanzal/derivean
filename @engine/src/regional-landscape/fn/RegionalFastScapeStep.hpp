@@ -20,7 +20,7 @@ namespace derivean::engine::regionalLandscape {
 // Harbor 1992; Roering et al. 1999; docs/credits.md).
 inline void executeRegionalFastScapeEvolutionStep(std::uint32_t gridSide, double nodeSpacingMeters,
                                                   double stepDurationYears, std::uint64_t planetSeed,
-                                                  RegionalSolverWorkspace& workspace) noexcept {
+                                                  RegionalSolverWorkspace& workspace) {
     const std::uint32_t nodeCount = gridSide * gridSide;
     const float cellAreaSquareMeters = static_cast<float>(nodeSpacingMeters * nodeSpacingMeters);
     const float stepDurationFloat = static_cast<float>(stepDurationYears);

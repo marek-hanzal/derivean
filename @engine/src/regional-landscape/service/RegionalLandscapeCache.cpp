@@ -179,15 +179,24 @@ RegionalLandscapeCache::RegionalLandscapeCache(RegionalLandscapeCacheConfigurati
 RegionalLandscapeCache::~RegionalLandscapeCache() = default;
 
 bool RegionalLandscapeCache::isValid() const noexcept {
-    return implementation_ != nullptr && implementation_->valid;
+    if (const Implementation* implementation = implementation_.get(); implementation != nullptr) {
+        return implementation->valid;
+    }
+    return false;
 }
 
 std::uint32_t RegionalLandscapeCache::tilesPerCubeFace() const noexcept {
-    return implementation_ != nullptr ? implementation_->tilesPerCubeFace : referenceEarthTilesPerCubeFace;
+    if (const Implementation* implementation = implementation_.get(); implementation != nullptr) {
+        return implementation->tilesPerCubeFace;
+    }
+    return referenceEarthTilesPerCubeFace;
 }
 
 double RegionalLandscapeCache::approximateNodeSpacingMeters() const noexcept {
-    return implementation_ != nullptr ? implementation_->approximateNodeSpacingMeters : 0.0;
+    if (const Implementation* implementation = implementation_.get(); implementation != nullptr) {
+        return implementation->approximateNodeSpacingMeters;
+    }
+    return 0.0;
 }
 
 RegionalLandscapeSample RegionalLandscapeCache::sample(const glm::dvec3& unitDirection,

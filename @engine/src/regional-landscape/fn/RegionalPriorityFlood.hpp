@@ -29,7 +29,7 @@ struct PriorityFloodMinHeapOrder {
 // Deterministic Priority-Flood Algorithm 2 (Barnes, Lehman & Mulla 2014, Computers & Geosciences 62:117-127,
 // DOI 10.1016/j.cageo.2013.04.024) using a min-heap with deterministic node-index tie-breaking and a FIFO pit queue.
 // Produces a strictly depression-free routedElevationMeters surface while preserving exact basin lakeWaterDepthMeters.
-inline void computePriorityFloodRouting(std::uint32_t gridSide, RegionalSolverWorkspace& workspace) noexcept {
+inline void computePriorityFloodRouting(std::uint32_t gridSide, RegionalSolverWorkspace& workspace) {
     const std::uint32_t nodeCount = gridSide * gridSide;
     auto& closed = workspace.priorityFloodClosed;
     auto& floodOrder = workspace.priorityFloodOrder;

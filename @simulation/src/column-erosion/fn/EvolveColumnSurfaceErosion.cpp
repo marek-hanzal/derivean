@@ -21,7 +21,7 @@ namespace {
 void accumulateSurfaceResurfacingFromWorkspace(const world::voronoiSphere::VoronoiSphereGrid& grid,
                                                std::size_t cellChunkSize, const ColumnErosionWorkspace& workspace,
                                                core::WorkQueue* workQueue,
-                                               ColumnErosionSurfaceResurfacingOutput& surfaceResurfacingOut) noexcept {
+                                               ColumnErosionSurfaceResurfacingOutput& surfaceResurfacingOut) {
     const std::uint32_t cellCount = grid.totalCellCount;
     if (surfaceResurfacingOut.cellStepErodedRockDepthMeters.size() != cellCount ||
         surfaceResurfacingOut.cellStepSedimentBurialMeters.size() != cellCount) {

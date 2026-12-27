@@ -452,8 +452,10 @@ struct SyntheticRegionalPlanetFixture {
     const double seamCoord = static_cast<double>(regionalTileApronCells);
     const double midCoord = seamCoord + 0.5 * static_cast<double>(regionalTileCoreCells);
     for (std::uint32_t index = 0U; index < 96U; ++index) {
-        const double offsetU = (static_cast<double>(index % 12U) - 5.5) * 4.5;
-        const double offsetV = (static_cast<double>(index / 12U) - 3.5) * 7.0;
+        const std::uint32_t probeColumn = index % 12U;
+        const std::uint32_t probeRow = index / 12U;
+        const double offsetU = (static_cast<double>(probeColumn) - 5.5) * 4.5;
+        const double offsetV = (static_cast<double>(probeRow) - 3.5) * 7.0;
         const glm::dvec3 baseDirection =
             (index % 3U == 0U)
                 ? regionalTileGridNodeToUnitDirection({0U, seamTileIndex, seamTileIndex}, tilesPerFace,

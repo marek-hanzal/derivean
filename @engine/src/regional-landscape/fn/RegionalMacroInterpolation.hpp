@@ -73,8 +73,7 @@ namespace derivean::engine::regionalLandscape::detail {
 // Applies 3 passes of a symmetric [1, 2, 1]/4 separable binomial filter (support radius = 3 coarse cells = 12 fine
 // cells, strictly inside the 22-cell causal apron margin) to remove residual cross-edge C^0 Delaunay creases while
 // preserving linear planes and flat plateaus identically.
-inline void smoothCoarseMacroElevationField(std::uint32_t coarseGridSide,
-                                            std::vector<float>& elevationsInOut) noexcept {
+inline void smoothCoarseMacroElevationField(std::uint32_t coarseGridSide, std::vector<float>& elevationsInOut) {
     if (coarseGridSide < 3U || elevationsInOut.size() != static_cast<std::size_t>(coarseGridSide) * coarseGridSide) {
         return;
     }

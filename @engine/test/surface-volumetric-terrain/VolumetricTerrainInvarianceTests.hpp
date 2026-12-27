@@ -72,7 +72,7 @@ using namespace derivean::engine::test::volumetricFixtures;
     // far-field edge == 256 m (sculpting == 0.0 checked above).
     const auto checkCoarseMatterClass = [&](const SyntheticVolumetricPlanetConfiguration& configuration,
                                             std::uint8_t expectedClass, glm::dvec3 outwardNormal = {0.0, 1.0, 0.0},
-                                            bool forceTalusLayer = false) noexcept -> bool {
+                                            bool forceTalusLayer = false) -> bool {
         const auto planet = buildSyntheticVolumetricPlanet(explorer, configuration);
         std::uint32_t localHint = surfaceExplorer::invalidDelaunayTriangleHint;
         VolumetricTerrainColumnContext column =

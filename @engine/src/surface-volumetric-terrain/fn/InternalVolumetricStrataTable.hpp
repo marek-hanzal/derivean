@@ -40,7 +40,7 @@ struct StratigraphicTableEntry {
     const double localFraction = scaled - floorCoordinate;
     const auto baseLayerIndex = static_cast<std::int64_t>(floorCoordinate);
     const auto bedValue = [&](std::int64_t layerIndex) noexcept {
-        const double polarity = (layerIndex & 1LL) == 0LL ? 1.0 : -1.0;
+        const double polarity = (static_cast<std::uint64_t>(layerIndex) & 1ULL) == 0ULL ? 1.0 : -1.0;
         const double strength =
             0.58 + 0.42 * std::abs(surfaceExplorer::detail::fluvial::hashStratigraphicLayerValue(layerIndex, seed));
         return polarity * strength;

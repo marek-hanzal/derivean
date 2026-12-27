@@ -1108,7 +1108,7 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             const bool isPlateau = grid.cellDirections[cellIndex].coordinateX > 0.70;
             setUniformThermalColumn(*spreadColumns, cellIndex, 285.0, 1680.0, 75'000.0, 7'000.0,
-                                    isPlateau ? 44'000.0 : 37'000.0, isPlateau ? 20'000.0 : 20'000.0);
+                                    isPlateau ? 44'000.0 : 37'000.0, 20'000.0);
         }
         spreadColumns->parameters.enableAtmosphere = true;
         spreadColumns->atmosphere.surfacePressurePascals = 1.0e5;

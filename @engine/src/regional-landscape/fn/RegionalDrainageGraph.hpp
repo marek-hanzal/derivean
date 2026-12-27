@@ -14,7 +14,7 @@ namespace derivean::engine::regionalLandscape {
 // Builds steepest-descent 8-neighbor receivers on routedElevationMeters and an iterative O(N) CSR topological stack
 // strictly ordered receivers-before-donors (Braun & Willett 2013, Geomorphology 180-181:170-179; docs/credits.md).
 inline void buildEightDirectionReceiverGraphAndTopologicalStack(std::uint32_t gridSide, double nodeSpacingMeters,
-                                                                RegionalSolverWorkspace& workspace) noexcept {
+                                                                RegionalSolverWorkspace& workspace) {
     const std::uint32_t nodeCount = gridSide * gridSide;
     const float cardinalSpacing = static_cast<float>(std::max(nodeSpacingMeters, 1.0));
     const float diagonalSpacing = cardinalSpacing * 1.4142135623730951f;
@@ -119,7 +119,7 @@ inline void buildEightDirectionReceiverGraphAndTopologicalStack(std::uint32_t gr
 }
 
 // Accumulates effective climate-weighted runoff area and geometric catchment area downstream in strict O(N) using
-// Freeman (1991) Multiple-Flow-Direction (p = 1.1) along reverse Priority-Flood pop order to eliminate single-axis D8
+// Freeman (1991) Multiple-Flow-Direction (p = 1.25) along reverse Priority-Flood pop order to eliminate single-axis D8
 // hillslope scratch lines while guaranteeing exact downstream DAG discharge conservation (Freeman 1991;
 // docs/credits.md).
 inline void accumulateRegionalDrainageDischarge(std::uint32_t gridSide, double nodeSpacingMeters,

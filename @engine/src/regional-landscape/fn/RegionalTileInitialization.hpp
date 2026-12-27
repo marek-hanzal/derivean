@@ -96,8 +96,8 @@ namespace derivean::engine::regionalLandscape {
             const float symmetryActivityGate = interpMacro(&detail::CoarseMacroNodeSample::symmetryActivityGate);
             const float initialStructuralReliefMeters =
                 interpStruct(&detail::CoarseStructuralSample::initialStructuralReliefMeters);
-            const bool anyVolcanism = (c00.hasActiveVolcanism | c10.hasActiveVolcanism | c01.hasActiveVolcanism |
-                                       c11.hasActiveVolcanism) != 0U;
+            const bool anyVolcanism = c00.hasActiveVolcanism != 0U || c10.hasActiveVolcanism != 0U ||
+                                      c01.hasActiveVolcanism != 0U || c11.hasActiveVolcanism != 0U;
             const bool isInnerBoundaryRing = !isRowPerimeter && columnIndex > 0U &&
                                              columnIndex + 1U < regionalTileGridSide &&
                                              (rowIndex == 1U || rowIndex + 2U == regionalTileGridSide ||

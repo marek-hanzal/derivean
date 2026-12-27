@@ -109,7 +109,7 @@ struct OverhangColumnProbe {
     using namespace volumetricFixtures;
 
     const auto probeColumnInGrid = [&](const VolumetricTerrainColumnGrid& grid, glm::dvec2 chartMeters,
-                                       OverhangColumnProbe& probeOut) noexcept -> bool {
+                                       OverhangColumnProbe& probeOut) -> bool {
         const VolumetricTerrainColumnContext column = interpolateVolumetricTerrainColumn(grid, chartMeters);
         const double scanStartElevationMeters = column.solidBedElevationMeters - 9.0;
         constexpr int stepCount = 360;
