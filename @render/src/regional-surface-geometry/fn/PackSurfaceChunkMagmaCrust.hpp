@@ -160,13 +160,24 @@ inline void writeSurfaceChunkMagmaCrustPadding(
     if (sourceHeader.valid && targetHeader.valid) {
         const bool lockWideStep = sourceHeader.cornerStepKelvin > surfaceChunkMagmaCrustFineCornerStepKelvin ||
                                   targetHeader.cornerStepKelvin > surfaceChunkMagmaCrustFineCornerStepKelvin;
+        const float wideStep = surfaceChunkMagmaCrustWideCornerStepKelvin;
         for (std::size_t cornerIndex = 0U; cornerIndex < 4U; ++cornerIndex) {
-            const float blendedBulkKelvin = sourceHeader.cornerBulkTemperaturesKelvin[cornerIndex] +
-                                            clampedWeight * (targetHeader.cornerBulkTemperaturesKelvin[cornerIndex] -
-                                                             sourceHeader.cornerBulkTemperaturesKelvin[cornerIndex]);
+            const float sourceCorner = sourceHeader.cornerBulkTemperaturesKelvin[cornerIndex];
+            const float targetCorner = targetHeader.cornerBulkTemperaturesKelvin[cornerIndex];
+            const float blendedBulkKelvin = sourceCorner + clampedWeight * (targetCorner - sourceCorner);
+            float resolvedBulkKelvin = blendedBulkKelvin;
+            if (lockWideStep) {
+                // Clamp wide-grid rounding into the closed interval of 16 K multiples bounded by [min, max] so
+                // fine<->wide transitions remain strictly monotonic in both heating and cooling across all residues.
+                const float snapped = std::clamp(std::round(blendedBulkKelvin / wideStep) * wideStep, 0.0f, 8190.0f);
+                const float lowerMultiple = std::ceil(std::min(sourceCorner, targetCorner) / wideStep) * wideStep;
+                const float upperMultiple = std::floor(std::max(sourceCorner, targetCorner) / wideStep) * wideStep;
+                resolvedBulkKelvin =
+                    lowerMultiple <= upperMultiple ? std::clamp(snapped, lowerMultiple, upperMultiple) : snapped;
+            }
             accumulateSurfaceChunkMagmaCrustVertex(blendedAccumulator, cornerCoordinates[cornerIndex][0U],
                                                    cornerCoordinates[cornerIndex][1U],
-                                                   AppliedMagmaCrustVertexSummary{1.0f, blendedBulkKelvin, false});
+                                                   AppliedMagmaCrustVertexSummary{1.0f, resolvedBulkKelvin, false});
         }
         return packSurfaceChunkMagmaCrustHeaderWord(blendedAccumulator, lockWideStep);
     }

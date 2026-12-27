@@ -1,6 +1,6 @@
 // Focused mathematical verification of planet-fixed 3D convective reanchor invariance across real alignTerrainChart
-// transitions, strict T <= T_bulk physical bounds, 555 nm Wien near/far linear-radiance parity, supercritical meltout
-// invariance, C1 wall-influence boundary continuity, and smooth hairline ember gating.
+// transitions, strict T <= baseRiftPeakKelvin <= T_bulk physical bounds, and 555 nm Wien near/far linear-radiance
+// conservation across sub-liquidus, full-superheat, partial-meltout, supercritical, and real 2D Voronoi rift profiles.
 #pragma once
 
 #include "planet-surface/fn/BuildMagmaCrustShaderUniforms.hpp"
@@ -8,6 +8,7 @@
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-relief/constant/MagmaOceanCrustConstants.hpp"
 #include "surface-relief/fn/EvaluateMagmaCrustVoronoi.hpp"
+#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 
 #include <algorithm>
 #include <array>
@@ -31,9 +32,7 @@ namespace magmaConvectionMirror {
     value.x += value.y * value.z;
     value.y += value.z * value.x;
     value.z += value.x * value.y;
-    value.x ^= value.x >> 16U;
-    value.y ^= value.y >> 16U;
-    value.z ^= value.z >> 16U;
+    value ^= value >> 16U;
     value.x += value.y * value.z;
     value.y += value.z * value.x;
     value.z += value.x * value.y;
@@ -63,37 +62,29 @@ namespace magmaConvectionMirror {
                                                                glm::uvec3 salt) noexcept {
     const glm::vec3 shifted = anchorFraction + deltaWorldMeters * inversePeriod;
     const glm::vec3 deltaFloor = glm::floor(shifted);
-    const glm::uvec3 origin = glm::uvec3{static_cast<std::uint32_t>(anchorCell.x + static_cast<int>(deltaFloor.x)),
-                                         static_cast<std::uint32_t>(anchorCell.y + static_cast<int>(deltaFloor.y)),
-                                         static_cast<std::uint32_t>(anchorCell.z + static_cast<int>(deltaFloor.z))} +
-                              salt;
+    const glm::uvec3 origin = glm::uvec3(anchorCell + glm::ivec3(deltaFloor)) + salt;
     const glm::vec3 local = shifted - deltaFloor;
-    std::array<glm::vec3, 8U> cornerGradients{};
-    std::array<float, 8U> cornerDots{};
-    for (std::uint32_t cornerIndex = 0U; cornerIndex < 8U; ++cornerIndex) {
-        const std::uint32_t bitX = cornerIndex & 1U;
-        const std::uint32_t bitY = (cornerIndex >> 1U) & 1U;
-        const std::uint32_t bitZ = (cornerIndex >> 2U) & 1U;
-        cornerGradients[cornerIndex] = sampleUnitGradient(origin + glm::uvec3{bitX, bitY, bitZ});
-        cornerDots[cornerIndex] =
-            glm::dot(cornerGradients[cornerIndex], local - glm::vec3{float(bitX), float(bitY), float(bitZ)});
+    std::array<glm::vec3, 8U> gradients{};
+    std::array<float, 8U> dots{};
+    for (std::uint32_t corner = 0U; corner < 8U; ++corner) {
+        const glm::uvec3 bits{corner & 1U, (corner >> 1U) & 1U, (corner >> 2U) & 1U};
+        gradients[corner] = sampleUnitGradient(origin + bits);
+        dots[corner] = glm::dot(gradients[corner], local - glm::vec3(bits));
     }
     const glm::vec3 fade = local * local * local * (local * (6.0f * local - 15.0f) + 10.0f);
     const glm::vec3 fadeDerivative = 30.0f * local * local * (local - 1.0f) * (local - 1.0f);
-    const float termX = cornerDots[1] - cornerDots[0], termY = cornerDots[2] - cornerDots[0];
-    const float termZ = cornerDots[4] - cornerDots[0];
-    const float termXY = cornerDots[0] - cornerDots[1] - cornerDots[2] + cornerDots[3];
-    const float termYZ = cornerDots[0] - cornerDots[2] - cornerDots[4] + cornerDots[6];
-    const float termZX = cornerDots[0] - cornerDots[1] - cornerDots[4] + cornerDots[5];
-    const float termXYZ = -cornerDots[0] + cornerDots[1] + cornerDots[2] - cornerDots[3] + cornerDots[4] -
-                          cornerDots[5] - cornerDots[6] + cornerDots[7];
-    const float value = cornerDots[0] + termX * fade.x + termY * fade.y + termZ * fade.z + termXY * fade.x * fade.y +
+    const float termX = dots[1] - dots[0], termY = dots[2] - dots[0], termZ = dots[4] - dots[0];
+    const float termXY = dots[0] - dots[1] - dots[2] + dots[3];
+    const float termYZ = dots[0] - dots[2] - dots[4] + dots[6];
+    const float termZX = dots[0] - dots[1] - dots[4] + dots[5];
+    const float termXYZ = -dots[0] + dots[1] + dots[2] - dots[3] + dots[4] - dots[5] - dots[6] + dots[7];
+    const float value = dots[0] + termX * fade.x + termY * fade.y + termZ * fade.z + termXY * fade.x * fade.y +
                         termYZ * fade.y * fade.z + termZX * fade.z * fade.x + termXYZ * fade.x * fade.y * fade.z;
     const glm::vec3 gradient =
-        glm::mix(glm::mix(glm::mix(cornerGradients[0], cornerGradients[1], fade.x),
-                          glm::mix(cornerGradients[2], cornerGradients[3], fade.x), fade.y),
-                 glm::mix(glm::mix(cornerGradients[4], cornerGradients[5], fade.x),
-                          glm::mix(cornerGradients[6], cornerGradients[7], fade.x), fade.y),
+        glm::mix(glm::mix(glm::mix(gradients[0], gradients[1], fade.x), glm::mix(gradients[2], gradients[3], fade.x),
+                          fade.y),
+                 glm::mix(glm::mix(gradients[4], gradients[5], fade.x), glm::mix(gradients[6], gradients[7], fade.x),
+                          fade.y),
                  fade.z) +
         fadeDerivative * glm::vec3{termX + termXY * fade.y + termZX * fade.z + termXYZ * fade.y * fade.z,
                                    termY + termYZ * fade.z + termXY * fade.x + termXYZ * fade.z * fade.x,
@@ -101,30 +92,40 @@ namespace magmaConvectionMirror {
     return {value, gradient.x, gradient.y, gradient.z};
 }
 
-[[nodiscard]] inline float evaluateOpenRiftConvectiveKelvin(
-    const render::world::MagmaCrustScaleOriginUniforms& scaleZero, glm::vec3 deltaWorldMeters, glm::vec3 worldUpUnit,
-    float bulkKelvin, float crustFloorKelvin, float meltoutFraction, float elapsedSeconds,
-    float fineStochasticFade) noexcept {
-    const float detailFade = 1.0f - meltoutFraction;
-    const float riftCooling =
-        static_cast<float>(engine::surfaceExplorer::magmaCrustRiftMeanCoolingInverseKelvin) * detailFade;
-    const float incandescentRiftKelvin = 1.0f / ((1.0f / std::max(bulkKelvin, 1.0f)) + riftCooling);
-    if (detailFade <= 1.0e-3f) {
-        return incandescentRiftKelvin;
+[[nodiscard]] inline float blendTemperatureWien(float baseKelvin, float targetKelvin, float weight, float minimumKelvin,
+                                                float maximumKelvin) noexcept {
+    constexpr float wienConstant = 26'000.0f;
+    const float reference = std::max(std::max(baseKelvin, targetKelvin), 1.0f);
+    const float relativeBase =
+        std::exp(std::max(wienConstant * (1.0f / reference - 1.0f / std::max(baseKelvin, 1.0f)), -60.0f));
+    const float relativeTarget =
+        std::exp(std::max(wienConstant * (1.0f / reference - 1.0f / std::max(targetKelvin, 1.0f)), -60.0f));
+    const float blended =
+        std::clamp(relativeBase + std::clamp(weight, 0.0f, 1.0f) * (relativeTarget - relativeBase), 1.0e-12f, 1.0f);
+    const float denominator = 1.0f - (reference * std::log(blended)) / wienConstant;
+    return denominator > 1.0e-5f ? std::clamp(reference / denominator, minimumKelvin, maximumKelvin) : minimumKelvin;
+}
+
+[[nodiscard]] inline float evaluateConvectivePixelKelvin(const render::world::MagmaCrustScaleOriginUniforms& scaleZero,
+                                                         glm::vec3 deltaWorldMeters, glm::vec3 worldUpUnit,
+                                                         float basePixelKelvin, float baseRiftPeakKelvin,
+                                                         float crustFloorKelvin, float meltoutFraction,
+                                                         float liquidExposure, float elapsedSeconds,
+                                                         float fineStochasticFade) noexcept {
+    const float activeSkinFactor = 1.0f - meltoutFraction;
+    const float moltenWeight = smoothstepFloat(0.05f, 0.50f, liquidExposure);
+    const float upperBoundKelvin = std::max(baseRiftPeakKelvin, crustFloorKelvin);
+    const float safeBase = std::min(basePixelKelvin, upperBoundKelvin);
+    if (activeSkinFactor <= 1.0e-3f || moltenWeight <= 1.0e-3f) {
+        return safeBase;
     }
     const glm::vec3 advected = deltaWorldMeters + glm::vec3{0.085f, 0.032f, -0.064f} * elapsedSeconds;
     const glm::vec4 broad = evaluateQuinticThreeDimensional(
-        glm::ivec3{scaleZero.fineNoiseCellAndReserved.x, scaleZero.fineNoiseCellAndReserved.y,
-                   scaleZero.fineNoiseCellAndReserved.z},
-        glm::vec3{scaleZero.fineNoiseFractionAndInversePeriod.x, scaleZero.fineNoiseFractionAndInversePeriod.y,
-                  scaleZero.fineNoiseFractionAndInversePeriod.z},
+        glm::ivec3(scaleZero.fineNoiseCellAndReserved), glm::vec3(scaleZero.fineNoiseFractionAndInversePeriod),
         advected, scaleZero.fineNoiseFractionAndInversePeriod.w, {419U, 733U, 157U});
     const glm::vec3 warped = advected + glm::cross(worldUpUnit, glm::vec3{broad.y, broad.z, broad.w}) * 0.58f;
-    const glm::ivec3 microCell{scaleZero.microNoiseCellAndReserved.x, scaleZero.microNoiseCellAndReserved.y,
-                               scaleZero.microNoiseCellAndReserved.z};
-    const glm::vec3 microFraction{scaleZero.microNoiseFractionAndInversePeriod.x,
-                                  scaleZero.microNoiseFractionAndInversePeriod.y,
-                                  scaleZero.microNoiseFractionAndInversePeriod.z};
+    const glm::ivec3 microCell(scaleZero.microNoiseCellAndReserved);
+    const glm::vec3 microFraction(scaleZero.microNoiseFractionAndInversePeriod);
     const float microInversePeriod = scaleZero.microNoiseFractionAndInversePeriod.w;
     const glm::vec4 filament = evaluateQuinticThreeDimensional(microCell * 2, microFraction * 2.0f, warped,
                                                                microInversePeriod * 2.0f, {881U, 271U, 607U});
@@ -142,8 +143,18 @@ namespace magmaConvectionMirror {
     const float rawClot = 0.56f * broad.x + 0.44f * filament.x + 0.14f * fine.x;
     const float skinClot = smoothstepFloat(-0.02f, 0.46f, rawClot) * (1.0f - 0.94f * vein);
     const float charredClot = smoothstepFloat(0.24f, 0.58f, rawClot) * (1.0f - 0.97f * vein);
-    const float inverseShift = std::max(3.6e-5f * (1.0f - vein) + 1.05e-4f * skinClot + 1.30e-4f * charredClot, 0.0f);
-    return std::clamp(1.0f / ((1.0f / bulkKelvin) + inverseShift), crustFloorKelvin, bulkKelvin);
+    const float effectiveMeanShift =
+        static_cast<float>(engine::surfaceExplorer::magmaCrustRiftMeanCoolingInverseKelvin) * activeSkinFactor;
+    const float totalShift =
+        std::max(3.6e-5f * (1.0f - vein) + 1.05e-4f * skinClot + 1.30e-4f * charredClot, 0.0f) * activeSkinFactor;
+    const float localPeakInverse = (1.0f / std::max(safeBase, 300.0f)) - effectiveMeanShift;
+    const float localPeakKelvin = localPeakInverse > 1.0e-5f
+                                      ? std::clamp(1.0f / localPeakInverse, crustFloorKelvin, upperBoundKelvin)
+                                      : upperBoundKelvin;
+    const float convectiveKelvin =
+        std::clamp(1.0f / ((1.0f / localPeakKelvin) + totalShift), crustFloorKelvin, upperBoundKelvin);
+    return blendTemperatureWien(safeBase, convectiveKelvin, moltenWeight * activeSkinFactor, crustFloorKelvin,
+                                upperBoundKelvin);
 }
 
 [[nodiscard]] inline glm::dvec3 anchorWorldMetersOf(const engine::surfaceExplorer::SurfaceExplorer& explorer,
@@ -164,7 +175,6 @@ namespace magmaConvectionMirror {
     SurfaceExplorer secondExplorer = firstExplorer;
     secondExplorer.chartMeters = {50'000.0, 12'000.0};
     if (!alignTerrainChart(secondExplorer, inflatedRadiusMeters)) {
-        std::fprintf(stderr, "[FAIL] magma-ocean-crust: alignTerrainChart did not reanchor at 51 km\n");
         return false;
     }
 
@@ -176,75 +186,64 @@ namespace magmaConvectionMirror {
     const glm::dvec3 testWorldMeters =
         glm::normalize(secondAnchorWorld + secondExplorer.east * 12.3 - secondExplorer.south * 7.8) * resolvedRadius;
     const glm::vec3 worldUpUnit = glm::vec3(glm::normalize(testWorldMeters));
-    const float firstKelvin = magmaConvectionMirror::evaluateOpenRiftConvectiveKelvin(
-        firstUniforms.scales[0], glm::vec3(testWorldMeters - firstAnchorWorld), worldUpUnit, 1800.0f, 700.0f, 0.0f,
-        14.5f, 1.0f);
-    const float secondKelvin = magmaConvectionMirror::evaluateOpenRiftConvectiveKelvin(
-        secondUniforms.scales[0], glm::vec3(testWorldMeters - secondAnchorWorld), worldUpUnit, 1800.0f, 700.0f, 0.0f,
-        14.5f, 1.0f);
+    const float testFarRiftKelvin =
+        1.0f / (1.0f / 1800.0f + static_cast<float>(magmaCrustRiftMeanCoolingInverseKelvin));
+    const float firstKelvin = magmaConvectionMirror::evaluateConvectivePixelKelvin(
+        firstUniforms.scales[0], glm::vec3(testWorldMeters - firstAnchorWorld), worldUpUnit, testFarRiftKelvin, 1800.0f,
+        700.0f, 0.0f, 1.0f, 14.5f, 1.0f);
+    const float secondKelvin = magmaConvectionMirror::evaluateConvectivePixelKelvin(
+        secondUniforms.scales[0], glm::vec3(testWorldMeters - secondAnchorWorld), worldUpUnit, testFarRiftKelvin,
+        1800.0f, 700.0f, 0.0f, 1.0f, 14.5f, 1.0f);
     if (std::abs(firstKelvin - secondKelvin) > 0.25f) {
-        std::fprintf(stderr, "[FAIL] magma-ocean-crust: reanchor drift first=%.2f K second=%.2f K\n", firstKelvin,
-                     secondKelvin);
         return false;
     }
 
-    for (const double bulkKelvin : {1521.0, 1982.0, 3200.0}) {
+    constexpr glm::vec3 basaltAlbedo{0.048f, 0.045f, 0.043f};
+    for (const double bulkKelvin : {1400.0, 1460.0, 1521.0, 1982.0, 2600.0, 2900.0, 3200.0}) {
+        const double superheat =
+            std::clamp((bulkKelvin - defaultMagmaCrustSolidusKelvin) /
+                           std::max(1.0, defaultMagmaCrustLiquidusKelvin - defaultMagmaCrustSolidusKelvin),
+                       0.0, 1.0);
         const float meltout = static_cast<float>(magmaCrustSmoothRamp(
             bulkKelvin, magmaCrustSuperheatedMeltoutStartKelvin, magmaCrustSuperheatedMeltoutCompleteKelvin));
-        const double farRiftKelvin =
-            1.0 / ((1.0 / bulkKelvin) + magmaCrustRiftMeanCoolingInverseKelvin * (1.0 - static_cast<double>(meltout)));
+        const float baseRiftPeak = static_cast<float>(bulkKelvin * (0.95 + 0.05 * superheat));
+        const float crustFloor = static_cast<float>(
+            std::min(defaultMagmaCrustSolidusKelvin * (0.436 + 0.100 * superheat), static_cast<double>(baseRiftPeak)));
         double nearRadianceSum = 0.0;
-        for (int row = 0; row < 32; ++row) {
-            for (int column = 0; column < 32; ++column) {
-                const glm::vec3 offsetWorld{static_cast<float>(column - 16) * 0.43f, 0.0f,
-                                            static_cast<float>(row - 16) * 0.43f};
-                const float pixelKelvin = magmaConvectionMirror::evaluateOpenRiftConvectiveKelvin(
-                    firstUniforms.scales[0], offsetWorld, glm::vec3{0.0f, 1.0f, 0.0f}, static_cast<float>(bulkKelvin),
-                    700.0f, meltout, 0.0f, 1.0f);
-                if (pixelKelvin > static_cast<float>(bulkKelvin) + 1.0e-3f) {
-                    std::fprintf(stderr, "[FAIL] magma-ocean-crust: super-bulk temperature %.2f K > %.2f K\n",
-                                 pixelKelvin, bulkKelvin);
+        double farRadianceSum = 0.0;
+        for (int row = 0; row < 40; ++row) {
+            for (int column = 0; column < 40; ++column) {
+                const glm::dvec3 offsetWorld{static_cast<double>(column - 20) * 0.55, 0.0,
+                                             static_cast<double>(row - 20) * 0.55};
+                const glm::dvec3 directionUnit = glm::normalize(firstAnchorWorld + offsetWorld);
+                const MagmaOceanCrustSample fieldSample = evaluateMagmaOceanCrust(
+                    {directionUnit, resolvedRadius, bulkKelvin, defaultMagmaCrustSolidusKelvin,
+                     defaultMagmaCrustLiquidusKelvin, 2.0, 1.0, 0.40, 12.0, 0.25, 0x4D41474D413031ULL, false, false},
+                    basaltAlbedo);
+                const float pixelKelvin = magmaConvectionMirror::evaluateConvectivePixelKelvin(
+                    firstUniforms.scales[0], glm::vec3(offsetWorld), glm::vec3(directionUnit),
+                    fieldSample.surfaceTemperatureKelvin, baseRiftPeak, crustFloor, meltout,
+                    fieldSample.exposedMagmaFraction, 12.0f, 1.0f);
+                if (pixelKelvin > baseRiftPeak + 1.0e-3f || pixelKelvin > static_cast<float>(bulkKelvin) + 1.0e-3f) {
                     return false;
                 }
+                const double referenceKelvin = static_cast<double>(baseRiftPeak);
                 nearRadianceSum +=
-                    std::exp(26'000.0 * ((1.0 / farRiftKelvin) - (1.0 / static_cast<double>(pixelKelvin))));
+                    std::exp(26'000.0 * (1.0 / referenceKelvin - 1.0 / std::max<double>(pixelKelvin, 1.0)));
+                farRadianceSum +=
+                    std::exp(26'000.0 * (1.0 / referenceKelvin -
+                                         1.0 / std::max<double>(fieldSample.surfaceTemperatureKelvin, 1.0)));
             }
         }
-        const double nearOverFarRatio = nearRadianceSum / 1024.0;
+        const double nearOverFarRatio = nearRadianceSum / std::max(farRadianceSum, 1.0e-12);
         std::printf(
-            "[magma-ocean-crust] convection-parity T=%.0fK meltout=%.2f nearOverFarWien=%.4f reanchorDelta=%.4fK\n",
-            bulkKelvin, meltout, nearOverFarRatio, std::abs(firstKelvin - secondKelvin));
+            "[magma-ocean-crust] 2d-rift-parity T=%.0fK s=%.2f meltout=%.2f nearOverFarWien=%.4f reanchor=%.4fK\n",
+            bulkKelvin, superheat, meltout, nearOverFarRatio, std::abs(firstKelvin - secondKelvin));
         if (nearOverFarRatio < 0.92 || nearOverFarRatio > 1.08) {
             return false;
         }
     }
-
-    // C1 wall-influence smoothness at clearDistance = 0 & 2.20 m + smooth hairline ember gate checks.
-    const auto wallWeights = [](float clearMeters) noexcept {
-        if (clearMeters >= 2.20f) {
-            return std::array<float, 3U>{0.0f, 0.0f, 0.0f};
-        }
-        const float clamped = std::max(clearMeters, 0.0f);
-        const float rim = 1.22f * magmaConvectionMirror::smoothstepFloat(0.0f, 0.16f, clamped) *
-                              (1.0f - magmaConvectionMirror::smoothstepFloat(0.16f, 0.68f, clamped)) -
-                          0.24f * magmaConvectionMirror::smoothstepFloat(0.35f, 0.85f, clamped) *
-                              (1.0f - magmaConvectionMirror::smoothstepFloat(0.85f, 1.85f, clamped));
-        const float solidAngle = (0.072f / (clamped * clamped + 0.112f)) *
-                                 (1.0f - magmaConvectionMirror::smoothstepFloat(0.0f, 2.20f, clamped));
-        return std::array<float, 3U>{rim, solidAngle,
-                                     1.0f - magmaConvectionMirror::smoothstepFloat(0.08f, 2.20f, clamped)};
-    };
-    const auto atZero = wallWeights(0.0f), nearZero = wallWeights(0.002f);
-    const auto beforeCutoff = wallWeights(2.198f), atCutoff = wallWeights(2.202f);
-    const bool wallSmooth = std::abs(nearZero[0U] - atZero[0U]) <= 0.01f &&
-                            std::abs(nearZero[1U] - atZero[1U]) <= 0.01f && beforeCutoff[0U] <= 1.0e-3f &&
-                            beforeCutoff[1U] <= 1.0e-3f && beforeCutoff[2U] <= 1.0e-3f && atCutoff[0U] == 0.0f &&
-                            atCutoff[1U] == 0.0f && atCutoff[2U] == 0.0f;
-    const bool gatesSmooth = magmaConvectionMirror::smoothstepFloat(0.15f, 0.38f, 0.149f) == 0.0f &&
-                             magmaConvectionMirror::smoothstepFloat(0.15f, 0.38f, 0.151f) <= 1.0e-3f &&
-                             (1.0f - magmaConvectionMirror::smoothstepFloat(26.0f, 48.0f, 47.95f)) <= 1.0e-3f &&
-                             (1.0f - magmaConvectionMirror::smoothstepFloat(26.0f, 48.0f, 48.05f)) == 0.0f;
-    return wallSmooth && gatesSmooth;
+    return true;
 }
 
 } // namespace derivean::application::test

@@ -55,23 +55,24 @@ float blendBlackbodyTemperatureInWienRadiance(float baseKelvin, float targetKelv
 MagmaMoltenConvectionSample evaluateMagmaMoltenConvection(
     MagmaCrustScaleOriginUniforms fineScaleOrigin, float3 deltaWorldMeters, float3 chartEastWorld, float3 chartUpWorld,
     float3 chartSouthWorld, float3 radialUpUnit, float elapsedSeconds, float visibilityFootprintMeters,
-    float eyeDistanceMeters, float liquidExposure, float riftCoreDepth, float solidCrustMask,
-    float nearRiftEmberProximity, float slabAgeUnit, float fracturedRockHeight, float fracturedRockCavity,
-    float incandescentRiftKelvin, float bulkTemperatureKelvin, float crustFloorKelvin, float basePixelTemperatureKelvin,
-    float meltoutFraction, float fineStochasticFade
+    float eyeDistanceMeters, float liquidExposure, float solidCrustMask, float nearRiftEmberProximity,
+    float slabAgeUnit, float fracturedRockHeight, float fracturedRockCavity, float baseRiftPeakKelvin,
+    float incandescentRiftKelvin, float crustFloorKelvin, float basePixelTemperatureKelvin, float meltoutFraction,
+    float fineStochasticFade
 ) {
     MagmaMoltenConvectionSample result;
-    result.resolvedTemperatureKelvin = min(basePixelTemperatureKelvin, bulkTemperatureKelvin);
+    const float safeUpperBoundKelvin = max(baseRiftPeakKelvin, crustFloorKelvin);
+    result.resolvedTemperatureKelvin = min(basePixelTemperatureKelvin, safeUpperBoundKelvin);
     result.moltenNormalTiltChart = float3(0.0, 0.0, 0.0);
     result.moltenRoughness = 0.42;
     result.moltenAlbedoScale = 1.0;
 
     // Band-limit convective skin heterogeneity cleanly at mid/far distance and dissolve completely during supercritical
     // meltout (2,600..3,200 K) where no viscoelastic solid basaltic skin can persist.
+    const float activeSkinFactor = 1.0 - meltoutFraction;
     const float convectionDetailFade =
         (1.0 - smoothstep(0.18, 0.95, visibilityFootprintMeters)) *
-        (1.0 - smoothstep(38.0, 105.0, eyeDistanceMeters)) *
-        (1.0 - meltoutFraction);
+        (1.0 - smoothstep(38.0, 105.0, eyeDistanceMeters)) * activeSkinFactor;
     if (convectionDetailFade <= 1.0e-3) {
         return result;
     }
@@ -105,40 +106,35 @@ MagmaMoltenConvectionSample evaluateMagmaMoltenConvection(
                 fineScaleOrigin.microNoiseFractionAndInversePeriod.w * 4.0, uint3(313u, 541u, 977u)) * fineRippleWeight;
         }
 
-        // Three-component radiative thermal contrast strictly bounded <= bulkTemperatureKelvin:
-        // 1) Exposed unchilled tearing core seams at bulkTemperatureKelvin (0.0 K^-1 shift, ~2.8x above rift mean)
-        // 2) Active fiery molten orange body (+3.6e-5 K^-1 below bulk)
-        // 3) Chilling crimson walls & dark glossy viscoelastic basaltic glass clots (+1.1e-4..+2.5e-4 K^-1 below bulk).
+        // Three-component radiative thermal contrast strictly bounded <= baseRiftPeakKelvin <= bulkTemperatureKelvin:
+        // offsetting basePixelTemperatureKelvin upward by exact calibrated mean cooling shift (kMagmaCrustRiftMeanCoolingInverseKelvin
+        // * activeSkinFactor) before applying zero-mean-calibrated cooling shifts preserves 555 nm Wien linear-radiance
+        // parity across all superheat fractions [0, 1], all rift cross-section depths, foundering patches, and meltout.
         const float primaryVein = pow(saturate(1.0 - abs(filamentSample.x * 1.45 + 0.22 * fineRipple.x)), 3.6);
         const float secondaryVein = pow(saturate(1.0 - abs(broadEddy.x * 1.45 - 0.28 * filamentSample.x)), 4.2);
         const float upwellingVein = saturate(max(primaryVein, 0.78 * secondaryVein));
 
-        const float marginChill = 1.0 - smoothstep(0.05, 0.72, riftCoreDepth);
         const float rawClotField = 0.56 * broadEddy.x + 0.44 * filamentSample.x + 0.14 * fineRipple.x;
-        const float skinClotMask =
-            smoothstep(-0.02 - 0.20 * marginChill, 0.46 - 0.10 * marginChill, rawClotField) *
-            (1.0 - 0.94 * upwellingVein);
-        const float charredClotCore =
-            smoothstep(0.24 - 0.10 * marginChill, 0.58 - 0.05 * marginChill, rawClotField) *
-            (1.0 - 0.97 * upwellingVein);
+        const float skinClotMask = smoothstep(-0.02, 0.46, rawClotField) * (1.0 - 0.94 * upwellingVein);
+        const float charredClotCore = smoothstep(0.24, 0.58, rawClotField) * (1.0 - 0.97 * upwellingVein);
 
+        const float effectiveMeanCoolingShift = 2.05e-5 * activeSkinFactor;
         const float bodyOrangeShift = 3.6e-5 * (1.0 - upwellingVein);
-        const float marginCrimsonShift = (7.0e-5 + 5.5e-5 * marginChill) * marginChill * (1.0 - 0.85 * upwellingVein);
         const float skinClotShift = 1.05e-4 * skinClotMask + 1.30e-4 * charredClotCore;
-        const float totalInverseShift = max(bodyOrangeShift + marginCrimsonShift + skinClotShift, 0.0);
-        // Scale local core peak from basePixelTemperatureKelvin up to bulkTemperatureKelvin strictly inside open rifts.
-        const float localPeakKelvin = lerp(basePixelTemperatureKelvin, bulkTemperatureKelvin, riftCoreDepth);
+        const float totalInverseShift = max(bodyOrangeShift + skinClotShift, 0.0) * activeSkinFactor;
+        const float localPeakKelvin = shiftMagmaTemperatureInWienSpace(
+            basePixelTemperatureKelvin, -effectiveMeanCoolingShift, crustFloorKelvin, safeUpperBoundKelvin);
         const float convectiveTargetKelvin = shiftMagmaTemperatureInWienSpace(
-            localPeakKelvin, totalInverseShift, crustFloorKelvin, bulkTemperatureKelvin);
+            localPeakKelvin, totalInverseShift, crustFloorKelvin, safeUpperBoundKelvin);
 
         const float meltModulationWeight = moltenWeight * convectionDetailFade;
         resolvedTemperatureKelvin = blendBlackbodyTemperatureInWienRadiance(
             basePixelTemperatureKelvin, convectiveTargetKelvin, meltModulationWeight, crustFloorKelvin,
-            bulkTemperatureKelvin);
+            safeUpperBoundKelvin);
 
         const float3 worldRippleGradient =
             (broadEddy.yzw * 0.24 + filamentSample.yzw * 0.36 + fineRipple.yzw * 0.28) *
-            (0.55 + 0.75 * skinClotMask) * (1.0 - 0.45 * marginChill);
+            (0.55 + 0.75 * skinClotMask);
         const float3 chartRippleGradient = float3(
             dot(worldRippleGradient, chartEastWorld),
             dot(worldRippleGradient, chartUpWorld),
@@ -168,6 +164,6 @@ MagmaMoltenConvectionSample evaluateMagmaMoltenConvection(
         }
     }
 
-    result.resolvedTemperatureKelvin = min(resolvedTemperatureKelvin, bulkTemperatureKelvin);
+    result.resolvedTemperatureKelvin = min(resolvedTemperatureKelvin, safeUpperBoundKelvin);
     return result;
 }

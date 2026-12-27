@@ -10,6 +10,7 @@ static const float kMagmaCrustRiftMeanCoolingInverseKelvin = 2.05e-5;
 
 struct GpuMagmaCrustFieldSample {
     float surfaceTemperatureKelvin;
+    float baseRiftPeakKelvin;
     float incandescentRiftKelvin;
     float crustFloorKelvin;
     float exposedMagmaFraction;
@@ -17,7 +18,6 @@ struct GpuMagmaCrustFieldSample {
     float combinedFounderingFraction;
     float combinedSlabAgeUnit;
     float nearRiftEmberProximity;
-    float riftCoreDepth;
     float3 rimNormalPerturbationWorld;
     float3 fissureFluxVectorWorld;
     float fissureTotalSolidAngle;
@@ -87,11 +87,11 @@ GpuMagmaCrustFieldSample evaluateGpuMagmaCrustField(
     const float photometricMeanKelvin =
         computeGpuMagmaPhotometricMeanKelvin(meanCrustSkinKelvin, incandescentRiftKelvin, exposedArea);
 
+    result.baseRiftPeakKelvin = baseRiftKelvin;
     result.incandescentRiftKelvin = incandescentRiftKelvin;
     result.crustFloorKelvin = floorKelvin;
     result.meltoutFraction = meltoutFraction;
     result.nearRiftEmberProximity = 0.0;
-    result.riftCoreDepth = 0.0;
     result.rimNormalPerturbationWorld = float3(0.0, 0.0, 0.0);
     result.fissureFluxVectorWorld = float3(0.0, 0.0, 0.0);
     result.fissureTotalSolidAngle = 0.0;
@@ -99,7 +99,6 @@ GpuMagmaCrustFieldSample evaluateGpuMagmaCrustField(
         result.surfaceTemperatureKelvin = photometricMeanKelvin;
         result.exposedMagmaFraction = exposedArea;
         result.combinedRiftFactor = 1.0;
-        result.riftCoreDepth = 1.0;
         result.detailVisibility = 1.0;
         return result;
     }
@@ -108,7 +107,7 @@ GpuMagmaCrustFieldSample evaluateGpuMagmaCrustField(
     const float effectiveVisibilityFootprint = max(visibilityFootprintMeters, eyeDistanceMeters * 0.0048);
     const float nearRiftLightingFade = 1.0 - smoothstep(26.0, 48.0, eyeDistanceMeters);
     float visibilitySum = 0.0, combinedRift = 0.0, weightedFoundering = 0.0, weightedAge = 0.0, attributeWeightSum = 0.0;
-    float weightedRoughness = 0.0, maximumRiftCoreDepth = 0.0;
+    float weightedRoughness = 0.0;
     float combinedEmberProximity = 0.0, totalFissureSolidAngle = 0.0;
     float3 rimPerturbationWorld = float3(0.0, 0.0, 0.0), fissureFluxWorld = float3(0.0, 0.0, 0.0);
 
@@ -138,11 +137,9 @@ GpuMagmaCrustFieldSample evaluateGpuMagmaCrustField(
             0.008, 32.0);
         const float resolvedRift =
             computeGpuResolvedMagmaRift(hit.edgeDistanceMeters, riftHalfWidth, anisotropicEdgeFootprint);
-        const float scaleCoreDepth = saturate(1.0 - hit.edgeDistanceMeters / max(riftHalfWidth, 0.05));
-        maximumRiftCoreDepth = max(maximumRiftCoreDepth, scaleCoreDepth * detailVisibility * scale.combineWeightsAndReserved.x);
 
         // Temperature-independent convective turnover period prevents global phase-jump re-glowing when bulk temperature
-        // changes; strictly C1-periodic margin-confined rollover eliminates cycle-wrap jumps on rigid plate interiors.
+        // changes; margin-confined rollover with C1-smooth 1->0 wrap eliminates wrap jumps on rigid plate interiors.
         const float effectivePeriod = max(45.0, scale.scaleDescriptorParameters.y * hit.platePeriodJitter * 1.45);
         const float cycleTotal = hit.platePhaseUnit + elapsedSeconds / effectivePeriod;
         const float cycle = cycleTotal - floor(cycleTotal);
@@ -153,7 +150,7 @@ GpuMagmaCrustFieldSample evaluateGpuMagmaCrustField(
         const float resolvedFoundering = saturate(founderingPulse * 0.48 * marginBias);
         const float coolingProgress = saturate((cycle - founderingEnd) / (0.84 - founderingEnd));
         const float regularizedCooling =
-            (pow(coolingProgress + 0.04, 0.45) - 0.23492379) / (1.01779164 - 0.23492379);
+            (pow(coolingProgress + 0.04, 0.45) - 0.23492379) / (1.01780592 - 0.23492379);
         const float rawShapedCooling = saturate(regularizedCooling) * smoothstep(0.14, 0.24, cycle);
         const float periodicCooling = rawShapedCooling * (1.0 - smoothstep(0.84, 1.0, cycle));
         const float steadyInteriorAge = saturate(0.76 + 0.12 * hit.plateThicknessBias + 0.08 * hit.surfaceRoughness);
@@ -194,7 +191,6 @@ GpuMagmaCrustFieldSample evaluateGpuMagmaCrustField(
     result.combinedFounderingFraction = combinedFoundering;
     result.combinedSlabAgeUnit = combinedAge;
     result.nearRiftEmberProximity = combinedEmberProximity;
-    result.riftCoreDepth = saturate(maximumRiftCoreDepth);
     result.rimNormalPerturbationWorld = rimPerturbationWorld;
     result.fissureFluxVectorWorld = fissureFluxWorld;
     result.fissureTotalSolidAngle = totalFissureSolidAngle;

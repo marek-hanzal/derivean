@@ -91,9 +91,9 @@ MagmaCrustShadingResult evaluateMagmaCrustSurfaceShading(
         clamp(field.surfaceTemperatureKelvin, field.crustFloorKelvin, bulkTemperatureKelvin);
     const MagmaMoltenConvectionSample convection = evaluateMagmaMoltenConvection(
         magmaUniforms.scales[0], deltaWorldMeters, chartEastWorld, chartUpWorld, chartSouthWorld, radialUpUnit,
-        magmaUniforms.stateParameters.y, visibilityFootprint, eyeDistanceMeters, liquidExposure, field.riftCoreDepth,
-        solidCrustMask, field.nearRiftEmberProximity, field.combinedSlabAgeUnit, fracturedRockDetail.height,
-        fracturedRockDetail.cavityAmbientOcclusion, field.incandescentRiftKelvin, bulkTemperatureKelvin,
+        magmaUniforms.stateParameters.y, visibilityFootprint, eyeDistanceMeters, liquidExposure, solidCrustMask,
+        field.nearRiftEmberProximity, field.combinedSlabAgeUnit, fracturedRockDetail.height,
+        fracturedRockDetail.cavityAmbientOcclusion, field.baseRiftPeakKelvin, field.incandescentRiftKelvin,
         field.crustFloorKelvin, basePixelTemperatureKelvin, field.meltoutFraction, detailFrame.fineStochasticFade);
     const float pixelTemperatureKelvin = convection.resolvedTemperatureKelvin;
 
@@ -108,9 +108,8 @@ MagmaCrustShadingResult evaluateMagmaCrustSurfaceShading(
          fracturedRockDetail.normalTiltChart.y * detailFrame.radialUpUnit +
          fracturedRockDetail.normalTiltChart.z * detailFrame.southTangentUnit) * (1.42 * solidCrustMask);
     const float3 moltenWorldTilt =
-        (convection.moltenNormalTiltChart.x * detailFrame.eastTangentUnit +
-         convection.moltenNormalTiltChart.y * detailFrame.radialUpUnit +
-         convection.moltenNormalTiltChart.z * detailFrame.southTangentUnit) * (1.0 - solidCrustMask);
+        (convection.moltenNormalTiltChart - radialUpUnit * dot(convection.moltenNormalTiltChart, radialUpUnit)) *
+        (1.0 - solidCrustMask);
     const float3 combinedTilt = detailWorldTilt + moltenWorldTilt + rimNormalPerturbation;
     const float3 tangentTilt = combinedTilt - solidMacroNormal * dot(combinedTilt, solidMacroNormal);
     const float tiltLength = length(tangentTilt);
