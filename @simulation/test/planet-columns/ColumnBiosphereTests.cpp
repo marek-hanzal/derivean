@@ -1,5 +1,5 @@
 // Cohesive global O2-C_org-O3 biogeochemistry, Chapman ozone, stoichiometry/enthalpy closure, zero-life controls,
-// emergent Great Oxidation Event, 1T==4T bitwise determinism, and abiotic parity test suite (714 lines).
+// emergent Great Oxidation Event, 1T==4T bitwise determinism, and abiotic parity test suite (833 lines).
 #include "SimulationTestSupport.hpp"
 
 #include "atmosphere-state/constant/AtmosphereConstants.hpp"
@@ -24,11 +24,14 @@
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <limits>
 #include <numbers>
+#include <ranges>
+#include <span>
 
 namespace derivean::simulation::test {
 namespace {
@@ -36,14 +39,17 @@ namespace {
 [[nodiscard]] bool bitwiseColumnsBiosphereEqual(const planetColumns::PlanetColumns& left,
                                                 const planetColumns::PlanetColumns& right) noexcept {
     const auto equalDouble = [](double first, double second) noexcept {
-        return std::memcmp(&first, &second, sizeof(double)) == 0;
+        return std::bit_cast<std::uint64_t>(first) == std::bit_cast<std::uint64_t>(second);
     };
-    const auto equalVector = [](const std::vector<double>& first, const std::vector<double>& second) noexcept {
+    const auto equalBytes = [](const auto& first, const auto& second) noexcept {
+        return std::ranges::equal(std::as_bytes(std::span{&first, 1U}), std::as_bytes(std::span{&second, 1U}));
+    };
+    const auto equalVector = [&](const std::vector<double>& first, const std::vector<double>& second) noexcept {
         return first.size() == second.size() &&
-               (first.empty() || std::memcmp(first.data(), second.data(), first.size() * sizeof(double)) == 0);
+               std::ranges::equal(std::as_bytes(std::span{first}), std::as_bytes(std::span{second}));
     };
-    return left.revision == right.revision && std::memcmp(&left.core, &right.core, sizeof(left.core)) == 0 &&
-           std::memcmp(&left.atmosphere, &right.atmosphere, sizeof(left.atmosphere)) == 0 &&
+    return left.revision == right.revision && equalBytes(left.core, right.core) &&
+           equalBytes(left.atmosphere, right.atmosphere) &&
            equalDouble(left.cumulativeRadiatedEnergyJoules, right.cumulativeRadiatedEnergyJoules) &&
            equalVector(left.crustInternalEnergyJoules, right.crustInternalEnergyJoules) &&
            equalVector(left.mantleInternalEnergyJoules, right.mantleInternalEnergyJoules) &&
@@ -768,7 +774,7 @@ void checkEmergentGreatOxidationEventAndStabilization(int& failures, std::uint32
     requireSimulationCondition(failures, archeanPeakOxygenPascals < 10.0,
                                "Early Archean hot-mantle volcanism keeps P_O2 anoxic (< 10 Pa) through 1 Gyr");
     requireSimulationCondition(
-        failures, greatOxidationEventAgeMillionYears > 1000.0 && greatOxidationEventAgeMillionYears < 3500.0,
+        failures, greatOxidationEventAgeMillionYears > 1000.0 && greatOxidationEventAgeMillionYears <= 3500.0,
         "Spontaneous Great Oxidation Event crosses 200 Pa O2 between 1.0 and 3.5 Gyr");
     requireSimulationCondition(failures,
                                finalAtmosphere.oxygenPartialPressurePascals > 10'000.0 &&

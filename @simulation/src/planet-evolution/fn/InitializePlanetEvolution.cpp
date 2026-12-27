@@ -10,6 +10,7 @@
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-columns/fn/PlanetColumnInitialization.hpp"
+#include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -77,6 +78,12 @@ std::expected<planetColumns::PlanetColumns, std::string> initializePlanetColumns
         if (columns.atmosphere.crustCarbonateCarbonDioxideMassKilograms > 0.0) {
             columnAtmosphere::synchronizeSpatialCrustCarbonatePartition(
                 columns, columns.atmosphere.crustCarbonateCarbonDioxideMassKilograms, 0.0, 0.0);
+            for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
+                const double actualAreaSquareMeters = std::max(columns.grid->cellAreasSquareMeters[columnIndex], 1.0);
+                columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+                    planetColumns::computeColumnFlexuralCrustMassPerAreaKilogramsPerSquareMeter(
+                        columns, columnIndex, 1.0 / actualAreaSquareMeters);
+            }
         }
     }
 

@@ -71,4 +71,18 @@ inline void scaleBiogenicCarbonateProportionally(PlanetColumns& columns, std::si
            (cellAreaSquareMeters * carbonateRockDensityKilogramsPerCubicMeter);
 }
 
+// Canonical 4-component flexural crustal mass per unit area [kg/m^2]: basalt + felsic + surface iron + stoichiometric
+// CaCO3 rock mass (Morse & Mackenzie 1990), shared identically across flexure, initialization, and crustal tectonics.
+[[nodiscard]] inline double computeColumnFlexuralCrustMassPerAreaKilogramsPerSquareMeter(
+    const PlanetColumns& columns, std::size_t columnIndex, double inverseCellAreaPerSquareMeter) noexcept {
+    const double carbonateRockMassKilograms =
+        columnIndex < columns.crustCarbonateCarbonDioxideMassKilograms.size()
+            ? (std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]) *
+               stoichiometricCarbonateMassPerCarbonDioxideMass)
+            : 0.0;
+    return (columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex] +
+            columns.surfaceIronMassKilograms[columnIndex] + carbonateRockMassKilograms) *
+           inverseCellAreaPerSquareMeter;
+}
+
 } // namespace derivean::simulation::planetColumns

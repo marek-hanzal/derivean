@@ -41,6 +41,7 @@ void computeColumnIsostasyInternal(PlanetColumns& columns, core::WorkQueue* work
     constexpr double inverseBasaltDensity = 1.0 / referenceBasaltDensityKilogramsPerCubicMeter;
     constexpr double inverseFelsicDensity = 1.0 / referenceFelsicDensityKilogramsPerCubicMeter;
     constexpr double inverseIronDensity = 1.0 / referenceIronDensityKilogramsPerCubicMeter;
+    constexpr double inverseCarbonateDensity = 1.0 / carbonateRockDensityKilogramsPerCubicMeter;
     constexpr double inverseWaterDensity = 1.0 / referenceWaterDensityKilogramsPerCubicMeter;
     constexpr double inverseMantleDensity = 1.0 / referenceMantleDensityKilogramsPerCubicMeter;
     const double basaltBuoyancyFactor =
@@ -51,6 +52,9 @@ void computeColumnIsostasyInternal(PlanetColumns& columns, core::WorkQueue* work
         referenceMantleDensityKilogramsPerCubicMeter;
     const double ironBuoyancyFactor =
         (referenceMantleDensityKilogramsPerCubicMeter - referenceIronDensityKilogramsPerCubicMeter) /
+        referenceMantleDensityKilogramsPerCubicMeter;
+    const double carbonateBuoyancyFactor =
+        (referenceMantleDensityKilogramsPerCubicMeter - carbonateRockDensityKilogramsPerCubicMeter) /
         referenceMantleDensityKilogramsPerCubicMeter;
     const double keelBuoyancyFactor =
         cratonicKeelDensityDeficitKilogramsPerCubicMeter / referenceMantleDensityKilogramsPerCubicMeter;
@@ -123,19 +127,19 @@ void computeColumnIsostasyInternal(PlanetColumns& columns, core::WorkQueue* work
                     (preserveFlexuralDeflection && rawWaterThickness > 0.0)
                         ? std::max(0.0, rawWaterThickness + columns.flexuralDeflectionMeters[columnIndex])
                         : rawWaterThickness;
-                // Stored CaCO3 carbonate rock (Morse & Mackenzie 1990; rho = 2710 kg/m^3, M_CaCO3/M_CO2 = 100.09/44.01)
-                // and grounded continental ice sheets (waterMass == 0; rho = 917 kg/m^3) depress silicate bedrock by
-                // -(rho_load / rho_m) * h_load = -(mass_load / (area * rho_m)). Floating sea ice (waterMass > 0) is
-                // already accounted for inside waterMassKilograms.
-                const double carbonateRockMassKilograms =
+                // Solid CaCO3 rock (Morse & Mackenzie 1990; rho = 2710 kg/m^3, M_CaCO3/M_CO2 = 100.09/44.01) adds
+                // buoyant bedrock height +(1 - rho_CaCO3 / rho_m) * h_CaCO3 identically to basalt/felsic (Turcotte &
+                // Schubert 2014 Ch. 2), whereas grounded continental ice (waterMass == 0) sits above elevationMeters
+                // and depresses subglacial bedrock by -(mass_ice / (area * rho_m)).
+                const double carbonateThickness =
                     std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]) *
-                    stoichiometricCarbonateMassPerCarbonDioxideMass;
+                    stoichiometricCarbonateMassPerCarbonDioxideMass * inverseArea * inverseCarbonateDensity;
                 const double continentalIceMassKilograms =
                     columns.waterMassKilograms[columnIndex] > 0.0
                         ? 0.0
                         : std::max(0.0, columns.surfaceIceMassKilograms[columnIndex]);
-                const double surfaceSolidLoadDepressionMeters =
-                    (carbonateRockMassKilograms + continentalIceMassKilograms) * inverseArea * inverseMantleDensity;
+                const double continentalIceDepressionMeters =
+                    continentalIceMassKilograms * inverseArea * inverseMantleDensity;
                 columns.basaltThicknessMeters[columnIndex] = basaltThickness;
                 columns.felsicThicknessMeters[columnIndex] = felsicThickness;
 
@@ -171,8 +175,9 @@ void computeColumnIsostasyInternal(PlanetColumns& columns, core::WorkQueue* work
 
                 const double rawElevationMeters =
                     basaltBuoyancyFactor * basaltThickness + felsicBuoyancyFactor * felsicThickness +
-                    ironBuoyancyFactor * ironThickness + plumeThermalElevationMeters - netThermalLidSubsidenceMeters -
-                    waterLoadFactor * effectiveWaterThickness - surfaceSolidLoadDepressionMeters;
+                    ironBuoyancyFactor * ironThickness + carbonateBuoyancyFactor * carbonateThickness +
+                    plumeThermalElevationMeters - netThermalLidSubsidenceMeters -
+                    waterLoadFactor * effectiveWaterThickness - continentalIceDepressionMeters;
                 columns.elevationMeters[columnIndex] = rawElevationMeters;
 
                 world::accumulate(localWeightedElevation,

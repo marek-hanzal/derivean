@@ -52,22 +52,30 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
     }
 
     const double inverseArea = 1.0 / std::max(columns.grid->cellAreasSquareMeters[selfCell], 1.0);
-    const double updatedCrustMassPerArea = updatedCrustMassKilograms * inverseArea;
+    const double updatedSilicateAndIronMassPerArea = updatedCrustMassKilograms * inverseArea;
+    const double carbonateRockMassPerArea =
+        planetColumns::computeColumnFlexuralCrustMassPerAreaKilogramsPerSquareMeter(columns, selfCell, inverseArea) -
+        updatedSilicateAndIronMassPerArea;
     const double addedDecompressionMassPerArea = commitInputs.decompressionMeltMassKilograms * inverseArea;
     // Physical Archean TTG melts pre-existing thickened basalt in place; only incoming overriding-plate arc magma
     // represents net mantle-derived felsic mass added on top of pre-existing crust.
     const double addedMantleFelsicMassPerArea = commitInputs.incomingArcFelsicMassKilograms * inverseArea;
 
     if (commitInputs.freshRidgeFraction > 0.0) {
-        const double postRidgeCrustMassPerArea =
-            std::max(0.0, updatedCrustMassPerArea - addedDecompressionMassPerArea - addedMantleFelsicMassPerArea);
-        const double preRidgeCrustMassPerArea = postRidgeCrustMassPerArea * (1.0 - commitInputs.freshRidgeFraction);
+        // Match flexure's canonical 4-component crustal load (basalt + felsic + iron + stoichiometric CaCO3): ridge
+        // emplacement replaces fraction freshRidgeFraction of silicate/iron crust while preserving pre-existing
+        // carbonate rock mass across both pre-ridge and post-ridge columns (zero phantom unrelaxed carbonate load).
+        const double postRidgeSilicateAndIronMassPerArea = std::max(
+            0.0, updatedSilicateAndIronMassPerArea - addedDecompressionMassPerArea - addedMantleFelsicMassPerArea);
+        const double postRidgeTotalCrustMassPerArea = postRidgeSilicateAndIronMassPerArea + carbonateRockMassPerArea;
+        const double preRidgeTotalCrustMassPerArea =
+            postRidgeSilicateAndIronMassPerArea * (1.0 - commitInputs.freshRidgeFraction) + carbonateRockMassPerArea;
         const double priorUnrelaxedResidual =
-            preRidgeCrustMassPerArea - columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell];
+            preRidgeTotalCrustMassPerArea - columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell];
         columns.crustAgeSeconds[selfCell] *= (1.0 - commitInputs.freshRidgeFraction);
         columns.brittleDamage[selfCell] *= (1.0 - commitInputs.freshRidgeFraction);
-        columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] =
-            std::max(0.0, postRidgeCrustMassPerArea - priorUnrelaxedResidual * (1.0 - commitInputs.freshRidgeFraction));
+        columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] = std::max(
+            0.0, postRidgeTotalCrustMassPerArea - priorUnrelaxedResidual * (1.0 - commitInputs.freshRidgeFraction));
         columns.cratonicKeelThicknessMeters[selfCell] *= (1.0 - commitInputs.freshRidgeFraction);
         columns.lithosphereThicknessMeters[selfCell] =
             std::max(minimumLithosphereMeters,

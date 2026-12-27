@@ -17,6 +17,7 @@ namespace {
 constexpr double inverseBasaltDensity = 1.0 / planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
 constexpr double inverseFelsicDensity = 1.0 / planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
 constexpr double inverseIronDensity = 1.0 / planetColumns::referenceIronDensityKilogramsPerCubicMeter;
+constexpr double inverseCarbonateDensity = 1.0 / planetColumns::carbonateRockDensityKilogramsPerCubicMeter;
 constexpr double basaltAiryBuoyancyFactor = (planetColumns::referenceMantleDensityKilogramsPerCubicMeter -
                                              planetColumns::referenceBasaltDensityKilogramsPerCubicMeter) /
                                             planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
@@ -26,8 +27,9 @@ constexpr double felsicAiryBuoyancyFactor = (planetColumns::referenceMantleDensi
 constexpr double ironAiryBuoyancyFactor = (planetColumns::referenceMantleDensityKilogramsPerCubicMeter -
                                            planetColumns::referenceIronDensityKilogramsPerCubicMeter) /
                                           planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
-
-constexpr double inverseMantleDensity = 1.0 / planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+constexpr double carbonateAiryBuoyancyFactor = (planetColumns::referenceMantleDensityKilogramsPerCubicMeter -
+                                                planetColumns::carbonateRockDensityKilogramsPerCubicMeter) /
+                                               planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
 
 [[nodiscard]] double sampleColumnCrustalAiryMeters(const planetColumns::PlanetColumns& columns,
                                                    const world::voronoiSphere::VoronoiSphereGrid& grid,
@@ -40,12 +42,11 @@ constexpr double inverseMantleDensity = 1.0 / planetColumns::referenceMantleDens
     const double basaltThickness = columns.basaltMassKilograms[columnIndex] * inverseArea * inverseBasaltDensity;
     const double felsicThickness = columns.felsicMassKilograms[columnIndex] * inverseArea * inverseFelsicDensity;
     const double ironThickness = columns.surfaceIronMassKilograms[columnIndex] * inverseArea * inverseIronDensity;
-    const double carbonateRockMassKilograms =
-        std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]) *
-        planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass;
-    const double carbonateAiryDepressionMeters = carbonateRockMassKilograms * inverseArea * inverseMantleDensity;
+    const double carbonateThickness = std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]) *
+                                      planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass * inverseArea *
+                                      inverseCarbonateDensity;
     return basaltAiryBuoyancyFactor * basaltThickness + felsicAiryBuoyancyFactor * felsicThickness +
-           ironAiryBuoyancyFactor * ironThickness - carbonateAiryDepressionMeters;
+           ironAiryBuoyancyFactor * ironThickness + carbonateAiryBuoyancyFactor * carbonateThickness;
 }
 
 } // namespace

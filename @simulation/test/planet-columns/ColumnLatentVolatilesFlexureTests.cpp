@@ -1,4 +1,4 @@
-// Cohesive Wave 2B verification suite (1,576 lines): verifies strictly local sea-ice & H2O/silicate vapor latent heat,
+// Cohesive Wave 2B verification suite (1,679 lines): verifies strictly local sea-ice & H2O/silicate vapor latent heat,
 // mass-conserving continental ice sheets with eustasy/GIA/Archimedes grounding-line routing, carbonate & ice-sheet
 // Airy + flexural loading, H2O & N2 subduction regassing + zero-anchor spatial carbonate withdrawal, submarine flexure
 // restoring stiffness without 1.435x Hydrosphere #2 amplification, grazing-stencil & multi-row trench load guards,
@@ -23,6 +23,7 @@
 #include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
 #include "column-hydrosphere/fn/RouteBasinFillSpillMerge.hpp"
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
+#include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
@@ -764,6 +765,52 @@ void checkContinentalIceSheetsEustasyGlacialIsostasyAndBasinConservation(int& fa
             zeroOceanWaterError < 1.0e-14,
         "Zero-ocean grounded continental ice at 295 K melts into liquid basins with GIA rebound, exact conservation, "
         "and seaIceAreaFraction == 0.0 for purely continental ice");
+
+    // 2e. First-ocean condensation step (waterMass == 0 everywhere, condensedSurfaceWaterMassKilograms > 0):
+    //     relevelHydrostaticSurfaceBasins drains the 0D buffer into the lowest marine basins with exact H2O and energy
+    //     conservation so subsequent marine carbonate deposition sees flooded oceans rather than uniform land fallback.
+    auto firstOceanPlanet = *built;
+    std::uint32_t lowOceanBasinCell = cellCount;
+    std::uint32_t highContinentCell = cellCount;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const bool isContinent = grid.cellDirections[cellIndex].coordinateX > 0.45;
+        rockCycle::configureColumnCrustAndThermalState(firstOceanPlanet, cellIndex, 7'000.0,
+                                                       isContinent ? 30'000.0 : 0.0, 400.0, 290.0);
+        firstOceanPlanet.waterMassKilograms[cellIndex] = 0.0;
+        if (isContinent && highContinentCell == cellCount) {
+            highContinentCell = cellIndex;
+        } else if (!isContinent && lowOceanBasinCell == cellCount) {
+            lowOceanBasinCell = cellIndex;
+        }
+    }
+    planetColumns::computeColumnIsostasy(firstOceanPlanet, &workQueue);
+    rockCycle::configureTemperateNitrogenCarbonDioxideAtmosphere(firstOceanPlanet, 100.0, 100'000.0, 290.0);
+    const double firstOceanBufferMass = 1.0e21;
+    firstOceanPlanet.atmosphere.condensedSurfaceWaterMassKilograms = firstOceanBufferMass;
+    synchronizeVolatileEnergyAndAtmosphere(firstOceanPlanet, &workQueue);
+
+    const auto beforeFirstOceanRelevel = firstOceanPlanet;
+    const auto firstOceanRelevel =
+        columnHydrosphere::relevelHydrostaticSurfaceBasins(firstOceanPlanet, {}, &workQueue, false);
+    const auto firstOceanVerified =
+        planetColumns::verifyPlanetColumnStep(beforeFirstOceanRelevel, firstOceanPlanet, &workQueue);
+    const double firstOceanCarbonateDeposit = 1.0e18;
+    firstOceanPlanet.atmosphere.crustCarbonateCarbonDioxideMassKilograms += firstOceanCarbonateDeposit;
+    columnAtmosphere::synchronizeSpatialCrustCarbonatePartition(firstOceanPlanet, firstOceanCarbonateDeposit, 0.0, 0.0,
+                                                                &workQueue);
+    const double routedSpatialWater =
+        columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(firstOceanPlanet, &workQueue);
+    requireSimulationCondition(
+        failures,
+        firstOceanRelevel.has_value() && firstOceanVerified.has_value() && lowOceanBasinCell < cellCount &&
+            highContinentCell < cellCount && firstOceanPlanet.atmosphere.condensedSurfaceWaterMassKilograms == 0.0 &&
+            std::abs(routedSpatialWater - firstOceanBufferMass) <= 1.0e-12 * firstOceanBufferMass &&
+            firstOceanPlanet.waterMassKilograms[lowOceanBasinCell] > 0.0 &&
+            firstOceanPlanet.waterMassKilograms[highContinentCell] == 0.0 &&
+            firstOceanPlanet.crustCarbonateCarbonDioxideMassKilograms[lowOceanBasinCell] > 0.0 &&
+            firstOceanPlanet.crustCarbonateCarbonDioxideMassKilograms[highContinentCell] == 0.0,
+        "First-ocean relevelHydrostaticSurfaceBasins drains condensedSurfaceWaterMassKilograms into lowest marine "
+        "basins with exact H2O/energy closure so marine carbonates avoid dry highlands");
 }
 
 void checkCarbonateAndContinentalIceIsostasyAndFlexure(int& failures, core::WorkQueue& workQueue) {
@@ -776,8 +823,13 @@ void checkCarbonateAndContinentalIceIsostasyAndFlexure(int& failures, core::Work
     const std::uint32_t cellCount = built->columnCount();
     const double totalSolidAngle = 4.0 * std::numbers::pi;
 
-    // 3a. Exact analytical Airy limit (T_e == 0) for carbonate platform mass (rho_CaCO3 = 2710 kg/m^3, M_CaCO3/M_CO2)
-    //     and continental ice-sheet mass (rho_ice = 916.7 kg/m^3): Delta z = -(rho_load / rho_m) * h_load.
+    // 3a. Exact analytical Airy limit (T_e == 0):
+    //     - Solid carbonate rock (CaCO3, rho = 2710 kg/m^3, M_CaCO3/M_CO2 = 100.09/44.01) sits on top of silicate
+    //       basement so basement subsides by -(rho_CaCO3 / rho_m) * h while limestone top surface stands at
+    //       Delta z = +((rho_m - rho_CaCO3) / rho_m) * h (Turcotte & Schubert 2014 Ch. 2), identically to
+    //       basalt/felsic.
+    //     - Continental ice (rho_ice = 916.7 kg/m^3) sits ABOVE elevationMeters so subglacial bedrock depresses by
+    //       Delta z = -(rho_ice / rho_m) * h_ice.
     auto airyBase = *built;
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         rockCycle::configureColumnCrustAndThermalState(airyBase, cellIndex, 7'000.0, 20'000.0, 900.0, 800.0);
@@ -803,7 +855,8 @@ void checkCarbonateAndContinentalIceIsostasyAndFlexure(int& failures, core::Work
     carbonateAiry.crustCarbonateCarbonDioxideMassKilograms[loadedCell] = carbonateCarbonDioxideMassKilograms;
     planetColumns::computeColumnIsostasy(carbonateAiry, &workQueue);
     const double expectedCarbonateAiryDelta =
-        -(planetColumns::carbonateRockDensityKilogramsPerCubicMeter / referenceMantleDensity) *
+        ((referenceMantleDensity - planetColumns::carbonateRockDensityKilogramsPerCubicMeter) /
+         referenceMantleDensity) *
         carbonateThicknessMeters * (1.0 - cellSolidAngleShare);
     const double observedCarbonateAiryDelta =
         carbonateAiry.elevationMeters[loadedCell] - airyBase.elevationMeters[loadedCell];
@@ -835,9 +888,9 @@ void checkCarbonateAndContinentalIceIsostasyAndFlexure(int& failures, core::Work
 
     requireSimulationCondition(failures, carbonateAiryFlexure.has_value() && iceAiryFlexure.has_value(),
                                "Zero-rigidity Airy flexure succeeds for carbonate and continental ice loads");
-    requireSimulationNear(failures, "Carbonate Airy isostasy matches -(rho_CaCO3 / rho_m) * h_CaCO3",
+    requireSimulationNear(failures, "Carbonate Airy isostasy matches +((rho_m - rho_CaCO3) / rho_m) * h_CaCO3",
                           observedCarbonateAiryDelta, expectedCarbonateAiryDelta, 1.0e-9, "m");
-    requireSimulationNear(failures, "Carbonate flexure T_e->0 limit matches exact Airy depression",
+    requireSimulationNear(failures, "Carbonate flexure T_e->0 limit matches exact Airy platform elevation",
                           observedCarbonateZeroRigidityFlexureDelta, expectedCarbonateAiryDelta, 1.0e-9, "m");
     requireSimulationNear(failures, "Continental ice Airy isostasy matches -(rho_ice / rho_m) * h_ice",
                           observedIceAiryDelta, expectedIceAiryDelta, 1.0e-9, "m");
@@ -877,7 +930,7 @@ void checkCarbonateAndContinentalIceIsostasyAndFlexure(int& failures, core::Work
         planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass;
     const double regionalIceMass =
         continentalIceThicknessMeters * regionalArea * columnHydrosphere::seaIceDensityKilogramsPerCubicMeter;
-    const double expectedRegionalCarbonateAiry =
+    const double expectedRegionalCarbonateBasementAiryDepression =
         -(planetColumns::carbonateRockDensityKilogramsPerCubicMeter / referenceMantleDensity) *
         carbonateThicknessMeters * (1.0 - regionalSolidAngleShare);
     const double expectedRegionalIceAiry =
@@ -901,27 +954,77 @@ void checkCarbonateAndContinentalIceIsostasyAndFlexure(int& failures, core::Work
         time::PhysicalInterval{.beginSeconds = time::ExactSeconds{0}, .durationSeconds = time::ExactSeconds{0}}, {},
         &workQueue);
 
-    const double rigidCarbonateDelta =
+    const double rigidCarbonateTopDelta =
         rigidCarbonate.elevationMeters[loadedCell] - rigidBase.elevationMeters[loadedCell];
+    // Silicate basement depression beneath the carbonate platform: w_basement = Delta z_top - h_CaCO3 * (1 -
+    // Omega/4pi).
+    const double rigidCarbonateBasementDepression =
+        rigidCarbonateTopDelta - carbonateThicknessMeters * (1.0 - regionalSolidAngleShare);
     const double rigidIceDelta = rigidIce.elevationMeters[loadedCell] - rigidBase.elevationMeters[loadedCell];
     const std::uint32_t adjacentNeighbor = regionalGrid.cellNeighborIndices[loadedCell][0U];
+    const double carbonateNeighborMoatDepression =
+        rigidCarbonate.elevationMeters[adjacentNeighbor] - rigidBase.elevationMeters[adjacentNeighbor];
     const double iceNeighborMoatDepression =
         rigidIce.elevationMeters[adjacentNeighbor] - rigidBase.elevationMeters[adjacentNeighbor];
     if (currentTest.verbose) {
-        std::printf("  [Carb+Ice Flexure] dx=%.1f km Te=%.1f km iters=%u carbAiry=%.1f m carbRigid=%.1f m | "
-                    "iceAiry=%.1f m iceRigid=%.1f m iceNeighborMoat=%.1f m\n",
-                    std::sqrt(regionalArea) * 1.0e-3,
-                    rigidCarbonateFlexure ? (rigidCarbonateFlexure->maximumEffectiveElasticThicknessMeters * 1.0e-3)
-                                          : 0.0,
-                    rigidCarbonateFlexure ? rigidCarbonateFlexure->solverIterations : 0U, expectedRegionalCarbonateAiry,
-                    rigidCarbonateDelta, expectedRegionalIceAiry, rigidIceDelta, iceNeighborMoatDepression);
+        std::printf(
+            "  [Carb+Ice Flexure] dx=%.1f km Te=%.1f km iters=%u carbBaseAiry=%.1f m carbBaseRigid=%.1f m "
+            "carbTopRigid=%.1f m carbMoat=%.1f m | iceAiry=%.1f m iceRigid=%.1f m iceNeighborMoat=%.1f m\n",
+            std::sqrt(regionalArea) * 1.0e-3,
+            rigidCarbonateFlexure ? (rigidCarbonateFlexure->maximumEffectiveElasticThicknessMeters * 1.0e-3) : 0.0,
+            rigidCarbonateFlexure ? rigidCarbonateFlexure->solverIterations : 0U,
+            expectedRegionalCarbonateBasementAiryDepression, rigidCarbonateBasementDepression, rigidCarbonateTopDelta,
+            carbonateNeighborMoatDepression, expectedRegionalIceAiry, rigidIceDelta, iceNeighborMoatDepression);
     }
     requireSimulationCondition(
         failures,
-        rigidCarbonateFlexure.has_value() && rigidIceFlexure.has_value() && rigidCarbonateDelta < -50.0 &&
-            std::abs(rigidCarbonateDelta) < 0.70 * std::abs(expectedRegionalCarbonateAiry) && rigidIceDelta < -50.0 &&
+        rigidCarbonateFlexure.has_value() && rigidIceFlexure.has_value() && rigidCarbonateTopDelta > 500.0 &&
+            rigidCarbonateBasementDepression < -50.0 &&
+            std::abs(rigidCarbonateBasementDepression) <
+                0.70 * std::abs(expectedRegionalCarbonateBasementAiryDepression) &&
+            carbonateNeighborMoatDepression < -40.0 && rigidIceDelta < -50.0 &&
             std::abs(rigidIceDelta) < 0.70 * std::abs(expectedRegionalIceAiry) && iceNeighborMoatDepression < -20.0,
-        "Rigid lithosphere flexurally supports narrow carbonate platforms and 3 km ice sheets with regional GIA moats");
+        "Rigid lithosphere flexurally supports narrow carbonate platforms and 3 km ice sheets with regional moats");
+
+    // 3c. Wave 2A x Wave 2B integration check: commitCellDifferentiationColumnState rifting (freshRidgeFraction > 0)
+    //     uses the identical 4-component crustal load (basalt + felsic + iron + stoichiometric CaCO3) as flexure so
+    //     rifting a relaxed carbonate-bearing column creates zero phantom unrelaxed carbonate flexural load.
+    auto riftedCarbonatePlanet = rigidBase;
+    const std::uint32_t riftCell = loadedCell;
+    const double riftCellArea = regionalGrid.cellAreasSquareMeters[riftCell];
+    const double riftInverseArea = 1.0 / std::max(riftCellArea, 1.0);
+    constexpr double freshRidgeFraction = 0.40;
+    const double carbonateCarbonDioxideMass =
+        (2'000.0 * riftCellArea * planetColumns::carbonateRockDensityKilogramsPerCubicMeter) /
+        planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass;
+    riftedCarbonatePlanet.crustCarbonateCarbonDioxideMassKilograms[riftCell] = carbonateCarbonDioxideMass;
+    const double postRidgeBasaltMass = riftedCarbonatePlanet.basaltMassKilograms[riftCell];
+    const double preRidgeBasaltMass = postRidgeBasaltMass * (1.0 - freshRidgeFraction);
+    const double addedRidgeBasaltMass = postRidgeBasaltMass - preRidgeBasaltMass;
+    riftedCarbonatePlanet.basaltMassKilograms[riftCell] = preRidgeBasaltMass;
+    riftedCarbonatePlanet.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[riftCell] =
+        planetColumns::computeColumnFlexuralCrustMassPerAreaKilogramsPerSquareMeter(riftedCarbonatePlanet, riftCell,
+                                                                                    riftInverseArea);
+    const columnTectonics::CellDifferentiationCommitInputs ridgeCommitInputs{
+        .basaltChangeKilograms = addedRidgeBasaltMass,
+        .mantleChangeKilograms = -addedRidgeBasaltMass,
+        .crustEnergyChangeJoules =
+            addedRidgeBasaltMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(1'500.0),
+        .mantleEnergyChangeJoules =
+            -addedRidgeBasaltMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(1'500.0),
+        .freshRidgeFraction = freshRidgeFraction,
+    };
+    static_cast<void>(columnTectonics::detail::commitCellDifferentiationColumnState(riftedCarbonatePlanet, riftCell,
+                                                                                    ridgeCommitInputs, nullptr));
+    const double expectedFourComponentRelaxedMassPerArea =
+        planetColumns::computeColumnFlexuralCrustMassPerAreaKilogramsPerSquareMeter(riftedCarbonatePlanet, riftCell,
+                                                                                    riftInverseArea);
+    const double observedRelaxedMassPerArea =
+        riftedCarbonatePlanet.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[riftCell];
+    requireSimulationNear(
+        failures,
+        "Rifting a relaxed carbonate-bearing column preserves exact 4-component relaxed crustal mass per area",
+        observedRelaxedMassPerArea, expectedFourComponentRelaxedMassPerArea, 1.0e-6, "kg/m^2");
 }
 
 void checkVolatileSubductionRegassingAndCarbonateAnchorFix(int& failures, core::WorkQueue& workQueue) {

@@ -25,7 +25,14 @@ std::expected<void, std::string> relevelHydrostaticSurfaceBasins(planetColumns::
     }
 
     const double initialSpatialWaterMass = sumSpatialSurfaceWaterMassKilograms(columns, workQueue);
-    if (!(initialSpatialWaterMass > 0.0)) {
+    const double initialCondensedBufferMass = columns.parameters.enableAtmosphere
+                                                  ? std::max(0.0, columns.atmosphere.condensedSurfaceWaterMassKilograms)
+                                                  : 0.0;
+    // Drain the 0D condensed water buffer here ONLY on a first-ocean condensation step (when no spatial ocean exists
+    // yet) so pre-atmosphere basin routing populates marine basins for ocean albedo and marine shelf/pelagic carbonate
+    // placement without bypassing Budyko aridity filtering on subsequent steps once oceans are established.
+    const bool drainFirstOceanCondensedBuffer = !(initialSpatialWaterMass > 0.0) && (initialCondensedBufferMass > 0.0);
+    if (!(initialSpatialWaterMass > 0.0) && !drainFirstOceanCondensedBuffer) {
         return {};
     }
 
@@ -80,12 +87,13 @@ std::expected<void, std::string> relevelHydrostaticSurfaceBasins(planetColumns::
         // Leave boiling/molten planet water untouched so evolveColumnHydrosphere vaporizes it with latent heat closure.
         return {};
     }
-    const double displacedHotWaterMass = world::combined(displacedHotWaterMassSum);
-    if (displacedHotWaterMass > 0.0) {
+    const double distributedGlobalWaterMass =
+        world::combined(displacedHotWaterMassSum) + (drainFirstOceanCondensedBuffer ? initialCondensedBufferMass : 0.0);
+    if (distributedGlobalWaterMass > 0.0) {
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             if (subBoilingMask[cellIndex] != 0U) {
                 const double areaShare = std::max(grid.cellAreasSquareMeters[cellIndex], 0.0) / totalEligibleArea;
-                routedColumnWaterMass[cellIndex] += displacedHotWaterMass * areaShare;
+                routedColumnWaterMass[cellIndex] += distributedGlobalWaterMass * areaShare;
             }
         }
     }
@@ -96,6 +104,9 @@ std::expected<void, std::string> relevelHydrostaticSurfaceBasins(planetColumns::
     buildDepressionMergeTreeInto(grid, routingBedrockElevations, subBoilingMask, mergeTree);
     if (cancellation.stop_requested()) {
         return std::unexpected("Hydrostatic basin re-leveling cancelled");
+    }
+    if (drainFirstOceanCondensedBuffer) {
+        columns.atmosphere.condensedSurfaceWaterMassKilograms = 0.0;
     }
     static_cast<void>(
         routeBasinFillSpillMerge(columns, mergeTree, routedColumnWaterMass, applyCoupledWaterLoadIsostasy, workQueue));

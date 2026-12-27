@@ -1,4 +1,4 @@
-// Cohesive spherical thin-shell flexure orchestrator (293 lines): AT1 damage smoothing, submarine restoring stiffness
+// Cohesive spherical thin-shell flexure orchestrator (289 lines): AT1 damage smoothing, submarine restoring stiffness
 // (Watts 2001), crust + carbonate + continental ice + water + trench loading, elastoplastic PCG solve with strict
 // convergence/finiteness rejection before state commit, and asthenospheric relaxation.
 #include "column-flexure/fn/EvolveColumnFlexure.hpp"
@@ -140,13 +140,9 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(
                 workspace.submarineFoundationStiffnessNewtonsPerCubicMeter[columnIndex] =
                     computeSubmarineFoundationStiffnessNewtonsPerCubicMeter(waterDepthMeters, gravity);
 
-                const double carbonateRockMassKilograms =
-                    std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]) *
-                    planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass;
                 const double currentCrustMassPerArea =
-                    (columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex] +
-                     columns.surfaceIronMassKilograms[columnIndex] + carbonateRockMassKilograms) /
-                    area;
+                    planetColumns::computeColumnFlexuralCrustMassPerAreaKilogramsPerSquareMeter(columns, columnIndex,
+                                                                                                1.0 / area);
                 double relaxedMassPerArea = columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[columnIndex];
                 if (durationSeconds > 0.0) {
                     const double relaxationTimescale = computeFlexuralRelaxationTimescaleSeconds(

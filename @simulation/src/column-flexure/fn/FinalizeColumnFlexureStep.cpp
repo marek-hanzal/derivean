@@ -202,13 +202,9 @@ ColumnFlexureStepSummary evaluateQuasiStaticFlexuralRelaxationStep(
                     columns, columnIndex, planetaryMeanSurfaceTemperatureKelvin, totalSpatialSurfaceWaterMassKilograms,
                     midpointElapsedSeconds);
                 localMaximumElasticThickness = std::max(localMaximumElasticThickness, elasticThickness);
-                const double carbonateRockMassKilograms =
-                    std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]) *
-                    planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass;
                 const double currentCrustMassPerArea =
-                    (columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex] +
-                     columns.surfaceIronMassKilograms[columnIndex] + carbonateRockMassKilograms) /
-                    area;
+                    planetColumns::computeColumnFlexuralCrustMassPerAreaKilogramsPerSquareMeter(columns, columnIndex,
+                                                                                                1.0 / area);
                 double relaxedMassPerArea = columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[columnIndex];
                 const double relaxationTimescale = computeFlexuralRelaxationTimescaleSeconds(
                     elasticThickness, columns.surfaceLiquidFraction[columnIndex]);
