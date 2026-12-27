@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
 #include "regional-landscape/fn/RegionalCubeProjection.hpp"
 #include "regional-landscape/fn/RegionalShellSiteCache.hpp"
@@ -85,12 +86,24 @@ inline void buildTileStructuralSiteCaches(const RegionalLandscapeTileKey& tileKe
     RegionalNodeClimateAndStructuralForcing forcing{};
     const double convergenceRate = std::max<double>(0.0, processSample.signedConvergencePerSecond);
     const double crustalThicknessMeters = std::max<double>(0.0, processSample.crustalThicknessMeters);
+    const double felsicFraction = std::clamp<double>(processSample.felsicSilicateFraction, 0.0, 1.0);
+    const double crustalDensityKilogramsPerCubicMeter =
+        simulation::planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * (1.0 - felsicFraction) +
+        simulation::planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * felsicFraction;
+    const double mantleDensityKilogramsPerCubicMeter =
+        simulation::planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+    const double airySurfaceUpliftBuoyancyFactor =
+        mantleDensityKilogramsPerCubicMeter > 0.0
+            ? std::max(0.0, (mantleDensityKilogramsPerCubicMeter - crustalDensityKilogramsPerCubicMeter) /
+                                mantleDensityKilogramsPerCubicMeter)
+            : 0.0;
     const double evaporiteSuppression =
         1.0 - 0.90 * std::clamp<double>(processSample.closedBasinEvaporiteIndex, 0.0, 1.0);
-    // Willett & Brandon (2002, Geology 30:175-178) flux-steady-state orogenic rock uplift U = max(0, eps_conv) *
-    // H_crust [m/yr] derived strictly from authoritative convergence strain rate and crustal thickness (zero fixed
-    // Earth constant; zero uplift when convergence <= 0 even on elevated or damaged plateaus/coasts).
-    const double rawTectonicUpliftMetersPerYear = convergenceRate * crustalThicknessMeters * julianYearDurationSeconds;
+    // Airy-compensated Willett & Brandon (2002, Geology 30:175-178) orogenic surface rock uplift
+    // U_surface = b_Airy * max(0, eps_conv) * H_crust [m/yr], where b_Airy = (rho_mantle - rho_crust) / rho_mantle
+    // accounts for the ~81-89% isostatic root displacement (zero uplift when convergence <= 0).
+    const double rawTectonicUpliftMetersPerYear =
+        convergenceRate * crustalThicknessMeters * airySurfaceUpliftBuoyancyFactor * julianYearDurationSeconds;
     forcing.tectonicUpliftRateMetersPerYear =
         isDeepOceanOutlet ? 0.0
                           : (solidCrustMask * evaporiteSuppression *
@@ -106,7 +119,7 @@ inline void buildTileStructuralSiteCaches(const RegionalLandscapeTileKey& tileKe
         const double lowstandExposure =
             wetBasin.valid ? regionalSmoothStep(-coastalLowstandDepthMeters - 30.0, 10.0, elevationAboveWater) : 1.0;
         const double rawRunoff =
-            (2.5 * precipitationRatio * budykoRunoffRatio + 0.55 * glacierWeight) * lowstandExposure;
+            (2.5 * precipitationRatio * budykoRunoffRatio + 1.35 * glacierWeight) * lowstandExposure;
         if (rawRunoff > 0.0) {
             forcing.localRunoffWeight = std::clamp(rawRunoff, 0.0, maximumClimateRunoffMultiplier);
         }

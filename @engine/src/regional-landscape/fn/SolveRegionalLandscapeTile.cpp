@@ -76,13 +76,20 @@ RegionalLandscapeTileData solveRegionalLandscapeTile(const RegionalLandscapeTile
     }
 
     // Coupled deterministic physical landscape evolution:
-    // Every step runs Priority-Flood -> Freeman MFD -> lagged-receiver point-implicit FastScape stream-power +
-    // tectonic uplift -> alluvial deposition -> glacial U-trough abrasion -> Roering nonlinear hillslope diffusion.
+    // Every step runs Priority-Flood -> Freeman MFD -> topological downstream-to-upstream implicit FastScape
+    // stream-power + Airy tectonic surface uplift -> alluvial deposition -> glacial U-trough abrasion -> Roering
+    // nonlinear hillslope diffusion.
     for (std::uint32_t stepIndex = 0U; stepIndex < landscapeEvolutionStepCount; ++stepIndex) {
         computePriorityFloodRouting(regionalTileGridSide, workspace);
         executeRegionalFastScapeEvolutionStep(regionalTileGridSide, nodeSpacingMeters, evolutionStepDurationYears,
                                               solveInputs.planetSeed, workspace);
     }
+
+    // Capture genuine pre-redistribution closed-basin lake depths so the local zero-mean box-filter shift cannot
+    // falsely flood open-draining incised mountain valleys with spurious box-filter puddles.
+    computePriorityFloodRouting(regionalTileGridSide, workspace);
+    std::copy(workspace.lakeWaterDepthMeters.begin(), workspace.lakeWaterDepthMeters.begin() + regionalTileNodeCount,
+              workspace.diffusionDeltaBuffer.begin());
 
     // Strictly causal local zero-mean mass-conserving redistribution (r = 10 cells) restores exact column-mean mass
     // around authoritative H_L6 while preserving interfluves above H_L6 and incised valleys below H_L6.
@@ -150,6 +157,13 @@ RegionalLandscapeTileData solveRegionalLandscapeTile(const RegionalLandscapeTile
                     static_cast<double>(nodeInputs.solidCrustMask),
                 0.0, 1.0);
 
+            const double genuineBasinLakeDepthMeters =
+                std::min(std::max<double>(0.0, workspace.diffusionDeltaBuffer[nodeIndex]),
+                         std::max<double>(0.0, workspace.lakeWaterDepthMeters[nodeIndex]));
+            const double exportedLakeWaterDepthMeters =
+                genuineBasinLakeDepthMeters * static_cast<double>(nodeInputs.solidCrustMask) *
+                detail::regionalSmoothStep(0.02, 0.20, static_cast<double>(nodeInputs.localRunoffWeight)) *
+                apronRelaxation;
             result.nodes[nodeIndex] = RegionalLandscapeNode{
                 .elevationDeltaMeters = static_cast<float>(totalDeltaMeters),
                 .constructiveVolcanicDeltaMeters = static_cast<float>(
@@ -161,8 +175,7 @@ RegionalLandscapeTileData solveRegionalLandscapeTile(const RegionalLandscapeTile
                 .drainageAreaLog = static_cast<float>(drainageAreaLog),
                 .sedimentAlluviumDepthMeters = static_cast<float>(alluviumDepth),
                 .talusDepthMeters = static_cast<float>(talusDepth),
-                .lakeWaterDepthMeters = static_cast<float>(
-                    std::max<double>(0.0, workspace.lakeWaterDepthMeters[nodeIndex]) * apronRelaxation),
+                .lakeWaterDepthMeters = static_cast<float>(exportedLakeWaterDepthMeters),
                 .exposedBedrockResistanceNormalized =
                     packRegionalUnitWeight(workspace.dynamicBedrockResistance[nodeIndex]),
                 .exposedBedrockWeightNormalized = packRegionalUnitWeight(exposedBedrockWeight),

@@ -124,7 +124,7 @@ inline void applyGlacialParabolicTroughWidening(std::uint32_t gridSide, double n
     const float cellAreaSquareMeters = static_cast<float>(nodeSpacingMeters * nodeSpacingMeters);
     const float minimumTroughAreaSquareMeters =
         static_cast<float>(glacialMinimumTroughCellCount) * cellAreaSquareMeters;
-    const float parabolicShoulderRiseMeters = static_cast<float>(0.22 * nodeSpacingMeters);
+    const float parabolicShoulderRiseMeters = static_cast<float>(0.50 * nodeSpacingMeters);
     bool anyGlacialAbrasion = false;
 
     std::fill(workspace.diffusionDeltaBuffer.begin(), workspace.diffusionDeltaBuffer.begin() + nodeCount, 0.0f);

@@ -270,7 +270,7 @@ using namespace derivean::engine::test::volumetricFixtures;
     using namespace derivean::engine::surfaceExplorer;
 
     bool fullNearFieldMatched = true;
-    for (const double fineSpacingMeters : {0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0}) {
+    for (const double fineSpacingMeters : {0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0, 256.0}) {
         const double attenuation = computeRegionalFilterWidthAttenuation(
             computeThreeDimensionalMeshRegionalFilterWidthMeters(fineSpacingMeters));
         if (attenuation != 1.0) {
@@ -278,8 +278,12 @@ using namespace derivean::engine::test::volumetricFixtures;
         }
     }
 
+    const double midHorizonAttenuation =
+        computeRegionalFilterWidthAttenuation(computeThreeDimensionalMeshRegionalFilterWidthMeters(1'024.0));
+    const bool midHorizonVisible = midHorizonAttenuation > 0.50 && midHorizonAttenuation < 0.85;
+
     bool zeroFarFieldMatched = true;
-    for (const double farSpacingMeters : {1'024.0, 2'048.0, 4'096.0}) {
+    for (const double farSpacingMeters : {8'000.0, 8'192.0, 16'384.0}) {
         const double attenuation = computeRegionalFilterWidthAttenuation(
             computeThreeDimensionalMeshRegionalFilterWidthMeters(farSpacingMeters));
         if (attenuation != 0.0) {
@@ -287,7 +291,7 @@ using namespace derivean::engine::test::volumetricFixtures;
         }
     }
 
-    constexpr std::array<double, 7U> octaveSpacingsMeters{32.0, 64.0, 128.0, 256.0, 512.0, 1'024.0, 2'048.0};
+    constexpr std::array<double, 7U> octaveSpacingsMeters{256.0, 512.0, 1'024.0, 2'048.0, 4'096.0, 8'192.0, 16'384.0};
     double previousAttenuation = computeRegionalFilterWidthAttenuation(
         computeThreeDimensionalMeshRegionalFilterWidthMeters(octaveSpacingsMeters[0U]));
     double maximumOctaveStep = 0.0;
@@ -309,11 +313,11 @@ using namespace derivean::engine::test::volumetricFixtures;
         previousAttenuation = currentAttenuation;
     }
 
-    const bool passed =
-        fullNearFieldMatched && zeroFarFieldMatched && monotoneAndSealedBySkirt && maximumOctaveStep <= 0.30;
-    std::printf("[volumetric-terrain] nyquist-mesh-attenuation nearOne=%d farZero=%d maxOctaveStep=%.3f "
+    const bool passed = fullNearFieldMatched && midHorizonVisible && zeroFarFieldMatched && monotoneAndSealedBySkirt &&
+                        maximumOctaveStep <= 0.30;
+    std::printf("[volumetric-terrain] nyquist-mesh-attenuation nearOne=%d mid1024=%.3f farZero=%d maxOctaveStep=%.3f "
                 "sealed400m=%d pass=%d\n",
-                fullNearFieldMatched ? 1 : 0, zeroFarFieldMatched ? 1 : 0, maximumOctaveStep,
+                fullNearFieldMatched ? 1 : 0, midHorizonAttenuation, zeroFarFieldMatched ? 1 : 0, maximumOctaveStep,
                 monotoneAndSealedBySkirt ? 1 : 0, passed ? 1 : 0);
     return passed;
 }

@@ -105,8 +105,13 @@ struct UnifiedAuthoritativeElevationSampler {
             applyOceanAndSeaIceSurfaceOverlay(relief.hydrosphere, location.vertexCellIndices,
                                               location.barycentricWeights, surfaceDirectionUnit,
                                               meanSurfaceRadiusMeters, relief.planetSeed, skinKelvin, elevationMeters,
-                                              evaluateSurfaceAlbedo ? &albedo : nullptr, 0.25,
-                                              oceanDecompositionOut != nullptr ? &decomposition : nullptr);
+                                              evaluateSurfaceAlbedo ? &albedo : nullptr, 0.25, &decomposition);
+            if (!decomposition.hasWater && landformEvaluation.regionalLakeWaterDepthMeters > 0.0f) {
+                applyRegionalPondedWaterSurfaceOverlay(
+                    static_cast<double>(landformEvaluation.regionalLakeWaterDepthMeters), skinKelvin, elevationMeters,
+                    evaluateSurfaceAlbedo ? &albedo : nullptr, &decomposition,
+                    evaluateSurfaceAlbedo ? &sampledOpticalProperties : nullptr);
+            }
         }
 
         float temperatureFloat = static_cast<float>(skinKelvin);
@@ -168,18 +173,24 @@ struct AuthoritativeSurfaceDatumSample {
         if (const auto cachedRelief = acquireAuthoritativeCrustalReliefData(snapshot); cachedRelief) {
             const glm::dvec3 surfaceDirectionUnit{unitDirection.coordinateX, unitDirection.coordinateY,
                                                   unitDirection.coordinateZ};
-            static_cast<void>(detail::applyCachedAuthoritativeLandformRelief(
+            const MultiscaleLandformEvaluation landformEvaluation = detail::applyCachedAuthoritativeLandformRelief(
                 *cachedRelief, location.vertexCellIndices, location.barycentricWeights, surfaceDirectionUnit,
-                result.meanSurfaceRadiusMeters, skinKelvin, elevationMeters));
+                result.meanSurfaceRadiusMeters, skinKelvin, elevationMeters);
             detail::applyGuardedAuthoritativeBasaltAndCraters(
                 *cachedRelief, *columns->grid, unitDirection, surfaceDirectionUnit, location.nearestCellIndex,
                 location.vertexCellIndices, location.barycentricWeights, result.meanSurfaceRadiusMeters,
                 elevationMeters, nullptr, nullptr, nullptr);
             if (cachedRelief->relief.hasAuthoritativeSurfaceWater) {
+                OceanAndSeaIceSurfaceDecomposition oceanDecomposition{};
                 applyOceanAndSeaIceSurfaceOverlay(cachedRelief->relief.hydrosphere, location.vertexCellIndices,
                                                   location.barycentricWeights, surfaceDirectionUnit,
                                                   result.meanSurfaceRadiusMeters, cachedRelief->relief.planetSeed,
-                                                  skinKelvin, elevationMeters, nullptr, 0.25);
+                                                  skinKelvin, elevationMeters, nullptr, 0.25, &oceanDecomposition);
+                if (!oceanDecomposition.hasWater && landformEvaluation.regionalLakeWaterDepthMeters > 0.0f) {
+                    applyRegionalPondedWaterSurfaceOverlay(
+                        static_cast<double>(landformEvaluation.regionalLakeWaterDepthMeters), skinKelvin,
+                        elevationMeters, nullptr, &oceanDecomposition, nullptr);
+                }
             }
         }
     }

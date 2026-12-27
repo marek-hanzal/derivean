@@ -15,14 +15,17 @@ struct NematicStrikeInterpolationResult {
 };
 
 // Interpolates three Delaunay-corner tangent strike directions nematically using the double-angle orientation tensor
-// (cos 2*theta, sin 2*theta), returning both unit strike and coherence S in [0, 1] (Bigun & Granlund 1987).
+// (cos 2*theta, sin 2*theta) weighted by per-corner anisotropy coherence, returning both unit strike and coherence
+// S in [0, 1] (Bigun & Granlund 1987). Isotropic corners (coherence == 0) contribute zero orientation bias.
 [[nodiscard]] inline NematicStrikeInterpolationResult interpolateNematicStrikeWithCoherence(
-    const std::array<glm::dvec2, 3U>& cornerStrikeEastNorth,
-    const std::array<double, 3U>& barycentricWeights) noexcept {
+    const std::array<glm::dvec2, 3U>& cornerStrikeEastNorth, const std::array<double, 3U>& barycentricWeights,
+    const std::array<double, 3U>& cornerCoherences) noexcept {
     double cosineSum = 0.0;
     double sineSum = 0.0;
     for (std::size_t corner = 0U; corner < 3U; ++corner) {
-        const double weight = std::max(0.0, barycentricWeights[corner]);
+        const double rawCoherence = cornerCoherences[corner];
+        const double cornerCoherence = std::isfinite(rawCoherence) ? std::clamp(rawCoherence, 0.0, 1.0) : 0.0;
+        const double weight = std::max(0.0, barycentricWeights[corner]) * cornerCoherence;
         const glm::dvec2 strike = cornerStrikeEastNorth[corner];
         const double lengthSquared = glm::dot(strike, strike);
         if (weight > 0.0 && std::isfinite(lengthSquared) && lengthSquared > 1.0e-24) {
@@ -47,6 +50,12 @@ struct NematicStrikeInterpolationResult {
     const double sineHalfMagnitude = std::sqrt(std::max(0.5 * (1.0 - cosineDouble), 0.0));
     const double sineHalf = sineDouble < 0.0 ? -sineHalfMagnitude : sineHalfMagnitude;
     return {{(0.5 * sineDouble) / sineHalf, sineHalf}, coherence};
+}
+
+[[nodiscard]] inline NematicStrikeInterpolationResult interpolateNematicStrikeWithCoherence(
+    const std::array<glm::dvec2, 3U>& cornerStrikeEastNorth,
+    const std::array<double, 3U>& barycentricWeights) noexcept {
+    return interpolateNematicStrikeWithCoherence(cornerStrikeEastNorth, barycentricWeights, {1.0, 1.0, 1.0});
 }
 
 [[nodiscard]] inline glm::dvec2 interpolateNematicStrikeDirection(

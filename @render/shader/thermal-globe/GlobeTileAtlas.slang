@@ -167,12 +167,13 @@ GlobeTileAtlasSample sampleGlobeTileAtlas(
     const float2 upElevation = globeTileElevationThermalAtlas.SampleLevel(
         float3(atlasCoordinate + float2(0.0, halfTexelStep), sliceLayer), 0.0).rg;
 
+    const float liquidWaterMask = saturate(centerElevationThermal.a);
     const float inverseTexelSpacing = 1.0 / texelSpacingMeters;
     const float3 rawSurfaceGradient = reconstructCubedSphereGradient(
         unitDirection, projection, (rightElevation.x - leftElevation.x) * inverseTexelSpacing,
         (upElevation.x - downElevation.x) * inverseTexelSpacing
     );
-    const float3 rawBedrockGradient = evaluateBedrockGradient
+    const float3 rawBedrockGradient = (evaluateBedrockGradient || liquidWaterMask > 0.01)
         ? reconstructCubedSphereGradient(
               unitDirection, projection, (rightElevation.y - leftElevation.y) * inverseTexelSpacing,
               (upElevation.y - downElevation.y) * inverseTexelSpacing)
@@ -182,8 +183,14 @@ GlobeTileAtlasSample sampleGlobeTileAtlas(
     const float continuousGroundSpacingMeters =
         pixelAngleRadians * max(uniforms.atmosphericShellParameters.z, 1.0) * 1.15;
     const float reliefExaggeration = 1.0 + clamp(continuousGroundSpacingMeters / 1500.0, 0.0, 12.0);
-    const float liquidWaterMask = saturate(centerElevationThermal.a);
-    const float naturalSlopeWeight = 1.0 - smoothstep(0.25, 0.55, liquidWaterMask);
+    const float waterMaskWeight = smoothstep(0.25, 0.55, liquidWaterMask);
+    // Preserve crisp seabed shelf/ridge/trench relief in 2D map & flat inspection views while keeping sunlit 3D
+    // orbital water shading physically subtle.
+    const bool cartographicBathymetryRelief =
+        uniforms.mapScaleAndVisibility.z > 0.5 || uniforms.mapScaleAndVisibility.w <= 0.5;
+    const float bathymetrySlopeWeight = cartographicBathymetryRelief ? 0.38 : 0.16;
+    const float naturalSlopeWeight = lerp(1.0, bathymetrySlopeWeight, waterMaskWeight);
+    const float3 naturalGradient = lerp(rawSurfaceGradient, rawBedrockGradient, waterMaskWeight);
 
     GlobeTileAtlasSample sample;
     sample.linearMatteAlbedoRgb = encodedAlbedoAndLand.rgb * encodedAlbedoAndLand.rgb;
@@ -195,7 +202,7 @@ GlobeTileAtlasSample sampleGlobeTileAtlas(
     sample.rawSurfaceGradient = rawSurfaceGradient;
     sample.rawBedrockGradient = rawBedrockGradient;
     sample.hillshadedNormal =
-        computeSoftClampedHillshadedNormal(unitDirection, rawSurfaceGradient, reliefExaggeration, naturalSlopeWeight);
+        computeSoftClampedHillshadedNormal(unitDirection, naturalGradient, reliefExaggeration, naturalSlopeWeight);
     sample.bedrockHillshadedNormal = evaluateBedrockGradient
         ? computeSoftClampedHillshadedNormal(unitDirection, rawBedrockGradient, reliefExaggeration, 1.0)
         : sample.hillshadedNormal;

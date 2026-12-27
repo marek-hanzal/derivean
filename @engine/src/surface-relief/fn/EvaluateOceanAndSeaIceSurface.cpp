@@ -1,3 +1,5 @@
+// Cohesive authoritative surface water overlay owner: equipotential ocean shoreline, polygonal Voronoi sea-ice floes,
+// and Priority-Flood mesoscale ponded water/ice surfaces (295 lines).
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
@@ -5,6 +7,7 @@
 #include "surface-relief/fn/InternalMagmaCrustVoronoi.hpp"
 #include "surface-relief/fn/InterpolateOceanWindWaveDecomposition.hpp"
 #include "surface-relief/fn/ResolveHydrosphereWetBasin.hpp"
+#include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 
 #include <algorithm>
 #include <array>
@@ -209,6 +212,82 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
                                           totalCascadeAlbedoWeight, std::clamp(1.0 - albedoOpenWaterSurvival, 0.0, 1.0),
                                           combinedEdgeMask, meanRoughness, waterAlbedo, *matteAlbedoRgbInOut,
                                           decompositionOut, opticalPropertiesInOut);
+    }
+}
+
+void applyRegionalPondedWaterSurfaceOverlay(double regionalWaterDepthMeters, double surfaceTemperatureKelvin,
+                                            double& elevationMetersInOut, glm::vec3* matteAlbedoRgbInOut,
+                                            OceanAndSeaIceSurfaceDecomposition* decompositionInOut,
+                                            SurfaceOpticalProperties* opticalPropertiesInOut) noexcept {
+    if (!std::isfinite(regionalWaterDepthMeters) || !(regionalWaterDepthMeters > 0.0) ||
+        !std::isfinite(elevationMetersInOut) || !std::isfinite(surfaceTemperatureKelvin)) {
+        return;
+    }
+    if (decompositionInOut != nullptr && decompositionInOut->hasWater) {
+        return;
+    }
+    if (surfaceTemperatureKelvin >= simulation::columnAtmosphere::waterCriticalPointTemperatureKelvin) {
+        return;
+    }
+
+    const double solidBedElevationMeters = elevationMetersInOut;
+    const glm::vec3 dryBedAlbedoRgb = matteAlbedoRgbInOut != nullptr ? *matteAlbedoRgbInOut : glm::vec3{0.0f};
+    const double clampedWaterDepthMeters = std::min(regionalWaterDepthMeters, 1.0e4);
+    const double freshwaterFreezeFraction =
+        1.0 - magmaCrustSmoothRamp(surfaceTemperatureKelvin,
+                                   simulation::columnHydrosphere::seaIceFullCoverTemperatureKelvin,
+                                   simulation::columnHydrosphere::seaIceFreezingOnsetTemperatureKelvin);
+    const double shorelineIceTaper = magmaCrustSmoothRamp(clampedWaterDepthMeters, 0.05, 0.60);
+    const double effectiveIceCover = std::clamp(freshwaterFreezeFraction * shorelineIceTaper, 0.0, 1.0);
+    const double liquidExposureFactor = 1.0 - magmaCrustSmoothRamp(effectiveIceCover, 0.65, 0.90);
+    const double seabedWetnessFraction =
+        std::max(liquidExposureFactor, magmaCrustSmoothRamp(clampedWaterDepthMeters, 0.0, 0.05));
+    const double iceThicknessMeters =
+        effectiveIceCover > 1.0e-4
+            ? std::min(clampedWaterDepthMeters / simulation::columnHydrosphere::archimedesSeaIceDraftRatio,
+                       1.2 * effectiveIceCover)
+            : 0.0;
+    const double iceDraftMeters = std::min(
+        iceThicknessMeters * simulation::columnHydrosphere::archimedesSeaIceDraftRatio, clampedWaterDepthMeters);
+    const double waterSurfaceElevationMeters = solidBedElevationMeters + clampedWaterDepthMeters;
+    elevationMetersInOut = waterSurfaceElevationMeters;
+
+    if (decompositionInOut != nullptr) {
+        decompositionInOut->solidBedElevationMeters = solidBedElevationMeters;
+        decompositionInOut->dryBedAlbedoRgb = dryBedAlbedoRgb;
+        decompositionInOut->effectiveWaterDepthMeters = clampedWaterDepthMeters;
+        decompositionInOut->planetaryWaterDepthMeters = clampedWaterDepthMeters;
+        decompositionInOut->waterSurfaceReferenceElevationMeters = waterSurfaceElevationMeters;
+        decompositionInOut->seabedWetnessFraction = static_cast<float>(seabedWetnessFraction);
+        decompositionInOut->hasWater = true;
+        decompositionInOut->hasNearbyWaterSurface = true;
+        decompositionInOut->seaIceFreeboardDeltaMeters = 0.0;
+        decompositionInOut->seaIceDraftMeters = iceDraftMeters;
+        decompositionInOut->seaIceBlendWeight = static_cast<float>(effectiveIceCover);
+        decompositionInOut->seaIceConcentrationFraction = static_cast<float>(effectiveIceCover);
+        decompositionInOut->seaIceThicknessMeters = static_cast<float>(iceThicknessMeters);
+    }
+
+    if (matteAlbedoRgbInOut != nullptr) {
+        const glm::vec3 waterAlbedoRgb =
+            evaluatePopeFryWaterAlbedoRgb(*matteAlbedoRgbInOut, clampedWaterDepthMeters, seabedWetnessFraction);
+        if (effectiveIceCover > 1.0e-4) {
+            const glm::vec3 iceTopAlbedoRgb = evaluateSeaIceTopAlbedoRgb(surfaceTemperatureKelvin);
+            *matteAlbedoRgbInOut = glm::mix(waterAlbedoRgb, iceTopAlbedoRgb, static_cast<float>(effectiveIceCover));
+            if (decompositionInOut != nullptr) {
+                decompositionInOut->seaIceSurfaceAlbedoRgb = iceTopAlbedoRgb;
+            }
+        } else {
+            *matteAlbedoRgbInOut = waterAlbedoRgb;
+        }
+    }
+
+    if (opticalPropertiesInOut != nullptr) {
+        opticalPropertiesInOut->snowIceCover = 0.0f;
+        if (effectiveIceCover > 1.0e-4) {
+            applySeaIceSurfaceOpticalProperties(*opticalPropertiesInOut, static_cast<float>(effectiveIceCover),
+                                                surfaceTemperatureKelvin);
+        }
     }
 }
 

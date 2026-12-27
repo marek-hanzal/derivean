@@ -14,11 +14,11 @@
 
 namespace derivean::engine::regionalLandscape {
 
-// Single coupled Braun & Willett (2013) / Whipple & Tucker (1999) lagged-receiver point-implicit stream-power step
-// z_i^{n+1} = (z_i^n + U_i * dt + C * z_{r(i)}^n) / (1 + C) with Willett & Brandon (2002) convergence-driven uplift
-// U_i, Freeman (1991) MFD drainage area, Yuan et al. (2019) / Davy & Lague (2009) alluvial deposition, Harbor (1992)
-// glacial U-trough abrasion, and Roering et al. (1999) nonlinear hillslope diffusion in strict O(N). Local incision
-// and diffusion stencils advance 1 cell/step; tile-wide drainage/lake passes leave a small bounded seam mismatch.
+// Single coupled Braun & Willett (2013) / Whipple & Tucker (1999) topological downstream-to-upstream implicit
+// stream-power step z_i^{n+1} = (z_i^n + U_i * dt + C * z_{r(i)}^{n+1}) / (1 + C) with Airy-compensated Willett &
+// Brandon (2002) convergence-driven surface uplift U_i, Freeman (1991) MFD drainage area, Yuan et al. (2019) / Davy &
+// Lague (2009) alluvial deposition, Harbor (1992) glacial U-trough abrasion, and Roering et al. (1999) nonlinear
+// hillslope diffusion in strict O(N).
 inline void executeRegionalFastScapeEvolutionStep(std::uint32_t gridSide, double nodeSpacingMeters,
                                                   double stepDurationYears, std::uint64_t planetSeed,
                                                   RegionalSolverWorkspace& workspace) {
@@ -41,14 +41,14 @@ inline void executeRegionalFastScapeEvolutionStep(std::uint32_t gridSide, double
     const auto& receiverDistances = workspace.receiverDistanceMeters;
     const auto& stack = workspace.topologicalStack;
 
-    // Snapshot pre-step elevations so every node reads receiverPreElevation = z_{r(i)}^n (exact 1-cell/step causal
-    // PDE).
+    // Snapshot pre-step elevations so downward-only subaerial checks compare pre-step geometry consistently across
+    // closed depressions while stream-power incision solves implicitly against already-updated z_{r(i)}^{n+1}.
     std::copy(elevation.begin(), elevation.begin() + nodeCount, preIncisionElevation.begin());
     std::fill(erodedDepth.begin(), erodedDepth.begin() + nodeCount, 0.0f);
     std::fill(sedimentFlux.begin(), sedimentFlux.begin() + nodeCount, 0.0f);
 
-    // Forward pass (receivers before donors): downward-only lagged-receiver point-implicit stream-power incision +
-    // authoritative tectonic rock uplift U_i.
+    // Forward pass (strict receivers-before-donors topological stack): downward-only Braun & Willett (2013) implicit
+    // stream-power incision using already-solved receiver elevation z_{r(i)}^{n+1} + Airy tectonic surface uplift U_i.
     for (const std::uint32_t nodeIndex : stack) {
         const RegionalNodePhysicalInputs& nodeInputs = physicalInputs[nodeIndex];
         const float preElevation = preIncisionElevation[nodeIndex];
@@ -72,12 +72,13 @@ inline void executeRegionalFastScapeEvolutionStep(std::uint32_t gridSide, double
         const float liftedElevation = preElevation + upliftMeters;
         const std::uint32_t receiverIndex = receivers[nodeIndex];
         const float receiverPreElevation = preIncisionElevation[receiverIndex];
+        const float receiverSolvedElevation = elevation[receiverIndex];
 
         // Strict downward-only & subaerial guard: closed depressions, submerged lake floors (lakeWaterDepth > 0), or
         // crater floors routed uphill over a spill rim (preElevation <= receiverPreElevation) receive only uniform rock
         // uplift with zero subaerial stream-power incision (preserving exact depression depth and zero phantom lift).
         if (receiverIndex == nodeIndex || !(preElevation > receiverPreElevation) ||
-            workspace.lakeWaterDepthMeters[nodeIndex] > 0.0f) {
+            !(liftedElevation > receiverSolvedElevation) || workspace.lakeWaterDepthMeters[nodeIndex] > 0.0f) {
             elevation[nodeIndex] = liftedElevation;
             if (receiverIndex != nodeIndex) {
                 const float nextRoutedFloor =
@@ -91,8 +92,8 @@ inline void executeRegionalFastScapeEvolutionStep(std::uint32_t gridSide, double
         }
 
         const float effectiveArea = workspace.effectiveDrainageAreaSquareMeters[nodeIndex];
-        // Montgomery & Dietrich (1988) channel-head area threshold + pure Braun & Willett (2013) / Whipple & Tucker
-        // (1999) m = 0.5, n = 1 lagged-receiver stream power (natural single-step floor >= receiverPreElevation).
+        // Montgomery & Dietrich (1988) channel-head area threshold + exact Braun & Willett (2013) / Whipple & Tucker
+        // (1999) m = 0.5, n = 1 downstream-to-upstream implicit stream power against solved z_{r(i)}^{n+1}.
         const float channelExcessArea = std::max(
             0.0f, effectiveArea - static_cast<float>(channelInitiationAreaCellThreshold) * cellAreaSquareMeters);
         const float glacialBoost = 1.0f + glacialBoostSpan * nodeInputs.glacierWeight;
@@ -103,9 +104,9 @@ inline void executeRegionalFastScapeEvolutionStep(std::uint32_t gridSide, double
                 : 0.0f;
 
         const float solvedElevation =
-            (liftedElevation + implicitCoefficient * receiverPreElevation) / (1.0f + implicitCoefficient);
+            (liftedElevation + implicitCoefficient * receiverSolvedElevation) / (1.0f + implicitCoefficient);
         const float minimumFloorElevation =
-            std::min(liftedElevation, std::max(receiverPreElevation, nodeInputs.effectiveBaseLevelMeters));
+            std::min(liftedElevation, std::max(receiverSolvedElevation, nodeInputs.effectiveBaseLevelMeters));
         const float updatedElevation = std::min(liftedElevation, std::max(solvedElevation, minimumFloorElevation));
         const float incisedDepthMeters = std::max(0.0f, liftedElevation - updatedElevation);
 

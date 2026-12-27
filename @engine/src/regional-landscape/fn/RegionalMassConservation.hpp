@@ -10,11 +10,10 @@
 namespace derivean::engine::regionalLandscape {
 
 // Separable local box average (radius = localMassRedistributionHalfWindowCells = 10 cells -> 21x21 window, ~10.3 km)
-// of rawErosionalDelta = elevation - (macroElevation + smoothMacroDelta) - constructiveVolcanicDelta weighted by
-// dryLandRedistributionMask. Excluding smoothMacroDelta preserves the Farin (1986) cubic Hermite macro shape while
-// removing net tectonic uplift/incision drift so each Voronoi column preserves its authoritative column mass with
-// interfluves above H_L6 and valleys incised below H_L6. Local PDE stencils fit inside the 22-cell apron margin, while
-// tile-wide drainage/lake accumulation leaves a small bounded seam difference verified in RegionalLandscapeTests.hpp.
+// of rawRegionalReliefDelta = elevation - (macroElevation + smoothMacroDelta) weighted by dryLandRedistributionMask.
+// Excluding smoothMacroDelta preserves the Farin (1986) cubic Hermite macro shape while removing net tectonic
+// uplift/incision drift and zero-mean-redistributing local volcanic edifice relief so every Voronoi column preserves
+// its authoritative column mass with interfluves and volcanic summits above H_L6 and valleys/aprons below H_L6.
 inline void applyCausalLocalMassConservingRedistribution(std::uint32_t gridSide,
                                                          RegionalSolverWorkspace& workspace) noexcept {
     if (gridSide == 0U) {
@@ -39,11 +38,10 @@ inline void applyCausalLocalMassConservingRedistribution(std::uint32_t gridSide,
                 const RegionalNodePhysicalInputs& sampleInputs = physicalInputs[sampleIndex];
                 const double sampleMask = static_cast<double>(sampleInputs.dryLandRedistributionMask);
                 if (sampleMask > 0.0) {
-                    const double rawErosionalDelta = static_cast<double>(elevationMeters[sampleIndex]) -
-                                                     (static_cast<double>(sampleInputs.macroElevationMeters) +
-                                                      static_cast<double>(sampleInputs.smoothMacroDeltaMeters)) -
-                                                     static_cast<double>(sampleInputs.constructiveVolcanicDeltaMeters);
-                    weightedDeltaSum += sampleMask * rawErosionalDelta;
+                    const double rawRegionalReliefDelta = static_cast<double>(elevationMeters[sampleIndex]) -
+                                                          (static_cast<double>(sampleInputs.macroElevationMeters) +
+                                                           static_cast<double>(sampleInputs.smoothMacroDeltaMeters));
+                    weightedDeltaSum += sampleMask * rawRegionalReliefDelta;
                     weightSum += sampleMask;
                 }
             }

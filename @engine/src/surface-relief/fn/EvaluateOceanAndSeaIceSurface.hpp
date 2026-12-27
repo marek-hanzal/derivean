@@ -68,4 +68,12 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
                                        OceanAndSeaIceSurfaceDecomposition* decompositionOut = nullptr,
                                        SurfaceOpticalProperties* opticalPropertiesInOut = nullptr) noexcept;
 
+// Applies Priority-Flood mesoscale ponded surface water depth from the regional landscape solver when no macro
+// hydrosphere water body already covers the point. Evaluates Pope & Fry (1997) water depth optics and freshwater ice
+// cover below 273.15 K (Perovich 1996); dry terrain (regionalWaterDepthMeters <= 0) returns strictly untouched.
+void applyRegionalPondedWaterSurfaceOverlay(double regionalWaterDepthMeters, double surfaceTemperatureKelvin,
+                                            double& elevationMetersInOut, glm::vec3* matteAlbedoRgbInOut,
+                                            OceanAndSeaIceSurfaceDecomposition* decompositionInOut = nullptr,
+                                            SurfaceOpticalProperties* opticalPropertiesInOut = nullptr) noexcept;
+
 } // namespace derivean::engine::surfaceExplorer

@@ -1,3 +1,5 @@
+// Cohesive regional-tile coarse macro sampling pass evaluating Airy uplift, runoff, intrusion/symmetry gates, and
+// cubic Hermite macro elevation on the 4x coarse grid (272 lines).
 #pragma once
 
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -68,6 +70,31 @@ struct CoarseMacroNodeSample {
     float strikeWorldZ = 0.0f;
     std::uint8_t hasActiveVolcanism = 0U;
 };
+
+[[nodiscard]] inline double evaluateExtensionalIntrusionGate(double magmaticEdificeThicknessMeters,
+                                                             double signedConvergencePerSecond) noexcept {
+    const double divergenceRatePerSecond = std::max(0.0, -signedConvergencePerSecond);
+    return std::max(regionalSmoothStep(40.0, 350.0, std::max(0.0, magmaticEdificeThicknessMeters)),
+                    regionalSmoothStep(1.5e-16, 8.0e-16, divergenceRatePerSecond));
+}
+
+[[nodiscard]] inline double evaluateRegionalSymmetryActivityGate(double solidCrustMask, bool isDeepOceanOutlet,
+                                                                 double closedBasinEvaporiteIndex, double slopeLevel,
+                                                                 double tectonicUpliftRateMetersPerYear,
+                                                                 double localRunoffWeight) noexcept {
+    if (!(solidCrustMask > 0.0) || isDeepOceanOutlet) {
+        return 0.0;
+    }
+    const double evaporiteSuppression = 1.0 - regionalSmoothStep(0.35, 0.75, closedBasinEvaporiteIndex);
+    const double subaerialPlainDrainageDriver =
+        0.60 * regionalSmoothStep(0.02, 0.25, localRunoffWeight) * regionalSmoothStep(0.0003, 0.003, slopeLevel);
+    const double reliefActivityDriver = std::max({
+        regionalSmoothStep(0.006, 0.022, slopeLevel),
+        regionalSmoothStep(5.0e-5, 4.0e-4, tectonicUpliftRateMetersPerYear),
+        subaerialPlainDrainageDriver,
+    });
+    return solidCrustMask * evaporiteSuppression * reliefActivityDriver;
+}
 
 inline void sampleCoarseMacroGrid(const RegionalTileSolveInputs& solveInputs,
                                   const RegionalTileTangentTable& tangentTable, bool hasHydrosphere,
@@ -172,11 +199,10 @@ inline void sampleCoarseMacroGrid(const RegionalTileSolveInputs& solveInputs,
                 std::max(regionalSmoothStep(0.5e-16, 8.0e-16, convergenceRate),
                          0.75 * regionalSmoothStep(0.008, 0.028, processSample.topographicReliefSlope));
             const double foldDipRadians = (maximumFoldDipDegrees * (std::numbers::pi / 180.0)) * foldDipPotential;
-            const double volcanicRiftGate = std::max(
-                regionalSmoothStep(40.0, 350.0,
-                                   static_cast<double>(processSample.maficVolcanicEdificeThicknessMeters +
-                                                       processSample.felsicVolcanicEdificeThicknessMeters)),
-                regionalSmoothStep(-8.0e-16, -1.5e-16, static_cast<double>(processSample.signedConvergencePerSecond)));
+            const double volcanicRiftGate = evaluateExtensionalIntrusionGate(
+                static_cast<double>(processSample.maficVolcanicEdificeThicknessMeters +
+                                    processSample.felsicVolcanicEdificeThicknessMeters),
+                static_cast<double>(processSample.signedConvergencePerSecond));
             const RegionalBaseLithologyProperties baseLithology = evaluateRegionalBaseLithology(processSample);
             const double coastalHeightAboveWater =
                 wetBasin.valid ? (macroElevationMeters - wetBasin.localWaterSurfaceElevationMeters) : 10'000.0;
@@ -189,11 +215,9 @@ inline void sampleCoarseMacroGrid(const RegionalTileSolveInputs& solveInputs,
                      ? (regionalSmoothStep(-coastalShelfEvolutionDepthMeters, -40.0, coastalHeightAboveWater) *
                         regionalSmoothStep(25.0, 180.0, std::abs(coastalHeightAboveWater)))
                      : 1.0);
-            const double symmetryActivityGate =
-                solidCrustMask * (isDeepOceanOutlet ? 0.0 : 1.0) *
-                (1.0 - regionalSmoothStep(0.35, 0.75, processSample.closedBasinEvaporiteIndex)) *
-                std::max(regionalSmoothStep(0.006, 0.022, slopeLevel),
-                         regionalSmoothStep(5.0e-5, 4.0e-4, forcing.tectonicUpliftRateMetersPerYear));
+            const double symmetryActivityGate = evaluateRegionalSymmetryActivityGate(
+                solidCrustMask, isDeepOceanOutlet, static_cast<double>(processSample.closedBasinEvaporiteIndex),
+                slopeLevel, forcing.tectonicUpliftRateMetersPerYear, forcing.localRunoffWeight);
             const std::size_t coarseIndex = static_cast<std::size_t>(coarseRow) * coarseMacroGridSide + coarseColumn;
             smoothElevations[coarseIndex] = static_cast<float>(smoothMacroElevationMeters);
             smoothGates[coarseIndex] = static_cast<float>(smoothMacroGate);

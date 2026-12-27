@@ -1,3 +1,5 @@
+// Cohesive planetary point evaluation owner combining multiscale relief, geological optics, craters, basalt crust,
+// macro ocean/sea-ice, and regional ponded water into UnifiedCrustalPointEvaluation (264 lines).
 #pragma once
 
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
@@ -87,14 +89,20 @@ inline void applyImpactCraterCatalogEvaluation(
                                           regionalImpactCraters, preLocatedVertices, preLocatedWeights);
 }
 
+// Smooth log-linear Nyquist pre-filter across 256 m..8,000 m 3D mesh spacing: retains full 1.0 regional relief on
+// fine 3D chunks and near clipmap rings (<= 256 m), ~64% on mid-distance 1,024 m chunks/Ring 2 (aligned with coarse
+// Globe LOD 4-5 tiles at 2.5-5.0 km), and exact 0.0 on outer Ring 3 / orbital probes (>= 8,000 m) with <= 0.30 step.
 [[nodiscard]] inline double computeThreeDimensionalMeshRegionalFilterWidthMeters(double meshSpacingMeters) noexcept {
-    if (!std::isfinite(meshSpacingMeters) || meshSpacingMeters <= 32.0) {
+    constexpr double fullReliefSpacingCeilingMeters = 256.0;
+    constexpr double zeroReliefSpacingFloorMeters = 8'000.0;
+    if (!std::isfinite(meshSpacingMeters) || meshSpacingMeters <= fullReliefSpacingCeilingMeters) {
         return 0.0;
     }
-    if (meshSpacingMeters >= 1'024.0) {
+    if (meshSpacingMeters >= zeroReliefSpacingFloorMeters) {
         return regionalLandscape::filterWidthAttenuationEndMeters;
     }
-    const double octaveFraction = std::log2(meshSpacingMeters / 32.0) / 5.0;
+    const double octaveFraction = std::log2(meshSpacingMeters / fullReliefSpacingCeilingMeters) /
+                                  std::log2(zeroReliefSpacingFloorMeters / fullReliefSpacingCeilingMeters);
     return std::lerp(regionalLandscape::filterWidthAttenuationStartMeters,
                      regionalLandscape::filterWidthAttenuationEndMeters, octaveFraction);
 }
@@ -130,7 +138,8 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
                 .cachedProcessCorners = cachedProcessCorners,
                 .cellDirections =
                     relief.grid ? std::span(relief.grid->cellDirections) : std::span<const core::Vector3Double>{},
-                // Smooth 5-octave Nyquist rolloff across 512 m..16 km chunks (1.0 <= 32 m, 0.0 >= 1,024 m).
+                // Smooth log-linear Nyquist rolloff across 256 m..8,000 m chunks (1.0 <= 256 m, ~0.64 at 1,024 m, 0.0
+                // >= 8 km).
                 .filterWidthMeters = computeThreeDimensionalMeshRegionalFilterWidthMeters(filterWidthMeters),
             },
             evaluationInOut.elevationMeters, &resolvedProcessSample, &hasResolvedProcessSample);
@@ -201,6 +210,13 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
             relief.hydrosphere, *vertexCellIndices, barycentricWeights, directionUnit, relief.referenceRadiusMeters,
             relief.planetSeed, temperatureKelvin, evaluationInOut.elevationMeters, mutableAlbedo, filterWidthMeters,
             &evaluationInOut.oceanSurfaceDecomposition, elevationOnly ? nullptr : &evaluationInOut.opticalProperties);
+        if (!evaluationInOut.oceanSurfaceDecomposition.hasWater &&
+            landformEvaluation.regionalLakeWaterDepthMeters > 0.0f) {
+            applyRegionalPondedWaterSurfaceOverlay(static_cast<double>(landformEvaluation.regionalLakeWaterDepthMeters),
+                                                   temperatureKelvin, evaluationInOut.elevationMeters, mutableAlbedo,
+                                                   &evaluationInOut.oceanSurfaceDecomposition,
+                                                   elevationOnly ? nullptr : &evaluationInOut.opticalProperties);
+        }
     }
     if (!elevationOnly) {
         evaluationInOut.opticalProperties = sanitizeSurfaceOpticalProperties(

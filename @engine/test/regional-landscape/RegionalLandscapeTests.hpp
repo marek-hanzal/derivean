@@ -1382,6 +1382,11 @@ struct SyntheticRegionalPlanetFixture {
 }
 
 } // namespace detail::regionalLandscapeTests
+} // namespace derivean::engine::test
+
+#include "regional-landscape/RegionalReliefOpticsRegressionTests.hpp"
+
+namespace derivean::engine::test {
 
 [[nodiscard]] inline bool runRegionalLandscapeTests() {
     using namespace detail::regionalLandscapeTests;
@@ -1411,6 +1416,9 @@ struct SyntheticRegionalPlanetFixture {
         return false;
     }
     if (!verifyFilterWidthCutoffAndWeakExpirySafety(wetFixture)) {
+        return false;
+    }
+    if (!runRegionalReliefOpticsRegressionTests(wetFixture)) {
         return false;
     }
     return true;

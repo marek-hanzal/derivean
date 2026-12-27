@@ -1,3 +1,5 @@
+// Cohesive triangle interpolation and corner gathering for SurfaceProcessReliefFields including intrinsic strike
+// coherence derivation and 180-degree nematic orientation blending (268 lines).
 #pragma once
 
 #include "surface-relief/fn/InternalNematicOrientationInterpolation.hpp"
@@ -42,6 +44,33 @@ namespace derivean::engine::surfaceExplorer {
     const auto nonNegative = [&](std::span<const float> values, float fallback = 0.0f) noexcept {
         return std::max(0.0f, readSafeProcessVectorValue(values, cellIndex, fallback));
     };
+    const float signedConvergencePerSecond =
+        readSafeProcessVectorValue(deformation.signedConvergencePerSecond, cellIndex, 0.0f);
+    const float macroSlopeMagnitude = std::hypot(gradientEast, gradientNorth);
+    const float topographicReliefSlope = nonNegative(processFields.cellTopographicReliefSlope);
+    const float deviatoricShearRatePerSecond = nonNegative(deformation.deviatoricShearRatePerSecond);
+    const float scarpPolarityCrossStrike =
+        std::clamp(readSafeProcessVectorValue(deformation.scarpPolarityCrossStrike, cellIndex, 0.0f), -1.0f, 1.0f);
+    const bool hasStrikeVector =
+        cellIndex < deformation.principalStrikeEast.size() && cellIndex < deformation.principalStrikeNorth.size();
+    const float principalStrikeEast =
+        hasStrikeVector ? readSafeProcessVectorValue(deformation.principalStrikeEast, cellIndex, 0.0f) : 0.0f;
+    const float principalStrikeNorth =
+        hasStrikeVector ? readSafeProcessVectorValue(deformation.principalStrikeNorth, cellIndex, 0.0f) : 0.0f;
+    const float principalStrikeLength = std::hypot(principalStrikeEast, principalStrikeNorth);
+    // Derive per-cell anisotropy coherence directly from tectonic strain, topographic slope, and cross-strike
+    // asymmetry so isotropic flat cells (where @simulation falls back to (1, 0)) report exact 0.0 coherence instead
+    // of injecting spurious East-West structural strike grooves.
+    const float strainRateMagnitude = std::max(deviatoricShearRatePerSecond, std::abs(signedConvergencePerSecond));
+    const float normalizedStrain = strainRateMagnitude / 2.5e-17f;
+    const float strainAnisotropy = (normalizedStrain * normalizedStrain) / (1.0f + normalizedStrain * normalizedStrain);
+    const float normalizedSlope = std::max(macroSlopeMagnitude, topographicReliefSlope) / 1.5e-3f;
+    const float slopeAnisotropy = (normalizedSlope * normalizedSlope) / (1.0f + normalizedSlope * normalizedSlope);
+    const float polarityAnisotropy = std::clamp(std::abs(scarpPolarityCrossStrike) / 0.15f, 0.0f, 1.0f);
+    const float principalStrikeCoherence =
+        principalStrikeLength > 1.0e-6f
+            ? std::clamp(std::max({strainAnisotropy, slopeAnisotropy, polarityAnisotropy}), 0.0f, 1.0f)
+            : 0.0f;
     return SurfaceProcessPointSample{
         .felsicSilicateFraction = unit(deformation.felsicSilicateFraction),
         .surfaceIronMassFraction = unit(processFields.cellSurfaceIronMassFraction),
@@ -60,10 +89,9 @@ namespace derivean::engine::surfaceExplorer {
             nonNegative(processFields.cellVegetationBiomassKilogramsPerSquareMeter),
         .brittleDamage = unit(cellPlasticDamages),
         .maximumIncidentEdgeDamage = unit(deformation.maximumIncidentEdgeDamage),
-        .signedConvergencePerSecond =
-            readSafeProcessVectorValue(deformation.signedConvergencePerSecond, cellIndex, 0.0f),
-        .macroSlopeMagnitude = std::hypot(gradientEast, gradientNorth),
-        .topographicReliefSlope = nonNegative(processFields.cellTopographicReliefSlope),
+        .signedConvergencePerSecond = signedConvergencePerSecond,
+        .macroSlopeMagnitude = macroSlopeMagnitude,
+        .topographicReliefSlope = topographicReliefSlope,
         .topographicLaplacianPerMeter =
             readSafeProcessVectorValue(processFields.cellTopographicLaplacianPerMeter, cellIndex, 0.0f),
         .drainageAreaRatio =
@@ -79,12 +107,11 @@ namespace derivean::engine::surfaceExplorer {
         .deflationLagPotential = unit(aeolian.deflationLagPotential),
         .windSpeedTenMetersPerSecond = nonNegative(surfaceWind.windSpeedTenMetersPerSecond),
         .crustalThicknessMeters = nonNegative(deformation.crustalThicknessMeters, 7'000.0f),
-        .deviatoricShearRatePerSecond = nonNegative(deformation.deviatoricShearRatePerSecond),
-        .principalStrikeEast = readSafeProcessVectorValue(deformation.principalStrikeEast, cellIndex, 1.0f),
-        .principalStrikeNorth = readSafeProcessVectorValue(deformation.principalStrikeNorth, cellIndex, 0.0f),
-        .principalStrikeCoherence = 1.0f,
-        .scarpPolarityCrossStrike =
-            std::clamp(readSafeProcessVectorValue(deformation.scarpPolarityCrossStrike, cellIndex, 0.0f), -1.0f, 1.0f),
+        .deviatoricShearRatePerSecond = deviatoricShearRatePerSecond,
+        .principalStrikeEast = principalStrikeEast,
+        .principalStrikeNorth = principalStrikeNorth,
+        .principalStrikeCoherence = principalStrikeCoherence,
+        .scarpPolarityCrossStrike = scarpPolarityCrossStrike,
         .topographicGradientEast = gradientEast,
         .topographicGradientNorth = gradientNorth,
         .downhillFlowEast = readSafeProcessVectorValue(drainage.downhillFlowEast, cellIndex, 0.0f),
@@ -144,6 +171,7 @@ namespace derivean::engine::surfaceExplorer {
         .windSpeedTenMetersPerSecond = blend(&SurfaceProcessPointSample::windSpeedTenMetersPerSecond),
         .crustalThicknessMeters = blend(&SurfaceProcessPointSample::crustalThicknessMeters),
         .deviatoricShearRatePerSecond = blend(&SurfaceProcessPointSample::deviatoricShearRatePerSecond),
+        .principalStrikeCoherence = blend(&SurfaceProcessPointSample::principalStrikeCoherence),
         .topographicGradientEast = blend(&SurfaceProcessPointSample::topographicGradientEast),
         .topographicGradientNorth = blend(&SurfaceProcessPointSample::topographicGradientNorth),
         .downhillFlowEast = blend(&SurfaceProcessPointSample::downhillFlowEast),
@@ -193,11 +221,14 @@ namespace derivean::engine::surfaceExplorer {
         }
     }
     if (interpolateNematicStrike) {
+        const std::array<double, 3U> cornerCoherences{static_cast<double>(corners[0U].principalStrikeCoherence),
+                                                      static_cast<double>(corners[1U].principalStrikeCoherence),
+                                                      static_cast<double>(corners[2U].principalStrikeCoherence)};
         const std::array<double, 3U> cornerPolarities{static_cast<double>(corners[0U].scarpPolarityCrossStrike),
                                                       static_cast<double>(corners[1U].scarpPolarityCrossStrike),
                                                       static_cast<double>(corners[2U].scarpPolarityCrossStrike)};
         const NematicStrikeInterpolationResult resolved =
-            interpolateNematicStrikeWithCoherence(resolvedCornerStrikes, barycentricWeights);
+            interpolateNematicStrikeWithCoherence(resolvedCornerStrikes, barycentricWeights, cornerCoherences);
         interpolated.principalStrikeEast = static_cast<float>(resolved.strikeEastNorth.x);
         interpolated.principalStrikeNorth = static_cast<float>(resolved.strikeEastNorth.y);
         interpolated.principalStrikeCoherence = static_cast<float>(resolved.coherence);

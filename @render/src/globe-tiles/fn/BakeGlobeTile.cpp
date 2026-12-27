@@ -115,6 +115,11 @@ constexpr std::uint32_t bakeRowsPerStrip = globeTileTotalTexelsPerSide / bakeStr
             relief.hydrosphere, location.vertexCellIndices, location.barycentricWeights, unitDirection,
             safeRadiusMeters, relief.planetSeed, skinTemperatureKelvin, elevationMeters, &matteAlbedoRgb,
             texelSpacingMeters, &oceanDecomposition, &sampledOpticalProperties);
+        if (!oceanDecomposition.hasWater && landformEvaluation.regionalLakeWaterDepthMeters > 0.0f) {
+            engine::surfaceExplorer::applyRegionalPondedWaterSurfaceOverlay(
+                static_cast<double>(landformEvaluation.regionalLakeWaterDepthMeters), skinTemperatureKelvin,
+                elevationMeters, &matteAlbedoRgb, &oceanDecomposition, &sampledOpticalProperties);
+        }
         if (oceanDecomposition.hasWater) {
             dryLandMask = 0.0f;
             const double effectiveSeaIceCover =

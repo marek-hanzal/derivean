@@ -19,9 +19,14 @@ constexpr double popeFryAbsorptionBluePerMeter = 0.00635;
 
 // Physical Case-1 pure liquid water subsurface water-leaving volume reflectance in linear sRGB, strictly separate from
 // air-water dielectric Fresnel sky reflection (Morel & Prieur 1977; Gordon et al. 1988; Mobley 1994; Pope & Fry 1997;
-// docs/credits.md): deep abyssal navy-teal (Y ≈ 0.0098) and clear coastal shelf turquoise.
-constexpr glm::vec3 deepOceanSubsurfaceScatterRgb{0.0022f, 0.0105f, 0.0260f};
-constexpr glm::vec3 shallowShelfSubsurfaceScatterRgb{0.0085f, 0.0460f, 0.0680f};
+// docs/credits.md): smoothly separates clear coastal shelf turquoise (0-60 m), continental shelf (~200 m), mid-ocean
+// ridge (~2.5 km), abyssal plain (~4.5 km), and hadal trench (~8-10 km) water-column return while keeping Earth's
+// ~0.06 orbital open-ocean Bond albedo intact.
+constexpr glm::vec3 shallowShelfSubsurfaceScatterRgb{0.0090f, 0.0480f, 0.0700f};
+constexpr glm::vec3 continentalShelfSubsurfaceScatterRgb{0.0052f, 0.0275f, 0.0495f};
+constexpr glm::vec3 midOceanRidgeSubsurfaceScatterRgb{0.0024f, 0.0135f, 0.0325f};
+constexpr glm::vec3 abyssalPlainSubsurfaceScatterRgb{0.0016f, 0.0080f, 0.0225f};
+constexpr glm::vec3 hadalTrenchSubsurfaceScatterRgb{0.0010f, 0.0040f, 0.0120f};
 
 // Hemisphere-averaged dielectric air-water sky-reflection contribution added strictly for orbital globe and flat-map
 // views (which do not run the 3D surface Fresnel sky-dome pass) so open oceans preserve Earth's ~0.06 Bond albedo.
@@ -137,14 +142,21 @@ glm::vec3 evaluatePopeFryWaterAlbedoRgb(const glm::vec3& seabedAlbedoRgb, double
     const float transmittanceBlue = static_cast<float>(std::exp(-popeFryAbsorptionBluePerMeter * twoWayOpticalPath));
     const glm::vec3 seabedTransmittance{transmittanceRed, transmittanceGreen, transmittanceBlue};
 
-    // Smoothly transition subsurface water-column volume scatter from clear turquoise coastal shelf reflectance to
-    // deep abyssal navy-teal reflectance while keeping exact continuity at depth == 0.0 m.
-    const float depthTransition = static_cast<float>(1.0 - std::exp(-clampedDepth / 35.0));
-    const glm::vec3 waterColumnScatter =
-        glm::mix(shallowShelfSubsurfaceScatterRgb, deepOceanSubsurfaceScatterRgb, depthTransition);
+    // Smoothly transition subsurface water-column volume scatter across coastal shelf (0-200 m), continental slope &
+    // mid-ocean ridge (200 m-2.5 km), abyssal plain (2.5-5 km), and hadal trench (5-9 km) while keeping exact
+    // continuity at depth == 0.0 m and preserving Earth's physical ~0.06 open-ocean orbital Bond albedo.
+    const float coastalToShelfBlend = static_cast<float>(1.0 - std::exp(-clampedDepth / 45.0));
+    const float shelfToRidgeBlend = static_cast<float>(magmaCrustSmoothRamp(clampedDepth, 120.0, 2'400.0));
+    const float ridgeToAbyssBlend = static_cast<float>(magmaCrustSmoothRamp(clampedDepth, 2'200.0, 5'200.0));
+    const float abyssToTrenchBlend = static_cast<float>(magmaCrustSmoothRamp(clampedDepth, 4'800.0, 9'000.0));
+    glm::vec3 waterColumnScatter =
+        glm::mix(shallowShelfSubsurfaceScatterRgb, continentalShelfSubsurfaceScatterRgb, coastalToShelfBlend);
+    waterColumnScatter = glm::mix(waterColumnScatter, midOceanRidgeSubsurfaceScatterRgb, shelfToRidgeBlend);
+    waterColumnScatter = glm::mix(waterColumnScatter, abyssalPlainSubsurfaceScatterRgb, ridgeToAbyssBlend);
+    waterColumnScatter = glm::mix(waterColumnScatter, hadalTrenchSubsurfaceScatterRgb, abyssToTrenchBlend);
     const glm::vec3 waterReturn =
         submergedSeabedAlbedoRgb * seabedTransmittance + waterColumnScatter * (glm::vec3{1.0f} - seabedTransmittance);
-    return glm::clamp(waterReturn, glm::vec3{0.0015f}, glm::vec3{0.95f});
+    return glm::clamp(waterReturn, glm::vec3{0.0010f}, glm::vec3{0.95f});
 }
 
 glm::vec3 evaluateOrbitalWaterAndIceAlbedoRgb(const glm::vec3& seabedAlbedoRgb, double waterDepthMeters,
