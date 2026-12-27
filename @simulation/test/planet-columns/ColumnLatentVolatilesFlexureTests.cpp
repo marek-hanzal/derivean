@@ -1,4 +1,4 @@
-// Cohesive Wave 2B verification suite (1,114 lines): verifies strictly local sea-ice & H2O/silicate vapor latent heat,
+// Cohesive Wave 2B verification suite (1,576 lines): verifies strictly local sea-ice & H2O/silicate vapor latent heat,
 // mass-conserving continental ice sheets with eustasy/GIA/Archimedes grounding-line routing, carbonate & ice-sheet
 // Airy + flexural loading, H2O & N2 subduction regassing + zero-anchor spatial carbonate withdrawal, submarine flexure
 // restoring stiffness without 1.435x Hydrosphere #2 amplification, grazing-stencil & multi-row trench load guards,
@@ -29,6 +29,7 @@
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
+#include "planet-evolution/fn/AdvanceSubstepSurfaceEvolution.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -250,6 +251,114 @@ void checkLocalizedSeaIceAndVaporLatentHeat(int& failures, core::WorkQueue& work
             hotPatchPlanet.atmosphere.atmosphericSilicateVaporMassKilograms > 1.0e14 && hotCellBasaltLoss > 1.0e14 &&
             coolCellBasaltLoss == 0.0,
         "Local 3200 K molten columns generate silicate rock vapor on a 300 K planet without vaporizing cool crust");
+
+    // 1d. Localized water condensation + large planet-wide dry-gas sensible cooling must NOT dump global sensible heat
+    //     onto a small cold polar cap (guards condensation weights symmetrically to evaporation).
+    auto condensationSensiblePlanet = *built;
+    std::vector<std::uint32_t> polarCondensingCells;
+    std::vector<std::uint32_t> temperateDryCells;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        condensationSensiblePlanet.waterMassKilograms[cellIndex] = 0.0;
+        if (grid.cellDirections[cellIndex].coordinateY > 0.85) {
+            rockCycle::configureColumnCrustAndThermalState(condensationSensiblePlanet, cellIndex, 7'000.0, 0.0, 260.0,
+                                                           260.0);
+            polarCondensingCells.push_back(cellIndex);
+        } else {
+            rockCycle::configureColumnCrustAndThermalState(condensationSensiblePlanet, cellIndex, 7'000.0, 28'000.0,
+                                                           320.0, 320.0);
+            temperateDryCells.push_back(cellIndex);
+        }
+    }
+    planetColumns::computeColumnIsostasy(condensationSensiblePlanet, &workQueue);
+    rockCycle::configureTemperateNitrogenCarbonDioxideAtmosphere(condensationSensiblePlanet, 400'000.0, 200'000.0,
+                                                                 320.0);
+    // Supersaturate H2O vapor modestly so condensation happens on the cold polar cap, while injecting a large dry-gas
+    // sensible enthalpy surplus (~20x condensation latent heat) that must equilibrate globally rather than spiking the
+    // small polar cap by +60 K.
+    const double areaScale = grid.totalSurfaceAreaSquareMeters;
+    const double gravityScale = condensationSensiblePlanet.parameters.surfaceGravityMetersPerSecondSquared;
+    const double smallVaporMass = (4'000.0 * areaScale) / gravityScale;
+    condensationSensiblePlanet.atmosphere.atmosphericWaterVaporMassKilograms = smallVaporMass;
+    synchronizeVolatileEnergyAndAtmosphere(condensationSensiblePlanet, &workQueue);
+    const double dryGasSensibleSurplusJoules =
+        20.0 * smallVaporMass * columnAtmosphere::computeWaterLatentHeatOfVaporizationJoulesPerKilogram(290.0);
+    condensationSensiblePlanet.atmosphere.volatileAndAtmosphereInternalEnergyJoules += dryGasSensibleSurplusJoules;
+    const auto beforeCondensationSensible = condensationSensiblePlanet;
+    static_cast<void>(columnAtmosphere::closeSurfaceWaterVaporEquilibrium(condensationSensiblePlanet, &workQueue));
+    const auto condensationSensibleVerified =
+        planetColumns::verifyPlanetColumnStep(beforeCondensationSensible, condensationSensiblePlanet, &workQueue);
+    double maximumPolarWarmingKelvin = 0.0;
+    for (const std::uint32_t polarCell : polarCondensingCells) {
+        maximumPolarWarmingKelvin =
+            std::max(maximumPolarWarmingKelvin, condensationSensiblePlanet.surfaceTemperatureKelvin[polarCell] -
+                                                    beforeCondensationSensible.surfaceTemperatureKelvin[polarCell]);
+    }
+    double maximumTemperateWarmingKelvin = 0.0;
+    for (const std::uint32_t dryCell : temperateDryCells) {
+        maximumTemperateWarmingKelvin =
+            std::max(maximumTemperateWarmingKelvin, condensationSensiblePlanet.surfaceTemperatureKelvin[dryCell] -
+                                                        beforeCondensationSensible.surfaceTemperatureKelvin[dryCell]);
+    }
+    if (currentTest.verbose) {
+        std::printf("  [Condense+Sensible] polarWarmMax=%.2f K temperateWarmMax=%.2f K verified=%d\n",
+                    maximumPolarWarmingKelvin, maximumTemperateWarmingKelvin,
+                    condensationSensibleVerified.has_value() ? 1 : 0);
+    }
+    requireSimulationCondition(
+        failures,
+        condensationSensibleVerified.has_value() && !polarCondensingCells.empty() && !temperateDryCells.empty() &&
+            maximumPolarWarmingKelvin < 10.0 && maximumTemperateWarmingKelvin > 0.01,
+        "Localized water condensation with large dry-gas sensible surplus prevents polar runaway warming and shares "
+        "global sensible enthalpy");
+
+    // 1e. Heterogeneous thin-hot vs thick-warm molten basalt vaporization respects per-column thermal removal bounds
+    //     and never quenches a thin hot column down to cosmic microwave background temperature.
+    auto thinHotSilicatePlanet = *built;
+    std::uint32_t thinHotCell = cellCount;
+    std::vector<std::uint32_t> thickWarmCells;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        thinHotSilicatePlanet.waterMassKilograms[cellIndex] = 0.0;
+        const auto& direction = grid.cellDirections[cellIndex];
+        if (direction.coordinateX > 0.90) {
+            if (thinHotCell == cellCount) {
+                thinHotCell = cellIndex;
+                rockCycle::configureColumnCrustAndThermalState(thinHotSilicatePlanet, cellIndex, 500.0, 0.0, 3'300.0,
+                                                               3'300.0);
+            } else {
+                rockCycle::configureColumnCrustAndThermalState(thinHotSilicatePlanet, cellIndex, 15'000.0, 0.0, 2'700.0,
+                                                               2'700.0);
+                thickWarmCells.push_back(cellIndex);
+            }
+        } else {
+            rockCycle::configureColumnCrustAndThermalState(thinHotSilicatePlanet, cellIndex, 7'000.0, 20'000.0, 420.0,
+                                                           300.0);
+        }
+    }
+    planetColumns::computeColumnIsostasy(thinHotSilicatePlanet, &workQueue);
+    rockCycle::configureTemperateNitrogenCarbonDioxideAtmosphere(thinHotSilicatePlanet, 100.0, 100'000.0, 300.0);
+    synchronizeVolatileEnergyAndAtmosphere(thinHotSilicatePlanet, &workQueue);
+    const auto beforeThinHotSilicate = thinHotSilicatePlanet;
+    static_cast<void>(columnAtmosphere::closeSurfaceWaterVaporEquilibrium(thinHotSilicatePlanet, &workQueue));
+    const auto thinHotSilicateVerified =
+        planetColumns::verifyPlanetColumnStep(beforeThinHotSilicate, thinHotSilicatePlanet, &workQueue);
+    const double thinHotPostTemperatureKelvin = thinHotSilicatePlanet.crustTemperatureKelvin[thinHotCell];
+    double thickWarmRemovedMass = 0.0;
+    for (const std::uint32_t warmCell : thickWarmCells) {
+        thickWarmRemovedMass += std::max(0.0, beforeThinHotSilicate.basaltMassKilograms[warmCell] -
+                                                  thinHotSilicatePlanet.basaltMassKilograms[warmCell]);
+    }
+    if (currentTest.verbose) {
+        std::printf("  [Thin-Hot Silicate Cap] thinHotTemp=%.1f K thickWarmRemoved=%.3e kg vapor=%.3e kg\n",
+                    thinHotPostTemperatureKelvin, thickWarmRemovedMass,
+                    thinHotSilicatePlanet.atmosphere.atmosphericSilicateVaporMassKilograms);
+    }
+    requireSimulationCondition(
+        failures,
+        thinHotSilicateVerified.has_value() && thinHotCell < cellCount && !thickWarmCells.empty() &&
+            thinHotSilicatePlanet.atmosphere.atmosphericSilicateVaporMassKilograms > 1.0e14 &&
+            thinHotPostTemperatureKelvin > 250.0 && thickWarmRemovedMass > 0.0,
+        "Heterogeneous thin-hot vs thick-warm molten basalt vaporization enforces per-column thermal caps without "
+        "CMB quenching");
 }
 
 void checkContinentalIceSheetsEustasyGlacialIsostasyAndBasinConservation(int& failures, core::WorkQueue& workQueue) {
@@ -459,6 +568,202 @@ void checkContinentalIceSheetsEustasyGlacialIsostasyAndBasinConservation(int& fa
             observerEnergyDrift == 0.0 && totalWaterMassDrift < 1.0e-14,
         "routeBasinFillSpillMerge melts stranded sea ice locally (0.0 J on distant dry cells) and conserves grounded "
         "continental ice across marine transgression with zero silent clipping");
+
+    // Helper: maximum zero-mean-adjusted Airy elevation disagreement against fresh computeColumnIsostasy evaluated at
+    // pre-step surface temperatures (isolating Airy water/ice load handling inside evolveColumnHydrosphere from Pratt
+    // thermal-lid subsidence shifts caused by local latent cooling/warming).
+    const auto computeMaximumIsostasyElevationErrorMeters =
+        [&](const planetColumns::PlanetColumns& beforeState, const planetColumns::PlanetColumns& afterState) -> double {
+        auto referenceState = afterState;
+        referenceState.surfaceTemperatureKelvin = beforeState.surfaceTemperatureKelvin;
+        planetColumns::computeColumnIsostasy(referenceState, &workQueue);
+        double weightedOffset = 0.0;
+        double totalSolidAngle = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double solidAngle = grid.cellSolidAnglesSteradians[cellIndex];
+            weightedOffset +=
+                solidAngle * (afterState.elevationMeters[cellIndex] - referenceState.elevationMeters[cellIndex]);
+            totalSolidAngle += solidAngle;
+        }
+        const double meanOffset = totalSolidAngle > 0.0 ? (weightedOffset / totalSolidAngle) : 0.0;
+        double maximumError = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            maximumError = std::max(maximumError, std::abs((afterState.elevationMeters[cellIndex] - meanOffset) -
+                                                           referenceState.elevationMeters[cellIndex]));
+        }
+        return maximumError;
+    };
+
+    // 2c. Regression for Paths A, B, C: local flash-boil of 3 km grounded ice (Path A), Step-3 marine transgression +
+    //     Step-5 continental ice change (Path B), and whole-planet supercritical boil of grounded ice (Path C) must
+    //     all agree with Airy computeColumnIsostasy within < 1.0 m (eliminating +638 m..+1,914 m phantom spikes).
+    auto flashBoilIcePlanet = *built;
+    std::uint32_t flashBoiledIceCell = cellCount;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& direction = grid.cellDirections[cellIndex];
+        const double area = grid.cellAreasSquareMeters[cellIndex];
+        if (direction.coordinateX > 0.65) {
+            const bool isLocalVolcanicHotspot = (flashBoiledIceCell == cellCount);
+            if (isLocalVolcanicHotspot) {
+                flashBoiledIceCell = cellIndex;
+            }
+            rockCycle::configureColumnCrustAndThermalState(flashBoilIcePlanet, cellIndex, 7'000.0, 30'000.0,
+                                                           isLocalVolcanicHotspot ? 1'600.0 : 380.0,
+                                                           isLocalVolcanicHotspot ? 1'500.0 : 265.0);
+            flashBoilIcePlanet.waterMassKilograms[cellIndex] = 0.0;
+            flashBoilIcePlanet.surfaceIceMassKilograms[cellIndex] =
+                3'000.0 * area * columnHydrosphere::seaIceDensityKilogramsPerCubicMeter;
+            flashBoilIcePlanet.surfaceIceFraction[cellIndex] = 0.90;
+        } else {
+            rockCycle::configureColumnCrustAndThermalState(flashBoilIcePlanet, cellIndex, 7'000.0, 0.0, 380.0, 285.0);
+            flashBoilIcePlanet.waterMassKilograms[cellIndex] = 2'500.0 * area * referenceWaterDensity;
+        }
+    }
+    planetColumns::computeColumnIsostasy(flashBoilIcePlanet, &workQueue);
+    rockCycle::configureTemperateNitrogenCarbonDioxideAtmosphere(flashBoilIcePlanet, 40.0, 100'000.0, 280.0);
+    synchronizeVolatileEnergyAndAtmosphere(flashBoilIcePlanet, &workQueue);
+    const auto beforeFlashBoil = flashBoilIcePlanet;
+    const time::PhysicalInterval flashBoilInterval{
+        .beginSeconds = time::ExactSeconds{0},
+        .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(100.0 * chronology::secondsPerJulianYear)},
+    };
+    const auto flashBoilResult = columnHydrosphere::evolveColumnHydrosphere(
+        flashBoilIcePlanet, flashBoilInterval, {}, &workQueue, false, nullptr, nullptr, nullptr, -1.0, true);
+    const auto flashBoilVerified =
+        planetColumns::verifyPlanetColumnStep(beforeFlashBoil, flashBoilIcePlanet, &workQueue);
+    const double pathAErrorMeters = computeMaximumIsostasyElevationErrorMeters(beforeFlashBoil, flashBoilIcePlanet);
+
+    // Path B: marine transgression over low grounded ice in Step 3 combined with continental ice growth/melt in Step 5.
+    auto transgressionStepFivePlanet = *built;
+    std::uint32_t transgressedCell = cellCount;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& direction = grid.cellDirections[cellIndex];
+        const double area = grid.cellAreasSquareMeters[cellIndex];
+        if (direction.coordinateY > 0.72) {
+            rockCycle::configureColumnCrustAndThermalState(transgressionStepFivePlanet, cellIndex, 7'000.0, 32'000.0,
+                                                           360.0, 245.0);
+            transgressionStepFivePlanet.waterMassKilograms[cellIndex] = 0.0;
+        } else if (direction.coordinateX < -0.78 && transgressedCell == cellCount) {
+            transgressedCell = cellIndex;
+            rockCycle::configureColumnCrustAndThermalState(transgressionStepFivePlanet, cellIndex, 7'000.0, 0.0, 380.0,
+                                                           265.0);
+            transgressionStepFivePlanet.waterMassKilograms[cellIndex] = 0.0;
+            transgressionStepFivePlanet.surfaceIceMassKilograms[cellIndex] =
+                1'000.0 * area * columnHydrosphere::seaIceDensityKilogramsPerCubicMeter;
+            transgressionStepFivePlanet.surfaceIceFraction[cellIndex] = 0.80;
+        } else {
+            rockCycle::configureColumnCrustAndThermalState(transgressionStepFivePlanet, cellIndex, 7'000.0, 0.0, 390.0,
+                                                           286.0);
+            transgressionStepFivePlanet.waterMassKilograms[cellIndex] = 3'000.0 * area * referenceWaterDensity;
+        }
+    }
+    planetColumns::computeColumnIsostasy(transgressionStepFivePlanet, &workQueue);
+    rockCycle::configureTemperateNitrogenCarbonDioxideAtmosphere(transgressionStepFivePlanet, 40.0, 100'000.0, 282.0);
+    synchronizeVolatileEnergyAndAtmosphere(transgressionStepFivePlanet, &workQueue);
+    const auto beforeTransgressionStepFive = transgressionStepFivePlanet;
+    const time::PhysicalInterval tenThousandYearInterval{
+        .beginSeconds = time::ExactSeconds{0},
+        .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(10'000.0 * chronology::secondsPerJulianYear)},
+    };
+    const auto transgressionStepFiveResult =
+        columnHydrosphere::evolveColumnHydrosphere(transgressionStepFivePlanet, tenThousandYearInterval, {}, &workQueue,
+                                                   true, nullptr, nullptr, nullptr, -1.0, true);
+    const auto transgressionStepFiveVerified =
+        planetColumns::verifyPlanetColumnStep(beforeTransgressionStepFive, transgressionStepFivePlanet, &workQueue);
+    const double pathBErrorMeters =
+        computeMaximumIsostasyElevationErrorMeters(beforeTransgressionStepFive, transgressionStepFivePlanet);
+
+    // Path C: whole-planet supercritical boil of a planet carrying 3 km grounded continental ice.
+    auto wholeBoilIcePlanet = *built;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double area = grid.cellAreasSquareMeters[cellIndex];
+        rockCycle::configureColumnCrustAndThermalState(wholeBoilIcePlanet, cellIndex, 7'000.0, 20'000.0, 900.0, 800.0);
+        wholeBoilIcePlanet.waterMassKilograms[cellIndex] = 0.0;
+        if (grid.cellDirections[cellIndex].coordinateY > 0.60) {
+            wholeBoilIcePlanet.surfaceIceMassKilograms[cellIndex] =
+                3'000.0 * area * columnHydrosphere::seaIceDensityKilogramsPerCubicMeter;
+            wholeBoilIcePlanet.surfaceIceFraction[cellIndex] = 0.90;
+        }
+    }
+    planetColumns::computeColumnIsostasy(wholeBoilIcePlanet, &workQueue);
+    rockCycle::configureTemperateNitrogenCarbonDioxideAtmosphere(wholeBoilIcePlanet, 40.0, 100'000.0, 800.0);
+    synchronizeVolatileEnergyAndAtmosphere(wholeBoilIcePlanet, &workQueue);
+    const auto beforeWholeBoil = wholeBoilIcePlanet;
+    const auto wholeBoilResult = columnHydrosphere::evolveColumnHydrosphere(
+        wholeBoilIcePlanet, flashBoilInterval, {}, &workQueue, true, nullptr, nullptr, nullptr, -1.0, true);
+    const auto wholeBoilVerified =
+        planetColumns::verifyPlanetColumnStep(beforeWholeBoil, wholeBoilIcePlanet, &workQueue);
+    const double pathCErrorMeters = computeMaximumIsostasyElevationErrorMeters(beforeWholeBoil, wholeBoilIcePlanet);
+
+    if (currentTest.verbose) {
+        std::printf("  [Grounded-Ice Boil/Transgression ElevErr] pathA=%.3e m pathB=%.3e m pathC=%.3e m\n",
+                    pathAErrorMeters, pathBErrorMeters, pathCErrorMeters);
+    }
+    requireSimulationCondition(
+        failures,
+        flashBoilResult.has_value() && flashBoilVerified.has_value() &&
+            flashBoilIcePlanet.surfaceIceMassKilograms[flashBoiledIceCell] == 0.0 &&
+            transgressionStepFiveResult.has_value() && transgressionStepFiveVerified.has_value() &&
+            transgressionStepFivePlanet.waterMassKilograms[transgressedCell] > 0.0 && wholeBoilResult.has_value() &&
+            wholeBoilVerified.has_value() && pathAErrorMeters < 1.0 && pathBErrorMeters < 1.0 && pathCErrorMeters < 1.0,
+        "Grounded-ice flash boil (Path A), marine transgression + Step-5 ice change (Path B), and whole-planet boil "
+        "(Path C) match Airy isostasy within < 1.0 m with zero phantom bedrock spikes");
+
+    // 2d. Zero-liquid-ocean grounded continental ice sheets at 295 K melt cleanly back into liquid surface oceans with
+    //     GIA rebound, exact H2O & energy conservation, and seaIceAreaFraction == 0.0 while ice is purely continental.
+    auto zeroOceanIcePlanet = *built;
+    std::vector<std::uint32_t> continentalIceCells;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& direction = grid.cellDirections[cellIndex];
+        const double area = grid.cellAreasSquareMeters[cellIndex];
+        const bool isHighland = direction.coordinateY > 0.55;
+        rockCycle::configureColumnCrustAndThermalState(zeroOceanIcePlanet, cellIndex, 7'000.0,
+                                                       isHighland ? 28'000.0 : 0.0, 390.0, 295.0);
+        zeroOceanIcePlanet.waterMassKilograms[cellIndex] = 0.0;
+        if (isHighland) {
+            zeroOceanIcePlanet.surfaceIceMassKilograms[cellIndex] =
+                2'000.0 * area * columnHydrosphere::seaIceDensityKilogramsPerCubicMeter;
+            zeroOceanIcePlanet.surfaceIceFraction[cellIndex] = 0.85;
+            continentalIceCells.push_back(cellIndex);
+        }
+    }
+    planetColumns::computeColumnIsostasy(zeroOceanIcePlanet, &workQueue);
+    rockCycle::configureTemperateNitrogenCarbonDioxideAtmosphere(zeroOceanIcePlanet, 40.0, 100'000.0, 295.0);
+    synchronizeVolatileEnergyAndAtmosphere(zeroOceanIcePlanet, &workQueue);
+    const auto balanceBeforeZeroOceanMelt = planetColumns::computePlanetColumnBalance(zeroOceanIcePlanet, &workQueue);
+    const auto beforeZeroOceanMelt = zeroOceanIcePlanet;
+    const auto zeroOceanMeltResult = columnHydrosphere::evolveColumnHydrosphere(
+        zeroOceanIcePlanet, tenThousandYearInterval, {}, &workQueue, true, nullptr, nullptr, nullptr, -1.0, true);
+    const auto zeroOceanMeltVerified =
+        planetColumns::verifyPlanetColumnStep(beforeZeroOceanMelt, zeroOceanIcePlanet, &workQueue);
+    const auto balanceAfterZeroOceanMelt = planetColumns::computePlanetColumnBalance(zeroOceanIcePlanet, &workQueue);
+    double minimumHighlandReboundMeters = std::numeric_limits<double>::infinity();
+    for (const std::uint32_t iceCell : continentalIceCells) {
+        minimumHighlandReboundMeters =
+            std::min(minimumHighlandReboundMeters,
+                     zeroOceanIcePlanet.elevationMeters[iceCell] - beforeZeroOceanMelt.elevationMeters[iceCell]);
+    }
+    const double zeroOceanWaterError = std::abs(balanceAfterZeroOceanMelt.totalConservedWaterMassKilograms -
+                                                balanceBeforeZeroOceanMelt.totalConservedWaterMassKilograms) /
+                                       std::max(balanceBeforeZeroOceanMelt.totalConservedWaterMassKilograms, 1.0);
+    if (currentTest.verbose) {
+        std::printf("  [Zero-Ocean Ice Melt] preSeaIceFrac=%.4f iceBefore=%.3e kg iceAfter=%.3e kg "
+                    "liquidOcean=%.3e kg minRebound=+%.1f m waterErr=%.2e\n",
+                    balanceBeforeZeroOceanMelt.seaIceAreaFraction,
+                    balanceBeforeZeroOceanMelt.continentalIceMassKilograms,
+                    balanceAfterZeroOceanMelt.continentalIceMassKilograms, balanceAfterZeroOceanMelt.waterMassKilograms,
+                    minimumHighlandReboundMeters, zeroOceanWaterError);
+    }
+    requireSimulationCondition(
+        failures,
+        zeroOceanMeltResult.has_value() && zeroOceanMeltVerified.has_value() &&
+            balanceBeforeZeroOceanMelt.seaIceAreaFraction == 0.0 &&
+            balanceAfterZeroOceanMelt.continentalIceMassKilograms <
+                0.5 * balanceBeforeZeroOceanMelt.continentalIceMassKilograms &&
+            balanceAfterZeroOceanMelt.waterMassKilograms > 1.0e18 && minimumHighlandReboundMeters > 100.0 &&
+            zeroOceanWaterError < 1.0e-14,
+        "Zero-ocean grounded continental ice at 295 K melts into liquid basins with GIA rebound, exact conservation, "
+        "and seaIceAreaFraction == 0.0 for purely continental ice");
 }
 
 void checkCarbonateAndContinentalIceIsostasyAndFlexure(int& failures, core::WorkQueue& workQueue) {
@@ -694,6 +999,23 @@ void checkVolatileSubductionRegassingAndCarbonateAnchorFix(int& failures, core::
             dryResult->subductedNitrogenRegassedMassKilograms == 0.0,
         "Active subduction regasses nonzero H2O and N2 into mantle with exact planetary conservation (0 on dry world)");
 
+    // 4a-ii. Dense CO2 atmosphere with identical N2 mass increases Dalton mole-fraction N2 partial pressure over
+    //        mass-fraction approximation (M_CO2 > M_N2 => x_N2 > w_N2), boosting N2 subduction saturation cleanly.
+    auto denseCarbonDioxidePlanet = beforeSubduction;
+    const double areaForCarbonDioxide = grid.totalSurfaceAreaSquareMeters;
+    const double gravityForCarbonDioxide = denseCarbonDioxidePlanet.parameters.surfaceGravityMetersPerSecondSquared;
+    denseCarbonDioxidePlanet.atmosphere.atmosphericCarbonDioxideMassKilograms =
+        (5.0e6 * areaForCarbonDioxide) / gravityForCarbonDioxide;
+    synchronizeVolatileEnergyAndAtmosphere(denseCarbonDioxidePlanet, &workQueue);
+    auto denseCarbonDioxideResult = columnAtmosphere::evolveColumnAtmosphere(
+        denseCarbonDioxidePlanet, oneMillionYearInterval, subductionOnlyForcing, {}, &workQueue, true);
+    requireSimulationCondition(
+        failures,
+        denseCarbonDioxideResult.has_value() && wetResult.has_value() &&
+            denseCarbonDioxideResult->subductedNitrogenRegassedMassKilograms >
+                1.05 * wetResult->subductedNitrogenRegassedMassKilograms,
+        "N2 subduction saturation uses Dalton mole-fraction partial pressure rather than mass-fraction m_N2*g/A");
+
     // 4b. Spatial carbonate subduction withdrawal pulls strictly from active subducting cells with zero single-anchor
     //     dumping onto non-subducting continental platforms.
     auto carbonatePlanet = *built;
@@ -839,6 +1161,84 @@ void checkSubmarineFlexureTrenchGuardsAndSolverRejection(int& failures, core::Wo
             zeroAiryAmplificationOnHydrosphereTwo &&
             fixedPointTrenchDriftMeters < 0.02 * std::abs(deflectionAfterFirstFlexure[sampleTrenchCell]),
         "Submarine flexed trench has zero Hydrosphere #2 1.435x Airy amplification and holds a clean fixed point");
+
+    // Full coupled pipeline check: preSurfaceFlexure -> advanceSubstepSurfaceEvolution -> finalFlexure ->
+    // postFlexureHydrosphere for BOTH enableAtmosphere = false (airless wet world) and enableAtmosphere = true
+    // must preserve the submarine trench without 1.435x Airy amplification or permanent over-deepening.
+    const auto verifyCoupledTrenchPipeline = [&](bool enableAtmosphere) -> bool {
+        auto pipelinePlanet = *built;
+        pipelinePlanet.parameters.enableAtmosphere = enableAtmosphere;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            rockCycle::configureColumnCrustAndThermalState(pipelinePlanet, cellIndex, 7'000.0, 0.0, 360.0, 285.0);
+            pipelinePlanet.mantleTemperatureKelvin[cellIndex] = 1'600.0;
+            pipelinePlanet.lithosphereThicknessMeters[cellIndex] = 90'000.0;
+            pipelinePlanet.waterMassKilograms[cellIndex] =
+                4'000.0 * grid.cellAreasSquareMeters[cellIndex] * referenceWaterDensity;
+            pipelinePlanet.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex] =
+                7'000.0 * referenceBasaltDensity;
+            pipelinePlanet.brittleDamage[cellIndex] = submarineTrench.brittleDamage[cellIndex];
+            pipelinePlanet.slabPullForceNewtonsPerMeter[cellIndex] =
+                submarineTrench.slabPullForceNewtonsPerMeter[cellIndex];
+            pipelinePlanet.slabPullDirectionNorth[cellIndex] = submarineTrench.slabPullDirectionNorth[cellIndex];
+        }
+        planetColumns::computeColumnIsostasy(pipelinePlanet, &workQueue);
+        if (enableAtmosphere) {
+            rockCycle::configureTemperateNitrogenCarbonDioxideAtmosphere(pipelinePlanet, 40.0, 100'000.0, 285.0);
+            synchronizeVolatileEnergyAndAtmosphere(pipelinePlanet, &workQueue);
+        }
+        const double preFlexureElevation = pipelinePlanet.elevationMeters[sampleTrenchCell];
+        const time::PhysicalInterval substepInterval{
+            .beginSeconds = time::ExactSeconds{0},
+            .durationSeconds =
+                time::ExactSeconds{static_cast<std::int64_t>(50'000.0 * chronology::secondsPerJulianYear)},
+        };
+        const time::PhysicalInterval halfInterval{
+            .beginSeconds = time::ExactSeconds{0},
+            .durationSeconds =
+                time::ExactSeconds{static_cast<std::int64_t>(25'000.0 * chronology::secondsPerJulianYear)},
+        };
+        auto preSurfaceFlexure = columnFlexure::evolveColumnFlexure(pipelinePlanet, halfInterval, {}, &workQueue);
+        if (!preSurfaceFlexure) {
+            return false;
+        }
+        const double trenchDepthAfterPreFlexure =
+            preFlexureElevation - pipelinePlanet.elevationMeters[sampleTrenchCell];
+        planetEvolution::PlanetStepResult stepResult{};
+        const planetEvolution::PlanetStepInputs stepInputs{.workQueue = &workQueue, .enableSurfaceErosion = false};
+        const columnAtmosphere::VolcanicAtmosphereForcing emptyVolcanic{};
+        auto surfaceOut = planetEvolution::detail::advanceSubstepSurfaceEvolution(
+            pipelinePlanet, substepInterval, emptyVolcanic, stepInputs, stepResult, nullptr, nullptr, 0.0);
+        if (!surfaceOut) {
+            return false;
+        }
+        const double trenchDepthAfterSurface = preFlexureElevation - pipelinePlanet.elevationMeters[sampleTrenchCell];
+        planetColumns::refreshColumnIsostasyPreservingFlexure(pipelinePlanet, &workQueue);
+        auto finalFlexure = columnFlexure::evolveColumnFlexure(pipelinePlanet, halfInterval, {}, &workQueue);
+        if (!finalFlexure) {
+            return false;
+        }
+        auto postHydrosphere = columnHydrosphere::evolveColumnHydrosphere(
+            pipelinePlanet, substepInterval, {}, &workQueue, false, nullptr, &surfaceOut->substepOceanBasalHeatFlux,
+            nullptr, 0.5 * substepInterval.durationSeconds.toDouble(), false);
+        if (!postHydrosphere) {
+            return false;
+        }
+        const double trenchDepthFinal = preFlexureElevation - pipelinePlanet.elevationMeters[sampleTrenchCell];
+        const double surfaceAmplificationRatio = trenchDepthAfterSurface / std::max(trenchDepthAfterPreFlexure, 1.0);
+        const double finalAmplificationRatio = trenchDepthFinal / std::max(trenchDepthAfterPreFlexure, 1.0);
+        if (currentTest.verbose) {
+            std::printf("  [Coupled Trench Pipeline atm=%d] preFlex=%.1f m postSurface=%.1f m (%.3fx) "
+                        "final=%.1f m (%.3fx)\n",
+                        enableAtmosphere ? 1 : 0, trenchDepthAfterPreFlexure, trenchDepthAfterSurface,
+                        surfaceAmplificationRatio, trenchDepthFinal, finalAmplificationRatio);
+        }
+        return trenchDepthAfterPreFlexure > 300.0 && surfaceAmplificationRatio > 0.95 &&
+               surfaceAmplificationRatio < 1.05 && finalAmplificationRatio > 0.95 && finalAmplificationRatio < 1.05;
+    };
+    requireSimulationCondition(
+        failures, verifyCoupledTrenchPipeline(false) && verifyCoupledTrenchPipeline(true),
+        "Coupled preSurfaceFlexure -> AdvanceSubstepSurfaceEvolution -> finalFlexure -> postFlexureHydrosphere has "
+        "zero 1.435x submarine trench amplification for both airless and atmospheric planets");
 
     // Narrow water load over rigid lithosphere (Earth L6 grid dx ~ 111 km < alpha ~ 152 km) is flexurally supported
     // (< 70% of local Airy depression), while T_e -> 0 reduces to exact Airy.
@@ -1061,6 +1461,68 @@ void checkShortStepEnergyCheckAndBitwiseDeterminism(int& failures, core::WorkQue
             tenSecondBitwiseParity,
         "Tightened short-step VerifyPlanetColumnStep rejects injected 1e15 J leaks in crust, mantle, and volatile "
         "reservoirs while preserving 1T == 4T bitwise parity");
+
+    // 6a-ii. Low-insolation (presentSolarConstant = 0, L4 & L6, dt = 1 s) and young thin-lid (8 km lid, T_m = 1850 K,
+    //        1361 W/m^2, dt = 1 s & 5 s) valid Day-Time steps must pass VerifyPlanetColumnStep cleanly with zero
+    //        false positives (physically derived basal-flux quantization bound, zero Earth-only solar-ratio heuristic).
+    const auto runValidShortDayTimeCase = [&](std::uint32_t subdivisionLevel, double solarConstantWattsPerSquareMeter,
+                                              double lithosphereThicknessMeters, double mantleTemperatureKelvin,
+                                              double startAgeMillionYears, std::int64_t durationSecondsValue,
+                                              const char* label) -> bool {
+        planetColumns::PlanetParameters caseParameters{};
+        caseParameters.seed = 17U;
+        caseParameters.subdivisionLevel = subdivisionLevel;
+        caseParameters.initialPotentialTemperatureKelvin = mantleTemperatureKelvin;
+        caseParameters.presentSolarConstantWattsPerSquareMeter = solarConstantWattsPerSquareMeter;
+        caseParameters.enableAtmosphere = true;
+        caseParameters.enableBolideBombardment = false;
+        auto caseBuilt = planetEvolution::initializePlanetColumns(caseParameters);
+        if (!caseBuilt) {
+            return false;
+        }
+        auto caseState = *caseBuilt;
+        const std::uint32_t caseCellCount = caseState.columnCount();
+        for (std::uint32_t cellIndex = 0U; cellIndex < caseCellCount; ++cellIndex) {
+            rockCycle::configureColumnCrustAndThermalState(caseState, cellIndex, 7'000.0, 0.0, 400.0, 288.0);
+            caseState.lithosphereThicknessMeters[cellIndex] = lithosphereThicknessMeters;
+            caseState.mantleTemperatureKelvin[cellIndex] = mantleTemperatureKelvin;
+            caseState.mantleInternalEnergyJoules[cellIndex] =
+                caseState.mantleMassKilograms[cellIndex] *
+                planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(mantleTemperatureKelvin);
+            caseState.waterMassKilograms[cellIndex] =
+                2'500.0 * caseState.grid->cellAreasSquareMeters[cellIndex] * referenceWaterDensity;
+        }
+        planetColumns::computeColumnIsostasy(caseState, &workQueue);
+        rockCycle::configureTemperateNitrogenCarbonDioxideAtmosphere(caseState, 40.0, 100'000.0, 288.0);
+        synchronizeVolatileEnergyAndAtmosphere(caseState, &workQueue);
+
+        const time::PhysicalInterval shortInterval{
+            .beginSeconds = time::ExactSeconds{static_cast<std::int64_t>(startAgeMillionYears * 1.0e6 *
+                                                                         chronology::secondsPerJulianYear)},
+            .durationSeconds = time::ExactSeconds{durationSecondsValue},
+        };
+        auto stepOut = planetEvolution::advancePlanetColumns(
+            caseState, shortInterval,
+            planetEvolution::PlanetStepInputs{.workQueue = &workQueue, .enableSurfaceErosion = false});
+        if (currentTest.verbose) {
+            std::printf("  [Short-Step Valid %s] ok=%d err=%s\n", label, stepOut.has_value() ? 1 : 0,
+                        stepOut.has_value() ? "none" : stepOut.error().c_str());
+        }
+        return stepOut.has_value();
+    };
+    const bool lowSolarLevelFourPass =
+        runValidShortDayTimeCase(4U, 0.0, 90'000.0, 1'600.0, 4'500.0, 1, "lowSolar-L4-1s");
+    const bool lowSolarLevelSixPass =
+        runValidShortDayTimeCase(6U, 0.0, 90'000.0, 1'600.0, 4'500.0, 1, "lowSolar-L6-1s");
+    const bool youngThinLidOneSecondPass =
+        runValidShortDayTimeCase(4U, 1'361.0, 8'000.0, 1'850.0, 100.0, 1, "youngThinLid-L4-1s");
+    const bool youngThinLidFiveSecondsPass =
+        runValidShortDayTimeCase(4U, 1'361.0, 8'000.0, 1'850.0, 100.0, 5, "youngThinLid-L4-5s");
+    requireSimulationCondition(
+        failures,
+        lowSolarLevelFourPass && lowSolarLevelSixPass && youngThinLidOneSecondPass && youngThinLidFiveSecondsPass,
+        "Valid 1 s low-insolation (L4 & L6) and 1 s/5 s young thin-lid (8 km, 1850 K) Day-Time steps pass "
+        "VerifyPlanetColumnStep without false-positive rejection");
 
     // 6b. Full coupled Deep-Time step with sea ice, continental ice sheets, carbonates, subduction, and submarine
     //     flexure preserves exact VerifyPlanetColumnStep conservation and bitwise 1T == 4T determinism.

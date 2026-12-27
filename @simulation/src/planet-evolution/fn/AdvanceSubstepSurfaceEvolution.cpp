@@ -52,12 +52,15 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
         quasiStaticBedrock != nullptr ? &quasiStaticRefreshHook : nullptr;
 
     // Engine 4: Coupled volatile & atmosphere evolution refreshing surface pressure, density, albedo, and water.
-    // Re-level existing spatial oceans onto post-tectonics, post-flexure topography first so ocean Bond albedo and
-    // spatial marine carbonate / biogenic reef placement strictly match the updated coastline.
+    // Re-level existing spatial oceans onto post-tectonics, post-flexure topography first with
+    // applyCoupledWaterLoadIsostasy = false (preSurfaceFlexure already applied true submarine (rho_m - rho_w) * g
+    // restoring stiffness) so ocean Bond albedo, trench depths, and marine carbonate placement strictly match the
+    // updated coastline without 1.435x Airy amplification.
     double substepWeatheredCarbonDioxideMassKilograms = 0.0;
-    if (hasActiveAtmospherePath(columns)) {
+    const bool atmospherePathActive = hasActiveAtmospherePath(columns);
+    if (atmospherePathActive) {
         if (auto releveled = columnHydrosphere::relevelHydrostaticSurfaceBasins(columns, inputs.cancellation,
-                                                                                inputs.workQueue, true);
+                                                                                inputs.workQueue, false);
             !releveled) {
             return std::unexpected("Column hydrosphere (pre-atmosphere): " + releveled.error());
         }
@@ -73,6 +76,10 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
 
     // Engine 4b (Slice H1): Spatial hydrologic P-E weather cycle & Fill-Spill-Merge disconnected basins so condensed
     // oceans/lakes populate authoritative columns.waterMassKilograms BEFORE biosphere, surface erosion & aeolian.
+    // On airless/non-atmospheric runs, preSurfaceFlexure just ran with no intervening ocean re-leveling or climate
+    // sea-level change, so disable coupled local Airy water-load amplification; on atmospheric runs, trenches are
+    // already hydrostatically filled by Engine 4 re-leveling (exact fixed point), while genuine sea-level and
+    // continental-ice GIA changes retain coupled Airy loading.
     const bool needHydrosphereClimateContext =
         inputs.enableSurfaceErosion ||
         (columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0);
@@ -80,7 +87,7 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
     auto preAeolianHydrosphere = columnHydrosphere::evolveColumnHydrosphere(
         columns, substepInterval, inputs.cancellation, inputs.workQueue, true,
         needHydrosphereClimateContext ? &erosionClimateContext : nullptr, &output.substepOceanBasalHeatFlux,
-        stepClimateCache, halfSubstepSeaIceDurationSeconds, true);
+        stepClimateCache, halfSubstepSeaIceDurationSeconds, atmospherePathActive);
     if (!preAeolianHydrosphere) {
         return std::unexpected("Column hydrosphere: " + preAeolianHydrosphere.error());
     }

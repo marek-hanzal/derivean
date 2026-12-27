@@ -1,4 +1,4 @@
-// Cohesive column boiling-mask and localized flash-vaporization pass (267 lines): evaluates pressure-dependent
+// Cohesive column boiling-mask and localized flash-vaporization pass (307 lines): evaluates pressure-dependent
 // IAPWS-95 boiling/sublimation mask and transfers local vaporization and stranded sea-ice fusion latent heat.
 #include "column-hydrosphere/fn/EvaluateHydrologicBoilingMask.hpp"
 
@@ -166,10 +166,16 @@ struct BoilingClassificationScan {
 HydrologicBoilingEvaluation evaluateHydrologicBoilingMask(planetColumns::PlanetColumns& columns,
                                                           std::vector<double>& routedColumnWaterMassOut,
                                                           std::vector<std::uint8_t>& subBoilingMaskOut,
-                                                          core::WorkQueue* workQueue) {
+                                                          core::WorkQueue* workQueue,
+                                                          std::span<double> routingBedrockElevationsInOut,
+                                                          bool applyCoupledWaterLoadIsostasy) {
     HydrologicBoilingEvaluation evaluation{};
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
+    constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+    constexpr double waterLoadFactor = waterDensity / planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+    const double groundedIceRoutingAdjustmentFactor = applyCoupledWaterLoadIsostasy ? (1.0 - waterLoadFactor) : 1.0;
+    const bool hasRoutingElevations = routingBedrockElevationsInOut.size() == cellCount;
     routedColumnWaterMassOut.assign(columns.waterMassKilograms.begin(), columns.waterMassKilograms.end());
 
     const double meanSurfaceTemperature = planetColumns::computeSolidAngleWeightedMean(
@@ -199,6 +205,12 @@ HydrologicBoilingEvaluation evaluateHydrologicBoilingMask(planetColumns::PlanetC
                     const double columnIce = std::max(0.0, columns.surfaceIceMassKilograms[cellIndex]);
                     boiledColumnWater[cellIndex] = marineWater > 0.0 ? marineWater : columnIce;
                     boiledColumnIce[cellIndex] = columnIce;
+                    if (hasRoutingElevations && !(marineWater > 0.0) && columnIce > 0.0) {
+                        const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
+                        const double groundedIceDraftMeters = columnIce / (area * waterDensity);
+                        routingBedrockElevationsInOut[cellIndex] -=
+                            groundedIceDraftMeters * groundedIceRoutingAdjustmentFactor;
+                    }
                 }
                 std::fill(columns.waterMassKilograms.begin(), columns.waterMassKilograms.end(), 0.0);
                 std::fill(columns.surfaceIceMassKilograms.begin(), columns.surfaceIceMassKilograms.end(), 0.0);
@@ -215,7 +227,30 @@ HydrologicBoilingEvaluation evaluateHydrologicBoilingMask(planetColumns::PlanetC
         }
         // Subcritical solid planet superheated above ambient pressure: close via exact Dalton saturation equilibrium
         // so only the true vapor deficit boils off with exact crust latent cooling (zero supersaturation).
+        std::vector<double> priorWaterMass;
+        std::vector<double> priorSurfaceIceMass;
+        if (hasRoutingElevations) {
+            priorWaterMass.assign(columns.waterMassKilograms.begin(), columns.waterMassKilograms.end());
+            priorSurfaceIceMass.assign(columns.surfaceIceMassKilograms.begin(), columns.surfaceIceMassKilograms.end());
+        }
         equilibratedVaporMass = columnAtmosphere::closeSurfaceWaterVaporEquilibrium(columns, workQueue);
+        if (hasRoutingElevations) {
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                if (!(priorWaterMass[cellIndex] > 0.0) && priorSurfaceIceMass[cellIndex] > 0.0) {
+                    const double remainingGroundedIce = columns.waterMassKilograms[cellIndex] > 0.0
+                                                            ? 0.0
+                                                            : std::max(0.0, columns.surfaceIceMassKilograms[cellIndex]);
+                    const double sublimatedIceMass =
+                        std::max(0.0, priorSurfaceIceMass[cellIndex] - remainingGroundedIce);
+                    if (sublimatedIceMass > 0.0) {
+                        const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
+                        const double deltaDraftMeters = sublimatedIceMass / (area * waterDensity);
+                        routingBedrockElevationsInOut[cellIndex] -=
+                            deltaDraftMeters * groundedIceRoutingAdjustmentFactor;
+                    }
+                }
+            }
+        }
         drainedBufferMass = std::max(0.0, columns.atmosphere.condensedSurfaceWaterMassKilograms);
         routedColumnWaterMassOut.assign(columns.waterMassKilograms.begin(), columns.waterMassKilograms.end());
         const double remainingSpatialWater = sumTotalSpatialSurfaceWaterEquivalentMassKilograms(columns, workQueue);
@@ -245,6 +280,11 @@ HydrologicBoilingEvaluation evaluateHydrologicBoilingMask(planetColumns::PlanetC
                 const double meltedIceMass = columns.surfaceIceMassKilograms[cellIndex];
                 columns.surfaceIceMassKilograms[cellIndex] = 0.0;
                 columns.surfaceIceFraction[cellIndex] = 0.0;
+                if (hasRoutingElevations) {
+                    const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
+                    const double deltaDraftMeters = meltedIceMass / (area * waterDensity);
+                    routingBedrockElevationsInOut[cellIndex] -= deltaDraftMeters * groundedIceRoutingAdjustmentFactor;
+                }
                 localMeltCoolingJoules[cellIndex] = -meltedIceMass * waterLatentHeatOfFusionJoulesPerKilogram;
                 anyGroundedIceFlashed = true;
             }

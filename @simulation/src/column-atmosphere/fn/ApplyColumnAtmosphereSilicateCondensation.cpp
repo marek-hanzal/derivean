@@ -65,7 +65,8 @@ double transferGlobalCrustBasaltMass(planetColumns::PlanetColumns& columns, doub
 
 double transferWeightedCrustBasaltMass(planetColumns::PlanetColumns& columns, double signedBasaltMassDeltaKilograms,
                                        std::span<const double> columnWeights, core::WorkQueue* workQueue,
-                                       std::vector<double>* appliedMassDeltaPerColumnOut) {
+                                       std::vector<double>* appliedMassDeltaPerColumnOut,
+                                       std::span<const double> perColumnMaximumRemovalKilograms) {
     const std::uint32_t cellCount = columns.columnCount();
     if (appliedMassDeltaPerColumnOut != nullptr) {
         appliedMassDeltaPerColumnOut->assign(cellCount, 0.0);
@@ -117,9 +118,19 @@ double transferWeightedCrustBasaltMass(planetColumns::PlanetColumns& columns, do
         return planetColumns::sumDeterministicChunkTotals(chunkScratchBuffer.span());
     }
 
-    // Weighted vaporization from hot basalt columns with water-filling capping at
-    // maximumSilicateVaporCrustMassFraction.
+    // Weighted vaporization from hot basalt columns with water-filling capping at both
+    // maximumSilicateVaporCrustMassFraction and optional per-column thermal removal bounds.
     const double requestedRemoval = -signedBasaltMassDeltaKilograms;
+    const bool hasPerColumnRemovalCap = perColumnMaximumRemovalKilograms.size() == cellCount;
+    const auto resolveColumnMaximumRemovable = [&](std::size_t columnIndex) noexcept -> double {
+        double maximumRemovable = maximumSilicateVaporCrustMassFraction * columns.basaltMassKilograms[columnIndex];
+        if (hasPerColumnRemovalCap) {
+            const double perColumnCap = perColumnMaximumRemovalKilograms[columnIndex];
+            maximumRemovable =
+                std::min(maximumRemovable, std::isfinite(perColumnCap) ? std::max(0.0, perColumnCap) : 0.0);
+        }
+        return maximumRemovable;
+    };
     std::vector<double> columnRemoved(cellCount, 0.0);
     double remainingRemoval = requestedRemoval;
     for (int pass = 0; pass < 16 && remainingRemoval > 1.0e-15 * requestedRemoval; ++pass) {
@@ -129,8 +140,7 @@ double transferWeightedCrustBasaltMass(planetColumns::PlanetColumns& columns, do
                 world::CompensatedSum activeWeightSum{};
                 for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
                     const double weight = columnWeights[columnIndex];
-                    const double maximumRemovable =
-                        maximumSilicateVaporCrustMassFraction * columns.basaltMassKilograms[columnIndex];
+                    const double maximumRemovable = resolveColumnMaximumRemovable(columnIndex);
                     if (std::isfinite(weight) && weight > 0.0 &&
                         maximumRemovable - columnRemoved[columnIndex] > 1.0e-15 * std::max(maximumRemovable, 1.0)) {
                         world::accumulate(activeWeightSum, weight);
@@ -151,8 +161,7 @@ double transferWeightedCrustBasaltMass(planetColumns::PlanetColumns& columns, do
                     if (!std::isfinite(weight) || !(weight > 0.0)) {
                         continue;
                     }
-                    const double maximumRemovable =
-                        maximumSilicateVaporCrustMassFraction * columns.basaltMassKilograms[columnIndex];
+                    const double maximumRemovable = resolveColumnMaximumRemovable(columnIndex);
                     const double remainingAvailable = std::max(0.0, maximumRemovable - columnRemoved[columnIndex]);
                     if (!(remainingAvailable > 1.0e-15 * std::max(maximumRemovable, 1.0))) {
                         continue;

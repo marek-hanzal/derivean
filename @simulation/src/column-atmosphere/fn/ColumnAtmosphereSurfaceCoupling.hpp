@@ -23,11 +23,13 @@ double transferGlobalCrustBasaltMass(planetColumns::PlanetColumns& columns, doub
                                      core::WorkQueue* workQueue);
 
 // Conservatively deposits or withdraws per-column basalt mass [kg] weighted by columnWeights (positive = silicate rain
-// onto cooler sub-saturation columns; negative = silicate vaporization strictly from hot/molten basalt columns).
+// onto cooler sub-saturation columns; negative = silicate vaporization strictly from hot/molten basalt columns, capped
+// per column by optional perColumnMaximumRemovalKilograms in addition to maximumSilicateVaporCrustMassFraction).
 // Optionally records the exact signed per-column basalt delta [kg] for localized enthalpy coupling.
 double transferWeightedCrustBasaltMass(planetColumns::PlanetColumns& columns, double signedBasaltMassDeltaKilograms,
                                        std::span<const double> columnWeights, core::WorkQueue* workQueue = nullptr,
-                                       std::vector<double>* appliedMassDeltaPerColumnOut = nullptr);
+                                       std::vector<double>* appliedMassDeltaPerColumnOut = nullptr,
+                                       std::span<const double> perColumnMaximumRemovalKilograms = {});
 
 void refreshColumnCrustTemperatureAfterEnergyTransfer(planetColumns::PlanetColumns& columns, std::size_t columnIndex,
                                                       double previousCrustTemperatureKelvin) noexcept;

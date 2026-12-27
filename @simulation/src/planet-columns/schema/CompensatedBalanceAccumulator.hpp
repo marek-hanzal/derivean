@@ -22,7 +22,10 @@ struct CompensatedBalanceAccumulator {
     world::CompensatedSum crustEnergy{};
     world::CompensatedSum weightedSurfaceTemperature{};
     world::CompensatedSum weightedMantleTemperature{};
+    world::CompensatedSum totalAbsoluteBasalHeatPowerWatts{};
+    world::CompensatedSum totalNetSurfaceHeatPowerWatts{};
     world::CompensatedSum solidAngleSum{};
+    double maximumCrustAgeSeconds = 0.0;
     double minimumSurfaceTemperature = std::numeric_limits<double>::infinity();
     double maximumSurfaceTemperature = -std::numeric_limits<double>::infinity();
     double minimumElevation = std::numeric_limits<double>::infinity();

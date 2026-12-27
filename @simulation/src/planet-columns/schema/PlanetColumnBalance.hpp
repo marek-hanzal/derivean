@@ -59,6 +59,9 @@ struct PlanetColumnBalance {
     BolideConservationLedger bolideLedger{};
 
     double surfaceAtmosphericPressurePascals = 0.0;
+    double totalAbsoluteBasalHeatPowerWatts = 0.0;
+    double totalNetSurfaceHeatPowerWatts = 0.0;
+    double maximumCrustAgeSeconds = 0.0;
     double minimumSurfaceTemperatureKelvin = 0.0;
     double meanSurfaceTemperatureKelvin = 0.0;
     double maximumSurfaceTemperatureKelvin = 0.0;

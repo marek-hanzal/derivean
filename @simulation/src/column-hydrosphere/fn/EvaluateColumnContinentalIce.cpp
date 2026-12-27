@@ -46,15 +46,15 @@ struct ContinentalIceScanTotals {
                    continentalIceMinimumHalfWidthMeters, continentalIceMaximumHalfWidthMeters);
     const double halfWidthMeters = baseHalfWidthMeters * std::clamp(interiorHalfWidthScale, 0.05, 1.0);
     const double clampedIceTemperatureKelvin = std::clamp(surfaceTemperatureKelvin, 180.0, 273.15);
-    constexpr double glenReferenceTemperatureKelvin = 263.15;
-    constexpr double glenReferenceFlowRatePerPascalCubedSecond = 3.5e-25;
     constexpr double universalGasConstantJoulesPerMoleKelvin = 8.314462618;
     const double activationEnergyJoulesPerMole =
-        clampedIceTemperatureKelvin > glenReferenceTemperatureKelvin ? 115'000.0 : 60'000.0;
+        clampedIceTemperatureKelvin > continentalIceGlenReferenceTemperatureKelvin
+            ? continentalIceGlenWarmActivationEnergyJoulesPerMole
+            : continentalIceGlenColdActivationEnergyJoulesPerMole;
     const double glenFlowRatePerPascalCubedSecond =
-        glenReferenceFlowRatePerPascalCubedSecond *
+        continentalIceGlenReferenceFlowRatePerPascalCubedSecond *
         std::exp(-(activationEnergyJoulesPerMole / universalGasConstantJoulesPerMoleKelvin) *
-                 ((1.0 / clampedIceTemperatureKelvin) - (1.0 / glenReferenceTemperatureKelvin)));
+                 ((1.0 / clampedIceTemperatureKelvin) - (1.0 / continentalIceGlenReferenceTemperatureKelvin)));
     const double temperateSlidingFraction = math::evaluateSmoothStep(253.15, 268.15, clampedIceTemperatureKelvin);
     const double effectiveBasalYieldStressPascals =
         continentalIceBasalYieldShearStressPascals * (1.0 - 0.65 * temperateSlidingFraction);

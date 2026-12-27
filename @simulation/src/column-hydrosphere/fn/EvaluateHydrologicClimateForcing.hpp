@@ -34,6 +34,7 @@ namespace derivean::simulation::columnHydrosphere {
     std::vector<double>& routedColumnWaterMassOut, std::vector<std::uint8_t>& subBoilingMaskOut,
     core::WorkQueue* workQueue = nullptr, HydrosphereErosionClimateContext* erosionClimateOut = nullptr,
     columnClimate::TwoDimensionalSurfaceWindField* surfaceWindFieldOut = nullptr,
-    columnClimate::StepClimateTransferCache* stepClimateCache = nullptr);
+    columnClimate::StepClimateTransferCache* stepClimateCache = nullptr,
+    std::span<double> routingBedrockElevationsInOut = {}, bool applyCoupledWaterLoadIsostasy = true);
 
 } // namespace derivean::simulation::columnHydrosphere

@@ -131,7 +131,8 @@ std::expected<void, std::string> executeStrangThermalAndBolideWindow(
     if (verifyWindowBalance) {
         planetColumns::PlanetColumnBalance windowEndBalance{};
         if (auto verified = planetColumns::verifyPlanetColumnStepFromBalance(windowBalanceInOut, columns,
-                                                                             inputs.workQueue, &windowEndBalance);
+                                                                             inputs.workQueue, &windowEndBalance,
+                                                                             windowInterval.durationSeconds.toDouble());
             !verified) {
             return std::unexpected(std::move(verified.error()));
         }
@@ -202,7 +203,7 @@ std::expected<void, std::string> executeFastPhaseCrossingBolideScan(
     }
     planetColumns::PlanetColumnBalance windowEndBalance{};
     if (auto verified = planetColumns::verifyPlanetColumnStepFromBalance(windowBalanceInOut, columns, inputs.workQueue,
-                                                                         &windowEndBalance);
+                                                                         &windowEndBalance, scanDuration.toDouble());
         !verified) {
         return std::unexpected(std::move(verified.error()));
     }

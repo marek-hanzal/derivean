@@ -27,11 +27,12 @@ namespace derivean::simulation::planetColumns {
 
 [[nodiscard]] std::expected<void, std::string> verifyPlanetColumnStepFromBalance(
     const PlanetColumnBalance& beforeBalance, const PlanetColumns& after, core::WorkQueue* workQueue = nullptr,
-    PlanetColumnBalance* outAfterBalance = nullptr);
+    PlanetColumnBalance* outAfterBalance = nullptr, double stepDurationSeconds = 0.0);
 
 [[nodiscard]] std::expected<void, std::string> verifyPlanetColumnStep(const PlanetColumns& before,
                                                                       const PlanetColumns& after,
                                                                       core::WorkQueue* workQueue = nullptr,
-                                                                      PlanetColumnBalance* outAfterBalance = nullptr);
+                                                                      PlanetColumnBalance* outAfterBalance = nullptr,
+                                                                      double stepDurationSeconds = 0.0);
 
 } // namespace derivean::simulation::planetColumns

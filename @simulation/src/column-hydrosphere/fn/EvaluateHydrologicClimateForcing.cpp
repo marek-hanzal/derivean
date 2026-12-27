@@ -1,3 +1,5 @@
+// Cohesive hydrologic climate forcing pass (269 lines): boiling-mask exclusion, 2D wind-coupled Clausius-Clapeyron
+// evaporation, zero-precipitation cryosphere context fallback, and Budyko atmospheric moisture precipitation routing.
 #include "column-hydrosphere/fn/EvaluateHydrologicClimateForcing.hpp"
 
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
@@ -14,6 +16,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace derivean::simulation::columnHydrosphere {
@@ -71,14 +74,16 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
     std::vector<double>& routedColumnWaterMassOut, std::vector<std::uint8_t>& subBoilingMaskOut,
     core::WorkQueue* workQueue, HydrosphereErosionClimateContext* erosionClimateOut,
     columnClimate::TwoDimensionalSurfaceWindField* surfaceWindFieldOut,
-    columnClimate::StepClimateTransferCache* stepClimateCache) {
+    columnClimate::StepClimateTransferCache* stepClimateCache, std::span<double> routingBedrockElevationsInOut,
+    bool applyCoupledWaterLoadIsostasy) {
     HydrologicClimateForcingResult result{};
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
 
     // 1. Evaluate molten/supercritical exclusion, subcritical Dalton phase equilibration, and local flash boiling.
     const detail::HydrologicBoilingEvaluation boiling =
-        detail::evaluateHydrologicBoilingMask(columns, routedColumnWaterMassOut, subBoilingMaskOut, workQueue);
+        detail::evaluateHydrologicBoilingMask(columns, routedColumnWaterMassOut, subBoilingMaskOut, workQueue,
+                                              routingBedrockElevationsInOut, applyCoupledWaterLoadIsostasy);
     result.drainedCondensateBufferMassKilograms = boiling.drainedBufferMassKilograms;
     result.boiledWaterMassKilograms = boiling.boiledWaterMassKilograms;
     result.boiledEntireInventoryToVapor = boiling.boiledEntireInventoryToVapor;
@@ -219,6 +224,20 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
         columns.atmosphere.condensedSurfaceWaterMassKilograms = 0.0;
     }
     if (!(totalPrecipitableWaterMass > 0.0)) {
+        // Populate a valid zero-precipitation climate context whenever surface H2O/ice exists without active liquid
+        // ocean evaporation (e.g. grounded continental ice sheets on a zero-ocean world warming above freezing) so
+        // continental ice sheets can ablate/melt back into surface basins rather than freezing permanently unmeltable.
+        if (erosionClimateOut != nullptr && applyClimateWeatherCycle && atmosphereActive) {
+            erosionClimateOut->subBoilingMask.assign(subBoilingMaskOut.begin(), subBoilingMaskOut.end());
+            erosionClimateOut->potentialEvaporationMetersPerSecond.assign(potentialEvaporationMetersPerSecond.begin(),
+                                                                          potentialEvaporationMetersPerSecond.end());
+            erosionClimateOut->grossPrecipitationMetersPerSecond.assign(cellCount, 0.0);
+            erosionClimateOut->equilibriumSnowIceFraction.assign(cellCount, 0.0F);
+            erosionClimateOut->equilibriumGlacierFraction.assign(cellCount, 0.0F);
+            erosionClimateOut->snowfallMassBalanceMetersPerSecond.assign(cellCount, 0.0);
+            erosionClimateOut->surfaceWindField = std::move(surfaceWindField);
+            erosionClimateOut->valid = true;
+        }
         return result;
     }
     const double meanPotentialRate =

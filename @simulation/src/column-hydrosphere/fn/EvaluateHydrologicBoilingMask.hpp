@@ -3,6 +3,7 @@
 #include "planet-columns/schema/PlanetColumns.hpp"
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace derivean::core {
@@ -26,9 +27,9 @@ struct HydrologicBoilingEvaluation {
 [[nodiscard]] double computeEffectiveLocalBoilingThresholdKelvin(const planetColumns::PlanetColumns& columns,
                                                                  double meanSurfaceTemperatureKelvin) noexcept;
 
-[[nodiscard]] HydrologicBoilingEvaluation evaluateHydrologicBoilingMask(planetColumns::PlanetColumns& columns,
-                                                                        std::vector<double>& routedColumnWaterMassOut,
-                                                                        std::vector<std::uint8_t>& subBoilingMaskOut,
-                                                                        core::WorkQueue* workQueue);
+[[nodiscard]] HydrologicBoilingEvaluation evaluateHydrologicBoilingMask(
+    planetColumns::PlanetColumns& columns, std::vector<double>& routedColumnWaterMassOut,
+    std::vector<std::uint8_t>& subBoilingMaskOut, core::WorkQueue* workQueue,
+    std::span<double> routingBedrockElevationsInOut = {}, bool applyCoupledWaterLoadIsostasy = true);
 
 } // namespace derivean::simulation::columnHydrosphere::detail

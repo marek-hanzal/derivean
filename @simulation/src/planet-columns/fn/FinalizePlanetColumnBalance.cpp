@@ -26,7 +26,10 @@ void accumulateChunkBalanceTotals(CompensatedBalanceAccumulator& accumulator,
     world::accumulate(accumulator.crustEnergy, chunk.crustEnergyCompensation);
     world::accumulate(accumulator.weightedSurfaceTemperature, chunk.weightedSurfaceTemperature);
     world::accumulate(accumulator.weightedMantleTemperature, chunk.weightedMantleTemperature);
+    world::accumulate(accumulator.totalAbsoluteBasalHeatPowerWatts, chunk.totalAbsoluteBasalHeatPowerWatts);
+    world::accumulate(accumulator.totalNetSurfaceHeatPowerWatts, chunk.totalNetSurfaceHeatPowerWatts);
     world::accumulate(accumulator.solidAngleSum, chunk.solidAngle);
+    accumulator.maximumCrustAgeSeconds = std::max(accumulator.maximumCrustAgeSeconds, chunk.maximumCrustAgeSeconds);
     accumulator.minimumSurfaceTemperature =
         std::min(accumulator.minimumSurfaceTemperature, chunk.minimumSurfaceTemperature);
     accumulator.maximumSurfaceTemperature =
@@ -54,6 +57,9 @@ ChunkBalanceTotals combineChunkBalanceTotals(const CompensatedBalanceAccumulator
         .crustEnergyCompensation = accumulator.crustEnergy.remainder,
         .weightedSurfaceTemperature = world::combined(accumulator.weightedSurfaceTemperature),
         .weightedMantleTemperature = world::combined(accumulator.weightedMantleTemperature),
+        .totalAbsoluteBasalHeatPowerWatts = world::combined(accumulator.totalAbsoluteBasalHeatPowerWatts),
+        .totalNetSurfaceHeatPowerWatts = world::combined(accumulator.totalNetSurfaceHeatPowerWatts),
+        .maximumCrustAgeSeconds = accumulator.maximumCrustAgeSeconds,
         .solidAngle = world::combined(accumulator.solidAngleSum),
         .minimumSurfaceTemperature = accumulator.minimumSurfaceTemperature,
         .maximumSurfaceTemperature = accumulator.maximumSurfaceTemperature,
@@ -169,6 +175,9 @@ PlanetColumnBalance finalizePlanetColumnBalanceFromChunks(const PlanetColumns& c
     balance.totalInternalEnergyJoules = world::combined(totalEnergy);
 
     const double totalSolidAngle = world::combined(totals.solidAngleSum);
+    balance.totalAbsoluteBasalHeatPowerWatts = world::combined(totals.totalAbsoluteBasalHeatPowerWatts);
+    balance.totalNetSurfaceHeatPowerWatts = world::combined(totals.totalNetSurfaceHeatPowerWatts);
+    balance.maximumCrustAgeSeconds = totals.maximumCrustAgeSeconds;
     balance.minimumSurfaceTemperatureKelvin = totals.minimumSurfaceTemperature;
     balance.maximumSurfaceTemperatureKelvin = totals.maximumSurfaceTemperature;
     balance.meanSurfaceTemperatureKelvin =

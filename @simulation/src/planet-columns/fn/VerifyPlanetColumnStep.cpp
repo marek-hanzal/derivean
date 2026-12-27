@@ -1,3 +1,5 @@
+// Cohesive planetary step conservation verifier (257 lines): validates constituent mass, bolide momentum/energy
+// partitioning, and compensated activity-aware internal energy conservation with physically derived basal-flux bounds.
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
@@ -14,7 +16,8 @@ namespace {
 
 [[nodiscard]] std::expected<void, std::string> verifyPlanetColumnEnergyBudget(
     const PlanetColumnBalance& beforeBalance, const PlanetColumnBalance& afterBalance, const PlanetColumns& after,
-    const BolideStepConservationDeltas& bolideDeltas, double stepEscapedGasConstituents, double planetRadiusMeters) {
+    const BolideStepConservationDeltas& bolideDeltas, double stepEscapedGasConstituents, double planetRadiusMeters,
+    double stepDurationSeconds) {
     const auto& beforeBolide = beforeBalance.bolideLedger;
     const auto& afterBolide = afterBalance.bolideLedger;
 
@@ -153,7 +156,6 @@ namespace {
     constexpr double deepTimeMantleStoredEnergyRelativeTolerance = 1.0e-13;
     constexpr double crustAndVolatileStoredEnergyRelativeTolerance = 1.0e-15;
     constexpr double stepEnergyExchangeRelativeTolerance = 2.0e-13;
-    constexpr double geothermalToSurfaceFluxBoundRatio = 1.5e-4;
     constexpr double minimumAbsoluteEnergyToleranceJoules = 1.0e12;
     const double storedMantleEnergyScaleJoules = std::max(
         {std::abs(beforeBalance.mantleInternalEnergyJoules), std::abs(afterBalance.mantleInternalEnergyJoules), 1.0});
@@ -166,14 +168,30 @@ namespace {
         std::abs(radiogenicInput) + std::abs(solarInput) + std::abs(bolideIncomingEnthalpy) +
         std::abs(bolideAtmosphericHeating) + std::abs(bolideShockThermal) + std::abs(bolideSeismic) +
         std::abs(bolideEjectaWork) + std::abs(radiatedOutput) + std::abs(escapedAtmosphericEnergy);
-    // Activity-aware IEEE-754 rounding bound across reservoirs:
+    // Activity-aware IEEE-754 rounding bound across reservoirs derived strictly from physical mantle heat fluxes:
     // - Core is 106-bit compensated (negligible rounding).
-    // - Mantle per-column float64 updates incur rounding bounded by min(1e-13 * E_mantle, independent mantle flux
-    //   drivers), eliminating the 1.9e18 J blind spot on 1s-60s Day-Time steps while preserving Deep-Time headroom.
-    // - Crust (~1e29 J) and volatile (~1e27 J) reservoirs incur <= 1e-15 * E_crust_volatile (~1e14 J).
-    const double independentMantleFluxDriverJoules =
-        std::max({radiogenicInput, std::abs(coreEnergyChange), bolideShockThermal + bolideIncomingEnthalpy,
-                  geothermalToSurfaceFluxBoundRatio * stepEnergyExchangeScaleJoules});
+    // - Each mantle column update E_i + delta_i incurs float64 rounding error <= min(|delta_i|, 0.5 * ulp(E_i)).
+    //   Heating columns (delta_i > 0) and cooling columns (delta_i < 0) round with opposite signs, so the global
+    //   mantle quantization residual is physically bounded by max(mantle heat sources, mantle basal sinks) computed
+    //   from the planet's actual basal heat power sum(|q_basal| * A) * dt (zero Earth-specific solar-ratio heuristic)
+    //   and capped at the Deep-Time stored mantle rounding scale.
+    // - Crust (~1e28-1e29 J) and volatile (~1e27 J) reservoirs incur <= 1e-15 * E_crust_volatile.
+    double effectiveDurationSeconds =
+        (std::isfinite(stepDurationSeconds) && stepDurationSeconds > 0.0)
+            ? stepDurationSeconds
+            : std::max(0.0, afterBalance.maximumCrustAgeSeconds - beforeBalance.maximumCrustAgeSeconds);
+    if (!(effectiveDurationSeconds > 0.0) && (radiatedOutput > solarInput) &&
+        afterBalance.totalNetSurfaceHeatPowerWatts > 0.0) {
+        effectiveDurationSeconds = (radiatedOutput - solarInput) / afterBalance.totalNetSurfaceHeatPowerWatts;
+    }
+    const double basalHeatPowerWatts =
+        std::max(beforeBalance.totalAbsoluteBasalHeatPowerWatts, afterBalance.totalAbsoluteBasalHeatPowerWatts);
+    const double estimatedBasalExchangeJoules =
+        effectiveDurationSeconds > 0.0 ? (basalHeatPowerWatts * effectiveDurationSeconds) : 0.0;
+    const double mantleHeatSourcesJoules =
+        radiogenicInput + std::max(0.0, -coreEnergyChange) + bolideShockThermal + bolideIncomingEnthalpy;
+    const double mantleHeatSinksJoules = 1.25 * estimatedBasalExchangeJoules + std::max(0.0, coreEnergyChange);
+    const double independentMantleFluxDriverJoules = std::max(mantleHeatSourcesJoules, mantleHeatSinksJoules);
     const double mantleRoundingToleranceJoules = std::min(
         deepTimeMantleStoredEnergyRelativeTolerance * storedMantleEnergyScaleJoules, independentMantleFluxDriverJoules);
     const double crustAndVolatileRoundingToleranceJoules =
@@ -196,7 +214,8 @@ namespace {
 std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetColumnBalance& beforeBalance,
                                                                    const PlanetColumns& after,
                                                                    core::WorkQueue* workQueue,
-                                                                   PlanetColumnBalance* outAfterBalance) {
+                                                                   PlanetColumnBalance* outAfterBalance,
+                                                                   double stepDurationSeconds) {
     auto validatedBalance = validateAndComputePlanetColumnBalance(after, workQueue);
     if (!validatedBalance) {
         return std::unexpected(std::move(validatedBalance.error()));
@@ -212,8 +231,9 @@ std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetC
     if (!stepEscapedGasConstituents) {
         return std::unexpected(std::move(stepEscapedGasConstituents.error()));
     }
-    if (auto energyVerified = verifyPlanetColumnEnergyBudget(beforeBalance, afterBalance, after, *bolideDeltas,
-                                                             *stepEscapedGasConstituents, planetRadiusMeters);
+    if (auto energyVerified =
+            verifyPlanetColumnEnergyBudget(beforeBalance, afterBalance, after, *bolideDeltas,
+                                           *stepEscapedGasConstituents, planetRadiusMeters, stepDurationSeconds);
         !energyVerified) {
         return energyVerified;
     }
@@ -225,12 +245,13 @@ std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetC
 
 std::expected<void, std::string> verifyPlanetColumnStep(const PlanetColumns& before, const PlanetColumns& after,
                                                         core::WorkQueue* workQueue,
-                                                        PlanetColumnBalance* outAfterBalance) {
+                                                        PlanetColumnBalance* outAfterBalance,
+                                                        double stepDurationSeconds) {
     if (before.grid != after.grid || before.columnCount() != after.columnCount()) {
         return std::unexpected("PlanetColumns carrier grid changed across a committed step");
     }
     const auto beforeBalance = computePlanetColumnBalance(before, workQueue);
-    return verifyPlanetColumnStepFromBalance(beforeBalance, after, workQueue, outAfterBalance);
+    return verifyPlanetColumnStepFromBalance(beforeBalance, after, workQueue, outAfterBalance, stepDurationSeconds);
 }
 
 } // namespace derivean::simulation::planetColumns

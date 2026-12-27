@@ -23,6 +23,9 @@ struct ChunkBalanceTotals {
     double crustEnergyCompensation = 0.0;
     double weightedSurfaceTemperature = 0.0;
     double weightedMantleTemperature = 0.0;
+    double totalAbsoluteBasalHeatPowerWatts = 0.0;
+    double totalNetSurfaceHeatPowerWatts = 0.0;
+    double maximumCrustAgeSeconds = 0.0;
     double solidAngle = 0.0;
     double minimumSurfaceTemperature = std::numeric_limits<double>::infinity();
     double maximumSurfaceTemperature = -std::numeric_limits<double>::infinity();

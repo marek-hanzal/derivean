@@ -1,4 +1,4 @@
-// Cohesive magma-ocean exsolution, volcanic outgassing, and subduction volatile recycling (300 lines): couples
+// Cohesive magma-ocean exsolution, volcanic outgassing, and subduction volatile recycling (301 lines): couples
 // Dalton magma-ocean crystallization, ridge/arc volcanic degassing, oceanic carbonate recycling, hydrated-slab H2O &
 // sedimentary N2 deep-mantle regassing, metamorphic decarbonation, and surface thermal decarbonation.
 #include "column-atmosphere/fn/EvolveColumnAtmosphereInternal.hpp"
@@ -210,10 +210,11 @@ AtmosphereOutgassingStepResult applyAtmosphereMagmaOceanAndVolcanicOutgassing(
                 }
             }
 
-            // Sedimentary/altered-crust N2 return: smoothly scaled by atmospheric N2 partial pressure.
+            // Sedimentary/altered-crust N2 return: scaled by Dalton mole-fraction N2 partial pressure.
             if (atmosphere.atmosphericNitrogenMassKilograms > 0.0 && surfaceArea > 0.0) {
-                const double nitrogenPartialPressurePascals =
-                    (atmosphere.atmosphericNitrogenMassKilograms * gravityMetersPerSecondSquared) / surfaceArea;
+                const double nitrogenPartialPressurePascals = computeSpeciesPartialPressurePascals(
+                    atmosphere, atmosphere.atmosphericNitrogenMassKilograms, nitrogenMolarMassKilogramsPerMole,
+                    surfaceArea, gravityMetersPerSecondSquared);
                 const double pressureSaturationFactor =
                     (2.0 * nitrogenPartialPressurePascals) /
                     (nitrogenPartialPressurePascals + nitrogenSubductionReferencePartialPressurePascals);

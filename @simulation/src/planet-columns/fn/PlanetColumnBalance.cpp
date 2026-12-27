@@ -7,6 +7,7 @@
 #include "planet-columns/schema/CompensatedBalanceAccumulator.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -19,6 +20,7 @@ template <bool ValidateColumns>
 void accumulatePlanetColumnBalanceChunks(const PlanetColumns& columns, std::size_t cellCount, std::size_t chunkSize,
                                          ChunkBalanceTotals* chunkTotals, core::WorkQueue* workQueue) {
     const auto& solidAngles = columns.grid->cellSolidAnglesSteradians;
+    const auto& cellAreas = columns.grid->cellAreasSquareMeters;
     dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
@@ -46,10 +48,19 @@ void accumulatePlanetColumnBalanceChunks(const PlanetColumns& columns, std::size
                                   columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]);
                 world::accumulate(accumulator.spatialVegetationCarbonMass,
                                   columns.vegetationCarbonMassKilograms[columnIndex]);
-                world::accumulate(accumulator.weightedSeaIceSolidAngle,
-                                  solidAngle * columns.surfaceIceFraction[columnIndex]);
+                if (columnWaterMass > 0.0) {
+                    world::accumulate(accumulator.weightedSeaIceSolidAngle,
+                                      solidAngle * columns.surfaceIceFraction[columnIndex]);
+                }
                 world::accumulate(accumulator.mantleEnergy, columns.mantleInternalEnergyJoules[columnIndex]);
                 world::accumulate(accumulator.crustEnergy, columns.crustInternalEnergyJoules[columnIndex]);
+                const double cellArea = std::max(cellAreas[columnIndex], 0.0);
+                world::accumulate(accumulator.totalAbsoluteBasalHeatPowerWatts,
+                                  cellArea * std::abs(columns.basalHeatFluxWattsPerSquareMeter[columnIndex]));
+                world::accumulate(accumulator.totalNetSurfaceHeatPowerWatts,
+                                  cellArea * columns.surfaceHeatFluxWattsPerSquareMeter[columnIndex]);
+                accumulator.maximumCrustAgeSeconds =
+                    std::max(accumulator.maximumCrustAgeSeconds, columns.crustAgeSeconds[columnIndex]);
 
                 const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
                 const double mantleTemperature = columns.mantleTemperatureKelvin[columnIndex];

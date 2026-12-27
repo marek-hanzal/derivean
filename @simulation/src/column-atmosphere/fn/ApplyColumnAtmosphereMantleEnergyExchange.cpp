@@ -31,9 +31,14 @@ double transferGlobalMantleThermalEnergy(planetColumns::PlanetColumns& columns, 
                 for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
                     const double share = grid.cellSolidAnglesSteradians[columnIndex] / totalSolidAngle;
                     const double increment = signedEnergyIntoMantleJoules * share;
-                    columns.mantleInternalEnergyJoules[columnIndex] += increment;
+                    const double previousMantleEnergy = columns.mantleInternalEnergyJoules[columnIndex];
+                    double nextMantleEnergy = previousMantleEnergy + increment;
+                    if ((nextMantleEnergy - previousMantleEnergy) > increment) {
+                        nextMantleEnergy = std::nextafter(nextMantleEnergy, previousMantleEnergy);
+                    }
+                    columns.mantleInternalEnergyJoules[columnIndex] = nextMantleEnergy;
                     refreshColumnMantleTemperatureAfterEnergyTransfer(columns, columnIndex);
-                    world::accumulate(transferred, increment);
+                    world::accumulate(transferred, nextMantleEnergy - previousMantleEnergy);
                 }
                 chunkTransferred[chunkIndex] = world::combined(transferred);
             });
@@ -50,10 +55,15 @@ double transferGlobalMantleThermalEnergy(planetColumns::PlanetColumns& columns, 
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum transferred{};
             for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
-                const double take = std::max(0.0, columns.mantleInternalEnergyJoules[columnIndex] * withdrawalFraction);
-                columns.mantleInternalEnergyJoules[columnIndex] -= take;
+                const double previousMantleEnergy = columns.mantleInternalEnergyJoules[columnIndex];
+                const double take = std::max(0.0, previousMantleEnergy * withdrawalFraction);
+                double nextMantleEnergy = previousMantleEnergy - take;
+                if ((previousMantleEnergy - nextMantleEnergy) > take) {
+                    nextMantleEnergy = std::nextafter(nextMantleEnergy, previousMantleEnergy);
+                }
+                columns.mantleInternalEnergyJoules[columnIndex] = nextMantleEnergy;
                 refreshColumnMantleTemperatureAfterEnergyTransfer(columns, columnIndex);
-                world::accumulate(transferred, take);
+                world::accumulate(transferred, previousMantleEnergy - nextMantleEnergy);
             }
             chunkTransferred[chunkIndex] = world::combined(transferred);
         });

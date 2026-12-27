@@ -1,4 +1,4 @@
-// Cohesive surface crust-atmosphere thermal energy exchange helpers (278 lines): owns uniform global, arbitrary
+// Cohesive surface crust-atmosphere thermal energy exchange helpers (283 lines): owns uniform global, arbitrary
 // weighted localized, and exact per-column crust thermal energy transfer with strict positivity and 1T == NT parity.
 #include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
 
@@ -51,9 +51,14 @@ double applyGlobalCrustEnergyDeltas(planetColumns::PlanetColumns& columns, std::
                 const double signedDelta = evaluateSignedDelta(columnIndex);
                 if (signedDelta != 0.0) {
                     const double previousCrustTemperature = columns.crustTemperatureKelvin[columnIndex];
-                    columns.crustInternalEnergyJoules[columnIndex] += signedDelta;
+                    const double previousCrustEnergy = columns.crustInternalEnergyJoules[columnIndex];
+                    double nextCrustEnergy = previousCrustEnergy + signedDelta;
+                    if (std::abs(nextCrustEnergy - previousCrustEnergy) > std::abs(signedDelta)) {
+                        nextCrustEnergy = std::nextafter(nextCrustEnergy, previousCrustEnergy);
+                    }
+                    columns.crustInternalEnergyJoules[columnIndex] = nextCrustEnergy;
                     refreshColumnCrustTemperatureAfterEnergyTransfer(columns, columnIndex, previousCrustTemperature);
-                    world::accumulate(transferred, signedDelta);
+                    world::accumulate(transferred, nextCrustEnergy - previousCrustEnergy);
                 }
             }
             chunkScratch[chunkIndex] = world::combined(transferred);

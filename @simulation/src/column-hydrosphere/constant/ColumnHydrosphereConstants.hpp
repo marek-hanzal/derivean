@@ -96,12 +96,15 @@ inline constexpr double seaIceMinimumLeadConductionThicknessMeters =
 // h_0 = 1.0 m governing open-lead concentration growth dA/dt = (f(0) / h_0) * (A_eq - A) and melt concentration decay.
 inline constexpr double seaIceCoverConsolidationThicknessMeters = 1.0;
 
-// Grounded continental ice-sheet Vialov (1958) / Cuffey & Paterson (2010 Ch. 8 & Table 3.4) Shallow Ice Approximation
-// parameters: basal yield shear stress tau_0 = 100 kPa, cold polar ice Glen flow factor A_Glen(-20 C) = 1.0e-25 Pa^-3/s
-// (n = 3), characteristic continental sheet half-width L_ice = clamp(0.08 * R_planet, 100 km, 800 km) -> ~2-3.5 km
-// equilibrium ice sheets on Earth (Greenland/Antarctica/Laurentide) with conserved eustasy and GIA bedrock loading.
+// Grounded continental ice-sheet Vialov (1958) / Cuffey & Paterson (2010 Table 3.4 Eq. 3.35 & Ch. 8 Eq. 8.3, 8.35)
+// Shallow Ice Approximation parameters: basal yield shear stress tau_0 = 100 kPa, Arrhenius Glen n = 3 reference flow
+// rate A*(263.15 K) = 3.5e-25 Pa^-3/s with cold/warm activation energies 60/115 kJ/mol, characteristic continental
+// sheet half-width L_ice = clamp(0.08 * R_planet, 100 km, 800 km) -> ~2-3.5 km equilibrium domes on Earth.
 inline constexpr double continentalIceBasalYieldShearStressPascals = 100'000.0;
-inline constexpr double continentalIceGlenFlowRatePerPascalCubedSecond = 1.0e-25;
+inline constexpr double continentalIceGlenReferenceTemperatureKelvin = 263.15;
+inline constexpr double continentalIceGlenReferenceFlowRatePerPascalCubedSecond = 3.5e-25;
+inline constexpr double continentalIceGlenColdActivationEnergyJoulesPerMole = 60'000.0;
+inline constexpr double continentalIceGlenWarmActivationEnergyJoulesPerMole = 115'000.0;
 inline constexpr double continentalIceHalfWidthPlanetRadiusFraction = 0.08;
 inline constexpr double continentalIceMinimumHalfWidthMeters = 100'000.0;
 inline constexpr double continentalIceMaximumHalfWidthMeters = 800'000.0;

@@ -1,4 +1,4 @@
-// Cohesive localized surface vapor-phase equilibrium & enthalpy closure (471 lines): owns Dalton H2O evaporation and
+// Cohesive localized surface vapor-phase equilibrium & enthalpy closure (458 lines): owns Dalton H2O evaporation and
 // condensation latent heat localization, local hot-column silicate rock-vapor equilibrium (Hertz-Knudsen area-weighted
 // saturation), and reservoir-partitioned sensible enthalpy closure.
 #include "column-atmosphere/fn/EvolveColumnAtmosphereInternal.hpp"
@@ -24,6 +24,7 @@ namespace {
 struct LocalPhaseClosureContext {
     std::vector<double> condensationWeights;
     std::vector<double> evaporationWeights;
+    double condensationLatentEnergyScaleJoules = 0.0;
     double evaporationLatentEnergyScaleJoules = 0.0;
     bool hasWaterCondensation = false;
     bool hasWaterEvaporation = false;
@@ -32,35 +33,9 @@ struct LocalPhaseClosureContext {
     bool closureHadWaterEvaporation = false;
     std::vector<double> closureCondensationWeights;
     std::vector<double> closureEvaporationWeights;
+    double closureCondensationLatentScaleJoules = 0.0;
     double closureEvaporationLatentScaleJoules = 0.0;
 };
-
-[[nodiscard]] double computeSpeciesPartialPressurePascals(const PlanetAtmosphereState& atmosphere,
-                                                          double speciesMassKilograms,
-                                                          double speciesMolarMassKilogramsPerMole,
-                                                          double surfaceAreaSquareMeters,
-                                                          double gravityMetersPerSecondSquared) noexcept {
-    if (!(speciesMassKilograms > 0.0) || !(speciesMolarMassKilogramsPerMole > 0.0) ||
-        !(surfaceAreaSquareMeters > 0.0)) {
-        return 0.0;
-    }
-    const double totalGasMass = atmosphere.totalAtmosphericGasMassKilograms();
-    if (!(totalGasMass > 0.0)) {
-        return 0.0;
-    }
-    const double totalMoles =
-        (atmosphere.atmosphericWaterVaporMassKilograms / waterMolarMassKilogramsPerMole) +
-        (atmosphere.atmosphericCarbonDioxideMassKilograms / carbonDioxideMolarMassKilogramsPerMole) +
-        (atmosphere.atmosphericNitrogenMassKilograms / nitrogenMolarMassKilogramsPerMole) +
-        (atmosphere.atmosphericOxygenMassKilograms / oxygenMolarMassKilogramsPerMole) +
-        (atmosphere.atmosphericSilicateVaporMassKilograms / silicateVaporMolarMassKilogramsPerMole);
-    if (!(totalMoles > 0.0)) {
-        return 0.0;
-    }
-    const double totalPressurePascals = totalGasMass * (gravityMetersPerSecondSquared / surfaceAreaSquareMeters);
-    const double moleFraction = (speciesMassKilograms / speciesMolarMassKilogramsPerMole) / totalMoles;
-    return totalPressurePascals * moleFraction;
-}
 
 void buildWaterCondensationWeights(const planetColumns::PlanetColumns& columns, double preWaterPartialPressurePascals,
                                    double equilibriumTemperatureKelvin, std::vector<double>& weightsOut) {
@@ -128,6 +103,7 @@ VaporPhaseEquilibriumDelta equilibrateAtmosphericVaporPhases(planetColumns::Plan
     localContext.hasWaterCondensation = false;
     localContext.hasWaterEvaporation = false;
     localContext.hasSilicatePhaseChange = false;
+    localContext.condensationLatentEnergyScaleJoules = 0.0;
     localContext.evaporationLatentEnergyScaleJoules = 0.0;
     localContext.condensationWeights.clear();
     localContext.evaporationWeights.clear();
@@ -160,6 +136,8 @@ VaporPhaseEquilibriumDelta equilibrateAtmosphericVaporPhases(planetColumns::Plan
         const double condensationLatentEnergy =
             delta.condensedWaterMassChangeKilograms *
             computeWaterLatentHeatOfVaporizationJoulesPerKilogram(equilibriumTemperature);
+        localContext.condensationLatentEnergyScaleJoules = condensationLatentEnergy;
+        localContext.closureCondensationLatentScaleJoules += condensationLatentEnergy;
         const double cappedCondensationEnergy =
             std::min(condensationLatentEnergy, atmosphere.volatileAndAtmosphereInternalEnergyJoules * (1.0 - 1.0e-12));
         if (cappedCondensationEnergy > 1.0) {
@@ -235,6 +213,7 @@ VaporPhaseEquilibriumDelta equilibrateAtmosphericVaporPhases(planetColumns::Plan
     double areaWeightedSilicateSaturation = 0.0;
     double hotVaporizingBasaltMass = 0.0;
     std::vector<double> hotVaporizeWeights(cellCount, 0.0);
+    std::vector<double> hotVaporizeMaximumRemovalKilograms(cellCount, 0.0);
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const double surfaceTemperature = columns.surfaceTemperatureKelvin[cellIndex];
         if (surfaceTemperature >= 1200.0) {
@@ -255,6 +234,7 @@ VaporPhaseEquilibriumDelta equilibrateAtmosphericVaporPhases(planetColumns::Plan
                 if (removableBasalt > 0.0) {
                     hotVaporizingBasaltMass += removableBasalt;
                     hotVaporizeWeights[cellIndex] = area * localSaturation;
+                    hotVaporizeMaximumRemovalKilograms[cellIndex] = removableBasalt;
                 }
             }
         }
@@ -325,8 +305,9 @@ VaporPhaseEquilibriumDelta equilibrateAtmosphericVaporPhases(planetColumns::Plan
         const double requestedVaporization =
             std::min(targetSilicateVapor - currentSilicateVapor, hotVaporizingBasaltMass);
         std::vector<double> appliedBasaltDelta;
-        const double signedDelta = transferWeightedCrustBasaltMass(columns, -requestedVaporization, hotVaporizeWeights,
-                                                                   workQueue, &appliedBasaltDelta);
+        const double signedDelta =
+            transferWeightedCrustBasaltMass(columns, -requestedVaporization, hotVaporizeWeights, workQueue,
+                                            &appliedBasaltDelta, hotVaporizeMaximumRemovalKilograms);
         const double actualVaporized = std::max(0.0, -signedDelta);
         atmosphere.atmosphericSilicateVaporMassKilograms += actualVaporized;
         delta.vaporizedSilicateMassKilograms = actualVaporized;
@@ -374,24 +355,30 @@ double closeVolatileEnthalpyWithCrust(planetColumns::PlanetColumns& columns, con
         // crust equilibration (consistent with SolveCoupledSurfacePhaseTemperature) for general 0D thermal/radiative
         // sensible-heat adjustments so thin oceanic crust is never overloaded by planet-wide sensible enthalpy swings.
         double appliedEnergy = 0.0;
-        const bool useCondensationWeights =
-            (localContext.hasWaterCondensation && localContext.condensationWeights.size() == cellCount) ||
-            (localContext.closureHadWaterCondensation && localContext.closureCondensationWeights.size() == cellCount);
-        const bool useEvaporationWeights =
-            (localContext.hasWaterEvaporation && localContext.evaporationWeights.size() == cellCount &&
-             std::abs(desiredEnergyIntoCrust) <= 2.0 * localContext.evaporationLatentEnergyScaleJoules) ||
-            (localContext.closureHadWaterEvaporation && localContext.closureEvaporationWeights.size() == cellCount &&
-             std::abs(desiredEnergyIntoCrust) <= 2.0 * localContext.closureEvaporationLatentScaleJoules);
-        if (useCondensationWeights) {
-            const auto& activeWeights = localContext.hasWaterCondensation ? localContext.condensationWeights
-                                                                          : localContext.closureCondensationWeights;
-            appliedEnergy =
-                transferWeightedCrustThermalEnergy(columns, desiredEnergyIntoCrust, activeWeights, workQueue);
-        } else if (useEvaporationWeights) {
-            const auto& activeWeights = localContext.hasWaterEvaporation ? localContext.evaporationWeights
-                                                                         : localContext.closureEvaporationWeights;
-            appliedEnergy =
-                transferWeightedCrustThermalEnergy(columns, desiredEnergyIntoCrust, activeWeights, workQueue);
+        const bool useCurrentCondensationWeights =
+            localContext.hasWaterCondensation && localContext.condensationWeights.size() == cellCount &&
+            std::abs(desiredEnergyIntoCrust) <= 2.0 * localContext.condensationLatentEnergyScaleJoules;
+        const bool useCurrentEvaporationWeights =
+            localContext.hasWaterEvaporation && localContext.evaporationWeights.size() == cellCount &&
+            std::abs(desiredEnergyIntoCrust) <= 2.0 * localContext.evaporationLatentEnergyScaleJoules;
+        const bool useClosureCondensationWeights =
+            localContext.closureHadWaterCondensation && localContext.closureCondensationWeights.size() == cellCount &&
+            std::abs(desiredEnergyIntoCrust) <= 2.0 * localContext.closureCondensationLatentScaleJoules;
+        const bool useClosureEvaporationWeights =
+            localContext.closureHadWaterEvaporation && localContext.closureEvaporationWeights.size() == cellCount &&
+            std::abs(desiredEnergyIntoCrust) <= 2.0 * localContext.closureEvaporationLatentScaleJoules;
+        if (useCurrentCondensationWeights) {
+            appliedEnergy = transferWeightedCrustThermalEnergy(columns, desiredEnergyIntoCrust,
+                                                               localContext.condensationWeights, workQueue);
+        } else if (useCurrentEvaporationWeights) {
+            appliedEnergy = transferWeightedCrustThermalEnergy(columns, desiredEnergyIntoCrust,
+                                                               localContext.evaporationWeights, workQueue);
+        } else if (useClosureCondensationWeights) {
+            appliedEnergy = transferWeightedCrustThermalEnergy(columns, desiredEnergyIntoCrust,
+                                                               localContext.closureCondensationWeights, workQueue);
+        } else if (useClosureEvaporationWeights) {
+            appliedEnergy = transferWeightedCrustThermalEnergy(columns, desiredEnergyIntoCrust,
+                                                               localContext.closureEvaporationWeights, workQueue);
         }
         if (std::abs(appliedEnergy) <= 1.0e-12 * std::abs(desiredEnergyIntoCrust)) {
             appliedEnergy = transferGlobalCrustThermalEnergy(columns, desiredEnergyIntoCrust, workQueue);

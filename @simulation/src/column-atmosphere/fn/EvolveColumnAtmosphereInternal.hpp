@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "column-atmosphere/schema/AtmosphereOutgassingStepResult.hpp"
 #include "column-atmosphere/schema/ColumnAtmosphereStepSummary.hpp"
 #include "column-atmosphere/schema/GlobalColumnSurfaceSummary.hpp"
@@ -9,6 +10,33 @@
 #include "work-queue/service/WorkQueue.hpp"
 
 namespace derivean::simulation::columnAtmosphere::detail {
+
+[[nodiscard]] inline double computeSpeciesPartialPressurePascals(const PlanetAtmosphereState& atmosphere,
+                                                                 double speciesMassKilograms,
+                                                                 double speciesMolarMassKilogramsPerMole,
+                                                                 double surfaceAreaSquareMeters,
+                                                                 double gravityMetersPerSecondSquared) noexcept {
+    if (!(speciesMassKilograms > 0.0) || !(speciesMolarMassKilogramsPerMole > 0.0) ||
+        !(surfaceAreaSquareMeters > 0.0)) {
+        return 0.0;
+    }
+    const double totalGasMass = atmosphere.totalAtmosphericGasMassKilograms();
+    if (!(totalGasMass > 0.0)) {
+        return 0.0;
+    }
+    const double totalMoles =
+        (atmosphere.atmosphericWaterVaporMassKilograms / waterMolarMassKilogramsPerMole) +
+        (atmosphere.atmosphericCarbonDioxideMassKilograms / carbonDioxideMolarMassKilogramsPerMole) +
+        (atmosphere.atmosphericNitrogenMassKilograms / nitrogenMolarMassKilogramsPerMole) +
+        (atmosphere.atmosphericOxygenMassKilograms / oxygenMolarMassKilogramsPerMole) +
+        (atmosphere.atmosphericSilicateVaporMassKilograms / silicateVaporMolarMassKilogramsPerMole);
+    if (!(totalMoles > 0.0)) {
+        return 0.0;
+    }
+    const double totalPressurePascals = totalGasMass * (gravityMetersPerSecondSquared / surfaceAreaSquareMeters);
+    const double moleFraction = (speciesMassKilograms / speciesMolarMassKilogramsPerMole) / totalMoles;
+    return totalPressurePascals * moleFraction;
+}
 
 [[nodiscard]] AtmosphereOutgassingStepResult applyAtmosphereMagmaOceanAndVolcanicOutgassing(
     planetColumns::PlanetColumns& columns, GlobalColumnSurfaceSummary& workingSurface,

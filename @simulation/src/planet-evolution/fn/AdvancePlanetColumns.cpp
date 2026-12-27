@@ -245,7 +245,7 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         if (executedSubstepCount > 1U || substepCursor < intervalEnd) {
             planetColumns::PlanetColumnBalance substepEndBalance{};
             if (auto substepVerified = planetColumns::verifyPlanetColumnStepFromBalance(
-                    substepStartBalance, result.columns, inputs.workQueue, &substepEndBalance);
+                    substepStartBalance, result.columns, inputs.workQueue, &substepEndBalance, substepDurationSeconds);
                 !substepVerified) {
                 return std::unexpected(std::move(substepVerified.error()));
             }
@@ -255,8 +255,8 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
     result.columns.revision = committedColumns.revision + 1U;
 
     // Enforce exact full-interval constituent mass, bolide KE/momentum partition, and internal energy closure.
-    if (auto verified = planetColumns::verifyPlanetColumnStepFromBalance(committedBalance, result.columns,
-                                                                         inputs.workQueue, &result.balance);
+    if (auto verified = planetColumns::verifyPlanetColumnStepFromBalance(
+            committedBalance, result.columns, inputs.workQueue, &result.balance, interval.durationSeconds.toDouble());
         !verified) {
         return std::unexpected(std::move(verified.error()));
     }

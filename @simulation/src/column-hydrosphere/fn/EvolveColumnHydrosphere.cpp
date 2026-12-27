@@ -1,4 +1,4 @@
-// Cohesive planetary hydrosphere orchestrator (296 lines): boiling/evaporation/precipitation climate forcing, exact
+// Cohesive planetary hydrosphere orchestrator (300 lines): boiling/evaporation/precipitation climate forcing, exact
 // Fill-Spill-Merge basin routing, local Stefan/Hibler sea ice, mass-conserving continental ice sheets with eustatic
 // sea-level coupling and GIA load feedback, and radiative atmosphere refresh.
 #include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
@@ -87,10 +87,10 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
         erosionClimateOut != nullptr
             ? erosionClimateOut
             : ((applyClimateWeatherCycle && durationSeconds > 0.0) ? &localClimateContext : nullptr);
-    const HydrologicClimateForcingResult forcingResult =
-        evaluateHydrologicClimateForcing(columns, unloadedBedrockElevations, midpointElapsedSeconds, durationSeconds,
-                                         applyClimateWeatherCycle, routedColumnWaterMass, subBoilingMask, workQueue,
-                                         activeClimateContext, &cachedSurfaceWindField, stepClimateCache);
+    const HydrologicClimateForcingResult forcingResult = evaluateHydrologicClimateForcing(
+        columns, unloadedBedrockElevations, midpointElapsedSeconds, durationSeconds, applyClimateWeatherCycle,
+        routedColumnWaterMass, subBoilingMask, workQueue, activeClimateContext, &cachedSurfaceWindField,
+        stepClimateCache, unloadedBedrockElevations, applyCoupledWaterLoadIsostasy);
 
     if (cancellation.stop_requested()) {
         return std::unexpected("Column hydrosphere evolution cancelled");
@@ -220,6 +220,10 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
     //    eustatic ocean mass transfer, local fusion latent heat, and GIA bedrock Airy load feedback when active.
     if (applyClimateWeatherCycle && durationSeconds > 0.0 && activeClimateContext != nullptr &&
         activeClimateContext->valid) {
+        // Refresh routing bedrock elevations from post-Step-3 columns so any marine transgression or supraglacial
+        // refreeze in Step 3 is reflected cleanly before Step 5 applies continental-ice draft and GIA deltas.
+        buildBasinRoutingBedrockElevations(columns, unloadedBedrockElevations, applyCoupledWaterLoadIsostasy,
+                                           workQueue);
         thread_local std::vector<double> priorContinentalIceMass;
         priorContinentalIceMass.assign(cellCount, 0.0);
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
