@@ -1,4 +1,4 @@
-// Cohesive single-owner live-overlay compositor (307 lines): footprint overlap, vertical envelope expansion, and
+// Cohesive single-owner live-overlay compositor (309 lines): footprint overlap, vertical envelope expansion, and
 // per-column live magma/water/bolide/seismic overlay application for 3D volumetric terrain.
 #pragma once
 
@@ -204,6 +204,7 @@ inline bool applyVolumetricLiveReliefOverlaysToColumn(const surfaceExplorer::Sur
                     &moltenPlateWeight, &moltenBulkTemperatureKelvin)) {
                 contextInOut.solidBedElevationMeters = elevationMeters;
                 contextInOut.matteAlbedoRgb = sample.matteAlbedoRgb;
+                contextInOut.dryBedAlbedoRgb = sample.matteAlbedoRgb;
                 contextInOut.opticalProperties = sample.opticalProperties;
                 contextInOut.layerStack = sample.layerStack;
                 contextInOut.hasWater = false;
@@ -246,7 +247,7 @@ inline bool applyVolumetricLiveReliefOverlaysToColumn(const surfaceExplorer::Sur
                 .planetaryWaterDepthMeters = contextInOut.waterDepthMeters,
                 .waterSurfaceReferenceElevationMeters = contextInOut.waterSurfaceElevationMeters,
                 .seabedWetnessFraction = contextInOut.seabedWetnessFraction,
-                .dryBedAlbedoRgb = contextInOut.matteAlbedoRgb,
+                .dryBedAlbedoRgb = contextInOut.dryBedAlbedoRgb,
                 .hasWater = contextInOut.hasWater,
                 .hasNearbyWaterSurface = contextInOut.hasWater,
             };
@@ -275,8 +276,8 @@ inline bool applyVolumetricLiveReliefOverlaysToColumn(const surfaceExplorer::Sur
 
     const double previousSolidBedElevationMeters = contextInOut.solidBedElevationMeters;
     const bool hadOpenWaterBeforeLiveEdit = contextInOut.hasWater && !contextInOut.consolidatedSeaIce;
-    glm::vec3 editedAlbedoRgb =
-        (hadOpenWaterBeforeLiveEdit && dryBedAlbedoRgb != nullptr) ? *dryBedAlbedoRgb : contextInOut.matteAlbedoRgb;
+    const glm::vec3& baseDryBedAlbedoRgb = dryBedAlbedoRgb != nullptr ? *dryBedAlbedoRgb : contextInOut.dryBedAlbedoRgb;
+    glm::vec3 editedAlbedoRgb = hadOpenWaterBeforeLiveEdit ? baseDryBedAlbedoRgb : contextInOut.matteAlbedoRgb;
     bool liveSurfaceEdited = false;
 
     if (liveRelief->liveBolideCraters &&
@@ -296,6 +297,7 @@ inline bool applyVolumetricLiveReliefOverlaysToColumn(const surfaceExplorer::Sur
     }
 
     if (liveSurfaceEdited) {
+        contextInOut.dryBedAlbedoRgb = editedAlbedoRgb;
         contextInOut.matteAlbedoRgb = editedAlbedoRgb;
         finalizeLiveEditedVolumetricColumn(contextInOut, previousSolidBedElevationMeters);
         modified = true;

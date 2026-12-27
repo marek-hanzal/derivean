@@ -111,6 +111,8 @@ VolumetricTerrainColumnContext interpolateVolumetricTerrainColumn(const Volumetr
                            corner01.surfaceTemperatureKelvin, corner11.surfaceTemperatureKelvin);
     output.matteAlbedoRgb = stencil.blendColor(corner00.matteAlbedoRgb, corner10.matteAlbedoRgb,
                                                corner01.matteAlbedoRgb, corner11.matteAlbedoRgb);
+    output.dryBedAlbedoRgb = stencil.blendColor(corner00.dryBedAlbedoRgb, corner10.dryBedAlbedoRgb,
+                                                corner01.dryBedAlbedoRgb, corner11.dryBedAlbedoRgb);
     output.layerStack.mineralSubstrateAlbedoRgb = stencil.blendColor(
         corner00.layerStack.mineralSubstrateAlbedoRgb, corner10.layerStack.mineralSubstrateAlbedoRgb,
         corner01.layerStack.mineralSubstrateAlbedoRgb, corner11.layerStack.mineralSubstrateAlbedoRgb);

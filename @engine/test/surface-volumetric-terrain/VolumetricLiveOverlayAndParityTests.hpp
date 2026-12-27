@@ -1,6 +1,6 @@
 // Cohesive volumetric terrain live-overlay cache revision, selective seismic collision invalidation, submerged live
 // edit water-state retention, coastal/water collision parity, landing/flight support, abyssal SWE exclusion, and
-// straddling brick-seam watertightness regression suite (962 lines).
+// straddling brick-seam watertightness regression suite (986 lines).
 #pragma once
 
 #include "seismic-mechanics/fn/TriggerCoseismicFissureAndRockfall.hpp"
@@ -723,7 +723,6 @@ namespace derivean::engine::test::volumetricParity {
     const SurfaceSessionCouplingTarget couplingTarget{
         .relief = &relief,
         .explorer = &explorer,
-        .surfaceCollision = &collision,
     };
     applySeismicOutcomeToSurfaceAndFlow(couplingTarget, nullptr, &seismicSystem, seismicOutcome, testEarthRadiusMeters,
                                         seismicTerrainChanged);
@@ -929,14 +928,39 @@ namespace derivean::engine::test::volumetricParity {
         deepenedShelfColumn.hasWater && deepenedShelfColumn.waterDepthMeters >= volumetricAbyssalExclusionDepthMeters &&
         glm::length(deepenedShelfColumn.matteAlbedoRgb - volumetricDeepOceanAbyssalScatterRgb) < 1.0e-4f;
 
-    if (!submergedCraterValid || !submergedFissureValid || !emergingRimValid || !abyssalDeepeningValid) {
+    // 4. Column-grid parity (used by 3D rendered volumetric bricks): submerged 4 m crater must not double-darken and
+    //    -0.6 m emerging crater rim must retain dry albedo matching sampleVolumetricTerrainColumn.
+    const VolumetricTerrainColumnGrid submergedCraterGrid = sampleVolumetricTerrainColumnGrid(
+        explorer, *shallowOceanPlanet, testEarthRadiusMeters, 0, 0, 4U, &shallowCraterRelief);
+    const VolumetricTerrainColumnGrid shoalRimGrid =
+        sampleVolumetricTerrainColumnGrid(explorer, *shoalPlanet, testEarthRadiusMeters, 8, 0, 4U, &shoalCraterRelief);
+    const std::size_t brickOriginCornerSlot =
+        static_cast<std::size_t>(volumetricBrickApronCells) * submergedCraterGrid.cornerCountPerSide +
+        volumetricBrickApronCells;
+    const VolumetricTerrainColumnContext& gridCraterCenter = submergedCraterGrid.cornerColumns[brickOriginCornerSlot];
+    const VolumetricTerrainColumnContext& gridShoalRim = shoalRimGrid.cornerColumns[brickOriginCornerSlot];
+    const float submergedGridAlbedoError =
+        glm::length(gridCraterCenter.matteAlbedoRgb - craterCenterColumn.matteAlbedoRgb);
+    const float emergingRimGridAlbedoError = glm::length(gridShoalRim.matteAlbedoRgb - shoalRimColumn.matteAlbedoRgb);
+    const glm::vec3 wetCounterfactualRimAlbedo = evaluateLeknerDorfWetRockAlbedoRgb(gridShoalRim.dryBedAlbedoRgb, 1.0);
+    const bool gridAlbedoParityValid =
+        submergedCraterGrid.valid && shoalRimGrid.valid && gridCraterCenter.hasWater &&
+        std::abs(gridCraterCenter.waterDepthMeters - craterCenterColumn.waterDepthMeters) < 1.0e-3 &&
+        submergedGridAlbedoError < 1.0e-3f && !gridShoalRim.hasWater && gridShoalRim.waterDepthMeters == 0.0 &&
+        gridShoalRim.seabedWetnessFraction == 0.0f && emergingRimGridAlbedoError < 1.0e-3f &&
+        glm::length(gridShoalRim.matteAlbedoRgb - wetCounterfactualRimAlbedo) > 0.02f;
+
+    if (!submergedCraterValid || !submergedFissureValid || !emergingRimValid || !abyssalDeepeningValid ||
+        !gridAlbedoParityValid) {
         std::fprintf(stderr,
                      "[FAIL] VolumetricParity: submerged live-edit water preservation failed (crater=%d depth=%.2f "
-                     "fissure=%d depth=%.2f rimDry=%d rimBed=%.2f abyssal=%d deepDepth=%.2f)\n",
+                     "fissure=%d depth=%.2f rimDry=%d rimBed=%.2f abyssal=%d deepDepth=%.2f gridParity=%d "
+                     "submergedErr=%.4f rimErr=%.4f)\n",
                      static_cast<int>(submergedCraterValid), craterCenterColumn.waterDepthMeters,
                      static_cast<int>(submergedFissureValid), fissureCenterColumn.waterDepthMeters,
                      static_cast<int>(emergingRimValid), shoalRimColumn.solidBedElevationMeters,
-                     static_cast<int>(abyssalDeepeningValid), deepenedShelfColumn.waterDepthMeters);
+                     static_cast<int>(abyssalDeepeningValid), deepenedShelfColumn.waterDepthMeters,
+                     static_cast<int>(gridAlbedoParityValid), submergedGridAlbedoError, emergingRimGridAlbedoError);
         return false;
     }
     return true;

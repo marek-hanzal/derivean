@@ -23,6 +23,7 @@ struct VolumetricTerrainColumnContext {
     double macroSlopeMagnitude = 0.0;
     float surfaceTemperatureKelvin = 288.0f;
     glm::vec3 matteAlbedoRgb{0.18f, 0.16f, 0.14f};
+    glm::vec3 dryBedAlbedoRgb{0.18f, 0.16f, 0.14f};
     surfaceExplorer::SurfaceMaterialLayerStack layerStack{};
     surfaceExplorer::SurfaceOpticalProperties opticalProperties{};
     surfaceExplorer::SurfaceProcessPointSample processPoint{};

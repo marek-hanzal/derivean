@@ -86,7 +86,7 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     const auto& ocean = materialSample.oceanSurfaceDecomposition;
     context.hasWater = ocean.hasWater;
     context.waterSurfaceElevationMeters = ocean.hasWater ? ocean.waterSurfaceReferenceElevationMeters : -1.0e6;
-    glm::vec3 dryBedAlbedoRgb = context.matteAlbedoRgb;
+    context.dryBedAlbedoRgb = context.matteAlbedoRgb;
     if (!ocean.hasWater) {
         context.solidBedElevationMeters = sampledElevationMeters;
     } else if (ocean.seaIceBlendWeight >= volumetricConsolidatedSeaIceThreshold) {
@@ -108,10 +108,11 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
                      ocean.waterSurfaceReferenceElevationMeters - ocean.solidBedElevationMeters);
         context.waterDepthMeters = std::max(0.0, trueWaterDepthMeters);
         context.seabedWetnessFraction = std::clamp(ocean.seabedWetnessFraction, 0.0f, 1.0f);
-        dryBedAlbedoRgb = glm::dot(ocean.dryBedAlbedoRgb, ocean.dryBedAlbedoRgb) > 1.0e-12f ? ocean.dryBedAlbedoRgb
-                                                                                            : context.matteAlbedoRgb;
+        context.dryBedAlbedoRgb = glm::dot(ocean.dryBedAlbedoRgb, ocean.dryBedAlbedoRgb) > 1.0e-12f
+                                      ? ocean.dryBedAlbedoRgb
+                                      : context.matteAlbedoRgb;
         const glm::vec3 wettedRockAlbedoRgb = surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(
-            dryBedAlbedoRgb, static_cast<double>(context.seabedWetnessFraction));
+            context.dryBedAlbedoRgb, static_cast<double>(context.seabedWetnessFraction));
         const float abyssalBlendWeight = static_cast<float>(
             simulation::math::evaluateSmoothStep(volumetricAbyssalSeabedBlendStartDepthMeters,
                                                  volumetricOpaqueSeabedMaximumDepthMeters, context.waterDepthMeters));
@@ -210,7 +211,7 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     context.tectonicFoldWarpMeters = structuralOffsets.tectonicFoldWarpMeters;
     if (liveRelief != nullptr) {
         static_cast<void>(detail::applyVolumetricLiveReliefOverlaysToColumn(
-            liveRelief, directionUnit, filterWidthMeters, includeDepositedVoxels, context, &dryBedAlbedoRgb));
+            liveRelief, directionUnit, filterWidthMeters, includeDepositedVoxels, context, &context.dryBedAlbedoRgb));
     }
     return context;
 }

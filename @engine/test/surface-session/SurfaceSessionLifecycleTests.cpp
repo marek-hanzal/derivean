@@ -116,7 +116,6 @@ using namespace derivean::engine::surfaceSession;
         .relief = &relief,
         .explorer = &explorer,
         .hasActiveSurfaceFlow = &hasActiveSurfaceFlow,
-        .surfaceCollision = nullptr,
         .surfaceFlowStore = &flowStore,
         .workQueue = nullptr,
     };

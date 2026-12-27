@@ -2,7 +2,6 @@
 
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
-#include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -15,7 +14,6 @@ struct SurfaceSessionCouplingTarget {
     std::shared_ptr<const surfaceExplorer::SurfaceRelief>* relief = nullptr;
     surfaceExplorer::SurfaceExplorer* explorer = nullptr;
     bool* hasActiveSurfaceFlow = nullptr;
-    surfaceExplorer::SurfacePlayerCollision* surfaceCollision = nullptr;
     surfaceFlowPatch::PersistentSurfaceFlowStore* surfaceFlowStore = nullptr;
     core::WorkQueue* workQueue = nullptr;
 };

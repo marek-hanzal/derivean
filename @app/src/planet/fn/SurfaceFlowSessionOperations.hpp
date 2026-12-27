@@ -50,7 +50,6 @@ inline void applySurfaceExplorerGroundReadings(PlanetSurfaceFrame& surface, doub
         .relief = &surfaceSession.surface.relief,
         .explorer = &surfaceSession.surface.explorer,
         .hasActiveSurfaceFlow = &surfaceSession.surface.hasActiveSurfaceFlow,
-        .surfaceCollision = surfaceSession.surfaceCollision.get(),
         .surfaceFlowStore = surfaceFlow.store.get(),
         .workQueue = surfaceFlow.workQueue.get(),
     };

@@ -61,10 +61,13 @@ struct BrittleFaultZoneSummary {
         return false;
     }
     const double centerValue = values[columnIndex];
+    if (!std::isfinite(centerValue)) {
+        return false;
+    }
     const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[columnIndex];
     for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
         const std::uint32_t neighborIndex = grid.cellNeighborIndices[columnIndex][slot];
-        if (neighborIndex >= values.size()) {
+        if (neighborIndex >= values.size() || !std::isfinite(values[neighborIndex])) {
             continue;
         }
         const double neighborValue = values[neighborIndex];
