@@ -19,7 +19,7 @@ namespace {
 // Intentional simplification: local Airy-Pratt column compensation replaces full 2D flexural plate bending
 // (D * nabla^4 w), which is exact at wavelengths >> flexural wavelength (~200-400 km, i.e. L5 column scale).
 void computeColumnIsostasyInternal(PlanetColumns& columns, core::WorkQueue* workQueue,
-                                   bool preserveFlexuralDeflection) noexcept {
+                                   bool preserveFlexuralDeflection) {
     if (!columns.grid) {
         return;
     }
@@ -179,15 +179,15 @@ void computeColumnIsostasyInternal(PlanetColumns& columns, core::WorkQueue* work
 
 } // namespace
 
-void computeColumnIsostasy(PlanetColumns& columns, core::WorkQueue* workQueue) noexcept {
+void computeColumnIsostasy(PlanetColumns& columns, core::WorkQueue* workQueue) {
     computeColumnIsostasyInternal(columns, workQueue, false);
 }
 
-void refreshColumnIsostasyPreservingFlexure(PlanetColumns& columns, core::WorkQueue* workQueue) noexcept {
+void refreshColumnIsostasyPreservingFlexure(PlanetColumns& columns, core::WorkQueue* workQueue) {
     computeColumnIsostasyInternal(columns, workQueue, true);
 }
 
-void refreshColumnCrustalThicknesses(PlanetColumns& columns, core::WorkQueue* workQueue) noexcept {
+void refreshColumnCrustalThicknesses(PlanetColumns& columns, core::WorkQueue* workQueue) {
     if (!columns.grid) {
         return;
     }

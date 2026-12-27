@@ -61,24 +61,11 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
 
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
-    constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
-    constexpr double waterLoadFactor = waterDensity / planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
 
     // 1. Reconstruct exact unloaded bedrock elevation z_i^0 = elevationMeters[i] + (rho_w / rho_m) * d_i^old,
     //    preserving elastic flexural trench deflections identically.
     thread_local std::vector<double> unloadedBedrockElevations;
-    unloadedBedrockElevations.assign(cellCount, 0.0);
-    double* unloadedBedrockElevationData = unloadedBedrockElevations.data();
-    const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
-                const double area = std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
-                const double currentWaterDepth = columns.waterMassKilograms[columnIndex] / (area * waterDensity);
-                unloadedBedrockElevationData[columnIndex] =
-                    columns.elevationMeters[columnIndex] + waterLoadFactor * currentWaterDepth;
-            }
-        });
+    reconstructUnloadedBedrockElevations(columns, unloadedBedrockElevations, workQueue);
 
     if (cancellation.stop_requested()) {
         return std::unexpected("Column hydrosphere evolution cancelled");

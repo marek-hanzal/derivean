@@ -18,20 +18,20 @@ namespace derivean::simulation::planetColumns {
 
 // Recomputes basalt/felsic thicknesses and exact Airy + Pratt isostatic elevation (zero solid-angle mean), explicitly
 // resetting flexuralDeflectionMeters to 0.0 (use for t = 0 initialization or immediately before evolveColumnFlexure).
-void computeColumnIsostasy(PlanetColumns& columns, core::WorkQueue* workQueue = nullptr) noexcept;
+void computeColumnIsostasy(PlanetColumns& columns, core::WorkQueue* workQueue = nullptr);
 
 // Recomputes basalt/felsic thicknesses and exact Airy + Pratt isostatic equilibrium elevation while preserving active
 // flexuralDeflectionMeters intact on top of the zero-mean unflexed equilibrium surface.
-void refreshColumnIsostasyPreservingFlexure(PlanetColumns& columns, core::WorkQueue* workQueue = nullptr) noexcept;
+void refreshColumnIsostasyPreservingFlexure(PlanetColumns& columns, core::WorkQueue* workQueue = nullptr);
 
 // Recomputes basaltThicknessMeters and felsicThicknessMeters from current crustal masses without disturbing committed
 // elevationMeters or flexuralDeflectionMeters.
-void refreshColumnCrustalThicknesses(PlanetColumns& columns, core::WorkQueue* workQueue = nullptr) noexcept;
+void refreshColumnCrustalThicknesses(PlanetColumns& columns, core::WorkQueue* workQueue = nullptr);
 
 // Refreshes crustal thicknesses and bedrock elevation through an optional caller-supplied hook (e.g. quasi-static
 // asthenospheric relaxation during short substeps), defaulting to flexure-preserving Airy + Pratt isostasy.
 inline void invokeBedrockElevationRefresh(PlanetColumns& columns, core::WorkQueue* workQueue,
-                                          const BedrockElevationRefreshHook* refreshHook = nullptr) noexcept {
+                                          const BedrockElevationRefreshHook* refreshHook = nullptr) {
     if (refreshHook != nullptr && refreshHook->refreshFunction != nullptr) {
         refreshHook->refreshFunction(columns, workQueue, refreshHook->context);
     } else {

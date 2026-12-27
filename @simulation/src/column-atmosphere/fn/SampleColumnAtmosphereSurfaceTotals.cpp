@@ -1,4 +1,4 @@
-// Cohesive deterministic global surface column summary pass (260 lines): accumulates compensated mass, energy,
+// Cohesive deterministic global surface column summary pass (261 lines): accumulates compensated mass, energy,
 // temperature, weathering, and snow-aware bare Bond albedo totals with exact 1T == NT parity.
 #include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
 

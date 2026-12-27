@@ -35,24 +35,12 @@ std::expected<void, std::string> relevelHydrostaticSurfaceBasins(planetColumns::
 
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
-    constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
-    constexpr double waterLoadFactor = waterDensity / planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+    const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
 
     // 1. Reconstruct exact unloaded bedrock elevation preserving active flexuralDeflectionMeters identically.
     thread_local std::vector<double> unloadedBedrockElevations;
-    unloadedBedrockElevations.assign(cellCount, 0.0);
-    double* unloadedBedrockElevationData = unloadedBedrockElevations.data();
-    const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
-    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
-                const double area = std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
-                const double currentWaterDepth = columns.waterMassKilograms[columnIndex] / (area * waterDensity);
-                unloadedBedrockElevationData[columnIndex] =
-                    columns.elevationMeters[columnIndex] + waterLoadFactor * currentWaterDepth;
-            }
-        });
+    reconstructUnloadedBedrockElevations(columns, unloadedBedrockElevations, workQueue);
 
     if (cancellation.stop_requested()) {
         return std::unexpected("Hydrostatic basin re-leveling cancelled");

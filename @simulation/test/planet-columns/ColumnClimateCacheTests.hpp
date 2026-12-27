@@ -1,4 +1,4 @@
-// Cohesive StepClimateTransferCache invalidation verification header (~435 lines): covers pressure/temperature drift
+// Cohesive StepClimateTransferCache invalidation verification header (432 lines): covers pressure/temperature drift
 // across Thermal #1 -> Hydrosphere #1 -> Thermal #2, Snowball sea-ice freeze-over (0 -> 1), condensate fast-path
 // sub-boiling mask expansion (~5% -> ~60%), and orographic elevation / terrestrial vegetation wind-cache invalidation.
 #pragma once

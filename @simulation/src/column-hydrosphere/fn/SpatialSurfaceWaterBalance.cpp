@@ -3,6 +3,7 @@
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
@@ -77,6 +78,32 @@ double sumSpatialSurfaceIceMassKilograms(const planetColumns::PlanetColumns& col
 
 double sumSpatialSurfaceIceMassKilograms(const planetColumns::PlanetColumns& columns, core::WorkQueue* workQueue) {
     return sumPositiveColumnMassParallel(columns.surfaceIceMassKilograms, workQueue);
+}
+
+void reconstructUnloadedBedrockElevations(const planetColumns::PlanetColumns& columns,
+                                          std::vector<double>& unloadedBedrockElevationsOut,
+                                          core::WorkQueue* workQueue) {
+    if (!columns.grid || columns.columnCount() == 0U) {
+        unloadedBedrockElevationsOut.clear();
+        return;
+    }
+    const auto& grid = *columns.grid;
+    const std::uint32_t cellCount = columns.columnCount();
+    constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+    constexpr double waterLoadFactor = waterDensity / planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+
+    unloadedBedrockElevationsOut.assign(cellCount, 0.0);
+    double* unloadedBedrockElevationData = unloadedBedrockElevationsOut.data();
+    const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
+                const double area = std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
+                const double currentWaterDepth = columns.waterMassKilograms[columnIndex] / (area * waterDensity);
+                unloadedBedrockElevationData[columnIndex] =
+                    columns.elevationMeters[columnIndex] + waterLoadFactor * currentWaterDepth;
+            }
+        });
 }
 
 double computeWaterBoilingPointKelvin(double surfacePressurePascals) noexcept {

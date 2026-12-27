@@ -1,4 +1,4 @@
-// Cohesive operator-splitting, flexure-lifecycle, and stale-state regression suite (~845 lines): verifies flexure
+// Cohesive operator-splitting, flexure-lifecycle, and stale-state regression suite (846 lines): verifies flexure
 // preservation across isostasy/erosion/aeolian/resolved-impact steps, Deep-Time pre-surface flexural trench routing and
 // Maxwell viscoelastic stepwise equivalence (+5 Myr vs 5 x +1 Myr), pre-atmosphere hydrostatic basin re-leveling so
 // marine carbonates/reefs never deposit on newly uplifted land, post-Fill-Spill-Merge terrestrial cryosphere masks,

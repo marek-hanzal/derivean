@@ -1,4 +1,4 @@
-// Cohesive top-level coupled substep orchestrator (264 lines): owns exact Stage 1-8 operator splitting, Strang-split
+// Cohesive top-level coupled substep orchestrator (265 lines): owns exact Stage 1-8 operator splitting, Strang-split
 // flexure relaxation, quasi-static asthenospheric bedrock preservation, per-substep and full-interval balance closure.
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 
@@ -215,8 +215,8 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
             planetColumns::computeColumnIsostasy(result.columns, inputs.workQueue);
         }
         const std::span<const double> priorFlexureForSolve =
-            canRelaxFromPriorBedrock ? std::span<const double>(bedrockSnapshot.flexuralDeflectionMeters)
-                                     : std::span<const double>{};
+            activeQuasiStaticBedrock != nullptr ? std::span<const double>(bedrockSnapshot.flexuralDeflectionMeters)
+                                                : std::span<const double>{};
         auto flexure = columnFlexure::evolveColumnFlexure(result.columns, finalFlexureInterval, inputs.cancellation,
                                                           inputs.workQueue, priorFlexureForSolve);
         if (!flexure) {
