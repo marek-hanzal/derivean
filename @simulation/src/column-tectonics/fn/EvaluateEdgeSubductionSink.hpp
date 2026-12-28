@@ -114,9 +114,17 @@ namespace derivean::simulation::columnTectonics::detail {
     // trench fill arriving at continental/arc margins (overriding felsic > 2.5..10 km) offscrapes onto the margin.
     const double baseSubductableVeneerFelsicMass =
         subductedArea * subductingFelsicMeters * felsicDensity * oceanicGuard;
+    const double overridingFelsicMeters = columns.felsicThicknessMeters[overridingCell];
+    const double overridingStratifiedNonMaficMeters =
+        overridingCell < columns.crustalTotalThicknessMeters.size()
+            ? std::max(0.0, columns.crustalTotalThicknessMeters[overridingCell] -
+                                columns.basaltThicknessMeters[overridingCell])
+            : overridingFelsicMeters;
+    const double overridingBackstopThicknessMeters =
+        std::max(overridingFelsicMeters, overridingStratifiedNonMaficMeters);
     const double overridingBackstopWeight = math::evaluateSmoothStep(
         subductableOceanicVeneerThicknessLimitMeters, fullContinentalBackstopOffscrapeFelsicThicknessMeters,
-        columns.felsicThicknessMeters[overridingCell]);
+        overridingBackstopThicknessMeters);
     const double channelSubductionShare = subductingFelsicMeters > 0.0
                                               ? (subductionChannelSedimentCapacityMeters /
                                                  (subductingFelsicMeters + subductionChannelSedimentCapacityMeters))

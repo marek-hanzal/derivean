@@ -54,4 +54,58 @@ void writeExposedSurfaceSummaryForColumn(ColumnStratigraphyState& state, std::si
     exposed.exposedBrittleDamageFraction[columnIndex] = summary.exposedBrittleDamageFraction;
 }
 
+void evaluateAndWriteColumnStratigraphyDerivedForColumn(
+    ColumnStratigraphyState& state, std::size_t columnIndex,
+    const ColumnStratigraphyDerivedOutputBuffers& outputs) noexcept {
+    if (columnIndex >= state.activeUnitCount.size() || outputs.cellAreasSquareMeters == nullptr) {
+        return;
+    }
+    const double referenceTemperatureKelvin =
+        outputs.crustTemperaturesKelvin != nullptr ? outputs.crustTemperaturesKelvin[columnIndex] : 300.0;
+    const auto summary = evaluateColumnStratigraphyDerivedSummary(state, columnIndex, referenceTemperatureKelvin);
+    const double cellArea = std::max(outputs.cellAreasSquareMeters[columnIndex], 1.0);
+    const double basaltMass = summary.maficMassPerAreaKilogramsPerSquareMeter * cellArea;
+    const double felsicMass = summary.felsicMassPerAreaKilogramsPerSquareMeter * cellArea;
+    const double totalSilicate = basaltMass + felsicMass;
+    const double coarseMass =
+        std::min(summary.coarseClasticMassPerAreaKilogramsPerSquareMeter * cellArea, totalSilicate);
+    const double fineMass = std::min(summary.fineClasticMassPerAreaKilogramsPerSquareMeter * cellArea,
+                                     std::max(0.0, totalSilicate - coarseMass));
+    const double carbonateMass = summary.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter * cellArea;
+    outputs.basaltMassKilograms[columnIndex] = basaltMass;
+    outputs.felsicMassKilograms[columnIndex] = felsicMass;
+    outputs.coarseSiliciclasticMassKilograms[columnIndex] = coarseMass;
+    outputs.fineSiliciclasticMassKilograms[columnIndex] = fineMass;
+    outputs.crustCarbonateCarbonDioxideMassKilograms[columnIndex] = carbonateMass;
+    outputs.evaporiteThicknessMeters[columnIndex] =
+        std::clamp(summary.evaporiteReferenceThicknessMeters, 0.0, outputs.maximumEvaporiteThicknessMeters);
+    outputs.surfaceIronMassKilograms[columnIndex] = summary.surfaceIronMassPerAreaKilogramsPerSquareMeter * cellArea;
+    outputs.crustalPoreFluidMassKilograms[columnIndex] = summary.poreFluidMassPerAreaKilogramsPerSquareMeter * cellArea;
+    outputs.sedimentLithificationFraction[columnIndex] = summary.sedimentLithificationFraction;
+    outputs.basaltThicknessMeters[columnIndex] = summary.basaltReferenceThicknessMeters;
+    outputs.felsicThicknessMeters[columnIndex] = summary.felsicReferenceThicknessMeters;
+    outputs.crustalTotalThicknessMeters[columnIndex] = summary.totalThicknessMeters;
+    outputs.crustalTotalMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+        summary.totalMassPerAreaKilogramsPerSquareMeter;
+    outputs.crustalAiryElevationMeters[columnIndex] =
+        summary.totalThicknessMeters -
+        (summary.totalMassPerAreaKilogramsPerSquareMeter / outputs.referenceMantleDensityKilogramsPerCubicMeter);
+    outputs.crustalHydrostaticMomentKilogramsPerMeter[columnIndex] = summary.hydrostaticMomentKilogramsPerMeter;
+    outputs.crustalThermalResistanceSquareMeterKelvinPerWatt[columnIndex] =
+        summary.thermalResistanceSquareMeterKelvinPerWatt;
+    outputs.crustalUpperHalfThermalResistanceSquareMeterKelvinPerWatt[columnIndex] =
+        summary.upperHalfThermalResistanceSquareMeterKelvinPerWatt;
+    if (outputs.soilRegolithMassKilograms != nullptr) {
+        const double maximumSoil = std::max(0.0, totalSilicate - (coarseMass + fineMass));
+        if (outputs.soilRegolithMassKilograms[columnIndex] > maximumSoil) {
+            outputs.soilRegolithMassKilograms[columnIndex] = maximumSoil;
+        }
+    }
+    if (outputs.biogenicCarbonateCarbonDioxideMassKilograms != nullptr &&
+        outputs.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] > carbonateMass) {
+        outputs.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] = carbonateMass;
+    }
+    writeExposedSurfaceSummaryForColumn(state, columnIndex, summary);
+}
+
 } // namespace derivean::simulation::columnStratigraphy

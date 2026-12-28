@@ -129,10 +129,14 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
                                 distributedMass * std::clamp(localArcFelsicMass / totalArcFelsicMass, 0.0, 1.0);
                             const double remainingLocalArc = std::max(0.0, localArcFelsicMass - localDistributed);
                             const double area = std::max(grid.cellAreasSquareMeters[selfCell], 1.0);
+                            const double selfTotalCrust = std::max(columns.basaltThicknessMeters[selfCell] +
+                                                                       columns.felsicThicknessMeters[selfCell],
+                                                                   selfCell < columns.crustalTotalThicknessMeters.size()
+                                                                       ? columns.crustalTotalThicknessMeters[selfCell]
+                                                                       : 0.0);
                             const double selfArcCeilingMeters = workspace.cellSelfArcCeilingMeters[selfCell];
                             const double localCapacity =
-                                std::max(0.0, selfArcCeilingMeters - columns.felsicThicknessMeters[selfCell]) *
-                                felsicDensity * area;
+                                std::max(0.0, selfArcCeilingMeters - selfTotalCrust) * felsicDensity * area;
                             const double remainingLocalCapacity =
                                 std::max(0.0, localCapacity - commitInputs.incomingArcFelsicMassKilograms -
                                                   workspace.cellArcheanTtgMass[selfCell]);

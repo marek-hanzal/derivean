@@ -1,4 +1,4 @@
-// Cohesive single-column tectonic differentiation commit stage (390 lines): applies ridge basalt, decompression melt,
+// Cohesive single-column tectonic differentiation commit stage (408 lines): applies ridge basalt, decompression melt,
 // Archean cratonization, Moho delamination, subduction recycling, arc magmatism, Jordan (1978) H_c + H_keel <= H_L
 // clamping, and surface thermal/overlay synchronization atomically to authoritative ColumnStratigraphy.
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
@@ -256,9 +256,15 @@ CellDifferentiationCommitResult commitCellDifferentiationColumnState(
         columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] = std::max(
             0.0, postRidgeTotalCrustMassPerArea - priorUnrelaxedResidual * (1.0 - commitInputs.freshRidgeFraction));
         columns.cratonicKeelThicknessMeters[selfCell] *= (1.0 - commitInputs.freshRidgeFraction);
+        // Newly erupted oceanic mid-ocean ridge basalt starts with a thin hydrothermal/conductive boundary layer
+        // (6 km; Stein & Stein 1992; Korenaga 2008) even when hot Archean decompression crust is 20-25 km thick,
+        // whereas cool differentiated continental crust retains H_L >= H_crust (smoothstep over [2, 6] km felsic).
+        const double continentalCrustWeight =
+            math::evaluateSmoothStep(2'000.0, 6'000.0, columns.felsicThicknessMeters[selfCell]);
+        const double youngRidgeCrustFloorMeters = continentalCrustWeight * updatedTotalCrustThicknessMeters;
         const double effectiveYoungRidgeLithosphereMeters =
             std::min(planetColumns::maximumLithosphereThicknessMeters,
-                     std::max(youngRidgeLithosphereThicknessMeters, updatedTotalCrustThicknessMeters));
+                     std::max(youngRidgeLithosphereThicknessMeters, youngRidgeCrustFloorMeters));
         columns.lithosphereThicknessMeters[selfCell] =
             std::max(minimumLithosphereMeters,
                      columns.lithosphereThicknessMeters[selfCell] * (1.0 - commitInputs.freshRidgeFraction) +
@@ -321,13 +327,24 @@ CellDifferentiationCommitResult commitCellDifferentiationColumnState(
         const double highDegreeMeltingTemperatureWeight = math::evaluateSmoothStep(
             cratonicKeelFormationMinimumMantleTemperatureKelvin, cratonicKeelFormationFullMantleTemperatureKelvin,
             columns.mantleTemperatureKelvin[selfCell]);
-        const double maximumFeasibleKeelMeters =
-            std::min(maximumCratonicKeelThicknessMeters,
-                     std::max(0.0, columns.lithosphereThicknessMeters[selfCell] - updatedTotalCrustThicknessMeters));
-        columns.cratonicKeelThicknessMeters[selfCell] = std::min(
-            maximumFeasibleKeelMeters, columns.cratonicKeelThicknessMeters[selfCell] +
-                                           cratonicKeelPerFelsicThicknessRatio * highDegreeMeltingTemperatureWeight *
-                                               (archeanTtgFelsicMeters + maturityWeight * otherAddedFelsicMeters));
+        const double maximumTectosphereKeelMeters = std::min(
+            maximumCratonicKeelThicknessMeters,
+            std::max(0.0, planetColumns::maximumLithosphereThicknessMeters - updatedTotalCrustThicknessMeters));
+        const double addedKeelMeters = cratonicKeelPerFelsicThicknessRatio * highDegreeMeltingTemperatureWeight *
+                                       (archeanTtgFelsicMeters + maturityWeight * otherAddedFelsicMeters);
+        if (addedKeelMeters > 0.0) {
+            // High-degree Archean melt extraction leaves a chemically buoyant, dehydrated harzburgite tectosphere
+            // root below the Moho (Jordan 1978; Lee, Luffi & Chin 2011; Bedard 2006) that extends the unified
+            // thermal-chemical lid H_L downward up to H_crust + H_keel <= 250 km instead of being clamped to zero by
+            // the thin pre-keel Archean oceanic thermal lid.
+            const double updatedKeelMeters =
+                std::min(maximumTectosphereKeelMeters, columns.cratonicKeelThicknessMeters[selfCell] + addedKeelMeters);
+            columns.cratonicKeelThicknessMeters[selfCell] = updatedKeelMeters;
+            columns.lithosphereThicknessMeters[selfCell] =
+                std::min(planetColumns::maximumLithosphereThicknessMeters,
+                         std::max(columns.lithosphereThicknessMeters[selfCell],
+                                  updatedTotalCrustThicknessMeters + updatedKeelMeters));
+        }
     }
 
     // Enforce Jordan (1978) sub-Moho keel invariant H_crust + H_keel <= H_L across all differentiation writers.

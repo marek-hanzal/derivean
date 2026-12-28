@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "rheology/fn/MeltMobility.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 
 #include <algorithm>
@@ -212,6 +213,19 @@ struct MantlePhaseProperties {
                                                                    double ironMassFraction = 0.0) noexcept {
     return invertCrustSpecificEnthalpyWithProperties(specificEnthalpyJoulesPerKilogram,
                                                      computeCrustPhaseProperties(felsicMassFraction, ironMassFraction));
+}
+
+// Post-magma-ocean rheological lock-up upper-mantle potential temperature [K] where 3 GPa peridotite drops through
+// the Costa et al. (2009) crystal percolation transition (phi_c - 0.5 * transitionWidth = 0.36, ~1,888 K on Earth),
+// anchoring post-quench core CMB superheat (Labrosse 2015; Nimmo 2015) and primordial mafic crust equilibrium
+// (Herzberg, Condie & Korenaga 2010; Korenaga 2008).
+[[nodiscard]] inline double computePostMagmaOceanMantleLockupTemperatureKelvin() noexcept {
+    const auto& properties = upperMantlePhaseProperties();
+    const double lockupLiquidFraction = std::clamp(thermodynamics::forsteriteEquationOfState.meltPercolationThreshold -
+                                                       0.5 * rheology::defaultRheologicalTransitionWidth,
+                                                   0.0, 1.0);
+    return properties.solidusTemperatureKelvin +
+           lockupLiquidFraction * (properties.liquidusTemperatureKelvin - properties.solidusTemperatureKelvin);
 }
 
 // Planet-scaled whole-mantle adiabatic temperature rise Delta T_ad = T_p * (exp(0.65 * alpha_0 * g * D_m / c_p) - 1)

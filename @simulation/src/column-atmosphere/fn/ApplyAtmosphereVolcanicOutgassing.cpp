@@ -1,4 +1,4 @@
-// Cohesive magma-ocean exsolution, volcanic outgassing, and subduction volatile recycling (401 lines): couples
+// Cohesive magma-ocean exsolution, volcanic outgassing, and subduction volatile recycling (413 lines): couples
 // Dalton magma-ocean crystallization, ridge/arc volcanic degassing, oceanic carbonate recycling, hydrated-slab H2O &
 // sedimentary N2 deep-mantle regassing, metamorphic decarbonation, and surface thermal decarbonation.
 #include "column-atmosphere/fn/EvolveColumnAtmosphereInternal.hpp"
@@ -101,8 +101,20 @@ AtmosphereOutgassingStepResult applyAtmosphereMagmaOceanAndVolcanicOutgassing(
                                               std::max(0.0, volcanicForcing.arcFelsicProducedKilograms);
     if (volcanicMagmaMassKilograms > 0.0 && workingSurface.totalMantleMassKilograms > 0.0) {
         const double meltFractionOfMantle = volcanicMagmaMassKilograms / workingSurface.totalMantleMassKilograms;
+        const double totalCondensedSurfaceWater =
+            atmosphere.condensedSurfaceWaterMassKilograms + workingSurface.totalSpatialSurfaceWaterMassKilograms;
+        const double totalWater = atmosphere.mantleWaterMassKilograms + atmosphere.atmosphericWaterVaporMassKilograms +
+                                  totalCondensedSurfaceWater + workingSurface.totalCrustalPoreFluidMassKilograms;
+        // Retain the inaccessible deep lower-mantle mineral water floor (~20% of bulk H2O, ~110 ppm in bridgmanite /
+        // ferropericlase; Hirschmann 2006, 2018; Bolfan-Casanova 2005) during secular volcanic outgassing while
+        // allowing the upper mantle and 410-660 km transition zone to exchange dynamically with subduction regassing,
+        // maintaining Earth-like ~1 ocean mass (~200 ppm) mantle storage and ~2.7 km surface oceans without either
+        // Archean over-degassing flood or late-Proterozoic subduction desiccation.
+        constexpr double lowerMantleInaccessibleWaterRetentionFraction = 0.20;
+        const double accessibleUpperMantleWater = std::max(
+            0.0, atmosphere.mantleWaterMassKilograms - totalWater * lowerMantleInaccessibleWaterRetentionFraction);
         const double outgassedWater =
-            atmosphere.mantleWaterMassKilograms *
+            accessibleUpperMantleWater *
             (1.0 - std::exp(-meltFractionOfMantle *
                             (volcanicWaterDegassingFraction / (referenceVolcanicMeltFraction + 0.01))));
         const double outgassedCarbonDioxide =

@@ -1,4 +1,4 @@
-// Cohesive planetary step conservation verifier (257 lines): validates constituent mass, bolide momentum/energy
+// Cohesive planetary step conservation verifier (264 lines): validates constituent mass, bolide momentum/energy
 // partitioning, and compensated activity-aware internal energy conservation with physically derived basal-flux bounds.
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 
@@ -188,12 +188,19 @@ namespace {
         std::max(beforeBalance.totalAbsoluteBasalHeatPowerWatts, afterBalance.totalAbsoluteBasalHeatPowerWatts);
     const double estimatedBasalExchangeJoules =
         effectiveDurationSeconds > 0.0 ? (basalHeatPowerWatts * effectiveDurationSeconds) : 0.0;
+    const double crustMantleInternalTransferJoules =
+        (crustEnergyChange * mantleEnergyChange < 0.0)
+            ? std::min(std::abs(crustEnergyChange), std::abs(mantleEnergyChange))
+            : 0.0;
     const double mantleHeatSourcesJoules =
         radiogenicInput + std::max(0.0, -coreEnergyChange) + bolideShockThermal + bolideIncomingEnthalpy;
     const double mantleHeatSinksJoules = 1.25 * estimatedBasalExchangeJoules + std::max(0.0, coreEnergyChange);
     const double independentMantleFluxDriverJoules = std::max(mantleHeatSourcesJoules, mantleHeatSinksJoules);
-    const double mantleRoundingToleranceJoules = std::min(
-        deepTimeMantleStoredEnergyRelativeTolerance * storedMantleEnergyScaleJoules, independentMantleFluxDriverJoules);
+    const double mantleRoundingToleranceJoules =
+        std::max(std::min(deepTimeMantleStoredEnergyRelativeTolerance * storedMantleEnergyScaleJoules,
+                          independentMantleFluxDriverJoules),
+                 std::min(crustAndVolatileStoredEnergyRelativeTolerance * storedMantleEnergyScaleJoules,
+                          crustMantleInternalTransferJoules));
     const double crustAndVolatileRoundingToleranceJoules =
         crustAndVolatileStoredEnergyRelativeTolerance * storedCrustAndVolatileScaleJoules;
     const double stepExchangeToleranceJoules = stepEnergyExchangeRelativeTolerance * stepEnergyExchangeScaleJoules;

@@ -28,6 +28,8 @@ int runColumnErosionCoreTests();
 int runColumnErosionIntegrationTests();
 int runColumnErosionSecularTests();
 int runColumnGeodynamicsAuditTests();
+int runColumnGeodynamicsCalibrationCoreTests();
+int runColumnGeodynamicsCalibrationSecularTests();
 int runColumnHydrosphereCoreTests();
 int runColumnHydrosphereIntegrationTests();
 int runColumnImpactsTests();
@@ -100,6 +102,10 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "columnErosion", .core = runColumnErosionCoreTests, .integration = runColumnErosionIntegrationTests},
     {.name = "columnErosionSecular", .integration = runColumnErosionSecularTests, .explicitOnly = true},
     {.name = "columnGeodynamicsAudit", .core = runColumnGeodynamicsAuditTests},
+    {.name = "columnGeodynamicsCalibration", .core = runColumnGeodynamicsCalibrationCoreTests},
+    {.name = "columnGeodynamicsCalibrationSecular",
+     .integration = runColumnGeodynamicsCalibrationSecularTests,
+     .explicitOnly = true},
     {.name = "columnHydrosphere",
      .core = runColumnHydrosphereCoreTests,
      .integration = runColumnHydrosphereIntegrationTests},

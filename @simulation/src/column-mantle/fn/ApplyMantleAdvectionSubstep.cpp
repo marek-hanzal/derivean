@@ -111,14 +111,67 @@ void applyMantleAdvectionAndOverturningSubstep(planetColumns::PlanetColumns& col
     const double downwellingHardFloorEnthalpy = context.downwellingHardFloorSpecificEnthalpyJoulesPerKilogram;
     const double downwellingSoftFloorEnthalpy = context.downwellingSoftFloorSpecificEnthalpyJoulesPerKilogram;
     const bool hasSuperadiabaticOverturning = (upwellingDeltaEnthalpy > 0.0);
+    const bool hasDownwellingFloor = (downwellingSoftFloorEnthalpy > downwellingHardFloorEnthalpy);
 
     // Strictly local antisymmetric 2-layer edge energy flux (zero global Robin-Hood correction, exact 0.0 J on
     // inactive antipodes):
-    //   F_e = M_adv * (h_upwind - h_mean) - M_mantle * Delta_h_up * s_cold(h_downwind).
-    // At hot poloidal upwellings (div v_m > 0), outflow exports (h_i - h_mean) while lower-channel return supplies
-    // +Delta_h_up, equilibrating open-ocean plumes smoothly at full Delta_T_up (minus lateral eddy diffusion) instead
-    // of choking at 0.20 * Delta_T_up; passive mid-ocean plate divergence (M_mantle == 0) relaxes cleanly to ambient
-    // h_mean without phantom heating.
+    //   - Hot upwind plumes (h_upwind >= h_mean) spread heat down-gradient without cooling below h_mean.
+    //   - Cold upwind convergence (h_upwind < h_mean) and 2-layer superadiabatic overturning both extract enthalpy from
+    //     the downwind converging cell; gating both smoothly by coldDownwellingHeadroom(h_downwind) and bounding
+    //     cumulative per-cell cooling within 0.50 * available headroom above downwellingHardFloorEnthalpy preserves
+    //     exact antisymmetry and zero-sum energy closure while mathematically eliminating localized single-column
+    //     downwelling undercooling runaways across multi-edge converging sinks.
+    const std::uint32_t cellCount = columns.columnCount();
+    if (hasDownwellingFloor) {
+        workspace.cellOverturningCoolingScale.resize(cellCount);
+        planetColumns::dispatchDeterministicChunks(
+            cellCount, context.cellChunkSize, workQueue,
+            [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                    const double currentEnthalpy = workspace.specificEnthalpyJoulesPerKilogram[cellIndex];
+                    const double coldDownwellingHeadroom = math::evaluateSmoothStep(
+                        downwellingHardFloorEnthalpy, downwellingSoftFloorEnthalpy, currentEnthalpy);
+                    if (!(coldDownwellingHeadroom > 0.0)) {
+                        workspace.cellOverturningCoolingScale[cellIndex] = 0.0;
+                        continue;
+                    }
+                    double rawDownwellingCoolingEnergy = 0.0;
+                    const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+                    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                        const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
+                        const double sign = static_cast<double>(grid.cellIncidentEdgeSigns[cellIndex][slot]);
+                        const auto& edge = grid.edges[edgeIndex];
+                        const double signedAdvectionOutflow =
+                            sign * workspace.edgeAdvectionMassExchangeKilograms[edgeIndex];
+                        if (signedAdvectionOutflow < 0.0) {
+                            const std::uint32_t upwindCell =
+                                (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
+                            const double upwindEnthalpy = workspace.specificEnthalpyJoulesPerKilogram[upwindCell];
+                            if (upwindEnthalpy < meanSpecificEnthalpy) {
+                                rawDownwellingCoolingEnergy +=
+                                    (-signedAdvectionOutflow) * (meanSpecificEnthalpy - upwindEnthalpy);
+                            }
+                        }
+                        if (hasSuperadiabaticOverturning) {
+                            const double signedMantleOutflow =
+                                sign * workspace.edgeMantleMassExchangeKilograms[edgeIndex];
+                            if (signedMantleOutflow < 0.0) {
+                                rawDownwellingCoolingEnergy += (-signedMantleOutflow) * upwellingDeltaEnthalpy;
+                            }
+                        }
+                    }
+                    const double gatedCoolingEnergy = rawDownwellingCoolingEnergy * coldDownwellingHeadroom;
+                    const double availableCoolingHeadroomEnergy =
+                        0.50 * std::max(0.0, columns.mantleMassKilograms[cellIndex]) *
+                        std::max(0.0, currentEnthalpy - downwellingHardFloorEnthalpy);
+                    workspace.cellOverturningCoolingScale[cellIndex] =
+                        gatedCoolingEnergy > availableCoolingHeadroomEnergy
+                            ? (availableCoolingHeadroomEnergy / gatedCoolingEnergy)
+                            : 1.0;
+                }
+            });
+    }
+
     planetColumns::dispatchDeterministicChunks(
         edgeCount, context.edgeChunkSize, workQueue,
         [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
@@ -127,9 +180,17 @@ void applyMantleAdvectionAndOverturningSubstep(planetColumns::PlanetColumns& col
                 const double advectionMassExchange = workspace.edgeAdvectionMassExchangeKilograms[edgeIndex];
                 const std::uint32_t advectionUpwindCell =
                     (advectionMassExchange >= 0.0) ? edge.firstCellIndex : edge.secondCellIndex;
-                double energyFlux =
-                    advectionMassExchange *
-                    (workspace.specificEnthalpyJoulesPerKilogram[advectionUpwindCell] - meanSpecificEnthalpy);
+                const double upwindEnthalpy = workspace.specificEnthalpyJoulesPerKilogram[advectionUpwindCell];
+                double energyFlux = advectionMassExchange * (upwindEnthalpy - meanSpecificEnthalpy);
+                if (hasDownwellingFloor && upwindEnthalpy < meanSpecificEnthalpy && advectionMassExchange != 0.0) {
+                    const std::uint32_t advectionDownwindCell =
+                        (advectionMassExchange >= 0.0) ? edge.secondCellIndex : edge.firstCellIndex;
+                    const double coldDownwellingHeadroom =
+                        math::evaluateSmoothStep(downwellingHardFloorEnthalpy, downwellingSoftFloorEnthalpy,
+                                                 workspace.specificEnthalpyJoulesPerKilogram[advectionDownwindCell]);
+                    energyFlux *=
+                        coldDownwellingHeadroom * workspace.cellOverturningCoolingScale[advectionDownwindCell];
+                }
 
                 if (hasSuperadiabaticOverturning) {
                     const double mantleMassExchange = workspace.edgeMantleMassExchangeKilograms[edgeIndex];
@@ -139,7 +200,10 @@ void applyMantleAdvectionAndOverturningSubstep(planetColumns::PlanetColumns& col
                         const double coldDownwellingHeadroom =
                             math::evaluateSmoothStep(downwellingHardFloorEnthalpy, downwellingSoftFloorEnthalpy,
                                                      workspace.specificEnthalpyJoulesPerKilogram[mantleDownwindCell]);
-                        energyFlux -= mantleMassExchange * upwellingDeltaEnthalpy * coldDownwellingHeadroom;
+                        const double coolingScale =
+                            hasDownwellingFloor ? workspace.cellOverturningCoolingScale[mantleDownwindCell] : 1.0;
+                        energyFlux -=
+                            mantleMassExchange * upwellingDeltaEnthalpy * coldDownwellingHeadroom * coolingScale;
                     }
                 }
                 workspace.edgeEnergyFluxJoules[edgeIndex] = energyFlux;

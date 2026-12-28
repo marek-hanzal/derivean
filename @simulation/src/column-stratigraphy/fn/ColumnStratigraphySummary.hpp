@@ -45,6 +45,11 @@ struct ColumnStratigraphyDerivedOutputBuffers {
 void writeExposedSurfaceSummaryForColumn(ColumnStratigraphyState& state, std::size_t columnIndex,
                                          const ColumnStratigraphyDerivedSummary& summary) noexcept;
 
+// Evaluates and writes derived 2D column aggregates and exposed-surface masks for a single column directly without
+// staging a multi-column cache tile (bitwise identical to the chunk-hoisted batch pass).
+void evaluateAndWriteColumnStratigraphyDerivedForColumn(ColumnStratigraphyState& state, std::size_t columnIndex,
+                                                        const ColumnStratigraphyDerivedOutputBuffers& outputs) noexcept;
+
 // Chunk-hoisted batch pass evaluating and writing derived 2D column aggregates and exposed-surface masks for
 // columnIndex in [beginIndex, endIndex) with identical floating-point results to per-column evaluation (1T == NT).
 void evaluateAndWriteColumnStratigraphyDerivedRange(ColumnStratigraphyState& state, std::size_t beginIndex,

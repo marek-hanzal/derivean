@@ -1256,12 +1256,13 @@ void checkHeterogeneousCrustThermalCouplingAndMantleRouting(int& failures) {
                                    "Mantle-dissolved volatile sensible cooling routes strictly to mantle on solid "
                                    "crust without heating crust");
 
-        // Molten planet atmospheric drag heat injection stays 100% in surface/crust with zero deep-mantle leakage.
+        // Molten planet atmospheric drag heat injection stays 100% in surface/crust with zero deep-mantle leakage
+        // (scaled to the post-magma-ocean 25 km primordial mafic crust thermal capacity).
         auto moltenPlanet = *initialized;
         moltenPlanet.atmosphere.minimumObservedMagmaOceanFraction = 0.0;
         const double mantleTemperatureBefore = moltenPlanet.mantleTemperatureKelvin[0U];
         const double crustTemperatureBefore = moltenPlanet.crustTemperatureKelvin[0U];
-        moltenPlanet.atmosphere.volatileAndAtmosphereInternalEnergyJoules += 1.0e26;
+        moltenPlanet.atmosphere.volatileAndAtmosphereInternalEnergyJoules += 3.5e26;
         auto moltenResult = columnAtmosphere::evolveColumnAtmosphere(moltenPlanet, shortInterval, zeroVolcanicForcing,
                                                                      {}, nullptr, false);
         requireSimulationCondition(

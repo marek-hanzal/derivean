@@ -1,3 +1,5 @@
+// Cohesive submerged river-mouth clinoform shelf progradation and terminal-basin conservative overflow routing (273
+// lines; Swenson et al. 2005; Steckler et al. 1999; Patruno et al. 2015).
 #pragma once
 
 #include "column-erosion/constant/ColumnErosionConstants.hpp"
@@ -64,7 +66,13 @@ inline void distributeSinkOverflowAcrossBasin(const planetColumns::PlanetColumns
             if (columns.waterMassKilograms[currentCell] > 0.0) {
                 const double cellWaterDepth = columns.waterMassKilograms[currentCell] / (cellArea * waterDensity);
                 const double cellSeaLevel = columns.elevationMeters[currentCell] + cellWaterDepth;
-                cellCeiling = std::min(cellCeiling, cellSeaLevel);
+                const double waveBaseDepth =
+                    (columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0)
+                        ? coastalWaveBaseDepthMeters
+                        : 0.0;
+                const double shelfTopsetCeiling =
+                    std::max(columns.elevationMeters[currentCell], cellSeaLevel - waveBaseDepth);
+                cellCeiling = std::min(cellCeiling, shelfTopsetCeiling);
             }
             const double cappedScale = computeReceiverElevationCappedDepositionScale(
                 columns, workspace, currentCell, cellArea, remainingInOut.basaltKilograms,
@@ -99,6 +107,13 @@ inline void distributeSinkOverflowAcrossBasin(const planetColumns::PlanetColumns
                   [&](std::uint32_t leftCell, std::uint32_t rightCell) noexcept {
                       const double leftElevation = columns.elevationMeters[leftCell];
                       const double rightElevation = columns.elevationMeters[rightCell];
+                      // Prograding submarine continental-margin shelves fill shallow upper-shelf accommodation space
+                      // seaward up to storm wave base before cascading down into deep abyssal basins (Swenson et al.
+                      // 2005; Steckler et al. 1999; Patruno et al. 2015), whereas dry basins fill lowest depressions.
+                      if (submergedOnly) {
+                          return (leftElevation > rightElevation) ||
+                                 (leftElevation == rightElevation && leftCell < rightCell);
+                      }
                       return (leftElevation < rightElevation) ||
                              (leftElevation == rightElevation && leftCell < rightCell);
                   });
@@ -149,9 +164,17 @@ inline void depositCappedSedimentAtSinkOrRiverMouth(
     }
 
     constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+    const double waveBaseDepthMeters =
+        (columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0)
+            ? coastalWaveBaseDepthMeters
+            : 0.0;
     const double mouthWaterDepth = columns.waterMassKilograms[cellIndex] / (cellArea * waterDensity);
     const double mouthSeaLevel = columns.elevationMeters[cellIndex] + mouthWaterDepth;
-    const double mouthCeiling = std::min(donorCeiling, mouthSeaLevel);
+    // Grade open-ocean prograding submarine river-mouth shelves to storm wave base (-40 m below sea level; Swenson et
+    // al. 2005; Steckler et al. 1999) so wave-reworked sediment progrades offshore into broad passive shelves instead
+    // of stacking above wave base into dry land (retains exact sea-level cap when atmosphere/waves are disabled).
+    const double mouthShelfCeiling = std::max(columns.elevationMeters[cellIndex], mouthSeaLevel - waveBaseDepthMeters);
+    const double mouthCeiling = std::min(donorCeiling, mouthShelfCeiling);
 
     const double mouthUnloadedElevation = workspace.unloadedBedrockElevationMeters[cellIndex];
     const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
@@ -170,17 +193,19 @@ inline void depositCappedSedimentAtSinkOrRiverMouth(
         if (neighborUnloadedElevation > mouthUnloadedElevation + 1.0e-6) {
             continue;
         }
-        const double depthAdvantage =
+        const double depthDropMeters =
             std::max(0.0, mouthUnloadedElevation - neighborUnloadedElevation) / coastalDeltaShelfDepthWeightScaleMeters;
-        const double weight = std::max(grid.cellAreasSquareMeters[neighborIndex], 1.0) * (1.0 + depthAdvantage);
+        // Prefer proximal shallow shelf accommodation over deep abyssal bypass so river-borne mud and sand prograde
+        // continuous continental shelves instead of teleporting into deep subduction trenches (Swenson et al. 2005).
+        const double weight = std::max(grid.cellAreasSquareMeters[neighborIndex], 1.0) / (1.0 + depthDropMeters);
         eligibleNeighbors[eligibleCount] = neighborIndex;
         neighborWeights[eligibleCount] = weight;
         totalWeight += weight;
         ++eligibleCount;
     }
 
-    // 1. Prograding submarine shelf fan split (coarse 25% / fine 55%) onto adjacent deeper wet shelf cells, each capped
-    //    against its own sea-level accommodation space.
+    // 1. Prograding nearshore shelf topset fills first up to storm wave base, with modest suspended-plume dispersion
+    //    (coarse 8% / fine 20%; Paola et al. 1992) onto adjacent shallow wet shelf neighbors.
     if (eligibleCount > 0U && totalWeight > 0.0) {
         const double incomingSilicate = incoming.basaltKilograms + incoming.felsicKilograms;
         const FluvialSedimentPacket initialIncoming = incoming;
@@ -200,8 +225,10 @@ inline void depositCappedSedimentAtSinkOrRiverMouth(
                 std::min(incoming.felsicKilograms, initialIncoming.felsicKilograms * rawSilicateShare);
             const double neighborArea = std::max(grid.cellAreasSquareMeters[neighborIndex], 1.0);
             const double neighborWaterDepth = columns.waterMassKilograms[neighborIndex] / (neighborArea * waterDensity);
-            const double neighborCeiling =
-                std::min(donorCeiling, columns.elevationMeters[neighborIndex] + neighborWaterDepth);
+            const double neighborSeaLevel = columns.elevationMeters[neighborIndex] + neighborWaterDepth;
+            const double neighborShelfCeiling =
+                std::max(columns.elevationMeters[neighborIndex], neighborSeaLevel - waveBaseDepthMeters);
+            const double neighborCeiling = std::min(donorCeiling, neighborShelfCeiling);
             const double shelfScale = computeReceiverElevationCappedDepositionScale(
                 columns, workspace, neighborIndex, neighborArea, rawBasalt, rawFelsic, neighborCeiling, rawCoarse,
                 rawFine,

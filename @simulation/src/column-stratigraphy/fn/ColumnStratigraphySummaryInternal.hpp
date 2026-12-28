@@ -134,22 +134,24 @@ namespace derivean::simulation::columnStratigraphy::detail {
     summary.upperHalfThermalResistanceSquareMeterKelvinPerWatt = upperHalfResistance;
     summary.exposedThicknessMeters = static_cast<float>(unitThicknessMeters[activeCount - 1U]);
     if (mask.totalMass > 0.0) {
+        const double inverseMaskMass = 1.0 / mask.totalMass;
         summary.exposedCrystallineMaficFraction =
-            static_cast<float>(std::clamp(mask.crystallineMafic / mask.totalMass, 0.0, 1.0));
+            static_cast<float>(std::clamp(mask.crystallineMafic * inverseMaskMass, 0.0, 1.0));
         summary.exposedCrystallineFelsicFraction =
-            static_cast<float>(std::clamp(mask.crystallineFelsic / mask.totalMass, 0.0, 1.0));
-        summary.exposedCoarseClasticFraction = static_cast<float>(std::clamp(mask.coarse / mask.totalMass, 0.0, 1.0));
-        summary.exposedFineClasticFraction = static_cast<float>(std::clamp(mask.fine / mask.totalMass, 0.0, 1.0));
-        summary.exposedCarbonateFraction = static_cast<float>(std::clamp(mask.carbonate / mask.totalMass, 0.0, 1.0));
-        summary.exposedEvaporiteFraction = static_cast<float>(std::clamp(mask.evaporite / mask.totalMass, 0.0, 1.0));
+            static_cast<float>(std::clamp(mask.crystallineFelsic * inverseMaskMass, 0.0, 1.0));
+        summary.exposedCoarseClasticFraction = static_cast<float>(std::clamp(mask.coarse * inverseMaskMass, 0.0, 1.0));
+        summary.exposedFineClasticFraction = static_cast<float>(std::clamp(mask.fine * inverseMaskMass, 0.0, 1.0));
+        summary.exposedCarbonateFraction = static_cast<float>(std::clamp(mask.carbonate * inverseMaskMass, 0.0, 1.0));
+        summary.exposedEvaporiteFraction = static_cast<float>(std::clamp(mask.evaporite * inverseMaskMass, 0.0, 1.0));
     }
     if (mask.accumulatedThickness > 0.0) {
+        const double inverseMaskThickness = 1.0 / mask.accumulatedThickness;
         summary.exposedPorosityFraction =
-            static_cast<float>(std::clamp(mask.weightedPorosity / mask.accumulatedThickness, 0.0, 1.0));
+            static_cast<float>(std::clamp(mask.weightedPorosity * inverseMaskThickness, 0.0, 1.0));
         summary.exposedCementationFraction =
-            static_cast<float>(std::clamp(mask.weightedCementation / mask.accumulatedThickness, 0.0, 1.0));
+            static_cast<float>(std::clamp(mask.weightedCementation * inverseMaskThickness, 0.0, 1.0));
         summary.exposedBrittleDamageFraction =
-            static_cast<float>(std::clamp(mask.weightedDamage / mask.accumulatedThickness, 0.0, 1.0));
+            static_cast<float>(std::clamp(mask.weightedDamage * inverseMaskThickness, 0.0, 1.0));
     }
     return summary;
 }

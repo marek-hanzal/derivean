@@ -1,4 +1,4 @@
-// Cohesive PlanetColumns initial-state constructor (261 lines): builds the neutral SCVT VoronoiSphereGrid, initializes
+// Cohesive PlanetColumns initial-state constructor (274 lines): builds the neutral SCVT VoronoiSphereGrid, initializes
 // conserved core/mantle/crust/volatile SoA reservoirs, seeds authoritative ColumnStratigraphy, and evaluates initial
 // GPE.
 #include "planet-columns/fn/PlanetColumnInitialization.hpp"
@@ -7,6 +7,7 @@
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnDecompressionEquilibrium.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/SphericalSeedFields.hpp"
 #include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
@@ -100,10 +101,22 @@ std::expected<AllocatedPlanetColumns, std::string> allocateInitialPlanetColumns(
     columns.parameters.surfaceGravityMetersPerSecondSquared = surfaceGravityMetersPerSecondSquared;
 
     const double mantleDepthMeters = std::max(referenceRadiusMeters - coreRadiusMeters, 0.0);
+    // Anchor core CMB superheat and primordial mafic crust equilibrium to the post-magma-ocean rheological lock-up
+    // potential temperature (Costa et al. 2009; Labrosse 2015; Nimmo 2015; Herzberg, Condie & Korenaga 2010; Korenaga
+    // 2008): eliminates the frozen +1,320 K pre-quench CMB superheat jump and metastable 7 km -> 25 km basalt mismatch
+    // while keeping cool/modern initializations (T_p <= T_lockup) strictly unaltered.
+    const double postQuenchReferenceMantleTemperatureKelvin =
+        std::min(parameters.initialPotentialTemperatureKelvin, computePostMagmaOceanMantleLockupTemperatureKelvin());
     const double initialAdiabaticRiseKelvin = computeMantleAdiabaticTemperatureRiseKelvin(
-        parameters.initialPotentialTemperatureKelvin, surfaceGravityMetersPerSecondSquared, mantleDepthMeters);
-    const double coreTemperatureKelvin = parameters.initialPotentialTemperatureKelvin + initialAdiabaticRiseKelvin +
+        postQuenchReferenceMantleTemperatureKelvin, surfaceGravityMetersPerSecondSquared, mantleDepthMeters);
+    const double coreTemperatureKelvin = postQuenchReferenceMantleTemperatureKelvin + initialAdiabaticRiseKelvin +
                                          initialCoreSuperheatAboveLowerMantleKelvin;
+    const double equilibriumPrimordialBasaltMeters = computeAdiabaticDecompressionMeltMeters(
+        postQuenchReferenceMantleTemperatureKelvin, initialPrimordialRidgeLidThicknessMeters, 0.0, 0.0,
+        surfaceGravityMetersPerSecondSquared);
+    const double primordialBasaltThicknessMeters =
+        std::clamp(equilibriumPrimordialBasaltMeters, initialPrimordialBasaltThicknessMeters,
+                   maximumPrimordialBasaltThicknessMeters);
     columns.core = PlanetCoreReservoir{
         .massKilograms = coreMassKilograms,
         .radiusMeters = coreRadiusMeters,
@@ -201,8 +214,8 @@ std::expected<AllocatedPlanetColumns, std::string> allocateInitialPlanetColumns(
         const double columnSilicateMass = silicateMassKilograms * solidAngleFraction;
         const double columnAreaSquareMeters = baseSurfaceArea * solidAngleFraction;
 
-        const double targetBasaltMass = referenceBasaltDensityKilogramsPerCubicMeter * columnAreaSquareMeters *
-                                        initialPrimordialBasaltThicknessMeters;
+        const double targetBasaltMass =
+            referenceBasaltDensityKilogramsPerCubicMeter * columnAreaSquareMeters * primordialBasaltThicknessMeters;
         const double basaltMass =
             std::min(targetBasaltMass, maximumInitialCrustSilicateMassFraction * columnSilicateMass);
         const double mantleMass = columnSilicateMass - basaltMass;

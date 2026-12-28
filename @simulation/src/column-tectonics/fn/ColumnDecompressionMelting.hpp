@@ -10,17 +10,23 @@
 
 namespace derivean::simulation::columnTectonics {
 
-// Lateral-backstop-confined hydrostatic magmatic felsic ceiling (Stern 2002 Sec. 6; Profeta et al. 2015 Fig. 1;
-// Ryan 1987): transitions smoothly from 20 km felsic (~27 km total crust with 7 km mafic base) for unconfined
-// intra-oceanic island arcs to 36 km felsic (~43 km total crust) for Andean continental-margin arcs backed by mature
-// >= 27 km continental platforms.
-[[nodiscard]] inline double computeConfinedMagmaticFelsicCeilingMeters(
+// Lateral-backstop-confined hydrostatic magmatic total-crust ceiling (Christensen & Mooney 1995; Stern 2002 Sec. 6;
+// Profeta et al. 2015 Fig. 1; Ryan 1987): transitions smoothly from 27 km total crust (~20 km felsic over 7 km mafic)
+// for unconfined intra-oceanic island arcs to 36 km total crust (~27-29 km felsic over 7-9 km mafic lower crust) for
+// mature continental-margin arcs backed by >= 27 km felsic platforms.
+[[nodiscard]] inline double computeConfinedMagmaticTotalCrustCeilingMeters(
     double neighborMeanFelsicThicknessMeters) noexcept {
     const double backingRatio =
         std::clamp(neighborMeanFelsicThicknessMeters / continentalPlatformBaseThicknessMeters, 0.0, 1.0);
     const double smoothBacking = backingRatio * backingRatio * (3.0 - 2.0 * backingRatio);
-    return unconfinedMagmaticFelsicCeilingMeters +
-           smoothBacking * (confinedMagmaticFelsicCeilingMeters - unconfinedMagmaticFelsicCeilingMeters);
+    return unconfinedMagmaticTotalCrustCeilingMeters +
+           smoothBacking * (confinedMagmaticTotalCrustCeilingMeters - unconfinedMagmaticTotalCrustCeilingMeters);
+}
+
+[[nodiscard]] inline double computeConfinedMagmaticFelsicCeilingMeters(
+    double neighborMeanFelsicThicknessMeters) noexcept {
+    return std::max(0.0, computeConfinedMagmaticTotalCrustCeilingMeters(neighborMeanFelsicThicknessMeters) -
+                             equilibriumRidgeBasaltThicknessMeters);
 }
 
 // Monotonic crust-recycling mobility factor in [0, 1] (Ito & Kennedy 1971; Rapp & Watson 1995; Stern 2002):
@@ -39,76 +45,9 @@ namespace derivean::simulation::columnTectonics {
     return intactInteriorCrustRecyclingMobility + (1.0 - intactInteriorCrustRecyclingMobility) * activeWeight;
 }
 
-// Piece-wise continuous lithostatic overburden pressure [Pa] at depth z through mafic crust, felsic crust, and
-// upper mantle (strictly proportional to local planetary gravity).
-[[nodiscard]] inline double computeLithostaticPressurePascals(double depthMeters, double basaltThicknessMeters,
-                                                              double felsicThicknessMeters,
-                                                              double surfaceGravityMetersPerSecondSquared) noexcept {
-    if (!(depthMeters > 0.0) || !(surfaceGravityMetersPerSecondSquared > 0.0)) {
-        return 0.0;
-    }
-    return detail::evaluateLithostaticPressureAndGradient(depthMeters, std::max(0.0, felsicThicknessMeters),
-                                                          std::max(0.0, basaltThicknessMeters),
-                                                          surfaceGravityMetersPerSecondSquared)
-        .first;
-}
-
-[[nodiscard]] inline double computeMaximumDecompressionSearchDepthMeters(
-    double surfaceGravityMetersPerSecondSquared) noexcept {
-    const auto& mantleEquation = thermodynamics::forsteriteEquationOfState;
-    return std::min(1'500'000.0,
-                    decompressionMeltMaximumPressurePascals /
-                        (mantleEquation.referenceDensityKilogramsPerCubicMeter * surfaceGravityMetersPerSecondSquared));
-}
-
-// Local anhydrous peridotite adiabatic decompression melt column thickness [m] (McKenzie & Bickle 1988; White &
-// McKenzie 1995; Katz, Spiegelman & Langmuir 2003; Stolper, Walker, Hager & Hays 1981 3.5 GPa neutral buoyancy).
-[[nodiscard]] inline double computeAdiabaticDecompressionMeltMeters(
-    double mantlePotentialTemperatureKelvin, double effectiveThermalLidMeters, double basaltThicknessMeters,
-    double felsicThicknessMeters, double surfaceGravityMetersPerSecondSquared) noexcept {
-    if (!(mantlePotentialTemperatureKelvin > 0.0) || !(surfaceGravityMetersPerSecondSquared > 0.0) ||
-        !(effectiveThermalLidMeters >= 0.0)) {
-        return 0.0;
-    }
-    const auto& mantleEquation = thermodynamics::forsteriteEquationOfState;
-    const double maximumSearchDepthMeters =
-        computeMaximumDecompressionSearchDepthMeters(surfaceGravityMetersPerSecondSquared);
-    if (!(effectiveThermalLidMeters < maximumSearchDepthMeters)) {
-        return 0.0;
-    }
-    const double adiabatExponentPerMeter =
-        (mantleEquation.thermalExpansionCoefficientPerKelvin * surfaceGravityMetersPerSecondSquared) /
-        mantleEquation.specificHeatCapacityJoulesPerKilogramKelvin;
-    const auto& solidus = mantleEquation.solidus;
-    const double inversePressureScale = 1.0 / solidus.pressureScalePascals;
-    const double clampedFelsic = std::max(0.0, felsicThicknessMeters);
-    const double clampedBasalt = std::max(0.0, basaltThicknessMeters);
-    const double logRatio = std::log(mantlePotentialTemperatureKelvin / solidus.referenceTemperatureKelvin);
-    const double lidPressure =
-        detail::evaluateLithostaticPressureAndGradient(effectiveThermalLidMeters, clampedFelsic, clampedBasalt,
-                                                       surfaceGravityMetersPerSecondSquared)
-            .first;
-    const double lidLogCurve = solidus.exponent * std::log1p(lidPressure * inversePressureScale) -
-                               adiabatExponentPerMeter * effectiveThermalLidMeters;
-    if (!(lidLogCurve < logRatio)) {
-        return 0.0;
-    }
-    const double maximumDepthPressure =
-        detail::evaluateLithostaticPressureAndGradient(maximumSearchDepthMeters, clampedFelsic, clampedBasalt,
-                                                       surfaceGravityMetersPerSecondSquared)
-            .first;
-    const double maximumDepthLogCurve = solidus.exponent * std::log1p(maximumDepthPressure * inversePressureScale) -
-                                        adiabatExponentPerMeter * maximumSearchDepthMeters;
-    const double solidusDepthMeters = detail::solveLogSpaceSolidusCrossingDepthMeters(
-        logRatio, effectiveThermalLidMeters, maximumSearchDepthMeters, lidLogCurve, maximumDepthLogCurve, clampedFelsic,
-        clampedBasalt, surfaceGravityMetersPerSecondSquared, adiabatExponentPerMeter);
-    if (!(solidusDepthMeters > effectiveThermalLidMeters)) {
-        return 0.0;
-    }
-    return detail::integrateDecompressionColumnPairMeters(
-        mantlePotentialTemperatureKelvin, 0.0, effectiveThermalLidMeters, solidusDepthMeters, clampedBasalt,
-        clampedFelsic, surfaceGravityMetersPerSecondSquared, adiabatExponentPerMeter)[0U];
-}
+using planetColumns::computeAdiabaticDecompressionMeltMeters;
+using planetColumns::computeLithostaticPressurePascals;
+using planetColumns::computeMaximumDecompressionSearchDepthMeters;
 
 // Excess adiabatic decompression mafic melt [m] generated by buoyantly upwelling mantle above the passive ambient
 // convective scatter band (T_baseline = T_ambient + 25 K; Dalton, Langmuir & Gale 2014; Farnetani 1997; White &

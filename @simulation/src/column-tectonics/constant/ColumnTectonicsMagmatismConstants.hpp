@@ -2,6 +2,7 @@
 
 #include "chronology/constant/JulianTime.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "thermodynamics/constant/CrustalSilicateEquationsOfState.hpp"
 
 #include <cstdint>
 
@@ -11,9 +12,10 @@ namespace derivean::simulation::columnTectonics {
 // lifted physical Archean oceanic-crust cap (Herzberg, Condie & Korenaga 2010; Korenaga 2008: ~15-25 km at T_m ~ 1800 K
 // while modern ~1600 K mantle yields ~6-7 km), gated strictly on active extensional divergence.
 inline constexpr double equilibriumRidgeBasaltThicknessMeters = planetColumns::initialPrimordialBasaltThicknessMeters;
-inline constexpr double maximumRidgeDecompressionBasaltThicknessMeters = 25'000.0;
+inline constexpr double maximumRidgeDecompressionBasaltThicknessMeters =
+    planetColumns::maximumPrimordialBasaltThicknessMeters;
 inline constexpr double ridgeDecompressionEmplacementTimescaleSeconds = 1.0e6 * chronology::secondsPerJulianYear;
-inline constexpr double youngRidgeLithosphereThicknessMeters = 6'000.0;
+inline constexpr double youngRidgeLithosphereThicknessMeters = planetColumns::initialPrimordialRidgeLidThicknessMeters;
 // Extensional divergence rate velocity scale (2 mm/yr divided by local cell width sqrt(A_i) for exact mesh-resolution
 // invariance across L2..L7) gating passive MORB ridge emplacement so static, converging, or solid-body-rotating plates
 // never spontaneously grow oceanic crust.
@@ -61,18 +63,29 @@ inline constexpr double trenchToArcMinimumDistanceMeters = 100'000.0;
 inline constexpr double trenchToArcPreferredDistanceMeters = 175'000.0;
 inline constexpr double trenchToArcDistanceSpreadMeters = 60'000.0;
 inline constexpr double trenchToArcMaximumDistanceMeters = 300'000.0;
-inline constexpr double unconfinedMagmaticFelsicCeilingMeters = 20'000.0;
-inline constexpr double confinedMagmaticFelsicCeilingMeters = 36'000.0;
+// Total-crust hydrostatic magmatic neutral-buoyancy ceilings (Christensen & Mooney 1995, JGR 100(B6):9761-9788;
+// Stern 2002 Sec. 6; Profeta et al. 2015 Fig. 1; Ryan 1987): transitions smoothly from 25.5 km total crust (~18.5 km
+// felsic over 7 km MORB) for unconfined intra-oceanic arcs to 33.5 km total crust (~26.5 km felsic over 7 km mafic
+// lower crust) for mature continental-margin arcs, preventing 44-46 km continental plateaus (+2.2..+3.2 km ASL).
+inline constexpr double unconfinedMagmaticTotalCrustCeilingMeters = 25'500.0;
+inline constexpr double confinedMagmaticTotalCrustCeilingMeters = 33'500.0;
+inline constexpr double unconfinedMagmaticFelsicCeilingMeters =
+    unconfinedMagmaticTotalCrustCeilingMeters - equilibriumRidgeBasaltThicknessMeters;
+inline constexpr double confinedMagmaticFelsicCeilingMeters =
+    confinedMagmaticTotalCrustCeilingMeters - equilibriumRidgeBasaltThicknessMeters;
 inline constexpr double intactInteriorCrustRecyclingMobility = 0.0;
 inline constexpr double recyclingBoundaryDamageScale = 0.25;
 inline constexpr double deepMohoEclogiteTotalCrustThresholdMeters = 24'000.0;
 inline constexpr double deepMohoEclogiteTotalCrustRampMeters = 10'000.0;
+inline constexpr double mohoEclogiteRecyclingOnsetPressurePascals = 0.90e9;
 
 // Anhydrous peridotite adiabatic decompression melting beneath buoyant mantle upwellings and thinned rifts (White &
 // McKenzie 1995; McKenzie & Bickle 1988; Katz, Spiegelman & Langmuir 2003; Stolper et al. 1981 3.5 GPa neutral
 // buoyancy; Detrick & Crough 1978; Watts 2001).
-inline constexpr double decompressionMeltMaximumPressurePascals = 3.5e9;
-inline constexpr double maximumMantleBasaltMeltFertilityFraction = 0.22;
+inline constexpr double decompressionMeltMaximumPressurePascals =
+    planetColumns::decompressionMeltMaximumPressurePascals;
+inline constexpr double maximumMantleBasaltMeltFertilityFraction =
+    planetColumns::maximumMantleBasaltMeltFertilityFraction;
 inline constexpr double maximumDecompressionMeltExcessThicknessMeters = 35'000.0;
 inline constexpr double decompressionMeltEmplacementTimescaleSeconds = 15.0e6 * chronology::secondsPerJulianYear;
 inline constexpr double decompressionMeltUnderplateFraction = 0.35;
@@ -86,22 +99,25 @@ inline constexpr double decompressionMeltAmbientScatterBandKelvin = 25.0;
 
 // Physical Archean tonalite-trondhjemite-granodiorite (TTG) differentiation by partial melting of thickened hydrated
 // basaltic oceanic plateaus / volcanic roots (Moyen & Martin 2012, Lithos 148:312-336; Rapp & Watson 1995, J. Petrol.
-// 36:891-931; Bedard 2006, GCA 70(5):1188-1214; Dhuime et al. 2012, Science 335:1334-1336): draws mass strictly from
-// thickened basalt (30% TTG felsic + 70% dense garnet-amphibolite/eclogitic restite returning to mantle), localized to
-// buoyant Archean mantle plumes (+25..50 K; Farnetani 1997; Dalton et al. 2014) or deep garnet-amphibolite sagduction
-// roots (0.80-1.15 GPa, Rapp & Watson 1995 8 kbar onset to Moyen & Martin 2012 medium-pressure TTG field).
-inline constexpr double archeanTtgMinimumMantleTemperatureKelvin = 1810.0;
-inline constexpr double archeanTtgTemperatureRampKelvin = 50.0;
-inline constexpr double archeanTtgPlumeExcessThresholdKelvin = 25.0;
-inline constexpr double archeanTtgPlumeExcessRampKelvin = 25.0;
+// 36:891-931; Bedard 2006, GCA 70(5):1188-1214; Dhuime et al. 2012, Science 335:1334-1336; Herzberg, Condie & Korenaga
+// 2010): draws mass strictly from thickened basalt (30% TTG felsic + 70% dense garnet-amphibolite/eclogitic restite
+// returning to mantle), localized to genuinely hot early-Archean mantle plume cores (T_m in [1865, 1910] K and
+// +34..56 K above mean; Farnetani 1997; Dalton et al. 2014) or deep garnet-stable mafic sagduction roots (1.05-1.35
+// GPa, ~36-46 km thickened plateau basalt; Rapp & Watson 1995), so TTG shuts off naturally as the Archean mantle cools
+// below ~1865 K and hands off to Proterozoic/Phanerozoic subduction-arc crust growth while keeping Hadean seafloor
+// mafic.
+inline constexpr double archeanTtgMinimumMantleTemperatureKelvin = 1885.0;
+inline constexpr double archeanTtgTemperatureRampKelvin = 35.0;
+inline constexpr double archeanTtgPlumeExcessThresholdKelvin = 36.0;
+inline constexpr double archeanTtgPlumeExcessRampKelvin = 22.0;
 inline constexpr double archeanTtgMinimumBasaltThicknessMeters = 12'000.0;
 inline constexpr double archeanTtgFullBasaltThicknessMeters = 18'000.0;
-inline constexpr double archeanTtgMinimumMohoPressurePascals = 0.40e9;
-inline constexpr double archeanTtgFullMohoPressurePascals = 0.80e9;
-inline constexpr double archeanTtgDeepRootMinimumPressurePascals = 0.80e9;
-inline constexpr double archeanTtgDeepRootFullPressurePascals = 1.15e9;
-inline constexpr double archeanTtgTargetThicknessMeters = 18'000.0;
-inline constexpr double archeanTtgDifferentiationTimescaleSeconds = 180.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double archeanTtgMinimumMohoPressurePascals = 0.45e9;
+inline constexpr double archeanTtgFullMohoPressurePascals = 0.90e9;
+inline constexpr double archeanTtgDeepRootMinimumPressurePascals = 1.05e9;
+inline constexpr double archeanTtgDeepRootFullPressurePascals = 1.35e9;
+inline constexpr double archeanTtgTargetThicknessMeters = 22'000.0;
+inline constexpr double archeanTtgDifferentiationTimescaleSeconds = 120.0e6 * chronology::secondsPerJulianYear;
 
 // Hydrous/thermal overriding back-arc weakening belt (~150-350 km behind active subduction trenches; Hyndman, Currie &
 // Mazzotti 2005; Currie & Hyndman 2006): propagates softening across continent-continent edges behind trenches so

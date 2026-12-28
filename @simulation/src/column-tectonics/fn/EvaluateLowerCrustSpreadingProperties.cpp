@@ -1,5 +1,5 @@
 // Cohesive Bird (1991) ductile lower-crustal Poiseuille diffusivity, continental confinement, and parabolic CFL rate
-// evaluator using the shared Karato & Wu (1993) / Gleason & Tullis (1995) solid creep law (293 lines).
+// evaluator using the shared Karato & Wu (1993) / Gleason & Tullis (1995) solid creep law (333 lines).
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
@@ -33,7 +33,7 @@ namespace {
                                     lowerCrustContinentalMarginTransitionWidthMeters);
     const double confinementRatio =
         receiverFelsicMeters / (receiverFelsicMeters + lowerCrustContinentalConfinementScaleMeters);
-    const double openShelfConfinement = shelfOnsetRamp * confinementRatio * confinementRatio;
+    const double openShelfConfinement = shelfOnsetRamp * confinementRatio;
     return std::max(openShelfConfinement, trappedBasinConfinementFloor * enclosureWeight);
 }
 
@@ -47,10 +47,9 @@ ColumnLowerCrustSpreadingProperties computeColumnLowerCrustSpreadingProperties(
         return {};
     }
 
-    // 1. Subaerial base-level diffusive denudation (disabled at continentalDenudationDiffusivity == 0.0 because
-    //    climate-coupled fluvial/glacial/coastal erosion is owned by @simulation/src/column-erosion; retained
-    //    structurally so computeColumnLowerCrustSpreadingProperties stays C^1 continuous across P -> 0+ and 0 in
-    //    vacuum).
+    // 1. Subaerial base-level diffusive continental denudation above the ~34 km cratonic shield platform (Culling 1960;
+    //    Ahnert 1970; Flemings & Jordan 1989; Montgomery & Brandon 2002; Christensen & Mooney 1995): C^1 continuous
+    //    across P -> 0+ and strictly 0.0 in vacuum or on platforms <= continentalPlatformTotalCrustBaseMeters.
     double denudationAtmosphereWeight = 0.0;
     if (continentalDenudationDiffusivitySquareMetersPerSecond > 0.0 && columns.parameters.enableAtmosphere &&
         columns.atmosphere.surfacePressurePascals > 0.0) {
@@ -59,23 +58,47 @@ ColumnLowerCrustSpreadingProperties computeColumnLowerCrustSpreadingProperties(
         const double gravityScale = std::max(gravity, 0.0) / 9.81;
         denudationAtmosphereWeight = pressureScale * gravityScale;
     }
-    const double rawDenudationExcess = std::max(0.0, felsicThickness - continentalPlatformBaseThicknessMeters);
+    const auto denudationGeometry = planetColumns::computeColumnLithosphereGeometry(columns, columnIndex);
+    const double cratonShieldPlatformWeight = evaluateSpreadingSmoothStep(
+        denudationGeometry.effectiveSubMohoKeelThicknessMeters / cratonicKeelStiffeningScaleMeters);
+    const double platformCrustBaseMeters =
+        extendedPlatformTotalCrustBaseMeters +
+        cratonShieldPlatformWeight * (continentalPlatformTotalCrustBaseMeters - extendedPlatformTotalCrustBaseMeters);
+    const double totalCrustThicknessForDenudation =
+        columnIndex < columns.crustalTotalThicknessMeters.size()
+            ? std::max(columns.basaltThicknessMeters[columnIndex] + felsicThickness,
+                       columns.crustalTotalThicknessMeters[columnIndex])
+            : (columns.basaltThicknessMeters[columnIndex] + felsicThickness);
+    const double rawDenudationExcess =
+        std::min(felsicThickness, std::max(0.0, totalCrustThicknessForDenudation - platformCrustBaseMeters));
     const double denudationOnsetWeight = evaluateSpreadingSmoothStep(rawDenudationExcess / 200.0);
     const double denudationDiffusivity =
         denudationAtmosphereWeight * continentalDenudationDiffusivitySquareMetersPerSecond * denudationOnsetWeight;
     const double denudationExcess = denudationDiffusivity > 0.0 ? rawDenudationExcess : 0.0;
 
-    // 2. Bird (1991) ductile lower-crustal Poiseuille gravitational collapse when crustal potential exceeds Molnar &
-    //    Lyon-Caen brittle support (rapidly caps hot overthickened 50+ km Himalayan plateaus), with smooth C^1 ramps
-    //    replacing hard 100 m cutoffs and exact 1D Dirichlet radiogenic Moho boundary condition.
+    // 2. Bird (1991) ductile lower-crustal Poiseuille gravitational collapse when layered crustal potential energy
+    //    exceeds Molnar & Lyon-Caen brittle support (rapidly caps hot overthickened 45-55+ km plateaus and spreads
+    //    thermally blanketed margins), with smooth C^1 ramps and exact 1D stratified radiogenic Moho geotherm.
     double lowerCrustExcess = 0.0;
     double lowerCrustDiffusivity = 0.0;
+    constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
     const auto support = planetColumns::computeContinentalBrittleSupport(columns, columnIndex, elapsedSeconds);
-    const double felsicPotential = felsicFactor * felsicThickness * felsicThickness;
-    if (felsicPotential > support.integratedSupportForceNewtonsPerMeter) {
-        const double supportedThickness =
-            felsicFactor > 0.0 ? std::sqrt(support.integratedSupportForceNewtonsPerMeter / felsicFactor) : 0.0;
-        const double candidateLowerCrustExcess = std::max(0.0, felsicThickness - supportedThickness);
+    double crustalPotential = felsicFactor * felsicThickness * felsicThickness;
+    if (columnIndex < columns.crustalHydrostaticMomentKilogramsPerMeter.size() &&
+        columnIndex < columns.crustalTotalMassPerAreaKilogramsPerSquareMeter.size()) {
+        const double totalMassPerArea =
+            std::max(0.0, columns.crustalTotalMassPerAreaKilogramsPerSquareMeter[columnIndex]);
+        const double hydrostaticMoment = std::max(0.0, columns.crustalHydrostaticMomentKilogramsPerMeter[columnIndex]);
+        const double stratifiedPotential =
+            gravity * (hydrostaticMoment - (totalMassPerArea * totalMassPerArea) / (2.0 * mantleDensity));
+        if (stratifiedPotential > crustalPotential) {
+            crustalPotential = stratifiedPotential;
+        }
+    }
+    if (crustalPotential > support.integratedSupportForceNewtonsPerMeter) {
+        const double supportRatio =
+            std::clamp(support.integratedSupportForceNewtonsPerMeter / crustalPotential, 0.0, 1.0);
+        const double candidateLowerCrustExcess = std::max(0.0, felsicThickness * (1.0 - std::sqrt(supportRatio)));
         const double ductileChannel = std::max(0.0, felsicThickness - support.brittleCrustThicknessMeters);
         if (candidateLowerCrustExcess > 0.0 && ductileChannel > 0.0) {
             const auto lithosphereGeometry = planetColumns::computeColumnLithosphereGeometry(columns, columnIndex);
@@ -149,7 +172,7 @@ double computeColumnContinentalEnclosureWeight(const planetColumns::PlanetColumn
         evaluateSpreadingSmoothStep((felsicThickness - lowerCrustContinentalMarginOnsetThicknessMeters) /
                                     lowerCrustContinentalMarginTransitionWidthMeters);
     const double confinementRatio = felsicThickness / (felsicThickness + lowerCrustContinentalConfinementScaleMeters);
-    if (shelfOnsetRamp * confinementRatio * confinementRatio >= trappedBasinConfinementFloor) {
+    if (shelfOnsetRamp * confinementRatio >= trappedBasinConfinementFloor) {
         return 0.0;
     }
     const std::uint8_t neighborCount = columns.grid->cellPolygonVertexCounts[columnIndex];
@@ -195,13 +218,19 @@ double evaluateEdgeRawLowerCrustSpreadingMassKilograms(
         return 0.0;
     }
     const double receiverFelsic = columns.felsicThicknessMeters[receiver];
+    const double receiverStratifiedNonMafic =
+        receiver < columns.crustalTotalThicknessMeters.size()
+            ? std::max(0.0, columns.crustalTotalThicknessMeters[receiver] - columns.basaltThicknessMeters[receiver])
+            : receiverFelsic;
+    const double receiverContinentalThickness = std::max(receiverFelsic, receiverStratifiedNonMafic);
     double enclosureWeight = 0.0;
     if (receiver < cellTrappedBasinEnclosureWeight.size()) {
         enclosureWeight = cellTrappedBasinEnclosureWeight[receiver];
     } else if (compactGeometryForLazyEnclosure != nullptr) {
         enclosureWeight = computeColumnContinentalEnclosureWeight(columns, *compactGeometryForLazyEnclosure, receiver);
     }
-    const double continentalConfinement = computeReceiverContinentalConfinement(receiverFelsic, enclosureWeight);
+    const double continentalConfinement =
+        computeReceiverContinentalConfinement(receiverContinentalThickness, enclosureWeight);
     if (!(continentalConfinement > 0.0)) {
         return 0.0;
     }
@@ -266,9 +295,16 @@ double computeMaximumLowerCrustDiffusionRatePerSecond(const planetColumns::Plane
                     if (!(felsicDrop > 1.0)) {
                         continue;
                     }
+                    const double neighborStratifiedNonMafic =
+                        neighborIndex < columns.crustalTotalThicknessMeters.size()
+                            ? std::max(0.0, columns.crustalTotalThicknessMeters[neighborIndex] -
+                                                columns.basaltThicknessMeters[neighborIndex])
+                            : neighborFelsic;
+                    const double neighborContinentalThickness = std::max(neighborFelsic, neighborStratifiedNonMafic);
                     const double enclosureWeight =
                         computeColumnContinentalEnclosureWeight(columns, compactGeometry, neighborIndex);
-                    const double confinement = computeReceiverContinentalConfinement(neighborFelsic, enclosureWeight);
+                    const double confinement =
+                        computeReceiverContinentalConfinement(neighborContinentalThickness, enclosureWeight);
                     if (!(confinement > 0.0)) {
                         continue;
                     }

@@ -31,8 +31,8 @@ inline constexpr double fluvialHopCoarseComminutionFraction = 0.06;
 inline constexpr double fluvialReferenceSortingSlopeGradient = 0.008;
 inline constexpr double coastalCoarseSortingEnergyFactor = 0.85;
 inline constexpr double glacialCoarseSortingEnergyFactor = 0.45;
-inline constexpr double coastalDeltaCoarseAdjacentShelfSplitFraction = 0.25;
-inline constexpr double coastalDeltaFineAdjacentShelfSplitFraction = 0.55;
+inline constexpr double coastalDeltaCoarseAdjacentShelfSplitFraction = 0.08;
+inline constexpr double coastalDeltaFineAdjacentShelfSplitFraction = 0.20;
 
 // Walderhaug (1996) AAPG Bull. 80:731-745 semigroup exponential burial/thermal diagenesis and smooth amphibolite /
 // magmatic recrystallization reset back to crystalline basement.

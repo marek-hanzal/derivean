@@ -1165,10 +1165,10 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
                 std::max(maximumChannelParityDrift, std::abs(productionDelta - felsicDelta[cellIndex]));
         }
         requireSimulationCondition(failures,
-                                   columnTectonics::continentalDenudationDiffusivitySquareMetersPerSecond == 0.0 &&
+                                   columnTectonics::continentalDenudationDiffusivitySquareMetersPerSecond > 0.0 &&
                                        maximumSpreadMagnitude > 1.0e14,
-                                   "Atmospheric 44 km vs 37 km hot orogen activates Bird lower-crustal spreading "
-                                   "without isotropic denudation double-counting");
+                                   "Atmospheric 44 km vs 37 km hot orogen activates coupled Bird lower-crustal "
+                                   "spreading and subaerial continental base-level denudation");
         requireSimulationNear(
             failures, "Production AdvectCrustalColumns matches SpreadLowerCrust exactly (zero 1-channel bypass)",
             maximumChannelParityDrift, 0.0,

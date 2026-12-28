@@ -77,6 +77,7 @@ PlateRheologyEnvironment computePlateRheologyEnvironment(const planetColumns::Pl
     return PlateRheologyEnvironment{
         .dryYieldStiffeningMultiplier = 1.0 + dryLithosphereYieldStiffeningFactor * (1.0 - planetaryHydrationFraction),
         .meanMantleTemperatureKelvin = referenceMantleTemperature,
+        .planetaryHydrationFraction = planetaryHydrationFraction,
     };
 }
 
@@ -91,6 +92,7 @@ PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(const planetC
         computePlateRheologyEnvironment(columns, adaptiveCellChunkSize, cellChunkCount, workQueue);
     const double referenceMantleTemperature = environment.meanMantleTemperatureKelvin;
     const double dryYieldStiffeningMultiplier = environment.dryYieldStiffeningMultiplier;
+    const double planetaryHydrationFraction = environment.planetaryHydrationFraction;
 
     workspace.columnPlumeThermalPressureSensitivity.resize(cellCount);
     workspace.columnCrustAndLidGravitationalPotentialEnergy.resize(cellCount);
@@ -131,7 +133,7 @@ PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(const planetC
                             columns.surfaceTemperatureKelvin[columnIndex], columns.mantleTemperatureKelvin[columnIndex],
                             columns.surfaceLiquidFraction[columnIndex]);
                     const auto potentialComponents = planetColumns::computeColumnLithosphericGpeComponents(
-                        columns, columnIndex, referenceMantleTemperature, elapsedSeconds);
+                        columns, columnIndex, referenceMantleTemperature, elapsedSeconds, planetaryHydrationFraction);
                     workspace.columnPlumeThermalPressureSensitivity[columnIndex] =
                         potentialComponents.plumeThermalPressureSensitivityNewtonsPerMeterKelvin;
                     workspace.columnCrustAndLidGravitationalPotentialEnergy[columnIndex] =

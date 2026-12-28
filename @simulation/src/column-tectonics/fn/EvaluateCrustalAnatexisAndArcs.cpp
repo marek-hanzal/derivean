@@ -1,5 +1,5 @@
 // Cohesive overriding-plate arc emplacement at physical Syracuse & Abers (2006) geodesic trench-to-arc distance,
-// lower-crustal anatexis, and joint magmatic felsic ceiling evaluation (335 lines).
+// lower-crustal anatexis, and joint magmatic total-crust ceiling evaluation (343 lines).
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
@@ -110,7 +110,7 @@ void routeCellSubductionArcMagma(const planetColumns::PlanetColumns& columns,
     const std::uint32_t selfColumnIndex = static_cast<std::uint32_t>(cellIndex);
     const double planetRadiusMeters = std::max(grid.planetRadiusMeters, 1.0);
     const auto& selfDirection = grid.cellDirections[selfColumnIndex];
-    workspace.cellSelfArcCeilingMeters[cellIndex] = computeConfinedMagmaticFelsicCeilingMeters(
+    workspace.cellSelfArcCeilingMeters[cellIndex] = computeConfinedMagmaticTotalCrustCeilingMeters(
         computeNeighborMeanFelsicMeters(columns, incidentNeighbors, selfColumnIndex));
 
     const double selfBuoyancyHeight = computeLiveLocalBuoyancyHeightMeters(columns, selfColumnIndex);
@@ -226,11 +226,15 @@ void routeCellSubductionArcMagma(const planetColumns::PlanetColumns& columns,
                 }
             }
             const double candidateFelsic = columns.felsicThicknessMeters[candidateCell];
-            const double candidateArcCeilingMeters = computeConfinedMagmaticFelsicCeilingMeters(
+            const double candidateTotalCrust = std::max(columns.basaltThicknessMeters[candidateCell] + candidateFelsic,
+                                                        candidateCell < columns.crustalTotalThicknessMeters.size()
+                                                            ? columns.crustalTotalThicknessMeters[candidateCell]
+                                                            : 0.0);
+            const double candidateArcCeilingMeters = computeConfinedMagmaticTotalCrustCeilingMeters(
                 computeNeighborMeanFelsicMeters(columns, incidentNeighbors, candidateCell));
             const double continentalFocus = 1.0 + 2.0 * (candidateFelsic / (candidateFelsic + 8'000.0));
             const double capacityTaper = std::clamp(
-                (candidateArcCeilingMeters - candidateFelsic) / std::max(candidateArcCeilingMeters, 1.0), 0.0, 1.0);
+                (candidateArcCeilingMeters - candidateTotalCrust) / std::max(candidateArcCeilingMeters, 1.0), 0.0, 1.0);
             const double weight = visitedOverridingWeight[index] * distanceWeight * continentalFocus * capacityTaper;
             if (weight > 0.0) {
                 candidates[candidateCount++] = OverridingArcCandidate{
@@ -314,11 +318,15 @@ void computeIncomingArcLimiters(const planetColumns::PlanetColumns& columns,
                     continue;
                 }
                 const double receiverArea = std::max(grid.cellAreasSquareMeters[receiver], 1.0);
-                const double receiverArcCeilingMeters = computeConfinedMagmaticFelsicCeilingMeters(
+                const double receiverTotalCrust =
+                    std::max(columns.basaltThicknessMeters[receiver] + columns.felsicThicknessMeters[receiver],
+                             receiver < columns.crustalTotalThicknessMeters.size()
+                                 ? columns.crustalTotalThicknessMeters[receiver]
+                                 : 0.0);
+                const double receiverArcCeilingMeters = computeConfinedMagmaticTotalCrustCeilingMeters(
                     computeNeighborMeanFelsicMeters(columns, incidentNeighbors, receiver));
                 const double receiverCapacity =
-                    std::max(0.0, (receiverArcCeilingMeters - columns.felsicThicknessMeters[receiver]) * felsicDensity *
-                                          receiverArea -
+                    std::max(0.0, (receiverArcCeilingMeters - receiverTotalCrust) * felsicDensity * receiverArea -
                                       workspace.cellArcheanTtgMass[receiver]);
                 const double mantleMass = columns.mantleMassKilograms[receiver];
                 const double maximumIncoming = std::min(receiverCapacity, 0.10 * mantleMass);

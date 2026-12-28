@@ -1,4 +1,4 @@
-// Cohesive passive MORB ridge magmatism, buoyant plume decompression melting, and Archean basalt-melting TTG (345
+// Cohesive passive MORB ridge magmatism, buoyant plume decompression melting, and Archean basalt-melting TTG (380
 // lines).
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 
@@ -152,10 +152,18 @@ void evaluateCellRidgeAndDecompressionMagmatism(const planetColumns::PlanetColum
     double postRidgeBasaltThickness = basaltThickness;
     if (parameters.ridgeRateFactor > 0.0 && extensionalDivergenceGate > 0.0 && lithosphereThickness > 1000.0 &&
         solidFraction > 0.10) {
-        const double equilibriumReplenishMeters = (totalCrustThickness < ridgeTargetBasaltThicknessMeters)
-                                                      ? (parameters.ridgeRateFactor * extensionalDivergenceGate *
-                                                         (ridgeTargetBasaltThicknessMeters - totalCrustThickness))
-                                                      : 0.0;
+        // Thin pelagic/turbidite veneers (<= 2.5 km) on diverging oceanic crust do not suppress asthenospheric MORB
+        // replenishment, whereas thick continental crust (>= 18 km felsic) suppresses ridge basalt emplacement smoothly
+        // (White & McKenzie 1989; Huismans & Beaumont 2011).
+        const double continentalLidSuppressionWeight =
+            math::evaluateSmoothStep(subductableOceanicVeneerThicknessLimitMeters, 18'000.0, felsicThickness);
+        const double effectiveRidgeOverburdenMeters =
+            basaltThickness + continentalLidSuppressionWeight * felsicThickness;
+        const double equilibriumReplenishMeters =
+            (effectiveRidgeOverburdenMeters < ridgeTargetBasaltThicknessMeters)
+                ? (parameters.ridgeRateFactor * extensionalDivergenceGate *
+                   (ridgeTargetBasaltThicknessMeters - effectiveRidgeOverburdenMeters))
+                : 0.0;
         // Finite-volume rift-area MORB emplacement: when an oceanic plate actively diverges, upwelling asthenosphere
         // fills the newly opened area fraction with fresh MORB crust of thickness ridgeTargetBasaltThicknessMeters even
         // if older flanking Archean crust is thicker, relaxing thick ancient seafloor smoothly toward modern MORB.
@@ -201,18 +209,42 @@ void evaluateCellRidgeAndDecompressionMagmatism(const planetColumns::PlanetColum
                   mantleTemperature, parameters.ambientReferenceMantleTemperatureKelvin, effectiveThermalLid,
                   basaltThickness, felsicThickness, gravity)
             : 0.0;
-    const double baselineRidgeBasaltMeters = std::max(0.0, equilibriumRidgeBasaltThicknessMeters - felsicThickness);
+    const double ambientSeafloorMeltMeters =
+        (lithosphereThickness > 1000.0)
+            ? computeAdiabaticDecompressionMeltMeters(parameters.ambientReferenceMantleTemperatureKelvin,
+                                                      youngRidgeLithosphereThicknessMeters, 0.0, 0.0, gravity)
+            : equilibriumRidgeBasaltThicknessMeters;
+    const double ambientSeafloorTargetMeters =
+        std::clamp(ambientSeafloorMeltMeters, equilibriumRidgeBasaltThicknessMeters,
+                   maximumRidgeDecompressionBasaltThicknessMeters);
+    const double baselineRidgeBasaltMeters = std::max(0.0, ambientSeafloorTargetMeters - felsicThickness);
+    // Cap total plume-emplaced crust at Stolper et al. (1981) / Ontong Java neutral-buoyancy ceiling (~35 km;
+    // maximumDecompressionMeltExcessThicknessMeters) minus existing felsic overburden so hot Archean plumes over
+    // 25 km seafloor build realistic ~30-35 km oceanic plateaus without stacking 25 km basalt under 24 km cratons.
+    const double maximumPlumeBasaltCeilingMeters =
+        std::max(0.0, maximumDecompressionMeltExcessThicknessMeters - felsicThickness);
     const double decompressionTargetBasaltMeters =
-        decompressionExcessMeters > 0.0 ? (baselineRidgeBasaltMeters + decompressionExcessMeters) : 0.0;
-    // Protect equilibrium Archean oceanic crust (up to ambientRidgeTargetMeters) on positively buoyant ridges and
-    // transform faults (slabLoad == 0) from self-recycling on the same substep, while letting damaged negatively
-    // buoyant subducting trenches (slabLoad > 0) and isolated ridgeRateFactor == 0 controls recycle at
-    // effectiveThreshold (Herzberg, Condie & Korenaga 2010; Korenaga 2008; Cloos 1993).
+        decompressionExcessMeters > 0.0
+            ? std::min(maximumPlumeBasaltCeilingMeters, baselineRidgeBasaltMeters + decompressionExcessMeters)
+            : 0.0;
+    // Protect equilibrium Archean oceanic crust (up to ambientRidgeTargetMeters) on positively buoyant ridges,
+    // transform faults, and sub-eclogitic seafloor from self-recycling on the same substep, while smoothly releasing
+    // protection across the Moho garnet-granulite/eclogite pressure ramp [0.90, 1.80] GPa on damaged negatively buoyant
+    // trenches (Herzberg, Condie & Korenaga 2010; Korenaga 2008; Hacker, Abers & Peacock 2003; Ito & Kennedy 1971).
+    const double silicateMohoPressurePascals =
+        computeLithostaticPressurePascals(totalCrustThickness, basaltThickness, felsicThickness, gravity);
+    const double stratifiedMohoPressurePascals =
+        cellIndex < columns.crustalTotalMassPerAreaKilogramsPerSquareMeter.size()
+            ? (std::max(0.0, columns.crustalTotalMassPerAreaKilogramsPerSquareMeter[cellIndex]) * gravity)
+            : 0.0;
+    const double mohoPressurePascals = std::max(silicateMohoPressurePascals, stratifiedMohoPressurePascals);
     const double damageRatio = std::clamp(columns.brittleDamage[cellIndex] / recyclingBoundaryDamageScale, 0.0, 1.0);
     const double boundaryDamageWeight = damageRatio * damageRatio * (3.0 - 2.0 * damageRatio);
     const double slabLoad = columns.slabPullLoadKilogramsPerSquareMeter[cellIndex];
     const double slabLoadCoupling = slabLoad > 0.0 ? (slabLoad / (slabLoad + 5.0e5)) : 0.0;
-    const double activeSubductionWeight = slabLoadCoupling * boundaryDamageWeight;
+    const double mohoEclogiteWeight = math::evaluateSmoothStep(
+        mohoEclogiteRecyclingOnsetPressurePascals, eclogiteDelaminationPressureThresholdPascals, mohoPressurePascals);
+    const double activeSubductionWeight = slabLoadCoupling * boundaryDamageWeight * mohoEclogiteWeight;
     const double equilibriumOceanProtectionMeters =
         (parameters.ridgeRateFactor > 0.0) ? ((1.0 - activeSubductionWeight) * ambientRidgeTargetMeters) : 0.0;
     const double effectiveRecyclingThreshold =
@@ -220,8 +252,6 @@ void evaluateCellRidgeAndDecompressionMagmatism(const planetColumns::PlanetColum
     const bool needsBasaltSubduction =
         (parameters.subductionRateFactor > 0.0) && (basaltThickness > effectiveRecyclingThreshold);
 
-    const double mohoPressurePascals =
-        computeLithostaticPressurePascals(totalCrustThickness, basaltThickness, felsicThickness, gravity);
     const double subMohoLidMeters = std::max(0.0, lithosphereThickness - totalCrustThickness);
     const bool needsEclogiteDelamination = (parameters.subductionRateFactor > 0.0) &&
                                            (mohoPressurePascals > eclogiteDelaminationPressureThresholdPascals) &&
@@ -294,14 +324,17 @@ void evaluateCellArcheanCratonNucleation(const planetColumns::PlanetColumns& col
                                           parameters.surfaceGravityMetersPerSecondSquared);
     const double mohoPressureGate = math::evaluateSmoothStep(archeanTtgMinimumMohoPressurePascals,
                                                              archeanTtgFullMohoPressurePascals, mohoPressurePascals);
-    // Localize Archean TTG strictly to hot buoyant mantle-plume oceanic plateaus (T_m > T_mean + 25 K) or deep
-    // garnet-bearing tectonic/sagduction roots (P_Moho > 0.80 GPa; Moyen & Martin 2012; Rapp & Watson 1995; Bedard
-    // 2006) so ambient Archean seafloor remains mafic basalt rather than painting the entire ocean into continent.
+    // Localize Archean TTG strictly to hot buoyant mantle-plume oceanic plateaus (T_m > T_mean + 34 K) or deep
+    // garnet-stable thickened mafic sagduction roots (P_basalt > 1.05 GPa; Moyen & Martin 2012; Rapp & Watson 1995;
+    // Bedard 2006) so ambient 25 km Archean seafloor and thin spread felsic margins remain mafic rather than triggering
+    // ocean-wide stagnant-lid TTG conversion.
     const double plumeUpwellingGate = math::evaluateSmoothStep01(
         ((mantleTemperature - parameters.meanMantleTemperatureKelvin) - archeanTtgPlumeExcessThresholdKelvin) /
         archeanTtgPlumeExcessRampKelvin);
+    const double maficPlateauPressurePascals = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter *
+                                               parameters.surfaceGravityMetersPerSecondSquared * basaltThickness;
     const double deepSagductionRootGate = math::evaluateSmoothStep(
-        archeanTtgDeepRootMinimumPressurePascals, archeanTtgDeepRootFullPressurePascals, mohoPressurePascals);
+        archeanTtgDeepRootMinimumPressurePascals, archeanTtgDeepRootFullPressurePascals, maficPlateauPressurePascals);
     const double localizationGate = std::max(plumeUpwellingGate, deepSagductionRootGate);
     const double combinedGate = archeanTemperatureGate * basaltThicknessGate * mohoPressureGate *
                                 parameters.planetaryHydrationFraction * localizationGate;

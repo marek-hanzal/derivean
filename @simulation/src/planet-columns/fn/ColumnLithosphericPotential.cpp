@@ -74,7 +74,8 @@ struct ConductiveLidBalance {
 ColumnLithosphericGpeComponents computeColumnLithosphericGpeComponents(const PlanetColumns& columns,
                                                                        std::uint32_t columnIndex,
                                                                        double referenceMantleTemperatureKelvin,
-                                                                       double elapsedSeconds) noexcept {
+                                                                       double elapsedSeconds,
+                                                                       double planetaryHydrationFraction) noexcept {
     constexpr double mantleDensity = referenceMantleDensityKilogramsPerCubicMeter;
     constexpr double thermalExpansionCoefficient = mantleThermalExpansionCoefficientPerKelvin;
     const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
@@ -99,10 +100,11 @@ ColumnLithosphericGpeComponents computeColumnLithosphericGpeComponents(const Pla
         plumeThermalPressureSensitivity * (mantleTemperature - referenceMantleTemperatureKelvin);
     const double crustAndLidPotential = computeColumnCrustalAndLidPotentialNewtonsPerMeter(
         columns, lidBalance, totalCrustMassPerArea, hydrostaticMoment);
-    const double supportForce = felsicThickness > 1.0
-                                    ? computeContinentalLithosphereSupportForThicknesses(
-                                          columns, columnIndex, basaltThickness, felsicThickness, elapsedSeconds)
-                                    : 0.0;
+    const double supportForce =
+        felsicThickness > 1.0
+            ? computeContinentalLithosphereSupportForThicknesses(columns, columnIndex, basaltThickness, felsicThickness,
+                                                                 elapsedSeconds, planetaryHydrationFraction)
+            : 0.0;
     return ColumnLithosphericGpeComponents{
         .plumeGpeNewtonsPerMeter = plumeLithospherePotential,
         .plumeThermalPressureSensitivityNewtonsPerMeterKelvin = plumeThermalPressureSensitivity,
@@ -112,10 +114,10 @@ ColumnLithosphericGpeComponents computeColumnLithosphericGpeComponents(const Pla
 }
 
 double computeColumnLithosphericGpeNewtonsPerMeter(const PlanetColumns& columns, std::uint32_t columnIndex,
-                                                   double referenceMantleTemperatureKelvin,
-                                                   double elapsedSeconds) noexcept {
-    const auto components =
-        computeColumnLithosphericGpeComponents(columns, columnIndex, referenceMantleTemperatureKelvin, elapsedSeconds);
+                                                   double referenceMantleTemperatureKelvin, double elapsedSeconds,
+                                                   double planetaryHydrationFraction) noexcept {
+    const auto components = computeColumnLithosphericGpeComponents(
+        columns, columnIndex, referenceMantleTemperatureKelvin, elapsedSeconds, planetaryHydrationFraction);
     return components.plumeGpeNewtonsPerMeter + components.crustAndLidGpeNewtonsPerMeter;
 }
 

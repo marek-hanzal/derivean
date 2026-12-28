@@ -1,5 +1,5 @@
 // Cohesive convergent subduction recycling, Katz et al. (2003) hydrous sub-arc wedge melting, and gravity-scaled
-// Kay & Kay (1993) / Bird (1979) / Jull & Kelemen (2001) dense sub-Moho eclogite root delamination evaluator (318
+// Kay & Kay (1993) / Bird (1979) / Jull & Kelemen (2001) dense sub-Moho eclogite root delamination evaluator (331
 // lines).
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 
@@ -220,8 +220,13 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
     double delaminatedBasaltMass = 0.0;
     if (delta.needsEclogiteDelamination) {
         const double gravity = parameters.surfaceGravityMetersPerSecondSquared;
-        const double mohoPressurePascals =
+        const double silicateMohoPressurePascals =
             computeLithostaticPressurePascals(totalCrustThickness, basaltThickness, felsicThickness, gravity);
+        const double stratifiedMohoPressurePascals =
+            cellIndex < columns.crustalTotalMassPerAreaKilogramsPerSquareMeter.size()
+                ? (std::max(0.0, columns.crustalTotalMassPerAreaKilogramsPerSquareMeter[cellIndex]) * gravity)
+                : 0.0;
+        const double mohoPressurePascals = std::max(silicateMohoPressurePascals, stratifiedMohoPressurePascals);
         const double pressureOverdrive = math::evaluateSmoothStep(eclogiteDelaminationPressureThresholdPascals,
                                                                   eclogiteDelaminationPressureThresholdPascals +
                                                                       eclogiteDelaminationPressureRampPascals,
@@ -231,9 +236,14 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
         const double excessLidMeters = std::max(0.0, subMohoLidMeters - minimumDelaminatedSubMohoLidMeters);
         const auto lithosphereGeometry = planetColumns::computeColumnLithosphereGeometryForCrustThickness(
             columns, static_cast<std::uint32_t>(cellIndex), totalCrustThickness);
+        const double crustalThermalResistance =
+            cellIndex < columns.crustalThermalResistanceSquareMeterKelvinPerWatt.size()
+                ? columns.crustalThermalResistanceSquareMeterKelvinPerWatt[cellIndex]
+                : 0.0;
         const double mohoTemperatureKelvin = planetColumns::computeColumnMohoTemperatureKelvin(
             columns.surfaceTemperatureKelvin[cellIndex], columns.mantleTemperatureKelvin[cellIndex], felsicThickness,
-            totalCrustThickness, lithosphereGeometry.thermalLithosphereThicknessMeters, parameters.elapsedSeconds);
+            totalCrustThickness, lithosphereGeometry.thermalLithosphereThicknessMeters, parameters.elapsedSeconds,
+            crustalThermalResistance, basaltThickness);
         // Jull & Kelemen (2001, JGR 106(B4):6423-6446): Rayleigh-Taylor lower-crustal/sub-Moho convective instability
         // requires both eclogitization pressure (>= 1.80 GPa) and ductile Moho temperatures above the cold cratonic
         // shield floor (> 673-773 K), preserving exact Bernoulli semigroup invariance across substeps.

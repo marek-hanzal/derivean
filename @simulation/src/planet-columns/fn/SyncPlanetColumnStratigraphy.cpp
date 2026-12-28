@@ -55,8 +55,7 @@ void refreshColumnDerivedAggregatesFromStratigraphy(PlanetColumns& columns, std:
         return;
     }
     const auto outputs = buildDerivedOutputBuffers(columns, columns.grid->totalCellCount);
-    columnStratigraphy::evaluateAndWriteColumnStratigraphyDerivedRange(columns.stratigraphy, columnIndex,
-                                                                       columnIndex + 1U, outputs);
+    columnStratigraphy::evaluateAndWriteColumnStratigraphyDerivedForColumn(columns.stratigraphy, columnIndex, outputs);
 }
 
 void refreshAllDerivedColumnAggregatesFromStratigraphy(PlanetColumns& columns, core::WorkQueue* workQueue) {

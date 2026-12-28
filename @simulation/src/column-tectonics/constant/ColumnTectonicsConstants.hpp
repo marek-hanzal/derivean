@@ -50,6 +50,14 @@ inline constexpr double minimumOverridingLidThicknessForSuctionMeters = 15'000.0
 inline constexpr double matureOverridingLidThicknessForSuctionMeters = 45'000.0;
 inline constexpr double eclogitizationMaturityLithosphereScaleMeters = 18'000.0;
 inline constexpr double eclogitizationMaturityTransitionWidthMeters = 10'000.0;
+// Smooth P-T gabbro -> garnet-granulite -> dense eclogite stability window (Hacker, Abers & Peacock 2003, JGR
+// 108(B1):2029, DOI 10.1029/2001JB001127; Ito & Kennedy 1971; Cloos 1993): replaces the discontinuous min(h_b, 7 km)
+// truncation with depth-integrated lithostatic + mature-slab-descent pressure across [1.30, 1.85] GPa.
+inline constexpr double eclogiteTransitionOnsetPressurePascals = 1.30e9;
+inline constexpr double eclogiteTransitionFullPressurePascals =
+    thermodynamics::basaltEquationOfState.metamorphicTransitionPressurePascals;
+inline constexpr double matureSlabDescentReferenceDepthMeters = 62'000.0;
+inline constexpr double slabDescentFelsicBuoyancyScaleMeters = 4'000.0;
 inline constexpr double oceanicBathymetryContrastScaleMeters = 250.0;
 inline constexpr double mantleConvergenceSymmetryVelocityMetersPerSecond = 0.02 / chronology::secondsPerJulianYear;
 inline constexpr double slabPullConvergenceReferenceVelocityMetersPerSecond = 0.002 / chronology::secondsPerJulianYear;
@@ -59,28 +67,31 @@ inline constexpr double slabPullConvergenceReferenceVelocityMetersPerSecond = 0.
 // terrestrial plate-boundary widths) without triggering sideways viscous halo broadening or 1-pixel knife cliffs.
 inline constexpr double plateBoundaryPhaseFieldWidthMeters = planetColumns::plateBoundaryPhaseFieldWidthMeters;
 
-// Lower-crustal ductile gravitational spreading of hot thickened felsic orogens (Bird 1991; Clark & Royden 2000;
-// McKenzie et al. 2000; Molnar & Lyon-Caen 1988; Gleason & Tullis 1995; Christensen & Mooney 1995): ductile channel
-// flow requires receiver continental crust exceeding the stretched passive-margin / marine-veneer threshold (~4-8 km,
-// keeping <= 4 km oceanic basalt and marine turbidite veneers at exact 0.0 ooze while allowing full intra-continental
-// relaxation of overthickened 55+ km plateaus onto 15-40 km shelves and shields). Climate-coupled fluvial, glacial,
-// and coastal erosion is owned exclusively by @simulation/src/column-erosion (continentalDenudationDiffusivity == 0.0
-// and trappedBasinConfinementFloor == 0.0).
-inline constexpr double lowerCrustContinentalMarginOnsetThicknessMeters = 4'000.0;
-inline constexpr double lowerCrustContinentalMarginTransitionWidthMeters = 4'000.0;
-inline constexpr double lowerCrustContinentalConfinementScaleMeters = 5'000.0;
+// Lower-crustal ductile gravitational spreading of hot thickened felsic orogens (Bird 1991; Clark & Royden 2000
+// ~1e18-1e19 Pa*s lower-crustal channel viscosity; McKenzie et al. 2000 Table 1; Molnar & Lyon-Caen 1988; Gleason &
+// Tullis 1995 wet quartzite rheology 5e19 Pa*s at 940 K; Christensen & Mooney 1995) paired with atmosphere-gated
+// long-wavelength subaerial continental base-level denudation above the Christensen & Mooney (1995, Table 3)
+// continental platform base (28.0 km extended/rifted passive-margin crust transitioning smoothly with depleted
+// sub-Moho cratonic keel to 34.0 km cratonic shields, 2.5e-5 m^2/s; Culling 1960; Ahnert 1970; Flemings & Jordan 1989;
+// Montgomery & Brandon 2002; docs/credits.md): exact 0.0 in vacuum, exact 0.0 onto <= 2.5 km oceanic basalt / marine
+// turbidite veneers, and smooth C^1 progradation onto passive continental shelves.
+inline constexpr double lowerCrustContinentalMarginOnsetThicknessMeters = 2'500.0;
+inline constexpr double lowerCrustContinentalMarginTransitionWidthMeters = 2'500.0;
+inline constexpr double lowerCrustContinentalConfinementScaleMeters = 3'000.0;
+inline constexpr double extendedPlatformTotalCrustBaseMeters = 28'000.0;
 inline constexpr double continentalPlatformBaseThicknessMeters = 27'000.0;
+inline constexpr double continentalPlatformTotalCrustBaseMeters =
+    continentalPlatformBaseThicknessMeters + equilibriumRidgeBasaltThicknessMeters;
 inline constexpr double trappedBasinNeighborFelsicThresholdMeters = 12'000.0;
 inline constexpr std::uint8_t trappedBasinMaximumOpenNeighbors = 1U;
 inline constexpr double trappedBasinConfinementFloor = 0.0;
-inline constexpr double continentalDenudationDiffusivitySquareMetersPerSecond = 0.0;
+inline constexpr double continentalDenudationDiffusivitySquareMetersPerSecond = 2.5e-5;
 inline constexpr double lowerCrustReferenceViscosityPascalSeconds =
     thermodynamics::felsicEquationOfState.solidReferenceViscosityPascalSeconds;
-inline constexpr double lowerCrustReferenceTemperatureKelvin =
-    thermodynamics::felsicEquationOfState.solidReferenceTemperatureKelvin;
+inline constexpr double lowerCrustReferenceTemperatureKelvin = 940.0;
 inline constexpr double lowerCrustActivationEnergyJoulesPerMole =
     thermodynamics::felsicEquationOfState.solidActivationEnergyJoulesPerMole;
-inline constexpr double minimumLowerCrustViscosityPascalSeconds = 1.0e19;
+inline constexpr double minimumLowerCrustViscosityPascalSeconds = 1.0e18;
 inline constexpr double maximumLowerCrustViscosityPascalSeconds = 1.0e25;
 
 // Depleted cratonic mantle keel formation beneath hot Archean high-degree melting terranes (Jordan 1978 Isopycnic

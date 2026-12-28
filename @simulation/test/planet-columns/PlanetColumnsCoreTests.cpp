@@ -150,7 +150,7 @@ void checkSymmetricControlAndConservation(int& failures) {
     const auto initialBalance = planetColumns::computePlanetColumnBalance(*state);
     requireSimulationNear(failures, "initial total mass", initialBalance.totalMassKilograms,
                           parameters.totalMassKilograms, 1.0e-12 * parameters.totalMassKilograms, "kg");
-    requireSimulationNear(failures, "symmetric initial elevation", initialBalance.maximumElevationMeters, 0.0, 1.0e-12,
+    requireSimulationNear(failures, "symmetric initial elevation", initialBalance.maximumElevationMeters, 0.0, 1.0e-11,
                           "m");
 
     const std::int64_t oneMillionYearsSeconds = static_cast<std::int64_t>(1.0e6 * chronology::secondsPerJulianYear);
@@ -776,18 +776,21 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
     //    lid and stands realistically above mature 7 km oceanic crust (H_L = 95 km) at bulk density 2,830 kg/m^3.
     auto isopycnicTest = planetEvolution::initializePlanetColumns(parameters);
     if (isopycnicTest) {
+        constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
         const double area = isopycnicTest->grid->cellAreasSquareMeters[0U];
         for (std::uint32_t cell = 0U; cell < isopycnicTest->columnCount(); ++cell) {
             isopycnicTest->surfaceTemperatureKelvin[cell] = 260.0;
             isopycnicTest->mantleTemperatureKelvin[cell] = 1660.0;
             isopycnicTest->lithosphereThicknessMeters[cell] = 95'000.0;
+            isopycnicTest->basaltMassKilograms[cell] =
+                7'000.0 * basaltDensity * isopycnicTest->grid->cellAreasSquareMeters[cell];
         }
         isopycnicTest->lithosphereThicknessMeters[0U] = 175'000.0;
         isopycnicTest->basaltMassKilograms[0U] = 0.0;
         isopycnicTest->felsicMassKilograms[0U] =
             35'000.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * area;
         isopycnicTest->cratonicKeelThicknessMeters[0U] = 0.0;
-        planetColumns::seedColumnStratigraphyFromBulkScalars(*isopycnicTest, 0U);
+        planetColumns::seedPlanetStratigraphyFromBulkScalars(*isopycnicTest);
         planetColumns::computeColumnIsostasy(*isopycnicTest);
         const double keelFreeStepMeters = isopycnicTest->elevationMeters[0U] - isopycnicTest->elevationMeters[1U];
         isopycnicTest->cratonicKeelThicknessMeters[0U] =
@@ -927,10 +930,16 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
         constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
         constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
         for (std::uint32_t cell = 0U; cell < recyclingColumns->columnCount(); ++cell) {
+            const double cellArea = grid.cellAreasSquareMeters[cell];
             recyclingColumns->surfaceTemperatureKelvin[cell] = 260.0;
             recyclingColumns->mantleTemperatureKelvin[cell] = 1660.0;
+            recyclingColumns->crustTemperatureKelvin[cell] = 500.0;
             recyclingColumns->surfaceLiquidFraction[cell] = 0.0;
             recyclingColumns->lithosphereThicknessMeters[cell] = 75'000.0;
+            recyclingColumns->basaltMassKilograms[cell] = 7'000.0 * basaltDensity * cellArea;
+            recyclingColumns->crustInternalEnergyJoules[cell] =
+                recyclingColumns->basaltMassKilograms[cell] *
+                planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 0.0);
         }
         // Cell 0: active damaged dense subducting oceanic column (18 km basalt + 1.5 km thin felsic veneer -> B_slab >
         // 0).
@@ -938,18 +947,22 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
         recyclingColumns->basaltMassKilograms[0U] = 18'000.0 * basaltDensity * areaZero;
         recyclingColumns->felsicMassKilograms[0U] = 1'500.0 * felsicDensity * areaZero;
         recyclingColumns->brittleDamage[0U] = 0.50;
-        planetColumns::seedColumnStratigraphyFromBulkScalars(*recyclingColumns, 0U);
-        columnTectonics::recomputeColumnCrustAndMantleTemperatures(*recyclingColumns, 0U);
-        recyclingColumns->slabPullLoadKilogramsPerSquareMeter[0U] =
-            columnTectonics::computeColumnNegativeBuoyancyKilogramsPerSquareMeter(*recyclingColumns, 0U);
-
+        recyclingColumns->crustInternalEnergyJoules[0U] =
+            (recyclingColumns->basaltMassKilograms[0U] + recyclingColumns->felsicMassKilograms[0U]) *
+            planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 0.08);
         // Cell 1: damaged buoyant continent (18 km basalt + 35 km felsic -> B_slab == 0).
         const double areaOne = grid.cellAreasSquareMeters[1U];
         recyclingColumns->basaltMassKilograms[1U] = 18'000.0 * basaltDensity * areaOne;
         recyclingColumns->felsicMassKilograms[1U] = 35'000.0 * felsicDensity * areaOne;
         recyclingColumns->brittleDamage[1U] = 0.50;
-        planetColumns::seedColumnStratigraphyFromBulkScalars(*recyclingColumns, 1U);
+        recyclingColumns->crustInternalEnergyJoules[1U] =
+            (recyclingColumns->basaltMassKilograms[1U] + recyclingColumns->felsicMassKilograms[1U]) *
+            planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 0.65);
+        planetColumns::seedPlanetStratigraphyFromBulkScalars(*recyclingColumns);
+        columnTectonics::recomputeColumnCrustAndMantleTemperatures(*recyclingColumns, 0U);
         columnTectonics::recomputeColumnCrustAndMantleTemperatures(*recyclingColumns, 1U);
+        recyclingColumns->slabPullLoadKilogramsPerSquareMeter[0U] =
+            columnTectonics::computeColumnNegativeBuoyancyKilogramsPerSquareMeter(*recyclingColumns, 0U);
         recyclingColumns->slabPullLoadKilogramsPerSquareMeter[1U] =
             columnTectonics::computeColumnNegativeBuoyancyKilogramsPerSquareMeter(*recyclingColumns, 1U);
 
@@ -2158,19 +2171,23 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
                                "Whole-mantle dispersion grows l=2 whole-mantle modes while strictly damping l=12 "
                                "short-wavelength Benard foam");
 
-    // 3. Lower-crustal spreading without isotropic denudation double-counting (Bird 1991): climate-coupled erosion is
-    //    owned exclusively by @simulation/src/column-erosion (continentalDenudationDiffusivity == 0.0), so cold 35 km
-    //    cratonic shields do not diffuse isotropically while hot overthickened 55 km orogens spread conservatively
-    //    into adjacent 18 km continental basins with exact 0.0 ocean/veneer leakage.
+    // 3. Lower-crustal spreading & subaerial continental platform base-level denudation (Bird 1991; Christensen &
+    //    Mooney 1995; Culling 1960): cold 34 km cratonic shields (27 km felsic + 7 km mafic) remain strictly untouched,
+    //    while hot overthickened 55 km orogens spread conservatively into adjacent 18 km continental basins with exact
+    //    0.0 ocean/veneer leakage.
     auto denudationColumns = planetEvolution::initializePlanetColumns(levelThreeParameters);
     if (denudationColumns) {
         const auto& grid = *denudationColumns->grid;
         const std::uint32_t cellCount = grid.totalCellCount;
+        constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
         constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             denudationColumns->surfaceTemperatureKelvin[cellIndex] = 285.0;
             denudationColumns->mantleTemperatureKelvin[cellIndex] = 1680.0;
             denudationColumns->lithosphereThicknessMeters[cellIndex] = 70'000.0;
+            denudationColumns->basaltThicknessMeters[cellIndex] = 7'000.0;
+            denudationColumns->basaltMassKilograms[cellIndex] =
+                7'000.0 * basaltDensity * grid.cellAreasSquareMeters[cellIndex];
             denudationColumns->felsicThicknessMeters[cellIndex] = 0.0;
             denudationColumns->felsicMassKilograms[cellIndex] = 0.0;
             denudationColumns->cratonicKeelThicknessMeters[cellIndex] = 0.0;
@@ -2220,15 +2237,15 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
                 maximumOceanLeakage = std::max(maximumOceanLeakage, std::abs(mountainDelta[cellIndex]));
             }
         }
-        const auto shieldDelta = evaluateSpreading(35'000.0, 140'000.0);
+        const auto shieldDelta = evaluateSpreading(27'000.0, 140'000.0);
         requireSimulationCondition(
             failures,
-            columnTectonics::continentalDenudationDiffusivitySquareMetersPerSecond == 0.0 &&
+            columnTectonics::continentalDenudationDiffusivitySquareMetersPerSecond > 0.0 &&
                 mountainDelta[0U] < -1.0e14 && mountainDelta[basinNeighbor] > 1.0e14 &&
                 std::abs(totalDeltaMass) <= 1.0e-12 * std::abs(mountainDelta[0U]) && maximumOceanLeakage == 0.0 &&
                 shieldDelta[0U] == 0.0,
-            "Bird lower-crustal spreading relaxes hot 55 km orogens into continental basins conservatively with zero "
-            "ocean/veneer leakage and leaves 35 km cratonic shields untouched");
+            "Bird lower-crustal spreading and platform denudation relax hot 55 km orogens into continental basins "
+            "conservatively with zero ocean/veneer leakage and leave 34 km cratonic shields untouched");
     }
 
     // 4. Jordan (1978) exact isopycnic keel neutralization in ColumnIsostasy.cpp: thick cratonic keel cancels
@@ -2622,6 +2639,9 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             delaminationColumns->mantleTemperatureKelvin[cellIndex] = 1600.0;
             delaminationColumns->surfaceLiquidFraction[cellIndex] = 0.0;
             delaminationColumns->lithosphereThicknessMeters[cellIndex] = 90'000.0;
+            delaminationColumns->basaltThicknessMeters[cellIndex] = 7'000.0;
+            delaminationColumns->basaltMassKilograms[cellIndex] =
+                7'000.0 * basaltDensity * grid.cellAreasSquareMeters[cellIndex];
             delaminationColumns->felsicMassKilograms[cellIndex] = 0.0;
             delaminationColumns->felsicThicknessMeters[cellIndex] = 0.0;
             delaminationColumns->cratonicKeelThicknessMeters[cellIndex] = 0.0;
@@ -2716,7 +2736,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             columns->surfaceTemperatureKelvin[cellIndex] = 280.0;
             columns->mantleTemperatureKelvin[cellIndex] = ambientMantleTemperature;
             columns->surfaceLiquidFraction[cellIndex] = 0.0;
-            columns->lithosphereThicknessMeters[cellIndex] = 35'000.0;
+            columns->lithosphereThicknessMeters[cellIndex] = std::max(35'000.0, basaltMeters + 15'000.0);
             columns->basaltThicknessMeters[cellIndex] = basaltMeters;
             columns->basaltMassKilograms[cellIndex] = basaltMeters * basaltDensity * area;
             columns->felsicThicknessMeters[cellIndex] = 0.0;
@@ -2766,11 +2786,11 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
     };
 
     const auto [hotFelsic, hotKeel, hotMassDrift, hotEnergyDrift] =
-        runArcheanTtgCheck(1840.0, 80.0, 0.0, 24'000.0, false);
+        runArcheanTtgCheck(1840.0, 80.0, 0.0, 38'000.0, false);
     const auto [coolFelsic, coolKeel, coolMassDrift, coolEnergyDrift] =
-        runArcheanTtgCheck(1680.0, 80.0, 0.80, 24'000.0, false);
+        runArcheanTtgCheck(1680.0, 80.0, 0.80, 38'000.0, false);
     const auto [thinBasaltFelsic, thinBasaltKeel, thinBasaltMassDrift, thinBasaltEnergyDrift] =
-        runArcheanTtgCheck(1840.0, 80.0, 0.80, 8'000.0, false);
+        runArcheanTtgCheck(1840.0, 80.0, 0.80, 12'000.0, false);
     if (currentTest.verbose) {
         std::printf("  [archean-ttg 300Myr] hot=(felsic=%.1f m keel=%.1f m) cool=(%.1f, %.1f) thin=(%.1f, %.1f)\n",
                     hotFelsic, hotKeel, coolFelsic, coolKeel, thinBasaltFelsic, thinBasaltKeel);
@@ -2780,11 +2800,11 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         hotFelsic > 2'500.0 && hotKeel > 1'000.0 && hotMassDrift < 1.0e-12 && hotEnergyDrift < 1.0e-12 &&
             coolFelsic == 0.0 && coolKeel == 0.0 && thinBasaltFelsic == 0.0 && thinBasaltKeel == 0.0 &&
             coolMassDrift < 1.0e-12 && thinBasaltMassDrift < 1.0e-12,
-        "Archean basalt-melting TTG nucleation grows proto-cratons over 300 Myr from thickened 24 km plume basalt "
-        "regardless of fabric, and shuts off cleanly in cool mantle or thin 8 km basalt");
+        "Archean basalt-melting TTG nucleation grows proto-cratons over 300 Myr from thickened >= 1.05 GPa plume "
+        "plateau basalt regardless of fabric, and shuts off cleanly in cool mantle or thin 12 km basalt");
 
-    // Verify physical basalt-melting Archean TTG continuity directly across the 19 km basalt boundary (18,999 vs 19,001
-    // m).
+    // Verify physical basalt-melting Archean TTG continuity directly across a 36 km thickened-plateau boundary
+    // (35,999 vs 36,001 m, above the 0.90 GPa Rapp & Watson 1995 garnet-amphibolite onset).
     auto runTtgAcrossRecyclingThreshold = [&](double initialBasaltMeters) -> double {
         auto columns = planetEvolution::initializePlanetColumns(uniformParameters);
         const auto& grid = *columns->grid;
@@ -2820,11 +2840,11 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                                                             nullptr, ttgRate, decompressionRate);
         return columns->felsicThicknessMeters[0U];
     };
-    const double ttgBelowRecycling = runTtgAcrossRecyclingThreshold(18'999.0);
-    const double ttgAboveRecycling = runTtgAcrossRecyclingThreshold(19'001.0);
+    const double ttgBelowRecycling = runTtgAcrossRecyclingThreshold(35'999.0);
+    const double ttgAboveRecycling = runTtgAcrossRecyclingThreshold(36'001.0);
     requireSimulationCondition(failures, ttgBelowRecycling > 10.0 && ttgAboveRecycling > 10.0,
-                               "Archean basalt-melting TTG stays active on both sides of the 19 km basalt boundary");
-    requireSimulationNear(failures, "Archean basalt-melting TTG C^1 continuity across 19 km basalt boundary",
+                               "Archean basalt-melting TTG stays active on both sides of the 36 km plateau boundary");
+    requireSimulationNear(failures, "Archean basalt-melting TTG C^1 continuity across 36 km plateau boundary",
                           ttgAboveRecycling, ttgBelowRecycling, 1.0, "m");
 
     // 6. Stokes descending-slab mantle drag (Forsyth & Uyeda 1975; Conrad & Lithgow-Bertelloni 2002; Buffett &

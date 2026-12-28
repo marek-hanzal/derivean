@@ -1,5 +1,7 @@
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 
+#include "atmosphere-state/constant/AtmosphereConstants.hpp"
+#include "math/fn/Smoothstep.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnGeotherm.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
@@ -10,14 +12,51 @@
 
 namespace derivean::simulation::planetColumns {
 
+namespace {
+
+[[nodiscard]] double computeEffectiveContinentalPoreHydrationFraction(const PlanetColumns& columns,
+                                                                      double planetaryHydrationFraction) noexcept {
+    if (!columns.parameters.enableAtmosphere || !(columns.atmosphere.surfacePressurePascals > 0.0) ||
+        !(planetaryHydrationFraction > 0.0)) {
+        return 0.0;
+    }
+    // Smooth C^infinity liquid-water triple-point pressure gate (P_triple = 611.657 Pa; Wagner & Pruss 2002 IAPWS-95):
+    // equals 0.0 in vacuum, continuous across P_surface -> 0+, and ~0.994 at 1 bar terrestrial pressure.
+    const double pressurePascals = columns.atmosphere.surfacePressurePascals;
+    const double liquidPressureGate =
+        pressurePascals / (pressurePascals + atmosphereState::waterTriplePointPressurePascals);
+    return std::clamp(planetaryHydrationFraction, 0.0, 1.0) * liquidPressureGate;
+}
+
+} // namespace
+
 ContinentalBrittleSupport computeContinentalBrittleSupportForThickness(const PlanetColumns& columns,
                                                                        std::uint32_t columnIndex,
-                                                                       double felsicThickness,
-                                                                       double elapsedSeconds) noexcept {
-    constexpr double quartzBrittleDuctileTransitionKelvin = 623.0;
+                                                                       double felsicThickness, double elapsedSeconds,
+                                                                       double planetaryHydrationFraction) noexcept {
+    // Dry anhydrous quartz/cratonic upper crust transitions to ductile creep at ~350 C (623 K; Kohlstedt, Evans &
+    // Mackwell 1995), whereas fluid-saturated non-cratonic continental crust transitions at the ~300 C (573 K)
+    // intracontinental seismogenic cutoff (Chen & Molnar 1983; Sibson 1982; Scholz 2002; Maggi et al. 2000).
+    constexpr double dryQuartzBrittleDuctileTransitionKelvin = 623.0;
+    constexpr double hydratedQuartzBrittleDuctileTransitionKelvin = 573.0;
     constexpr double frictionCoefficient = 0.60;
     constexpr double rockCohesionPascals = 20.0e6;
+    constexpr double damageCohesionWeakeningFraction = 0.85;
     constexpr double felsicDensity = referenceFelsicDensityKilogramsPerCubicMeter;
+
+    const auto lithosphereGeometry = computeColumnLithosphereGeometry(columns, columnIndex);
+    // Hubbert & Rubey (1959) / Brace & Kohlstedt (1980) / Kohlstedt, Evans & Mackwell (1995) / Yardley & Valley (1997)
+    // hydrostatic pore-fluid pressure (lambda_p = rho_w / rho_c ~ 0.353) and wet quartz BDT (573 K) weaken fluid-
+    // saturated non-cratonic arcs and passive continental margins, whereas dry impermeable depleted Archean cratonic
+    // shield cores (>= 60 km keel) and dry/vacuum planets retain dry lithostatic overburden and 623 K BDT.
+    const double effectiveHydrationFraction =
+        computeEffectiveContinentalPoreHydrationFraction(columns, planetaryHydrationFraction);
+    const double depletedCratonDryFraction = math::evaluateSmoothStep(
+        0.0, cratonicKeelStiffeningScaleMeters, lithosphereGeometry.effectiveSubMohoKeelThicknessMeters);
+    const double poreFluidWetFraction = effectiveHydrationFraction * (1.0 - depletedCratonDryFraction);
+    const double quartzBrittleDuctileTransitionKelvin =
+        dryQuartzBrittleDuctileTransitionKelvin -
+        poreFluidWetFraction * (dryQuartzBrittleDuctileTransitionKelvin - hydratedQuartzBrittleDuctileTransitionKelvin);
 
     const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
     if (!(felsicThickness > 1.0) || surfaceTemperature >= quartzBrittleDuctileTransitionKelvin) {
@@ -26,7 +65,6 @@ ContinentalBrittleSupport computeContinentalBrittleSupportForThickness(const Pla
 
     const double continentalRadiogenicWattsPerCubicMeter =
         computeFelsicRadiogenicHeatProductionWattsPerCubicMeter(elapsedSeconds);
-    const auto lithosphereGeometry = computeColumnLithosphereGeometry(columns, columnIndex);
     const double thermalLidMeters = std::max(lithosphereGeometry.thermalLithosphereThicknessMeters, 1000.0);
     const double crustalThermalResistance =
         columnIndex < columns.crustalThermalResistanceSquareMeterKelvinPerWatt.size()
@@ -56,12 +94,18 @@ ContinentalBrittleSupport computeContinentalBrittleSupportForThickness(const Pla
     const double inverseHypotenuse = 1.0 / std::sqrt(1.0 + frictionCoefficient * frictionCoefficient);
     const double sineFriction = frictionCoefficient * inverseHypotenuse;
     const double cosineFriction = inverseHypotenuse;
-    const double cohesionInterceptPascals = (2.0 * rockCohesionPascals * cosineFriction) / (1.0 + sineFriction);
+    const double brittleDamage =
+        columnIndex < columns.brittleDamage.size() ? std::clamp(columns.brittleDamage[columnIndex], 0.0, 1.0) : 0.0;
+    const double effectiveCohesionPascals =
+        rockCohesionPascals * (1.0 - damageCohesionWeakeningFraction * brittleDamage);
+    const double cohesionInterceptPascals = (2.0 * effectiveCohesionPascals * cosineFriction) / (1.0 + sineFriction);
     const double normalFaultFactor = (2.0 * sineFriction) / (1.0 + sineFriction);
+    const double effectiveOverburdenDensity =
+        felsicDensity - poreFluidWetFraction * referenceWaterDensityKilogramsPerCubicMeter;
     const double gravity = std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.0);
-    const double supportForce =
-        cohesionInterceptPascals * brittleThicknessMeters +
-        0.5 * normalFaultFactor * felsicDensity * gravity * brittleThicknessMeters * brittleThicknessMeters;
+    const double supportForce = cohesionInterceptPascals * brittleThicknessMeters +
+                                0.5 * normalFaultFactor * effectiveOverburdenDensity * gravity *
+                                    brittleThicknessMeters * brittleThicknessMeters;
     return ContinentalBrittleSupport{
         .brittleCrustThicknessMeters = brittleThicknessMeters,
         .integratedSupportForceNewtonsPerMeter = supportForce,
@@ -69,15 +113,18 @@ ContinentalBrittleSupport computeContinentalBrittleSupportForThickness(const Pla
 }
 
 ContinentalBrittleSupport computeContinentalBrittleSupport(const PlanetColumns& columns, std::uint32_t columnIndex,
-                                                           double elapsedSeconds) noexcept {
-    return computeContinentalBrittleSupportForThickness(columns, columnIndex,
-                                                        columns.felsicThicknessMeters[columnIndex], elapsedSeconds);
+                                                           double elapsedSeconds,
+                                                           double planetaryHydrationFraction) noexcept {
+    return computeContinentalBrittleSupportForThickness(
+        columns, columnIndex, columns.felsicThicknessMeters[columnIndex], elapsedSeconds, planetaryHydrationFraction);
 }
 
 double computeContinentalLithosphereSupportForThicknesses(const PlanetColumns& columns, std::uint32_t columnIndex,
                                                           double basaltThickness, double felsicThickness,
-                                                          double elapsedSeconds) noexcept {
-    constexpr double olivineBrittleDuctileTransitionKelvin = 973.0;
+                                                          double elapsedSeconds,
+                                                          double planetaryHydrationFraction) noexcept {
+    constexpr double dryOlivineBrittleDuctileTransitionKelvin = 973.0;
+    constexpr double hydratedOlivineBrittleDuctileTransitionKelvin = 773.0;
     constexpr double mantlePeierlsYieldLimitPascals = 300.0e6;
     constexpr double normalFaultStressFactor = 0.6794; // 2*sin(atan(0.6)) / (1 + sin(atan(0.6)))
 
@@ -96,8 +143,8 @@ double computeContinentalLithosphereSupportForThicknesses(const PlanetColumns& c
     if (!(felsicThickness > 1.0) && !(lithosphereGeometry.effectiveSubMohoKeelThicknessMeters > 1.0)) {
         return 0.0;
     }
-    const auto crustSupport =
-        computeContinentalBrittleSupportForThickness(columns, columnIndex, felsicThickness, elapsedSeconds);
+    const auto crustSupport = computeContinentalBrittleSupportForThickness(columns, columnIndex, felsicThickness,
+                                                                           elapsedSeconds, planetaryHydrationFraction);
     double totalSupportForce = crustSupport.integratedSupportForceNewtonsPerMeter;
 
     const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
@@ -111,6 +158,19 @@ double computeContinentalLithosphereSupportForThicknesses(const PlanetColumns& c
     const double mohoTemperatureKelvin =
         computeColumnMohoTemperatureKelvin(surfaceTemperature, mantleTemperature, felsicThickness, mohoDepthMeters,
                                            thermalLidMeters, elapsedSeconds, crustalThermalResistance, basaltThickness);
+
+    // Non-cratonic sub-arc / young passive-margin mantle lithosphere on hydrated ocean planets yields at the ~773 K
+    // wet olivine transition (Kohlstedt, Evans & Mackwell 1995; Chen & Molnar 1983; Burov & Diament 1995), whereas
+    // melt-depleted Archean cratonic harzburgite keels (>= 60 km) and dry planets retain the 973 K dry transition
+    // (Hirth & Kohlstedt 1996; Peslier et al. 2010).
+    const double effectiveHydrationFraction =
+        computeEffectiveContinentalPoreHydrationFraction(columns, planetaryHydrationFraction);
+    const double depletedCratonDryFraction = math::evaluateSmoothStep(
+        0.0, cratonicKeelStiffeningScaleMeters, lithosphereGeometry.effectiveSubMohoKeelThicknessMeters);
+    const double subMohoWetFraction = effectiveHydrationFraction * (1.0 - depletedCratonDryFraction);
+    const double olivineBrittleDuctileTransitionKelvin =
+        dryOlivineBrittleDuctileTransitionKelvin -
+        subMohoWetFraction * (dryOlivineBrittleDuctileTransitionKelvin - hydratedOlivineBrittleDuctileTransitionKelvin);
 
     if (mohoTemperatureKelvin < olivineBrittleDuctileTransitionKelvin && thermalLidMeters > mohoDepthMeters) {
         const double subMohoThicknessMeters = thermalLidMeters - mohoDepthMeters;
@@ -134,10 +194,11 @@ double computeContinentalLithosphereSupportForThicknesses(const PlanetColumns& c
 }
 
 double computeContinentalLithosphereSupportNewtonsPerMeter(const PlanetColumns& columns, std::uint32_t columnIndex,
-                                                           double elapsedSeconds) noexcept {
+                                                           double elapsedSeconds,
+                                                           double planetaryHydrationFraction) noexcept {
     return computeContinentalLithosphereSupportForThicknesses(
         columns, columnIndex, columns.basaltThicknessMeters[columnIndex], columns.felsicThicknessMeters[columnIndex],
-        elapsedSeconds);
+        elapsedSeconds, planetaryHydrationFraction);
 }
 
 } // namespace derivean::simulation::planetColumns

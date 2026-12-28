@@ -40,12 +40,12 @@ inline constexpr double asthenosphereChannelThicknessMeters = 200'000.0;
 inline constexpr double asthenosphereViscosityRatio = 0.25;
 
 // Physical viscosity bounds for upper-mantle (0-670 km) olivine creep (Hager & O'Connell 1981; Forte & Mitrovica 2001,
-// Nature 410, 1049; Karato & Wu 1993; Korenaga 2006): the convecting upper mantle (0-670 km) is ~0.35x the bulk/lower-
-// mantle 1e21 Pa*s forsterite reference (~3.5e20 Pa*s at 1600 K, asthenosphere ~8.75e19 Pa*s), while a physical
-// hot-Archean floor of 1e18 Pa*s preserves full olivine Arrhenius softening at 1800-2000 K without artificial
-// truncation (moderated by Turcotte & Schubert 2014 Eq. 6.369 Ra^(2/3) boundary-layer velocity scaling).
+// Nature 410, 1049; Karato & Wu 1993; Korenaga 2006, 2008; Hirth & Kohlstedt 1996): the convecting upper mantle
+// (0-670 km) is ~0.35x the bulk/lower-mantle 1e21 Pa*s forsterite reference (~3.5e20 Pa*s at 1600 K), preserving pure
+// Arrhenius creep across 1600-1935 K while high-degree melt-depletion dehydration stiffening and lower-mantle
+// return-flow resistance floor hot plume cores at 6.0e18 Pa*s (keeping Hadean/Archean convection in ~5-20 cm/yr).
 inline constexpr double upperMantleToBulkReferenceViscosityRatio = 0.35;
-inline constexpr double minimumConvectingMantleViscosityPascalSeconds = 1.0e18;
+inline constexpr double minimumConvectingMantleViscosityPascalSeconds = 6.0e18;
 inline constexpr double maximumConvectingMantleViscosityPascalSeconds = 1.0e24;
 
 // Molecular mantle thermal diffusivity derived from credited forsterite EOS (k / (rho * c_p) ~= 1.01e-6 m^2/s) plus

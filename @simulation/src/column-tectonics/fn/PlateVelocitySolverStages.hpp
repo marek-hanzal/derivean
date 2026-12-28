@@ -111,6 +111,7 @@ inline constexpr double activeCollisionVelocityScaleMetersPerSecond = 0.005 / ch
 struct PlateRheologyEnvironment {
     double dryYieldStiffeningMultiplier = 1.0;
     double meanMantleTemperatureKelvin = 1600.0;
+    double planetaryHydrationFraction = 1.0;
 };
 
 [[nodiscard]] PlateRheologyEnvironment computePlateRheologyEnvironment(const planetColumns::PlanetColumns& columns,

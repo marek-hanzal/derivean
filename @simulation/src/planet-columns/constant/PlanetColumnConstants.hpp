@@ -9,9 +9,10 @@
 
 namespace derivean::simulation::planetColumns {
 
-// Bumped to 109U after integrating authoritative layered ColumnStratigraphy & conserved crustal pore fluid into
-// PlanetColumns with symmetric layered Airy/GPE, local thermal decarbonation, and serial thermal resistance.
-inline constexpr std::uint32_t planetColumnsInitializationVersion = 109U;
+// Bumped to 110U after aligning post-magma-ocean primordial mafic crust thickness and core CMB superheat with
+// post-quench decompression-melting and rheological lock-up equilibrium, smooth Moho P-T eclogite stability,
+// Archean mantle viscosity/convection calibration, and total-crust continental freeboard & passive-margin geodynamics.
+inline constexpr std::uint32_t planetColumnsInitializationVersion = 110U;
 
 // Intentional simplification (replaces full 1D self-gravitating Murnaghan/Birch-Murnaghan hydrostatic integration of
 // Seager et al. 2007): fixed Earth-PREM self-compressed mean densities (Dziewonski & Anderson 1981; docs/credits.md).
@@ -102,9 +103,14 @@ inline constexpr double plateBoundaryPhaseFieldWidthMeters = 90'000.0;
 // lock-up (~10 kyr convective erosion).
 inline constexpr double moltenLithosphereErosionTimescaleSeconds = 1.0e4 * chronology::secondsPerJulianYear;
 
-// Intentional simplification (replaces magma-ocean crystallization fractional differentiation): initial uniform
-// primordial mafic crust thickness of 7.0 km matching global oceanic basalt mean (White, McKenzie & O'Nions 1992).
+// Reference modern oceanic mafic crust thickness floor (7.0 km, White, McKenzie & O'Nions 1992) and adiabatic
+// decompression-melting ceiling for post-magma-ocean primordial mafic crust (25.0 km, Herzberg, Condie & Korenaga
+// 2010; Korenaga 2008; Stolper et al. 1981 3.5 GPa neutral buoyancy; Katz, Spiegelman & Langmuir 2003 F <= 0.22).
 inline constexpr double initialPrimordialBasaltThicknessMeters = 7000.0;
+inline constexpr double maximumPrimordialBasaltThicknessMeters = 25'000.0;
+inline constexpr double initialPrimordialRidgeLidThicknessMeters = 6'000.0;
+inline constexpr double decompressionMeltMaximumPressurePascals = 3.5e9;
+inline constexpr double maximumMantleBasaltMeltFertilityFraction = 0.22;
 inline constexpr double maximumInitialCrustSilicateMassFraction = 0.10;
 
 // Intentional simplification (replaces deep-mantle self-compressed Gruneisen integration of Anderson 1995 / Katsura
@@ -112,8 +118,9 @@ inline constexpr double maximumInitialCrustSilicateMassFraction = 0.10;
 // alpha_0 when computing the whole-mantle adiabatic temperature ratio exp(0.65 * alpha_0 * g * D_m / c_p).
 // Yields ~1.0e3 K adiabat at 1650 K Earth mantle, ~1.4e3 K at 2400 K, and scales automatically to Moon/super-Earth.
 inline constexpr double mantleAdiabatCompressionReductionFactor = 0.65;
-// Initial super-adiabatic CMB thermal excess at formation (~400 K above lower-mantle adiabat; Lay et al. 2008).
-inline constexpr double initialCoreSuperheatAboveLowerMantleKelvin = 400.0;
+// Initial super-adiabatic CMB thermal excess relative to the post-magma-ocean lock-up lower-mantle adiabat (~480 K,
+// inside the physical 300-500 K post-magma-ocean CMB superheat range; Lay et al. 2008; Labrosse 2015; Nimmo 2015).
+inline constexpr double initialCoreSuperheatAboveLowerMantleKelvin = 480.0;
 
 // Maximum low-degree initial mantle thermal perturbation scale at mixingAmplitude = 1.0 (user-scaled seed amplitude).
 inline constexpr double initialThermalPerturbationAmplitudeScaleKelvin = 400.0;
