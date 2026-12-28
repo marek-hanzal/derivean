@@ -81,8 +81,16 @@ double computeContinentalLithosphereSupportForThicknesses(const PlanetColumns& c
     constexpr double mantlePeierlsYieldLimitPascals = 300.0e6;
     constexpr double normalFaultStressFactor = 0.6794; // 2*sin(atan(0.6)) / (1 + sin(atan(0.6)))
 
+    const double surfaceIronThickness = computeColumnSurfaceIronThicknessMeters(columns, columnIndex);
+    const double silicateAndIronThickness = std::max(0.0, columns.basaltThicknessMeters[columnIndex]) +
+                                            std::max(0.0, columns.felsicThicknessMeters[columnIndex]) +
+                                            surfaceIronThickness;
+    const double nonSilicateAndPoreThickness =
+        columnIndex < columns.crustalTotalThicknessMeters.size()
+            ? std::max(0.0, columns.crustalTotalThicknessMeters[columnIndex] - silicateAndIronThickness)
+            : 0.0;
     const double totalCrustThicknessMeters = std::max(0.0, felsicThickness) + std::max(0.0, basaltThickness) +
-                                             computeColumnSurfaceIronThicknessMeters(columns, columnIndex);
+                                             surfaceIronThickness + nonSilicateAndPoreThickness;
     const auto lithosphereGeometry =
         computeColumnLithosphereGeometryForCrustThickness(columns, columnIndex, totalCrustThicknessMeters);
     if (!(felsicThickness > 1.0) && !(lithosphereGeometry.effectiveSubMohoKeelThicknessMeters > 1.0)) {

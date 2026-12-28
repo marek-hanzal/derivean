@@ -1,4 +1,4 @@
-// Cohesive resolved impact basin excavation, ejecta deposition, and 4-component crustal load transfer (284 lines).
+// Cohesive resolved impact basin excavation, ejecta deposition, and 4-component crustal load transfer (292 lines).
 #include "column-impacts/fn/ColumnImpactExcavation.hpp"
 
 #include "column-impacts/fn/ColumnImpactExcavationInternal.hpp"
@@ -41,6 +41,7 @@ bool excavateResolvedColumnImpactBasin(
     world::CompensatedSum excavatedCoarseSum{};
     world::CompensatedSum excavatedFineSum{};
     world::CompensatedSum excavatedCarbonateSum{};
+    world::CompensatedSum excavatedEvaporiteSum{};
     double positiveDepositWeightSum = 0.0;
     std::size_t lastPositiveIndex = workspace.quadratureCells.size();
 
@@ -170,6 +171,7 @@ bool excavateResolvedColumnImpactBasin(
         world::accumulate(excavatedCoarseSum, detachment.transportedCoarseKilograms);
         world::accumulate(excavatedFineSum, detachment.transportedFineKilograms);
         world::accumulate(excavatedCarbonateSum, removedCarbonate);
+        world::accumulate(excavatedEvaporiteSum, removedEvaporitePerArea * area);
         refreshColumnThermalStateAfterImpact(columns, cellIndex, 0.0, 0.0);
     }
 
@@ -180,6 +182,7 @@ bool excavateResolvedColumnImpactBasin(
     const double totalExcavatedCoarse = world::combined(excavatedCoarseSum);
     const double totalExcavatedFine = world::combined(excavatedFineSum);
     const double totalExcavatedCarbonate = world::combined(excavatedCarbonateSum);
+    const double totalExcavatedEvaporite = world::combined(excavatedEvaporiteSum);
     const double totalExcavatedMass = totalExcavatedFelsic + totalExcavatedBasalt + totalExcavatedIron;
     if (!(totalExcavatedMass > 0.0)) {
         return false;
@@ -193,6 +196,7 @@ bool excavateResolvedColumnImpactBasin(
     double remainingCoarse = totalExcavatedCoarse;
     double remainingFine = totalExcavatedFine;
     double remainingCarbonate = totalExcavatedCarbonate;
+    double remainingEvaporite = totalExcavatedEvaporite;
     columnStratigraphy::reserveAdditionalStratigraphySlots(columns.stratigraphy, 1U);
     for (std::size_t entry = 0U; entry < workspace.quadratureCells.size(); ++entry) {
         const double deltaMeters = workspace.quadratureElevationDeltasMeters[entry];
@@ -211,6 +215,8 @@ bool excavateResolvedColumnImpactBasin(
         const double addFine = isLast ? remainingFine : std::min(remainingFine, totalExcavatedFine * share);
         const double addCarbonate =
             isLast ? remainingCarbonate : std::min(remainingCarbonate, totalExcavatedCarbonate * share);
+        const double addEvaporite =
+            isLast ? remainingEvaporite : std::min(remainingEvaporite, totalExcavatedEvaporite * share);
         remainingFelsic -= addFelsic;
         remainingBasalt -= addBasalt;
         remainingIron -= addIron;
@@ -218,6 +224,7 @@ bool excavateResolvedColumnImpactBasin(
         remainingCoarse -= addCoarse;
         remainingFine -= addFine;
         remainingCarbonate -= addCarbonate;
+        remainingEvaporite -= addEvaporite;
 
         const double receiverArea = std::max(workspace.quadratureCellAreasSquareMeters[entry], 1.0);
         const double inverseReceiverArea = 1.0 / receiverArea;
@@ -232,6 +239,7 @@ bool excavateResolvedColumnImpactBasin(
         request.coarseClasticMassPerAreaKilogramsPerSquareMeter = addCoarse * inverseReceiverArea;
         request.fineClasticMassPerAreaKilogramsPerSquareMeter = addFine * inverseReceiverArea;
         request.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter = addCarbonate * inverseReceiverArea;
+        request.evaporiteMassPerAreaKilogramsPerSquareMeter = addEvaporite * inverseReceiverArea;
         request.surfaceIronMassPerAreaKilogramsPerSquareMeter = addIron * inverseReceiverArea;
         request.initialPorosityFraction = 0.25F;
         request.initialCementationFraction = 0.0F;

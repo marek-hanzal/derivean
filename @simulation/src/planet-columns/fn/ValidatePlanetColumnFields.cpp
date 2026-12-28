@@ -1,4 +1,4 @@
-// Cohesive per-column invariant validator (259 lines): verifies finite non-negative conserved masses, stratigraphy
+// Cohesive per-column invariant validator (267 lines): verifies finite non-negative conserved masses, stratigraphy
 // sub-partition bounds, enthalpy-temperature agreement, and impact-catalog bounds for one Voronoi column.
 #include "planet-columns/fn/PlanetColumnBalanceInternal.hpp"
 
@@ -173,6 +173,7 @@ bool isValidColumnAtIndex(const PlanetColumns& columns, std::size_t columnIndex)
     double sumCoarse = 0.0;
     double sumFine = 0.0;
     double sumCarbonate = 0.0;
+    double sumEvaporite = 0.0;
     double sumIron = 0.0;
     double sumPoreFluid = 0.0;
     for (std::uint32_t unitIndex = 0U; unitIndex < activeCount; ++unitIndex) {
@@ -201,6 +202,7 @@ bool isValidColumnAtIndex(const PlanetColumns& columns, std::size_t columnIndex)
         sumCoarse += coarse;
         sumFine += fine;
         sumCarbonate += carbonate;
+        sumEvaporite += evaporite;
         sumIron += iron;
         sumPoreFluid += poreFluid;
     }
@@ -209,12 +211,18 @@ bool isValidColumnAtIndex(const PlanetColumns& columns, std::size_t columnIndex)
         const double expected = arealSum * cellArea;
         return std::abs(expected - derivedMass) <= 1.0e-9 * std::max({expected, derivedMass, 1.0});
     };
+    const double expectedEvaporiteThickness =
+        std::clamp(sumEvaporite / columnStratigraphy::evaporiteGrainDensityKilogramsPerCubicMeter, 0.0,
+                   maximumEvaporiteThicknessMeters);
+    const double actualEvaporiteThickness = columns.evaporiteThicknessMeters[columnIndex];
+    const bool evaporiteMatches = std::abs(expectedEvaporiteThickness - actualEvaporiteThickness) <=
+                                  1.0e-9 * std::max({expectedEvaporiteThickness, actualEvaporiteThickness, 1.0});
     if (!matchesDerived(sumMafic, columns.basaltMassKilograms[columnIndex]) ||
         !matchesDerived(sumFelsic, columns.felsicMassKilograms[columnIndex]) ||
         !matchesDerived(sumCoarse, columns.coarseSiliciclasticMassKilograms[columnIndex]) ||
         !matchesDerived(sumFine, columns.fineSiliciclasticMassKilograms[columnIndex]) ||
         !matchesDerived(sumCarbonate, columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]) ||
-        !matchesDerived(sumIron, columns.surfaceIronMassKilograms[columnIndex]) ||
+        !evaporiteMatches || !matchesDerived(sumIron, columns.surfaceIronMassKilograms[columnIndex]) ||
         !matchesDerived(sumPoreFluid, columns.crustalPoreFluidMassKilograms[columnIndex])) {
         return false;
     }

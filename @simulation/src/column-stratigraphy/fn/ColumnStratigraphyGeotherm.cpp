@@ -68,12 +68,10 @@ HorizonThermalProfileSample evaluateColumnHorizonThermalProfile(
             : 0.0;
     const double totalLithosphereResistance =
         std::max(sample.totalThermalResistanceSquareMeterKelvinPerWatt + subMohoMantleResistance, 1.0);
-    const double lithosphereFlux =
-        useFullLithosphereGeotherm
-            ? ((mantleTemperatureKelvin - clampedSurfaceTemperature) / totalLithosphereResistance)
-            : 0.0;
-    const double upperFlux =
-        upperHalfResistance > 1.0 ? ((clampedCrustTemperature - clampedSurfaceTemperature) / upperHalfResistance) : 0.0;
+    constexpr double minimumUpperHalfThermalResistance = 1.0e-12;
+    const double upperFlux = upperHalfResistance > minimumUpperHalfThermalResistance
+                                 ? ((clampedCrustTemperature - clampedSurfaceTemperature) / upperHalfResistance)
+                                 : 0.0;
     const double lowerFlux = std::max(std::max(0.0, basalHeatFluxWattsPerSquareMeter), upperFlux);
     // Only blend horizons toward bulk crust melt temperature when the surface itself is hot/molten (> 800 K), never
     // when cool seafloor sediment sits above a thin young oceanic lithosphere.
@@ -89,16 +87,15 @@ HorizonThermalProfileSample evaluateColumnHorizonThermalProfile(
     // Exact piecewise-linear 2-node conductive geotherm through (0, T_surface) -> (R_upper, T_crust) ->
     // (R_total_lithosphere, T_mantle): honors the authoritative 2-node crustal enthalpy state during transient cooling
     // (e.g., hot newly solidified Hadean crust over a thickening lid) while collapsing identically to the steady-state
-    // linear lithosphere geotherm once T_crust reaches conductive equilibrium.
+    // linear lithosphere geotherm once T_crust reaches conductive equilibrium, and converging continuously to T_crust
+    // as R_upper -> 0+ without any step discontinuity.
     const auto evaluateConductiveTemperature = [&](double cumulativeResistance) noexcept -> double {
-        if (upperHalfResistance <= 1.0) {
-            return useFullLithosphereGeotherm
-                       ? std::min(mantleTemperatureKelvin,
-                                  clampedSurfaceTemperature + lithosphereFlux * cumulativeResistance)
-                       : clampedCrustTemperature;
+        if (upperHalfResistance <= minimumUpperHalfThermalResistance) {
+            return clampedCrustTemperature;
         }
         if (cumulativeResistance <= upperHalfResistance) {
-            return clampedSurfaceTemperature + upperFlux * cumulativeResistance;
+            const double upperFraction = std::clamp(cumulativeResistance / upperHalfResistance, 0.0, 1.0);
+            return clampedSurfaceTemperature + (clampedCrustTemperature - clampedSurfaceTemperature) * upperFraction;
         }
         const double lowerTemperature =
             clampedCrustTemperature + lowerLithosphereFlux * (cumulativeResistance - upperHalfResistance);

@@ -2,76 +2,15 @@
 
 #include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
 #include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
-#include "column-stratigraphy/fn/ColumnStratigraphyAdvectionAccumulator.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyAdvectionStack.hpp"
 #include "column-stratigraphy/fn/ColumnStratigraphyMerge.hpp"
 #include "column-stratigraphy/fn/HorizonPhysicalProperties.hpp"
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstdint>
 
 namespace derivean::simulation::columnStratigraphy {
-namespace {
-
-using detail::WorkingHorizonAccumulator;
-
-void compactAccumulatorStackAtCapacity(std::array<WorkingHorizonAccumulator, maximumStratigraphicUnitsPerColumn>& stack,
-                                       std::uint32_t& count) noexcept {
-    if (count < 2U) {
-        return;
-    }
-    const std::uint32_t lastCandidateLower = count >= 3U ? (count - 3U) : 0U;
-    std::uint32_t bestLower = 0U;
-    double bestCost = 1.0e30;
-    for (std::uint32_t lowerIndex = 0U; lowerIndex <= lastCandidateLower; ++lowerIndex) {
-        const StratigraphicHorizonUnit lowerUnit = stack[lowerIndex].finalizeUnit();
-        const StratigraphicHorizonUnit upperUnit = stack[lowerIndex + 1U].finalizeUnit();
-        const double cost = evaluateAdjacentUnitMergeCost(lowerUnit, upperUnit, lowerIndex);
-        if (cost < bestCost) {
-            bestCost = cost;
-            bestLower = lowerIndex;
-        }
-    }
-    const StratigraphicHorizonUnit merged =
-        mergeStratigraphicHorizonUnits(stack[bestLower].finalizeUnit(), stack[bestLower + 1U].finalizeUnit(), true);
-    WorkingHorizonAccumulator replacement{};
-    replacement.preserveOlderProvenance = true;
-    replacement.accumulateUnit(merged, evaluateHorizonMassAndThickness(merged), true);
-    stack[bestLower] = replacement;
-    for (std::uint32_t shiftIndex = bestLower + 1U; shiftIndex + 1U < count; ++shiftIndex) {
-        stack[shiftIndex] = stack[shiftIndex + 1U];
-    }
-    --count;
-}
-
-void pushUnitIntoAccumulatorStack(std::array<WorkingHorizonAccumulator, maximumStratigraphicUnitsPerColumn>& stack,
-                                  std::uint32_t& count, std::uint32_t slotLimit,
-                                  const StratigraphicHorizonUnit& incoming,
-                                  const HorizonMassAndThicknessSummary& incomingSummary, bool appendOnTop) noexcept {
-    if (count == 0U) {
-        stack[0U].reset();
-        stack[0U].accumulateUnit(incoming, incomingSummary, true);
-        count = 1U;
-        return;
-    }
-    if (!appendOnTop) {
-        stack[count - 1U].accumulateUnit(incoming, incomingSummary, false);
-        return;
-    }
-    if (count >= slotLimit) {
-        compactAccumulatorStackAtCapacity(stack, count);
-    }
-    if (count < slotLimit) {
-        stack[count].reset();
-        stack[count].accumulateUnit(incoming, incomingSummary, true);
-        ++count;
-    } else {
-        stack[count - 1U].accumulateUnit(incoming, incomingSummary, false);
-    }
-}
-
-} // namespace
 
 ColumnAdvectionStratigraphyOutput applyConservativeStratigraphyAdvectionForColumn(
     ColumnStratigraphyState& destination, const ColumnStratigraphyState& snapshot, std::size_t columnIndex,
@@ -88,7 +27,7 @@ ColumnAdvectionStratigraphyOutput applyConservativeStratigraphyAdvectionForColum
 
     // Reusable per-thread accumulator array eliminates a 4.8 KB per-column memset while remaining 100% deterministic
     // because every opened slot is explicitly reset before accumulation.
-    thread_local std::array<WorkingHorizonAccumulator, maximumStratigraphicUnitsPerColumn> workingStack{};
+    thread_local std::array<detail::WorkingHorizonAccumulator, maximumStratigraphicUnitsPerColumn> workingStack{};
     std::uint32_t workingCount = 0U;
 
     const double retainedBasalt = std::clamp(selfRetention.retainedBasaltFraction, 0.0, 1.0);
@@ -131,7 +70,7 @@ ColumnAdvectionStratigraphyOutput applyConservativeStratigraphyAdvectionForColum
         }
 
         if (contribution.accreteOntoTopAsOffscrapedVeneer) {
-            WorkingHorizonAccumulator veneerAccumulator{};
+            detail::WorkingHorizonAccumulator veneerAccumulator{};
             bool hasVeneer = false;
             for (std::uint32_t donorUnitIndex = 0U; donorUnitIndex < donorActiveCount; ++donorUnitIndex) {
                 const StratigraphicHorizonUnit donorUnit =
@@ -158,13 +97,15 @@ ColumnAdvectionStratigraphyOutput applyConservativeStratigraphyAdvectionForColum
                 if (openWedgeHorizon) {
                     combinedVeneer.basalUnconformitySharpness = 0.75F;
                 }
-                pushUnitIntoAccumulatorStack(workingStack, workingCount, slotLimit, combinedVeneer, veneerSummary,
-                                             openWedgeHorizon);
+                detail::pushUnitIntoAccumulatorStack(workingStack, workingCount, slotLimit, combinedVeneer,
+                                                     veneerSummary, openWedgeHorizon);
             }
             continue;
         }
 
         const std::uint32_t existingCountBeforeNeighbor = workingCount;
+        bool donorSeenSedimentaryHorizon = false;
+        std::uint32_t donorSupracrustalIndex = 0U;
         for (std::uint32_t donorUnitIndex = 0U; donorUnitIndex < donorActiveCount; ++donorUnitIndex) {
             const StratigraphicHorizonUnit donorUnit =
                 readStratigraphicHorizonUnit(snapshot, contribution.donorColumnIndex, donorUnitIndex);
@@ -174,48 +115,40 @@ ColumnAdvectionStratigraphyOutput applyConservativeStratigraphyAdvectionForColum
             if (!(sliceSummary.totalBulkMassPerAreaKilogramsPerSquareMeter > 0.0)) {
                 continue;
             }
-            if (existingCountBeforeNeighbor == 0U) {
-                pushUnitIntoAccumulatorStack(workingStack, workingCount, slotLimit, slice, sliceSummary, true);
-                continue;
-            }
             const bool sliceIsSedimentary = !isCrystallineDominatedUnit(slice);
-            if (donorActiveCount > existingCountBeforeNeighbor && donorUnitIndex >= existingCountBeforeNeighbor) {
+            if (sliceIsSedimentary) {
+                donorSeenSedimentaryHorizon = true;
+            }
+            if (existingCountBeforeNeighbor == 0U) {
+                detail::pushUnitIntoAccumulatorStack(workingStack, workingCount, slotLimit, slice, sliceSummary, true);
+                continue;
+            }
+            // Donor plutonic/basal crystalline horizons (below all sediments in the donor) remain strictly inside the
+            // receiver's basal crystalline zone, never inverting above or mixing into marine/continental cover.
+            if (!sliceIsSedimentary && !donorSeenSedimentaryHorizon) {
+                detail::mergeBasalCrystallineSliceIntoAccumulatorStack(workingStack, workingCount, slotLimit, slice,
+                                                                       sliceSummary);
+                continue;
+            }
+            const std::uint32_t firstSedimentSlot =
+                detail::findFirstSedimentaryAccumulatorSlot(workingStack, workingCount);
+            if (firstSedimentSlot >= workingCount) {
+                detail::pushUnitIntoAccumulatorStack(workingStack, workingCount, slotLimit, slice, sliceSummary, true);
+                ++donorSupracrustalIndex;
+                continue;
+            }
+            const std::uint32_t receiverSupracrustalCount = workingCount - firstSedimentSlot;
+            if (donorSupracrustalIndex >= receiverSupracrustalCount) {
                 const auto& currentTop = workingStack[workingCount - 1U];
-                const bool sedimentOverBasement = currentTop.isCrystallineDominated() && sliceIsSedimentary;
-                const bool buoyantFelsicOverMaficBasement =
-                    currentTop.dominantLithology == HorizonDominantLithology::CrystallineMafic &&
-                    sliceSummary.dominantLithology == HorizonDominantLithology::CrystallineFelsic;
                 const bool distinctUpperFormation =
-                    sedimentOverBasement || buoyantFelsicOverMaficBasement ||
-                    (sliceSummary.bulkThicknessMeters >= minimumDistinctHorizonOpeningThicknessMeters &&
-                     currentTop.dominantLithology != sliceSummary.dominantLithology);
-                pushUnitIntoAccumulatorStack(workingStack, workingCount, slotLimit, slice, sliceSummary,
-                                             distinctUpperFormation);
-                continue;
+                    sliceSummary.bulkThicknessMeters >= minimumDistinctHorizonOpeningThicknessMeters &&
+                    currentTop.dominantLithology != sliceSummary.dominantLithology;
+                detail::pushUnitIntoAccumulatorStack(workingStack, workingCount, slotLimit, slice, sliceSummary,
+                                                     distinctUpperFormation);
+            } else {
+                workingStack[firstSedimentSlot + donorSupracrustalIndex].accumulateUnit(slice, sliceSummary, false);
             }
-            const std::uint32_t mappedSlot = donorActiveCount > 1U
-                                                 ? std::min(existingCountBeforeNeighbor - 1U,
-                                                            static_cast<std::uint32_t>(std::llround(
-                                                                static_cast<double>(donorUnitIndex) *
-                                                                static_cast<double>(existingCountBeforeNeighbor - 1U) /
-                                                                static_cast<double>(donorActiveCount - 1U))))
-                                                 : 0U;
-            if (sliceIsSedimentary && workingStack[mappedSlot].isCrystallineDominated()) {
-                std::uint32_t upperSedimentSlot = workingCount;
-                for (std::uint32_t candidate = mappedSlot + 1U; candidate < workingCount; ++candidate) {
-                    if (!workingStack[candidate].isCrystallineDominated()) {
-                        upperSedimentSlot = candidate;
-                        break;
-                    }
-                }
-                if (upperSedimentSlot < workingCount) {
-                    workingStack[upperSedimentSlot].accumulateUnit(slice, sliceSummary, false);
-                } else {
-                    pushUnitIntoAccumulatorStack(workingStack, workingCount, slotLimit, slice, sliceSummary, true);
-                }
-                continue;
-            }
-            workingStack[mappedSlot].accumulateUnit(slice, sliceSummary, false);
+            ++donorSupracrustalIndex;
         }
     }
 

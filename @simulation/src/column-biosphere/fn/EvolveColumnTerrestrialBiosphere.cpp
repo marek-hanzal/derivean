@@ -83,7 +83,6 @@ TerrestrialEvolutionOutput evolveColumnTerrestrialSoilAndFlora(
 
                 if (isHotOrMolten) {
                     columns.soilRegolithMassKilograms[index] = 0.0;
-                    planetColumns::clampColumnSiliciclasticSubPartition(columns, index);
                     biomassDensity = 0.0;
                 } else if (isSubmerged) {
                     const double currentSoil = std::max(0.0, columns.soilRegolithMassKilograms[index]);

@@ -129,53 +129,6 @@ struct SiliciclasticDetachmentSplit {
         edgeDetachedSilicateMassKilograms, erodedFromCover, energySortingFactor, coarseComminutionFraction);
 }
 
-// Strictly enforces coarseSiliciclastic + fineSiliciclastic + soilRegolith <= basalt + felsic and zeros lithification
-// when bare.
-inline void clampColumnSiliciclasticSubPartition(PlanetColumns& columns, std::size_t columnIndex) noexcept {
-    double coarse = std::max(0.0, columns.coarseSiliciclasticMassKilograms[columnIndex]);
-    double fine = std::max(0.0, columns.fineSiliciclasticMassKilograms[columnIndex]);
-    double soil = std::max(0.0, columns.soilRegolithMassKilograms[columnIndex]);
-    const double silicateMass = std::max(0.0, columns.basaltMassKilograms[columnIndex]) +
-                                std::max(0.0, columns.felsicMassKilograms[columnIndex]);
-    const double totalSiliciclastic = coarse + fine + soil;
-    if (totalSiliciclastic > silicateMass) {
-        if (silicateMass > 0.0) {
-            const double scale = silicateMass / totalSiliciclastic;
-            coarse = std::min(silicateMass, coarse * scale);
-            fine = std::max(0.0, std::min(fine * scale, silicateMass - coarse));
-            soil = std::max(0.0, std::min(soil * scale, silicateMass - coarse - fine));
-        } else {
-            coarse = 0.0;
-            fine = 0.0;
-            soil = 0.0;
-        }
-    }
-    columns.coarseSiliciclasticMassKilograms[columnIndex] = coarse;
-    columns.fineSiliciclasticMassKilograms[columnIndex] = fine;
-    columns.soilRegolithMassKilograms[columnIndex] = soil;
-    const double carbonateMass =
-        computeStoichiometricCarbonateMassKilograms(columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]);
-    columns.sedimentLithificationFraction[columnIndex] =
-        (coarse + fine + carbonateMass > 0.0) ? std::clamp(columns.sedimentLithificationFraction[columnIndex], 0.0, 1.0)
-                                              : 0.0;
-}
-
-// Enforces all canonical PlanetColumns bounds for rock-cycle, volcanic edifice, and glacial arrays on one column.
-inline void clampColumnRockCycleBounds(PlanetColumns& columns, std::size_t columnIndex) noexcept {
-    columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex] =
-        std::max(0.0, columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]);
-    clampBiogenicCarbonateToCrustCarbonate(columns, columnIndex);
-    columns.evaporiteThicknessMeters[columnIndex] =
-        std::clamp(columns.evaporiteThicknessMeters[columnIndex], 0.0, maximumEvaporiteThicknessMeters);
-    columns.maficVolcanicEdificeThicknessMeters[columnIndex] = std::clamp(
-        columns.maficVolcanicEdificeThicknessMeters[columnIndex], 0.0, maximumVolcanicEdificeThicknessMeters);
-    columns.felsicVolcanicEdificeThicknessMeters[columnIndex] = std::clamp(
-        columns.felsicVolcanicEdificeThicknessMeters[columnIndex], 0.0, maximumVolcanicEdificeThicknessMeters);
-    columns.glacialErosionDepthMeters[columnIndex] =
-        std::clamp(columns.glacialErosionDepthMeters[columnIndex], 0.0, maximumGlacialErosionDepthMeters);
-    clampColumnSiliciclasticSubPartition(columns, columnIndex);
-}
-
 // Erodes mafic and felsic constructive volcanic edifices proportionally when surficial rock thickness is denuded.
 inline void erodeColumnVolcanicEdifices(PlanetColumns& columns, std::size_t columnIndex,
                                         double erodedRockDepthMeters) noexcept {
@@ -191,43 +144,6 @@ inline void erodeColumnVolcanicEdifices(PlanetColumns& columns, std::size_t colu
     const double remainingFraction = std::clamp((totalEdifice - erodedRockDepthMeters) / totalEdifice, 0.0, 1.0);
     columns.maficVolcanicEdificeThicknessMeters[columnIndex] = mafic * remainingFraction;
     columns.felsicVolcanicEdificeThicknessMeters[columnIndex] = felsic * remainingFraction;
-}
-
-// Mass-weighted blend of sedimentLithificationFraction when sediment of known maturity is deposited on a column.
-inline void blendColumnSedimentLithification(PlanetColumns& columns, std::size_t columnIndex,
-                                             double existingSedimentMassKilograms, double addedSedimentMassKilograms,
-                                             double incomingLithificationFraction) noexcept {
-    if (!(addedSedimentMassKilograms > 0.0)) {
-        return;
-    }
-    const double existingMass = std::max(0.0, existingSedimentMassKilograms);
-    const double existingLithification = std::clamp(columns.sedimentLithificationFraction[columnIndex], 0.0, 1.0);
-    const double incomingLithification = std::clamp(incomingLithificationFraction, 0.0, 1.0);
-    columns.sedimentLithificationFraction[columnIndex] =
-        std::clamp((existingMass * existingLithification + addedSedimentMassKilograms * incomingLithification) /
-                       (existingMass + addedSedimentMassKilograms),
-                   0.0, 1.0);
-}
-
-// Attenuates surficial siliciclastic cover, evaporites, volcanic edifices, and glacial relief on ridge resurfacing or
-// subduction recycling without destroying global crustCarbonateCarbonDioxideMassKilograms (reconciled by atmosphere).
-inline void attenuateColumnLithologyOnResurfacing(PlanetColumns& columns, std::size_t columnIndex,
-                                                  double resurfacingFraction) noexcept {
-    if (!(resurfacingFraction > 0.0)) {
-        return;
-    }
-    const double retention = std::clamp(1.0 - resurfacingFraction, 0.0, 1.0);
-    columns.coarseSiliciclasticMassKilograms[columnIndex] *= retention;
-    columns.fineSiliciclasticMassKilograms[columnIndex] *= retention;
-    columns.soilRegolithMassKilograms[columnIndex] *= retention;
-    if (columnIndex < columns.biogenicCarbonateCarbonDioxideMassKilograms.size()) {
-        columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] *= retention;
-    }
-    columns.evaporiteThicknessMeters[columnIndex] *= retention;
-    columns.maficVolcanicEdificeThicknessMeters[columnIndex] *= retention;
-    columns.felsicVolcanicEdificeThicknessMeters[columnIndex] *= retention;
-    columns.glacialErosionDepthMeters[columnIndex] *= retention;
-    clampColumnRockCycleBounds(columns, columnIndex);
 }
 
 } // namespace derivean::simulation::planetColumns

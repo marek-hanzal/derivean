@@ -118,8 +118,13 @@ inline void reconcileTectonicRecycledCarbonateAndPoreFluid(planetColumns::Planet
         const double transferredCarbonate = std::min(availableCrustCarbonate, recycledCarbonateCarbonDioxideKilograms);
         columns.atmosphere.crustCarbonateCarbonDioxideMassKilograms =
             std::max(0.0, availableCrustCarbonate - transferredCarbonate);
-        columns.atmosphere.atmosphericCarbonDioxideMassKilograms += transferredCarbonate;
-        atmosphereGasChanged = transferredCarbonate > 0.0;
+        if (columns.parameters.enableAtmosphere) {
+            columns.atmosphere.atmosphericCarbonDioxideMassKilograms += transferredCarbonate;
+            atmosphereGasChanged = transferredCarbonate > 0.0;
+        } else {
+            // Airless planets must keep atmospheric gas identically zero; return subducted/delaminated CO2 to mantle.
+            columns.atmosphere.mantleCarbonDioxideMassKilograms += transferredCarbonate;
+        }
     }
     if (recycledPoreFluidMassKilograms > 0.0 && columns.parameters.enableAtmosphere) {
         columns.atmosphere.condensedSurfaceWaterMassKilograms += recycledPoreFluidMassKilograms;
