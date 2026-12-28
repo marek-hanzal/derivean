@@ -111,6 +111,29 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
         }
     }
 
+    // Exact globally convecting depleted-mantle silicate radiogenic mass balance (Lyubetskaya & Korenaga 2007;
+    // Rudnick & Gao 2003; docs/credits.md): crustal U/Th/K enrichment is drawn from the well-mixed global silicate
+    // mantle reservoir so moving continents do not artificially refrigerate the mantle column beneath them by -90 K.
+    ThermalSubstepForcing balancedSubstep = substep;
+    const double totalSilicateMassKilograms =
+        context.totalMantleMassKilograms + context.totalBasaltMassKilograms + context.totalFelsicMassKilograms;
+    const double globalSilicateRadiogenicJoules =
+        totalSilicateMassKilograms * substep.bulkSilicateRadiogenicJoulesPerKilogram;
+    const double rawGlobalCrustRadiogenicJoules =
+        context.totalBasaltMassKilograms * substep.basaltRadiogenicJoulesPerKilogram +
+        context.totalFelsicMassKilograms * substep.felsicRadiogenicJoulesPerKilogram;
+    balancedSubstep.crustalRadiogenicScaleFactor =
+        (rawGlobalCrustRadiogenicJoules > globalSilicateRadiogenicJoules && rawGlobalCrustRadiogenicJoules > 0.0)
+            ? (globalSilicateRadiogenicJoules / rawGlobalCrustRadiogenicJoules)
+            : 1.0;
+    const double globalDepletedMantleRadiogenicJoules =
+        std::max(0.0, globalSilicateRadiogenicJoules -
+                          balancedSubstep.crustalRadiogenicScaleFactor * rawGlobalCrustRadiogenicJoules);
+    balancedSubstep.depletedMantleRadiogenicJoulesPerKilogram =
+        context.totalMantleMassKilograms > 0.0
+            ? (globalDepletedMantleRadiogenicJoules / context.totalMantleMassKilograms)
+            : 0.0;
+
     planetColumns::dispatchDeterministicChunks(
         count, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
@@ -136,7 +159,7 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
                     context.coreAreaSquareMeters, context.coreBoundaryLayerThicknessMeters, context.mantleDepthMeters,
                     coreTemperatureSubstepStart, rawLatitudeFactor, localGreenhouse, substepInfraredOpticalDepth,
                     substepAtmosphericShortwaveAlbedo, context.meanBareBondAlbedo, substepGlobalEffectiveBondAlbedo,
-                    lateralHeatFlux, snowCover, context.atmosphereActive, substep);
+                    lateralHeatFlux, snowCover, context.atmosphereActive, balancedSubstep);
                 world::accumulate(radiatedSum, columnTotals.radiatedEnergyJoules);
                 world::accumulate(solarSum, columnTotals.solarInputEnergyJoules);
                 world::accumulate(radiogenicSum, columnTotals.radiogenicHeatJoules);

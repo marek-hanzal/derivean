@@ -127,6 +127,9 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
     double minimumSurfaceTemperature = std::numeric_limits<double>::infinity();
     double maximumSurfaceTemperature = -std::numeric_limits<double>::infinity();
     world::CompensatedSum totalSolidAngleSum{};
+    world::CompensatedSum totalMantleMassSum{};
+    world::CompensatedSum totalBasaltMassSum{};
+    world::CompensatedSum totalFelsicMassSum{};
     world::CompensatedSum totalInsolationSolidAngleSum{};
     world::CompensatedSum spatialSurfaceWaterMassSum{};
     world::CompensatedSum initialWeightedSurfaceTemperatureSum{};
@@ -158,6 +161,9 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
         const double insolationWeight =
             solidAngle * (latitudeFactorsOutput.empty() ? 1.0 : latitudeFactorsOutput[columnIndex]);
         world::accumulate(totalSolidAngleSum, solidAngle);
+        world::accumulate(totalMantleMassSum, std::max(0.0, columns.mantleMassKilograms[columnIndex]));
+        world::accumulate(totalBasaltMassSum, std::max(0.0, columns.basaltMassKilograms[columnIndex]));
+        world::accumulate(totalFelsicMassSum, std::max(0.0, columns.felsicMassKilograms[columnIndex]));
         world::accumulate(totalInsolationSolidAngleSum, insolationWeight);
         if (columns.waterMassKilograms[columnIndex] > 0.0) {
             world::accumulate(spatialSurfaceWaterMassSum, columns.waterMassKilograms[columnIndex]);
@@ -211,6 +217,9 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
     ThermalEvolutionContext context{
         .atmosphereActive = atmosphereActive,
         .totalSolidAngle = totalSolidAngle,
+        .totalMantleMassKilograms = world::combined(totalMantleMassSum),
+        .totalBasaltMassKilograms = world::combined(totalBasaltMassSum),
+        .totalFelsicMassKilograms = world::combined(totalFelsicMassSum),
         .totalSpatialSurfaceWaterMassKilograms = totalSpatialSurfaceWaterMass,
         .meanBareBondAlbedo = meanBareBondAlbedo,
         .currentMeanSurfaceTemperatureKelvin = initialMeanSurfaceTemperature,

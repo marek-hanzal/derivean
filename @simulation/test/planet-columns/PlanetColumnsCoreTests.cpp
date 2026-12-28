@@ -2240,12 +2240,12 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
         const auto shieldDelta = evaluateSpreading(27'000.0, 140'000.0);
         requireSimulationCondition(
             failures,
-            columnTectonics::continentalDenudationDiffusivitySquareMetersPerSecond > 0.0 &&
+            columnTectonics::continentalDenudationDiffusivitySquareMetersPerSecond == 0.0 &&
                 mountainDelta[0U] < -1.0e14 && mountainDelta[basinNeighbor] > 1.0e14 &&
                 std::abs(totalDeltaMass) <= 1.0e-12 * std::abs(mountainDelta[0U]) && maximumOceanLeakage == 0.0 &&
                 shieldDelta[0U] == 0.0,
-            "Bird lower-crustal spreading and platform denudation relax hot 55 km orogens into continental basins "
-            "conservatively with zero ocean/veneer leakage and leave 34 km cratonic shields untouched");
+            "Bird lower-crustal spreading relaxes hot 55 km orogens into continental basins conservatively with zero "
+            "isotropic denudation double-counting, zero ocean/veneer leakage, and untouched 34 km cratonic shields");
     }
 
     // 4. Jordan (1978) exact isopycnic keel neutralization in ColumnIsostasy.cpp: thick cratonic keel cancels

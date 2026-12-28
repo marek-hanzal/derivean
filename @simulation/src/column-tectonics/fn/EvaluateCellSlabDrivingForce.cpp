@@ -49,8 +49,14 @@ CellSlabDrivingForces accumulateCellSlabDrivingForces(
             edgeIndex < activeEdgeYieldFraction.size() ? activeEdgeYieldFraction[edgeIndex] : 0.0;
         const double pairEdgeDamage =
             planetColumns::evaluatePairEdgeDamage(damageSelf, columns.brittleDamage[neighborIndex]);
-        const double damage = std::max(pairEdgeDamage, yieldFraction);
-        if (!(damage > 1.0e-3)) {
+        // Stern (2004, EPSL 226:275-292), Cloetingh, Wortel & Vlaar (1989), and Mueller & Phillips (1991):
+        // intact passive continental margins resist spontaneous ring-subduction bootstrapping; full slab pull
+        // transmits only across a localized through-going megathrust (or strongly yielding induced convergent fault).
+        const double megathrustActivity =
+            std::max(pairEdgeDamage, slabPullYieldInitiationCouplingWeight * yieldFraction);
+        const double megathrustGate = math::evaluateSmoothStep(
+            slabPullDamageInitiationThreshold, slabPullDamageFullLocalizationThreshold, megathrustActivity);
+        if (!(megathrustGate > 0.0)) {
             continue;
         }
         const auto& edge = grid.edges[edgeIndex];
@@ -61,8 +67,9 @@ CellSlabDrivingForces accumulateCellSlabDrivingForces(
         const core::Vector3Double plateVelocityNeighbor = resolvePlateVelocity(neighborIndex);
         const double plateConvergence = core::computeDotProduct(plateVelocitySelf, tangent) +
                                         core::computeDotProduct(plateVelocityNeighbor, neighborTangent);
-        // Require actual non-divergent plate motion so stationary cells inside broad mantle downwellings
-        // cannot stack parallel phantom slab pulls; gentle 0.15 * mantleConvergence seeds nascent trenches.
+        // Require actual non-divergent plate motion so stationary passive margins and broad mantle downwellings
+        // cannot self-bootstrap 360-degree ring subduction; weak mantle-convergence seeding acts strictly on
+        // pre-localized damaged boundaries.
         if (plateConvergence < -1.0e-12) {
             continue;
         }
@@ -81,7 +88,8 @@ CellSlabDrivingForces accumulateCellSlabDrivingForces(
                                                columns.mantleVelocityNorthMetersPerSecond[neighborIndex]));
         const double mantleConvergence = core::computeDotProduct(mantleVelocitySelf, tangent) +
                                          core::computeDotProduct(mantleVelocityNeighbor, neighborTangent);
-        const double netConvergence = plateConvergence + 0.15 * std::max(0.0, mantleConvergence);
+        const double netConvergence = plateConvergence + (slabPullMantleConvergenceNucleationWeight * megathrustGate) *
+                                                             std::max(0.0, mantleConvergence);
         if (!(netConvergence > 0.0)) {
             continue;
         }
@@ -99,7 +107,7 @@ CellSlabDrivingForces accumulateCellSlabDrivingForces(
         const double selfSubductionPolarity = isFirst ? canonicalPolarity : -canonicalPolarity;
 
         if (selfSubductionPolarity > 0.0 && loadSelf > 1.0) {
-            const double weight = (damage * damage) * convergenceGate * selfSubductionPolarity;
+            const double weight = megathrustGate * convergenceGate * selfSubductionPolarity;
             if (weight > 0.0) {
                 const double slabForceNewtons = slabPullTransmissionEfficiency * weight * loadSelf * gravity *
                                                 effectiveSlabLength * edge.edgeLengthMeters;
@@ -122,7 +130,7 @@ CellSlabDrivingForces accumulateCellSlabDrivingForces(
                 std::max(felsicOverridingCoupling, lithosphericLidOverridingCoupling);
             if (overridingPlateCoupling > 1.0e-3) {
                 const double suctionWeight =
-                    overridingPlateCoupling * (damage * damage) * convergenceGate * (-selfSubductionPolarity);
+                    overridingPlateCoupling * megathrustGate * convergenceGate * (-selfSubductionPolarity);
                 if (suctionWeight > 0.0) {
                     const double suctionForceNewtons = slabSuctionToSlabPullRatio * slabPullTransmissionEfficiency *
                                                        suctionWeight * loadNeighbor * gravity * effectiveSlabLength *

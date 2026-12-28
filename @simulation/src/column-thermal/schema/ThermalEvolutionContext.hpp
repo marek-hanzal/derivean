@@ -15,6 +15,9 @@ namespace derivean::simulation::columnThermal {
 struct ThermalEvolutionContext {
     bool atmosphereActive = false;
     double totalSolidAngle = 1.0e-12;
+    double totalMantleMassKilograms = 0.0;
+    double totalBasaltMassKilograms = 0.0;
+    double totalFelsicMassKilograms = 0.0;
     double totalSpatialSurfaceWaterMassKilograms = 0.0;
     double meanBareBondAlbedo = 0.0;
     double currentMeanSurfaceTemperatureKelvin = 0.0;

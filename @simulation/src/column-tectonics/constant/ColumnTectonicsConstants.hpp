@@ -60,24 +60,32 @@ inline constexpr double matureSlabDescentReferenceDepthMeters = 62'000.0;
 inline constexpr double slabDescentFelsicBuoyancyScaleMeters = 4'000.0;
 inline constexpr double oceanicBathymetryContrastScaleMeters = 250.0;
 inline constexpr double mantleConvergenceSymmetryVelocityMetersPerSecond = 0.02 / chronology::secondsPerJulianYear;
-inline constexpr double slabPullConvergenceReferenceVelocityMetersPerSecond = 0.002 / chronology::secondsPerJulianYear;
+// Stern (2004, EPSL 226:275-292), Cloetingh, Wortel & Vlaar (1989, PAGEOPH 129:7-25), and Mueller & Phillips (1991,
+// JGR 96:651-665) subduction-initiation activation barrier: intact Atlantic-style passive continental margins resist
+// spontaneous 360-degree ring subduction until induced plate convergence ruptures a through-going localized megathrust.
+inline constexpr double slabPullConvergenceReferenceVelocityMetersPerSecond = 0.006 / chronology::secondsPerJulianYear;
+inline constexpr double slabPullDamageInitiationThreshold = 0.20;
+inline constexpr double slabPullDamageFullLocalizationThreshold = 0.55;
+inline constexpr double slabPullYieldInitiationCouplingWeight = 0.75;
+inline constexpr double slabPullMantleConvergenceNucleationWeight = 0.06;
+inline constexpr double subductionSinkDamageOnsetThreshold = 0.10;
+inline constexpr double subductionSinkDamageFullThreshold = 0.35;
 
 // Bourdin-Francfort-Marigo (2000, 2008) AT1 phase-field plate-boundary regularization length l_0 = 90 km: distributes
 // flexural trench/orogen damage transitions smoothly across ~150-220 km boundary belts (~1-2 L6 cells, matching
 // terrestrial plate-boundary widths) without triggering sideways viscous halo broadening or 1-pixel knife cliffs.
 inline constexpr double plateBoundaryPhaseFieldWidthMeters = planetColumns::plateBoundaryPhaseFieldWidthMeters;
 
-// Lower-crustal ductile gravitational spreading of hot thickened felsic orogens (Bird 1991; Clark & Royden 2000
-// ~1e18-1e19 Pa*s lower-crustal channel viscosity; McKenzie et al. 2000 Table 1; Molnar & Lyon-Caen 1988; Gleason &
-// Tullis 1995 wet quartzite rheology 5e19 Pa*s at 940 K; Christensen & Mooney 1995) paired with atmosphere-gated
-// long-wavelength subaerial continental base-level denudation above the Christensen & Mooney (1995, Table 3)
-// continental platform base (28.0 km extended/rifted passive-margin crust transitioning smoothly with depleted
-// sub-Moho cratonic keel to 34.0 km cratonic shields, 2.5e-5 m^2/s; Culling 1960; Ahnert 1970; Flemings & Jordan 1989;
-// Montgomery & Brandon 2002; docs/credits.md): exact 0.0 in vacuum/dry/frozen worlds, exact 0.0 onto <= 2.5 km oceanic
-// basalt / marine turbidite veneers, and smooth C^1 progradation onto passive continental shelves.
-inline constexpr double lowerCrustContinentalMarginOnsetThicknessMeters = 2'500.0;
-inline constexpr double lowerCrustContinentalMarginTransitionWidthMeters = 2'500.0;
-inline constexpr double lowerCrustContinentalConfinementScaleMeters = 3'000.0;
+// Lower-crustal ductile gravitational collapse of hot, overthickened felsic plateaus (Bird 1991; Clark & Royden 2000;
+// McKenzie et al. 2000; Molnar & Lyon-Caen 1988; Rey, Vanderhaeghe & Teyssier 2001; Gleason & Tullis 1995; Burgmann &
+// Dresen 2008; Christensen & Mooney 1995): channel flow activates strictly where layered crustal GPE exceeds full
+// integrated continental lithospheric support (brittle upper crust + sub-Moho olivine lid) and confines flow within
+// mature continental crust (>= 4-8 km), leaving normal 30-42 km continents, cold collisional sutures, and jagged
+// passive coastlines sharp. Subaerial denudation and shelf clastic progradation belong strictly to directional fluvial,
+// glacial, and coastal transport in @simulation/src/column-erosion (continentalDenudationDiffusivity == 0.0).
+inline constexpr double lowerCrustContinentalMarginOnsetThicknessMeters = 4'000.0;
+inline constexpr double lowerCrustContinentalMarginTransitionWidthMeters = 4'000.0;
+inline constexpr double lowerCrustContinentalConfinementScaleMeters = 5'000.0;
 inline constexpr double extendedPlatformTotalCrustBaseMeters = 28'000.0;
 inline constexpr double continentalPlatformBaseThicknessMeters = 27'000.0;
 inline constexpr double continentalPlatformTotalCrustBaseMeters =
@@ -85,13 +93,14 @@ inline constexpr double continentalPlatformTotalCrustBaseMeters =
 inline constexpr double trappedBasinNeighborFelsicThresholdMeters = 12'000.0;
 inline constexpr std::uint8_t trappedBasinMaximumOpenNeighbors = 1U;
 inline constexpr double trappedBasinConfinementFloor = 0.0;
-inline constexpr double continentalDenudationDiffusivitySquareMetersPerSecond = 2.5e-5;
+inline constexpr double continentalDenudationDiffusivitySquareMetersPerSecond = 0.0;
 inline constexpr double lowerCrustReferenceViscosityPascalSeconds =
     thermodynamics::felsicEquationOfState.solidReferenceViscosityPascalSeconds;
-inline constexpr double lowerCrustReferenceTemperatureKelvin = 940.0;
+inline constexpr double lowerCrustReferenceTemperatureKelvin =
+    thermodynamics::felsicEquationOfState.solidReferenceTemperatureKelvin;
 inline constexpr double lowerCrustActivationEnergyJoulesPerMole =
     thermodynamics::felsicEquationOfState.solidActivationEnergyJoulesPerMole;
-inline constexpr double minimumLowerCrustViscosityPascalSeconds = 1.0e18;
+inline constexpr double minimumLowerCrustViscosityPascalSeconds = 1.0e19;
 inline constexpr double maximumLowerCrustViscosityPascalSeconds = 1.0e25;
 
 // Depleted cratonic mantle keel formation beneath hot Archean high-degree melting terranes (Jordan 1978 Isopycnic
@@ -136,11 +145,13 @@ inline constexpr double tectonicEffectiveYieldSaturationPascals = 19.0e6;
 inline constexpr double tectonicEffectiveYieldOverburdenScalePascals = 300.0e6;
 inline constexpr double cratonicYieldStiffeningFactor = 3.0;
 inline constexpr double cratonicSutureKeelScaleMeters = 40'000.0;
-// Plume thermal/magma-assisted rifting (Buck 2004, 2006; Buiter & Torsvik 2014) and overriding subduction back-arc
-// softening: cold craton interiors remain rigid while hot plume cores (+80..+200 K) weaken cratonic stiffening by up
-// to 55% with up to 25% Buck dike-assisted yield reduction, and active subduction back-arcs soften margins by 30%.
-inline constexpr double plumeThermalWeakeningStartExcessKelvin = 80.0;
-inline constexpr double plumeThermalWeakeningFullExcessKelvin = 200.0;
+// Plume and sub-continental thermal-blanketing magma-assisted rifting (Coltice et al. 2007, Geology 35:391-394;
+// Guillou & Jaupart 1995; Buck 2004, 2006; Buiter & Torsvik 2014) and overriding subduction back-arc softening: cold
+// craton interiors remain rigid while warmed sub-continental mantle anomalies (+45..+135 K) weaken cratonic stiffening
+// by up to 55% with up to 25% Buck dike-assisted yield reduction, and active subduction back-arcs soften margins by
+// 30%.
+inline constexpr double plumeThermalWeakeningStartExcessKelvin = 45.0;
+inline constexpr double plumeThermalWeakeningFullExcessKelvin = 135.0;
 inline constexpr double plumeCratonStiffeningWeakeningFraction = 0.55;
 inline constexpr double plumeMagmaAssistedYieldReductionFraction = 0.25;
 inline constexpr double backArcCratonStiffeningWeakeningFraction = 0.30;
@@ -182,8 +193,10 @@ inline constexpr double plateVelocitySolverRelativeTolerance = 2.0e-4;
 inline constexpr double crustalAdvectionCflNumber = 0.22;
 inline constexpr std::uint32_t maximumCrustalAdvectionSubsteps = 256U;
 
-// Lower-crustal ductile felsic creep viscosity evaluated via shared Karato & Wu (1993) / Gleason & Tullis (1995) solid
-// creep law (@simulation/src/rheology/fn/SolidCreepViscosity.cpp; docs/credits.md).
+// Lower-crustal ductile silicate creep viscosity evaluated via shared Karato & Wu (1993) / Gleason & Tullis (1995) /
+// Mackwell, Zimmerman & Kohlstedt (1998) solid creep laws (@simulation/src/rheology/fn/SolidCreepViscosity.cpp;
+// docs/credits.md). Pure felsic columns evaluate felsic creep directly; mafic-underplated columns blend felsic and
+// mafic lower-crustal log-viscosities by thickness fraction (Ji 2004; Burgmann & Dresen 2008; Rudnick & Gao 2003).
 [[nodiscard]] inline double computeLowerCrustFelsicViscosityPascalSeconds(double mohoTemperatureKelvin,
                                                                           double mohoPressurePascals = 0.0) noexcept {
     const double clampedTemperature = std::max(mohoTemperatureKelvin, 300.0);
@@ -193,6 +206,35 @@ inline constexpr std::uint32_t maximumCrustalAdvectionSubsteps = 256U;
         thermodynamics::felsicEquationOfState.activationVolumeCubicMetersPerMole, lowerCrustReferenceTemperatureKelvin,
         thermodynamics::felsicEquationOfState.solidReferencePressurePascals);
     return std::clamp(creepViscosity, minimumLowerCrustViscosityPascalSeconds, maximumLowerCrustViscosityPascalSeconds);
+}
+
+[[nodiscard]] inline double computeLowerCrustCompositeViscosityPascalSeconds(double mohoTemperatureKelvin,
+                                                                             double mohoPressurePascals,
+                                                                             double felsicThicknessMeters,
+                                                                             double basaltThicknessMeters) noexcept {
+    const double felsicViscosity =
+        computeLowerCrustFelsicViscosityPascalSeconds(mohoTemperatureKelvin, mohoPressurePascals);
+    if (!(basaltThicknessMeters > 0.0)) {
+        return felsicViscosity;
+    }
+    const double clampedTemperature = std::max(mohoTemperatureKelvin, 300.0);
+    const double clampedPressure = std::max(0.0, mohoPressurePascals);
+    const double rawBasaltViscosity = rheology::computePressureTemperatureCreepViscosityPascalSeconds(
+        thermodynamics::basaltEquationOfState.solidReferenceViscosityPascalSeconds, clampedPressure, clampedTemperature,
+        thermodynamics::basaltEquationOfState.solidActivationEnergyJoulesPerMole,
+        thermodynamics::basaltEquationOfState.activationVolumeCubicMetersPerMole,
+        thermodynamics::basaltEquationOfState.solidReferenceTemperatureKelvin,
+        thermodynamics::basaltEquationOfState.solidReferencePressurePascals);
+    const double basaltViscosity = std::clamp(rawBasaltViscosity, minimumLowerCrustViscosityPascalSeconds,
+                                              maximumLowerCrustViscosityPascalSeconds);
+    const double clampedFelsic = std::max(0.0, felsicThicknessMeters);
+    const double silicateTotal = clampedFelsic + basaltThicknessMeters;
+    const double basaltFraction =
+        silicateTotal > 0.0 ? std::clamp(basaltThicknessMeters / silicateTotal, 0.0, 1.0) : 0.0;
+    const double compositeLogViscosity =
+        (1.0 - basaltFraction) * std::log(felsicViscosity) + basaltFraction * std::log(basaltViscosity);
+    return std::clamp(std::exp(compositeLogViscosity), minimumLowerCrustViscosityPascalSeconds,
+                      maximumLowerCrustViscosityPascalSeconds);
 }
 
 } // namespace derivean::simulation::columnTectonics

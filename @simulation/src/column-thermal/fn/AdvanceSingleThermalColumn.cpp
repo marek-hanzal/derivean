@@ -33,7 +33,6 @@ ColumnThermalTotals evolveSingleThermalColumnSubstep(
     const double basaltMass = columns.basaltMassKilograms[columnIndex];
     const double felsicMass = columns.felsicMassKilograms[columnIndex];
     const auto bulk = planetColumns::computeColumnCrustBulkProperties(columns, columnIndex);
-    const double totalSilicateMass = mantleMass + bulk.silicateMassKilograms;
     const double felsicFraction = bulk.felsicMassFraction;
     const double ironFraction = bulk.ironMassFraction;
     const double basaltFraction = std::max(0.0, 1.0 - felsicFraction - ironFraction);
@@ -65,13 +64,13 @@ ColumnThermalTotals evolveSingleThermalColumnSubstep(
         felsicFraction * thermodynamics::felsicEquationOfState.thermalConductivityWattsPerMeterKelvin +
         ironFraction * thermodynamics::ironEquationOfState.thermalConductivityWattsPerMeterKelvin;
 
-    // Exact depleted-mantle silicate radiogenic mass balance (Lyubetskaya & Korenaga 2007; docs/credits.md):
-    // crustal radiogenic enrichment is withdrawn strictly from the column's BSE silicate inventory (zero creation).
-    const double totalSilicateRadiogenic = totalSilicateMass * substep.bulkSilicateRadiogenicJoulesPerKilogram;
-    const double rawCrustRadiogenic =
-        basaltMass * substep.basaltRadiogenicJoulesPerKilogram + felsicMass * substep.felsicRadiogenicJoulesPerKilogram;
-    const double radiogenicCrust = std::min(rawCrustRadiogenic, totalSilicateRadiogenic);
-    const double radiogenicMantle = std::max(0.0, totalSilicateRadiogenic - radiogenicCrust);
+    // Exact globally convecting depleted-mantle silicate radiogenic mass balance (Lyubetskaya & Korenaga 2007;
+    // Rudnick & Gao 2003; docs/credits.md): crustal radiogenic enrichment is drawn from the well-mixed global silicate
+    // mantle reservoir (zero creation, exact global BSE closure, and zero spurious local sub-continental chilling).
+    const double radiogenicCrust =
+        substep.crustalRadiogenicScaleFactor * (basaltMass * substep.basaltRadiogenicJoulesPerKilogram +
+                                                felsicMass * substep.felsicRadiogenicJoulesPerKilogram);
+    const double radiogenicMantle = mantleMass * substep.depletedMantleRadiogenicJoulesPerKilogram;
 
     // Unified total thermal lithosphere lid H_L (ColumnLithosphereGeometry.hpp; no H_L + H_keel stacking): mature
     // cratonic keels stabilize a thicker equilibrium H_L up to 250 km so 1D conduction, isostasy, GPE, flexure, and

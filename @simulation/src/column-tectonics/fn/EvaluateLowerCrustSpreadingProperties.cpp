@@ -1,5 +1,5 @@
 // Cohesive Bird (1991) ductile lower-crustal Poiseuille diffusivity, continental confinement, and parabolic CFL rate
-// evaluator using the shared Karato & Wu (1993) / Gleason & Tullis (1995) solid creep law (346 lines).
+// evaluator using the shared Karato & Wu (1993) / Gleason & Tullis (1995) solid creep law (361 lines).
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
@@ -24,8 +24,8 @@ namespace {
     return clamped * clamped * (3.0 - 2.0 * clamped);
 }
 
-// Smooth C^1 continental-margin channel onset over [2.5 km, 5.0 km] stretched continental margin thickness (Bird 1991;
-// Clark & Royden 2000; Christensen & Mooney 1995; Gleason & Tullis 1995): cold oceanic basalt and <= 2.5 km marine
+// Smooth C^1 continental-margin channel onset over [4.0 km, 8.0 km] stretched continental margin thickness (Bird 1991;
+// Clark & Royden 2000; Christensen & Mooney 1995; Gleason & Tullis 1995): cold oceanic basalt and <= 4.0 km marine
 // sediment veneers sit above the quartz brittle-ductile transition and receive exact 0.0 ductile lower-crustal ooze.
 [[nodiscard]] double computeReceiverContinentalConfinement(double receiverFelsicMeters,
                                                            double enclosureWeight) noexcept {
@@ -85,29 +85,41 @@ ColumnLowerCrustSpreadingProperties computeColumnLowerCrustSpreadingProperties(
         denudationAtmosphereWeight * continentalDenudationDiffusivitySquareMetersPerSecond * denudationOnsetWeight;
     const double denudationExcess = denudationDiffusivity > 0.0 ? rawDenudationExcess : 0.0;
 
-    // 2. Bird (1991) ductile lower-crustal Poiseuille gravitational collapse when layered crustal potential energy
-    //    exceeds Molnar & Lyon-Caen brittle support (rapidly caps hot overthickened 45-55+ km plateaus and spreads
-    //    thermally blanketed margins), with smooth C^1 ramps and exact 1D stratified radiogenic Moho geotherm.
+    // 2. Bird (1991) / Clark & Royden (2000) / Rey, Vanderhaeghe & Teyssier (2001) ductile lower-crustal Poiseuille
+    //    gravitational collapse strictly where layered crustal potential energy exceeds FULL integrated continental
+    //    lithospheric support (upper-crustal quartz brittle lid + sub-Moho olivine mantle lid via Molnar & Lyon-Caen
+    //    1988; Burov & Diament 1995): normal 30-42 km continents and cold collisional mountain belts supported by a
+    //    competent sub-Moho mantle lid experience exact 0.0 diffusive spreading, whereas hot, radiogenically heated or
+    //    delaminated > 50 km orogenic plateaus (T_Moho > T_olivine_BDT) undergo ductile lower-crustal channel collapse.
     double lowerCrustExcess = 0.0;
     double lowerCrustDiffusivity = 0.0;
     constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
     const auto support = planetColumns::computeContinentalBrittleSupport(columns, columnIndex, elapsedSeconds,
                                                                          resolvedHydrationFraction);
+    const double totalLithosphereSupportForce = planetColumns::computeContinentalLithosphereSupportNewtonsPerMeter(
+        columns, columnIndex, elapsedSeconds, resolvedHydrationFraction);
+    const double effectiveSupportForce =
+        std::max(support.integratedSupportForceNewtonsPerMeter, totalLithosphereSupportForce);
+    constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+    const double basaltThickness = std::max(0.0, columns.basaltThicknessMeters[columnIndex]);
+    const double basaltSelfPotential = 0.5 * gravity *
+                                       ((mantleDensity - basaltDensity) * (basaltDensity / mantleDensity)) *
+                                       basaltThickness * basaltThickness;
     double crustalPotential = felsicFactor * felsicThickness * felsicThickness;
     if (columnIndex < columns.crustalHydrostaticMomentKilogramsPerMeter.size() &&
         columnIndex < columns.crustalTotalMassPerAreaKilogramsPerSquareMeter.size()) {
         const double totalMassPerArea =
             std::max(0.0, columns.crustalTotalMassPerAreaKilogramsPerSquareMeter[columnIndex]);
         const double hydrostaticMoment = std::max(0.0, columns.crustalHydrostaticMomentKilogramsPerMeter[columnIndex]);
-        const double stratifiedPotential =
-            gravity * (hydrostaticMoment - (totalMassPerArea * totalMassPerArea) / (2.0 * mantleDensity));
-        if (stratifiedPotential > crustalPotential) {
-            crustalPotential = stratifiedPotential;
+        const double stratifiedExcessPotential =
+            gravity * (hydrostaticMoment - (totalMassPerArea * totalMassPerArea) / (2.0 * mantleDensity)) -
+            basaltSelfPotential;
+        if (stratifiedExcessPotential > crustalPotential) {
+            crustalPotential = stratifiedExcessPotential;
         }
     }
-    if (crustalPotential > support.integratedSupportForceNewtonsPerMeter) {
-        const double supportRatio =
-            std::clamp(support.integratedSupportForceNewtonsPerMeter / crustalPotential, 0.0, 1.0);
+    if (crustalPotential > effectiveSupportForce) {
+        const double supportRatio = std::clamp(effectiveSupportForce / crustalPotential, 0.0, 1.0);
         const double candidateLowerCrustExcess = std::max(0.0, felsicThickness * (1.0 - std::sqrt(supportRatio)));
         const double ductileChannel = std::max(0.0, felsicThickness - support.brittleCrustThicknessMeters);
         if (candidateLowerCrustExcess > 0.0 && ductileChannel > 0.0) {
@@ -124,8 +136,8 @@ ColumnLowerCrustSpreadingProperties computeColumnLowerCrustSpreadingProperties(
                 thermalLidMeters, elapsedSeconds, crustalThermalResistance, columns.basaltThicknessMeters[columnIndex]);
             const double mohoPressurePascals = computeLithostaticPressurePascals(
                 totalCrustThickness, columns.basaltThicknessMeters[columnIndex], felsicThickness, gravity);
-            const double lowerCrustViscosity =
-                computeLowerCrustFelsicViscosityPascalSeconds(mohoTemperature, mohoPressurePascals);
+            const double lowerCrustViscosity = computeLowerCrustCompositeViscosityPascalSeconds(
+                mohoTemperature, mohoPressurePascals, felsicThickness, basaltThickness);
 
             const double thermalGradient =
                 std::max((mohoTemperature - surfaceTemperature) / std::max(totalCrustThickness, 1000.0), 1.0e-3);
@@ -135,7 +147,10 @@ ColumnLowerCrustSpreadingProperties computeColumnLowerCrustSpreadingProperties(
             const double maximumEFoldingThickness = 0.5 * ductileChannel;
             const double eFoldingThickness =
                 std::clamp(rawEFolding, std::min(500.0, maximumEFoldingThickness), maximumEFoldingThickness);
-            const double exponentialChannelCubed = 2.0 * eFoldingThickness * eFoldingThickness * eFoldingThickness;
+            // Exact no-slip upper-crust + no-slip mantle-Moho Poiseuille flux integral for exponential viscosity
+            // eta(z) = eta_Moho * exp((H - z) / h_e) yields integral_0^infty y * exp(-y) dy = 1.0 * h_e^3 (Bird 1991;
+            // McKenzie et al. 2000, JGR 105:11029-11046).
+            const double exponentialChannelCubed = eFoldingThickness * eFoldingThickness * eFoldingThickness;
             const double uniformChannelCubed = (ductileChannel * ductileChannel * ductileChannel) / 12.0;
 
             const double lowerCrustOnsetWeight = evaluateSpreadingSmoothStep(candidateLowerCrustExcess / 200.0) *

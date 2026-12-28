@@ -10,6 +10,8 @@ struct ThermalSubstepForcing {
     double bulkSilicateRadiogenicJoulesPerKilogram = 0.0;
     double basaltRadiogenicJoulesPerKilogram = 0.0;
     double felsicRadiogenicJoulesPerKilogram = 0.0;
+    double depletedMantleRadiogenicJoulesPerKilogram = 0.0;
+    double crustalRadiogenicScaleFactor = 1.0;
     double solarConstantWattsPerSquareMeter = 0.0;
 };
 

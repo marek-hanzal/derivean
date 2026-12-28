@@ -49,7 +49,8 @@ namespace derivean::simulation::columnTectonics::detail {
     const double pairEdgeDamage =
         planetColumns::evaluatePairEdgeDamage(columns.brittleDamage[first], columns.brittleDamage[second]);
     const double boundaryActivity = std::max(pairEdgeDamage, prepared.yieldFraction);
-    const double boundaryGate = math::evaluateSmoothStep(0.05, recyclingBoundaryDamageScale, boundaryActivity);
+    const double boundaryGate = math::evaluateSmoothStep(subductionSinkDamageOnsetThreshold,
+                                                         subductionSinkDamageFullThreshold, boundaryActivity);
     if (!(boundaryGate > 0.0)) {
         return packet;
     }

@@ -1165,10 +1165,10 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
                 std::max(maximumChannelParityDrift, std::abs(productionDelta - felsicDelta[cellIndex]));
         }
         requireSimulationCondition(failures,
-                                   columnTectonics::continentalDenudationDiffusivitySquareMetersPerSecond > 0.0 &&
+                                   columnTectonics::continentalDenudationDiffusivitySquareMetersPerSecond == 0.0 &&
                                        maximumSpreadMagnitude > 1.0e14,
-                                   "Atmospheric 44 km vs 37 km hot orogen activates coupled Bird lower-crustal "
-                                   "spreading and subaerial continental base-level denudation");
+                                   "Atmospheric 44 km vs 37 km hot orogen activates Bird lower-crustal spreading "
+                                   "without isotropic denudation double-counting");
         requireSimulationNear(
             failures, "Production AdvectCrustalColumns matches SpreadLowerCrust exactly (zero 1-channel bypass)",
             maximumChannelParityDrift, 0.0,
@@ -1196,8 +1196,9 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
                 zeroBasaltProperties.lowerCrustDiffusivitySquareMetersPerSecond * 1.5,
             "SpreadLowerCrust Moho geotherm accounts for basal basaltThickness via shared ColumnGeotherm.hpp");
 
-        // 5e. Thin ductile channel (< 1000 m) near early cooling BDT must never violate std::clamp(lo <= hi).
-        setUniformThermalColumn(basalColumns, 2U, 617.0, 1600.0, 10'000.0, 0.0, 1'010.0, 0.0);
+        // 5e. Thin ductile channel (< 1000 m) near hot early-cooling BDT (T_Moho > 973 K, zero sub-Moho lid support)
+        //     must never violate std::clamp(lo <= hi).
+        setUniformThermalColumn(basalColumns, 2U, 617.0, 1600.0, 2'000.0, 0.0, 1'010.0, 0.0);
         planetColumns::computeColumnIsostasy(basalColumns);
         const auto thinDuctileProperties = columnTectonics::computeColumnLowerCrustSpreadingProperties(
             basalColumns, 2U, basalGravity, basalFelsicBuoyancyDensity, basalFelsicFactor);
