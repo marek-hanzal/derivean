@@ -237,12 +237,12 @@ bool checkStratifiedDaytimeCoupling() {
     const bool impactorLeaching = checkImpactorExcavationTests();
     const bool budgetDeterminism = checkDirtyRegionBudgetAndDeterminismTests();
     const bool reviewContracts =
-        checkMultiFluidAndBoundaryContractTests() && checkMultiSpanArchAndDirectionalSeismicTests();
-    std::printf("  stratifiedDaytimeCoupling | porousFlow=%s iversonLandslide=%s coseismicAeolian=%s "
-                "impactorLeaching=%s budgetDeterminism=%s reviewContracts=%s\n",
-                porousFlow ? "PASS" : "FAIL", iversonLandslide ? "PASS" : "FAIL", coseismicAeolian ? "PASS" : "FAIL",
-                impactorLeaching ? "PASS" : "FAIL", budgetDeterminism ? "PASS" : "FAIL",
-                reviewContracts ? "PASS" : "FAIL");
+        checkMultiFluidAndBoundaryContractTests() && checkMultiSpanArchAndDirectionalSeismicTests() &&
+        checkLiveDaytimeOverlapAndIdempotenceTests() && checkLiveDaytimeBrickAndCollisionTests();
+    std::printf(
+        "  stratifiedDaytimeCoupling | porous=%s iverson=%s coseismicAeolian=%s impactor=%s budget=%s contracts=%s\n",
+        porousFlow ? "PASS" : "FAIL", iversonLandslide ? "PASS" : "FAIL", coseismicAeolian ? "PASS" : "FAIL",
+        impactorLeaching ? "PASS" : "FAIL", budgetDeterminism ? "PASS" : "FAIL", reviewContracts ? "PASS" : "FAIL");
     return porousFlow && iversonLandslide && coseismicAeolian && impactorLeaching && budgetDeterminism &&
            reviewContracts;
 }

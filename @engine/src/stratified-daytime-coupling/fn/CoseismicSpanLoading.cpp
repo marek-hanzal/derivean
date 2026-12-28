@@ -124,8 +124,10 @@ void applyCoseismicSpanLoading(StratifiedMatterVolume& volume, const StratifiedC
             const double stressConcentration = 1.0 + (std::max(0.0, summary.compressiveStressMegapascals) +
                                                       std::min(seismicShear, 100.0 * intactTensile)) /
                                                          intactTensile;
-            const double damageDelta = std::max(0.0, forcing.damageAccumulationScale) *
-                                       (accelerationExcess + shearStrain * 1.0e3) * stressConcentration;
+            const double damageDelta = (accelerationExcess > 0.0)
+                                           ? (std::max(0.0, forcing.damageAccumulationScale) *
+                                              (accelerationExcess + shearStrain * 1.0e3) * stressConcentration)
+                                           : 0.0;
             if (damageDelta > 0.0 && span.brittleDamageFraction < 1.0) {
                 const double updatedDamage = std::clamp(span.brittleDamageFraction + damageDelta, 0.0, 1.0);
                 if (updatedDamage > span.brittleDamageFraction) {

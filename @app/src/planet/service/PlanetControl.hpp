@@ -222,6 +222,8 @@ class PlanetControl final {
     void synchronizeLiveSeismicState(const engine::planetRun::Snapshot& snapshot);
     [[nodiscard]] Result advanceLiveSeismicStateForStep(const engine::planetRun::Snapshot& snapshot,
                                                         double deltaSeconds, bool& seismicTerrainChangedOut);
+    void advanceLiveStratifiedDaytimeForStep(const engine::planetRun::Snapshot& snapshot, double deltaSeconds,
+                                             bool& stratifiedTerrainChangedOut);
     void refreshSurfaceDynamicBolidePresentation(const engine::planetRun::Snapshot& snapshot);
     [[nodiscard]] bool authorizePresentation(const Frame& frame, bool visible);
     [[nodiscard]] std::uint64_t recordSubmission(Frame frame, bool visible);

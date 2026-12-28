@@ -145,6 +145,28 @@ struct VolumetricLiveOverlayFootprintOverlap {
     return encodeVolumetricLiveOverlayMask(overlap);
 }
 
+[[nodiscard]] inline bool doesBrickOverlapStratifiedDirtyMutations(const surfaceExplorer::SurfaceRelief* liveRelief,
+                                                                   const surfaceExplorer::SurfaceExplorer& explorer,
+                                                                   double radiusMeters,
+                                                                   std::uint64_t previousStratifiedRevision,
+                                                                   const VolumetricTerrainBrickKey& brickKey) noexcept {
+    if (liveRelief == nullptr || !liveRelief->stratifiedContinuumCache || brickKey.brickEdgeMeters == 0U) {
+        return true;
+    }
+    const double edgeMeters = static_cast<double>(brickKey.brickEdgeMeters);
+    const double voxelSizeMeters = edgeMeters / static_cast<double>(volumetricBrickCellsPerSide);
+    const double borderMeters =
+        voxelSizeMeters * static_cast<double>(volumetricColumnAnchorStrideVoxels * volumetricColumnAnchorBorderRings);
+    return liveRelief->stratifiedContinuumCache->hasLocalizedDirtyMutationOverlap(
+        previousStratifiedRevision, explorer.east, explorer.up, explorer.south, radiusMeters,
+        {static_cast<double>(brickKey.originEastMeters) - borderMeters,
+         static_cast<double>(brickKey.originSouthMeters) - borderMeters},
+        {static_cast<double>(brickKey.originEastMeters) + edgeMeters + borderMeters,
+         static_cast<double>(brickKey.originSouthMeters) + edgeMeters + borderMeters},
+        static_cast<double>(brickKey.originElevationMeters) - voxelSizeMeters,
+        static_cast<double>(brickKey.originElevationMeters) + edgeMeters + voxelSizeMeters);
+}
+
 [[nodiscard]] inline double computeVolumetricLiveOverlayVerticalExpansionMeters(
     const surfaceExplorer::SurfaceRelief* liveRelief, const surfaceExplorer::SurfaceExplorer& explorer,
     double radiusMeters, glm::dvec2 minimumChartMeters, glm::dvec2 maximumChartMeters,

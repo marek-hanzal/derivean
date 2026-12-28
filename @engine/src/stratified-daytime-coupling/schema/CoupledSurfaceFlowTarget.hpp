@@ -31,6 +31,10 @@ struct CoupledSurfaceFlowTarget {
     bool rowIncreasesNorth = true;
     std::uint32_t carrierFluidPropertyRowIndex = 0U;
     simulation::surfaceFlow::SurfaceFlowConfiguration solverConfiguration{};
+    // Optional precomputed per-column sphere-projected mapping from StratifiedMatterVolume columnIndex
+    // to overlapping surface-flow cellIndex (invalidCoupledSurfaceFlowCellIndex when unmapped).
+    // When non-empty, supersedes the axis-aligned local (originEastMeters, originNorthMeters) affine projection.
+    const std::vector<std::uint32_t>* explicitColumnToSurfaceFlowCellIndex = nullptr;
 
     [[nodiscard]] bool isValid() const noexcept {
         if (graph == nullptr || state == nullptr || cellCountEast == 0U || cellCountRow == 0U ||

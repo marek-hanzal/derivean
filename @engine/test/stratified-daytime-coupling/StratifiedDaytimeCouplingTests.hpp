@@ -10,6 +10,10 @@ namespace derivean::engine::test {
 [[nodiscard]] bool checkMultiFluidAndBoundaryContractTests();
 [[nodiscard]] bool checkMultiFluidSliverTraceTests();
 [[nodiscard]] bool checkMultiSpanArchAndDirectionalSeismicTests();
+[[nodiscard]] bool checkLiveDaytimeOverlapConservationTests();
+[[nodiscard]] bool checkLiveDaytimeEventIdempotenceTests();
+[[nodiscard]] bool checkLiveDaytimeOverlapAndIdempotenceTests();
+[[nodiscard]] bool checkLiveDaytimeBrickAndCollisionTests();
 [[nodiscard]] bool checkStratifiedDaytimeCoupling();
 
 } // namespace derivean::engine::test

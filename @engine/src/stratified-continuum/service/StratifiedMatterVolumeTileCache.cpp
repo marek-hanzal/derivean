@@ -3,7 +3,6 @@
 #include "stratified-continuum/fn/EvaluateStratifiedMatterVolumeTile.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -81,7 +80,9 @@ std::shared_ptr<const StratifiedMatterVolumeTile> StratifiedMatterVolumeTileCach
         }
         const bool evictedOrReplacedActiveTile = storeTileLocked(compiled);
         if ((compiled && compiled->active) || evictedOrReplacedActiveTile) {
-            mutationRevision_.fetch_add(1U, std::memory_order_acq_rel);
+            const std::uint64_t nextRevision = mutationRevision_.load(std::memory_order_relaxed) + 1U;
+            mutationFootprintHistory_.recordFullInvalidation(nextRevision);
+            mutationRevision_.store(nextRevision, std::memory_order_release);
         }
     }
     return compiled;
@@ -94,7 +95,9 @@ void StratifiedMatterVolumeTileCache::registerMutableTile(std::shared_ptr<Strati
     refreshStratifiedTileEnvelope(*tile);
     const std::lock_guard lock{mutex_};
     static_cast<void>(storeTileLocked(std::move(tile)));
-    mutationRevision_.fetch_add(1U, std::memory_order_acq_rel);
+    const std::uint64_t nextRevision = mutationRevision_.load(std::memory_order_relaxed) + 1U;
+    mutationFootprintHistory_.recordFullInvalidation(nextRevision);
+    mutationRevision_.store(nextRevision, std::memory_order_release);
 }
 
 bool StratifiedMatterVolumeTileCache::mutateResidentTile(
@@ -116,127 +119,40 @@ bool StratifiedMatterVolumeTileCache::mutateResidentTile(
     iterator->second->tile = std::move(updatedTile);
     recencyList_.splice(recencyList_.begin(), recencyList_, iterator->second);
     refreshAggregateBoundsLocked();
-    mutationRevision_.fetch_add(1U, std::memory_order_acq_rel);
+    const std::uint64_t nextRevision = mutationRevision_.load(std::memory_order_relaxed) + 1U;
+    mutationFootprintHistory_.recordFullInvalidation(nextRevision);
+    mutationRevision_.store(nextRevision, std::memory_order_release);
     return true;
 }
 
-std::shared_ptr<const StratifiedMatterVolumeTile> StratifiedMatterVolumeTileCache::findResidentTileCoveringDirection(
-    const glm::dvec3& unitDirection) const {
-    const StratifiedTileOverlapSet overlap = collectResidentTilesCoveringDirection(unitDirection);
-    return overlap.tileCount > 0U ? overlap.tiles[0U] : nullptr;
-}
-
-StratifiedTileOverlapSet StratifiedMatterVolumeTileCache::collectResidentTilesCoveringDirection(
-    const glm::dvec3& unitDirection) const {
-    StratifiedTileOverlapSet overlap{};
-    if (!hasActiveTile_.load(std::memory_order_acquire)) {
-        return overlap;
-    }
-    std::array<double, maximumOverlappingStratifiedTiles> weights{};
-    const std::lock_guard lock{mutex_};
-    for (const CacheSlot& slot : recencyList_) {
-        glm::dvec2 localMeters{0.0, 0.0};
-        double blendWeight = 0.0;
-        if (!slot.tile || !slot.tile->active ||
-            !projectDirectionToStratifiedTileMeters(*slot.tile, unitDirection, localMeters, blendWeight) ||
-            blendWeight <= 1.0e-6) {
-            continue;
-        }
-        std::size_t insertSlot = overlap.tileCount;
-        if (insertSlot < maximumOverlappingStratifiedTiles) {
-            ++overlap.tileCount;
-        } else if (blendWeight <= weights[maximumOverlappingStratifiedTiles - 1U]) {
-            continue;
-        } else {
-            insertSlot = maximumOverlappingStratifiedTiles - 1U;
-        }
-        for (; insertSlot > 0U && blendWeight > weights[insertSlot - 1U]; --insertSlot) {
-            overlap.tiles[insertSlot] = overlap.tiles[insertSlot - 1U];
-            weights[insertSlot] = weights[insertSlot - 1U];
-        }
-        overlap.tiles[insertSlot] = slot.tile;
-        weights[insertSlot] = blendWeight;
-    }
-    return overlap;
-}
-
-bool StratifiedMatterVolumeTileCache::hasExplicitResidentTileCoveringDirection(const glm::dvec3& unitDirection) const {
-    if (!hasActiveTile_.load(std::memory_order_acquire)) {
+bool StratifiedMatterVolumeTileCache::mutateResidentTileWithDirtyBounds(
+    const StratifiedMatterVolumeTileKey& tileKey,
+    const std::function<bool(StratifiedMatterVolumeTile&, StratifiedTileDirtyBounds&)>& mutator) {
+    if (!mutator) {
         return false;
     }
     const std::lock_guard lock{mutex_};
-    for (const CacheSlot& slot : recencyList_) {
-        glm::dvec2 localMeters{0.0, 0.0};
-        double blendWeight = 0.0;
-        if (slot.tile && slot.tile->active && slot.tile->key.cubeFaceIndex == explicitStratifiedTileCubeFaceIndex &&
-            projectDirectionToStratifiedTileMeters(*slot.tile, unitDirection, localMeters, blendWeight)) {
-            return true;
-        }
+    const auto iterator = indexMap_.find(tileKey);
+    if (iterator == indexMap_.end() || !iterator->second->tile) {
+        return false;
     }
-    return false;
-}
-
-std::vector<std::shared_ptr<const StratifiedMatterVolumeTile>> StratifiedMatterVolumeTileCache::
-    collectResidentTilesOverlappingChartBounds(const glm::dvec3& chartEast, const glm::dvec3& chartUp,
-                                               const glm::dvec3& chartSouth, double radiusMeters,
-                                               glm::dvec2 minimumChartMeters, glm::dvec2 maximumChartMeters) const {
-    std::vector<std::shared_ptr<const StratifiedMatterVolumeTile>> overlapping;
-    if (!hasActiveTile_.load(std::memory_order_acquire)) {
-        return overlapping;
+    auto updatedTile = std::make_shared<StratifiedMatterVolumeTile>(*iterator->second->tile);
+    StratifiedTileDirtyBounds dirtyBounds{};
+    if (!mutator(*updatedTile, dirtyBounds)) {
+        return false;
     }
-    const std::lock_guard lock{mutex_};
-    for (const CacheSlot& slot : recencyList_) {
-        if (slot.tile && slot.tile->active &&
-            chartBoundsOverlapStratifiedTile(*slot.tile, chartEast, chartUp, chartSouth, radiusMeters,
-                                             minimumChartMeters, maximumChartMeters)) {
-            overlapping.push_back(slot.tile);
-        }
+    refreshStratifiedTileEnvelope(*updatedTile);
+    ++updatedTile->tileRevision;
+    iterator->second->tile = std::move(updatedTile);
+    recencyList_.splice(recencyList_.begin(), recencyList_, iterator->second);
+    refreshAggregateBoundsLocked();
+    if (dirtyBounds.hasVisualOrCollisionChange) {
+        const std::uint64_t nextRevision = mutationRevision_.load(std::memory_order_relaxed) + 1U;
+        mutationFootprintHistory_.recordLocalizedFootprint(
+            buildStratifiedTileMutationFootprint(*iterator->second->tile, dirtyBounds, nextRevision));
+        mutationRevision_.store(nextRevision, std::memory_order_release);
     }
-    return overlapping;
-}
-
-bool StratifiedMatterVolumeTileCache::containsTileKey(const StratifiedMatterVolumeTileKey& tileKey) const noexcept {
-    const std::lock_guard lock{mutex_};
-    return indexMap_.contains(tileKey);
-}
-
-bool StratifiedMatterVolumeTileCache::hasAnyResidentActiveTile() const noexcept {
-    return hasActiveTile_.load(std::memory_order_acquire);
-}
-
-std::size_t StratifiedMatterVolumeTileCache::residentTileCount() const noexcept {
-    const std::lock_guard lock{mutex_};
-    return indexMap_.size();
-}
-
-std::uint64_t StratifiedMatterVolumeTileCache::mutationRevision() const noexcept {
-    return mutationRevision_.load(std::memory_order_acquire);
-}
-
-double StratifiedMatterVolumeTileCache::maximumResidentElevationMeters() const noexcept {
-    return maximumElevationMeters_.load(std::memory_order_acquire);
-}
-
-double StratifiedMatterVolumeTileCache::computeChartBoundsVerticalExpansionMeters(
-    const glm::dvec3& chartEast, const glm::dvec3& chartUp, const glm::dvec3& chartSouth, double radiusMeters,
-    glm::dvec2 minimumChartMeters, glm::dvec2 maximumChartMeters, double referenceMinimumBedMeters,
-    double referenceMaximumBedMeters) const noexcept {
-    if (!hasActiveTile_.load(std::memory_order_acquire)) {
-        return 0.0;
-    }
-    const std::lock_guard lock{mutex_};
-    double expansionMeters = 0.0;
-    for (const CacheSlot& slot : recencyList_) {
-        if (!slot.tile || !slot.tile->active ||
-            !chartBoundsOverlapStratifiedTile(*slot.tile, chartEast, chartUp, chartSouth, radiusMeters,
-                                              minimumChartMeters, maximumChartMeters)) {
-            continue;
-        }
-        const double downwardExtent = std::max(0.0, referenceMinimumBedMeters - slot.tile->minimumElevationMeters);
-        const double upwardExtent = std::max(0.0, slot.tile->maximumElevationMeters - referenceMaximumBedMeters);
-        expansionMeters = std::max({expansionMeters, downwardExtent + 2.0, upwardExtent + 2.0});
-    }
-    return expansionMeters;
+    return true;
 }
 
 void StratifiedMatterVolumeTileCache::clear() noexcept {
@@ -244,7 +160,9 @@ void StratifiedMatterVolumeTileCache::clear() noexcept {
     indexMap_.clear();
     recencyList_.clear();
     refreshAggregateBoundsLocked();
-    mutationRevision_.fetch_add(1U, std::memory_order_acq_rel);
+    const std::uint64_t nextRevision = mutationRevision_.load(std::memory_order_relaxed) + 1U;
+    mutationFootprintHistory_.recordFullInvalidation(nextRevision);
+    mutationRevision_.store(nextRevision, std::memory_order_release);
 }
 
 } // namespace derivean::engine::stratifiedContinuum

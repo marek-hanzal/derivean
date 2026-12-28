@@ -131,7 +131,9 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
         !seismicStepped) {
         return seismicStepped;
     }
-    if (bolideCraterExcavated || seismicTerrainChanged) {
+    bool stratifiedTerrainChanged = false;
+    advanceLiveStratifiedDaytimeForStep(snapshot, deltaSeconds, stratifiedTerrainChanged);
+    if (bolideCraterExcavated || seismicTerrainChanged || stratifiedTerrainChanged) {
         needsStationaryAdvance = true;
     }
     if (!motionSteppedAlready && ((!surface.explorer.flying && needsStationaryAdvance) ||

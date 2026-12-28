@@ -1,8 +1,10 @@
 #pragma once
 
 #include "stratified-continuum/fn/CompileRegionalStratifiedMatterVolume.hpp"
+#include "stratified-continuum/fn/InternalStratifiedMutationFootprintOverlap.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolumeTile.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolumeTileKey.hpp"
+#include "stratified-continuum/schema/StratifiedTileDirtyBounds.hpp"
 #include "stratified-continuum/schema/StratifiedTileOverlapSet.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -40,6 +42,16 @@ class StratifiedMatterVolumeTileCache final {
 
     [[nodiscard]] bool mutateResidentTile(const StratifiedMatterVolumeTileKey& tileKey,
                                           const std::function<void(StratifiedMatterVolumeTile&)>& mutator);
+
+    [[nodiscard]] bool mutateResidentTileWithDirtyBounds(
+        const StratifiedMatterVolumeTileKey& tileKey,
+        const std::function<bool(StratifiedMatterVolumeTile&, StratifiedTileDirtyBounds&)>& mutator);
+
+    [[nodiscard]] bool hasLocalizedDirtyMutationOverlap(std::uint64_t previousRevision, const glm::dvec3& chartEast,
+                                                        const glm::dvec3& chartUp, const glm::dvec3& chartSouth,
+                                                        double radiusMeters, glm::dvec2 minimumChartMeters,
+                                                        glm::dvec2 maximumChartMeters, double minimumElevationMeters,
+                                                        double maximumElevationMeters) const noexcept;
 
     [[nodiscard]] std::shared_ptr<const StratifiedMatterVolumeTile> findResidentTileCoveringDirection(
         const glm::dvec3& unitDirection) const;
@@ -81,6 +93,7 @@ class StratifiedMatterVolumeTileCache final {
     mutable std::mutex mutex_;
     SlotList recencyList_;
     std::unordered_map<StratifiedMatterVolumeTileKey, SlotList::iterator, StratifiedMatterVolumeTileKeyHash> indexMap_;
+    StratifiedMutationFootprintHistory mutationFootprintHistory_{};
     std::atomic<std::uint64_t> mutationRevision_{0U};
     std::atomic<bool> hasActiveTile_{false};
     std::atomic<double> maximumElevationMeters_{-1.0e9};

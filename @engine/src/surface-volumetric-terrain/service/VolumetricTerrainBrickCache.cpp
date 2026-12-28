@@ -67,6 +67,10 @@ std::uint64_t VolumetricTerrainBrickCache::synchronizeFrameLocked(
 
     const unsigned int changedOverlayBits =
         detail::computeChangedVolumetricLiveOverlayBits(activeFrame_.revision, cacheRevision);
+    const unsigned int nonStratifiedChangedBits =
+        changedOverlayBits & ~static_cast<unsigned int>(detail::liveOverlayBitStratifiedContinuum);
+    const bool stratifiedContinuumChanged =
+        (changedOverlayBits & static_cast<unsigned int>(detail::liveOverlayBitStratifiedContinuum)) != 0U;
 
     bool anyEvicted = false;
     for (auto iterator = recencyList_.begin(); iterator != recencyList_.end();) {
@@ -74,7 +78,13 @@ std::uint64_t VolumetricTerrainBrickCache::synchronizeFrameLocked(
             liveRelief, explorer, radiusMeters, iterator->key, iterator->hasPlanetaryConsolidatedSeaIce));
         const unsigned int combinedOverlayMask =
             static_cast<unsigned int>(iterator->liveOverlayMask) | currentOverlapMask;
-        if ((combinedOverlayMask & changedOverlayBits) != 0U) {
+        bool shouldEvict = (combinedOverlayMask & nonStratifiedChangedBits) != 0U;
+        if (!shouldEvict && stratifiedContinuumChanged &&
+            (combinedOverlayMask & static_cast<unsigned int>(detail::liveOverlayBitStratifiedContinuum)) != 0U) {
+            shouldEvict = detail::doesBrickOverlapStratifiedDirtyMutations(
+                liveRelief, explorer, radiusMeters, activeFrame_.revision.stratifiedContinuumRevision, iterator->key);
+        }
+        if (shouldEvict) {
             if (evictedKeysOut != nullptr) {
                 evictedKeysOut->push_back(iterator->key);
             }

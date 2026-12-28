@@ -63,5 +63,6 @@ inline constexpr double defaultImpactorPeakShockDamageFraction = 0.65;
 inline constexpr std::uint32_t defaultDirtyVolumetricBrickEdgeMeters = 4U;
 inline constexpr std::uint32_t defaultDirtyCollisionTileEdgeMeters = 4U;
 inline constexpr double dirtySpanComparisonTolerance = 1.0e-9;
+inline constexpr std::uint32_t invalidCoupledSurfaceFlowCellIndex = 0xFFFF'FFFFU;
 
 } // namespace derivean::engine::stratifiedDaytimeCoupling

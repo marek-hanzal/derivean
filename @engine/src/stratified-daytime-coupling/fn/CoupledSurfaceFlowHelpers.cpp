@@ -38,6 +38,21 @@ std::optional<std::size_t> mapStratifiedColumnToSurfaceFlowCellIndex(
     if (!target.isValid() || eastIndex >= volume.columnCountEast || northIndex >= volume.columnCountNorth) {
         return std::nullopt;
     }
+    if (target.explicitColumnToSurfaceFlowCellIndex != nullptr &&
+        !target.explicitColumnToSurfaceFlowCellIndex->empty()) {
+        const std::size_t columnIndex =
+            static_cast<std::size_t>(northIndex) * static_cast<std::size_t>(volume.columnCountEast) +
+            static_cast<std::size_t>(eastIndex);
+        if (columnIndex >= target.explicitColumnToSurfaceFlowCellIndex->size()) {
+            return std::nullopt;
+        }
+        const std::uint32_t mappedFlowCellIndex = (*target.explicitColumnToSurfaceFlowCellIndex)[columnIndex];
+        if (mappedFlowCellIndex == invalidCoupledSurfaceFlowCellIndex ||
+            mappedFlowCellIndex >= target.state->cells.size()) {
+            return std::nullopt;
+        }
+        return static_cast<std::size_t>(mappedFlowCellIndex);
+    }
     const double columnEastMeters =
         volume.originEastMeters + (static_cast<double>(eastIndex) + 0.5) * volume.columnSpacingMeters;
     const double columnNorthMeters =

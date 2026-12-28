@@ -1,0 +1,140 @@
+#include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
+
+#include "stratified-continuum/fn/EvaluateStratifiedMatterVolumeTile.hpp"
+
+#include <algorithm>
+#include <array>
+
+namespace derivean::engine::stratifiedContinuum {
+
+std::shared_ptr<const StratifiedMatterVolumeTile> StratifiedMatterVolumeTileCache::findResidentTileCoveringDirection(
+    const glm::dvec3& unitDirection) const {
+    const StratifiedTileOverlapSet overlap = collectResidentTilesCoveringDirection(unitDirection);
+    return overlap.tileCount > 0U ? overlap.tiles[0U] : nullptr;
+}
+
+StratifiedTileOverlapSet StratifiedMatterVolumeTileCache::collectResidentTilesCoveringDirection(
+    const glm::dvec3& unitDirection) const {
+    StratifiedTileOverlapSet overlap{};
+    if (!hasActiveTile_.load(std::memory_order_acquire)) {
+        return overlap;
+    }
+    std::array<double, maximumOverlappingStratifiedTiles> weights{};
+    const std::lock_guard lock{mutex_};
+    for (const CacheSlot& slot : recencyList_) {
+        glm::dvec2 localMeters{0.0, 0.0};
+        double blendWeight = 0.0;
+        if (!slot.tile || !slot.tile->active ||
+            !projectDirectionToStratifiedTileMeters(*slot.tile, unitDirection, localMeters, blendWeight) ||
+            blendWeight <= 1.0e-6) {
+            continue;
+        }
+        std::size_t insertSlot = overlap.tileCount;
+        if (insertSlot < maximumOverlappingStratifiedTiles) {
+            ++overlap.tileCount;
+        } else if (blendWeight <= weights[maximumOverlappingStratifiedTiles - 1U]) {
+            continue;
+        } else {
+            insertSlot = maximumOverlappingStratifiedTiles - 1U;
+        }
+        for (; insertSlot > 0U && blendWeight > weights[insertSlot - 1U]; --insertSlot) {
+            overlap.tiles[insertSlot] = overlap.tiles[insertSlot - 1U];
+            weights[insertSlot] = weights[insertSlot - 1U];
+        }
+        overlap.tiles[insertSlot] = slot.tile;
+        weights[insertSlot] = blendWeight;
+    }
+    return overlap;
+}
+
+bool StratifiedMatterVolumeTileCache::hasExplicitResidentTileCoveringDirection(const glm::dvec3& unitDirection) const {
+    if (!hasActiveTile_.load(std::memory_order_acquire)) {
+        return false;
+    }
+    const std::lock_guard lock{mutex_};
+    for (const CacheSlot& slot : recencyList_) {
+        glm::dvec2 localMeters{0.0, 0.0};
+        double blendWeight = 0.0;
+        if (slot.tile && slot.tile->active && slot.tile->key.cubeFaceIndex == explicitStratifiedTileCubeFaceIndex &&
+            projectDirectionToStratifiedTileMeters(*slot.tile, unitDirection, localMeters, blendWeight)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<std::shared_ptr<const StratifiedMatterVolumeTile>> StratifiedMatterVolumeTileCache::
+    collectResidentTilesOverlappingChartBounds(const glm::dvec3& chartEast, const glm::dvec3& chartUp,
+                                               const glm::dvec3& chartSouth, double radiusMeters,
+                                               glm::dvec2 minimumChartMeters, glm::dvec2 maximumChartMeters) const {
+    std::vector<std::shared_ptr<const StratifiedMatterVolumeTile>> overlapping;
+    if (!hasActiveTile_.load(std::memory_order_acquire)) {
+        return overlapping;
+    }
+    const std::lock_guard lock{mutex_};
+    for (const CacheSlot& slot : recencyList_) {
+        if (slot.tile && slot.tile->active &&
+            chartBoundsOverlapStratifiedTile(*slot.tile, chartEast, chartUp, chartSouth, radiusMeters,
+                                             minimumChartMeters, maximumChartMeters)) {
+            overlapping.push_back(slot.tile);
+        }
+    }
+    return overlapping;
+}
+
+bool StratifiedMatterVolumeTileCache::hasLocalizedDirtyMutationOverlap(
+    std::uint64_t previousRevision, const glm::dvec3& chartEast, const glm::dvec3& chartUp,
+    const glm::dvec3& chartSouth, double radiusMeters, glm::dvec2 minimumChartMeters, glm::dvec2 maximumChartMeters,
+    double minimumElevationMeters, double maximumElevationMeters) const noexcept {
+    const std::lock_guard lock{mutex_};
+    const std::uint64_t currentRevision = mutationRevision_.load(std::memory_order_acquire);
+    return mutationFootprintHistory_.overlapsSinceRevision(
+        previousRevision, currentRevision, chartEast, chartUp, chartSouth, radiusMeters, minimumChartMeters,
+        maximumChartMeters, minimumElevationMeters, maximumElevationMeters);
+}
+
+bool StratifiedMatterVolumeTileCache::containsTileKey(const StratifiedMatterVolumeTileKey& tileKey) const noexcept {
+    const std::lock_guard lock{mutex_};
+    return indexMap_.contains(tileKey);
+}
+
+bool StratifiedMatterVolumeTileCache::hasAnyResidentActiveTile() const noexcept {
+    return hasActiveTile_.load(std::memory_order_acquire);
+}
+
+std::size_t StratifiedMatterVolumeTileCache::residentTileCount() const noexcept {
+    const std::lock_guard lock{mutex_};
+    return indexMap_.size();
+}
+
+std::uint64_t StratifiedMatterVolumeTileCache::mutationRevision() const noexcept {
+    return mutationRevision_.load(std::memory_order_acquire);
+}
+
+double StratifiedMatterVolumeTileCache::maximumResidentElevationMeters() const noexcept {
+    return maximumElevationMeters_.load(std::memory_order_acquire);
+}
+
+double StratifiedMatterVolumeTileCache::computeChartBoundsVerticalExpansionMeters(
+    const glm::dvec3& chartEast, const glm::dvec3& chartUp, const glm::dvec3& chartSouth, double radiusMeters,
+    glm::dvec2 minimumChartMeters, glm::dvec2 maximumChartMeters, double referenceMinimumBedMeters,
+    double referenceMaximumBedMeters) const noexcept {
+    if (!hasActiveTile_.load(std::memory_order_acquire)) {
+        return 0.0;
+    }
+    const std::lock_guard lock{mutex_};
+    double expansionMeters = 0.0;
+    for (const CacheSlot& slot : recencyList_) {
+        if (!slot.tile || !slot.tile->active ||
+            !chartBoundsOverlapStratifiedTile(*slot.tile, chartEast, chartUp, chartSouth, radiusMeters,
+                                              minimumChartMeters, maximumChartMeters)) {
+            continue;
+        }
+        const double downwardExtent = std::max(0.0, referenceMinimumBedMeters - slot.tile->minimumElevationMeters);
+        const double upwardExtent = std::max(0.0, slot.tile->maximumElevationMeters - referenceMaximumBedMeters);
+        expansionMeters = std::max({expansionMeters, downwardExtent + 2.0, upwardExtent + 2.0});
+    }
+    return expansionMeters;
+}
+
+} // namespace derivean::engine::stratifiedContinuum
