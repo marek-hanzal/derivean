@@ -1,3 +1,5 @@
+// Cohesive near-field volumetric aim-teleport verification across cliff faces, stratified overhang ledges, plateau
+// rooftops, sky misses, long-range fallback, inside-solid rejection, and tight-headroom cavity rejection (295 lines).
 #pragma once
 
 #include "surface-chart/fn/TerrainChart.hpp"
@@ -10,6 +12,7 @@
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainCollisionHelpers.hpp"
+#include "surface-volumetric-terrain/VolumetricTerrainCoreChecks.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainTestFixtures.hpp"
 #include "surface-volumetric-terrain/fn/EvaluateVolumetricTerrainMatter.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
@@ -40,11 +43,12 @@ namespace derivean::engine::test {
                                                                               });
     const SurfaceRelief canyonRelief{.planetaryCells = canyonPlanetary, .baseRevision = 1U, .revision = 1U};
 
-    const auto evaluateSignedDistanceAtExplorer = [&](const SurfaceExplorer& explorer,
-                                                      double elevationMeters) noexcept -> double {
+    const auto evaluateSignedDistanceAtExplorer = [&](const SurfaceExplorer& explorer, double elevationMeters,
+                                                      const PlanetarySurfaceRelief& planetary,
+                                                      const SurfaceRelief* relief) noexcept -> double {
         std::uint32_t triangleHint = invalidDelaunayTriangleHint;
         const VolumetricTerrainColumnContext column = surfaceExplorer::detail::sampleVolumetricColumnWithSlopeGradient(
-            explorer, *canyonPlanetary, testEarthRadiusMeters, explorer.chartMeters, triangleHint);
+            explorer, planetary, testEarthRadiusMeters, explorer.chartMeters, triangleHint, relief);
         return evaluateVolumetricTerrainSignedDistanceMeters(
             column, {explorer.chartMeters.x, elevationMeters, explorer.chartMeters.y});
     };
@@ -65,8 +69,8 @@ namespace derivean::engine::test {
     }
     const SurfaceExplorer hitProbe = relocateSurfaceAimExplorer(cliffViewer, cliffDestination->unitDirection,
                                                                 testEarthRadiusMeters, &canyonRelief, false);
-    const double landedSignedDistanceMeters =
-        evaluateSignedDistanceAtExplorer(hitProbe, cliffDestination->targetFeetElevationMeters);
+    const double landedSignedDistanceMeters = evaluateSignedDistanceAtExplorer(
+        hitProbe, cliffDestination->targetFeetElevationMeters, *canyonPlanetary, &canyonRelief);
     if (!(landedSignedDistanceMeters > 0.0)) {
         std::fprintf(stderr,
                      "[FAIL] VolumetricAimTeleport: cliff landing embedded in solid rock (signedDistance=%.4f)\n",
@@ -75,8 +79,24 @@ namespace derivean::engine::test {
     }
 
     // 1b. Aim into a 3D overhang cavity toward its lower ledge: lands cleanly beneath the overhang roof.
+    const auto overhangPlanetary = buildSyntheticVolumetricPlanet(baseExplorer, SyntheticVolumetricPlanetConfiguration{
+                                                                                    .baseElevationMeters = 118.0,
+                                                                                    .eastSlopeGradient = 0.0,
+                                                                                    .coarseSiliciclasticMeters = 240.0f,
+                                                                                    .fineSiliciclasticMeters = 160.0f,
+                                                                                    .lithificationFraction = 0.90f,
+                                                                                });
+    auto overhangCache = std::make_shared<stratifiedContinuum::StratifiedMatterVolumeTileCache>();
+    overhangCache->registerMutableTile(
+        volumetricCoreChecks::buildOverhangTestStratifiedTile(baseExplorer, 118.0, 120.06, 122.2));
+    const SurfaceRelief overhangRelief{
+        .planetaryCells = overhangPlanetary,
+        .stratifiedContinuumCache = overhangCache,
+        .baseRevision = 1U,
+        .revision = 1U,
+    };
     const volumetricCollision::OverhangColumnProbe overhang =
-        volumetricCollision::locateWalkableOverhangColumn(baseExplorer, *canyonPlanetary);
+        volumetricCollision::locateWalkableOverhangColumn(baseExplorer, *overhangPlanetary, &overhangRelief);
     if (!overhang.found) {
         std::fprintf(stderr, "[FAIL] VolumetricAimTeleport: failed to locate overhang fixture\n");
         return false;
@@ -86,11 +106,11 @@ namespace derivean::engine::test {
     overhangViewer.chartMeters = {overhang.chartMeters.x - 5.0, overhang.chartMeters.y};
     overhangViewer.yawRadians = 0.5 * std::numbers::pi - overhangViewer.terrainChartYawOffsetRadians.value_or(0.0);
     const double viewerGroundMeters =
-        readSurfaceExplorerGroundElevationMeters(overhangViewer, testEarthRadiusMeters, &canyonRelief);
+        readSurfaceExplorerGroundElevationMeters(overhangViewer, testEarthRadiusMeters, &overhangRelief);
     const double viewerEyeTargetElevationMeters = overhang.lowerFloorMeters + 0.9;
     overhangViewer.altitudeMeters = (viewerEyeTargetElevationMeters - eyeHeightMeters) - viewerGroundMeters;
     overhangViewer.pitchRadians = std::atan2(overhang.lowerFloorMeters - viewerEyeTargetElevationMeters, 5.0);
-    const auto overhangDestination = resolveSurfaceAimTeleport(overhangViewer, &canyonRelief, testEarthRadiusMeters);
+    const auto overhangDestination = resolveSurfaceAimTeleport(overhangViewer, &overhangRelief, testEarthRadiusMeters);
     if (!overhangDestination || !(overhangDestination->rayHitDistanceMeters <= 160.0) ||
         !(overhangDestination->hitSurfaceElevationMeters < overhang.ceilingMeters)) {
         std::fprintf(
@@ -100,9 +120,9 @@ namespace derivean::engine::test {
         return false;
     }
     const SurfaceExplorer landedUnderOverhang =
-        applySurfaceAimTeleport(overhangViewer, *overhangDestination, testEarthRadiusMeters, &canyonRelief);
+        applySurfaceAimTeleport(overhangViewer, *overhangDestination, testEarthRadiusMeters, &overhangRelief);
     const double landedUnderElevationMeters =
-        readSurfaceExplorerGroundElevationMeters(landedUnderOverhang, testEarthRadiusMeters, &canyonRelief) +
+        readSurfaceExplorerGroundElevationMeters(landedUnderOverhang, testEarthRadiusMeters, &overhangRelief) +
         landedUnderOverhang.altitudeMeters;
     if (!(landedUnderElevationMeters < overhang.upperCaprockTopMeters - 0.3)) {
         std::fprintf(stderr,
@@ -203,11 +223,11 @@ namespace derivean::engine::test {
 
     SurfaceExplorer veryHighFlyer = baseExplorer;
     veryHighFlyer.flying = true;
-    veryHighFlyer.altitudeMeters = 1'400.0;
+    veryHighFlyer.altitudeMeters = 2'600.0;
     veryHighFlyer.pitchRadians = -45.0 * degreesToRadians;
     const auto farDestination = resolveSurfaceAimTeleport(veryHighFlyer, &plateauRelief, testEarthRadiusMeters);
     if (!farDestination || !(farDestination->rayHitDistanceMeters > volumetricTerrainCutoffRadiusMeters)) {
-        std::fprintf(stderr, "[FAIL] VolumetricAimTeleport: far-field handoff beyond 1536 m failed\n");
+        std::fprintf(stderr, "[FAIL] VolumetricAimTeleport: far-field handoff beyond 3072 m failed\n");
         return false;
     }
 
@@ -224,10 +244,19 @@ namespace derivean::engine::test {
     }
 
     // 6. Tight-overhang head-clearance check: reject landing if feet clear rock but head is inside solid roof.
+    auto tightOverhangCache = std::make_shared<stratifiedContinuum::StratifiedMatterVolumeTileCache>();
+    tightOverhangCache->registerMutableTile(
+        volumetricCoreChecks::buildOverhangTestStratifiedTile(baseExplorer, 118.0, 119.20, 122.2));
+    const SurfaceRelief tightOverhangRelief{
+        .planetaryCells = overhangPlanetary,
+        .stratifiedContinuumCache = tightOverhangCache,
+        .baseRevision = 1U,
+        .revision = 1U,
+    };
     std::uint32_t tightHint = invalidDelaunayTriangleHint;
     const auto tightColumn = surfaceExplorer::detail::sampleVolumetricColumnWithSlopeGradient(
-        baseExplorer, *canyonPlanetary, testEarthRadiusMeters, overhang.chartMeters, tightHint);
-    const double tightFloorElevationMeters = overhang.ceilingMeters - 0.80;
+        baseExplorer, *overhangPlanetary, testEarthRadiusMeters, overhang.chartMeters, tightHint, &tightOverhangRelief);
+    const double tightFloorElevationMeters = 118.0;
     const surfaceExplorer::detail::NearFieldVolumetricRaySample tightHitSample{
         .unitDirection = surfaceDirectionToWorld(baseExplorer, {overhang.chartMeters.x / testEarthRadiusMeters, 1.0,
                                                                 overhang.chartMeters.y / testEarthRadiusMeters}),
@@ -246,8 +275,8 @@ namespace derivean::engine::test {
         .valid = true,
     };
     const auto tightLanding = surfaceExplorer::detail::resolveVolumetricAimWalkLanding(
-        baseExplorer, *canyonPlanetary, testEarthRadiusMeters, baseExplorer.east, tightHitSample, tightFallbackSample,
-        tightHint);
+        baseExplorer, *overhangPlanetary, testEarthRadiusMeters, baseExplorer.east, tightHitSample, tightFallbackSample,
+        tightHint, &tightOverhangRelief);
     if (tightLanding.valid) {
         std::fprintf(stderr, "[FAIL] VolumetricAimTeleport: tight overhang accepted landing with head inside rock\n");
         return false;

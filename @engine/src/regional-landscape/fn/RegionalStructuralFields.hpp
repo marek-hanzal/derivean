@@ -116,16 +116,12 @@ struct SymmetryBreakerWaveBasis {
                 ? ((foldStratigraphicWavelengthMeters / twoPi) * std::tan(std::max(0.0, foldDipRadians)))
                 : 0.0;
         const double baseWaveNumber = twoPi / foldStratigraphicWavelengthMeters;
-        // Orogenic thrust-ridge & imbricate uplift partitioning (~7.2 km main ridges + ~3.5 km imbricate spurs,
-        // well above 2x structural Nyquist ~1.95 km) driving world-space continuous valley/ridge relief without
-        // seeded initial elevation stamps.
-        const double thrustRidgeWaveNumber = twoPi / 7'200.0;
-        const double imbricateSpurWaveNumber = twoPi / 3'500.0;
         const double maximumDistanceSquared = foldHingeSupportRadiusMeters * foldHingeSupportRadiusMeters;
-        double weightedCosineSum = 0.0;
+        const double strikeDispersionScaleRadians = 0.24 * (1.0 - 0.45 * std::clamp(strikeCoherence, 0.0, 1.0));
+        double weightedTiltSum = 0.0;
+        double tiltWeightSquaredSum = 0.0;
         double weightedThrustRidgeSum = 0.0;
-        double weightedImbricateSpurSum = 0.0;
-        double weightSquaredSum = 0.0;
+        double thrustWeightSquaredSum = 0.0;
         foldCache.visitNeighborhood(
             worldPositionMeters, [&](const glm::dvec3& sitePosition, std::uint64_t siteHash) noexcept {
                 const glm::dvec3 offset = worldPositionMeters - sitePosition;
@@ -133,30 +129,78 @@ struct SymmetryBreakerWaveBasis {
                 if (distanceSquared >= maximumDistanceSquared) {
                     return;
                 }
-                const double kernelWeight =
+                const double radialWeight =
                     detail::evaluateCompactQuinticWeight(std::sqrt(distanceSquared) / foldHingeSupportRadiusMeters);
-                const double crossDistance = glm::dot(offset, crossStrikeUnit);
-                // Strictly even cosines in crossDistance preserve exact 180-degree nematic strike-flip invariance
-                // while deterministic per-site sign keeps imbricate spurs uncorrelated with main thrust ridges.
-                const double siteSign = detail::extractSixteenBitUnit(siteHash, 16U) < 0.5 ? -1.0 : 1.0;
-                weightedCosineSum += kernelWeight * std::cos(baseWaveNumber * crossDistance);
-                weightedThrustRidgeSum += kernelWeight * std::cos(thrustRidgeWaveNumber * crossDistance);
-                weightedImbricateSpurSum += kernelWeight * siteSign * std::cos(imbricateSpurWaveNumber * crossDistance);
-                weightSquaredSum += kernelWeight * kernelWeight;
+                const std::uint64_t detailHash = detail::mixSplitMix64(siteHash);
+                const double strikeAngleRadians =
+                    (2.0 * detail::extractSixteenBitUnit(siteHash, 16U) - 1.0) * strikeDispersionScaleRadians;
+                const double cosineAngle = std::cos(strikeAngleRadians);
+                const double sineAngle = std::sin(strikeAngleRadians);
+                const double alongRaw = glm::dot(offset, strikeUnit);
+                const double crossRaw = glm::dot(offset, crossStrikeUnit);
+                const double rotatedAlong = alongRaw * cosineAngle + crossRaw * sineAngle;
+                const double rotatedCross = -alongRaw * sineAngle + crossRaw * cosineAngle;
+                const double alongHalfLengthMeters =
+                    foldHingeSupportRadiusMeters * (0.58 + 0.34 * detail::extractSixteenBitUnit(siteHash, 48U));
+                const double normalizedAlong = rotatedAlong / alongHalfLengthMeters;
+                const double alongTaper = detail::evaluateCompactQuinticWeight(std::abs(normalizedAlong));
+                if (!(alongTaper > 0.0)) {
+                    return;
+                }
+                // Cubic S-curve relay bend is strictly odd under 180-degree nematic strike flip
+                // (strike, cross) -> (-strike, -cross), keeping |curvedCross| and cos(k * curvedCross) exactly even.
+                const double cubicRelayCurvature = (2.0 * detail::extractSixteenBitUnit(detailHash, 16U) - 1.0) * 0.22;
+                const double curvedCross = rotatedCross + cubicRelayCurvature * alongHalfLengthMeters *
+                                                              (normalizedAlong * normalizedAlong * normalizedAlong);
+                const double segmentWavelengthMeters = 8'500.0 + 7'500.0 * detail::extractSixteenBitUnit(siteHash, 32U);
+                const double crossHalfWidthMeters =
+                    segmentWavelengthMeters * (0.54 + 0.22 * detail::extractSixteenBitUnit(detailHash, 0U));
+                const double crossTaper =
+                    detail::evaluateCompactQuinticWeight(std::abs(curvedCross) / crossHalfWidthMeters);
+                const double segmentSign = detail::extractSixteenBitUnit(detailHash, 32U) < 0.5 ? -1.0 : 1.0;
+
+                const double tiltWeight = radialWeight * alongTaper;
+                weightedTiltSum += tiltWeight * segmentSign * std::cos(baseWaveNumber * curvedCross);
+                tiltWeightSquaredSum += tiltWeight * tiltWeight;
+                if (crossTaper > 0.0) {
+                    const double ridgeWeight = tiltWeight * crossTaper;
+                    weightedThrustRidgeSum +=
+                        ridgeWeight * segmentSign * std::cos((twoPi / segmentWavelengthMeters) * curvedCross);
+                    thrustWeightSquaredSum += ridgeWeight * ridgeWeight;
+                }
             });
-        if (weightSquaredSum > 0.0) {
-            constexpr double foldNormalizationRegularization = 0.0625;
-            const double inverseNorm = 1.0 / std::sqrt(weightSquaredSum + foldNormalizationRegularization);
-            const double normalizedCosine = std::clamp(weightedCosineSum * inverseNorm, -1.0, 1.0);
-            const double normalizedThrustRidge = std::clamp(weightedThrustRidgeSum * inverseNorm, -1.0, 1.0);
-            const double normalizedImbricateSpur = std::clamp(weightedImbricateSpurSum * inverseNorm, -1.0, 1.0);
-            evaluation.stratigraphicTiltOffsetMeters = foldAmplitudeMeters * normalizedCosine;
-            const double foldUpliftPartitionGate = detail::regionalSmoothStep(0.12, 0.55, brittleDamage) *
-                                                   detail::regionalSmoothStep(0.15, 0.55, strikeCoherence);
-            evaluation.foldAnticlineCosine =
-                foldUpliftPartitionGate *
-                std::clamp(0.75 * normalizedThrustRidge + 0.65 * normalizedImbricateSpur, -1.0, 1.0);
+        // Space-filling multi-scale 3D anastomosing background modulation prevents bald circular holes between
+        // shell-lattice cells while preserving exact C^infinity continuity and 180-degree nematic strike-flip parity.
+        constexpr std::array<glm::dvec3, 4U> backgroundWaveVectors{{
+            {twoPi / 12'300.0 * 0.72, twoPi / 12'300.0 * -0.49, twoPi / 12'300.0 * 0.49},
+            {twoPi / 18'700.0 * -0.41, twoPi / 18'700.0 * 0.80, twoPi / 18'700.0 * 0.44},
+            {twoPi / 25'100.0 * 0.35, twoPi / 25'100.0 * 0.37, twoPi / 25'100.0 * -0.86},
+            {twoPi / 33'400.0 * -0.81, twoPi / 33'400.0 * -0.46, twoPi / 33'400.0 * -0.36},
+        }};
+        double backgroundSum = 0.0;
+        for (const glm::dvec3& waveVector : backgroundWaveVectors) {
+            backgroundSum += std::cos(glm::dot(worldPositionMeters, waveVector));
         }
+        const double backgroundFabric = 0.25 * backgroundSum;
+
+        constexpr double foldNormalizationRegularization = 0.0625;
+        const double normalizedTilt =
+            tiltWeightSquaredSum > 0.0
+                ? std::clamp(weightedTiltSum / std::sqrt(tiltWeightSquaredSum + foldNormalizationRegularization), -1.0,
+                             1.0)
+                : 0.0;
+        const double normalizedEnEchelonRidge =
+            thrustWeightSquaredSum > 0.0
+                ? std::clamp(weightedThrustRidgeSum /
+                                 std::sqrt(thrustWeightSquaredSum + foldNormalizationRegularization),
+                             -1.0, 1.0)
+                : 0.0;
+        evaluation.stratigraphicTiltOffsetMeters =
+            foldAmplitudeMeters * (0.78 * normalizedTilt + 0.22 * backgroundFabric);
+        const double foldUpliftPartitionGate = detail::regionalSmoothStep(0.12, 0.55, brittleDamage) *
+                                               detail::regionalSmoothStep(0.15, 0.55, strikeCoherence);
+        evaluation.foldAnticlineCosine =
+            foldUpliftPartitionGate * std::clamp(0.72 * normalizedEnEchelonRidge + 0.32 * backgroundFabric, -1.0, 1.0);
     }
 
     if (volcanicRiftGate > 0.05) {

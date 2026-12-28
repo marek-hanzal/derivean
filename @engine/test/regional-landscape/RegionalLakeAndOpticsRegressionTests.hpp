@@ -229,8 +229,8 @@ namespace derivean::engine::test::detail::regionalLandscapeTests {
         return false;
     }
 
-    // Perched regional lake (elevationDeltaMeters = +250 m above macro base) must fade monotonically in depth from
-    // 40 m -> 0 m across 3D mesh spacing 64..2,048 m without ever inflating into a floating water pillar.
+    // Perched regional lake (elevationDeltaMeters = +250 m above macro base) preserves full depth across 3D Bands
+    // A/B/C (64..2,048 m) and fades monotonically across 3,500..7,500 m to exact 0 m at 8,192 m orbital cutoff.
     {
         constexpr double macroBaseElevationMeters = 500.0;
         constexpr double perchedElevationDeltaMeters = 250.0;
@@ -255,7 +255,7 @@ namespace derivean::engine::test::detail::regionalLandscapeTests {
         std::array<const regionalLandscape::RegionalLandscapeTileData*, 12U> tilePointers{};
         tilePointers[0U] = &perchedTile;
 
-        constexpr std::array<double, 6U> meshSpacingsMeters{64.0, 128.0, 256.0, 512.0, 1'024.0, 2'048.0};
+        constexpr std::array<double, 6U> meshSpacingsMeters{64.0, 256.0, 1'024.0, 2'048.0, 5'500.0, 8'192.0};
         double previousEffectiveDepthMeters = fullPerchedLakeDepthMeters;
         for (std::size_t spacingIndex = 0U; spacingIndex < meshSpacingsMeters.size(); ++spacingIndex) {
             const double filterWidthMeters =

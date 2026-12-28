@@ -1,6 +1,7 @@
 // Cohesive focused regression tests for Airy buoyancy uplift, Braun & Willett (2013) uniform-uplift plateau stability
-// and two-tile sloping plateau seam/incision symmetry, extensional intrusion rift gating, gentle continental plain
-// relief, and Watts (2001) flexural-moat volcanic mass conservation with zero phantom tectonic attribution (603 lines).
+// and two-tile sloping plateau seam/incision symmetry, extensional intrusion rift gating, en-echelon fold anti-barcode
+// coverage (#583), gentle continental plain relief, and Watts (2001) flexural-moat volcanic mass conservation with zero
+// phantom tectonic attribution (695 lines).
 #pragma once
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -27,6 +28,7 @@
 #include <glm/vec3.hpp>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <span>
 #include <vector>
 
@@ -357,6 +359,96 @@ namespace derivean::engine::test::detail::regionalLandscapeTests {
         std::fprintf(stderr,
                      "[FAIL] RegionalReliefOpticsTests: foldAnticlineCosine unexpectedly degenerate (max=%.4f)\n",
                      maximumAbsoluteFoldCosine);
+        return false;
+    }
+
+    // Issue #583 anti-barcode & anti-bald-hole invariant: across a 144x144 km multi-cell fold patch, every 36x36 km
+    // sub-tile must remain populated (no bald circular inter-disk gaps) and no single 1D cross-strike harmonic may
+    // dominate the spatial power spectrum like corrugated sheet metal.
+    const glm::dvec3 wideExtent{105'000.0, 105'000.0, 105'000.0};
+    regionalLandscape::RegionalTileShellSiteCache wideFoldCache{};
+    wideFoldCache.build(probeWorldOrigin - wideExtent, probeWorldOrigin + wideExtent,
+                        regionalLandscape::foldHingeLatticeSpacingMeters, earthRadiusMeters,
+                        42U ^ regionalLandscape::foldLatticeSeedSalt);
+    constexpr std::uint32_t foldGridSide = 48U;
+    constexpr double foldSampleSpacingMeters = 3'000.0;
+    std::vector<double> foldFieldValues(foldGridSide * foldGridSide, 0.0);
+    std::uint32_t nearZeroCellCount = 0U;
+    for (std::uint32_t alongIndex = 0U; alongIndex < foldGridSide; ++alongIndex) {
+        const double alongOffsetMeters =
+            (static_cast<double>(alongIndex) - 0.5 * static_cast<double>(foldGridSide - 1U)) * foldSampleSpacingMeters;
+        for (std::uint32_t crossIndex = 0U; crossIndex < foldGridSide; ++crossIndex) {
+            const double crossOffsetMeters =
+                (static_cast<double>(crossIndex) - 0.5 * static_cast<double>(foldGridSide - 1U)) *
+                foldSampleSpacingMeters;
+            const glm::dvec3 sampleDirection =
+                offsetDirectionEastNorth(probeOrigin, earthRadiusMeters, crossOffsetMeters, alongOffsetMeters);
+            const auto structural = regionalLandscape::evaluateRegionalStructuralFields(
+                sampleDirection * earthRadiusMeters, northUnit, eastUnit, faultCache, wideFoldCache, dikeCache, 0.75,
+                0.90, 0.40, 0.0);
+            const double foldValue = structural.foldAnticlineCosine;
+            foldFieldValues[alongIndex * foldGridSide + crossIndex] = foldValue;
+            if (std::abs(foldValue) < 0.01) {
+                ++nearZeroCellCount;
+            }
+        }
+    }
+    double minimumSubtileStandardDeviation = std::numeric_limits<double>::infinity();
+    for (std::uint32_t tileRow = 0U; tileRow < 4U; ++tileRow) {
+        for (std::uint32_t tileColumn = 0U; tileColumn < 4U; ++tileColumn) {
+            double sum = 0.0;
+            double squaredSum = 0.0;
+            constexpr std::uint32_t subtileSide = foldGridSide / 4U;
+            for (std::uint32_t rowOffset = 0U; rowOffset < subtileSide; ++rowOffset) {
+                for (std::uint32_t columnOffset = 0U; columnOffset < subtileSide; ++columnOffset) {
+                    const double value = foldFieldValues[(tileRow * subtileSide + rowOffset) * foldGridSide +
+                                                         (tileColumn * subtileSide + columnOffset)];
+                    sum += value;
+                    squaredSum += value * value;
+                }
+            }
+            const double sampleCount = static_cast<double>(subtileSide * subtileSide);
+            const double mean = sum / sampleCount;
+            const double standardDeviation = std::sqrt(std::max(0.0, squaredSum / sampleCount - mean * mean));
+            minimumSubtileStandardDeviation = std::min(minimumSubtileStandardDeviation, standardDeviation);
+        }
+    }
+    std::vector<double> meanCrossStrikePower(foldGridSide / 2U, 0.0);
+    for (std::uint32_t alongIndex = 0U; alongIndex < foldGridSide; ++alongIndex) {
+        double rowMean = 0.0;
+        for (std::uint32_t crossIndex = 0U; crossIndex < foldGridSide; ++crossIndex) {
+            rowMean += foldFieldValues[alongIndex * foldGridSide + crossIndex];
+        }
+        rowMean /= static_cast<double>(foldGridSide);
+        for (std::uint32_t harmonicIndex = 1U; harmonicIndex < foldGridSide / 2U; ++harmonicIndex) {
+            double realSum = 0.0;
+            double imaginarySum = 0.0;
+            const double baseAngle =
+                (2.0 * std::numbers::pi * static_cast<double>(harmonicIndex)) / static_cast<double>(foldGridSide);
+            for (std::uint32_t crossIndex = 0U; crossIndex < foldGridSide; ++crossIndex) {
+                const double centered = foldFieldValues[alongIndex * foldGridSide + crossIndex] - rowMean;
+                const double angle = baseAngle * static_cast<double>(crossIndex);
+                realSum += centered * std::cos(angle);
+                imaginarySum -= centered * std::sin(angle);
+            }
+            meanCrossStrikePower[harmonicIndex] += realSum * realSum + imaginarySum * imaginarySum;
+        }
+    }
+    double totalSpectralPower = 0.0;
+    double maximumHarmonicPower = 0.0;
+    for (std::uint32_t harmonicIndex = 1U; harmonicIndex < foldGridSide / 2U; ++harmonicIndex) {
+        totalSpectralPower += meanCrossStrikePower[harmonicIndex];
+        maximumHarmonicPower = std::max(maximumHarmonicPower, meanCrossStrikePower[harmonicIndex]);
+    }
+    const double dominantHarmonicFraction =
+        totalSpectralPower > 1.0e-12 ? (maximumHarmonicPower / totalSpectralPower) : 1.0;
+    const double nearZeroFraction =
+        static_cast<double>(nearZeroCellCount) / static_cast<double>(foldGridSide * foldGridSide);
+    if (!(minimumSubtileStandardDeviation > 0.08) || !(nearZeroFraction < 0.15) || !(dominantHarmonicFraction < 0.35)) {
+        std::fprintf(stderr,
+                     "[FAIL] RegionalReliefOpticsTests: foldAnticlineCosine #583 anti-barcode/anti-hole check failed "
+                     "(minSubtileStdDev=%.3f nearZeroFrac=%.3f dominantHarmonicFrac=%.3f)\n",
+                     minimumSubtileStandardDeviation, nearZeroFraction, dominantHarmonicFraction);
         return false;
     }
     return true;
