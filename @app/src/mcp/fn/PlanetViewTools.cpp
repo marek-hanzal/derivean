@@ -23,23 +23,26 @@ std::expected<nlohmann::json, std::string> queryPlanet(const PlanetControl& plan
     const auto cachedRelief =
         engine::surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot, planet.interactiveWorkQueue());
     static_cast<void>(cachedRelief);
-    auto selected = detail::selectSite(planet, snapshot, planet.view(), arguments);
+    const engine::surfaceExplorer::SurfaceRelief* const liveSurfaceRelief =
+        planet.surfaceActive() ? planet.surfaceState().relief.get() : nullptr;
+    auto selected = detail::selectSite(planet, snapshot, planet.view(), arguments, liveSurfaceRelief);
     if (!selected) {
         return std::unexpected(std::move(selected.error()));
     }
     if (arguments.contains("depthMeters")) {
-        selected = engine::planetView::selectAtDepth(snapshot, *selected, arguments.at("depthMeters").get<double>());
+        selected = engine::planetView::selectAtDepth(snapshot, *selected, arguments.at("depthMeters").get<double>(),
+                                                     true, liveSurfaceRelief);
         if (!selected) {
             return std::unexpected(std::move(selected.error()));
         }
     }
 
-    const auto reading =
-        engine::planetView::inspectPosition(snapshot, selected->positionMeters, true, planet.interactiveWorkQueue());
+    const auto reading = engine::planetView::inspectPosition(snapshot, selected->positionMeters, true,
+                                                             planet.interactiveWorkQueue(), liveSurfaceRelief);
     const auto boundary = engine::planetRun::describeRevision(snapshot);
     nlohmann::json result = describeBoundary(boundary);
     result["initializationVersion"] = snapshot.version;
-    result["reading"] = describeReading(reading, &snapshot);
+    result["reading"] = describeReading(reading, &snapshot, liveSurfaceRelief);
 
     if (arguments.contains("radiusMeters")) {
         const double radius = arguments.at("radiusMeters").get<double>();

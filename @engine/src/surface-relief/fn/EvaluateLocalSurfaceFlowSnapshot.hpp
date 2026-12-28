@@ -11,6 +11,25 @@
 namespace derivean::engine::surfaceExplorer {
 
 inline constexpr float maximumSampledSurfaceFlowVelocityMetersPerSecond = 8.0f;
+inline constexpr float localSurfaceFlowWettingThresholdMeters = 1.0e-3f;
+inline constexpr double localSurfaceFlowMagmaPresenceThresholdMeters = 1.0e-4;
+
+[[nodiscard]] inline float computeShorelineSmoothstepUnit(float value, float edgeStart, float edgeEnd) noexcept {
+    const float fraction = std::clamp((value - edgeStart) / (edgeEnd - edgeStart), 0.0f, 1.0f);
+    return fraction * fraction * (3.0f - 2.0f * fraction);
+}
+
+// Single-owner shoreline occupancy blend shared across 4-corner attribute blending and non-water thickness presence
+// queries so 2.5D, 3D volumetric bricks, Jolt water collision, and clipmaps share the exact same front contour.
+[[nodiscard]] inline float computeShorelineOverlayOccupancyBlend(double occupiedWeightSum,
+                                                                 double interpolatedOccupiedThicknessMeters) noexcept {
+    const float occupiedFractionFloat = static_cast<float>(occupiedWeightSum);
+    const float occupancyBlend = computeShorelineSmoothstepUnit(occupiedFractionFloat, 0.42f, 0.62f);
+    const float depthGate =
+        computeShorelineSmoothstepUnit(static_cast<float>(interpolatedOccupiedThicknessMeters), 0.005f, 0.06f);
+    const float occupiedEdgeContinuity = computeShorelineSmoothstepUnit(occupiedFractionFloat, 0.85f, 1.0f);
+    return occupancyBlend * std::max(depthGate, occupiedEdgeContinuity);
+}
 
 // Smoothly decays authoritative SWE horizontal surface velocity to 0.0 across the outer 98..128 m blend margin
 // while clamping finite components strictly to [-8.0, +8.0] m/s.

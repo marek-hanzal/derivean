@@ -2,6 +2,8 @@
 // climate/lithology/biosphere diagnostic layer test suite (831 lines).
 #include "planet-view/CausalAttributionAndReliefSharingTests.hpp"
 
+#include "planet-view/LiveFlowPositionInspectionTests.hpp"
+
 #include "chronology/constant/JulianTime.hpp"
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -816,6 +818,9 @@ bool checkCausalAttributionAndReliefSharing() {
         }
 
         if (!checkDiagnosticLayers(*columns, extracted->relief.processFields, landCell, oceanCell)) {
+            return false;
+        }
+        if (!checkLiveSurfaceFlowPositionInspection(snapshot, oceanCell)) {
             return false;
         }
     }

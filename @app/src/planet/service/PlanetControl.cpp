@@ -118,6 +118,8 @@ void PlanetControl::resetView(std::uint64_t runIdentity) {
     presentation_.cachedSelection.reset();
     presentation_.cachedSelectionReading.reset();
     presentation_.cachedSelectionUsedFullRelief = false;
+    presentation_.cachedSelectionHadLiveFlow = false;
+    presentation_.cachedSelectionLiveReliefRevision = 0U;
     presentation_.planetVisible = false;
 }
 

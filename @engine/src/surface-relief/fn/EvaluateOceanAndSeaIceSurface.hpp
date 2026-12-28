@@ -90,4 +90,20 @@ void applyRegionalPondedWaterSurfaceOverlay(double regionalWaterDepthMeters, dou
                                             OceanAndSeaIceSurfaceDecomposition* decompositionInOut = nullptr,
                                             SurfaceOpticalProperties* opticalPropertiesInOut = nullptr) noexcept;
 
+inline constexpr double quantizedSubmergedBedMaximumDepthMeters = 64.0;
+inline constexpr double quantizedSubmergedBedStepMeters = 8.0;
+
+// Quantizes deep submerged proxy seabed floors in 8 m steps anchored to wave-free still-water elevation so 2.5D
+// heightfields, Pass-2 translucent water, clipmaps, Jolt water collision, and 3D volumetric columns share identical
+// submerged shoreline geometry across local-flow blend rings.
+[[nodiscard]] inline double clampQuantizedSubmergedBedElevationMeters(double trueBedElevationMeters,
+                                                                      double stillWaterReferenceElevationMeters,
+                                                                      double liquidWaterElevationMeters) noexcept {
+    const double quantizedFloor =
+        std::round((stillWaterReferenceElevationMeters - quantizedSubmergedBedMaximumDepthMeters) /
+                   quantizedSubmergedBedStepMeters) *
+        quantizedSubmergedBedStepMeters;
+    return std::max(trueBedElevationMeters, std::min(quantizedFloor, liquidWaterElevationMeters));
+}
+
 } // namespace derivean::engine::surfaceExplorer

@@ -11,8 +11,8 @@ nlohmann::json coordinates(core::Vector3Double position) {
     return {position.coordinateX, position.coordinateY, position.coordinateZ};
 }
 
-nlohmann::json describeReading(const engine::planetView::Reading& reading,
-                               const engine::planetRun::Snapshot* snapshot) {
+nlohmann::json describeReading(const engine::planetView::Reading& reading, const engine::planetRun::Snapshot* snapshot,
+                               const engine::surfaceExplorer::SurfaceRelief* liveSurfaceRelief) {
     double unifiedSurfaceRadiusMeters = reading.surfaceRadiusMeters;
     double unifiedSignedHeightMeters = reading.signedHeightMeters;
     double authoritativeMeanRadiusMeters = 0.0;
@@ -20,7 +20,8 @@ nlohmann::json describeReading(const engine::planetView::Reading& reading,
     double authoritativeSkinTemperatureKelvin = 0.0;
     bool hasAuthoritativeDatum = false;
     if (snapshot != nullptr && !reading.isCentralCore) {
-        const auto datum = engine::surfaceExplorer::sampleAuthoritativeSurfaceDatum(*snapshot, reading.unitDirection);
+        const auto datum = engine::surfaceExplorer::sampleAuthoritativeSurfaceDatum(*snapshot, reading.unitDirection,
+                                                                                    true, liveSurfaceRelief);
         if (datum.meanSurfaceRadiusMeters > 0.0) {
             hasAuthoritativeDatum = true;
             authoritativeMeanRadiusMeters = datum.meanSurfaceRadiusMeters;

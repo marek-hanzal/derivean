@@ -42,7 +42,8 @@ namespace {
 
 std::expected<Selection, std::string> selectAtPosition(const planetRun::Snapshot& snapshot,
                                                        const core::Vector3Double& positionMeters,
-                                                       bool includeFullProcessRelief) {
+                                                       bool includeFullProcessRelief,
+                                                       const surfaceExplorer::SurfaceRelief* liveSurfaceRelief) {
     if (!core::finitePosition(positionMeters)) {
         return std::unexpected("Selection position must be finite");
     }
@@ -55,8 +56,8 @@ std::expected<Selection, std::string> selectAtPosition(const planetRun::Snapshot
                                                   ? core::scaleVector(positionMeters, 1.0 / radiusMeters)
                                                   : core::Vector3Double{1.0, 0.0, 0.0};
     const std::uint32_t columnIndex = world::voronoiSphere::locateVoronoiCell(*columns->grid, unitDirection);
-    const double surfaceRadius =
-        detail::authoritativeSurfaceRadiusMeters(snapshot, unitDirection, columnIndex, includeFullProcessRelief);
+    const double surfaceRadius = detail::authoritativeSurfaceRadiusMeters(snapshot, unitDirection, columnIndex,
+                                                                          includeFullProcessRelief, liveSurfaceRelief);
     return Selection{
         .positionMeters = positionMeters,
         .surfaceDirectionUnit = unitDirection,
@@ -67,7 +68,8 @@ std::expected<Selection, std::string> selectAtPosition(const planetRun::Snapshot
 }
 
 std::expected<Selection, std::string> selectAtDepth(const planetRun::Snapshot& snapshot, const Selection& selection,
-                                                    double depthMeters, bool includeFullProcessRelief) {
+                                                    double depthMeters, bool includeFullProcessRelief,
+                                                    const surfaceExplorer::SurfaceRelief* liveSurfaceRelief) {
     if (!std::isfinite(depthMeters) || depthMeters < 0.0) {
         return std::unexpected("Depth below surface must be finite and nonnegative");
     }
@@ -77,8 +79,8 @@ std::expected<Selection, std::string> selectAtDepth(const planetRun::Snapshot& s
     }
     const core::Vector3Double unitDirection = core::normalizeVector(selection.surfaceDirectionUnit);
     const std::uint32_t columnIndex = world::voronoiSphere::locateVoronoiCell(*columns->grid, unitDirection);
-    const double surfaceRadius =
-        detail::authoritativeSurfaceRadiusMeters(snapshot, unitDirection, columnIndex, includeFullProcessRelief);
+    const double surfaceRadius = detail::authoritativeSurfaceRadiusMeters(snapshot, unitDirection, columnIndex,
+                                                                          includeFullProcessRelief, liveSurfaceRelief);
     if (depthMeters > surfaceRadius) {
         return std::unexpected("Depth exceeds the local radius to the planet center");
     }

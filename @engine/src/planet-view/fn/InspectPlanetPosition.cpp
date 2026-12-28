@@ -5,6 +5,7 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
+#include "planet-view/fn/ApplyLiveSurfaceFlowToReading.hpp"
 #include "planet-view/fn/BuildSurfaceCausalAttribution.hpp"
 #include "planet-view/fn/InternalPlanetViewHelpers.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
@@ -51,9 +52,10 @@ namespace {
 namespace detail {
 
 double authoritativeSurfaceRadiusMeters(const planetRun::Snapshot& snapshot, const core::Vector3Double& unitDirection,
-                                        std::uint32_t fallbackColumnIndex, bool includeFullProcessRelief) noexcept {
-    const auto datum =
-        surfaceExplorer::sampleAuthoritativeSurfaceDatum(snapshot, unitDirection, includeFullProcessRelief);
+                                        std::uint32_t fallbackColumnIndex, bool includeFullProcessRelief,
+                                        const surfaceExplorer::SurfaceRelief* liveSurfaceRelief) noexcept {
+    const auto datum = surfaceExplorer::sampleAuthoritativeSurfaceDatum(snapshot, unitDirection,
+                                                                        includeFullProcessRelief, liveSurfaceRelief);
     if (datum.usesCrustalSurface && datum.surfaceRadiusMeters > 1.0) {
         return datum.surfaceRadiusMeters;
     }
@@ -66,7 +68,8 @@ double authoritativeSurfaceRadiusMeters(const planetRun::Snapshot& snapshot, con
 } // namespace detail
 
 Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3Double& positionMeters,
-                        bool includeFullSurfaceAttribution, core::WorkQueue* workQueue) {
+                        bool includeFullSurfaceAttribution, core::WorkQueue* workQueue,
+                        const surfaceExplorer::SurfaceRelief* liveSurfaceRelief) {
     Reading reading{};
     const auto* columns = snapshot.columns();
     if (columns == nullptr || !columns->grid || columns->columnCount() == 0U) {
@@ -79,11 +82,13 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
                                                   : core::Vector3Double{1.0, 0.0, 0.0};
     const std::uint32_t columnIndex = world::voronoiSphere::locateVoronoiCell(*columns->grid, unitDirection);
     // Keep authoritative relief alive across datum sampling and causal attribution without pinning it globally.
-    const auto cachedRelief = includeFullSurfaceAttribution
+    const auto cachedRelief = (includeFullSurfaceAttribution || liveSurfaceRelief != nullptr)
                                   ? surfaceExplorer::acquireAuthoritativeCrustalReliefData(snapshot, workQueue)
                                   : nullptr;
-    const double surfaceRadius =
-        detail::authoritativeSurfaceRadiusMeters(snapshot, unitDirection, columnIndex, includeFullSurfaceAttribution);
+    const double surfaceRadius = detail::authoritativeSurfaceRadiusMeters(
+        snapshot, unitDirection, columnIndex, includeFullSurfaceAttribution, liveSurfaceRelief);
+    const detail::LiveSurfaceFlowReadingOverlay liveFlowOverlay =
+        detail::evaluateLiveSurfaceFlowReadingOverlay(snapshot, unitDirection, cachedRelief.get(), liveSurfaceRelief);
     const auto geographic = simulation::sphere::computeGeographicCoordinatesDegrees(
         {unitDirection.coordinateX, unitDirection.coordinateY, unitDirection.coordinateZ});
 
@@ -145,11 +150,21 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
         const double surfaceIronMass = columns->surfaceIronMassKilograms[columnIndex];
         const double crustMass = basaltMass + felsicMass + surfaceIronMass;
         const bool isOuterSkin = reading.depthBelowSurfaceMeters <= 1.0e-3;
-        const double liquidFraction =
-            isOuterSkin ? surfaceExplorer::readColumnEffectiveSurfaceLiquidFraction(*columns, columnIndex)
-                        : std::clamp(columns->surfaceLiquidFraction[columnIndex], 0.0, 1.0);
+        double liquidFraction = isOuterSkin
+                                    ? surfaceExplorer::readColumnEffectiveSurfaceLiquidFraction(*columns, columnIndex)
+                                    : std::clamp(columns->surfaceLiquidFraction[columnIndex], 0.0, 1.0);
         reading.temperatureKelvin =
             isOuterSkin ? columns->surfaceTemperatureKelvin[columnIndex] : columns->crustTemperatureKelvin[columnIndex];
+        if (isOuterSkin) {
+            if (liveFlowOverlay.overlayAppliedAtDirection) {
+                reading.temperatureKelvin = liveFlowOverlay.skinTemperatureKelvin;
+                if (liveFlowOverlay.isNonWaterFlow) {
+                    liquidFraction = liveFlowOverlay.liquidMassFraction;
+                }
+            } else if (liveFlowOverlay.ambientSkinAdjusted) {
+                reading.temperatureKelvin = liveFlowOverlay.skinTemperatureKelvin;
+            }
+        }
         const double totalVolume = crustProperties.totalVolumeCubicMeters;
         reading.densityKilogramsPerCubicMeter = crustProperties.bulkDensityKilogramsPerCubicMeter;
         reading.pressurePascals = localSurfaceAtmosphericPressurePascals + reading.densityKilogramsPerCubicMeter *
@@ -210,6 +225,9 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
     }
     if (!reading.isCentralCore && includeFullSurfaceAttribution) {
         reading.surfaceAttribution = buildSurfaceCausalAttribution(snapshot, unitDirection, workQueue);
+        if (reading.surfaceAttribution && liveFlowOverlay.overlayAppliedAtDirection) {
+            detail::applyLiveSurfaceFlowOverlayToAttribution(liveFlowOverlay, *reading.surfaceAttribution);
+        }
     }
     return reading;
 }

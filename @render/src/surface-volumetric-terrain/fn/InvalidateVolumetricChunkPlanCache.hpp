@@ -5,7 +5,7 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
-#include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlays.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlayFootprints.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainCacheRevision.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainChunkPlanEntry.hpp"

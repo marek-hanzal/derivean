@@ -62,7 +62,8 @@ namespace derivean::engine::surfaceExplorer {
     float* blendedBreakingFoamFractionOut = nullptr, float* blendedSurfaceVelocityEastMetersPerSecondOut = nullptr,
     float* blendedSurfaceVelocitySouthMetersPerSecondOut = nullptr, float* blendedMoltenPlateWeightOut = nullptr,
     float* blendedMoltenBulkTemperatureKelvinOut = nullptr, float* blendedMagmaLiquidMassFractionOut = nullptr,
-    bool* hasAuthoritativeMagmaLiquidFractionOut = nullptr, double* patchOverlayBlendWeightOut = nullptr) noexcept;
+    bool* hasAuthoritativeMagmaLiquidFractionOut = nullptr, double* patchOverlayBlendWeightOut = nullptr,
+    bool gateNonWaterByShorelineOccupancy = false) noexcept;
 
 [[nodiscard]] double sampleLocalSurfaceFlowMobileDepthMeters(const LocalSurfaceFlowSnapshot& patch,
                                                              glm::dvec3 surfaceDirection) noexcept;

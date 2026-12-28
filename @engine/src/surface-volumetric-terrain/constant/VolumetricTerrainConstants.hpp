@@ -1,5 +1,7 @@
 #pragma once
 
+#include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -120,11 +122,8 @@ inline constexpr float volumetricConsolidatedSeaIceThreshold = 0.50f;
 [[nodiscard]] inline double clampVolumetricSubmergedBedElevationMeters(double trueBedElevationMeters,
                                                                        double stillWaterReferenceElevationMeters,
                                                                        double liquidWaterElevationMeters) noexcept {
-    // Quantize the deep-ocean abyssal proxy floor in 8 m steps anchored to wave-free still-water elevation (matching
-    // 2.5D ResolveOpaquePassWaterCell) so cm-scale waves near (8k + 4) m never flip the 3D floor by 8 m.
-    const double quantizedFloor =
-        std::round((stillWaterReferenceElevationMeters - volumetricOpaqueSeabedMaximumDepthMeters) / 8.0) * 8.0;
-    return std::max(trueBedElevationMeters, std::min(quantizedFloor, liquidWaterElevationMeters));
+    return surfaceExplorer::clampQuantizedSubmergedBedElevationMeters(
+        trueBedElevationMeters, stillWaterReferenceElevationMeters, liquidWaterElevationMeters);
 }
 
 [[nodiscard]] inline double clampVolumetricSubmergedBedElevationMeters(

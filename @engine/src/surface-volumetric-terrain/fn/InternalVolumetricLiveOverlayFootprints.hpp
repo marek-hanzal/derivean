@@ -1,0 +1,174 @@
+#pragma once
+
+#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
+#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
+#include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
+#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-volumetric-terrain/fn/EvaluateVolumetricWaterFlowImpact.hpp"
+#include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
+#include "surface-volumetric-terrain/schema/VolumetricTerrainCacheRevision.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <glm/vec2.hpp>
+
+namespace derivean::engine::surfaceVolumetricTerrain::detail {
+
+inline constexpr std::uint8_t liveOverlayBitBolide = 1U << 0U;
+inline constexpr std::uint8_t liveOverlayBitSeismic = 1U << 1U;
+inline constexpr std::uint8_t liveOverlayBitMagmaFlow = 1U << 2U;
+inline constexpr std::uint8_t liveOverlayBitWaterDrawdown = 1U << 3U;
+inline constexpr std::uint8_t liveOverlayBitSeaIceWave = 1U << 4U;
+
+struct VolumetricLiveOverlayFootprintOverlap {
+    bool touchesLiveBolideCraters = false;
+    bool touchesLiveSeismicEdits = false;
+    bool touchesLiveMagmaFlow = false;
+    bool touchesLiveWaterDrawdown = false;
+    bool touchesLiveSeaIceWave = false;
+
+    [[nodiscard]] bool anyActive() const noexcept {
+        return touchesLiveBolideCraters || touchesLiveSeismicEdits || touchesLiveMagmaFlow ||
+               touchesLiveWaterDrawdown || touchesLiveSeaIceWave;
+    }
+};
+
+[[nodiscard]] inline std::uint8_t encodeVolumetricLiveOverlayMask(
+    const VolumetricLiveOverlayFootprintOverlap& overlap) noexcept {
+    return static_cast<std::uint8_t>((overlap.touchesLiveBolideCraters ? liveOverlayBitBolide : 0U) |
+                                     (overlap.touchesLiveSeismicEdits ? liveOverlayBitSeismic : 0U) |
+                                     (overlap.touchesLiveMagmaFlow ? liveOverlayBitMagmaFlow : 0U) |
+                                     (overlap.touchesLiveWaterDrawdown ? liveOverlayBitWaterDrawdown : 0U) |
+                                     (overlap.touchesLiveSeaIceWave ? liveOverlayBitSeaIceWave : 0U));
+}
+
+[[nodiscard]] inline unsigned int computeChangedVolumetricLiveOverlayBits(
+    const VolumetricTerrainCacheRevision& previousRevision,
+    const VolumetricTerrainCacheRevision& nextRevision) noexcept {
+    return ((nextRevision.liveBolideLedgerRevision != previousRevision.liveBolideLedgerRevision ||
+             nextRevision.liveBolideThermalBucketRevision != previousRevision.liveBolideThermalBucketRevision)
+                ? static_cast<unsigned int>(liveOverlayBitBolide)
+                : 0U) |
+           ((nextRevision.liveSeismicLedgerRevision != previousRevision.liveSeismicLedgerRevision ||
+             nextRevision.liveSeismicThermalBucketRevision != previousRevision.liveSeismicThermalBucketRevision)
+                ? static_cast<unsigned int>(liveOverlayBitSeismic)
+                : 0U) |
+           (nextRevision.localFlowPatchRevision != previousRevision.localFlowPatchRevision
+                ? static_cast<unsigned int>(liveOverlayBitMagmaFlow)
+                : 0U) |
+           (nextRevision.localWaterFlowDrawdownSignature != previousRevision.localWaterFlowDrawdownSignature
+                ? static_cast<unsigned int>(liveOverlayBitWaterDrawdown)
+                : 0U) |
+           (nextRevision.localWaterFlowSeaIceWaveSignature != previousRevision.localWaterFlowSeaIceWaveSignature
+                ? static_cast<unsigned int>(liveOverlayBitSeaIceWave)
+                : 0U);
+}
+
+[[nodiscard]] inline bool hasActiveNonWaterLocalSurfaceFlow(const surfaceExplorer::SurfaceRelief* liveRelief) noexcept {
+    return liveRelief != nullptr && liveRelief->localFlow &&
+           surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*liveRelief->localFlow) &&
+           !liveRelief->localFlow->ambientOnly &&
+           liveRelief->localFlow->fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water;
+}
+
+[[nodiscard]] inline VolumetricLiveOverlayFootprintOverlap detectVolumetricLiveOverlayFootprintOverlap(
+    const surfaceExplorer::SurfaceRelief* liveRelief, const surfaceExplorer::SurfaceExplorer& explorer,
+    double radiusMeters, glm::dvec2 minimumChartMeters, glm::dvec2 maximumChartMeters,
+    bool footprintHasConsolidatedSeaIce = true) noexcept {
+    VolumetricLiveOverlayFootprintOverlap overlap{};
+    if (liveRelief == nullptr || !(radiusMeters > 0.0)) {
+        return overlap;
+    }
+    if (liveRelief->liveBolideCraters &&
+        surfaceBolides::hasActiveLiveBolideCraters(liveRelief->liveBolideCraters.get())) {
+        overlap.touchesLiveBolideCraters = surfaceBolides::chartBoundsOverlapLiveBolideCraters(
+            *liveRelief->liveBolideCraters, explorer, radiusMeters, minimumChartMeters, maximumChartMeters);
+    }
+    if (liveRelief->liveSeismicEdits &&
+        seismicMechanics::hasActiveLiveSeismicEdits(liveRelief->liveSeismicEdits.get())) {
+        overlap.touchesLiveSeismicEdits = seismicMechanics::chartBoundsOverlapLiveSeismicEdits(
+            *liveRelief->liveSeismicEdits, explorer, radiusMeters, minimumChartMeters, maximumChartMeters);
+    }
+    if (hasActiveNonWaterLocalSurfaceFlow(liveRelief)) {
+        overlap.touchesLiveMagmaFlow = surfaceExplorer::chartBoundsOverlapLocalSurfaceFlow(
+            *liveRelief->localFlow, explorer, radiusMeters, minimumChartMeters, maximumChartMeters);
+    } else if (hasActiveWaterLocalSurfaceFlow(liveRelief) &&
+               surfaceExplorer::chartBoundsOverlapLocalSurfaceFlow(*liveRelief->localFlow, explorer, radiusMeters,
+                                                                   minimumChartMeters, maximumChartMeters)) {
+        overlap.touchesLiveWaterDrawdown = chartBoundsOverlapDrainedWaterFlowCells(
+            *liveRelief->localFlow, explorer, radiusMeters, minimumChartMeters, maximumChartMeters);
+        if (footprintHasConsolidatedSeaIce &&
+            hasLocalWaterFlowSeaIcePotential(liveRelief->planetaryCells.get(), *liveRelief->localFlow) &&
+            surfaceExplorer::chartBoundsOverlapWetWaterFlowCells(*liveRelief->localFlow, explorer, radiusMeters,
+                                                                 minimumChartMeters, maximumChartMeters)) {
+            overlap.touchesLiveSeaIceWave = true;
+        }
+    }
+    return overlap;
+}
+
+[[nodiscard]] inline std::uint8_t computeBrickLiveOverlayMask(const surfaceExplorer::SurfaceRelief* liveRelief,
+                                                              const surfaceExplorer::SurfaceExplorer& explorer,
+                                                              double radiusMeters,
+                                                              const VolumetricTerrainBrickKey& brickKey,
+                                                              bool footprintHasConsolidatedSeaIce = true) noexcept {
+    if (liveRelief == nullptr || brickKey.brickEdgeMeters == 0U) {
+        return 0U;
+    }
+    const double edgeMeters = static_cast<double>(brickKey.brickEdgeMeters);
+    const double borderMeters =
+        (edgeMeters / static_cast<double>(volumetricBrickCellsPerSide)) *
+        static_cast<double>(volumetricColumnAnchorStrideVoxels * volumetricColumnAnchorBorderRings);
+    const VolumetricLiveOverlayFootprintOverlap overlap = detectVolumetricLiveOverlayFootprintOverlap(
+        liveRelief, explorer, radiusMeters,
+        {static_cast<double>(brickKey.originEastMeters) - borderMeters,
+         static_cast<double>(brickKey.originSouthMeters) - borderMeters},
+        {static_cast<double>(brickKey.originEastMeters) + edgeMeters + borderMeters,
+         static_cast<double>(brickKey.originSouthMeters) + edgeMeters + borderMeters},
+        footprintHasConsolidatedSeaIce);
+    return encodeVolumetricLiveOverlayMask(overlap);
+}
+
+[[nodiscard]] inline double computeVolumetricLiveOverlayVerticalExpansionMeters(
+    const surfaceExplorer::SurfaceRelief* liveRelief, const surfaceExplorer::SurfaceExplorer& explorer,
+    double radiusMeters, glm::dvec2 minimumChartMeters, glm::dvec2 maximumChartMeters) noexcept {
+    if (liveRelief == nullptr || !(radiusMeters > 0.0)) {
+        return 0.0;
+    }
+    double expansionMeters = 0.0;
+    if (liveRelief->liveBolideCraters &&
+        surfaceBolides::hasActiveLiveBolideCraters(liveRelief->liveBolideCraters.get())) {
+        expansionMeters = std::max(expansionMeters, surfaceBolides::computeLiveBolideCraterVerticalExpansionMeters(
+                                                        *liveRelief->liveBolideCraters, explorer, radiusMeters,
+                                                        minimumChartMeters, maximumChartMeters));
+    }
+    if (liveRelief->liveSeismicEdits &&
+        seismicMechanics::hasActiveLiveSeismicEdits(liveRelief->liveSeismicEdits.get())) {
+        expansionMeters = std::max(expansionMeters, seismicMechanics::computeLiveSeismicVerticalExpansionMeters(
+                                                        *liveRelief->liveSeismicEdits, explorer, radiusMeters,
+                                                        minimumChartMeters, maximumChartMeters));
+    }
+    if (hasActiveNonWaterLocalSurfaceFlow(liveRelief) &&
+        surfaceExplorer::chartBoundsOverlapLocalSurfaceFlow(*liveRelief->localFlow, explorer, radiusMeters,
+                                                            minimumChartMeters, maximumChartMeters)) {
+        expansionMeters = std::max(expansionMeters, 4.0 + liveRelief->localFlow->peakSolidifiedThicknessMeters);
+    } else if (hasActiveWaterLocalSurfaceFlow(liveRelief) &&
+               surfaceExplorer::chartBoundsOverlapLocalSurfaceFlow(*liveRelief->localFlow, explorer, radiusMeters,
+                                                                   minimumChartMeters, maximumChartMeters)) {
+        const bool overlapsDrawdown = chartBoundsOverlapDrainedWaterFlowCells(
+            *liveRelief->localFlow, explorer, radiusMeters, minimumChartMeters, maximumChartMeters);
+        const bool overlapsSeaIceWave =
+            hasLocalWaterFlowSeaIcePotential(liveRelief->planetaryCells.get(), *liveRelief->localFlow) &&
+            surfaceExplorer::chartBoundsOverlapWetWaterFlowCells(*liveRelief->localFlow, explorer, radiusMeters,
+                                                                 minimumChartMeters, maximumChartMeters);
+        if (overlapsDrawdown || overlapsSeaIceWave) {
+            expansionMeters =
+                std::max(expansionMeters, 2.0 + std::max(0.0, liveRelief->localFlow->peakWaveHeightMeters));
+        }
+    }
+    return expansionMeters;
+}
+
+} // namespace derivean::engine::surfaceVolumetricTerrain::detail

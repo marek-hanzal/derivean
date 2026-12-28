@@ -40,7 +40,8 @@ struct LocalWaterFlowSolidStateSignatures {
     }
     const bool wasInitiallyWater = hasInitialWaterMask ? (localFlow.initialWaterMask[cellIndex] != 0U) : true;
     const float mobileDepthMeters = localFlow.mobileDepthMeters[cellIndex];
-    const bool isWet = std::isfinite(mobileDepthMeters) && mobileDepthMeters > 1.0e-4f;
+    const bool isWet =
+        std::isfinite(mobileDepthMeters) && mobileDepthMeters > surfaceExplorer::localSurfaceFlowWettingThresholdMeters;
     return wasInitiallyWater && !isWet;
 }
 
@@ -115,7 +116,10 @@ struct LocalWaterFlowSolidStateSignatures {
         } else if (hasSeaIcePotential) {
             const bool wasInitiallyWater = hasInitialWaterMask ? (localFlow.initialWaterMask[cellIndex] != 0U) : true;
             const float mobileDepthMeters = hasDepthField ? localFlow.mobileDepthMeters[cellIndex] : 0.0f;
-            const bool isWet = hasDepthField ? (std::isfinite(mobileDepthMeters) && mobileDepthMeters > 1.0e-4f) : true;
+            const bool isWet = hasDepthField
+                                   ? (std::isfinite(mobileDepthMeters) &&
+                                      mobileDepthMeters > surfaceExplorer::localSurfaceFlowWettingThresholdMeters)
+                                   : true;
             if (wasInitiallyWater || isWet) {
                 anySeaIceWaterCell = true;
                 if (hasElevationField && std::isfinite(localFlow.surfaceElevationMeters[cellIndex])) {

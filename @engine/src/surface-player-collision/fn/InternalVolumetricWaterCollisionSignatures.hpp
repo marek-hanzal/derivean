@@ -79,7 +79,7 @@ inline void mixWaterCollisionSignatureDouble(std::uint64_t& signatureInOut, doub
                     (hasAccretedThickness && std::isfinite(localFlow.accretedBedThicknessMeters[cellIndex]))
                         ? std::max(0.0f, localFlow.accretedBedThicknessMeters[cellIndex])
                         : 0.0f;
-                occupied = (mobileDepth + accretedThickness) > 1.0e-4f;
+                occupied = (mobileDepth + accretedThickness) > localSurfaceFlowWettingThresholdMeters;
             }
             if (occupied) {
                 anyOccupiedCell = true;

@@ -1,7 +1,9 @@
+#include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/fn/InternalLocalFlowBilinearStencil.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 
@@ -34,14 +36,40 @@ double sampleLocalSurfaceFlowMagmaThicknessMeters(const LocalSurfaceFlowSnapshot
                 : 0.0;
         return mobileMeters + accretedMeters;
     };
-    const double thickness00 = readCellThicknessMeters(stencil.firstRowIndex, stencil.firstColumnIndex);
-    const double thickness10 = readCellThicknessMeters(stencil.firstRowIndex, stencil.secondColumnIndex);
-    const double thickness01 = readCellThicknessMeters(stencil.secondRowIndex, stencil.firstColumnIndex);
-    const double thickness11 = readCellThicknessMeters(stencil.secondRowIndex, stencil.secondColumnIndex);
-    return (1.0 - stencil.weightEast) * (1.0 - stencil.weightSouth) * thickness00 +
-           stencil.weightEast * (1.0 - stencil.weightSouth) * thickness10 +
-           (1.0 - stencil.weightEast) * stencil.weightSouth * thickness01 +
-           stencil.weightEast * stencil.weightSouth * thickness11;
+    const std::array<double, 4U> cornerThicknessesMeters{{
+        readCellThicknessMeters(stencil.firstRowIndex, stencil.firstColumnIndex),
+        readCellThicknessMeters(stencil.firstRowIndex, stencil.secondColumnIndex),
+        readCellThicknessMeters(stencil.secondRowIndex, stencil.firstColumnIndex),
+        readCellThicknessMeters(stencil.secondRowIndex, stencil.secondColumnIndex),
+    }};
+    const std::array<double, 4U> cornerWeights{{
+        (1.0 - stencil.weightEast) * (1.0 - stencil.weightSouth),
+        stencil.weightEast * (1.0 - stencil.weightSouth),
+        (1.0 - stencil.weightEast) * stencil.weightSouth,
+        stencil.weightEast * stencil.weightSouth,
+    }};
+    double interpolatedThicknessMeters = 0.0;
+    double occupiedWeightSum = 0.0;
+    bool allOccupied = true;
+    bool allEmpty = true;
+    for (std::size_t cornerIndex = 0U; cornerIndex < 4U; ++cornerIndex) {
+        const double thicknessMeters = cornerThicknessesMeters[cornerIndex];
+        interpolatedThicknessMeters += cornerWeights[cornerIndex] * thicknessMeters;
+        const bool isOccupied = thicknessMeters > static_cast<double>(localSurfaceFlowWettingThresholdMeters);
+        if (isOccupied) {
+            occupiedWeightSum += cornerWeights[cornerIndex];
+        }
+        allOccupied = allOccupied && isOccupied;
+        allEmpty = allEmpty && !isOccupied;
+    }
+    if (allEmpty) {
+        return 0.0;
+    }
+    if (allOccupied) {
+        return interpolatedThicknessMeters;
+    }
+    const float occupancyBlend = computeShorelineOverlayOccupancyBlend(occupiedWeightSum, interpolatedThicknessMeters);
+    return static_cast<double>(occupancyBlend) * interpolatedThicknessMeters;
 }
 
 } // namespace derivean::engine::surfaceExplorer

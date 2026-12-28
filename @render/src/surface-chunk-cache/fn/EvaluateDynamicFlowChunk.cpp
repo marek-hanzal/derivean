@@ -46,8 +46,11 @@ void bakeDynamicFlowChunkFromBase(CachedSurfaceChunkGeometry& output, const Cach
         return;
     }
     if (planetary != nullptr) {
-        const bool separateTranslucentWater = hasActiveWater && localFlow.fluidKind == SurfaceFlowFluidKind::Water &&
-                                              base.chunk.z <= maximumTranslucentWaterChunkMeters;
+        const bool chunkCanHaveLiquidWater = localFlow.fluidKind == SurfaceFlowFluidKind::Water
+                                                 ? hasActiveWater
+                                                 : planetary->hasAuthoritativeSurfaceWater;
+        const bool separateTranslucentWater =
+            chunkCanHaveLiquidWater && base.chunk.z <= maximumTranslucentWaterChunkMeters;
         bakeContinuousHeightfieldChunk(output, base.chunk, invalidDelaunayTriangleHint, relief, *planetary, explorer,
                                        radiusMeters, true, nullptr, separateTranslucentWater);
         return;

@@ -46,7 +46,8 @@ struct VolumetricWaterSurfaceSampleCorner {
                                                                   &surfaceElevationMeters, nullptr, nullptr, true);
     if (activeFlow != nullptr && sampleLiveSurfaceFlow) {
         const bool applyFlowOverlay = activeFlow->fluidKind == SurfaceFlowFluidKind::Water ||
-                                      sampleLocalSurfaceFlowMagmaThicknessMeters(*activeFlow, unitDirection) > 1.0e-4;
+                                      sampleLocalSurfaceFlowMagmaThicknessMeters(*activeFlow, unitDirection) >
+                                          localSurfaceFlowMagmaPresenceThresholdMeters;
         if (applyFlowOverlay) {
             static_cast<void>(applyLocalSurfaceFlowOverlayToSurfaceSample(*activeFlow, unitDirection,
                                                                           volumetricWaterSurfaceCellSpacingMeters,

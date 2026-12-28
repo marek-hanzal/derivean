@@ -15,13 +15,13 @@ namespace derivean::application::detail {
 
 [[nodiscard]] inline std::expected<engine::planetView::Selection, std::string> selectSite(
     const PlanetControl& planet, const engine::planetRun::Snapshot& snapshot, const engine::planetView::View& view,
-    const nlohmann::json& arguments) {
+    const nlohmann::json& arguments, const engine::surfaceExplorer::SurfaceRelief* liveSurfaceRelief = nullptr) {
     if (arguments.contains("positionMeters") && arguments.contains("screen")) {
         return std::unexpected("Supply either positionMeters or screen, not both.");
     }
     if (arguments.contains("positionMeters")) {
         auto position = parseVector3(arguments.at("positionMeters"));
-        return engine::planetView::selectAtPosition(snapshot, *position);
+        return engine::planetView::selectAtPosition(snapshot, *position, true, liveSurfaceRelief);
     }
     if (arguments.contains("screen")) {
         const auto& screen = arguments.at("screen");

@@ -12,6 +12,10 @@ namespace derivean::core {
 class WorkQueue;
 } // namespace derivean::core
 
+namespace derivean::engine::surfaceExplorer {
+struct SurfaceRelief;
+} // namespace derivean::engine::surfaceExplorer
+
 namespace derivean::engine::planetView {
 
 [[nodiscard]] camera::CameraState toCameraState(const View& view) noexcept;
@@ -26,15 +30,16 @@ namespace derivean::engine::planetView {
 [[nodiscard]] View zoomView(View view, double factor, double aspectRatio = 1.6) noexcept;
 
 [[nodiscard]] Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3Double& positionMeters,
-                                      bool includeFullSurfaceAttribution = true, core::WorkQueue* workQueue = nullptr);
+                                      bool includeFullSurfaceAttribution = true, core::WorkQueue* workQueue = nullptr,
+                                      const surfaceExplorer::SurfaceRelief* liveSurfaceRelief = nullptr);
 
-[[nodiscard]] std::expected<Selection, std::string> selectAtPosition(const planetRun::Snapshot& snapshot,
-                                                                     const core::Vector3Double& positionMeters,
-                                                                     bool includeFullProcessRelief = true);
+[[nodiscard]] std::expected<Selection, std::string> selectAtPosition(
+    const planetRun::Snapshot& snapshot, const core::Vector3Double& positionMeters,
+    bool includeFullProcessRelief = true, const surfaceExplorer::SurfaceRelief* liveSurfaceRelief = nullptr);
 
-[[nodiscard]] std::expected<Selection, std::string> selectAtDepth(const planetRun::Snapshot& snapshot,
-                                                                  const Selection& selection, double depthMeters,
-                                                                  bool includeFullProcessRelief = true);
+[[nodiscard]] std::expected<Selection, std::string> selectAtDepth(
+    const planetRun::Snapshot& snapshot, const Selection& selection, double depthMeters,
+    bool includeFullProcessRelief = true, const surfaceExplorer::SurfaceRelief* liveSurfaceRelief = nullptr);
 
 [[nodiscard]] std::expected<Selection, std::string> selectAtCenter(const planetRun::Snapshot& snapshot,
                                                                    const Selection& selection,

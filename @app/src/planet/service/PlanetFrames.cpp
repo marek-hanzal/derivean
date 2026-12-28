@@ -2,6 +2,7 @@
 #include "planet/service/PlanetControl.hpp"
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
 #include "space-sky/fn/ExtractPlanetEarthshineState.hpp"
+#include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
 #include "surface-session/fn/EvaluatePlanetSkyObservation.hpp"
 #include "world/fn/ExtractPlanetAtmosphericRenderingState.hpp"
 
@@ -171,11 +172,19 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
             if (includeFullSelectionRelief) {
                 ensureActiveSelectionRelief(mapCache_, *status.snapshot, selectionWorkQueue);
             }
+            const engine::surfaceExplorer::SurfaceRelief* const activeLiveRelief =
+                surfaceSession_.surface.active ? surfaceSession_.surface.relief.get() : nullptr;
+            const bool activeLiveReliefHasFlow =
+                activeLiveRelief != nullptr && activeLiveRelief->localFlow &&
+                engine::surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*activeLiveRelief->localFlow);
+            const std::uint64_t activeLiveReliefRevision = activeLiveReliefHasFlow ? activeLiveRelief->revision : 0U;
             const bool canReuseCachedSelection =
                 presentation_.cachedSelectionReading.has_value() &&
                 presentation_.cachedSelectionSnapshot == status.snapshot &&
                 presentation_.cachedSelection == viewport_.view.selection &&
-                presentation_.cachedSelectionUsedFullRelief == includeFullSelectionRelief;
+                presentation_.cachedSelectionUsedFullRelief == includeFullSelectionRelief &&
+                presentation_.cachedSelectionHadLiveFlow == activeLiveReliefHasFlow &&
+                presentation_.cachedSelectionLiveReliefRevision == activeLiveReliefRevision;
             if (canReuseCachedSelection) {
                 frame->selection = presentation_.cachedSelectionReading;
             } else {
@@ -185,20 +194,22 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
                     // preserving explicit fixed 3D position probes (including exterior vacuum coordinates).
                     const auto reprojectedSelection = engine::planetView::selectAtDepth(
                         *status.snapshot, *viewport_.view.selection, viewport_.view.selection->depthMeters,
-                        includeFullSelectionRelief);
+                        includeFullSelectionRelief, activeLiveRelief);
                     if (reprojectedSelection) {
                         viewport_.view.selection = *reprojectedSelection;
                         frame->view.selection = *reprojectedSelection;
                     }
                 }
-                frame->selection =
-                    engine::planetView::inspectPosition(*status.snapshot, viewport_.view.selection->positionMeters,
-                                                        includeFullSelectionRelief, selectionWorkQueue);
+                frame->selection = engine::planetView::inspectPosition(
+                    *status.snapshot, viewport_.view.selection->positionMeters, includeFullSelectionRelief,
+                    selectionWorkQueue, activeLiveRelief);
                 retireOffMainThread(std::move(presentation_.cachedSelectionSnapshot));
                 presentation_.cachedSelectionSnapshot = status.snapshot;
                 presentation_.cachedSelection = viewport_.view.selection;
                 presentation_.cachedSelectionReading = frame->selection;
                 presentation_.cachedSelectionUsedFullRelief = includeFullSelectionRelief;
+                presentation_.cachedSelectionHadLiveFlow = activeLiveReliefHasFlow;
+                presentation_.cachedSelectionLiveReliefRevision = activeLiveReliefRevision;
             }
         } else if (presentation_.cachedSelectionSnapshot || presentation_.cachedSelection ||
                    presentation_.cachedSelectionReading) {
@@ -206,6 +217,8 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
             presentation_.cachedSelection.reset();
             presentation_.cachedSelectionReading.reset();
             presentation_.cachedSelectionUsedFullRelief = false;
+            presentation_.cachedSelectionHadLiveFlow = false;
+            presentation_.cachedSelectionLiveReliefRevision = 0U;
         }
     } else {
         frame->surface = surfaceSession_.surface;

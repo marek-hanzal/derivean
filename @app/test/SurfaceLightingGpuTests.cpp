@@ -1,3 +1,4 @@
+#include "CoastalSurfaceFlowRenderParityTests.hpp"
 #include "GpuContractTests.hpp"
 
 #include "OceanFresnelAndExposureTests.hpp"
@@ -1736,6 +1737,7 @@ bool verifySurfaceLighting(render::device::GraphicsDevice&) {
         renderer.release();
     }
     passed &= verifyHudSkinTemperatureAndProofs(headless);
+    passed &= verifyCoastalNonWaterFlowRenderAndClipmapParity();
     headless.shutdown();
     return passed;
 }

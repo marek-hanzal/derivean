@@ -2,7 +2,7 @@
 
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
-#include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlays.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlayFootprints.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricRegionalCoupling.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 

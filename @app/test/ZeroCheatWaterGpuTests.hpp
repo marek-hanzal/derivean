@@ -366,6 +366,11 @@ namespace derivean::application::test {
             temperatureKelvinOut = 288.0f;
             matteAlbedoOut = {0.20f, 0.19f, 0.18f};
         });
+    if (shelteredHeadlandRelief.localFlow) {
+        auto headlandFlow = std::make_shared<LocalSurfaceFlowSnapshot>(*shelteredHeadlandRelief.localFlow);
+        headlandFlow->accretedBedThicknessMeters.assign(headlandFlow->surfaceElevationMeters.size(), 35.0f);
+        shelteredHeadlandRelief.localFlow = std::move(headlandFlow);
+    }
     shelteredHeadlandRelief.planetaryCells = farOceanControlRelief.planetaryCells;
     const auto activeWaveCrestOpenOceanRelief =
         attachShallowWaterFlowPatch(farOceanControlRelief, headlandCenterExplorer, 2.0, 128U, 0.0, 2001.0f, 1.0f, 0.0f,

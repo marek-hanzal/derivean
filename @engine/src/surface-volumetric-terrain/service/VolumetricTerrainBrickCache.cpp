@@ -3,7 +3,7 @@
 #include "surface-volumetric-terrain/service/VolumetricTerrainBrickCache.hpp"
 
 #include "surface-volumetric-terrain/fn/BuildVolumetricTerrainBrick.hpp"
-#include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlays.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlayFootprints.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 
 #include <algorithm>

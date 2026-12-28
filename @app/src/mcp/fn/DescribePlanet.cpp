@@ -129,7 +129,9 @@ nlohmann::json describePlanetFrame(const PlanetFrame& frame, std::optional<std::
         data["frameNumber"] = std::to_string(*frameNumber);
     }
     if (frame.selection) {
-        data["reading"] = describeReading(*frame.selection, frame.status.snapshot.get());
+        const engine::surfaceExplorer::SurfaceRelief* const liveSurfaceRelief =
+            frame.surface.active ? frame.surface.relief.get() : nullptr;
+        data["reading"] = describeReading(*frame.selection, frame.status.snapshot.get(), liveSurfaceRelief);
     }
     return data;
 }

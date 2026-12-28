@@ -1,6 +1,7 @@
 #pragma once
 
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/CompositeSubmergedSurfaceFlowOverlay.hpp"
 #include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/InternalGeologicalLayerStack.hpp"
@@ -90,6 +91,11 @@ inline void applyDryAboveWaterlineCapillarySwashToSurface(const OceanAndSeaIceSu
     if (moltenBulkTemperatureKelvinOut != nullptr) {
         *moltenBulkTemperatureKelvinOut = 0.0f;
     }
+    if (localFlow.fluidKind != SurfaceFlowFluidKind::Water && sampleInOut.oceanSurfaceDecomposition.hasWater) {
+        return applyNonWaterFlowOverlayOverSubmergedSurface(
+            localFlow, surfaceDirectionUnit, filterWidthMeters, photometricAreaAverageOnly, sampleInOut,
+            elevationMetersInOut, moltenPlateWeightOut, moltenBulkTemperatureKelvinOut);
+    }
     double blendedElevation = elevationMetersInOut;
     double flowBlendWeight = 0.0;
     double patchOverlayBlendWeight = 0.0;
@@ -141,43 +147,27 @@ inline void applyDryAboveWaterlineCapillarySwashToSurface(const OceanAndSeaIceSu
             computeSubmergedWaterFlowWetnessFraction(opticalProperties.wetness, dynamicWaterDepthMeters,
                                                      blendedTemperature, flowBlendWeight, effectiveSeaIceBlend);
     }
+    if (!isWaterFlow) {
+        finalizeEmergentNonWaterFlowSurfaceSample(blendedElevation, blendedTemperature, blendedAlbedo, flowPatchAlbedo,
+                                                  flowBlendWeight, patchOverlayBlendWeight,
+                                                  blendedMagmaLiquidMassFraction, hasAuthoritativeMagmaLiquidFraction,
+                                                  sampleInOut, elevationMetersInOut);
+        return true;
+    }
     elevationMetersInOut = blendedElevation;
     sampleInOut.column = makeSurfaceVoxelColumn(elevationMetersInOut);
     sampleInOut.surfaceTemperatureKelvin = blendedTemperature;
     sampleInOut.matteAlbedoRgb = blendedAlbedo;
-    if (!isWaterFlow) {
-        if (hasAuthoritativeMagmaLiquidFraction) {
-            const double baseLiquidFraction =
-                std::isfinite(sampleInOut.liquidMassFraction)
-                    ? std::clamp(static_cast<double>(sampleInOut.liquidMassFraction), 0.0, 1.0)
-                    : 0.0;
-            const double clampedPatchWeight = std::clamp(patchOverlayBlendWeight, 0.0, 1.0);
-            const double mergedLiquidFraction =
-                baseLiquidFraction +
-                clampedPatchWeight * (static_cast<double>(blendedMagmaLiquidMassFraction) - baseLiquidFraction);
-            sampleInOut.liquidMassFraction = static_cast<float>(std::clamp(mergedLiquidFraction, 0.0, 1.0));
-        }
-        opticalProperties = applyVolcanicOverlaySurfaceOpticalProperties(
-            opticalProperties, static_cast<float>(flowBlendWeight), blendedTemperature);
-        opticalProperties.snowIceCover = 0.0f;
-        opticalProperties.wetness = 0.0f;
-        opticalProperties = sanitizeSurfaceOpticalProperties(opticalProperties, blendedTemperature);
-        sampleInOut.layerStack = applyVolcanicOverlayToSurfaceMaterialLayerStack(
-            sampleInOut.layerStack, flowPatchAlbedo, static_cast<float>(flowBlendWeight), blendedTemperature);
-        sampleInOut.layerStack.snowBlanketFraction = 0.0f;
+    opticalProperties = applyWaterFlowOverlaySurfaceOpticalProperties(
+        opticalProperties, static_cast<float>(flowBlendWeight), dynamicWaterDepthMeters, effectiveSeaIceBlend,
+        blendedTemperature);
+    if (dynamicWaterDepthMeters > 0.0) {
+        sampleInOut.layerStack.soilCoverFraction = 0.0f;
+        sampleInOut.layerStack.vegetationCoverFraction = 0.0f;
+        sampleInOut.layerStack.soilRegime = surfaceSoilRegimeNone;
+        sampleInOut.layerStack.vegetationRegime = surfaceVegetationRegimeNone;
+        sampleInOut.layerStack.snowBlanketFraction = opticalProperties.snowIceCover;
         sampleInOut.layerStack.glacialBlueIceFraction = 0.0f;
-    } else {
-        opticalProperties = applyWaterFlowOverlaySurfaceOpticalProperties(
-            opticalProperties, static_cast<float>(flowBlendWeight), dynamicWaterDepthMeters, effectiveSeaIceBlend,
-            blendedTemperature);
-        if (dynamicWaterDepthMeters > 0.0) {
-            sampleInOut.layerStack.soilCoverFraction = 0.0f;
-            sampleInOut.layerStack.vegetationCoverFraction = 0.0f;
-            sampleInOut.layerStack.soilRegime = surfaceSoilRegimeNone;
-            sampleInOut.layerStack.vegetationRegime = surfaceVegetationRegimeNone;
-            sampleInOut.layerStack.snowBlanketFraction = opticalProperties.snowIceCover;
-            sampleInOut.layerStack.glacialBlueIceFraction = 0.0f;
-        }
     }
     updateSurfaceSampleOceanStateFromFlowOverlay(localFlow.fluidKind, dynamicWaterDepthMeters, effectiveSeaIceBlend,
                                                  breakingFoamFraction, sampleInOut, pureLiquidWaterElevationMeters,
@@ -188,6 +178,34 @@ inline void applyDryAboveWaterlineCapillarySwashToSurface(const OceanAndSeaIceSu
         sampleInOut.impactCraterOptical.overlayAlbedoRgb = flowPatchAlbedo;
     }
     return true;
+}
+
+// Evaluates live surface-flow datum override (elevation + skin temperature) for authoritative position probes.
+inline void applyLocalSurfaceFlowToAuthoritativeDatum(const LocalSurfaceFlowSnapshot& localFlow,
+                                                      glm::dvec3 surfaceDirectionUnit,
+                                                      const OceanAndSeaIceSurfaceDecomposition& oceanDecomposition,
+                                                      double& elevationMetersInOut,
+                                                      double& skinTemperatureKelvinInOut) noexcept {
+    SurfaceMaterialSample liveSample{
+        .column = makeSurfaceVoxelColumn(elevationMetersInOut),
+        .surfaceTemperatureKelvin = static_cast<float>(skinTemperatureKelvinInOut),
+        .matteAlbedoRgb = defaultMatteSurfaceAlbedoRgb,
+        .oceanSurfaceDecomposition = oceanDecomposition,
+    };
+    liveSample.surfaceTemperatureKelvin =
+        evaluateAmbientQuiescentSkinTemperatureKelvin(localFlow, liveSample.surfaceTemperatureKelvin);
+    const bool hadWaterBeforeFlow = liveSample.oceanSurfaceDecomposition.hasWater;
+    const double preFlowSolidBedMeters = liveSample.oceanSurfaceDecomposition.solidBedElevationMeters;
+    if (!localFlow.ambientOnly && applyLocalSurfaceFlowOverlayToSurfaceSample(
+                                      localFlow, surfaceDirectionUnit, 0.25, false, liveSample, elevationMetersInOut)) {
+        if (localFlow.fluidKind == SurfaceFlowFluidKind::Water && hadWaterBeforeFlow &&
+            !liveSample.oceanSurfaceDecomposition.hasWater && std::isfinite(preFlowSolidBedMeters)) {
+            elevationMetersInOut = preFlowSolidBedMeters;
+        }
+    }
+    if (std::isfinite(liveSample.surfaceTemperatureKelvin) && liveSample.surfaceTemperatureKelvin > 0.0f) {
+        skinTemperatureKelvinInOut = static_cast<double>(liveSample.surfaceTemperatureKelvin);
+    }
 }
 
 } // namespace derivean::engine::surfaceExplorer

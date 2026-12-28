@@ -34,7 +34,10 @@ BlendedShorelineOverlayAttributes sampleLocalFlowGridAttributes(const LocalSurfa
     const float blendedBreakingFoamFraction = interpolateUnitField(patch.breakingFoamFraction, 0.0f);
     const bool hasSurfaceVelocity = patch.surfaceVelocityEastMetersPerSecond.size() >= expectedCells &&
                                     patch.surfaceVelocitySouthMetersPerSecond.size() >= expectedCells;
-    if (patch.mobileDepthMeters.size() < expectedCells) {
+    const bool isWaterFluid = patch.fluidKind == SurfaceFlowFluidKind::Water;
+    const bool hasMobileDepth = patch.mobileDepthMeters.size() >= expectedCells;
+    const bool hasAccretedThickness = !isWaterFluid && patch.accretedBedThicknessMeters.size() >= expectedCells;
+    if (!hasMobileDepth && !hasAccretedThickness) {
         double temperatureSum = 0.0;
         glm::vec3 albedoSum{0.0f, 0.0f, 0.0f};
         for (std::size_t corner = 0U; corner < 4U; ++corner) {
@@ -63,7 +66,6 @@ BlendedShorelineOverlayAttributes sampleLocalFlowGridAttributes(const LocalSurfa
         };
     }
 
-    const bool isWaterFluid = patch.fluidKind == SurfaceFlowFluidKind::Water;
     const bool hasBulkTemperature = patch.bulkTemperatureKelvin.size() >= expectedCells;
     const bool hasLiquidFraction = patch.liquidMassFraction.size() >= expectedCells;
     const bool hasInitialWaterMask = patch.initialWaterMask.size() >= expectedCells;
@@ -75,8 +77,15 @@ BlendedShorelineOverlayAttributes sampleLocalFlowGridAttributes(const LocalSurfa
         const std::size_t cornerIndex = cornerIndices[corner];
         const double cornerWeight = cornerWeights[corner];
         const double cornerElevation = patch.surfaceElevationMeters[cornerIndex];
-        const float mobileDepthMeters = patch.mobileDepthMeters[cornerIndex];
-        const bool cornerIsWet = mobileDepthMeters > 1.0e-3f;
+        const float mobileDepthMeters = (hasMobileDepth && std::isfinite(patch.mobileDepthMeters[cornerIndex]))
+                                            ? std::max(0.0f, patch.mobileDepthMeters[cornerIndex])
+                                            : 0.0f;
+        const float accretedBedThicknessMeters =
+            (hasAccretedThickness && std::isfinite(patch.accretedBedThicknessMeters[cornerIndex]))
+                ? std::max(0.0f, patch.accretedBedThicknessMeters[cornerIndex])
+                : 0.0f;
+        const bool cornerIsWet =
+            (mobileDepthMeters + accretedBedThicknessMeters) > localSurfaceFlowWettingThresholdMeters;
         const bool wasInitiallyWater = hasInitialWaterMask ? (patch.initialWaterMask[cornerIndex] != 0U) : true;
         if (cornerIsWet) {
             wetElevationSum += cornerWeight * cornerElevation;
@@ -93,6 +102,7 @@ BlendedShorelineOverlayAttributes sampleLocalFlowGridAttributes(const LocalSurfa
                 hasBulkTemperature ? patch.bulkTemperatureKelvin[cornerIndex] : patch.temperatureKelvin[cornerIndex],
             .liquidMassFraction = hasLiquidFraction ? patch.liquidMassFraction[cornerIndex] : 1.0f,
             .mobileDepthMeters = mobileDepthMeters,
+            .accretedBedThicknessMeters = accretedBedThicknessMeters,
             .surfaceVelocityEastMetersPerSecond =
                 hasSurfaceVelocity ? patch.surfaceVelocityEastMetersPerSecond[cornerIndex] : 0.0f,
             .surfaceVelocitySouthMetersPerSecond =

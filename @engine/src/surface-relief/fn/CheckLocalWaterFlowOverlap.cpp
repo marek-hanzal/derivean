@@ -29,7 +29,8 @@ bool chartBoundsOverlapWetWaterFlowCells(const LocalSurfaceFlowSnapshot& patch, 
         const std::size_t rowOffset = static_cast<std::size_t>(row) * side;
         for (int column = range.startColumn; column <= range.endColumn; ++column) {
             const std::size_t cellIndex = rowOffset + static_cast<std::size_t>(column);
-            if (patch.mobileDepthMeters[cellIndex] > 1.0e-3f || patch.initialWaterMask[cellIndex] != 0U) {
+            if (patch.mobileDepthMeters[cellIndex] > localSurfaceFlowWettingThresholdMeters ||
+                patch.initialWaterMask[cellIndex] != 0U) {
                 return true;
             }
         }

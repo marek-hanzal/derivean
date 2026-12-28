@@ -5,11 +5,14 @@
 #include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
+#include "surface-relief/fn/ApplyLocalFlowOverlayToSurfaceSample.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateGeologicalSurfaceOptics.hpp"
+#include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/InternalAuthoritativeElevationOverlays.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <cstdint>
@@ -154,8 +157,8 @@ struct AuthoritativeSurfaceDatumSample {
 };
 
 [[nodiscard]] inline AuthoritativeSurfaceDatumSample sampleAuthoritativeSurfaceDatum(
-    const planetRun::Snapshot& snapshot, const core::Vector3Double& unitDirection,
-    bool includeFullProcessRelief = true) noexcept {
+    const planetRun::Snapshot& snapshot, const core::Vector3Double& unitDirection, bool includeFullProcessRelief = true,
+    const SurfaceRelief* liveSurfaceRelief = nullptr) noexcept {
     AuthoritativeSurfaceDatumSample result{};
     const auto* columns = snapshot.columns();
     if (columns == nullptr || !columns->grid || columns->columnCount() == 0U) {
@@ -174,6 +177,7 @@ struct AuthoritativeSurfaceDatumSample {
         elevationMeters += weight * columns->elevationMeters[cellIndex];
         skinKelvin += weight * columns->surfaceTemperatureKelvin[cellIndex];
     }
+    OceanAndSeaIceSurfaceDecomposition oceanDecomposition{.solidBedElevationMeters = elevationMeters};
     if (includeFullProcessRelief) {
         if (const auto cachedRelief = acquireAuthoritativeCrustalReliefData(snapshot); cachedRelief) {
             const glm::dvec3 surfaceDirectionUnit{unitDirection.coordinateX, unitDirection.coordinateY,
@@ -185,8 +189,8 @@ struct AuthoritativeSurfaceDatumSample {
                 *cachedRelief, *columns->grid, unitDirection, surfaceDirectionUnit, location.nearestCellIndex,
                 location.vertexCellIndices, location.barycentricWeights, result.meanSurfaceRadiusMeters,
                 elevationMeters, nullptr, nullptr, nullptr);
+            oceanDecomposition.solidBedElevationMeters = elevationMeters;
             if (cachedRelief->relief.hasAuthoritativeSurfaceWater) {
-                OceanAndSeaIceSurfaceDecomposition oceanDecomposition{};
                 applyOceanAndSeaIceSurfaceOverlay(cachedRelief->relief.hydrosphere, location.vertexCellIndices,
                                                   location.barycentricWeights, surfaceDirectionUnit,
                                                   result.meanSurfaceRadiusMeters, cachedRelief->relief.planetSeed,
@@ -202,6 +206,17 @@ struct AuthoritativeSurfaceDatumSample {
                 }
             }
         }
+    }
+    const bool matchesSnapshot =
+        liveSurfaceRelief != nullptr && (liveSurfaceRelief->sourceRunIdentity == 0U ||
+                                         (liveSurfaceRelief->sourceRunIdentity == snapshot.runIdentity &&
+                                          liveSurfaceRelief->sourceMatterRevision == snapshot.revision()));
+    if (matchesSnapshot && liveSurfaceRelief->localFlow &&
+        hasValidLocalSurfaceFlowSnapshot(*liveSurfaceRelief->localFlow)) {
+        applyLocalSurfaceFlowToAuthoritativeDatum(
+            *liveSurfaceRelief->localFlow,
+            {unitDirection.coordinateX, unitDirection.coordinateY, unitDirection.coordinateZ}, oceanDecomposition,
+            elevationMeters, skinKelvin);
     }
     result.elevationMeters = elevationMeters;
     result.surfaceRadiusMeters = result.meanSurfaceRadiusMeters + elevationMeters;

@@ -53,7 +53,7 @@ bool sampleLocalSurfaceFlowOverlay(
     float* blendedSurfaceVelocityEastMetersPerSecondOut, float* blendedSurfaceVelocitySouthMetersPerSecondOut,
     float* blendedMoltenPlateWeightOut, float* blendedMoltenBulkTemperatureKelvinOut,
     float* blendedMagmaLiquidMassFractionOut, bool* hasAuthoritativeMagmaLiquidFractionOut,
-    double* patchOverlayBlendWeightOut) noexcept {
+    double* patchOverlayBlendWeightOut, bool gateNonWaterByShorelineOccupancy) noexcept {
     detail::LocalFlowBilinearCellStencil stencil{};
     if (!detail::resolveLocalFlowBilinearCellStencil(patch, surfaceDirection, stencil)) {
         return false;
@@ -83,7 +83,10 @@ bool sampleLocalSurfaceFlowOverlay(
         radialBlendWeight =
             normalized * normalized * normalized * (10.0 - 15.0 * normalized + 6.0 * normalized * normalized);
     }
-    const double blendWeight = resolveLocalFlowOverlayBlendWeight(patch, blended, radialBlendWeight);
+    const double blendWeight =
+        (gateNonWaterByShorelineOccupancy && patch.fluidKind != SurfaceFlowFluidKind::Water)
+            ? (radialBlendWeight * std::clamp(static_cast<double>(blended.shorelineOccupancyBlend), 0.0, 1.0))
+            : resolveLocalFlowOverlayBlendWeight(patch, blended, radialBlendWeight);
     if (!(blendWeight > 0.0)) {
         return false;
     }
@@ -93,7 +96,7 @@ bool sampleLocalSurfaceFlowOverlay(
     float outerCrustActivityWeight = 0.0f;
     float outerMoltenPlateWeight = 0.0f;
     double outerBulkTemperatureKelvin = 0.0;
-    if (patch.fluidKind == SurfaceFlowFluidKind::Magma && blendWeight < 1.0 &&
+    if (!gateNonWaterByShorelineOccupancy && patch.fluidKind == SurfaceFlowFluidKind::Magma && blendWeight < 1.0 &&
         static_cast<double>(blended.mobileDepthMeters) > magmaCrustMinimumDepthMeters) {
         outerBulkTemperatureKelvin =
             std::max(static_cast<double>(baseTemperatureKelvin), static_cast<double>(blended.bulkTemperatureKelvin));

@@ -84,84 +84,101 @@ inline void sampleSurfaceClipmapTexel(
         skinTemperatureKelvin = evaluateAmbientQuiescentSkinTemperatureKelvin(*activeFlow, skinTemperatureKelvin);
         if (sampleActiveFlow) {
             const glm::dvec3 direction = resolveDirection();
-            double blendedElevationMeters = elevationMeters;
-            float blendedTemperatureKelvin = skinTemperatureKelvin;
-            glm::vec3 blendedAlbedo = matteAlbedo;
-            double flowBlendWeight = 0.0;
-            double dynamicWaterDepthMeters = 0.0;
-            double appliedFreeboardMeters = 0.0;
-            float effectiveSeaIceBlend = 0.0f;
-            glm::vec3 flowPatchAlbedo{0.0f};
-            if (sampleLocalSurfaceFlowOverlayWithSeaIce(
-                    *activeFlow, oceanSurfaceDecomposition, direction, elevationMeters, skinTemperatureKelvin,
-                    matteAlbedo, blendedElevationMeters, blendedTemperatureKelvin, blendedAlbedo, 0.25, false,
-                    &flowBlendWeight, &flowPatchAlbedo, nullptr, &effectiveSeaIceBlend, &dynamicWaterDepthMeters,
-                    &appliedFreeboardMeters)) {
-                const bool isWaterFlow = activeFlow->fluidKind == SurfaceFlowFluidKind::Water;
-                const double pureLiquidWaterElevationMeters = blendedElevationMeters - appliedFreeboardMeters;
-                const double rawDynamicWaterDepthMeters = dynamicWaterDepthMeters;
-                dynamicWaterDepthMeters = clampDynamicWaterDepthOverDryBedMeters(
-                    activeFlow->fluidKind, oceanSurfaceDecomposition, rawDynamicWaterDepthMeters, elevationMeters,
-                    pureLiquidWaterElevationMeters);
-                if (isWaterFlow && !oceanSurfaceDecomposition.hasWater && !(dynamicWaterDepthMeters > 1.0e-4)) {
-                    const bool isDryCoastalWaterCell = !(rawDynamicWaterDepthMeters > 0.0);
-                    applyDryAboveWaterlineCapillarySwashToSurface(oceanSurfaceDecomposition, elevationMeters,
-                                                                  pureLiquidWaterElevationMeters, isDryCoastalWaterCell,
-                                                                  blendedTemperatureKelvin, flowBlendWeight,
-                                                                  matteAlbedo, opticalProperties);
-                } else if (isWaterFlow && oceanSurfaceDecomposition.hasWater && !(dynamicWaterDepthMeters > 1.0e-4)) {
-                    // Coastal SWE drawdown exposed dry seabed: restore solid seabed elevation and dry bed albedo
-                    // instead of baking drained SWE water surface elevation and dark open-water RGB.
-                    elevationMeters = std::isfinite(oceanSurfaceDecomposition.solidBedElevationMeters)
-                                          ? oceanSurfaceDecomposition.solidBedElevationMeters
-                                          : blendedElevationMeters;
-                    matteAlbedo = glm::dot(oceanSurfaceDecomposition.dryBedAlbedoRgb,
-                                           oceanSurfaceDecomposition.dryBedAlbedoRgb) > 1.0e-12f
-                                      ? oceanSurfaceDecomposition.dryBedAlbedoRgb
-                                      : blendedAlbedo;
-                    skinTemperatureKelvin = blendedTemperatureKelvin;
-                    opticalProperties.snowIceCover = 0.0f;
-                    opticalProperties.wetness = 0.0f;
-                    oceanSurfaceDecomposition = {};
-                } else {
-                    // Store wave-free equilibrium sea level for open liquid ocean cells so transient SWE wave crests
-                    // frozen in the static clipmap never self-shelter downwind far-field ocean waves; preserve full
-                    // elevation for solid terrain, coastal cliffs, floating sea-ice floes, and magma flows.
-                    const bool isOpenLiquidOceanCell = isWaterFlow && oceanSurfaceDecomposition.hasWater &&
-                                                       dynamicWaterDepthMeters > 1.0e-4 &&
-                                                       !(appliedFreeboardMeters > 1.0e-4);
-                    const double nextElevationMeters =
-                        isOpenLiquidOceanCell ? oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters
+            if (activeFlow->fluidKind != SurfaceFlowFluidKind::Water) {
+                SurfaceMaterialSample flowSample{
+                    .surfaceTemperatureKelvin = skinTemperatureKelvin,
+                    .matteAlbedoRgb = matteAlbedo,
+                    .impactCraterOptical = impactCraterOptical,
+                    .oceanSurfaceDecomposition = oceanSurfaceDecomposition,
+                    .opticalProperties = opticalProperties,
+                };
+                if (applyLocalSurfaceFlowOverlayToSurfaceSample(*activeFlow, direction, 0.25, false, flowSample,
+                                                                elevationMeters)) {
+                    skinTemperatureKelvin = flowSample.surfaceTemperatureKelvin;
+                    matteAlbedo = flowSample.matteAlbedoRgb;
+                    impactCraterOptical = flowSample.impactCraterOptical;
+                    oceanSurfaceDecomposition = flowSample.oceanSurfaceDecomposition;
+                    opticalProperties = flowSample.opticalProperties;
+                }
+            } else {
+                double blendedElevationMeters = elevationMeters;
+                float blendedTemperatureKelvin = skinTemperatureKelvin;
+                glm::vec3 blendedAlbedo = matteAlbedo;
+                double flowBlendWeight = 0.0;
+                double dynamicWaterDepthMeters = 0.0;
+                double appliedFreeboardMeters = 0.0;
+                float effectiveSeaIceBlend = 0.0f;
+                glm::vec3 flowPatchAlbedo{0.0f};
+                if (sampleLocalSurfaceFlowOverlayWithSeaIce(
+                        *activeFlow, oceanSurfaceDecomposition, direction, elevationMeters, skinTemperatureKelvin,
+                        matteAlbedo, blendedElevationMeters, blendedTemperatureKelvin, blendedAlbedo, 0.25, false,
+                        &flowBlendWeight, &flowPatchAlbedo, nullptr, &effectiveSeaIceBlend, &dynamicWaterDepthMeters,
+                        &appliedFreeboardMeters)) {
+                    const double pureLiquidWaterElevationMeters = blendedElevationMeters - appliedFreeboardMeters;
+                    const double rawDynamicWaterDepthMeters = dynamicWaterDepthMeters;
+                    dynamicWaterDepthMeters = clampDynamicWaterDepthOverDryBedMeters(
+                        activeFlow->fluidKind, oceanSurfaceDecomposition, rawDynamicWaterDepthMeters, elevationMeters,
+                        pureLiquidWaterElevationMeters);
+                    if (!oceanSurfaceDecomposition.hasWater && !(dynamicWaterDepthMeters > 1.0e-4)) {
+                        const bool isDryCoastalWaterCell = !(rawDynamicWaterDepthMeters > 0.0);
+                        applyDryAboveWaterlineCapillarySwashToSurface(oceanSurfaceDecomposition, elevationMeters,
+                                                                      pureLiquidWaterElevationMeters,
+                                                                      isDryCoastalWaterCell, blendedTemperatureKelvin,
+                                                                      flowBlendWeight, matteAlbedo, opticalProperties);
+                    } else if (oceanSurfaceDecomposition.hasWater && !(dynamicWaterDepthMeters > 1.0e-4)) {
+                        // Coastal SWE drawdown exposed dry seabed: restore solid seabed elevation and dry bed albedo
+                        // instead of baking drained SWE water surface elevation and dark open-water RGB.
+                        elevationMeters = std::isfinite(oceanSurfaceDecomposition.solidBedElevationMeters)
+                                              ? oceanSurfaceDecomposition.solidBedElevationMeters
                                               : blendedElevationMeters;
-                    if (!isWaterFlow || !(dynamicWaterDepthMeters > 1.0e-4)) {
+                        matteAlbedo = glm::dot(oceanSurfaceDecomposition.dryBedAlbedoRgb,
+                                               oceanSurfaceDecomposition.dryBedAlbedoRgb) > 1.0e-12f
+                                          ? oceanSurfaceDecomposition.dryBedAlbedoRgb
+                                          : blendedAlbedo;
+                        skinTemperatureKelvin = blendedTemperatureKelvin;
+                        opticalProperties.snowIceCover = 0.0f;
+                        opticalProperties.wetness = 0.0f;
                         oceanSurfaceDecomposition = {};
                     } else {
-                        if (!oceanSurfaceDecomposition.hasWater) {
-                            oceanSurfaceDecomposition.solidBedElevationMeters = elevationMeters;
-                            oceanSurfaceDecomposition.dryBedAlbedoRgb = matteAlbedo;
-                            oceanSurfaceDecomposition.hasWater = true;
-                            oceanSurfaceDecomposition.hasNearbyWaterSurface = true;
-                            oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters =
-                                pureLiquidWaterElevationMeters;
-                            oceanSurfaceDecomposition.liquidWaveDisplacementMeters = 0.0;
+                        // Store wave-free equilibrium sea level for open liquid ocean cells so transient SWE wave
+                        // crests frozen in the static clipmap never self-shelter downwind far-field ocean waves;
+                        // preserve full elevation for solid terrain, coastal cliffs, and floating sea-ice floes.
+                        const bool isOpenLiquidOceanCell = oceanSurfaceDecomposition.hasWater &&
+                                                           dynamicWaterDepthMeters > 1.0e-4 &&
+                                                           !(appliedFreeboardMeters > 1.0e-4);
+                        const double nextElevationMeters =
+                            isOpenLiquidOceanCell ? oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters
+                                                  : blendedElevationMeters;
+                        if (!(dynamicWaterDepthMeters > 1.0e-4)) {
+                            oceanSurfaceDecomposition = {};
                         } else {
-                            oceanSurfaceDecomposition.liquidWaveDisplacementMeters =
-                                isOpenLiquidOceanCell
-                                    ? 0.0
-                                    : (pureLiquidWaterElevationMeters -
-                                       oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters);
+                            if (!oceanSurfaceDecomposition.hasWater) {
+                                oceanSurfaceDecomposition.solidBedElevationMeters = elevationMeters;
+                                oceanSurfaceDecomposition.dryBedAlbedoRgb = matteAlbedo;
+                                oceanSurfaceDecomposition.hasWater = true;
+                                oceanSurfaceDecomposition.hasNearbyWaterSurface = true;
+                                oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters =
+                                    pureLiquidWaterElevationMeters;
+                                oceanSurfaceDecomposition.liquidWaveDisplacementMeters = 0.0;
+                            } else {
+                                oceanSurfaceDecomposition.liquidWaveDisplacementMeters =
+                                    isOpenLiquidOceanCell
+                                        ? 0.0
+                                        : (pureLiquidWaterElevationMeters -
+                                           oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters);
+                            }
+                            oceanSurfaceDecomposition.effectiveWaterDepthMeters = dynamicWaterDepthMeters;
+                            oceanSurfaceDecomposition.seaIceFreeboardDeltaMeters = appliedFreeboardMeters;
+                            oceanSurfaceDecomposition.seaIceBlendWeight = effectiveSeaIceBlend;
                         }
-                        oceanSurfaceDecomposition.effectiveWaterDepthMeters = dynamicWaterDepthMeters;
-                        oceanSurfaceDecomposition.seaIceFreeboardDeltaMeters = appliedFreeboardMeters;
-                        oceanSurfaceDecomposition.seaIceBlendWeight = effectiveSeaIceBlend;
-                    }
-                    elevationMeters = nextElevationMeters;
-                    skinTemperatureKelvin = blendedTemperatureKelvin;
-                    matteAlbedo = blendedAlbedo;
-                    if (impactCraterOptical.active) {
-                        impactCraterOptical.overlayBlendWeight =
-                            std::clamp(static_cast<float>(flowBlendWeight), 0.0f, 1.0f);
-                        impactCraterOptical.overlayAlbedoRgb = flowPatchAlbedo;
+                        elevationMeters = nextElevationMeters;
+                        skinTemperatureKelvin = blendedTemperatureKelvin;
+                        matteAlbedo = blendedAlbedo;
+                        if (impactCraterOptical.active) {
+                            impactCraterOptical.overlayBlendWeight =
+                                std::clamp(static_cast<float>(flowBlendWeight), 0.0f, 1.0f);
+                            impactCraterOptical.overlayAlbedoRgb = flowPatchAlbedo;
+                        }
                     }
                 }
             }

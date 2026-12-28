@@ -78,7 +78,8 @@ void PlanetControl::refreshSurfaceSelection(const engine::planetRun::Snapshot& s
     const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
     const auto direction = surfaceExplorerDirection(surfaceSession_.surface.explorer, radiusMeters);
     const core::Vector3Double unitDirection = core::normalizeVector({direction.x, direction.y, direction.z});
-    const auto datum = engine::surfaceExplorer::sampleAuthoritativeSurfaceDatum(snapshot, unitDirection);
+    const auto datum = engine::surfaceExplorer::sampleAuthoritativeSurfaceDatum(snapshot, unitDirection, true,
+                                                                                surfaceSession_.surface.relief.get());
     const std::uint32_t columnIndex = world::voronoiSphere::locateVoronoiCell(*snapshot.surfaceGrid(), unitDirection);
     const double sampleRadius = std::max(0.0, datum.surfaceRadiusMeters * (1.0 - 1.0e-12));
     viewport_.view.selection = engine::planetView::Selection{

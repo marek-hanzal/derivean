@@ -6,17 +6,55 @@
 #include <cstddef>
 
 namespace derivean::engine::surfaceExplorer {
+namespace {
+
+struct ShorelineCornerAccumulator {
+    double weightSum = 0.0;
+    double depthSum = 0.0;
+    double temperatureSum = 0.0;
+    double bulkTemperatureSum = 0.0;
+    double liquidFractionSum = 0.0;
+    double velocityEastSum = 0.0;
+    double velocitySouthSum = 0.0;
+    glm::vec3 albedoSum{0.0f, 0.0f, 0.0f};
+
+    void accumulate(const ShorelineBlendCornerSample& corner, bool includeVelocity) noexcept {
+        weightSum += corner.bilinearWeight;
+        depthSum += corner.bilinearWeight * static_cast<double>(std::max(0.0f, corner.mobileDepthMeters));
+        temperatureSum += corner.bilinearWeight * static_cast<double>(corner.temperatureKelvin);
+        bulkTemperatureSum += corner.bilinearWeight * static_cast<double>(corner.bulkTemperatureKelvin);
+        liquidFractionSum += corner.bilinearWeight * static_cast<double>(corner.liquidMassFraction);
+        if (includeVelocity) {
+            velocityEastSum += corner.bilinearWeight * static_cast<double>(corner.surfaceVelocityEastMetersPerSecond);
+            velocitySouthSum += corner.bilinearWeight * static_cast<double>(corner.surfaceVelocitySouthMetersPerSecond);
+        }
+        albedoSum += static_cast<float>(corner.bilinearWeight) * corner.matteAlbedoRgb;
+    }
+};
+
+} // namespace
 
 BlendedShorelineOverlayAttributes blendFourCornerShorelineOverlayAttributes(
     const std::array<ShorelineBlendCornerSample, 4U>& corners, bool applyLiquidShorelineWetting) noexcept {
-    constexpr float wettingThresholdMeters = 1.0e-3f;
-    double interpolatedDepthMeters = 0.0;
+    double interpolatedMobileDepthMeters = 0.0;
+    double interpolatedOccupiedThicknessMeters = 0.0;
     double activeWaterWeightSum = 0.0;
     bool allWet = true;
     bool allDry = true;
+    ShorelineCornerAccumulator wetCorners{};
+    ShorelineCornerAccumulator dryCorners{};
     for (const auto& corner : corners) {
-        interpolatedDepthMeters += corner.bilinearWeight * static_cast<double>(corner.mobileDepthMeters);
-        const bool isWet = corner.mobileDepthMeters > wettingThresholdMeters;
+        const float mobileMeters = std::max(0.0f, corner.mobileDepthMeters);
+        const float occupiedThicknessMeters =
+            mobileMeters + (applyLiquidShorelineWetting ? 0.0f : std::max(0.0f, corner.accretedBedThicknessMeters));
+        interpolatedMobileDepthMeters += corner.bilinearWeight * static_cast<double>(mobileMeters);
+        interpolatedOccupiedThicknessMeters += corner.bilinearWeight * static_cast<double>(occupiedThicknessMeters);
+        const bool isWet = occupiedThicknessMeters > localSurfaceFlowWettingThresholdMeters;
+        if (isWet) {
+            wetCorners.accumulate(corner, true);
+        } else {
+            dryCorners.accumulate(corner, false);
+        }
         if (isWet || corner.wasInitiallyWater) {
             activeWaterWeightSum += corner.bilinearWeight;
         }
@@ -25,146 +63,86 @@ BlendedShorelineOverlayAttributes blendFourCornerShorelineOverlayAttributes(
     }
 
     if (allWet || allDry) {
-        double temperatureSum = 0.0;
-        double bulkTemperatureSum = 0.0;
-        double liquidFractionSum = 0.0;
-        double velocityEastSum = 0.0;
-        double velocitySouthSum = 0.0;
-        glm::vec3 albedoSum{0.0f, 0.0f, 0.0f};
-        for (const auto& corner : corners) {
-            temperatureSum += corner.bilinearWeight * static_cast<double>(corner.temperatureKelvin);
-            bulkTemperatureSum += corner.bilinearWeight * static_cast<double>(corner.bulkTemperatureKelvin);
-            liquidFractionSum += corner.bilinearWeight * static_cast<double>(corner.liquidMassFraction);
-            if (allWet) {
-                velocityEastSum +=
-                    corner.bilinearWeight * static_cast<double>(corner.surfaceVelocityEastMetersPerSecond);
-                velocitySouthSum +=
-                    corner.bilinearWeight * static_cast<double>(corner.surfaceVelocitySouthMetersPerSecond);
-            }
-            albedoSum += static_cast<float>(corner.bilinearWeight) * corner.matteAlbedoRgb;
-        }
+        const ShorelineCornerAccumulator& uniformCorners = allWet ? wetCorners : dryCorners;
         const float resolvedMobileDepthMeters =
-            (applyLiquidShorelineWetting && allDry) ? 0.0f : static_cast<float>(interpolatedDepthMeters);
+            (applyLiquidShorelineWetting && allDry) ? 0.0f : static_cast<float>(interpolatedMobileDepthMeters);
         return BlendedShorelineOverlayAttributes{
-            .temperatureKelvin = static_cast<float>(temperatureSum),
-            .bulkTemperatureKelvin = static_cast<float>(bulkTemperatureSum),
-            .liquidMassFraction = static_cast<float>(liquidFractionSum),
+            .temperatureKelvin = static_cast<float>(uniformCorners.temperatureSum),
+            .bulkTemperatureKelvin = static_cast<float>(uniformCorners.bulkTemperatureSum),
+            .liquidMassFraction = static_cast<float>(uniformCorners.liquidFractionSum),
             .mobileDepthMeters = resolvedMobileDepthMeters,
+            .shorelineOccupancyBlend = allWet ? 1.0f : 0.0f,
             .wetCornerWeight = static_cast<float>(activeWaterWeightSum),
             .surfaceVelocityEastMetersPerSecond = allWet ? resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(
-                                                               1.0, static_cast<float>(velocityEastSum))
+                                                               1.0, static_cast<float>(uniformCorners.velocityEastSum))
                                                          : 0.0f,
-            .surfaceVelocitySouthMetersPerSecond = allWet ? resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(
-                                                                1.0, static_cast<float>(velocitySouthSum))
-                                                          : 0.0f,
-            .matteAlbedoRgb = albedoSum,
+            .surfaceVelocitySouthMetersPerSecond = allWet
+                                                       ? resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(
+                                                             1.0, static_cast<float>(uniformCorners.velocitySouthSum))
+                                                       : 0.0f,
+            .matteAlbedoRgb = uniformCorners.albedoSum,
         };
     }
 
-    double wetWeightSum = 0.0;
-    double wetDepthSum = 0.0;
-    double wetTemperatureSum = 0.0;
-    double wetBulkTemperatureSum = 0.0;
-    double wetLiquidFractionSum = 0.0;
-    double wetVelocityEastSum = 0.0;
-    double wetVelocitySouthSum = 0.0;
-    glm::vec3 wetAlbedoSum{0.0f, 0.0f, 0.0f};
-    double dryWeightSum = 0.0;
-    double dryTemperatureSum = 0.0;
-    double dryBulkTemperatureSum = 0.0;
-    double dryLiquidFractionSum = 0.0;
-    glm::vec3 dryAlbedoSum{0.0f, 0.0f, 0.0f};
-    for (const auto& corner : corners) {
-        if (corner.mobileDepthMeters > wettingThresholdMeters) {
-            wetWeightSum += corner.bilinearWeight;
-            wetDepthSum += corner.bilinearWeight * static_cast<double>(corner.mobileDepthMeters);
-            wetTemperatureSum += corner.bilinearWeight * static_cast<double>(corner.temperatureKelvin);
-            wetBulkTemperatureSum += corner.bilinearWeight * static_cast<double>(corner.bulkTemperatureKelvin);
-            wetLiquidFractionSum += corner.bilinearWeight * static_cast<double>(corner.liquidMassFraction);
-            wetVelocityEastSum +=
-                corner.bilinearWeight * static_cast<double>(corner.surfaceVelocityEastMetersPerSecond);
-            wetVelocitySouthSum +=
-                corner.bilinearWeight * static_cast<double>(corner.surfaceVelocitySouthMetersPerSecond);
-            wetAlbedoSum += static_cast<float>(corner.bilinearWeight) * corner.matteAlbedoRgb;
-        } else {
-            dryWeightSum += corner.bilinearWeight;
-            dryTemperatureSum += corner.bilinearWeight * static_cast<double>(corner.temperatureKelvin);
-            dryBulkTemperatureSum += corner.bilinearWeight * static_cast<double>(corner.bulkTemperatureKelvin);
-            dryLiquidFractionSum += corner.bilinearWeight * static_cast<double>(corner.liquidMassFraction);
-            dryAlbedoSum += static_cast<float>(corner.bilinearWeight) * corner.matteAlbedoRgb;
-        }
-    }
-
-    const auto smoothstepUnit = [](float value, float edgeStart, float edgeEnd) noexcept -> float {
-        const float fraction = std::clamp((value - edgeStart) / (edgeEnd - edgeStart), 0.0f, 1.0f);
-        return fraction * fraction * (3.0f - 2.0f * fraction);
-    };
-    const float wetFractionFloat = static_cast<float>(wetWeightSum);
-    const float occupancyBlend = smoothstepUnit(wetFractionFloat, 0.42f, 0.62f);
-    const float depthGate = smoothstepUnit(static_cast<float>(interpolatedDepthMeters), 0.005f, 0.06f);
-    const float wetEdgeContinuity = smoothstepUnit(wetFractionFloat, 0.85f, 1.0f);
-    const float shorelineBlend = occupancyBlend * std::max(depthGate, wetEdgeContinuity);
+    const float wetFractionFloat = static_cast<float>(wetCorners.weightSum);
+    const float shorelineBlend =
+        computeShorelineOverlayOccupancyBlend(wetCorners.weightSum, interpolatedOccupiedThicknessMeters);
     // For Water patches, preserve wet-only mobile depth across the active-water footprint so sub-voxel shoreline
     // submergence is governed by exact 0.25 m bed geometry (pureLiquidWaterElevationMeters > solidBedElevationMeters)
     // instead of punching dry holes whenever wetFractionFloat falls below 0.42, while tapering smoothly to 0 across
     // drained initially-water neighbors (activeWaterWeightSum = wetWeightSum + drainedWaterWeightSum).
-    const float resolvedWaterMobileDepthMeters = (wetWeightSum > 1.0e-9 && activeWaterWeightSum > 1.0e-9)
-                                                     ? static_cast<float>(wetDepthSum / activeWaterWeightSum)
-                                                     : 0.0f;
-    const float resolvedMobileDepthMeters = applyLiquidShorelineWetting
-                                                ? resolvedWaterMobileDepthMeters
-                                                : (shorelineBlend * static_cast<float>(interpolatedDepthMeters));
+    const bool hasActiveWaterWeight = wetCorners.weightSum > 1.0e-9 && activeWaterWeightSum > 1.0e-9;
+    const float resolvedMobileDepthMeters =
+        applyLiquidShorelineWetting
+            ? (hasActiveWaterWeight ? static_cast<float>(wetCorners.depthSum / activeWaterWeightSum) : 0.0f)
+            : (shorelineBlend * static_cast<float>(interpolatedMobileDepthMeters));
 
     const auto resolveDryAverage = [&](double drySum, double wetSum) noexcept -> float {
-        return dryWeightSum > 1.0e-9 ? static_cast<float>(drySum / dryWeightSum)
-                                     : static_cast<float>(wetSum / std::max(wetWeightSum, 1.0e-9));
+        return dryCorners.weightSum > 1.0e-9 ? static_cast<float>(drySum / dryCorners.weightSum)
+                                             : static_cast<float>(wetSum / std::max(wetCorners.weightSum, 1.0e-9));
     };
     const auto resolveWetAverage = [&](double wetSum, float fallbackDry) noexcept -> float {
-        return wetWeightSum > 1.0e-9 ? static_cast<float>(wetSum / wetWeightSum) : fallbackDry;
+        return wetCorners.weightSum > 1.0e-9 ? static_cast<float>(wetSum / wetCorners.weightSum) : fallbackDry;
     };
-    const float dryTemperature = resolveDryAverage(dryTemperatureSum, wetTemperatureSum);
-    const float wetTemperature = resolveWetAverage(wetTemperatureSum, dryTemperature);
-    const float dryBulkTemperature = resolveDryAverage(dryBulkTemperatureSum, wetBulkTemperatureSum);
-    const float wetBulkTemperature = resolveWetAverage(wetBulkTemperatureSum, dryBulkTemperature);
-    const float dryLiquidFraction = resolveDryAverage(dryLiquidFractionSum, wetLiquidFractionSum);
-    const float wetLiquidFraction = resolveWetAverage(wetLiquidFractionSum, dryLiquidFraction);
-    glm::vec3 dryAlbedo = dryWeightSum > 1.0e-9 ? (dryAlbedoSum / static_cast<float>(dryWeightSum))
-                                                : (wetAlbedoSum / static_cast<float>(std::max(wetWeightSum, 1.0e-9)));
-    const glm::vec3 wetAlbedo = wetWeightSum > 1.0e-9 ? (wetAlbedoSum / static_cast<float>(wetWeightSum)) : dryAlbedo;
-    if (applyLiquidShorelineWetting && dryWeightSum > 1.0e-9 && wetWeightSum > 1.0e-9) {
+    const float dryTemperature = resolveDryAverage(dryCorners.temperatureSum, wetCorners.temperatureSum);
+    const float wetTemperature = resolveWetAverage(wetCorners.temperatureSum, dryTemperature);
+    const float dryBulkTemperature = resolveDryAverage(dryCorners.bulkTemperatureSum, wetCorners.bulkTemperatureSum);
+    const float wetBulkTemperature = resolveWetAverage(wetCorners.bulkTemperatureSum, dryBulkTemperature);
+    const float dryLiquidFraction = resolveDryAverage(dryCorners.liquidFractionSum, wetCorners.liquidFractionSum);
+    const float wetLiquidFraction = resolveWetAverage(wetCorners.liquidFractionSum, dryLiquidFraction);
+    glm::vec3 dryAlbedo = dryCorners.weightSum > 1.0e-9
+                              ? (dryCorners.albedoSum / static_cast<float>(dryCorners.weightSum))
+                              : (wetCorners.albedoSum / static_cast<float>(std::max(wetCorners.weightSum, 1.0e-9)));
+    const glm::vec3 wetAlbedo =
+        wetCorners.weightSum > 1.0e-9 ? (wetCorners.albedoSum / static_cast<float>(wetCorners.weightSum)) : dryAlbedo;
+    if (applyLiquidShorelineWetting && dryCorners.weightSum > 1.0e-9 && wetCorners.weightSum > 1.0e-9) {
         // Lekner & Dorf (1988) transient wetting of dry coastal rock immediately bordering active liquid water
         // (including surging tsunami run-up fronts), smoothly tapered to 0 as wetWeightSum -> 0 for C^0 continuity
         // across drawdown and stencil edges, and smoothly disabled below seawater freezing temperature.
-        const double liquidShoreTemperatureWeight = static_cast<double>(smoothstepUnit(wetTemperature, 268.0f, 272.5f));
-        const double wetProximityWeight = static_cast<double>(smoothstepUnit(wetFractionFloat, 0.0f, 0.42f));
+        const double liquidShoreTemperatureWeight =
+            static_cast<double>(computeShorelineSmoothstepUnit(wetTemperature, 268.0f, 272.5f));
+        const double wetProximityWeight =
+            static_cast<double>(computeShorelineSmoothstepUnit(wetFractionFloat, 0.0f, 0.42f));
         dryAlbedo = evaluateLeknerDorfWetRockAlbedoRgb(dryAlbedo, liquidShoreTemperatureWeight * wetProximityWeight);
     }
-    const float resolvedWaterVelocityEast =
-        (wetWeightSum > 1.0e-9 && activeWaterWeightSum > 1.0e-9)
-            ? resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(
-                  1.0, static_cast<float>(wetVelocityEastSum / activeWaterWeightSum))
-            : 0.0f;
-    const float resolvedWaterVelocitySouth =
-        (wetWeightSum > 1.0e-9 && activeWaterWeightSum > 1.0e-9)
-            ? resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(
-                  1.0, static_cast<float>(wetVelocitySouthSum / activeWaterWeightSum))
-            : 0.0f;
-    const float resolvedVelocityEast =
-        applyLiquidShorelineWetting ? resolvedWaterVelocityEast
-                                    : resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(
-                                          static_cast<double>(shorelineBlend), static_cast<float>(wetVelocityEastSum));
-    const float resolvedVelocitySouth =
-        applyLiquidShorelineWetting ? resolvedWaterVelocitySouth
-                                    : resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(
-                                          static_cast<double>(shorelineBlend), static_cast<float>(wetVelocitySouthSum));
+    const auto resolveVelocity = [&](double velocitySum) noexcept -> float {
+        if (applyLiquidShorelineWetting) {
+            return hasActiveWaterWeight ? resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(
+                                              1.0, static_cast<float>(velocitySum / activeWaterWeightSum))
+                                        : 0.0f;
+        }
+        return resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(static_cast<double>(shorelineBlend),
+                                                                         static_cast<float>(velocitySum));
+    };
     return BlendedShorelineOverlayAttributes{
         .temperatureKelvin = dryTemperature + shorelineBlend * (wetTemperature - dryTemperature),
         .bulkTemperatureKelvin = dryBulkTemperature + shorelineBlend * (wetBulkTemperature - dryBulkTemperature),
         .liquidMassFraction = dryLiquidFraction + shorelineBlend * (wetLiquidFraction - dryLiquidFraction),
         .mobileDepthMeters = resolvedMobileDepthMeters,
+        .shorelineOccupancyBlend = shorelineBlend,
         .wetCornerWeight = static_cast<float>(activeWaterWeightSum),
-        .surfaceVelocityEastMetersPerSecond = resolvedVelocityEast,
-        .surfaceVelocitySouthMetersPerSecond = resolvedVelocitySouth,
+        .surfaceVelocityEastMetersPerSecond = resolveVelocity(wetCorners.velocityEastSum),
+        .surfaceVelocitySouthMetersPerSecond = resolveVelocity(wetCorners.velocitySouthSum),
         .matteAlbedoRgb = dryAlbedo + shorelineBlend * (wetAlbedo - dryAlbedo),
     };
 }
@@ -223,24 +201,23 @@ float evaluateAmbientQuiescentSkinTemperatureKelvin(const LocalSurfaceFlowSnapsh
         (surfaceTemperature - meltGateStartKelvin) / std::max(1.0, meltGateEndKelvin - meltGateStartKelvin), 0.0, 1.0);
     const double meltWeight = normalized * normalized * (3.0 - 2.0 * normalized);
     const double referenceTemperatureKelvin = resolveAmbientMoltenSkinReferenceTemperatureKelvin(snapshot);
-    double targetSkinKelvin = surfaceTemperature;
-    if (snapshot.ambientSkinTemperatureKelvin <= referenceTemperatureKelvin) {
-        const double skinScale =
-            std::clamp(snapshot.ambientSkinTemperatureKelvin / referenceTemperatureKelvin, 0.05, 1.0);
-        targetSkinKelvin = (surfaceTemperature > referenceTemperatureKelvin)
-                               ? (surfaceTemperature * skinScale)
-                               : std::min(surfaceTemperature, snapshot.ambientSkinTemperatureKelvin);
-    } else {
+    const double targetSkinKelvin = [&]() noexcept -> double {
+        if (snapshot.ambientSkinTemperatureKelvin <= referenceTemperatureKelvin) {
+            const double skinScale =
+                std::clamp(snapshot.ambientSkinTemperatureKelvin / referenceTemperatureKelvin, 0.05, 1.0);
+            return (surfaceTemperature > referenceTemperatureKelvin)
+                       ? (surfaceTemperature * skinScale)
+                       : std::min(surfaceTemperature, snapshot.ambientSkinTemperatureKelvin);
+        }
         const double warmingScale =
             std::clamp(snapshot.ambientSkinTemperatureKelvin / referenceTemperatureKelvin, 1.0, 4.0);
         const double warmedReferenceKelvin =
             std::min(snapshot.ambientSkinReferenceBulkKelvin, referenceTemperatureKelvin * warmingScale);
         if (surfaceTemperature <= referenceTemperatureKelvin) {
-            targetSkinKelvin = std::min(snapshot.ambientSkinReferenceBulkKelvin, surfaceTemperature * warmingScale);
-        } else {
-            targetSkinKelvin = std::max(warmedReferenceKelvin, surfaceTemperature);
+            return std::min(snapshot.ambientSkinReferenceBulkKelvin, surfaceTemperature * warmingScale);
         }
-    }
+        return std::max(warmedReferenceKelvin, surfaceTemperature);
+    }();
     return static_cast<float>(surfaceTemperature + meltWeight * (targetSkinKelvin - surfaceTemperature));
 }
 
