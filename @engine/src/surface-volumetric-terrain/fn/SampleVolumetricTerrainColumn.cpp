@@ -1,6 +1,7 @@
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 
 #include "math/fn/Smoothstep.hpp"
+#include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -82,6 +83,7 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     context.regionalSedimentAlluviumDepthMeters = std::max(0.0f, landform.regionalSedimentAlluviumDepthMeters);
     context.regionalTalusDepthMeters = std::max(0.0f, landform.regionalTalusDepthMeters);
     context.usedRegionalLandscapeSolver = landform.usedRegionalLandscapeSolver;
+    context.hasAuthoritativeMesoscaleStratigraphy = landform.mesoscaleStratified.applied;
 
     const auto& ocean = materialSample.oceanSurfaceDecomposition;
     context.hasWater = ocean.hasWater;
@@ -214,6 +216,10 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     if (liveRelief != nullptr) {
         static_cast<void>(detail::applyVolumetricLiveReliefOverlaysToColumn(
             liveRelief, directionUnit, filterWidthMeters, includeDepositedVoxels, context, &context.dryBedAlbedoRgb));
+        if (liveRelief->stratifiedContinuumCache && liveRelief->stratifiedContinuumCache->hasAnyResidentActiveTile()) {
+            context.stratifiedContinuumTile =
+                liveRelief->stratifiedContinuumCache->findResidentTileCoveringDirection(directionUnit);
+        }
     }
     return context;
 }

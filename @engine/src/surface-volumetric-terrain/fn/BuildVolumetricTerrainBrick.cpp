@@ -90,6 +90,17 @@ VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const VolumetricTerra
         const detail::PreparedVolumetricColumn& preparedZeroOne = scratchPreparedColumns[upperRowOffset];
         const detail::PreparedVolumetricColumn& preparedOneOne = scratchPreparedColumns[upperRowOffset + 1U];
         detail::PreparedVolumetricColumn prepared = scratchPreparedColumns[nearestSlot];
+        if (prepared.stratifiedContinuumTile == nullptr) {
+            if (preparedZeroZero.stratifiedContinuumTile != nullptr) {
+                prepared.stratifiedContinuumTile = preparedZeroZero.stratifiedContinuumTile;
+            } else if (preparedOneZero.stratifiedContinuumTile != nullptr) {
+                prepared.stratifiedContinuumTile = preparedOneZero.stratifiedContinuumTile;
+            } else if (preparedZeroOne.stratifiedContinuumTile != nullptr) {
+                prepared.stratifiedContinuumTile = preparedZeroOne.stratifiedContinuumTile;
+            } else if (preparedOneOne.stratifiedContinuumTile != nullptr) {
+                prepared.stratifiedContinuumTile = preparedOneOne.stratifiedContinuumTile;
+            }
+        }
         prepared.planetFixedSurfaceMeters = weightZeroZero * preparedZeroZero.planetFixedSurfaceMeters +
                                             weightOneZero * preparedOneZero.planetFixedSurfaceMeters +
                                             weightZeroOne * preparedZeroOne.planetFixedSurfaceMeters +

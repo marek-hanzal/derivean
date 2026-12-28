@@ -40,10 +40,11 @@ namespace derivean::engine::surfaceExplorer::detail {
         surfaceVolumetricTerrain::detail::prepareVolumetricColumn(column);
     double topSolidElevationMeters = column.solidBedElevationMeters;
     const bool hasActiveSculpting =
-        prepared.sculptingWeight > 1.0e-6 &&
-        (prepared.strataStrength > 1.0e-5 || prepared.fractureActivity > 1.0e-5 || prepared.talusWeight > 1.0e-5 ||
-         prepared.glacierThicknessMeters > 1.0e-5 || prepared.snowThicknessScaleMeters > 1.0e-5 ||
-         prepared.clayCrackCarveDepthMeters > 1.0e-5);
+        prepared.stratifiedContinuumTile != nullptr ||
+        (prepared.sculptingWeight > 1.0e-6 &&
+         (prepared.strataStrength > 1.0e-5 || prepared.fractureActivity > 1.0e-5 || prepared.talusWeight > 1.0e-5 ||
+          prepared.glacierThicknessMeters > 1.0e-5 || prepared.snowThicknessScaleMeters > 1.0e-5 ||
+          prepared.clayCrackCarveDepthMeters > 1.0e-5));
     if (hasActiveSculpting) {
         const auto samplePreparedDistanceMeters = [&](double elevationMeters) noexcept -> double {
             return surfaceVolumetricTerrain::detail::evaluatePreparedVolumetricLayers(
@@ -51,7 +52,12 @@ namespace derivean::engine::surfaceExplorer::detail {
                 .signedDistanceMeters;
         };
         double scanTopMeters = column.solidBedElevationMeters + prepared.activeOverhangExtentMeters + 0.50;
-        const double scanBottomMeters = column.solidBedElevationMeters - prepared.activeUndercutExtentMeters - 0.50;
+        double scanBottomMeters = column.solidBedElevationMeters - prepared.activeUndercutExtentMeters - 0.50;
+        if (prepared.stratifiedContinuumTile != nullptr) {
+            scanTopMeters = std::max(scanTopMeters, prepared.stratifiedContinuumTile->maximumElevationMeters + 0.50);
+            scanBottomMeters =
+                std::min(scanBottomMeters, prepared.stratifiedContinuumTile->minimumElevationMeters - 0.50);
+        }
         for (int expandStep = 0; expandStep < 8 && samplePreparedDistanceMeters(scanTopMeters) <= 0.0; ++expandStep) {
             scanTopMeters += 0.50;
         }

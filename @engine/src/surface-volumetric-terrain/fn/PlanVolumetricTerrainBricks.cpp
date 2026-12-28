@@ -150,7 +150,8 @@ VolumetricHorizontalFootprintPlan evaluateVolumetricHorizontalFootprintPlan(
     // active vertical slabs are never missed while O(1) vertical slab culling discards empty air and deep solid slabs.
     const double liveOverlayExpansionMeters = detail::computeVolumetricLiveOverlayVerticalExpansionMeters(
         liveRelief, explorer, radiusMeters, {minimumEast - voxelSpacingMeters, minimumSouth - voxelSpacingMeters},
-        {maximumEast + voxelSpacingMeters, maximumSouth + voxelSpacingMeters});
+        {maximumEast + voxelSpacingMeters, maximumSouth + voxelSpacingMeters}, minimumBedMeters, maximumBedMeters,
+        true);
     const double interiorReliefPadMeters = 0.14 * edgeDouble * std::min(maximumSlopeObserved, 1.5);
     const double minimumEnvelopeMeters =
         minimumBedMeters - maximumUndercutMarginMeters - interiorReliefPadMeters - liveOverlayExpansionMeters;

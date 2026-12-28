@@ -1,6 +1,7 @@
 #pragma once
 
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
+#include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
@@ -21,6 +22,7 @@ inline constexpr std::uint8_t liveOverlayBitSeismic = 1U << 1U;
 inline constexpr std::uint8_t liveOverlayBitMagmaFlow = 1U << 2U;
 inline constexpr std::uint8_t liveOverlayBitWaterDrawdown = 1U << 3U;
 inline constexpr std::uint8_t liveOverlayBitSeaIceWave = 1U << 4U;
+inline constexpr std::uint8_t liveOverlayBitStratifiedContinuum = 1U << 5U;
 
 struct VolumetricLiveOverlayFootprintOverlap {
     bool touchesLiveBolideCraters = false;
@@ -28,10 +30,11 @@ struct VolumetricLiveOverlayFootprintOverlap {
     bool touchesLiveMagmaFlow = false;
     bool touchesLiveWaterDrawdown = false;
     bool touchesLiveSeaIceWave = false;
+    bool touchesStratifiedContinuum = false;
 
     [[nodiscard]] bool anyActive() const noexcept {
         return touchesLiveBolideCraters || touchesLiveSeismicEdits || touchesLiveMagmaFlow ||
-               touchesLiveWaterDrawdown || touchesLiveSeaIceWave;
+               touchesLiveWaterDrawdown || touchesLiveSeaIceWave || touchesStratifiedContinuum;
     }
 };
 
@@ -41,7 +44,8 @@ struct VolumetricLiveOverlayFootprintOverlap {
                                      (overlap.touchesLiveSeismicEdits ? liveOverlayBitSeismic : 0U) |
                                      (overlap.touchesLiveMagmaFlow ? liveOverlayBitMagmaFlow : 0U) |
                                      (overlap.touchesLiveWaterDrawdown ? liveOverlayBitWaterDrawdown : 0U) |
-                                     (overlap.touchesLiveSeaIceWave ? liveOverlayBitSeaIceWave : 0U));
+                                     (overlap.touchesLiveSeaIceWave ? liveOverlayBitSeaIceWave : 0U) |
+                                     (overlap.touchesStratifiedContinuum ? liveOverlayBitStratifiedContinuum : 0U));
 }
 
 [[nodiscard]] inline unsigned int computeChangedVolumetricLiveOverlayBits(
@@ -63,6 +67,9 @@ struct VolumetricLiveOverlayFootprintOverlap {
                 : 0U) |
            (nextRevision.localWaterFlowSeaIceWaveSignature != previousRevision.localWaterFlowSeaIceWaveSignature
                 ? static_cast<unsigned int>(liveOverlayBitSeaIceWave)
+                : 0U) |
+           (nextRevision.stratifiedContinuumRevision != previousRevision.stratifiedContinuumRevision
+                ? static_cast<unsigned int>(liveOverlayBitStratifiedContinuum)
                 : 0U);
 }
 
@@ -106,6 +113,13 @@ struct VolumetricLiveOverlayFootprintOverlap {
             overlap.touchesLiveSeaIceWave = true;
         }
     }
+    if (liveRelief->stratifiedContinuumCache && liveRelief->stratifiedContinuumCache->hasAnyResidentActiveTile()) {
+        overlap.touchesStratifiedContinuum =
+            !liveRelief->stratifiedContinuumCache
+                 ->collectResidentTilesOverlappingChartBounds(explorer.east, explorer.up, explorer.south, radiusMeters,
+                                                              minimumChartMeters, maximumChartMeters)
+                 .empty();
+    }
     return overlap;
 }
 
@@ -133,7 +147,9 @@ struct VolumetricLiveOverlayFootprintOverlap {
 
 [[nodiscard]] inline double computeVolumetricLiveOverlayVerticalExpansionMeters(
     const surfaceExplorer::SurfaceRelief* liveRelief, const surfaceExplorer::SurfaceExplorer& explorer,
-    double radiusMeters, glm::dvec2 minimumChartMeters, glm::dvec2 maximumChartMeters) noexcept {
+    double radiusMeters, glm::dvec2 minimumChartMeters, glm::dvec2 maximumChartMeters,
+    double referenceMinimumBedMeters = 0.0, double referenceMaximumBedMeters = 0.0,
+    bool hasReferenceBedRange = false) noexcept {
     if (liveRelief == nullptr || !(radiusMeters > 0.0)) {
         return 0.0;
     }
@@ -167,6 +183,13 @@ struct VolumetricLiveOverlayFootprintOverlap {
             expansionMeters =
                 std::max(expansionMeters, 2.0 + std::max(0.0, liveRelief->localFlow->peakWaveHeightMeters));
         }
+    }
+    if (hasReferenceBedRange && liveRelief->stratifiedContinuumCache &&
+        liveRelief->stratifiedContinuumCache->hasAnyResidentActiveTile()) {
+        expansionMeters =
+            std::max(expansionMeters, liveRelief->stratifiedContinuumCache->computeChartBoundsVerticalExpansionMeters(
+                                          explorer.east, explorer.up, explorer.south, radiusMeters, minimumChartMeters,
+                                          maximumChartMeters, referenceMinimumBedMeters, referenceMaximumBedMeters));
     }
     return expansionMeters;
 }

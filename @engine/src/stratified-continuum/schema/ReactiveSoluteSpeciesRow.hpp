@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+
 namespace derivean::engine::stratifiedContinuum {
 
 // 100% data-driven reactive solute species row for Steefel & Lasaga (1994)
@@ -14,6 +16,9 @@ struct ReactiveSoluteSpeciesRow {
     double precipitatedSolidDensityKilogramsPerCubicMeter = 2'710.0;
     double cementationEffectiveness = 1.0;
     double maximumSoluteConcentrationKilogramsPerCubicMeter = 500.0;
+    std::array<double, 3U> precipitateAlbedoRgb{0.44, 0.38, 0.30};
+    double precipitateAlbedoBlendScale = 0.25;
+    double precipitateRoughnessDelta = -0.08;
 };
 
 } // namespace derivean::engine::stratifiedContinuum

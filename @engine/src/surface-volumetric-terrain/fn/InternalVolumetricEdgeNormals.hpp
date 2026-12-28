@@ -111,12 +111,16 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
                                                             buildHoistedElevationAngleBasis(elevationY), strataTable);
     };
     glm::dvec3 gradient{};
-    if (baseColumn.clayCrackCarveDepthMeters > 0.0 || baseColumn.glacierCrevasseFraction > 0.0) {
+    if (baseColumn.clayCrackCarveDepthMeters > 0.0 || baseColumn.glacierCrevasseFraction > 0.0 ||
+        baseColumn.stratifiedContinuumTile != nullptr) {
         const HoistedElevationAngleBasis crossingLevel = buildHoistedElevationAngleBasis(crossingMeters.y);
         const auto sampleHorizontal = [&](double offsetEast, double offsetSouth) noexcept {
             const glm::dvec2 point{crossingMeters.x + offsetEast, crossingMeters.z + offsetSouth};
-            const PreparedVolumetricColumn neighbor =
+            PreparedVolumetricColumn neighbor =
                 prepareVolumetricColumn(interpolateVolumetricTerrainColumn(columnGrid, point));
+            if (neighbor.stratifiedContinuumTile == nullptr) {
+                neighbor.stratifiedContinuumTile = baseColumn.stratifiedContinuumTile;
+            }
             return evaluatePreparedVolumetricSignedDistanceFast(
                 neighbor, buildHoistedColumnVerticalProjection(neighbor), crossingLevel, strataTable);
         };

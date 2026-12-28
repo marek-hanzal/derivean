@@ -1,6 +1,7 @@
 #pragma once
 
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
+#include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
@@ -27,6 +28,7 @@ struct VolumetricTerrainCacheRevision {
     std::uint64_t localFlowPatchRevision = 0U;
     std::uint64_t localWaterFlowDrawdownSignature = 0U;
     std::uint64_t localWaterFlowSeaIceWaveSignature = 0U;
+    std::uint64_t stratifiedContinuumRevision = 0U;
 
     [[nodiscard]] bool matchesBasePlanetaryRevision(const VolumetricTerrainCacheRevision& other) const noexcept {
         return sourceMatterRevision == other.sourceMatterRevision &&
@@ -74,6 +76,10 @@ struct VolumetricTerrainCacheRevision {
             revision.localWaterFlowDrawdownSignature = waterSignatures.drawdownSignature;
             revision.localWaterFlowSeaIceWaveSignature = waterSignatures.seaIceWaveSignature;
         }
+    }
+    if (relief.stratifiedContinuumCache && relief.stratifiedContinuumCache->hasAnyResidentActiveTile()) {
+        revision.stratifiedContinuumRevision =
+            std::max<std::uint64_t>(relief.stratifiedContinuumCache->mutationRevision(), 1U);
     }
     return revision;
 }

@@ -1,6 +1,8 @@
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 
 #include "math/fn/Smoothstep.hpp"
+#include "stratified-continuum/fn/EvaluateStratifiedMatterVolumeTile.hpp"
+#include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -8,6 +10,7 @@
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlays.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricRegionalCoupling.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedCoupling.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -92,15 +95,18 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
     const bool applyLiveWaterFlowOverlay =
         liveOverlayOverlap.touchesLiveWaterDrawdown || liveOverlayOverlap.touchesLiveSeaIceWave;
     const bool applyPerCornerLiveOverlays = liveOverlayOverlap.anyActive();
+    const auto overlappingStratifiedTiles =
+        (liveOverlayOverlap.touchesStratifiedContinuum && liveRelief != nullptr && liveRelief->stratifiedContinuumCache)
+            ? liveRelief->stratifiedContinuumCache->collectResidentTilesOverlappingChartBounds(
+                  explorer.east, explorer.up, explorer.south, radiusMeters, columnGrid.anchorOriginChartMeters,
+                  maximumAnchorChartMeters)
+            : std::vector<std::shared_ptr<const stratifiedContinuum::StratifiedMatterVolumeTile>>{};
     const bool includeDepositedVoxels =
         brickEdgeMeters <= static_cast<std::uint32_t>(surfaceExplorer::smallestSurfaceChunkMeters);
 
-    const std::size_t cornerTotal = static_cast<std::size_t>(columnGrid.cornerCountPerSide) *
-                                    static_cast<std::size_t>(columnGrid.cornerCountPerSide);
-    columnGrid.cornerColumns.resize(cornerTotal);
-    columnGrid.valid = true;
-
     const std::uint32_t count = columnGrid.cornerCountPerSide;
+    columnGrid.cornerColumns.resize(static_cast<std::size_t>(count) * static_cast<std::size_t>(count));
+    columnGrid.valid = true;
     const std::uint32_t haloCount = count + 2U;
     std::vector<double> haloSolidBedElevationMeters;
     std::vector<std::uint8_t> haloModifiedByLiveOverlay;
@@ -125,6 +131,10 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
         modifiedOut = detail::applyVolumetricLiveReliefOverlaysToColumn(
             liveRelief, exactDirectionUnit, columnGrid.voxelSpacingMeters, includeDepositedVoxels, interpolated,
             &interpolated.dryBedAlbedoRgb, applyLiveWaterFlowOverlay, true);
+        if (!overlappingStratifiedTiles.empty()) {
+            interpolated.stratifiedContinuumTile =
+                detail::resolveBestStratifiedTileForDirection(overlappingStratifiedTiles, exactDirectionUnit);
+        }
         return interpolated;
     };
 
@@ -135,18 +145,17 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
             const double chartEastMeters = static_cast<double>(originEastMeters) - apronOffsetMeters +
                                            static_cast<double>(cornerX) * columnGrid.voxelSpacingMeters;
             const std::size_t slot = static_cast<std::size_t>(cornerZ) * count + cornerX;
-            if (applyPerCornerLiveOverlays) {
-                bool cornerModified = false;
-                VolumetricTerrainColumnContext interpolated = evaluateLiveOverlayCornerAtOffset(
-                    static_cast<int>(cornerX), static_cast<int>(cornerZ), cornerModified);
-                const std::size_t haloSlot = static_cast<std::size_t>(cornerZ + 1U) * haloCount + (cornerX + 1U);
-                haloSolidBedElevationMeters[haloSlot] = interpolated.solidBedElevationMeters;
-                haloModifiedByLiveOverlay[haloSlot] = cornerModified ? 1U : 0U;
-                columnGrid.cornerColumns[slot] = interpolated;
-            } else {
+            if (!applyPerCornerLiveOverlays) {
                 columnGrid.cornerColumns[slot] =
                     interpolateVolumetricTerrainColumn(columnGrid, {chartEastMeters, chartSouthMeters});
+                continue;
             }
+            bool cornerModified = false;
+            columnGrid.cornerColumns[slot] =
+                evaluateLiveOverlayCornerAtOffset(static_cast<int>(cornerX), static_cast<int>(cornerZ), cornerModified);
+            const std::size_t haloSlot = static_cast<std::size_t>(cornerZ + 1U) * haloCount + (cornerX + 1U);
+            haloSolidBedElevationMeters[haloSlot] = columnGrid.cornerColumns[slot].solidBedElevationMeters;
+            haloModifiedByLiveOverlay[haloSlot] = cornerModified ? 1U : 0U;
         }
     }
 
@@ -196,28 +205,27 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
     }
 
     for (const VolumetricTerrainColumnContext& corner : columnGrid.cornerColumns) {
-        columnGrid.minimumSolidBedElevationMeters =
-            std::min(columnGrid.minimumSolidBedElevationMeters, corner.solidBedElevationMeters);
-        columnGrid.maximumSolidBedElevationMeters =
-            std::max(columnGrid.maximumSolidBedElevationMeters, corner.solidBedElevationMeters);
-        const detail::VolumetricColumnVerticalExtents extents =
-            detail::computeVolumetricColumnVerticalExtentsMeters(corner);
-        columnGrid.minimumEnvelopeElevationMeters = std::min(columnGrid.minimumEnvelopeElevationMeters,
-                                                             corner.solidBedElevationMeters - extents.undercutMeters);
+        const double bedMeters = corner.solidBedElevationMeters;
+        columnGrid.minimumSolidBedElevationMeters = std::min(columnGrid.minimumSolidBedElevationMeters, bedMeters);
+        columnGrid.maximumSolidBedElevationMeters = std::max(columnGrid.maximumSolidBedElevationMeters, bedMeters);
+        const auto extents = detail::computeVolumetricColumnVerticalExtentsMeters(corner);
+        columnGrid.minimumEnvelopeElevationMeters =
+            std::min(columnGrid.minimumEnvelopeElevationMeters, bedMeters - extents.undercutMeters);
         columnGrid.maximumEnvelopeElevationMeters =
-            std::max(columnGrid.maximumEnvelopeElevationMeters,
-                     corner.solidBedElevationMeters + extents.overhangAndCryosphereMeters);
+            std::max(columnGrid.maximumEnvelopeElevationMeters, bedMeters + extents.overhangAndCryosphereMeters);
+        detail::expandEnvelopeForStratifiedTile(corner.stratifiedContinuumTile.get(),
+                                                columnGrid.minimumEnvelopeElevationMeters,
+                                                columnGrid.maximumEnvelopeElevationMeters);
     }
     return columnGrid;
 }
 
 VolumetricTerrainElevationRange computeActiveVolumetricBrickElevationRange(
     const VolumetricTerrainColumnGrid& columnGrid) noexcept {
-    VolumetricTerrainElevationRange range{};
     if (!columnGrid.valid || columnGrid.brickEdgeMeters == 0U ||
         !std::isfinite(columnGrid.minimumEnvelopeElevationMeters) ||
         !std::isfinite(columnGrid.maximumEnvelopeElevationMeters)) {
-        return range;
+        return {};
     }
     const auto edgeSigned = static_cast<std::int64_t>(columnGrid.brickEdgeMeters);
     const double edgeDouble = static_cast<double>(columnGrid.brickEdgeMeters);
@@ -225,13 +233,15 @@ VolumetricTerrainElevationRange computeActiveVolumetricBrickElevationRange(
         static_cast<std::int64_t>(std::floor(columnGrid.minimumEnvelopeElevationMeters / edgeDouble));
     const auto maximumSlab =
         static_cast<std::int64_t>(std::floor(columnGrid.maximumEnvelopeElevationMeters / edgeDouble));
-    range.minimumBrickOriginElevationMeters = static_cast<std::int32_t>(minimumSlab * edgeSigned);
-    range.maximumBrickOriginElevationMeters = static_cast<std::int32_t>(maximumSlab * edgeSigned);
-    range.minimumEnvelopeElevationMeters = columnGrid.minimumEnvelopeElevationMeters;
-    range.maximumEnvelopeElevationMeters = columnGrid.maximumEnvelopeElevationMeters;
-    range.activeBrickCount = static_cast<std::uint32_t>(std::max<std::int64_t>(0, maximumSlab - minimumSlab + 1));
-    range.hasActiveBricks = range.activeBrickCount > 0U;
-    return range;
+    const auto activeCount = static_cast<std::uint32_t>(std::max<std::int64_t>(0, maximumSlab - minimumSlab + 1));
+    return VolumetricTerrainElevationRange{
+        .minimumBrickOriginElevationMeters = static_cast<std::int32_t>(minimumSlab * edgeSigned),
+        .maximumBrickOriginElevationMeters = static_cast<std::int32_t>(maximumSlab * edgeSigned),
+        .minimumEnvelopeElevationMeters = columnGrid.minimumEnvelopeElevationMeters,
+        .maximumEnvelopeElevationMeters = columnGrid.maximumEnvelopeElevationMeters,
+        .activeBrickCount = activeCount,
+        .hasActiveBricks = activeCount > 0U,
+    };
 }
 
 } // namespace derivean::engine::surfaceVolumetricTerrain

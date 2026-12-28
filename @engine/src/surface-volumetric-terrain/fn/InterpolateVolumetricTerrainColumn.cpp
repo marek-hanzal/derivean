@@ -214,6 +214,9 @@ VolumetricTerrainColumnContext interpolateVolumetricTerrainColumn(const Volumetr
     output.regionalTalusDepthMeters =
         stencil.blendFloat(corner00.regionalTalusDepthMeters, corner10.regionalTalusDepthMeters,
                            corner01.regionalTalusDepthMeters, corner11.regionalTalusDepthMeters);
+    output.hasAuthoritativeMesoscaleStratigraphy =
+        corner00.hasAuthoritativeMesoscaleStratigraphy || corner10.hasAuthoritativeMesoscaleStratigraphy ||
+        corner01.hasAuthoritativeMesoscaleStratigraphy || corner11.hasAuthoritativeMesoscaleStratigraphy;
     output.sculptingLevelOfDetailWeight = columnGrid.sculptingLevelOfDetailWeight;
     return output;
 }

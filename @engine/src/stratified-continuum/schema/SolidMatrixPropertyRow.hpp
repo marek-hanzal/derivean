@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 namespace derivean::engine::stratifiedContinuum {
@@ -27,6 +28,9 @@ struct SolidMatrixPropertyRow {
     std::uint32_t primaryReactiveSpeciesRowIndex = 0U;
     double solubleSolidMassFraction = 0.35;
     double dryDiffuseReflectance = 0.42;
+    std::array<double, 3U> dryDiffuseAlbedoRgb{0.42, 0.38, 0.32};
+    double drySurfaceRoughness = 0.86;
+    std::uint8_t volumetricMatterClassTag = 1U;
     double fractureApertureAtUnitDamageMeters = 2.0e-3;
     double fractureSpacingMeters = 1.0;
 };

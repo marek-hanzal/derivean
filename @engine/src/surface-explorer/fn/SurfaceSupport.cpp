@@ -85,14 +85,20 @@ void reconcileSurfaceSupport(SurfaceExplorer& explorer, double radiusMeters, con
     const double feetMeters = hasActiveAbsoluteFlightElevation(explorer)
                                   ? explorer.absoluteFlightElevationMeters
                                   : (beforeElevationMeters + explorer.altitudeMeters);
-    if (!explorer.flying && surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(&next) &&
+    if (surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(&next) &&
         (explorer.insideSurfaceGap || feetMeters < afterElevationMeters - surfacePlayerContactToleranceMeters) &&
         detail::hasOpenVolumetricCavityAtFeet(explorer, next, radiusMeters, explorer.chartMeters, feetMeters)) {
         explorer.altitudeMeters = feetMeters - afterElevationMeters;
         explorer.insideSurfaceGap = explorer.altitudeMeters < -surfacePlayerContactToleranceMeters;
-        explorer.hasAbsoluteFlightElevation = false;
-        explorer.absoluteFlightElevationMeters = 0.0;
-        explorer.synchronizedFlightAltitudeMeters = 0.0;
+        if (explorer.flying) {
+            explorer.absoluteFlightElevationMeters = feetMeters;
+            explorer.synchronizedFlightAltitudeMeters = explorer.altitudeMeters;
+            explorer.hasAbsoluteFlightElevation = true;
+        } else {
+            explorer.hasAbsoluteFlightElevation = false;
+            explorer.absoluteFlightElevationMeters = 0.0;
+            explorer.synchronizedFlightAltitudeMeters = 0.0;
+        }
         clampSurfaceExplorerVisualOffsets(explorer, radiusMeters, &next);
         return;
     }
@@ -152,6 +158,23 @@ void applySurfaceContact(SurfaceExplorer& explorer, double radiusMeters, const S
             supportElevationMeters =
                 detail::evaluateContinuousSurfaceElevationMeters(explorer, radiusMeters, *relief, explorer.chartMeters);
         }
+    }
+    if (usedVolumetricSupport && relief != nullptr &&
+        feetElevationMeters < supportElevationMeters - surfacePlayerContactToleranceMeters &&
+        detail::hasOpenVolumetricCavityAtFeet(explorer, *relief, radiusMeters, explorer.chartMeters,
+                                              feetElevationMeters)) {
+        explorer.altitudeMeters = feetElevationMeters - supportElevationMeters;
+        explorer.insideSurfaceGap = true;
+        if (explorer.flying) {
+            explorer.absoluteFlightElevationMeters = feetElevationMeters;
+            explorer.synchronizedFlightAltitudeMeters = explorer.altitudeMeters;
+            explorer.hasAbsoluteFlightElevation = true;
+        } else {
+            explorer.hasAbsoluteFlightElevation = false;
+            explorer.absoluteFlightElevationMeters = 0.0;
+            explorer.synchronizedFlightAltitudeMeters = 0.0;
+        }
+        return;
     }
     double fittedMeters = feetElevationMeters;
     if (refitFootprint && relief != nullptr) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "stratified-continuum/schema/StratifiedMatterVolumeTile.hpp"
 #include "surface-relief/fn/InternalSedimentaryStratigraphyProfile.hpp"
 #include "surface-relief/schema/SurfaceMaterialLayerStack.hpp"
 #include "surface-relief/schema/SurfaceOpticalProperties.hpp"
@@ -8,6 +9,7 @@
 #include <cstdint>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
+#include <memory>
 
 namespace derivean::engine::surfaceVolumetricTerrain {
 
@@ -56,6 +58,8 @@ struct VolumetricTerrainColumnContext {
     float regionalSedimentAlluviumDepthMeters = 0.0f;
     float regionalTalusDepthMeters = 0.0f;
     bool usedRegionalLandscapeSolver = false;
+    bool hasAuthoritativeMesoscaleStratigraphy = false;
+    std::shared_ptr<const stratifiedContinuum::StratifiedMatterVolumeTile> stratifiedContinuumTile{};
     std::uint64_t planetSeed = 0U;
 };
 

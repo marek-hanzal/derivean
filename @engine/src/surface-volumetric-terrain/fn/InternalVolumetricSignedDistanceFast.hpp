@@ -8,6 +8,7 @@
 #include "surface-volumetric-terrain/fn/InternalVolumetricPlanetBasis.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStrataSculpting.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStrataTable.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedCoupling.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricTerrainNoise.hpp"
 
 #include <algorithm>
@@ -141,7 +142,8 @@ struct HoistedColumnVerticalProjection {
     const HoistedElevationAngleBasis& level, const StratigraphicWaveTable* strataTable) noexcept {
     const double elevationOffsetMeters = level.elevationMeters - prepared.solidBedElevationMeters;
     if (prepared.sculptingWeight <= 1.0e-6) {
-        return elevationOffsetMeters;
+        return blendSignedDistanceWithStratifiedTile(prepared.stratifiedContinuumTile, prepared.surfaceDirectionUnit,
+                                                     level.elevationMeters, elevationOffsetMeters);
     }
 
     const double baseDistance = elevationOffsetMeters * prepared.cosineSlope;
@@ -234,7 +236,8 @@ struct HoistedColumnVerticalProjection {
         }
     }
 
-    return signedDistance;
+    return blendSignedDistanceWithStratifiedTile(prepared.stratifiedContinuumTile, prepared.surfaceDirectionUnit,
+                                                 level.elevationMeters, signedDistance);
 }
 
 } // namespace derivean::engine::surfaceVolumetricTerrain::detail

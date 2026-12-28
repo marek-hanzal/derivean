@@ -111,7 +111,7 @@ inline bool sampleVolumetricBrickHermiteGridInto(
             const std::size_t slot = static_cast<std::size_t>(cornerZ) * cornerCount + cornerX;
             const PreparedVolumetricColumn& prepared = preparedColumnsOut[slot];
             const HoistedColumnVerticalProjection& projection = columnProjections[slot];
-            const bool flatBypass = prepared.sculptingWeight <= 1.0e-6;
+            const bool flatBypass = prepared.sculptingWeight <= 1.0e-6 && prepared.stratifiedContinuumTile == nullptr;
             const double minimumActiveY =
                 prepared.solidBedElevationMeters - prepared.activeUndercutExtentMeters - extraShellPadMeters;
             const double maximumActiveY =
@@ -123,7 +123,8 @@ inline bool sampleVolumetricBrickHermiteGridInto(
                 double signedDistanceMeters = 0.0;
                 if (flatBypass) {
                     signedDistanceMeters = elevationMeters - prepared.solidBedElevationMeters;
-                } else if (elevationMeters < minimumActiveY || elevationMeters > maximumActiveY) {
+                } else if (prepared.stratifiedContinuumTile == nullptr &&
+                           (elevationMeters < minimumActiveY || elevationMeters > maximumActiveY)) {
                     signedDistanceMeters = (elevationMeters - prepared.solidBedElevationMeters) * prepared.cosineSlope;
                 } else {
                     signedDistanceMeters =

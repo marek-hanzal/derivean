@@ -39,12 +39,16 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
             : nullptr;
     const auto preservedSeismicEdits =
         (previous && previous->sourceRunIdentity == snapshot.runIdentity) ? previous->liveSeismicEdits : nullptr;
+    const auto preservedStratifiedCache = (previous && previous->sourceRunIdentity == snapshot.runIdentity)
+                                              ? previous->stratifiedContinuumCache
+                                              : nullptr;
     return std::make_shared<const SurfaceRelief>(SurfaceRelief{
         .reference = {},
         .planetaryCells = std::move(planetary),
         .localFlow = nullptr,
         .liveBolideCraters = preservedBolideCraters,
         .liveSeismicEdits = preservedSeismicEdits,
+        .stratifiedContinuumCache = preservedStratifiedCache,
         .sourceRunIdentity = snapshot.runIdentity,
         .sourceMatterRevision = columns.revision,
         .baseRevision = nextBaseRevision,
@@ -66,6 +70,7 @@ std::shared_ptr<const SurfaceRelief> attachLocalSurfaceFlowSnapshot(
         .localFlow = std::move(localFlow),
         .liveBolideCraters = baseRelief->liveBolideCraters,
         .liveSeismicEdits = baseRelief->liveSeismicEdits,
+        .stratifiedContinuumCache = baseRelief->stratifiedContinuumCache,
         .sourceRunIdentity = baseRelief->sourceRunIdentity,
         .sourceMatterRevision = baseRelief->sourceMatterRevision,
         .baseRevision = baseRelief->baseRevision,
@@ -88,6 +93,7 @@ std::shared_ptr<const SurfaceRelief> attachLiveBolideCraterLedger(
         .localFlow = baseRelief->localFlow,
         .liveBolideCraters = std::move(liveBolideCraters),
         .liveSeismicEdits = baseRelief->liveSeismicEdits,
+        .stratifiedContinuumCache = baseRelief->stratifiedContinuumCache,
         .sourceRunIdentity = baseRelief->sourceRunIdentity,
         .sourceMatterRevision = baseRelief->sourceMatterRevision,
         .baseRevision = baseRelief->baseRevision,
@@ -110,6 +116,30 @@ std::shared_ptr<const SurfaceRelief> attachLiveSeismicLedger(
         .localFlow = baseRelief->localFlow,
         .liveBolideCraters = baseRelief->liveBolideCraters,
         .liveSeismicEdits = std::move(liveSeismicEdits),
+        .stratifiedContinuumCache = baseRelief->stratifiedContinuumCache,
+        .sourceRunIdentity = baseRelief->sourceRunIdentity,
+        .sourceMatterRevision = baseRelief->sourceMatterRevision,
+        .baseRevision = baseRelief->baseRevision,
+        .revision = baseRelief->revision + 1U,
+    });
+}
+
+std::shared_ptr<const SurfaceRelief> attachStratifiedContinuumTileCache(
+    const std::shared_ptr<const SurfaceRelief>& baseRelief,
+    std::shared_ptr<stratifiedContinuum::StratifiedMatterVolumeTileCache> stratifiedContinuumCache) {
+    if (!baseRelief) {
+        return nullptr;
+    }
+    if (baseRelief->stratifiedContinuumCache == stratifiedContinuumCache) {
+        return baseRelief;
+    }
+    return std::make_shared<const SurfaceRelief>(SurfaceRelief{
+        .reference = baseRelief->reference,
+        .planetaryCells = baseRelief->planetaryCells,
+        .localFlow = baseRelief->localFlow,
+        .liveBolideCraters = baseRelief->liveBolideCraters,
+        .liveSeismicEdits = baseRelief->liveSeismicEdits,
+        .stratifiedContinuumCache = std::move(stratifiedContinuumCache),
         .sourceRunIdentity = baseRelief->sourceRunIdentity,
         .sourceMatterRevision = baseRelief->sourceMatterRevision,
         .baseRevision = baseRelief->baseRevision,

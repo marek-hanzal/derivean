@@ -9,6 +9,10 @@
 #include <cstdint>
 #include <memory>
 
+namespace derivean::engine::stratifiedContinuum {
+class StratifiedMatterVolumeTileCache;
+} // namespace derivean::engine::stratifiedContinuum
+
 namespace derivean::engine::surfaceExplorer {
 
 struct SurfaceRelief {
@@ -17,6 +21,7 @@ struct SurfaceRelief {
     std::shared_ptr<const LocalSurfaceFlowSnapshot> localFlow{};
     std::shared_ptr<const surfaceBolides::LiveBolideCraterLedger> liveBolideCraters{};
     std::shared_ptr<const seismicMechanics::LiveSeismicLedger> liveSeismicEdits{};
+    std::shared_ptr<stratifiedContinuum::StratifiedMatterVolumeTileCache> stratifiedContinuumCache{};
     std::uint64_t sourceRunIdentity = 0U;
     std::uint64_t sourceMatterRevision = 0U;
     std::uint64_t baseRevision = 1U;

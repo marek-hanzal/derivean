@@ -1,8 +1,10 @@
 #include "surface-explorer/fn/SurfaceExplorerFlightStep.hpp"
 
+#include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
+#include "surface-explorer/fn/EvaluateVolumetricMultiSpanClearance.hpp"
 #include "surface-explorer/fn/EvaluateVolumetricSurfaceSupport.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -47,6 +49,10 @@ double maximumReliefElevationMeters(const SurfaceRelief* relief) noexcept {
     }
     if (relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow)) {
         maximumElevation = std::max(maximumElevation, relief->localFlow->maximumElevationMeters);
+    }
+    if (relief->stratifiedContinuumCache && relief->stratifiedContinuumCache->hasAnyResidentActiveTile()) {
+        maximumElevation =
+            std::max(maximumElevation, relief->stratifiedContinuumCache->maximumResidentElevationMeters() + 4.0);
     }
     return maximumElevation;
 }
@@ -127,20 +133,52 @@ void advanceSurfaceExplorerFlightSubstep(SurfaceExplorer& explorer, const Surfac
         rotateSurfaceExplorerHorizontalVelocity(previousExplorer, explorer);
     }
 
-    const double supportElevationMeters = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief);
-    double floorElevationMeters = supportElevationMeters;
+    const double safeMaximumAltitudeMeters = std::max(0.0, maximumAltitudeMeters);
+    const double minimumClearanceMeters = std::min(flightMinimumGroundClearanceMeters, safeMaximumAltitudeMeters);
+    const double playerHeightDoubleMeters = static_cast<double>(surfacePlayerHeightMeters);
+    double supportElevationMeters = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief);
+    double minimumFeetElevationMeters = supportElevationMeters + minimumClearanceMeters;
+    double maximumFeetElevationMeters =
+        std::max(supportElevationMeters + safeMaximumAltitudeMeters, minimumFeetElevationMeters);
+
+    const bool hasResidentStratifiedTiles = relief != nullptr && relief->stratifiedContinuumCache != nullptr &&
+                                            relief->stratifiedContinuumCache->hasAnyResidentActiveTile();
     if (relief != nullptr && feetElevationMeters <= freeAirFloorElevationMeters &&
-        surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(relief)) {
-        if (const auto footprintMaximumMeters = detail::evaluateVolumetricFootprintMaximumElevationMeters(
-                explorer, *relief, radiusMeters, explorer.chartMeters)) {
-            floorElevationMeters = std::max(floorElevationMeters, *footprintMaximumMeters);
+        surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(relief) &&
+        (hasResidentStratifiedTiles || previousExplorer.insideSurfaceGap ||
+         feetElevationMeters <= supportElevationMeters + 2.0)) {
+        auto clearance = detail::evaluateVolumetricFootprintAirClearanceAtElevation(
+            explorer, *relief, radiusMeters, explorer.chartMeters, feetElevationMeters, playerHeightDoubleMeters);
+        const bool lateralWallBlockedUnderArch =
+            previousExplorer.insideSurfaceGap && clearance.has_value() &&
+            (!clearance->isInsideUnobstructedAirGap ||
+             (!clearance->isBelowHighestRoof && clearance->localFloorElevationMeters > feetElevationMeters + 1.5));
+        if (lateralWallBlockedUnderArch) {
+            explorer = previousExplorer;
+            explorer.horizontalVelocityMetersPerSecond = {0.0, 0.0};
+            explorer.radialVelocityMetersPerSecond = verticalVelocity;
+            supportElevationMeters = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief);
+            clearance = detail::evaluateVolumetricFootprintAirClearanceAtElevation(
+                explorer, *relief, radiusMeters, explorer.chartMeters, feetElevationMeters, playerHeightDoubleMeters);
+        }
+        if (clearance.has_value()) {
+            if (clearance->isBelowHighestRoof) {
+                minimumFeetElevationMeters = clearance->localFloorElevationMeters + minimumClearanceMeters;
+                maximumFeetElevationMeters =
+                    clearance->hasLocalCeiling
+                        ? std::max(minimumFeetElevationMeters,
+                                   clearance->localCeilingElevationMeters - playerHeightDoubleMeters)
+                        : std::max(supportElevationMeters + safeMaximumAltitudeMeters, minimumFeetElevationMeters);
+            } else {
+                const double floorElevationMeters =
+                    std::max(supportElevationMeters, clearance->localFloorElevationMeters);
+                minimumFeetElevationMeters = floorElevationMeters + minimumClearanceMeters;
+                maximumFeetElevationMeters =
+                    std::max(supportElevationMeters + safeMaximumAltitudeMeters, minimumFeetElevationMeters);
+            }
         }
     }
-    const double safeMaximumAltitudeMeters = std::max(0.0, maximumAltitudeMeters);
-    const double minimumFeetElevationMeters =
-        floorElevationMeters + std::min(flightMinimumGroundClearanceMeters, safeMaximumAltitudeMeters);
-    const double maximumFeetElevationMeters =
-        std::max(supportElevationMeters + safeMaximumAltitudeMeters, minimumFeetElevationMeters);
+
     const double candidateFeetElevationMeters = feetElevationMeters + verticalVelocity * stepSeconds;
     const double resolvedFeetElevationMeters =
         std::clamp(candidateFeetElevationMeters, minimumFeetElevationMeters, maximumFeetElevationMeters);
@@ -150,10 +188,13 @@ void advanceSurfaceExplorerFlightSubstep(SurfaceExplorer& explorer, const Surfac
         explorer.radialVelocityMetersPerSecond = std::min(0.0, explorer.radialVelocityMetersPerSecond);
     }
 
-    explorer.insideSurfaceGap = false;
+    explorer.insideSurfaceGap =
+        resolvedFeetElevationMeters < supportElevationMeters - surfacePlayerContactToleranceMeters;
     explorer.grounded = false;
     explorer.altitudeMeters =
-        std::clamp(resolvedFeetElevationMeters - supportElevationMeters, 0.0, maximumAltitudeMeters);
+        explorer.insideSurfaceGap
+            ? (resolvedFeetElevationMeters - supportElevationMeters)
+            : std::clamp(resolvedFeetElevationMeters - supportElevationMeters, 0.0, maximumAltitudeMeters);
     synchronizeFlightElevationState(explorer, resolvedFeetElevationMeters, maximumAltitudeMeters);
     resetSurfaceExplorerVisualOffsets(explorer);
     explorer.lastObservedFlightVelocityMetersPerSecond = explorer.horizontalVelocityMetersPerSecond;

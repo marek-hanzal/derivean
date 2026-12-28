@@ -226,13 +226,16 @@ bool checkStratifiedContinuum() {
     const bool stressAndCollapsePassed = checkStratifiedContinuumStressAndCollapse();
     const bool clearanceAndDeterminismPassed = checkStratifiedContinuumClearanceAndDeterminism();
     const bool reviewContractsPassed = checkStratifiedContinuumReviewContracts();
+    const bool volumetricBridgePassed = checkStratifiedContinuumVolumetricBridge();
+    const bool archNavigationPassed = checkStratifiedContinuumArchNavigation();
     if (!(percolationPassed && reactionsPassed && stressAndCollapsePassed && clearanceAndDeterminismPassed &&
-          reviewContractsPassed)) {
+          reviewContractsPassed && volumetricBridgePassed && archNavigationPassed)) {
         std::printf("stratifiedContinuum sub-suites | percolation=%s reactions=%s stressCollapse=%s "
-                    "clearanceDet=%s reviewContracts=%s\n",
+                    "clearanceDet=%s reviewContracts=%s volumetricBridge=%s archNavigation=%s\n",
                     percolationPassed ? "PASS" : "FAIL", reactionsPassed ? "PASS" : "FAIL",
                     stressAndCollapsePassed ? "PASS" : "FAIL", clearanceAndDeterminismPassed ? "PASS" : "FAIL",
-                    reviewContractsPassed ? "PASS" : "FAIL");
+                    reviewContractsPassed ? "PASS" : "FAIL", volumetricBridgePassed ? "PASS" : "FAIL",
+                    archNavigationPassed ? "PASS" : "FAIL");
         return false;
     }
     return true;

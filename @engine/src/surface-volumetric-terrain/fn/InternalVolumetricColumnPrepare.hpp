@@ -3,6 +3,7 @@
 #include "math/fn/Smoothstep.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricRegionalCoupling.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedCoupling.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricTerrainNoise.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnContext.hpp"
 
@@ -42,6 +43,7 @@ struct PreparedVolumetricColumn {
     double activeUndercutExtentMeters = 0.5;
     double activeOverhangExtentMeters = 0.5;
     double sculptingWeight = 1.0;
+    const stratifiedContinuum::StratifiedMatterVolumeTile* stratifiedContinuumTile = nullptr;
     std::uint64_t planetSeed = volumetricDefaultPlanetSeed;
 };
 
@@ -51,6 +53,9 @@ struct PreparedVolumetricColumn {
     prepared.planetFixedSurfaceMeters = column.planetFixedSurfaceMeters;
     prepared.surfaceDirectionUnit = column.surfaceDirectionUnit;
     prepared.solidBedElevationMeters = column.solidBedElevationMeters;
+    prepared.stratifiedContinuumTile = (column.stratifiedContinuumTile && column.stratifiedContinuumTile->active)
+                                           ? column.stratifiedContinuumTile.get()
+                                           : nullptr;
     prepared.macroGradientEast = column.macroGradientEast;
     prepared.macroGradientSouth = column.macroGradientSouth;
     const double abyssalSculptSuppression =
@@ -75,6 +80,8 @@ struct PreparedVolumetricColumn {
                                                    horizontalSlope);
     prepared.effectiveSoilThicknessMeters = column.soilThicknessMeters * soilSlopeRetention;
     if (prepared.sculptingWeight <= 1.0e-6) {
+        expandColumnExtentsForStratifiedTile(prepared.stratifiedContinuumTile, prepared.solidBedElevationMeters,
+                                             prepared.activeUndercutExtentMeters, prepared.activeOverhangExtentMeters);
         return prepared;
     }
 
@@ -84,8 +91,13 @@ struct PreparedVolumetricColumn {
         computeVolumetricBedrockSculptingDrives(column, horizontalSlope, prepared.sculptingWeight);
     prepared.compositionBias = rockDrives.compositionBias;
     prepared.cliffWeight = rockDrives.cliffWeight;
-    prepared.strataStrength = rockDrives.strataStrength;
-    prepared.fractureActivity = rockDrives.fractureActivity;
+    // Suppress legacy 1D periodic elevation-wave contour terraces whenever authoritative #573 mesoscale stratigraphy
+    // or a #574 3D StratifiedMatterVolumeTile directly models the rock strata and relief.
+    prepared.strataStrength =
+        (column.hasAuthoritativeMesoscaleStratigraphy || prepared.stratifiedContinuumTile != nullptr)
+            ? 0.0
+            : rockDrives.strataStrength;
+    prepared.fractureActivity = prepared.stratifiedContinuumTile != nullptr ? 0.0 : rockDrives.fractureActivity;
     prepared.talusWeight = rockDrives.talusWeight;
     if (prepared.fractureActivity > 1.0e-3) {
         prepared.fractureHorizontalWarpMeters =
@@ -177,6 +189,8 @@ struct PreparedVolumetricColumn {
         0.35 + maximumPositiveLateralMeters * lateralVerticalScale +
         prepared.talusWeight * (0.08 + volumetricMaximumTalusReliefMeters) * inverseCosineSlope +
         prepared.glacierThicknessMeters + prepared.snowThicknessScaleMeters;
+    expandColumnExtentsForStratifiedTile(prepared.stratifiedContinuumTile, prepared.solidBedElevationMeters,
+                                         prepared.activeUndercutExtentMeters, prepared.activeOverhangExtentMeters);
     return prepared;
 }
 
@@ -217,6 +231,10 @@ struct PreparedVolumetricColumn {
     output.glacierCrevasseFraction = mixScalar(first.glacierCrevasseFraction, second.glacierCrevasseFraction);
     output.snowThicknessScaleMeters = mixScalar(first.snowThicknessScaleMeters, second.snowThicknessScaleMeters);
     output.sculptingWeight = mixScalar(first.sculptingWeight, second.sculptingWeight);
+    if (output.stratifiedContinuumTile == nullptr) {
+        output.stratifiedContinuumTile =
+            first.stratifiedContinuumTile != nullptr ? first.stratifiedContinuumTile : second.stratifiedContinuumTile;
+    }
     return output;
 }
 

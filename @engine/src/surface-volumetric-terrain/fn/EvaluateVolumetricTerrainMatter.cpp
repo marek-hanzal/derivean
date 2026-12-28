@@ -5,6 +5,7 @@
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricMineralogyAlbedo.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStrataSculpting.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedCoupling.hpp"
 
 #include <algorithm>
 #include <glm/common.hpp>
@@ -43,6 +44,13 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
     sample.primaryMatterClass = bedrockClass;
     sample.secondaryMatterClass = bedrockClass;
     sample.mineralogyAlbedoRgb = bedrockAlbedo;
+
+    if (prepared.stratifiedContinuumTile != nullptr && !column.overriddenByLiveSurfaceEdit &&
+        !column.hasAuthoritativeMoltenSurface && (!column.hasWater || column.consolidatedSeaIce)) {
+        detail::applyStratifiedTileMaterialAttribution(prepared.stratifiedContinuumTile, prepared.surfaceDirectionUnit,
+                                                       pointChartMeters.y, sample);
+        return sample;
+    }
 
     if (column.overriddenByLiveSurfaceEdit) {
         const bool retainedCryosphereSurface =

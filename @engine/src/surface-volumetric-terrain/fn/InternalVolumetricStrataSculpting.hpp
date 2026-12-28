@@ -5,6 +5,7 @@
 #include "surface-volumetric-terrain/fn/InternalVolumetricColumnPrepare.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricPlanetBasis.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStrataTable.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedCoupling.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricTerrainNoise.hpp"
 
 #include <algorithm>
@@ -82,7 +83,8 @@ struct EvaluatedStrataResponse {
     layers.effectiveSoilThicknessMeters = prepared.effectiveSoilThicknessMeters;
     layers.depthBelowSoilTopMeters = std::max(0.0, prepared.solidBedElevationMeters - elevationMeters);
     if (prepared.sculptingWeight <= 1.0e-6) {
-        layers.signedDistanceMeters = elevationOffsetMeters;
+        layers.signedDistanceMeters = blendSignedDistanceWithStratifiedTile(
+            prepared.stratifiedContinuumTile, prepared.surfaceDirectionUnit, elevationMeters, elevationOffsetMeters);
         layers.rockUpwardNormalEstimate = prepared.cosineSlope;
         return layers;
     }
@@ -186,7 +188,8 @@ struct EvaluatedStrataResponse {
         layers.rockUpwardNormalEstimate = prepared.cosineSlope;
     }
 
-    layers.signedDistanceMeters = signedDistance;
+    layers.signedDistanceMeters = blendSignedDistanceWithStratifiedTile(
+        prepared.stratifiedContinuumTile, prepared.surfaceDirectionUnit, elevationMeters, signedDistance);
     return layers;
 }
 

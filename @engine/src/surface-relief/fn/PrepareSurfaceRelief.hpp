@@ -30,4 +30,10 @@ namespace derivean::engine::surfaceExplorer {
     const std::shared_ptr<const SurfaceRelief>& baseRelief,
     std::shared_ptr<const seismicMechanics::LiveSeismicLedger> liveSeismicEdits);
 
+// Attaches a mutable StratifiedMatterVolumeTileCache without copying the underlying Voronoi PlanetarySurfaceRelief
+// arrays, preserving baseRevision while bumping revision.
+[[nodiscard]] std::shared_ptr<const SurfaceRelief> attachStratifiedContinuumTileCache(
+    const std::shared_ptr<const SurfaceRelief>& baseRelief,
+    std::shared_ptr<stratifiedContinuum::StratifiedMatterVolumeTileCache> stratifiedContinuumCache);
+
 } // namespace derivean::engine::surfaceExplorer
