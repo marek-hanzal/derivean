@@ -74,7 +74,7 @@ daytimeCouplingFixture::CoupledFlowFixture buildSubArchStreamFixture(const Strat
     return fixture;
 }
 
-bool verifyNaturalArchSubArchLandslideAndCollapseBedSync() {
+bool verifyNaturalArchSubArchLandslideAndCollapseBedSynchronization() {
     const StratifiedContinuumMaterialCatalog catalog = buildDefaultStratifiedContinuumCatalog();
     constexpr std::uint32_t eastCount = 10U;
     const std::size_t archChannelCell = 3U * eastCount + 5U;
@@ -84,7 +84,7 @@ bool verifyNaturalArchSubArchLandslideAndCollapseBedSync() {
     auto intactFlow = buildSubArchStreamFixture(intactVolume);
     const double initialArchBedMeters = intactFlow.state.cells[archChannelCell].bedElevationMeters;
     synchronizeSurfaceFlowBedElevations(intactVolume, &intactFlow.target);
-    const double syncedIntactArchBedMeters = intactFlow.state.cells[archChannelCell].bedElevationMeters;
+    const double synchronizedIntactArchBedMeters = intactFlow.state.cells[archChannelCell].bedElevationMeters;
 
     // (b) Wet hillside landslide routes UNDER the intact [10..12 m] arch onto the ~2.09 m channel floor and dams flow.
     StratifiedMatterVolume landslideVolume = buildArchOverStreamAndHillslopeVolume(catalog, 0.94);
@@ -105,19 +105,19 @@ bool verifyNaturalArchSubArchLandslideAndCollapseBedSync() {
         slideArchSpanCount > 0U ? archColumnAfterSlide.back().bottomElevationMeters : 0.0;
     const double slideSubArchBedMeters = landslideFlow.state.cells[archChannelCell].bedElevationMeters;
 
-    StratifiedDaytimeStepParameters hydroParameters{};
-    hydroParameters.stepDeltaSeconds = 4.0;
-    hydroParameters.enablePorousSurfaceCoupling = false;
-    hydroParameters.enableSubsurfaceContinuumStep = false;
-    hydroParameters.slopeInstability.enableSlopeInstability = false;
-    hydroParameters.advanceCoupledSurfaceFlow = true;
-    hydroParameters.surfaceFlowSubstepCount = 8U;
+    StratifiedDaytimeStepParameters hydrodynamicParameters{};
+    hydrodynamicParameters.stepDeltaSeconds = 4.0;
+    hydrodynamicParameters.enablePorousSurfaceCoupling = false;
+    hydrodynamicParameters.enableSubsurfaceContinuumStep = false;
+    hydrodynamicParameters.slopeInstability.enableSlopeInstability = false;
+    hydrodynamicParameters.advanceCoupledSurfaceFlow = true;
+    hydrodynamicParameters.surfaceFlowSubstepCount = 8U;
     for (std::uint32_t stepIndex = 0U; stepIndex < 3U; ++stepIndex) {
-        const auto controlHydro =
-            advanceStratifiedDaytimeCouplingStep(intactVolume, catalog, &intactFlow.target, hydroParameters);
-        const auto dammedHydro =
-            advanceStratifiedDaytimeCouplingStep(landslideVolume, catalog, &landslideFlow.target, hydroParameters);
-        if (!controlHydro.stepAccepted || !dammedHydro.stepAccepted) {
+        const auto controlHydrodynamicReport =
+            advanceStratifiedDaytimeCouplingStep(intactVolume, catalog, &intactFlow.target, hydrodynamicParameters);
+        const auto dammedHydrodynamicReport = advanceStratifiedDaytimeCouplingStep(
+            landslideVolume, catalog, &landslideFlow.target, hydrodynamicParameters);
+        if (!controlHydrodynamicReport.stepAccepted || !dammedHydrodynamicReport.stepAccepted) {
             return false;
         }
     }
@@ -171,7 +171,7 @@ bool verifyNaturalArchSubArchLandslideAndCollapseBedSync() {
         std::abs(quakeReport.collapsedDebrisRecords[0U].launchVelocityUpMetersPerSecond -
                  (2.0 * coseismicBallisticImpulseDurationSeconds)) < 1.0e-9;
 
-    if (!(std::abs(syncedIntactArchBedMeters - initialArchBedMeters) < 1.0e-9 && staticCheckReport.stepAccepted &&
+    if (!(std::abs(synchronizedIntactArchBedMeters - initialArchBedMeters) < 1.0e-9 && staticCheckReport.stepAccepted &&
           staticArchSpanCount == 2U && slideReport.stepAccepted && slideReport.maximumRelativeMassError < 1.0e-11 &&
           slideReport.landslideDetachedColumnCount >= 12U && slideArchSpanCount == 3U &&
           std::abs(slideArchRoofBottomMeters - 10.0) < 1.0e-6 && std::abs(slideArchRoofTopMeters - 12.0) < 1.0e-6 &&
@@ -182,7 +182,7 @@ bool verifyNaturalArchSubArchLandslideAndCollapseBedSync() {
         std::printf(
             "archSubArch FAIL: intactBed=%.2f->%.2f staticSpans=%zu slideSpans=%zu roof=[%.2f..%.2f] slideBed=%.2f "
             "up=%.3f/%.3f down=%.3f/%.3f quakeCol=%llu quakeBed=%.2f dirOk=%d\n",
-            initialArchBedMeters, syncedIntactArchBedMeters, staticArchSpanCount, slideArchSpanCount,
+            initialArchBedMeters, synchronizedIntactArchBedMeters, staticArchSpanCount, slideArchSpanCount,
             slideArchRoofBottomMeters, slideArchRoofTopMeters, slideSubArchBedMeters, dammedUpstreamDepth,
             controlUpstreamDepth, dammedDownstreamDepth, controlDownstreamDepth,
             static_cast<unsigned long long>(quakeReport.coseismicCollapsedSpanCount), collapsedArchBedMeters,
@@ -240,7 +240,8 @@ bool verifyTraceFilmDrainAndInvalidFluidRowRollback() {
 } // namespace
 
 bool checkMultiSpanArchAndDirectionalSeismicTests() {
-    return verifyNaturalArchSubArchLandslideAndCollapseBedSync() && verifyTraceFilmDrainAndInvalidFluidRowRollback();
+    return verifyNaturalArchSubArchLandslideAndCollapseBedSynchronization() &&
+           verifyTraceFilmDrainAndInvalidFluidRowRollback() && checkMultiFluidSliverTraceTests();
 }
 
 } // namespace derivean::engine::test

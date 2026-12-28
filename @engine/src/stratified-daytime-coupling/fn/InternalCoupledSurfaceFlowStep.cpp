@@ -82,8 +82,11 @@ bool advanceCoupledSurfaceFlowHydrodynamics(CoupledSurfaceFlowTarget& target, do
             }
         }
         if (hasAnyCellBoundaryFlux) {
+            // Subtract the SWE solver's own mass conservation residual so verifyCoupledDaytimeMassConservation
+            // genuinely enforces parameters.conservationRelativeTolerance on open-boundary substeps.
             const double openBoundaryFluidMassDelta =
-                (postMobileMass + postAccretedMass) - (preMobileMass + preAccretedMass);
+                ((postMobileMass + postAccretedMass) - (preMobileMass + preAccretedMass)) -
+                summary->ledger.massConservationResidualKilograms;
             stageFluxesInOut.surfaceFlowOpenBoundaryFluidMassKilograms += openBoundaryFluidMassDelta;
             stageFluxesInOut.surfaceFlowOpenBoundaryFluidMassByRowKilograms[flowFluidRow] += openBoundaryFluidMassDelta;
         }

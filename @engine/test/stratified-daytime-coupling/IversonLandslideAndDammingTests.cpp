@@ -152,15 +152,15 @@ bool verifyRainTriggeredLandslideAndStreamDammingCausality() {
     hydrodynamicParameters.surfaceFlowSubstepCount = 8U;
 
     for (std::uint32_t stepIndex = 0U; stepIndex < 4U; ++stepIndex) {
-        const auto dryHydro =
+        const auto dryHydrodynamicReport =
             advanceStratifiedDaytimeCouplingStep(dryVolume, catalog, &dryFlow.target, hydrodynamicParameters);
-        const auto rainHydro =
+        const auto rainHydrodynamicReport =
             advanceStratifiedDaytimeCouplingStep(rainVolume, catalog, &rainFlow.target, hydrodynamicParameters);
-        if (!dryHydro.stepAccepted || !rainHydro.stepAccepted) {
+        if (!dryHydrodynamicReport.stepAccepted || !rainHydrodynamicReport.stepAccepted) {
             return false;
         }
-        worstMassError =
-            std::max({worstMassError, dryHydro.maximumRelativeMassError, rainHydro.maximumRelativeMassError});
+        worstMassError = std::max({worstMassError, dryHydrodynamicReport.maximumRelativeMassError,
+                                   rainHydrodynamicReport.maximumRelativeMassError});
     }
 
     auto sumChannelWaterDepth = [](const simulation::surfaceFlow::SurfaceFlowState& state, std::uint32_t northStart,

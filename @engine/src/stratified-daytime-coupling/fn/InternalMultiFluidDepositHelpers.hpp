@@ -3,6 +3,8 @@
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/schema/StratifiedColumnSpan.hpp"
 #include "stratified-continuum/schema/StratifiedContinuumMaterialCatalog.hpp"
+#include "stratified-continuum/schema/StratifiedMatterVolume.hpp"
+#include "stratified-daytime-coupling/schema/CoupledDaytimeBoundaryFluxes.hpp"
 
 #include <array>
 #include <cstddef>
@@ -54,6 +56,12 @@ void mergeMultiFluidDetachedDeposits(MultiFluidDetachedDeposit& target,
 void appendTargetedColumnDeposit(std::vector<TargetedColumnDeposit>& columnDeposits, double targetFloorElevationMeters,
                                  const MultiFluidDetachedDeposit& deposit);
 
+[[nodiscard]] bool drainSpanSubThresholdTraceFluid(
+    stratifiedContinuum::StratifiedColumnSpan& span,
+    const stratifiedContinuum::StratifiedContinuumMaterialCatalog& catalog,
+    std::array<double, stratifiedContinuum::maximumCarrierFluidRows>& drainedFluidByRowPerAreaInOut,
+    std::array<double, stratifiedContinuum::maximumReactiveSoluteSpeciesCount>& drainedSolutesPerAreaInOut) noexcept;
+
 void drainIncompatibleTraceFluidBeforeInfiltration(
     stratifiedContinuum::StratifiedColumnSpan& targetSpan, std::uint32_t incomingFluidRowIndex,
     const stratifiedContinuum::StratifiedContinuumMaterialCatalog& catalog,
@@ -72,5 +80,10 @@ void canonicalizeColumnSpansWithPerRowDrain(
     const stratifiedContinuum::StratifiedContinuumMaterialCatalog& catalog, double& drainedSolidPerAreaInOut,
     std::array<double, stratifiedContinuum::maximumCarrierFluidRows>& drainedFluidByRowPerAreaInOut,
     std::array<double, stratifiedContinuum::maximumReactiveSoluteSpeciesCount>& drainedSolutesPerAreaInOut);
+
+void drainMultiFluidTraceFilmsAcrossVolume(stratifiedContinuum::StratifiedMatterVolume& volume,
+                                           const stratifiedContinuum::StratifiedContinuumMaterialCatalog& catalog,
+                                           std::uint32_t incomingRechargeFluidRowIndex, bool hasRechargeInflow,
+                                           CoupledDaytimeBoundaryFluxes& boundaryFluxesInOut) noexcept;
 
 } // namespace derivean::engine::stratifiedDaytimeCoupling::detail

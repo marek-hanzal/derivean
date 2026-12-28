@@ -122,13 +122,14 @@ void applySurfaceFlowInfiltrationAndBankImbibition(StratifiedMatterVolume& volum
                     if (flowCell.mobileDepthMeters <= defaultBankImbibitionMinimumFlowDepthMeters) {
                         return;
                     }
-                    const double waterSurface = flowCell.bedElevationMeters + flowCell.mobileDepthMeters;
-                    const double wettedHeight = std::min(span.topElevationMeters, waterSurface) -
+                    const double fluidSurfaceElevationMeters = flowCell.bedElevationMeters + flowCell.mobileDepthMeters;
+                    const double wettedHeight = std::min(span.topElevationMeters, fluidSurfaceElevationMeters) -
                                                 std::max(span.bottomElevationMeters, flowCell.bedElevationMeters);
-                    if (wettedHeight <= verticalContactToleranceMeters || waterSurface <= spanHydraulicHead) {
+                    if (wettedHeight <= verticalContactToleranceMeters ||
+                        fluidSurfaceElevationMeters <= spanHydraulicHead) {
                         return;
                     }
-                    const double gradient = (waterSurface - spanHydraulicHead) /
+                    const double gradient = (fluidSurfaceElevationMeters - spanHydraulicHead) /
                                             std::max(0.5 * volume.columnSpacingMeters, minimumCoupledCellSpacingMeters);
                     const double rawMass = conductivity * gradient * stepDeltaSeconds * wettedHeight *
                                            volume.columnSpacingMeters * flowFluidDensity;

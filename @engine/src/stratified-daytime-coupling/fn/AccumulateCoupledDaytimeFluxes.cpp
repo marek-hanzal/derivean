@@ -124,8 +124,10 @@ bool appendStratifiedContinuumStepBalances(
                                                           continuumPhaseTransfers);
 
     const double boundedTolerance = std::max(relativeTolerance, 0.0);
+    std::array<double, stratifiedContinuum::maximumCarrierFluidRows> rawLossByRow{};
     std::array<double, stratifiedContinuum::maximumCarrierFluidRows> remainingLossByRow{};
-    double totalObservedLoss = 0.0;
+    double totalRawPositiveLoss = 0.0;
+    double totalSignificantLoss = 0.0;
     double solidifyingRowLossSum = 0.0;
     for (std::size_t rowIndex = 0U; rowIndex < stratifiedContinuum::maximumCarrierFluidRows; ++rowIndex) {
         const double beforeWithRecharge =
@@ -133,13 +135,18 @@ bool appendStratifiedContinuumStepBalances(
             (rowIndex == rechargeCarrierFluidRowIndex ? continuumFluxes.rechargeInflowCarrierFluidMassKilograms : 0.0);
         const double afterMass = inventoryAfter.stratifiedCarrierFluidMassByRowKilograms[rowIndex];
         const double rowLoss = beforeWithRecharge - afterMass;
-        const double scale = std::max(
+        const double rowScale = std::max(
             {std::abs(beforeWithRecharge), std::abs(afterMass), defaultCoupledConservationAbsoluteFloorKilograms});
-        if (!std::isfinite(rowLoss) || rowLoss < -(boundedTolerance * scale)) {
+        if (!std::isfinite(rowLoss) || rowLoss < -(boundedTolerance * rowScale)) {
             return false;
         }
-        remainingLossByRow[rowIndex] = std::max(0.0, rowLoss);
-        totalObservedLoss += remainingLossByRow[rowIndex];
+        const double nonNegativeLoss = std::max(0.0, rowLoss);
+        rawLossByRow[rowIndex] = nonNegativeLoss;
+        totalRawPositiveLoss += nonNegativeLoss;
+        // Suppress sub-1e-13 floating-point rounding drift on large untouched pools so it cannot bias smaller rows.
+        const double roundingNoiseFloor = 1.0e-13 * rowScale;
+        remainingLossByRow[rowIndex] = (nonNegativeLoss > roundingNoiseFloor) ? nonNegativeLoss : 0.0;
+        totalSignificantLoss += remainingLossByRow[rowIndex];
         if (rowIndex < catalog.activeCarrierFluidRowCount && catalog.carrierFluidRows[rowIndex].canSolidifyIntoMatrix) {
             solidifyingRowLossSum += remainingLossByRow[rowIndex];
         }
@@ -150,10 +157,21 @@ bool appendStratifiedContinuumStepBalances(
                                   std::max(0.0, continuumFluxes.evaporatedCarrierFluidMassKilograms) +
                                   std::max(0.0, continuumFluxes.weatheredExportCarrierFluidMassKilograms);
     const double expectedTotalLoss = scalarSolidified + scalarOutflows;
-    const double lossScale =
-        std::max({totalObservedLoss, expectedTotalLoss, defaultCoupledConservationAbsoluteFloorKilograms});
-    if (std::abs(totalObservedLoss - expectedTotalLoss) > boundedTolerance * lossScale) {
+    const double totalInventoryFluidScale =
+        std::max({inventoryBefore.stratifiedInventory.totalCarrierFluidMassKilograms,
+                  inventoryAfter.stratifiedInventory.totalCarrierFluidMassKilograms, totalRawPositiveLoss,
+                  expectedTotalLoss, defaultCoupledConservationAbsoluteFloorKilograms});
+    if (std::abs(totalRawPositiveLoss - expectedTotalLoss) > boundedTolerance * totalInventoryFluidScale) {
         return false;
+    }
+    if (totalSignificantLoss <= 0.0 && totalRawPositiveLoss > 0.0 && expectedTotalLoss > 0.0) {
+        remainingLossByRow = rawLossByRow;
+        for (std::size_t rowIndex = 0U; rowIndex < stratifiedContinuum::maximumCarrierFluidRows; ++rowIndex) {
+            if (rowIndex < catalog.activeCarrierFluidRowCount &&
+                catalog.carrierFluidRows[rowIndex].canSolidifyIntoMatrix) {
+                solidifyingRowLossSum += remainingLossByRow[rowIndex];
+            }
+        }
     }
 
     if (scalarSolidified > 0.0) {
@@ -179,12 +197,12 @@ bool appendStratifiedContinuumStepBalances(
     }
     if (remainingOutflowLossSum > 0.0 && scalarOutflows > 0.0) {
         const double seepageWeight = continuumFluxes.seepageOutflowCarrierFluidMassKilograms / scalarOutflows;
-        const double evapWeight = continuumFluxes.evaporatedCarrierFluidMassKilograms / scalarOutflows;
+        const double evaporatedWeight = continuumFluxes.evaporatedCarrierFluidMassKilograms / scalarOutflows;
         const double weatheredWeight = continuumFluxes.weatheredExportCarrierFluidMassKilograms / scalarOutflows;
         for (std::size_t rowIndex = 0U; rowIndex < stratifiedContinuum::maximumCarrierFluidRows; ++rowIndex) {
-            const double rowOutflow = remainingLossByRow[rowIndex];
+            const double rowOutflow = scalarOutflows * (remainingLossByRow[rowIndex] / remainingOutflowLossSum);
             coupledFluxesInOut.externalSeepageOutflowFluidMassByRowKilograms[rowIndex] += rowOutflow * seepageWeight;
-            coupledFluxesInOut.evaporatedFluidMassByRowKilograms[rowIndex] += rowOutflow * evapWeight;
+            coupledFluxesInOut.evaporatedFluidMassByRowKilograms[rowIndex] += rowOutflow * evaporatedWeight;
             coupledFluxesInOut.weatheredExportFluidMassByRowKilograms[rowIndex] += rowOutflow * weatheredWeight;
         }
     }

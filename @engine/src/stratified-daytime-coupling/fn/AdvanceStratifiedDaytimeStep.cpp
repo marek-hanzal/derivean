@@ -6,6 +6,7 @@
 #include "stratified-daytime-coupling/fn/CoupledSurfaceFlowHelpers.hpp"
 #include "stratified-daytime-coupling/fn/ImpactorSpanExcavation.hpp"
 #include "stratified-daytime-coupling/fn/InternalCoupledSurfaceFlowStep.hpp"
+#include "stratified-daytime-coupling/fn/InternalMultiFluidDepositHelpers.hpp"
 #include "stratified-daytime-coupling/fn/PorePressureSlopeInstability.hpp"
 #include "stratified-daytime-coupling/fn/PorousSurfaceFlowCoupling.hpp"
 #include "stratified-daytime-coupling/fn/StratifiedDirtyRegionTracker.hpp"
@@ -104,6 +105,15 @@ StratifiedDaytimeStepReport advanceStratifiedDaytimeCouplingStep(StratifiedMatte
             continuumParameters.topSurfaceRechargeFluxMetersPerSecond = 0.0;
             continuumParameters.enableLateralSeepageOutflow = false;
         }
+        CoupledDaytimeBoundaryFluxes continuumBoundaryFluxes{};
+        CoupledDaytimePhaseTransfers continuumPhaseTransfers{};
+        if (continuumParameters.enablePercolationAndImbibition) {
+            detail::drainMultiFluidTraceFilmsAcrossVolume(
+                candidateVolume, catalog, continuumParameters.topSurfaceRechargeCarrierFluidRowIndex,
+                continuumParameters.topSurfaceRechargeFluxMetersPerSecond > 0.0, continuumBoundaryFluxes);
+        }
+        const CoupledDaytimeMassInventory preContinuumInventory =
+            computeCoupledDaytimeMassInventory(candidateVolume, candidateFlowPointer);
         const StratifiedEvolutionStepReport continuumReport =
             advanceStratifiedContinuumStep(candidateVolume, catalog, continuumParameters);
         if (candidateFlowPointer != nullptr) {
@@ -111,10 +121,8 @@ StratifiedDaytimeStepReport advanceStratifiedDaytimeCouplingStep(StratifiedMatte
         }
         const CoupledDaytimeMassInventory postContinuumInventory =
             computeCoupledDaytimeMassInventory(candidateVolume, candidateFlowPointer);
-        CoupledDaytimeBoundaryFluxes continuumBoundaryFluxes{};
-        CoupledDaytimePhaseTransfers continuumPhaseTransfers{};
         const bool continuumRowBalancesValid = appendStratifiedContinuumStepBalances(
-            stageInventoryBefore, postContinuumInventory, catalog,
+            preContinuumInventory, postContinuumInventory, catalog,
             continuumParameters.topSurfaceRechargeCarrierFluidRowIndex, continuumReport.stepBoundaryFluxes,
             continuumReport.stepInternalPhaseTransfers, parameters.conservationRelativeTolerance,
             continuumBoundaryFluxes, continuumPhaseTransfers);

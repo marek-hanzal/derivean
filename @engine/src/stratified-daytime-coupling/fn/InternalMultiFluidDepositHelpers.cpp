@@ -1,5 +1,9 @@
 #include "stratified-daytime-coupling/fn/InternalMultiFluidDepositHelpers.hpp"
 
+#include "matter/fn/MaterialTotals.hpp"
+#include "stratified-continuum/fn/EvaluatePoreContinuumLaws.hpp"
+#include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -122,6 +126,75 @@ void appendTargetedColumnDeposit(std::vector<TargetedColumnDeposit>& columnDepos
         .targetFloorElevationMeters = targetFloorElevationMeters,
         .deposit = deposit,
     });
+}
+
+bool drainSpanSubThresholdTraceFluid(
+    StratifiedColumnSpan& span, const StratifiedContinuumMaterialCatalog& catalog,
+    std::array<double, maximumCarrierFluidRows>& drainedFluidByRowPerAreaInOut,
+    std::array<double, maximumReactiveSoluteSpeciesCount>& drainedSolutesPerAreaInOut) noexcept {
+    const std::uint32_t rowIndex = clampCarrierFluidRowIndex(span.poreFluid.carrierFluidPropertyRowIndex);
+    const auto& fluidRow = resolveCarrierFluidRow(catalog, rowIndex);
+    const double fluidDepthMeters = std::max(0.0, span.poreFluid.carrierFluidMassKilogramsPerSquareMeter) /
+                                    std::max(fluidRow.fluidDensityKilogramsPerCubicMeter, 1.0);
+    if (fluidDepthMeters > minimumFluidVolumeDepthMeters) {
+        return false;
+    }
+    bool drainedAny = false;
+    if (span.poreFluid.carrierFluidMassKilogramsPerSquareMeter > 0.0) {
+        drainedFluidByRowPerAreaInOut[rowIndex] += span.poreFluid.carrierFluidMassKilogramsPerSquareMeter;
+        span.poreFluid.carrierFluidMassKilogramsPerSquareMeter = 0.0;
+        drainedAny = true;
+    }
+    for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
+        if (span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] > 0.0) {
+            drainedSolutesPerAreaInOut[speciesIndex] +=
+                span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex];
+            span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] = 0.0;
+            drainedAny = true;
+        }
+    }
+    return drainedAny;
+}
+
+void drainMultiFluidTraceFilmsAcrossVolume(StratifiedMatterVolume& volume,
+                                           const StratifiedContinuumMaterialCatalog& catalog,
+                                           std::uint32_t incomingRechargeFluidRowIndex, bool hasRechargeInflow,
+                                           CoupledDaytimeBoundaryFluxes& boundaryFluxesInOut) noexcept {
+    std::uint32_t fluidRowMask =
+        hasRechargeInflow ? (1U << clampCarrierFluidRowIndex(incomingRechargeFluidRowIndex)) : 0U;
+    for (const auto& span : volume.spans) {
+        fluidRowMask |= (1U << clampCarrierFluidRowIndex(span.poreFluid.carrierFluidPropertyRowIndex));
+    }
+    if ((fluidRowMask & (fluidRowMask - 1U)) == 0U) {
+        return;
+    }
+
+    const double cellAreaSquareMeters = volume.columnSpacingMeters * volume.columnSpacingMeters;
+    std::array<world::CompensatedSum, maximumCarrierFluidRows> drainedFluidByRowSums{};
+    std::array<world::CompensatedSum, maximumReactiveSoluteSpeciesCount> drainedSoluteSums{};
+    for (auto& span : volume.spans) {
+        std::array<double, maximumCarrierFluidRows> localDrainedFluid{};
+        std::array<double, maximumReactiveSoluteSpeciesCount> localDrainedSolutes{};
+        if (drainSpanSubThresholdTraceFluid(span, catalog, localDrainedFluid, localDrainedSolutes)) {
+            synchronizeSpanDerivedState(span, catalog);
+            for (std::size_t rowIndex = 0U; rowIndex < maximumCarrierFluidRows; ++rowIndex) {
+                world::accumulate(drainedFluidByRowSums[rowIndex], localDrainedFluid[rowIndex] * cellAreaSquareMeters);
+            }
+            for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
+                world::accumulate(drainedSoluteSums[speciesIndex],
+                                  localDrainedSolutes[speciesIndex] * cellAreaSquareMeters);
+            }
+        }
+    }
+    for (std::size_t rowIndex = 0U; rowIndex < maximumCarrierFluidRows; ++rowIndex) {
+        const double drainedKilograms = world::combined(drainedFluidByRowSums[rowIndex]);
+        boundaryFluxesInOut.externalSeepageOutflowFluidMassKilograms += drainedKilograms;
+        boundaryFluxesInOut.externalSeepageOutflowFluidMassByRowKilograms[rowIndex] += drainedKilograms;
+    }
+    for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
+        boundaryFluxesInOut.externalSeepageOutflowSoluteMassKilograms[speciesIndex] +=
+            world::combined(drainedSoluteSums[speciesIndex]);
+    }
 }
 
 } // namespace derivean::engine::stratifiedDaytimeCoupling::detail

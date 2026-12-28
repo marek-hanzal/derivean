@@ -28,17 +28,8 @@ void drainIncompatibleTraceFluidBeforeInfiltration(
     if (existingDepthMeters > minimumFluidVolumeDepthMeters) {
         return;
     }
-    if (targetSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter > 0.0) {
-        drainedFluidByRowPerAreaInOut[existingRowIndex] += targetSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter;
-        targetSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter = 0.0;
-    }
-    for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-        if (targetSpan.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] > 0.0) {
-            drainedSolutesPerAreaInOut[speciesIndex] +=
-                targetSpan.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex];
-            targetSpan.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] = 0.0;
-        }
-    }
+    (void)drainSpanSubThresholdTraceFluid(targetSpan, catalog, drainedFluidByRowPerAreaInOut,
+                                          drainedSolutesPerAreaInOut);
     targetSpan.poreFluid.carrierFluidPropertyRowIndex = targetRowIndex;
 }
 
@@ -78,9 +69,15 @@ void depositMultiFluidTalusAtInsertionIndex(
     const double availableGapMeters = std::isfinite(ceilingCapElevationMeters)
                                           ? std::max(0.0, ceilingCapElevationMeters - floorMeters)
                                           : std::numeric_limits<double>::infinity();
+    const double idealTalusThicknessMeters =
+        std::max(deposit.solidVolumeDepthMeters / (1.0 - defaultTalusPorosityFraction), minimumSpanThicknessMeters);
+    const double placedThicknessMeters = std::min(idealTalusThicknessMeters, availableGapMeters);
     const bool mergesIntoPreviousSpan =
-        boundedIndex > 0U && (stratifiedContinuum::detail::isUnconsolidatedTalusSpan(columnSpans[boundedIndex - 1U]) ||
-                              availableGapMeters <= minimumSpanThicknessMeters);
+        boundedIndex > 0U &&
+        (stratifiedContinuum::detail::isUnconsolidatedTalusSpan(columnSpans[boundedIndex - 1U]) ||
+         availableGapMeters <= minimumSpanThicknessMeters || placedThicknessMeters < sliverMergeThicknessMeters ||
+         (columnSpans[boundedIndex - 1U].topElevationMeters - columnSpans[boundedIndex - 1U].bottomElevationMeters) <
+             sliverMergeThicknessMeters);
 
     std::uint32_t chosenFluidRow = dominantIncomingRow;
     if (mergesIntoPreviousSpan) {
@@ -90,7 +87,10 @@ void depositMultiFluidTalusAtInsertionIndex(
         const auto& existingRow = resolveCarrierFluidRow(catalog, existingRowIndex);
         const double existingDepth = std::max(0.0, existingSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter) /
                                      std::max(existingRow.fluidDensityKilogramsPerCubicMeter, 1.0);
-        if (existingDepth > minimumFluidVolumeDepthMeters || !(largestIncomingFluid > 0.0)) {
+        const auto& incomingDominantRow = resolveCarrierFluidRow(catalog, dominantIncomingRow);
+        const double incomingDominantDepth =
+            std::max(0.0, largestIncomingFluid) / std::max(incomingDominantRow.fluidDensityKilogramsPerCubicMeter, 1.0);
+        if (existingDepth > minimumFluidVolumeDepthMeters || incomingDominantDepth <= minimumFluidVolumeDepthMeters) {
             chosenFluidRow = existingRowIndex;
         } else {
             drainIncompatibleTraceFluidBeforeInfiltration(existingSpan, chosenFluidRow, catalog,
@@ -132,6 +132,19 @@ void canonicalizeColumnSpansWithPerRowDrain(
     std::vector<StratifiedColumnSpan>& columnSpans, const StratifiedContinuumMaterialCatalog& catalog,
     double& drainedSolidPerAreaInOut, std::array<double, maximumCarrierFluidRows>& drainedFluidByRowPerAreaInOut,
     std::array<double, maximumReactiveSoluteSpeciesCount>& drainedSolutesPerAreaInOut) {
+    std::uint32_t fluidRowMask = 0U;
+    for (const auto& span : columnSpans) {
+        fluidRowMask |= (1U << clampCarrierFluidRowIndex(span.poreFluid.carrierFluidPropertyRowIndex));
+    }
+    if ((fluidRowMask & (fluidRowMask - 1U)) != 0U) {
+        for (auto& span : columnSpans) {
+            if (drainSpanSubThresholdTraceFluid(span, catalog, drainedFluidByRowPerAreaInOut,
+                                                drainedSolutesPerAreaInOut)) {
+                synchronizeSpanDerivedState(span, catalog);
+            }
+        }
+    }
+
     std::array<double, maximumCarrierFluidRows> fluidBeforeByRow{};
     for (const auto& span : columnSpans) {
         fluidBeforeByRow[clampCarrierFluidRowIndex(span.poreFluid.carrierFluidPropertyRowIndex)] +=
@@ -140,17 +153,28 @@ void canonicalizeColumnSpansWithPerRowDrain(
     double canonicalDrainedFluid = 0.0;
     canonicalizeColumnSpans(columnSpans, catalog, drainedSolidPerAreaInOut, canonicalDrainedFluid,
                             drainedSolutesPerAreaInOut);
-    if (!(canonicalDrainedFluid > 0.0)) {
-        return;
-    }
+
     std::array<double, maximumCarrierFluidRows> fluidAfterByRow{};
     for (const auto& span : columnSpans) {
         fluidAfterByRow[clampCarrierFluidRowIndex(span.poreFluid.carrierFluidPropertyRowIndex)] +=
             std::max(0.0, span.poreFluid.carrierFluidMassKilogramsPerSquareMeter);
     }
+    bool hasAnyUnexpectedRowGain = false;
+    std::array<double, maximumCarrierFluidRows> positiveRowLosses{};
+    double totalPositiveRowLoss = 0.0;
     for (std::size_t rowIndex = 0U; rowIndex < maximumCarrierFluidRows; ++rowIndex) {
-        drainedFluidByRowPerAreaInOut[rowIndex] +=
-            std::max(0.0, fluidBeforeByRow[rowIndex] - fluidAfterByRow[rowIndex]);
+        const double rowDelta = fluidBeforeByRow[rowIndex] - fluidAfterByRow[rowIndex];
+        if (rowDelta < -1.0e-18) {
+            hasAnyUnexpectedRowGain = true;
+        } else if (rowDelta > 0.0) {
+            positiveRowLosses[rowIndex] = rowDelta;
+            totalPositiveRowLoss += rowDelta;
+        }
+    }
+    if (!hasAnyUnexpectedRowGain && totalPositiveRowLoss > 0.0) {
+        for (std::size_t rowIndex = 0U; rowIndex < maximumCarrierFluidRows; ++rowIndex) {
+            drainedFluidByRowPerAreaInOut[rowIndex] += positiveRowLosses[rowIndex];
+        }
     }
 }
 

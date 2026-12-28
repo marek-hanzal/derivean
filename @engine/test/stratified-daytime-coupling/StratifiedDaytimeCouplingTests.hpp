@@ -8,6 +8,7 @@ namespace derivean::engine::test {
 [[nodiscard]] bool checkImpactorExcavationTests();
 [[nodiscard]] bool checkDirtyRegionBudgetAndDeterminismTests();
 [[nodiscard]] bool checkMultiFluidAndBoundaryContractTests();
+[[nodiscard]] bool checkMultiFluidSliverTraceTests();
 [[nodiscard]] bool checkMultiSpanArchAndDirectionalSeismicTests();
 [[nodiscard]] bool checkStratifiedDaytimeCoupling();
 
