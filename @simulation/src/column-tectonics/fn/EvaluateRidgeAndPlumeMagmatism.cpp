@@ -223,10 +223,8 @@ void evaluateCellRidgeAndDecompressionMagmatism(const planetColumns::PlanetColum
     // 25 km seafloor build realistic ~30-35 km oceanic plateaus without stacking 25 km basalt under 24 km cratons.
     const double maximumPlumeBasaltCeilingMeters =
         std::max(0.0, maximumDecompressionMeltExcessThicknessMeters - felsicThickness);
-    const double decompressionTargetBasaltMeters =
-        decompressionExcessMeters > 0.0
-            ? std::min(maximumPlumeBasaltCeilingMeters, baselineRidgeBasaltMeters + decompressionExcessMeters)
-            : 0.0;
+    const double plumeEmplacementTargetBasaltMeters =
+        std::min(maximumPlumeBasaltCeilingMeters, baselineRidgeBasaltMeters + decompressionExcessMeters);
     // Protect equilibrium Archean oceanic crust (up to ambientRidgeTargetMeters) on positively buoyant ridges,
     // transform faults, and sub-eclogitic seafloor from self-recycling on the same substep, while smoothly releasing
     // protection across the Moho garnet-granulite/eclogite pressure ramp [0.90, 1.80] GPa on damaged negatively buoyant
@@ -247,8 +245,10 @@ void evaluateCellRidgeAndDecompressionMagmatism(const planetColumns::PlanetColum
     const double activeSubductionWeight = slabLoadCoupling * boundaryDamageWeight * mohoEclogiteWeight;
     const double equilibriumOceanProtectionMeters =
         (parameters.ridgeRateFactor > 0.0) ? ((1.0 - activeSubductionWeight) * ambientRidgeTargetMeters) : 0.0;
+    const double baseRecyclingThresholdMeters = std::max(effectiveThreshold, equilibriumOceanProtectionMeters);
     const double effectiveRecyclingThreshold =
-        std::max({effectiveThreshold, equilibriumOceanProtectionMeters, decompressionTargetBasaltMeters});
+        std::max(baseRecyclingThresholdMeters,
+                 std::min(maximumPlumeBasaltCeilingMeters, baseRecyclingThresholdMeters + decompressionExcessMeters));
     const bool needsBasaltSubduction =
         (parameters.subductionRateFactor > 0.0) && (basaltThickness > effectiveRecyclingThreshold);
 
@@ -269,7 +269,7 @@ void evaluateCellRidgeAndDecompressionMagmatism(const planetColumns::PlanetColum
         const double missingDecompressionBasalt =
             decompressionExcessMeters > 0.0
                 ? std::min(decompressionExcessMeters,
-                           std::max(0.0, decompressionTargetBasaltMeters - postRidgeBasaltThickness))
+                           std::max(0.0, plumeEmplacementTargetBasaltMeters - postRidgeBasaltThickness))
                 : 0.0;
         if (missingDecompressionBasalt > 0.0 && solidFraction > 0.10) {
             const double remainingMantleMass = std::max(0.0, mantleMass + delta.mantleMassDeltaKilograms);

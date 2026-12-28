@@ -1,11 +1,12 @@
 // Cohesive Pass-1 MUSCL tectonic edge flux, one-sided edge subduction sink, and Pass-2 lower-crustal Poiseuille flux
-// assembly sharing one edge geometry pass for exact pairwise conservation (299 lines).
+// assembly sharing one edge geometry pass for exact pairwise conservation (303 lines).
 #include "column-tectonics/fn/CrustalAdvectionStages.hpp"
 
 #include "column-tectonics/fn/EvaluateEdgeSubductionSink.hpp"
 #include "column-tectonics/fn/MusclCrustalReconstruction.hpp"
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnHydration.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -126,6 +127,8 @@ CrustalAdvectionSubstepFlags computeCrustalAdvectionFluxesSubstep(
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t edgeCount = columns.edgeCount();
+    const double planetaryHydrationFraction =
+        planetColumns::computePlanetaryMeanSurfaceHydrationFraction(columns, workQueue);
 
     // Fused Cell Pass 1: Green-Gauss MUSCL gradients packed into contiguous scalar and gradient records plus
     // Bird lower-crustal spreading column metrics with inline >1 km felsic pre-filter.
@@ -148,7 +151,8 @@ CrustalAdvectionSubstepFlags computeCrustalAdvectionFluxesSubstep(
                 }
                 if (packedScalarsPointer[columnIndex].felsicThicknessMeters > 1000.0) {
                     const auto spreadingProperties = computeColumnLowerCrustSpreadingProperties(
-                        columns, columnIndex, gravity, felsicBuoyancyDensity, felsicPotentialFactor, elapsedSeconds);
+                        columns, columnIndex, gravity, felsicBuoyancyDensity, felsicPotentialFactor, elapsedSeconds,
+                        planetaryHydrationFraction);
                     workspace.cellDenudationExcessMeters[columnIndex] = spreadingProperties.denudationExcessMeters;
                     workspace.cellDenudationDiffusivitySquareMetersPerSecond[columnIndex] =
                         spreadingProperties.denudationDiffusivitySquareMetersPerSecond;

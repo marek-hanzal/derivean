@@ -215,11 +215,11 @@ struct MantlePhaseProperties {
                                                      computeCrustPhaseProperties(felsicMassFraction, ironMassFraction));
 }
 
-// Post-magma-ocean rheological lock-up upper-mantle potential temperature [K] where 3 GPa peridotite drops through
+// Solidification rheological lock-up upper-mantle potential temperature [K] where 3 GPa peridotite drops through
 // the Costa et al. (2009) crystal percolation transition (phi_c - 0.5 * transitionWidth = 0.36, ~1,888 K on Earth),
 // anchoring post-quench core CMB superheat (Labrosse 2015; Nimmo 2015) and primordial mafic crust equilibrium
 // (Herzberg, Condie & Korenaga 2010; Korenaga 2008).
-[[nodiscard]] inline double computePostMagmaOceanMantleLockupTemperatureKelvin() noexcept {
+[[nodiscard]] inline double computeMantleRheologicalLockupTemperatureKelvin() noexcept {
     const auto& properties = upperMantlePhaseProperties();
     const double lockupLiquidFraction = std::clamp(thermodynamics::forsteriteEquationOfState.meltPercolationThreshold -
                                                        0.5 * rheology::defaultRheologicalTransitionWidth,

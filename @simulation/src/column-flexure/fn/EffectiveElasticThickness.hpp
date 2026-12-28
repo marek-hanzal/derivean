@@ -87,7 +87,8 @@ namespace derivean::simulation::columnFlexure {
 
     const double totalCrustThickness = lithosphereGeometry.totalCrustThicknessMeters;
 
-    const auto brittleSupport = planetColumns::computeContinentalBrittleSupport(columns, columnIndex, elapsedSeconds);
+    const auto brittleSupport =
+        planetColumns::computeContinentalBrittleSupport(columns, columnIndex, elapsedSeconds, surfaceHydrationFraction);
     const double crustElasticMeters = solidFraction * brittleSupport.brittleCrustThicknessMeters;
 
     const double crustalThermalResistance =

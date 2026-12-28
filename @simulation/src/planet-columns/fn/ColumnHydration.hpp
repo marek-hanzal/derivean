@@ -2,9 +2,12 @@
 
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 
 namespace derivean::simulation::planetColumns {
 
@@ -71,6 +74,46 @@ namespace derivean::simulation::planetColumns {
     }
 
     return waterInventoryFactor * coldLiquidWaterFactor * subcriticalLiquidWaterFactor;
+}
+
+// Evaluates solid-angle-weighted global planetary surface-hydration fraction in [0, 1] in one deterministic O(N) pass
+// (1T == NT bitwise identical) so batch callers avoid per-column water scans while remaining consistent with plate
+// driving forces and spherical flexure.
+[[nodiscard]] inline double computePlanetaryMeanSurfaceHydrationFraction(const PlanetColumns& columns,
+                                                                         core::WorkQueue* workQueue = nullptr) {
+    if (!columns.parameters.enableAtmosphere || !columns.grid || columns.columnCount() == 0U) {
+        return 1.0;
+    }
+    const auto& grid = *columns.grid;
+    const std::uint32_t cellCount = columns.columnCount();
+    const std::size_t cellChunkSize = chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t cellChunkCount = computeDeterministicChunkCount(cellCount, cellChunkSize);
+    DeterministicChunkBuffer<double> chunkSolidAngle(cellChunkCount, 0.0);
+    DeterministicChunkBuffer<double> chunkSurfaceWeighted(cellChunkCount, 0.0);
+    DeterministicChunkBuffer<double> chunkWaterMass(cellChunkCount, 0.0);
+    dispatchDeterministicChunks(
+        cellCount, cellChunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            world::CompensatedSum localSolidAngle{};
+            world::CompensatedSum localSurfaceWeighted{};
+            world::CompensatedSum localWaterMass{};
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                const double solidAngle = grid.cellSolidAnglesSteradians[cellIndex];
+                world::accumulate(localSolidAngle, solidAngle);
+                world::accumulate(localSurfaceWeighted, solidAngle * columns.surfaceTemperatureKelvin[cellIndex]);
+                world::accumulate(localWaterMass, std::max(0.0, columns.waterMassKilograms[cellIndex]));
+            }
+            chunkSolidAngle[chunkIndex] = world::combined(localSolidAngle);
+            chunkSurfaceWeighted[chunkIndex] = world::combined(localSurfaceWeighted);
+            chunkWaterMass[chunkIndex] = world::combined(localWaterMass);
+        });
+    const double totalSolidAngle = sumDeterministicChunkTotals(chunkSolidAngle.span());
+    const double meanSurfaceTemperatureKelvin =
+        totalSolidAngle > 0.0 ? (sumDeterministicChunkTotals(chunkSurfaceWeighted.span()) / totalSolidAngle)
+                              : columns.surfaceTemperatureKelvin[0U];
+    const double totalSpatialWaterMassKilograms = sumDeterministicChunkTotals(chunkWaterMass.span());
+    return computePlanetarySurfaceHydrationFraction(columns, meanSurfaceTemperatureKelvin,
+                                                    totalSpatialWaterMassKilograms);
 }
 
 } // namespace derivean::simulation::planetColumns

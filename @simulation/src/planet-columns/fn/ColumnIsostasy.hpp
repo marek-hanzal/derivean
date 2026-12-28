@@ -71,27 +71,28 @@ struct ContinentalBrittleSupport {
 [[nodiscard]] ContinentalBrittleSupport computeContinentalBrittleSupportForThickness(
     const PlanetColumns& columns, std::uint32_t columnIndex, double felsicThickness,
     double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds,
-    double planetaryHydrationFraction = 1.0) noexcept;
+    double planetaryHydrationFraction = -1.0) noexcept;
 
 [[nodiscard]] ContinentalBrittleSupport computeContinentalBrittleSupport(
     const PlanetColumns& columns, std::uint32_t columnIndex,
     double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds,
-    double planetaryHydrationFraction = 1.0) noexcept;
+    double planetaryHydrationFraction = -1.0) noexcept;
 
 // Total integrated continental lithospheric normal-faulting support force F_lith [N/m] combining the upper-crust
-// quartz brittle lid (623 K BDT; Molnar & Lyon-Caen 1988) with the sub-Moho olivine lid capped by the 300 MPa Peierls
-// plasticity limit (Kohlstedt, Evans & Mackwell 1995; Burov & Diament 1995; Hirth & Kohlstedt 1996): depleted cratonic
-// harzburgite keels (>= 60 km) and dry planets sustain the 973 K dry olivine transition, whereas hydrated non-cratonic
-// continental margins transition smoothly to the 773 K wet olivine transition so passive margins can stretch.
+// quartz brittle lid (623 K dry / 573 K wet BDT; Molnar & Lyon-Caen 1988) with the sub-Moho olivine lid capped by the
+// 300 MPa Peierls plasticity limit (Kohlstedt, Evans & Mackwell 1995; Burov & Diament 1995; Hirth & Kohlstedt 1996):
+// depleted cratonic harzburgite keels (>= 60 km) and dry planets sustain the 973 K dry olivine transition, whereas
+// hydrated non-cratonic continental margins transition smoothly to the 773 K wet olivine transition. Passing the
+// sentinel planetaryHydrationFraction < 0 resolves hydration via computePlanetarySurfaceHydrationFraction.
 [[nodiscard]] double computeContinentalLithosphereSupportForThicknesses(
     const PlanetColumns& columns, std::uint32_t columnIndex, double basaltThickness, double felsicThickness,
     double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds,
-    double planetaryHydrationFraction = 1.0) noexcept;
+    double planetaryHydrationFraction = -1.0) noexcept;
 
 [[nodiscard]] double computeContinentalLithosphereSupportNewtonsPerMeter(
     const PlanetColumns& columns, std::uint32_t columnIndex,
     double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds,
-    double planetaryHydrationFraction = 1.0) noexcept;
+    double planetaryHydrationFraction = -1.0) noexcept;
 
 // Exact conservative depth-integrated lithospheric Gravitational Potential Energy U_GPE [N/m] integrated across the
 // load-bearing lithospheric column [0, H_L] relative to compensation depth Z_c (Turcotte & Schubert 2014 Ch. 6 Eq.
@@ -108,12 +109,12 @@ struct ColumnLithosphericGpeComponents {
 [[nodiscard]] ColumnLithosphericGpeComponents computeColumnLithosphericGpeComponents(
     const PlanetColumns& columns, std::uint32_t columnIndex, double referenceMantleTemperatureKelvin,
     double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds,
-    double planetaryHydrationFraction = 1.0) noexcept;
+    double planetaryHydrationFraction = -1.0) noexcept;
 
 [[nodiscard]] double computeColumnLithosphericGpeNewtonsPerMeter(
     const PlanetColumns& columns, std::uint32_t columnIndex, double referenceMantleTemperatureKelvin,
     double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds,
-    double planetaryHydrationFraction = 1.0) noexcept;
+    double planetaryHydrationFraction = -1.0) noexcept;
 
 // Consistent crustal thickness stiffness H_b * (dU_GPE/dH_b) + H_f * (dU_GPE/dH_f) [N/m] for Kaus, Muhlhaus & May
 // (2010, PEPI) implicit free-surface/GPE stabilization of the thin-viscous-sheet velocity solve.

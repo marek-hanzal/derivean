@@ -1,4 +1,4 @@
-// Cohesive submerged river-mouth clinoform shelf progradation and terminal-basin conservative overflow routing (273
+// Cohesive submerged river-mouth clinoform shelf progradation and terminal-basin conservative overflow routing (274
 // lines; Swenson et al. 2005; Steckler et al. 1999; Patruno et al. 2015).
 #pragma once
 
@@ -257,8 +257,9 @@ inline void depositCappedSedimentAtSinkOrRiverMouth(
         }
     }
 
-    // 2. Deposit river-mouth delta topset strictly up to min(donorPostIncision, mouthSeaLevel), then route any excess
-    //    suspended load offshore down the submerged bathymetric gradient.
+    // 2. Deposit river-mouth delta topset strictly up to mouthCeiling = min(donorCeiling, max(elevation, mouthSeaLevel
+    //    - waveBaseDepthMeters)), then route any excess suspended load offshore down the submerged bathymetric
+    //    gradient.
     const double mouthScale = computeReceiverElevationCappedDepositionScale(
         columns, workspace, cellIndex, cellArea, incoming.basaltKilograms, incoming.felsicKilograms, mouthCeiling,
         incoming.coarseKilograms, incoming.fineKilograms, incoming.carbonateKilograms);

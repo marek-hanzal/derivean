@@ -73,8 +73,8 @@ inline constexpr double plateBoundaryPhaseFieldWidthMeters = planetColumns::plat
 // long-wavelength subaerial continental base-level denudation above the Christensen & Mooney (1995, Table 3)
 // continental platform base (28.0 km extended/rifted passive-margin crust transitioning smoothly with depleted
 // sub-Moho cratonic keel to 34.0 km cratonic shields, 2.5e-5 m^2/s; Culling 1960; Ahnert 1970; Flemings & Jordan 1989;
-// Montgomery & Brandon 2002; docs/credits.md): exact 0.0 in vacuum, exact 0.0 onto <= 2.5 km oceanic basalt / marine
-// turbidite veneers, and smooth C^1 progradation onto passive continental shelves.
+// Montgomery & Brandon 2002; docs/credits.md): exact 0.0 in vacuum/dry/frozen worlds, exact 0.0 onto <= 2.5 km oceanic
+// basalt / marine turbidite veneers, and smooth C^1 progradation onto passive continental shelves.
 inline constexpr double lowerCrustContinentalMarginOnsetThicknessMeters = 2'500.0;
 inline constexpr double lowerCrustContinentalMarginTransitionWidthMeters = 2'500.0;
 inline constexpr double lowerCrustContinentalConfinementScaleMeters = 3'000.0;

@@ -1,15 +1,17 @@
-// Cohesive #578 geodynamics calibration unit test suite (305 lines): verifies primordial post-quench equilibrium,
+// Cohesive #578 geodynamics calibration unit test suite (437 lines): verifies primordial post-quench equilibrium,
 // smooth Moho eclogitization/recycling, total-crust ceilings, hydrostatic continental support, water retention,
 // stratigraphy scalar-vs-tiled bitwise parity, and convergent mantle advection headroom conservation.
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
 #include "column-atmosphere/fn/EvolveColumnAtmosphere.hpp"
+#include "column-flexure/fn/EffectiveElasticThickness.hpp"
 #include "column-mantle/fn/MantleEnergyTransportSteps.hpp"
 #include "column-tectonics/constant/ColumnTectonicsMagmatismConstants.hpp"
 #include "column-tectonics/fn/ColumnDecompressionMelting.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
+#include "column-tectonics/fn/SpreadLowerCrust.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
@@ -38,7 +40,7 @@ void checkPrimordialEquilibriumAndCoreSuperheat(int& failures) {
     }
     const double mantleDepth =
         std::max(hotPlanet->parameters.referenceRadiusMeters - hotPlanet->core.radiusMeters, 0.0);
-    const double lockupTemperature = planetColumns::computePostMagmaOceanMantleLockupTemperatureKelvin();
+    const double lockupTemperature = planetColumns::computeMantleRheologicalLockupTemperatureKelvin();
     const double expectedAdiabat =
         lockupTemperature +
         planetColumns::computeMantleAdiabaticTemperatureRiseKelvin(
@@ -121,6 +123,47 @@ void checkSmoothMohoEclogitizationAndRecycling(int& failures) {
     requireSimulationNear(failures, "Recycling threshold has zero step cliff at slabPullLoad = 0+",
                           deltaAtTiny.effectiveRecyclingThresholdMeters, deltaAtZero.effectiveRecyclingThresholdMeters,
                           10.0, "m");
+
+    // Verify C^0 continuity across decompressionExcessMeters: 0 -> +epsilon on a damaged subducting hot-Archean column
+    // (T_ambient = 1760 K so the mantle is sub-fertility-saturated and genuinely crosses decompressionExcess > 0 at +25
+    // K).
+    planet->lithosphereThicknessMeters[0U] = 55'000.0;
+    planet->slabPullLoadKilogramsPerSquareMeter[0U] = 5.0e5;
+    differentiationParameters.meanMantleTemperatureKelvin = 1760.0;
+    differentiationParameters.ambientReferenceMantleTemperatureKelvin = 1760.0;
+    planet->mantleTemperatureKelvin[0U] = 1760.0 + 24.99;
+    columnTectonics::CellDifferentiationDelta deltaBelowDecompression{};
+    columnTectonics::detail::evaluateCellRidgeAndDecompressionMagmatism(*planet, 0U, differentiationParameters,
+                                                                        workspace, deltaBelowDecompression);
+    planet->mantleTemperatureKelvin[0U] = 1760.0 + 25.05;
+    columnTectonics::CellDifferentiationDelta deltaAboveDecompression{};
+    columnTectonics::detail::evaluateCellRidgeAndDecompressionMagmatism(*planet, 0U, differentiationParameters,
+                                                                        workspace, deltaAboveDecompression);
+    requireSimulationCondition(failures,
+                               deltaAboveDecompression.effectiveRecyclingThresholdMeters >
+                                   deltaBelowDecompression.effectiveRecyclingThresholdMeters,
+                               "Damaged Archean column crosses decompressionExcess > 0 at T_m = T_ambient + 25.05 K");
+    requireSimulationNear(failures, "Recycling threshold has zero 9->25 km jump at decompressionExcess = 0+",
+                          deltaAboveDecompression.effectiveRecyclingThresholdMeters,
+                          deltaBelowDecompression.effectiveRecyclingThresholdMeters, 50.0, "m");
+    planet->lithosphereThicknessMeters[0U] = 85'000.0;
+
+    // Verify thick mature continents (felsic >= 35 km, cap == 0) never collapse their base recycling threshold to 0.
+    planet->basaltThicknessMeters[0U] = 8'000.0;
+    planet->basaltMassKilograms[0U] = 8'000.0 * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * area;
+    planet->felsicThicknessMeters[0U] = 35'000.0;
+    planet->felsicMassKilograms[0U] = 35'000.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * area;
+    planet->mantleTemperatureKelvin[0U] = 1650.0;
+    planet->slabPullLoadKilogramsPerSquareMeter[0U] = 0.0;
+    planetColumns::seedColumnStratigraphyFromBulkScalars(*planet, 0U);
+    differentiationParameters.meanMantleTemperatureKelvin = 1650.0;
+    differentiationParameters.ambientReferenceMantleTemperatureKelvin = 1650.0;
+    columnTectonics::CellDifferentiationDelta deltaContinent{};
+    columnTectonics::detail::evaluateCellRidgeAndDecompressionMagmatism(*planet, 0U, differentiationParameters,
+                                                                        workspace, deltaContinent);
+    requireSimulationCondition(
+        failures, deltaContinent.effectiveRecyclingThresholdMeters >= 9'000.0 && !deltaContinent.needsBasaltSubduction,
+        "Thick mature continent preserves base mafic recycling threshold when plume cap is 0");
 }
 
 void checkTotalCrustCeilingAndHydrostaticSupport(int& failures) {
@@ -147,6 +190,7 @@ void checkTotalCrustCeilingAndHydrostaticSupport(int& failures) {
     planet->lithosphereThicknessMeters[0U] = 110'000.0;
     planet->cratonicKeelThicknessMeters[0U] = 0.0;
     planet->surfaceTemperatureKelvin[0U] = 288.0;
+    planet->surfaceLiquidFraction[0U] = 0.0;
     planet->mantleTemperatureKelvin[0U] = 1650.0;
     planet->atmosphere.surfacePressurePascals = 101'325.0;
     planetColumns::seedColumnStratigraphyFromBulkScalars(*planet, 0U);
@@ -171,6 +215,70 @@ void checkTotalCrustCeilingAndHydrostaticSupport(int& failures) {
             wetTotalSupport < dryCratonTotalSupport,
         "Hydrostatic pore fluid and wet quartz/olivine BDT weaken non-cratonic margins relative to dry cratons "
         "and vacuum planets");
+
+    // Verify anhydrous 1-bar CO2 planets and frozen 210 K Mars (700 Pa) retain exact dry support, dry T_e, and 0.0
+    // fluvial denudation diffusivity even when callers omit explicit planetaryHydrationFraction.
+    constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+    constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+    const double gravity = planet->parameters.surfaceGravityMetersPerSecondSquared;
+    const double felsicBuoyancyDensity = (mantleDensity - felsicDensity) * (felsicDensity / mantleDensity);
+    const double felsicFactor = 0.5 * gravity * felsicBuoyancyDensity;
+
+    auto dryCarbonDioxidePlanet = *planet;
+    dryCarbonDioxidePlanet.cratonicKeelThicknessMeters[0U] = 0.0;
+    dryCarbonDioxidePlanet.parameters.enableAtmosphere = true;
+    dryCarbonDioxidePlanet.atmosphere.surfacePressurePascals = 101'325.0;
+    dryCarbonDioxidePlanet.atmosphere.condensedSurfaceWaterMassKilograms = 0.0;
+    dryCarbonDioxidePlanet.atmosphere.atmosphericWaterVaporMassKilograms = 0.0;
+    dryCarbonDioxidePlanet.atmosphere.mantleWaterMassKilograms = 0.0;
+    std::fill(dryCarbonDioxidePlanet.waterMassKilograms.begin(), dryCarbonDioxidePlanet.waterMassKilograms.end(), 0.0);
+    dryCarbonDioxidePlanet.surfaceTemperatureKelvin[0U] = 288.0;
+
+    const auto dryCarbonDioxideDefaultSupport =
+        planetColumns::computeContinentalBrittleSupport(dryCarbonDioxidePlanet, 0U, elapsedSeconds);
+    const auto dryCarbonDioxideZeroHydrationSupport =
+        planetColumns::computeContinentalBrittleSupport(dryCarbonDioxidePlanet, 0U, elapsedSeconds, 0.0);
+    const double dryCarbonDioxideElasticThickness =
+        columnFlexure::computeEffectiveElasticThicknessMeters(dryCarbonDioxidePlanet, 0U, -1.0, -1.0, elapsedSeconds);
+    const auto dryCarbonDioxideSpreading = columnTectonics::computeColumnLowerCrustSpreadingProperties(
+        dryCarbonDioxidePlanet, 0U, gravity, felsicBuoyancyDensity, felsicFactor, elapsedSeconds);
+    auto wetEarthPlanet = *planet;
+    wetEarthPlanet.cratonicKeelThicknessMeters[0U] = 0.0;
+    wetEarthPlanet.parameters.enableAtmosphere = true;
+    wetEarthPlanet.atmosphere.surfacePressurePascals = 101'325.0;
+    wetEarthPlanet.surfaceTemperatureKelvin[0U] = 288.0;
+    const double wetEarthElasticThickness =
+        columnFlexure::computeEffectiveElasticThicknessMeters(wetEarthPlanet, 0U, -1.0, -1.0, elapsedSeconds);
+    requireSimulationNear(failures, "Dry 1-bar CO2 planet matches exact dry brittle support",
+                          dryCarbonDioxideDefaultSupport.integratedSupportForceNewtonsPerMeter,
+                          dryCarbonDioxideZeroHydrationSupport.integratedSupportForceNewtonsPerMeter, 1.0, "N/m");
+    requireSimulationCondition(failures,
+                               dryCarbonDioxideElasticThickness > wetEarthElasticThickness &&
+                                   dryCarbonDioxideElasticThickness > 15'000.0 &&
+                                   dryCarbonDioxideSpreading.denudationDiffusivitySquareMetersPerSecond == 0.0,
+                               "Dry 1-bar CO2 planet keeps dry elastic thickness and exact zero fluvial denudation");
+
+    auto frozenMarsPlanet = *planet;
+    frozenMarsPlanet.cratonicKeelThicknessMeters[0U] = 0.0;
+    frozenMarsPlanet.parameters.enableAtmosphere = true;
+    frozenMarsPlanet.atmosphere.surfacePressurePascals = 700.0;
+    frozenMarsPlanet.atmosphere.condensedSurfaceWaterMassKilograms = 5.0e18;
+    frozenMarsPlanet.surfaceTemperatureKelvin[0U] = 210.0;
+    const auto frozenMarsDefaultSupport =
+        planetColumns::computeContinentalBrittleSupport(frozenMarsPlanet, 0U, elapsedSeconds);
+    const auto frozenMarsDrySupport =
+        planetColumns::computeContinentalBrittleSupport(frozenMarsPlanet, 0U, elapsedSeconds, 0.0);
+    const double frozenMarsElasticThickness =
+        columnFlexure::computeEffectiveElasticThicknessMeters(frozenMarsPlanet, 0U, -1.0, -1.0, elapsedSeconds);
+    const auto frozenMarsSpreading = columnTectonics::computeColumnLowerCrustSpreadingProperties(
+        frozenMarsPlanet, 0U, gravity, felsicBuoyancyDensity, felsicFactor, elapsedSeconds);
+    requireSimulationNear(failures, "Frozen 210 K Mars (700 Pa) matches exact dry brittle support",
+                          frozenMarsDefaultSupport.integratedSupportForceNewtonsPerMeter,
+                          frozenMarsDrySupport.integratedSupportForceNewtonsPerMeter, 1.0, "N/m");
+    requireSimulationCondition(failures,
+                               frozenMarsElasticThickness > wetEarthElasticThickness &&
+                                   frozenMarsSpreading.denudationDiffusivitySquareMetersPerSecond == 0.0,
+                               "Frozen 210 K Mars retains dry elastic thickness and exact zero fluvial denudation");
 }
 
 void checkMantleHeadroomWaterRetentionAndStratigraphyParity(int& failures) {
@@ -190,7 +298,31 @@ void checkMantleHeadroomWaterRetentionAndStratigraphyParity(int& failures) {
         planetColumns::refreshColumnDerivedAggregatesFromStratigraphy(singleCopy, columnIndex);
     }
     planetColumns::refreshAllDerivedColumnAggregatesFromStratigraphy(rangeCopy, nullptr);
+    const auto& singleExposed = singleCopy.stratigraphy.exposedSurface;
+    const auto& rangeExposed = rangeCopy.stratigraphy.exposedSurface;
+    const bool bitwiseExposedMatch =
+        std::memcmp(singleExposed.exposedThicknessMeters.data(), rangeExposed.exposedThicknessMeters.data(),
+                    columnCount * sizeof(float)) == 0 &&
+        std::memcmp(singleExposed.exposedCrystallineMaficFraction.data(),
+                    rangeExposed.exposedCrystallineMaficFraction.data(), columnCount * sizeof(float)) == 0 &&
+        std::memcmp(singleExposed.exposedCrystallineFelsicFraction.data(),
+                    rangeExposed.exposedCrystallineFelsicFraction.data(), columnCount * sizeof(float)) == 0 &&
+        std::memcmp(singleExposed.exposedCoarseClasticFraction.data(), rangeExposed.exposedCoarseClasticFraction.data(),
+                    columnCount * sizeof(float)) == 0 &&
+        std::memcmp(singleExposed.exposedFineClasticFraction.data(), rangeExposed.exposedFineClasticFraction.data(),
+                    columnCount * sizeof(float)) == 0 &&
+        std::memcmp(singleExposed.exposedCarbonateFraction.data(), rangeExposed.exposedCarbonateFraction.data(),
+                    columnCount * sizeof(float)) == 0 &&
+        std::memcmp(singleExposed.exposedEvaporiteFraction.data(), rangeExposed.exposedEvaporiteFraction.data(),
+                    columnCount * sizeof(float)) == 0 &&
+        std::memcmp(singleExposed.exposedPorosityFraction.data(), rangeExposed.exposedPorosityFraction.data(),
+                    columnCount * sizeof(float)) == 0 &&
+        std::memcmp(singleExposed.exposedCementationFraction.data(), rangeExposed.exposedCementationFraction.data(),
+                    columnCount * sizeof(float)) == 0 &&
+        std::memcmp(singleExposed.exposedBrittleDamageFraction.data(), rangeExposed.exposedBrittleDamageFraction.data(),
+                    columnCount * sizeof(float)) == 0;
     const bool bitwiseMatch =
+        bitwiseExposedMatch &&
         std::memcmp(singleCopy.crustalAiryElevationMeters.data(), rangeCopy.crustalAiryElevationMeters.data(),
                     columnCount * sizeof(double)) == 0 &&
         std::memcmp(singleCopy.crustalThermalResistanceSquareMeterKelvinPerWatt.data(),

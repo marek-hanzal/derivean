@@ -15,8 +15,10 @@ ColumnStratigraphyDerivedSummary evaluateColumnStratigraphyDerivedSummary(const 
     if (columnIndex >= state.activeUnitCount.size()) {
         return summary;
     }
-    const std::uint32_t activeCount = std::min(static_cast<std::uint32_t>(state.activeUnitCount[columnIndex]),
-                                               static_cast<std::uint32_t>(state.layers.size()));
+    const std::uint32_t allocatedLayerCount =
+        std::min(maximumStratigraphicUnitsPerColumn, static_cast<std::uint32_t>(state.layers.size()));
+    const std::uint32_t activeCount =
+        std::min(static_cast<std::uint32_t>(state.activeUnitCount[columnIndex]), allocatedLayerCount);
     if (activeCount == 0U) {
         return summary;
     }

@@ -101,10 +101,10 @@ inline constexpr double decompressionMeltAmbientScatterBandKelvin = 25.0;
 // basaltic oceanic plateaus / volcanic roots (Moyen & Martin 2012, Lithos 148:312-336; Rapp & Watson 1995, J. Petrol.
 // 36:891-931; Bedard 2006, GCA 70(5):1188-1214; Dhuime et al. 2012, Science 335:1334-1336; Herzberg, Condie & Korenaga
 // 2010): draws mass strictly from thickened basalt (30% TTG felsic + 70% dense garnet-amphibolite/eclogitic restite
-// returning to mantle), localized to genuinely hot early-Archean mantle plume cores (T_m in [1865, 1910] K and
-// +34..56 K above mean; Farnetani 1997; Dalton et al. 2014) or deep garnet-stable mafic sagduction roots (1.05-1.35
+// returning to mantle), localized to genuinely hot early-Archean mantle plume cores (T_m in [1885, 1920] K and
+// +36..58 K above mean; Farnetani 1997; Dalton et al. 2014) or deep garnet-stable mafic sagduction roots (1.05-1.35
 // GPa, ~36-46 km thickened plateau basalt; Rapp & Watson 1995), so TTG shuts off naturally as the Archean mantle cools
-// below ~1865 K and hands off to Proterozoic/Phanerozoic subduction-arc crust growth while keeping Hadean seafloor
+// below ~1885 K and hands off to Proterozoic/Phanerozoic subduction-arc crust growth while keeping Hadean seafloor
 // mafic.
 inline constexpr double archeanTtgMinimumMantleTemperatureKelvin = 1885.0;
 inline constexpr double archeanTtgTemperatureRampKelvin = 35.0;

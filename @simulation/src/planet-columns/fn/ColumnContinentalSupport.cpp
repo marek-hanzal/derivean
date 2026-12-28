@@ -4,6 +4,7 @@
 #include "math/fn/Smoothstep.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnGeotherm.hpp"
+#include "planet-columns/fn/ColumnHydration.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 
 #include <algorithm>
@@ -15,17 +16,24 @@ namespace derivean::simulation::planetColumns {
 namespace {
 
 [[nodiscard]] double computeEffectiveContinentalPoreHydrationFraction(const PlanetColumns& columns,
+                                                                      std::uint32_t columnIndex,
                                                                       double planetaryHydrationFraction) noexcept {
-    if (!columns.parameters.enableAtmosphere || !(columns.atmosphere.surfacePressurePascals > 0.0) ||
-        !(planetaryHydrationFraction > 0.0)) {
+    if (!columns.parameters.enableAtmosphere || !(columns.atmosphere.surfacePressurePascals > 0.0)) {
+        return 0.0;
+    }
+    const double resolvedHydrationFraction =
+        planetaryHydrationFraction < 0.0
+            ? computePlanetarySurfaceHydrationFraction(columns, columns.surfaceTemperatureKelvin[columnIndex])
+            : planetaryHydrationFraction;
+    if (!(resolvedHydrationFraction > 0.0)) {
         return 0.0;
     }
     // Smooth C^infinity liquid-water triple-point pressure gate (P_triple = 611.657 Pa; Wagner & Pruss 2002 IAPWS-95):
-    // equals 0.0 in vacuum, continuous across P_surface -> 0+, and ~0.994 at 1 bar terrestrial pressure.
+    // equals 0.0 in vacuum, dry CO2, frozen cryosphere, or supercritical worlds, and ~0.994 at 1 bar wet Earth.
     const double pressurePascals = columns.atmosphere.surfacePressurePascals;
     const double liquidPressureGate =
         pressurePascals / (pressurePascals + atmosphereState::waterTriplePointPressurePascals);
-    return std::clamp(planetaryHydrationFraction, 0.0, 1.0) * liquidPressureGate;
+    return std::clamp(resolvedHydrationFraction, 0.0, 1.0) * liquidPressureGate;
 }
 
 } // namespace
@@ -50,7 +58,7 @@ ContinentalBrittleSupport computeContinentalBrittleSupportForThickness(const Pla
     // saturated non-cratonic arcs and passive continental margins, whereas dry impermeable depleted Archean cratonic
     // shield cores (>= 60 km keel) and dry/vacuum planets retain dry lithostatic overburden and 623 K BDT.
     const double effectiveHydrationFraction =
-        computeEffectiveContinentalPoreHydrationFraction(columns, planetaryHydrationFraction);
+        computeEffectiveContinentalPoreHydrationFraction(columns, columnIndex, planetaryHydrationFraction);
     const double depletedCratonDryFraction = math::evaluateSmoothStep(
         0.0, cratonicKeelStiffeningScaleMeters, lithosphereGeometry.effectiveSubMohoKeelThicknessMeters);
     const double poreFluidWetFraction = effectiveHydrationFraction * (1.0 - depletedCratonDryFraction);
@@ -143,8 +151,12 @@ double computeContinentalLithosphereSupportForThicknesses(const PlanetColumns& c
     if (!(felsicThickness > 1.0) && !(lithosphereGeometry.effectiveSubMohoKeelThicknessMeters > 1.0)) {
         return 0.0;
     }
+    const double resolvedHydrationFraction =
+        planetaryHydrationFraction < 0.0
+            ? computePlanetarySurfaceHydrationFraction(columns, columns.surfaceTemperatureKelvin[columnIndex])
+            : planetaryHydrationFraction;
     const auto crustSupport = computeContinentalBrittleSupportForThickness(columns, columnIndex, felsicThickness,
-                                                                           elapsedSeconds, planetaryHydrationFraction);
+                                                                           elapsedSeconds, resolvedHydrationFraction);
     double totalSupportForce = crustSupport.integratedSupportForceNewtonsPerMeter;
 
     const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
@@ -164,7 +176,7 @@ double computeContinentalLithosphereSupportForThicknesses(const PlanetColumns& c
     // melt-depleted Archean cratonic harzburgite keels (>= 60 km) and dry planets retain the 973 K dry transition
     // (Hirth & Kohlstedt 1996; Peslier et al. 2010).
     const double effectiveHydrationFraction =
-        computeEffectiveContinentalPoreHydrationFraction(columns, planetaryHydrationFraction);
+        computeEffectiveContinentalPoreHydrationFraction(columns, columnIndex, resolvedHydrationFraction);
     const double depletedCratonDryFraction = math::evaluateSmoothStep(
         0.0, cratonicKeelStiffeningScaleMeters, lithosphereGeometry.effectiveSubMohoKeelThicknessMeters);
     const double subMohoWetFraction = effectiveHydrationFraction * (1.0 - depletedCratonDryFraction);

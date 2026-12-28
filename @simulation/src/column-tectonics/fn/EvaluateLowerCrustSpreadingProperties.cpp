@@ -1,5 +1,5 @@
 // Cohesive Bird (1991) ductile lower-crustal Poiseuille diffusivity, continental confinement, and parabolic CFL rate
-// evaluator using the shared Karato & Wu (1993) / Gleason & Tullis (1995) solid creep law (333 lines).
+// evaluator using the shared Karato & Wu (1993) / Gleason & Tullis (1995) solid creep law (346 lines).
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
@@ -7,6 +7,7 @@
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnGeotherm.hpp"
+#include "planet-columns/fn/ColumnHydration.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
@@ -23,8 +24,8 @@ namespace {
     return clamped * clamped * (3.0 - 2.0 * clamped);
 }
 
-// Smooth C^1 continental-margin channel onset over [4 km, 8 km] stretched continental margin thickness (Bird 1991;
-// Clark & Royden 2000; Christensen & Mooney 1995; Gleason & Tullis 1995): cold oceanic basalt and <= 4 km marine
+// Smooth C^1 continental-margin channel onset over [2.5 km, 5.0 km] stretched continental margin thickness (Bird 1991;
+// Clark & Royden 2000; Christensen & Mooney 1995; Gleason & Tullis 1995): cold oceanic basalt and <= 2.5 km marine
 // sediment veneers sit above the quartz brittle-ductile transition and receive exact 0.0 ductile lower-crustal ooze.
 [[nodiscard]] double computeReceiverContinentalConfinement(double receiverFelsicMeters,
                                                            double enclosureWeight) noexcept {
@@ -41,22 +42,30 @@ namespace {
 
 ColumnLowerCrustSpreadingProperties computeColumnLowerCrustSpreadingProperties(
     const planetColumns::PlanetColumns& columns, std::uint32_t columnIndex, double gravity,
-    double felsicBuoyancyDensity, double felsicFactor, double elapsedSeconds) noexcept {
+    double felsicBuoyancyDensity, double felsicFactor, double elapsedSeconds,
+    double planetaryHydrationFraction) noexcept {
     const double felsicThickness = columns.felsicThicknessMeters[columnIndex];
     if (!(felsicThickness > 1000.0)) {
         return {};
     }
 
-    // 1. Subaerial base-level diffusive continental denudation above the ~34 km cratonic shield platform (Culling 1960;
-    //    Ahnert 1970; Flemings & Jordan 1989; Montgomery & Brandon 2002; Christensen & Mooney 1995): C^1 continuous
-    //    across P -> 0+ and strictly 0.0 in vacuum or on platforms <= continentalPlatformTotalCrustBaseMeters.
+    const double resolvedHydrationFraction = planetaryHydrationFraction < 0.0
+                                                 ? planetColumns::computePlanetarySurfaceHydrationFraction(
+                                                       columns, columns.surfaceTemperatureKelvin[columnIndex])
+                                                 : std::clamp(planetaryHydrationFraction, 0.0, 1.0);
+
+    // 1. Subaerial base-level diffusive continental denudation above the extended/cratonic shield platform (Culling
+    // 1960;
+    //    Ahnert 1970; Flemings & Jordan 1989; Montgomery & Brandon 2002; Christensen & Mooney 1995): gated smoothly by
+    //    both atmospheric pressure and liquid-water planetary hydration so vacuum, dry CO2, frozen, and supercritical
+    //    worlds evaluate exact 0.0 fluvial denudation.
     double denudationAtmosphereWeight = 0.0;
     if (continentalDenudationDiffusivitySquareMetersPerSecond > 0.0 && columns.parameters.enableAtmosphere &&
-        columns.atmosphere.surfacePressurePascals > 0.0) {
+        columns.atmosphere.surfacePressurePascals > 0.0 && resolvedHydrationFraction > 0.0) {
         const double surfacePressure = columns.atmosphere.surfacePressurePascals;
         const double pressureScale = surfacePressure / (surfacePressure + 1.0e4);
         const double gravityScale = std::max(gravity, 0.0) / 9.81;
-        denudationAtmosphereWeight = pressureScale * gravityScale;
+        denudationAtmosphereWeight = pressureScale * gravityScale * resolvedHydrationFraction;
     }
     const auto denudationGeometry = planetColumns::computeColumnLithosphereGeometry(columns, columnIndex);
     const double cratonShieldPlatformWeight = evaluateSpreadingSmoothStep(
@@ -82,7 +91,8 @@ ColumnLowerCrustSpreadingProperties computeColumnLowerCrustSpreadingProperties(
     double lowerCrustExcess = 0.0;
     double lowerCrustDiffusivity = 0.0;
     constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
-    const auto support = planetColumns::computeContinentalBrittleSupport(columns, columnIndex, elapsedSeconds);
+    const auto support = planetColumns::computeContinentalBrittleSupport(columns, columnIndex, elapsedSeconds,
+                                                                         resolvedHydrationFraction);
     double crustalPotential = felsicFactor * felsicThickness * felsicThickness;
     if (columnIndex < columns.crustalHydrostaticMomentKilogramsPerMeter.size() &&
         columnIndex < columns.crustalTotalMassPerAreaKilogramsPerSquareMeter.size()) {
@@ -262,6 +272,8 @@ double computeMaximumLowerCrustDiffusionRatePerSecond(const planetColumns::Plane
     constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
     const double felsicBuoyancyDensity = (mantleDensity - felsicDensity) * (felsicDensity / mantleDensity);
     const double felsicFactor = 0.5 * gravity * felsicBuoyancyDensity;
+    const double planetaryHydrationFraction =
+        planetColumns::computePlanetaryMeanSurfaceHydrationFraction(columns, workQueue);
 
     const std::size_t cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
@@ -279,7 +291,8 @@ double computeMaximumLowerCrustDiffusionRatePerSecond(const planetColumns::Plane
                     continue;
                 }
                 const auto properties = computeColumnLowerCrustSpreadingProperties(
-                    columns, columnIndex, gravity, felsicBuoyancyDensity, felsicFactor, elapsedSeconds);
+                    columns, columnIndex, gravity, felsicBuoyancyDensity, felsicFactor, elapsedSeconds,
+                    planetaryHydrationFraction);
                 if (!(properties.totalDiffusivitySquareMetersPerSecond > 0.0)) {
                     continue;
                 }

@@ -2,6 +2,7 @@
 
 #include "column-stratigraphy/fn/ColumnStratigraphyExcavation.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnHydration.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
@@ -26,6 +27,8 @@ void computeLowerCrustalSpreadingEdgeTransfers(const planetColumns::PlanetColumn
     constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
     const double felsicBuoyancyDensity = (mantleDensity - felsicDensity) * (felsicDensity / mantleDensity);
     const double felsicFactor = 0.5 * gravity * felsicBuoyancyDensity;
+    const double planetaryHydrationFraction =
+        planetColumns::computePlanetaryMeanSurfaceHydrationFraction(columns, workQueue);
 
     planetColumns::dispatchDeterministicChunks(
         cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
@@ -36,7 +39,8 @@ void computeLowerCrustalSpreadingEdgeTransfers(const planetColumns::PlanetColumn
                 workspace.cellTrappedBasinEnclosureWeight[columnIndex] =
                     computeColumnContinentalEnclosureWeight(columns, *compactGeometry, columnIndex);
                 const auto properties = computeColumnLowerCrustSpreadingProperties(
-                    columns, columnIndex, gravity, felsicBuoyancyDensity, felsicFactor, elapsedSeconds);
+                    columns, columnIndex, gravity, felsicBuoyancyDensity, felsicFactor, elapsedSeconds,
+                    planetaryHydrationFraction);
                 workspace.cellDenudationExcessMeters[columnIndex] = properties.denudationExcessMeters;
                 workspace.cellDenudationDiffusivitySquareMetersPerSecond[columnIndex] =
                     properties.denudationDiffusivitySquareMetersPerSecond;

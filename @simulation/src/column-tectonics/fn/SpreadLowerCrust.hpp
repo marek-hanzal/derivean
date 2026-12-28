@@ -21,7 +21,8 @@ namespace derivean::simulation::columnTectonics {
 [[nodiscard]] ColumnLowerCrustSpreadingProperties computeColumnLowerCrustSpreadingProperties(
     const planetColumns::PlanetColumns& columns, std::uint32_t columnIndex, double gravity,
     double felsicBuoyancyDensity, double felsicFactor,
-    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds) noexcept;
+    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds,
+    double planetaryHydrationFraction = -1.0) noexcept;
 
 // Evaluates a C^1-continuous continental enclosure weight in [0, 1] for intermontane/foreland pockets: smoothly 1.0
 // when <= 1 neighbor is non-continental (enclosed suture pocket) and smoothly 0.0 when >= 1.8 neighbors are open

@@ -11,9 +11,9 @@
 namespace derivean::simulation::columnTectonics {
 
 // Lateral-backstop-confined hydrostatic magmatic total-crust ceiling (Christensen & Mooney 1995; Stern 2002 Sec. 6;
-// Profeta et al. 2015 Fig. 1; Ryan 1987): transitions smoothly from 27 km total crust (~20 km felsic over 7 km mafic)
-// for unconfined intra-oceanic island arcs to 36 km total crust (~27-29 km felsic over 7-9 km mafic lower crust) for
-// mature continental-margin arcs backed by >= 27 km felsic platforms.
+// Profeta et al. 2015 Fig. 1; Ryan 1987): transitions smoothly from 25.5 km total crust (~18.5 km felsic over 7 km
+// mafic) for unconfined intra-oceanic island arcs to 33.5 km total crust (~26.5 km felsic over 7 km mafic lower crust)
+// for mature continental-margin arcs backed by >= 27 km felsic platforms.
 [[nodiscard]] inline double computeConfinedMagmaticTotalCrustCeilingMeters(
     double neighborMeanFelsicThicknessMeters) noexcept {
     const double backingRatio =

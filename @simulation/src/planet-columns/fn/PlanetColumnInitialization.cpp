@@ -106,7 +106,7 @@ std::expected<AllocatedPlanetColumns, std::string> allocateInitialPlanetColumns(
     // 2008): eliminates the frozen +1,320 K pre-quench CMB superheat jump and metastable 7 km -> 25 km basalt mismatch
     // while keeping cool/modern initializations (T_p <= T_lockup) strictly unaltered.
     const double postQuenchReferenceMantleTemperatureKelvin =
-        std::min(parameters.initialPotentialTemperatureKelvin, computePostMagmaOceanMantleLockupTemperatureKelvin());
+        std::min(parameters.initialPotentialTemperatureKelvin, computeMantleRheologicalLockupTemperatureKelvin());
     const double initialAdiabaticRiseKelvin = computeMantleAdiabaticTemperatureRiseKelvin(
         postQuenchReferenceMantleTemperatureKelvin, surfaceGravityMetersPerSecondSquared, mantleDepthMeters);
     const double coreTemperatureKelvin = postQuenchReferenceMantleTemperatureKelvin + initialAdiabaticRiseKelvin +
