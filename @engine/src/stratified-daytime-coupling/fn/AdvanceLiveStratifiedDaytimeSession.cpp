@@ -1,5 +1,6 @@
 #include "stratified-daytime-coupling/fn/AdvanceLiveStratifiedDaytimeSession.hpp"
 
+#include "live-surface-time/fn/GeologicalEpochTransition.hpp"
 #include "stratified-continuum/fn/EnsureNearFieldStratifiedTiles.hpp"
 #include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
 #include "stratified-daytime-coupling/fn/CoupleOverlappingStratifiedTilesWithSurfaceFlow.hpp"
@@ -11,12 +12,72 @@
 #include <cstddef>
 #include <glm/geometric.hpp>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace derivean::engine::stratifiedDaytimeCoupling {
 namespace {
 
 using namespace derivean::engine::stratifiedContinuum;
+
+void synchronizeDaytimeSessionWithRelief(StratifiedDaytimeSessionState& sessionState,
+                                         const surfaceExplorer::SurfaceRelief& relief) {
+    const std::uint64_t nextRunIdentity = relief.sourceRunIdentity;
+    const std::uint64_t nextMatterRevision = relief.sourceMatterRevision;
+    const bool nextHasTimestamp = relief.hasSourceTimestamp;
+    const auto nextTimestamp = relief.sourceTimestamp;
+    const auto nextTimeMode = relief.sourceTimeMode;
+    const bool sameRun = (sessionState.sourceRunIdentity != 0U) && (sessionState.sourceRunIdentity == nextRunIdentity);
+    const bool matterRevisionChanged = (sessionState.sourceMatterRevision != nextMatterRevision);
+
+    if (sameRun && !matterRevisionChanged) {
+        const bool sameRevisionClockJumped =
+            sessionState.hasSourceTimestamp && nextHasTimestamp &&
+            liveSurfaceTime::isGeologicalEpochJump(true, true, sessionState.lastSourceTimestamp, nextTimestamp,
+                                                   nextTimeMode, false);
+        if (!sameRevisionClockJumped) {
+            if (nextHasTimestamp) {
+                sessionState.lastSourceTimestamp = nextTimestamp;
+                sessionState.hasSourceTimestamp = true;
+            }
+            sessionState.lastSourceTimeMode = nextTimeMode;
+            return;
+        }
+    }
+
+    const bool preserveAcrossDayTime =
+        sameRun && nextTimeMode == simulation::time::TimeMode::DayTime &&
+        !(sessionState.hasSourceTimestamp && nextHasTimestamp &&
+          liveSurfaceTime::isGeologicalEpochJump(true, true, sessionState.lastSourceTimestamp, nextTimestamp,
+                                                 nextTimeMode, matterRevisionChanged));
+    if (preserveAcrossDayTime) {
+        sessionState.sourceMatterRevision = nextMatterRevision;
+        if (nextHasTimestamp) {
+            sessionState.lastSourceTimestamp = nextTimestamp;
+            sessionState.hasSourceTimestamp = true;
+        }
+        sessionState.lastSourceTimeMode = nextTimeMode;
+        if (!sessionState.surfaceFlowDissolvedSolutesByTileKey.empty()) {
+            decltype(sessionState.surfaceFlowDissolvedSolutesByTileKey) rekeyedSolutes{};
+            for (auto& [tileKey, solutes] : sessionState.surfaceFlowDissolvedSolutesByTileKey) {
+                surfaceFlowPatch::WorldSurfaceFlowTileKey updatedKey = tileKey;
+                updatedKey.sourceMatterRevision = nextMatterRevision;
+                rekeyedSolutes.emplace(updatedKey, std::move(solutes));
+            }
+            sessionState.surfaceFlowDissolvedSolutesByTileKey = std::move(rekeyedSolutes);
+        }
+        return;
+    }
+
+    sessionState.sourceRunIdentity = nextRunIdentity;
+    sessionState.sourceMatterRevision = nextMatterRevision;
+    sessionState.lastSourceTimestamp = nextHasTimestamp ? nextTimestamp : liveSurfaceTime::ExactLiveSurfaceTimestamp{};
+    sessionState.lastSourceTimeMode = nextTimeMode;
+    sessionState.hasSourceTimestamp = nextHasTimestamp;
+    sessionState.appliedBolideCraterEvents.clear();
+    sessionState.appliedSeismicWavePeakAccelerations.clear();
+    sessionState.surfaceFlowDissolvedSolutesByTileKey.clear();
+}
 
 [[nodiscard]] bool isTileKeyLess(const StratifiedMatterVolumeTileKey& left,
                                  const StratifiedMatterVolumeTileKey& right) noexcept {
@@ -83,7 +144,7 @@ LiveStratifiedDaytimeStepOutcome advanceLiveStratifiedDaytimeSession(StratifiedD
     }
     const glm::dvec3 observerUnit = inputs.observerDirectionUnit / directionLength;
 
-    sessionState.synchronizeSourceRevision(inputs.relief->sourceRunIdentity, inputs.relief->sourceMatterRevision);
+    synchronizeDaytimeSessionWithRelief(sessionState, *inputs.relief);
 
     if (inputs.ensureNearFieldTiles) {
         static_cast<void>(ensureNearFieldStratifiedMatterVolumeTiles(inputs.relief, observerUnit,

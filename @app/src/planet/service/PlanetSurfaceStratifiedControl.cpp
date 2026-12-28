@@ -43,6 +43,8 @@ void PlanetControl::advanceLiveStratifiedDaytimeForStep(const engine::planetRun:
         .workQueue = ensureInteractiveWorkQueue(),
     };
 
+    const double previousFeetElevationMeters = engine::surfaceExplorer::readSurfaceExplorerFeetElevationMeters(
+        surface.explorer, radiusMeters, surface.relief.get());
     const auto outcome = engine::stratifiedDaytimeCoupling::advanceLiveStratifiedDaytimeSession(
         *liveHazards_.stratifiedDaytimeSession, inputs);
     if (outcome.surfaceFlowModified && surfaceFlow_.store && activePatch != nullptr) {
@@ -50,6 +52,10 @@ void PlanetControl::advanceLiveStratifiedDaytimeForStep(const engine::planetRun:
         activePatch->snapshot = engine::surfaceFlowPatch::publishPersistentSurfaceFlowNeighborhoodSnapshot(
             *surfaceFlow_.store, *activePatch, ++surfaceFlow_.store->nextPatchRevision, ensureInteractiveWorkQueue());
         attachActiveFlowState(surface, *surfaceFlow_.store, activePatch, radiusMeters);
+    }
+    if ((outcome.anyTileMutated || outcome.surfaceFlowModified) && surface.relief) {
+        engine::surfaceExplorer::reconcileSurfaceSupportAfterInPlaceReliefMutation(
+            surface.explorer, radiusMeters, *surface.relief, previousFeetElevationMeters);
     }
     if (outcome.anyTileMutated) {
         stratifiedTerrainChangedOut = true;

@@ -7,6 +7,7 @@
 #include "stratified-daytime-coupling/fn/InternalCoupledSurfaceFlowStep.hpp"
 #include "stratified-daytime-coupling/fn/InternalMultiTileSurfaceFlowPartition.hpp"
 #include "stratified-daytime-coupling/fn/InternalPartitionedFlowSlices.hpp"
+#include "stratified-daytime-coupling/fn/InternalTileVisualDirtyBounds.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -37,7 +38,7 @@ LiveStratifiedDaytimeStepOutcome coupleOverlappingStratifiedTilesWithSurfaceFlow
     }
 
     const detail::MultiTileSurfaceFlowPartition partition =
-        detail::buildMultiTileSurfaceFlowPartition(orderedTiles, activeSurfaceFlowPatch);
+        detail::buildMultiTileSurfaceFlowPartition(orderedTiles, activeSurfaceFlowPatch, workQueue);
     std::vector<std::array<double, maximumReactiveSoluteSpeciesCount>> localFallbackSolutes{};
     std::vector<std::array<double, maximumReactiveSoluteSpeciesCount>>* effectiveSolutes = surfaceFlowDissolvedSolutes;
     if (partition.valid) {
@@ -52,14 +53,14 @@ LiveStratifiedDaytimeStepOutcome coupleOverlappingStratifiedTilesWithSurfaceFlow
 
     std::vector<simulation::surfaceFlow::SurfaceFlowState> sliceStates{};
     std::vector<std::vector<std::array<double, maximumReactiveSoluteSpeciesCount>>> sliceSolutes{};
-    std::vector<std::uint8_t> cellHadDirtySpan{};
+    std::vector<std::uint8_t> acceptedFlags(tileCount, 0U);
     if (partition.valid) {
         sliceStates.resize(tileCount);
         sliceSolutes.resize(tileCount);
-        cellHadDirtySpan.assign(activeSurfaceFlowPatch->state.cells.size(), 0U);
     }
 
     bool anyFluidExchangedWithSurfaceFlow = false;
+    bool anyTileHadDirtyRegion = false;
     for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
         const auto& tile = *orderedTiles[tileIndex];
         StratifiedMatterVolume workingVolume = tile.volume;
@@ -70,15 +71,20 @@ LiveStratifiedDaytimeStepOutcome coupleOverlappingStratifiedTilesWithSurfaceFlow
 
         CoupledSurfaceFlowTarget sliceTarget{};
         CoupledSurfaceFlowTarget* sliceTargetPointer = nullptr;
+        std::vector<double> tileWithdrawnByCell{};
+        std::vector<double> tileDepositedByCell{};
         if (partition.valid) {
-            detail::preparePartitionedFlowSlice(*activeSurfaceFlowPatch, *effectiveSolutes,
-                                                partition.flowCellShareByTile[tileIndex], sliceStates[tileIndex],
-                                                sliceSolutes[tileIndex]);
+            detail::preparePhysicalFlowSlice(*activeSurfaceFlowPatch, *effectiveSolutes, sliceStates[tileIndex],
+                                             sliceSolutes[tileIndex]);
+            tileWithdrawnByCell.assign(sliceStates[tileIndex].cells.size(), 0.0);
+            tileDepositedByCell.assign(sliceStates[tileIndex].cells.size(), 0.0);
             sliceTarget = makeCoupledSurfaceFlowTargetFromPatch(
                 *activeSurfaceFlowPatch, partition.carrierFluidPropertyRowIndex, &sliceSolutes[tileIndex]);
             sliceTarget.state = &sliceStates[tileIndex];
             sliceTarget.localPatch = nullptr;
             sliceTarget.explicitColumnToSurfaceFlowCellIndex = &partition.columnToFlowCellByTile[tileIndex];
+            sliceTarget.perCellWithdrawnFluidMassKilograms = &tileWithdrawnByCell;
+            sliceTarget.perCellDepositedFluidMassKilograms = &tileDepositedByCell;
             sliceTargetPointer = &sliceTarget;
         }
 
@@ -90,27 +96,41 @@ LiveStratifiedDaytimeStepOutcome coupleOverlappingStratifiedTilesWithSurfaceFlow
         if (!report.stepAccepted) {
             continue;
         }
+        acceptedFlags[tileIndex] = 1U;
         if (tileStepAcceptedFlagsOut != nullptr) {
             (*tileStepAcceptedFlagsOut)[tileIndex] = 1U;
         }
 
-        outcome.totalInfiltratedFluidMassKilograms += report.infiltratedRainfallFluidMassKilograms +
-                                                      report.infiltratedSurfaceFlowFluidMassKilograms +
-                                                      report.lateralBankImbibedFluidMassKilograms;
-        outcome.totalSpringDischargedFluidMassKilograms += report.springDischargedFluidMassKilograms;
+        const double generalWeight =
+            partition.valid ? detail::computeTileGeneralPartitionWeight(tileWithdrawnByCell, tileDepositedByCell,
+                                                                        partition.flowCellShareByTile[tileIndex])
+                            : 1.0;
+        const double weightedWithdrawnFlow =
+            partition.valid
+                ? detail::computeWeightedCellSum(tileWithdrawnByCell, partition.flowCellShareByTile[tileIndex])
+                : (report.infiltratedSurfaceFlowFluidMassKilograms + report.lateralBankImbibedFluidMassKilograms);
+        const double weightedSpringFlow =
+            partition.valid
+                ? detail::computeWeightedCellSum(tileDepositedByCell, partition.flowCellShareByTile[tileIndex])
+                : report.springDischargedFluidMassKilograms;
+        outcome.totalInfiltratedFluidMassKilograms +=
+            generalWeight * report.infiltratedRainfallFluidMassKilograms + weightedWithdrawnFlow;
+        outcome.totalSpringDischargedFluidMassKilograms += weightedSpringFlow;
         const auto& fluxes = report.stepBoundaryFluxes;
         outcome.totalNetFluidBoundaryFluxKilograms +=
-            fluxes.rainfallInflowCarrierFluidMassKilograms + fluxes.continuumRechargeInflowCarrierFluidMassKilograms +
-            fluxes.surfaceFlowOpenBoundaryFluidMassKilograms - fluxes.uncoupledSurfaceRunoffFluidMassKilograms -
-            fluxes.externalSeepageOutflowFluidMassKilograms - fluxes.evaporatedCarrierFluidMassKilograms -
-            fluxes.weatheredExportCarrierFluidMassKilograms - fluxes.landslideExportCarrierFluidMassKilograms -
-            fluxes.aeolianExportCarrierFluidMassKilograms - fluxes.impactorEscapeCarrierFluidMassKilograms -
-            fluxes.ballisticExportCarrierFluidMassKilograms;
+            generalWeight *
+            (fluxes.rainfallInflowCarrierFluidMassKilograms + fluxes.continuumRechargeInflowCarrierFluidMassKilograms +
+             fluxes.surfaceFlowOpenBoundaryFluidMassKilograms - fluxes.uncoupledSurfaceRunoffFluidMassKilograms -
+             fluxes.externalSeepageOutflowFluidMassKilograms - fluxes.evaporatedCarrierFluidMassKilograms -
+             fluxes.weatheredExportCarrierFluidMassKilograms - fluxes.landslideExportCarrierFluidMassKilograms -
+             fluxes.aeolianExportCarrierFluidMassKilograms - fluxes.impactorEscapeCarrierFluidMassKilograms -
+             fluxes.ballisticExportCarrierFluidMassKilograms);
         outcome.totalSolidifiedCarrierFluidMassKilograms +=
-            report.stepInternalPhaseTransfers.baseTransfers.solidifiedCarrierFluidMassKilograms;
-        outcome.totalLandslideMovedSolidMassKilograms += report.landslideMovedSolidMassKilograms;
-        outcome.totalAerodynamicDeflatedSolidMassKilograms += report.aerodynamicDeflatedSolidMassKilograms;
-        outcome.totalImpactorExcavatedSolidMassKilograms += report.impactorExcavatedSolidMassKilograms;
+            generalWeight * report.stepInternalPhaseTransfers.baseTransfers.solidifiedCarrierFluidMassKilograms;
+        outcome.totalLandslideMovedSolidMassKilograms += generalWeight * report.landslideMovedSolidMassKilograms;
+        outcome.totalAerodynamicDeflatedSolidMassKilograms +=
+            generalWeight * report.aerodynamicDeflatedSolidMassKilograms;
+        outcome.totalImpactorExcavatedSolidMassKilograms += generalWeight * report.impactorExcavatedSolidMassKilograms;
         outcome.totalCoseismicCollapsedSpanCount += report.coseismicCollapsedSpanCount;
         for (const auto& debris : report.collapsedDebrisRecords) {
             outcome.collapsedDebrisRecords.push_back(debris);
@@ -121,18 +141,7 @@ LiveStratifiedDaytimeStepOutcome coupleOverlappingStratifiedTilesWithSurfaceFlow
         }
 
         if (report.dirtyRegionMask.hasAnyDirtyRegion) {
-            if (partition.valid) {
-                const auto& columnMap = partition.columnToFlowCellByTile[tileIndex];
-                const std::size_t columnCount =
-                    std::min(columnMap.size(), report.dirtyRegionMask.dirtyColumnFlags.size());
-                for (std::size_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
-                    if (report.dirtyRegionMask.dirtyColumnFlags[columnIndex] != 0U &&
-                        columnMap[columnIndex] != invalidCoupledSurfaceFlowCellIndex &&
-                        columnMap[columnIndex] < cellHadDirtySpan.size()) {
-                        cellHadDirtySpan[columnMap[columnIndex]] = 1U;
-                    }
-                }
-            }
+            anyTileHadDirtyRegion = true;
             const StratifiedTileDirtyBounds dirtyBounds =
                 detail::buildVisualAndCollisionDirtyBounds(tile.volume, workingVolume, report.dirtyRegionMask);
             const bool committed = tileCache.mutateResidentTileWithDirtyBounds(
@@ -151,13 +160,9 @@ LiveStratifiedDaytimeStepOutcome coupleOverlappingStratifiedTilesWithSurfaceFlow
 
     if (partition.valid) {
         bool bedElevationModified = false;
-        const bool anyCellDirty =
-            std::any_of(cellHadDirtySpan.begin(), cellHadDirtySpan.end(), [](std::uint8_t flag) noexcept {
-                return flag != 0U;
-            });
-        if (anyFluidExchangedWithSurfaceFlow || anyCellDirty || advanceSurfaceFlowHydrodynamics) {
+        if (anyFluidExchangedWithSurfaceFlow || anyTileHadDirtyRegion || advanceSurfaceFlowHydrodynamics) {
             detail::recombinePartitionedSurfaceFlowSlices(*activeSurfaceFlowPatch, *effectiveSolutes, partition,
-                                                          sliceStates, sliceSolutes, cellHadDirtySpan,
+                                                          sliceStates, sliceSolutes, acceptedFlags,
                                                           bedElevationModified);
         }
         if (advanceSurfaceFlowHydrodynamics) {

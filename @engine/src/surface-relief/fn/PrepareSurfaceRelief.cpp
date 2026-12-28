@@ -1,5 +1,6 @@
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 
+#include "live-surface-time/fn/GeologicalEpochTransition.hpp"
 #include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
@@ -16,8 +17,15 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
         return nullptr;
     }
     const auto& columns = *snapshot.columns();
-    if (previous && previous->sourceRunIdentity == snapshot.runIdentity &&
-        previous->sourceMatterRevision == columns.revision && previous->planetaryCells &&
+    const auto nextTimestamp =
+        liveSurfaceTime::makeLiveSurfaceTimestampFromExactSeconds(snapshot.sample->time.elapsedSeconds);
+    const auto nextTimeMode = snapshot.sample->time.mode;
+    const bool sameRunIdentity = previous && previous->sourceRunIdentity == snapshot.runIdentity;
+    const bool sameMatterRevision = sameRunIdentity && previous->sourceMatterRevision == columns.revision;
+    const bool sameRevisionClockJumped = sameMatterRevision && previous->hasSourceTimestamp &&
+                                         liveSurfaceTime::isGeologicalEpochJump(true, true, previous->sourceTimestamp,
+                                                                                nextTimestamp, nextTimeMode, false);
+    if (sameMatterRevision && !sameRevisionClockJumped && previous->planetaryCells &&
         previous->planetaryCells->planetSeed == snapshot.planetSeed && previous->planetaryCells->grid == columns.grid &&
         hasValidPlanetarySurfaceRelief(*previous->planetaryCells)) {
         return previous;
@@ -32,24 +40,33 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
     auto planetary = std::shared_ptr<const PlanetarySurfaceRelief>(extracted, &extracted->relief);
     const std::uint64_t nextBaseRevision = previous ? (previous->baseRevision + 1U) : 1U;
     const auto preservedBolideCraters =
-        (previous && previous->sourceRunIdentity == snapshot.runIdentity)
+        sameRunIdentity
             ? surfaceBolides::reconcileLiveBolideCraterLedgerWithCommittedBombardment(
                   previous->liveBolideCraters,
                   surfaceBolides::ExactBolideTimestamp{columns.impactCraters.elapsedBombardmentWholeSeconds,
                                                        columns.impactCraters.elapsedBombardmentFractionalSeconds})
             : nullptr;
-    const auto preservedSeismicEdits =
-        (previous && previous->sourceRunIdentity == snapshot.runIdentity) ? previous->liveSeismicEdits : nullptr;
-    // Allocate a fresh StratifiedMatterVolumeTileCache whenever a new run or Deep Time sourceMatterRevision commits
-    // so elevation-anchored 3D RLE spans never persist stale relief across crustal evolution steps.
-    auto freshStratifiedCache = std::make_shared<stratifiedContinuum::StratifiedMatterVolumeTileCache>();
+    const auto preservedSeismicEdits = sameRunIdentity ? previous->liveSeismicEdits : nullptr;
+    const bool matterRevisionChanged = !sameMatterRevision;
+    const bool preserveStratifiedCacheAcrossDayTime =
+        sameRunIdentity && previous->stratifiedContinuumCache && nextTimeMode == simulation::time::TimeMode::DayTime &&
+        !liveSurfaceTime::isGeologicalEpochJump(true, previous->hasSourceTimestamp, previous->sourceTimestamp,
+                                                nextTimestamp, nextTimeMode, matterRevisionChanged);
+    // Preserve mutated DayTime 3D stratified continuum tiles across continuous DayTime root-interval advances while
+    // resetting cleanly on new runs, Deep Time geological commits, or epoch jumps.
+    auto nextStratifiedCache = preserveStratifiedCacheAcrossDayTime
+                                   ? previous->stratifiedContinuumCache
+                                   : std::make_shared<stratifiedContinuum::StratifiedMatterVolumeTileCache>();
     return std::make_shared<const SurfaceRelief>(SurfaceRelief{
         .reference = {},
         .planetaryCells = std::move(planetary),
         .localFlow = nullptr,
         .liveBolideCraters = preservedBolideCraters,
         .liveSeismicEdits = preservedSeismicEdits,
-        .stratifiedContinuumCache = std::move(freshStratifiedCache),
+        .stratifiedContinuumCache = std::move(nextStratifiedCache),
+        .sourceTimestamp = nextTimestamp,
+        .sourceTimeMode = nextTimeMode,
+        .hasSourceTimestamp = true,
         .sourceRunIdentity = snapshot.runIdentity,
         .sourceMatterRevision = columns.revision,
         .baseRevision = nextBaseRevision,
@@ -72,6 +89,9 @@ std::shared_ptr<const SurfaceRelief> attachLocalSurfaceFlowSnapshot(
         .liveBolideCraters = baseRelief->liveBolideCraters,
         .liveSeismicEdits = baseRelief->liveSeismicEdits,
         .stratifiedContinuumCache = baseRelief->stratifiedContinuumCache,
+        .sourceTimestamp = baseRelief->sourceTimestamp,
+        .sourceTimeMode = baseRelief->sourceTimeMode,
+        .hasSourceTimestamp = baseRelief->hasSourceTimestamp,
         .sourceRunIdentity = baseRelief->sourceRunIdentity,
         .sourceMatterRevision = baseRelief->sourceMatterRevision,
         .baseRevision = baseRelief->baseRevision,
@@ -95,6 +115,9 @@ std::shared_ptr<const SurfaceRelief> attachLiveBolideCraterLedger(
         .liveBolideCraters = std::move(liveBolideCraters),
         .liveSeismicEdits = baseRelief->liveSeismicEdits,
         .stratifiedContinuumCache = baseRelief->stratifiedContinuumCache,
+        .sourceTimestamp = baseRelief->sourceTimestamp,
+        .sourceTimeMode = baseRelief->sourceTimeMode,
+        .hasSourceTimestamp = baseRelief->hasSourceTimestamp,
         .sourceRunIdentity = baseRelief->sourceRunIdentity,
         .sourceMatterRevision = baseRelief->sourceMatterRevision,
         .baseRevision = baseRelief->baseRevision,
@@ -118,6 +141,9 @@ std::shared_ptr<const SurfaceRelief> attachLiveSeismicLedger(
         .liveBolideCraters = baseRelief->liveBolideCraters,
         .liveSeismicEdits = std::move(liveSeismicEdits),
         .stratifiedContinuumCache = baseRelief->stratifiedContinuumCache,
+        .sourceTimestamp = baseRelief->sourceTimestamp,
+        .sourceTimeMode = baseRelief->sourceTimeMode,
+        .hasSourceTimestamp = baseRelief->hasSourceTimestamp,
         .sourceRunIdentity = baseRelief->sourceRunIdentity,
         .sourceMatterRevision = baseRelief->sourceMatterRevision,
         .baseRevision = baseRelief->baseRevision,
@@ -141,6 +167,9 @@ std::shared_ptr<const SurfaceRelief> attachStratifiedContinuumTileCache(
         .liveBolideCraters = baseRelief->liveBolideCraters,
         .liveSeismicEdits = baseRelief->liveSeismicEdits,
         .stratifiedContinuumCache = std::move(stratifiedContinuumCache),
+        .sourceTimestamp = baseRelief->sourceTimestamp,
+        .sourceTimeMode = baseRelief->sourceTimeMode,
+        .hasSourceTimestamp = baseRelief->hasSourceTimestamp,
         .sourceRunIdentity = baseRelief->sourceRunIdentity,
         .sourceMatterRevision = baseRelief->sourceMatterRevision,
         .baseRevision = baseRelief->baseRevision,

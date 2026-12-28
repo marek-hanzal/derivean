@@ -54,6 +54,12 @@ void withdrawConservedFluidAndSolutesFromSurfaceFlowCell(
 void synchronizeSurfaceFlowBedElevations(const stratifiedContinuum::StratifiedMatterVolume& volume,
                                          CoupledSurfaceFlowTarget* surfaceFlowTarget);
 
+// Applies strictly geometric column bed-elevation deltas (|delta| > 1e-6 m), scaled by column-to-cell area ratio,
+// onto surface-flow bed elevations so non-geometric pore wetting never overwrites partially overlapped channels.
+void synchronizeSurfaceFlowBedElevationDeltas(const stratifiedContinuum::StratifiedMatterVolume& volumeBefore,
+                                              const stratifiedContinuum::StratifiedMatterVolume& volumeAfter,
+                                              CoupledSurfaceFlowTarget* surfaceFlowTarget);
+
 // Conservatively advects surface-flow dissolved solutes along exact paired edge volume fluxes and open-boundary
 // outflows emitted by simulation::surfaceFlow::evolveSurfaceFlowWithFluxes (1T == NT bitwise deterministic),
 // recording exported boundary solutes in boundaryFluxesInOut.surfaceFlowOpenBoundarySoluteMassKilograms.

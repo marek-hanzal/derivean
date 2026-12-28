@@ -121,9 +121,25 @@ void depositMultiFluidTalusAtInsertionIndex(
         deposit.soluteMassPerAreaByFluidRowKilogramsPerSquareMeter[chosenFluidRow];
 
     double chosenRowDrainedFluid = 0.0;
-    stratifiedContinuum::detail::depositTalusAtInsertionIndex(
-        singleFluidDeposit, columnSpans, boundedIndex, basalElevationMeters, ceilingCapElevationMeters, catalog,
-        drainedSolidPerAreaInOut, chosenRowDrainedFluid, drainedSolutesPerAreaInOut);
+    const double unflooredIdealThicknessMeters =
+        singleFluidDeposit.solidVolumeDepthMeters / (1.0 - defaultTalusPorosityFraction);
+    if (boundedIndex > 0U && !stratifiedContinuum::detail::isUnconsolidatedTalusSpan(columnSpans[boundedIndex - 1U]) &&
+        unflooredIdealThicknessMeters < sliverMergeThicknessMeters) {
+        auto& targetSpan = columnSpans[boundedIndex - 1U];
+        const double previousTopMeters = targetSpan.topElevationMeters;
+        const double maximumTopMeters = std::isfinite(ceilingCapElevationMeters)
+                                            ? std::max(previousTopMeters, ceilingCapElevationMeters)
+                                            : std::numeric_limits<double>::infinity();
+        const double grownTopMeters = std::min(previousTopMeters + unflooredIdealThicknessMeters, maximumTopMeters);
+        targetSpan.topElevationMeters = grownTopMeters;
+        stratifiedContinuum::detail::absorbDepositIntoExistingSpan(targetSpan, singleFluidDeposit, grownTopMeters,
+                                                                   false, catalog, drainedSolidPerAreaInOut,
+                                                                   chosenRowDrainedFluid, drainedSolutesPerAreaInOut);
+    } else {
+        stratifiedContinuum::detail::depositTalusAtInsertionIndex(
+            singleFluidDeposit, columnSpans, boundedIndex, basalElevationMeters, ceilingCapElevationMeters, catalog,
+            drainedSolidPerAreaInOut, chosenRowDrainedFluid, drainedSolutesPerAreaInOut);
+    }
     drainedFluidByRowPerAreaInOut[chosenFluidRow] += chosenRowDrainedFluid;
     deposit = MultiFluidDetachedDeposit{};
 }

@@ -178,7 +178,8 @@ bool checkLiveDaytimeEventIdempotenceTests() {
 }
 
 bool checkLiveDaytimeOverlapAndIdempotenceTests() {
-    return checkLiveDaytimeOverlapConservationTests() && checkLiveDaytimeEventIdempotenceTests();
+    return checkLiveDaytimeOverlapConservationTests() && checkLiveDaytimeEventIdempotenceTests() &&
+           checkLiveDaytimeReviewRegressionTests();
 }
 
 } // namespace derivean::engine::test

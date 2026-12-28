@@ -24,7 +24,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <glm/geometric.hpp>
 #include <memory>
 #include <vector>
 
@@ -55,16 +54,8 @@ using namespace derivean::engine::test::volumetricFixtures;
     return patch;
 }
 
-} // namespace
-
-bool checkLiveDaytimeBrickAndCollisionTests() {
-    SurfaceExplorer explorer = makeMidLatitudeVolumetricExplorer();
-    static_cast<void>(alignTerrainChart(explorer, testEarthRadiusMeters));
-    const auto planetary = buildSyntheticVolumetricPlanet(explorer, SyntheticVolumetricPlanetConfiguration{
-                                                                        .baseElevationMeters = 4.0,
-                                                                        .eastSlopeGradient = 0.0,
-                                                                        .soilThicknessMeters = 0.5F,
-                                                                    });
+[[nodiscard]] std::shared_ptr<StratifiedMatterVolumeTileCache> buildArchChannelTileCache(
+    const SurfaceExplorer& explorer, double radiusMeters) {
     StratifiedContinuumMaterialCatalog catalog = buildDefaultStratifiedContinuumCatalog();
     SolidMatrixPropertyRow& deckRow = catalog.solidMaterialRows[permeableGranularSolidRowIndex];
     deckRow.uncementedTensileStrengthMegapascals = 0.0;
@@ -80,24 +71,36 @@ bool checkLiveDaytimeBrickAndCollisionTests() {
             const double localEast = -64.0 + (static_cast<double>(eastIndex) + 0.5);
             auto& spans = columns[static_cast<std::size_t>(northIndex) * sideColumns + eastIndex];
             const bool insideChannel = localEast >= -5.0 && localEast <= 5.0;
-            const bool insideArch = insideChannel && localNorth >= -5.0 && localNorth <= 5.0;
             spans.push_back(makeStratifiedColumnSpan(0.0, insideChannel ? 2.0 : 12.0, fracturedCrystallineSolidRowIndex,
                                                      0.04, 0.96, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.0,
                                                      zeroSolutes, catalog));
-            if (insideArch) {
+            if (insideChannel && localNorth >= -5.0 && localNorth <= 5.0) {
                 spans.push_back(makeStratifiedColumnSpan(10.0, 12.0, permeableGranularSolidRowIndex, 0.22, 0.50, 0.0,
                                                          293.15, aqueousCarrierFluidRowIndex, 0.0, zeroSolutes,
                                                          catalog));
             }
         }
     }
-    StratifiedMatterVolume volume = buildStratifiedVolumeFromColumnSpans(sideColumns, sideColumns, 1.0, -64.0, -64.0,
-                                                                         0.0, std::move(columns), catalog);
     auto tileCache = std::make_shared<StratifiedMatterVolumeTileCache>(4U);
     tileCache->registerMutableTile(buildExplicitStratifiedMatterVolumeTile(
         StratifiedMatterVolumeTileKey{explicitStratifiedTileCubeFaceIndex, 400U, 400U}, explorer.up, explorer.east,
-        -explorer.south, testEarthRadiusMeters, 0.0, catalog, std::move(volume)));
+        -explorer.south, radiusMeters, 0.0, catalog,
+        buildStratifiedVolumeFromColumnSpans(sideColumns, sideColumns, 1.0, -64.0, -64.0, 0.0, std::move(columns),
+                                             catalog)));
+    return tileCache;
+}
 
+} // namespace
+
+bool checkLiveDaytimeBrickAndCollisionTests() {
+    SurfaceExplorer explorer = makeMidLatitudeVolumetricExplorer();
+    static_cast<void>(alignTerrainChart(explorer, testEarthRadiusMeters));
+    const auto planetary = buildSyntheticVolumetricPlanet(explorer, SyntheticVolumetricPlanetConfiguration{
+                                                                        .baseElevationMeters = 4.0,
+                                                                        .eastSlopeGradient = 0.0,
+                                                                        .soilThicknessMeters = 0.5F,
+                                                                    });
+    const auto tileCache = buildArchChannelTileCache(explorer, testEarthRadiusMeters);
     const SurfaceRelief relief{
         .planetaryCells = planetary,
         .stratifiedContinuumCache = tileCache,
@@ -106,8 +109,6 @@ bool checkLiveDaytimeBrickAndCollisionTests() {
         .baseRevision = 1U,
     };
     LocalSurfaceFlowPatch streamPatch = buildChannelStreamPatch(explorer, testEarthRadiusMeters);
-    const std::size_t centerFlowCellIndex = 16U * 32U + 16U;
-
     const VolumetricTerrainBrickKey archDeckKey{-2, 8, -2, 4U, 0U};
     const VolumetricTerrainBrickKey valleyTalusKey{-2, 4, -2, 4U, 0U};
     const VolumetricTerrainBrickKey valleyFloorKey{-2, 0, -2, 4U, 0U};
@@ -125,38 +126,41 @@ bool checkLiveDaytimeBrickAndCollisionTests() {
     const auto untouchedBefore = brickCache.findResidentBrick(untouchedCornerKey);
     if (!archBefore || archBefore->empty || (talusAirBefore && !talusAirBefore->empty) || !untouchedBefore ||
         untouchedBefore->empty) {
-        std::printf("stratifiedDaytimeCoupling FAIL: initial arch/air/corner brick state invalid\n");
         return false;
     }
-
-    const auto readFeetElevation = [&](const SurfaceExplorer& subject) noexcept {
-        return readSurfaceExplorerGroundElevationMeters(subject, testEarthRadiusMeters, &relief) +
-               subject.altitudeMeters;
-    };
-
-    SurfacePlayerCollision playerCollision{};
-    SurfaceExplorer walker = explorer;
-    walker.flying = false;
-    walker.chartMeters = {0.0, 0.0};
-    walker.altitudeMeters = 12.10 - readSurfaceExplorerGroundElevationMeters(walker, testEarthRadiusMeters, &relief);
+    SurfacePlayerCollision onArchCollision{};
+    SurfacePlayerCollision underArchCollision{};
+    SurfaceExplorer onArchWalker = explorer;
+    onArchWalker.flying = false;
+    onArchWalker.chartMeters = {0.0, 0.0};
+    const double intactGroundMeters =
+        readSurfaceExplorerGroundElevationMeters(onArchWalker, testEarthRadiusMeters, &relief);
+    onArchWalker.altitudeMeters = 12.10 - intactGroundMeters;
+    SurfaceExplorer underArchWalker = onArchWalker;
+    underArchWalker.altitudeMeters = 2.05 - intactGroundMeters;
+    underArchWalker.insideSurfaceGap = true;
     for (int step = 0; step < 30; ++step) {
-        advanceSurfaceExplorer(playerCollision, walker, SurfaceMotion{}, testEarthRadiusMeters, 9.81,
-                               maximumSurfaceAltitudeMeters, 1.0 / 60.0, &relief);
+        advanceSurfaceExplorer(onArchCollision, onArchWalker, SurfaceMotion{}, testEarthRadiusMeters, 9.81,
+                               maximumSurfaceAltitudeMeters, 1.0 / 60.0, &relief, &workQueue);
+        advanceSurfaceExplorer(underArchCollision, underArchWalker, SurfaceMotion{}, testEarthRadiusMeters, 9.81,
+                               maximumSurfaceAltitudeMeters, 1.0 / 60.0, &relief, &workQueue);
     }
-    const double feetElevationOnIntactArchMeters = readFeetElevation(walker);
-    if (!walker.grounded || std::abs(feetElevationOnIntactArchMeters - 12.0) > 0.35) {
-        std::printf("stratifiedDaytimeCoupling FAIL: Jolt walker did not stand on intact 12 m arch (grounded=%d "
-                    "feet=%.2f)\n",
-                    static_cast<int>(walker.grounded), feetElevationOnIntactArchMeters);
+    const double onArchFeetBefore =
+        readSurfaceExplorerFeetElevationMeters(onArchWalker, testEarthRadiusMeters, &relief);
+    const double underArchFeetBefore =
+        readSurfaceExplorerFeetElevationMeters(underArchWalker, testEarthRadiusMeters, &relief);
+    if (!onArchWalker.grounded || std::abs(onArchFeetBefore - 12.0) > 0.35 || !underArchWalker.grounded ||
+        std::abs(underArchFeetBefore - 2.0) > 0.35) {
+        std::printf("stratifiedDaytimeCoupling FAIL: init walkers on=%.2f/%d under=%.2f/%d\n", onArchFeetBefore,
+                    static_cast<int>(onArchWalker.grounded), underArchFeetBefore,
+                    static_cast<int>(underArchWalker.grounded));
         return false;
     }
-
     seismicMechanics::LiveSeismicSystem seismicSystem{};
-    seismicSystem.currentTimestamp =
-        liveSurfaceTime::ExactLiveSurfaceTimestamp{.wholeSeconds = 12, .fractionalSeconds = 0.25};
+    seismicSystem.currentTimestamp = {.wholeSeconds = 12, .fractionalSeconds = 0.25};
     seismicMechanics::SeismicWaveEvent wave{};
     wave.eventIdentifier = 9101U;
-    wave.originTimestamp = liveSurfaceTime::ExactLiveSurfaceTimestamp{.wholeSeconds = 12, .fractionalSeconds = 0.0};
+    wave.originTimestamp = {.wholeSeconds = 12, .fractionalSeconds = 0.0};
     wave.epicenterDirectionUnit = explorer.up;
     wave.planetRadiusMeters = testEarthRadiusMeters;
     wave.hypocenterDepthMeters = 12.0;
@@ -166,20 +170,22 @@ bool checkLiveDaytimeBrickAndCollisionTests() {
     seismicSystem.activeWaves.push_back(wave);
 
     StratifiedDaytimeSessionState sessionState{};
-    const LiveStratifiedDaytimeStepInputs inputs{
-        .relief = &relief,
-        .observerDirectionUnit = explorer.up,
-        .planetRadiusMeters = testEarthRadiusMeters,
-        .surfaceGravityMetersPerSecondSquared = 9.80665,
-        .stepDeltaSeconds = 0.5,
-        .activeSurfaceFlowPatch = &streamPatch,
-        .liveSeismicSystem = &seismicSystem,
-        .ensureNearFieldTiles = false,
-        .workQueue = &workQueue,
-    };
-
     const auto sessionStart = std::chrono::steady_clock::now();
-    const LiveStratifiedDaytimeStepOutcome outcome = advanceLiveStratifiedDaytimeSession(sessionState, inputs);
+    const auto outcome =
+        advanceLiveStratifiedDaytimeSession(sessionState, LiveStratifiedDaytimeStepInputs{
+                                                              .relief = &relief,
+                                                              .observerDirectionUnit = explorer.up,
+                                                              .planetRadiusMeters = testEarthRadiusMeters,
+                                                              .surfaceGravityMetersPerSecondSquared = 9.80665,
+                                                              .stepDeltaSeconds = 0.5,
+                                                              .activeSurfaceFlowPatch = &streamPatch,
+                                                              .liveSeismicSystem = &seismicSystem,
+                                                              .ensureNearFieldTiles = false,
+                                                              .workQueue = &workQueue,
+                                                          });
+    reconcileSurfaceSupportAfterInPlaceReliefMutation(onArchWalker, testEarthRadiusMeters, relief, onArchFeetBefore);
+    reconcileSurfaceSupportAfterInPlaceReliefMutation(underArchWalker, testEarthRadiusMeters, relief,
+                                                      underArchFeetBefore);
     const auto brickStart = std::chrono::steady_clock::now();
     const VolumetricTerrainCacheRevision revisionAfter = buildVolumetricTerrainCacheRevision(relief, 1U);
     bool fullCacheCleared = false;
@@ -188,55 +194,54 @@ bool checkLiveDaytimeBrickAndCollisionTests() {
     static_cast<void>(brickCache.requestVisibleBricks(explorer, *planetary, testEarthRadiusMeters, revisionAfter,
                                                       watchedKeys, &workQueue, 4U, nullptr, &relief));
     const auto joltStart = std::chrono::steady_clock::now();
-    advanceSurfaceExplorer(playerCollision, walker, SurfaceMotion{}, testEarthRadiusMeters, 9.81,
-                           maximumSurfaceAltitudeMeters, 1.0 / 60.0, &relief);
+    advanceSurfaceExplorer(onArchCollision, onArchWalker, SurfaceMotion{}, testEarthRadiusMeters, 9.81,
+                           maximumSurfaceAltitudeMeters, 1.0 / 60.0, &relief, &workQueue);
     const auto doneTime = std::chrono::steady_clock::now();
+    const double onArchFeetAfterOneFrame =
+        readSurfaceExplorerFeetElevationMeters(onArchWalker, testEarthRadiusMeters, &relief);
+    const bool onArchFallingPhysically =
+        !onArchWalker.grounded && onArchWalker.radialVelocityMetersPerSecond < 0.0 && onArchFeetAfterOneFrame > 11.5;
     const double sessionMilliseconds = std::chrono::duration<double, std::milli>(brickStart - sessionStart).count();
     const double brickRebuildMilliseconds = std::chrono::duration<double, std::milli>(joltStart - brickStart).count();
     const double joltRefreshMilliseconds = std::chrono::duration<double, std::milli>(doneTime - joltStart).count();
-
-    const bool archEvicted = std::find(evictedKeys.begin(), evictedKeys.end(), archDeckKey) != evictedKeys.end();
-    const bool talusEvicted = std::find(evictedKeys.begin(), evictedKeys.end(), valleyTalusKey) != evictedKeys.end();
-    const bool floorEvicted = std::find(evictedKeys.begin(), evictedKeys.end(), valleyFloorKey) != evictedKeys.end();
-    const bool cornerEvicted =
-        std::find(evictedKeys.begin(), evictedKeys.end(), untouchedCornerKey) != evictedKeys.end();
+    for (int step = 0; step < 120; ++step) {
+        advanceSurfaceExplorer(onArchCollision, onArchWalker, SurfaceMotion{}, testEarthRadiusMeters, 9.81,
+                               maximumSurfaceAltitudeMeters, 1.0 / 60.0, &relief, &workQueue);
+        advanceSurfaceExplorer(underArchCollision, underArchWalker, SurfaceMotion{}, testEarthRadiusMeters, 9.81,
+                               maximumSurfaceAltitudeMeters, 1.0 / 60.0, &relief, &workQueue);
+    }
+    const double onArchFeetAfterFall =
+        readSurfaceExplorerFeetElevationMeters(onArchWalker, testEarthRadiusMeters, &relief);
+    const double underArchFeetAfterEscape =
+        readSurfaceExplorerFeetElevationMeters(underArchWalker, testEarthRadiusMeters, &relief);
+    const double updatedChannelBedMeters = streamPatch.state.cells[16U * 32U + 16U].bedElevationMeters;
+    const auto isEvicted = [&](const VolumetricTerrainBrickKey& key) {
+        return std::find(evictedKeys.begin(), evictedKeys.end(), key) != evictedKeys.end();
+    };
     const auto archAfter = brickCache.findResidentBrick(archDeckKey);
     const auto talusAfter = brickCache.findResidentBrick(valleyTalusKey);
     const auto untouchedAfter = brickCache.findResidentBrick(untouchedCornerKey);
-
-    for (int step = 0; step < 120; ++step) {
-        advanceSurfaceExplorer(playerCollision, walker, SurfaceMotion{}, testEarthRadiusMeters, 9.81,
-                               maximumSurfaceAltitudeMeters, 1.0 / 60.0, &relief);
-    }
-    const double feetElevationAfterCollapseMeters = readFeetElevation(walker);
-    const double updatedChannelBedMeters = streamPatch.state.cells[centerFlowCellIndex].bedElevationMeters;
-
     const double frameBudgetMilliseconds = daytimeCouplingFrameBudgetMilliseconds();
     if (!outcome.allTileStepsAccepted || !outcome.anyTileMutated || outcome.totalCoseismicCollapsedSpanCount == 0U ||
-        !outcome.surfaceFlowModified || fullCacheCleared || !archEvicted || !talusEvicted || !floorEvicted ||
-        cornerEvicted || untouchedAfter != untouchedBefore || (archAfter && !archAfter->empty) || !talusAfter ||
-        talusAfter->empty || !walker.grounded ||
-        !(feetElevationAfterCollapseMeters < 7.0 && feetElevationAfterCollapseMeters > 3.5) ||
+        !outcome.surfaceFlowModified || fullCacheCleared || !isEvicted(archDeckKey) || !isEvicted(valleyTalusKey) ||
+        !isEvicted(valleyFloorKey) || isEvicted(untouchedCornerKey) || untouchedAfter != untouchedBefore ||
+        (archAfter && !archAfter->empty) || !talusAfter || talusAfter->empty || !onArchFallingPhysically ||
+        !onArchWalker.grounded || !(onArchFeetAfterFall < 7.0 && onArchFeetAfterFall > 3.5) ||
+        !underArchWalker.grounded || !(underArchFeetAfterEscape < 7.0 && underArchFeetAfterEscape > 3.5) ||
         !(updatedChannelBedMeters > 4.0) || !(sessionMilliseconds < frameBudgetMilliseconds) ||
-        !(brickRebuildMilliseconds < frameBudgetMilliseconds)) {
-        std::printf("stratifiedDaytimeCoupling FAIL: selective brick+Jolt (mutated=%d collapse=%llu fullClear=%d "
-                    "evict=%d/%d/%d/%d sameCorner=%d archEmpty=%d talusSolid=%d grounded=%d feetAfter=%.2f "
-                    "bedAfter=%.2f session=%.3fms brick=%.3fms jolt=%.3fms)\n",
-                    static_cast<int>(outcome.anyTileMutated),
-                    static_cast<unsigned long long>(outcome.totalCoseismicCollapsedSpanCount),
-                    static_cast<int>(fullCacheCleared), static_cast<int>(archEvicted), static_cast<int>(talusEvicted),
-                    static_cast<int>(floorEvicted), static_cast<int>(cornerEvicted),
-                    static_cast<int>(untouchedAfter == untouchedBefore),
-                    static_cast<int>(!archAfter || archAfter->empty),
-                    static_cast<int>(talusAfter && !talusAfter->empty), static_cast<int>(walker.grounded),
-                    feetElevationAfterCollapseMeters, updatedChannelBedMeters, sessionMilliseconds,
-                    brickRebuildMilliseconds, joltRefreshMilliseconds);
+        !(brickRebuildMilliseconds < frameBudgetMilliseconds) || !(joltRefreshMilliseconds < frameBudgetMilliseconds)) {
+        std::printf("stratifiedDaytimeCoupling FAIL: selective brick+Jolt (fall=%d on1f=%.2f onEnd=%.2f/%d "
+                    "underEnd=%.2f/%d bed=%.2f session=%.3fms brick=%.3fms jolt=%.3fms budget=%.1fms)\n",
+                    static_cast<int>(onArchFallingPhysically), onArchFeetAfterOneFrame, onArchFeetAfterFall,
+                    static_cast<int>(onArchWalker.grounded), underArchFeetAfterEscape,
+                    static_cast<int>(underArchWalker.grounded), updatedChannelBedMeters, sessionMilliseconds,
+                    brickRebuildMilliseconds, joltRefreshMilliseconds, frameBudgetMilliseconds);
         return false;
     }
     std::printf("  stratifiedDaytimeCoupling liveBrickJolt | session=%.3fms brickRebuild=%.3fms joltRefresh=%.3fms "
-                "evicted=%zu/%zu feet=%.2f->%.2fm bed=2.00->%.2fm\n",
-                sessionMilliseconds, brickRebuildMilliseconds, joltRefreshMilliseconds, evictedKeys.size(),
-                watchedKeys.size(), feetElevationOnIntactArchMeters, feetElevationAfterCollapseMeters,
+                "onArch=%.2f->%.2f->%.2fm underArch=%.2f->%.2fm bed=2.00->%.2fm\n",
+                sessionMilliseconds, brickRebuildMilliseconds, joltRefreshMilliseconds, onArchFeetBefore,
+                onArchFeetAfterOneFrame, onArchFeetAfterFall, underArchFeetBefore, underArchFeetAfterEscape,
                 updatedChannelBedMeters);
     return true;
 }

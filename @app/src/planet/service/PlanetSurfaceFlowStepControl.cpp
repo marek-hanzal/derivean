@@ -133,18 +133,21 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
     }
     bool stratifiedTerrainChanged = false;
     advanceLiveStratifiedDaytimeForStep(snapshot, deltaSeconds, stratifiedTerrainChanged);
+    const bool postMotionHazardMutation =
+        !surface.explorer.flying && (bolideCraterExcavated || seismicTerrainChanged || stratifiedTerrainChanged);
     if (bolideCraterExcavated || seismicTerrainChanged || stratifiedTerrainChanged) {
         needsStationaryAdvance = true;
     }
-    if (!motionSteppedAlready && ((!surface.explorer.flying && needsStationaryAdvance) ||
-                                  hasActiveSurfaceExplorerTransition(surface.explorer))) {
+    if (postMotionHazardMutation || (!motionSteppedAlready && ((!surface.explorer.flying && needsStationaryAdvance) ||
+                                                               hasActiveSurfaceExplorerTransition(surface.explorer)))) {
         if (!surfaceSession_.surfaceCollision) {
             surfaceSession_.surfaceCollision = std::make_unique<SurfacePlayerCollision>();
         }
+        const double collisionStepSeconds = motionSteppedAlready ? 1.0e-4 : std::min(deltaSeconds, 0.05);
         const auto collisionStart = std::chrono::steady_clock::now();
         advanceSurfaceExplorer(*surfaceSession_.surfaceCollision, surface.explorer, SurfaceMotion{}, radiusMeters,
                                surface.localGravityMetersPerSecondSquared, maximumSurfaceAltitudeMeters,
-                               std::min(deltaSeconds, 0.05), surface.relief.get());
+                               collisionStepSeconds, surface.relief.get(), ensureInteractiveWorkQueue());
         surfaceSession_.lastSurfaceCollisionMilliseconds =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - collisionStart).count();
         updateSurfaceChunkStream(surface.chunkStream, surface.explorer.chartMeters, surface.explorer.altitudeMeters);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "live-surface-time/schema/ExactLiveSurfaceTimestamp.hpp"
+#include "sample-time/schema/SampleTime.hpp"
 #include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
 #include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
@@ -22,6 +24,9 @@ struct SurfaceRelief {
     std::shared_ptr<const surfaceBolides::LiveBolideCraterLedger> liveBolideCraters{};
     std::shared_ptr<const seismicMechanics::LiveSeismicLedger> liveSeismicEdits{};
     std::shared_ptr<stratifiedContinuum::StratifiedMatterVolumeTileCache> stratifiedContinuumCache{};
+    liveSurfaceTime::ExactLiveSurfaceTimestamp sourceTimestamp{};
+    simulation::time::TimeMode sourceTimeMode = simulation::time::TimeMode::DeepTime;
+    bool hasSourceTimestamp = false;
     std::uint64_t sourceRunIdentity = 0U;
     std::uint64_t sourceMatterRevision = 0U;
     std::uint64_t baseRevision = 1U;

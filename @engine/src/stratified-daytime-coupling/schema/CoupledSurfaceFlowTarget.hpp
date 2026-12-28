@@ -35,6 +35,9 @@ struct CoupledSurfaceFlowTarget {
     // to overlapping surface-flow cellIndex (invalidCoupledSurfaceFlowCellIndex when unmapped).
     // When non-empty, supersedes the axis-aligned local (originEastMeters, originNorthMeters) affine projection.
     const std::vector<std::uint32_t>* explicitColumnToSurfaceFlowCellIndex = nullptr;
+    // Optional per-cell withdrawn/deposited fluid mass accumulators (kg) for exact partition-of-unity diagnostics.
+    std::vector<double>* perCellWithdrawnFluidMassKilograms = nullptr;
+    std::vector<double>* perCellDepositedFluidMassKilograms = nullptr;
 
     [[nodiscard]] bool isValid() const noexcept {
         if (graph == nullptr || state == nullptr || cellCountEast == 0U || cellCountRow == 0U ||

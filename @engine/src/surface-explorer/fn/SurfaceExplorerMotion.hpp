@@ -5,6 +5,10 @@
 #include "surface-explorer/schema/SurfaceMotion.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::engine::surfaceExplorer {
 
 class SurfacePlayerCollision;
@@ -17,6 +21,11 @@ class SurfacePlayerCollision;
 void settleSurfaceLanding(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& relief) noexcept;
 void reconcileSurfaceSupport(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& previous,
                              const SurfaceRelief& next) noexcept;
+[[nodiscard]] double readSurfaceExplorerFeetElevationMeters(const SurfaceExplorer& explorer, double radiusMeters,
+                                                            const SurfaceRelief* relief) noexcept;
+void reconcileSurfaceSupportAfterInPlaceReliefMutation(SurfaceExplorer& explorer, double radiusMeters,
+                                                       const SurfaceRelief& relief,
+                                                       double previousFeetElevationMeters) noexcept;
 [[nodiscard]] double readSurfaceExplorerGroundElevationMeters(const SurfaceExplorer& explorer, double radiusMeters,
                                                               const SurfaceRelief* relief) noexcept;
 [[nodiscard]] glm::dvec3 surfaceDirectionToWorld(const SurfaceExplorer& explorer, glm::dvec3 direction) noexcept;
@@ -24,6 +33,7 @@ void turnSurfaceExplorer(SurfaceExplorer& explorer, double yawRadians, double pi
 void toggleSurfaceFlight(SurfaceExplorer& explorer) noexcept;
 void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& explorer, SurfaceMotion motion,
                             double radiusMeters, double surfaceGravityMetersPerSecondSquared,
-                            double maximumAltitudeMeters, double seconds, const SurfaceRelief* relief = nullptr);
+                            double maximumAltitudeMeters, double seconds, const SurfaceRelief* relief = nullptr,
+                            core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::engine::surfaceExplorer

@@ -2,6 +2,7 @@
 
 #include "stratified-continuum/schema/StratifiedMatterVolumeTile.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -22,6 +23,6 @@ struct MultiTileSurfaceFlowPartition {
 
 [[nodiscard]] MultiTileSurfaceFlowPartition buildMultiTileSurfaceFlowPartition(
     std::span<const std::shared_ptr<const stratifiedContinuum::StratifiedMatterVolumeTile>> tiles,
-    const surfaceFlowPatch::LocalSurfaceFlowPatch* activeSurfaceFlowPatch);
+    const surfaceFlowPatch::LocalSurfaceFlowPatch* activeSurfaceFlowPatch, core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::engine::stratifiedDaytimeCoupling::detail

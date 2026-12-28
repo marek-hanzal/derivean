@@ -2,6 +2,7 @@
 
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickMesh.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <Jolt/Jolt.h>
 
@@ -133,7 +134,7 @@ struct EncodedVolumetricVertexPositionHash {
 [[nodiscard]] inline VolumetricTerrainCollisionShapeResult buildVolumetricTerrainCollisionShape(
     std::span<const std::shared_ptr<const surfaceVolumetricTerrain::VolumetricTerrainBrickMesh>> residentBricks,
     glm::dvec3 bodyOriginMeters, VolumetricBrickShapeCache& shapeCacheInOut, std::size_t maximumCachedBrickShapes,
-    JPH::TempAllocator& allocator) {
+    JPH::TempAllocator& allocator, core::WorkQueue* workQueue = nullptr) {
     VolumetricTerrainCollisionShapeResult result{.bodyOriginMeters = bodyOriginMeters};
     if (residentBricks.empty()) {
         return result;
@@ -142,19 +143,37 @@ struct EncodedVolumetricVertexPositionHash {
         shapeCacheInOut.clear();
     }
 
+    std::vector<const surfaceVolumetricTerrain::VolumetricTerrainBrickMesh*> uncachedBricks;
+    uncachedBricks.reserve(residentBricks.size());
+    for (const auto& brickMesh : residentBricks) {
+        if (brickMesh && brickMesh->valid && !brickMesh->empty && !shapeCacheInOut.contains(brickMesh->key)) {
+            uncachedBricks.push_back(brickMesh.get());
+        }
+    }
+    if (!uncachedBricks.empty()) {
+        std::vector<JPH::RefConst<JPH::Shape>> builtShapes(uncachedBricks.size());
+        const auto buildEntry = [&](std::size_t entryIndex) {
+            builtShapes[entryIndex] = detail::buildSingleVolumetricBrickCollisionShape(*uncachedBricks[entryIndex]);
+        };
+        if (workQueue != nullptr && uncachedBricks.size() >= 2U) {
+            workQueue->runBatch(uncachedBricks.size(), buildEntry);
+        } else {
+            for (std::size_t entryIndex = 0U; entryIndex < uncachedBricks.size(); ++entryIndex) {
+                buildEntry(entryIndex);
+            }
+        }
+        for (std::size_t entryIndex = 0U; entryIndex < uncachedBricks.size(); ++entryIndex) {
+            shapeCacheInOut.emplace(uncachedBricks[entryIndex]->key, std::move(builtShapes[entryIndex]));
+        }
+    }
+
     JPH::StaticCompoundShapeSettings compoundSettings;
     for (const auto& brickMesh : residentBricks) {
         if (!brickMesh || !brickMesh->valid || brickMesh->empty) {
             continue;
         }
-        JPH::RefConst<JPH::Shape> brickShape;
-        if (const auto iterator = shapeCacheInOut.find(brickMesh->key); iterator != shapeCacheInOut.end()) {
-            brickShape = iterator->second;
-        } else {
-            brickShape = detail::buildSingleVolumetricBrickCollisionShape(*brickMesh);
-            shapeCacheInOut.emplace(brickMesh->key, brickShape);
-        }
-        if (!brickShape) {
+        const auto iterator = shapeCacheInOut.find(brickMesh->key);
+        if (iterator == shapeCacheInOut.end() || !iterator->second) {
             continue;
         }
         const JPH::Vec3 relativeOffset{
@@ -162,7 +181,7 @@ struct EncodedVolumetricVertexPositionHash {
             static_cast<float>(static_cast<double>(brickMesh->key.originElevationMeters) - bodyOriginMeters.y),
             static_cast<float>(static_cast<double>(brickMesh->key.originSouthMeters) - bodyOriginMeters.z),
         };
-        compoundSettings.AddShape(relativeOffset, JPH::Quat::sIdentity(), brickShape);
+        compoundSettings.AddShape(relativeOffset, JPH::Quat::sIdentity(), iterator->second);
         ++result.brickShapeCount;
     }
 

@@ -24,6 +24,7 @@ struct StratifiedMatterVolumeTile {
     double maximumElevationMeters = 0.0;
     bool hasMultiSpanAirGaps = false;
     bool active = false;
+    bool hasLiveMutation = false;
     std::uint64_t tileRevision = 1U;
     StratifiedContinuumMaterialCatalog catalog{};
     StratifiedMatterVolume volume{};

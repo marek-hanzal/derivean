@@ -5,6 +5,10 @@
 #include <cstdint>
 #include <memory>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::engine::surfaceExplorer {
 
 struct SurfaceExplorer;
@@ -26,7 +30,8 @@ class SurfacePlayerCollision {
                                                     double radiusMeters, glm::dvec3 feetMeters,
                                                     glm::dvec3 horizontalMetersPerSecond,
                                                     double flightPitchMetersPerSecond, double verticalMetersPerSecond,
-                                                    bool jumping, double gravityMetersPerSecondSquared, double seconds);
+                                                    bool jumping, double gravityMetersPerSecondSquared, double seconds,
+                                                    core::WorkQueue* workQueue = nullptr);
 
   private:
     struct Resources;

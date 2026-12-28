@@ -53,7 +53,8 @@ class VolumetricTerrainBrickCache final {
         double radiusMeters, const VolumetricTerrainCacheRevision& revision,
         std::span<const VolumetricTerrainBrickKey> requestedKeys, core::WorkQueue* workQueue = nullptr,
         std::uint32_t maximumBuildsPerCall = volumetricMaximumAsynchronousBuildsPerFrame,
-        std::size_t* remainingUnbuiltCountOut = nullptr, const surfaceExplorer::SurfaceRelief* liveRelief = nullptr);
+        std::size_t* remainingUnbuiltCountOut = nullptr, const surfaceExplorer::SurfaceRelief* liveRelief = nullptr,
+        bool geometryOnlyForCollision = false);
 
   private:
     struct FrameSignature {

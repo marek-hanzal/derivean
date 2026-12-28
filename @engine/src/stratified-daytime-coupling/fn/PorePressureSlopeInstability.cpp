@@ -59,8 +59,6 @@ void applyPorePressureSlopeInstability(StratifiedMatterVolume& volume,
     stratifiedContinuum::detail::runDeterministicIndexBatch(columnCount, workQueue, [&](std::size_t columnIndex) {
         const std::size_t beginOffset = volume.columnSpanOffsets[columnIndex];
         const std::size_t endOffset = volume.columnSpanOffsets[columnIndex + 1U];
-        survivingSpansByColumn[columnIndex].assign(volume.spans.begin() + static_cast<std::ptrdiff_t>(beginOffset),
-                                                   volume.spans.begin() + static_cast<std::ptrdiff_t>(endOffset));
         const std::size_t localCount = endOffset - beginOffset;
         if (localCount < 2U) {
             return;
@@ -149,9 +147,13 @@ void applyPorePressureSlopeInstability(StratifiedMatterVolume& volume,
                 detachedSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter,
                 detachedSpan.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter);
         }
-        survivingSpansByColumn[columnIndex].erase(
-            survivingSpansByColumn[columnIndex].begin() + static_cast<std::ptrdiff_t>(failingLocalStart),
-            survivingSpansByColumn[columnIndex].begin() + static_cast<std::ptrdiff_t>(failingLocalEnd));
+        auto& surviving = survivingSpansByColumn[columnIndex];
+        surviving.reserve(localCount - (failingLocalEnd - failingLocalStart));
+        surviving.insert(surviving.end(), volume.spans.begin() + static_cast<std::ptrdiff_t>(beginOffset),
+                         volume.spans.begin() + static_cast<std::ptrdiff_t>(beginOffset + failingLocalStart));
+        surviving.insert(surviving.end(),
+                         volume.spans.begin() + static_cast<std::ptrdiff_t>(beginOffset + failingLocalEnd),
+                         volume.spans.begin() + static_cast<std::ptrdiff_t>(endOffset));
         detail::routeDetachedParcelDownslope(columnIndex, failingStackTopMeters, volume, failingRunoutFriction,
                                              parameters.maximumRunoutSteps, parcel);
         routedParcels[columnIndex] = parcel;
@@ -211,6 +213,15 @@ void applyPorePressureSlopeInstability(StratifiedMatterVolume& volume,
     if (detachedColumns == 0U) {
         return;
     }
+
+    stratifiedContinuum::detail::runDeterministicIndexBatch(columnCount, workQueue, [&](std::size_t columnIndex) {
+        if (!routedParcels[columnIndex].active) {
+            const std::size_t beginOffset = volume.columnSpanOffsets[columnIndex];
+            const std::size_t endOffset = volume.columnSpanOffsets[columnIndex + 1U];
+            survivingSpansByColumn[columnIndex].assign(volume.spans.begin() + static_cast<std::ptrdiff_t>(beginOffset),
+                                                       volume.spans.begin() + static_cast<std::ptrdiff_t>(endOffset));
+        }
+    });
 
     const auto finalized = detail::finalizeTouchedColumnDepositsAndPack(volume, catalog, survivingSpansByColumn,
                                                                         &incomingByColumn, columnTouched, workQueue);

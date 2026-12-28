@@ -178,7 +178,7 @@ std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> VolumetricTerrain
     double radiusMeters, const VolumetricTerrainCacheRevision& revision,
     std::span<const VolumetricTerrainBrickKey> requestedKeys, core::WorkQueue* workQueue,
     std::uint32_t maximumBuildsPerCall, std::size_t* remainingUnbuiltCountOut,
-    const surfaceExplorer::SurfaceRelief* liveRelief) {
+    const surfaceExplorer::SurfaceRelief* liveRelief, bool geometryOnlyForCollision) {
     std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> visibleBricks;
     visibleBricks.reserve(requestedKeys.size());
     std::vector<VolumetricTerrainBrickKey> bricksToBuild;
@@ -214,7 +214,7 @@ std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> VolumetricTerrain
     if (!bricksToBuild.empty()) {
         // Group stacked vertical bricks sharing one horizontal footprint so the 19x19 column grid is sampled once.
         const detail::BakedVolumetricBrickBatchResult baked = detail::bakeVolumetricBrickFootprintBatches(
-            explorer, planetary, radiusMeters, bricksToBuild, workQueue, liveRelief);
+            explorer, planetary, radiusMeters, bricksToBuild, workQueue, liveRelief, geometryOnlyForCollision);
         const std::lock_guard lock{mutex_};
         if (generationCounter_ == observedGeneration) {
             for (std::size_t buildIndex = 0U; buildIndex < bricksToBuild.size(); ++buildIndex) {

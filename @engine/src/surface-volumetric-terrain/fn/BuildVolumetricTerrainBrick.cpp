@@ -17,7 +17,8 @@
 namespace derivean::engine::surfaceVolumetricTerrain {
 
 VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const VolumetricTerrainColumnGrid& columnGrid,
-                                                           const VolumetricTerrainBrickKey& key) {
+                                                           const VolumetricTerrainBrickKey& key,
+                                                           bool geometryOnlyForCollision) {
     VolumetricTerrainBrickMesh brickMesh{.key = key, .empty = true, .valid = false};
     if (!columnGrid.valid || key.brickEdgeMeters == 0U || key.brickEdgeMeters != columnGrid.brickEdgeMeters ||
         key.originEastMeters != columnGrid.originEastMeters || key.originSouthMeters != columnGrid.originSouthMeters) {
@@ -66,6 +67,15 @@ VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const VolumetricTerra
                                     static_cast<double>(volumetricBrickApronCells) * columnGrid.voxelSpacingMeters;
 
     for (const dualContouring::DualContouringVertex& rawVertex : rawMesh.vertices) {
+        if (geometryOnlyForCollision) {
+            brickMesh.vertices.push_back(VolumetricTerrainVertex{
+                .positionChartMeters = rawVertex.positionMeters,
+                .unitNormal = rawVertex.unitNormal,
+            });
+            minimumElevation = std::min(minimumElevation, rawVertex.positionMeters.y);
+            maximumElevation = std::max(maximumElevation, rawVertex.positionMeters.y);
+            continue;
+        }
         const glm::dvec3 positionMeters = glm::dvec3(rawVertex.positionMeters);
         const glm::dvec3 unitNormal = glm::dvec3(rawVertex.unitNormal);
         const double scaledX = std::clamp((positionMeters.x - apronOriginEast) * inverseSpacing, 0.0,

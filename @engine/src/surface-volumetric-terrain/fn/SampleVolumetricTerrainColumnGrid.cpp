@@ -61,7 +61,6 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
                                                      regionalCraters, &triangleHint, &singleTriangle);
     const auto* singleTrianglePointer = singleTriangle.valid ? &singleTriangle : nullptr;
     const auto* regionalCratersPointer = regionalCraters.valid ? &regionalCraters : nullptr;
-
     const std::size_t anchorTotal = static_cast<std::size_t>(columnGrid.anchorCountPerSide) *
                                     static_cast<std::size_t>(columnGrid.anchorCountPerSide);
     columnGrid.anchorColumns.resize(anchorTotal);
@@ -78,7 +77,6 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
                                               singleTrianglePointer, regionalCratersPointer);
         }
     }
-
     bool hasPlanetaryConsolidatedSeaIce = false;
     for (const VolumetricTerrainColumnContext& anchor : columnGrid.anchorColumns) {
         if (anchor.consolidatedSeaIce) {
@@ -87,14 +85,17 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
         }
     }
     columnGrid.hasPlanetaryConsolidatedSeaIce = hasPlanetaryConsolidatedSeaIce;
-
     const detail::VolumetricLiveOverlayFootprintOverlap liveOverlayOverlap =
         detail::detectVolumetricLiveOverlayFootprintOverlap(liveRelief, explorer, radiusMeters,
                                                             columnGrid.anchorOriginChartMeters,
                                                             maximumAnchorChartMeters, hasPlanetaryConsolidatedSeaIce);
     const bool applyLiveWaterFlowOverlay =
         liveOverlayOverlap.touchesLiveWaterDrawdown || liveOverlayOverlap.touchesLiveSeaIceWave;
-    const bool applyPerCornerLiveOverlays = liveOverlayOverlap.anyActive();
+    const bool applyNonStratifiedLiveOverlays = liveOverlayOverlap.touchesLiveBolideCraters ||
+                                                liveOverlayOverlap.touchesLiveSeismicEdits ||
+                                                liveOverlayOverlap.touchesLiveMagmaFlow || applyLiveWaterFlowOverlay;
+    const bool applyPerCornerLiveOverlays =
+        applyNonStratifiedLiveOverlays || liveOverlayOverlap.touchesStratifiedContinuum;
     const auto overlappingStratifiedTiles =
         (liveOverlayOverlap.touchesStratifiedContinuum && liveRelief != nullptr && liveRelief->stratifiedContinuumCache)
             ? liveRelief->stratifiedContinuumCache->collectResidentTilesOverlappingChartBounds(
@@ -103,19 +104,17 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
             : std::vector<std::shared_ptr<const stratifiedContinuum::StratifiedMatterVolumeTile>>{};
     const bool includeDepositedVoxels =
         brickEdgeMeters <= static_cast<std::uint32_t>(surfaceExplorer::smallestSurfaceChunkMeters);
-
     const std::uint32_t count = columnGrid.cornerCountPerSide;
     columnGrid.cornerColumns.resize(static_cast<std::size_t>(count) * static_cast<std::size_t>(count));
     columnGrid.valid = true;
     const std::uint32_t haloCount = count + 2U;
     std::vector<double> haloSolidBedElevationMeters;
     std::vector<std::uint8_t> haloModifiedByLiveOverlay;
-    if (applyPerCornerLiveOverlays) {
+    if (applyNonStratifiedLiveOverlays) {
         const std::size_t haloTotal = static_cast<std::size_t>(haloCount) * static_cast<std::size_t>(haloCount);
         haloSolidBedElevationMeters.assign(haloTotal, 0.0);
         haloModifiedByLiveOverlay.assign(haloTotal, 0U);
     }
-
     const double apronOffsetMeters = static_cast<double>(volumetricBrickApronCells) * columnGrid.voxelSpacingMeters;
     const auto evaluateLiveOverlayCornerAtOffset = [&](int offsetX, int offsetZ, bool& modifiedOut) noexcept {
         const double chartEastMeters = static_cast<double>(originEastMeters) - apronOffsetMeters +
@@ -128,9 +127,11 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
             explorer, {chartEastMeters / radiusMeters, 1.0, chartSouthMeters / radiusMeters}));
         interpolated.surfaceDirectionUnit = exactDirectionUnit;
         interpolated.planetFixedSurfaceMeters = exactDirectionUnit * radiusMeters;
-        modifiedOut = detail::applyVolumetricLiveReliefOverlaysToColumn(
-            liveRelief, exactDirectionUnit, columnGrid.voxelSpacingMeters, includeDepositedVoxels, interpolated,
-            &interpolated.dryBedAlbedoRgb, applyLiveWaterFlowOverlay, true);
+        modifiedOut = applyNonStratifiedLiveOverlays
+                          ? detail::applyVolumetricLiveReliefOverlaysToColumn(
+                                liveRelief, exactDirectionUnit, columnGrid.voxelSpacingMeters, includeDepositedVoxels,
+                                interpolated, &interpolated.dryBedAlbedoRgb, applyLiveWaterFlowOverlay, true)
+                          : false;
         if (!overlappingStratifiedTiles.empty()) {
             interpolated.stratifiedContinuumTiles =
                 detail::resolveCoveringStratifiedTilesForDirection(overlappingStratifiedTiles, exactDirectionUnit);
@@ -153,13 +154,15 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
             bool cornerModified = false;
             columnGrid.cornerColumns[slot] =
                 evaluateLiveOverlayCornerAtOffset(static_cast<int>(cornerX), static_cast<int>(cornerZ), cornerModified);
-            const std::size_t haloSlot = static_cast<std::size_t>(cornerZ + 1U) * haloCount + (cornerX + 1U);
-            haloSolidBedElevationMeters[haloSlot] = columnGrid.cornerColumns[slot].solidBedElevationMeters;
-            haloModifiedByLiveOverlay[haloSlot] = cornerModified ? 1U : 0U;
+            if (applyNonStratifiedLiveOverlays) {
+                const std::size_t haloSlot = static_cast<std::size_t>(cornerZ + 1U) * haloCount + (cornerX + 1U);
+                haloSolidBedElevationMeters[haloSlot] = columnGrid.cornerColumns[slot].solidBedElevationMeters;
+                haloModifiedByLiveOverlay[haloSlot] = cornerModified ? 1U : 0U;
+            }
         }
     }
 
-    if (applyPerCornerLiveOverlays) {
+    if (applyNonStratifiedLiveOverlays) {
         // Populate the 1-corner outer halo [-1, count] so every ghost-apron corner in [0, count - 1] evaluates the
         // exact same symmetric 2*spacing central-difference stencil across neighboring bricks (zero brick-seam gap).
         for (std::uint32_t haloZ = 0U; haloZ < haloCount; ++haloZ) {

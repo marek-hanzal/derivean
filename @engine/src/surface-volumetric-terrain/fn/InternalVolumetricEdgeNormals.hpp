@@ -111,8 +111,56 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
                                                             buildHoistedElevationAngleBasis(elevationY), strataTable);
     };
     glm::dvec3 gradient{};
-    if (baseColumn.clayCrackCarveDepthMeters > 0.0 || baseColumn.glacierCrevasseFraction > 0.0 ||
-        baseColumn.stratifiedContinuumTileCount > 0U) {
+    bool usedStratifiedOnlyFastPath = false;
+    if (baseColumn.stratifiedContinuumTileCount > 0U && baseColumn.clayCrackCarveDepthMeters <= 0.0 &&
+        baseColumn.glacierCrevasseFraction <= 0.0) {
+        const double radiusMeters = glm::length(baseColumn.planetFixedSurfaceMeters);
+        if (std::isfinite(radiusMeters) && radiusMeters > 1.0) {
+            const double inverseRadius = 1.0 / radiusMeters;
+            double weightPlusX = 0.0;
+            double weightMinusX = 0.0;
+            double weightPlusZ = 0.0;
+            double weightMinusZ = 0.0;
+            double weightPlusY = 0.0;
+            double weightMinusY = 0.0;
+            const auto sampleStratifiedOnly = [&](double offsetEast, double offsetSouth, double elevationY,
+                                                  double& weightOut) noexcept {
+                const glm::dvec3 shiftedDirection =
+                    (offsetEast == 0.0 && offsetSouth == 0.0)
+                        ? baseColumn.surfaceDirectionUnit
+                        : glm::normalize(baseColumn.surfaceDirectionUnit +
+                                         (offsetEast * inverseRadius) * columnGrid.chartEastUnit +
+                                         (offsetSouth * inverseRadius) * columnGrid.chartSouthUnit);
+                return blendSignedDistanceWithStratifiedTiles(baseColumn.stratifiedContinuumTiles,
+                                                              baseColumn.stratifiedContinuumTileCount, shiftedDirection,
+                                                              elevationY, 0.0, &weightOut);
+            };
+            const double distancePlusEastMeters =
+                sampleStratifiedOnly(normalStepMeters, 0.0, crossingMeters.y, weightPlusX);
+            const double distanceMinusEastMeters =
+                sampleStratifiedOnly(-normalStepMeters, 0.0, crossingMeters.y, weightMinusX);
+            const double distancePlusElevationMeters =
+                sampleStratifiedOnly(0.0, 0.0, crossingMeters.y + normalStepMeters, weightPlusY);
+            const double distanceMinusElevationMeters =
+                sampleStratifiedOnly(0.0, 0.0, crossingMeters.y - normalStepMeters, weightMinusY);
+            const double distancePlusSouthMeters =
+                sampleStratifiedOnly(0.0, normalStepMeters, crossingMeters.y, weightPlusZ);
+            const double distanceMinusSouthMeters =
+                sampleStratifiedOnly(0.0, -normalStepMeters, crossingMeters.y, weightMinusZ);
+            constexpr double fullWeightThreshold = 1.0 - 1.0e-6;
+            if (weightPlusX >= fullWeightThreshold && weightMinusX >= fullWeightThreshold &&
+                weightPlusY >= fullWeightThreshold && weightMinusY >= fullWeightThreshold &&
+                weightPlusZ >= fullWeightThreshold && weightMinusZ >= fullWeightThreshold) {
+                gradient = glm::dvec3{distancePlusEastMeters - distanceMinusEastMeters,
+                                      distancePlusElevationMeters - distanceMinusElevationMeters,
+                                      distancePlusSouthMeters - distanceMinusSouthMeters};
+                usedStratifiedOnlyFastPath = true;
+            }
+        }
+    }
+    if (usedStratifiedOnlyFastPath) {
+    } else if (baseColumn.clayCrackCarveDepthMeters > 0.0 || baseColumn.glacierCrevasseFraction > 0.0 ||
+               baseColumn.stratifiedContinuumTileCount > 0U) {
         const HoistedElevationAngleBasis crossingLevel = buildHoistedElevationAngleBasis(crossingMeters.y);
         const auto sampleHorizontal = [&](double offsetEast, double offsetSouth) noexcept {
             const glm::dvec2 point{crossingMeters.x + offsetEast, crossingMeters.z + offsetSouth};

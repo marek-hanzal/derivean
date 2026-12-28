@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <utility>
 
@@ -41,13 +42,35 @@ bool StratifiedMatterVolumeTileCache::storeTileLocked(std::shared_ptr<Stratified
         refreshAggregateBoundsLocked();
         return displacedActiveTile;
     }
+    const auto isCleanEvictableSlot = [](const CacheSlot& slot) noexcept {
+        return !slot.tile || !slot.tile->hasLiveMutation;
+    };
+    std::size_t cleanResidentCount = 0U;
+    for (const CacheSlot& slot : recencyList_) {
+        if (isCleanEvictableSlot(slot)) {
+            ++cleanResidentCount;
+        }
+    }
+    // Never evict live-mutated DayTime tiles (tileRevision > 0) during clean-tile LRU sweeps; they persist until
+    // clear() or a geological epoch reset allocates a fresh cache.
     bool evictedActiveTile = false;
-    while (indexMap_.size() >= maximumResidentTiles_ && !recencyList_.empty()) {
-        if (recencyList_.back().tile && recencyList_.back().tile->active) {
+    while (cleanResidentCount >= maximumResidentTiles_ && !recencyList_.empty()) {
+        auto victimIterator = recencyList_.end();
+        for (auto reverseIterator = recencyList_.rbegin(); reverseIterator != recencyList_.rend(); ++reverseIterator) {
+            if (isCleanEvictableSlot(*reverseIterator)) {
+                victimIterator = std::prev(reverseIterator.base());
+                break;
+            }
+        }
+        if (victimIterator == recencyList_.end()) {
+            break;
+        }
+        if (victimIterator->tile && victimIterator->tile->active) {
             evictedActiveTile = true;
         }
-        indexMap_.erase(recencyList_.back().key);
-        recencyList_.pop_back();
+        indexMap_.erase(victimIterator->key);
+        recencyList_.erase(victimIterator);
+        --cleanResidentCount;
     }
     recencyList_.push_front(CacheSlot{.key = key, .tile = std::move(tile)});
     indexMap_.emplace(key, recencyList_.begin());
@@ -115,6 +138,7 @@ bool StratifiedMatterVolumeTileCache::mutateResidentTile(
     auto updatedTile = std::make_shared<StratifiedMatterVolumeTile>(*iterator->second->tile);
     mutator(*updatedTile);
     refreshStratifiedTileEnvelope(*updatedTile);
+    updatedTile->hasLiveMutation = true;
     ++updatedTile->tileRevision;
     iterator->second->tile = std::move(updatedTile);
     recencyList_.splice(recencyList_.begin(), recencyList_, iterator->second);
@@ -142,6 +166,7 @@ bool StratifiedMatterVolumeTileCache::mutateResidentTileWithDirtyBounds(
         return false;
     }
     refreshStratifiedTileEnvelope(*updatedTile);
+    updatedTile->hasLiveMutation = true;
     ++updatedTile->tileRevision;
     iterator->second->tile = std::move(updatedTile);
     recencyList_.splice(recencyList_.begin(), recencyList_, iterator->second);

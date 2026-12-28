@@ -56,7 +56,7 @@ struct BakedVolumetricBrickBatchResult {
 [[nodiscard]] inline BakedVolumetricBrickBatchResult bakeVolumetricBrickFootprintBatches(
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
     double radiusMeters, std::span<const VolumetricTerrainBrickKey> bricksToBuild, core::WorkQueue* workQueue,
-    const surfaceExplorer::SurfaceRelief* liveRelief) {
+    const surfaceExplorer::SurfaceRelief* liveRelief, bool geometryOnlyForCollision = false) {
     std::map<std::tuple<std::int32_t, std::int32_t, std::uint32_t>, std::size_t> footprintToBatchIndex;
     std::vector<HorizontalFootprintBatch> batches;
     batches.reserve(bricksToBuild.size());
@@ -89,7 +89,7 @@ struct BakedVolumetricBrickBatchResult {
         const std::uint8_t footprintHasSeaIceFlag = columnGrid.hasPlanetaryConsolidatedSeaIce ? 1U : 0U;
         for (const std::size_t outputSlot : batch.outputIndices) {
             result.meshes[outputSlot] = std::make_shared<VolumetricTerrainBrickMesh>(
-                buildVolumetricTerrainBrickMesh(columnGrid, bricksToBuild[outputSlot]));
+                buildVolumetricTerrainBrickMesh(columnGrid, bricksToBuild[outputSlot], geometryOnlyForCollision));
             result.overlayMasks[outputSlot] = footprintOverlayMask;
             result.hasConsolidatedSeaIceFlags[outputSlot] = footprintHasSeaIceFlag;
         }

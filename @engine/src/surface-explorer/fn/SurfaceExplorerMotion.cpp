@@ -88,7 +88,8 @@ void absorbBlockedHorizontalMomentum(SurfaceExplorer& explorer, glm::dvec2 previ
 
 void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& explorer, SurfaceMotion motion,
                             double radiusMeters, double surfaceGravityMetersPerSecondSquared,
-                            double maximumAltitudeMeters, double seconds, const SurfaceRelief* relief) {
+                            double maximumAltitudeMeters, double seconds, const SurfaceRelief* relief,
+                            core::WorkQueue* workQueue) {
     if (!explorer.flying) {
         explorer.hasAbsoluteFlightElevation = false;
     }
@@ -184,8 +185,9 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
         SurfaceExplorer candidate;
         SurfacePlayerCollisionResult resolved;
         const auto attempt = [&](glm::dvec2 velocity, double pitchSpeed) {
-            resolved = collision.move(explorer, relief, radiusMeters, feet, {velocity.x, 0.0, velocity.y}, pitchSpeed,
-                                      verticalSpeed, motion.jump, surfaceGravityMetersPerSecondSquared, step);
+            resolved =
+                collision.move(explorer, relief, radiusMeters, feet, {velocity.x, 0.0, velocity.y}, pitchSpeed,
+                               verticalSpeed, motion.jump, surfaceGravityMetersPerSecondSquared, step, workQueue);
             return resolveSurfaceStep(explorer, candidate, radiusMeters, relief, feet.y, motion.jump, velocity,
                                       resolved, collision.hasActiveVolumetricTerrainCollision());
         };

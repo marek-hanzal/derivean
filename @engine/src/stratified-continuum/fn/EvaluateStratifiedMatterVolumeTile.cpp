@@ -27,7 +27,16 @@ struct ColumnSignedDistanceCorner {
                                                                     double clampRadiusMeters) noexcept {
     const auto spans = getColumnSpans(volume, eastIndex, northIndex);
     double foundationTopMeters = volume.basalElevationMeters;
-    std::array<std::pair<double, double>, 32U> detachedIntervals{};
+    if (spans.size() == 1U && spans[0U].bottomElevationMeters <= foundationTopMeters + verticalContactToleranceMeters) {
+        foundationTopMeters = std::max(foundationTopMeters, spans[0U].topElevationMeters);
+        return ColumnSignedDistanceCorner{
+            .foundationTopMeters = foundationTopMeters,
+            .clampedMultiSpanDistanceMeters =
+                std::clamp(elevationMeters - foundationTopMeters, -clampRadiusMeters, clampRadiusMeters),
+            .detachedIndicator = 0.0,
+        };
+    }
+    std::array<std::pair<double, double>, 32U> detachedIntervals;
     std::size_t detachedCount = 0U;
 
     for (const StratifiedColumnSpan& span : spans) {
@@ -120,46 +129,35 @@ double evaluateStratifiedTileSignedDistanceMeters(const StratifiedMatterVolumeTi
         *perimeterBlendWeightOut = blendWeight;
     }
     const StratifiedMatterVolume& volume = tile.volume;
-    const double inverseSpacing = 1.0 / std::max(volume.columnSpacingMeters, 1.0e-3);
-    const double continuousEast = std::clamp((localMeters.x - volume.originEastMeters) * inverseSpacing - 0.5, 0.0,
-                                             static_cast<double>(volume.columnCountEast - 1U));
-    const double continuousNorth = std::clamp((localMeters.y - volume.originNorthMeters) * inverseSpacing - 0.5, 0.0,
-                                              static_cast<double>(volume.columnCountNorth - 1U));
-    const auto eastZero = static_cast<std::uint32_t>(std::floor(continuousEast));
-    const auto northZero = static_cast<std::uint32_t>(std::floor(continuousNorth));
-    const std::uint32_t eastOne = std::min(eastZero + 1U, volume.columnCountEast - 1U);
-    const std::uint32_t northOne = std::min(northZero + 1U, volume.columnCountNorth - 1U);
-    const double fractionEast = continuousEast - static_cast<double>(eastZero);
-    const double fractionNorth = continuousNorth - static_cast<double>(northZero);
+    const StratifiedVolumeBilinearCell bilinearCell = resolveStratifiedVolumeBilinearCell(volume, localMeters);
 
     // Every corner depends strictly on its own column (eastIndex, northIndex), guaranteeing exact C0 continuity across
     // all grid edges while keeping single-span slopes/cliffs identically linear (alpha == 0 -> z - top_bilinear, zero
     // stair-stepping at any cliff angle) and bounding tall abutment pillars cleanly next to multi-span air gaps.
     const double clampRadiusMeters = std::max(2.0 * volume.columnSpacingMeters, 2.0);
-    const ColumnSignedDistanceCorner cornerZeroZero =
-        evaluateSingleColumnCorner(volume, eastZero, northZero, elevationMeters, clampRadiusMeters);
-    const ColumnSignedDistanceCorner cornerOneZero =
-        evaluateSingleColumnCorner(volume, eastOne, northZero, elevationMeters, clampRadiusMeters);
-    const ColumnSignedDistanceCorner cornerZeroOne =
-        evaluateSingleColumnCorner(volume, eastZero, northOne, elevationMeters, clampRadiusMeters);
-    const ColumnSignedDistanceCorner cornerOneOne =
-        evaluateSingleColumnCorner(volume, eastOne, northOne, elevationMeters, clampRadiusMeters);
+    const ColumnSignedDistanceCorner cornerZeroZero = evaluateSingleColumnCorner(
+        volume, bilinearCell.eastZero, bilinearCell.northZero, elevationMeters, clampRadiusMeters);
+    const ColumnSignedDistanceCorner cornerOneZero = evaluateSingleColumnCorner(
+        volume, bilinearCell.eastOne, bilinearCell.northZero, elevationMeters, clampRadiusMeters);
+    const ColumnSignedDistanceCorner cornerZeroOne = evaluateSingleColumnCorner(
+        volume, bilinearCell.eastZero, bilinearCell.northOne, elevationMeters, clampRadiusMeters);
+    const ColumnSignedDistanceCorner cornerOneOne = evaluateSingleColumnCorner(
+        volume, bilinearCell.eastOne, bilinearCell.northOne, elevationMeters, clampRadiusMeters);
 
-    const double weightZeroZero = (1.0 - fractionEast) * (1.0 - fractionNorth);
-    const double weightOneZero = fractionEast * (1.0 - fractionNorth);
-    const double weightZeroOne = (1.0 - fractionEast) * fractionNorth;
-    const double weightOneOne = fractionEast * fractionNorth;
-    const double blendedFoundationTopMeters =
-        weightZeroZero * cornerZeroZero.foundationTopMeters + weightOneZero * cornerOneZero.foundationTopMeters +
-        weightZeroOne * cornerZeroOne.foundationTopMeters + weightOneOne * cornerOneOne.foundationTopMeters;
+    const double blendedFoundationTopMeters = bilinearCell.weightZeroZero * cornerZeroZero.foundationTopMeters +
+                                              bilinearCell.weightOneZero * cornerOneZero.foundationTopMeters +
+                                              bilinearCell.weightZeroOne * cornerZeroOne.foundationTopMeters +
+                                              bilinearCell.weightOneOne * cornerOneOne.foundationTopMeters;
     const double foundationSignedDistanceMeters = elevationMeters - blendedFoundationTopMeters;
-    const double multiSpanSignedDistanceMeters = weightZeroZero * cornerZeroZero.clampedMultiSpanDistanceMeters +
-                                                 weightOneZero * cornerOneZero.clampedMultiSpanDistanceMeters +
-                                                 weightZeroOne * cornerZeroOne.clampedMultiSpanDistanceMeters +
-                                                 weightOneOne * cornerOneOne.clampedMultiSpanDistanceMeters;
-    const double detachedAlpha =
-        weightZeroZero * cornerZeroZero.detachedIndicator + weightOneZero * cornerOneZero.detachedIndicator +
-        weightZeroOne * cornerZeroOne.detachedIndicator + weightOneOne * cornerOneOne.detachedIndicator;
+    const double multiSpanSignedDistanceMeters =
+        bilinearCell.weightZeroZero * cornerZeroZero.clampedMultiSpanDistanceMeters +
+        bilinearCell.weightOneZero * cornerOneZero.clampedMultiSpanDistanceMeters +
+        bilinearCell.weightZeroOne * cornerZeroOne.clampedMultiSpanDistanceMeters +
+        bilinearCell.weightOneOne * cornerOneOne.clampedMultiSpanDistanceMeters;
+    const double detachedAlpha = bilinearCell.weightZeroZero * cornerZeroZero.detachedIndicator +
+                                 bilinearCell.weightOneZero * cornerOneZero.detachedIndicator +
+                                 bilinearCell.weightZeroOne * cornerZeroOne.detachedIndicator +
+                                 bilinearCell.weightOneOne * cornerOneOne.detachedIndicator;
     const double oneMinusAlpha = 1.0 - detachedAlpha;
     const double oneMinusAlphaSquared = oneMinusAlpha * oneMinusAlpha;
     const double multiSpanBlendBeta = 1.0 - oneMinusAlphaSquared * oneMinusAlphaSquared;

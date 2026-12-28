@@ -163,7 +163,7 @@ PlanetControl::Result PlanetControl::stepSurfaceMotion(const SurfaceMotion& moti
     const auto collisionStart = std::chrono::steady_clock::now();
     advanceSurfaceExplorer(*surfaceSession_.surfaceCollision, surface.explorer, effectiveMotion, radiusMeters,
                            surface.localGravityMetersPerSecondSquared, maximumSurfaceAltitudeMeters, deltaSeconds,
-                           surface.relief.get());
+                           surface.relief.get(), ensureInteractiveWorkQueue());
     if (deltaSeconds > 0.0) {
         surfaceSession_.motionSteppedSinceLiveStep = true;
     }

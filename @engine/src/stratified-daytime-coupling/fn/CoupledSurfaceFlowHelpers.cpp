@@ -122,7 +122,6 @@ void depositConservedFluidAndSolutesIntoSurfaceFlowCell(
     auto& cell = target.state->cells[cellIndex];
     const double cellArea = std::max(target.graph->cellAreasSquareMeters[cellIndex], 1.0e-12);
     const double boundedIncomingDensity = std::max(incomingFluidDensityKilogramsPerCubicMeter, 1.0);
-
     if (addedFluidMassKilograms > 0.0) {
         const double previousVolume = std::max(cell.mobileDepthMeters, 0.0) * cellArea;
         const double previousDensity = std::max(cell.densityKilogramsPerCubicMeter, 1.0);
@@ -145,6 +144,10 @@ void depositConservedFluidAndSolutesIntoSurfaceFlowCell(
                 meltingWidth > 1.0e-6
                     ? std::clamp((cell.temperatureKelvin - cell.solidusTemperatureKelvin) / meltingWidth, 0.0, 1.0)
                     : ((cell.temperatureKelvin >= cell.solidusTemperatureKelvin) ? 1.0 : 0.0);
+        }
+        if (target.perCellDepositedFluidMassKilograms != nullptr &&
+            cellIndex < target.perCellDepositedFluidMassKilograms->size()) {
+            (*target.perCellDepositedFluidMassKilograms)[cellIndex] += addedFluidMassKilograms;
         }
         if (target.localPatch != nullptr) {
             if (cellIndex < target.localPatch->cellSkinTemperaturesKelvin.size()) {
@@ -182,12 +185,14 @@ void withdrawConservedFluidAndSolutesFromSurfaceFlowCell(
     if (!(availableFluidMass > 0.0)) {
         return;
     }
-
     const double actualWithdrawnMass = std::min(requestedFluidMassKilograms, availableFluidMass);
     const double withdrawalFraction = std::clamp(actualWithdrawnMass / availableFluidMass, 0.0, 1.0);
     cell.mobileDepthMeters = std::max(0.0, availableFluidMass - actualWithdrawnMass) / (cellArea * cellDensity);
     withdrawnFluidMassKilogramsOut = actualWithdrawnMass;
-
+    if (target.perCellWithdrawnFluidMassKilograms != nullptr &&
+        cellIndex < target.perCellWithdrawnFluidMassKilograms->size()) {
+        (*target.perCellWithdrawnFluidMassKilograms)[cellIndex] += actualWithdrawnMass;
+    }
     if (target.cellDissolvedSoluteMassKilogramsPerSquareMeter != nullptr) {
         auto& cellSolutes = (*target.cellDissolvedSoluteMassKilogramsPerSquareMeter)[cellIndex];
         for (std::size_t speciesIndex = 0U; speciesIndex < stratifiedContinuum::maximumReactiveSoluteSpeciesCount;
@@ -208,7 +213,6 @@ void synchronizeSurfaceFlowBedElevations(const stratifiedContinuum::StratifiedMa
     const std::size_t flowCellCount = surfaceFlowTarget->state->cells.size();
     std::vector<world::CompensatedSum> elevationSums(flowCellCount);
     std::vector<std::uint32_t> overlapCounts(flowCellCount, 0U);
-
     for (std::uint32_t northIndex = 0U; northIndex < volume.columnCountNorth; ++northIndex) {
         for (std::uint32_t eastIndex = 0U; eastIndex < volume.columnCountEast; ++eastIndex) {
             const auto mappedCellIndex =
@@ -225,7 +229,6 @@ void synchronizeSurfaceFlowBedElevations(const stratifiedContinuum::StratifiedMa
             ++overlapCounts[*mappedCellIndex];
         }
     }
-
     std::uint32_t wetCellCount = 0U;
     for (std::size_t flowCellIndex = 0U; flowCellIndex < flowCellCount; ++flowCellIndex) {
         if (overlapCounts[flowCellIndex] > 0U) {

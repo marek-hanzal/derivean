@@ -88,12 +88,10 @@ std::uint64_t SurfacePlayerCollision::terrainRebuildCount() const noexcept {
     return resources_->completedTerrainRebuildCount;
 }
 
-SurfacePlayerCollisionResult SurfacePlayerCollision::move(const SurfaceExplorer& explorer, const SurfaceRelief* relief,
-                                                          double radiusMeters, glm::dvec3 feetMeters,
-                                                          glm::dvec3 horizontalMetersPerSecond,
-                                                          double flightPitchMetersPerSecond,
-                                                          double verticalMetersPerSecond, bool jumping,
-                                                          double gravityMetersPerSecondSquared, double seconds) {
+SurfacePlayerCollisionResult SurfacePlayerCollision::move(
+    const SurfaceExplorer& explorer, const SurfaceRelief* relief, double radiusMeters, glm::dvec3 feetMeters,
+    glm::dvec3 horizontalMetersPerSecond, double flightPitchMetersPerSecond, double verticalMetersPerSecond,
+    bool jumping, double gravityMetersPerSecondSquared, double seconds, core::WorkQueue* workQueue) {
     auto& resources = *resources_;
     if (explorer.flying && hasVolumetricTerrainPlanet(relief)) {
         deactivateVolumetricTerrainCollision();
@@ -112,7 +110,7 @@ SurfacePlayerCollisionResult SurfacePlayerCollision::move(const SurfaceExplorer&
         resources.patchState.valid = false;
         const bool terrainRebuilt = refreshVolumetricTerrainCollisionBody(
             resources.volumetricState, resources.world, resources.allocator, resources.terrainBody,
-            resources.invalidated, explorer, *relief, radiusMeters, feetMeters);
+            resources.invalidated, explorer, *relief, radiusMeters, feetMeters, workQueue);
         const bool waterSurfaceRebuilt = refreshVolumetricWaterSurfaceCollisionBody(
             resources.waterSurfaceState, resources.world, resources.waterSurfaceBody, explorer, *relief, radiusMeters,
             feetMeters);

@@ -5,6 +5,7 @@
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricEdgeNormals.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricSignedDistanceFast.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedHoist.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnGrid.hpp"
 
@@ -60,43 +61,57 @@ inline bool sampleVolumetricBrickHermiteGridInto(
     if (sampledGridInOut.cornerSignedDistancesMeters.size() != totalCorners) {
         sampledGridInOut.cornerSignedDistancesMeters.resize(totalCorners);
     }
-
     double minimumStratigraphicCoordinate = std::numeric_limits<double>::infinity();
     double maximumStratigraphicCoordinate = -std::numeric_limits<double>::infinity();
     const double minimumBrickY = specification.originMeters.y;
     const double maximumBrickY =
         specification.originMeters.y + static_cast<double>(specification.cellCountY) * spacingMeters;
     std::uint64_t commonSeed = volumetricDefaultPlanetSeed;
-
-    std::array<HoistedElevationAngleBasis, cornerCount> elevationLevels{};
-    for (std::uint32_t cornerY = 0U; cornerY < cornerCount; ++cornerY) {
-        const double elevationMeters = specification.originMeters.y + static_cast<double>(cornerY) * spacingMeters;
-        elevationLevels[cornerY] = buildHoistedElevationAngleBasis(elevationMeters);
-    }
-
     thread_local std::array<HoistedColumnVerticalProjection, horizontalCornerTotal> columnProjections;
     thread_local std::array<double, horizontalCornerTotal> cornerStratigraphicOffsets;
+    thread_local std::array<HoistedStratifiedColumnBlend, horizontalCornerTotal> hoistedStratifiedColumns;
+    bool anyColumnNeedsMacroField = false;
     for (std::uint32_t cornerZ = 0U; cornerZ < cornerCount; ++cornerZ) {
         for (std::uint32_t cornerX = 0U; cornerX < cornerCount; ++cornerX) {
             const std::size_t slot = static_cast<std::size_t>(cornerZ) * cornerCount + cornerX;
             const PreparedVolumetricColumn prepared = prepareVolumetricColumn(columnGrid.cornerColumns[slot]);
             preparedColumnsOut[slot] = prepared;
             commonSeed = prepared.planetSeed;
-            const HoistedColumnVerticalProjection projection = buildHoistedColumnVerticalProjection(prepared);
-            columnProjections[slot] = projection;
-            cornerStratigraphicOffsets[slot] = projection.columnStratigraphicOffsetMeters;
-            minimumStratigraphicCoordinate = std::min(minimumStratigraphicCoordinate,
-                                                      minimumBrickY + projection.columnStratigraphicOffsetMeters - 0.5);
-            maximumStratigraphicCoordinate = std::max(maximumStratigraphicCoordinate,
-                                                      maximumBrickY + projection.columnStratigraphicOffsetMeters + 0.5);
+            hoistedStratifiedColumns[slot] =
+                prepared.stratifiedContinuumTileCount > 0U
+                    ? buildHoistedStratifiedColumnBlend(prepared.stratifiedContinuumTiles,
+                                                        prepared.stratifiedContinuumTileCount,
+                                                        prepared.surfaceDirectionUnit)
+                    : HoistedStratifiedColumnBlend{};
+            if (!hoistedStratifiedColumns[slot].fullyStratified) {
+                anyColumnNeedsMacroField = true;
+                const HoistedColumnVerticalProjection projection = buildHoistedColumnVerticalProjection(prepared);
+                columnProjections[slot] = projection;
+                cornerStratigraphicOffsets[slot] = projection.columnStratigraphicOffsetMeters;
+                minimumStratigraphicCoordinate = std::min(
+                    minimumStratigraphicCoordinate, minimumBrickY + projection.columnStratigraphicOffsetMeters - 0.5);
+                maximumStratigraphicCoordinate = std::max(
+                    maximumStratigraphicCoordinate, maximumBrickY + projection.columnStratigraphicOffsetMeters + 0.5);
+            } else {
+                cornerStratigraphicOffsets[slot] = 0.0;
+            }
         }
     }
-    const double minimumTableStepMeters =
-        key.brickEdgeMeters >= 128U ? 0.5 : (key.brickEdgeMeters >= 32U ? 0.25 : volumetricStrataTableStepMeters);
-    strataTableOut.build(minimumStratigraphicCoordinate, maximumStratigraphicCoordinate, commonSeed,
-                         minimumTableStepMeters);
+    std::array<HoistedElevationAngleBasis, cornerCount> elevationLevels{};
+    for (std::uint32_t cornerY = 0U; cornerY < cornerCount; ++cornerY) {
+        const double elevationMeters = specification.originMeters.y + static_cast<double>(cornerY) * spacingMeters;
+        elevationLevels[cornerY] = anyColumnNeedsMacroField
+                                       ? buildHoistedElevationAngleBasis(elevationMeters)
+                                       : HoistedElevationAngleBasis{.elevationMeters = elevationMeters};
+    }
+    strataTableOut.valid = false;
+    if (anyColumnNeedsMacroField) {
+        const double minimumTableStepMeters =
+            key.brickEdgeMeters >= 128U ? 0.5 : (key.brickEdgeMeters >= 32U ? 0.25 : volumetricStrataTableStepMeters);
+        strataTableOut.build(minimumStratigraphicCoordinate, maximumStratigraphicCoordinate, commonSeed,
+                             minimumTableStepMeters);
+    }
     const StratigraphicWaveTable* tablePointer = strataTableOut.valid ? &strataTableOut : nullptr;
-
     bool hasSolidCorner = false;
     bool hasAirCorner = false;
     const double extraShellPadMeters = 2.4 * spacingMeters;
@@ -104,13 +119,13 @@ inline bool sampleVolumetricBrickHermiteGridInto(
     constexpr std::size_t strideZ = horizontalCornerTotal;
     double* cornerDistanceData = sampledGridInOut.cornerSignedDistancesMeters.data();
     float* cornerDistanceFloatData = cornerDistancesFloatOut.data();
-
     for (std::uint32_t cornerZ = 0U; cornerZ < cornerCount; ++cornerZ) {
         const std::size_t sliceOffset = static_cast<std::size_t>(cornerZ) * strideZ;
         for (std::uint32_t cornerX = 0U; cornerX < cornerCount; ++cornerX) {
             const std::size_t slot = static_cast<std::size_t>(cornerZ) * cornerCount + cornerX;
             const PreparedVolumetricColumn& prepared = preparedColumnsOut[slot];
             const HoistedColumnVerticalProjection& projection = columnProjections[slot];
+            const HoistedStratifiedColumnBlend& hoistedStratified = hoistedStratifiedColumns[slot];
             const bool flatBypass = prepared.sculptingWeight <= 1.0e-6 && prepared.stratifiedContinuumTileCount == 0U;
             const double minimumActiveY =
                 prepared.solidBedElevationMeters - prepared.activeUndercutExtentMeters - extraShellPadMeters;
@@ -121,7 +136,9 @@ inline bool sampleVolumetricBrickHermiteGridInto(
                 const HoistedElevationAngleBasis& level = elevationLevels[cornerY];
                 const double elevationMeters = level.elevationMeters;
                 double signedDistanceMeters = 0.0;
-                if (flatBypass) {
+                if (hoistedStratified.fullyStratified) {
+                    signedDistanceMeters = hoistedStratified.evaluateBlendedTileDistanceMeters(elevationMeters);
+                } else if (flatBypass) {
                     signedDistanceMeters = elevationMeters - prepared.solidBedElevationMeters;
                 } else if (prepared.stratifiedContinuumTileCount == 0U &&
                            (elevationMeters < minimumActiveY || elevationMeters > maximumActiveY)) {
@@ -144,20 +161,9 @@ inline bool sampleVolumetricBrickHermiteGridInto(
     if (!hasSolidCorner || !hasAirCorner) {
         return false;
     }
-
-    const std::size_t edgeXCount = computeEdgeAlongXCount(specification);
-    const std::size_t edgeYCount = computeEdgeAlongYCount(specification);
-    const std::size_t edgeZCount = computeEdgeAlongZCount(specification);
-    if (sampledGridInOut.edgeCrossingsAlongX.size() != edgeXCount) {
-        sampledGridInOut.edgeCrossingsAlongX.resize(edgeXCount);
-    }
-    if (sampledGridInOut.edgeCrossingsAlongY.size() != edgeYCount) {
-        sampledGridInOut.edgeCrossingsAlongY.resize(edgeYCount);
-    }
-    if (sampledGridInOut.edgeCrossingsAlongZ.size() != edgeZCount) {
-        sampledGridInOut.edgeCrossingsAlongZ.resize(edgeZCount);
-    }
-
+    sampledGridInOut.edgeCrossingsAlongX.resize(computeEdgeAlongXCount(specification));
+    sampledGridInOut.edgeCrossingsAlongY.resize(computeEdgeAlongYCount(specification));
+    sampledGridInOut.edgeCrossingsAlongZ.resize(computeEdgeAlongZCount(specification));
     const double inverseSpacing = 1.0 / spacingMeters;
     const double normalStepMeters =
         std::clamp(spacingMeters * volumetricNormalFiniteDifferenceFraction,

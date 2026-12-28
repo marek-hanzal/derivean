@@ -11,6 +11,7 @@
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainCacheRevision.hpp"
 #include "surface-volumetric-terrain/service/VolumetricTerrainBrickCache.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <Jolt/Jolt.h>
 
@@ -118,12 +119,10 @@ collectVolumetricCollisionBrickKeys(glm::ivec3 centerBrickCoordinates) {
     return brickKeys;
 }
 
-[[nodiscard]] inline bool refreshVolumetricTerrainCollisionBody(VolumetricTerrainCollisionState& state,
-                                                                JPH::PhysicsSystem& world,
-                                                                JPH::TempAllocator& allocator, JPH::BodyID& terrainBody,
-                                                                bool& invalidated, const SurfaceExplorer& explorer,
-                                                                const SurfaceRelief& relief, double radiusMeters,
-                                                                glm::dvec3 feetMeters) {
+[[nodiscard]] inline bool refreshVolumetricTerrainCollisionBody(
+    VolumetricTerrainCollisionState& state, JPH::PhysicsSystem& world, JPH::TempAllocator& allocator,
+    JPH::BodyID& terrainBody, bool& invalidated, const SurfaceExplorer& explorer, const SurfaceRelief& relief,
+    double radiusMeters, glm::dvec3 feetMeters, core::WorkQueue* workQueue = nullptr) {
     const PlanetarySurfaceRelief& planetary = *relief.planetaryCells;
     const glm::ivec3 centerBrickCoordinates = computeVolumetricCollisionCenterBrick(feetMeters);
     const bool frameOrPlanetChanged = invalidated || !state.valid || state.planetaryCells != &planetary ||
@@ -135,7 +134,7 @@ collectVolumetricCollisionBrickKeys(glm::ivec3 centerBrickCoordinates) {
     }
 
     static_cast<void>(stratifiedContinuum::ensureNearFieldStratifiedMatterVolumeTiles(
-        &relief, surfaceGroundDirection(explorer, radiusMeters), radiusMeters, nullptr));
+        &relief, surfaceGroundDirection(explorer, radiusMeters), radiusMeters, workQueue));
     const surfaceVolumetricTerrain::VolumetricTerrainCacheRevision nextCacheRevision =
         surfaceVolumetricTerrain::buildVolumetricTerrainCacheRevision(relief, state.chartReanchorEpoch);
     if (state.active && !frameOrPlanetChanged && state.centerBrickCoordinates == centerBrickCoordinates &&
@@ -163,8 +162,8 @@ collectVolumetricCollisionBrickKeys(glm::ivec3 centerBrickCoordinates) {
     const std::vector<surfaceVolumetricTerrain::VolumetricTerrainBrickKey> requestedBrickKeys =
         collectVolumetricCollisionBrickKeys(centerBrickCoordinates);
     const auto residentBricks = state.brickCache.requestVisibleBricks(
-        explorer, planetary, radiusMeters, nextCacheRevision, requestedBrickKeys, nullptr,
-        static_cast<std::uint32_t>(requestedBrickKeys.size()), nullptr, &relief);
+        explorer, planetary, radiusMeters, nextCacheRevision, requestedBrickKeys, workQueue,
+        static_cast<std::uint32_t>(requestedBrickKeys.size()), nullptr, &relief, true);
 
     constexpr double brickEdgeMeters = static_cast<double>(surfaceVolumetricTerrain::volumetricMinimumBrickEdgeMeters);
     const glm::dvec3 bodyOriginMeters{
@@ -172,8 +171,9 @@ collectVolumetricCollisionBrickKeys(glm::ivec3 centerBrickCoordinates) {
         static_cast<double>(centerBrickCoordinates.y) * brickEdgeMeters,
         static_cast<double>(centerBrickCoordinates.z) * brickEdgeMeters,
     };
-    const VolumetricTerrainCollisionShapeResult shapeResult = buildVolumetricTerrainCollisionShape(
-        residentBricks, bodyOriginMeters, state.brickShapeCache, volumetricCollisionBrickCacheCapacity, allocator);
+    const VolumetricTerrainCollisionShapeResult shapeResult =
+        buildVolumetricTerrainCollisionShape(residentBricks, bodyOriginMeters, state.brickShapeCache,
+                                             volumetricCollisionBrickCacheCapacity, allocator, workQueue);
 
     JPH::BodyID nextBody{};
     if (shapeResult.shape) {

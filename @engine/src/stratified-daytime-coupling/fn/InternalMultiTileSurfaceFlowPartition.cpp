@@ -3,6 +3,7 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "stratified-continuum/fn/BuildDefaultStratifiedCatalog.hpp"
 #include "stratified-continuum/fn/EvaluateStratifiedMatterVolumeTile.hpp"
+#include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
 #include "stratified-daytime-coupling/constant/StratifiedDaytimeCouplingConstants.hpp"
 
 #include <algorithm>
@@ -61,7 +62,7 @@ using namespace derivean::engine::stratifiedContinuum;
 
 MultiTileSurfaceFlowPartition buildMultiTileSurfaceFlowPartition(
     std::span<const std::shared_ptr<const StratifiedMatterVolumeTile>> tiles,
-    const surfaceFlowPatch::LocalSurfaceFlowPatch* activeSurfaceFlowPatch) {
+    const surfaceFlowPatch::LocalSurfaceFlowPatch* activeSurfaceFlowPatch, core::WorkQueue* workQueue) {
     MultiTileSurfaceFlowPartition partition{};
     if (tiles.empty() || activeSurfaceFlowPatch == nullptr || !activeSurfaceFlowPatch->sharedGraph ||
         activeSurfaceFlowPatch->gridSideCells == 0U || !(activeSurfaceFlowPatch->cellSpacingMeters > 0.0) ||
@@ -86,7 +87,8 @@ MultiTileSurfaceFlowPartition buildMultiTileSurfaceFlowPartition(
                                                  : silicateMeltCarrierFluidRowIndex;
 
     const double patchHalfExtentMeters = 0.5 * static_cast<double>(patch.gridSideCells) * patch.cellSpacingMeters;
-    std::vector<std::vector<double>> rawWeightsByTile(tileCount, std::vector<double>(flowCellCount, 0.0));
+    std::vector<std::vector<double>> centerWeightsByTile(tileCount, std::vector<double>(flowCellCount, 0.0));
+    std::vector<std::vector<double>> fallbackWeightsByTile(tileCount, std::vector<double>(flowCellCount, 0.0));
 
     for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
         const auto& tile = *tiles[tileIndex];
@@ -99,45 +101,56 @@ MultiTileSurfaceFlowPartition buildMultiTileSurfaceFlowPartition(
         }
         std::vector<double> columnWeightSumByCell(flowCellCount, 0.0);
         std::vector<std::uint32_t> columnCountByCell(flowCellCount, 0U);
+        std::vector<double> columnWeightByColumn(columnCount, 0.0);
         const double inverseTileRadius = 1.0 / tile.planetRadiusMeters;
 
-        for (std::uint32_t northIndex = 0U; northIndex < tile.volume.columnCountNorth; ++northIndex) {
-            const double columnNorthMeters = tile.volume.originNorthMeters +
-                                             (static_cast<double>(northIndex) + 0.5) * tile.volume.columnSpacingMeters;
-            const double offsetNorthMeters =
-                columnNorthMeters - (tile.volume.originNorthMeters + tile.halfExtentNorthMeters);
-            for (std::uint32_t eastIndex = 0U; eastIndex < tile.volume.columnCountEast; ++eastIndex) {
-                const double columnEastMeters = tile.volume.originEastMeters + (static_cast<double>(eastIndex) + 0.5) *
-                                                                                   tile.volume.columnSpacingMeters;
-                const double offsetEastMeters =
-                    columnEastMeters - (tile.volume.originEastMeters + tile.halfExtentEastMeters);
-                const glm::dvec3 columnDirection = glm::normalize(
-                    tile.centerDirectionUnit + (offsetEastMeters * inverseTileRadius) * tile.eastAxisUnit +
-                    (offsetNorthMeters * inverseTileRadius) * tile.northAxisUnit);
-                const double alignment = glm::dot(columnDirection, patch.centerDirectionUnit);
-                if (!(alignment > 0.5)) {
-                    continue;
+        stratifiedContinuum::detail::runDeterministicIndexBatch(
+            tile.volume.columnCountNorth, workQueue, [&](std::size_t northRow) {
+                const auto northIndex = static_cast<std::uint32_t>(northRow);
+                const double columnNorthMeters =
+                    tile.volume.originNorthMeters +
+                    (static_cast<double>(northIndex) + 0.5) * tile.volume.columnSpacingMeters;
+                const double offsetNorthMeters =
+                    columnNorthMeters - (tile.volume.originNorthMeters + tile.halfExtentNorthMeters);
+                for (std::uint32_t eastIndex = 0U; eastIndex < tile.volume.columnCountEast; ++eastIndex) {
+                    const double columnEastMeters =
+                        tile.volume.originEastMeters +
+                        (static_cast<double>(eastIndex) + 0.5) * tile.volume.columnSpacingMeters;
+                    const double offsetEastMeters =
+                        columnEastMeters - (tile.volume.originEastMeters + tile.halfExtentEastMeters);
+                    const glm::dvec3 columnDirection = glm::normalize(
+                        tile.centerDirectionUnit + (offsetEastMeters * inverseTileRadius) * tile.eastAxisUnit +
+                        (offsetNorthMeters * inverseTileRadius) * tile.northAxisUnit);
+                    const double alignment = glm::dot(columnDirection, patch.centerDirectionUnit);
+                    if (!(alignment > 0.5)) {
+                        continue;
+                    }
+                    const double scaleMeters = patch.planetRadiusMeters / alignment;
+                    const double patchEastMeters = scaleMeters * glm::dot(columnDirection, patch.eastAxisUnit);
+                    const double patchSouthMeters = scaleMeters * glm::dot(columnDirection, patch.southAxisUnit);
+                    const auto flowEast = static_cast<std::int64_t>(
+                        std::floor((patchEastMeters + patchHalfExtentMeters) / patch.cellSpacingMeters));
+                    const auto flowSouth = static_cast<std::int64_t>(
+                        std::floor((patchSouthMeters + patchHalfExtentMeters) / patch.cellSpacingMeters));
+                    if (flowEast < 0 || flowSouth < 0 || flowEast >= static_cast<std::int64_t>(patch.gridSideCells) ||
+                        flowSouth >= static_cast<std::int64_t>(patch.gridSideCells)) {
+                        continue;
+                    }
+                    const auto mappedCell = static_cast<std::uint32_t>(
+                        static_cast<std::size_t>(flowSouth) * static_cast<std::size_t>(patch.gridSideCells) +
+                        static_cast<std::size_t>(flowEast));
+                    const std::size_t columnIndex =
+                        static_cast<std::size_t>(northIndex) * static_cast<std::size_t>(tile.volume.columnCountEast) +
+                        static_cast<std::size_t>(eastIndex);
+                    columnMap[columnIndex] = mappedCell;
+                    columnWeightByColumn[columnIndex] =
+                        computeColumnPerimeterWeight(tile, columnEastMeters, columnNorthMeters);
                 }
-                const double scaleMeters = patch.planetRadiusMeters / alignment;
-                const double patchEastMeters = scaleMeters * glm::dot(columnDirection, patch.eastAxisUnit);
-                const double patchSouthMeters = scaleMeters * glm::dot(columnDirection, patch.southAxisUnit);
-                const auto flowEast = static_cast<std::int64_t>(
-                    std::floor((patchEastMeters + patchHalfExtentMeters) / patch.cellSpacingMeters));
-                const auto flowSouth = static_cast<std::int64_t>(
-                    std::floor((patchSouthMeters + patchHalfExtentMeters) / patch.cellSpacingMeters));
-                if (flowEast < 0 || flowSouth < 0 || flowEast >= static_cast<std::int64_t>(patch.gridSideCells) ||
-                    flowSouth >= static_cast<std::int64_t>(patch.gridSideCells)) {
-                    continue;
-                }
-                const auto mappedCell = static_cast<std::uint32_t>(static_cast<std::size_t>(flowSouth) *
-                                                                       static_cast<std::size_t>(patch.gridSideCells) +
-                                                                   static_cast<std::size_t>(flowEast));
-                const std::size_t columnIndex =
-                    static_cast<std::size_t>(northIndex) * static_cast<std::size_t>(tile.volume.columnCountEast) +
-                    static_cast<std::size_t>(eastIndex);
-                columnMap[columnIndex] = mappedCell;
-                columnWeightSumByCell[mappedCell] +=
-                    computeColumnPerimeterWeight(tile, columnEastMeters, columnNorthMeters);
+            });
+        for (std::size_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+            const std::uint32_t mappedCell = columnMap[columnIndex];
+            if (mappedCell != invalidCoupledSurfaceFlowCellIndex) {
+                columnWeightSumByCell[mappedCell] += columnWeightByColumn[columnIndex];
                 ++columnCountByCell[mappedCell];
             }
         }
@@ -148,19 +161,25 @@ MultiTileSurfaceFlowPartition buildMultiTileSurfaceFlowPartition(
             double centerBlendWeight = 0.0;
             if (projectDirectionToStratifiedTileMeters(tile, cellDirection, localMeters, centerBlendWeight) &&
                 centerBlendWeight > 0.0) {
-                rawWeightsByTile[tileIndex][cellIndex] = centerBlendWeight;
-            } else if (columnCountByCell[cellIndex] > 0U) {
-                rawWeightsByTile[tileIndex][cellIndex] = std::max(
+                centerWeightsByTile[tileIndex][cellIndex] = centerBlendWeight;
+            }
+            if (columnCountByCell[cellIndex] > 0U) {
+                fallbackWeightsByTile[tileIndex][cellIndex] = std::max(
                     columnWeightSumByCell[cellIndex] / static_cast<double>(columnCountByCell[cellIndex]), 1.0e-6);
             }
         }
     }
 
     for (std::size_t cellIndex = 0U; cellIndex < flowCellCount; ++cellIndex) {
+        double centerTotalWeight = 0.0;
+        for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
+            centerTotalWeight += centerWeightsByTile[tileIndex][cellIndex];
+        }
+        const auto& activeWeightsByTile = (centerTotalWeight > 0.0) ? centerWeightsByTile : fallbackWeightsByTile;
         world::CompensatedSum totalWeightSum{};
         std::size_t lastCoveringTile = tileCount;
         for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
-            const double weight = rawWeightsByTile[tileIndex][cellIndex];
+            const double weight = activeWeightsByTile[tileIndex][cellIndex];
             if (weight > 0.0) {
                 world::accumulate(totalWeightSum, weight);
                 lastCoveringTile = tileIndex;
@@ -173,7 +192,7 @@ MultiTileSurfaceFlowPartition buildMultiTileSurfaceFlowPartition(
         partition.cellCoveredByAnyTile[cellIndex] = 1U;
         double allocatedSum = 0.0;
         for (std::size_t tileIndex = 0U; tileIndex < lastCoveringTile; ++tileIndex) {
-            const double weight = rawWeightsByTile[tileIndex][cellIndex];
+            const double weight = activeWeightsByTile[tileIndex][cellIndex];
             if (weight > 0.0) {
                 const double share = weight / totalWeight;
                 partition.flowCellShareByTile[tileIndex][cellIndex] = share;
