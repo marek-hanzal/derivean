@@ -1,5 +1,6 @@
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 
+#include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
@@ -39,16 +40,16 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
             : nullptr;
     const auto preservedSeismicEdits =
         (previous && previous->sourceRunIdentity == snapshot.runIdentity) ? previous->liveSeismicEdits : nullptr;
-    const auto preservedStratifiedCache = (previous && previous->sourceRunIdentity == snapshot.runIdentity)
-                                              ? previous->stratifiedContinuumCache
-                                              : nullptr;
+    // Allocate a fresh StratifiedMatterVolumeTileCache whenever a new run or Deep Time sourceMatterRevision commits
+    // so elevation-anchored 3D RLE spans never persist stale relief across crustal evolution steps.
+    auto freshStratifiedCache = std::make_shared<stratifiedContinuum::StratifiedMatterVolumeTileCache>();
     return std::make_shared<const SurfaceRelief>(SurfaceRelief{
         .reference = {},
         .planetaryCells = std::move(planetary),
         .localFlow = nullptr,
         .liveBolideCraters = preservedBolideCraters,
         .liveSeismicEdits = preservedSeismicEdits,
-        .stratifiedContinuumCache = preservedStratifiedCache,
+        .stratifiedContinuumCache = std::move(freshStratifiedCache),
         .sourceRunIdentity = snapshot.runIdentity,
         .sourceMatterRevision = columns.revision,
         .baseRevision = nextBaseRevision,

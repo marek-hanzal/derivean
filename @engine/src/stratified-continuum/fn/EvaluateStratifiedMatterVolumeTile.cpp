@@ -15,16 +15,8 @@
 namespace derivean::engine::stratifiedContinuum {
 namespace {
 
-struct ColumnSignedDistanceSummary {
-    double signedDistanceMeters = 1.0;
-    double highestTopElevationMeters = 0.0;
-    bool hasInteriorAirGap = false;
-};
-
-[[nodiscard]] ColumnSignedDistanceSummary evaluateSingleColumnSignedDistance(const StratifiedMatterVolume& volume,
-                                                                             std::uint32_t eastIndex,
-                                                                             std::uint32_t northIndex,
-                                                                             double elevationMeters) noexcept {
+[[nodiscard]] double evaluateSingleColumnSignedDistance(const StratifiedMatterVolume& volume, std::uint32_t eastIndex,
+                                                        std::uint32_t northIndex, double elevationMeters) noexcept {
     const auto spans = getColumnSpans(volume, eastIndex, northIndex);
     double foundationTopMeters = volume.basalElevationMeters;
     std::array<std::pair<double, double>, 32U> detachedIntervals{};
@@ -47,47 +39,25 @@ struct ColumnSignedDistanceSummary {
     }
 
     if (detachedCount == 0U) {
-        return ColumnSignedDistanceSummary{
-            .signedDistanceMeters = elevationMeters - foundationTopMeters,
-            .highestTopElevationMeters = foundationTopMeters,
-            .hasInteriorAirGap = false,
-        };
+        return elevationMeters - foundationTopMeters;
     }
 
     const double highestTopMeters = detachedIntervals[detachedCount - 1U].second;
     if (elevationMeters <= foundationTopMeters) {
-        return ColumnSignedDistanceSummary{
-            .signedDistanceMeters = elevationMeters - foundationTopMeters,
-            .highestTopElevationMeters = highestTopMeters,
-            .hasInteriorAirGap = true,
-        };
+        return elevationMeters - foundationTopMeters;
     }
     double previousSolidTopMeters = foundationTopMeters;
     for (std::size_t intervalIndex = 0U; intervalIndex < detachedCount; ++intervalIndex) {
         const auto [intervalBottomMeters, intervalTopMeters] = detachedIntervals[intervalIndex];
         if (elevationMeters < intervalBottomMeters) {
-            return ColumnSignedDistanceSummary{
-                .signedDistanceMeters =
-                    std::min(elevationMeters - previousSolidTopMeters, intervalBottomMeters - elevationMeters),
-                .highestTopElevationMeters = highestTopMeters,
-                .hasInteriorAirGap = true,
-            };
+            return std::min(elevationMeters - previousSolidTopMeters, intervalBottomMeters - elevationMeters);
         }
         if (elevationMeters <= intervalTopMeters) {
-            return ColumnSignedDistanceSummary{
-                .signedDistanceMeters =
-                    -std::min(elevationMeters - intervalBottomMeters, intervalTopMeters - elevationMeters),
-                .highestTopElevationMeters = highestTopMeters,
-                .hasInteriorAirGap = true,
-            };
+            return -std::min(elevationMeters - intervalBottomMeters, intervalTopMeters - elevationMeters);
         }
         previousSolidTopMeters = intervalTopMeters;
     }
-    return ColumnSignedDistanceSummary{
-        .signedDistanceMeters = elevationMeters - highestTopMeters,
-        .highestTopElevationMeters = highestTopMeters,
-        .hasInteriorAirGap = true,
-    };
+    return elevationMeters - highestTopMeters;
 }
 
 [[nodiscard]] const StratifiedColumnSpan* findNearestVerticalSpan(std::span<const StratifiedColumnSpan> spans,
@@ -139,27 +109,22 @@ double evaluateStratifiedTileSignedDistanceMeters(const StratifiedMatterVolumeTi
     const double fractionEast = continuousEast - static_cast<double>(eastZero);
     const double fractionNorth = continuousNorth - static_cast<double>(northZero);
 
-    const std::array<ColumnSignedDistanceSummary, 4U> cornerSummaries{{
-        evaluateSingleColumnSignedDistance(volume, eastZero, northZero, elevationMeters),
-        evaluateSingleColumnSignedDistance(volume, eastOne, northZero, elevationMeters),
-        evaluateSingleColumnSignedDistance(volume, eastZero, northOne, elevationMeters),
-        evaluateSingleColumnSignedDistance(volume, eastOne, northOne, elevationMeters),
-    }};
-    const bool anyInteriorAirGap = cornerSummaries[0U].hasInteriorAirGap || cornerSummaries[1U].hasInteriorAirGap ||
-                                   cornerSummaries[2U].hasInteriorAirGap || cornerSummaries[3U].hasInteriorAirGap;
-    const double clampRadiusMeters = std::max(2.0 * volume.columnSpacingMeters, 2.0);
-    const auto resolveCornerDistance = [&](const ColumnSignedDistanceSummary& summary) noexcept {
-        return anyInteriorAirGap ? std::clamp(summary.signedDistanceMeters, -clampRadiusMeters, clampRadiusMeters)
-                                 : summary.signedDistanceMeters;
+    // Clamp each corner strictly as a function of its own column alone (independent of neighboring quad columns) so
+    // the bilinear field is guaranteed C0 continuous across every shared cell edge while bounding tall abutment pillars
+    // and staying identically linear (z - top_bilinear) on all slopes up to 3.0 m/cell (~71.5 deg).
+    const double clampRadiusMeters = std::max(3.0 * volume.columnSpacingMeters, 3.0);
+    const auto clampedCornerDistance = [&](std::uint32_t eastIndex, std::uint32_t northIndex) noexcept {
+        return std::clamp(evaluateSingleColumnSignedDistance(volume, eastIndex, northIndex, elevationMeters),
+                          -clampRadiusMeters, clampRadiusMeters);
     };
     const double weightZeroZero = (1.0 - fractionEast) * (1.0 - fractionNorth);
     const double weightOneZero = fractionEast * (1.0 - fractionNorth);
     const double weightZeroOne = (1.0 - fractionEast) * fractionNorth;
     const double weightOneOne = fractionEast * fractionNorth;
-    return weightZeroZero * resolveCornerDistance(cornerSummaries[0U]) +
-           weightOneZero * resolveCornerDistance(cornerSummaries[1U]) +
-           weightZeroOne * resolveCornerDistance(cornerSummaries[2U]) +
-           weightOneOne * resolveCornerDistance(cornerSummaries[3U]);
+    return weightZeroZero * clampedCornerDistance(eastZero, northZero) +
+           weightOneZero * clampedCornerDistance(eastOne, northZero) +
+           weightZeroOne * clampedCornerDistance(eastZero, northOne) +
+           weightOneOne * clampedCornerDistance(eastOne, northOne);
 }
 
 StratifiedContinuumVolumeSample sampleStratifiedTileMatterAtPoint(const StratifiedMatterVolumeTile& tile,

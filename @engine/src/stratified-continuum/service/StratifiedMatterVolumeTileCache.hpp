@@ -48,6 +48,7 @@ class StratifiedMatterVolumeTileCache final {
                                                const glm::dvec3& chartSouth, double radiusMeters,
                                                glm::dvec2 minimumChartMeters, glm::dvec2 maximumChartMeters) const;
 
+    [[nodiscard]] bool containsTileKey(const StratifiedMatterVolumeTileKey& tileKey) const noexcept;
     [[nodiscard]] bool hasAnyResidentActiveTile() const noexcept;
     [[nodiscard]] std::size_t residentTileCount() const noexcept;
     [[nodiscard]] std::uint64_t mutationRevision() const noexcept;
@@ -67,7 +68,7 @@ class StratifiedMatterVolumeTileCache final {
 
     using SlotList = std::list<CacheSlot>;
 
-    void storeTileLocked(std::shared_ptr<StratifiedMatterVolumeTile> tile);
+    [[nodiscard]] bool storeTileLocked(std::shared_ptr<StratifiedMatterVolumeTile> tile);
     void refreshAggregateBoundsLocked() noexcept;
 
     std::size_t maximumResidentTiles_ = 32U;

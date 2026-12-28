@@ -144,8 +144,11 @@ namespace derivean::engine::surfaceExplorer::detail {
     if (column.consolidatedSeaIce) {
         return false;
     }
+    // Probe lower-body clearance slightly above floor contact skin (0.10 m) so grounded under-arch walkers resting at
+    // exact SDF == 0 floor contact stay inside the open cavity during reconcileSurfaceSupport instead of roof-snapping.
+    constexpr double lowerBodyProbeOffsetMeters = 0.10;
     const double feetSignedDistanceMeters = evaluateCombinedVolumetricAimSignedDistanceMeters(
-        column, {chartPositionMeters.x, feetElevationMeters, chartPositionMeters.y});
+        column, {chartPositionMeters.x, feetElevationMeters + lowerBodyProbeOffsetMeters, chartPositionMeters.y});
     const double headSignedDistanceMeters = evaluateCombinedVolumetricAimSignedDistanceMeters(
         column, {chartPositionMeters.x, feetElevationMeters + static_cast<double>(surfacePlayerHeightMeters),
                  chartPositionMeters.y});

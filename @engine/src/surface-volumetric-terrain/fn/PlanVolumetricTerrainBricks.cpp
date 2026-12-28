@@ -1,6 +1,8 @@
 #include "surface-volumetric-terrain/fn/PlanVolumetricTerrainBricks.hpp"
 
+#include "stratified-continuum/fn/EnsureNearFieldStratifiedTiles.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlayFootprints.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricRegionalCoupling.hpp"
@@ -171,7 +173,8 @@ std::vector<VolumetricTerrainBrickKey> planVolumetricTerrainBricks(
     if (!planetary.grid || !(radiusMeters > 0.0) || chunkStream.chunks.empty()) {
         return brickKeys;
     }
-
+    static_cast<void>(stratifiedContinuum::ensureNearFieldStratifiedMatterVolumeTiles(
+        liveRelief, surfaceExplorer::surfaceGroundDirection(explorer, radiusMeters), radiusMeters, nullptr));
     brickKeys.reserve(chunkStream.chunks.size() * 2U);
     std::uint32_t triangleHint = surfaceExplorer::invalidDelaunayTriangleHint;
 

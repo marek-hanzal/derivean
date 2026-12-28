@@ -228,14 +228,19 @@ bool checkStratifiedContinuum() {
     const bool reviewContractsPassed = checkStratifiedContinuumReviewContracts();
     const bool volumetricBridgePassed = checkStratifiedContinuumVolumetricBridge();
     const bool archNavigationPassed = checkStratifiedContinuumArchNavigation();
+    const bool productionCachePassed = checkStratifiedContinuumProductionCache();
+    const bool continuityClearancePassed = checkStratifiedContinuumContinuityAndClearance();
     if (!(percolationPassed && reactionsPassed && stressAndCollapsePassed && clearanceAndDeterminismPassed &&
-          reviewContractsPassed && volumetricBridgePassed && archNavigationPassed)) {
+          reviewContractsPassed && volumetricBridgePassed && archNavigationPassed && productionCachePassed &&
+          continuityClearancePassed)) {
         std::printf("stratifiedContinuum sub-suites | percolation=%s reactions=%s stressCollapse=%s "
-                    "clearanceDet=%s reviewContracts=%s volumetricBridge=%s archNavigation=%s\n",
+                    "clearanceDet=%s reviewContracts=%s volumetricBridge=%s archNavigation=%s productionCache=%s "
+                    "continuityClearance=%s\n",
                     percolationPassed ? "PASS" : "FAIL", reactionsPassed ? "PASS" : "FAIL",
                     stressAndCollapsePassed ? "PASS" : "FAIL", clearanceAndDeterminismPassed ? "PASS" : "FAIL",
                     reviewContractsPassed ? "PASS" : "FAIL", volumetricBridgePassed ? "PASS" : "FAIL",
-                    archNavigationPassed ? "PASS" : "FAIL");
+                    archNavigationPassed ? "PASS" : "FAIL", productionCachePassed ? "PASS" : "FAIL",
+                    continuityClearancePassed ? "PASS" : "FAIL");
         return false;
     }
     return true;

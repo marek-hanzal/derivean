@@ -72,7 +72,8 @@ stratifiedContinuum::StratifiedCompilationColumnInput sampleStratifiedContinuumC
         };
         input.porosityFraction = std::clamp<double>(mesoscale.exposedHorizonPorosityFraction, 0.02, 0.65);
         input.cementationFraction = std::clamp<double>(mesoscale.exposedHorizonCementationFraction, 0.0, 1.0);
-        input.brittleDamageFraction = std::clamp<double>(mesoscale.exposedHorizonBrittleDamageFraction, 0.0, 1.0);
+        input.brittleDamageFraction = std::clamp<double>(
+            std::max<double>(mesoscale.exposedHorizonBrittleDamageFraction, processPoint.brittleDamage), 0.0, 1.0);
         input.competenceFraction = std::clamp<double>(mesoscale.exposedHorizonCompetenceFraction, 0.05, 1.0);
         input.subsurfaceFluidTableHeadMeters = mesoscale.subsurfaceFluidTableHeadMeters;
         input.subsurfaceSaturatedThicknessMeters = std::max<double>(mesoscale.subsurfaceSaturatedThicknessMeters, 0.0);

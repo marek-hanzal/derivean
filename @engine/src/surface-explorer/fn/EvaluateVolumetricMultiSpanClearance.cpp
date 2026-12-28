@@ -33,16 +33,20 @@ namespace {
     return 0.5 * (solidElevation + airElevation);
 }
 
-[[nodiscard]] VolumetricMultiSpanAirClearance makeVolumetricAirClearance(double floorMeters, double ceilingMeters,
-                                                                         double highestRoofMeters,
-                                                                         double boundedHeightMeters) noexcept {
+[[nodiscard]] VolumetricMultiSpanAirClearance makeVolumetricAirClearance(
+    double floorMeters, double ceilingMeters, double highestRoofMeters, double queryFeetElevationMeters,
+    double boundedHeightMeters, bool intervalContainsObserver = true) noexcept {
     const bool hasCeiling = std::isfinite(ceilingMeters);
+    const bool sufficientHeight = !hasCeiling || (ceilingMeters - floorMeters >= boundedHeightMeters - 1.0e-6);
+    const bool containsObserver =
+        intervalContainsObserver && queryFeetElevationMeters >= floorMeters - 0.35 &&
+        (!hasCeiling || queryFeetElevationMeters + boundedHeightMeters <= ceilingMeters + 0.10);
     return VolumetricMultiSpanAirClearance{
         .localFloorElevationMeters = floorMeters,
         .localCeilingElevationMeters = ceilingMeters,
         .highestSolidRoofElevationMeters = highestRoofMeters,
         .hasLocalCeiling = hasCeiling,
-        .isInsideUnobstructedAirGap = !hasCeiling || (ceilingMeters - floorMeters >= boundedHeightMeters - 1.0e-6),
+        .isInsideUnobstructedAirGap = sufficientHeight && containsObserver,
         .isBelowHighestRoof = hasCeiling && ceilingMeters < highestRoofMeters - 1.0e-3,
     };
 }
@@ -84,7 +88,8 @@ std::optional<VolumetricMultiSpanAirClearance> evaluateVolumetricColumnAirCleara
                     ? std::max(tileClearance.highestSolidRoofElevationMeters, column.waterSurfaceElevationMeters)
                     : tileClearance.highestSolidRoofElevationMeters;
             return makeVolumetricAirClearance(floorMeters, tileClearance.localCeilingElevationMeters, highestRoofMeters,
-                                              boundedHeightMeters);
+                                              queryFeetElevationMeters, boundedHeightMeters,
+                                              tileClearance.isInsideUnobstructedAirGap);
         }
     }
 
@@ -99,7 +104,7 @@ std::optional<VolumetricMultiSpanAirClearance> evaluateVolumetricColumnAirCleara
                                       ? std::max(column.solidBedElevationMeters, column.waterSurfaceElevationMeters)
                                       : column.solidBedElevationMeters;
         return makeVolumetricAirClearance(bedOrWater, std::numeric_limits<double>::infinity(), bedOrWater,
-                                          boundedHeightMeters);
+                                          queryFeetElevationMeters, boundedHeightMeters);
     }
 
     const auto sampleDistance = [&](double elevationMeters) noexcept -> double {
@@ -120,10 +125,10 @@ std::optional<VolumetricMultiSpanAirClearance> evaluateVolumetricColumnAirCleara
     if (hasOpenWaterSurface) {
         scanTopMeters = std::max(scanTopMeters, column.waterSurfaceElevationMeters + 1.0);
     }
-    for (int expandStep = 0; expandStep < 8 && sampleDistance(scanBottomMeters) > 0.0; ++expandStep) {
+    for (int step = 0; step < 8 && sampleDistance(scanBottomMeters) > 0.0; ++step) {
         scanBottomMeters -= 1.0;
     }
-    for (int expandStep = 0; expandStep < 8 && sampleDistance(scanTopMeters) <= 0.0; ++expandStep) {
+    for (int step = 0; step < 8 && sampleDistance(scanTopMeters) <= 0.0; ++step) {
         scanTopMeters += 1.0;
     }
 
@@ -180,11 +185,10 @@ std::optional<VolumetricMultiSpanAirClearance> evaluateVolumetricColumnAirCleara
         }
     }
     const auto [selectedFloor, selectedCeiling] = airIntervals[selectedIndex];
-    return makeVolumetricAirClearance(selectedFloor, selectedCeiling, highestRoofMeters, boundedHeightMeters);
+    return makeVolumetricAirClearance(selectedFloor, selectedCeiling, highestRoofMeters, queryFeetElevationMeters,
+                                      boundedHeightMeters);
 }
 
-// Aggregates multi-span air clearance across the player horizontal footprint without snapping localFloor upward onto
-// adjacent tall abutment pillars (vertical walls exceeding maximumFootStepElevationMeters are flagged as obstructions).
 std::optional<VolumetricMultiSpanAirClearance> evaluateVolumetricFootprintAirClearanceAtElevation(
     const SurfaceExplorer& explorer, const SurfaceRelief& relief, double radiusMeters, glm::dvec2 centerChartMeters,
     double queryFeetElevationMeters, double observerHeightMeters) noexcept {
@@ -197,19 +201,18 @@ std::optional<VolumetricMultiSpanAirClearance> evaluateVolumetricFootprintAirCle
     }
 
     VolumetricMultiSpanAirClearance aggregated = *centerClearance;
-    const double reachMeters = surfaceFootprintReachMeters;
-    const double diagonalMeters = reachMeters * 0.70710678118654752440;
-    const std::array<glm::dvec2, 8U> perimeterOffsets{
-        {{reachMeters, 0.0},
-         {-reachMeters, 0.0},
-         {0.0, reachMeters},
-         {0.0, -reachMeters},
-         {diagonalMeters, diagonalMeters},
-         {-diagonalMeters, diagonalMeters},
-         {diagonalMeters, -diagonalMeters},
-         {-diagonalMeters, -diagonalMeters}},
-    };
-    constexpr double maximumFootStepElevationMeters = 1.25;
+    const double reach = surfaceFootprintReachMeters;
+    const double diagonal = reach * 0.70710678118654752440;
+    const std::array<glm::dvec2, 8U> perimeterOffsets{{
+        {reach, 0.0},
+        {-reach, 0.0},
+        {0.0, reach},
+        {0.0, -reach},
+        {diagonal, diagonal},
+        {-diagonal, diagonal},
+        {diagonal, -diagonal},
+        {-diagonal, -diagonal},
+    }};
     for (const glm::dvec2& offset : perimeterOffsets) {
         const auto probe = evaluateVolumetricColumnAirClearanceAtElevation(
             explorer, relief, radiusMeters, centerChartMeters + offset, queryFeetElevationMeters, observerHeightMeters,
@@ -219,14 +222,10 @@ std::optional<VolumetricMultiSpanAirClearance> evaluateVolumetricFootprintAirCle
         }
         aggregated.highestSolidRoofElevationMeters =
             std::max(aggregated.highestSolidRoofElevationMeters, probe->highestSolidRoofElevationMeters);
-        if (probe->localFloorElevationMeters >
-            centerClearance->localFloorElevationMeters + maximumFootStepElevationMeters) {
-            if (centerClearance->isBelowHighestRoof) {
-                aggregated.isInsideUnobstructedAirGap = false;
-            } else {
-                aggregated.localFloorElevationMeters =
-                    std::max(aggregated.localFloorElevationMeters, probe->localFloorElevationMeters);
-            }
+        if (centerClearance->isBelowHighestRoof &&
+            (!probe->isInsideUnobstructedAirGap ||
+             probe->localFloorElevationMeters > centerClearance->localFloorElevationMeters + 1.25)) {
+            aggregated.isInsideUnobstructedAirGap = false;
             continue;
         }
         aggregated.localFloorElevationMeters =

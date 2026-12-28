@@ -1,5 +1,6 @@
 #include "surface-explorer/fn/SurfaceExplorerFlightStep.hpp"
 
+#include "stratified-continuum/fn/EnsureNearFieldStratifiedTiles.hpp"
 #include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
@@ -141,6 +142,11 @@ void advanceSurfaceExplorerFlightSubstep(SurfaceExplorer& explorer, const Surfac
     double maximumFeetElevationMeters =
         std::max(supportElevationMeters + safeMaximumAltitudeMeters, minimumFeetElevationMeters);
 
+    if (relief != nullptr && feetElevationMeters <= freeAirFloorElevationMeters &&
+        surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(relief)) {
+        static_cast<void>(stratifiedContinuum::ensureNearFieldStratifiedMatterVolumeTiles(
+            relief, surfaceGroundDirection(explorer, radiusMeters), radiusMeters, nullptr));
+    }
     const bool hasResidentStratifiedTiles = relief != nullptr && relief->stratifiedContinuumCache != nullptr &&
                                             relief->stratifiedContinuumCache->hasAnyResidentActiveTile();
     if (relief != nullptr && feetElevationMeters <= freeAirFloorElevationMeters &&

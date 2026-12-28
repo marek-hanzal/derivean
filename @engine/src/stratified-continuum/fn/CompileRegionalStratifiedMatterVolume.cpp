@@ -91,7 +91,8 @@ std::shared_ptr<StratifiedMatterVolumeTile> compileRegionalStratifiedMatterVolum
             }
         }
     }
-    if (!anyDryNonMoltenAnchor || !std::isfinite(lowestSurfaceMeters)) {
+    if (!anyDryNonMoltenAnchor || !std::isfinite(lowestSurfaceMeters) ||
+        (parameters.requireActiveOutcropFeature && !anyActiveOutcropFeature)) {
         auto inactiveTile = std::make_shared<StratifiedMatterVolumeTile>();
         inactiveTile->key = tileKey;
         inactiveTile->centerDirectionUnit = frame.centerDirectionUnit;

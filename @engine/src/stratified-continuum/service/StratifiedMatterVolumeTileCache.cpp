@@ -29,24 +29,30 @@ void StratifiedMatterVolumeTileCache::refreshAggregateBoundsLocked() noexcept {
     maximumElevationMeters_.store(std::isfinite(maximumMeters) ? maximumMeters : -1.0e9, std::memory_order_release);
 }
 
-void StratifiedMatterVolumeTileCache::storeTileLocked(std::shared_ptr<StratifiedMatterVolumeTile> tile) {
+bool StratifiedMatterVolumeTileCache::storeTileLocked(std::shared_ptr<StratifiedMatterVolumeTile> tile) {
     if (!tile) {
-        return;
+        return false;
     }
     const StratifiedMatterVolumeTileKey key = tile->key;
     if (const auto iterator = indexMap_.find(key); iterator != indexMap_.end()) {
+        const bool displacedActiveTile = iterator->second->tile && iterator->second->tile->active;
         iterator->second->tile = std::move(tile);
         recencyList_.splice(recencyList_.begin(), recencyList_, iterator->second);
         refreshAggregateBoundsLocked();
-        return;
+        return displacedActiveTile;
     }
+    bool evictedActiveTile = false;
     while (indexMap_.size() >= maximumResidentTiles_ && !recencyList_.empty()) {
+        if (recencyList_.back().tile && recencyList_.back().tile->active) {
+            evictedActiveTile = true;
+        }
         indexMap_.erase(recencyList_.back().key);
         recencyList_.pop_back();
     }
     recencyList_.push_front(CacheSlot{.key = key, .tile = std::move(tile)});
     indexMap_.emplace(key, recencyList_.begin());
     refreshAggregateBoundsLocked();
+    return evictedActiveTile;
 }
 
 std::shared_ptr<const StratifiedMatterVolumeTile> StratifiedMatterVolumeTileCache::acquireOrCompileTile(
@@ -70,8 +76,8 @@ std::shared_ptr<const StratifiedMatterVolumeTile> StratifiedMatterVolumeTileCach
         if (const auto iterator = indexMap_.find(key); iterator != indexMap_.end()) {
             return iterator->second->tile;
         }
-        storeTileLocked(compiled);
-        if (compiled && compiled->active) {
+        const bool evictedOrReplacedActiveTile = storeTileLocked(compiled);
+        if ((compiled && compiled->active) || evictedOrReplacedActiveTile) {
             mutationRevision_.fetch_add(1U, std::memory_order_acq_rel);
         }
     }
@@ -84,7 +90,7 @@ void StratifiedMatterVolumeTileCache::registerMutableTile(std::shared_ptr<Strati
     }
     refreshStratifiedTileEnvelope(*tile);
     const std::lock_guard lock{mutex_};
-    storeTileLocked(std::move(tile));
+    static_cast<void>(storeTileLocked(std::move(tile)));
     mutationRevision_.fetch_add(1U, std::memory_order_acq_rel);
 }
 
@@ -154,6 +160,11 @@ std::vector<std::shared_ptr<const StratifiedMatterVolumeTile>> StratifiedMatterV
         }
     }
     return overlapping;
+}
+
+bool StratifiedMatterVolumeTileCache::containsTileKey(const StratifiedMatterVolumeTileKey& tileKey) const noexcept {
+    const std::lock_guard lock{mutex_};
+    return indexMap_.contains(tileKey);
 }
 
 bool StratifiedMatterVolumeTileCache::hasAnyResidentActiveTile() const noexcept {

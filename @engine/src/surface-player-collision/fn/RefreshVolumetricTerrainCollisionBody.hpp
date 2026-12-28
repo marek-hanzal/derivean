@@ -1,5 +1,7 @@
 #pragma once
 
+#include "stratified-continuum/fn/EnsureNearFieldStratifiedTiles.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-player-collision/fn/BuildVolumetricTerrainCollisionShape.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
@@ -132,6 +134,8 @@ collectVolumetricCollisionBrickKeys(glm::ivec3 centerBrickCoordinates) {
         state.brickShapeCache.clear();
     }
 
+    static_cast<void>(stratifiedContinuum::ensureNearFieldStratifiedMatterVolumeTiles(
+        &relief, surfaceGroundDirection(explorer, radiusMeters), radiusMeters, nullptr));
     const surfaceVolumetricTerrain::VolumetricTerrainCacheRevision nextCacheRevision =
         surfaceVolumetricTerrain::buildVolumetricTerrainCacheRevision(relief, state.chartReanchorEpoch);
     if (state.active && !frameOrPlanetChanged && state.centerBrickCoordinates == centerBrickCoordinates &&

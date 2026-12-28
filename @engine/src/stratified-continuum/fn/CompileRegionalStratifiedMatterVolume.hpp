@@ -18,6 +18,7 @@ struct StratifiedTileCompilationParameters {
     double columnDepthBelowLowestSurfaceMeters = 14.0;
     std::uint32_t initialEvolutionStepCount = 1U;
     double initialEvolutionStepDeltaSeconds = 43'200.0;
+    bool requireActiveOutcropFeature = false;
     core::WorkQueue* workQueue = nullptr;
 };
 
