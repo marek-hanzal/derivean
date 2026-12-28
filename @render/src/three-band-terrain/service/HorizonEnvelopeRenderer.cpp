@@ -80,6 +80,7 @@ bool HorizonEnvelopeRenderer::uploadResidentPayload(SDL_GPUCommandBuffer* comman
         activeState_.indexCount = 0U;
         return true;
     }
+    pendingBufferMutation_ = true;
     const auto vertexBytes = std::as_bytes(std::span<const HorizonRingGpuVertex>{residentPayload_.vertices});
     if (!detail::ensureAndUploadGpuBufferBytes(device_, commandBuffer, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
                                                vertexBytes, vertexStorageBuffer_, vertexCapacityBytes_)) {

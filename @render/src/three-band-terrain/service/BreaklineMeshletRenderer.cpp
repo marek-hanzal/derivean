@@ -1,17 +1,11 @@
 #include "three-band-terrain/service/BreaklineMeshletRenderer.hpp"
 
-#include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "hdr-bloom/constant/HdrBloomSettings.hpp"
-#include "planet-surface/service/AtmosphereLookupTextures.hpp"
-#include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
-#include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
-#include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "surface-volumetric-terrain/fn/PlanVisibleVolumetricChunks.hpp"
 #include "three-band-terrain/constant/ThreeBandTerrainRenderConstants.hpp"
 #include "three-band-terrain/fn/AcquireThreeBandTerrainPipelines.hpp"
 
-#include <algorithm>
 #include <cstddef>
 #include <span>
 #include <utility>
@@ -65,14 +59,16 @@ void BreaklineMeshletRenderer::release() noexcept {
     lastUploadedKeySequence_.clear();
     pendingUploadedKeySequence_.clear();
     coveredStaticChunkKeys_.clear();
-    activeDrawBatches_.clear();
+    committedDrawBatches_.clear();
+    pendingDrawBatches_.clear();
     stagedVertices_.clear();
     stagedIndices_.clear();
     stagedShellBlocks_.clear();
     activeFrameIdentity_ = {};
-    hasPendingUpload_ = initialWarmupCompleted_ = false;
+    hasPendingUpload_ = pendingBufferMutation_ = activeFrameDrawsCommitted_ = initialWarmupCompleted_ = false;
     frameCounter_ = 0U;
-    remainingUnbuiltTileCount_ = activeTriangleCount_ = activeShellBlockCount_ = lastUploadedGeometryBytes_ = 0U;
+    remainingUnbuiltTileCount_ = committedTriangleCount_ = committedShellBlockCount_ = 0U;
+    pendingTriangleCount_ = pendingShellBlockCount_ = lastUploadedGeometryBytes_ = 0U;
 }
 
 void BreaklineMeshletRenderer::synchronizeFrameIdentity(const engine::surfaceExplorer::SurfaceExplorer& explorer,
@@ -91,8 +87,11 @@ void BreaklineMeshletRenderer::synchronizeFrameIdentity(const engine::surfaceExp
     }
     lastUploadedKeySequence_.clear();
     pendingUploadedKeySequence_.clear();
-    activeDrawBatches_.clear();
+    committedDrawBatches_.clear();
+    pendingDrawBatches_.clear();
     coveredStaticChunkKeys_.clear();
+    committedTriangleCount_ = committedShellBlockCount_ = pendingTriangleCount_ = pendingShellBlockCount_ = 0U;
+    activeFrameDrawsCommitted_ = false;
     activeFrameIdentity_ = nextIdentity;
 }
 
@@ -107,11 +106,12 @@ bool BreaklineMeshletRenderer::prepareAndUploadFrame(SDL_GPUCommandBuffer* comma
                                                      double planetRadiusMeters, core::WorkQueue* workQueue,
                                                      bool allowProgressiveStreaming, std::uint64_t landingGeneration) {
     coveredStaticChunkKeys_.clear();
-    remainingUnbuiltTileCount_ = lastUploadedGeometryBytes_ = 0U;
+    pendingDrawBatches_.clear();
+    pendingUploadedKeySequence_.clear();
+    remainingUnbuiltTileCount_ = pendingTriangleCount_ = pendingShellBlockCount_ = lastUploadedGeometryBytes_ = 0U;
+    hasPendingUpload_ = pendingBufferMutation_ = activeFrameDrawsCommitted_ = false;
     if (device_ == nullptr || commandBuffer == nullptr || !isVolumetricTerrainEligible(relief) ||
         candidateStaticChunks.empty()) {
-        activeDrawBatches_.clear();
-        activeTriangleCount_ = activeShellBlockCount_ = 0U;
         return true;
     }
 
@@ -152,21 +152,23 @@ bool BreaklineMeshletRenderer::prepareAndUploadFrame(SDL_GPUCommandBuffer* comma
         coveredStaticChunkKeys_.insert(planned.key.boundsKey);
     }
 
-    if (activeKeySequence == lastUploadedKeySequence_ && vertexStorageBuffer_ != nullptr && indexBuffer_ != nullptr &&
-        shellBlocksStorageBuffer_ != nullptr) {
+    if (activeTiles.empty()) {
         return true;
     }
+    if (activeKeySequence == lastUploadedKeySequence_ && !committedDrawBatches_.empty() &&
+        vertexStorageBuffer_ != nullptr && indexBuffer_ != nullptr && shellBlocksStorageBuffer_ != nullptr) {
+        activeFrameDrawsCommitted_ = true;
+        return true;
+    }
+
+    pendingBufferMutation_ = true;
     if (!detail::stageAndUploadActiveBandBTiles(
             device_, commandBuffer, activeTiles, stagedVertices_, stagedIndices_, stagedShellBlocks_,
-            activeDrawBatches_, activeTriangleCount_, activeShellBlockCount_, lastUploadedGeometryBytes_,
+            pendingDrawBatches_, pendingTriangleCount_, pendingShellBlockCount_, lastUploadedGeometryBytes_,
             vertexStorageBuffer_, vertexCapacityBytes_, indexBuffer_, indexCapacityBytes_, shellBlocksStorageBuffer_,
             shellBlockCapacityBytes_)) {
         coveredStaticChunkKeys_.clear();
         return false;
-    }
-    if (activeDrawBatches_.empty()) {
-        lastUploadedKeySequence_.clear();
-        return true;
     }
     pendingUploadedKeySequence_ = std::move(activeKeySequence);
     hasPendingUpload_ = true;
@@ -176,7 +178,8 @@ bool BreaklineMeshletRenderer::prepareAndUploadFrame(SDL_GPUCommandBuffer* comma
 void BreaklineMeshletRenderer::drawDepthOnly(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                                              const PlanetSurfaceUniforms& passUniforms,
                                              SurfaceDepthPassMode depthPassMode) const noexcept {
-    if (activeDrawBatches_.empty() || vertexStorageBuffer_ == nullptr || indexBuffer_ == nullptr) {
+    const auto batches = activeDrawBatches();
+    if (batches.empty() || vertexStorageBuffer_ == nullptr || indexBuffer_ == nullptr) {
         return;
     }
     SDL_GPUGraphicsPipeline* pipeline =
@@ -186,7 +189,7 @@ void BreaklineMeshletRenderer::drawDepthOnly(SDL_GPURenderPass* renderPass, SDL_
     }
     SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
     detail::issueBreaklineMeshletIndexedDraws(renderPass, commandBuffer, vertexStorageBuffer_, indexBuffer_,
-                                              passUniforms, activeDrawBatches_);
+                                              passUniforms, batches);
 }
 
 void BreaklineMeshletRenderer::drawOpaque(
@@ -196,46 +199,31 @@ void BreaklineMeshletRenderer::drawOpaque(
     const VolumetricCloudNoiseTextures* volumetricCloudNoise, const AtmosphereLookupTextures* atmosphereLookupTextures,
     const CascadeShadowRenderer* cascadeShadowRenderer, const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
     bool useLinearHdrPipeline) const noexcept {
-    if (activeDrawBatches_.empty() || vertexStorageBuffer_ == nullptr || indexBuffer_ == nullptr ||
-        shellBlocksStorageBuffer_ == nullptr) {
-        return;
-    }
     SDL_GPUGraphicsPipeline* pipeline = useLinearHdrPipeline ? hdrOpaquePipeline_ : sdrOpaquePipeline_;
-    if (pipeline == nullptr) {
-        return;
-    }
-    SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
-    if (surfaceClipmap != nullptr) {
-        surfaceClipmap->bind(renderPass);
-    }
-    if (volumetricCloudNoise != nullptr) {
-        volumetricCloudNoise->bind(renderPass, 3U);
-    }
-    if (atmosphereLookupTextures != nullptr) {
-        atmosphereLookupTextures->bind(renderPass, 5U);
-    }
-    if (cascadeShadowRenderer != nullptr) {
-        cascadeShadowRenderer->bindShadowMap(renderPass, 8U);
-    }
-    if (screenSpaceOcclusion != nullptr) {
-        screenSpaceOcclusion->bind(renderPass, 9U);
-    }
-    SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, &shellBlocksStorageBuffer_, 1U);
-    const AtmosphereLookupSamplingUniforms resolvedLookup =
-        atmosphereLookupUniforms != nullptr ? *atmosphereLookupUniforms : AtmosphereLookupSamplingUniforms{};
-    SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
-    SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &resolvedLookup, sizeof(resolvedLookup));
-    SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &cascadeShadowUniforms, sizeof(cascadeShadowUniforms));
-    detail::issueBreaklineMeshletIndexedDraws(renderPass, commandBuffer, vertexStorageBuffer_, indexBuffer_,
-                                              surfaceUniforms, activeDrawBatches_);
+    detail::issueBreaklineMeshletOpaqueDraw(
+        renderPass, commandBuffer, pipeline, vertexStorageBuffer_, indexBuffer_, shellBlocksStorageBuffer_,
+        activeDrawBatches(), surfaceUniforms, atmosphereLookupUniforms, cascadeShadowUniforms, surfaceClipmap,
+        volumetricCloudNoise, atmosphereLookupTextures, cascadeShadowRenderer, screenSpaceOcclusion);
 }
 
 void BreaklineMeshletRenderer::finishSubmission(bool wasSubmitted) noexcept {
     if (wasSubmitted && hasPendingUpload_) {
         lastUploadedKeySequence_ = std::move(pendingUploadedKeySequence_);
+        committedDrawBatches_ = std::move(pendingDrawBatches_);
+        committedTriangleCount_ = pendingTriangleCount_;
+        committedShellBlockCount_ = pendingShellBlockCount_;
+        activeFrameDrawsCommitted_ = true;
+    } else if (!wasSubmitted && pendingBufferMutation_) {
+        lastUploadedKeySequence_.clear();
+        committedDrawBatches_.clear();
+        coveredStaticChunkKeys_.clear();
+        committedTriangleCount_ = committedShellBlockCount_ = 0U;
+        activeFrameDrawsCommitted_ = false;
     }
     pendingUploadedKeySequence_.clear();
-    hasPendingUpload_ = false;
+    pendingDrawBatches_.clear();
+    pendingTriangleCount_ = pendingShellBlockCount_ = 0U;
+    hasPendingUpload_ = pendingBufferMutation_ = false;
 }
 
 } // namespace derivean::render::world

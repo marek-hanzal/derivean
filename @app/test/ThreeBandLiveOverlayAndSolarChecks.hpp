@@ -7,6 +7,7 @@
 #include "three-band-terrain/fn/BuildBandBMeshletTile.hpp"
 #include "three-band-terrain/fn/BuildBandCHorizonRingGeometry.hpp"
 #include "three-band-terrain/fn/PlanVisibleBandBChunks.hpp"
+#include "three-band-terrain/service/BreaklineMeshletRenderer.hpp"
 #include "three-band-terrain/service/HorizonEnvelopeRenderer.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -169,18 +170,67 @@ namespace derivean::application::test {
     const bool vertexOnlyUploadOk = solarOnlyUploadBytes == baseRing.vertices.size() * sizeof(HorizonRingGpuVertex) &&
                                     solarOnlyUploadBytes < fullUploadBytes;
 
+    // Verify [P2]-1: Band B zenith sky look-up -> look-down restores committed batches with 0 B re-upload, and a
+    // cancelled mutated GPU frame rolls back cleanly so returning to S_0 re-uploads instead of hitting stale cache.
+    BreaklineMeshletRenderer breaklineRenderer{};
+    if (!breaklineRenderer.initialize(graphicsDevice)) {
+        return false;
+    }
+    const auto runBandBFrame = [&](std::span<const glm::vec4> candidateChunks, bool submitFrame) -> bool {
+        auto* commands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        if (commands == nullptr) {
+            return false;
+        }
+        const CoveredThreeBandStaticChunkSet emptyExcluded{};
+        const bool prepared = breaklineRenderer.prepareAndUploadFrame(
+            commands, candidateChunks, {}, emptyExcluded, emptyExcluded, {0.0, 0.0}, false, explorer, &baseRelief,
+            planetRadiusMeters, &workQueue, false, 1U);
+        if (!prepared || !submitFrame) {
+            SDL_CancelGPUCommandBuffer(commands);
+            breaklineRenderer.finishSubmission(false);
+            return prepared;
+        }
+        auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commands);
+        const bool submitted = fence != nullptr;
+        if (fence != nullptr) {
+            SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
+            SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), fence);
+        }
+        breaklineRenderer.finishSubmission(submitted);
+        return submitted;
+    };
+    const std::vector<glm::vec4> primaryChunks{{8'192.0f, -2'048.0f, 4'096.0f, 0.0f},
+                                               {12'288.0f, -2'048.0f, 4'096.0f, 0.0f}};
+    const std::vector<glm::vec4> alternateChunks{{-12'288.0f, -2'048.0f, 4'096.0f, 0.0f}};
+    const bool bandBInitialOk = runBandBFrame(primaryChunks, true) && breaklineRenderer.hasDrawableMeshlets();
+    const std::size_t initialMeshlets = breaklineRenderer.visibleMeshletCount();
+    const std::size_t initialTriangles = breaklineRenderer.uploadedTriangleCount();
+    const bool bandBZenithOk = runBandBFrame({}, true) && !breaklineRenderer.hasDrawableMeshlets();
+    const bool bandBZenithRestoreOk = runBandBFrame(primaryChunks, true) && breaklineRenderer.hasDrawableMeshlets() &&
+                                      breaklineRenderer.visibleMeshletCount() == initialMeshlets &&
+                                      breaklineRenderer.uploadedTriangleCount() == initialTriangles &&
+                                      breaklineRenderer.lastUploadedGeometryBytes() == 0U;
+    const bool bandBCancelledOk = runBandBFrame(alternateChunks, false) && !breaklineRenderer.hasDrawableMeshlets();
+    const bool bandBRecoverOk = runBandBFrame(primaryChunks, true) && breaklineRenderer.hasDrawableMeshlets() &&
+                                breaklineRenderer.visibleMeshletCount() == initialMeshlets &&
+                                breaklineRenderer.lastUploadedGeometryBytes() > 0U;
+    const bool bandBSubmissionOk =
+        bandBInitialOk && bandBZenithOk && bandBZenithRestoreOk && bandBCancelledOk && bandBRecoverOk;
+
     const bool passed = identityTracksLiveEdits && bandBCraterDropMeters > 80.0 &&
                         bandCMaximumCraterDropMeters > 80.0 && bandCSkirtsPresent && shadowChangedVertices > 0U &&
                         refreshMilliseconds < 15.0 && frame1Ok && frame2Ok && buildsAfterSolar == 1U &&
                         refreshesAfterSolar == 1U && vertexOnlyUploadOk && frame3AbortOk && rolledBackCleanly &&
-                        frame4RecoverOk && recoveredWithoutRebuild;
+                        frame4RecoverOk && recoveredWithoutRebuild && bandBSubmissionOk;
     std::printf("[three-band-pass3] live+solar | revTrack=%d craterDrop=(B=%.1fm,C=%.1fm) bandCSkirts=%d "
                 "shadowFlipVerts=%zu refresh=%.2fms builds=%llu refreshes=%llu vertexOnly=%d rollback=%d recover=%d "
-                "pass=%d\n",
+                "bandBZenith=%d bandBRollback=%d pass=%d\n",
                 identityTracksLiveEdits ? 1 : 0, bandBCraterDropMeters, bandCMaximumCraterDropMeters,
                 bandCSkirtsPresent ? 1 : 0, shadowChangedVertices, refreshMilliseconds,
                 static_cast<unsigned long long>(buildsAfterSolar), static_cast<unsigned long long>(refreshesAfterSolar),
-                vertexOnlyUploadOk ? 1 : 0, rolledBackCleanly ? 1 : 0, recoveredWithoutRebuild ? 1 : 0, passed ? 1 : 0);
+                vertexOnlyUploadOk ? 1 : 0, rolledBackCleanly ? 1 : 0, recoveredWithoutRebuild ? 1 : 0,
+                (bandBZenithOk && bandBZenithRestoreOk) ? 1 : 0, (bandBCancelledOk && bandBRecoverOk) ? 1 : 0,
+                passed ? 1 : 0);
     return passed;
 }
 

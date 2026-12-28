@@ -81,7 +81,7 @@ class BreaklineMeshletRenderer {
     }
 
     [[nodiscard]] bool hasDrawableMeshlets() const noexcept {
-        return !activeDrawBatches_.empty();
+        return !activeDrawBatches().empty();
     }
 
     [[nodiscard]] bool hasPendingProgressiveTiles() const noexcept {
@@ -89,15 +89,16 @@ class BreaklineMeshletRenderer {
     }
 
     [[nodiscard]] std::size_t visibleMeshletCount() const noexcept {
-        return activeDrawBatches_.size();
+        return activeDrawBatches().size();
     }
 
     [[nodiscard]] std::size_t uploadedTriangleCount() const noexcept {
-        return activeTriangleCount_;
+        return hasPendingUpload_ ? pendingTriangleCount_ : (activeFrameDrawsCommitted_ ? committedTriangleCount_ : 0U);
     }
 
     [[nodiscard]] std::size_t activeShellBlockCount() const noexcept {
-        return activeShellBlockCount_;
+        return hasPendingUpload_ ? pendingShellBlockCount_
+                                 : (activeFrameDrawsCommitted_ ? committedShellBlockCount_ : 0U);
     }
 
     [[nodiscard]] std::size_t lastUploadedGeometryBytes() const noexcept {
@@ -110,6 +111,16 @@ class BreaklineMeshletRenderer {
     }
 
   private:
+    [[nodiscard]] std::span<const detail::BreaklineMeshletDrawBatch> activeDrawBatches() const noexcept {
+        if (hasPendingUpload_) {
+            return pendingDrawBatches_;
+        }
+        if (activeFrameDrawsCommitted_) {
+            return committedDrawBatches_;
+        }
+        return {};
+    }
+
     void synchronizeFrameIdentity(const engine::surfaceExplorer::SurfaceExplorer& explorer,
                                   const engine::surfaceExplorer::SurfaceRelief& relief, double planetRadiusMeters,
                                   std::uint64_t landingGeneration);
@@ -131,14 +142,19 @@ class BreaklineMeshletRenderer {
     std::vector<BandBMeshletTileKey> lastUploadedKeySequence_;
     std::vector<BandBMeshletTileKey> pendingUploadedKeySequence_;
     bool hasPendingUpload_ = false;
+    bool pendingBufferMutation_ = false;
+    bool activeFrameDrawsCommitted_ = false;
     bool initialWarmupCompleted_ = false;
     std::uint64_t frameCounter_ = 0U;
     std::size_t remainingUnbuiltTileCount_ = 0U;
-    std::size_t activeTriangleCount_ = 0U;
-    std::size_t activeShellBlockCount_ = 0U;
+    std::size_t committedTriangleCount_ = 0U;
+    std::size_t committedShellBlockCount_ = 0U;
+    std::size_t pendingTriangleCount_ = 0U;
+    std::size_t pendingShellBlockCount_ = 0U;
     std::size_t lastUploadedGeometryBytes_ = 0U;
     CoveredThreeBandStaticChunkSet coveredStaticChunkKeys_;
-    std::vector<detail::BreaklineMeshletDrawBatch> activeDrawBatches_;
+    std::vector<detail::BreaklineMeshletDrawBatch> committedDrawBatches_;
+    std::vector<detail::BreaklineMeshletDrawBatch> pendingDrawBatches_;
     std::vector<BreaklineMeshletGpuVertex> stagedVertices_;
     std::vector<std::uint16_t> stagedIndices_;
     std::vector<engine::breaklineMeshlets::CompiledStratigraphicShellBlock> stagedShellBlocks_;
