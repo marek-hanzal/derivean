@@ -21,10 +21,19 @@ void accumulateMesoscaleDischarge(const DifferentialIncisionTile& tile, Mesoscal
 
     routingGraph.accumulatedDischargeCubicMetersPerSecond.assign(nodeCount, 0.0);
     for (std::size_t nodeIndex = 0U; nodeIndex < nodeCount; ++nodeIndex) {
-        double localDischarge = 0.0;
+        double localPrecipitationDischarge = 0.0;
         if (nodeIndex < tile.precipitationRateMetersPerSecond.size()) {
-            localDischarge += std::max(0.0, tile.precipitationRateMetersPerSecond[nodeIndex]) * cellAreaSquareMeters;
+            localPrecipitationDischarge =
+                std::max(0.0, tile.precipitationRateMetersPerSecond[nodeIndex]) * cellAreaSquareMeters;
         }
+        // Subtract precipitation already infiltrated into the subsurface table so catchment discharge never
+        // double-counts recharge plus resurfaced seepage outflow.
+        if (nodeIndex < tile.subsurfaceFluidTable.rechargeInputCubicMetersPerSecond.size()) {
+            localPrecipitationDischarge =
+                std::max(0.0, localPrecipitationDischarge -
+                                  tile.subsurfaceFluidTable.rechargeInputCubicMetersPerSecond[nodeIndex]);
+        }
+        double localDischarge = localPrecipitationDischarge;
         if (nodeIndex < tile.boundaryInflowDischargeCubicMetersPerSecond.size()) {
             localDischarge += std::max(0.0, tile.boundaryInflowDischargeCubicMetersPerSecond[nodeIndex]);
         }

@@ -21,15 +21,23 @@ namespace derivean::engine::mesoscaleIncision {
     double additionalCementationFraction, double carrierFluidDensityKilogramsPerCubicMeter,
     double carrierFluidDynamicViscosityPascalSeconds, double surfaceGravityMetersPerSecondSquared) noexcept;
 
+// Applies solidified cross-cutting intrusion occupancy override uniformly to both mechanical erodibility/competence
+// and low-permeability hydraulic barrier sealing.
+void applyIntrusionMaterialOverride(EvaluatedHorizonProperties& properties, double intrusionOccupancyFraction,
+                                    double carrierFluidDensityKilogramsPerCubicMeter,
+                                    double carrierFluidDynamicViscosityPascalSeconds,
+                                    double surfaceGravityMetersPerSecondSquared) noexcept;
+
 // Resolves which 3D deformed stratigraphic horizon is exposed at (localEastMeters, localNorthMeters, elevationMeters)
-// after applying structural discontinuity displacement, Biot folding, cross-cutting intrusion baking, and regional
-// bedding dip. Optionally writes the active horizon index and vertical distance downward to its basal contact.
+// after applying full 3D structural discontinuity displacement (horizontal + vertical), Biot folding, cross-cutting
+// intrusion baking/sealing, and regional bedding dip. Optionally writes the active horizon index and vertical distance
+// downward to its basal contact.
 [[nodiscard]] EvaluatedHorizonProperties sampleExposedHorizonAtElevation(
     const StratifiedHorizonProfile& profile, double localEastMeters, double localNorthMeters, double elevationMeters,
-    const brittleDiscontinuity::StructuralFieldEvaluation& structuralEvaluation, const glm::dvec3& beddingNormalUnit,
-    const glm::dvec3& strikeUnit, double signedHorizontalConvergencePerSecond,
-    double carrierFluidDensityKilogramsPerCubicMeter, double carrierFluidDynamicViscosityPascalSeconds,
-    double surfaceGravityMetersPerSecondSquared, std::uint32_t* outHorizonIndex,
-    double* outDistanceToLowerContactMeters) noexcept;
+    const brittleDiscontinuity::StructuralFieldEvaluation& structuralEvaluation, const glm::dvec3& eastUnitDirection,
+    const glm::dvec3& northUnitDirection, const glm::dvec3& beddingNormalUnit, const glm::dvec3& strikeUnit,
+    double signedHorizontalConvergencePerSecond, double carrierFluidDensityKilogramsPerCubicMeter,
+    double carrierFluidDynamicViscosityPascalSeconds, double surfaceGravityMetersPerSecondSquared,
+    std::uint32_t* outHorizonIndex, double* outDistanceToLowerContactMeters) noexcept;
 
 } // namespace derivean::engine::mesoscaleIncision

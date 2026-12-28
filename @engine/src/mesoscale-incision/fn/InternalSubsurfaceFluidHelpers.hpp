@@ -1,8 +1,7 @@
 #pragma once
 
-#include "arithmetic/fn/ExactSum.hpp"
 #include "mesoscale-incision/constant/MesoscaleIncisionConstants.hpp"
-#include "mesoscale-incision/schema/DifferentialIncisionTile.hpp"
+#include "mesoscale-incision/fn/InternalMesoscaleGridHelpers.hpp"
 #include "mesoscale-incision/schema/PorousPermeabilityField.hpp"
 #include "mesoscale-incision/schema/SubsurfaceFluidTable.hpp"
 
@@ -13,49 +12,6 @@
 #include <span>
 
 namespace derivean::engine::mesoscaleIncision::detail {
-
-[[nodiscard]] inline bool isPinnedOrOutletTileNode(const DifferentialIncisionTile& tile, std::uint32_t rowIndex,
-                                                   std::uint32_t columnIndex, std::uint32_t nodeIndex) noexcept {
-    if (rowIndex == 0U || columnIndex == 0U || rowIndex + 1U == tile.gridSide || columnIndex + 1U == tile.gridSide) {
-        return true;
-    }
-    if (nodeIndex < tile.boundaryOutletMask.size() && tile.boundaryOutletMask[nodeIndex] != 0U) {
-        return true;
-    }
-    return nodeIndex < tile.submergedMask.size() && tile.submergedMask[nodeIndex] != 0U;
-}
-
-template <typename NeighborVisitor>
-inline void forEachCardinalGridNeighbor(std::uint32_t rowIndex, std::uint32_t columnIndex, std::uint32_t gridSide,
-                                        NeighborVisitor&& visitor) noexcept {
-    constexpr std::array<std::int32_t, 4U> rowOffsets{-1, 1, 0, 0};
-    constexpr std::array<std::int32_t, 4U> columnOffsets{0, 0, -1, 1};
-    const auto gridSideSigned = static_cast<std::int32_t>(gridSide);
-    for (std::uint32_t directionIndex = 0U; directionIndex < 4U; ++directionIndex) {
-        const std::int32_t neighborRow = static_cast<std::int32_t>(rowIndex) + rowOffsets[directionIndex];
-        const std::int32_t neighborColumn = static_cast<std::int32_t>(columnIndex) + columnOffsets[directionIndex];
-        if (neighborRow >= 0 && neighborRow < gridSideSigned && neighborColumn >= 0 &&
-            neighborColumn < gridSideSigned) {
-            visitor(static_cast<std::uint32_t>(neighborRow) * gridSide + static_cast<std::uint32_t>(neighborColumn));
-        }
-    }
-}
-
-[[nodiscard]] inline double computeCompensatedExactSum(std::span<const double> values) noexcept {
-    double runningSum = 0.0;
-    double residualAccumulator = 0.0;
-    for (const double value : values) {
-        const auto [nextSum, roundingError] = derivean::core::exactSum(runningSum, value);
-        runningSum = nextSum;
-        residualAccumulator += roundingError;
-    }
-    return runningSum + residualAccumulator;
-}
-
-[[nodiscard]] inline bool isGridPerimeterNode(std::uint32_t rowIndex, std::uint32_t columnIndex,
-                                              std::uint32_t gridSide) noexcept {
-    return rowIndex == 0U || columnIndex == 0U || rowIndex + 1U == gridSide || columnIndex + 1U == gridSide;
-}
 
 // Symmetric upstream-thickness edge transmissivity T_ij = T_ji >= 0 preventing phantom outflow from dry uphill cells
 // while guaranteeing exact pairwise flux cancellation Q_{i->j} + Q_{j->i} == 0 across all active interior edges.
@@ -104,8 +60,11 @@ inline void runRedBlackProjectedOverRelaxationRow(
         const double nodeConductivity = field.effectiveHorizontalConductivityMetersPerSecond[nodeIndex];
         const double nodeFrozenHead = frozenHeadMeters[nodeIndex];
         const double nodeFrozenThickness = frozenThicknessMeters[nodeIndex];
-        double diagonalConductance = 0.0;
-        double rightHandSide = rechargeInputCubicMetersPerSecond[nodeIndex];
+        double activeConductanceSum = 0.0;
+        double activeRightHandSide = rechargeInputCubicMetersPerSecond[nodeIndex];
+        std::array<double, 4U> outcropConductances{};
+        std::array<double, 4U> outcropExitHeadsMeters{};
+        std::uint32_t outcropCount = 0U;
 
         forEachCardinalGridNeighbor(rowIndex, columnIndex, gridSide, [&](std::uint32_t neighborIndex) noexcept {
             if (field.activePermeableMask[neighborIndex] != 0U) {
@@ -113,24 +72,53 @@ inline void runRedBlackProjectedOverRelaxationRow(
                     nodeConductivity, field.effectiveHorizontalConductivityMetersPerSecond[neighborIndex],
                     nodeFrozenHead, frozenHeadMeters[neighborIndex], nodeFrozenThickness,
                     frozenThicknessMeters[neighborIndex]);
-                diagonalConductance += edgeTransmissivity;
-                rightHandSide += edgeTransmissivity * hydraulicHeadMeters[neighborIndex];
+                activeConductanceSum += edgeTransmissivity;
+                activeRightHandSide += edgeTransmissivity * hydraulicHeadMeters[neighborIndex];
             } else {
                 const double outcropExitHeadMeters =
                     std::max(baseElevationMeters, surfaceElevationMeters[neighborIndex]);
                 if (outcropExitHeadMeters < surfaceMeters) {
                     const double outcropTransmissivity = nodeConductivity * std::max(0.0, nodeFrozenThickness);
-                    diagonalConductance += outcropTransmissivity;
-                    rightHandSide += outcropTransmissivity * outcropExitHeadMeters;
+                    if (outcropTransmissivity > 0.0) {
+                        outcropConductances[outcropCount] = outcropTransmissivity;
+                        outcropExitHeadsMeters[outcropCount] = outcropExitHeadMeters;
+                        ++outcropCount;
+                    }
                 }
             }
         });
 
+        // Exact unilateral Signorini drain solver over <= 4 piecewise-linear breakpoints: iteratively prune any
+        // candidate outcrop drain where targetHeadMeters <= outcropExitHeadMeters so dry impermeable walls never
+        // inject phantom fluid uphill into cell i.
+        std::array<bool, 4U> outcropDrainActive{true, true, true, true};
         double targetHeadMeters = baseElevationMeters;
-        if (diagonalConductance > 0.0) {
-            targetHeadMeters = rightHandSide / diagonalConductance;
-        } else if (rechargeInputCubicMetersPerSecond[nodeIndex] > 0.0) {
-            targetHeadMeters = surfaceMeters;
+        for (std::uint32_t prunePass = 0U; prunePass <= outcropCount; ++prunePass) {
+            double totalConductance = activeConductanceSum;
+            double totalRightHandSide = activeRightHandSide;
+            for (std::uint32_t drainIndex = 0U; drainIndex < outcropCount; ++drainIndex) {
+                if (outcropDrainActive[drainIndex]) {
+                    totalConductance += outcropConductances[drainIndex];
+                    totalRightHandSide += outcropConductances[drainIndex] * outcropExitHeadsMeters[drainIndex];
+                }
+            }
+            if (totalConductance > 0.0) {
+                targetHeadMeters = totalRightHandSide / totalConductance;
+            } else {
+                targetHeadMeters =
+                    rechargeInputCubicMetersPerSecond[nodeIndex] > 0.0 ? surfaceMeters : baseElevationMeters;
+                break;
+            }
+            bool prunedAnyDrain = false;
+            for (std::uint32_t drainIndex = 0U; drainIndex < outcropCount; ++drainIndex) {
+                if (outcropDrainActive[drainIndex] && targetHeadMeters <= outcropExitHeadsMeters[drainIndex]) {
+                    outcropDrainActive[drainIndex] = false;
+                    prunedAnyDrain = true;
+                }
+            }
+            if (!prunedAnyDrain) {
+                break;
+            }
         }
         const double previousHeadMeters = hydraulicHeadMeters[nodeIndex];
         const double relaxedHeadMeters =

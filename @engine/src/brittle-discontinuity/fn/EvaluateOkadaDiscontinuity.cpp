@@ -62,14 +62,17 @@ struct OkadaCornerContribution {
         const double inverseCosine = 1.0 / cosineDipAngle;
         const double tangentDip = sineDipAngle * inverseCosine;
         integralFourth = elasticModulusRatio * inverseCosine * (logRadialPlusDepth - sineDipAngle * logRadialPlusDip);
-        if (std::abs(alongStrikeMeters) > okadaSingularityToleranceMeters) {
-            const double radialPlusTransverse = radialDistanceMeters + transverseDistanceMeters;
+        const double radialPlusTransverse = radialDistanceMeters + transverseDistanceMeters;
+        if (std::abs(alongStrikeMeters) > okadaSingularityToleranceMeters &&
+            radialPlusTransverse > okadaSingularityToleranceMeters) {
             const double numerator =
                 alongDipMeters * (transverseDistanceMeters + normalDistanceMeters * cosineDipAngle) +
                 transverseDistanceMeters * radialPlusTransverse * sineDipAngle;
             const double denominator = alongStrikeMeters * radialPlusTransverse * cosineDipAngle;
-            if (std::abs(denominator) > okadaSingularityToleranceMeters) {
-                integralFifth = elasticModulusRatio * 2.0 * inverseCosine * std::atan(numerator / denominator);
+            if (std::abs(numerator) > 0.0 || std::abs(denominator) > 0.0) {
+                const double signedNumerator = denominator >= 0.0 ? numerator : -numerator;
+                integralFifth =
+                    elasticModulusRatio * 2.0 * inverseCosine * std::atan2(signedNumerator, std::abs(denominator));
             }
         }
         integralThird = elasticModulusRatio * (horizontalProjectionMeters * inverseCosine / safeRadialPlusDepthMeters -

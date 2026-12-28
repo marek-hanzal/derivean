@@ -34,21 +34,22 @@ ShearDiscontinuityPlane synthesizeShellDiscontinuityPlane(const StructuralShellS
         std::max(0.0, siteRegimeInput.shearStrainRatePerSecond) / referenceShearStrainRatePerSecond;
     const double absoluteConvergence = std::abs(normalizedConvergence);
 
-    double dipLowerRadians = extensionalDipLowerRadians;
-    double dipUpperRadians = extensionalDipUpperRadians;
-    double dipSlipPolarity = -1.0;
-    double strikeSlipWeight = 0.20;
-    if (normalizedShearRate > 1.25 * absoluteConvergence && normalizedShearRate > 0.15) {
-        dipLowerRadians = transcurrentDipLowerRadians;
-        dipUpperRadians = transcurrentDipUpperRadians;
-        dipSlipPolarity = normalizedConvergence >= 0.0 ? 0.30 : -0.30;
-        strikeSlipWeight = 1.0;
-    } else if (normalizedConvergence >= 0.0) {
-        dipLowerRadians = compressionalDipLowerRadians;
-        dipUpperRadians = compressionalDipUpperRadians;
-        dipSlipPolarity = 1.0;
-        strikeSlipWeight = 0.25 * std::clamp(normalizedShearRate / std::max(absoluteConvergence, 0.25), 0.0, 1.0);
-    }
+    // Smooth C^1 regime weights eliminate step cliffs across convergence == 0 and transcurrent transitions.
+    const double dipSlipPolarity =
+        normalizedConvergence / std::hypot(normalizedConvergence, std::max(0.25, normalizedShearRate));
+    const double strikeSlipWeight =
+        normalizedShearRate / std::hypot(normalizedShearRate, std::max(0.25, absoluteConvergence));
+    const double compressionBlend = 0.5 * (1.0 + normalizedConvergence / std::hypot(normalizedConvergence, 0.35));
+    const double transcurrentBlend = evaluateSmoothRamp(0.35, 0.85, strikeSlipWeight);
+
+    const double dipSlipLowerRadians =
+        extensionalDipLowerRadians + (compressionalDipLowerRadians - extensionalDipLowerRadians) * compressionBlend;
+    const double dipSlipUpperRadians =
+        extensionalDipUpperRadians + (compressionalDipUpperRadians - extensionalDipUpperRadians) * compressionBlend;
+    const double dipLowerRadians =
+        dipSlipLowerRadians + (transcurrentDipLowerRadians - dipSlipLowerRadians) * transcurrentBlend;
+    const double dipUpperRadians =
+        dipSlipUpperRadians + (transcurrentDipUpperRadians - dipSlipUpperRadians) * transcurrentBlend;
 
     const double dipAngleRadians = std::clamp(dipLowerRadians + (dipUpperRadians - dipLowerRadians) * dipSampleFraction,
                                               minimumDipAngleRadians, maximumDipAngleRadians);
@@ -57,12 +58,13 @@ ShearDiscontinuityPlane synthesizeShellDiscontinuityPlane(const StructuralShellS
 
     const double brittleGate = evaluateSmoothRamp(0.08, 0.70, siteRegimeInput.brittleDamageFraction);
     const double strainGate = evaluateSmoothRamp(0.05, 1.80, std::hypot(absoluteConvergence, normalizedShearRate));
+    const double activationGate = brittleGate * strainGate;
     const double tierSlipFactor = isMacroScaleTier ? 1.0 : 0.35;
-    const double targetVerticalOffsetMeters =
+    const double fullScaleVerticalOffsetMeters =
         (minimumVerticalScarpOffsetMeters + (maximumVerticalScarpOffsetMeters - minimumVerticalScarpOffsetMeters) *
-                                                std::clamp(0.35 + 0.65 * slipScaleFraction, 0.0, 1.0) * brittleGate *
-                                                strainGate) *
+                                                std::clamp(0.35 + 0.65 * slipScaleFraction, 0.0, 1.0)) *
         tierSlipFactor;
+    const double targetVerticalOffsetMeters = fullScaleVerticalOffsetMeters * activationGate;
 
     const double dipSlipMeters = dipSlipPolarity * (targetVerticalOffsetMeters / std::max(sineDipAngle, 0.25));
     const double strikeSlipSign = ((geometryHash >> 62U) & 1ULL) != 0ULL ? 1.0 : -1.0;
@@ -78,6 +80,8 @@ ShearDiscontinuityPlane synthesizeShellDiscontinuityPlane(const StructuralShellS
 
     const double crushedHalfWidthMeters =
         std::clamp(0.004 * strikeLengthMeters, minimumCrushedZoneHalfWidthMeters, maximumCrushedZoneHalfWidthMeters);
+    const double crushedPeakDamage =
+        std::clamp((0.35 + 0.40 * brittleGate) * activationGate, 0.0, maximumCrushedZoneDamageAddition);
 
     return ShearDiscontinuityPlane{
         .centerOriginDirection = shellSite.originUnitDirection,
@@ -94,7 +98,7 @@ ShearDiscontinuityPlane synthesizeShellDiscontinuityPlane(const StructuralShellS
         .tensileOpeningMeters = 0.0,
         .poissonRatio = defaultElasticPoissonRatio,
         .crushedZoneHalfWidthMeters = crushedHalfWidthMeters,
-        .crushedZonePeakDamageFraction = std::clamp(0.35 + 0.40 * brittleGate, 0.0, maximumCrushedZoneDamageAddition),
+        .crushedZonePeakDamageFraction = crushedPeakDamage,
         .supportPlateauRadiusMeters = isMacroScaleTier ? macroShearPlateauRadiusMeters : mesoShearPlateauRadiusMeters,
         .supportCutoffRadiusMeters = isMacroScaleTier ? macroShearSupportRadiusMeters : mesoShearSupportRadiusMeters,
     };

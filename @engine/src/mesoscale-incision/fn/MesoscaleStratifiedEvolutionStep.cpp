@@ -37,10 +37,10 @@ namespace {
         tile.horizonProfiles[std::min<std::size_t>(profileIndex, tile.horizonProfiles.size() - 1U)];
     return sampleExposedHorizonAtElevation(
         profile, localEastMeters, localNorthMeters, elevationMeters, tile.structuralEvaluations[nodeIndex],
-        tile.radialUpUnitDirection, tile.baseRegimeInput.principalStrikeUnitDirection,
-        tile.baseRegimeInput.signedHorizontalConvergencePerSecond, parameters.carrierFluidDensityKilogramsPerCubicMeter,
-        parameters.carrierFluidDynamicViscosityPascalSeconds, parameters.surfaceGravityMetersPerSecondSquared,
-        outHorizonIndex, outDistanceToLowerContactMeters);
+        tile.eastUnitDirection, tile.northUnitDirection, tile.radialUpUnitDirection,
+        tile.baseRegimeInput.principalStrikeUnitDirection, tile.baseRegimeInput.signedHorizontalConvergencePerSecond,
+        parameters.carrierFluidDensityKilogramsPerCubicMeter, parameters.carrierFluidDynamicViscosityPascalSeconds,
+        parameters.surfaceGravityMetersPerSecondSquared, outHorizonIndex, outDistanceToLowerContactMeters);
 }
 
 } // namespace

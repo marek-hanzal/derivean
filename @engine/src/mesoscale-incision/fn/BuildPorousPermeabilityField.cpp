@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <glm/geometric.hpp>
 
 namespace derivean::engine::mesoscaleIncision {
 
@@ -45,8 +46,12 @@ void populatePermeabilityRow(std::uint32_t rowIndex, DifferentialIncisionTile& t
 
         const brittleDiscontinuity::StructuralFieldEvaluation& structural = tile.structuralEvaluations[nodeIndex];
         const double surfaceElevationMeters = tile.surfaceElevationMeters[nodeIndex];
+        const double restoredEastMeters =
+            localEastMeters - glm::dot(structural.totalMaterialDisplacementMeters, tile.eastUnitDirection);
+        const double restoredNorthMeters =
+            localNorthMeters - glm::dot(structural.totalMaterialDisplacementMeters, tile.northUnitDirection);
         const double beddingTiltOffsetMeters =
-            localEastMeters * profile.beddingDipGradientEast + localNorthMeters * profile.beddingDipGradientNorth;
+            restoredEastMeters * profile.beddingDipGradientEast + restoredNorthMeters * profile.beddingDipGradientNorth;
         const double totalStratigraphicShiftMeters = structural.verticalShearOffsetMeters +
                                                      structural.foldField.stratigraphicVerticalWarpMeters +
                                                      beddingTiltOffsetMeters;
@@ -71,12 +76,16 @@ void populatePermeabilityRow(std::uint32_t rowIndex, DifferentialIncisionTile& t
 
         field.exposedHorizonIndices[nodeIndex] = exposedIndex;
 
-        const EvaluatedHorizonProperties exposedProperties = evaluateStratifiedHorizonProperties(
+        EvaluatedHorizonProperties exposedProperties = evaluateStratifiedHorizonProperties(
             profile.horizons[exposedIndex], tile.radialUpUnitDirection,
             tile.baseRegimeInput.principalStrikeUnitDirection,
             tile.baseRegimeInput.signedHorizontalConvergencePerSecond, structural.crushedZoneDamageAddition,
             structural.intrusionBody.contactCementationBoost, parameters.carrierFluidDensityKilogramsPerCubicMeter,
             parameters.carrierFluidDynamicViscosityPascalSeconds, parameters.surfaceGravityMetersPerSecondSquared);
+        applyIntrusionMaterialOverride(exposedProperties, structural.intrusionBody.intrusionOccupancyFraction,
+                                       parameters.carrierFluidDensityKilogramsPerCubicMeter,
+                                       parameters.carrierFluidDynamicViscosityPascalSeconds,
+                                       parameters.surfaceGravityMetersPerSecondSquared);
 
         if (!(exposedProperties.horizontalHydraulicConductivityMetersPerSecond >=
               minimumActivePermeableConductivityMetersPerSecond) ||
@@ -104,7 +113,7 @@ void populatePermeabilityRow(std::uint32_t rowIndex, DifferentialIncisionTile& t
 
         for (std::int32_t signedIndex = static_cast<std::int32_t>(exposedIndex); signedIndex >= 0; --signedIndex) {
             const auto horizonIndex = static_cast<std::uint32_t>(signedIndex);
-            const EvaluatedHorizonProperties horizonProperties =
+            EvaluatedHorizonProperties horizonProperties =
                 (horizonIndex == exposedIndex)
                     ? exposedProperties
                     : evaluateStratifiedHorizonProperties(profile.horizons[horizonIndex], tile.radialUpUnitDirection,
@@ -115,6 +124,12 @@ void populatePermeabilityRow(std::uint32_t rowIndex, DifferentialIncisionTile& t
                                                           parameters.carrierFluidDensityKilogramsPerCubicMeter,
                                                           parameters.carrierFluidDynamicViscosityPascalSeconds,
                                                           parameters.surfaceGravityMetersPerSecondSquared);
+            if (horizonIndex != exposedIndex) {
+                applyIntrusionMaterialOverride(horizonProperties, structural.intrusionBody.intrusionOccupancyFraction,
+                                               parameters.carrierFluidDensityKilogramsPerCubicMeter,
+                                               parameters.carrierFluidDynamicViscosityPascalSeconds,
+                                               parameters.surfaceGravityMetersPerSecondSquared);
+            }
 
             const double horizontalConductivity = horizonProperties.horizontalHydraulicConductivityMetersPerSecond;
             if (horizonIndex != exposedIndex &&

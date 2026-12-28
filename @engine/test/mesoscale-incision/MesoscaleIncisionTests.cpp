@@ -13,6 +13,7 @@
 namespace derivean::engine::test {
 
 [[nodiscard]] bool verifyMesoscaleSeepageAndWorkQueueDeterminism();
+[[nodiscard]] bool verifyMesoscaleSignoriniCatchmentAndCoupling();
 
 namespace {
 
@@ -206,7 +207,7 @@ using namespace derivean::engine::mesoscaleIncision;
 
 bool checkMesoscaleIncision() {
     return verifyKozenyCarmanAndSnowPermeability() && verifyDifferentialIncisionAndCuestaBenches() &&
-           verifyMesoscaleSeepageAndWorkQueueDeterminism();
+           verifyMesoscaleSeepageAndWorkQueueDeterminism() && verifyMesoscaleSignoriniCatchmentAndCoupling();
 }
 
 } // namespace derivean::engine::test

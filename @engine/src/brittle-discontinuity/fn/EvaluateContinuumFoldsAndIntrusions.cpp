@@ -31,7 +31,7 @@ ContinuumFoldField evaluateContinuumFoldField(const TectonicStrainRegimeInput& r
     const double compressionGate = evaluateSmoothRamp(0.05, 1.5, compressionalRatio);
     const double coherenceGate = evaluateSmoothRamp(0.10, 0.55, regimeInput.strikeCoherenceFraction);
     const double foldActivity = compressionGate * coherenceGate;
-    if (!(foldActivity > 1.0e-6)) {
+    if (!(foldActivity > 0.0)) {
         return evaluation;
     }
 
@@ -99,7 +99,8 @@ ContinuumFoldField evaluateContinuumFoldField(const TectonicStrainRegimeInput& r
 CrossCuttingIntrusionBody evaluateCrossCuttingIntrusionField(const TectonicStrainRegimeInput& regimeInput) noexcept {
     CrossCuttingIntrusionBody bestBody{};
     const double meltPotential = std::clamp(regimeInput.meltIntrusionPotentialFraction, 0.0, 1.0);
-    if (!(meltPotential > 0.02)) {
+    const double meltActivityGate = evaluateSmoothRamp(0.02, 0.14, meltPotential);
+    if (!(meltActivityGate > 0.0)) {
         return bestBody;
     }
 
@@ -117,14 +118,16 @@ CrossCuttingIntrusionBody evaluateCrossCuttingIntrusionField(const TectonicStrai
         [&](const StructuralShellSite& site) noexcept {
             const double spawnThreshold = 0.12 + 0.36 * meltPotential;
             const double spawnSelector = extractNormalizedUnitSample(site.deterministicHashBits, 48U);
-            if (spawnSelector > spawnThreshold) {
+            const double spawnGate = evaluateSmoothRamp(0.0, 0.08, spawnThreshold - spawnSelector);
+            if (!(spawnGate > 0.0)) {
                 return;
             }
             const glm::dvec3 offsetMeters = queryShellPositionMeters - site.positionMeters;
             const double radialDistanceMeters = glm::length(offsetMeters);
             const double supportWeight = evaluateFlatTopCompactEnvelope(
                 radialDistanceMeters, 0.55 * intrusionSupportRadiusMeters, intrusionSupportRadiusMeters);
-            if (!(supportWeight > 0.0)) {
+            const double effectiveSiteWeight = supportWeight * meltActivityGate * spawnGate;
+            if (!(effectiveSiteWeight > 0.0)) {
                 return;
             }
 
@@ -176,14 +179,16 @@ CrossCuttingIntrusionBody evaluateCrossCuttingIntrusionField(const TectonicStrai
                 return;
             }
 
-            const double occupancy = signedWallDistanceMeters <= 0.0
-                                         ? supportWeight
-                                         : supportWeight * (1.0 - evaluateSmoothRamp(0.0, 0.15 * aureoleWidthMeters,
-                                                                                     signedWallDistanceMeters));
+            const double occupancy =
+                signedWallDistanceMeters <= 0.0
+                    ? effectiveSiteWeight
+                    : effectiveSiteWeight *
+                          (1.0 - evaluateSmoothRamp(0.0, 0.15 * aureoleWidthMeters, signedWallDistanceMeters));
             const double aureoleEnvelope =
                 signedWallDistanceMeters <= 0.0
-                    ? supportWeight
-                    : supportWeight * evaluateFlatTopCompactEnvelope(signedWallDistanceMeters, 0.0, aureoleWidthMeters);
+                    ? effectiveSiteWeight
+                    : effectiveSiteWeight *
+                          evaluateFlatTopCompactEnvelope(signedWallDistanceMeters, 0.0, aureoleWidthMeters);
             const double cementationBoost =
                 std::clamp(maximumContactAureoleCementationBoost * meltPotential * aureoleEnvelope, 0.0,
                            maximumContactAureoleCementationBoost);

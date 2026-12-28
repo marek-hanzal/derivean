@@ -77,7 +77,9 @@ DifferentialIncisionTile createDifferentialIncisionTile(const MesoscaleIncisionP
     tile.referenceDatumElevationMeters = referenceDatumElevationMeters;
     tile.baseRegimeInput.planetRadiusMeters = parameters.planetRadiusMeters;
     tile.baseRegimeInput.worldSeed = parameters.worldSeed;
-    tile.baseRegimeInput.principalStrikeUnitDirection = eastUnit;
+    // Preserve un-projected planet-global strike direction so adjacent tiles project identically onto each shell site.
+    tile.baseRegimeInput.principalStrikeUnitDirection =
+        brittleDiscontinuity::normalizeDirectionOrFallback(preferredEastDirection, eastUnit);
 
     tile.surfaceElevationMeters.assign(nodeCount, referenceDatumElevationMeters);
     tile.initialElevationMeters.assign(nodeCount, referenceDatumElevationMeters);
@@ -131,6 +133,9 @@ void solveMesoscaleIncisionTile(DifferentialIncisionTile& tile, const MesoscaleI
     tile.cumulativeUpliftVolumeCubicMeters = 0.0;
     tile.cumulativeBoundarySedimentExportCubicMeters = 0.0;
     tile.cumulativeBoundaryHillslopeExportCubicMeters = 0.0;
+    if (!parameters.enableSeepageSappingCoupling) {
+        tile.subsurfaceFluidTable = SubsurfaceFluidTable{};
+    }
 
     const auto evaluateStructuralGrid = [&]() {
         if (parameters.workQueue != nullptr && parameters.workQueue->threadCount() > 1U) {

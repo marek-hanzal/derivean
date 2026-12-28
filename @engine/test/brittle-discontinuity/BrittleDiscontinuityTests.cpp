@@ -15,6 +15,7 @@
 namespace derivean::engine::test {
 
 [[nodiscard]] bool verifyBrittleDiscontinuityCrossTileSeam();
+[[nodiscard]] bool verifyBrittleDiscontinuityParameterContinuity();
 
 namespace {
 
@@ -215,7 +216,7 @@ using namespace derivean::engine::brittleDiscontinuity;
 
 bool checkBrittleDiscontinuity() {
     return verifyOkadaAnalyticalAndDippingCut() && verifyBrittleDiscontinuityCrossTileSeam() &&
-           verifyBiotFoldsIntrusionsAndJointCleavage();
+           verifyBiotFoldsIntrusionsAndJointCleavage() && verifyBrittleDiscontinuityParameterContinuity();
 }
 
 } // namespace derivean::engine::test
