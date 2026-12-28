@@ -135,19 +135,20 @@ void processSingleColumnWeatheringAndCollapse(
 
         // Flush detached soffit/unsupported talus onto the underlying floor BEFORE pushing the surviving roof span.
         if (pendingFloorTalus.hasAnyMass()) {
-            const std::size_t insertIndex =
-                separatedFromBelow ? updatedColumnSpansOut.size() : activeAirGapInsertionIndex;
+            const std::size_t countBefore = updatedColumnSpansOut.size();
+            const std::size_t insertIndex = activeAirGapInsertionIndex;
             const double ceilingCap = (insertIndex < updatedColumnSpansOut.size())
                                           ? updatedColumnSpansOut[insertIndex].bottomElevationMeters
                                           : span.bottomElevationMeters;
             detail::depositTalusAtInsertionIndex(pendingFloorTalus, updatedColumnSpansOut, insertIndex,
                                                  volume.basalElevationMeters, ceilingCap, catalog, drainedSolidPerArea,
                                                  drainedFluidPerArea, drainedSolutePerArea);
-            if (!separatedFromBelow) {
-                ++activeAirGapInsertionIndex;
-            }
+            activeAirGapInsertionIndex += (updatedColumnSpansOut.size() - countBefore);
         }
         updatedColumnSpansOut.push_back(span);
+        if (summary.isDirectlyGrounded) {
+            activeAirGapInsertionIndex = updatedColumnSpansOut.size();
+        }
     }
 
     if (pendingFloorTalus.hasAnyMass()) {

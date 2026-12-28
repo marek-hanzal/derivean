@@ -6,37 +6,82 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 
 namespace derivean::engine::stratifiedContinuum {
 
 namespace {
 
 void mergeSpanIntoTarget(StratifiedColumnSpan& target, const StratifiedColumnSpan& source,
-                         const StratifiedContinuumMaterialCatalog& catalog, double& drainedFluidPerAreaInOut,
+                         double maximumAllowedTopElevationMeters, const StratifiedContinuumMaterialCatalog& catalog,
+                         double& drainedSolidPerAreaInOut, double& drainedFluidPerAreaInOut,
                          std::array<double, maximumReactiveSoluteSpeciesCount>& drainedSolutePerAreaInOut) noexcept {
-    const double targetSolidVolume = target.solidMassKilogramsPerSquareMeter /
-                                     std::max(target.effectiveSolidGrainDensityKilogramsPerCubicMeter, 1.0);
-    const double sourceSolidVolume = source.solidMassKilogramsPerSquareMeter /
-                                     std::max(source.effectiveSolidGrainDensityKilogramsPerCubicMeter, 1.0);
-    const double combinedSolidMass = target.solidMassKilogramsPerSquareMeter + source.solidMassKilogramsPerSquareMeter;
-    const double combinedSolidVolume = targetSolidVolume + sourceSolidVolume;
-    const double sourceWeight =
-        combinedSolidMass > 0.0 ? (source.solidMassKilogramsPerSquareMeter / combinedSolidMass) : 0.0;
-    const double targetWeight = 1.0 - sourceWeight;
+    const double targetSolidMass = target.solidMassKilogramsPerSquareMeter;
+    const double sourceSolidMass = source.solidMassKilogramsPerSquareMeter;
+    const double targetSolidVolume =
+        targetSolidMass / std::max(target.effectiveSolidGrainDensityKilogramsPerCubicMeter, 1.0);
+    const double sourceSolidVolume =
+        sourceSolidMass / std::max(source.effectiveSolidGrainDensityKilogramsPerCubicMeter, 1.0);
 
     target.bottomElevationMeters = std::min(target.bottomElevationMeters, source.bottomElevationMeters);
-    target.topElevationMeters = std::max(target.topElevationMeters, source.topElevationMeters);
-    if (source.solidMassKilogramsPerSquareMeter > target.solidMassKilogramsPerSquareMeter) {
-        target.materialPropertyRowIndex = source.materialPropertyRowIndex;
+    const double ceilingTopMeters = std::isfinite(maximumAllowedTopElevationMeters)
+                                        ? std::max(target.topElevationMeters, maximumAllowedTopElevationMeters)
+                                        : std::numeric_limits<double>::infinity();
+    const double mergedTopMeters =
+        std::min(std::max(target.topElevationMeters, source.topElevationMeters), ceilingTopMeters);
+    const std::uint32_t candidateMaterialRowIndex =
+        sourceSolidMass > targetSolidMass ? source.materialPropertyRowIndex : target.materialPropertyRowIndex;
+    const SolidMatrixPropertyRow& candidateSolidRow = resolveSolidMaterialRow(catalog, candidateMaterialRowIndex);
+    const double candidateMinimumPorosity =
+        std::max(candidateSolidRow.minimumPorosityFraction, minimumPhysicalPorosityFraction);
+    const double minimumRequiredThickness =
+        (targetSolidVolume + sourceSolidVolume) / std::max(1.0 - candidateMinimumPorosity, 1.0e-3);
+    const double desiredTopMeters = std::max(mergedTopMeters, target.bottomElevationMeters + minimumRequiredThickness);
+    target.topElevationMeters = std::min(desiredTopMeters, ceilingTopMeters);
+
+    const double finalThicknessMeters =
+        std::max(target.topElevationMeters - target.bottomElevationMeters, minimumSpanThicknessMeters);
+    const auto computeAcceptedFractionForRow = [&](std::uint32_t materialRowIndex) noexcept {
+        const SolidMatrixPropertyRow& solidRow = resolveSolidMaterialRow(catalog, materialRowIndex);
+        const double minimumPorosity = std::max(solidRow.minimumPorosityFraction, minimumPhysicalPorosityFraction);
+        const double maximumSolidVolume = finalThicknessMeters * (1.0 - minimumPorosity);
+        return sourceSolidVolume > 0.0
+                   ? std::clamp((maximumSolidVolume - targetSolidVolume) / sourceSolidVolume, 0.0, 1.0)
+                   : 1.0;
+    };
+    double acceptedFraction = computeAcceptedFractionForRow(target.materialPropertyRowIndex);
+    std::uint32_t winningMaterialRowIndex = target.materialPropertyRowIndex;
+    if (sourceSolidMass > targetSolidMass) {
+        const double sourceRowAcceptedFraction = computeAcceptedFractionForRow(source.materialPropertyRowIndex);
+        if (sourceSolidMass * sourceRowAcceptedFraction > targetSolidMass) {
+            acceptedFraction = sourceRowAcceptedFraction;
+            winningMaterialRowIndex = source.materialPropertyRowIndex;
+        }
     }
+
+    const double rejectedFraction = 1.0 - acceptedFraction;
+    if (rejectedFraction > 0.0) {
+        drainedSolidPerAreaInOut += std::max(0.0, sourceSolidMass) * rejectedFraction;
+        drainedFluidPerAreaInOut +=
+            std::max(0.0, source.poreFluid.carrierFluidMassKilogramsPerSquareMeter) * rejectedFraction;
+        for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
+            drainedSolutePerAreaInOut[speciesIndex] +=
+                std::max(0.0, source.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex]) *
+                rejectedFraction;
+        }
+    }
+
+    const double acceptedSourceSolidMass = sourceSolidMass * acceptedFraction;
+    const double acceptedSourceSolidVolume = sourceSolidVolume * acceptedFraction;
+    const double combinedSolidMass = targetSolidMass + acceptedSourceSolidMass;
+    const double combinedSolidVolume = targetSolidVolume + acceptedSourceSolidVolume;
+    const double sourceWeight = combinedSolidMass > 0.0 ? (acceptedSourceSolidMass / combinedSolidMass) : 0.0;
+    const double targetWeight = 1.0 - sourceWeight;
+
+    target.materialPropertyRowIndex = winningMaterialRowIndex;
     target.solidMassKilogramsPerSquareMeter = combinedSolidMass;
     if (combinedSolidVolume > 1.0e-12) {
         target.effectiveSolidGrainDensityKilogramsPerCubicMeter = combinedSolidMass / combinedSolidVolume;
-    }
-    const double minimumRequiredThickness =
-        combinedSolidVolume / std::max(1.0 - minimumPhysicalPorosityFraction, 1.0e-3);
-    if (target.topElevationMeters - target.bottomElevationMeters < minimumRequiredThickness) {
-        target.topElevationMeters = target.bottomElevationMeters + minimumRequiredThickness;
     }
     target.cementationFraction = targetWeight * target.cementationFraction + sourceWeight * source.cementationFraction;
     target.brittleDamageFraction =
@@ -45,20 +90,17 @@ void mergeSpanIntoTarget(StratifiedColumnSpan& target, const StratifiedColumnSpa
     target.compressiveStressMegapascals =
         targetWeight * target.compressiveStressMegapascals + sourceWeight * source.compressiveStressMegapascals;
 
-    if (source.poreFluid.carrierFluidMassKilogramsPerSquareMeter >
-        target.poreFluid.carrierFluidMassKilogramsPerSquareMeter) {
-        target.poreFluid.carrierFluidPropertyRowIndex = source.poreFluid.carrierFluidPropertyRowIndex;
-    }
-    target.poreFluid.carrierFluidMassKilogramsPerSquareMeter +=
-        source.poreFluid.carrierFluidMassKilogramsPerSquareMeter;
+    std::array<double, maximumReactiveSoluteSpeciesCount> acceptedSourceSolutes{};
     for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-        target.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] +=
-            source.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex];
+        acceptedSourceSolutes[speciesIndex] =
+            std::max(0.0, source.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex]) * acceptedFraction;
     }
-    const double mergedThickness =
-        std::max(target.topElevationMeters - target.bottomElevationMeters, minimumSpanThicknessMeters);
+    detail::mergeIncomingPoreFluidIntoSpan(
+        target, source.poreFluid.carrierFluidPropertyRowIndex,
+        std::max(0.0, source.poreFluid.carrierFluidMassKilogramsPerSquareMeter) * acceptedFraction,
+        acceptedSourceSolutes, catalog, drainedFluidPerAreaInOut, drainedSolutePerAreaInOut);
     synchronizeSpanDerivedState(target, catalog);
-    detail::expelExcessFluidFromReducedPoreSpace(target, catalog, mergedThickness, drainedFluidPerAreaInOut,
+    detail::expelExcessFluidFromReducedPoreSpace(target, catalog, finalThicknessMeters, drainedFluidPerAreaInOut,
                                                  drainedSolutePerAreaInOut);
     synchronizeSpanDerivedState(target, catalog);
 }
@@ -77,14 +119,19 @@ void canonicalizeColumnSpans(
 
     std::vector<StratifiedColumnSpan> cleanedSpans;
     cleanedSpans.reserve(columnSpans.size());
-    for (StratifiedColumnSpan& span : columnSpans) {
+    for (std::size_t spanIndex = 0U; spanIndex < columnSpans.size(); ++spanIndex) {
+        StratifiedColumnSpan& span = columnSpans[spanIndex];
+        const double nextSpanBottomElevationMeters = (spanIndex + 1U < columnSpans.size())
+                                                         ? columnSpans[spanIndex + 1U].bottomElevationMeters
+                                                         : std::numeric_limits<double>::infinity();
         const double thicknessMeters = span.topElevationMeters - span.bottomElevationMeters;
         if (thicknessMeters <= minimumSpanThicknessMeters ||
             span.solidMassKilogramsPerSquareMeter <= minimumSolidMassKilogramsPerSquareMeter) {
             if (!cleanedSpans.empty() &&
                 std::abs(span.bottomElevationMeters - cleanedSpans.back().topElevationMeters) <=
                     verticalContactToleranceMeters * 10.0) {
-                mergeSpanIntoTarget(cleanedSpans.back(), span, catalog,
+                mergeSpanIntoTarget(cleanedSpans.back(), span, nextSpanBottomElevationMeters, catalog,
+                                    drainedSolidMassPerAreaKilogramsPerSquareMeterInOut,
                                     drainedCarrierFluidMassPerAreaKilogramsPerSquareMeterInOut,
                                     drainedSoluteMassPerAreaKilogramsPerSquareMeterInOut);
             } else {
@@ -106,7 +153,8 @@ void canonicalizeColumnSpans(
             if (touchesPrevious &&
                 (thicknessMeters < sliverMergeThicknessMeters ||
                  (previousSpan.topElevationMeters - previousSpan.bottomElevationMeters) < sliverMergeThicknessMeters)) {
-                mergeSpanIntoTarget(previousSpan, span, catalog,
+                mergeSpanIntoTarget(previousSpan, span, nextSpanBottomElevationMeters, catalog,
+                                    drainedSolidMassPerAreaKilogramsPerSquareMeterInOut,
                                     drainedCarrierFluidMassPerAreaKilogramsPerSquareMeterInOut,
                                     drainedSoluteMassPerAreaKilogramsPerSquareMeterInOut);
                 continue;
@@ -114,12 +162,24 @@ void canonicalizeColumnSpans(
             if (span.bottomElevationMeters < previousSpan.topElevationMeters) {
                 span.bottomElevationMeters = previousSpan.topElevationMeters;
                 if (span.topElevationMeters <= span.bottomElevationMeters + minimumSpanThicknessMeters) {
-                    mergeSpanIntoTarget(previousSpan, span, catalog,
+                    mergeSpanIntoTarget(previousSpan, span, nextSpanBottomElevationMeters, catalog,
+                                        drainedSolidMassPerAreaKilogramsPerSquareMeterInOut,
                                         drainedCarrierFluidMassPerAreaKilogramsPerSquareMeterInOut,
                                         drainedSoluteMassPerAreaKilogramsPerSquareMeterInOut);
                     continue;
                 }
                 const double shrunkThickness = span.topElevationMeters - span.bottomElevationMeters;
+                const SolidMatrixPropertyRow& spanSolidRow =
+                    resolveSolidMaterialRow(catalog, span.materialPropertyRowIndex);
+                const double minimumPorosity =
+                    std::max(spanSolidRow.minimumPorosityFraction, minimumPhysicalPorosityFraction);
+                const double maximumSolidMass = shrunkThickness * (1.0 - minimumPorosity) *
+                                                std::max(span.effectiveSolidGrainDensityKilogramsPerCubicMeter, 1.0);
+                if (span.solidMassKilogramsPerSquareMeter > maximumSolidMass) {
+                    drainedSolidMassPerAreaKilogramsPerSquareMeterInOut +=
+                        span.solidMassKilogramsPerSquareMeter - maximumSolidMass;
+                    span.solidMassKilogramsPerSquareMeter = maximumSolidMass;
+                }
                 synchronizeSpanDerivedState(span, catalog);
                 detail::expelExcessFluidFromReducedPoreSpace(span, catalog, shrunkThickness,
                                                              drainedCarrierFluidMassPerAreaKilogramsPerSquareMeterInOut,

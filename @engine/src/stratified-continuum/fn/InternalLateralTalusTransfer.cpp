@@ -40,6 +40,8 @@ void emitLateralWallTalusToExposedNeighbors(
     const double thicknessMeters =
         std::max(span.topElevationMeters - span.bottomElevationMeters, minimumSpanThicknessMeters);
     std::array<double, 4U> exposedWeights{};
+    std::array<double, 4U> lowestUncoveredElevations{};
+    lowestUncoveredElevations.fill(span.bottomElevationMeters);
     double totalExposedWeight = 0.0;
     for (std::size_t directionIndex = 0U; directionIndex < 4U; ++directionIndex) {
         if (!tryResolveCardinalNeighborColumn(columnIndex, directionIndex, volume).has_value()) {
@@ -47,10 +49,23 @@ void emitLateralWallTalusToExposedNeighbors(
         }
         const auto [deltaEast, deltaNorth] = cardinalNeighborOffsets[directionIndex];
         double coveredHeight = 0.0;
-        forEachOverlappingNeighborSpan(columnIndex, span, volume, deltaEast, deltaNorth,
-                                       [&](std::size_t /*neighborIndex*/, double overlapHeight) {
-                                           coveredHeight += overlapHeight;
-                                       });
+        double scanCursorMeters = span.bottomElevationMeters;
+        bool foundUncoveredElevation = false;
+        forEachOverlappingNeighborSpan(
+            columnIndex, span, volume, deltaEast, deltaNorth, [&](std::size_t neighborSpanIndex, double overlapHeight) {
+                coveredHeight += overlapHeight;
+                const StratifiedColumnSpan& neighborSpan = volume.spans[neighborSpanIndex];
+                const double overlapBottom = std::max(span.bottomElevationMeters, neighborSpan.bottomElevationMeters);
+                const double overlapTop = std::min(span.topElevationMeters, neighborSpan.topElevationMeters);
+                if (!foundUncoveredElevation && overlapBottom > scanCursorMeters + verticalContactToleranceMeters) {
+                    lowestUncoveredElevations[directionIndex] = scanCursorMeters;
+                    foundUncoveredElevation = true;
+                }
+                scanCursorMeters = std::max(scanCursorMeters, overlapTop);
+            });
+        if (!foundUncoveredElevation && scanCursorMeters + verticalContactToleranceMeters < span.topElevationMeters) {
+            lowestUncoveredElevations[directionIndex] = scanCursorMeters;
+        }
         exposedWeights[directionIndex] = std::max(0.0, thicknessMeters - coveredHeight);
         totalExposedWeight += exposedWeights[directionIndex];
     }
@@ -73,8 +88,8 @@ void emitLateralWallTalusToExposedNeighbors(
         }
         accumulateDetachedMatter(emittedLateralDropsOut[directionIndex].deposit, span, removedSolid * share,
                                  removedFluid * share, shareSolutes);
-        emittedLateralDropsOut[directionIndex].dropElevationMeters =
-            std::min(emittedLateralDropsOut[directionIndex].dropElevationMeters, span.bottomElevationMeters);
+        emittedLateralDropsOut[directionIndex].dropElevationMeters = std::min(
+            emittedLateralDropsOut[directionIndex].dropElevationMeters, lowestUncoveredElevations[directionIndex]);
     }
 }
 
@@ -105,8 +120,12 @@ void gatherAndCanonicalizeLateralTalus(
             }
             auto& spans = perColumnSpans[columnIndex];
             std::size_t insertIndex = 0U;
-            while (insertIndex < spans.size() && spans[insertIndex].topElevationMeters <=
-                                                     incoming.dropElevationMeters + verticalContactToleranceMeters) {
+            while (insertIndex < spans.size() &&
+                   (spans[insertIndex].topElevationMeters <=
+                        incoming.dropElevationMeters + verticalContactToleranceMeters ||
+                    (isUnconsolidatedTalusSpan(spans[insertIndex]) &&
+                     spans[insertIndex].bottomElevationMeters <=
+                         incoming.dropElevationMeters + verticalContactToleranceMeters))) {
                 ++insertIndex;
             }
             const double ceilingCap = (insertIndex < spans.size()) ? spans[insertIndex].bottomElevationMeters

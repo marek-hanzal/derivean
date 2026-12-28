@@ -7,6 +7,7 @@ namespace derivean::engine::test {
 [[nodiscard]] bool checkStratifiedContinuumStressAndCollapse();
 [[nodiscard]] bool checkStratifiedContinuumClearanceAndDeterminism();
 [[nodiscard]] bool checkStratifiedContinuumReviewContracts();
+[[nodiscard]] bool checkStratifiedContinuumTalusContracts();
 [[nodiscard]] bool checkStratifiedContinuum();
 
 } // namespace derivean::engine::test

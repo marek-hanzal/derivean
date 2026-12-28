@@ -239,7 +239,8 @@ bool verifyMeltIntrusionSolidificationIsolationAndPerConstituentChecks() {
 bool checkStratifiedContinuumReviewContracts() {
     return verifyThreeSpanCollapseAndVerticalStackBridgeEquilibrium() &&
            verifyClearanceLowAlcoveAndDiagonalDiskSymmetry() &&
-           verifyMeltIntrusionSolidificationIsolationAndPerConstituentChecks();
+           verifyMeltIntrusionSolidificationIsolationAndPerConstituentChecks() &&
+           checkStratifiedContinuumTalusContracts();
 }
 
 } // namespace derivean::engine::test

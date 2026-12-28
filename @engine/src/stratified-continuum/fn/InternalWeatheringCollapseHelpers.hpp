@@ -66,39 +66,79 @@ inline void accumulateDetachedMatter(
     }
 }
 
+inline void drainDepositFraction(
+    const DetachedTalusDeposit& deposit, double fraction, double& drainedSolidPerAreaInOut,
+    double& drainedFluidPerAreaInOut,
+    std::array<double, maximumReactiveSoluteSpeciesCount>& drainedSolutePerAreaInOut) noexcept {
+    if (fraction <= 0.0) {
+        return;
+    }
+    drainedSolidPerAreaInOut += deposit.solidMassPerAreaKilogramsPerSquareMeter * fraction;
+    drainedFluidPerAreaInOut += deposit.carrierFluidMassPerAreaKilogramsPerSquareMeter * fraction;
+    for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
+        drainedSolutePerAreaInOut[speciesIndex] +=
+            deposit.soluteMassPerAreaKilogramsPerSquareMeter[speciesIndex] * fraction;
+    }
+}
+
 inline void absorbDepositIntoExistingSpan(
     StratifiedColumnSpan& targetSpan, const DetachedTalusDeposit& deposit, double ceilingCapElevationMeters,
-    bool allowVerticalGrowth, const StratifiedContinuumMaterialCatalog& catalog, double& drainedFluidPerAreaInOut,
+    bool allowVerticalGrowth, const StratifiedContinuumMaterialCatalog& catalog, double& drainedSolidPerAreaInOut,
+    double& drainedFluidPerAreaInOut,
     std::array<double, maximumReactiveSoluteSpeciesCount>& drainedSolutePerAreaInOut) noexcept {
-    const double existingSolidVolume = targetSpan.solidMassKilogramsPerSquareMeter /
-                                       std::max(targetSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter, 1.0);
-    const double combinedSolidVolume = existingSolidVolume + deposit.solidVolumeDepthMeters;
     const double existingSolidMass = targetSpan.solidMassKilogramsPerSquareMeter;
-    targetSpan.solidMassKilogramsPerSquareMeter += deposit.solidMassPerAreaKilogramsPerSquareMeter;
+    const double existingSolidVolume =
+        existingSolidMass / std::max(targetSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter, 1.0);
+    const double maximumTopMeters = allowVerticalGrowth
+                                        ? (std::isfinite(ceilingCapElevationMeters)
+                                               ? std::max(targetSpan.topElevationMeters, ceilingCapElevationMeters)
+                                               : std::numeric_limits<double>::infinity())
+                                        : targetSpan.topElevationMeters;
+
+    double acceptedFraction = 1.0;
+    if (std::isfinite(maximumTopMeters) && deposit.solidVolumeDepthMeters > 0.0) {
+        const SolidMatrixPropertyRow& solidRow = resolveSolidMaterialRow(catalog, targetSpan.materialPropertyRowIndex);
+        const double minimumPorosity = std::max(solidRow.minimumPorosityFraction, minimumPhysicalPorosityFraction);
+        const double maximumThicknessMeters =
+            std::max(maximumTopMeters - targetSpan.bottomElevationMeters, minimumSpanThicknessMeters);
+        const double maximumSolidVolume = maximumThicknessMeters * (1.0 - minimumPorosity);
+        const double availableSolidVolumeRoom = std::max(0.0, maximumSolidVolume - existingSolidVolume);
+        acceptedFraction = std::clamp(availableSolidVolumeRoom / deposit.solidVolumeDepthMeters, 0.0, 1.0);
+    }
+
+    drainDepositFraction(deposit, 1.0 - acceptedFraction, drainedSolidPerAreaInOut, drainedFluidPerAreaInOut,
+                         drainedSolutePerAreaInOut);
+    if (acceptedFraction <= 0.0) {
+        return;
+    }
+
+    const double acceptedSolidMass = deposit.solidMassPerAreaKilogramsPerSquareMeter * acceptedFraction;
+    const double acceptedSolidVolume = deposit.solidVolumeDepthMeters * acceptedFraction;
+    const double combinedSolidVolume = existingSolidVolume + acceptedSolidVolume;
+    targetSpan.solidMassKilogramsPerSquareMeter += acceptedSolidMass;
     if (combinedSolidVolume > 1.0e-12) {
         targetSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter =
             targetSpan.solidMassKilogramsPerSquareMeter / combinedSolidVolume;
     }
     if (targetSpan.solidMassKilogramsPerSquareMeter > 0.0) {
         targetSpan.temperatureKelvin =
-            (existingSolidMass * targetSpan.temperatureKelvin + deposit.weightedTemperatureSum) /
+            (existingSolidMass * targetSpan.temperatureKelvin + deposit.weightedTemperatureSum * acceptedFraction) /
             targetSpan.solidMassKilogramsPerSquareMeter;
     }
     if (allowVerticalGrowth) {
         const double idealThicknessMeters =
             std::max(combinedSolidVolume / (1.0 - defaultTalusPorosityFraction), minimumSpanThicknessMeters);
-        const double maximumTopMeters = std::isfinite(ceilingCapElevationMeters)
-                                            ? std::max(targetSpan.topElevationMeters, ceilingCapElevationMeters)
-                                            : std::numeric_limits<double>::infinity();
-        targetSpan.topElevationMeters =
-            std::min(targetSpan.bottomElevationMeters + idealThicknessMeters, maximumTopMeters);
+        targetSpan.topElevationMeters = std::clamp(targetSpan.bottomElevationMeters + idealThicknessMeters,
+                                                   targetSpan.topElevationMeters, maximumTopMeters);
     }
-    targetSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter +=
-        deposit.carrierFluidMassPerAreaKilogramsPerSquareMeter;
+    std::array<double, maximumReactiveSoluteSpeciesCount> acceptedSolutes{};
     for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-        targetSpan.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] +=
-            deposit.soluteMassPerAreaKilogramsPerSquareMeter[speciesIndex];
+        acceptedSolutes[speciesIndex] =
+            deposit.soluteMassPerAreaKilogramsPerSquareMeter[speciesIndex] * acceptedFraction;
     }
+    mergeIncomingPoreFluidIntoSpan(targetSpan, deposit.carrierFluidPropertyRowIndex,
+                                   deposit.carrierFluidMassPerAreaKilogramsPerSquareMeter * acceptedFraction,
+                                   acceptedSolutes, catalog, drainedFluidPerAreaInOut, drainedSolutePerAreaInOut);
     const double updatedThickness =
         std::max(targetSpan.topElevationMeters - targetSpan.bottomElevationMeters, minimumSpanThicknessMeters);
     synchronizeSpanDerivedState(targetSpan, catalog);
@@ -119,25 +159,17 @@ inline void depositTalusAtInsertionIndex(
     }
     const std::size_t boundedIndex = std::min(insertionIndex, columnSpans.size());
     if (deposit.solidMassPerAreaKilogramsPerSquareMeter <= minimumSolidMassKilogramsPerSquareMeter) {
-        drainedSolidPerAreaInOut += deposit.solidMassPerAreaKilogramsPerSquareMeter;
-        drainedFluidPerAreaInOut += deposit.carrierFluidMassPerAreaKilogramsPerSquareMeter;
-        for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-            drainedSolutePerAreaInOut[speciesIndex] += deposit.soluteMassPerAreaKilogramsPerSquareMeter[speciesIndex];
-        }
+        drainDepositFraction(deposit, 1.0, drainedSolidPerAreaInOut, drainedFluidPerAreaInOut,
+                             drainedSolutePerAreaInOut);
         deposit = DetachedTalusDeposit{};
         return;
     }
 
-    if (boundedIndex > 0U) {
-        StratifiedColumnSpan& floorSpan = columnSpans[boundedIndex - 1U];
-        const bool isExistingUnconsolidatedTalus =
-            floorSpan.cementationFraction <= 1.0e-9 && floorSpan.brittleDamageFraction >= 1.0 - 1.0e-6;
-        if (isExistingUnconsolidatedTalus) {
-            absorbDepositIntoExistingSpan(floorSpan, deposit, ceilingCapElevationMeters, true, catalog,
-                                          drainedFluidPerAreaInOut, drainedSolutePerAreaInOut);
-            deposit = DetachedTalusDeposit{};
-            return;
-        }
+    if (boundedIndex > 0U && isUnconsolidatedTalusSpan(columnSpans[boundedIndex - 1U])) {
+        absorbDepositIntoExistingSpan(columnSpans[boundedIndex - 1U], deposit, ceilingCapElevationMeters, true, catalog,
+                                      drainedSolidPerAreaInOut, drainedFluidPerAreaInOut, drainedSolutePerAreaInOut);
+        deposit = DetachedTalusDeposit{};
+        return;
     }
 
     const double floorElevationMeters =
@@ -151,37 +183,52 @@ inline void depositTalusAtInsertionIndex(
     if (availableGapHeightMeters <= minimumSpanThicknessMeters) {
         if (boundedIndex > 0U) {
             absorbDepositIntoExistingSpan(columnSpans[boundedIndex - 1U], deposit, ceilingCapElevationMeters, false,
-                                          catalog, drainedFluidPerAreaInOut, drainedSolutePerAreaInOut);
+                                          catalog, drainedSolidPerAreaInOut, drainedFluidPerAreaInOut,
+                                          drainedSolutePerAreaInOut);
         } else {
-            drainedSolidPerAreaInOut += deposit.solidMassPerAreaKilogramsPerSquareMeter;
-            drainedFluidPerAreaInOut += deposit.carrierFluidMassPerAreaKilogramsPerSquareMeter;
-            for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-                drainedSolutePerAreaInOut[speciesIndex] +=
-                    deposit.soluteMassPerAreaKilogramsPerSquareMeter[speciesIndex];
-            }
+            drainDepositFraction(deposit, 1.0, drainedSolidPerAreaInOut, drainedFluidPerAreaInOut,
+                                 drainedSolutePerAreaInOut);
         }
         deposit = DetachedTalusDeposit{};
         return;
     }
 
     const double placedThicknessMeters = std::min(idealTalusThicknessMeters, availableGapHeightMeters);
+    const SolidMatrixPropertyRow& depositSolidRow = resolveSolidMaterialRow(catalog, deposit.materialPropertyRowIndex);
+    const double minimumPorosity = std::max(depositSolidRow.minimumPorosityFraction, minimumPhysicalPorosityFraction);
+    const double maximumSolidVolume = placedThicknessMeters * (1.0 - minimumPorosity);
+    const double acceptedFraction = deposit.solidVolumeDepthMeters > 0.0
+                                        ? std::clamp(maximumSolidVolume / deposit.solidVolumeDepthMeters, 0.0, 1.0)
+                                        : 1.0;
+    const double acceptedSolidMass = deposit.solidMassPerAreaKilogramsPerSquareMeter * acceptedFraction;
+    if (acceptedSolidMass <= minimumSolidMassKilogramsPerSquareMeter) {
+        drainDepositFraction(deposit, 1.0, drainedSolidPerAreaInOut, drainedFluidPerAreaInOut,
+                             drainedSolutePerAreaInOut);
+        deposit = DetachedTalusDeposit{};
+        return;
+    }
+    drainDepositFraction(deposit, 1.0 - acceptedFraction, drainedSolidPerAreaInOut, drainedFluidPerAreaInOut,
+                         drainedSolutePerAreaInOut);
+
     StratifiedColumnSpan talusSpan{};
     talusSpan.bottomElevationMeters = floorElevationMeters;
     talusSpan.topElevationMeters = floorElevationMeters + placedThicknessMeters;
     talusSpan.materialPropertyRowIndex = deposit.materialPropertyRowIndex;
-    talusSpan.solidMassKilogramsPerSquareMeter = deposit.solidMassPerAreaKilogramsPerSquareMeter;
+    talusSpan.solidMassKilogramsPerSquareMeter = acceptedSolidMass;
     talusSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter =
         deposit.solidVolumeDepthMeters > 1.0e-12
             ? (deposit.solidMassPerAreaKilogramsPerSquareMeter / deposit.solidVolumeDepthMeters)
-            : resolveSolidMaterialRow(catalog, deposit.materialPropertyRowIndex)
-                  .solidGrainDensityKilogramsPerCubicMeter;
+            : depositSolidRow.solidGrainDensityKilogramsPerCubicMeter;
     talusSpan.cementationFraction = 0.0;
     talusSpan.brittleDamageFraction = 1.0;
     talusSpan.temperatureKelvin = deposit.weightedTemperatureSum / deposit.solidMassPerAreaKilogramsPerSquareMeter;
     talusSpan.poreFluid.carrierFluidPropertyRowIndex = deposit.carrierFluidPropertyRowIndex;
     talusSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter =
-        deposit.carrierFluidMassPerAreaKilogramsPerSquareMeter;
-    talusSpan.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter = deposit.soluteMassPerAreaKilogramsPerSquareMeter;
+        deposit.carrierFluidMassPerAreaKilogramsPerSquareMeter * acceptedFraction;
+    for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
+        talusSpan.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] =
+            deposit.soluteMassPerAreaKilogramsPerSquareMeter[speciesIndex] * acceptedFraction;
+    }
 
     synchronizeSpanDerivedState(talusSpan, catalog);
     expelExcessFluidFromReducedPoreSpace(talusSpan, catalog, placedThicknessMeters, drainedFluidPerAreaInOut,
