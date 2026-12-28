@@ -20,6 +20,7 @@ struct StratifiedSpanStressSummary {
     double bridgeClearSpanLengthMeters = std::numeric_limits<double>::infinity();
     double archSoffitCamberRiseMeters = 0.0;
     double compressiveStressMegapascals = 0.0;
+    double basalCompressiveStressMegapascals = 0.0;
     double archCompressiveThrustMegapascals = 0.0;
     double flexuralTensileDemandMegapascals = 0.0;
     double shearStressDemandMegapascals = 0.0;

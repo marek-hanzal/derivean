@@ -19,8 +19,8 @@ namespace {
 void applySpeciesKineticTransfer(StratifiedColumnSpan& span, const SolidMatrixPropertyRow& solidRow,
                                  const StratifiedContinuumMaterialCatalog& catalog, std::uint32_t speciesIndex,
                                  double thicknessMeters, double fluidVolumeDepthMeters, double porePressureMegapascals,
-                                 double stepDeltaSeconds, double cellAreaSquareMeters, double& localDissolvedMassInOut,
-                                 double& localPrecipitatedMassInOut) noexcept {
+                                 double stepDeltaSeconds, double cellAreaSquareMeters,
+                                 StratifiedInternalPhaseTransfers& localPhaseTransfersInOut) noexcept {
     const ReactiveSoluteSpeciesRow& speciesRow = resolveReactiveSoluteRow(catalog, speciesIndex);
     const double equilibriumConcentration = computeReactiveEquilibriumConcentrationKilogramsPerCubicMeter(
         speciesRow, span.temperatureKelvin, porePressureMegapascals, catalog.atmosphericPressureMegapascals);
@@ -55,7 +55,8 @@ void applySpeciesKineticTransfer(StratifiedColumnSpan& span, const SolidMatrixPr
             span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] += dissolvedMass;
             const double dissolvedFraction = std::clamp(dissolvedMass / oldSolidMass, 0.0, 1.0);
             span.cementationFraction = std::clamp(span.cementationFraction * (1.0 - dissolvedFraction), 0.0, 1.0);
-            localDissolvedMassInOut += dissolvedMass * cellAreaSquareMeters;
+            localPhaseTransfersInOut.dissolvedSolidToSoluteMassKilograms[speciesIndex] +=
+                dissolvedMass * cellAreaSquareMeters;
         }
     } else if (idealTransferToSolute < 0.0) {
         const double desiredPrecipitationMass = -idealTransferToSolute;
@@ -80,7 +81,8 @@ void applySpeciesKineticTransfer(StratifiedColumnSpan& span, const SolidMatrixPr
             const double poreFilledRatio = std::clamp(addedSolidVolume / oldPoreVolume, 0.0, 1.0);
             span.cementationFraction =
                 std::clamp(span.cementationFraction + poreFilledRatio * speciesRow.cementationEffectiveness, 0.0, 1.0);
-            localPrecipitatedMassInOut += precipitatedMass * cellAreaSquareMeters;
+            localPhaseTransfersInOut.precipitatedSoluteToSolidMassKilograms[speciesIndex] +=
+                precipitatedMass * cellAreaSquareMeters;
         }
     }
 }
@@ -89,8 +91,8 @@ void advanceSingleColumnReactiveTransfer(std::size_t columnIndex, const Stratifi
                                          const StratifiedContinuumMaterialCatalog& catalog, double stepDeltaSeconds,
                                          std::vector<StratifiedColumnSpan>& updatedColumnSpansOut,
                                          StratifiedVolumeBoundaryFluxes& localBoundaryFluxOut,
-                                         std::uint64_t& localOpenedVoidCountOut, double& localDissolvedMassOut,
-                                         double& localPrecipitatedMassOut) {
+                                         StratifiedInternalPhaseTransfers& localPhaseTransfersOut,
+                                         std::uint64_t& localOpenedVoidCountOut) {
     const std::size_t beginOffset = volume.columnSpanOffsets[columnIndex];
     const std::size_t endOffset = volume.columnSpanOffsets[columnIndex + 1U];
     const double cellAreaSquareMeters = volume.columnSpacingMeters * volume.columnSpacingMeters;
@@ -119,7 +121,7 @@ void advanceSingleColumnReactiveTransfer(std::size_t columnIndex, const Stratifi
             for (std::uint32_t speciesIndex = 0U; speciesIndex < speciesCount; ++speciesIndex) {
                 applySpeciesKineticTransfer(span, solidRow, catalog, speciesIndex, thicknessMeters,
                                             fluidVolumeDepthMeters, porePressureMegapascals, stepDeltaSeconds,
-                                            cellAreaSquareMeters, localDissolvedMassOut, localPrecipitatedMassOut);
+                                            cellAreaSquareMeters, localPhaseTransfersOut);
             }
         }
 
@@ -128,11 +130,11 @@ void advanceSingleColumnReactiveTransfer(std::size_t columnIndex, const Stratifi
                                                      drainedSolutePerArea);
         synchronizeSpanDerivedState(span, catalog);
 
-        // Open an explicit free air void when dissolution drops solid fraction below skeleton percolation threshold.
+        // Open an explicit free air void only when the span completely dissolves or settles vertically.
         if (span.porosityFraction > solidRow.percolationCollapsePorosityThreshold ||
             span.solidMassKilogramsPerSquareMeter <= minimumSolidMassKilogramsPerSquareMeter) {
-            ++localOpenedVoidCountOut;
             if (span.solidMassKilogramsPerSquareMeter <= minimumSolidMassKilogramsPerSquareMeter) {
+                ++localOpenedVoidCountOut;
                 drainedSolidPerArea += std::max(0.0, span.solidMassKilogramsPerSquareMeter);
                 drainedFluidPerArea += std::max(0.0, span.poreFluid.carrierFluidMassKilogramsPerSquareMeter);
                 for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
@@ -146,6 +148,7 @@ void advanceSingleColumnReactiveTransfer(std::size_t columnIndex, const Stratifi
             const double settledThicknessMeters =
                 std::max(remainingSolidVolume / (1.0 - defaultTalusPorosityFraction), minimumSpanThicknessMeters);
             if (settledThicknessMeters < thicknessMeters - verticalContactToleranceMeters) {
+                ++localOpenedVoidCountOut;
                 span.topElevationMeters = span.bottomElevationMeters + settledThicknessMeters;
                 span.cementationFraction = 0.0;
                 span.brittleDamageFraction = 1.0;
@@ -198,9 +201,8 @@ double computeReactiveKineticRateKilogramsPerSquareMeterPerSecond(const Reactive
 void advanceReactiveMineralTransfer(StratifiedMatterVolume& volume, const StratifiedContinuumMaterialCatalog& catalog,
                                     const StratifiedEvolutionParameters& parameters, double stepDeltaSeconds,
                                     StratifiedVolumeBoundaryFluxes& boundaryFluxesInOut,
-                                    std::uint64_t& openedVoidSpanCountInOut,
-                                    double& netDissolvedSolidMassKilogramsInOut,
-                                    double& netPrecipitatedSolidMassKilogramsInOut) {
+                                    StratifiedInternalPhaseTransfers& internalPhaseTransfersInOut,
+                                    std::uint64_t& openedVoidSpanCountInOut) {
     const std::size_t columnCount =
         static_cast<std::size_t>(volume.columnCountEast) * static_cast<std::size_t>(volume.columnCountNorth);
     if (columnCount == 0U || volume.spans.empty() || stepDeltaSeconds <= 0.0) {
@@ -209,28 +211,35 @@ void advanceReactiveMineralTransfer(StratifiedMatterVolume& volume, const Strati
 
     std::vector<std::vector<StratifiedColumnSpan>> perColumnSpans(columnCount);
     std::vector<StratifiedVolumeBoundaryFluxes> columnFluxes(columnCount);
+    std::vector<StratifiedInternalPhaseTransfers> columnTransfers(columnCount);
     std::vector<std::uint64_t> columnOpenedVoidCounts(columnCount, 0U);
-    std::vector<double> columnDissolvedMasses(columnCount, 0.0);
-    std::vector<double> columnPrecipitatedMasses(columnCount, 0.0);
 
     detail::runDeterministicIndexBatch(columnCount, parameters.workQueue, [&](std::size_t columnIndex) {
         advanceSingleColumnReactiveTransfer(columnIndex, volume, catalog, stepDeltaSeconds, perColumnSpans[columnIndex],
-                                            columnFluxes[columnIndex], columnOpenedVoidCounts[columnIndex],
-                                            columnDissolvedMasses[columnIndex], columnPrecipitatedMasses[columnIndex]);
+                                            columnFluxes[columnIndex], columnTransfers[columnIndex],
+                                            columnOpenedVoidCounts[columnIndex]);
     });
 
     detail::packCanonicalColumnSpansIntoVolume(perColumnSpans, volume);
     detail::reduceColumnBoundaryFluxes(columnFluxes, boundaryFluxesInOut);
 
-    world::CompensatedSum dissolvedSum{};
-    world::CompensatedSum precipitatedSum{};
+    std::array<world::CompensatedSum, maximumReactiveSoluteSpeciesCount> dissolvedSums{};
+    std::array<world::CompensatedSum, maximumReactiveSoluteSpeciesCount> precipitatedSums{};
     for (std::size_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
         openedVoidSpanCountInOut += columnOpenedVoidCounts[columnIndex];
-        world::accumulate(dissolvedSum, columnDissolvedMasses[columnIndex]);
-        world::accumulate(precipitatedSum, columnPrecipitatedMasses[columnIndex]);
+        for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
+            world::accumulate(dissolvedSums[speciesIndex],
+                              columnTransfers[columnIndex].dissolvedSolidToSoluteMassKilograms[speciesIndex]);
+            world::accumulate(precipitatedSums[speciesIndex],
+                              columnTransfers[columnIndex].precipitatedSoluteToSolidMassKilograms[speciesIndex]);
+        }
     }
-    netDissolvedSolidMassKilogramsInOut += world::combined(dissolvedSum);
-    netPrecipitatedSolidMassKilogramsInOut += world::combined(precipitatedSum);
+    for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
+        internalPhaseTransfersInOut.dissolvedSolidToSoluteMassKilograms[speciesIndex] +=
+            world::combined(dissolvedSums[speciesIndex]);
+        internalPhaseTransfersInOut.precipitatedSoluteToSolidMassKilograms[speciesIndex] +=
+            world::combined(precipitatedSums[speciesIndex]);
+    }
 }
 
 } // namespace derivean::engine::stratifiedContinuum

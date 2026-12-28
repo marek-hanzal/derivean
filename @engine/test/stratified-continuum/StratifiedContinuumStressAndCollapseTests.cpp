@@ -85,8 +85,11 @@ bool verifyBruthansNaturalArchEmergence() {
     const auto haunchSpans = getColumnSpans(volume, 2U, 1U);
     const auto crownSpans = getColumnSpans(volume, 4U, 1U);
     return haunchSpans.size() >= 2U && crownSpans.size() >= 2U &&
+           std::abs(crownSpans[0U].bottomElevationMeters) < 1.0e-9 &&
+           crownSpans[0U].topElevationMeters < crownSpans[1U].bottomElevationMeters &&
            crownSpans[1U].bottomElevationMeters > haunchSpans[1U].bottomElevationMeters + 0.10 &&
-           crownSpans.back().topElevationMeters > 7.5 && worstMassError < 1.0e-12;
+           crownSpans.back().topElevationMeters <= 8.0 + 1.0e-9 && crownSpans.back().topElevationMeters > 7.5 &&
+           worstMassError < 1.0e-12;
 }
 
 bool verifyAnalyticalCriticalSpanCollapse() {

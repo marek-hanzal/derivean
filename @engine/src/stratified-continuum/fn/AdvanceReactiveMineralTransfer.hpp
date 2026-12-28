@@ -2,6 +2,7 @@
 
 #include "stratified-continuum/schema/StratifiedContinuumMaterialCatalog.hpp"
 #include "stratified-continuum/schema/StratifiedEvolutionParameters.hpp"
+#include "stratified-continuum/schema/StratifiedInternalPhaseTransfers.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolume.hpp"
 #include "stratified-continuum/schema/StratifiedVolumeBoundaryFluxes.hpp"
 
@@ -21,12 +22,11 @@ namespace derivean::engine::stratifiedContinuum {
 
 // Advances Steefel & Lasaga (1994) first-order transition-state mineral dissolution and diagenetic
 // pore precipitation across all spans, opening explicit air voids when solid fraction drops below
-// the granular skeleton percolation threshold, while conserving 100% of solid, fluid, and solute mass.
+// the granular skeleton percolation threshold, while tracking exact per-constituent transfers.
 void advanceReactiveMineralTransfer(StratifiedMatterVolume& volume, const StratifiedContinuumMaterialCatalog& catalog,
                                     const StratifiedEvolutionParameters& parameters, double stepDeltaSeconds,
                                     StratifiedVolumeBoundaryFluxes& boundaryFluxesInOut,
-                                    std::uint64_t& openedVoidSpanCountInOut,
-                                    double& netDissolvedSolidMassKilogramsInOut,
-                                    double& netPrecipitatedSolidMassKilogramsInOut);
+                                    StratifiedInternalPhaseTransfers& internalPhaseTransfersInOut,
+                                    std::uint64_t& openedVoidSpanCountInOut);
 
 } // namespace derivean::engine::stratifiedContinuum

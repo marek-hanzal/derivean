@@ -10,51 +10,6 @@
 
 namespace derivean::engine::stratifiedContinuum {
 
-namespace {
-
-void mergeSpanIntoTarget(StratifiedColumnSpan& target, const StratifiedColumnSpan& source,
-                         const StratifiedContinuumMaterialCatalog& catalog) noexcept {
-    const double targetSolidVolume = target.solidMassKilogramsPerSquareMeter /
-                                     std::max(target.effectiveSolidGrainDensityKilogramsPerCubicMeter, 1.0);
-    const double sourceSolidVolume = source.solidMassKilogramsPerSquareMeter /
-                                     std::max(source.effectiveSolidGrainDensityKilogramsPerCubicMeter, 1.0);
-    const double combinedSolidMass = target.solidMassKilogramsPerSquareMeter + source.solidMassKilogramsPerSquareMeter;
-    const double combinedSolidVolume = targetSolidVolume + sourceSolidVolume;
-    const double sourceWeight =
-        combinedSolidMass > 0.0 ? (source.solidMassKilogramsPerSquareMeter / combinedSolidMass) : 0.0;
-    const double targetWeight = 1.0 - sourceWeight;
-
-    target.bottomElevationMeters = std::min(target.bottomElevationMeters, source.bottomElevationMeters);
-    target.topElevationMeters = std::max(target.topElevationMeters, source.topElevationMeters);
-    if (source.solidMassKilogramsPerSquareMeter > target.solidMassKilogramsPerSquareMeter) {
-        target.materialPropertyRowIndex = source.materialPropertyRowIndex;
-    }
-    target.solidMassKilogramsPerSquareMeter = combinedSolidMass;
-    if (combinedSolidVolume > 1.0e-12) {
-        target.effectiveSolidGrainDensityKilogramsPerCubicMeter = combinedSolidMass / combinedSolidVolume;
-    }
-    target.cementationFraction = targetWeight * target.cementationFraction + sourceWeight * source.cementationFraction;
-    target.brittleDamageFraction =
-        targetWeight * target.brittleDamageFraction + sourceWeight * source.brittleDamageFraction;
-    target.temperatureKelvin = targetWeight * target.temperatureKelvin + sourceWeight * source.temperatureKelvin;
-    target.compressiveStressMegapascals =
-        targetWeight * target.compressiveStressMegapascals + sourceWeight * source.compressiveStressMegapascals;
-
-    if (source.poreFluid.carrierFluidMassKilogramsPerSquareMeter >
-        target.poreFluid.carrierFluidMassKilogramsPerSquareMeter) {
-        target.poreFluid.carrierFluidPropertyRowIndex = source.poreFluid.carrierFluidPropertyRowIndex;
-    }
-    target.poreFluid.carrierFluidMassKilogramsPerSquareMeter +=
-        source.poreFluid.carrierFluidMassKilogramsPerSquareMeter;
-    for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-        target.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] +=
-            source.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex];
-    }
-    synchronizeSpanDerivedState(target, catalog);
-}
-
-} // namespace
-
 StratifiedColumnSpan makeStratifiedColumnSpan(
     double bottomElevationMeters, double topElevationMeters, std::uint32_t materialPropertyRowIndex,
     double initialPorosityFraction, double initialCementationFraction, double initialBrittleDamageFraction,
@@ -127,70 +82,6 @@ void synchronizeSpanDerivedState(StratifiedColumnSpan& span,
         fluidRow.refractiveIndex, solidRow.dryDiffuseReflectance, span.poreFluid.saturationFraction);
     span.effectiveTensileStrengthMegapascals =
         computeEffectiveTensileStrengthMegapascals(solidRow, span.cementationFraction, span.brittleDamageFraction);
-}
-
-void canonicalizeColumnSpans(
-    std::vector<StratifiedColumnSpan>& columnSpans, const StratifiedContinuumMaterialCatalog& catalog,
-    double& drainedSolidMassPerAreaKilogramsPerSquareMeterInOut,
-    double& drainedCarrierFluidMassPerAreaKilogramsPerSquareMeterInOut,
-    std::array<double, maximumReactiveSoluteSpeciesCount>& drainedSoluteMassPerAreaKilogramsPerSquareMeterInOut) {
-    std::stable_sort(columnSpans.begin(), columnSpans.end(),
-                     [](const StratifiedColumnSpan& leftSpan, const StratifiedColumnSpan& rightSpan) noexcept {
-                         return leftSpan.bottomElevationMeters < rightSpan.bottomElevationMeters;
-                     });
-
-    std::vector<StratifiedColumnSpan> cleanedSpans;
-    cleanedSpans.reserve(columnSpans.size());
-    for (StratifiedColumnSpan& span : columnSpans) {
-        const double thicknessMeters = span.topElevationMeters - span.bottomElevationMeters;
-        if (thicknessMeters <= minimumSpanThicknessMeters ||
-            span.solidMassKilogramsPerSquareMeter <= minimumSolidMassKilogramsPerSquareMeter) {
-            if (!cleanedSpans.empty() &&
-                std::abs(span.bottomElevationMeters - cleanedSpans.back().topElevationMeters) <=
-                    verticalContactToleranceMeters * 10.0) {
-                cleanedSpans.back().solidMassKilogramsPerSquareMeter +=
-                    std::max(0.0, span.solidMassKilogramsPerSquareMeter);
-                cleanedSpans.back().poreFluid.carrierFluidMassKilogramsPerSquareMeter +=
-                    std::max(0.0, span.poreFluid.carrierFluidMassKilogramsPerSquareMeter);
-                for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-                    cleanedSpans.back().poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] +=
-                        std::max(0.0, span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex]);
-                }
-                synchronizeSpanDerivedState(cleanedSpans.back(), catalog);
-            } else {
-                drainedSolidMassPerAreaKilogramsPerSquareMeterInOut +=
-                    std::max(0.0, span.solidMassKilogramsPerSquareMeter);
-                drainedCarrierFluidMassPerAreaKilogramsPerSquareMeterInOut +=
-                    std::max(0.0, span.poreFluid.carrierFluidMassKilogramsPerSquareMeter);
-                for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-                    drainedSoluteMassPerAreaKilogramsPerSquareMeterInOut[speciesIndex] +=
-                        std::max(0.0, span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex]);
-                }
-            }
-            continue;
-        }
-        if (!cleanedSpans.empty()) {
-            StratifiedColumnSpan& previousSpan = cleanedSpans.back();
-            const bool touchesPrevious =
-                span.bottomElevationMeters <= previousSpan.topElevationMeters + verticalContactToleranceMeters;
-            if (touchesPrevious &&
-                (thicknessMeters < sliverMergeThicknessMeters ||
-                 (previousSpan.topElevationMeters - previousSpan.bottomElevationMeters) < sliverMergeThicknessMeters)) {
-                mergeSpanIntoTarget(previousSpan, span, catalog);
-                continue;
-            }
-            if (span.bottomElevationMeters < previousSpan.topElevationMeters) {
-                span.bottomElevationMeters = previousSpan.topElevationMeters;
-                if (span.topElevationMeters <= span.bottomElevationMeters + minimumSpanThicknessMeters) {
-                    mergeSpanIntoTarget(previousSpan, span, catalog);
-                    continue;
-                }
-            }
-        }
-        synchronizeSpanDerivedState(span, catalog);
-        cleanedSpans.push_back(span);
-    }
-    columnSpans = std::move(cleanedSpans);
 }
 
 StratifiedMatterVolume buildStratifiedVolumeFromColumnSpans(

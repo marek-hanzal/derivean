@@ -74,37 +74,113 @@ void accumulateBoundaryFluxes(StratifiedVolumeBoundaryFluxes& cumulative,
     }
 }
 
+void accumulateInternalPhaseTransfers(StratifiedInternalPhaseTransfers& cumulative,
+                                      const StratifiedInternalPhaseTransfers& stepTransfers) noexcept {
+    cumulative.solidifiedCarrierFluidMassKilograms += stepTransfers.solidifiedCarrierFluidMassKilograms;
+    for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
+        cumulative.solidifiedSoluteMassKilograms[speciesIndex] +=
+            stepTransfers.solidifiedSoluteMassKilograms[speciesIndex];
+        cumulative.dissolvedSolidToSoluteMassKilograms[speciesIndex] +=
+            stepTransfers.dissolvedSolidToSoluteMassKilograms[speciesIndex];
+        cumulative.precipitatedSoluteToSolidMassKilograms[speciesIndex] +=
+            stepTransfers.precipitatedSoluteToSolidMassKilograms[speciesIndex];
+    }
+}
+
 bool verifyStratifiedStepMassConservation(const StratifiedVolumeMassInventory& inventoryBefore,
                                           const StratifiedVolumeMassInventory& inventoryAfter,
                                           const StratifiedVolumeBoundaryFluxes& stepBoundaryFluxes,
-                                          double relativeTolerance, double& relativeErrorOut,
-                                          double& absoluteResidualKilogramsOut) noexcept {
-    world::CompensatedSum expectedDelta{};
-    world::accumulate(expectedDelta, stepBoundaryFluxes.rechargeInflowCarrierFluidMassKilograms);
-    world::accumulate(expectedDelta, -stepBoundaryFluxes.seepageOutflowCarrierFluidMassKilograms);
-    world::accumulate(expectedDelta, -stepBoundaryFluxes.evaporatedCarrierFluidMassKilograms);
-    world::accumulate(expectedDelta, -stepBoundaryFluxes.weatheredExportSolidMassKilograms);
-    world::accumulate(expectedDelta, -stepBoundaryFluxes.weatheredExportCarrierFluidMassKilograms);
-    for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-        world::accumulate(expectedDelta, stepBoundaryFluxes.rechargeInflowSoluteMassKilograms[speciesIndex]);
-        world::accumulate(expectedDelta, -stepBoundaryFluxes.seepageOutflowSoluteMassKilograms[speciesIndex]);
-        world::accumulate(expectedDelta, -stepBoundaryFluxes.weatheredExportSoluteMassKilograms[speciesIndex]);
-    }
-    const double actualDelta = inventoryAfter.totalSystemMassKilograms - inventoryBefore.totalSystemMassKilograms;
-    const double residualKilograms = actualDelta - world::combined(expectedDelta);
-    const double referenceScaleKilograms =
-        std::max({std::abs(inventoryBefore.totalSystemMassKilograms), std::abs(inventoryAfter.totalSystemMassKilograms),
-                  defaultConservationAbsoluteFloorKilograms});
-    const double relativeError = std::abs(residualKilograms) / referenceScaleKilograms;
-    absoluteResidualKilogramsOut = residualKilograms;
-    relativeErrorOut = relativeError;
+                                          const StratifiedInternalPhaseTransfers& internalPhaseTransfers,
+                                          double relativeTolerance, double& maximumRelativeErrorOut,
+                                          double& absoluteTotalResidualKilogramsOut) noexcept {
+    const double boundedTolerance = std::max(relativeTolerance, 0.0);
+    bool allPoolsConserved = true;
+    double worstRelativeError = 0.0;
 
-    const bool allFinite = std::isfinite(inventoryBefore.totalSystemMassKilograms) &&
-                           std::isfinite(inventoryAfter.totalSystemMassKilograms) && std::isfinite(residualKilograms) &&
-                           std::isfinite(relativeError) &&
-                           inventoryAfter.totalSolidMassKilograms >= -defaultConservationAbsoluteFloorKilograms &&
-                           inventoryAfter.totalCarrierFluidMassKilograms >= -defaultConservationAbsoluteFloorKilograms;
-    return allFinite && relativeError <= std::max(relativeTolerance, 0.0);
+    const auto checkPool = [&](double massBefore, double massAfter, double expectedDelta,
+                               double* residualOut) noexcept {
+        const double residual = (massAfter - massBefore) - expectedDelta;
+        const double referenceScale = std::max({std::abs(massBefore), std::abs(massAfter), std::abs(expectedDelta),
+                                                defaultConservationAbsoluteFloorKilograms});
+        const double relativeError = std::abs(residual) / referenceScale;
+        if (residualOut != nullptr) {
+            *residualOut = residual;
+        }
+        const bool poolValid = std::isfinite(massBefore) && std::isfinite(massAfter) && std::isfinite(expectedDelta) &&
+                               std::isfinite(residual) && std::isfinite(relativeError) &&
+                               massAfter >= -defaultConservationAbsoluteFloorKilograms &&
+                               relativeError <= boundedTolerance;
+        worstRelativeError = std::max(worstRelativeError, std::isfinite(relativeError) ? relativeError : 1.0);
+        allPoolsConserved = allPoolsConserved && poolValid;
+    };
+
+    // 1. Solid matrix constituent balance.
+    world::CompensatedSum expectedSolidDelta{};
+    world::accumulate(expectedSolidDelta, -stepBoundaryFluxes.weatheredExportSolidMassKilograms);
+    world::accumulate(expectedSolidDelta, internalPhaseTransfers.solidifiedCarrierFluidMassKilograms);
+    for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
+        world::accumulate(expectedSolidDelta, internalPhaseTransfers.solidifiedSoluteMassKilograms[speciesIndex]);
+        world::accumulate(expectedSolidDelta,
+                          internalPhaseTransfers.precipitatedSoluteToSolidMassKilograms[speciesIndex]);
+        world::accumulate(expectedSolidDelta,
+                          -internalPhaseTransfers.dissolvedSolidToSoluteMassKilograms[speciesIndex]);
+    }
+    checkPool(inventoryBefore.totalSolidMassKilograms, inventoryAfter.totalSolidMassKilograms,
+              world::combined(expectedSolidDelta), nullptr);
+
+    // 2. Carrier pore fluid constituent balance.
+    world::CompensatedSum expectedFluidDelta{};
+    world::accumulate(expectedFluidDelta, stepBoundaryFluxes.rechargeInflowCarrierFluidMassKilograms);
+    world::accumulate(expectedFluidDelta, -stepBoundaryFluxes.seepageOutflowCarrierFluidMassKilograms);
+    world::accumulate(expectedFluidDelta, -stepBoundaryFluxes.evaporatedCarrierFluidMassKilograms);
+    world::accumulate(expectedFluidDelta, -stepBoundaryFluxes.weatheredExportCarrierFluidMassKilograms);
+    world::accumulate(expectedFluidDelta, -internalPhaseTransfers.solidifiedCarrierFluidMassKilograms);
+    checkPool(inventoryBefore.totalCarrierFluidMassKilograms, inventoryAfter.totalCarrierFluidMassKilograms,
+              world::combined(expectedFluidDelta), nullptr);
+
+    // 3. Individual dissolved solute species balances.
+    world::CompensatedSum expectedTotalDelta{};
+    world::accumulate(expectedTotalDelta, stepBoundaryFluxes.rechargeInflowCarrierFluidMassKilograms);
+    world::accumulate(expectedTotalDelta, -stepBoundaryFluxes.seepageOutflowCarrierFluidMassKilograms);
+    world::accumulate(expectedTotalDelta, -stepBoundaryFluxes.evaporatedCarrierFluidMassKilograms);
+    world::accumulate(expectedTotalDelta, -stepBoundaryFluxes.weatheredExportSolidMassKilograms);
+    world::accumulate(expectedTotalDelta, -stepBoundaryFluxes.weatheredExportCarrierFluidMassKilograms);
+
+    for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
+        world::CompensatedSum expectedSpeciesDelta{};
+        world::accumulate(expectedSpeciesDelta, stepBoundaryFluxes.rechargeInflowSoluteMassKilograms[speciesIndex]);
+        world::accumulate(expectedSpeciesDelta, -stepBoundaryFluxes.seepageOutflowSoluteMassKilograms[speciesIndex]);
+        world::accumulate(expectedSpeciesDelta, -stepBoundaryFluxes.weatheredExportSoluteMassKilograms[speciesIndex]);
+        world::accumulate(expectedSpeciesDelta, -internalPhaseTransfers.solidifiedSoluteMassKilograms[speciesIndex]);
+        world::accumulate(expectedSpeciesDelta,
+                          internalPhaseTransfers.dissolvedSolidToSoluteMassKilograms[speciesIndex]);
+        world::accumulate(expectedSpeciesDelta,
+                          -internalPhaseTransfers.precipitatedSoluteToSolidMassKilograms[speciesIndex]);
+        checkPool(inventoryBefore.totalDissolvedSoluteMassKilograms[speciesIndex],
+                  inventoryAfter.totalDissolvedSoluteMassKilograms[speciesIndex], world::combined(expectedSpeciesDelta),
+                  nullptr);
+
+        world::accumulate(expectedTotalDelta, stepBoundaryFluxes.rechargeInflowSoluteMassKilograms[speciesIndex]);
+        world::accumulate(expectedTotalDelta, -stepBoundaryFluxes.seepageOutflowSoluteMassKilograms[speciesIndex]);
+        world::accumulate(expectedTotalDelta, -stepBoundaryFluxes.weatheredExportSoluteMassKilograms[speciesIndex]);
+    }
+
+    // 4. Total coupled system mass balance.
+    checkPool(inventoryBefore.totalSystemMassKilograms, inventoryAfter.totalSystemMassKilograms,
+              world::combined(expectedTotalDelta), &absoluteTotalResidualKilogramsOut);
+
+    maximumRelativeErrorOut = worstRelativeError;
+    return allPoolsConserved;
+}
+
+bool verifyStratifiedStepMassConservation(const StratifiedVolumeMassInventory& inventoryBefore,
+                                          const StratifiedVolumeMassInventory& inventoryAfter,
+                                          const StratifiedVolumeBoundaryFluxes& stepBoundaryFluxes,
+                                          double relativeTolerance, double& maximumRelativeErrorOut,
+                                          double& absoluteTotalResidualKilogramsOut) noexcept {
+    return verifyStratifiedStepMassConservation(inventoryBefore, inventoryAfter, stepBoundaryFluxes,
+                                                StratifiedInternalPhaseTransfers{}, relativeTolerance,
+                                                maximumRelativeErrorOut, absoluteTotalResidualKilogramsOut);
 }
 
 } // namespace derivean::engine::stratifiedContinuum

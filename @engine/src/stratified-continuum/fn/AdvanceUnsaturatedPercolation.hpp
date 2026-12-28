@@ -2,6 +2,7 @@
 
 #include "stratified-continuum/schema/StratifiedContinuumMaterialCatalog.hpp"
 #include "stratified-continuum/schema/StratifiedEvolutionParameters.hpp"
+#include "stratified-continuum/schema/StratifiedInternalPhaseTransfers.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolume.hpp"
 #include "stratified-continuum/schema/StratifiedVolumeBoundaryFluxes.hpp"
 
@@ -17,11 +18,11 @@ namespace derivean::engine::stratifiedContinuum {
 
 // Advances Darcy-Richards unsaturated percolation, upward capillary imbibition, perched retention,
 // exposed-face seepage/evaporation, advective solute transport, and thermal pore-fluid solidification
-// over one substep with bitwise 1T == NT determinism and exact mass conservation.
+// over one substep with bitwise 1T == NT determinism and exact per-constituent conservation.
 void advanceUnsaturatedPercolationSubstep(StratifiedMatterVolume& volume,
                                           const StratifiedContinuumMaterialCatalog& catalog,
                                           const StratifiedEvolutionParameters& parameters, double substepDeltaSeconds,
                                           StratifiedVolumeBoundaryFluxes& boundaryFluxesInOut,
-                                          double& solidifiedCarrierFluidMassKilogramsInOut);
+                                          StratifiedInternalPhaseTransfers& internalPhaseTransfersInOut);
 
 } // namespace derivean::engine::stratifiedContinuum

@@ -121,17 +121,37 @@ bool checkStratifiedContinuumReactions() {
         return false;
     }
 
-    // 4. Explicit conservation violation rejection check.
+    // 4. Explicit per-constituent conservation violation rejection check and P3-1 non-settling void-count guard.
     StratifiedVolumeMassInventory corruptedAfter = cementReport.inventoryAfter;
     corruptedAfter.totalSystemMassKilograms += 0.5;
+    corruptedAfter.totalSolidMassKilograms += 0.5;
     double corruptedRelativeError = 0.0;
     double corruptedResidual = 0.0;
     if (verifyStratifiedStepMassConservation(cementReport.inventoryBefore, corruptedAfter,
-                                             cementReport.stepBoundaryFluxes, defaultConservationRelativeTolerance,
-                                             corruptedRelativeError, corruptedResidual)) {
+                                             cementReport.stepBoundaryFluxes, cementReport.stepInternalPhaseTransfers,
+                                             defaultConservationRelativeTolerance, corruptedRelativeError,
+                                             corruptedResidual)) {
         std::printf("stratifiedContinuum FAIL: conservation check failed to reject injected mass defect\n");
         return false;
     }
+
+    // Span with porosity above threshold whose settled thickness still equals its full thickness must not count as
+    // void.
+    StratifiedContinuumMaterialCatalog nonSettlingCatalog = catalog;
+    nonSettlingCatalog.solidMaterialRows[permeableGranularSolidRowIndex].percolationCollapsePorosityThreshold = 0.35;
+    std::vector<std::vector<StratifiedColumnSpan>> nonSettlingColumns(1U);
+    nonSettlingColumns[0U].push_back(makeStratifiedColumnSpan(0.0, 1.0, permeableGranularSolidRowIndex, 0.38, 0.2, 0.0,
+                                                              293.15, aqueousCarrierFluidRowIndex, 0.0, freshSolutes,
+                                                              nonSettlingCatalog));
+    StratifiedMatterVolume nonSettlingVolume = buildStratifiedVolumeFromColumnSpans(
+        1U, 1U, 1.0, 0.0, 0.0, 0.0, std::move(nonSettlingColumns), nonSettlingCatalog);
+    const StratifiedEvolutionStepReport nonSettlingReport =
+        advanceStratifiedContinuumStep(nonSettlingVolume, nonSettlingCatalog, dissolveParameters);
+    if (!(nonSettlingReport.stepAccepted && nonSettlingReport.openedVoidSpanCount == 0U)) {
+        std::printf("stratifiedContinuum FAIL: P3-1 non-settling span falsely incremented openedVoidSpanCount\n");
+        return false;
+    }
+
     StratifiedEvolutionParameters invalidParameters = cementParameters;
     invalidParameters.stepDeltaSeconds = -5.0;
     const StratifiedEvolutionStepReport rejectedReport =

@@ -12,10 +12,12 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace derivean::engine::stratifiedContinuum::detail {
 
 struct PreparedSpanHydraulics {
+    std::uint32_t carrierFluidPropertyRowIndex = 0U;
     double midpointElevationMeters = 0.0;
     double thicknessMeters = 0.0;
     double saturatedPermeabilitySquareMeters = 0.0;
@@ -26,19 +28,21 @@ struct PreparedSpanHydraulics {
     double capillaryHeadMeters = 0.0;
     double totalHydraulicHeadMeters = 0.0;
     double availableFluidMassKilogramsPerSquareMeter = 0.0;
-    double remainingPoreCapacityMassKilogramsPerSquareMeter = 0.0;
+    double remainingPoreVolumeDepthMeters = 0.0;
     double exposedLateralHeightRatio = 0.0;
     bool isTopSpanInColumn = false;
     bool isSaturated = false;
+    bool isEffectivelyDry = true;
 };
 
 struct SymmetricContactTransfer {
     std::size_t donorSpanIndex = 0U;
     std::size_t receiverSpanIndex = 0U;
+    std::uint32_t donorCarrierFluidRowIndex = 0U;
+    double rawFluidVolumeDepthTransferMeters = 0.0;
     double rawFluidMassTransferKilogramsPerSquareMeter = 0.0;
 };
 
-// Thickness-weighted harmonic mean permeability across two series porous layers (exact for 1D steady Darcy flow).
 [[nodiscard]] inline double computeSeriesHarmonicPermeabilitySquareMeters(
     double firstThicknessMeters, double firstPermeabilitySquareMeters, double secondThicknessMeters,
     double secondPermeabilitySquareMeters) noexcept {
@@ -51,8 +55,9 @@ struct SymmetricContactTransfer {
     return seriesResistance > 0.0 ? (totalThickness / seriesResistance) : 0.0;
 }
 
-// Evaluates exact symmetric contact flux between any two touching spans using canonical (lowIndex, highIndex) ordering
+// Evaluates exact symmetric contact flux between touching spans using canonical (lowIndex, highIndex) ordering
 // so rawTransfer(u, v) == rawTransfer(v, u) bitwise regardless of worker thread order.
+// Forbids miscible transfer between two non-empty spans carrying distinct carrier fluid rows.
 [[nodiscard]] inline SymmetricContactTransfer evaluateSymmetricSpanContactTransfer(
     std::size_t firstSpanIndex, std::size_t secondSpanIndex, double centerDistanceMeters,
     double faceAreaToCellAreaRatio, bool isVerticalContact, double substepDeltaSeconds,
@@ -66,6 +71,11 @@ struct SymmetricContactTransfer {
     const std::size_t highIndex = std::max(firstSpanIndex, secondSpanIndex);
     const PreparedSpanHydraulics& lowState = hydraulics[lowIndex];
     const PreparedSpanHydraulics& highState = hydraulics[highIndex];
+    if (!lowState.isEffectivelyDry && !highState.isEffectivelyDry &&
+        lowState.carrierFluidPropertyRowIndex != highState.carrierFluidPropertyRowIndex) {
+        return transfer;
+    }
+
     const double headDifferenceMeters = lowState.totalHydraulicHeadMeters - highState.totalHydraulicHeadMeters;
     if (std::abs(headDifferenceMeters) <= minimumEquilibriumHeadGradientPerMeter * centerDistanceMeters) {
         return transfer;
@@ -75,8 +85,8 @@ struct SymmetricContactTransfer {
     const std::size_t receiverIndex = headDifferenceMeters > 0.0 ? highIndex : lowIndex;
     const PreparedSpanHydraulics& donorState = hydraulics[donorIndex];
     const PreparedSpanHydraulics& receiverState = hydraulics[receiverIndex];
-    if (donorState.availableFluidMassKilogramsPerSquareMeter <= 0.0 ||
-        receiverState.remainingPoreCapacityMassKilogramsPerSquareMeter <= 0.0) {
+    if (donorState.isEffectivelyDry || donorState.availableFluidMassKilogramsPerSquareMeter <= 0.0 ||
+        receiverState.remainingPoreVolumeDepthMeters <= 0.0) {
         return transfer;
     }
 
@@ -92,8 +102,11 @@ struct SymmetricContactTransfer {
         return transfer;
     }
 
+    // For a dry receiver being intruded by donor carrier fluid, interface viscosity follows the intruding donor fluid.
     const double interfaceViscosity =
-        0.5 * (lowState.dynamicViscosityPascalSeconds + highState.dynamicViscosityPascalSeconds);
+        receiverState.isEffectivelyDry
+            ? donorState.dynamicViscosityPascalSeconds
+            : 0.5 * (lowState.dynamicViscosityPascalSeconds + highState.dynamicViscosityPascalSeconds);
     const double donorDensity = donorState.fluidDensityKilogramsPerCubicMeter;
     const double hydraulicConductivityMetersPerSecond =
         (interfacePermeabilitySquareMeters * upwindRelativePermeability * donorDensity *
@@ -103,13 +116,12 @@ struct SymmetricContactTransfer {
         hydraulicConductivityMetersPerSecond * (std::abs(headDifferenceMeters) / centerDistanceMeters);
     double fluidVolumeDepthTransferMeters = darcyFluxMetersPerSecond * substepDeltaSeconds * faceAreaToCellAreaRatio;
 
-    // Exact van Genuchten equilibrium cap prevents oscillatory capillary overshoot on unsaturated contacts.
     const StratifiedColumnSpan& donorSpan = spans[donorIndex];
     const StratifiedColumnSpan& receiverSpan = spans[receiverIndex];
     const SolidMatrixPropertyRow& receiverSolidRow =
         resolveSolidMaterialRow(catalog, receiverSpan.materialPropertyRowIndex);
-    const CarrierFluidPropertyRow& receiverFluidRow =
-        resolveCarrierFluidRow(catalog, receiverSpan.poreFluid.carrierFluidPropertyRowIndex);
+    const CarrierFluidPropertyRow& intrudingFluidRow =
+        resolveCarrierFluidRow(catalog, donorState.carrierFluidPropertyRowIndex);
 
     if (!receiverState.isSaturated) {
         const double targetHeadForReceiver =
@@ -119,7 +131,7 @@ struct SymmetricContactTransfer {
         const double targetCapillaryHeadMeters = targetHeadForReceiver - receiverState.midpointElevationMeters;
         if (targetCapillaryHeadMeters < 0.0) {
             const double targetEffectiveSaturation = computeVanGenuchtenInverseEffectiveSaturation(
-                targetCapillaryHeadMeters, receiverSolidRow, receiverFluidRow);
+                targetCapillaryHeadMeters, receiverSolidRow, intrudingFluidRow);
             const double mobilePorosityDepth =
                 receiverSpan.porosityFraction * receiverState.thicknessMeters *
                 (1.0 - std::clamp(receiverSolidRow.residualSaturationFraction, 0.0, 0.90));
@@ -135,14 +147,12 @@ struct SymmetricContactTransfer {
     if (!donorState.isSaturated) {
         const SolidMatrixPropertyRow& donorSolidRow =
             resolveSolidMaterialRow(catalog, donorSpan.materialPropertyRowIndex);
-        const CarrierFluidPropertyRow& donorFluidRow =
-            resolveCarrierFluidRow(catalog, donorSpan.poreFluid.carrierFluidPropertyRowIndex);
         const double midpointHead =
             0.5 * (donorState.totalHydraulicHeadMeters + receiverState.totalHydraulicHeadMeters);
         const double targetDonorCapillaryHead = midpointHead - donorState.midpointElevationMeters;
         if (targetDonorCapillaryHead < 0.0) {
-            const double targetDonorEffectiveSaturation =
-                computeVanGenuchtenInverseEffectiveSaturation(targetDonorCapillaryHead, donorSolidRow, donorFluidRow);
+            const double targetDonorEffectiveSaturation = computeVanGenuchtenInverseEffectiveSaturation(
+                targetDonorCapillaryHead, donorSolidRow, intrudingFluidRow);
             const double mobilePorosityDepth = donorSpan.porosityFraction * donorState.thicknessMeters *
                                                (1.0 - std::clamp(donorSolidRow.residualSaturationFraction, 0.0, 0.90));
             const double donorEquilibriumVolumeDepth =
@@ -156,7 +166,9 @@ struct SymmetricContactTransfer {
 
     transfer.donorSpanIndex = donorIndex;
     transfer.receiverSpanIndex = receiverIndex;
-    transfer.rawFluidMassTransferKilogramsPerSquareMeter = std::max(0.0, fluidVolumeDepthTransferMeters * donorDensity);
+    transfer.donorCarrierFluidRowIndex = donorState.carrierFluidPropertyRowIndex;
+    transfer.rawFluidVolumeDepthTransferMeters = std::max(0.0, fluidVolumeDepthTransferMeters);
+    transfer.rawFluidMassTransferKilogramsPerSquareMeter = transfer.rawFluidVolumeDepthTransferMeters * donorDensity;
     return transfer;
 }
 

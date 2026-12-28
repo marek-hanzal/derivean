@@ -1,0 +1,29 @@
+#pragma once
+
+#include "stratified-continuum/fn/InternalWeatheringCollapseHelpers.hpp"
+#include "stratified-continuum/schema/StratifiedContinuumMaterialCatalog.hpp"
+#include "stratified-continuum/schema/StratifiedMatterVolume.hpp"
+#include "stratified-continuum/schema/StratifiedVolumeBoundaryFluxes.hpp"
+#include "work-queue/service/WorkQueue.hpp"
+
+#include <array>
+#include <cstddef>
+#include <vector>
+
+namespace derivean::engine::stratifiedContinuum::detail {
+
+void emitLateralWallTalusToExposedNeighbors(
+    std::size_t columnIndex, const StratifiedColumnSpan& span, const StratifiedMatterVolume& volume,
+    double removedSolid, double removedFluid,
+    const std::array<double, maximumReactiveSoluteSpeciesCount>& removedSolutes,
+    std::array<DirectionalLateralTalusDrop, 4U>& emittedLateralDropsOut, double& fallbackExportSolidInOut,
+    double& fallbackExportFluidInOut,
+    std::array<double, maximumReactiveSoluteSpeciesCount>& fallbackExportSolutesInOut) noexcept;
+
+void gatherAndCanonicalizeLateralTalus(
+    const StratifiedMatterVolume& volume, const StratifiedContinuumMaterialCatalog& catalog, core::WorkQueue* workQueue,
+    const std::vector<std::array<DirectionalLateralTalusDrop, 4U>>& emittedLateralDrops,
+    std::vector<std::vector<StratifiedColumnSpan>>& perColumnSpans,
+    std::vector<StratifiedVolumeBoundaryFluxes>& columnFluxes);
+
+} // namespace derivean::engine::stratifiedContinuum::detail

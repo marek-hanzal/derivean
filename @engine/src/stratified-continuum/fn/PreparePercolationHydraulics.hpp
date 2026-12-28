@@ -4,8 +4,10 @@
 #include "stratified-continuum/schema/StratifiedColumnSpan.hpp"
 #include "stratified-continuum/schema/StratifiedContinuumMaterialCatalog.hpp"
 #include "stratified-continuum/schema/StratifiedEvolutionParameters.hpp"
+#include "stratified-continuum/schema/StratifiedInternalPhaseTransfers.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolume.hpp"
 
+#include <array>
 #include <cstddef>
 #include <vector>
 
@@ -19,11 +21,16 @@ void prepareColumnPercolationHydraulics(std::size_t columnIndex, const Stratifie
 void computeSpanRawBoundaryRates(std::size_t spanIndex, const StratifiedMatterVolume& volume,
                                  const PreparedSpanHydraulics& state, const StratifiedContinuumMaterialCatalog& catalog,
                                  const StratifiedEvolutionParameters& parameters, double substepDeltaSeconds,
-                                 double& rawRechargeMassOut, double& rawSeepageMassOut,
-                                 double& rawEvaporationMassOut) noexcept;
+                                 double& rawRechargeVolumeDepthOut, double& rawRechargeMassOut,
+                                 double& rawSeepageMassOut, double& rawEvaporationMassOut) noexcept;
 
-[[nodiscard]] double applyPoreFluidThermalSolidification(StratifiedColumnSpan& span,
-                                                         const StratifiedContinuumMaterialCatalog& catalog,
-                                                         double substepDeltaSeconds) noexcept;
+void applyPoreFluidThermalSolidification(StratifiedColumnSpan& span, const StratifiedContinuumMaterialCatalog& catalog,
+                                         double substepDeltaSeconds, double cellAreaSquareMeters,
+                                         StratifiedInternalPhaseTransfers& localPhaseTransfersInOut,
+                                         StratifiedVolumeBoundaryFluxes& localBoundaryFluxesInOut) noexcept;
+
+void applyFixedBasalFluidTableBoundary(StratifiedColumnSpan& span, const PreparedSpanHydraulics& state,
+                                       const StratifiedContinuumMaterialCatalog& catalog, double cellAreaSquareMeters,
+                                       StratifiedVolumeBoundaryFluxes& localBoundaryFluxesInOut) noexcept;
 
 } // namespace derivean::engine::stratifiedContinuum::detail

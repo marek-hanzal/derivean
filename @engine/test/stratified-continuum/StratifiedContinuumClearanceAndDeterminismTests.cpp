@@ -124,6 +124,23 @@ bool verifyWalkAndFlyUnderArchNavigation() {
             }
         }
     }
+    // Sweep northMeters across [1.15 .. 3.85] overlapping both abutment walls (north=0, north=4) within radius=0.30.
+    for (const double northProbeMeters : {1.15, 1.50, 2.50, 3.50, 3.85}) {
+        const bool touchesAbutmentWall = (northProbeMeters < 1.30 || northProbeMeters > 3.70);
+        const MultiSpanAirClearanceResult walkNearWall =
+            evaluateMultiSpanVerticalSupportAndClearance(volume, 5.0, northProbeMeters, 4.0, 1.80, 0.30);
+        const double walkElevation =
+            resolveMultiSpanWalkAndFlyElevationMeters(walkNearWall, 4.0, 1.80, false, 0.0, 0.10);
+        const MultiSpanAirClearanceResult flyNearWall =
+            evaluateMultiSpanVerticalSupportAndClearance(volume, 5.0, northProbeMeters, 7.5, 0.80, 0.30);
+        const double flyElevation = resolveMultiSpanWalkAndFlyElevationMeters(flyNearWall, 7.5, 0.80, true, 0.35, 0.25);
+        if (!(walkElevation >= 4.0 - 1.0e-9 && walkElevation <= 11.0 - 1.80 + 1.0e-9 && flyElevation >= 4.0 - 1.0e-9 &&
+              flyElevation <= 11.0 - 0.80 + 1.0e-9 &&
+              (!touchesAbutmentWall ||
+               (!walkNearWall.isInsideUnobstructedAirGap && !flyNearWall.isInsideUnobstructedAirGap)))) {
+            return false;
+        }
+    }
     return true;
 }
 
@@ -204,8 +221,21 @@ bool checkStratifiedContinuumClearanceAndDeterminism() {
 }
 
 bool checkStratifiedContinuum() {
-    return checkStratifiedContinuumPercolation() && checkStratifiedContinuumReactions() &&
-           checkStratifiedContinuumStressAndCollapse() && checkStratifiedContinuumClearanceAndDeterminism();
+    const bool percolationPassed = checkStratifiedContinuumPercolation();
+    const bool reactionsPassed = checkStratifiedContinuumReactions();
+    const bool stressAndCollapsePassed = checkStratifiedContinuumStressAndCollapse();
+    const bool clearanceAndDeterminismPassed = checkStratifiedContinuumClearanceAndDeterminism();
+    const bool reviewContractsPassed = checkStratifiedContinuumReviewContracts();
+    if (!(percolationPassed && reactionsPassed && stressAndCollapsePassed && clearanceAndDeterminismPassed &&
+          reviewContractsPassed)) {
+        std::printf("stratifiedContinuum sub-suites | percolation=%s reactions=%s stressCollapse=%s "
+                    "clearanceDet=%s reviewContracts=%s\n",
+                    percolationPassed ? "PASS" : "FAIL", reactionsPassed ? "PASS" : "FAIL",
+                    stressAndCollapsePassed ? "PASS" : "FAIL", clearanceAndDeterminismPassed ? "PASS" : "FAIL",
+                    reviewContractsPassed ? "PASS" : "FAIL");
+        return false;
+    }
+    return true;
 }
 
 } // namespace derivean::engine::test

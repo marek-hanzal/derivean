@@ -21,13 +21,21 @@ void runUnsupportedSpanPass(const StratifiedMatterVolume& volume,
     const std::size_t columnCount =
         static_cast<std::size_t>(volume.columnCountEast) * static_cast<std::size_t>(volume.columnCountNorth);
     runDeterministicIndexBatch(columnCount, workQueue, [&](std::size_t columnIndex) {
-        for (std::size_t spanIndex = volume.columnSpanOffsets[columnIndex];
-             spanIndex < volume.columnSpanOffsets[columnIndex + 1U]; ++spanIndex) {
+        const std::size_t beginOffset = volume.columnSpanOffsets[columnIndex];
+        const std::size_t endOffset = volume.columnSpanOffsets[columnIndex + 1U];
+        for (std::size_t spanIndex = beginOffset; spanIndex < endOffset; ++spanIndex) {
             if (!summaries[spanIndex].isDirectlyGrounded) {
-                callback(columnIndex, spanIndex, volume.spans[spanIndex]);
+                callback(columnIndex, beginOffset, spanIndex, volume.spans[spanIndex]);
             }
         }
     });
+}
+
+[[nodiscard]] bool spanTouchesBelowSpan(std::size_t beginOffset, std::size_t spanIndex,
+                                        const StratifiedMatterVolume& volume) noexcept {
+    return spanIndex > beginOffset &&
+           (volume.spans[spanIndex].bottomElevationMeters <=
+            volume.spans[spanIndex - 1U].topElevationMeters + verticalContactToleranceMeters);
 }
 
 } // namespace
@@ -51,29 +59,43 @@ void propagateDirectionalSupportMetrics(const StratifiedMatterVolume& volume, co
         }
     }
 
-    const std::uint32_t maximumGridSpan = std::max(volume.columnCountEast, volume.columnCountNorth);
-    const std::uint32_t iterationCount = std::min(maximumGridSpan, defaultSupportDistanceIterationCount);
+    const std::uint32_t maximumIterations = volume.columnCountEast + volume.columnCountNorth;
     std::array<std::vector<double>, 4U> nextDistances = directionalDistances;
 
-    for (std::uint32_t iterationIndex = 0U; iterationIndex < iterationCount; ++iterationIndex) {
-        runUnsupportedSpanPass(volume, summaries, workQueue,
-                               [&](std::size_t columnIndex, std::size_t spanIndex, const StratifiedColumnSpan& span) {
-                                   for (std::size_t directionIndex = 0U; directionIndex < 4U; ++directionIndex) {
-                                       double shortestDistance = directionalDistances[directionIndex][spanIndex];
-                                       forEachOverlappingNeighborSpan(
-                                           columnIndex, span, volume, cardinalNeighborOffsets[directionIndex].first,
-                                           cardinalNeighborOffsets[directionIndex].second,
-                                           [&](std::size_t neighborSpanIndex, double /*overlapHeightMeters*/) {
-                                               shortestDistance =
-                                                   std::min(shortestDistance,
-                                                            directionalDistances[directionIndex][neighborSpanIndex] +
-                                                                spacingMeters);
-                                           });
-                                       nextDistances[directionIndex][spanIndex] = shortestDistance;
-                                   }
-                               });
+    for (std::uint32_t iterationIndex = 0U; iterationIndex < maximumIterations; ++iterationIndex) {
+        runUnsupportedSpanPass(
+            volume, summaries, workQueue,
+            [&](std::size_t columnIndex, std::size_t beginOffset, std::size_t spanIndex,
+                const StratifiedColumnSpan& span) {
+                const bool touchesBelow = spanTouchesBelowSpan(beginOffset, spanIndex, volume);
+                for (std::size_t directionIndex = 0U; directionIndex < 4U; ++directionIndex) {
+                    double shortestDistance = directionalDistances[directionIndex][spanIndex];
+                    if (touchesBelow) {
+                        shortestDistance =
+                            std::min(shortestDistance, directionalDistances[directionIndex][spanIndex - 1U]);
+                    }
+                    forEachOverlappingNeighborSpan(
+                        columnIndex, span, volume, cardinalNeighborOffsets[directionIndex].first,
+                        cardinalNeighborOffsets[directionIndex].second,
+                        [&](std::size_t neighborSpanIndex, double /*overlapHeightMeters*/) {
+                            shortestDistance =
+                                std::min(shortestDistance,
+                                         directionalDistances[directionIndex][neighborSpanIndex] + spacingMeters);
+                        });
+                    nextDistances[directionIndex][spanIndex] = shortestDistance;
+                }
+            });
+        bool anyChanged = false;
         for (std::size_t directionIndex = 0U; directionIndex < 4U; ++directionIndex) {
+            for (std::size_t spanIndex = 0U; spanIndex < spanCount; ++spanIndex) {
+                if (nextDistances[directionIndex][spanIndex] != directionalDistances[directionIndex][spanIndex]) {
+                    anyChanged = true;
+                }
+            }
             directionalDistances[directionIndex].swap(nextDistances[directionIndex]);
+        }
+        if (!anyChanged) {
+            break;
         }
     }
 
@@ -106,12 +128,18 @@ void propagateDirectionalSupportMetrics(const StratifiedMatterVolume& volume, co
     std::vector<double> nextSoffitNorth = minimumConnectedSoffitNorthOut;
     constexpr std::array<std::size_t, 4U> oppositeDirectionIndices{1U, 0U, 3U, 2U};
 
-    for (std::uint32_t iterationIndex = 0U; iterationIndex < iterationCount; ++iterationIndex) {
+    for (std::uint32_t iterationIndex = 0U; iterationIndex < maximumIterations; ++iterationIndex) {
         runUnsupportedSpanPass(
             volume, summaries, workQueue,
-            [&](std::size_t columnIndex, std::size_t spanIndex, const StratifiedColumnSpan& span) {
+            [&](std::size_t columnIndex, std::size_t beginOffset, std::size_t spanIndex,
+                const StratifiedColumnSpan& span) {
+                const bool touchesBelow = spanTouchesBelowSpan(beginOffset, spanIndex, volume);
                 for (std::size_t directionIndex = 0U; directionIndex < 4U; ++directionIndex) {
                     double maximumTipDistance = cantileverTipDistances[directionIndex][spanIndex];
+                    if (touchesBelow) {
+                        maximumTipDistance =
+                            std::max(maximumTipDistance, cantileverTipDistances[directionIndex][spanIndex - 1U]);
+                    }
                     const std::size_t outwardDirection = oppositeDirectionIndices[directionIndex];
                     if (std::isfinite(directionalDistances[directionIndex][spanIndex]) &&
                         !std::isfinite(directionalDistances[outwardDirection][spanIndex])) {
@@ -132,6 +160,9 @@ void propagateDirectionalSupportMetrics(const StratifiedMatterVolume& volume, co
                 const auto propagateAxisMinimumSoffit = [&](std::size_t firstDirection, std::size_t secondDirection,
                                                             const std::vector<double>& currentSoffit) noexcept {
                     double lowestSoffit = currentSoffit[spanIndex];
+                    if (touchesBelow && !summaries[spanIndex - 1U].isDirectlyGrounded) {
+                        lowestSoffit = std::min(lowestSoffit, currentSoffit[spanIndex - 1U]);
+                    }
                     for (const std::size_t directionIndex : {firstDirection, secondDirection}) {
                         forEachOverlappingNeighborSpan(
                             columnIndex, span, volume, cardinalNeighborOffsets[directionIndex].first,
@@ -147,11 +178,26 @@ void propagateDirectionalSupportMetrics(const StratifiedMatterVolume& volume, co
                 nextSoffitEast[spanIndex] = propagateAxisMinimumSoffit(0U, 1U, minimumConnectedSoffitEastOut);
                 nextSoffitNorth[spanIndex] = propagateAxisMinimumSoffit(2U, 3U, minimumConnectedSoffitNorthOut);
             });
+        bool anyChanged = false;
+        for (std::size_t spanIndex = 0U; spanIndex < spanCount; ++spanIndex) {
+            if (nextSoffitEast[spanIndex] != minimumConnectedSoffitEastOut[spanIndex] ||
+                nextSoffitNorth[spanIndex] != minimumConnectedSoffitNorthOut[spanIndex]) {
+                anyChanged = true;
+            }
+            for (std::size_t directionIndex = 0U; directionIndex < 4U; ++directionIndex) {
+                if (nextTips[directionIndex][spanIndex] != cantileverTipDistances[directionIndex][spanIndex]) {
+                    anyChanged = true;
+                }
+            }
+        }
         for (std::size_t directionIndex = 0U; directionIndex < 4U; ++directionIndex) {
             cantileverTipDistances[directionIndex].swap(nextTips[directionIndex]);
         }
         minimumConnectedSoffitEastOut.swap(nextSoffitEast);
         minimumConnectedSoffitNorthOut.swap(nextSoffitNorth);
+        if (!anyChanged) {
+            break;
+        }
     }
 
     cantileverMaximumTipDistanceOut.assign(spanCount, 0.0);
@@ -168,81 +214,6 @@ void propagateDirectionalSupportMetrics(const StratifiedMatterVolume& volume, co
         cantileverMaximumTipDistanceOut[spanIndex] =
             std::isfinite(shortestCantileverLength) ? shortestCantileverLength : 0.0;
     }
-}
-
-std::vector<double> propagateArchingLoadToGroundedPillars(const StratifiedMatterVolume& volume,
-                                                          const std::vector<StratifiedSpanStressSummary>& summaries,
-                                                          double gravityMetersPerSecondSquared,
-                                                          core::WorkQueue* workQueue) {
-    const std::size_t columnCount =
-        static_cast<std::size_t>(volume.columnCountEast) * static_cast<std::size_t>(volume.columnCountNorth);
-    const std::size_t spanCount = volume.spans.size();
-    std::vector<double> pillarTransferredLoadPascals(spanCount, 0.0);
-    std::vector<double> minimumDistanceToSupport(spanCount, 0.0);
-    std::vector<double> activeFlowLoadPascals(spanCount, 0.0);
-
-    for (std::size_t spanIndex = 0U; spanIndex < spanCount; ++spanIndex) {
-        minimumDistanceToSupport[spanIndex] = std::min({summaries[spanIndex].distanceToGroundedEastNegativeMeters,
-                                                        summaries[spanIndex].distanceToGroundedEastPositiveMeters,
-                                                        summaries[spanIndex].distanceToGroundedNorthNegativeMeters,
-                                                        summaries[spanIndex].distanceToGroundedNorthPositiveMeters});
-        if (!summaries[spanIndex].isDirectlyGrounded) {
-            activeFlowLoadPascals[spanIndex] =
-                computeSpanTotalArealMassKilogramsPerSquareMeter(volume.spans[spanIndex]) *
-                gravityMetersPerSecondSquared;
-        }
-    }
-
-    std::vector<double> nextFlowLoadPascals(spanCount, 0.0);
-    for (std::uint32_t sweepIndex = 0U; sweepIndex < defaultStressArchingIterationCount; ++sweepIndex) {
-        nextFlowLoadPascals.assign(spanCount, 0.0);
-        runDeterministicIndexBatch(columnCount, workQueue, [&](std::size_t columnIndex) {
-            for (std::size_t spanIndex = volume.columnSpanOffsets[columnIndex];
-                 spanIndex < volume.columnSpanOffsets[columnIndex + 1U]; ++spanIndex) {
-                const StratifiedColumnSpan& span = volume.spans[spanIndex];
-                const double currentDistance = minimumDistanceToSupport[spanIndex];
-                double incomingLoadPascals = 0.0;
-                forEachValidCardinalNeighborColumn(
-                    columnIndex, volume,
-                    [&](std::int64_t deltaEast, std::int64_t deltaNorth, std::size_t neighborColumnIndex) {
-                        forEachOverlappingNeighborSpan(
-                            columnIndex, span, volume, deltaEast, deltaNorth,
-                            [&](std::size_t neighborSpanIndex, double /*overlapHeightMeters*/) {
-                                if (summaries[neighborSpanIndex].isDirectlyGrounded ||
-                                    activeFlowLoadPascals[neighborSpanIndex] <= 0.0) {
-                                    return;
-                                }
-                                const double neighborDistance = minimumDistanceToSupport[neighborSpanIndex];
-                                if (!(currentDistance < neighborDistance - 1.0e-6)) {
-                                    return;
-                                }
-                                std::uint32_t downhillTargetCount = 0U;
-                                for (const auto& [reverseEast, reverseNorth] : cardinalNeighborOffsets) {
-                                    forEachOverlappingNeighborSpan(
-                                        neighborColumnIndex, volume.spans[neighborSpanIndex], volume, reverseEast,
-                                        reverseNorth, [&](std::size_t targetSpanIndex, double /*targetOverlap*/) {
-                                            if (minimumDistanceToSupport[targetSpanIndex] < neighborDistance - 1.0e-6) {
-                                                ++downhillTargetCount;
-                                            }
-                                        });
-                                }
-                                if (downhillTargetCount > 0U) {
-                                    incomingLoadPascals += activeFlowLoadPascals[neighborSpanIndex] /
-                                                           static_cast<double>(downhillTargetCount);
-                                }
-                            });
-                    });
-                if (summaries[spanIndex].isDirectlyGrounded) {
-                    pillarTransferredLoadPascals[spanIndex] += incomingLoadPascals;
-                } else {
-                    nextFlowLoadPascals[spanIndex] = incomingLoadPascals;
-                }
-            }
-        });
-        activeFlowLoadPascals.swap(nextFlowLoadPascals);
-    }
-
-    return pillarTransferredLoadPascals;
 }
 
 } // namespace derivean::engine::stratifiedContinuum::detail

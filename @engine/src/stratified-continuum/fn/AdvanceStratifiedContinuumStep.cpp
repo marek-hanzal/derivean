@@ -34,16 +34,18 @@ StratifiedEvolutionStepReport advanceStratifiedContinuumStep(StratifiedMatterVol
     bool allSubstagesConserved = true;
     double maximumSubstepRelativeError = 0.0;
 
-    const auto checkSubstageConservation = [&](const StratifiedVolumeBoundaryFluxes& stageFluxes) {
+    const auto checkSubstageConservation = [&](const StratifiedVolumeBoundaryFluxes& stageFluxes,
+                                               const StratifiedInternalPhaseTransfers& stagePhaseTransfers) {
         const StratifiedVolumeMassInventory stageInventoryAfter = computeStratifiedVolumeMassInventory(candidateVolume);
         double stageRelativeError = 0.0;
         double stageResidualKilograms = 0.0;
         const bool conserved = verifyStratifiedStepMassConservation(
-            stageInventoryBefore, stageInventoryAfter, stageFluxes, parameters.conservationRelativeTolerance,
-            stageRelativeError, stageResidualKilograms);
+            stageInventoryBefore, stageInventoryAfter, stageFluxes, stagePhaseTransfers,
+            parameters.conservationRelativeTolerance, stageRelativeError, stageResidualKilograms);
         maximumSubstepRelativeError = std::max(maximumSubstepRelativeError, stageRelativeError);
         allSubstagesConserved = allSubstagesConserved && conserved;
         accumulateBoundaryFluxes(report.stepBoundaryFluxes, stageFluxes);
+        accumulateInternalPhaseTransfers(report.stepInternalPhaseTransfers, stagePhaseTransfers);
         stageInventoryBefore = stageInventoryAfter;
     };
 
@@ -53,19 +55,20 @@ StratifiedEvolutionStepReport advanceStratifiedContinuumStep(StratifiedMatterVol
         const double substepDeltaSeconds = parameters.stepDeltaSeconds / static_cast<double>(substepCount);
         for (std::uint32_t substepIndex = 0U; substepIndex < substepCount; ++substepIndex) {
             StratifiedVolumeBoundaryFluxes substepFluxes{};
+            StratifiedInternalPhaseTransfers substepTransfers{};
             advanceUnsaturatedPercolationSubstep(candidateVolume, catalog, parameters, substepDeltaSeconds,
-                                                 substepFluxes, report.solidifiedCarrierFluidMassKilograms);
-            checkSubstageConservation(substepFluxes);
+                                                 substepFluxes, substepTransfers);
+            checkSubstageConservation(substepFluxes, substepTransfers);
         }
     }
 
     // Stage 2: Steefel & Lasaga (1994) reactive dissolution, diagenetic cementation, and percolation void opening.
     if (parameters.enableReactiveMineralTransfer) {
         StratifiedVolumeBoundaryFluxes reactionFluxes{};
+        StratifiedInternalPhaseTransfers reactionTransfers{};
         advanceReactiveMineralTransfer(candidateVolume, catalog, parameters, parameters.stepDeltaSeconds,
-                                       reactionFluxes, report.openedVoidSpanCount,
-                                       report.netDissolvedSolidMassKilograms, report.netPrecipitatedSolidMassKilograms);
-        checkSubstageConservation(reactionFluxes);
+                                       reactionFluxes, reactionTransfers, report.openedVoidSpanCount);
+        checkSubstageConservation(reactionFluxes, reactionTransfers);
     }
 
     // Stage 3: Overburden, directional support distances, compressive load-arching, weathering, and collapse.
@@ -76,24 +79,29 @@ StratifiedEvolutionStepReport advanceStratifiedContinuumStep(StratifiedMatterVol
         applyStressControlledWeatheringAndCollapse(candidateVolume, stressSummaries, catalog, parameters,
                                                    parameters.stepDeltaSeconds, mechanicalFluxes,
                                                    report.collapsedSpanCount);
-        checkSubstageConservation(mechanicalFluxes);
-        // Refresh post-collapse stress field so committed spans carry up-to-date compressive/tensile readings.
+        checkSubstageConservation(mechanicalFluxes, StratifiedInternalPhaseTransfers{});
         (void)evaluateStratifiedStressField(candidateVolume, catalog, parameters);
     }
 
     report.inventoryAfter = stageInventoryBefore;
     report.maximumSubstepRelativeMassError = maximumSubstepRelativeError;
+    report.solidifiedCarrierFluidMassKilograms = report.stepInternalPhaseTransfers.solidifiedCarrierFluidMassKilograms;
+    for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
+        report.netDissolvedSolidMassKilograms +=
+            report.stepInternalPhaseTransfers.dissolvedSolidToSoluteMassKilograms[speciesIndex];
+        report.netPrecipitatedSolidMassKilograms +=
+            report.stepInternalPhaseTransfers.precipitatedSoluteToSolidMassKilograms[speciesIndex];
+    }
 
     double fullIntervalRelativeError = 0.0;
     double fullIntervalResidualKilograms = 0.0;
     const bool fullIntervalConserved = verifyStratifiedStepMassConservation(
-        report.inventoryBefore, report.inventoryAfter, report.stepBoundaryFluxes,
+        report.inventoryBefore, report.inventoryAfter, report.stepBoundaryFluxes, report.stepInternalPhaseTransfers,
         parameters.conservationRelativeTolerance, fullIntervalRelativeError, fullIntervalResidualKilograms);
     report.maximumRelativeMassError = fullIntervalRelativeError;
     report.absoluteTotalMassResidualKilograms = fullIntervalResidualKilograms;
 
     if (!allSubstagesConserved || !fullIntervalConserved) {
-        // Reject violating step and retain the last valid committed volume state unchanged.
         report.stepAccepted = false;
         report.inventoryAfter = report.inventoryBefore;
         return report;

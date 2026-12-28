@@ -48,14 +48,16 @@ std::vector<StratifiedSpanStressSummary> evaluateStratifiedStressField(
             double exposedSides = 0.0;
             const double thicknessMeters =
                 std::max(span.topElevationMeters - span.bottomElevationMeters, minimumSpanThicknessMeters);
-            for (const auto& [deltaEast, deltaNorth] : detail::cardinalNeighborOffsets) {
-                double coveredHeight = 0.0;
-                detail::forEachOverlappingNeighborSpan(columnIndex, span, volume, deltaEast, deltaNorth,
-                                                       [&](std::size_t /*neighborIndex*/, double overlapHeight) {
-                                                           coveredHeight += overlapHeight;
-                                                       });
-                exposedSides += std::clamp((thicknessMeters - coveredHeight) / thicknessMeters, 0.0, 1.0);
-            }
+            detail::forEachValidCardinalNeighborColumn(
+                columnIndex, volume,
+                [&](std::int64_t deltaEast, std::int64_t deltaNorth, std::size_t /*neighborColumnIndex*/) {
+                    double coveredHeight = 0.0;
+                    detail::forEachOverlappingNeighborSpan(columnIndex, span, volume, deltaEast, deltaNorth,
+                                                           [&](std::size_t /*neighborIndex*/, double overlapHeight) {
+                                                               coveredHeight += overlapHeight;
+                                                           });
+                    exposedSides += std::clamp((thicknessMeters - coveredHeight) / thicknessMeters, 0.0, 1.0);
+                });
             summaries[spanIndex].exposedLateralFaceFraction = exposedSides * 0.25;
         }
 
@@ -121,12 +123,14 @@ std::vector<StratifiedSpanStressSummary> evaluateStratifiedStressField(
                 std::max(0.1, solidRow.shearToTensileStrengthRatio) * effectiveTensile;
 
             if (summary.isDirectlyGrounded) {
+                const double selfWeightPascals =
+                    detail::computeSpanTotalArealMassKilogramsPerSquareMeter(span) * gravity;
                 accumulatedPillarTransferPascals += pillarTransferredLoadPascals[spanIndex];
                 summary.compressiveStressMegapascals =
                     (directOverburdenPascals[spanIndex] + accumulatedPillarTransferPascals) / pascalsPerMegapascal;
-                summary.flexuralTensileDemandMegapascals = 0.0;
-                summary.shearStressDemandMegapascals = 0.0;
-                summary.exceedsStructuralCapacity = false;
+                summary.basalCompressiveStressMegapascals =
+                    (directOverburdenPascals[spanIndex] + 0.5 * selfWeightPascals + accumulatedPillarTransferPascals) /
+                    pascalsPerMegapascal;
             } else {
                 accumulatedPillarTransferPascals = 0.0;
                 const double stackThicknessMeters =
@@ -166,37 +170,33 @@ std::vector<StratifiedSpanStressSummary> evaluateStratifiedStressField(
                             : 0.0;
                     summary.archSoffitCamberRiseMeters = camberRiseMeters;
 
-                    const double distanceNegativeMeters = eastControls ? summary.distanceToGroundedEastNegativeMeters
-                                                                       : summary.distanceToGroundedNorthNegativeMeters;
-                    const double distancePositiveMeters = eastControls ? summary.distanceToGroundedEastPositiveMeters
-                                                                       : summary.distanceToGroundedNorthPositiveMeters;
+                    const double distanceNegative = eastControls ? summary.distanceToGroundedEastNegativeMeters
+                                                                 : summary.distanceToGroundedNorthNegativeMeters;
+                    const double distancePositive = eastControls ? summary.distanceToGroundedEastPositiveMeters
+                                                                 : summary.distanceToGroundedNorthPositiveMeters;
                     const double normalizedOffsetFromMidspan =
-                        std::clamp(std::abs(distanceNegativeMeters - distancePositiveMeters) /
+                        std::clamp(std::abs(distanceNegative - distancePositive) /
                                        std::max(clearSpanMeters, volume.columnSpacingMeters),
                                    0.0, 1.0);
-                    const double spanMidpointMeters = 0.5 * (span.bottomElevationMeters + span.topElevationMeters);
-                    const double relativeHeightInRoof = std::clamp(
-                        (spanMidpointMeters - unsupportedStackBottomMeters[spanIndex]) / stackThicknessMeters, 0.0,
-                        1.0);
-
-                    const double thrustLineRelativeHeight =
-                        0.15 + 0.75 * (1.0 - normalizedOffsetFromMidspan * normalizedOffsetFromMidspan);
-                    const double distanceBelowThrustLine =
-                        std::max(0.0, thrustLineRelativeHeight - relativeHeightInRoof);
+                    const double relativeHeightInRoof =
+                        std::clamp((0.5 * (span.bottomElevationMeters + span.topElevationMeters) -
+                                    unsupportedStackBottomMeters[spanIndex]) /
+                                       stackThicknessMeters,
+                                   0.0, 1.0);
+                    const double distanceBelowThrustLine = std::max(
+                        0.0, (0.15 + 0.75 * (1.0 - normalizedOffsetFromMidspan * normalizedOffsetFromMidspan)) -
+                                 relativeHeightInRoof);
                     const double archCoreWeight =
                         std::exp(-(distanceBelowThrustLine * distanceBelowThrustLine) / 0.045);
-
-                    const double effectiveInternalRiseMeters =
+                    const double effectiveRiseMeters =
                         std::max(camberRiseMeters + 0.35 * stackThicknessMeters, 0.25 * stackThicknessMeters);
                     const double compressiveRibFraction =
                         std::clamp(1.5 / std::max(stackThicknessMeters, minimumSpanThicknessMeters), 0.30, 1.0);
                     const double meanArchThrustMegapascals =
                         (stackBulkDensity * gravity * clearSpanMeters * clearSpanMeters) /
-                        (8.0 * effectiveInternalRiseMeters * compressiveRibFraction * pascalsPerMegapascal);
+                        (8.0 * effectiveRiseMeters * compressiveRibFraction * pascalsPerMegapascal);
 
-                    // Free-soffit boundary condition (sigma_zz = 0 at open ceiling): overburden above the parabolic
-                    // thrust line arches laterally into grounded pillars, leaving the hanging belly unloaded while
-                    // concentrating compressive thrust along the arch rib (Bruthans et al. 2014, Fig. 2).
+                    // Free-soffit boundary (sigma_zz = 0): hanging belly unloads while arch rib locks.
                     summary.archCompressiveThrustMegapascals = meanArchThrustMegapascals * archCoreWeight;
                     summary.compressiveStressMegapascals =
                         archCoreWeight * (directOverburdenPascals[spanIndex] / pascalsPerMegapascal) +
