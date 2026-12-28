@@ -125,7 +125,7 @@ StratifiedDaytimeStepReport advanceStratifiedDaytimeCouplingStep(StratifiedMatte
         const CoupledDaytimeMassInventory preContinuumInventory =
             computeCoupledDaytimeMassInventory(candidateVolume, candidateFlowPointer);
         const StratifiedEvolutionStepReport continuumReport =
-            advanceStratifiedContinuumStep(candidateVolume, catalog, continuumParameters);
+            advanceStratifiedContinuumStepOnCandidate(candidateVolume, catalog, continuumParameters);
         const CoupledDaytimeMassInventory postContinuumInventory =
             computeCoupledDaytimeMassInventory(candidateVolume, candidateFlowPointer);
         const bool continuumRowBalancesValid = appendStratifiedContinuumStepBalances(

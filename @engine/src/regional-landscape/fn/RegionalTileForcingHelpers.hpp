@@ -61,7 +61,7 @@ inline void buildTileStructuralSiteCaches(const RegionalLandscapeTileKey& tileKe
     caches.foldCache.build(minimumWorld, maximumWorld, foldHingeLatticeSpacingMeters, planetRadiusMeters,
                            effectiveSeed ^ foldLatticeSeedSalt);
     caches.dikeCache.build(minimumWorld, maximumWorld, igneousDikeLatticeSpacingMeters, planetRadiusMeters,
-                           effectiveSeed ^ dikeLatticeSeedSalt);
+                           effectiveSeed ^ dikeLatticeSeedSalt, true);
 }
 
 [[nodiscard]] inline double computeActiveRegionalGlacierWeight(

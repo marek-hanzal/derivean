@@ -24,7 +24,8 @@ inline constexpr int smallestSurfaceChunkMeters = computeSmallestSurfaceChunkMet
 static_assert(surfaceCellsPerMeter > 0);
 static_assert(cellsPerSurfaceChunkSide % static_cast<std::uint32_t>(surfaceCellsPerMeter) == 0U);
 static_assert(smallestSurfaceChunkMeters > 0);
-static_assert((smallestSurfaceChunkMeters & (smallestSurfaceChunkMeters - 1)) == 0);
+static_assert((static_cast<unsigned>(smallestSurfaceChunkMeters) &
+               (static_cast<unsigned>(smallestSurfaceChunkMeters) - 1U)) == 0U);
 static_assert(surfaceCellsPerMeter * smallestSurfaceChunkMeters == static_cast<int>(cellsPerSurfaceChunkSide));
 
 inline constexpr int surfaceStreamAnchorStepMeters = 8;

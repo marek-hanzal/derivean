@@ -7,6 +7,7 @@
 #include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
 #include "stratified-continuum/fn/InternalStratifiedCompilationHelpers.hpp"
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
+#include "stratified-continuum/schema/StratifiedContinuumStepWorkspace.hpp"
 #include "surface-relief/fn/SampleStratifiedContinuumColumnInput.hpp"
 
 #include <algorithm>
@@ -111,81 +112,98 @@ std::shared_ptr<StratifiedMatterVolumeTile> compileRegionalStratifiedMatterVolum
     const double basalElevationMeters =
         lowestSurfaceMeters - std::max(parameters.columnDepthBelowLowestSurfaceMeters, 4.0);
     const std::size_t columnTotal = static_cast<std::size_t>(countEast) * countNorth;
-    std::vector<std::vector<StratifiedColumnSpan>> perColumnSpans(columnTotal);
+    auto& workspace = detail::acquireStratifiedContinuumStepWorkspace();
+    workspace.chunkedSpansArena.resetForColumns(columnTotal);
+    const std::size_t chunkCount = workspace.chunkedSpansArena.activeChunkCount;
 
-    detail::runDeterministicIndexBatch(columnTotal, parameters.workQueue, [&](std::size_t columnIndex) {
-        const std::uint32_t eastIndex = static_cast<std::uint32_t>(columnIndex % countEast);
-        const std::uint32_t northIndex = static_cast<std::uint32_t>(columnIndex / countEast);
-        const StratifiedCompilationColumnInput input = detail::interpolateCompilationColumnInput(
-            anchorInputs, anchorCountEast, anchorCountNorth,
-            (static_cast<double>(eastIndex) + 0.5) / static_cast<double>(anchorStrideCells),
-            (static_cast<double>(northIndex) + 0.5) / static_cast<double>(anchorStrideCells));
-        const double topElevationMeters = std::max(input.surfaceElevationMeters, basalElevationMeters + 0.5);
-        const std::uint32_t primaryRow = detail::selectPrimarySolidRowIndex(input);
-        const double columnDepthMeters = topElevationMeters - basalElevationMeters;
-        const bool exposedOutcropColumn =
-            !input.submergedUnderStandingLiquid && !input.moltenSurfaceActive &&
-            input.regolithCoverThicknessMeters < 0.35 &&
-            (input.macroSlopeMagnitude > 0.38 || input.hasActiveOutcropSeepage || input.brittleDamageFraction > 0.35);
-        const double baseSaturation =
-            std::clamp(std::max(input.seepageWetnessFraction,
-                                input.subsurfaceFluidTableHeadMeters > basalElevationMeters ? 0.45 : 0.05),
-                       0.0, 1.0);
-        const SoluteConcentrationArray ambientSolutes{0.08, 0.04, 0.02 + 0.06 * input.constituentMassFractions[6U],
-                                                      0.0};
-        if (!exposedOutcropColumn || columnDepthMeters < 5.0) {
-            perColumnSpans[columnIndex].push_back(makeStratifiedColumnSpan(
-                basalElevationMeters, topElevationMeters, primaryRow, input.porosityFraction, input.cementationFraction,
-                input.brittleDamageFraction, input.temperatureKelvin, aqueousCarrierFluidRowIndex, baseSaturation,
-                ambientSolutes, catalog));
-            return;
+    detail::runDeterministicIndexBatch(chunkCount, parameters.workQueue, [&](std::size_t chunkIndex) {
+        const std::size_t beginColumn = chunkIndex * deterministicChunkColumns;
+        const std::size_t endColumn = std::min(columnTotal, beginColumn + deterministicChunkColumns);
+        StratifiedColumnSpanBucket columnBucket{};
+        for (std::size_t columnIndex = beginColumn; columnIndex < endColumn; ++columnIndex) {
+            columnBucket.clear();
+            const std::uint32_t eastIndex = static_cast<std::uint32_t>(columnIndex % countEast);
+            const std::uint32_t northIndex = static_cast<std::uint32_t>(columnIndex / countEast);
+            const StratifiedCompilationColumnInput input = detail::interpolateCompilationColumnInput(
+                anchorInputs, anchorCountEast, anchorCountNorth,
+                (static_cast<double>(eastIndex) + 0.5) / static_cast<double>(anchorStrideCells),
+                (static_cast<double>(northIndex) + 0.5) / static_cast<double>(anchorStrideCells));
+            const double topElevationMeters = std::max(input.surfaceElevationMeters, basalElevationMeters + 0.5);
+            const std::uint32_t primaryRow = detail::selectPrimarySolidRowIndex(input);
+            const double columnDepthMeters = topElevationMeters - basalElevationMeters;
+            const bool exposedOutcropColumn = !input.submergedUnderStandingLiquid && !input.moltenSurfaceActive &&
+                                              input.regolithCoverThicknessMeters < 0.35 &&
+                                              (input.macroSlopeMagnitude > 0.38 || input.hasActiveOutcropSeepage ||
+                                               input.brittleDamageFraction > 0.35);
+            const double baseSaturation =
+                std::clamp(std::max(input.seepageWetnessFraction,
+                                    input.subsurfaceFluidTableHeadMeters > basalElevationMeters ? 0.45 : 0.05),
+                           0.0, 1.0);
+            const SoluteConcentrationArray ambientSolutes{0.08, 0.04, 0.02 + 0.06 * input.constituentMassFractions[6U],
+                                                          0.0};
+            if (!exposedOutcropColumn || columnDepthMeters < 5.0) {
+                columnBucket.push_back(makeStratifiedColumnSpan(
+                    basalElevationMeters, topElevationMeters, primaryRow, input.porosityFraction,
+                    input.cementationFraction, input.brittleDamageFraction, input.temperatureKelvin,
+                    aqueousCarrierFluidRowIndex, baseSaturation, ambientSolutes, catalog));
+            } else {
+                const double offsetEast = -halfEastMeters + (static_cast<double>(eastIndex) + 0.5) * spacingMeters;
+                const double offsetNorth = -halfNorthMeters + (static_cast<double>(northIndex) + 0.5) * spacingMeters;
+                const glm::dvec3 unitDirection =
+                    glm::normalize(frame.centerDirectionUnit + (offsetEast / planetRadiusMeters) * frame.eastAxisUnit +
+                                   (offsetNorth / planetRadiusMeters) * frame.northAxisUnit);
+                const double jointProximity =
+                    detail::evaluateJointCorridorProximity(unitDirection * planetRadiusMeters, input, 3.0);
+                const double capThicknessMeters =
+                    std::clamp(1.6 + 1.4 * input.competenceFraction, 1.2, 0.32 * columnDepthMeters);
+                const double weakThicknessMeters =
+                    std::clamp(2.8 + 1.8 * input.seepageWetnessFraction, 1.5, 0.40 * columnDepthMeters);
+                const double upperContactMeters = topElevationMeters - capThicknessMeters;
+                const double lowerContactMeters =
+                    std::max(basalElevationMeters + 1.0, upperContactMeters - weakThicknessMeters);
+                const std::uint32_t capRow =
+                    input.constituentMassFractions[6U] > 0.08 ? ferruginousCementedCapSolidRowIndex : primaryRow;
+                const double weakDamage = std::clamp(input.brittleDamageFraction + 0.55 * jointProximity, 0.0, 1.0);
+                const double weakSaturation =
+                    std::clamp(std::max(baseSaturation, input.seepageWetnessFraction), 0.0, 1.0);
+                const double sappingDrive =
+                    jointProximity * (0.45 * input.brittleDamageFraction + 0.55 * weakSaturation);
+                const SoluteConcentrationArray leachingSolutes{0.01, 0.01, 0.01, 0.0};
+                const SoluteConcentrationArray caprockSolutes{0.10, 0.08,
+                                                              0.25 + 0.40 * input.constituentMassFractions[6U], 0.0};
+
+                columnBucket.push_back(makeStratifiedColumnSpan(
+                    basalElevationMeters, lowerContactMeters, lowPermeabilitySealSolidRowIndex,
+                    std::clamp(input.porosityFraction * 0.55, 0.04, 0.25),
+                    std::clamp(input.cementationFraction + 0.15, 0.0, 1.0), input.brittleDamageFraction * 0.35,
+                    input.temperatureKelvin, aqueousCarrierFluidRowIndex, std::clamp(weakSaturation + 0.25, 0.0, 1.0),
+                    ambientSolutes, catalog));
+                if (sappingDrive < 0.62) {
+                    columnBucket.push_back(makeStratifiedColumnSpan(
+                        lowerContactMeters, upperContactMeters, primaryRow,
+                        std::clamp(input.porosityFraction + 0.12 * jointProximity, 0.08, 0.52),
+                        std::clamp(input.cementationFraction * (1.0 - 0.65 * jointProximity), 0.04, 0.90), weakDamage,
+                        input.temperatureKelvin, aqueousCarrierFluidRowIndex, weakSaturation, leachingSolutes,
+                        catalog));
+                }
+                columnBucket.push_back(makeStratifiedColumnSpan(
+                    upperContactMeters, topElevationMeters, capRow,
+                    std::clamp(input.porosityFraction * 0.65, 0.04, 0.30),
+                    std::clamp(input.cementationFraction + 0.25, 0.45, 0.98), input.brittleDamageFraction * 0.25,
+                    input.temperatureKelvin, aqueousCarrierFluidRowIndex, baseSaturation * 0.60, caprockSolutes,
+                    catalog));
+            }
+            double drainedSolid = 0.0;
+            double drainedFluid = 0.0;
+            std::array<double, maximumReactiveSoluteSpeciesCount> drainedSolute{};
+            canonicalizeColumnSpans(columnBucket, catalog, drainedSolid, drainedFluid, drainedSolute);
+            workspace.chunkedSpansArena.appendColumnElements(chunkIndex, columnIndex, columnBucket.asSpan());
         }
-
-        const double offsetEast = -halfEastMeters + (static_cast<double>(eastIndex) + 0.5) * spacingMeters;
-        const double offsetNorth = -halfNorthMeters + (static_cast<double>(northIndex) + 0.5) * spacingMeters;
-        const glm::dvec3 unitDirection =
-            glm::normalize(frame.centerDirectionUnit + (offsetEast / planetRadiusMeters) * frame.eastAxisUnit +
-                           (offsetNorth / planetRadiusMeters) * frame.northAxisUnit);
-        const double jointProximity =
-            detail::evaluateJointCorridorProximity(unitDirection * planetRadiusMeters, input, 3.0);
-        const double capThicknessMeters =
-            std::clamp(1.6 + 1.4 * input.competenceFraction, 1.2, 0.32 * columnDepthMeters);
-        const double weakThicknessMeters =
-            std::clamp(2.8 + 1.8 * input.seepageWetnessFraction, 1.5, 0.40 * columnDepthMeters);
-        const double upperContactMeters = topElevationMeters - capThicknessMeters;
-        const double lowerContactMeters =
-            std::max(basalElevationMeters + 1.0, upperContactMeters - weakThicknessMeters);
-        const std::uint32_t capRow =
-            input.constituentMassFractions[6U] > 0.08 ? ferruginousCementedCapSolidRowIndex : primaryRow;
-        const double weakDamage = std::clamp(input.brittleDamageFraction + 0.55 * jointProximity, 0.0, 1.0);
-        const double weakSaturation = std::clamp(std::max(baseSaturation, input.seepageWetnessFraction), 0.0, 1.0);
-        const double sappingDrive = jointProximity * (0.45 * input.brittleDamageFraction + 0.55 * weakSaturation);
-        const SoluteConcentrationArray leachingSolutes{0.01, 0.01, 0.01, 0.0};
-        const SoluteConcentrationArray caprockSolutes{0.10, 0.08, 0.25 + 0.40 * input.constituentMassFractions[6U],
-                                                      0.0};
-
-        perColumnSpans[columnIndex].push_back(makeStratifiedColumnSpan(
-            basalElevationMeters, lowerContactMeters, lowPermeabilitySealSolidRowIndex,
-            std::clamp(input.porosityFraction * 0.55, 0.04, 0.25),
-            std::clamp(input.cementationFraction + 0.15, 0.0, 1.0), input.brittleDamageFraction * 0.35,
-            input.temperatureKelvin, aqueousCarrierFluidRowIndex, std::clamp(weakSaturation + 0.25, 0.0, 1.0),
-            ambientSolutes, catalog));
-        if (sappingDrive < 0.62) {
-            perColumnSpans[columnIndex].push_back(makeStratifiedColumnSpan(
-                lowerContactMeters, upperContactMeters, primaryRow,
-                std::clamp(input.porosityFraction + 0.12 * jointProximity, 0.08, 0.52),
-                std::clamp(input.cementationFraction * (1.0 - 0.65 * jointProximity), 0.04, 0.90), weakDamage,
-                input.temperatureKelvin, aqueousCarrierFluidRowIndex, weakSaturation, leachingSolutes, catalog));
-        }
-        perColumnSpans[columnIndex].push_back(makeStratifiedColumnSpan(
-            upperContactMeters, topElevationMeters, capRow, std::clamp(input.porosityFraction * 0.65, 0.04, 0.30),
-            std::clamp(input.cementationFraction + 0.25, 0.45, 0.98), input.brittleDamageFraction * 0.25,
-            input.temperatureKelvin, aqueousCarrierFluidRowIndex, baseSaturation * 0.60, caprockSolutes, catalog));
     });
 
-    StratifiedMatterVolume volume = buildStratifiedVolumeFromColumnSpans(
+    StratifiedMatterVolume volume = buildStratifiedVolumeFromColumnArena(
         countEast, countNorth, spacingMeters, -halfEastMeters, -halfNorthMeters, basalElevationMeters,
-        std::move(perColumnSpans), catalog, parameters.workQueue);
+        workspace.chunkedSpansArena, catalog, parameters.workQueue);
     if (anyActiveOutcropFeature && parameters.initialEvolutionStepCount > 0U) {
         StratifiedEvolutionParameters evolutionParameters{
             .stepDeltaSeconds = std::max(parameters.initialEvolutionStepDeltaSeconds, 1.0),

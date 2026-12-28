@@ -38,9 +38,9 @@ void appendMeshTriangle(SimplificationMeshState& meshState, std::uint32_t firstV
     const auto triangleIndex = static_cast<std::uint32_t>(meshState.triangleVertices.size());
     meshState.triangleVertices.push_back({firstVertex, secondVertex, thirdVertex});
     meshState.triangleAliveFlags.push_back(1U);
-    meshState.vertexIncidentTriangles[firstVertex].push_back(triangleIndex);
-    meshState.vertexIncidentTriangles[secondVertex].push_back(triangleIndex);
-    meshState.vertexIncidentTriangles[thirdVertex].push_back(triangleIndex);
+    meshState.vertexIncidentTriangles[firstVertex].pushBack(triangleIndex);
+    meshState.vertexIncidentTriangles[secondVertex].pushBack(triangleIndex);
+    meshState.vertexIncidentTriangles[thirdVertex].pushBack(triangleIndex);
     ++meshState.aliveTriangleCount;
 }
 
@@ -77,15 +77,22 @@ void emitSingleConformalBorderRibbon(SimplificationMeshState& meshState, std::ui
 
 } // namespace
 
-SimplificationMeshState buildInitialStitchedMesh(const StratifiedReliefTileInput& tileInput,
-                                                 const ExtractedTileBreaklines& extractedBreaklines,
-                                                 const BreaklineMeshletCompileOptions& compileOptions) {
-    SimplificationMeshState meshState{};
+void buildInitialStitchedMeshInto(const StratifiedReliefTileInput& tileInput,
+                                  const ExtractedTileBreaklines& extractedBreaklines,
+                                  const BreaklineMeshletCompileOptions& compileOptions,
+                                  SimplificationMeshState& meshState) {
+    meshState.tileReferenceCenterMeters = glm::dvec3{0.0, 0.0, 0.0};
+    meshState.triangleVertices.clear();
+    meshState.triangleAliveFlags.clear();
+    meshState.initialTriangleCount = 0U;
+    meshState.aliveTriangleCount = 0U;
     const std::uint32_t countEast = tileInput.gridPointCountEast;
     const std::uint32_t countSouth = tileInput.gridPointCountSouth;
     const std::size_t nodeCount = static_cast<std::size_t>(countEast) * static_cast<std::size_t>(countSouth);
     if (countEast < 3U || countSouth < 3U || extractedBreaklines.vertexPositionsMeters.size() != nodeCount) {
-        return meshState;
+        meshState.vertexPositionsMeters.clear();
+        meshState.vertexAliveFlags.clear();
+        return;
     }
 
     const std::uint32_t cellCountEast = countEast - 1U;
@@ -99,17 +106,24 @@ SimplificationMeshState buildInitialStitchedMesh(const StratifiedReliefTileInput
     const std::uint32_t southStep =
         sanitizeBorderStepCells(compileOptions.boundaryStitch.southBorderStepCells, cellCountEast);
 
-    meshState.vertexPositionsMeters = extractedBreaklines.vertexPositionsMeters;
+    meshState.vertexPositionsMeters.assign(extractedBreaklines.vertexPositionsMeters.begin(),
+                                           extractedBreaklines.vertexPositionsMeters.end());
     detail::applyBorderElevationOverrides(compileOptions.boundaryStitch, cellCountEast, cellCountSouth, westStep,
                                           eastStep, northStep, southStep, countEast, meshState.vertexPositionsMeters);
-    meshState.initialVertexPositionsMeters = meshState.vertexPositionsMeters;
+    meshState.initialVertexPositionsMeters.assign(meshState.vertexPositionsMeters.begin(),
+                                                  meshState.vertexPositionsMeters.end());
     meshState.vertexQuadrics.assign(nodeCount, SymmetricQuadricMatrix{});
-    meshState.vertexFeatureMask = extractedBreaklines.vertexFeatureMask;
+    meshState.vertexFeatureMask.assign(extractedBreaklines.vertexFeatureMask.begin(),
+                                       extractedBreaklines.vertexFeatureMask.end());
     meshState.vertexBoundaryMask.assign(nodeCount, 0U);
-    meshState.vertexBreaklineChainIdentifier = extractedBreaklines.vertexBreaklineChainIdentifier;
+    meshState.vertexBreaklineChainIdentifier.assign(extractedBreaklines.vertexBreaklineChainIdentifier.begin(),
+                                                    extractedBreaklines.vertexBreaklineChainIdentifier.end());
     meshState.vertexGeneration.assign(nodeCount, 0U);
     meshState.vertexAliveFlags.assign(nodeCount, 0U);
     meshState.vertexIncidentTriangles.resize(nodeCount);
+    for (auto& incidentList : meshState.vertexIncidentTriangles) {
+        incidentList.clear();
+    }
 
     glm::dvec3 centerAccumulator{};
     for (const glm::dvec3& positionMeters : meshState.vertexPositionsMeters) {
@@ -218,6 +232,13 @@ SimplificationMeshState buildInitialStitchedMesh(const StratifiedReliefTileInput
 
     meshState.initialTriangleCount = meshState.aliveTriangleCount;
     detail::accumulateInitialMeshQuadrics(meshState, extractedBreaklines);
+}
+
+SimplificationMeshState buildInitialStitchedMesh(const StratifiedReliefTileInput& tileInput,
+                                                 const ExtractedTileBreaklines& extractedBreaklines,
+                                                 const BreaklineMeshletCompileOptions& compileOptions) {
+    SimplificationMeshState meshState{};
+    buildInitialStitchedMeshInto(tileInput, extractedBreaklines, compileOptions, meshState);
     return meshState;
 }
 

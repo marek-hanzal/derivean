@@ -40,10 +40,11 @@ double computeAerodynamicCriticalShearStressPascals(const StratifiedColumnSpan& 
         return std::numeric_limits<double>::infinity();
     }
     const auto& solidRow = resolveSolidMaterialRow(catalog, topSpan.materialPropertyRowIndex);
-    const auto& fluidRow = resolveCarrierFluidRow(catalog, topSpan.poreFluid.carrierFluidPropertyRowIndex);
+    const auto& fluidRow = resolveCarrierFluidRow(catalog, topSpan.carrierFluidPropertyRowIndex);
     const double dryThresholdFrictionVelocity =
         simulation::columnAeolian::computeShaoLuThresholdFrictionVelocityMetersPerSecond(
-            solidRow.characteristicGrainDiameterMeters, topSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter,
+            solidRow.characteristicGrainDiameterMeters,
+            static_cast<double>(topSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter),
             airDensityKilogramsPerCubicMeter, catalog.surfaceGravityMetersPerSecondSquared);
     if (!std::isfinite(dryThresholdFrictionVelocity)) {
         return std::numeric_limits<double>::infinity();
@@ -59,10 +60,11 @@ double computeAerodynamicCriticalShearStressPascals(const StratifiedColumnSpan& 
     const double wetThresholdVelocity = dryThresholdFrictionVelocity * moistureMultiplier;
     const double wetCriticalShearPascals =
         airDensityKilogramsPerCubicMeter * wetThresholdVelocity * wetThresholdVelocity;
-    const double cementResistancePascals = std::clamp(topSpan.cementationFraction, 0.0, 1.0) *
-                                           (1.0 - std::clamp(topSpan.brittleDamageFraction, 0.0, 1.0)) *
-                                           std::max(0.0, solidRow.cementedTensileStrengthMegapascals) *
-                                           pascalsPerMegapascal * std::max(0.0, cementationShearCouplingFactor);
+    const double cementResistancePascals =
+        std::clamp(static_cast<double>(topSpan.cementationFraction), 0.0, 1.0) *
+        (1.0 - std::clamp(static_cast<double>(topSpan.brittleDamageFraction), 0.0, 1.0)) *
+        std::max(0.0, solidRow.cementedTensileStrengthMegapascals) * pascalsPerMegapascal *
+        std::max(0.0, cementationShearCouplingFactor);
     return wetCriticalShearPascals + cementResistancePascals;
 }
 

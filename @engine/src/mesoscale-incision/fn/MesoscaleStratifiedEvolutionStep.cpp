@@ -4,6 +4,7 @@
 #include "mesoscale-incision/fn/ApplyMesoscaleHillslopeTransport.hpp"
 #include "mesoscale-incision/fn/EvaluateHorizonMaterialProperties.hpp"
 #include "mesoscale-incision/fn/InternalSubsurfaceFluidHelpers.hpp"
+#include "mesoscale-incision/schema/MesoscaleTileSolverWorkspace.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -65,12 +66,19 @@ void executeMesoscaleStratifiedEvolutionStep(DifferentialIncisionTile& tile,
     const double cellAreaSquareMeters = tile.nodeSpacingMeters * tile.nodeSpacingMeters;
     const double halfSpanMeters = 0.5 * static_cast<double>(gridSide - 1U) * tile.nodeSpacingMeters;
 
-    std::vector<double> preStepElevationMeters = tile.surfaceElevationMeters;
-    std::vector<double> incisedDepthMeters(nodeCount, 0.0);
-    std::vector<double> sedimentFluxCubicMeters(nodeCount, 0.0);
-    std::vector<double> nodeDiffusivity(nodeCount, minimumHillslopeDiffusivitySquareMetersPerYear);
-    std::vector<double> nodeCriticalSlope(nodeCount, 1.0);
-    std::vector<double> upliftVolumeIncrements(nodeCount, 0.0);
+    auto& workspace = detail::acquireMesoscaleTileSolverWorkspace();
+    workspace.preStepElevationMeters.assign(tile.surfaceElevationMeters.begin(), tile.surfaceElevationMeters.end());
+    workspace.incisedDepthMeters.assign(nodeCount, 0.0);
+    workspace.sedimentFluxCubicMeters.assign(nodeCount, 0.0);
+    workspace.nodeDiffusivity.assign(nodeCount, minimumHillslopeDiffusivitySquareMetersPerYear);
+    workspace.nodeCriticalSlope.assign(nodeCount, 1.0);
+    workspace.upliftVolumeIncrements.assign(nodeCount, 0.0);
+    const auto& preStepElevationMeters = workspace.preStepElevationMeters;
+    auto& incisedDepthMeters = workspace.incisedDepthMeters;
+    auto& sedimentFluxCubicMeters = workspace.sedimentFluxCubicMeters;
+    auto& nodeDiffusivity = workspace.nodeDiffusivity;
+    auto& nodeCriticalSlope = workspace.nodeCriticalSlope;
+    auto& upliftVolumeIncrements = workspace.upliftVolumeIncrements;
 
     // Forward pass (receivers before donors): horizon-contact-splitting implicit stream-power incision.
     for (const std::uint32_t nodeIndex : routingGraph.topologicalStack) {

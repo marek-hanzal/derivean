@@ -31,7 +31,7 @@ inline void bakeDynamicWaterHeightfieldFromStaticBase(
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, bool omitCachedStaticOpaquePass = false) {
     constexpr int cellsPerSide = static_cast<int>(engine::surfaceExplorer::cellsPerSurfaceChunkSide);
     const auto& staticPass = *base.staticWaterHeightfieldOpaquePass;
-    thread_local TranslucentWaterChunkGrid waterGrid{};
+    auto& waterGrid = acquireThreadLocalTranslucentWaterChunkGrid();
     thread_local std::array<float, continuousHeightfieldVertexCount + 3U> patchedTemperatures{};
     thread_local std::array<float, continuousHeightfieldVertexCount + 3U> patchedAlbedos{};
     bool initializedWaterGrid = false;

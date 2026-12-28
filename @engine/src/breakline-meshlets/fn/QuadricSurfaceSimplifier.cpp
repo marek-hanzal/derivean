@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <queue>
 #include <utility>
 #include <vector>
 
@@ -124,12 +123,15 @@ void simplifyBreaklineMeshState(SimplificationMeshState& meshState,
         static_cast<std::uint32_t>(std::ceil(static_cast<double>(meshState.initialTriangleCount) * clampedRetention)));
     const double errorCeilingSquareMeters = std::max(0.0, compileOptions.maximumQuadricErrorSquareMeters);
 
-    std::priority_queue<EdgeCollapseCandidate, std::vector<EdgeCollapseCandidate>, EdgeCollapsePriorityCompare>
-        candidateQueue;
-    std::vector<std::uint32_t> keepNeighbors;
-    std::vector<std::uint32_t> removeNeighbors;
+    thread_local std::vector<EdgeCollapseCandidate> candidateHeap;
+    thread_local std::vector<std::uint32_t> keepNeighbors;
+    thread_local std::vector<std::uint32_t> removeNeighbors;
+    candidateHeap.clear();
+    keepNeighbors.clear();
+    removeNeighbors.clear();
     keepNeighbors.reserve(16U);
     removeNeighbors.reserve(16U);
+    constexpr EdgeCollapsePriorityCompare heapCompare{};
 
     for (std::uint32_t vertexIndex = 0U; vertexIndex < meshState.vertexAliveFlags.size(); ++vertexIndex) {
         if (meshState.vertexAliveFlags[vertexIndex] == 0U) {
@@ -143,14 +145,16 @@ void simplifyBreaklineMeshState(SimplificationMeshState& meshState,
             EdgeCollapseCandidate candidate{};
             if (evaluateCollapseCandidate(meshState, vertexIndex, neighborVertex, candidate) &&
                 candidate.errorSquareMeters <= errorCeilingSquareMeters) {
-                candidateQueue.push(candidate);
+                candidateHeap.push_back(candidate);
             }
         }
     }
+    std::make_heap(candidateHeap.begin(), candidateHeap.end(), heapCompare);
 
-    while (!candidateQueue.empty() && meshState.aliveTriangleCount > minimumTriangleCount) {
-        const EdgeCollapseCandidate best = candidateQueue.top();
-        candidateQueue.pop();
+    while (!candidateHeap.empty() && meshState.aliveTriangleCount > minimumTriangleCount) {
+        std::pop_heap(candidateHeap.begin(), candidateHeap.end(), heapCompare);
+        const EdgeCollapseCandidate best = candidateHeap.back();
+        candidateHeap.pop_back();
         if (best.errorSquareMeters > errorCeilingSquareMeters) {
             break;
         }
@@ -178,9 +182,9 @@ void simplifyBreaklineMeshState(SimplificationMeshState& meshState,
         ++meshState.vertexGeneration[keepVertex];
 
         auto& keepTriangles = meshState.vertexIncidentTriangles[keepVertex];
-        for (const std::uint32_t triangleIndex : meshState.vertexIncidentTriangles[removeVertex]) {
+        meshState.vertexIncidentTriangles[removeVertex].forEach([&](std::uint32_t triangleIndex) {
             if (meshState.triangleAliveFlags[triangleIndex] == 0U) {
-                continue;
+                return;
             }
             auto& corners = meshState.triangleVertices[triangleIndex];
             if (corners[0] == keepVertex || corners[1] == keepVertex || corners[2] == keepVertex) {
@@ -192,22 +196,19 @@ void simplifyBreaklineMeshState(SimplificationMeshState& meshState,
                         corner = keepVertex;
                     }
                 }
-                keepTriangles.push_back(triangleIndex);
+                keepTriangles.pushBack(triangleIndex);
             }
-        }
+        });
         meshState.vertexIncidentTriangles[removeVertex].clear();
-        keepTriangles.erase(std::remove_if(keepTriangles.begin(), keepTriangles.end(),
-                                           [&](std::uint32_t triangleIndex) noexcept {
-                                               return meshState.triangleAliveFlags[triangleIndex] == 0U;
-                                           }),
-                            keepTriangles.end());
+        keepTriangles.removeDeadTriangles(meshState.triangleAliveFlags);
 
         detail::collectUniqueNeighbors(meshState, keepVertex, keepNeighbors);
         for (const std::uint32_t neighborVertex : keepNeighbors) {
             EdgeCollapseCandidate candidate{};
             if (evaluateCollapseCandidate(meshState, keepVertex, neighborVertex, candidate) &&
                 candidate.errorSquareMeters <= errorCeilingSquareMeters) {
-                candidateQueue.push(candidate);
+                candidateHeap.push_back(candidate);
+                std::push_heap(candidateHeap.begin(), candidateHeap.end(), heapCompare);
             }
         }
     }

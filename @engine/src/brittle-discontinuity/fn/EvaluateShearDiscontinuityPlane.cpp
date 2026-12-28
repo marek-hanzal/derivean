@@ -10,15 +10,12 @@
 
 namespace derivean::engine::brittleDiscontinuity {
 
-DiscontinuityDisplacementSample evaluateShearDiscontinuityPlaneAtPoint(
-    const ShearDiscontinuityPlane& discontinuityPlane, const glm::dvec3& queryOriginDirection,
-    double queryElevationMeters, double planetRadiusMeters) noexcept {
-    const double safeRadiusMeters = std::max(planetRadiusMeters, minimumPlanetRadiusMeters);
-    const glm::dvec3 queryUnitDirection =
-        normalizeDirectionOrFallback(queryOriginDirection, discontinuityPlane.centerOriginDirection);
-    const glm::dvec3 centerUnitDirection =
-        normalizeDirectionOrFallback(discontinuityPlane.centerOriginDirection, glm::dvec3{0.0, 1.0, 0.0});
-    const glm::dvec3 chordOffsetMeters = (queryUnitDirection - centerUnitDirection) * safeRadiusMeters;
+DiscontinuityDisplacementSample evaluatePreparedShearDiscontinuityPlaneAtPoint(
+    const PreparedShearDiscontinuityPlane& preparedPlane, const glm::dvec3& queryUnitDirection,
+    double queryElevationMeters, double safePlanetRadiusMeters) noexcept {
+    const ShearDiscontinuityPlane& discontinuityPlane = preparedPlane.plane;
+    const glm::dvec3 chordOffsetMeters =
+        (queryUnitDirection - preparedPlane.centerUnitDirection) * safePlanetRadiusMeters;
     const double chordDistanceMeters = glm::length(chordOffsetMeters);
 
     const double envelopeWeight =
@@ -33,23 +30,15 @@ DiscontinuityDisplacementSample evaluateShearDiscontinuityPlaneAtPoint(
         glm::dot(chordOffsetMeters, discontinuityPlane.upDipHorizontalUnitDirection);
     const double verticalOffsetMeters = queryElevationMeters - discontinuityPlane.referenceElevationMeters;
 
-    const double clampedDipRadians = std::clamp(discontinuityPlane.dipAngleRadians, 1.0e-4, 0.5 * std::numbers::pi);
-    const double sineDipAngle = std::sin(clampedDipRadians);
-    const double cosineDipAngle = std::cos(clampedDipRadians);
-    const double cotangentDipAngle = cosineDipAngle / sineDipAngle;
-
     // Project elevation along the dipping plane so the 3D discontinuity surface maintains exact dipAngleRadians across
     // deep terrain relief while reducing identically to Okada (1985) at verticalOffsetMeters == 0.
-    const double dipProjectedUpDipMeters = centeredUpDipOffsetMeters - verticalOffsetMeters * cotangentDipAngle;
-    const double okadaStrikeCoordinateMeters = centeredStrikeOffsetMeters + 0.5 * discontinuityPlane.strikeLengthMeters;
-    const double okadaUpDipCoordinateMeters =
-        dipProjectedUpDipMeters + discontinuityPlane.downDipWidthMeters * cosineDipAngle;
+    const double dipProjectedUpDipMeters =
+        centeredUpDipOffsetMeters - verticalOffsetMeters * preparedPlane.cotangentDipAngle;
+    const double okadaStrikeCoordinateMeters = centeredStrikeOffsetMeters + preparedPlane.halfStrikeLengthMeters;
+    const double okadaUpDipCoordinateMeters = dipProjectedUpDipMeters + preparedPlane.downDipWidthCosineMeters;
 
-    DiscontinuityDisplacementSample localSample = evaluateOkadaHalfSpaceDisplacement(
-        okadaStrikeCoordinateMeters, okadaUpDipCoordinateMeters, discontinuityPlane.lowerEdgeDepthMeters,
-        clampedDipRadians, discontinuityPlane.strikeLengthMeters, discontinuityPlane.downDipWidthMeters,
-        discontinuityPlane.poissonRatio, discontinuityPlane.strikeSlipMeters, discontinuityPlane.dipSlipMeters,
-        discontinuityPlane.tensileOpeningMeters);
+    DiscontinuityDisplacementSample localSample = evaluateOkadaHalfSpaceDisplacementPrepared(
+        preparedPlane, okadaStrikeCoordinateMeters, okadaUpDipCoordinateMeters);
 
     localSample.strikeDisplacementMeters *= envelopeWeight;
     localSample.upDipHorizontalDisplacementMeters *= envelopeWeight;
@@ -60,25 +49,32 @@ DiscontinuityDisplacementSample evaluateShearDiscontinuityPlaneAtPoint(
         discontinuityPlane.radialUpUnitDirection * localSample.verticalDisplacementMeters;
 
     // Localized crushed-zone brittle damage halo along the finite discontinuity plane.
-    const double halfStrikeLengthMeters = 0.5 * discontinuityPlane.strikeLengthMeters;
-    const double haloSupportHalfWidthMeters =
-        std::max(discontinuityPlane.crushedZoneHalfWidthMeters, 1.0) * crushedZoneSupportWidthMultiplier;
     const double absoluteNormalDistanceMeters = std::abs(localSample.signedPlaneNormalDistanceMeters);
     const double absoluteStrikeDistanceMeters = std::abs(centeredStrikeOffsetMeters);
-    if (absoluteNormalDistanceMeters < haloSupportHalfWidthMeters &&
-        absoluteStrikeDistanceMeters < halfStrikeLengthMeters + haloSupportHalfWidthMeters) {
-        const double normalProfile = evaluateFlatTopCompactEnvelope(
-            absoluteNormalDistanceMeters, 0.25 * discontinuityPlane.crushedZoneHalfWidthMeters,
-            haloSupportHalfWidthMeters);
+    if (absoluteNormalDistanceMeters < preparedPlane.haloSupportHalfWidthMeters &&
+        absoluteStrikeDistanceMeters < preparedPlane.strikeHaloCutoffMeters) {
+        const double normalProfile =
+            evaluateFlatTopCompactEnvelope(absoluteNormalDistanceMeters, preparedPlane.normalHaloPlateauMeters,
+                                           preparedPlane.haloSupportHalfWidthMeters);
         const double alongStrikeProfile = evaluateFlatTopCompactEnvelope(
-            absoluteStrikeDistanceMeters, std::max(0.0, halfStrikeLengthMeters - haloSupportHalfWidthMeters),
-            halfStrikeLengthMeters + haloSupportHalfWidthMeters);
+            absoluteStrikeDistanceMeters, preparedPlane.strikeHaloPlateauMeters, preparedPlane.strikeHaloCutoffMeters);
         localSample.crushedZoneDamageAddition = std::clamp(
             envelopeWeight * discontinuityPlane.crushedZonePeakDamageFraction * normalProfile * alongStrikeProfile, 0.0,
             maximumCrushedZoneDamageAddition);
     }
 
     return localSample;
+}
+
+DiscontinuityDisplacementSample evaluateShearDiscontinuityPlaneAtPoint(
+    const ShearDiscontinuityPlane& discontinuityPlane, const glm::dvec3& queryOriginDirection,
+    double queryElevationMeters, double planetRadiusMeters) noexcept {
+    const double safeRadiusMeters = std::max(planetRadiusMeters, minimumPlanetRadiusMeters);
+    const glm::dvec3 queryUnitDirection =
+        normalizeDirectionOrFallback(queryOriginDirection, discontinuityPlane.centerOriginDirection);
+    const PreparedShearDiscontinuityPlane preparedPlane = prepareShearDiscontinuityPlane(discontinuityPlane);
+    return evaluatePreparedShearDiscontinuityPlaneAtPoint(preparedPlane, queryUnitDirection, queryElevationMeters,
+                                                          safeRadiusMeters);
 }
 
 } // namespace derivean::engine::brittleDiscontinuity

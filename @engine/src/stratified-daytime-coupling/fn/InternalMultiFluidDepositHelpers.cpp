@@ -51,14 +51,15 @@ void accumulateMultiFluidDetachedMatter(
     if (boundedSolid <= 0.0 && boundedFluid <= 0.0 && !hasSolute) {
         return;
     }
-    const double sourceDensity = std::max(sourceSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter, 1.0);
+    const double sourceDensity =
+        std::max(static_cast<double>(sourceSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter), 1.0);
     if (boundedSolid > deposit.solidMassPerAreaKilogramsPerSquareMeter) {
         deposit.materialPropertyRowIndex = sourceSpan.materialPropertyRowIndex;
     }
     deposit.solidMassPerAreaKilogramsPerSquareMeter += boundedSolid;
     deposit.solidVolumeDepthMeters += boundedSolid / sourceDensity;
-    deposit.weightedTemperatureSum += boundedSolid * sourceSpan.temperatureKelvin;
-    const std::uint32_t fluidRow = clampCarrierFluidRowIndex(sourceSpan.poreFluid.carrierFluidPropertyRowIndex);
+    deposit.weightedTemperatureSum += boundedSolid * static_cast<double>(sourceSpan.temperatureKelvin);
+    const std::uint32_t fluidRow = clampCarrierFluidRowIndex(sourceSpan.carrierFluidPropertyRowIndex);
     deposit.fluidMassPerAreaByRowKilogramsPerSquareMeter[fluidRow] += boundedFluid;
     for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
         deposit.soluteMassPerAreaByFluidRowKilogramsPerSquareMeter[fluidRow][speciesIndex] +=
@@ -132,7 +133,7 @@ bool drainSpanSubThresholdTraceFluid(
     StratifiedColumnSpan& span, const StratifiedContinuumMaterialCatalog& catalog,
     std::array<double, maximumCarrierFluidRows>& drainedFluidByRowPerAreaInOut,
     std::array<double, maximumReactiveSoluteSpeciesCount>& drainedSolutesPerAreaInOut) noexcept {
-    const std::uint32_t rowIndex = clampCarrierFluidRowIndex(span.poreFluid.carrierFluidPropertyRowIndex);
+    const std::uint32_t rowIndex = clampCarrierFluidRowIndex(span.carrierFluidPropertyRowIndex);
     const auto& fluidRow = resolveCarrierFluidRow(catalog, rowIndex);
     const double fluidDepthMeters = std::max(0.0, span.poreFluid.carrierFluidMassKilogramsPerSquareMeter) /
                                     std::max(fluidRow.fluidDensityKilogramsPerCubicMeter, 1.0);
@@ -163,7 +164,7 @@ void drainMultiFluidTraceFilmsAcrossVolume(StratifiedMatterVolume& volume,
     std::uint32_t fluidRowMask =
         hasRechargeInflow ? (1U << clampCarrierFluidRowIndex(incomingRechargeFluidRowIndex)) : 0U;
     for (const auto& span : volume.spans) {
-        fluidRowMask |= (1U << clampCarrierFluidRowIndex(span.poreFluid.carrierFluidPropertyRowIndex));
+        fluidRowMask |= (1U << clampCarrierFluidRowIndex(span.carrierFluidPropertyRowIndex));
     }
     if ((fluidRowMask & (fluidRowMask - 1U)) == 0U) {
         return;

@@ -83,6 +83,8 @@ struct RegionalSolverWorkspace {
     std::vector<std::uint32_t> priorityFloodRank;
     std::vector<PriorityFloodHeapEntry> priorityFloodOpenHeap;
     std::vector<PriorityFloodPitEntry> priorityFloodPitQueue;
+    std::vector<std::uint16_t> nodeLakeBasinIndices;
+    std::vector<std::uint32_t> componentNodes;
 
     void ensureAllocated(std::uint32_t nodeCount) {
         if (physicalInputs.size() == nodeCount) {
@@ -120,6 +122,8 @@ struct RegionalSolverWorkspace {
         priorityFloodRank.resize(nodeCount);
         priorityFloodOpenHeap.reserve(nodeCount);
         priorityFloodPitQueue.reserve(nodeCount);
+        nodeLakeBasinIndices.resize(nodeCount);
+        componentNodes.reserve(nodeCount);
     }
 };
 

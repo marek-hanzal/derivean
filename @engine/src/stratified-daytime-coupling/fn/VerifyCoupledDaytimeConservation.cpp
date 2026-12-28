@@ -48,7 +48,7 @@ CoupledDaytimeMassInventory computeCoupledDaytimeMassInventory(
     const double cellAreaSquareMeters = volume.columnSpacingMeters * volume.columnSpacingMeters;
     std::array<world::CompensatedSum, stratifiedContinuum::maximumCarrierFluidRows> stratifiedFluidRowSums{};
     for (const auto& span : volume.spans) {
-        const std::uint32_t fluidRowIndex = span.poreFluid.carrierFluidPropertyRowIndex;
+        const std::uint32_t fluidRowIndex = span.carrierFluidPropertyRowIndex;
         if (fluidRowIndex >= stratifiedContinuum::maximumCarrierFluidRows) {
             inventory.hasInvalidCarrierFluidRowIndex = true;
             continue;

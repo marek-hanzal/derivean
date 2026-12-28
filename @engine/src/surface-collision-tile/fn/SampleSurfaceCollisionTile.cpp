@@ -170,7 +170,7 @@ SurfaceCollisionTile readSurfaceCollisionTile(
     if (sharedRegionalCraters != nullptr && sharedRegionalCraters->valid) {
         activeRegionalCraters = sharedRegionalCraters;
     } else {
-        thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
+        auto& regionalImpactCraters = acquireThreadLocalRegionalImpactCraterSet();
         prepareChartRegionImpactCraters(planetary, explorer, radiusMeters, tileMinimumMeters, tileMaximumMeters,
                                         regionalImpactCraters, &triangleHint,
                                         activeSingleTriangle == nullptr ? &localSingleTriangle : nullptr);

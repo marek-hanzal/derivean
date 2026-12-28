@@ -118,7 +118,13 @@ MesoscaleStratifiedTileData solveMesoscaleStratifiedTile(const RegionalLandscape
     surfaceExplorer::detail::computeSphericalEastNorthAxes(tileCenterDirection, geographicEastUnit,
                                                            geographicNorthUnit);
 
-    for (std::uint32_t rowIndex = 0U; rowIndex < mesoscaleTileGridSide; ++rowIndex) {
+    std::vector<brittleDiscontinuity::PreparedShearDiscontinuityPlane> preparedPlanes;
+    preparedPlanes.reserve(incisionParameters.explicitDiscontinuityPlanes.size());
+    for (const auto& plane : incisionParameters.explicitDiscontinuityPlanes) {
+        preparedPlanes.push_back(brittleDiscontinuity::prepareShearDiscontinuityPlane(plane));
+    }
+
+    const auto populateInitRow = [&](std::uint32_t rowIndex) noexcept {
         const std::uint32_t coarseRowZero =
             std::min(rowIndex / detail::coarseRegionalBridgeStride, detail::coarseRegionalBridgeGridSide - 2U);
         const std::uint32_t coarseRowOne = coarseRowZero + 1U;
@@ -174,10 +180,11 @@ MesoscaleStratifiedTileData solveMesoscaleStratifiedTile(const RegionalLandscape
             tile.nodeRegimeInputs[nodeIndex] = nodeRegime;
 
             double scarpOffsetMeters = 0.0;
-            if (!incisionParameters.explicitDiscontinuityPlanes.empty() && dryLandMask > 0.0) {
-                const auto structural = brittleDiscontinuity::evaluateBrittleDiscontinuityFieldWithPlanes(
-                    nodeRegime, incisionParameters.explicitDiscontinuityPlanes);
-                scarpOffsetMeters = dryLandMask * structural.verticalShearOffsetMeters;
+            if (!preparedPlanes.empty() && dryLandMask > 0.0) {
+                scarpOffsetMeters =
+                    dryLandMask * brittleDiscontinuity::evaluatePreparedShearVerticalOffsetOnly(
+                                      nodeRegime.crustMaterialOriginDirection, nodeRegime.elevationMeters,
+                                      nodeRegime.planetRadiusMeters, preparedPlanes);
             }
 
             const double precipitation = detail::interpolateBridgeBilinear(
@@ -211,6 +218,15 @@ MesoscaleStratifiedTileData solveMesoscaleStratifiedTile(const RegionalLandscape
                         rowIndex, columnIndex, drainageArea, regionalCellArea, precipitation, widthTransferRatio,
                         gradientEast, gradientNorth, geographicEastUnit, geographicNorthUnit, tileAxisU, tileAxisV);
             }
+        }
+    };
+    if (context.workQueue != nullptr && context.workQueue->threadCount() > 1U) {
+        context.workQueue->runBatch(mesoscaleTileGridSide, [&](std::size_t rowIndex) {
+            populateInitRow(static_cast<std::uint32_t>(rowIndex));
+        });
+    } else {
+        for (std::uint32_t rowIndex = 0U; rowIndex < mesoscaleTileGridSide; ++rowIndex) {
+            populateInitRow(rowIndex);
         }
     }
 

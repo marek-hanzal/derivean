@@ -1,6 +1,7 @@
 #pragma once
 
 #include <SDL3/SDL_gpu.h>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -8,55 +9,101 @@
 
 namespace derivean::render::world::detail {
 
-// Reallocates a GPU buffer when its current capacity is smaller than requiredBytes (rounded up cleanly) and records
-// an immediate copy-pass upload from a transient transfer buffer into commandBuffer.
-[[nodiscard]] inline bool ensureAndUploadGpuBufferBytes(SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer,
-                                                        SDL_GPUBufferUsageFlags bufferUsage,
-                                                        std::span<const std::byte> payloadBytes,
-                                                        SDL_GPUBuffer*& gpuBufferInOut,
-                                                        std::uint32_t& capacityBytesInOut) noexcept {
-    if (device == nullptr || commandBuffer == nullptr || payloadBytes.empty()) {
+struct GpuBufferUploadSlice {
+    SDL_GPUBufferUsageFlags bufferUsage = 0U;
+    std::span<const std::byte> payloadBytes{};
+    SDL_GPUBuffer** gpuBufferInOut = nullptr;
+    std::uint32_t* capacityBytesInOut = nullptr;
+};
+
+// Reallocates destination GPU buffers when needed, packs all non-empty payload slices into a single grow-only pooled
+// SDL_GPUTransferBuffer (cycled on map to avoid GPU stalls), and executes a single SDL_GPUCopyPass for the batch.
+[[nodiscard]] inline bool ensureAndUploadGpuBufferBatch(SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer,
+                                                        std::span<const GpuBufferUploadSlice> slices,
+                                                        SDL_GPUTransferBuffer*& uploadTransferBufferInOut,
+                                                        std::uint32_t& uploadTransferCapacityBytesInOut) noexcept {
+    if (device == nullptr || commandBuffer == nullptr || slices.empty()) {
         return true;
     }
-    const auto requiredBytes = static_cast<std::uint32_t>(payloadBytes.size());
-    if (gpuBufferInOut == nullptr || capacityBytesInOut < requiredBytes) {
-        const std::uint32_t allocatedBytes = (requiredBytes + 4095U) & ~4095U;
-        const SDL_GPUBufferCreateInfo bufferCreateInformation{bufferUsage, allocatedBytes, 0U};
-        SDL_GPUBuffer* replacementBuffer = SDL_CreateGPUBuffer(device, &bufferCreateInformation);
-        if (replacementBuffer == nullptr) {
-            return false;
-        }
-        if (gpuBufferInOut != nullptr) {
-            SDL_ReleaseGPUBuffer(device, gpuBufferInOut);
-        }
-        gpuBufferInOut = replacementBuffer;
-        capacityBytesInOut = allocatedBytes;
+
+    constexpr std::size_t maximumBatchSlices = 8U;
+    std::array<std::uint32_t, maximumBatchSlices> sliceOffsets{};
+    std::uint32_t totalStagingBytes = 0U;
+    const std::size_t sliceCount = slices.size();
+    if (sliceCount > maximumBatchSlices) {
+        return false;
     }
 
-    const SDL_GPUTransferBufferCreateInfo transferCreateInformation{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, requiredBytes,
-                                                                    0U};
-    SDL_GPUTransferBuffer* transferBuffer = SDL_CreateGPUTransferBuffer(device, &transferCreateInformation);
-    if (transferBuffer == nullptr) {
+    for (std::size_t index = 0U; index < sliceCount; ++index) {
+        const GpuBufferUploadSlice& slice = slices[index];
+        if (slice.payloadBytes.empty() || slice.gpuBufferInOut == nullptr || slice.capacityBytesInOut == nullptr) {
+            continue;
+        }
+        const auto requiredBytes = static_cast<std::uint32_t>(slice.payloadBytes.size());
+        if (*slice.gpuBufferInOut == nullptr || *slice.capacityBytesInOut < requiredBytes) {
+            const std::uint32_t allocatedBytes = (requiredBytes + 4095U) & ~4095U;
+            const SDL_GPUBufferCreateInfo bufferCreateInformation{slice.bufferUsage, allocatedBytes, 0U};
+            SDL_GPUBuffer* replacementBuffer = SDL_CreateGPUBuffer(device, &bufferCreateInformation);
+            if (replacementBuffer == nullptr) {
+                return false;
+            }
+            if (*slice.gpuBufferInOut != nullptr) {
+                SDL_ReleaseGPUBuffer(device, *slice.gpuBufferInOut);
+            }
+            *slice.gpuBufferInOut = replacementBuffer;
+            *slice.capacityBytesInOut = allocatedBytes;
+        }
+        totalStagingBytes = (totalStagingBytes + 15U) & ~15U;
+        sliceOffsets[index] = totalStagingBytes;
+        totalStagingBytes += requiredBytes;
+    }
+
+    if (totalStagingBytes == 0U) {
+        return true;
+    }
+
+    if (uploadTransferBufferInOut == nullptr || uploadTransferCapacityBytesInOut < totalStagingBytes) {
+        const std::uint32_t allocatedTransferBytes = (totalStagingBytes + 65535U) & ~65535U;
+        const SDL_GPUTransferBufferCreateInfo transferCreateInformation{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
+                                                                        allocatedTransferBytes, 0U};
+        SDL_GPUTransferBuffer* replacementTransfer = SDL_CreateGPUTransferBuffer(device, &transferCreateInformation);
+        if (replacementTransfer == nullptr) {
+            return false;
+        }
+        if (uploadTransferBufferInOut != nullptr) {
+            SDL_ReleaseGPUTransferBuffer(device, uploadTransferBufferInOut);
+        }
+        uploadTransferBufferInOut = replacementTransfer;
+        uploadTransferCapacityBytesInOut = allocatedTransferBytes;
+    }
+
+    auto* mappedBytes = static_cast<std::byte*>(SDL_MapGPUTransferBuffer(device, uploadTransferBufferInOut, true));
+    if (mappedBytes == nullptr) {
         return false;
     }
-    void* mappedPointer = SDL_MapGPUTransferBuffer(device, transferBuffer, false);
-    if (mappedPointer == nullptr) {
-        SDL_ReleaseGPUTransferBuffer(device, transferBuffer);
-        return false;
+    for (std::size_t index = 0U; index < sliceCount; ++index) {
+        const GpuBufferUploadSlice& slice = slices[index];
+        if (!slice.payloadBytes.empty() && slice.gpuBufferInOut != nullptr) {
+            std::memcpy(mappedBytes + sliceOffsets[index], slice.payloadBytes.data(), slice.payloadBytes.size());
+        }
     }
-    std::memcpy(mappedPointer, payloadBytes.data(), payloadBytes.size());
-    SDL_UnmapGPUTransferBuffer(device, transferBuffer);
+    SDL_UnmapGPUTransferBuffer(device, uploadTransferBufferInOut);
 
     SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
     if (copyPass == nullptr) {
-        SDL_ReleaseGPUTransferBuffer(device, transferBuffer);
         return false;
     }
-    const SDL_GPUTransferBufferLocation sourceLocation{transferBuffer, 0U};
-    const SDL_GPUBufferRegion destinationRegion{gpuBufferInOut, 0U, requiredBytes};
-    SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &destinationRegion, false);
+    for (std::size_t index = 0U; index < sliceCount; ++index) {
+        const GpuBufferUploadSlice& slice = slices[index];
+        if (slice.payloadBytes.empty() || slice.gpuBufferInOut == nullptr) {
+            continue;
+        }
+        const SDL_GPUTransferBufferLocation sourceLocation{uploadTransferBufferInOut, sliceOffsets[index]};
+        const SDL_GPUBufferRegion destinationRegion{*slice.gpuBufferInOut, 0U,
+                                                    static_cast<std::uint32_t>(slice.payloadBytes.size())};
+        SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &destinationRegion, false);
+    }
     SDL_EndGPUCopyPass(copyPass);
-    SDL_ReleaseGPUTransferBuffer(device, transferBuffer);
     return true;
 }
 

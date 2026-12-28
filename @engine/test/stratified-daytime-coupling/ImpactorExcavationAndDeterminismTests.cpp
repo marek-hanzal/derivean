@@ -35,7 +35,7 @@ using namespace derivean::engine::stratifiedDaytimeCoupling;
         const auto& left = firstVolume.spans[spanIndex];
         const auto& right = secondVolume.spans[spanIndex];
         if (left.materialPropertyRowIndex != right.materialPropertyRowIndex ||
-            left.poreFluid.carrierFluidPropertyRowIndex != right.poreFluid.carrierFluidPropertyRowIndex ||
+            left.carrierFluidPropertyRowIndex != right.carrierFluidPropertyRowIndex ||
             !areBitwiseEqualDoubles(left.bottomElevationMeters, right.bottomElevationMeters) ||
             !areBitwiseEqualDoubles(left.topElevationMeters, right.topElevationMeters) ||
             !areBitwiseEqualDoubles(left.solidMassKilogramsPerSquareMeter, right.solidMassKilogramsPerSquareMeter) ||

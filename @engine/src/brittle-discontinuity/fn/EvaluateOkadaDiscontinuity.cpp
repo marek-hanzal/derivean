@@ -156,22 +156,10 @@ struct OkadaCornerContribution {
     return contribution;
 }
 
-} // namespace
-
-DiscontinuityDisplacementSample evaluateOkadaHalfSpaceDisplacement(
-    double strikeCoordinateMeters, double upDipCoordinateMeters, double lowerEdgeDepthMeters, double dipAngleRadians,
-    double strikeLengthMeters, double downDipWidthMeters, double poissonRatio, double strikeSlipMeters,
-    double dipSlipMeters, double tensileOpeningMeters) noexcept {
-    if (!(strikeLengthMeters > 0.0) || !(downDipWidthMeters > 0.0)) {
-        return DiscontinuityDisplacementSample{};
-    }
-    const double clampedDipRadians = std::clamp(dipAngleRadians, 1.0e-4, 0.5 * std::numbers::pi);
-    const double sineDipAngle = std::sin(clampedDipRadians);
-    const double cosineDipAngle = std::cos(clampedDipRadians);
-    const double safeLowerDepthMeters = std::max(lowerEdgeDepthMeters, downDipWidthMeters * sineDipAngle);
-    const double clampedPoissonRatio = std::clamp(poissonRatio, minimumElasticPoissonRatio, maximumElasticPoissonRatio);
-    const double elasticModulusRatio = 1.0 - 2.0 * clampedPoissonRatio;
-
+[[nodiscard]] DiscontinuityDisplacementSample evaluateOkadaCore(
+    double strikeCoordinateMeters, double upDipCoordinateMeters, double safeLowerDepthMeters, double sineDipAngle,
+    double cosineDipAngle, double strikeLengthMeters, double downDipWidthMeters, double elasticModulusRatio,
+    double strikeSlipMeters, double dipSlipMeters, double tensileOpeningMeters) noexcept {
     // Coordinate rotation to dipping plane (Okada 1985, Eq. 30).
     const double rotatedDipCoordinateMeters =
         upDipCoordinateMeters * cosineDipAngle + safeLowerDepthMeters * sineDipAngle;
@@ -207,6 +195,39 @@ DiscontinuityDisplacementSample evaluateOkadaHalfSpaceDisplacement(
         .signedPlaneNormalDistanceMeters = normalDistanceMeters,
         .crushedZoneDamageAddition = 0.0,
     };
+}
+
+} // namespace
+
+DiscontinuityDisplacementSample evaluateOkadaHalfSpaceDisplacement(
+    double strikeCoordinateMeters, double upDipCoordinateMeters, double lowerEdgeDepthMeters, double dipAngleRadians,
+    double strikeLengthMeters, double downDipWidthMeters, double poissonRatio, double strikeSlipMeters,
+    double dipSlipMeters, double tensileOpeningMeters) noexcept {
+    if (!(strikeLengthMeters > 0.0) || !(downDipWidthMeters > 0.0)) {
+        return DiscontinuityDisplacementSample{};
+    }
+    const double clampedDipRadians = std::clamp(dipAngleRadians, 1.0e-4, 0.5 * std::numbers::pi);
+    const double sineDipAngle = std::sin(clampedDipRadians);
+    const double cosineDipAngle = std::cos(clampedDipRadians);
+    const double safeLowerDepthMeters = std::max(lowerEdgeDepthMeters, downDipWidthMeters * sineDipAngle);
+    const double clampedPoissonRatio = std::clamp(poissonRatio, minimumElasticPoissonRatio, maximumElasticPoissonRatio);
+    const double elasticModulusRatio = 1.0 - 2.0 * clampedPoissonRatio;
+    return evaluateOkadaCore(strikeCoordinateMeters, upDipCoordinateMeters, safeLowerDepthMeters, sineDipAngle,
+                             cosineDipAngle, strikeLengthMeters, downDipWidthMeters, elasticModulusRatio,
+                             strikeSlipMeters, dipSlipMeters, tensileOpeningMeters);
+}
+
+DiscontinuityDisplacementSample evaluateOkadaHalfSpaceDisplacementPrepared(
+    const PreparedShearDiscontinuityPlane& preparedPlane, double strikeCoordinateMeters,
+    double upDipCoordinateMeters) noexcept {
+    if (!preparedPlane.hasValidDimensions) {
+        return DiscontinuityDisplacementSample{};
+    }
+    const ShearDiscontinuityPlane& plane = preparedPlane.plane;
+    return evaluateOkadaCore(strikeCoordinateMeters, upDipCoordinateMeters, preparedPlane.safeLowerDepthMeters,
+                             preparedPlane.sineDipAngle, preparedPlane.cosineDipAngle, plane.strikeLengthMeters,
+                             plane.downDipWidthMeters, preparedPlane.elasticModulusRatio, plane.strikeSlipMeters,
+                             plane.dipSlipMeters, plane.tensileOpeningMeters);
 }
 
 } // namespace derivean::engine::brittleDiscontinuity

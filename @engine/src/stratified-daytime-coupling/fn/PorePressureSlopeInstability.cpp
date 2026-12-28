@@ -4,11 +4,14 @@
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/EvaluatePoreContinuumLaws.hpp"
 #include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
+#include "stratified-continuum/schema/StratifiedContinuumStepWorkspace.hpp"
 #include "stratified-daytime-coupling/constant/StratifiedDaytimeCouplingConstants.hpp"
 #include "stratified-daytime-coupling/fn/CoupledSurfaceFlowHelpers.hpp"
 #include "stratified-daytime-coupling/fn/InternalColumnDepositFinalizer.hpp"
 #include "stratified-daytime-coupling/fn/InternalMultiFluidDepositHelpers.hpp"
+#include "stratified-daytime-coupling/fn/InternalSlopeInstabilityEvaluation.hpp"
 #include "stratified-daytime-coupling/fn/InternalSlopeInstabilityRoutingHelpers.hpp"
+#include "stratified-daytime-coupling/schema/DaytimeCouplingWorkspace.hpp"
 
 #include <algorithm>
 #include <array>
@@ -51,124 +54,35 @@ void applyPorePressureSlopeInstability(StratifiedMatterVolume& volume,
     const bool hasSeismic = coseismicForcing != nullptr && coseismicForcing->enableCoseismicLoading &&
                             (rawSeismicHorizontal > 0.0 || rawSeismicVertical > 0.0);
 
-    std::vector<std::vector<StratifiedColumnSpan>> survivingSpansByColumn(columnCount);
+    auto& continuumWorkspace = stratifiedContinuum::detail::acquireStratifiedContinuumStepWorkspace();
+    auto& daytimeWorkspace = detail::acquireDaytimeCouplingWorkspace();
     std::vector<detail::LandslideRoutedParcel> routedParcels(columnCount);
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> failingLocalRangeByColumn(columnCount, {0U, 0U});
     std::vector<double> minimumFactorByColumn(columnCount, std::numeric_limits<double>::infinity());
 
     // Phase 1: Parallel Iverson (2000) factor-of-safety evaluation, detachment, and multi-span air-interval runout.
     stratifiedContinuum::detail::runDeterministicIndexBatch(columnCount, workQueue, [&](std::size_t columnIndex) {
-        const std::size_t beginOffset = volume.columnSpanOffsets[columnIndex];
-        const std::size_t endOffset = volume.columnSpanOffsets[columnIndex + 1U];
-        const std::size_t localCount = endOffset - beginOffset;
-        if (localCount < 2U) {
-            return;
+        const auto evaluated =
+            detail::evaluateColumnSlopeInstability(columnIndex, volume, catalog, parameters, coseismicForcing,
+                                                   hasSeismic, rawSeismicHorizontal, rawSeismicVertical, gravity);
+        minimumFactorByColumn[columnIndex] = evaluated.minimumFactorOfSafety;
+        if (evaluated.parcel.active) {
+            failingLocalRangeByColumn[columnIndex] = evaluated.failingLocalRange;
+            routedParcels[columnIndex] = evaluated.parcel;
         }
-
-        const auto eastIndex = static_cast<std::uint32_t>(columnIndex % volume.columnCountEast);
-        const auto northIndex = static_cast<std::uint32_t>(columnIndex / volume.columnCountEast);
-        const double attenuation =
-            hasSeismic ? detail::computeCoseismicSpatialAttenuation(volume, eastIndex, northIndex, *coseismicForcing)
-                       : 0.0;
-        const double seismicHorizontal = rawSeismicHorizontal * attenuation;
-        const double seismicVertical = rawSeismicVertical * attenuation;
-
-        std::size_t failingLocalStart = localCount;
-        std::size_t failingLocalEnd = localCount;
-        double failingStackTopMeters = volume.basalElevationMeters;
-        double failingRunoutFriction = 0.35;
-        for (std::size_t localIndex = 1U; localIndex < localCount; ++localIndex) {
-            const StratifiedColumnSpan& basalSpan = volume.spans[beginOffset + localIndex];
-            const StratifiedColumnSpan& underlyingSpan = volume.spans[beginOffset + localIndex - 1U];
-            if (basalSpan.bottomElevationMeters > underlyingSpan.topElevationMeters + verticalContactToleranceMeters) {
-                continue;
-            }
-            std::size_t stackEndLocal = localIndex + 1U;
-            double stackArealMass =
-                stratifiedContinuum::detail::computeSpanTotalArealMassKilogramsPerSquareMeter(basalSpan);
-            while (stackEndLocal < localCount && volume.spans[beginOffset + stackEndLocal].bottomElevationMeters <=
-                                                     volume.spans[beginOffset + stackEndLocal - 1U].topElevationMeters +
-                                                         verticalContactToleranceMeters) {
-                stackArealMass += stratifiedContinuum::detail::computeSpanTotalArealMassKilogramsPerSquareMeter(
-                    volume.spans[beginOffset + stackEndLocal]);
-                ++stackEndLocal;
-            }
-            const double stackTopMeters = volume.spans[beginOffset + stackEndLocal - 1U].topElevationMeters;
-            const double slopeTangent =
-                detail::computeBasalSlipSlopeTangent(volume, columnIndex, underlyingSpan.materialPropertyRowIndex,
-                                                     basalSpan.bottomElevationMeters, stackTopMeters);
-            if (slopeTangent < parameters.minimumSlipDipTangent) {
-                continue;
-            }
-
-            const double slopeAngleRadians = std::atan(slopeTangent);
-            const double verticalThickness =
-                std::max(stackTopMeters - basalSpan.bottomElevationMeters, minimumSpanThicknessMeters);
-            const double bulkDensity = stackArealMass / verticalThickness;
-            const auto& solidRow = resolveSolidMaterialRow(catalog, basalSpan.materialPropertyRowIndex);
-            const auto& fluidRow = resolveCarrierFluidRow(catalog, basalSpan.poreFluid.carrierFluidPropertyRowIndex);
-            const double effectiveCohesionPascals = std::clamp(basalSpan.cementationFraction, 0.0, 1.0) *
-                                                    (1.0 - std::clamp(basalSpan.brittleDamageFraction, 0.0, 1.0)) *
-                                                    std::max(0.0, solidRow.cementedTensileStrengthMegapascals) *
-                                                    std::max(0.1, solidRow.shearToTensileStrengthRatio) *
-                                                    pascalsPerMegapascal *
-                                                    std::max(0.0, parameters.beddingCohesionCouplingFactor);
-            const double frictionTangent = computeDataDrivenInternalFrictionTangent(
-                solidRow, basalSpan.brittleDamageFraction, parameters.internalFrictionAngleOverrideRadians);
-            const double factorOfSafety = computeIversonSlopeFactorOfSafety(
-                effectiveCohesionPascals, bulkDensity, fluidRow.fluidDensityKilogramsPerCubicMeter,
-                basalSpan.poreFluid.saturationFraction, gravity, verticalThickness * std::cos(slopeAngleRadians),
-                slopeAngleRadians, frictionTangent,
-                seismicVertical * std::cos(slopeAngleRadians) + seismicHorizontal * std::sin(slopeAngleRadians),
-                seismicHorizontal * std::cos(slopeAngleRadians));
-            minimumFactorByColumn[columnIndex] = std::min(minimumFactorByColumn[columnIndex], factorOfSafety);
-
-            if (factorOfSafety < 1.0) {
-                failingLocalStart = localIndex;
-                failingLocalEnd = stackEndLocal;
-                failingStackTopMeters = stackTopMeters;
-                const double buoyancyRelief =
-                    std::clamp(0.85 * basalSpan.poreFluid.saturationFraction *
-                                   (fluidRow.fluidDensityKilogramsPerCubicMeter / std::max(bulkDensity, 1.0)),
-                               0.0, 0.85);
-                failingRunoutFriction =
-                    std::max(0.08, kineticRunoutFrictionRatio * (1.0 - buoyancyRelief) * frictionTangent);
-                break;
-            }
-        }
-        if (failingLocalStart >= localCount) {
-            return;
-        }
-        detail::LandslideRoutedParcel parcel{};
-        parcel.active = true;
-        for (std::size_t localIndex = failingLocalStart; localIndex < failingLocalEnd; ++localIndex) {
-            const StratifiedColumnSpan& detachedSpan = volume.spans[beginOffset + localIndex];
-            detail::accumulateMultiFluidDetachedMatter(
-                parcel.deposit, detachedSpan, detachedSpan.solidMassKilogramsPerSquareMeter,
-                detachedSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter,
-                detachedSpan.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter);
-        }
-        auto& surviving = survivingSpansByColumn[columnIndex];
-        surviving.reserve(localCount - (failingLocalEnd - failingLocalStart));
-        surviving.insert(surviving.end(), volume.spans.begin() + static_cast<std::ptrdiff_t>(beginOffset),
-                         volume.spans.begin() + static_cast<std::ptrdiff_t>(beginOffset + failingLocalStart));
-        surviving.insert(surviving.end(),
-                         volume.spans.begin() + static_cast<std::ptrdiff_t>(beginOffset + failingLocalEnd),
-                         volume.spans.begin() + static_cast<std::ptrdiff_t>(endOffset));
-        detail::routeDetachedParcelDownslope(columnIndex, failingStackTopMeters, volume, failingRunoutFriction,
-                                             parameters.maximumRunoutSteps, parcel);
-        routedParcels[columnIndex] = parcel;
     });
 
     // Phase 2: Deterministic index-ordered gather of incoming deposits and floor-targeted debris deposition.
-    std::vector<std::vector<detail::TargetedColumnDeposit>> incomingByColumn(columnCount);
-    std::vector<std::uint8_t> columnTouched(columnCount, 0U);
+    daytimeWorkspace.incomingDeposits.resetForColumns(columnCount);
+    daytimeWorkspace.columnTouched.assign(columnCount, 0U);
+    auto& incomingByColumn = daytimeWorkspace.incomingDeposits;
+    auto& columnTouched = daytimeWorkspace.columnTouched;
     world::CompensatedSum movedSolidSum{};
     world::CompensatedSum exportedSolidSum{};
     world::CompensatedSum exportedFluidSum{};
     std::array<world::CompensatedSum, maximumCarrierFluidRows> exportedFluidByRowSums{};
     std::array<world::CompensatedSum, maximumReactiveSoluteSpeciesCount> exportedSoluteSums{};
     std::uint64_t detachedColumns = 0U;
-
     for (std::size_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
         diagnosticsInOut.minimumFactorOfSafety =
             std::min(diagnosticsInOut.minimumFactorOfSafety, minimumFactorByColumn[columnIndex]);
@@ -196,35 +110,50 @@ void applyPorePressureSlopeInstability(StratifiedMatterVolume& volume,
             }
             continue;
         }
+        const auto deposit = parcel.hasSecondaryDestination
+                                 ? detail::scaleMultiFluidDetachedDeposit(parcel.deposit, 0.5)
+                                 : parcel.deposit;
+        columnTouched[parcel.primaryDestinationColumnIndex] = 1U;
+        incomingByColumn.append(parcel.primaryDestinationColumnIndex, parcel.primaryDestinationFloorElevationMeters,
+                                deposit);
         if (parcel.hasSecondaryDestination) {
-            const auto halfDeposit = detail::scaleMultiFluidDetachedDeposit(parcel.deposit, 0.5);
-            columnTouched[parcel.primaryDestinationColumnIndex] = 1U;
             columnTouched[parcel.secondaryDestinationColumnIndex] = 1U;
-            detail::appendTargetedColumnDeposit(incomingByColumn[parcel.primaryDestinationColumnIndex],
-                                                parcel.primaryDestinationFloorElevationMeters, halfDeposit);
-            detail::appendTargetedColumnDeposit(incomingByColumn[parcel.secondaryDestinationColumnIndex],
-                                                parcel.secondaryDestinationFloorElevationMeters, halfDeposit);
-        } else {
-            columnTouched[parcel.primaryDestinationColumnIndex] = 1U;
-            detail::appendTargetedColumnDeposit(incomingByColumn[parcel.primaryDestinationColumnIndex],
-                                                parcel.primaryDestinationFloorElevationMeters, parcel.deposit);
+            incomingByColumn.append(parcel.secondaryDestinationColumnIndex,
+                                    parcel.secondaryDestinationFloorElevationMeters, deposit);
         }
     }
     if (detachedColumns == 0U) {
         return;
     }
 
-    stratifiedContinuum::detail::runDeterministicIndexBatch(columnCount, workQueue, [&](std::size_t columnIndex) {
-        if (!routedParcels[columnIndex].active) {
+    continuumWorkspace.chunkedSpansArena.resetForColumns(columnCount);
+    const std::size_t chunkCount = continuumWorkspace.chunkedSpansArena.activeChunkCount;
+    stratifiedContinuum::detail::runDeterministicIndexBatch(chunkCount, workQueue, [&](std::size_t chunkIndex) {
+        const std::size_t beginColumn = chunkIndex * deterministicChunkColumns;
+        const std::size_t endColumn = std::min(columnCount, beginColumn + deterministicChunkColumns);
+        StratifiedColumnSpanBucket surviving{};
+        for (std::size_t columnIndex = beginColumn; columnIndex < endColumn; ++columnIndex) {
             const std::size_t beginOffset = volume.columnSpanOffsets[columnIndex];
             const std::size_t endOffset = volume.columnSpanOffsets[columnIndex + 1U];
-            survivingSpansByColumn[columnIndex].assign(volume.spans.begin() + static_cast<std::ptrdiff_t>(beginOffset),
-                                                       volume.spans.begin() + static_cast<std::ptrdiff_t>(endOffset));
+            if (!routedParcels[columnIndex].active) {
+                continuumWorkspace.chunkedSpansArena.appendColumnElements(
+                    chunkIndex, columnIndex,
+                    std::span<const StratifiedColumnSpan>(volume.spans.data() + beginOffset, endOffset - beginOffset));
+                continue;
+            }
+            const auto [failingStart, failingEnd] = failingLocalRangeByColumn[columnIndex];
+            surviving.clear();
+            surviving.appendRange(volume.spans.begin() + static_cast<std::ptrdiff_t>(beginOffset),
+                                  volume.spans.begin() + static_cast<std::ptrdiff_t>(beginOffset + failingStart));
+            surviving.appendRange(volume.spans.begin() + static_cast<std::ptrdiff_t>(beginOffset + failingEnd),
+                                  volume.spans.begin() + static_cast<std::ptrdiff_t>(endOffset));
+            continuumWorkspace.chunkedSpansArena.appendColumnElements(chunkIndex, columnIndex, surviving.asSpan());
         }
     });
 
-    const auto finalized = detail::finalizeTouchedColumnDepositsAndPack(volume, catalog, survivingSpansByColumn,
-                                                                        &incomingByColumn, columnTouched, workQueue);
+    const auto finalized = detail::finalizeTouchedColumnDepositsAndPack(
+        volume, catalog, continuumWorkspace.chunkedSpansArena, continuumWorkspace.secondaryChunkedSpansArena,
+        &incomingByColumn, columnTouched, workQueue);
     boundaryFluxesInOut.landslideExportSolidMassKilograms +=
         world::combined(exportedSolidSum) + finalized.drainedSolidMassKilograms;
     boundaryFluxesInOut.landslideExportCarrierFluidMassKilograms += world::combined(exportedFluidSum);

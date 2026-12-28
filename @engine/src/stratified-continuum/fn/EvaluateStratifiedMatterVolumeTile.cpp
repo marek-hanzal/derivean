@@ -194,14 +194,14 @@ StratifiedContinuumVolumeSample sampleStratifiedTileMatterAtPoint(const Stratifi
     const ReactiveSoluteSpeciesRow& speciesRow =
         resolveReactiveSoluteRow(tile.catalog, solidRow.primaryReactiveSpeciesRowIndex);
     sample.materialPropertyRowIndex = span->materialPropertyRowIndex;
-    sample.carrierFluidPropertyRowIndex = span->poreFluid.carrierFluidPropertyRowIndex;
+    sample.carrierFluidPropertyRowIndex = span->carrierFluidPropertyRowIndex;
     sample.volumetricMatterClassTag = solidRow.volumetricMatterClassTag;
-    sample.porosityFraction = span->porosityFraction;
-    sample.cementationFraction = span->cementationFraction;
-    sample.brittleDamageFraction = span->brittleDamageFraction;
-    sample.temperatureKelvin = span->temperatureKelvin;
-    sample.saturationFraction = span->poreFluid.saturationFraction;
-    sample.wetDarkeningReflectanceFactor = span->poreFluid.wetDarkeningReflectanceFactor;
+    sample.porosityFraction = static_cast<double>(span->porosityFraction);
+    sample.cementationFraction = static_cast<double>(span->cementationFraction);
+    sample.brittleDamageFraction = static_cast<double>(span->brittleDamageFraction);
+    sample.temperatureKelvin = static_cast<double>(span->temperatureKelvin);
+    sample.saturationFraction = static_cast<double>(span->poreFluid.saturationFraction);
+    sample.wetDarkeningReflectanceFactor = static_cast<double>(span->poreFluid.wetDarkeningReflectanceFactor);
     sample.dryDiffuseAlbedoRgb = solidRow.dryDiffuseAlbedoRgb;
     sample.drySurfaceRoughness = solidRow.drySurfaceRoughness;
     sample.precipitateAlbedoRgb = speciesRow.precipitateAlbedoRgb;

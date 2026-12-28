@@ -2,6 +2,7 @@
 
 #include "mesoscale-incision/constant/MesoscaleIncisionConstants.hpp"
 #include "mesoscale-incision/fn/InternalSubsurfaceFluidHelpers.hpp"
+#include "mesoscale-incision/schema/MesoscaleTileSolverWorkspace.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -21,8 +22,11 @@ void applyMesoscaleHillslopeTransport(DifferentialIncisionTile& tile, const Meso
     const double cellAreaSquareMeters = spacingMeters * spacingMeters;
     const double stepOverSpacingSquared = parameters.stepDurationYears / (spacingMeters * spacingMeters);
 
-    std::vector<double> elevationDeltaMeters(nodeCount, 0.0);
-    std::vector<double> talusGainMeters(nodeCount, 0.0);
+    auto& workspace = detail::acquireMesoscaleTileSolverWorkspace();
+    workspace.hillslopeElevationDeltaMeters.assign(nodeCount, 0.0);
+    workspace.hillslopeTalusGainMeters.assign(nodeCount, 0.0);
+    auto& elevationDeltaMeters = workspace.hillslopeElevationDeltaMeters;
+    auto& talusGainMeters = workspace.hillslopeTalusGainMeters;
     double boundaryExportVolumeCubicMeters = 0.0;
 
     const auto accumulatePairFlux = [&](std::uint32_t firstRow, std::uint32_t firstColumn, std::uint32_t secondRow,

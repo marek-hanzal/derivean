@@ -19,19 +19,14 @@ namespace {
 
 } // namespace
 
-StratigraphicSubgridHorizonUnit evaluateParentColumnHorizonAtPoint(
+StratigraphicSubgridHorizonUnit assembleParentColumnHorizonFromWeights(
     const ParentColumnNormalizationScaleTable& scaleTable, std::uint32_t unitIndex,
-    const glm::dvec3& lagrangianSubcellDirection, double localElevationOffsetMeters, double planetRadiusMeters,
-    std::uint64_t worldSeed, bool* outSubpartitionViolation) noexcept {
+    const DisaggregationSpatialWeights& evaluatedWeights, bool* outSubpartitionViolation) noexcept {
     if (unitIndex >= scaleTable.activeHorizonCount || unitIndex >= maximumSubgridHorizonsPerCell) {
         return {};
     }
     const auto& parentUnit = scaleTable.clampedParentUnits[unitIndex];
     const auto& channelScales = scaleTable.channelScaleFactors[unitIndex];
-    const DisaggregationSpatialWeights evaluatedWeights = evaluateDisaggregatedHorizonWeights(
-        parentUnit, lagrangianSubcellDirection, scaleTable.lagrangianColumnOriginDirection,
-        scaleTable.parentCharacteristicRadiusMeters, planetRadiusMeters, localElevationOffsetMeters, unitIndex,
-        worldSeed);
     const auto& weights = evaluatedWeights.channelWeights;
 
     const double crystallineMass = std::max(0.0, channelScales[0U] * weights[0U]);
@@ -83,9 +78,40 @@ StratigraphicSubgridHorizonUnit evaluateParentColumnHorizonAtPoint(
     };
 }
 
-StratigraphicSubgridCell evaluateContinuousStratigraphicSubgridCell(
+StratigraphicSubgridHorizonUnit evaluateParentColumnHorizonAtPointWithBasis(
+    const ParentColumnNormalizationScaleTable& scaleTable, std::uint32_t unitIndex,
+    const PreparedHorizonDisaggregationBasis& basis, const glm::dvec3& lagrangianSubcellDirection,
+    double localElevationOffsetMeters, bool* outSubpartitionViolation) noexcept {
+    if (unitIndex >= scaleTable.activeHorizonCount || unitIndex >= maximumSubgridHorizonsPerCell) {
+        return {};
+    }
+    const DisaggregationSpatialWeights evaluatedWeights =
+        evaluateDisaggregatedHorizonWeightsWithBasis(basis, lagrangianSubcellDirection, localElevationOffsetMeters);
+    return assembleParentColumnHorizonFromWeights(scaleTable, unitIndex, evaluatedWeights, outSubpartitionViolation);
+}
+
+StratigraphicSubgridHorizonUnit evaluateParentColumnHorizonAtPoint(
+    const ParentColumnNormalizationScaleTable& scaleTable, std::uint32_t unitIndex,
+    const glm::dvec3& lagrangianSubcellDirection, double localElevationOffsetMeters, double planetRadiusMeters,
+    std::uint64_t worldSeed, bool* outSubpartitionViolation) noexcept {
+    if (unitIndex >= scaleTable.activeHorizonCount || unitIndex >= maximumSubgridHorizonsPerCell) {
+        return {};
+    }
+    return assembleParentColumnHorizonFromWeights(
+        scaleTable, unitIndex,
+        evaluateDisaggregatedHorizonWeights(scaleTable.clampedParentUnits[unitIndex], lagrangianSubcellDirection,
+                                            scaleTable.lagrangianColumnOriginDirection,
+                                            scaleTable.parentCharacteristicRadiusMeters, planetRadiusMeters,
+                                            localElevationOffsetMeters, unitIndex, worldSeed),
+        outSubpartitionViolation);
+}
+
+namespace {
+
+[[nodiscard]] StratigraphicSubgridCell evaluateContinuousStratigraphicSubgridCellImpl(
     const simulation::planetColumns::PlanetColumns& columns,
     const std::array<const ParentColumnNormalizationScaleTable*, 3U>& vertexScaleTables,
+    const std::array<const PreparedParentColumnDisaggregationBases*, 3U>* vertexPreparedBases,
     const std::array<std::uint32_t, 3U>& vertexCellIndices, const std::array<double, 3U>& barycentricWeights,
     const glm::dvec3& worldUnitDirection, const glm::dvec3& continuousLagrangianDirection,
     double referenceElevationMeters, double planetRadiusMeters, std::uint64_t worldSeed) noexcept {
@@ -121,16 +147,22 @@ StratigraphicSubgridCell evaluateContinuousStratigraphicSubgridCell(
         double dissolvedSilicaIronSum = 0.0;
         double dissolvedHaliteSum = 0.0;
         double dominantCornerMass = -1.0;
-
         for (std::size_t corner = 0U; corner < 3U; ++corner) {
             const double weight = std::max(0.0, barycentricWeights[corner]);
             const ParentColumnNormalizationScaleTable* table = vertexScaleTables[corner];
             if (!(weight > 0.0) || table == nullptr || unitIndex >= table->activeHorizonCount) {
                 continue;
             }
-            const StratigraphicSubgridHorizonUnit cornerUnit = evaluateParentColumnHorizonAtPoint(
-                *table, unitIndex, continuousLagrangianDirection,
-                referenceElevationMeters - table->parentElevationMeters, planetRadiusMeters, effectiveSeed);
+            const PreparedParentColumnDisaggregationBases* preparedBases =
+                vertexPreparedBases != nullptr ? (*vertexPreparedBases)[corner] : nullptr;
+            const StratigraphicSubgridHorizonUnit cornerUnit =
+                (preparedBases != nullptr && unitIndex < preparedBases->activeHorizonCount)
+                    ? evaluateParentColumnHorizonAtPointWithBasis(
+                          *table, unitIndex, preparedBases->horizonBases[unitIndex], continuousLagrangianDirection,
+                          referenceElevationMeters - table->parentElevationMeters)
+                    : evaluateParentColumnHorizonAtPoint(*table, unitIndex, continuousLagrangianDirection,
+                                                         referenceElevationMeters - table->parentElevationMeters,
+                                                         planetRadiusMeters, effectiveSeed);
             accumulator.maficSilicateMassPerAreaKilogramsPerSquareMeter +=
                 weight * cornerUnit.maficSilicateMassPerAreaKilogramsPerSquareMeter;
             accumulator.felsicSilicateMassPerAreaKilogramsPerSquareMeter +=
@@ -180,16 +212,39 @@ StratigraphicSubgridCell evaluateContinuousStratigraphicSubgridCell(
         }
         if (fluidMassWeightSum > 0.0) {
             const double inverseFluid = 1.0 / fluidMassWeightSum;
-            accumulator.poreFluid.dissolvedCarbonateSoluteFraction =
-                static_cast<float>(dissolvedCarbonateSum * inverseFluid);
-            accumulator.poreFluid.dissolvedSilicaAndIronSoluteFraction =
-                static_cast<float>(dissolvedSilicaIronSum * inverseFluid);
-            accumulator.poreFluid.dissolvedHaliteSaltsSoluteFraction =
-                static_cast<float>(dissolvedHaliteSum * inverseFluid);
+            auto& poreFluid = accumulator.poreFluid;
+            poreFluid.dissolvedCarbonateSoluteFraction = static_cast<float>(dissolvedCarbonateSum * inverseFluid);
+            poreFluid.dissolvedSilicaAndIronSoluteFraction = static_cast<float>(dissolvedSilicaIronSum * inverseFluid);
+            poreFluid.dissolvedHaliteSaltsSoluteFraction = static_cast<float>(dissolvedHaliteSum * inverseFluid);
         }
         blended.horizons[unitIndex] = accumulator;
     }
     return blended;
+}
+
+} // namespace
+
+StratigraphicSubgridCell evaluateContinuousStratigraphicSubgridCell(
+    const simulation::planetColumns::PlanetColumns& columns,
+    const std::array<const ParentColumnNormalizationScaleTable*, 3U>& vertexScaleTables,
+    const std::array<std::uint32_t, 3U>& vertexCellIndices, const std::array<double, 3U>& barycentricWeights,
+    const glm::dvec3& worldUnitDirection, const glm::dvec3& continuousLagrangianDirection,
+    double referenceElevationMeters, double planetRadiusMeters, std::uint64_t worldSeed) noexcept {
+    return evaluateContinuousStratigraphicSubgridCellImpl(
+        columns, vertexScaleTables, nullptr, vertexCellIndices, barycentricWeights, worldUnitDirection,
+        continuousLagrangianDirection, referenceElevationMeters, planetRadiusMeters, worldSeed);
+}
+
+StratigraphicSubgridCell evaluateContinuousStratigraphicSubgridCellWithBases(
+    const simulation::planetColumns::PlanetColumns& columns,
+    const std::array<const ParentColumnNormalizationScaleTable*, 3U>& vertexScaleTables,
+    const std::array<const PreparedParentColumnDisaggregationBases*, 3U>& vertexPreparedBases,
+    const std::array<std::uint32_t, 3U>& vertexCellIndices, const std::array<double, 3U>& barycentricWeights,
+    const glm::dvec3& worldUnitDirection, const glm::dvec3& continuousLagrangianDirection,
+    double referenceElevationMeters, double planetRadiusMeters, std::uint64_t worldSeed) noexcept {
+    return evaluateContinuousStratigraphicSubgridCellImpl(
+        columns, vertexScaleTables, &vertexPreparedBases, vertexCellIndices, barycentricWeights, worldUnitDirection,
+        continuousLagrangianDirection, referenceElevationMeters, planetRadiusMeters, worldSeed);
 }
 
 } // namespace derivean::engine::stratigraphicSubgrid

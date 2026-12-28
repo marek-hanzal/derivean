@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "stratigraphic-subgrid/fn/DisaggregateColumnStratigraphyWeights.hpp"
 #include "stratigraphic-subgrid/schema/ParentColumnNormalizationScaleTable.hpp"
 #include "stratigraphic-subgrid/schema/StratigraphicSubgridCell.hpp"
 #include "stratigraphic-subgrid/schema/StratigraphicSubgridHorizonUnit.hpp"
@@ -10,6 +11,19 @@
 #include <vector>
 
 namespace derivean::engine::stratigraphicSubgrid {
+
+// Assembles one conservatively disaggregated horizon unit directly from pre-evaluated spatial weights and a
+// full-parent-column normalization table alpha_{c,u,C}, guaranteeing coarse + fine <= mafic + felsic.
+[[nodiscard]] StratigraphicSubgridHorizonUnit assembleParentColumnHorizonFromWeights(
+    const ParentColumnNormalizationScaleTable& scaleTable, std::uint32_t unitIndex,
+    const DisaggregationSpatialWeights& evaluatedWeights, bool* outSubpartitionViolation = nullptr) noexcept;
+
+// Evaluates one conservatively disaggregated horizon unit using a precomputed per-(column, horizon) basis (0-ULP
+// identical to evaluateParentColumnHorizonAtPoint).
+[[nodiscard]] StratigraphicSubgridHorizonUnit evaluateParentColumnHorizonAtPointWithBasis(
+    const ParentColumnNormalizationScaleTable& scaleTable, std::uint32_t unitIndex,
+    const PreparedHorizonDisaggregationBasis& basis, const glm::dvec3& lagrangianSubcellDirection,
+    double localElevationOffsetMeters, bool* outSubpartitionViolation = nullptr) noexcept;
 
 // Evaluates one conservatively disaggregated horizon unit at lagrangianSubcellDirection using a precomputed
 // full-parent-column normalization table alpha_{c,u,C}, guaranteeing coarse + fine <= mafic + felsic.

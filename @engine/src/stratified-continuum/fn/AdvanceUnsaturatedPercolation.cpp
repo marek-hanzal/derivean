@@ -6,23 +6,24 @@
 #include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
 #include "stratified-continuum/fn/PreparePercolationHydraulics.hpp"
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
+#include "stratified-continuum/schema/StratifiedContinuumStepWorkspace.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <vector>
+#include <span>
 
 namespace derivean::engine::stratifiedContinuum {
 
 namespace {
 
-void reducePhaseTransfers(const std::vector<StratifiedInternalPhaseTransfers>& columnTransfers,
+void reducePhaseTransfers(std::span<const StratifiedInternalPhaseTransfers> chunkTransfers,
                           StratifiedInternalPhaseTransfers& phaseTransfersInOut) noexcept {
     world::CompensatedSum solidifiedFluidSum{};
     std::array<world::CompensatedSum, maximumReactiveSoluteSpeciesCount> solidifiedSoluteSums{};
-    for (const StratifiedInternalPhaseTransfers& transfer : columnTransfers) {
+    for (const StratifiedInternalPhaseTransfers& transfer : chunkTransfers) {
         world::accumulate(solidifiedFluidSum, transfer.solidifiedCarrierFluidMassKilograms);
         for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
             world::accumulate(solidifiedSoluteSums[speciesIndex], transfer.solidifiedSoluteMassKilograms[speciesIndex]);
@@ -35,6 +36,35 @@ void reducePhaseTransfers(const std::vector<StratifiedInternalPhaseTransfers>& c
     }
 }
 
+template <typename SpanProcessor>
+void runChunkedPercolationSweep(const StratifiedMatterVolume& volume, std::size_t columnCount,
+                                core::WorkQueue* workQueue, detail::StratifiedContinuumStepWorkspace& workspace,
+                                StratifiedVolumeBoundaryFluxes& boundaryFluxesInOut,
+                                StratifiedInternalPhaseTransfers& internalPhaseTransfersInOut,
+                                SpanProcessor&& processSpan) {
+    const std::size_t chunkCount = detail::computeFluxReductionChunkCount(columnCount);
+    workspace.chunkBoundaryFluxes.assign(chunkCount, StratifiedVolumeBoundaryFluxes{});
+    workspace.chunkPhaseTransfers.assign(chunkCount, StratifiedInternalPhaseTransfers{});
+
+    detail::runDeterministicIndexBatch(chunkCount, workQueue, [&](std::size_t chunkIndex) {
+        const std::size_t beginColumn = chunkIndex * detail::deterministicFluxReductionChunkColumns;
+        const std::size_t endColumn =
+            std::min(columnCount, beginColumn + detail::deterministicFluxReductionChunkColumns);
+        StratifiedVolumeBoundaryFluxes chunkFlux{};
+        StratifiedInternalPhaseTransfers chunkTransfers{};
+        for (std::size_t columnIndex = beginColumn; columnIndex < endColumn; ++columnIndex) {
+            for (std::size_t spanIndex = volume.columnSpanOffsets[columnIndex];
+                 spanIndex < volume.columnSpanOffsets[columnIndex + 1U]; ++spanIndex) {
+                processSpan(columnIndex, spanIndex, chunkFlux, chunkTransfers);
+            }
+        }
+        workspace.chunkBoundaryFluxes[chunkIndex] = chunkFlux;
+        workspace.chunkPhaseTransfers[chunkIndex] = chunkTransfers;
+    });
+    detail::reduceColumnBoundaryFluxes(workspace.chunkBoundaryFluxes, boundaryFluxesInOut);
+    reducePhaseTransfers(workspace.chunkPhaseTransfers, internalPhaseTransfersInOut);
+}
+
 void runSolidificationOnlySubstep(StratifiedMatterVolume& volume, const StratifiedContinuumMaterialCatalog& catalog,
                                   const StratifiedEvolutionParameters& parameters, double substepDeltaSeconds,
                                   StratifiedVolumeBoundaryFluxes& boundaryFluxesInOut,
@@ -42,19 +72,15 @@ void runSolidificationOnlySubstep(StratifiedMatterVolume& volume, const Stratifi
     const std::size_t columnCount =
         static_cast<std::size_t>(volume.columnCountEast) * static_cast<std::size_t>(volume.columnCountNorth);
     const double cellAreaSquareMeters = volume.columnSpacingMeters * volume.columnSpacingMeters;
-    std::vector<StratifiedVolumeBoundaryFluxes> columnFluxes(columnCount);
-    std::vector<StratifiedInternalPhaseTransfers> columnTransfers(columnCount);
-    detail::runDeterministicIndexBatch(columnCount, parameters.workQueue, [&](std::size_t columnIndex) {
-        for (std::size_t spanIndex = volume.columnSpanOffsets[columnIndex];
-             spanIndex < volume.columnSpanOffsets[columnIndex + 1U]; ++spanIndex) {
+    auto& workspace = detail::acquireStratifiedContinuumStepWorkspace();
+    runChunkedPercolationSweep(
+        volume, columnCount, parameters.workQueue, workspace, boundaryFluxesInOut, internalPhaseTransfersInOut,
+        [&](std::size_t, std::size_t spanIndex, StratifiedVolumeBoundaryFluxes& chunkFlux,
+            StratifiedInternalPhaseTransfers& chunkTransfers) {
             detail::applyPoreFluidThermalSolidification(volume.spans[spanIndex], catalog, substepDeltaSeconds,
-                                                        cellAreaSquareMeters, columnTransfers[columnIndex],
-                                                        columnFluxes[columnIndex]);
+                                                        cellAreaSquareMeters, chunkTransfers, chunkFlux);
             synchronizeSpanDerivedState(volume.spans[spanIndex], catalog);
-        }
-    });
-    detail::reduceColumnBoundaryFluxes(columnFluxes, boundaryFluxesInOut);
-    reducePhaseTransfers(columnTransfers, internalPhaseTransfersInOut);
+        });
 }
 
 } // namespace
@@ -94,32 +120,26 @@ void advanceUnsaturatedPercolationSubstep(StratifiedMatterVolume& volume,
         return;
     }
 
-    std::vector<detail::PreparedSpanHydraulics> hydraulics(spanCount);
+    auto& workspace = detail::acquireStratifiedContinuumStepWorkspace();
+    workspace.hydraulics.assign(spanCount, detail::PreparedSpanHydraulics{});
     detail::runDeterministicIndexBatch(columnCount, parameters.workQueue, [&](std::size_t columnIndex) {
-        detail::prepareColumnPercolationHydraulics(columnIndex, volume, catalog, parameters, hydraulics);
+        detail::prepareColumnPercolationHydraulics(columnIndex, volume, catalog, parameters, workspace.hydraulics);
     });
 
-    std::vector<std::uint32_t> acceptedCarrierRowForSpan;
-    std::vector<double> donorScaleFactors;
-    std::vector<double> receiverScaleFactors;
-    detail::selectAcceptedCarrierRowsAndTransferScales(volume, hydraulics, catalog, parameters, substepDeltaSeconds,
-                                                       acceptedCarrierRowForSpan, donorScaleFactors,
-                                                       receiverScaleFactors);
+    detail::selectAcceptedCarrierRowsAndTransferScales(volume, workspace.hydraulics, catalog, parameters,
+                                                       substepDeltaSeconds, workspace.acceptedCarrierRowForSpan,
+                                                       workspace.donorScaleFactors, workspace.receiverScaleFactors);
 
-    std::vector<StratifiedColumnSpan> nextSpans = volume.spans;
-    std::vector<StratifiedVolumeBoundaryFluxes> columnFluxes(columnCount);
-    std::vector<StratifiedInternalPhaseTransfers> columnTransfers(columnCount);
+    workspace.nextSpans.assign(volume.spans.begin(), volume.spans.end());
     const double cellAreaSquareMeters = volume.columnSpacingMeters * volume.columnSpacingMeters;
 
-    detail::runDeterministicIndexBatch(columnCount, parameters.workQueue, [&](std::size_t columnIndex) {
-        StratifiedVolumeBoundaryFluxes localFlux{};
-        StratifiedInternalPhaseTransfers localTransfers{};
-
-        for (std::size_t spanIndex = volume.columnSpanOffsets[columnIndex];
-             spanIndex < volume.columnSpanOffsets[columnIndex + 1U]; ++spanIndex) {
+    runChunkedPercolationSweep(
+        volume, columnCount, parameters.workQueue, workspace, boundaryFluxesInOut, internalPhaseTransfersInOut,
+        [&](std::size_t columnIndex, std::size_t spanIndex, StratifiedVolumeBoundaryFluxes& chunkFlux,
+            StratifiedInternalPhaseTransfers& chunkTransfers) {
             const StratifiedColumnSpan& oldSpan = volume.spans[spanIndex];
-            StratifiedColumnSpan& updatedSpan = nextSpans[spanIndex];
-            const detail::PreparedSpanHydraulics& state = hydraulics[spanIndex];
+            StratifiedColumnSpan& updatedSpan = workspace.nextSpans[spanIndex];
+            const detail::PreparedSpanHydraulics& state = workspace.hydraulics[spanIndex];
             double deltaFluidMass = 0.0;
             std::array<double, maximumReactiveSoluteSpeciesCount> deltaSoluteMass{};
 
@@ -129,32 +149,27 @@ void advanceUnsaturatedPercolationSubstep(StratifiedMatterVolume& volume,
             double rawEvaporation = 0.0;
             detail::computeSpanRawBoundaryRates(spanIndex, volume, state, catalog, parameters, substepDeltaSeconds,
                                                 rawRechargeVolume, rawRechargeMass, rawSeepage, rawEvaporation);
-
             const bool acceptRecharge =
-                (parameters.topSurfaceRechargeCarrierFluidRowIndex == acceptedCarrierRowForSpan[spanIndex]);
+                parameters.topSurfaceRechargeCarrierFluidRowIndex == workspace.acceptedCarrierRowForSpan[spanIndex];
             const double acceptedRechargeMass =
-                acceptRecharge ? (rawRechargeMass * receiverScaleFactors[spanIndex]) : 0.0;
+                acceptRecharge ? (rawRechargeMass * workspace.receiverScaleFactors[spanIndex]) : 0.0;
             const double acceptedRechargeVolume =
-                acceptRecharge ? (rawRechargeVolume * receiverScaleFactors[spanIndex]) : 0.0;
-            const double acceptedSeepage = rawSeepage * donorScaleFactors[spanIndex];
-            const double acceptedEvaporation = rawEvaporation * donorScaleFactors[spanIndex];
-
+                acceptRecharge ? (rawRechargeVolume * workspace.receiverScaleFactors[spanIndex]) : 0.0;
+            const double acceptedSeepage = rawSeepage * workspace.donorScaleFactors[spanIndex];
+            const double acceptedEvaporation = rawEvaporation * workspace.donorScaleFactors[spanIndex];
             if (acceptedRechargeMass > 0.0) {
                 deltaFluidMass += acceptedRechargeMass;
-                localFlux.rechargeInflowCarrierFluidMassKilograms += acceptedRechargeMass * cellAreaSquareMeters;
+                chunkFlux.rechargeInflowCarrierFluidMassKilograms += acceptedRechargeMass * cellAreaSquareMeters;
+                const auto& rechargeSolutes = parameters.topSurfaceRechargeSoluteConcentrationsKilogramsPerCubicMeter;
                 for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-                    const double soluteAdded =
-                        std::max(
-                            0.0,
-                            parameters.topSurfaceRechargeSoluteConcentrationsKilogramsPerCubicMeter[speciesIndex]) *
-                        acceptedRechargeVolume;
+                    const double soluteAdded = std::max(0.0, rechargeSolutes[speciesIndex]) * acceptedRechargeVolume;
                     deltaSoluteMass[speciesIndex] += soluteAdded;
-                    localFlux.rechargeInflowSoluteMassKilograms[speciesIndex] += soluteAdded * cellAreaSquareMeters;
+                    chunkFlux.rechargeInflowSoluteMassKilograms[speciesIndex] += soluteAdded * cellAreaSquareMeters;
                 }
             }
             if (acceptedSeepage > 0.0) {
                 deltaFluidMass -= acceptedSeepage;
-                localFlux.seepageOutflowCarrierFluidMassKilograms += acceptedSeepage * cellAreaSquareMeters;
+                chunkFlux.seepageOutflowCarrierFluidMassKilograms += acceptedSeepage * cellAreaSquareMeters;
                 const double seepageFraction =
                     state.availableFluidMassKilogramsPerSquareMeter > 0.0
                         ? std::clamp(acceptedSeepage / state.availableFluidMassKilogramsPerSquareMeter, 0.0, 1.0)
@@ -163,46 +178,40 @@ void advanceUnsaturatedPercolationSubstep(StratifiedMatterVolume& volume,
                     const double soluteOut =
                         oldSpan.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] * seepageFraction;
                     deltaSoluteMass[speciesIndex] -= soluteOut;
-                    localFlux.seepageOutflowSoluteMassKilograms[speciesIndex] += soluteOut * cellAreaSquareMeters;
+                    chunkFlux.seepageOutflowSoluteMassKilograms[speciesIndex] += soluteOut * cellAreaSquareMeters;
                 }
             }
             if (acceptedEvaporation > 0.0) {
                 deltaFluidMass -= acceptedEvaporation;
-                localFlux.evaporatedCarrierFluidMassKilograms += acceptedEvaporation * cellAreaSquareMeters;
+                chunkFlux.evaporatedCarrierFluidMassKilograms += acceptedEvaporation * cellAreaSquareMeters;
             }
-
             detail::visitCanonicalSpanContacts(
                 columnIndex, spanIndex, volume,
                 [&](std::size_t neighborSpanIndex, double centerDistanceMeters, double areaRatio, bool isVertical) {
-                    const detail::SymmetricContactTransfer contact = detail::evaluateSymmetricSpanContactTransfer(
+                    const auto contact = detail::evaluateSymmetricSpanContactTransfer(
                         spanIndex, neighborSpanIndex, centerDistanceMeters, areaRatio, isVertical, substepDeltaSeconds,
-                        volume.spans, hydraulics, catalog);
+                        volume.spans, workspace.hydraulics, catalog);
                     if (contact.rawFluidMassTransferKilogramsPerSquareMeter <= 0.0 ||
-                        contact.donorCarrierFluidRowIndex != acceptedCarrierRowForSpan[contact.receiverSpanIndex]) {
+                        contact.donorCarrierFluidRowIndex !=
+                            workspace.acceptedCarrierRowForSpan[contact.receiverSpanIndex]) {
                         return;
                     }
                     const double acceptedMass = contact.rawFluidMassTransferKilogramsPerSquareMeter *
-                                                std::min(donorScaleFactors[contact.donorSpanIndex],
-                                                         receiverScaleFactors[contact.receiverSpanIndex]);
+                                                std::min(workspace.donorScaleFactors[contact.donorSpanIndex],
+                                                         workspace.receiverScaleFactors[contact.receiverSpanIndex]);
                     if (acceptedMass <= 0.0) {
                         return;
                     }
-                    if (contact.donorSpanIndex == spanIndex) {
-                        deltaFluidMass -= acceptedMass;
-                        detail::accumulateSoluteAdvection(acceptedMass, state.availableFluidMassKilogramsPerSquareMeter,
-                                                          oldSpan.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter,
-                                                          deltaSoluteMass, -1.0);
-                    } else if (contact.receiverSpanIndex == spanIndex) {
-                        deltaFluidMass += acceptedMass;
-                        detail::accumulateSoluteAdvection(
-                            acceptedMass, hydraulics[contact.donorSpanIndex].availableFluidMassKilogramsPerSquareMeter,
-                            volume.spans[contact.donorSpanIndex].poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter,
-                            deltaSoluteMass, 1.0);
-                    }
+                    const bool isDonor = (contact.donorSpanIndex == spanIndex);
+                    deltaFluidMass += isDonor ? -acceptedMass : acceptedMass;
+                    const std::size_t sourceSpanIndex = isDonor ? spanIndex : contact.donorSpanIndex;
+                    detail::accumulateSoluteAdvection(
+                        acceptedMass, workspace.hydraulics[sourceSpanIndex].availableFluidMassKilogramsPerSquareMeter,
+                        volume.spans[sourceSpanIndex].poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter,
+                        deltaSoluteMass, isDonor ? -1.0 : 1.0);
                 });
-
             if (state.isEffectivelyDry && deltaFluidMass > 0.0) {
-                updatedSpan.poreFluid.carrierFluidPropertyRowIndex = acceptedCarrierRowForSpan[spanIndex];
+                updatedSpan.carrierFluidPropertyRowIndex = workspace.acceptedCarrierRowForSpan[spanIndex];
             }
             updatedSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter =
                 std::max(0.0, oldSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter + deltaFluidMass);
@@ -211,26 +220,18 @@ void advanceUnsaturatedPercolationSubstep(StratifiedMatterVolume& volume,
                     std::max(0.0, oldSpan.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] +
                                       deltaSoluteMass[speciesIndex]);
             }
-
             if (parameters.enableFixedBasalFluidTable &&
                 state.midpointElevationMeters <= parameters.fixedBasalFluidTableElevationMeters) {
-                detail::applyFixedBasalFluidTableBoundary(updatedSpan, state, catalog, cellAreaSquareMeters, localFlux);
+                detail::applyFixedBasalFluidTableBoundary(updatedSpan, state, catalog, cellAreaSquareMeters, chunkFlux);
             }
-
             if (parameters.enablePoreFluidSolidification) {
                 detail::applyPoreFluidThermalSolidification(updatedSpan, catalog, substepDeltaSeconds,
-                                                            cellAreaSquareMeters, localTransfers, localFlux);
+                                                            cellAreaSquareMeters, chunkTransfers, chunkFlux);
             }
             synchronizeSpanDerivedState(updatedSpan, catalog);
-        }
+        });
 
-        columnFluxes[columnIndex] = localFlux;
-        columnTransfers[columnIndex] = localTransfers;
-    });
-
-    volume.spans = std::move(nextSpans);
-    detail::reduceColumnBoundaryFluxes(columnFluxes, boundaryFluxesInOut);
-    reducePhaseTransfers(columnTransfers, internalPhaseTransfersInOut);
+    volume.spans.swap(workspace.nextSpans);
 }
 
 } // namespace derivean::engine::stratifiedContinuum

@@ -172,12 +172,12 @@ bool verifyMeltIntrusionSolidificationIsolationAndPerConstituentChecks() {
                                     (intrudedSpan.topElevationMeters - intrudedSpan.bottomElevationMeters) *
                                     meltDensity;
     if (!(intrusionReport.stepAccepted && intrusionReport.maximumRelativeMassError < 1.0e-12 &&
-          intrudedSpan.poreFluid.carrierFluidPropertyRowIndex == silicateMeltCarrierFluidRowIndex &&
+          intrudedSpan.carrierFluidPropertyRowIndex == silicateMeltCarrierFluidRowIndex &&
           intrusionReport.solidifiedCarrierFluidMassKilograms > 1.0 &&
           intrudedSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter <= maximumFluidMass + 1.0e-9)) {
         std::printf("stratifiedContinuum FAIL: P1-3 melt intrusion row=%u solidified=%.3f err=%.3e\n",
-                    intrudedSpan.poreFluid.carrierFluidPropertyRowIndex,
-                    intrusionReport.solidifiedCarrierFluidMassKilograms, intrusionReport.maximumRelativeMassError);
+                    intrudedSpan.carrierFluidPropertyRowIndex, intrusionReport.solidifiedCarrierFluidMassKilograms,
+                    intrusionReport.maximumRelativeMassError);
         return false;
     }
 

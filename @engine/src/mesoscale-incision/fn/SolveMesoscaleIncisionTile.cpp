@@ -1,13 +1,14 @@
 #include "mesoscale-incision/fn/SolveMesoscaleIncisionTile.hpp"
 
-#include "brittle-discontinuity/fn/EvaluateBrittleDiscontinuityField.hpp"
 #include "brittle-discontinuity/fn/ShellLatticePrimitives.hpp"
 #include "mesoscale-incision/fn/BuildPorousPermeabilityField.hpp"
+#include "mesoscale-incision/fn/InternalMesoscaleStructuralHoist.hpp"
 #include "mesoscale-incision/fn/InternalSubsurfaceFluidHelpers.hpp"
 #include "mesoscale-incision/fn/MesoscaleDrainageRouting.hpp"
 #include "mesoscale-incision/fn/MesoscaleStratifiedEvolutionStep.hpp"
 #include "mesoscale-incision/fn/SolveSubsurfaceFluidTable.hpp"
 #include "mesoscale-incision/schema/MesoscaleRoutingGraph.hpp"
+#include "mesoscale-incision/schema/MesoscaleTileSolverWorkspace.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -18,36 +19,6 @@
 namespace derivean::engine::mesoscaleIncision {
 
 namespace {
-
-void evaluateStructuralFieldRow(std::uint32_t rowIndex, DifferentialIncisionTile& tile,
-                                const MesoscaleIncisionParameters& parameters) noexcept {
-    const std::uint32_t gridSide = tile.gridSide;
-    const std::uint32_t rowBaseIndex = rowIndex * gridSide;
-    const bool hasPerNodeRegimeInputs = tile.nodeRegimeInputs.size() == static_cast<std::size_t>(gridSide) * gridSide;
-    for (std::uint32_t columnIndex = 0U; columnIndex < gridSide; ++columnIndex) {
-        const std::uint32_t nodeIndex = rowBaseIndex + columnIndex;
-        brittleDiscontinuity::TectonicStrainRegimeInput queryInput =
-            hasPerNodeRegimeInputs ? tile.nodeRegimeInputs[nodeIndex] : tile.baseRegimeInput;
-        if (!hasPerNodeRegimeInputs) {
-            queryInput.crustMaterialOriginDirection =
-                computeTileNodeOriginDirection(tile, rowIndex, columnIndex, parameters.planetRadiusMeters);
-            queryInput.referenceDatumElevationMeters = tile.referenceDatumElevationMeters;
-        }
-        queryInput.elevationMeters = tile.surfaceElevationMeters[nodeIndex];
-        queryInput.planetRadiusMeters = parameters.planetRadiusMeters;
-        queryInput.worldSeed = parameters.worldSeed;
-
-        if (!parameters.explicitDiscontinuityPlanes.empty()) {
-            tile.structuralEvaluations[nodeIndex] = brittleDiscontinuity::evaluateBrittleDiscontinuityFieldWithPlanes(
-                queryInput, parameters.explicitDiscontinuityPlanes);
-        } else if (parameters.enableShellLatticeDiscontinuities) {
-            tile.structuralEvaluations[nodeIndex] = brittleDiscontinuity::evaluateBrittleDiscontinuityField(queryInput);
-        } else {
-            tile.structuralEvaluations[nodeIndex] =
-                brittleDiscontinuity::evaluateBrittleDiscontinuityFieldWithPlanes(queryInput, {});
-        }
-    }
-}
 
 [[nodiscard]] double computeTotalTileSolidVolumeCubicMeters(const DifferentialIncisionTile& tile) noexcept {
     const double cellAreaSquareMeters = tile.nodeSpacingMeters * tile.nodeSpacingMeters;
@@ -137,25 +108,29 @@ void solveMesoscaleIncisionTile(DifferentialIncisionTile& tile, const MesoscaleI
     tile.cumulativeUpliftVolumeCubicMeters = 0.0;
     tile.cumulativeBoundarySedimentExportCubicMeters = 0.0;
     tile.cumulativeBoundaryHillslopeExportCubicMeters = 0.0;
-    if (!parameters.enableSeepageSappingCoupling) {
-        tile.subsurfaceFluidTable = SubsurfaceFluidTable{};
-    }
+    // Clear prior subsurface fluid state at the start of every tile solve so reused tiles match fresh tiles
+    // bit-for-bit, while consecutive evolution steps inside a single solve warm-start hydraulicHeadMeters across steps.
+    tile.subsurfaceFluidTable = SubsurfaceFluidTable{};
+
+    auto& workspace = detail::acquireMesoscaleTileSolverWorkspace();
+    detail::prepareTileStructuralCachesAndFolds(tile, parameters, workspace);
 
     const auto evaluateStructuralGrid = [&]() {
         if (parameters.workQueue != nullptr && parameters.workQueue->threadCount() > 1U) {
             parameters.workQueue->runBatch(gridSide, [&](std::size_t rowIndex) {
-                evaluateStructuralFieldRow(static_cast<std::uint32_t>(rowIndex), tile, parameters);
+                detail::evaluateStructuralFieldRowWithWorkspace(static_cast<std::uint32_t>(rowIndex), tile, parameters,
+                                                                workspace);
             });
         } else {
             for (std::uint32_t rowIndex = 0U; rowIndex < gridSide; ++rowIndex) {
-                evaluateStructuralFieldRow(rowIndex, tile, parameters);
+                detail::evaluateStructuralFieldRowWithWorkspace(rowIndex, tile, parameters, workspace);
             }
         }
     };
 
     evaluateStructuralGrid();
 
-    MesoscaleRoutingGraph routingGraph{};
+    MesoscaleRoutingGraph& routingGraph = workspace.routingGraph;
     for (std::uint32_t stepIndex = 0U; stepIndex < parameters.evolutionStepCount; ++stepIndex) {
         if (parameters.enableSeepageSappingCoupling) {
             buildPorousPermeabilityField(tile, parameters);

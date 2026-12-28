@@ -142,7 +142,7 @@ inline void refreshSurfaceCollisionPatchBody(SurfaceCollisionPatchState& state, 
     }
 
     if (anyDirtyTile) {
-        thread_local simulation::crustalImpacts::RegionalImpactCraterSet patchRegionalCraters{};
+        auto& patchRegionalCraters = acquireThreadLocalRegionalImpactCraterSet();
         patchRegionalCraters.valid = false;
         SingleDelaunayTriangleRegion patchSingleTriangle{};
         if (relief != nullptr && relief->planetaryCells && hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {

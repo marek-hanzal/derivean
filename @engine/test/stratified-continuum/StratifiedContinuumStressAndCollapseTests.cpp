@@ -144,7 +144,8 @@ bool verifyAnalyticalCriticalSpanCollapse() {
         return report.stepAccepted &&
                (collapsedOut == 0U ||
                 (checkSpans.size() == 2U &&
-                 std::abs(checkSpans[1U].porosityFraction - defaultTalusPorosityFraction) < 1.0e-9 &&
+                 std::abs(static_cast<double>(checkSpans[1U].porosityFraction) - defaultTalusPorosityFraction) <
+                     1.0e-6 &&
                  checkSpans[1U].cementationFraction == 0.0 && checkSpans[1U].brittleDamageFraction == 1.0));
     };
 

@@ -117,16 +117,14 @@ struct HoistedColumnVerticalProjection {
     return projection;
 }
 
-// Fast scalar-only signed distance evaluator matching evaluatePreparedVolumetricLayers().signedDistanceMeters without
-// allocating or evaluating per-corner periodic trigonometry during the 19^3 Dual Contouring corner sweep.
-[[nodiscard]] inline double evaluatePreparedVolumetricSignedDistanceFast(
+// Pure macro scalar signed distance evaluator without stratified continuum tile blending so callers with hoisted
+// stratified column blends can combine macro and tile distances without repeating 19x sphere projections.
+[[nodiscard]] inline double evaluatePreparedVolumetricMacroSignedDistanceFast(
     const PreparedVolumetricColumn& prepared, const HoistedColumnVerticalProjection& projection,
     const HoistedElevationAngleBasis& level) noexcept {
     const double elevationOffsetMeters = level.elevationMeters - prepared.solidBedElevationMeters;
     if (prepared.sculptingWeight <= 1.0e-6) {
-        return blendSignedDistanceWithStratifiedTiles(
-            prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount, prepared.surfaceDirectionUnit,
-            level.elevationMeters, elevationOffsetMeters);
+        return elevationOffsetMeters;
     }
 
     const double baseDistance = elevationOffsetMeters * prepared.cosineSlope;
@@ -175,9 +173,18 @@ struct HoistedColumnVerticalProjection {
         }
     }
 
+    return signedDistance;
+}
+
+// Fast scalar-only signed distance evaluator matching evaluatePreparedVolumetricLayers().signedDistanceMeters without
+// allocating or evaluating per-corner periodic trigonometry during the 19^3 Dual Contouring corner sweep.
+[[nodiscard]] inline double evaluatePreparedVolumetricSignedDistanceFast(
+    const PreparedVolumetricColumn& prepared, const HoistedColumnVerticalProjection& projection,
+    const HoistedElevationAngleBasis& level) noexcept {
+    const double macroSignedDistance = evaluatePreparedVolumetricMacroSignedDistanceFast(prepared, projection, level);
     return blendSignedDistanceWithStratifiedTiles(prepared.stratifiedContinuumTiles,
                                                   prepared.stratifiedContinuumTileCount, prepared.surfaceDirectionUnit,
-                                                  level.elevationMeters, signedDistance);
+                                                  level.elevationMeters, macroSignedDistance);
 }
 
 } // namespace derivean::engine::surfaceVolumetricTerrain::detail

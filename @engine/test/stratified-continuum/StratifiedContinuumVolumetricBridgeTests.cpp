@@ -40,7 +40,7 @@ using namespace derivean::engine::test::volumetricFixtures;
         const auto& left = first.spans[index];
         const auto& right = second.spans[index];
         if (left.materialPropertyRowIndex != right.materialPropertyRowIndex ||
-            left.poreFluid.carrierFluidPropertyRowIndex != right.poreFluid.carrierFluidPropertyRowIndex ||
+            left.carrierFluidPropertyRowIndex != right.carrierFluidPropertyRowIndex ||
             std::bit_cast<std::uint64_t>(left.bottomElevationMeters) !=
                 std::bit_cast<std::uint64_t>(right.bottomElevationMeters) ||
             std::bit_cast<std::uint64_t>(left.topElevationMeters) !=
@@ -49,8 +49,8 @@ using namespace derivean::engine::test::volumetricFixtures;
                 std::bit_cast<std::uint64_t>(right.solidMassKilogramsPerSquareMeter) ||
             std::bit_cast<std::uint64_t>(left.poreFluid.carrierFluidMassKilogramsPerSquareMeter) !=
                 std::bit_cast<std::uint64_t>(right.poreFluid.carrierFluidMassKilogramsPerSquareMeter) ||
-            std::bit_cast<std::uint64_t>(left.poreFluid.wetDarkeningReflectanceFactor) !=
-                std::bit_cast<std::uint64_t>(right.poreFluid.wetDarkeningReflectanceFactor)) {
+            std::bit_cast<std::uint32_t>(left.poreFluid.wetDarkeningReflectanceFactor) !=
+                std::bit_cast<std::uint32_t>(right.poreFluid.wetDarkeningReflectanceFactor)) {
             return false;
         }
     }

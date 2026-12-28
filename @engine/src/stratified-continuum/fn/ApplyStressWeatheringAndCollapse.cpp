@@ -6,13 +6,13 @@
 #include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
 #include "stratified-continuum/fn/InternalWeatheringCollapseHelpers.hpp"
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
+#include "stratified-continuum/schema/StratifiedContinuumStepWorkspace.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
-#include <vector>
 
 namespace derivean::engine::stratifiedContinuum {
 
@@ -22,9 +22,9 @@ void processSingleColumnWeatheringAndCollapse(
     std::size_t columnIndex, const StratifiedMatterVolume& volume,
     std::span<const StratifiedSpanStressSummary> stressSummaries, const StratifiedContinuumMaterialCatalog& catalog,
     const StratifiedEvolutionParameters& parameters, double stepDeltaSeconds,
-    std::vector<StratifiedColumnSpan>& updatedColumnSpansOut,
+    StratifiedColumnSpanBucket& updatedColumnSpansOut,
     std::array<detail::DirectionalLateralTalusDrop, 4U>& emittedLateralDropsOut,
-    StratifiedVolumeBoundaryFluxes& localFluxOut, std::uint64_t& localCollapsedCountOut) {
+    StratifiedVolumeBoundaryFluxes& chunkFluxInOut, std::uint64_t& chunkCollapsedCountInOut, bool& chunkMutatedInOut) {
     const std::size_t beginOffset = volume.columnSpanOffsets[columnIndex];
     const std::size_t endOffset = volume.columnSpanOffsets[columnIndex + 1U];
     const double cellAreaSquareMeters = volume.columnSpacingMeters * volume.columnSpacingMeters;
@@ -53,6 +53,7 @@ void processSingleColumnWeatheringAndCollapse(
         if (separatedFromBelow) {
             cascadeCollapseActive = false;
             if (pendingFloorTalus.hasAnyMass()) {
+                chunkMutatedInOut = true;
                 detail::depositTalusAtInsertionIndex(pendingFloorTalus, updatedColumnSpansOut,
                                                      updatedColumnSpansOut.size(), volume.basalElevationMeters,
                                                      span.bottomElevationMeters, catalog, drainedSolidPerArea,
@@ -64,7 +65,8 @@ void processSingleColumnWeatheringAndCollapse(
         if (parameters.enableOverhangCollapse &&
             (!summary.isDirectlyGrounded && (summary.exceedsStructuralCapacity || cascadeCollapseActive))) {
             cascadeCollapseActive = true;
-            ++localCollapsedCountOut;
+            chunkMutatedInOut = true;
+            ++chunkCollapsedCountInOut;
             detail::accumulateDetachedMatter(pendingFloorTalus, span, span.solidMassKilogramsPerSquareMeter,
                                              span.poreFluid.carrierFluidMassKilogramsPerSquareMeter,
                                              span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter);
@@ -77,7 +79,8 @@ void processSingleColumnWeatheringAndCollapse(
             const double thicknessMeters =
                 std::max(span.topElevationMeters - span.bottomElevationMeters, minimumSpanThicknessMeters);
             const double recessionRate = computeBruthansRecessionRateMetersPerSecond(
-                solidRow, span.cementationFraction, span.poreFluid.saturationFraction, span.brittleDamageFraction,
+                solidRow, static_cast<double>(span.cementationFraction),
+                static_cast<double>(span.poreFluid.saturationFraction), static_cast<double>(span.brittleDamageFraction),
                 summary.compressiveStressMegapascals);
             const double recessionMeters = recessionRate * stepDeltaSeconds;
 
@@ -95,6 +98,7 @@ void processSingleColumnWeatheringAndCollapse(
             }
 
             if (removedFraction > 0.0) {
+                chunkMutatedInOut = true;
                 const double removedSolid = span.solidMassKilogramsPerSquareMeter * removedFraction;
                 const double removedFluid = span.poreFluid.carrierFluidMassKilogramsPerSquareMeter * removedFraction;
                 std::array<double, maximumReactiveSoluteSpeciesCount> talusSolutes{};
@@ -126,7 +130,8 @@ void processSingleColumnWeatheringAndCollapse(
         const double remainingThickness = span.topElevationMeters - span.bottomElevationMeters;
         if (remainingThickness <= minimumSpanThicknessMeters ||
             span.solidMassKilogramsPerSquareMeter <= minimumSolidMassKilogramsPerSquareMeter ||
-            span.porosityFraction > solidRow.percolationCollapsePorosityThreshold) {
+            static_cast<double>(span.porosityFraction) > solidRow.percolationCollapsePorosityThreshold) {
+            chunkMutatedInOut = true;
             detail::accumulateDetachedMatter(pendingFloorTalus, span, span.solidMassKilogramsPerSquareMeter,
                                              span.poreFluid.carrierFluidMassKilogramsPerSquareMeter,
                                              span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter);
@@ -135,6 +140,7 @@ void processSingleColumnWeatheringAndCollapse(
 
         // Flush detached soffit/unsupported talus onto the underlying floor BEFORE pushing the surviving roof span.
         if (pendingFloorTalus.hasAnyMass()) {
+            chunkMutatedInOut = true;
             const std::size_t countBefore = updatedColumnSpansOut.size();
             const std::size_t insertIndex = activeAirGapInsertionIndex;
             const double ceilingCap = (insertIndex < updatedColumnSpansOut.size())
@@ -152,19 +158,20 @@ void processSingleColumnWeatheringAndCollapse(
     }
 
     if (pendingFloorTalus.hasAnyMass()) {
+        chunkMutatedInOut = true;
         detail::depositTalusAtInsertionIndex(pendingFloorTalus, updatedColumnSpansOut, updatedColumnSpansOut.size(),
                                              volume.basalElevationMeters, std::numeric_limits<double>::infinity(),
                                              catalog, drainedSolidPerArea, drainedFluidPerArea, drainedSolutePerArea);
     }
 
-    localFluxOut.weatheredExportSolidMassKilograms =
+    chunkFluxInOut.weatheredExportSolidMassKilograms +=
         (exportedSolidPerArea + drainedSolidPerArea) * cellAreaSquareMeters;
-    localFluxOut.weatheredExportCarrierFluidMassKilograms = exportedFluidPerArea * cellAreaSquareMeters;
-    localFluxOut.seepageOutflowCarrierFluidMassKilograms = drainedFluidPerArea * cellAreaSquareMeters;
+    chunkFluxInOut.weatheredExportCarrierFluidMassKilograms += exportedFluidPerArea * cellAreaSquareMeters;
+    chunkFluxInOut.seepageOutflowCarrierFluidMassKilograms += drainedFluidPerArea * cellAreaSquareMeters;
     for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-        localFluxOut.weatheredExportSoluteMassKilograms[speciesIndex] =
+        chunkFluxInOut.weatheredExportSoluteMassKilograms[speciesIndex] +=
             exportedSolutePerArea[speciesIndex] * cellAreaSquareMeters;
-        localFluxOut.seepageOutflowSoluteMassKilograms[speciesIndex] =
+        chunkFluxInOut.seepageOutflowSoluteMassKilograms[speciesIndex] +=
             drainedSolutePerArea[speciesIndex] * cellAreaSquareMeters;
     }
 }
@@ -177,30 +184,62 @@ void applyStressControlledWeatheringAndCollapse(StratifiedMatterVolume& volume,
                                                 const StratifiedEvolutionParameters& parameters,
                                                 double stepDeltaSeconds,
                                                 StratifiedVolumeBoundaryFluxes& boundaryFluxesInOut,
-                                                std::uint64_t& collapsedSpanCountInOut) {
+                                                std::uint64_t& collapsedSpanCountInOut, bool* anySpanMutatedOut) {
     const std::size_t columnCount =
         static_cast<std::size_t>(volume.columnCountEast) * static_cast<std::size_t>(volume.columnCountNorth);
     if (columnCount == 0U || volume.spans.empty() || stressSummaries.size() != volume.spans.size()) {
+        if (anySpanMutatedOut != nullptr) {
+            *anySpanMutatedOut = false;
+        }
         return;
     }
 
-    std::vector<std::vector<StratifiedColumnSpan>> perColumnSpans(columnCount);
-    std::vector<std::array<detail::DirectionalLateralTalusDrop, 4U>> emittedLateralDrops(columnCount);
-    std::vector<StratifiedVolumeBoundaryFluxes> columnFluxes(columnCount);
-    std::vector<std::uint64_t> columnCollapsedCounts(columnCount, 0U);
+    auto& workspace = detail::acquireStratifiedContinuumStepWorkspace();
+    const std::size_t chunkCount = detail::computeFluxReductionChunkCount(columnCount);
+    workspace.chunkedSpansArena.resetForColumns(columnCount);
+    workspace.emittedLateralDrops.assign(columnCount, std::array<detail::DirectionalLateralTalusDrop, 4U>{});
+    workspace.chunkBoundaryFluxes.assign(chunkCount, StratifiedVolumeBoundaryFluxes{});
+    workspace.chunkEventCounts.assign(chunkCount, 0U);
+    workspace.chunkMutatedFlags.assign(chunkCount, 0U);
 
-    detail::runDeterministicIndexBatch(columnCount, parameters.workQueue, [&](std::size_t columnIndex) {
-        processSingleColumnWeatheringAndCollapse(
-            columnIndex, volume, stressSummaries, catalog, parameters, stepDeltaSeconds, perColumnSpans[columnIndex],
-            emittedLateralDrops[columnIndex], columnFluxes[columnIndex], columnCollapsedCounts[columnIndex]);
+    detail::runDeterministicIndexBatch(chunkCount, parameters.workQueue, [&](std::size_t chunkIndex) {
+        const std::size_t beginColumn = chunkIndex * detail::deterministicFluxReductionChunkColumns;
+        const std::size_t endColumn =
+            std::min(columnCount, beginColumn + detail::deterministicFluxReductionChunkColumns);
+        StratifiedVolumeBoundaryFluxes chunkFlux{};
+        std::uint64_t chunkCollapsed = 0U;
+        bool chunkMutated = false;
+        StratifiedColumnSpanBucket columnBucket{};
+        for (std::size_t columnIndex = beginColumn; columnIndex < endColumn; ++columnIndex) {
+            processSingleColumnWeatheringAndCollapse(
+                columnIndex, volume, stressSummaries, catalog, parameters, stepDeltaSeconds, columnBucket,
+                workspace.emittedLateralDrops[columnIndex], chunkFlux, chunkCollapsed, chunkMutated);
+            workspace.chunkedSpansArena.appendColumnElements(chunkIndex, columnIndex, columnBucket.asSpan());
+        }
+        workspace.chunkBoundaryFluxes[chunkIndex] = chunkFlux;
+        workspace.chunkEventCounts[chunkIndex] = chunkCollapsed;
+        workspace.chunkMutatedFlags[chunkIndex] = chunkMutated ? 1U : 0U;
     });
 
-    detail::gatherAndCanonicalizeLateralTalus(volume, catalog, parameters.workQueue, emittedLateralDrops,
-                                              perColumnSpans, columnFluxes);
-    detail::packCanonicalColumnSpansIntoVolume(perColumnSpans, volume);
-    detail::reduceColumnBoundaryFluxes(columnFluxes, boundaryFluxesInOut);
-    for (const std::uint64_t columnCollapsed : columnCollapsedCounts) {
-        collapsedSpanCountInOut += columnCollapsed;
+    detail::gatherAndCanonicalizeLateralTalus(volume, catalog, parameters.workQueue, workspace.emittedLateralDrops,
+                                              workspace.chunkedSpansArena, workspace.secondaryChunkedSpansArena,
+                                              workspace.chunkBoundaryFluxes, workspace.chunkMutatedFlags);
+    bool anySpanMutated = false;
+    for (const std::uint8_t mutatedFlag : workspace.chunkMutatedFlags) {
+        if (mutatedFlag != 0U) {
+            anySpanMutated = true;
+            break;
+        }
+    }
+    if (anySpanMutated) {
+        detail::packChunkedColumnSpansIntoVolume(workspace.secondaryChunkedSpansArena, volume);
+    }
+    detail::reduceColumnBoundaryFluxes(workspace.chunkBoundaryFluxes, boundaryFluxesInOut);
+    for (const std::uint64_t chunkCollapsed : workspace.chunkEventCounts) {
+        collapsedSpanCountInOut += chunkCollapsed;
+    }
+    if (anySpanMutatedOut != nullptr) {
+        *anySpanMutatedOut = anySpanMutated;
     }
 }
 

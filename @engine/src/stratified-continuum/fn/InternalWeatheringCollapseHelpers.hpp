@@ -50,17 +50,18 @@ inline void accumulateDetachedMatter(
     if (solidMassRemoved <= 0.0 && fluidMassRemoved <= 0.0) {
         return;
     }
-    const double sourceDensity = std::max(sourceSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter, 1.0);
+    const double sourceDensity =
+        std::max(static_cast<double>(sourceSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter), 1.0);
     if (solidMassRemoved > deposit.solidMassPerAreaKilogramsPerSquareMeter) {
         deposit.materialPropertyRowIndex = sourceSpan.materialPropertyRowIndex;
     }
     if (fluidMassRemoved > deposit.carrierFluidMassPerAreaKilogramsPerSquareMeter) {
-        deposit.carrierFluidPropertyRowIndex = sourceSpan.poreFluid.carrierFluidPropertyRowIndex;
+        deposit.carrierFluidPropertyRowIndex = sourceSpan.carrierFluidPropertyRowIndex;
     }
     deposit.solidMassPerAreaKilogramsPerSquareMeter += solidMassRemoved;
     deposit.solidVolumeDepthMeters += solidMassRemoved / sourceDensity;
     deposit.carrierFluidMassPerAreaKilogramsPerSquareMeter += fluidMassRemoved;
-    deposit.weightedTemperatureSum += solidMassRemoved * sourceSpan.temperatureKelvin;
+    deposit.weightedTemperatureSum += solidMassRemoved * static_cast<double>(sourceSpan.temperatureKelvin);
     for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
         deposit.soluteMassPerAreaKilogramsPerSquareMeter[speciesIndex] += soluteMassRemoved[speciesIndex];
     }
@@ -88,7 +89,8 @@ inline void absorbDepositIntoExistingSpan(
     std::array<double, maximumReactiveSoluteSpeciesCount>& drainedSolutePerAreaInOut) noexcept {
     const double existingSolidMass = targetSpan.solidMassKilogramsPerSquareMeter;
     const double existingSolidVolume =
-        existingSolidMass / std::max(targetSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter, 1.0);
+        existingSolidMass /
+        std::max(static_cast<double>(targetSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter), 1.0);
     const double maximumTopMeters = allowVerticalGrowth
                                         ? (std::isfinite(ceilingCapElevationMeters)
                                                ? std::max(targetSpan.topElevationMeters, ceilingCapElevationMeters)
@@ -118,12 +120,13 @@ inline void absorbDepositIntoExistingSpan(
     targetSpan.solidMassKilogramsPerSquareMeter += acceptedSolidMass;
     if (combinedSolidVolume > 1.0e-12) {
         targetSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter =
-            targetSpan.solidMassKilogramsPerSquareMeter / combinedSolidVolume;
+            static_cast<float>(targetSpan.solidMassKilogramsPerSquareMeter / combinedSolidVolume);
     }
     if (targetSpan.solidMassKilogramsPerSquareMeter > 0.0) {
         targetSpan.temperatureKelvin =
-            (existingSolidMass * targetSpan.temperatureKelvin + deposit.weightedTemperatureSum * acceptedFraction) /
-            targetSpan.solidMassKilogramsPerSquareMeter;
+            static_cast<float>((existingSolidMass * static_cast<double>(targetSpan.temperatureKelvin) +
+                                deposit.weightedTemperatureSum * acceptedFraction) /
+                               targetSpan.solidMassKilogramsPerSquareMeter);
     }
     if (allowVerticalGrowth) {
         const double idealThicknessMeters =
@@ -149,8 +152,9 @@ inline void absorbDepositIntoExistingSpan(
 
 // Inserts detached talus strictly onto the floor at insertionIndex, merging into an existing unconsolidated floor
 // talus span when present and remaining strictly below ceilingCapElevationMeters.
+template <typename ColumnSpanBuffer>
 inline void depositTalusAtInsertionIndex(
-    DetachedTalusDeposit& deposit, std::vector<StratifiedColumnSpan>& columnSpans, std::size_t insertionIndex,
+    DetachedTalusDeposit& deposit, ColumnSpanBuffer& columnSpans, std::size_t insertionIndex,
     double basalElevationMeters, double ceilingCapElevationMeters, const StratifiedContinuumMaterialCatalog& catalog,
     double& drainedSolidPerAreaInOut, double& drainedFluidPerAreaInOut,
     std::array<double, maximumReactiveSoluteSpeciesCount>& drainedSolutePerAreaInOut) {
@@ -214,15 +218,16 @@ inline void depositTalusAtInsertionIndex(
     talusSpan.bottomElevationMeters = floorElevationMeters;
     talusSpan.topElevationMeters = floorElevationMeters + placedThicknessMeters;
     talusSpan.materialPropertyRowIndex = deposit.materialPropertyRowIndex;
+    talusSpan.carrierFluidPropertyRowIndex = deposit.carrierFluidPropertyRowIndex;
     talusSpan.solidMassKilogramsPerSquareMeter = acceptedSolidMass;
     talusSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter =
-        deposit.solidVolumeDepthMeters > 1.0e-12
-            ? (deposit.solidMassPerAreaKilogramsPerSquareMeter / deposit.solidVolumeDepthMeters)
-            : depositSolidRow.solidGrainDensityKilogramsPerCubicMeter;
-    talusSpan.cementationFraction = 0.0;
-    talusSpan.brittleDamageFraction = 1.0;
-    talusSpan.temperatureKelvin = deposit.weightedTemperatureSum / deposit.solidMassPerAreaKilogramsPerSquareMeter;
-    talusSpan.poreFluid.carrierFluidPropertyRowIndex = deposit.carrierFluidPropertyRowIndex;
+        static_cast<float>(deposit.solidVolumeDepthMeters > 1.0e-12
+                               ? (deposit.solidMassPerAreaKilogramsPerSquareMeter / deposit.solidVolumeDepthMeters)
+                               : depositSolidRow.solidGrainDensityKilogramsPerCubicMeter);
+    talusSpan.cementationFraction = 0.0f;
+    talusSpan.brittleDamageFraction = 1.0f;
+    talusSpan.temperatureKelvin =
+        static_cast<float>(deposit.weightedTemperatureSum / deposit.solidMassPerAreaKilogramsPerSquareMeter);
     talusSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter =
         deposit.carrierFluidMassPerAreaKilogramsPerSquareMeter * acceptedFraction;
     for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {

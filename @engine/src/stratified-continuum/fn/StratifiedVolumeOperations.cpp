@@ -10,6 +10,35 @@
 
 namespace derivean::engine::stratifiedContinuum {
 
+namespace {
+
+template <typename ColumnContainer>
+[[nodiscard]] StratifiedMatterVolume buildStratifiedVolumeFromContainer(
+    std::uint32_t columnCountEast, std::uint32_t columnCountNorth, double columnSpacingMeters, double originEastMeters,
+    double originNorthMeters, double basalElevationMeters, ColumnContainer& perColumnSpans,
+    const StratifiedContinuumMaterialCatalog& catalog, core::WorkQueue* workQueue) {
+    const std::size_t columnCount =
+        static_cast<std::size_t>(columnCountEast) * static_cast<std::size_t>(columnCountNorth);
+    detail::runDeterministicIndexBatch(columnCount, workQueue, [&](std::size_t columnIndex) {
+        double drainedSolid = 0.0;
+        double drainedFluid = 0.0;
+        std::array<double, maximumReactiveSoluteSpeciesCount> drainedSolute{};
+        canonicalizeColumnSpans(perColumnSpans[columnIndex], catalog, drainedSolid, drainedFluid, drainedSolute);
+    });
+
+    StratifiedMatterVolume volume{};
+    volume.columnCountEast = columnCountEast;
+    volume.columnCountNorth = columnCountNorth;
+    volume.columnSpacingMeters = std::max(columnSpacingMeters, 1.0e-3);
+    volume.originEastMeters = originEastMeters;
+    volume.originNorthMeters = originNorthMeters;
+    volume.basalElevationMeters = basalElevationMeters;
+    detail::packCanonicalColumnSpansIntoVolume(perColumnSpans, volume);
+    return volume;
+}
+
+} // namespace
+
 StratifiedColumnSpan makeStratifiedColumnSpan(
     double bottomElevationMeters, double topElevationMeters, std::uint32_t materialPropertyRowIndex,
     double initialPorosityFraction, double initialCementationFraction, double initialBrittleDamageFraction,
@@ -27,15 +56,16 @@ StratifiedColumnSpan makeStratifiedColumnSpan(
     span.bottomElevationMeters = bottomElevationMeters;
     span.topElevationMeters = bottomElevationMeters + thicknessMeters;
     span.materialPropertyRowIndex = materialPropertyRowIndex;
-    span.effectiveSolidGrainDensityKilogramsPerCubicMeter = solidRow.solidGrainDensityKilogramsPerCubicMeter;
+    span.carrierFluidPropertyRowIndex = carrierFluidPropertyRowIndex;
+    span.effectiveSolidGrainDensityKilogramsPerCubicMeter =
+        static_cast<float>(solidRow.solidGrainDensityKilogramsPerCubicMeter);
     span.solidMassKilogramsPerSquareMeter =
         solidRow.solidGrainDensityKilogramsPerCubicMeter * (1.0 - clampedPorosity) * thicknessMeters;
-    span.porosityFraction = clampedPorosity;
-    span.cementationFraction = std::clamp(initialCementationFraction, 0.0, 1.0);
-    span.brittleDamageFraction = std::clamp(initialBrittleDamageFraction, 0.0, 1.0);
-    span.temperatureKelvin = std::max(temperatureKelvin, minimumTemperatureKelvin);
+    span.porosityFraction = static_cast<float>(clampedPorosity);
+    span.cementationFraction = static_cast<float>(std::clamp(initialCementationFraction, 0.0, 1.0));
+    span.brittleDamageFraction = static_cast<float>(std::clamp(initialBrittleDamageFraction, 0.0, 1.0));
+    span.temperatureKelvin = static_cast<float>(std::max(temperatureKelvin, minimumTemperatureKelvin));
 
-    span.poreFluid.carrierFluidPropertyRowIndex = carrierFluidPropertyRowIndex;
     const double fluidVolumeDepthMeters = clampedPorosity * thicknessMeters * clampedSaturation;
     span.poreFluid.carrierFluidMassKilogramsPerSquareMeter =
         fluidVolumeDepthMeters * fluidRow.fluidDensityKilogramsPerCubicMeter;
@@ -51,37 +81,44 @@ StratifiedColumnSpan makeStratifiedColumnSpan(
 void synchronizeSpanDerivedState(StratifiedColumnSpan& span,
                                  const StratifiedContinuumMaterialCatalog& catalog) noexcept {
     const SolidMatrixPropertyRow& solidRow = resolveSolidMaterialRow(catalog, span.materialPropertyRowIndex);
-    const CarrierFluidPropertyRow& fluidRow =
-        resolveCarrierFluidRow(catalog, span.poreFluid.carrierFluidPropertyRowIndex);
+    const CarrierFluidPropertyRow& fluidRow = resolveCarrierFluidRow(catalog, span.carrierFluidPropertyRowIndex);
     const double thicknessMeters =
         std::max(span.topElevationMeters - span.bottomElevationMeters, minimumSpanThicknessMeters);
-    const double solidDensity = std::max(span.effectiveSolidGrainDensityKilogramsPerCubicMeter, 1.0);
+    const double solidDensity =
+        std::max(static_cast<double>(span.effectiveSolidGrainDensityKilogramsPerCubicMeter), 1.0);
     const double solidVolumeDepthMeters = std::max(0.0, span.solidMassKilogramsPerSquareMeter) / solidDensity;
 
-    span.porosityFraction =
+    const double clampedPorosity =
         std::clamp(1.0 - (solidVolumeDepthMeters / thicknessMeters), minimumPhysicalPorosityFraction, 1.0);
-    span.cementationFraction = std::clamp(span.cementationFraction, 0.0, 1.0);
-    span.brittleDamageFraction = std::clamp(span.brittleDamageFraction, 0.0, 1.0);
-    span.temperatureKelvin = std::max(span.temperatureKelvin, minimumTemperatureKelvin);
+    const double clampedCementation = std::clamp(static_cast<double>(span.cementationFraction), 0.0, 1.0);
+    const double clampedDamage = std::clamp(static_cast<double>(span.brittleDamageFraction), 0.0, 1.0);
+    const double clampedTemperature = std::max(static_cast<double>(span.temperatureKelvin), minimumTemperatureKelvin);
 
-    const double poreVolumeDepthMeters =
-        std::max(span.porosityFraction * thicknessMeters, minimumFluidVolumeDepthMeters);
+    span.porosityFraction = static_cast<float>(clampedPorosity);
+    span.cementationFraction = static_cast<float>(clampedCementation);
+    span.brittleDamageFraction = static_cast<float>(clampedDamage);
+    span.temperatureKelvin = static_cast<float>(clampedTemperature);
+
+    const double poreVolumeDepthMeters = std::max(clampedPorosity * thicknessMeters, minimumFluidVolumeDepthMeters);
     const double fluidVolumeDepthMeters = std::max(0.0, span.poreFluid.carrierFluidMassKilogramsPerSquareMeter) /
                                           std::max(fluidRow.fluidDensityKilogramsPerCubicMeter, 1.0);
-    span.poreFluid.saturationFraction = std::clamp(fluidVolumeDepthMeters / poreVolumeDepthMeters, 0.0, 1.0);
+    const double clampedSaturation = std::clamp(fluidVolumeDepthMeters / poreVolumeDepthMeters, 0.0, 1.0);
+    span.poreFluid.saturationFraction = static_cast<float>(clampedSaturation);
 
     for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
         const double soluteMass =
             std::max(0.0, span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex]);
         span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] = soluteMass;
         span.poreFluid.soluteConcentrationKilogramsPerCubicMeter[speciesIndex] =
-            fluidVolumeDepthMeters > minimumFluidVolumeDepthMeters ? (soluteMass / fluidVolumeDepthMeters) : 0.0;
+            fluidVolumeDepthMeters > minimumFluidVolumeDepthMeters
+                ? static_cast<float>(soluteMass / fluidVolumeDepthMeters)
+                : 0.0f;
     }
 
-    span.poreFluid.wetDarkeningReflectanceFactor = computeLeknerDorfWetDarkeningFactor(
-        fluidRow.refractiveIndex, solidRow.dryDiffuseReflectance, span.poreFluid.saturationFraction);
+    span.poreFluid.wetDarkeningReflectanceFactor = static_cast<float>(computeLeknerDorfWetDarkeningFactor(
+        fluidRow.refractiveIndex, solidRow.dryDiffuseReflectance, clampedSaturation));
     span.effectiveTensileStrengthMegapascals =
-        computeEffectiveTensileStrengthMegapascals(solidRow, span.cementationFraction, span.brittleDamageFraction);
+        static_cast<float>(computeEffectiveTensileStrengthMegapascals(solidRow, clampedCementation, clampedDamage));
 }
 
 StratifiedMatterVolume buildStratifiedVolumeFromColumnSpans(
@@ -92,15 +129,15 @@ StratifiedMatterVolume buildStratifiedVolumeFromColumnSpans(
     const std::size_t columnCount =
         static_cast<std::size_t>(columnCountEast) * static_cast<std::size_t>(columnCountNorth);
     perColumnSpans.resize(columnCount);
+    return buildStratifiedVolumeFromContainer(columnCountEast, columnCountNorth, columnSpacingMeters, originEastMeters,
+                                              originNorthMeters, basalElevationMeters, perColumnSpans, catalog,
+                                              workQueue);
+}
 
-    std::vector<double> columnDrainedSolid(columnCount, 0.0);
-    std::vector<double> columnDrainedFluid(columnCount, 0.0);
-    std::vector<std::array<double, maximumReactiveSoluteSpeciesCount>> columnDrainedSolute(columnCount);
-    detail::runDeterministicIndexBatch(columnCount, workQueue, [&](std::size_t columnIndex) {
-        canonicalizeColumnSpans(perColumnSpans[columnIndex], catalog, columnDrainedSolid[columnIndex],
-                                columnDrainedFluid[columnIndex], columnDrainedSolute[columnIndex]);
-    });
-
+StratifiedMatterVolume buildStratifiedVolumeFromColumnArena(
+    std::uint32_t columnCountEast, std::uint32_t columnCountNorth, double columnSpacingMeters, double originEastMeters,
+    double originNorthMeters, double basalElevationMeters, StratifiedColumnSpanArena& perColumnSpans,
+    const StratifiedContinuumMaterialCatalog& /*catalog*/, core::WorkQueue* /*workQueue*/) {
     StratifiedMatterVolume volume{};
     volume.columnCountEast = columnCountEast;
     volume.columnCountNorth = columnCountNorth;
@@ -108,7 +145,7 @@ StratifiedMatterVolume buildStratifiedVolumeFromColumnSpans(
     volume.originEastMeters = originEastMeters;
     volume.originNorthMeters = originNorthMeters;
     volume.basalElevationMeters = basalElevationMeters;
-    detail::packCanonicalColumnSpansIntoVolume(perColumnSpans, volume);
+    detail::packChunkedColumnSpansIntoVolume(perColumnSpans, volume);
     return volume;
 }
 

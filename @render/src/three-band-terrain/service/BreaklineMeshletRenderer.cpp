@@ -49,13 +49,20 @@ void BreaklineMeshletRenderer::release() noexcept {
         if (shellBlocksStorageBuffer_ != nullptr) {
             SDL_ReleaseGPUBuffer(device_, shellBlocksStorageBuffer_);
         }
+        if (uploadTransferBuffer_ != nullptr) {
+            SDL_ReleaseGPUTransferBuffer(device_, uploadTransferBuffer_);
+        }
     }
     vertexStorageBuffer_ = indexBuffer_ = shellBlocksStorageBuffer_ = nullptr;
-    vertexCapacityBytes_ = indexCapacityBytes_ = shellBlockCapacityBytes_ = 0U;
+    uploadTransferBuffer_ = nullptr;
+    vertexCapacityBytes_ = indexCapacityBytes_ = shellBlockCapacityBytes_ = uploadTransferCapacityBytes_ = 0U;
     hdrOpaquePipeline_ = sdrOpaquePipeline_ = shadowDepthPipeline_ = prepassDepthPipeline_ = nullptr;
     device_ = nullptr;
     tileCache_.clear();
     plannedChunks_.clear();
+    missingKeys_.clear();
+    activeKeySequence_.clear();
+    activeTiles_.clear();
     lastUploadedKeySequence_.clear();
     pendingUploadedKeySequence_.clear();
     coveredStaticChunkKeys_.clear();
@@ -65,7 +72,8 @@ void BreaklineMeshletRenderer::release() noexcept {
     stagedIndices_.clear();
     stagedShellBlocks_.clear();
     activeFrameIdentity_ = {};
-    hasPendingUpload_ = pendingBufferMutation_ = activeFrameDrawsCommitted_ = initialWarmupCompleted_ = false;
+    hasPendingUpload_ = pendingBufferMutation_ = activeFrameDrawsCommitted_ = initialWarmupCompleted_ =
+        coveredKeysMatchLastUpload_ = false;
     frameCounter_ = 0U;
     remainingUnbuiltTileCount_ = committedTriangleCount_ = committedShellBlockCount_ = 0U;
     pendingTriangleCount_ = pendingShellBlockCount_ = lastUploadedGeometryBytes_ = 0U;
@@ -90,6 +98,7 @@ void BreaklineMeshletRenderer::synchronizeFrameIdentity(const engine::surfaceExp
     committedDrawBatches_.clear();
     pendingDrawBatches_.clear();
     coveredStaticChunkKeys_.clear();
+    coveredKeysMatchLastUpload_ = false;
     committedTriangleCount_ = committedShellBlockCount_ = pendingTriangleCount_ = pendingShellBlockCount_ = 0U;
     activeFrameDrawsCommitted_ = false;
     activeFrameIdentity_ = nextIdentity;
@@ -105,13 +114,14 @@ bool BreaklineMeshletRenderer::prepareAndUploadFrame(SDL_GPUCommandBuffer* comma
                                                      const engine::surfaceExplorer::SurfaceRelief* relief,
                                                      double planetRadiusMeters, core::WorkQueue* workQueue,
                                                      bool allowProgressiveStreaming, std::uint64_t landingGeneration) {
-    coveredStaticChunkKeys_.clear();
     pendingDrawBatches_.clear();
     pendingUploadedKeySequence_.clear();
     remainingUnbuiltTileCount_ = pendingTriangleCount_ = pendingShellBlockCount_ = lastUploadedGeometryBytes_ = 0U;
     hasPendingUpload_ = pendingBufferMutation_ = activeFrameDrawsCommitted_ = false;
     if (device_ == nullptr || commandBuffer == nullptr || !isVolumetricTerrainEligible(relief) ||
         candidateStaticChunks.empty()) {
+        coveredStaticChunkKeys_.clear();
+        coveredKeysMatchLastUpload_ = false;
         return true;
     }
 
@@ -121,56 +131,53 @@ bool BreaklineMeshletRenderer::prepareAndUploadFrame(SDL_GPUCommandBuffer* comma
                                   excludedUpperBandKeys, explorer.chartMeters, horizonRingCenterMeters,
                                   horizonRingActive, plannedChunks_);
 
-    std::vector<BandBMeshletTileKey> missingKeys;
-    for (const PlannedBandBMeshletChunk& planned : plannedChunks_) {
-        if (const auto iterator = tileCache_.find(planned.key); iterator != tileCache_.end()) {
-            iterator->second.lastUsedFrame = frameCounter_;
-        } else {
-            missingKeys.push_back(planned.key);
-        }
-    }
-    if (!missingKeys.empty()) {
-        detail::buildMissingBandBTileCacheEntries(missingKeys, explorer, *relief, planetRadiusMeters, workQueue,
+    detail::collectActiveBandBTilesFromCache(plannedChunks_, tileCache_, frameCounter_, activeKeySequence_,
+                                             activeTiles_, &missingKeys_);
+    if (!missingKeys_.empty()) {
+        detail::buildMissingBandBTileCacheEntries(missingKeys_, explorer, *relief, planetRadiusMeters, workQueue,
                                                   allowProgressiveStreaming, initialWarmupCompleted_, frameCounter_,
                                                   tileCache_, remainingUnbuiltTileCount_);
+        detail::collectActiveBandBTilesFromCache(plannedChunks_, tileCache_, frameCounter_, activeKeySequence_,
+                                                 activeTiles_, nullptr);
     } else {
         initialWarmupCompleted_ = true;
     }
 
-    std::vector<BandBMeshletTileKey> activeKeySequence;
-    std::vector<std::shared_ptr<const CompiledBandBMeshletTile>> activeTiles;
-    activeKeySequence.reserve(plannedChunks_.size());
-    activeTiles.reserve(plannedChunks_.size());
-    for (const PlannedBandBMeshletChunk& planned : plannedChunks_) {
-        const auto iterator = tileCache_.find(planned.key);
-        if (iterator == tileCache_.end() || !iterator->second.tile || !iterator->second.tile->valid ||
-            !iterator->second.tile->eligibleForBandB) {
-            continue;
-        }
-        activeKeySequence.push_back(planned.key);
-        activeTiles.push_back(iterator->second.tile);
-        coveredStaticChunkKeys_.insert(planned.key.boundsKey);
-    }
-
-    if (activeTiles.empty()) {
+    if (activeTiles_.empty()) {
+        coveredStaticChunkKeys_.clear();
+        coveredKeysMatchLastUpload_ = false;
         return true;
     }
-    if (activeKeySequence == lastUploadedKeySequence_ && !committedDrawBatches_.empty() &&
-        vertexStorageBuffer_ != nullptr && indexBuffer_ != nullptr && shellBlocksStorageBuffer_ != nullptr) {
+    const bool matchesLastUpload = activeKeySequence_ == lastUploadedKeySequence_ && !committedDrawBatches_.empty() &&
+                                   vertexStorageBuffer_ != nullptr && indexBuffer_ != nullptr &&
+                                   shellBlocksStorageBuffer_ != nullptr;
+    if (matchesLastUpload) {
+        if (!coveredKeysMatchLastUpload_) {
+            coveredStaticChunkKeys_.clear();
+            for (const BandBMeshletTileKey& activeKey : activeKeySequence_) {
+                coveredStaticChunkKeys_.insert(activeKey.boundsKey);
+            }
+            coveredKeysMatchLastUpload_ = true;
+        }
         activeFrameDrawsCommitted_ = true;
         return true;
     }
 
+    coveredStaticChunkKeys_.clear();
+    for (const BandBMeshletTileKey& activeKey : activeKeySequence_) {
+        coveredStaticChunkKeys_.insert(activeKey.boundsKey);
+    }
+    coveredKeysMatchLastUpload_ = false;
     pendingBufferMutation_ = true;
     if (!detail::stageAndUploadActiveBandBTiles(
-            device_, commandBuffer, activeTiles, stagedVertices_, stagedIndices_, stagedShellBlocks_,
+            device_, commandBuffer, activeTiles_, stagedVertices_, stagedIndices_, stagedShellBlocks_,
             pendingDrawBatches_, pendingTriangleCount_, pendingShellBlockCount_, lastUploadedGeometryBytes_,
             vertexStorageBuffer_, vertexCapacityBytes_, indexBuffer_, indexCapacityBytes_, shellBlocksStorageBuffer_,
-            shellBlockCapacityBytes_)) {
+            shellBlockCapacityBytes_, uploadTransferBuffer_, uploadTransferCapacityBytes_)) {
         coveredStaticChunkKeys_.clear();
         return false;
     }
-    pendingUploadedKeySequence_ = std::move(activeKeySequence);
+    pendingUploadedKeySequence_.assign(activeKeySequence_.begin(), activeKeySequence_.end());
     hasPendingUpload_ = true;
     return true;
 }
@@ -213,10 +220,12 @@ void BreaklineMeshletRenderer::finishSubmission(bool wasSubmitted) noexcept {
         committedTriangleCount_ = pendingTriangleCount_;
         committedShellBlockCount_ = pendingShellBlockCount_;
         activeFrameDrawsCommitted_ = true;
+        coveredKeysMatchLastUpload_ = true;
     } else if (!wasSubmitted && pendingBufferMutation_) {
         lastUploadedKeySequence_.clear();
         committedDrawBatches_.clear();
         coveredStaticChunkKeys_.clear();
+        coveredKeysMatchLastUpload_ = false;
         committedTriangleCount_ = committedShellBlockCount_ = 0U;
         activeFrameDrawsCommitted_ = false;
     }

@@ -2,6 +2,7 @@
 
 #include "breakline-meshlets/fn/CompileBreaklineMeshlet.hpp"
 #include "math/fn/Smoothstep.hpp"
+#include "regional-landscape/fn/MesoscaleTileBlendSet.hpp"
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
@@ -50,18 +51,19 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
     const double edgeMeters = static_cast<double>(tileKey.boundsKey.edgeMeters);
     const double nodeSpacingMeters = edgeMeters / static_cast<double>(gridSide - 1U);
 
-    StratifiedReliefTileInput tileInput{
-        .gridPointCountEast = gridSide,
-        .gridPointCountSouth = gridSide,
-        .originEastMeters = originEastMeters,
-        .originSouthMeters = originSouthMeters,
-        .nodeSpacingMeters = nodeSpacingMeters,
-    };
-    tileInput.surfaceElevationMeters.resize(nodeCount, 0.0);
-    tileInput.shearDiscontinuityDisplacementMeters.resize(nodeCount, 0.0);
-    tileInput.drainageAccumulationSquareMeters.resize(nodeCount, 0.0);
+    thread_local StratifiedReliefTileInput tileInput{};
+    tileInput.gridPointCountEast = gridSide;
+    tileInput.gridPointCountSouth = gridSide;
+    tileInput.originEastMeters = originEastMeters;
+    tileInput.originSouthMeters = originSouthMeters;
+    tileInput.nodeSpacingMeters = nodeSpacingMeters;
+    tileInput.surfaceElevationMeters.assign(nodeCount, 0.0);
+    tileInput.shearDiscontinuityDisplacementMeters.assign(nodeCount, 0.0);
+    tileInput.drainageAccumulationSquareMeters.assign(nodeCount, 0.0);
+    tileInput.stratigraphicShellBlock = {};
 
-    std::vector<BandBSampledNodeRecord> sampledNodes(nodeCount);
+    thread_local std::vector<BandBSampledNodeRecord> sampledNodes;
+    sampledNodes.assign(nodeCount, BandBSampledNodeRecord{});
     std::uint32_t triangleHint = invalidDelaunayTriangleHint;
     double minimumElevationMeters = std::numeric_limits<double>::infinity();
     double maximumElevationMeters = -std::numeric_limits<double>::infinity();
@@ -77,10 +79,21 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
             const std::size_t slot = static_cast<std::size_t>(southIndex) * gridSide + eastIndex;
             const glm::dvec3 surfaceDirectionUnit = glm::normalize(surfaceDirectionToWorld(
                 explorer, {eastMeters / planetRadiusMeters, 1.0, southMeters / planetRadiusMeters}));
+            const double horizontalDistanceMeters =
+                std::hypot(eastMeters - explorer.chartMeters.x, southMeters - explorer.chartMeters.y);
+            constexpr double bandBMesoscaleHandoffRampStartMeters = 3'584.0;
+            constexpr double bandBMesoscaleHandoffRampEndMeters = 5'632.0;
+            const double mesoscaleCutoffFilterWidthMeters =
+                std::max(nodeSpacingMeters, engine::regionalLandscape::mesoscaleFilterWidthEndMeters);
+            const double farMesoscaleAttenuationWeight = simulation::math::evaluateSmoothStep(
+                bandBMesoscaleHandoffRampStartMeters, bandBMesoscaleHandoffRampEndMeters, horizontalDistanceMeters);
+            const double effectiveFilterWidthMeters =
+                nodeSpacingMeters +
+                farMesoscaleAttenuationWeight * (mesoscaleCutoffFilterWidthMeters - nodeSpacingMeters);
             double continuousElevationMeters = 0.0;
             const SurfaceMaterialSample sample =
                 sampleSurfaceReliefWithHint(relief, surfaceDirectionUnit, triangleHint, &continuousElevationMeters,
-                                            nullptr, nullptr, false, nullptr, nodeSpacingMeters);
+                                            nullptr, nullptr, false, nullptr, effectiveFilterWidthMeters);
             const auto& ocean = sample.oceanSurfaceDecomposition;
             if (ocean.seaIceConcentrationFraction > 0.05f || ocean.seaIceThicknessMeters > 0.01f) {
                 hasConsolidatedSeaIce = true;
@@ -164,7 +177,8 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
     }
 
     result.vertices.reserve(compiledMeshlet.vertices.size() + 64U);
-    std::vector<std::uint8_t> boundaryEdgeMasks;
+    thread_local std::vector<std::uint8_t> boundaryEdgeMasks;
+    boundaryEdgeMasks.clear();
     boundaryEdgeMasks.reserve(compiledMeshlet.vertices.size());
     for (const BreaklineMeshletVertex& sourceVertex : compiledMeshlet.vertices) {
         const BandBSampledNodeRecord attributes = detail::interpolateBandBNodeAttributes(

@@ -1,5 +1,6 @@
 #include "planet-surface/fn/BuildMagmaCrustShaderUniforms.hpp"
 
+#include "regional-landscape/fn/MesoscaleTileBlendSet.hpp"
 #include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-relief/constant/MagmaOceanCrustConstants.hpp"
@@ -107,7 +108,8 @@ MagmaCrustShaderUniforms buildMagmaCrustShaderUniforms(const engine::surfaceExpl
             std::uint32_t hint = invalidDelaunayTriangleHint;
             const glm::dvec3 observerDirection = glm::normalize(anchorWorldMeters);
             const SurfaceMaterialSample sample =
-                samplePlanetarySurfaceWithHint(*planetary, observerDirection, hint, nullptr, nullptr, nullptr, false);
+                samplePlanetarySurfaceWithHint(*planetary, observerDirection, hint, nullptr, nullptr, nullptr, false,
+                                               nullptr, engine::regionalLandscape::mesoscaleFilterWidthEndMeters);
             if (sample.solidusTemperatureKelvin >= static_cast<float>(minimumSilicateMagmaSolidusKelvin) &&
                 sample.liquidusTemperatureKelvin > sample.solidusTemperatureKelvin) {
                 solidusKelvin = static_cast<double>(sample.solidusTemperatureKelvin);

@@ -33,7 +33,7 @@ bool areVolumesBitwiseIdentical(const StratifiedMatterVolume& left, const Strati
         const StratifiedColumnSpan& leftSpan = left.spans[spanIndex];
         const StratifiedColumnSpan& rightSpan = right.spans[spanIndex];
         if (leftSpan.materialPropertyRowIndex != rightSpan.materialPropertyRowIndex ||
-            leftSpan.poreFluid.carrierFluidPropertyRowIndex != rightSpan.poreFluid.carrierFluidPropertyRowIndex ||
+            leftSpan.carrierFluidPropertyRowIndex != rightSpan.carrierFluidPropertyRowIndex ||
             !equalBits(leftSpan.bottomElevationMeters, rightSpan.bottomElevationMeters) ||
             !equalBits(leftSpan.topElevationMeters, rightSpan.topElevationMeters) ||
             !equalBits(leftSpan.solidMassKilogramsPerSquareMeter, rightSpan.solidMassKilogramsPerSquareMeter) ||

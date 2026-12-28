@@ -45,16 +45,16 @@ struct EdgeCollapseCandidate {
 inline void collectUniqueNeighbors(const SimplificationMeshState& meshState, std::uint32_t vertexIndex,
                                    std::vector<std::uint32_t>& neighborVertices) {
     neighborVertices.clear();
-    for (const std::uint32_t triangleIndex : meshState.vertexIncidentTriangles[vertexIndex]) {
+    meshState.vertexIncidentTriangles[vertexIndex].forEach([&](std::uint32_t triangleIndex) {
         if (meshState.triangleAliveFlags[triangleIndex] == 0U) {
-            continue;
+            return;
         }
         for (const std::uint32_t cornerVertex : meshState.triangleVertices[triangleIndex]) {
             if (cornerVertex != vertexIndex) {
                 neighborVertices.push_back(cornerVertex);
             }
         }
-    }
+    });
     std::sort(neighborVertices.begin(), neighborVertices.end());
     neighborVertices.erase(std::unique(neighborVertices.begin(), neighborVertices.end()), neighborVertices.end());
 }
@@ -79,15 +79,15 @@ inline void collectUniqueNeighbors(const SimplificationMeshState& meshState, std
     const std::uint32_t removeVertex = candidate.removeVertexIndex;
 
     std::uint32_t sharedTriangleCount = 0U;
-    for (const std::uint32_t triangleIndex : meshState.vertexIncidentTriangles[keepVertex]) {
+    meshState.vertexIncidentTriangles[keepVertex].forEach([&](std::uint32_t triangleIndex) noexcept {
         if (meshState.triangleAliveFlags[triangleIndex] == 0U) {
-            continue;
+            return;
         }
         const auto& corners = meshState.triangleVertices[triangleIndex];
         if (corners[0] == removeVertex || corners[1] == removeVertex || corners[2] == removeVertex) {
             ++sharedTriangleCount;
         }
-    }
+    });
     if (sharedTriangleCount != 2U) {
         return false;
     }
@@ -119,16 +119,17 @@ inline void collectUniqueNeighbors(const SimplificationMeshState& meshState, std
     }
 
     const auto checkIncidentRing = [&](std::uint32_t ringVertex) noexcept {
-        for (const std::uint32_t triangleIndex : meshState.vertexIncidentTriangles[ringVertex]) {
-            if (meshState.triangleAliveFlags[triangleIndex] == 0U) {
-                continue;
+        bool validRing = true;
+        meshState.vertexIncidentTriangles[ringVertex].forEach([&](std::uint32_t triangleIndex) noexcept {
+            if (!validRing || meshState.triangleAliveFlags[triangleIndex] == 0U) {
+                return;
             }
             const auto& corners = meshState.triangleVertices[triangleIndex];
             const bool touchesKeep = (corners[0] == keepVertex || corners[1] == keepVertex || corners[2] == keepVertex);
             const bool touchesRemove =
                 (corners[0] == removeVertex || corners[1] == removeVertex || corners[2] == removeVertex);
             if (touchesKeep && touchesRemove) {
-                continue;
+                return;
             }
             const glm::dvec3 oldPointZero = meshState.vertexPositionsMeters[corners[0]];
             const glm::dvec3 oldPointOne = meshState.vertexPositionsMeters[corners[1]];
@@ -143,15 +144,16 @@ inline void collectUniqueNeighbors(const SimplificationMeshState& meshState, std
 
             const double doubleArea = computePlanformDoubleAreaSquareMeters(newPointZero, newPointOne, newPointTwo);
             if (!(doubleArea > 2.0 * minimumValidPlanformTriangleAreaSquareMeters)) {
-                return false;
+                validRing = false;
+                return;
             }
             const glm::dvec3 oldNormal = glm::cross(oldPointOne - oldPointZero, oldPointTwo - oldPointZero);
             const glm::dvec3 newNormal = glm::cross(newPointOne - newPointZero, newPointTwo - newPointZero);
             if (glm::dot(oldNormal, newNormal) <= 0.0) {
-                return false;
+                validRing = false;
             }
-        }
-        return true;
+        });
+        return validRing;
     };
 
     return checkIncidentRing(keepVertex) && checkIncidentRing(removeVertex);

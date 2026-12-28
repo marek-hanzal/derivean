@@ -42,14 +42,13 @@ void runUnsupportedSpanPass(const StratifiedMatterVolume& volume,
 
 void propagateDirectionalSupportMetrics(const StratifiedMatterVolume& volume, core::WorkQueue* workQueue,
                                         std::vector<StratifiedSpanStressSummary>& summaries,
-                                        std::vector<double>& minimumConnectedSoffitEastOut,
-                                        std::vector<double>& minimumConnectedSoffitNorthOut,
-                                        std::vector<double>& cantileverMaximumTipDistanceOut) {
+                                        StratifiedContinuumStepWorkspace& workspace) {
     const std::size_t spanCount = volume.spans.size();
     const double spacingMeters = volume.columnSpacingMeters;
     const double infinityMeters = std::numeric_limits<double>::infinity();
 
-    std::array<std::vector<double>, 4U> directionalDistances;
+    auto& directionalDistances = workspace.directionalDistances;
+    auto& nextDistances = workspace.nextDirectionalDistances;
     for (std::size_t directionIndex = 0U; directionIndex < 4U; ++directionIndex) {
         directionalDistances[directionIndex].assign(spanCount, infinityMeters);
         for (std::size_t spanIndex = 0U; spanIndex < spanCount; ++spanIndex) {
@@ -57,10 +56,11 @@ void propagateDirectionalSupportMetrics(const StratifiedMatterVolume& volume, co
                 directionalDistances[directionIndex][spanIndex] = 0.0;
             }
         }
+        nextDistances[directionIndex].assign(directionalDistances[directionIndex].begin(),
+                                             directionalDistances[directionIndex].end());
     }
 
     const std::uint32_t maximumIterations = volume.columnCountEast + volume.columnCountNorth;
-    std::array<std::vector<double>, 4U> nextDistances = directionalDistances;
 
     for (std::uint32_t iterationIndex = 0U; iterationIndex < maximumIterations; ++iterationIndex) {
         runUnsupportedSpanPass(
@@ -99,7 +99,8 @@ void propagateDirectionalSupportMetrics(const StratifiedMatterVolume& volume, co
         }
     }
 
-    std::array<std::vector<double>, 4U> cantileverTipDistances;
+    auto& cantileverTipDistances = workspace.cantileverTipDistances;
+    auto& nextTips = workspace.nextCantileverTipDistances;
     for (std::size_t directionIndex = 0U; directionIndex < 4U; ++directionIndex) {
         cantileverTipDistances[directionIndex].assign(spanCount, 0.0);
         for (std::size_t spanIndex = 0U; spanIndex < spanCount; ++spanIndex) {
@@ -108,24 +109,29 @@ void propagateDirectionalSupportMetrics(const StratifiedMatterVolume& volume, co
                 cantileverTipDistances[directionIndex][spanIndex] = directionalDistances[directionIndex][spanIndex];
             }
         }
+        nextTips[directionIndex].assign(cantileverTipDistances[directionIndex].begin(),
+                                        cantileverTipDistances[directionIndex].end());
     }
 
-    minimumConnectedSoffitEastOut.assign(spanCount, infinityMeters);
-    minimumConnectedSoffitNorthOut.assign(spanCount, infinityMeters);
+    auto& minimumConnectedSoffitEast = workspace.minimumSoffitEastMeters;
+    auto& minimumConnectedSoffitNorth = workspace.minimumSoffitNorthMeters;
+    minimumConnectedSoffitEast.assign(spanCount, infinityMeters);
+    minimumConnectedSoffitNorth.assign(spanCount, infinityMeters);
     for (std::size_t spanIndex = 0U; spanIndex < spanCount; ++spanIndex) {
         summaries[spanIndex].distanceToGroundedEastNegativeMeters = directionalDistances[0U][spanIndex];
         summaries[spanIndex].distanceToGroundedEastPositiveMeters = directionalDistances[1U][spanIndex];
         summaries[spanIndex].distanceToGroundedNorthNegativeMeters = directionalDistances[2U][spanIndex];
         summaries[spanIndex].distanceToGroundedNorthPositiveMeters = directionalDistances[3U][spanIndex];
         if (!summaries[spanIndex].isDirectlyGrounded) {
-            minimumConnectedSoffitEastOut[spanIndex] = volume.spans[spanIndex].bottomElevationMeters;
-            minimumConnectedSoffitNorthOut[spanIndex] = volume.spans[spanIndex].bottomElevationMeters;
+            minimumConnectedSoffitEast[spanIndex] = volume.spans[spanIndex].bottomElevationMeters;
+            minimumConnectedSoffitNorth[spanIndex] = volume.spans[spanIndex].bottomElevationMeters;
         }
     }
 
-    std::array<std::vector<double>, 4U> nextTips = cantileverTipDistances;
-    std::vector<double> nextSoffitEast = minimumConnectedSoffitEastOut;
-    std::vector<double> nextSoffitNorth = minimumConnectedSoffitNorthOut;
+    auto& nextSoffitEast = workspace.nextSoffitEastMeters;
+    auto& nextSoffitNorth = workspace.nextSoffitNorthMeters;
+    nextSoffitEast.assign(minimumConnectedSoffitEast.begin(), minimumConnectedSoffitEast.end());
+    nextSoffitNorth.assign(minimumConnectedSoffitNorth.begin(), minimumConnectedSoffitNorth.end());
     constexpr std::array<std::size_t, 4U> oppositeDirectionIndices{1U, 0U, 3U, 2U};
 
     for (std::uint32_t iterationIndex = 0U; iterationIndex < maximumIterations; ++iterationIndex) {
@@ -175,13 +181,13 @@ void propagateDirectionalSupportMetrics(const StratifiedMatterVolume& volume, co
                     }
                     return lowestSoffit;
                 };
-                nextSoffitEast[spanIndex] = propagateAxisMinimumSoffit(0U, 1U, minimumConnectedSoffitEastOut);
-                nextSoffitNorth[spanIndex] = propagateAxisMinimumSoffit(2U, 3U, minimumConnectedSoffitNorthOut);
+                nextSoffitEast[spanIndex] = propagateAxisMinimumSoffit(0U, 1U, minimumConnectedSoffitEast);
+                nextSoffitNorth[spanIndex] = propagateAxisMinimumSoffit(2U, 3U, minimumConnectedSoffitNorth);
             });
         bool anyChanged = false;
         for (std::size_t spanIndex = 0U; spanIndex < spanCount; ++spanIndex) {
-            if (nextSoffitEast[spanIndex] != minimumConnectedSoffitEastOut[spanIndex] ||
-                nextSoffitNorth[spanIndex] != minimumConnectedSoffitNorthOut[spanIndex]) {
+            if (nextSoffitEast[spanIndex] != minimumConnectedSoffitEast[spanIndex] ||
+                nextSoffitNorth[spanIndex] != minimumConnectedSoffitNorth[spanIndex]) {
                 anyChanged = true;
             }
             for (std::size_t directionIndex = 0U; directionIndex < 4U; ++directionIndex) {
@@ -193,14 +199,15 @@ void propagateDirectionalSupportMetrics(const StratifiedMatterVolume& volume, co
         for (std::size_t directionIndex = 0U; directionIndex < 4U; ++directionIndex) {
             cantileverTipDistances[directionIndex].swap(nextTips[directionIndex]);
         }
-        minimumConnectedSoffitEastOut.swap(nextSoffitEast);
-        minimumConnectedSoffitNorthOut.swap(nextSoffitNorth);
+        minimumConnectedSoffitEast.swap(nextSoffitEast);
+        minimumConnectedSoffitNorth.swap(nextSoffitNorth);
         if (!anyChanged) {
             break;
         }
     }
 
-    cantileverMaximumTipDistanceOut.assign(spanCount, 0.0);
+    auto& cantileverMaximumTipDistance = workspace.cantileverLengthMeters;
+    cantileverMaximumTipDistance.assign(spanCount, 0.0);
     for (std::size_t spanIndex = 0U; spanIndex < spanCount; ++spanIndex) {
         double shortestCantileverLength = infinityMeters;
         for (std::size_t directionIndex = 0U; directionIndex < 4U; ++directionIndex) {
@@ -211,7 +218,7 @@ void propagateDirectionalSupportMetrics(const StratifiedMatterVolume& volume, co
                     std::min(shortestCantileverLength, cantileverTipDistances[directionIndex][spanIndex]);
             }
         }
-        cantileverMaximumTipDistanceOut[spanIndex] =
+        cantileverMaximumTipDistance[spanIndex] =
             std::isfinite(shortestCantileverLength) ? shortestCantileverLength : 0.0;
     }
 }

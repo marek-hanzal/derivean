@@ -18,7 +18,7 @@ using namespace derivean::engine::stratifiedContinuum;
 
 [[nodiscard]] bool spansDiffer(const StratifiedColumnSpan& beforeSpan, const StratifiedColumnSpan& afterSpan) noexcept {
     if (beforeSpan.materialPropertyRowIndex != afterSpan.materialPropertyRowIndex ||
-        beforeSpan.poreFluid.carrierFluidPropertyRowIndex != afterSpan.poreFluid.carrierFluidPropertyRowIndex) {
+        beforeSpan.carrierFluidPropertyRowIndex != afterSpan.carrierFluidPropertyRowIndex) {
         return true;
     }
     return std::abs(beforeSpan.bottomElevationMeters - afterSpan.bottomElevationMeters) >
@@ -26,14 +26,17 @@ using namespace derivean::engine::stratifiedContinuum;
            std::abs(beforeSpan.topElevationMeters - afterSpan.topElevationMeters) > dirtySpanComparisonTolerance ||
            std::abs(beforeSpan.solidMassKilogramsPerSquareMeter - afterSpan.solidMassKilogramsPerSquareMeter) >
                dirtySpanComparisonTolerance ||
-           std::abs(beforeSpan.porosityFraction - afterSpan.porosityFraction) > dirtySpanComparisonTolerance ||
-           std::abs(beforeSpan.cementationFraction - afterSpan.cementationFraction) > dirtySpanComparisonTolerance ||
-           std::abs(beforeSpan.brittleDamageFraction - afterSpan.brittleDamageFraction) >
-               dirtySpanComparisonTolerance ||
-           std::abs(beforeSpan.poreFluid.saturationFraction - afterSpan.poreFluid.saturationFraction) >
-               dirtySpanComparisonTolerance ||
-           std::abs(beforeSpan.poreFluid.wetDarkeningReflectanceFactor -
-                    afterSpan.poreFluid.wetDarkeningReflectanceFactor) > dirtySpanComparisonTolerance;
+           std::abs(static_cast<double>(beforeSpan.porosityFraction) -
+                    static_cast<double>(afterSpan.porosityFraction)) > dirtySpanComparisonTolerance ||
+           std::abs(static_cast<double>(beforeSpan.cementationFraction) -
+                    static_cast<double>(afterSpan.cementationFraction)) > dirtySpanComparisonTolerance ||
+           std::abs(static_cast<double>(beforeSpan.brittleDamageFraction) -
+                    static_cast<double>(afterSpan.brittleDamageFraction)) > dirtySpanComparisonTolerance ||
+           std::abs(static_cast<double>(beforeSpan.poreFluid.saturationFraction) -
+                    static_cast<double>(afterSpan.poreFluid.saturationFraction)) > dirtySpanComparisonTolerance ||
+           std::abs(static_cast<double>(beforeSpan.poreFluid.wetDarkeningReflectanceFactor) -
+                    static_cast<double>(afterSpan.poreFluid.wetDarkeningReflectanceFactor)) >
+               dirtySpanComparisonTolerance;
 }
 
 [[nodiscard]] std::int32_t floorDivideGridIndex(double coordinateMeters, double cellEdgeMeters) noexcept {

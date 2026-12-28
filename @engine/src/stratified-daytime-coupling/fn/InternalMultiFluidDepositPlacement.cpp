@@ -17,7 +17,7 @@ void drainIncompatibleTraceFluidBeforeInfiltration(
     const StratifiedContinuumMaterialCatalog& catalog,
     std::array<double, maximumCarrierFluidRows>& drainedFluidByRowPerAreaInOut,
     std::array<double, maximumReactiveSoluteSpeciesCount>& drainedSolutesPerAreaInOut) noexcept {
-    const std::uint32_t existingRowIndex = clampCarrierFluidRowIndex(targetSpan.poreFluid.carrierFluidPropertyRowIndex);
+    const std::uint32_t existingRowIndex = clampCarrierFluidRowIndex(targetSpan.carrierFluidPropertyRowIndex);
     const std::uint32_t targetRowIndex = clampCarrierFluidRowIndex(incomingFluidRowIndex);
     if (existingRowIndex == targetRowIndex) {
         return;
@@ -30,11 +30,11 @@ void drainIncompatibleTraceFluidBeforeInfiltration(
     }
     (void)drainSpanSubThresholdTraceFluid(targetSpan, catalog, drainedFluidByRowPerAreaInOut,
                                           drainedSolutesPerAreaInOut);
-    targetSpan.poreFluid.carrierFluidPropertyRowIndex = targetRowIndex;
+    targetSpan.carrierFluidPropertyRowIndex = targetRowIndex;
 }
 
 void depositMultiFluidTalusAtInsertionIndex(
-    MultiFluidDetachedDeposit& deposit, std::vector<StratifiedColumnSpan>& columnSpans, std::size_t insertionIndex,
+    MultiFluidDetachedDeposit& deposit, StratifiedColumnSpanBucket& columnSpans, std::size_t insertionIndex,
     double basalElevationMeters, double ceilingCapElevationMeters, const StratifiedContinuumMaterialCatalog& catalog,
     double& drainedSolidPerAreaInOut, std::array<double, maximumCarrierFluidRows>& drainedFluidByRowPerAreaInOut,
     std::array<double, maximumReactiveSoluteSpeciesCount>& drainedSolutesPerAreaInOut) {
@@ -82,8 +82,7 @@ void depositMultiFluidTalusAtInsertionIndex(
     std::uint32_t chosenFluidRow = dominantIncomingRow;
     if (mergesIntoPreviousSpan) {
         auto& existingSpan = columnSpans[boundedIndex - 1U];
-        const std::uint32_t existingRowIndex =
-            clampCarrierFluidRowIndex(existingSpan.poreFluid.carrierFluidPropertyRowIndex);
+        const std::uint32_t existingRowIndex = clampCarrierFluidRowIndex(existingSpan.carrierFluidPropertyRowIndex);
         const auto& existingRow = resolveCarrierFluidRow(catalog, existingRowIndex);
         const double existingDepth = std::max(0.0, existingSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter) /
                                      std::max(existingRow.fluidDensityKilogramsPerCubicMeter, 1.0);
@@ -145,12 +144,12 @@ void depositMultiFluidTalusAtInsertionIndex(
 }
 
 void canonicalizeColumnSpansWithPerRowDrain(
-    std::vector<StratifiedColumnSpan>& columnSpans, const StratifiedContinuumMaterialCatalog& catalog,
+    StratifiedColumnSpanBucket& columnSpans, const StratifiedContinuumMaterialCatalog& catalog,
     double& drainedSolidPerAreaInOut, std::array<double, maximumCarrierFluidRows>& drainedFluidByRowPerAreaInOut,
     std::array<double, maximumReactiveSoluteSpeciesCount>& drainedSolutesPerAreaInOut) {
     std::uint32_t fluidRowMask = 0U;
     for (const auto& span : columnSpans) {
-        fluidRowMask |= (1U << clampCarrierFluidRowIndex(span.poreFluid.carrierFluidPropertyRowIndex));
+        fluidRowMask |= (1U << clampCarrierFluidRowIndex(span.carrierFluidPropertyRowIndex));
     }
     if ((fluidRowMask & (fluidRowMask - 1U)) != 0U) {
         for (auto& span : columnSpans) {
@@ -163,7 +162,7 @@ void canonicalizeColumnSpansWithPerRowDrain(
 
     std::array<double, maximumCarrierFluidRows> fluidBeforeByRow{};
     for (const auto& span : columnSpans) {
-        fluidBeforeByRow[clampCarrierFluidRowIndex(span.poreFluid.carrierFluidPropertyRowIndex)] +=
+        fluidBeforeByRow[clampCarrierFluidRowIndex(span.carrierFluidPropertyRowIndex)] +=
             std::max(0.0, span.poreFluid.carrierFluidMassKilogramsPerSquareMeter);
     }
     double canonicalDrainedFluid = 0.0;
@@ -172,7 +171,7 @@ void canonicalizeColumnSpansWithPerRowDrain(
 
     std::array<double, maximumCarrierFluidRows> fluidAfterByRow{};
     for (const auto& span : columnSpans) {
-        fluidAfterByRow[clampCarrierFluidRowIndex(span.poreFluid.carrierFluidPropertyRowIndex)] +=
+        fluidAfterByRow[clampCarrierFluidRowIndex(span.carrierFluidPropertyRowIndex)] +=
             std::max(0.0, span.poreFluid.carrierFluidMassKilogramsPerSquareMeter);
     }
     bool hasAnyUnexpectedRowGain = false;

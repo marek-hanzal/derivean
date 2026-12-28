@@ -133,8 +133,10 @@ class HorizonEnvelopeRenderer {
     SDL_GPUGraphicsPipeline* prepassDepthPipeline_ = nullptr;
     SDL_GPUBuffer* vertexStorageBuffer_ = nullptr;
     SDL_GPUBuffer* indexBuffer_ = nullptr;
+    SDL_GPUTransferBuffer* uploadTransferBuffer_ = nullptr;
     std::uint32_t vertexCapacityBytes_ = 0U;
     std::uint32_t indexCapacityBytes_ = 0U;
+    std::uint32_t uploadTransferCapacityBytes_ = 0U;
     HorizonRingSubmissionState committedState_{};
     HorizonRingSubmissionState activeState_{};
     BuiltBandCHorizonRingPayload residentPayload_{};

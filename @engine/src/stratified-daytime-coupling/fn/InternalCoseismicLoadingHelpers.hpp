@@ -2,6 +2,8 @@
 
 #include "matter/fn/MaterialTotals.hpp"
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
+#include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
+#include "stratified-continuum/schema/FlatColumnBucketArena.hpp"
 #include "stratified-continuum/schema/StratifiedColumnSpan.hpp"
 #include "stratified-continuum/schema/StratifiedContinuumMaterialCatalog.hpp"
 #include "stratified-daytime-coupling/constant/StratifiedDaytimeCouplingConstants.hpp"
@@ -18,10 +20,9 @@
 namespace derivean::engine::stratifiedDaytimeCoupling::detail {
 
 inline void resetAirGapCollapseStateAndFlushTalus(
-    MultiFluidDetachedDeposit& pendingFloorTalus,
-    std::vector<stratifiedContinuum::StratifiedColumnSpan>& updatedColumnSpans, double basalElevationMeters,
-    double ceilingElevationMeters, const stratifiedContinuum::StratifiedContinuumMaterialCatalog& catalog,
-    double& drainedSolidPerAreaInOut,
+    MultiFluidDetachedDeposit& pendingFloorTalus, stratifiedContinuum::StratifiedColumnSpanBucket& updatedColumnSpans,
+    double basalElevationMeters, double ceilingElevationMeters,
+    const stratifiedContinuum::StratifiedContinuumMaterialCatalog& catalog, double& drainedSolidPerAreaInOut,
     std::array<double, stratifiedContinuum::maximumCarrierFluidRows>& drainedFluidByRowPerAreaInOut,
     std::array<double, stratifiedContinuum::maximumReactiveSoluteSpeciesCount>& drainedSolutesPerAreaInOut,
     bool& cascadeCollapseActiveOut, std::size_t& activeAirGapInsertionIndexOut) {
@@ -45,9 +46,10 @@ inline void resetAirGapCollapseStateAndFlushTalus(
     record.sourceBottomElevationMeters = span.bottomElevationMeters;
     record.sourceTopElevationMeters = span.topElevationMeters;
     record.materialPropertyRowIndex = span.materialPropertyRowIndex;
-    record.carrierFluidPropertyRowIndex = span.poreFluid.carrierFluidPropertyRowIndex;
-    record.effectiveSolidGrainDensityKilogramsPerCubicMeter = span.effectiveSolidGrainDensityKilogramsPerCubicMeter;
-    record.temperatureKelvin = span.temperatureKelvin;
+    record.carrierFluidPropertyRowIndex = span.carrierFluidPropertyRowIndex;
+    record.effectiveSolidGrainDensityKilogramsPerCubicMeter =
+        static_cast<double>(span.effectiveSolidGrainDensityKilogramsPerCubicMeter);
+    record.temperatureKelvin = static_cast<double>(span.temperatureKelvin);
     record.solidMassKilograms = span.solidMassKilogramsPerSquareMeter * cellAreaSquareMeters;
     record.carrierFluidMassKilograms = span.poreFluid.carrierFluidMassKilogramsPerSquareMeter * cellAreaSquareMeters;
     for (std::size_t speciesIndex = 0U; speciesIndex < stratifiedContinuum::maximumReactiveSoluteSpeciesCount;
@@ -63,17 +65,17 @@ inline void resetAirGapCollapseStateAndFlushTalus(
 }
 
 inline void reduceCoseismicColumnOutputs(
-    double cellAreaSquareMeters, const std::vector<std::uint64_t>& collapsedByColumn,
-    const std::vector<std::uint64_t>& fracturedByColumn,
-    const std::vector<std::vector<CollapsedDebrisRecord>>& columnDebrisRecords,
-    const std::vector<double>& ballisticSolidByColumn,
-    const std::vector<std::array<double, stratifiedContinuum::maximumCarrierFluidRows>>& ballisticFluidByRowByColumn,
+    double cellAreaSquareMeters, const std::vector<std::uint64_t>& collapsedByChunk,
+    const std::vector<std::uint64_t>& fracturedByChunk,
+    const stratifiedContinuum::FlatChunkedColumnEvents<CollapsedDebrisRecord>& chunkDebrisRecords,
+    const std::vector<double>& ballisticSolidByChunk,
+    const std::vector<std::array<double, stratifiedContinuum::maximumCarrierFluidRows>>& ballisticFluidByRowByChunk,
     const std::vector<std::array<double, stratifiedContinuum::maximumReactiveSoluteSpeciesCount>>&
-        ballisticSolutesByColumn,
-    const std::vector<double>& drainedSolidByColumn,
-    const std::vector<std::array<double, stratifiedContinuum::maximumCarrierFluidRows>>& drainedFluidByRowByColumn,
+        ballisticSolutesByChunk,
+    const std::vector<double>& drainedSolidByChunk,
+    const std::vector<std::array<double, stratifiedContinuum::maximumCarrierFluidRows>>& drainedFluidByRowByChunk,
     const std::vector<std::array<double, stratifiedContinuum::maximumReactiveSoluteSpeciesCount>>&
-        drainedSolutesByColumn,
+        drainedSolutesByChunk,
     CoupledDaytimeBoundaryFluxes& boundaryFluxesInOut, CoseismicSpanLoadingDiagnostics& diagnosticsInOut) {
     using namespace stratifiedContinuum;
     world::CompensatedSum ballisticSolidSum{};
@@ -85,26 +87,26 @@ inline void reduceCoseismicColumnOutputs(
     std::array<world::CompensatedSum, maximumReactiveSoluteSpeciesCount> ballisticSoluteSums{};
     std::array<world::CompensatedSum, maximumReactiveSoluteSpeciesCount> drainedSoluteSums{};
 
-    for (std::size_t columnIndex = 0U; columnIndex < collapsedByColumn.size(); ++columnIndex) {
-        diagnosticsInOut.collapsedSpanCount += collapsedByColumn[columnIndex];
-        diagnosticsInOut.fracturedSpanCount += fracturedByColumn[columnIndex];
-        for (const auto& record : columnDebrisRecords[columnIndex]) {
+    for (std::size_t chunkIndex = 0U; chunkIndex < collapsedByChunk.size(); ++chunkIndex) {
+        diagnosticsInOut.collapsedSpanCount += collapsedByChunk[chunkIndex];
+        diagnosticsInOut.fracturedSpanCount += fracturedByChunk[chunkIndex];
+        for (const auto& record : chunkDebrisRecords.chunkEvents[chunkIndex]) {
             diagnosticsInOut.collapsedDebrisRecords.push_back(record);
         }
-        world::accumulate(ballisticSolidSum, ballisticSolidByColumn[columnIndex]);
-        world::accumulate(drainedSolidSum, drainedSolidByColumn[columnIndex] * cellAreaSquareMeters);
+        world::accumulate(ballisticSolidSum, ballisticSolidByChunk[chunkIndex]);
+        world::accumulate(drainedSolidSum, drainedSolidByChunk[chunkIndex] * cellAreaSquareMeters);
         for (std::size_t rowIndex = 0U; rowIndex < maximumCarrierFluidRows; ++rowIndex) {
-            const double ballisticFluid = ballisticFluidByRowByColumn[columnIndex][rowIndex];
-            const double drainedFluid = drainedFluidByRowByColumn[columnIndex][rowIndex] * cellAreaSquareMeters;
+            const double ballisticFluid = ballisticFluidByRowByChunk[chunkIndex][rowIndex];
+            const double drainedFluid = drainedFluidByRowByChunk[chunkIndex][rowIndex] * cellAreaSquareMeters;
             world::accumulate(ballisticFluidByRowSums[rowIndex], ballisticFluid);
             world::accumulate(ballisticFluidSum, ballisticFluid);
             world::accumulate(drainedFluidByRowSums[rowIndex], drainedFluid);
             world::accumulate(drainedFluidSum, drainedFluid);
         }
         for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-            world::accumulate(ballisticSoluteSums[speciesIndex], ballisticSolutesByColumn[columnIndex][speciesIndex]);
+            world::accumulate(ballisticSoluteSums[speciesIndex], ballisticSolutesByChunk[chunkIndex][speciesIndex]);
             world::accumulate(drainedSoluteSums[speciesIndex],
-                              drainedSolutesByColumn[columnIndex][speciesIndex] * cellAreaSquareMeters);
+                              drainedSolutesByChunk[chunkIndex][speciesIndex] * cellAreaSquareMeters);
         }
     }
 

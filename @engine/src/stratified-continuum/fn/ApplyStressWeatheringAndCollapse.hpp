@@ -14,12 +14,10 @@ namespace derivean::engine::stratifiedContinuum {
 // Applies Bruthans et al. (2014) exponential stress-controlled recession on exposed basal and lateral faces,
 // followed by deterministic cantilever/bridge overhang collapse depositing 100% conserved fragmented talus
 // onto the underlying floor span.
-void applyStressControlledWeatheringAndCollapse(StratifiedMatterVolume& volume,
-                                                std::span<const StratifiedSpanStressSummary> stressSummaries,
-                                                const StratifiedContinuumMaterialCatalog& catalog,
-                                                const StratifiedEvolutionParameters& parameters,
-                                                double stepDeltaSeconds,
-                                                StratifiedVolumeBoundaryFluxes& boundaryFluxesInOut,
-                                                std::uint64_t& collapsedSpanCountInOut);
+void applyStressControlledWeatheringAndCollapse(
+    StratifiedMatterVolume& volume, std::span<const StratifiedSpanStressSummary> stressSummaries,
+    const StratifiedContinuumMaterialCatalog& catalog, const StratifiedEvolutionParameters& parameters,
+    double stepDeltaSeconds, StratifiedVolumeBoundaryFluxes& boundaryFluxesInOut,
+    std::uint64_t& collapsedSpanCountInOut, bool* anySpanMutatedOut = nullptr);
 
 } // namespace derivean::engine::stratifiedContinuum

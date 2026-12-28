@@ -1,5 +1,6 @@
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
 
+#include "regional-landscape/fn/MesoscaleTileBlendSet.hpp"
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
 #include "surface-chunk-cache/fn/PrepareRenderRegionImpactCraters.hpp"
@@ -104,7 +105,7 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
             planetary->processFields.valid && planetary->processFields.hasActiveMultiscaleLandforms;
         const bool hasRegionalRelief = planetary->hasImpactCraters || hasActiveLandforms;
         const std::size_t probeSampleCount = (hasRegionalRelief && chunk.edgeMeters >= 16) ? 9U : 5U;
-        thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
+        auto& regionalImpactCraters = engine::surfaceExplorer::acquireThreadLocalRegionalImpactCraterSet();
         prepareRenderChartRegionImpactCraters(*planetary, *explorer, planetRadiusMeters, {west, north},
                                               {west + edge, north + edge}, halfEdge, probeSampleCount,
                                               regionalImpactCraters, &triangleHint, nullptr);
@@ -112,13 +113,17 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
             regionalImpactCraters.valid ? &regionalImpactCraters : nullptr;
         bool allProbesSmoothMoltenOrAbyssal = !planetary->hasImpactCraters;
         const double spacingMeters = edge / static_cast<double>(engine::surfaceExplorer::cellsPerSurfaceChunkSide);
+        const double probeFilterWidthMeters =
+            chunk.edgeMeters >= 256 ? std::max(spacingMeters, engine::regionalLandscape::mesoscaleFilterWidthEndMeters)
+                                    : spacingMeters;
+        const bool skippedMesoscaleForCulling = probeFilterWidthMeters > spacingMeters;
         const auto sampleElevationAtChart = [&](const glm::dvec3& localDirection) noexcept {
             const glm::dvec3 worldDirection =
                 glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(*explorer, localDirection));
             double sampledElevationMeters = 0.0;
             const auto sample = engine::surfaceExplorer::samplePlanetarySurfaceWithHint(
                 *planetary, worldDirection, triangleHint, &sampledElevationMeters, nullptr, activeRegionalCraters, true,
-                nullptr, spacingMeters);
+                nullptr, probeFilterWidthMeters);
             localMinimum = std::min(localMinimum, sampledElevationMeters);
             localMaximum = std::max(localMaximum, sampledElevationMeters);
             if (allProbesSmoothMoltenOrAbyssal) {
@@ -141,6 +146,11 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
             for (const glm::dvec2 midpoint : edgeMidpoints) {
                 sampleElevationAtChart(chartRadialDirection(midpoint, planetRadiusMeters));
             }
+        }
+        if (skippedMesoscaleForCulling) {
+            constexpr double mesoscaleCullingReliefMarginMeters = 64.0;
+            localMinimum -= mesoscaleCullingReliefMarginMeters;
+            localMaximum += mesoscaleCullingReliefMarginMeters;
         }
         const bool hasOceanWindWaves = planetary->hasAuthoritativeSurfaceWater &&
                                        !planetary->hydrosphere.cellOceanSignificantWaveHeightMeters.empty();

@@ -96,7 +96,15 @@ ParentColumnNormalizationScaleTable computeParentColumnNormalizationScaleTable(
         std::abs(centerUnit.y) < 0.99 ? glm::dvec3{centerUnit.z, 0.0, -centerUnit.x} : glm::dvec3{1.0, 0.0, 0.0};
     brittleDiscontinuity::buildRightHandedTangentBasis(centerUnit, eastHint, eastUnit, northUnit, upUnit);
 
+    struct CompactQuadraturePoint {
+        glm::dvec3 lagrangianMaterialOriginDirection{0.0, 1.0, 0.0};
+        double localElevationOffsetMeters = 0.0;
+        double subcellAreaSquareMeters = 0.0;
+    };
+
+    const bool emitClosedCells = (outClosedPartitionCells != nullptr);
     std::vector<StratigraphicSubgridCell> closedCells;
+    std::vector<CompactQuadraturePoint> compactPoints;
     std::uint32_t hintTriangle = std::numeric_limits<std::uint32_t>::max();
     for (std::int32_t rowOffset = -halfSteps; rowOffset <= halfSteps; ++rowOffset) {
         const double localNorth = static_cast<double>(rowOffset) * spacingMeters;
@@ -113,18 +121,25 @@ ParentColumnNormalizationScaleTable computeParentColumnNormalizationScaleTable(
             if (location.nearestCellIndex != parentColumnIndex) {
                 continue;
             }
-            closedCells.push_back(StratigraphicSubgridCell{
-                .parentColumnIndex = parentColumnIndex,
-                .subcellAreaSquareMeters = spacingMeters * spacingMeters,
-                .worldUnitDirection = candidateDirection,
-                .lagrangianMaterialOriginDirection =
-                    computeLagrangianSubcellDirection(columns, parentColumnIndex, candidateDirection),
-                .referenceElevationMeters = detail::interpolateDelaunayColumnElevation(columns, location),
-                .activeHorizonCount = table.activeHorizonCount,
-            });
+            const glm::dvec3 lagrangianDirection =
+                computeLagrangianSubcellDirection(columns, parentColumnIndex, candidateDirection);
+            const double referenceElevation = detail::interpolateDelaunayColumnElevation(columns, location);
+            if (emitClosedCells) {
+                closedCells.push_back(StratigraphicSubgridCell{
+                    .parentColumnIndex = parentColumnIndex,
+                    .subcellAreaSquareMeters = spacingMeters * spacingMeters,
+                    .worldUnitDirection = candidateDirection,
+                    .lagrangianMaterialOriginDirection = lagrangianDirection,
+                    .referenceElevationMeters = referenceElevation,
+                    .activeHorizonCount = table.activeHorizonCount,
+                });
+            } else {
+                compactPoints.push_back({lagrangianDirection, referenceElevation - table.parentElevationMeters,
+                                         spacingMeters * spacingMeters});
+            }
         }
     }
-    if (closedCells.empty()) {
+    if (emitClosedCells && closedCells.empty()) {
         closedCells.push_back(StratigraphicSubgridCell{
             .parentColumnIndex = parentColumnIndex,
             .subcellAreaSquareMeters = columnArea,
@@ -133,25 +148,30 @@ ParentColumnNormalizationScaleTable computeParentColumnNormalizationScaleTable(
             .referenceElevationMeters = table.parentElevationMeters,
             .activeHorizonCount = table.activeHorizonCount,
         });
+    } else if (!emitClosedCells && compactPoints.empty()) {
+        compactPoints.push_back({table.lagrangianColumnOriginDirection, 0.0, columnArea});
     }
-
-    const std::size_t memberCount = closedCells.size();
+    const std::size_t memberCount = emitClosedCells ? closedCells.size() : compactPoints.size();
     std::vector<double> memberAreas(memberCount, 0.0);
-    std::vector<std::uint32_t> memberIndices(memberCount, 0U);
+    std::vector<std::uint32_t> memberIndices(emitClosedCells ? memberCount : 0U, 0U);
     for (std::size_t slot = 0U; slot < memberCount; ++slot) {
-        memberAreas[slot] = closedCells[slot].subcellAreaSquareMeters;
-        memberIndices[slot] = static_cast<std::uint32_t>(slot);
+        memberAreas[slot] =
+            emitClosedCells ? closedCells[slot].subcellAreaSquareMeters : compactPoints[slot].subcellAreaSquareMeters;
+        if (emitClosedCells) {
+            memberIndices[slot] = static_cast<std::uint32_t>(slot);
+        }
     }
     const double rawAreaSum = detail::computeSubgridExactSum(memberAreas);
     if (rawAreaSum > 0.0) {
         const double areaScale = columnArea / rawAreaSum;
         for (std::size_t slot = 0U; slot < memberCount; ++slot) {
             memberAreas[slot] *= areaScale;
-            closedCells[slot].subcellAreaSquareMeters = memberAreas[slot];
+            if (emitClosedCells) {
+                closedCells[slot].subcellAreaSquareMeters = memberAreas[slot];
+            }
         }
     }
     const double normalizedAreaSum = detail::computeSubgridExactSum(memberAreas);
-
     const std::uint64_t effectiveSeed = worldSeed != 0U ? worldSeed : columns.parameters.seed;
     std::vector<DisaggregationSpatialWeights> memberWeights(memberCount);
     std::vector<double> scratchTerms(memberCount, 0.0);
@@ -163,7 +183,6 @@ ParentColumnNormalizationScaleTable computeParentColumnNormalizationScaleTable(
                                                                                        parentColumnIndex, unitIndex);
         simulation::columnStratigraphy::clampStratigraphicHorizonUnitInPlace(parentUnit);
         table.clampedParentUnits[unitIndex] = parentUnit;
-
         const double parentSilicate = parentUnit.maficSilicateMassPerAreaKilogramsPerSquareMeter +
                                       parentUnit.felsicSilicateMassPerAreaKilogramsPerSquareMeter;
         const double parentCoarse = parentUnit.coarseClasticMassPerAreaKilogramsPerSquareMeter;
@@ -181,11 +200,17 @@ ParentColumnNormalizationScaleTable computeParentColumnNormalizationScaleTable(
             parentUnit.surfaceIronMassPerAreaKilogramsPerSquareMeter,
             parentUnit.poreFluidMassPerAreaKilogramsPerSquareMeter,
         };
+        const PreparedHorizonDisaggregationBasis basis = prepareHorizonDisaggregationBasis(
+            parentUnit, table.lagrangianColumnOriginDirection, table.parentCharacteristicRadiusMeters, radiusMeters,
+            unitIndex, effectiveSeed);
         for (std::size_t slot = 0U; slot < memberCount; ++slot) {
-            memberWeights[slot] = evaluateDisaggregatedHorizonWeights(
-                parentUnit, closedCells[slot].lagrangianMaterialOriginDirection, table.lagrangianColumnOriginDirection,
-                table.parentCharacteristicRadiusMeters, radiusMeters,
-                closedCells[slot].referenceElevationMeters - table.parentElevationMeters, unitIndex, effectiveSeed);
+            memberWeights[slot] = emitClosedCells
+                                      ? evaluateDisaggregatedHorizonWeightsWithBasis(
+                                            basis, closedCells[slot].lagrangianMaterialOriginDirection,
+                                            closedCells[slot].referenceElevationMeters - table.parentElevationMeters)
+                                      : evaluateDisaggregatedHorizonWeightsWithBasis(
+                                            basis, compactPoints[slot].lagrangianMaterialOriginDirection,
+                                            compactPoints[slot].localElevationOffsetMeters);
         }
         for (std::size_t channel = 0U; channel < disaggregationChannelCount; ++channel) {
             for (std::size_t slot = 0U; slot < memberCount; ++slot) {
@@ -195,17 +220,20 @@ ParentColumnNormalizationScaleTable computeParentColumnNormalizationScaleTable(
             table.channelScaleFactors[unitIndex][channel] =
                 weightedAreaSum > 0.0 ? ((parentChannels[channel] * normalizedAreaSum) / weightedAreaSum) : 0.0;
         }
-        for (std::size_t slot = 0U; slot < memberCount; ++slot) {
-            closedCells[slot].horizons[unitIndex] = evaluateParentColumnHorizonAtPoint(
-                table, unitIndex, closedCells[slot].lagrangianMaterialOriginDirection,
-                closedCells[slot].referenceElevationMeters - table.parentElevationMeters, radiusMeters, effectiveSeed,
-                &table.closedColumnAuditReport.hasSubpartitionViolation);
+        if (emitClosedCells) {
+            for (std::size_t slot = 0U; slot < memberCount; ++slot) {
+                closedCells[slot].horizons[unitIndex] = assembleParentColumnHorizonFromWeights(
+                    table, unitIndex, memberWeights[slot], &table.closedColumnAuditReport.hasSubpartitionViolation);
+            }
+            detail::auditDisaggregatedHorizonConservation(parentUnit, unitIndex, memberIndices, memberAreas, columnArea,
+                                                          closedCells, scratchTerms, table.closedColumnAuditReport);
+        } else {
+            detail::auditDisaggregatedHorizonConservationFromWeights(parentUnit, table, unitIndex, memberWeights,
+                                                                     memberAreas, columnArea, scratchTerms,
+                                                                     table.closedColumnAuditReport);
         }
-        detail::auditDisaggregatedHorizonConservation(parentUnit, unitIndex, memberIndices, memberAreas, columnArea,
-                                                      closedCells, scratchTerms, table.closedColumnAuditReport);
     }
-
-    if (outClosedPartitionCells != nullptr) {
+    if (emitClosedCells) {
         *outClosedPartitionCells = std::move(closedCells);
     }
     return table;

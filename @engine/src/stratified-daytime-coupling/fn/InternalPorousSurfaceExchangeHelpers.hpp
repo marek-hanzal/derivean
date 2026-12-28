@@ -50,7 +50,7 @@ struct SpringDischargePacket {
     const stratifiedContinuum::CarrierFluidPropertyRow& incomingFluidRow) noexcept {
     const double thicknessMeters =
         std::max(span.topElevationMeters - span.bottomElevationMeters, stratifiedContinuum::minimumSpanThicknessMeters);
-    const double totalPoreVolumeDepth = std::max(0.0, span.porosityFraction * thicknessMeters);
+    const double totalPoreVolumeDepth = std::max(0.0, static_cast<double>(span.porosityFraction) * thicknessMeters);
     const double currentFluidDensity = std::max(incomingFluidRow.fluidDensityKilogramsPerCubicMeter, 1.0);
     const double currentFluidVolumeDepth =
         std::max(0.0, span.poreFluid.carrierFluidMassKilogramsPerSquareMeter) / currentFluidDensity;
@@ -63,21 +63,22 @@ struct SpringDischargePacket {
     const stratifiedContinuum::CarrierFluidPropertyRow& fluidRow, bool useSaturatedWettingFront) noexcept {
     const auto& solidRow = stratifiedContinuum::resolveSolidMaterialRow(catalog, span.materialPropertyRowIndex);
     const double intrinsicPermeability = stratifiedContinuum::computeTotalIntrinsicPermeabilitySquareMeters(
-        solidRow, span.porosityFraction, span.brittleDamageFraction);
+        solidRow, static_cast<double>(span.porosityFraction), static_cast<double>(span.brittleDamageFraction));
     double relativePermeability = 1.0;
     if (!useSaturatedWettingFront) {
         const double effectiveSaturation = stratifiedContinuum::computeEffectiveSaturationFraction(
-            span.poreFluid.saturationFraction, solidRow.residualSaturationFraction);
+            static_cast<double>(span.poreFluid.saturationFraction), solidRow.residualSaturationFraction);
         relativePermeability = stratifiedContinuum::computeMualemVanGenuchtenRelativePermeability(
             effectiveSaturation, solidRow.vanGenuchtenPoreSizeExponent);
     }
     double totalSoluteConcentration = 0.0;
     for (std::size_t speciesIndex = 0U; speciesIndex < stratifiedContinuum::maximumReactiveSoluteSpeciesCount;
          ++speciesIndex) {
-        totalSoluteConcentration += span.poreFluid.soluteConcentrationKilogramsPerCubicMeter[speciesIndex];
+        totalSoluteConcentration +=
+            static_cast<double>(span.poreFluid.soluteConcentrationKilogramsPerCubicMeter[speciesIndex]);
     }
     const double viscosity = stratifiedContinuum::computeCarrierFluidDynamicViscosityPascalSeconds(
-        fluidRow, span.temperatureKelvin, totalSoluteConcentration);
+        fluidRow, static_cast<double>(span.temperatureKelvin), totalSoluteConcentration);
     const double fluidDensity = std::max(fluidRow.fluidDensityKilogramsPerCubicMeter, 1.0);
     return (intrinsicPermeability * relativePermeability * fluidDensity *
             catalog.surfaceGravityMetersPerSecondSquared) /
@@ -90,7 +91,7 @@ struct SpringDischargePacket {
     const stratifiedContinuum::CarrierFluidPropertyRow& fluidRow) noexcept {
     const auto& solidRow = stratifiedContinuum::resolveSolidMaterialRow(catalog, span.materialPropertyRowIndex);
     const double effectiveSaturation = stratifiedContinuum::computeEffectiveSaturationFraction(
-        span.poreFluid.saturationFraction, solidRow.residualSaturationFraction);
+        static_cast<double>(span.poreFluid.saturationFraction), solidRow.residualSaturationFraction);
     return stratifiedContinuum::computeVanGenuchtenCapillaryHeadMeters(effectiveSaturation, solidRow, fluidRow);
 }
 
@@ -104,9 +105,9 @@ struct SpringDischargePacket {
         return 0.0;
     }
     const auto& currentFluidRow =
-        stratifiedContinuum::resolveCarrierFluidRow(catalog, topSpan.poreFluid.carrierFluidPropertyRowIndex);
+        stratifiedContinuum::resolveCarrierFluidRow(catalog, topSpan.carrierFluidPropertyRowIndex);
     const bool spanDry = isSpanEffectivelyDry(topSpan, currentFluidRow);
-    if (!spanDry && topSpan.poreFluid.carrierFluidPropertyRowIndex != incomingCarrierFluidRowIndex) {
+    if (!spanDry && topSpan.carrierFluidPropertyRowIndex != incomingCarrierFluidRowIndex) {
         return 0.0;
     }
     const auto& incomingFluidRow = stratifiedContinuum::resolveCarrierFluidRow(catalog, incomingCarrierFluidRowIndex);

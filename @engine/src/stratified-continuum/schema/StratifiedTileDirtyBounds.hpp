@@ -6,6 +6,7 @@ namespace derivean::engine::stratifiedContinuum {
 // StratifiedMatterVolumeTile, used for localized volumetric brick and Jolt collision invalidation.
 struct StratifiedTileDirtyBounds {
     bool hasVisualOrCollisionChange = true;
+    bool fullTileDirty = false;
     double minimumEastMeters = 0.0;
     double maximumEastMeters = 0.0;
     double minimumNorthMeters = 0.0;

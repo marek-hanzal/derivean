@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-surface/fn/OceanWaveFieldCaches.hpp"
+#include "regional-landscape/fn/MesoscaleTileBlendSet.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-explorer/schema/SurfaceExplorerView.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -54,7 +55,8 @@ inline constexpr double maximumHorizonOceanProbeDistanceMeters = 180000.0;
     const glm::dvec3 chosenDirection =
         glm::normalize(glm::dvec3{chosenRaw.coordinateX, chosenRaw.coordinateY, chosenRaw.coordinateZ});
     const auto candidate = engine::surfaceExplorer::samplePlanetarySurfaceWithHint(
-                               planetary, chosenDirection, triangleHintInOut, nullptr, nullptr, nullptr, true)
+                               planetary, chosenDirection, triangleHintInOut, nullptr, nullptr, nullptr, true, nullptr,
+                               engine::regionalLandscape::mesoscaleFilterWidthEndMeters)
                                .oceanSurfaceDecomposition;
     if (!hasActiveOceanWaveState(candidate)) {
         return false;
@@ -115,9 +117,10 @@ inline constexpr double maximumHorizonOceanProbeDistanceMeters = 180000.0;
         for (const glm::dvec3& tangentWorld : probeTangents) {
             const glm::dvec3 probeDirection =
                 glm::normalize(observerDirectionWorld * cosineOffset + tangentWorld * sineOffset);
-            const auto candidate = samplePlanetarySurfaceWithHint(planetary, probeDirection, triangleHintInOut, nullptr,
-                                                                  nullptr, nullptr, true)
-                                       .oceanSurfaceDecomposition;
+            const auto candidate =
+                samplePlanetarySurfaceWithHint(planetary, probeDirection, triangleHintInOut, nullptr, nullptr, nullptr,
+                                               true, nullptr, engine::regionalLandscape::mesoscaleFilterWidthEndMeters)
+                    .oceanSurfaceDecomposition;
             if (!hasActiveOceanWaveState(candidate)) {
                 continue;
             }

@@ -100,6 +100,9 @@ bool verifyMesoscaleEndToEndStratifiedCoupling() {
         .strikeSlipMeters = 120.0,
         .dipSlipMeters = 320.0,
         .poissonRatio = 0.25,
+        // Keep the underlying fine-clastic aquitard (horizon 1) sealed so perched horizon 2 discharges physically at
+        // the scarp outcrop contact rather than relying on non-conserving Picard head overshoot.
+        .crushedZonePeakDamageFraction = 0.0,
     }};
 
     const RegionalLandscapeQueryContext seamContext{

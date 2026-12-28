@@ -11,6 +11,7 @@
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "three-band-terrain/constant/ThreeBandTerrainRenderConstants.hpp"
 #include "three-band-terrain/fn/BuildBandBMeshletTile.hpp"
+#include "three-band-terrain/fn/PlanVisibleBandBChunks.hpp"
 #include "three-band-terrain/fn/UploadThreeBandGpuBuffers.hpp"
 #include "three-band-terrain/schema/BreaklineMeshletBatchUniforms.hpp"
 #include "three-band-terrain/schema/BreaklineMeshletGpuVertex.hpp"
@@ -88,6 +89,31 @@ inline void buildMissingBandBTileCacheEntries(std::span<const BandBMeshletTileKe
     evictStaleBandBTileCacheEntries(tileCache);
 }
 
+inline void collectActiveBandBTilesFromCache(
+    std::span<const PlannedBandBMeshletChunk> plannedChunks, BandBMeshletTileCacheMap& tileCache,
+    std::uint64_t frameCounter, std::vector<BandBMeshletTileKey>& activeKeySequenceOut,
+    std::vector<std::shared_ptr<const CompiledBandBMeshletTile>>& activeTilesOut,
+    std::vector<BandBMeshletTileKey>* missingKeysOut) {
+    activeKeySequenceOut.clear();
+    activeTilesOut.clear();
+    activeKeySequenceOut.reserve(plannedChunks.size());
+    activeTilesOut.reserve(plannedChunks.size());
+    if (missingKeysOut != nullptr) {
+        missingKeysOut->clear();
+    }
+    for (const PlannedBandBMeshletChunk& planned : plannedChunks) {
+        if (const auto iterator = tileCache.find(planned.key); iterator != tileCache.end()) {
+            iterator->second.lastUsedFrame = frameCounter;
+            if (iterator->second.tile && iterator->second.tile->valid && iterator->second.tile->eligibleForBandB) {
+                activeKeySequenceOut.push_back(planned.key);
+                activeTilesOut.push_back(iterator->second.tile);
+            }
+        } else if (missingKeysOut != nullptr) {
+            missingKeysOut->push_back(planned.key);
+        }
+    }
+}
+
 struct BreaklineMeshletDrawBatch {
     std::uint32_t firstVertex = 0U;
     std::uint32_t firstIndex = 0U;
@@ -103,7 +129,8 @@ struct BreaklineMeshletDrawBatch {
     std::vector<BreaklineMeshletDrawBatch>& activeDrawBatchesOut, std::size_t& activeTriangleCountOut,
     std::size_t& activeShellBlockCountOut, std::size_t& uploadedBytesOut, SDL_GPUBuffer*& vertexStorageBufferInOut,
     std::uint32_t& vertexCapacityBytesInOut, SDL_GPUBuffer*& indexBufferInOut, std::uint32_t& indexCapacityBytesInOut,
-    SDL_GPUBuffer*& shellBlocksStorageBufferInOut, std::uint32_t& shellBlockCapacityBytesInOut) {
+    SDL_GPUBuffer*& shellBlocksStorageBufferInOut, std::uint32_t& shellBlockCapacityBytesInOut,
+    SDL_GPUTransferBuffer*& uploadTransferBufferInOut, std::uint32_t& uploadTransferCapacityBytesInOut) {
     stagedVertices.clear();
     stagedIndices.clear();
     stagedShellBlocks.clear();
@@ -136,12 +163,14 @@ struct BreaklineMeshletDrawBatch {
     const auto indexBytes = std::as_bytes(std::span<const std::uint16_t>{stagedIndices});
     const auto shellBytes =
         std::as_bytes(std::span<const engine::breaklineMeshlets::CompiledStratigraphicShellBlock>{stagedShellBlocks});
-    if (!ensureAndUploadGpuBufferBytes(device, commandBuffer, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, vertexBytes,
-                                       vertexStorageBufferInOut, vertexCapacityBytesInOut) ||
-        !ensureAndUploadGpuBufferBytes(device, commandBuffer, SDL_GPU_BUFFERUSAGE_INDEX, indexBytes, indexBufferInOut,
-                                       indexCapacityBytesInOut) ||
-        !ensureAndUploadGpuBufferBytes(device, commandBuffer, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, shellBytes,
-                                       shellBlocksStorageBufferInOut, shellBlockCapacityBytesInOut)) {
+    const std::array<GpuBufferUploadSlice, 3U> uploadSlices{{
+        {SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, vertexBytes, &vertexStorageBufferInOut, &vertexCapacityBytesInOut},
+        {SDL_GPU_BUFFERUSAGE_INDEX, indexBytes, &indexBufferInOut, &indexCapacityBytesInOut},
+        {SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, shellBytes, &shellBlocksStorageBufferInOut,
+         &shellBlockCapacityBytesInOut},
+    }};
+    if (!ensureAndUploadGpuBufferBatch(device, commandBuffer, uploadSlices, uploadTransferBufferInOut,
+                                       uploadTransferCapacityBytesInOut)) {
         activeDrawBatchesOut.clear();
         activeTriangleCountOut = activeShellBlockCountOut = 0U;
         return false;

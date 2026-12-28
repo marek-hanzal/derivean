@@ -4,11 +4,13 @@
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
+#include "stratified-continuum/schema/StratifiedContinuumStepWorkspace.hpp"
 #include "stratified-daytime-coupling/constant/StratifiedDaytimeCouplingConstants.hpp"
 #include "stratified-daytime-coupling/fn/CoupledSurfaceFlowHelpers.hpp"
 #include "stratified-daytime-coupling/fn/InternalColumnDepositFinalizer.hpp"
 #include "stratified-daytime-coupling/fn/InternalImpactorCavityHelpers.hpp"
 #include "stratified-daytime-coupling/fn/InternalMultiFluidDepositHelpers.hpp"
+#include "stratified-daytime-coupling/schema/DaytimeCouplingWorkspace.hpp"
 
 #include <algorithm>
 #include <array>
@@ -43,60 +45,76 @@ void applyImpactorSpanExcavation(StratifiedMatterVolume& volume, const Stratifie
     const double cellAreaSquareMeters = volume.columnSpacingMeters * volume.columnSpacingMeters;
     const double referenceElevationMeters = detail::sampleImpactReferenceElevationMeters(volume, specification);
 
-    std::vector<std::vector<StratifiedColumnSpan>> updatedColumns(columnCount);
+    auto& continuumWorkspace = stratifiedContinuum::detail::acquireStratifiedContinuumStepWorkspace();
+    auto& daytimeWorkspace = detail::acquireDaytimeCouplingWorkspace();
+    continuumWorkspace.chunkedSpansArena.resetForColumns(columnCount);
+    const std::size_t chunkCount = continuumWorkspace.chunkedSpansArena.activeChunkCount;
+    daytimeWorkspace.columnTouched.assign(columnCount, 0U);
+    daytimeWorkspace.columnExcavated.assign(columnCount, 0U);
     std::vector<detail::MultiFluidDetachedDeposit> excavatedByColumn(columnCount);
     std::vector<double> rimWeights(columnCount, 0.0);
-    std::vector<std::uint8_t> columnTouched(columnCount, 0U);
-    std::vector<std::uint8_t> columnExcavated(columnCount, 0U);
+    auto& columnTouched = daytimeWorkspace.columnTouched;
+    auto& columnExcavated = daytimeWorkspace.columnExcavated;
 
     // Phase 1: Parallel Multi-Span RLE paraboloidal cavity clipping and sub-crater shock fracturing.
-    stratifiedContinuum::detail::runDeterministicIndexBatch(columnCount, workQueue, [&](std::size_t columnIndex) {
-        const std::size_t beginOffset = volume.columnSpanOffsets[columnIndex];
-        const std::size_t endOffset = volume.columnSpanOffsets[columnIndex + 1U];
-        const auto eastIndex = static_cast<std::uint32_t>(columnIndex % volume.columnCountEast);
-        const auto northIndex = static_cast<std::uint32_t>(columnIndex / volume.columnCountEast);
-        const double columnEastMeters =
-            volume.originEastMeters + (static_cast<double>(eastIndex) + 0.5) * volume.columnSpacingMeters;
-        const double columnNorthMeters =
-            volume.originNorthMeters + (static_cast<double>(northIndex) + 0.5) * volume.columnSpacingMeters;
-        const double radialDistance = std::hypot(columnEastMeters - specification.impactCenterEastMeters,
-                                                 columnNorthMeters - specification.impactCenterNorthMeters);
+    stratifiedContinuum::detail::runDeterministicIndexBatch(chunkCount, workQueue, [&](std::size_t chunkIndex) {
+        const std::size_t beginColumn = chunkIndex * deterministicChunkColumns;
+        const std::size_t endColumn = std::min(columnCount, beginColumn + deterministicChunkColumns);
+        StratifiedColumnSpanBucket updatedColumnSpans{};
+        for (std::size_t columnIndex = beginColumn; columnIndex < endColumn; ++columnIndex) {
+            const std::size_t beginOffset = volume.columnSpanOffsets[columnIndex];
+            const std::size_t endOffset = volume.columnSpanOffsets[columnIndex + 1U];
+            const auto eastIndex = static_cast<std::uint32_t>(columnIndex % volume.columnCountEast);
+            const auto northIndex = static_cast<std::uint32_t>(columnIndex / volume.columnCountEast);
+            const double columnEastMeters =
+                volume.originEastMeters + (static_cast<double>(eastIndex) + 0.5) * volume.columnSpacingMeters;
+            const double columnNorthMeters =
+                volume.originNorthMeters + (static_cast<double>(northIndex) + 0.5) * volume.columnSpacingMeters;
+            const double radialDistance = std::hypot(columnEastMeters - specification.impactCenterEastMeters,
+                                                     columnNorthMeters - specification.impactCenterNorthMeters);
 
-        auto& updatedColumnSpans = updatedColumns[columnIndex];
-        updatedColumnSpans.reserve(endOffset - beginOffset);
+            updatedColumnSpans.clear();
+            updatedColumnSpans.reserve(endOffset - beginOffset);
 
-        if (radialDistance < cavityRadius) {
-            columnTouched[columnIndex] = 1U;
-            const double normalizedRadius = radialDistance / cavityRadius;
-            const double cavityFloorMeters =
-                referenceElevationMeters - cavityDepth * (1.0 - normalizedRadius * normalizedRadius);
-            bool anyExcavated = false;
-            detail::clipColumnSpansAgainstParaboloidalCavity(
-                volume, beginOffset, endOffset, cavityFloorMeters, cavityDepth, peakShockDamage, thermalHeating,
-                catalog, updatedColumnSpans, excavatedByColumn[columnIndex], anyExcavated);
-            if (anyExcavated) {
-                columnExcavated[columnIndex] = 1U;
-            }
-            return;
-        }
-
-        updatedColumnSpans.assign(volume.spans.begin() + static_cast<std::ptrdiff_t>(beginOffset),
-                                  volume.spans.begin() + static_cast<std::ptrdiff_t>(endOffset));
-        if (radialDistance <= rimOuterRadius && rimOuterRadius > cavityRadius) {
-            rimWeights[columnIndex] =
-                std::pow(cavityRadius / radialDistance, defaultImpactorEjectaBlanketPowerExponent);
-            columnTouched[columnIndex] = 1U;
-        }
-        if (radialDistance <= fractureOuterRadius && fractureOuterRadius > cavityRadius) {
-            const double decayFraction = 1.0 - (radialDistance - cavityRadius) / (fractureOuterRadius - cavityRadius);
-            const double rimDamage = peakShockDamage * 0.5 * std::clamp(decayFraction, 0.0, 1.0);
-            if (rimDamage > 0.0) {
+            if (radialDistance < cavityRadius) {
                 columnTouched[columnIndex] = 1U;
-                for (StratifiedColumnSpan& span : updatedColumnSpans) {
-                    span.brittleDamageFraction = std::clamp(span.brittleDamageFraction + rimDamage, 0.0, 1.0);
-                    synchronizeSpanDerivedState(span, catalog);
+                const double normalizedRadius = radialDistance / cavityRadius;
+                const double cavityFloorMeters =
+                    referenceElevationMeters - cavityDepth * (1.0 - normalizedRadius * normalizedRadius);
+                bool anyExcavated = false;
+                detail::clipColumnSpansAgainstParaboloidalCavity(
+                    volume, beginOffset, endOffset, cavityFloorMeters, cavityDepth, peakShockDamage, thermalHeating,
+                    catalog, updatedColumnSpans, excavatedByColumn[columnIndex], anyExcavated);
+                if (anyExcavated) {
+                    columnExcavated[columnIndex] = 1U;
+                }
+                continuumWorkspace.chunkedSpansArena.appendColumnElements(chunkIndex, columnIndex,
+                                                                          updatedColumnSpans.asSpan());
+                continue;
+            }
+
+            updatedColumnSpans.assignRange(volume.spans.begin() + static_cast<std::ptrdiff_t>(beginOffset),
+                                           volume.spans.begin() + static_cast<std::ptrdiff_t>(endOffset));
+            if (radialDistance <= rimOuterRadius && rimOuterRadius > cavityRadius) {
+                rimWeights[columnIndex] =
+                    std::pow(cavityRadius / radialDistance, defaultImpactorEjectaBlanketPowerExponent);
+                columnTouched[columnIndex] = 1U;
+            }
+            if (radialDistance <= fractureOuterRadius && fractureOuterRadius > cavityRadius) {
+                const double decayFraction =
+                    1.0 - (radialDistance - cavityRadius) / (fractureOuterRadius - cavityRadius);
+                const double rimDamage = peakShockDamage * 0.5 * std::clamp(decayFraction, 0.0, 1.0);
+                if (rimDamage > 0.0) {
+                    columnTouched[columnIndex] = 1U;
+                    for (StratifiedColumnSpan& span : updatedColumnSpans) {
+                        span.brittleDamageFraction = static_cast<float>(
+                            std::clamp(static_cast<double>(span.brittleDamageFraction) + rimDamage, 0.0, 1.0));
+                        synchronizeSpanDerivedState(span, catalog);
+                    }
                 }
             }
+            continuumWorkspace.chunkedSpansArena.appendColumnElements(chunkIndex, columnIndex,
+                                                                      updatedColumnSpans.asSpan());
         }
     });
 
@@ -168,7 +186,8 @@ void applyImpactorSpanExcavation(StratifiedMatterVolume& volume, const Stratifie
     const double baseRimRetentionFraction =
         fullAnnulusRimWeight > 0.0 ? (1.0 - std::clamp(specification.escapedEjectaFraction, 0.0, 1.0)) : 0.0;
 
-    std::vector<std::vector<detail::TargetedColumnDeposit>> rimDepositsByColumn(columnCount);
+    daytimeWorkspace.incomingDeposits.resetForColumns(columnCount);
+    auto& rimDepositsByColumn = daytimeWorkspace.incomingDeposits;
     world::CompensatedSum depositedShareSum{};
     if (baseRimRetentionFraction > 0.0 && inTileRimWeight > 0.0 && totalExcavatedPayload.hasAnyMass()) {
         for (std::size_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
@@ -177,16 +196,16 @@ void applyImpactorSpanExcavation(StratifiedMatterVolume& volume, const Stratifie
             }
             const double share = baseRimRetentionFraction * (rimWeights[columnIndex] / fullAnnulusRimWeight);
             world::accumulate(depositedShareSum, share);
-            detail::appendTargetedColumnDeposit(rimDepositsByColumn[columnIndex],
-                                                std::numeric_limits<double>::infinity(),
-                                                detail::scaleMultiFluidDetachedDeposit(totalExcavatedPayload, share));
+            rimDepositsByColumn.append(columnIndex, std::numeric_limits<double>::infinity(),
+                                       detail::scaleMultiFluidDetachedDeposit(totalExcavatedPayload, share));
         }
     }
     const double actualDepositedRimFraction = std::clamp(world::combined(depositedShareSum), 0.0, 1.0);
     const double effectiveEscapeFraction = std::max(0.0, 1.0 - actualDepositedRimFraction);
 
-    const auto finalized = detail::finalizeTouchedColumnDepositsAndPack(volume, catalog, updatedColumns,
-                                                                        &rimDepositsByColumn, columnTouched, workQueue);
+    const auto finalized = detail::finalizeTouchedColumnDepositsAndPack(
+        volume, catalog, continuumWorkspace.chunkedSpansArena, continuumWorkspace.secondaryChunkedSpansArena,
+        &rimDepositsByColumn, columnTouched, workQueue);
     const double excavatedSolidKilograms =
         totalExcavatedPayload.solidMassPerAreaKilogramsPerSquareMeter * cellAreaSquareMeters;
     const double escapedSolidKilograms =

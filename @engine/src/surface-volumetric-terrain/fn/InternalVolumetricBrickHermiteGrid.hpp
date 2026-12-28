@@ -113,13 +113,24 @@ inline bool sampleVolumetricBrickHermiteGridInto(
                 double signedDistanceMeters = 0.0;
                 if (hoistedStratified.fullyStratified) {
                     signedDistanceMeters = hoistedStratified.evaluateBlendedTileDistanceMeters(elevationMeters);
+                } else if (hoistedStratified.activeTileCount > 0U) {
+                    const double macroDistanceMeters =
+                        (prepared.sculptingWeight <= 1.0e-6)
+                            ? (elevationMeters - prepared.solidBedElevationMeters)
+                            : ((elevationMeters < minimumActiveY || elevationMeters > maximumActiveY)
+                                   ? ((elevationMeters - prepared.solidBedElevationMeters) * prepared.cosineSlope)
+                                   : evaluatePreparedVolumetricMacroSignedDistanceFast(prepared, projection, level));
+                    const double tileDistanceMeters =
+                        hoistedStratified.evaluateBlendedTileDistanceMeters(elevationMeters);
+                    signedDistanceMeters = (1.0 - hoistedStratified.macroBlend) * macroDistanceMeters +
+                                           hoistedStratified.macroBlend * tileDistanceMeters;
                 } else if (flatBypass) {
                     signedDistanceMeters = elevationMeters - prepared.solidBedElevationMeters;
-                } else if (prepared.stratifiedContinuumTileCount == 0U &&
-                           (elevationMeters < minimumActiveY || elevationMeters > maximumActiveY)) {
+                } else if (elevationMeters < minimumActiveY || elevationMeters > maximumActiveY) {
                     signedDistanceMeters = (elevationMeters - prepared.solidBedElevationMeters) * prepared.cosineSlope;
                 } else {
-                    signedDistanceMeters = evaluatePreparedVolumetricSignedDistanceFast(prepared, projection, level);
+                    signedDistanceMeters =
+                        evaluatePreparedVolumetricMacroSignedDistanceFast(prepared, projection, level);
                 }
                 const std::size_t linearIndex = sliceOffset + static_cast<std::size_t>(cornerY) * strideY + cornerX;
                 cornerDistanceData[linearIndex] = signedDistanceMeters;

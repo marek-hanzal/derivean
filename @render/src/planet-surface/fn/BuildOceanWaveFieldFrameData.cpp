@@ -3,6 +3,7 @@
 #include "planet-surface/fn/OceanWaveGpuExportCache.hpp"
 #include "planet-surface/fn/ProbeCoastalOceanWaveState.hpp"
 #include "planet-surface/service/OceanWaveFieldTextures.hpp"
+#include "regional-landscape/fn/MesoscaleTileBlendSet.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
@@ -83,7 +84,8 @@ OceanWaveFieldFrameData buildOceanWaveFieldFrameData(const SurfaceExplorer& expl
 
     std::uint32_t triangleHint = invalidDelaunayTriangleHint;
     auto selectedOcean =
-        samplePlanetarySurfaceWithHint(planetary, observerDirectionWorld, triangleHint, nullptr, nullptr, nullptr, true)
+        samplePlanetarySurfaceWithHint(planetary, observerDirectionWorld, triangleHint, nullptr, nullptr, nullptr, true,
+                                       nullptr, engine::regionalLandscape::mesoscaleFilterWidthEndMeters)
             .oceanSurfaceDecomposition;
     glm::dvec3 selectedDirectionWorld = observerDirectionWorld;
     bool foundOceanWaves = hasActiveOceanWaveState(selectedOcean);

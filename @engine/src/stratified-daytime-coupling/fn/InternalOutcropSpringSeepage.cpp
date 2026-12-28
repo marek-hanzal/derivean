@@ -3,6 +3,7 @@
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
+#include "stratified-continuum/schema/FlatColumnBucketArena.hpp"
 #include "stratified-daytime-coupling/constant/StratifiedDaytimeCouplingConstants.hpp"
 #include "stratified-daytime-coupling/fn/CoupledSurfaceFlowHelpers.hpp"
 #include "stratified-daytime-coupling/fn/InternalMultiFluidDepositHelpers.hpp"
@@ -20,19 +21,20 @@ using namespace derivean::engine::stratifiedContinuum;
 namespace {
 
 void computePerchedSpanHeads(const StratifiedMatterVolume& volume, std::size_t beginOffset, std::size_t endOffset,
-                             double saturationThreshold, std::vector<double>& spanTotalHeadsOut) {
+                             double saturationThreshold, InlineColumnBucket<double, 8U>& spanTotalHeadsOut) {
     const std::size_t localCount = endOffset - beginOffset;
-    spanTotalHeadsOut.assign(localCount, 0.0);
+    spanTotalHeadsOut.clear();
+    spanTotalHeadsOut.resize(localCount);
     for (std::size_t reverseStep = 0U; reverseStep < localCount; ++reverseStep) {
         const std::size_t localIndex = localCount - 1U - reverseStep;
         const StratifiedColumnSpan& span = volume.spans[beginOffset + localIndex];
         const double midpoint = 0.5 * (span.bottomElevationMeters + span.topElevationMeters);
-        const bool saturated = span.poreFluid.saturationFraction >= saturationThreshold;
+        const bool saturated = static_cast<double>(span.poreFluid.saturationFraction) >= saturationThreshold;
         if (saturated && localIndex + 1U < localCount) {
             const StratifiedColumnSpan& aboveSpan = volume.spans[beginOffset + localIndex + 1U];
             if (aboveSpan.bottomElevationMeters <= span.topElevationMeters + verticalContactToleranceMeters &&
-                aboveSpan.poreFluid.saturationFraction >= saturationThreshold &&
-                aboveSpan.poreFluid.carrierFluidPropertyRowIndex == span.poreFluid.carrierFluidPropertyRowIndex) {
+                static_cast<double>(aboveSpan.poreFluid.saturationFraction) >= saturationThreshold &&
+                aboveSpan.carrierFluidPropertyRowIndex == span.carrierFluidPropertyRowIndex) {
                 spanTotalHeadsOut[localIndex] = spanTotalHeadsOut[localIndex + 1U];
                 continue;
             }
@@ -61,23 +63,24 @@ void evaluateColumnOutcropSpringDischarges(std::size_t columnIndex, StratifiedMa
     const std::int64_t originEast = static_cast<std::int64_t>(columnIndex % volume.columnCountEast);
     const std::int64_t originNorth = static_cast<std::int64_t>(columnIndex / volume.columnCountEast);
 
-    std::vector<double> spanTotalHeads;
+    InlineColumnBucket<double, 8U> spanTotalHeads{};
     computePerchedSpanHeads(volume, beginOffset, endOffset, parameters.springSeepageMinimumSaturationFraction,
                             spanTotalHeads);
 
     for (std::size_t localIndex = 0U; localIndex < (endOffset - beginOffset); ++localIndex) {
         StratifiedColumnSpan& span = volume.spans[beginOffset + localIndex];
-        if (span.poreFluid.saturationFraction < parameters.springSeepageMinimumSaturationFraction) {
+        if (static_cast<double>(span.poreFluid.saturationFraction) <
+            parameters.springSeepageMinimumSaturationFraction) {
             continue;
         }
-        const std::uint32_t fluidRowIndex = clampCarrierFluidRowIndex(span.poreFluid.carrierFluidPropertyRowIndex);
+        const std::uint32_t fluidRowIndex = clampCarrierFluidRowIndex(span.carrierFluidPropertyRowIndex);
         const auto& solidRow = resolveSolidMaterialRow(catalog, span.materialPropertyRowIndex);
         const auto& fluidRow = resolveCarrierFluidRow(catalog, fluidRowIndex);
         const double fluidDensity = std::max(fluidRow.fluidDensityKilogramsPerCubicMeter, 1.0);
         const double thickness =
             std::max(span.topElevationMeters - span.bottomElevationMeters, minimumSpanThicknessMeters);
         const double midpoint = 0.5 * (span.bottomElevationMeters + span.topElevationMeters);
-        const double residualMass = span.porosityFraction * thickness *
+        const double residualMass = static_cast<double>(span.porosityFraction) * thickness *
                                     std::clamp(solidRow.residualSaturationFraction, 0.0, 0.90) * fluidDensity;
         const double mobileFluid = std::max(0.0, span.poreFluid.carrierFluidMassKilogramsPerSquareMeter - residualMass);
         const double conductivity = computeSpanHydraulicConductivityMetersPerSecond(span, catalog, fluidRow, false);
@@ -178,7 +181,7 @@ void evaluateColumnOutcropSpringDischarges(std::size_t columnIndex, StratifiedMa
             packet.carrierFluidPropertyRowIndex = fluidRowIndex;
             packet.fluidMassKilograms = remainingFluidPerArea * weight * cellAreaSquareMeters;
             packet.fluidDensityKilogramsPerCubicMeter = fluidDensity;
-            packet.fluidTemperatureKelvin = span.temperatureKelvin;
+            packet.fluidTemperatureKelvin = static_cast<double>(span.temperatureKelvin);
             for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
                 packet.soluteMassKilograms[speciesIndex] =
                     dischargedSolutes[speciesIndex] * weight * cellAreaSquareMeters;

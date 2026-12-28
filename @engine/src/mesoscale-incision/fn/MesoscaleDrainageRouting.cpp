@@ -2,6 +2,7 @@
 
 #include "mesoscale-incision/constant/MesoscaleIncisionConstants.hpp"
 #include "mesoscale-incision/fn/InternalSubsurfaceFluidHelpers.hpp"
+#include "mesoscale-incision/schema/MesoscaleTileSolverWorkspace.hpp"
 
 #include <algorithm>
 #include <array>
@@ -9,20 +10,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <queue>
 #include <vector>
 
 namespace derivean::engine::mesoscaleIncision {
 
 namespace {
 
-struct FloodFrontierNode {
-    double routedElevationMeters = 0.0;
-    std::uint32_t nodeIndex = 0U;
-};
-
 struct FloodFrontierOrder {
-    [[nodiscard]] bool operator()(const FloodFrontierNode& first, const FloodFrontierNode& second) const noexcept {
+    [[nodiscard]] bool operator()(const detail::FloodFrontierNode& first,
+                                  const detail::FloodFrontierNode& second) const noexcept {
         if (first.routedElevationMeters != second.routedElevationMeters) {
             return first.routedElevationMeters > second.routedElevationMeters;
         }
@@ -30,7 +26,8 @@ struct FloodFrontierOrder {
     }
 };
 
-void computeDepressionFreeSurface(const DifferentialIncisionTile& tile, MesoscaleRoutingGraph& graph) {
+void computeDepressionFreeSurface(const DifferentialIncisionTile& tile, MesoscaleRoutingGraph& graph,
+                                  detail::MesoscaleTileSolverWorkspace& workspace) {
     const std::uint32_t gridSide = tile.gridSide;
     const std::size_t nodeCount = static_cast<std::size_t>(gridSide) * static_cast<std::size_t>(gridSide);
     graph.routedElevationMeters.assign(nodeCount, 0.0);
@@ -39,9 +36,13 @@ void computeDepressionFreeSurface(const DifferentialIncisionTile& tile, Mesoscal
     graph.priorityFloodOrder.reserve(nodeCount);
     graph.priorityFloodRank.assign(nodeCount, std::numeric_limits<std::uint32_t>::max());
 
-    std::priority_queue<FloodFrontierNode, std::vector<FloodFrontierNode>, FloodFrontierOrder> openQueue;
-    std::vector<FloodFrontierNode> pitEntries;
+    auto& openHeap = workspace.priorityFloodOpenHeap;
+    auto& pitEntries = workspace.priorityFloodPitEntries;
+    openHeap.clear();
+    openHeap.reserve(nodeCount);
+    pitEntries.clear();
     pitEntries.reserve(nodeCount / 4U);
+    constexpr FloodFrontierOrder openHeapOrder{};
 
     for (std::uint32_t rowIndex = 0U; rowIndex < gridSide; ++rowIndex) {
         const std::uint32_t rowBase = rowIndex * gridSide;
@@ -50,26 +51,28 @@ void computeDepressionFreeSurface(const DifferentialIncisionTile& tile, Mesoscal
             if (detail::isPinnedOrOutletTileNode(tile, rowIndex, columnIndex, nodeIndex)) {
                 graph.priorityFloodVisited[nodeIndex] = 1U;
                 graph.routedElevationMeters[nodeIndex] = tile.surfaceElevationMeters[nodeIndex];
-                openQueue.push(FloodFrontierNode{
+                openHeap.push_back(detail::FloodFrontierNode{
                     .routedElevationMeters = tile.surfaceElevationMeters[nodeIndex],
                     .nodeIndex = nodeIndex,
                 });
             }
         }
     }
+    std::make_heap(openHeap.begin(), openHeap.end(), openHeapOrder);
 
     constexpr std::array<std::int32_t, 8U> rowSteps{-1, -1, -1, 0, 0, 1, 1, 1};
     constexpr std::array<std::int32_t, 8U> columnSteps{-1, 0, 1, -1, 1, -1, 0, 1};
     const auto gridSideSigned = static_cast<std::int32_t>(gridSide);
     std::size_t pitCursor = 0U;
 
-    while (pitCursor < pitEntries.size() || !openQueue.empty()) {
-        FloodFrontierNode current{};
+    while (pitCursor < pitEntries.size() || !openHeap.empty()) {
+        detail::FloodFrontierNode current{};
         if (pitCursor < pitEntries.size()) {
             current = pitEntries[pitCursor++];
         } else {
-            current = openQueue.top();
-            openQueue.pop();
+            std::pop_heap(openHeap.begin(), openHeap.end(), openHeapOrder);
+            current = openHeap.back();
+            openHeap.pop_back();
         }
         graph.priorityFloodRank[current.nodeIndex] = static_cast<std::uint32_t>(graph.priorityFloodOrder.size());
         graph.priorityFloodOrder.push_back(current.nodeIndex);
@@ -95,22 +98,24 @@ void computeDepressionFreeSurface(const DifferentialIncisionTile& tile, Mesoscal
             const double neighborSurfaceMeters = tile.surfaceElevationMeters[neighborIndex];
             if (neighborSurfaceMeters <= minimumNeighborElevation) {
                 graph.routedElevationMeters[neighborIndex] = minimumNeighborElevation;
-                pitEntries.push_back(FloodFrontierNode{
+                pitEntries.push_back(detail::FloodFrontierNode{
                     .routedElevationMeters = minimumNeighborElevation,
                     .nodeIndex = neighborIndex,
                 });
             } else {
                 graph.routedElevationMeters[neighborIndex] = neighborSurfaceMeters;
-                openQueue.push(FloodFrontierNode{
+                openHeap.push_back(detail::FloodFrontierNode{
                     .routedElevationMeters = neighborSurfaceMeters,
                     .nodeIndex = neighborIndex,
                 });
+                std::push_heap(openHeap.begin(), openHeap.end(), openHeapOrder);
             }
         }
     }
 }
 
-void buildSteepestDescentStack(const DifferentialIncisionTile& tile, MesoscaleRoutingGraph& graph) {
+void buildSteepestDescentStack(const DifferentialIncisionTile& tile, MesoscaleRoutingGraph& graph,
+                               detail::MesoscaleTileSolverWorkspace& workspace) {
     const std::uint32_t gridSide = tile.gridSide;
     const std::size_t nodeCount = static_cast<std::size_t>(gridSide) * static_cast<std::size_t>(gridSide);
     const double cardinalStepMeters = std::max(tile.nodeSpacingMeters, 1.0);
@@ -163,7 +168,8 @@ void buildSteepestDescentStack(const DifferentialIncisionTile& tile, MesoscaleRo
     }
 
     graph.donorOffsets.resize(nodeCount + 1U);
-    std::vector<std::uint32_t> writeCursor(nodeCount, 0U);
+    auto& writeCursor = workspace.donorWriteCursor;
+    writeCursor.assign(nodeCount, 0U);
     std::uint32_t totalLinks = 0U;
     for (std::size_t nodeIndex = 0U; nodeIndex < nodeCount; ++nodeIndex) {
         graph.donorOffsets[nodeIndex] = totalLinks;
@@ -181,7 +187,8 @@ void buildSteepestDescentStack(const DifferentialIncisionTile& tile, MesoscaleRo
 
     graph.topologicalStack.clear();
     graph.topologicalStack.reserve(nodeCount);
-    std::vector<std::uint32_t> workStack;
+    auto& workStack = workspace.topologicalWorkStack;
+    workStack.clear();
     workStack.reserve(nodeCount);
     for (std::size_t nodeIndex = 0U; nodeIndex < nodeCount; ++nodeIndex) {
         if (graph.receiverNodeIndices[nodeIndex] != nodeIndex) {
@@ -207,8 +214,9 @@ void buildMesoscaleDrainageAndDischarge(const DifferentialIncisionTile& tile, Me
     if (tile.gridSide == 0U) {
         return;
     }
-    computeDepressionFreeSurface(tile, routingGraph);
-    buildSteepestDescentStack(tile, routingGraph);
+    auto& workspace = detail::acquireMesoscaleTileSolverWorkspace();
+    computeDepressionFreeSurface(tile, routingGraph, workspace);
+    buildSteepestDescentStack(tile, routingGraph, workspace);
     accumulateMesoscaleDischarge(tile, routingGraph);
 }
 

@@ -137,6 +137,8 @@ inline void computePriorityFloodRouting(std::uint32_t gridSide, RegionalSolverWo
         const auto currentRow = static_cast<std::int32_t>(currentNodeIndex / gridSide);
         const auto currentColumn =
             static_cast<std::int32_t>(currentNodeIndex - static_cast<std::uint32_t>(currentRow) * gridSide);
+        const float nextRepresentableRoutedElevation =
+            std::nextafter(currentRoutedElevation, std::numeric_limits<float>::infinity());
 
         for (std::uint32_t directionIndex = 0U; directionIndex < 8U; ++directionIndex) {
             const std::int32_t neighborRow = currentRow + neighborRowOffsets[directionIndex];
@@ -155,8 +157,7 @@ inline void computePriorityFloodRouting(std::uint32_t gridSide, RegionalSolverWo
                 priorityFloodSpillSlopeIncrementMeters * neighborStepMultipliers[directionIndex] *
                 detail::evaluateSymmetricEdgeSlopeJitter(currentNodeIndex, neighborIndex);
             const float candidateRoutedElevation =
-                std::max(currentRoutedElevation + euclideanIncrementMeters,
-                         std::nextafter(currentRoutedElevation, std::numeric_limits<float>::infinity()));
+                std::max(currentRoutedElevation + euclideanIncrementMeters, nextRepresentableRoutedElevation);
             const float neighborElevation = elevationMeters[neighborIndex];
             if (neighborElevation <= candidateRoutedElevation) {
                 if (neighborState != statePitHeap || candidateRoutedElevation < routedElevationMeters[neighborIndex]) {

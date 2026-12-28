@@ -24,12 +24,12 @@ bool verifyAllSpansRespectPhysicalPackingAndPoreCapacity(const StratifiedMatterV
                                                          const StratifiedContinuumMaterialCatalog& catalog) noexcept {
     for (const StratifiedColumnSpan& span : volume.spans) {
         const SolidMatrixPropertyRow& solidRow = resolveSolidMaterialRow(catalog, span.materialPropertyRowIndex);
-        const CarrierFluidPropertyRow& fluidRow =
-            resolveCarrierFluidRow(catalog, span.poreFluid.carrierFluidPropertyRowIndex);
+        const CarrierFluidPropertyRow& fluidRow = resolveCarrierFluidRow(catalog, span.carrierFluidPropertyRowIndex);
         const double thicknessMeters = span.topElevationMeters - span.bottomElevationMeters;
         const double minimumPorosity = std::max(solidRow.minimumPorosityFraction, minimumPhysicalPorosityFraction);
-        const double solidVolumeDepth = span.solidMassKilogramsPerSquareMeter /
-                                        std::max(span.effectiveSolidGrainDensityKilogramsPerCubicMeter, 1.0);
+        const double solidVolumeDepth =
+            span.solidMassKilogramsPerSquareMeter /
+            std::max(static_cast<double>(span.effectiveSolidGrainDensityKilogramsPerCubicMeter), 1.0);
         const double maximumSolidVolume = thicknessMeters * (1.0 - minimumPorosity);
         const double maximumFluidMass =
             span.porosityFraction * thicknessMeters * std::max(fluidRow.fluidDensityKilogramsPerCubicMeter, 1.0);
@@ -177,11 +177,11 @@ bool verifyChokedUnderArchCavityAndWetMeltAdoptionOntoDryTalus() {
     if (!(chokedReport.stepAccepted && chokedReport.maximumRelativeMassError < 1.0e-12 && chokedSpans.size() == 2U &&
           chokedSpans[0U].topElevationMeters <= 1.004 + 1.0e-12 &&
           std::abs(chokedSpans[1U].bottomElevationMeters - 1.004) < 1.0e-12 &&
-          chokedSpans[0U].poreFluid.carrierFluidPropertyRowIndex == silicateMeltCarrierFluidRowIndex &&
+          chokedSpans[0U].carrierFluidPropertyRowIndex == silicateMeltCarrierFluidRowIndex &&
           verifyAllSpansRespectPhysicalPackingAndPoreCapacity(chokedVolume, catalog))) {
         std::printf("stratifiedContinuum FAIL: P1-B choked cavity floorTop=%.6f archBot=%.6f row=%u\n",
                     chokedSpans[0U].topElevationMeters, chokedSpans.back().bottomElevationMeters,
-                    chokedSpans[0U].poreFluid.carrierFluidPropertyRowIndex);
+                    chokedSpans[0U].carrierFluidPropertyRowIndex);
         return false;
     }
 
@@ -203,11 +203,11 @@ bool verifyChokedUnderArchCavityAndWetMeltAdoptionOntoDryTalus() {
     if (!(dryTalusReport.stepAccepted && dryTalusReport.maximumRelativeMassError < 1.0e-12 &&
           dryTalusSpans.size() == 2U && dryTalusSpans[0U].topElevationMeters <= 1.004 + 1.0e-12 &&
           std::abs(dryTalusSpans[1U].bottomElevationMeters - 1.004) < 1.0e-12 &&
-          dryTalusSpans[0U].poreFluid.carrierFluidPropertyRowIndex == silicateMeltCarrierFluidRowIndex &&
+          dryTalusSpans[0U].carrierFluidPropertyRowIndex == silicateMeltCarrierFluidRowIndex &&
           dryTalusSpans[0U].poreFluid.carrierFluidMassKilogramsPerSquareMeter > 1.0 &&
           verifyAllSpansRespectPhysicalPackingAndPoreCapacity(dryTalusVolume, catalog))) {
         std::printf("stratifiedContinuum FAIL: P1-B dry talus melt adoption floorTop=%.6f row=%u fluid=%.3f\n",
-                    dryTalusSpans[0U].topElevationMeters, dryTalusSpans[0U].poreFluid.carrierFluidPropertyRowIndex,
+                    dryTalusSpans[0U].topElevationMeters, dryTalusSpans[0U].carrierFluidPropertyRowIndex,
                     dryTalusSpans[0U].poreFluid.carrierFluidMassKilogramsPerSquareMeter);
         return false;
     }

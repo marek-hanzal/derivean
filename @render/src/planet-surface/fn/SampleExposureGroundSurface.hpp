@@ -1,6 +1,7 @@
 #pragma once
 
 #include "crustal-impacts/fn/EvaluateImpactCraterCatalog.hpp"
+#include "regional-landscape/fn/MesoscaleTileBlendSet.hpp"
 #include "surface-relief/fn/CompositeSurfaceReliefOverlays.hpp"
 #include "surface-relief/fn/EvaluateImpactCraterOpticalOverlay.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
@@ -11,6 +12,7 @@
 #include "surface-relief/schema/SurfaceMaterialSample.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <glm/vec3.hpp>
 
@@ -32,8 +34,10 @@ namespace derivean::render::world::detail {
     if (relief.planetaryCells && hasValidPlanetarySurfaceRelief(*relief.planetaryCells)) {
         const PlanetarySurfaceRelief& planetary = *relief.planetaryCells;
         if (!planetary.interpolateDelaunay) {
+            const double coarseExposureFilterWidthMeters =
+                std::max(filterWidthMeters, engine::regionalLandscape::mesoscaleFilterWidthEndMeters);
             sample = samplePlanetarySurfaceWithHint(planetary, hitWorldDirection, localTriangleHint, &elevationMeters,
-                                                    nullptr, nullptr, false, nullptr, filterWidthMeters);
+                                                    nullptr, nullptr, false, nullptr, coarseExposureFilterWidthMeters);
         } else {
             const auto located =
                 locatePlanetaryDelaunayTriangleWithHint(planetary, hitWorldDirection, localTriangleHint, false);

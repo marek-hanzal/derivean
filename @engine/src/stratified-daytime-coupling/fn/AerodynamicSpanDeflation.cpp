@@ -4,10 +4,12 @@
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
+#include "stratified-continuum/schema/StratifiedContinuumStepWorkspace.hpp"
 #include "stratified-daytime-coupling/fn/CoupledSurfaceFlowHelpers.hpp"
 #include "stratified-daytime-coupling/fn/InternalAerodynamicDeflationHelpers.hpp"
 #include "stratified-daytime-coupling/fn/InternalColumnDepositFinalizer.hpp"
 #include "stratified-daytime-coupling/fn/InternalMultiFluidDepositHelpers.hpp"
+#include "stratified-daytime-coupling/schema/DaytimeCouplingWorkspace.hpp"
 
 #include <algorithm>
 #include <array>
@@ -21,16 +23,6 @@
 namespace derivean::engine::stratifiedDaytimeCoupling {
 
 using namespace derivean::engine::stratifiedContinuum;
-
-namespace {
-
-struct DeflationSplitFlux {
-    bool hasDestination = false;
-    std::size_t destinationColumnIndex = 0U;
-    detail::MultiFluidDetachedDeposit deposit{};
-};
-
-} // namespace
 
 void applyAerodynamicSpanDeflation(StratifiedMatterVolume& volume, const StratifiedContinuumMaterialCatalog& catalog,
                                    CoupledSurfaceFlowTarget* surfaceFlowTarget,
@@ -49,118 +41,116 @@ void applyAerodynamicSpanDeflation(StratifiedMatterVolume& volume, const Stratif
     const double gravity = std::max(catalog.surfaceGravityMetersPerSecondSquared, 0.05);
     const bool hasValidFlow = surfaceFlowTarget != nullptr && surfaceFlowTarget->isValid();
 
-    std::vector<std::vector<StratifiedColumnSpan>> updatedColumns(columnCount);
-    std::vector<std::array<DeflationSplitFlux, 2U>> emittedTransfers(columnCount);
+    auto& continuumWorkspace = stratifiedContinuum::detail::acquireStratifiedContinuumStepWorkspace();
+    auto& daytimeWorkspace = detail::acquireDaytimeCouplingWorkspace();
+    continuumWorkspace.chunkedSpansArena.resetForColumns(columnCount);
+    const std::size_t chunkCount = continuumWorkspace.chunkedSpansArena.activeChunkCount;
+    std::vector<std::array<detail::DeflationSplitFlux, 2U>> emittedTransfers(columnCount);
     std::vector<double> deflatedSolidMassByColumn(columnCount, 0.0);
 
     // Phase 1: Parallel top-span shear-threshold evaluation and upwind-split detachment.
-    stratifiedContinuum::detail::runDeterministicIndexBatch(columnCount, workQueue, [&](std::size_t columnIndex) {
-        const std::size_t beginOffset = volume.columnSpanOffsets[columnIndex];
-        const std::size_t endOffset = volume.columnSpanOffsets[columnIndex + 1U];
-        updatedColumns[columnIndex].assign(volume.spans.begin() + static_cast<std::ptrdiff_t>(beginOffset),
-                                           volume.spans.begin() + static_cast<std::ptrdiff_t>(endOffset));
-        if (updatedColumns[columnIndex].empty()) {
-            return;
-        }
-        const auto eastIndex = static_cast<std::uint32_t>(columnIndex % volume.columnCountEast);
-        const auto northIndex = static_cast<std::uint32_t>(columnIndex / volume.columnCountEast);
-        if (hasValidFlow) {
-            if (const auto flowCell =
-                    mapStratifiedColumnToSurfaceFlowCellIndex(volume, eastIndex, northIndex, *surfaceFlowTarget)) {
-                if (surfaceFlowTarget->state->cells[*flowCell].mobileDepthMeters >
-                    defaultAerodynamicSubmergedDepthCutoffMeters) {
-                    return;
-                }
-            }
-        }
-
-        const auto [windEast, windNorth] =
-            detail::evaluateLocalWindVelocityMetersPerSecond(volume, eastIndex, northIndex, forcing);
-        const double windSpeedSquared = windEast * windEast + windNorth * windNorth;
-        if (!(windSpeedSquared > 0.0)) {
-            return;
-        }
-        const double windShearStressPascals =
-            forcing.airDensityKilogramsPerCubicMeter * forcing.surfaceDragCoefficient * windSpeedSquared;
-        StratifiedColumnSpan& topSpan = updatedColumns[columnIndex].back();
-        const double criticalShearStressPascals = computeAerodynamicCriticalShearStressPascals(
-            topSpan, catalog, forcing.airDensityKilogramsPerCubicMeter, forcing.clayMassFractionPercent,
-            forcing.cementationShearCouplingFactor);
-        if (!(windShearStressPascals > criticalShearStressPascals)) {
-            return;
-        }
-
-        const double excessSpeedSquared =
-            (windShearStressPascals - criticalShearStressPascals) / forcing.airDensityKilogramsPerCubicMeter;
-        const double criticalFrictionVelocity =
-            std::sqrt(criticalShearStressPascals / forcing.airDensityKilogramsPerCubicMeter);
-        const double saltationFlux =
-            std::max(0.0, forcing.saltationTransportEfficiency) * aerodynamicExcessStressFluxCoefficient *
-            (forcing.airDensityKilogramsPerCubicMeter / gravity) * criticalFrictionVelocity * excessSpeedSquared;
-        const double deflatedSolidPerArea =
-            std::min((saltationFlux * stepDeltaSeconds) / spacingMeters, topSpan.solidMassKilogramsPerSquareMeter);
-        if (!(deflatedSolidPerArea > 0.0)) {
-            return;
-        }
-
-        const double removedFraction =
-            std::clamp(deflatedSolidPerArea / std::max(topSpan.solidMassKilogramsPerSquareMeter, 1.0e-18), 0.0, 1.0);
-        const double removedFluidPerArea = topSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter * removedFraction;
-        std::array<double, maximumReactiveSoluteSpeciesCount> removedSolutesPerArea{};
-        for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-            removedSolutesPerArea[speciesIndex] =
-                topSpan.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] * removedFraction;
-        }
-
-        detail::MultiFluidDetachedDeposit detached{};
-        detail::accumulateMultiFluidDetachedMatter(detached, topSpan, deflatedSolidPerArea, removedFluidPerArea,
-                                                   removedSolutesPerArea);
-        deflatedSolidMassByColumn[columnIndex] = deflatedSolidPerArea * cellAreaSquareMeters;
-
-        if (removedFraction >= 1.0 - 1.0e-12) {
-            updatedColumns[columnIndex].pop_back();
-        } else {
-            const double thickness = topSpan.topElevationMeters - topSpan.bottomElevationMeters;
-            topSpan.topElevationMeters = topSpan.bottomElevationMeters + thickness * (1.0 - removedFraction);
-            topSpan.solidMassKilogramsPerSquareMeter -= deflatedSolidPerArea;
-            topSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter -= removedFluidPerArea;
-            for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-                topSpan.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] -=
-                    removedSolutesPerArea[speciesIndex];
-            }
-            synchronizeSpanDerivedState(topSpan, catalog);
-        }
-
-        const double weightDenominator = std::abs(windEast) + std::abs(windNorth);
-        const std::array<std::pair<std::int64_t, double>, 2U> axisSteps{{
-            {windEast >= 0.0 ? 1 : -1, std::abs(windEast) / weightDenominator},
-            {windNorth >= 0.0 ? 1 : -1, std::abs(windNorth) / weightDenominator},
-        }};
-        for (std::size_t axisIndex = 0U; axisIndex < 2U; ++axisIndex) {
-            const double weight = axisSteps[axisIndex].second;
-            if (!(weight > 0.0)) {
+    stratifiedContinuum::detail::runDeterministicIndexBatch(chunkCount, workQueue, [&](std::size_t chunkIndex) {
+        const std::size_t beginColumn = chunkIndex * deterministicChunkColumns;
+        const std::size_t endColumn = std::min(columnCount, beginColumn + deterministicChunkColumns);
+        StratifiedColumnSpanBucket columnSpans{};
+        for (std::size_t columnIndex = beginColumn; columnIndex < endColumn; ++columnIndex) {
+            const std::size_t beginOffset = volume.columnSpanOffsets[columnIndex];
+            const std::size_t endOffset = volume.columnSpanOffsets[columnIndex + 1U];
+            columnSpans.assignRange(volume.spans.begin() + static_cast<std::ptrdiff_t>(beginOffset),
+                                    volume.spans.begin() + static_cast<std::ptrdiff_t>(endOffset));
+            if (columnSpans.empty()) {
+                continuumWorkspace.chunkedSpansArena.appendColumnElements(chunkIndex, columnIndex,
+                                                                          columnSpans.asSpan());
                 continue;
             }
-            const std::int64_t targetEast =
-                static_cast<std::int64_t>(eastIndex) + (axisIndex == 0U ? axisSteps[0U].first : 0);
-            const std::int64_t targetNorth =
-                static_cast<std::int64_t>(northIndex) + (axisIndex == 1U ? axisSteps[1U].first : 0);
-            const bool inside = targetEast >= 0 && targetNorth >= 0 &&
-                                targetEast < static_cast<std::int64_t>(volume.columnCountEast) &&
-                                targetNorth < static_cast<std::int64_t>(volume.columnCountNorth);
-            emittedTransfers[columnIndex][axisIndex] = DeflationSplitFlux{
-                .hasDestination = inside,
-                .destinationColumnIndex = inside ? (static_cast<std::size_t>(targetNorth) * volume.columnCountEast +
-                                                    static_cast<std::size_t>(targetEast))
-                                                 : 0U,
-                .deposit = detail::scaleMultiFluidDetachedDeposit(detached, weight),
-            };
+            const auto eastIndex = static_cast<std::uint32_t>(columnIndex % volume.columnCountEast);
+            const auto northIndex = static_cast<std::uint32_t>(columnIndex / volume.columnCountEast);
+            if (hasValidFlow) {
+                if (const auto flowCell =
+                        mapStratifiedColumnToSurfaceFlowCellIndex(volume, eastIndex, northIndex, *surfaceFlowTarget)) {
+                    if (surfaceFlowTarget->state->cells[*flowCell].mobileDepthMeters >
+                        defaultAerodynamicSubmergedDepthCutoffMeters) {
+                        continuumWorkspace.chunkedSpansArena.appendColumnElements(chunkIndex, columnIndex,
+                                                                                  columnSpans.asSpan());
+                        continue;
+                    }
+                }
+            }
+
+            const auto [windEast, windNorth] =
+                detail::evaluateLocalWindVelocityMetersPerSecond(volume, eastIndex, northIndex, forcing);
+            const double windSpeedSquared = windEast * windEast + windNorth * windNorth;
+            if (!(windSpeedSquared > 0.0)) {
+                continuumWorkspace.chunkedSpansArena.appendColumnElements(chunkIndex, columnIndex,
+                                                                          columnSpans.asSpan());
+                continue;
+            }
+            const double windShearStressPascals =
+                forcing.airDensityKilogramsPerCubicMeter * forcing.surfaceDragCoefficient * windSpeedSquared;
+            StratifiedColumnSpan& topSpan = columnSpans.back();
+            const double criticalShearStressPascals = computeAerodynamicCriticalShearStressPascals(
+                topSpan, catalog, forcing.airDensityKilogramsPerCubicMeter, forcing.clayMassFractionPercent,
+                forcing.cementationShearCouplingFactor);
+            if (!(windShearStressPascals > criticalShearStressPascals)) {
+                continuumWorkspace.chunkedSpansArena.appendColumnElements(chunkIndex, columnIndex,
+                                                                          columnSpans.asSpan());
+                continue;
+            }
+
+            const double excessSpeedSquared =
+                (windShearStressPascals - criticalShearStressPascals) / forcing.airDensityKilogramsPerCubicMeter;
+            const double criticalFrictionVelocity =
+                std::sqrt(criticalShearStressPascals / forcing.airDensityKilogramsPerCubicMeter);
+            const double saltationFlux =
+                std::max(0.0, forcing.saltationTransportEfficiency) * aerodynamicExcessStressFluxCoefficient *
+                (forcing.airDensityKilogramsPerCubicMeter / gravity) * criticalFrictionVelocity * excessSpeedSquared;
+            const double deflatedSolidPerArea =
+                std::min((saltationFlux * stepDeltaSeconds) / spacingMeters, topSpan.solidMassKilogramsPerSquareMeter);
+            if (!(deflatedSolidPerArea > 0.0)) {
+                continuumWorkspace.chunkedSpansArena.appendColumnElements(chunkIndex, columnIndex,
+                                                                          columnSpans.asSpan());
+                continue;
+            }
+
+            const double removedFraction = std::clamp(
+                deflatedSolidPerArea / std::max(topSpan.solidMassKilogramsPerSquareMeter, 1.0e-18), 0.0, 1.0);
+            const double removedFluidPerArea =
+                topSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter * removedFraction;
+            std::array<double, maximumReactiveSoluteSpeciesCount> removedSolutesPerArea{};
+            for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
+                removedSolutesPerArea[speciesIndex] =
+                    topSpan.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] * removedFraction;
+            }
+
+            detail::MultiFluidDetachedDeposit detached{};
+            detail::accumulateMultiFluidDetachedMatter(detached, topSpan, deflatedSolidPerArea, removedFluidPerArea,
+                                                       removedSolutesPerArea);
+            deflatedSolidMassByColumn[columnIndex] = deflatedSolidPerArea * cellAreaSquareMeters;
+
+            if (removedFraction >= 1.0 - 1.0e-12) {
+                columnSpans.pop_back();
+            } else {
+                const double thickness = topSpan.topElevationMeters - topSpan.bottomElevationMeters;
+                topSpan.topElevationMeters = topSpan.bottomElevationMeters + thickness * (1.0 - removedFraction);
+                topSpan.solidMassKilogramsPerSquareMeter -= deflatedSolidPerArea;
+                topSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter -= removedFluidPerArea;
+                for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
+                    topSpan.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] -=
+                        removedSolutesPerArea[speciesIndex];
+                }
+                synchronizeSpanDerivedState(topSpan, catalog);
+            }
+            continuumWorkspace.chunkedSpansArena.appendColumnElements(chunkIndex, columnIndex, columnSpans.asSpan());
+            detail::populateUpwindDeflationSplitTransfers(volume, eastIndex, northIndex, windEast, windNorth, detached,
+                                                          emittedTransfers[columnIndex]);
         }
     });
 
     // Phase 2: Deterministic index-ordered gather into downwind columns and per-row export ledger.
-    std::vector<std::vector<detail::TargetedColumnDeposit>> incomingByColumn(columnCount);
-    std::vector<std::uint8_t> columnTouched(columnCount, 0U);
+    daytimeWorkspace.incomingDeposits.resetForColumns(columnCount);
+    daytimeWorkspace.columnTouched.assign(columnCount, 0U);
+    auto& incomingByColumn = daytimeWorkspace.incomingDeposits;
+    auto& columnTouched = daytimeWorkspace.columnTouched;
     world::CompensatedSum deflatedSum{};
     world::CompensatedSum inTileSum{};
     world::CompensatedSum exportedSolidSum{};
@@ -179,8 +169,8 @@ void applyAerodynamicSpanDeflation(StratifiedMatterVolume& volume, const Stratif
             }
             if (splitFlux.hasDestination) {
                 columnTouched[splitFlux.destinationColumnIndex] = 1U;
-                detail::appendTargetedColumnDeposit(incomingByColumn[splitFlux.destinationColumnIndex],
-                                                    std::numeric_limits<double>::infinity(), splitFlux.deposit);
+                incomingByColumn.append(splitFlux.destinationColumnIndex, std::numeric_limits<double>::infinity(),
+                                        splitFlux.deposit);
                 world::accumulate(inTileSum,
                                   splitFlux.deposit.solidMassPerAreaKilogramsPerSquareMeter * cellAreaSquareMeters);
             } else {
@@ -207,8 +197,9 @@ void applyAerodynamicSpanDeflation(StratifiedMatterVolume& volume, const Stratif
         return;
     }
 
-    const auto finalized = detail::finalizeTouchedColumnDepositsAndPack(volume, catalog, updatedColumns,
-                                                                        &incomingByColumn, columnTouched, workQueue);
+    const auto finalized = detail::finalizeTouchedColumnDepositsAndPack(
+        volume, catalog, continuumWorkspace.chunkedSpansArena, continuumWorkspace.secondaryChunkedSpansArena,
+        &incomingByColumn, columnTouched, workQueue);
     const double totalExportedSolid = world::combined(exportedSolidSum) + finalized.drainedSolidMassKilograms;
     boundaryFluxesInOut.aeolianExportSolidMassKilograms += totalExportedSolid;
     boundaryFluxesInOut.aeolianExportCarrierFluidMassKilograms += world::combined(exportedFluidSum);

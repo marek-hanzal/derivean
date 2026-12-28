@@ -2,6 +2,7 @@
 
 #include "planet-surface/fn/CachePlanetSurfaceExposureMetering.hpp"
 #include "planet-surface/fn/ProbePlanetSurfaceLuminance.hpp"
+#include "regional-landscape/fn/MesoscaleTileBlendSet.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -47,9 +48,9 @@ constexpr double maximumVerticalMeteringHalfAngleRadians = 1.25;
         .allowNonBlockingVisualFallback = true,
     };
     double referenceGroundElevationMeters = 0.0;
-    static_cast<void>(engine::surfaceExplorer::sampleSurfaceReliefWithHint(*relief, nadirWorldDirection, triangleHint,
-                                                                           &referenceGroundElevationMeters,
-                                                                           &nadirCascadeOptions, nullptr, true));
+    static_cast<void>(engine::surfaceExplorer::sampleSurfaceReliefWithHint(
+        *relief, nadirWorldDirection, triangleHint, &referenceGroundElevationMeters, &nadirCascadeOptions, nullptr,
+        true, nullptr, engine::regionalLandscape::mesoscaleFilterWidthEndMeters));
     const double referenceSphereRadiusMeters =
         std::min(planetRadiusMeters + referenceGroundElevationMeters, observerRadiusMeters - 0.05);
     const double radiusRatio = std::clamp(referenceSphereRadiusMeters / observerRadiusMeters, 0.0, 1.0);
@@ -132,13 +133,20 @@ constexpr double maximumVerticalMeteringHalfAngleRadians = 1.25;
         columnWeightSums[columnSlot] = localWeightSum;
     };
 
-    if (workQueue != nullptr) {
-        workQueue->runBatch(static_cast<std::size_t>(horizontalMeteringColumnCount), evaluateMeteringColumn);
-    } else {
+    const auto evaluateAllColumnsSerially = [&]() noexcept {
         for (std::size_t columnSlot = 0U; columnSlot < static_cast<std::size_t>(horizontalMeteringColumnCount);
              ++columnSlot) {
             evaluateMeteringColumn(columnSlot);
         }
+    };
+    if (workQueue != nullptr) {
+        try {
+            workQueue->runBatch(static_cast<std::size_t>(horizontalMeteringColumnCount), evaluateMeteringColumn);
+        } catch (...) {
+            evaluateAllColumnsSerially();
+        }
+    } else {
+        evaluateAllColumnsSerially();
     }
 
     double weightedLuminanceSum = 0.0;

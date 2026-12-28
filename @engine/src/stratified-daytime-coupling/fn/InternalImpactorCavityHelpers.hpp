@@ -79,17 +79,18 @@ inline void clipColumnSpansAgainstParaboloidalCavity(
     const stratifiedContinuum::StratifiedMatterVolume& volume, std::size_t beginOffset, std::size_t endOffset,
     double cavityFloorMeters, double cavityDepthMeters, double peakShockDamage, double thermalHeatingKelvin,
     const stratifiedContinuum::StratifiedContinuumMaterialCatalog& catalog,
-    std::vector<stratifiedContinuum::StratifiedColumnSpan>& survivingSpansOut,
-    MultiFluidDetachedDeposit& excavatedDepositOut, bool& anyExcavatedOut) {
+    stratifiedContinuum::StratifiedColumnSpanBucket& survivingSpansOut, MultiFluidDetachedDeposit& excavatedDepositOut,
+    bool& anyExcavatedOut) {
     using namespace stratifiedContinuum;
     for (std::size_t spanIndex = beginOffset; spanIndex < endOffset; ++spanIndex) {
         StratifiedColumnSpan span = volume.spans[spanIndex];
         if (span.topElevationMeters <= cavityFloorMeters) {
             const double shockFactor =
                 1.0 / (1.0 + (cavityFloorMeters - span.topElevationMeters) / std::max(cavityDepthMeters, 0.5));
-            span.brittleDamageFraction =
-                std::clamp(span.brittleDamageFraction + peakShockDamage * shockFactor, 0.0, 1.0);
-            span.temperatureKelvin += thermalHeatingKelvin * shockFactor * 0.5;
+            span.brittleDamageFraction = static_cast<float>(
+                std::clamp(static_cast<double>(span.brittleDamageFraction) + peakShockDamage * shockFactor, 0.0, 1.0));
+            span.temperatureKelvin = static_cast<float>(static_cast<double>(span.temperatureKelvin) +
+                                                        thermalHeatingKelvin * shockFactor * 0.5);
             synchronizeSpanDerivedState(span, catalog);
             survivingSpansOut.push_back(span);
             continue;
@@ -117,8 +118,10 @@ inline void clipColumnSpansAgainstParaboloidalCavity(
         span.topElevationMeters = cavityFloorMeters;
         span.solidMassKilogramsPerSquareMeter -= removedSolid;
         span.poreFluid.carrierFluidMassKilogramsPerSquareMeter -= removedFluid;
-        span.brittleDamageFraction = std::clamp(span.brittleDamageFraction + peakShockDamage, 0.0, 1.0);
-        span.temperatureKelvin += thermalHeatingKelvin * 0.5;
+        span.brittleDamageFraction =
+            static_cast<float>(std::clamp(static_cast<double>(span.brittleDamageFraction) + peakShockDamage, 0.0, 1.0));
+        span.temperatureKelvin =
+            static_cast<float>(static_cast<double>(span.temperatureKelvin) + thermalHeatingKelvin * 0.5);
         synchronizeSpanDerivedState(span, catalog);
         survivingSpansOut.push_back(span);
     }

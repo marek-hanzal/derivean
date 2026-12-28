@@ -3,6 +3,7 @@
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
+#include "stratified-continuum/schema/StratifiedContinuumStepWorkspace.hpp"
 
 #include <algorithm>
 #include <array>
@@ -96,51 +97,72 @@ void emitLateralWallTalusToExposedNeighbors(
 void gatherAndCanonicalizeLateralTalus(
     const StratifiedMatterVolume& volume, const StratifiedContinuumMaterialCatalog& catalog, core::WorkQueue* workQueue,
     const std::vector<std::array<DirectionalLateralTalusDrop, 4U>>& emittedLateralDrops,
-    std::vector<std::vector<StratifiedColumnSpan>>& perColumnSpans,
-    std::vector<StratifiedVolumeBoundaryFluxes>& columnFluxes) {
+    const StratifiedColumnSpanArena& inputChunkedSpans, StratifiedColumnSpanArena& outputChunkedSpans,
+    std::vector<StratifiedVolumeBoundaryFluxes>& chunkFluxes, std::vector<std::uint8_t>& chunkMutatedFlags) {
     const std::size_t columnCount =
         static_cast<std::size_t>(volume.columnCountEast) * static_cast<std::size_t>(volume.columnCountNorth);
+    outputChunkedSpans.resetForColumns(columnCount);
+    const std::size_t chunkCount = outputChunkedSpans.activeChunkCount;
     const double cellAreaSquareMeters = volume.columnSpacingMeters * volume.columnSpacingMeters;
     constexpr std::array<std::size_t, 4U> oppositeDirectionIndices{1U, 0U, 3U, 2U};
 
-    runDeterministicIndexBatch(columnCount, workQueue, [&](std::size_t columnIndex) {
-        double drainedSolidPerArea = 0.0;
-        double drainedFluidPerArea = 0.0;
-        std::array<double, maximumReactiveSoluteSpeciesCount> drainedSolutePerArea{};
-        for (std::size_t directionIndex = 0U; directionIndex < 4U; ++directionIndex) {
-            const std::optional<std::size_t> neighborColumn =
-                tryResolveCardinalNeighborColumn(columnIndex, directionIndex, volume);
-            if (!neighborColumn.has_value()) {
-                continue;
+    runDeterministicIndexBatch(chunkCount, workQueue, [&](std::size_t chunkIndex) {
+        const std::size_t beginColumn = chunkIndex * deterministicFluxReductionChunkColumns;
+        const std::size_t endColumn = std::min(columnCount, beginColumn + deterministicFluxReductionChunkColumns);
+        StratifiedVolumeBoundaryFluxes& chunkFlux = chunkFluxes[chunkIndex];
+        bool chunkMutated = chunkMutatedFlags[chunkIndex] != 0U;
+        const auto& inputChunk = inputChunkedSpans.chunkElements[chunkIndex];
+        std::size_t readCursor = 0U;
+        StratifiedColumnSpanBucket spans{};
+
+        for (std::size_t columnIndex = beginColumn; columnIndex < endColumn; ++columnIndex) {
+            const std::size_t inputCount = inputChunkedSpans.columnElementCounts[columnIndex];
+            spans.assignRange(inputChunk.begin() + static_cast<std::ptrdiff_t>(readCursor),
+                              inputChunk.begin() + static_cast<std::ptrdiff_t>(readCursor + inputCount));
+            readCursor += inputCount;
+            double drainedSolidPerArea = 0.0;
+            double drainedFluidPerArea = 0.0;
+            std::array<double, maximumReactiveSoluteSpeciesCount> drainedSolutePerArea{};
+            for (std::size_t directionIndex = 0U; directionIndex < 4U; ++directionIndex) {
+                const std::optional<std::size_t> neighborColumn =
+                    tryResolveCardinalNeighborColumn(columnIndex, directionIndex, volume);
+                if (!neighborColumn.has_value()) {
+                    continue;
+                }
+                DirectionalLateralTalusDrop incoming =
+                    emittedLateralDrops[*neighborColumn][oppositeDirectionIndices[directionIndex]];
+                if (!incoming.deposit.hasAnyMass()) {
+                    continue;
+                }
+                chunkMutated = true;
+                std::size_t insertIndex = 0U;
+                while (insertIndex < spans.size() &&
+                       (spans[insertIndex].topElevationMeters <=
+                            incoming.dropElevationMeters + verticalContactToleranceMeters ||
+                        (isUnconsolidatedTalusSpan(spans[insertIndex]) &&
+                         spans[insertIndex].bottomElevationMeters <=
+                             incoming.dropElevationMeters + verticalContactToleranceMeters))) {
+                    ++insertIndex;
+                }
+                const double ceilingCap = (insertIndex < spans.size()) ? spans[insertIndex].bottomElevationMeters
+                                                                       : std::numeric_limits<double>::infinity();
+                depositTalusAtInsertionIndex(incoming.deposit, spans, insertIndex, volume.basalElevationMeters,
+                                             ceilingCap, catalog, drainedSolidPerArea, drainedFluidPerArea,
+                                             drainedSolutePerArea);
             }
-            DirectionalLateralTalusDrop incoming =
-                emittedLateralDrops[*neighborColumn][oppositeDirectionIndices[directionIndex]];
-            if (!incoming.deposit.hasAnyMass()) {
-                continue;
+            canonicalizeColumnSpans(spans, catalog, drainedSolidPerArea, drainedFluidPerArea, drainedSolutePerArea);
+            if (spans.size() != inputCount || drainedSolidPerArea > 0.0 || drainedFluidPerArea > 0.0) {
+                chunkMutated = true;
             }
-            auto& spans = perColumnSpans[columnIndex];
-            std::size_t insertIndex = 0U;
-            while (insertIndex < spans.size() &&
-                   (spans[insertIndex].topElevationMeters <=
-                        incoming.dropElevationMeters + verticalContactToleranceMeters ||
-                    (isUnconsolidatedTalusSpan(spans[insertIndex]) &&
-                     spans[insertIndex].bottomElevationMeters <=
-                         incoming.dropElevationMeters + verticalContactToleranceMeters))) {
-                ++insertIndex;
+            outputChunkedSpans.appendColumnElements(chunkIndex, columnIndex, spans.asSpan());
+            chunkFlux.weatheredExportSolidMassKilograms += drainedSolidPerArea * cellAreaSquareMeters;
+            chunkFlux.seepageOutflowCarrierFluidMassKilograms += drainedFluidPerArea * cellAreaSquareMeters;
+            for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
+                chunkFlux.seepageOutflowSoluteMassKilograms[speciesIndex] +=
+                    drainedSolutePerArea[speciesIndex] * cellAreaSquareMeters;
             }
-            const double ceilingCap = (insertIndex < spans.size()) ? spans[insertIndex].bottomElevationMeters
-                                                                   : std::numeric_limits<double>::infinity();
-            depositTalusAtInsertionIndex(incoming.deposit, spans, insertIndex, volume.basalElevationMeters, ceilingCap,
-                                         catalog, drainedSolidPerArea, drainedFluidPerArea, drainedSolutePerArea);
         }
-        canonicalizeColumnSpans(perColumnSpans[columnIndex], catalog, drainedSolidPerArea, drainedFluidPerArea,
-                                drainedSolutePerArea);
-        columnFluxes[columnIndex].weatheredExportSolidMassKilograms += drainedSolidPerArea * cellAreaSquareMeters;
-        columnFluxes[columnIndex].seepageOutflowCarrierFluidMassKilograms += drainedFluidPerArea * cellAreaSquareMeters;
-        for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-            columnFluxes[columnIndex].seepageOutflowSoluteMassKilograms[speciesIndex] +=
-                drainedSolutePerArea[speciesIndex] * cellAreaSquareMeters;
-        }
+        chunkMutatedFlags[chunkIndex] = chunkMutated ? 1U : 0U;
     });
 }
 

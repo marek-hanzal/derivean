@@ -84,21 +84,20 @@ struct SymmetryBreakerWaveBasis {
                                  detail::regionalSmoothStep(0.20, 0.65, strikeCoherence);
         const double maximumDistanceSquared = faultSupportRadiusMeters * faultSupportRadiusMeters;
         double maximumFaultWeight = 0.0;
-        faultCache.visitNeighborhood(worldPositionMeters, [&](const glm::dvec3& sitePosition,
-                                                              std::uint64_t siteHash) noexcept {
-            const glm::dvec3 offset = worldPositionMeters - sitePosition;
+        faultCache.visitNeighborhoodSites(worldPositionMeters, [&](const CachedShellLatticeSite& site) noexcept {
+            const glm::dvec3 offset = worldPositionMeters - site.positionMeters;
             const double distanceSquared = glm::dot(offset, offset);
             if (distanceSquared >= maximumDistanceSquared) {
                 return;
             }
             const double crossDistance = std::abs(glm::dot(offset, crossStrikeUnit));
             const double alongDistance = std::abs(glm::dot(offset, strikeUnit));
-            const double crossSupportHalfWidth =
-                faultDamageHalfWidthMeters * 2.6 * (0.85 + 0.30 * detail::extractSixteenBitUnit(siteHash, 48U));
-            if (crossDistance < crossSupportHalfWidth && alongDistance < faultAlongStrikeHalfLengthMeters) {
+            if (crossDistance < site.faultCrossSupportHalfWidthMeters &&
+                alongDistance < faultAlongStrikeHalfLengthMeters) {
                 const double radialEnvelope =
                     detail::evaluateCompactQuinticWeight(std::sqrt(distanceSquared) / faultSupportRadiusMeters);
-                const double crossProfile = detail::evaluateCompactQuinticWeight(crossDistance / crossSupportHalfWidth);
+                const double crossProfile =
+                    detail::evaluateCompactQuinticWeight(crossDistance / site.faultCrossSupportHalfWidthMeters);
                 const double alongProfile =
                     detail::evaluateCompactQuinticWeight(alongDistance / faultAlongStrikeHalfLengthMeters);
                 maximumFaultWeight = std::max(maximumFaultWeight, radialEnvelope * crossProfile * alongProfile);
@@ -122,54 +121,43 @@ struct SymmetryBreakerWaveBasis {
         double tiltWeightSquaredSum = 0.0;
         double weightedThrustRidgeSum = 0.0;
         double thrustWeightSquaredSum = 0.0;
-        foldCache.visitNeighborhood(
-            worldPositionMeters, [&](const glm::dvec3& sitePosition, std::uint64_t siteHash) noexcept {
-                const glm::dvec3 offset = worldPositionMeters - sitePosition;
-                const double distanceSquared = glm::dot(offset, offset);
-                if (distanceSquared >= maximumDistanceSquared) {
-                    return;
-                }
-                const double radialWeight =
-                    detail::evaluateCompactQuinticWeight(std::sqrt(distanceSquared) / foldHingeSupportRadiusMeters);
-                const std::uint64_t detailHash = detail::mixSplitMix64(siteHash);
-                const double strikeAngleRadians =
-                    (2.0 * detail::extractSixteenBitUnit(siteHash, 16U) - 1.0) * strikeDispersionScaleRadians;
-                const double cosineAngle = std::cos(strikeAngleRadians);
-                const double sineAngle = std::sin(strikeAngleRadians);
-                const double alongRaw = glm::dot(offset, strikeUnit);
-                const double crossRaw = glm::dot(offset, crossStrikeUnit);
-                const double rotatedAlong = alongRaw * cosineAngle + crossRaw * sineAngle;
-                const double rotatedCross = -alongRaw * sineAngle + crossRaw * cosineAngle;
-                const double alongHalfLengthMeters =
-                    foldHingeSupportRadiusMeters * (0.76 + 0.22 * detail::extractSixteenBitUnit(siteHash, 48U));
-                const double normalizedAlong = rotatedAlong / alongHalfLengthMeters;
-                const double alongTaper = detail::evaluateCompactQuinticWeight(std::abs(normalizedAlong));
-                if (!(alongTaper > 0.0)) {
-                    return;
-                }
-                // Cubic S-curve relay bend is strictly odd under 180-degree nematic strike flip
-                // (strike, cross) -> (-strike, -cross), keeping |curvedCross| and cos(k * curvedCross) exactly even.
-                const double cubicRelayCurvature = (2.0 * detail::extractSixteenBitUnit(detailHash, 16U) - 1.0) * 0.22;
-                const double curvedCross = rotatedCross + cubicRelayCurvature * alongHalfLengthMeters *
-                                                              (normalizedAlong * normalizedAlong * normalizedAlong);
-                const double segmentWavelengthMeters = 8'500.0 + 7'500.0 * detail::extractSixteenBitUnit(siteHash, 32U);
-                const double crossHalfWidthMeters =
-                    std::min(foldHingeSupportRadiusMeters * 0.92,
-                             segmentWavelengthMeters * (1.50 + 0.55 * detail::extractSixteenBitUnit(detailHash, 0U)));
-                const double crossTaper =
-                    detail::evaluateCompactQuinticWeight(std::abs(curvedCross) / crossHalfWidthMeters);
-                const double segmentSign = detail::extractSixteenBitUnit(detailHash, 32U) < 0.5 ? -1.0 : 1.0;
+        foldCache.visitNeighborhoodSites(worldPositionMeters, [&](const CachedShellLatticeSite& site) noexcept {
+            const glm::dvec3 offset = worldPositionMeters - site.positionMeters;
+            const double distanceSquared = glm::dot(offset, offset);
+            if (distanceSquared >= maximumDistanceSquared) {
+                return;
+            }
+            const double radialWeight =
+                detail::evaluateCompactQuinticWeight(std::sqrt(distanceSquared) / foldHingeSupportRadiusMeters);
+            const double strikeAngleRadians = site.foldStrikeDispersionSignedUnit * strikeDispersionScaleRadians;
+            const double cosineAngle = std::cos(strikeAngleRadians);
+            const double sineAngle = std::sin(strikeAngleRadians);
+            const double alongRaw = glm::dot(offset, strikeUnit);
+            const double crossRaw = glm::dot(offset, crossStrikeUnit);
+            const double rotatedAlong = alongRaw * cosineAngle + crossRaw * sineAngle;
+            const double rotatedCross = -alongRaw * sineAngle + crossRaw * cosineAngle;
+            const double normalizedAlong = rotatedAlong / site.foldAlongHalfLengthMeters;
+            const double alongTaper = detail::evaluateCompactQuinticWeight(std::abs(normalizedAlong));
+            if (!(alongTaper > 0.0)) {
+                return;
+            }
+            // Cubic S-curve relay bend is strictly odd under 180-degree nematic strike flip
+            // (strike, cross) -> (-strike, -cross), keeping |curvedCross| and cos(k * curvedCross) exactly even.
+            const double curvedCross = rotatedCross + site.foldCubicRelayCurvature * site.foldAlongHalfLengthMeters *
+                                                          (normalizedAlong * normalizedAlong * normalizedAlong);
+            const double crossTaper =
+                detail::evaluateCompactQuinticWeight(std::abs(curvedCross) / site.foldCrossHalfWidthMeters);
 
-                const double tiltWeight = radialWeight * alongTaper;
-                weightedTiltSum += tiltWeight * segmentSign * std::cos(baseWaveNumber * curvedCross);
-                tiltWeightSquaredSum += tiltWeight * tiltWeight;
-                if (crossTaper > 0.0) {
-                    const double ridgeWeight = tiltWeight * crossTaper;
-                    weightedThrustRidgeSum +=
-                        ridgeWeight * segmentSign * std::cos((twoPi / segmentWavelengthMeters) * curvedCross);
-                    thrustWeightSquaredSum += ridgeWeight * ridgeWeight;
-                }
-            });
+            const double tiltWeight = radialWeight * alongTaper;
+            weightedTiltSum += tiltWeight * site.foldSegmentSign * std::cos(baseWaveNumber * curvedCross);
+            tiltWeightSquaredSum += tiltWeight * tiltWeight;
+            if (crossTaper > 0.0) {
+                const double ridgeWeight = tiltWeight * crossTaper;
+                weightedThrustRidgeSum +=
+                    ridgeWeight * site.foldSegmentSign * std::cos(site.foldSegmentWaveNumber * curvedCross);
+                thrustWeightSquaredSum += ridgeWeight * ridgeWeight;
+            }
+        });
         // Space-filling multi-scale 3D anastomosing background modulation prevents bald circular holes between
         // shell-lattice cells while preserving exact C^infinity continuity and 180-degree nematic strike-flip parity.
         constexpr std::array<glm::dvec3, 4U> backgroundWaveVectors{{
@@ -207,12 +195,11 @@ struct SymmetryBreakerWaveBasis {
     if (volcanicRiftGate > 0.05) {
         const double maximumDistanceSquared = igneousDikeSupportRadiusMeters * igneousDikeSupportRadiusMeters;
         double maximumIntrusionWeight = 0.0;
-        dikeCache.visitNeighborhood(worldPositionMeters, [&](const glm::dvec3& sitePosition,
-                                                             std::uint64_t siteHash) noexcept {
-            if (detail::extractSixteenBitUnit(siteHash, 48U) > 0.28) {
+        dikeCache.visitNeighborhoodSites(worldPositionMeters, [&](const CachedShellLatticeSite& site) noexcept {
+            if (!site.dikeActive) {
                 return;
             }
-            const glm::dvec3 offset = worldPositionMeters - sitePosition;
+            const glm::dvec3 offset = worldPositionMeters - site.positionMeters;
             const double distanceSquared = glm::dot(offset, offset);
             if (distanceSquared >= maximumDistanceSquared) {
                 return;

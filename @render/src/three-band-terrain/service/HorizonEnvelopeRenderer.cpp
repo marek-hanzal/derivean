@@ -9,6 +9,7 @@
 #include "three-band-terrain/fn/UploadThreeBandGpuBuffers.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <glm/geometric.hpp>
@@ -53,9 +54,13 @@ void HorizonEnvelopeRenderer::release() noexcept {
         if (indexBuffer_ != nullptr) {
             SDL_ReleaseGPUBuffer(device_, indexBuffer_);
         }
+        if (uploadTransferBuffer_ != nullptr) {
+            SDL_ReleaseGPUTransferBuffer(device_, uploadTransferBuffer_);
+        }
     }
     vertexStorageBuffer_ = indexBuffer_ = nullptr;
-    vertexCapacityBytes_ = indexCapacityBytes_ = 0U;
+    uploadTransferBuffer_ = nullptr;
+    vertexCapacityBytes_ = indexCapacityBytes_ = uploadTransferCapacityBytes_ = 0U;
     hdrOpaquePipeline_ = sdrOpaquePipeline_ = prepassDepthPipeline_ = nullptr;
     device_ = nullptr;
     committedState_ = activeState_ = {};
@@ -82,18 +87,16 @@ bool HorizonEnvelopeRenderer::uploadResidentPayload(SDL_GPUCommandBuffer* comman
     }
     pendingBufferMutation_ = true;
     const auto vertexBytes = std::as_bytes(std::span<const HorizonRingGpuVertex>{residentPayload_.vertices});
-    if (!detail::ensureAndUploadGpuBufferBytes(device_, commandBuffer, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
-                                               vertexBytes, vertexStorageBuffer_, vertexCapacityBytes_)) {
+    const auto indexBytes = (!vertexBufferOnly || indexBuffer_ == nullptr)
+                                ? std::as_bytes(std::span<const std::uint32_t>{residentPayload_.triangleIndices})
+                                : std::span<const std::byte>{};
+    const std::array<detail::GpuBufferUploadSlice, 2U> uploadSlices{{
+        {SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, vertexBytes, &vertexStorageBuffer_, &vertexCapacityBytes_},
+        {SDL_GPU_BUFFERUSAGE_INDEX, indexBytes, &indexBuffer_, &indexCapacityBytes_},
+    }};
+    if (!detail::ensureAndUploadGpuBufferBatch(device_, commandBuffer, uploadSlices, uploadTransferBuffer_,
+                                               uploadTransferCapacityBytes_)) {
         return false;
-    }
-    std::size_t uploadedBytes = vertexBytes.size();
-    if (!vertexBufferOnly || indexBuffer_ == nullptr) {
-        const auto indexBytes = std::as_bytes(std::span<const std::uint32_t>{residentPayload_.triangleIndices});
-        if (!detail::ensureAndUploadGpuBufferBytes(device_, commandBuffer, SDL_GPU_BUFFERUSAGE_INDEX, indexBytes,
-                                                   indexBuffer_, indexCapacityBytes_)) {
-            return false;
-        }
-        uploadedBytes += indexBytes.size();
     }
     activeState_ = HorizonRingSubmissionState{
         .identity = identity,
@@ -102,7 +105,7 @@ bool HorizonEnvelopeRenderer::uploadResidentPayload(SDL_GPUCommandBuffer* comman
         .maximumRingElevationMeters = residentPayload_.maximumRingElevationMeters,
         .indexCount = static_cast<std::uint32_t>(residentPayload_.triangleIndices.size()),
     };
-    lastUploadedGeometryBytes_ = uploadedBytes;
+    lastUploadedGeometryBytes_ = vertexBytes.size() + indexBytes.size();
     hasPendingUpload_ = pendingBufferMutation_ = true;
     return true;
 }

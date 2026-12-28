@@ -60,6 +60,7 @@ DualContouringMesh extractDualContouringMesh(const HermiteSampledGrid& sampledGr
 
     thread_local std::vector<std::uint8_t> cornerSolidFlags;
     thread_local std::vector<std::uint32_t> cellToActiveSlot;
+    thread_local std::vector<std::size_t> activeCellLinearIndices;
     thread_local std::vector<std::array<std::uint32_t, 3>> activeCellCoordinates;
     thread_local std::vector<std::array<std::uint32_t, 12>> activeCellEdgeVertices;
     thread_local std::vector<glm::dvec3> sharedVertexPositionsMeters;
@@ -73,7 +74,15 @@ DualContouringMesh extractDualContouringMesh(const HermiteSampledGrid& sampledGr
             isSignedDistanceSolid(sampledGrid.cornerSignedDistancesMeters[cornerIndex]) ? 1U : 0U;
     }
 
-    cellToActiveSlot.assign(computeCellCount(specification), invalidDualVertexIndex);
+    const std::size_t totalCellCount = computeCellCount(specification);
+    if (cellToActiveSlot.size() < totalCellCount) {
+        cellToActiveSlot.assign(totalCellCount, invalidDualVertexIndex);
+    } else {
+        for (const std::size_t linearIndex : activeCellLinearIndices) {
+            cellToActiveSlot[linearIndex] = invalidDualVertexIndex;
+        }
+    }
+    activeCellLinearIndices.clear();
     activeCellCoordinates.clear();
     activeCellEdgeVertices.clear();
     sharedVertexPositionsMeters.clear();
@@ -125,8 +134,10 @@ DualContouringMesh extractDualContouringMesh(const HermiteSampledGrid& sampledGr
                 const glm::dvec3 cellCenterMeters = cellMinimumMeters + 0.5 * cellExtentMeters;
 
                 const auto activeSlot = static_cast<std::uint32_t>(activeCellEdgeVertices.size());
-                cellToActiveSlot[computeCellLinearIndex(specification, cellIndexX, cellIndexY, cellIndexZ)] =
-                    activeSlot;
+                const std::size_t cellLinearIndex =
+                    computeCellLinearIndex(specification, cellIndexX, cellIndexY, cellIndexZ);
+                cellToActiveSlot[cellLinearIndex] = activeSlot;
+                activeCellLinearIndices.push_back(cellLinearIndex);
                 activeCellCoordinates.push_back({cellIndexX, cellIndexY, cellIndexZ});
                 std::array<std::uint32_t, 12> edgeVertices{};
                 edgeVertices.fill(invalidDualVertexIndex);
@@ -170,36 +181,31 @@ DualContouringMesh extractDualContouringMesh(const HermiteSampledGrid& sampledGr
     }
 
     // Pass 1.5: split any pinched four-crossing saddle face whose two arcs share one dual vertex pair.
-    detail::PinchedFaceResolutionState resolutionState{
-        .sampledGrid = sampledGrid,
-        .cellToActiveSlot = cellToActiveSlot,
-        .activeCellCoordinates = activeCellCoordinates,
-        .activeCellEdgeVertices = activeCellEdgeVertices,
-        .sharedVertexPositionsMeters = sharedVertexPositionsMeters,
-        .dualVertexQuadrics = dualVertexQuadrics,
-        .pinchedFaceArcs = pinchedFaceArcs,
-    };
+    detail::PinchedFaceResolutionState resolutionState{sampledGrid,
+                                                       cellToActiveSlot,
+                                                       activeCellCoordinates,
+                                                       activeCellEdgeVertices,
+                                                       sharedVertexPositionsMeters,
+                                                       dualVertexQuadrics,
+                                                       pinchedFaceArcs};
     detail::resolvePinchedFourCrossingFaces(resolutionState);
 
     // Pass 2: emit one outward-oriented quad for every interior sign-changing grid edge.
     std::uint32_t emittedQuadCount = 0U;
     const std::size_t cellStrideY = static_cast<std::size_t>(specification.cellCountX);
     const std::size_t cellStrideZ = cellStrideY * static_cast<std::size_t>(specification.cellCountY);
-    const std::uint32_t edgeStartX = horizontalMargin;
     const std::uint32_t edgeEndX = specification.cellCountX - horizontalMargin;
-    const std::uint32_t edgeStartY = verticalMargin;
     const std::uint32_t edgeEndY = specification.cellCountY - verticalMargin;
-    const std::uint32_t edgeStartZ = horizontalMargin;
     const std::uint32_t edgeEndZ = specification.cellCountZ - horizontalMargin;
 
-    for (std::uint32_t edgeIndexZ = edgeStartZ; edgeIndexZ < edgeEndZ; ++edgeIndexZ) {
+    for (std::uint32_t edgeIndexZ = horizontalMargin; edgeIndexZ < edgeEndZ; ++edgeIndexZ) {
         const std::size_t cornerSliceOffset = static_cast<std::size_t>(edgeIndexZ) * cornerStrideZ;
         const std::size_t cellSliceOffset = static_cast<std::size_t>(edgeIndexZ) * cellStrideZ;
-        for (std::uint32_t edgeIndexY = edgeStartY; edgeIndexY < edgeEndY; ++edgeIndexY) {
+        for (std::uint32_t edgeIndexY = verticalMargin; edgeIndexY < edgeEndY; ++edgeIndexY) {
             const std::size_t cornerRowOffset =
                 cornerSliceOffset + static_cast<std::size_t>(edgeIndexY) * cornerStrideY;
             const std::size_t cellRowOffset = cellSliceOffset + static_cast<std::size_t>(edgeIndexY) * cellStrideY;
-            for (std::uint32_t edgeIndexX = edgeStartX; edgeIndexX < edgeEndX; ++edgeIndexX) {
+            for (std::uint32_t edgeIndexX = horizontalMargin; edgeIndexX < edgeEndX; ++edgeIndexX) {
                 const std::size_t baseCorner = cornerRowOffset + edgeIndexX;
                 const std::size_t baseCell = cellRowOffset + edgeIndexX;
                 const bool lowerSolid = cornerSolidFlags[baseCorner] != 0U;

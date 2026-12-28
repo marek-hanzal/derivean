@@ -1,5 +1,5 @@
 // Cohesive regional-tile landscape solver orchestrating coarse initialization, coupled FastScape/diffusion evolution,
-// causal mass redistribution, connected-basin horizontal ponded lake resolution, and node packing (282 lines).
+// causal mass redistribution, connected-basin horizontal ponded lake resolution, and node packing (283 lines).
 #include "regional-landscape/fn/SolveRegionalLandscapeTile.hpp"
 
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
@@ -108,11 +108,12 @@ RegionalLandscapeTileData solveRegionalLandscapeTile(const RegionalLandscapeTile
 
     // Resolve each connected ponded closed basin to a single strictly horizontal water-surface elevation (applying
     // climate runoff drawdown as a uniform horizontal level drop rather than fractional per-node depth scaling).
-    std::vector<std::uint16_t> nodeLakeBasinIndices(regionalTileNodeCount, 0U);
+    auto& nodeLakeBasinIndices = workspace.nodeLakeBasinIndices;
+    std::fill(nodeLakeBasinIndices.begin(), nodeLakeBasinIndices.begin() + regionalTileNodeCount, std::uint16_t{0U});
     auto& visitedBasinNodes = workspace.priorityFloodClosed;
     std::fill(visitedBasinNodes.begin(), visitedBasinNodes.begin() + regionalTileNodeCount, std::uint8_t{0U});
     auto& floodQueue = workspace.traversalStack;
-    std::vector<std::uint32_t> componentNodes;
+    auto& componentNodes = workspace.componentNodes;
     constexpr std::array<std::int32_t, 8U> neighborColumnOffsets{-1, 0, 1, -1, 1, -1, 0, 1};
     constexpr std::array<std::int32_t, 8U> neighborRowOffsets{-1, -1, -1, 0, 0, 1, 1, 1};
     const auto gridSideSigned = static_cast<std::int32_t>(regionalTileGridSide);

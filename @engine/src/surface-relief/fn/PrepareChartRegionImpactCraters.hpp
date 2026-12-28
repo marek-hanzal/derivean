@@ -22,6 +22,13 @@
 
 namespace derivean::engine::surfaceExplorer {
 
+// Shared thread-local RegionalImpactCraterSet avoiding duplicate per-translation-unit thread-local allocations.
+[[nodiscard]] inline simulation::crustalImpacts::RegionalImpactCraterSet&
+acquireThreadLocalRegionalImpactCraterSet() noexcept {
+    thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
+    return regionalImpactCraters;
+}
+
 // Prepares a conservative RegionalImpactCraterSet (and optional convex SingleDelaunayTriangleRegion fast path)
 // covering [minimumChartMeters, maximumChartMeters] so every interior sample preserves exact parity.
 inline void prepareChartRegionImpactCraters(

@@ -88,7 +88,8 @@ BreaklineAlignedMeshlet compileBreaklineAlignedMeshlet(const StratifiedReliefTil
         return meshlet;
     }
 
-    SimplificationMeshState meshState = buildInitialStitchedMesh(tileInput, extractedBreaklines, compileOptions);
+    thread_local SimplificationMeshState meshState{};
+    buildInitialStitchedMeshInto(tileInput, extractedBreaklines, compileOptions, meshState);
     if (meshState.initialTriangleCount == 0U) {
         return meshlet;
     }
@@ -96,9 +97,12 @@ BreaklineAlignedMeshlet compileBreaklineAlignedMeshlet(const StratifiedReliefTil
     simplifyBreaklineMeshState(meshState, compileOptions);
 
     constexpr std::uint32_t invalidCompactIndex = std::numeric_limits<std::uint32_t>::max();
-    std::vector<std::uint32_t> remapToCompact(meshState.vertexAliveFlags.size(), invalidCompactIndex);
-    std::vector<glm::dvec3> normalAccumulators;
-    std::vector<std::uint8_t> vertexSteepWallFlags;
+    thread_local std::vector<std::uint32_t> remapToCompact;
+    thread_local std::vector<glm::dvec3> normalAccumulators;
+    thread_local std::vector<std::uint8_t> vertexSteepWallFlags;
+    remapToCompact.assign(meshState.vertexAliveFlags.size(), invalidCompactIndex);
+    normalAccumulators.clear();
+    vertexSteepWallFlags.clear();
 
     meshlet.vertices.reserve(meshState.vertexAliveFlags.size());
     normalAccumulators.reserve(meshState.vertexAliveFlags.size());
@@ -132,7 +136,8 @@ BreaklineAlignedMeshlet compileBreaklineAlignedMeshlet(const StratifiedReliefTil
                                                                     compileOptions.steepWallSlopeGradientThreshold);
 
     meshlet.triangleIndices.reserve(static_cast<std::size_t>(meshState.aliveTriangleCount) * 3U);
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> breaklineEdgePairs;
+    thread_local std::vector<std::pair<std::uint32_t, std::uint32_t>> breaklineEdgePairs;
+    breaklineEdgePairs.clear();
 
     for (std::size_t triangleIndex = 0U; triangleIndex < meshState.triangleVertices.size(); ++triangleIndex) {
         if (meshState.triangleAliveFlags[triangleIndex] == 0U) {

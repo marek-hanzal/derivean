@@ -219,7 +219,7 @@ bool verifyTraceFilmDrainAndInvalidFluidRowRollback() {
 
     // Fault injection: invalid carrierFluidPropertyRowIndex must be rejected with atomic rollback.
     StratifiedMatterVolume badVolume = volume;
-    badVolume.spans[0U].poreFluid.carrierFluidPropertyRowIndex = 99U;
+    badVolume.spans[0U].carrierFluidPropertyRowIndex = 99U;
     const double initialMassSnapshot = badVolume.spans[0U].poreFluid.carrierFluidMassKilogramsPerSquareMeter;
     const auto rejectedReport = advanceStratifiedDaytimeCouplingStep(badVolume, catalog, nullptr, rainParameters);
 
@@ -227,7 +227,7 @@ bool verifyTraceFilmDrainAndInvalidFluidRowRollback() {
         rainReport.stepBoundaryFluxes.externalSeepageOutflowFluidMassByRowKilograms[silicateMeltCarrierFluidRowIndex];
     if (!(rainReport.stepAccepted && rainReport.maximumRelativeMassError < 1.0e-11 &&
           std::abs(drainedTraceMelt - 4.0e-10) < 1.0e-18 && !rejectedReport.stepAccepted &&
-          badVolume.spans[0U].poreFluid.carrierFluidPropertyRowIndex == 99U &&
+          badVolume.spans[0U].carrierFluidPropertyRowIndex == 99U &&
           badVolume.spans[0U].poreFluid.carrierFluidMassKilogramsPerSquareMeter == initialMassSnapshot)) {
         std::printf("traceDrainRollback FAIL: rainAcc=%d err=%.3e drainedMelt=%.3e badAcc=%d\n",
                     rainReport.stepAccepted ? 1 : 0, rainReport.maximumRelativeMassError, drainedTraceMelt,

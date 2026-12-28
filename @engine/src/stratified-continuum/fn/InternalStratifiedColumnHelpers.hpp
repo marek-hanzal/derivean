@@ -3,6 +3,7 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/EvaluatePoreContinuumLaws.hpp"
+#include "stratified-continuum/schema/FlatColumnBucketArena.hpp"
 #include "stratified-continuum/schema/StratifiedColumnSpan.hpp"
 #include "stratified-continuum/schema/StratifiedContinuumMaterialCatalog.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolume.hpp"
@@ -14,6 +15,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -93,8 +95,8 @@ void forEachOverlappingNeighborSpan(std::size_t columnIndex, const StratifiedCol
     }
 }
 
-inline void packCanonicalColumnSpansIntoVolume(const std::vector<std::vector<StratifiedColumnSpan>>& perColumnSpans,
-                                               StratifiedMatterVolume& volume) {
+template <typename ColumnContainer>
+inline void packCanonicalColumnSpansIntoVolume(const ColumnContainer& perColumnSpans, StratifiedMatterVolume& volume) {
     const std::size_t columnCount =
         static_cast<std::size_t>(volume.columnCountEast) * static_cast<std::size_t>(volume.columnCountNorth);
     volume.columnSpanOffsets.resize(columnCount + 1U, 0U);
@@ -107,13 +109,31 @@ inline void packCanonicalColumnSpansIntoVolume(const std::vector<std::vector<Str
     volume.spans.clear();
     volume.spans.reserve(totalSpanCount);
     for (std::size_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
-        for (const StratifiedColumnSpan& span : perColumnSpans[columnIndex]) {
-            volume.spans.push_back(span);
-        }
+        const auto& columnSpans = perColumnSpans[columnIndex];
+        volume.spans.insert(volume.spans.end(), columnSpans.begin(), columnSpans.end());
     }
 }
 
-inline void reduceColumnBoundaryFluxes(const std::vector<StratifiedVolumeBoundaryFluxes>& columnFluxes,
+inline void packChunkedColumnSpansIntoVolume(const FlatChunkedColumnArena<StratifiedColumnSpan>& arena,
+                                             StratifiedMatterVolume& volume) {
+    const std::size_t columnCount =
+        static_cast<std::size_t>(volume.columnCountEast) * static_cast<std::size_t>(volume.columnCountNorth);
+    volume.columnSpanOffsets.resize(columnCount + 1U, 0U);
+    std::size_t totalSpanCount = 0U;
+    for (std::size_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+        volume.columnSpanOffsets[columnIndex] = static_cast<std::uint32_t>(totalSpanCount);
+        totalSpanCount += arena.columnElementCounts[columnIndex];
+    }
+    volume.columnSpanOffsets[columnCount] = static_cast<std::uint32_t>(totalSpanCount);
+    volume.spans.clear();
+    volume.spans.reserve(totalSpanCount);
+    for (std::size_t chunkIndex = 0U; chunkIndex < arena.activeChunkCount; ++chunkIndex) {
+        const auto& chunk = arena.chunkElements[chunkIndex];
+        volume.spans.insert(volume.spans.end(), chunk.begin(), chunk.end());
+    }
+}
+
+inline void reduceColumnBoundaryFluxes(std::span<const StratifiedVolumeBoundaryFluxes> columnFluxes,
                                        StratifiedVolumeBoundaryFluxes& boundaryFluxesInOut) noexcept {
     world::CompensatedSum rechargeFluidSum{};
     world::CompensatedSum seepageFluidSum{};
@@ -155,7 +175,8 @@ inline void reduceColumnBoundaryFluxes(const std::vector<StratifiedVolumeBoundar
 }
 
 [[nodiscard]] inline bool isUnconsolidatedTalusSpan(const StratifiedColumnSpan& span) noexcept {
-    return span.cementationFraction <= 1.0e-9 && span.brittleDamageFraction >= 1.0 - 1.0e-6;
+    return static_cast<double>(span.cementationFraction) <= 1.0e-9 &&
+           static_cast<double>(span.brittleDamageFraction) >= 1.0 - 1.0e-6;
 }
 
 inline void mergeIncomingPoreFluidIntoSpan(
@@ -165,7 +186,7 @@ inline void mergeIncomingPoreFluidIntoSpan(
     std::array<double, maximumReactiveSoluteSpeciesCount>& drainedSolutePerAreaInOut) noexcept {
     const double boundedIncomingFluidMass = std::max(0.0, incomingFluidMassPerArea);
     const CarrierFluidPropertyRow& targetFluidRow =
-        resolveCarrierFluidRow(catalog, targetSpan.poreFluid.carrierFluidPropertyRowIndex);
+        resolveCarrierFluidRow(catalog, targetSpan.carrierFluidPropertyRowIndex);
     const double targetFluidVolumeDepth = std::max(0.0, targetSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter) /
                                           std::max(targetFluidRow.fluidDensityKilogramsPerCubicMeter, 1.0);
     const CarrierFluidPropertyRow& incomingFluidRow = resolveCarrierFluidRow(catalog, incomingCarrierFluidRowIndex);
@@ -174,7 +195,7 @@ inline void mergeIncomingPoreFluidIntoSpan(
 
     const bool targetIsDry = targetFluidVolumeDepth <= minimumFluidVolumeDepthMeters;
     const bool incomingHasFluid = incomingFluidVolumeDepth > minimumFluidVolumeDepthMeters;
-    const bool distinctFluidRows = targetSpan.poreFluid.carrierFluidPropertyRowIndex != incomingCarrierFluidRowIndex;
+    const bool distinctFluidRows = targetSpan.carrierFluidPropertyRowIndex != incomingCarrierFluidRowIndex;
 
     if (incomingHasFluid && targetIsDry) {
         if (distinctFluidRows && targetSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter > 0.0) {
@@ -186,7 +207,7 @@ inline void mergeIncomingPoreFluidIntoSpan(
                 targetSpan.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] = 0.0;
             }
         }
-        targetSpan.poreFluid.carrierFluidPropertyRowIndex = incomingCarrierFluidRowIndex;
+        targetSpan.carrierFluidPropertyRowIndex = incomingCarrierFluidRowIndex;
     } else if (incomingHasFluid && !targetIsDry && distinctFluidRows) {
         drainedFluidPerAreaInOut += boundedIncomingFluidMass;
         for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
@@ -206,10 +227,10 @@ inline void expelExcessFluidFromReducedPoreSpace(
     StratifiedColumnSpan& span, const StratifiedContinuumMaterialCatalog& catalog, double thicknessMeters,
     double& expelledFluidMassPerAreaInOut,
     std::array<double, maximumReactiveSoluteSpeciesCount>& expelledSoluteMassPerAreaInOut) noexcept {
-    const CarrierFluidPropertyRow& fluidRow =
-        resolveCarrierFluidRow(catalog, span.poreFluid.carrierFluidPropertyRowIndex);
+    const CarrierFluidPropertyRow& fluidRow = resolveCarrierFluidRow(catalog, span.carrierFluidPropertyRowIndex);
     const double fluidDensity = std::max(fluidRow.fluidDensityKilogramsPerCubicMeter, 1.0);
-    const double maximumFluidMass = std::max(0.0, span.porosityFraction * thicknessMeters * fluidDensity);
+    const double maximumFluidMass =
+        std::max(0.0, static_cast<double>(span.porosityFraction) * thicknessMeters * fluidDensity);
     const double currentFluidMass = span.poreFluid.carrierFluidMassKilogramsPerSquareMeter;
     if (currentFluidMass <= maximumFluidMass) {
         return;

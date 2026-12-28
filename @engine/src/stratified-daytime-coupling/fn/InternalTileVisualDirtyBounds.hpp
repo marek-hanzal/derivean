@@ -33,19 +33,23 @@ namespace derivean::engine::stratifiedDaytimeCoupling::detail {
     const stratifiedContinuum::StratifiedColumnSpan& beforeSpan,
     const stratifiedContinuum::StratifiedColumnSpan& afterSpan) noexcept {
     if (beforeSpan.materialPropertyRowIndex != afterSpan.materialPropertyRowIndex ||
-        beforeSpan.poreFluid.carrierFluidPropertyRowIndex != afterSpan.poreFluid.carrierFluidPropertyRowIndex ||
+        beforeSpan.carrierFluidPropertyRowIndex != afterSpan.carrierFluidPropertyRowIndex ||
         quantizeElevationBucket(beforeSpan.bottomElevationMeters) !=
             quantizeElevationBucket(afterSpan.bottomElevationMeters) ||
         quantizeElevationBucket(beforeSpan.topElevationMeters) !=
             quantizeElevationBucket(afterSpan.topElevationMeters)) {
         return true;
     }
-    return quantizedBucketDiffers(beforeSpan.porosityFraction, afterSpan.porosityFraction) ||
-           quantizedBucketDiffers(beforeSpan.cementationFraction, afterSpan.cementationFraction) ||
-           quantizedBucketDiffers(beforeSpan.brittleDamageFraction, afterSpan.brittleDamageFraction) ||
-           quantizedBucketDiffers(beforeSpan.poreFluid.saturationFraction, afterSpan.poreFluid.saturationFraction) ||
-           quantizedBucketDiffers(beforeSpan.poreFluid.wetDarkeningReflectanceFactor,
-                                  afterSpan.poreFluid.wetDarkeningReflectanceFactor);
+    return quantizedBucketDiffers(static_cast<double>(beforeSpan.porosityFraction),
+                                  static_cast<double>(afterSpan.porosityFraction)) ||
+           quantizedBucketDiffers(static_cast<double>(beforeSpan.cementationFraction),
+                                  static_cast<double>(afterSpan.cementationFraction)) ||
+           quantizedBucketDiffers(static_cast<double>(beforeSpan.brittleDamageFraction),
+                                  static_cast<double>(afterSpan.brittleDamageFraction)) ||
+           quantizedBucketDiffers(static_cast<double>(beforeSpan.poreFluid.saturationFraction),
+                                  static_cast<double>(afterSpan.poreFluid.saturationFraction)) ||
+           quantizedBucketDiffers(static_cast<double>(beforeSpan.poreFluid.wetDarkeningReflectanceFactor),
+                                  static_cast<double>(afterSpan.poreFluid.wetDarkeningReflectanceFactor));
 }
 
 // Extracts tight 3D dirty bounds for volumetric brick & Jolt collision invalidation using drift-free 0.5 mm elevation

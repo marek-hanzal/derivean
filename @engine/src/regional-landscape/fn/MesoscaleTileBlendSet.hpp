@@ -30,7 +30,7 @@ inline constexpr std::uint32_t mesoscaleTileOuterRelaxationCells = 4U;
 // >= 96 m so coarse >= 96 m chunks and orbital globe tiles incur zero mesoscaleStore cache misses.
 inline constexpr double mesoscaleFilterWidthStartMeters = 32.0;
 inline constexpr double mesoscaleFilterWidthEndMeters = 96.0;
-inline constexpr std::size_t defaultMaximumCachedMesoscaleTiles = 64U;
+inline constexpr std::size_t defaultMaximumCachedMesoscaleTiles = 256U;
 
 [[nodiscard]] inline std::uint32_t computeMesoscaleTilesPerCubeFace(std::uint32_t regionalTilesPerCubeFace) noexcept {
     return std::max(regionalTilesPerCubeFace, minimumTilesPerCubeFace) * mesoscaleSubdivisionsPerRegionalTile;

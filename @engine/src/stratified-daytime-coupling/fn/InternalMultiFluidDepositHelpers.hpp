@@ -1,6 +1,7 @@
 #pragma once
 
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
+#include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
 #include "stratified-continuum/schema/StratifiedColumnSpan.hpp"
 #include "stratified-continuum/schema/StratifiedContinuumMaterialCatalog.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolume.hpp"
@@ -69,14 +70,14 @@ void drainIncompatibleTraceFluidBeforeInfiltration(
     std::array<double, stratifiedContinuum::maximumReactiveSoluteSpeciesCount>& drainedSolutesPerAreaInOut) noexcept;
 
 void depositMultiFluidTalusAtInsertionIndex(
-    MultiFluidDetachedDeposit& deposit, std::vector<stratifiedContinuum::StratifiedColumnSpan>& columnSpans,
+    MultiFluidDetachedDeposit& deposit, stratifiedContinuum::StratifiedColumnSpanBucket& columnSpans,
     std::size_t insertionIndex, double basalElevationMeters, double ceilingCapElevationMeters,
     const stratifiedContinuum::StratifiedContinuumMaterialCatalog& catalog, double& drainedSolidPerAreaInOut,
     std::array<double, stratifiedContinuum::maximumCarrierFluidRows>& drainedFluidByRowPerAreaInOut,
     std::array<double, stratifiedContinuum::maximumReactiveSoluteSpeciesCount>& drainedSolutesPerAreaInOut);
 
 void canonicalizeColumnSpansWithPerRowDrain(
-    std::vector<stratifiedContinuum::StratifiedColumnSpan>& columnSpans,
+    stratifiedContinuum::StratifiedColumnSpanBucket& columnSpans,
     const stratifiedContinuum::StratifiedContinuumMaterialCatalog& catalog, double& drainedSolidPerAreaInOut,
     std::array<double, stratifiedContinuum::maximumCarrierFluidRows>& drainedFluidByRowPerAreaInOut,
     std::array<double, stratifiedContinuum::maximumReactiveSoluteSpeciesCount>& drainedSolutesPerAreaInOut);

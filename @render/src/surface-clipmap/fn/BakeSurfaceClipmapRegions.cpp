@@ -86,7 +86,7 @@ void bakeSurfaceClipmapGridRegions(std::span<const SurfaceClipmapGridRegionTask>
 
     const auto evaluateTileJob = [&](std::size_t jobIndex) noexcept {
         thread_local std::uint32_t hintTriangleIndex = engine::surfaceExplorer::invalidDelaunayTriangleHint;
-        thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
+        auto& regionalImpactCraters = engine::surfaceExplorer::acquireThreadLocalRegionalImpactCraterSet();
         const ClipmapTileJob& job = tileJobs[jobIndex];
         const SurfaceClipmapGridRegionTask& task = tasks[job.taskIndex];
         auto& ring = rings[task.ringIndex];

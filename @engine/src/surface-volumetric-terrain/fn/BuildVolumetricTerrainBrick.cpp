@@ -49,13 +49,13 @@ VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const VolumetricTerra
         return brickMesh;
     }
 
-    const dualContouring::DualContouringMesh rawMesh = dualContouring::extractDualContouringMesh(scratchHermiteGrid);
+    dualContouring::DualContouringMesh rawMesh = dualContouring::extractDualContouringMesh(scratchHermiteGrid);
     if (rawMesh.vertices.empty() || rawMesh.triangleIndices.empty()) {
         return brickMesh;
     }
 
     brickMesh.vertices.reserve(rawMesh.vertices.size());
-    brickMesh.triangleIndices = rawMesh.triangleIndices;
+    brickMesh.triangleIndices = std::move(rawMesh.triangleIndices);
     float minimumElevation = std::numeric_limits<float>::infinity();
     float maximumElevation = -std::numeric_limits<float>::infinity();
 

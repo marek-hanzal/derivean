@@ -37,13 +37,11 @@ namespace {
     return fallbackDirection;
 }
 
-[[nodiscard]] double evaluateLagrangianSmoothModulation(const glm::dvec3& lagrangianDirection,
-                                                        double planetRadiusMeters, double wavelengthMeters,
-                                                        std::uint64_t seed) noexcept {
+void buildLagrangianModulationWaves(double wavelengthMeters, std::uint64_t seed, double& waveNumberOut,
+                                    std::array<glm::dvec3, 3U>& waveDirectionsOut,
+                                    std::array<double, 3U>& wavePhasesOut) noexcept {
     const double safeWavelength = std::max(wavelengthMeters, 1'000.0);
-    const double waveNumber = (2.0 * std::numbers::pi) / safeWavelength;
-    const glm::dvec3 shellPositionMeters = lagrangianDirection * std::max(planetRadiusMeters, 10'000.0);
-    double sum = 0.0;
+    waveNumberOut = (2.0 * std::numbers::pi) / safeWavelength;
     std::uint64_t state = brittleDiscontinuity::finalizeDeterministicBitMix(seed);
     for (std::uint32_t waveIndex = 0U; waveIndex < 3U; ++waveIndex) {
         state = brittleDiscontinuity::finalizeDeterministicBitMix(state ^ (0x9E3779B97F4A7C15ULL * (waveIndex + 1U)));
@@ -51,11 +49,19 @@ namespace {
         const double sinePolar = std::sqrt(std::max(0.0, 1.0 - cosinePolar * cosinePolar));
         const double azimuthRadians =
             2.0 * std::numbers::pi * brittleDiscontinuity::extractNormalizedUnitSample(state, 16U);
-        const double phaseRadians =
+        wavePhasesOut[waveIndex] =
             2.0 * std::numbers::pi * brittleDiscontinuity::extractNormalizedUnitSample(state, 32U);
-        const glm::dvec3 waveDirection{sinePolar * std::cos(azimuthRadians), cosinePolar,
-                                       sinePolar * std::sin(azimuthRadians)};
-        sum += std::cos(waveNumber * glm::dot(shellPositionMeters, waveDirection) + phaseRadians);
+        waveDirectionsOut[waveIndex] =
+            glm::dvec3{sinePolar * std::cos(azimuthRadians), cosinePolar, sinePolar * std::sin(azimuthRadians)};
+    }
+}
+
+[[nodiscard]] double evaluatePreparedWaveModulation(const glm::dvec3& shellPositionMeters, double waveNumber,
+                                                    const std::array<glm::dvec3, 3U>& waveDirections,
+                                                    const std::array<double, 3U>& wavePhases) noexcept {
+    double sum = 0.0;
+    for (std::uint32_t waveIndex = 0U; waveIndex < 3U; ++waveIndex) {
+        sum += std::cos(waveNumber * glm::dot(shellPositionMeters, waveDirections[waveIndex]) + wavePhases[waveIndex]);
     }
     return sum / 3.0;
 }
@@ -139,89 +145,103 @@ glm::dvec3 computeContinuousLagrangianDirection(const simulation::planetColumns:
     return computeLagrangianSubcellDirection(columns, dominantVertex, normalizedWorld);
 }
 
-DisaggregationSpatialWeights evaluateDisaggregatedHorizonWeights(
+PreparedHorizonDisaggregationBasis prepareHorizonDisaggregationBasis(
     const simulation::columnStratigraphy::StratigraphicHorizonUnit& parentUnit,
-    const glm::dvec3& lagrangianSubcellDirection, const glm::dvec3& lagrangianColumnOriginDirection,
-    double parentColumnCharacteristicRadiusMeters, double planetRadiusMeters, double localElevationOffsetMeters,
-    std::uint32_t horizonIndex, std::uint64_t worldSeed) noexcept {
-    const double safeRadiusMeters = std::max(planetRadiusMeters, 10'000.0);
-    const double safeColumnRadiusMeters = std::max(parentColumnCharacteristicRadiusMeters, 1'000.0);
+    const glm::dvec3& lagrangianColumnOriginDirection, double parentColumnCharacteristicRadiusMeters,
+    double planetRadiusMeters, std::uint32_t horizonIndex, std::uint64_t worldSeed) noexcept {
+    PreparedHorizonDisaggregationBasis basis{};
+    basis.safeRadiusMeters = std::max(planetRadiusMeters, 10'000.0);
+    basis.safeColumnRadiusMeters = std::max(parentColumnCharacteristicRadiusMeters, 1'000.0);
     const std::uint64_t effectiveSeed = (worldSeed != 0U ? worldSeed : defaultSubgridSeed) ^ subgridLagrangianSeedSalt ^
                                         (static_cast<std::uint64_t>(horizonIndex + 1U) * 0xBF58476D1CE4E5B9ULL) ^
                                         parentUnit.causalHistoryEventIdentifier;
 
     // Build deterministic local tangent frame anchored strictly in the Lagrangian material-origin frame.
-    glm::dvec3 eastUnit{};
-    glm::dvec3 northUnit{};
-    glm::dvec3 upUnit{};
     const glm::dvec3 fallbackStrike =
         std::abs(lagrangianColumnOriginDirection.y) < 0.9 ? glm::dvec3{0.0, 1.0, 0.0} : glm::dvec3{1.0, 0.0, 0.0};
-    brittleDiscontinuity::buildRightHandedTangentBasis(lagrangianColumnOriginDirection, fallbackStrike, eastUnit,
-                                                       northUnit, upUnit);
-
-    const glm::dvec3 offsetMeters = (lagrangianSubcellDirection - upUnit) * safeRadiusMeters;
-    const double localEastMeters = glm::dot(offsetMeters, eastUnit);
-    const double localNorthMeters = glm::dot(offsetMeters, northUnit);
-    const double radialDistanceNormalized = std::hypot(localEastMeters, localNorthMeters) / safeColumnRadiusMeters;
+    brittleDiscontinuity::buildRightHandedTangentBasis(lagrangianColumnOriginDirection, fallbackStrike, basis.eastUnit,
+                                                       basis.northUnit, basis.upUnit);
 
     const double sourceAzimuthRadians = static_cast<double>(parentUnit.transportSourceAzimuthRadians);
-    const double transportProjection =
-        (localEastMeters * std::cos(sourceAzimuthRadians) + localNorthMeters * std::sin(sourceAzimuthRadians)) /
-        safeColumnRadiusMeters;
-    const double clampedTransportCoordinate = std::clamp(transportProjection, -1.0, 1.0);
+    basis.cosineSourceAzimuth = std::cos(sourceAzimuthRadians);
+    basis.sineSourceAzimuth = std::sin(sourceAzimuthRadians);
+    basis.localization = std::clamp(static_cast<double>(parentUnit.depositionLocalizationFraction), 0.0, 1.0);
+    buildLagrangianModulationWaves(lagrangianFaciesWavelengthMeters, effectiveSeed, basis.primaryWaveNumber,
+                                   basis.primaryWaveDirections, basis.primaryWavePhases);
+    buildLagrangianModulationWaves(0.62 * lagrangianFaciesWavelengthMeters, effectiveSeed ^ 0x94D049BB133111EBULL,
+                                   basis.secondaryWaveNumber, basis.secondaryWaveDirections, basis.secondaryWavePhases);
+    return basis;
+}
 
-    const double localization = std::clamp(static_cast<double>(parentUnit.depositionLocalizationFraction), 0.0, 1.0);
-    const double faciesWave = evaluateLagrangianSmoothModulation(lagrangianSubcellDirection, safeRadiusMeters,
-                                                                 lagrangianFaciesWavelengthMeters, effectiveSeed);
-    const double secondaryWave = evaluateLagrangianSmoothModulation(lagrangianSubcellDirection, safeRadiusMeters,
-                                                                    0.62 * lagrangianFaciesWavelengthMeters,
-                                                                    effectiveSeed ^ 0x94D049BB133111EBULL);
+PreparedParentColumnDisaggregationBases prepareParentColumnDisaggregationBases(
+    const ParentColumnNormalizationScaleTable& scaleTable, double planetRadiusMeters,
+    std::uint64_t worldSeed) noexcept {
+    PreparedParentColumnDisaggregationBases prepared{};
+    prepared.activeHorizonCount = std::min(scaleTable.activeHorizonCount, maximumSubgridHorizonsPerCell);
+    for (std::uint32_t unitIndex = 0U; unitIndex < prepared.activeHorizonCount; ++unitIndex) {
+        prepared.horizonBases[unitIndex] = prepareHorizonDisaggregationBasis(
+            scaleTable.clampedParentUnits[unitIndex], scaleTable.lagrangianColumnOriginDirection,
+            scaleTable.parentCharacteristicRadiusMeters, planetRadiusMeters, unitIndex, worldSeed);
+    }
+    return prepared;
+}
 
+DisaggregationSpatialWeights evaluateDisaggregatedHorizonWeightsWithBasis(
+    const PreparedHorizonDisaggregationBasis& basis, const glm::dvec3& lagrangianSubcellDirection,
+    double localElevationOffsetMeters) noexcept {
+    const glm::dvec3 offsetMeters = (lagrangianSubcellDirection - basis.upUnit) * basis.safeRadiusMeters;
+    const double localEastMeters = glm::dot(offsetMeters, basis.eastUnit);
+    const double localNorthMeters = glm::dot(offsetMeters, basis.northUnit);
+    const double radialDistanceNormalized =
+        std::hypot(localEastMeters, localNorthMeters) / basis.safeColumnRadiusMeters;
+    const double clampedTransportCoordinate =
+        std::clamp((localEastMeters * basis.cosineSourceAzimuth + localNorthMeters * basis.sineSourceAzimuth) /
+                       basis.safeColumnRadiusMeters,
+                   -1.0, 1.0);
+    const glm::dvec3 shellPositionMeters = lagrangianSubcellDirection * basis.safeRadiusMeters;
+    const double faciesWave = evaluatePreparedWaveModulation(shellPositionMeters, basis.primaryWaveNumber,
+                                                             basis.primaryWaveDirections, basis.primaryWavePhases);
+    const double secondaryWave = evaluatePreparedWaveModulation(
+        shellPositionMeters, basis.secondaryWaveNumber, basis.secondaryWaveDirections, basis.secondaryWavePhases);
     // Focused emplacement kernel peaks smoothly near localized Lagrangian centers when localization > 0.
     const double focusedKernel =
-        std::exp(-localizedEmplacementFocusGain * localization *
+        std::exp(-localizedEmplacementFocusGain * basis.localization *
                  (0.65 * radialDistanceNormalized * radialDistanceNormalized + 0.35 * (1.0 - faciesWave)));
     const double elevationNormalized =
         std::tanh(localElevationOffsetMeters / std::max(bathymetricModulationScaleMeters, 100.0));
-
     const auto clampWeight = [](double rawWeight) noexcept -> double {
         return std::clamp(std::isfinite(rawWeight) ? rawWeight : 1.0, minimumDisaggregationSpatialWeight,
                           maximumDisaggregationSpatialWeight);
     };
-
-    // Channel 0: crystalline silicate remainder (focused emplacement when localized, gentle wave otherwise).
-    const double crystallineWeight =
-        clampWeight((1.0 - 0.55 * localization + 0.55 * localization * focusedKernel) * (1.0 + 0.18 * faciesWave));
-    // Channel 1: coarse clastics thicken proximally toward transportSourceAzimuthRadians.
-    const double coarseClasticWeight =
-        clampWeight((1.0 + clasticProximalSortingAmplitude * clampedTransportCoordinate) * (1.0 + 0.15 * faciesWave));
-    // Channel 2: fine clastics thicken distally away from transportSourceAzimuthRadians and in lower basins.
-    const double fineClasticWeight =
-        clampWeight((1.0 - clasticProximalSortingAmplitude * clampedTransportCoordinate) *
-                    (1.0 - 0.25 * bathymetricModulationAmplitude * elevationNormalized) * (1.0 - 0.12 * secondaryWave));
-    // Channel 3: carbonate precipitates favor gentle shallow bathymetric windows & smooth shelf modulation.
-    const double carbonateWeight =
-        clampWeight((1.0 - bathymetricModulationAmplitude * std::abs(elevationNormalized)) * (1.0 + 0.22 * faciesWave));
-    // Channel 4: evaporites concentrate in closed topographic lows.
-    const double evaporiteWeight =
-        clampWeight((1.0 - bathymetricModulationAmplitude * elevationNormalized) * (1.0 + 0.20 * secondaryWave));
-    // Channel 5: surface iron follows localized/hydrothermal emplacement modulation.
-    const double surfaceIronWeight = clampWeight(focusedKernel * (1.0 + 0.25 * secondaryWave));
-    // Channel 6: pore fluid tracks porous coarse/low-elevation storage without exceeding physical bounds.
-    const double poreFluidWeight = clampWeight((1.0 - 0.30 * elevationNormalized) * (1.0 + 0.14 * faciesWave));
-
     return DisaggregationSpatialWeights{
         .channelWeights =
             {
-                crystallineWeight,
-                coarseClasticWeight,
-                fineClasticWeight,
-                carbonateWeight,
-                evaporiteWeight,
-                surfaceIronWeight,
-                poreFluidWeight,
+                clampWeight((1.0 - 0.55 * basis.localization + 0.55 * basis.localization * focusedKernel) *
+                            (1.0 + 0.18 * faciesWave)),
+                clampWeight((1.0 + clasticProximalSortingAmplitude * clampedTransportCoordinate) *
+                            (1.0 + 0.15 * faciesWave)),
+                clampWeight((1.0 - clasticProximalSortingAmplitude * clampedTransportCoordinate) *
+                            (1.0 - 0.25 * bathymetricModulationAmplitude * elevationNormalized) *
+                            (1.0 - 0.12 * secondaryWave)),
+                clampWeight((1.0 - bathymetricModulationAmplitude * std::abs(elevationNormalized)) *
+                            (1.0 + 0.22 * faciesWave)),
+                clampWeight((1.0 - bathymetricModulationAmplitude * elevationNormalized) *
+                            (1.0 + 0.20 * secondaryWave)),
+                clampWeight(focusedKernel * (1.0 + 0.25 * secondaryWave)),
+                clampWeight((1.0 - 0.30 * elevationNormalized) * (1.0 + 0.14 * faciesWave)),
             },
     };
+}
+
+DisaggregationSpatialWeights evaluateDisaggregatedHorizonWeights(
+    const simulation::columnStratigraphy::StratigraphicHorizonUnit& parentUnit,
+    const glm::dvec3& lagrangianSubcellDirection, const glm::dvec3& lagrangianColumnOriginDirection,
+    double parentColumnCharacteristicRadiusMeters, double planetRadiusMeters, double localElevationOffsetMeters,
+    std::uint32_t horizonIndex, std::uint64_t worldSeed) noexcept {
+    const PreparedHorizonDisaggregationBasis basis = prepareHorizonDisaggregationBasis(
+        parentUnit, lagrangianColumnOriginDirection, parentColumnCharacteristicRadiusMeters, planetRadiusMeters,
+        horizonIndex, worldSeed);
+    return evaluateDisaggregatedHorizonWeightsWithBasis(basis, lagrangianSubcellDirection, localElevationOffsetMeters);
 }
 
 } // namespace derivean::engine::stratigraphicSubgrid

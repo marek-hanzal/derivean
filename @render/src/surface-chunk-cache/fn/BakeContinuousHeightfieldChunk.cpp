@@ -59,7 +59,7 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
     std::array<float, paddedElevationCount + 3U> primaryElevations{};
     std::array<float, vertexCount + 3U> primaryTemperatures{};
     std::array<float, vertexCount + 3U> primaryAlbedos{};
-    thread_local TranslucentWaterChunkGrid waterGrid{};
+    auto& waterGrid = acquireThreadLocalTranslucentWaterChunkGrid();
     bool initializedWaterGrid = false;
     bool interiorFloatingSeaIceDetected = false;
     const bool includeDepositedBolideVoxels =
@@ -81,7 +81,7 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
     const bool layeredSurfaceEnabled = planetary.processFields.valid;
     SurfaceChunkLayerRegimeAccumulator layerAccumulator{};
     SurfaceChunkMagmaCrustAccumulator magmaCrustAccumulator{};
-    thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
+    auto& regionalImpactCraters = engine::surfaceExplorer::acquireThreadLocalRegionalImpactCraterSet();
     const double spacingMeters = static_cast<double>(chunk.z) / static_cast<double>(cellsPerSide);
     const glm::dvec2 origin{chunk.x, chunk.y};
     std::uint32_t hintTriangleIndex = hintSeed;

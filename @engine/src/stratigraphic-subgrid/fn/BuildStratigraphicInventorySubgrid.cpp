@@ -14,7 +14,6 @@
 #include <cstdint>
 #include <glm/geometric.hpp>
 #include <limits>
-#include <unordered_map>
 #include <vector>
 
 namespace derivean::engine::stratigraphicSubgrid {
@@ -125,28 +124,45 @@ StratigraphicInventorySubgrid buildRegionalStratigraphicSubgrid(const simulation
         }
     }
 
-    std::unordered_map<std::uint32_t, std::size_t> columnToTableIndex;
-    columnToTableIndex.reserve(uniqueColumns.size());
     subgrid.representedParentColumns = uniqueColumns;
+    std::vector<PreparedParentColumnDisaggregationBases> preparedBases(uniqueColumns.size());
     for (std::size_t index = 0U; index < uniqueColumns.size(); ++index) {
-        columnToTableIndex.emplace(uniqueColumns[index], index);
+        preparedBases[index] =
+            prepareParentColumnDisaggregationBases(scaleTables[index], radiusMeters, subgrid.worldSeed);
         mergeConservationReport(subgrid.conservationReport, scaleTables[index].closedColumnAuditReport);
     }
+
+    const auto findColumnTableIndex = [&](std::uint32_t parentColumnIndex) noexcept -> std::size_t {
+        const std::size_t count = uniqueColumns.size();
+        if (count <= 16U) {
+            for (std::size_t index = 0U; index < count; ++index) {
+                if (uniqueColumns[index] == parentColumnIndex) {
+                    return index;
+                }
+            }
+            return count;
+        }
+        const auto iterator = std::lower_bound(uniqueColumns.begin(), uniqueColumns.end(), parentColumnIndex);
+        return (iterator != uniqueColumns.end() && *iterator == parentColumnIndex)
+                   ? static_cast<std::size_t>(iterator - uniqueColumns.begin())
+                   : count;
+    };
 
     const auto evaluateCellRow = [&](std::size_t rowIndex) noexcept {
         for (std::uint32_t columnIndex = 0U; columnIndex < gridSide; ++columnIndex) {
             StratigraphicSubgridCell& cell = subgrid.cells[rowIndex * static_cast<std::size_t>(gridSide) + columnIndex];
-            const auto iterator = columnToTableIndex.find(cell.parentColumnIndex);
-            if (iterator == columnToTableIndex.end()) {
+            const std::size_t tableIndex = findColumnTableIndex(cell.parentColumnIndex);
+            if (tableIndex >= uniqueColumns.size()) {
                 continue;
             }
-            const ParentColumnNormalizationScaleTable& table = scaleTables[iterator->second];
+            const ParentColumnNormalizationScaleTable& table = scaleTables[tableIndex];
+            const PreparedParentColumnDisaggregationBases& columnBases = preparedBases[tableIndex];
             cell.activeHorizonCount = table.activeHorizonCount;
             const double elevationOffset = cell.referenceElevationMeters - table.parentElevationMeters;
             for (std::uint32_t unitIndex = 0U; unitIndex < table.activeHorizonCount; ++unitIndex) {
-                cell.horizons[unitIndex] =
-                    evaluateParentColumnHorizonAtPoint(table, unitIndex, cell.lagrangianMaterialOriginDirection,
-                                                       elevationOffset, radiusMeters, subgrid.worldSeed);
+                cell.horizons[unitIndex] = evaluateParentColumnHorizonAtPointWithBasis(
+                    table, unitIndex, columnBases.horizonBases[unitIndex], cell.lagrangianMaterialOriginDirection,
+                    elevationOffset);
             }
         }
     };

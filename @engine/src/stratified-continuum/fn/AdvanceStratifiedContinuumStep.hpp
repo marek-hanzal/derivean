@@ -16,4 +16,10 @@ namespace derivean::engine::stratifiedContinuum {
     StratifiedMatterVolume& volume, const StratifiedContinuumMaterialCatalog& catalog,
     const StratifiedEvolutionParameters& parameters);
 
+// Same coupled physical step mutating an already-cloned candidate volume directly (avoiding a
+// redundant deep copy when the caller already owns rollback state and discards candidateVolume on rejection).
+[[nodiscard]] StratifiedEvolutionStepReport advanceStratifiedContinuumStepOnCandidate(
+    StratifiedMatterVolume& candidateVolume, const StratifiedContinuumMaterialCatalog& catalog,
+    const StratifiedEvolutionParameters& parameters);
+
 } // namespace derivean::engine::stratifiedContinuum

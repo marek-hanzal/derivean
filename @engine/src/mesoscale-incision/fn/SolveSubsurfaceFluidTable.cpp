@@ -2,14 +2,132 @@
 
 #include "mesoscale-incision/constant/MesoscaleIncisionConstants.hpp"
 #include "mesoscale-incision/fn/InternalSubsurfaceFluidHelpers.hpp"
+#include "mesoscale-incision/fn/InternalSubsurfaceLinearCycle.hpp"
+#include "mesoscale-incision/fn/InternalSubsurfaceMultigrid.hpp"
+#include "mesoscale-incision/fn/InternalSubsurfaceSeepageFinalize.hpp"
+#include "mesoscale-incision/schema/MesoscaleTileSolverWorkspace.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <vector>
+#include <span>
 
 namespace derivean::engine::mesoscaleIncision {
+namespace {
+
+[[nodiscard]] std::uint32_t solveSubsurfaceFluidGridNonlinearMultigrid(
+    std::uint32_t gridSide, bool useFixedHeadOuterBoundary, bool enableLinearMultigridCycle,
+    std::uint32_t maximumCycles, std::uint32_t fallbackSweeps, const PorousPermeabilityField& field,
+    std::span<const double> surfaceElevationMeters, std::span<const double> rechargeInputCubicMetersPerSecond,
+    std::span<double> hydraulicHeadMeters, detail::MesoscaleTileSolverWorkspace& workspace) {
+    auto& stencil = workspace.subsurfaceStencil;
+    detail::buildSubsurfaceHarmonicConductivityStencil(gridSide, useFixedHeadOuterBoundary, field, stencil);
+    if (stencil.activeNodesDescendingBase.empty()) {
+        return 1U;
+    }
+
+    if (!enableLinearMultigridCycle || gridSide < 24U) {
+        std::uint32_t completedSweeps = 0U;
+        for (std::uint32_t sweepIndex = 0U; sweepIndex < fallbackSweeps; ++sweepIndex) {
+            completedSweeps = sweepIndex + 1U;
+            const double deltaMeters = detail::runSymmetricTopologicalNonlinearSweep(
+                gridSide, field, surfaceElevationMeters, rechargeInputCubicMetersPerSecond, stencil,
+                hydraulicHeadMeters);
+            if (deltaMeters < minimumFluidHeadConvergenceToleranceMeters) {
+                break;
+            }
+        }
+        return completedSweeps;
+    }
+
+    std::uint32_t completedCycles = 0U;
+    const double initialDeltaMeters = detail::runSymmetricTopologicalNonlinearSweep(
+        gridSide, field, surfaceElevationMeters, rechargeInputCubicMetersPerSecond, stencil, hydraulicHeadMeters);
+    if (initialDeltaMeters < minimumFluidHeadConvergenceToleranceMeters) {
+        return 1U;
+    }
+    for (std::uint32_t cycleIndex = 0U; cycleIndex < maximumCycles; ++cycleIndex) {
+        detail::runProjectedNewtonMultigridCycle(gridSide, useFixedHeadOuterBoundary, field, surfaceElevationMeters,
+                                                 rechargeInputCubicMetersPerSecond, stencil, hydraulicHeadMeters,
+                                                 workspace);
+        const double postDeltaMeters = detail::runSymmetricTopologicalNonlinearSweep(
+            gridSide, field, surfaceElevationMeters, rechargeInputCubicMetersPerSecond, stencil, hydraulicHeadMeters);
+        completedCycles = cycleIndex + 1U;
+        if (postDeltaMeters < minimumFluidHeadConvergenceToleranceMeters) {
+            break;
+        }
+    }
+    return completedCycles;
+}
+
+void initializeSubsurfaceHeads(std::uint32_t gridSide, bool useFixedHeadOuterBoundary, bool clampExistingHeads,
+                               const PorousPermeabilityField& field, std::span<const double> surfaceElevationMeters,
+                               std::span<double> hydraulicHeadMeters) noexcept {
+    for (std::uint32_t rowIndex = 0U; rowIndex < gridSide; ++rowIndex) {
+        const std::uint32_t rowBase = rowIndex * gridSide;
+        for (std::uint32_t columnIndex = 0U; columnIndex < gridSide; ++columnIndex) {
+            const std::uint32_t nodeIndex = rowBase + columnIndex;
+            const double baseMeters = field.sealingBaseElevationMeters[nodeIndex];
+            const double surfaceMeters = surfaceElevationMeters[nodeIndex];
+            if (field.activePermeableMask[nodeIndex] == 0U) {
+                hydraulicHeadMeters[nodeIndex] = surfaceMeters;
+            } else if (useFixedHeadOuterBoundary && detail::isGridPerimeterNode(rowIndex, columnIndex, gridSide)) {
+                hydraulicHeadMeters[nodeIndex] = baseMeters;
+            } else {
+                const double seedMeters =
+                    clampExistingHeads ? hydraulicHeadMeters[nodeIndex]
+                                       : (baseMeters + std::min(0.25 * field.permeableThicknessMeters[nodeIndex], 2.0));
+                hydraulicHeadMeters[nodeIndex] = std::clamp(seedMeters, baseMeters, surfaceMeters);
+            }
+        }
+    }
+}
+
+void warmStartWithNestedCoarseHierarchy(std::uint32_t fineSide, bool useFixedHeadOuterBoundary,
+                                        const PorousPermeabilityField& fineField,
+                                        std::span<const double> fineSurfaceMeters, std::span<const double> fineRecharge,
+                                        std::span<double> fineHeadMeters,
+                                        detail::MesoscaleTileSolverWorkspace& workspace) {
+    std::size_t coarseCount = 0U;
+    for (std::uint32_t side = fineSide; side > 24U; side = (side + 1U) / 2U) {
+        ++coarseCount;
+    }
+    workspace.nonlinearCoarseLevels.resize(coarseCount);
+    for (std::size_t levelIndex = 0U; levelIndex < coarseCount; ++levelIndex) {
+        if (levelIndex == 0U) {
+            detail::buildCoarseNonlinearFluidLevel(fineSide, fineField, fineSurfaceMeters, fineRecharge,
+                                                   workspace.nonlinearCoarseLevels[0U]);
+        } else {
+            const auto& previousLevel = workspace.nonlinearCoarseLevels[levelIndex - 1U];
+            detail::buildCoarseNonlinearFluidLevel(
+                previousLevel.gridSide, previousLevel.permeabilityField, previousLevel.surfaceElevationMeters,
+                previousLevel.rechargeInputCubicMetersPerSecond, workspace.nonlinearCoarseLevels[levelIndex]);
+        }
+    }
+    for (std::size_t reverseIndex = coarseCount; reverseIndex > 0U; --reverseIndex) {
+        auto& level = workspace.nonlinearCoarseLevels[reverseIndex - 1U];
+        const bool isCoarsest = reverseIndex == coarseCount;
+        if (isCoarsest) {
+            initializeSubsurfaceHeads(level.gridSide, useFixedHeadOuterBoundary, false, level.permeabilityField,
+                                      level.surfaceElevationMeters, level.hydraulicHeadMeters);
+        } else {
+            detail::prolongateCoarseSaturatedThicknessToFine(workspace.nonlinearCoarseLevels[reverseIndex],
+                                                             level.gridSide, useFixedHeadOuterBoundary,
+                                                             level.permeabilityField, level.surfaceElevationMeters,
+                                                             level.hydraulicHeadMeters, workspace.seepageDischarges);
+        }
+        static_cast<void>(solveSubsurfaceFluidGridNonlinearMultigrid(
+            level.gridSide, useFixedHeadOuterBoundary, !isCoarsest, 4U, 24U, level.permeabilityField,
+            level.surfaceElevationMeters, level.rechargeInputCubicMetersPerSecond, level.hydraulicHeadMeters,
+            workspace));
+    }
+    detail::prolongateCoarseSaturatedThicknessToFine(workspace.nonlinearCoarseLevels[0U], fineSide,
+                                                     useFixedHeadOuterBoundary, fineField, fineSurfaceMeters,
+                                                     fineHeadMeters, workspace.seepageDischarges);
+}
+
+} // namespace
 
 void solveSubsurfaceFluidTable(DifferentialIncisionTile& tile, const MesoscaleIncisionParameters& parameters) {
     const std::uint32_t gridSide = tile.gridSide;
@@ -17,6 +135,8 @@ void solveSubsurfaceFluidTable(DifferentialIncisionTile& tile, const MesoscaleIn
     SubsurfaceFluidTable& table = tile.subsurfaceFluidTable;
     const PorousPermeabilityField& field = tile.permeabilityField;
 
+    const bool canWarmStart = table.gridSide == gridSide && table.hydraulicHeadMeters.size() == nodeCount &&
+                              table.convergedOuterIterations > 0U && field.activePermeableMask.size() == nodeCount;
     table.gridSide = gridSide;
     table.hydraulicHeadMeters.resize(nodeCount);
     table.saturatedThicknessMeters.assign(nodeCount, 0.0);
@@ -24,7 +144,6 @@ void solveSubsurfaceFluidTable(DifferentialIncisionTile& tile, const MesoscaleIn
     table.boundaryOutflowCubicMetersPerSecond.assign(nodeCount, 0.0);
     table.seepageFaces.assign(nodeCount, SeepageFaceDischarge{});
     table.convergedOuterIterations = 0U;
-
     if (gridSide == 0U || field.activePermeableMask.size() != nodeCount) {
         return;
     }
@@ -32,23 +151,14 @@ void solveSubsurfaceFluidTable(DifferentialIncisionTile& tile, const MesoscaleIn
     const double cellAreaSquareMeters = tile.nodeSpacingMeters * tile.nodeSpacingMeters;
     const double infiltrationFraction = std::clamp(parameters.rechargeInfiltrationFraction, 0.0, 1.0);
     for (std::size_t nodeIndex = 0U; nodeIndex < nodeCount; ++nodeIndex) {
-        const double baseElevationMeters = field.sealingBaseElevationMeters[nodeIndex];
-        const double surfaceMeters = tile.surfaceElevationMeters[nodeIndex];
         if (field.activePermeableMask[nodeIndex] != 0U) {
-            const double precipitationMetersPerSecond =
-                nodeIndex < tile.precipitationRateMetersPerSecond.size()
-                    ? std::max(0.0, tile.precipitationRateMetersPerSecond[nodeIndex])
-                    : 0.0;
+            const double precipitation = nodeIndex < tile.precipitationRateMetersPerSecond.size()
+                                             ? std::max(0.0, tile.precipitationRateMetersPerSecond[nodeIndex])
+                                             : 0.0;
             table.rechargeInputCubicMetersPerSecond[nodeIndex] =
-                precipitationMetersPerSecond * infiltrationFraction * cellAreaSquareMeters;
-            table.hydraulicHeadMeters[nodeIndex] =
-                std::clamp(baseElevationMeters + std::min(0.25 * field.permeableThicknessMeters[nodeIndex], 2.0),
-                           baseElevationMeters, surfaceMeters);
-        } else {
-            table.hydraulicHeadMeters[nodeIndex] = surfaceMeters;
+                precipitation * infiltrationFraction * cellAreaSquareMeters;
         }
     }
-
     table.totalRechargeCubicMetersPerSecond =
         detail::computeCompensatedExactSum(table.rechargeInputCubicMetersPerSecond);
     if (!(table.totalRechargeCubicMetersPerSecond > 0.0)) {
@@ -62,90 +172,35 @@ void solveSubsurfaceFluidTable(DifferentialIncisionTile& tile, const MesoscaleIn
         return;
     }
 
-    std::vector<double> frozenHeadMeters(nodeCount, 0.0);
-    std::vector<double> frozenThicknessMeters(nodeCount, 0.0);
-    std::vector<double> rowDeltas(gridSide, 0.0);
-
-    const auto dispatchRows = [&](auto&& rowOperation) {
-        if (parameters.workQueue != nullptr && parameters.workQueue->threadCount() > 1U) {
-            parameters.workQueue->runBatch(gridSide, [&](std::size_t rowIndex) {
-                rowOperation(static_cast<std::uint32_t>(rowIndex));
-            });
-        } else {
-            for (std::uint32_t rowIndex = 0U; rowIndex < gridSide; ++rowIndex) {
-                rowOperation(rowIndex);
-            }
-        }
-    };
-
-    constexpr std::uint32_t maximumOuterIterations = maximumSubsurfaceOuterPicardIterations * 2U;
-    constexpr std::uint32_t innerSweepsPerOuter = subsurfaceInnerRelaxationSweepsPerPicard * 2U;
-
-    for (std::uint32_t outerIteration = 0U; outerIteration < maximumOuterIterations; ++outerIteration) {
-        const double warmupFloorMeters = outerIteration < 3U ? 1.0e-3 : 0.0;
-        double maximumThicknessMismatchMeters = 0.0;
-        for (std::size_t nodeIndex = 0U; nodeIndex < nodeCount; ++nodeIndex) {
-            frozenHeadMeters[nodeIndex] = table.hydraulicHeadMeters[nodeIndex];
-            const double rawThicknessMeters =
-                std::max(0.0, frozenHeadMeters[nodeIndex] - field.sealingBaseElevationMeters[nodeIndex]);
-            const double targetThicknessMeters =
-                field.activePermeableMask[nodeIndex] != 0U ? std::max(rawThicknessMeters, warmupFloorMeters) : 0.0;
-            const double updatedThicknessMeters =
-                (outerIteration == 0U || outerIteration + 8U >= maximumOuterIterations)
-                    ? targetThicknessMeters
-                    : (0.5 * frozenThicknessMeters[nodeIndex] + 0.5 * targetThicknessMeters);
-            maximumThicknessMismatchMeters =
-                std::max(maximumThicknessMismatchMeters, std::abs(updatedThicknessMeters - rawThicknessMeters));
-            frozenThicknessMeters[nodeIndex] = updatedThicknessMeters;
-        }
-
-        for (std::uint32_t sweepIndex = 0U; sweepIndex < innerSweepsPerOuter; ++sweepIndex) {
-            double sweepMaximumDeltaMeters = 0.0;
-            for (std::uint32_t parityColor = 0U; parityColor < 2U; ++parityColor) {
-                dispatchRows([&](std::uint32_t rowIndex) noexcept {
-                    detail::runRedBlackProjectedOverRelaxationRow(
-                        rowIndex, parityColor, gridSide, parameters.useFixedHeadOuterBoundary,
-                        subsurfaceSuccessiveOverRelaxationFactor, field, tile.surfaceElevationMeters,
-                        table.rechargeInputCubicMetersPerSecond, frozenHeadMeters, frozenThicknessMeters,
-                        table.hydraulicHeadMeters, rowDeltas[rowIndex]);
-                });
-                for (const double rowDelta : rowDeltas) {
-                    sweepMaximumDeltaMeters = std::max(sweepMaximumDeltaMeters, rowDelta);
-                }
-            }
-            if (sweepMaximumDeltaMeters < minimumFluidHeadConvergenceToleranceMeters) {
-                break;
-            }
-        }
-
-        double maximumPicardHeadChangeMeters = 0.0;
-        for (std::size_t nodeIndex = 0U; nodeIndex < nodeCount; ++nodeIndex) {
-            maximumPicardHeadChangeMeters =
-                std::max(maximumPicardHeadChangeMeters,
-                         std::abs(table.hydraulicHeadMeters[nodeIndex] - frozenHeadMeters[nodeIndex]));
-        }
-        table.convergedOuterIterations = outerIteration + 1U;
-        if (outerIteration >= 4U && maximumPicardHeadChangeMeters < minimumFluidHeadConvergenceToleranceMeters &&
-            maximumThicknessMismatchMeters < minimumFluidHeadConvergenceToleranceMeters) {
-            break;
-        }
+    auto& workspace = detail::acquireMesoscaleTileSolverWorkspace();
+    if (gridSide >= 32U) {
+        warmStartWithNestedCoarseHierarchy(gridSide, parameters.useFixedHeadOuterBoundary, field,
+                                           tile.surfaceElevationMeters, table.rechargeInputCubicMetersPerSecond,
+                                           table.hydraulicHeadMeters, workspace);
+    } else {
+        initializeSubsurfaceHeads(gridSide, parameters.useFixedHeadOuterBoundary, canWarmStart, field,
+                                  tile.surfaceElevationMeters, table.hydraulicHeadMeters);
     }
 
-    std::vector<double> rowResiduals(gridSide, 0.0);
-    dispatchRows([&](std::uint32_t rowIndex) noexcept {
+    const std::uint32_t maximumCycles = gridSide <= 48U ? 24U : 18U;
+    table.convergedOuterIterations = solveSubsurfaceFluidGridNonlinearMultigrid(
+        gridSide, parameters.useFixedHeadOuterBoundary, gridSide >= 24U, maximumCycles, 48U, field,
+        tile.surfaceElevationMeters, table.rechargeInputCubicMetersPerSecond, table.hydraulicHeadMeters, workspace);
+
+    workspace.rowResiduals.assign(gridSide, 0.0);
+    for (std::uint32_t rowIndex = 0U; rowIndex < gridSide; ++rowIndex) {
         detail::finalizeSeepageAndBalanceRow(rowIndex, gridSide, parameters.useFixedHeadOuterBoundary, field,
-                                             tile.surfaceElevationMeters, table, rowResiduals[rowIndex]);
-    });
-
-    std::vector<double> seepageDischarges(nodeCount, 0.0);
-    for (std::size_t nodeIndex = 0U; nodeIndex < nodeCount; ++nodeIndex) {
-        seepageDischarges[nodeIndex] = table.seepageFaces[nodeIndex].dischargeCubicMetersPerSecond;
+                                             tile.surfaceElevationMeters, table, workspace.rowResiduals[rowIndex]);
     }
-    table.totalSeepageCubicMetersPerSecond = detail::computeCompensatedExactSum(seepageDischarges);
+    workspace.seepageDischarges.resize(nodeCount);
+    for (std::size_t nodeIndex = 0U; nodeIndex < nodeCount; ++nodeIndex) {
+        workspace.seepageDischarges[nodeIndex] = table.seepageFaces[nodeIndex].dischargeCubicMetersPerSecond;
+    }
+    table.totalSeepageCubicMetersPerSecond = detail::computeCompensatedExactSum(workspace.seepageDischarges);
     table.totalBoundaryOutflowCubicMetersPerSecond =
         detail::computeCompensatedExactSum(table.boundaryOutflowCubicMetersPerSecond);
     table.maximumNodeResidualCubicMetersPerSecond = 0.0;
-    for (const double residual : rowResiduals) {
+    for (const double residual : workspace.rowResiduals) {
         table.maximumNodeResidualCubicMetersPerSecond =
             std::max(table.maximumNodeResidualCubicMetersPerSecond, residual);
     }

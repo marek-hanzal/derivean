@@ -13,7 +13,8 @@ namespace derivean::engine::brittleDiscontinuity {
 
 namespace {
 
-void accumulateDiscontinuitySample(const ShearDiscontinuityPlane& plane, const DiscontinuityDisplacementSample& sample,
+void accumulateDiscontinuitySample(double planeDipAngleRadians, const glm::dvec3& planeNormalUnit,
+                                   const DiscontinuityDisplacementSample& sample,
                                    glm::dvec3& accumulatedDisplacementMeters, double& accumulatedVerticalMeters,
                                    double& accumulatedCrushedDamage, double& dominantDisplacementMagnitude,
                                    double& dominantDipRadians, glm::dvec3& dominantPlaneNormalUnit,
@@ -30,21 +31,20 @@ void accumulateDiscontinuitySample(const ShearDiscontinuityPlane& plane, const D
 
     if (magnitudeMeters > dominantDisplacementMagnitude) {
         dominantDisplacementMagnitude = magnitudeMeters;
-        dominantDipRadians = plane.dipAngleRadians;
-        const double sineDip = std::sin(plane.dipAngleRadians);
-        const double cosineDip = std::cos(plane.dipAngleRadians);
-        dominantPlaneNormalUnit = normalizeDirectionOrFallback(plane.upDipHorizontalUnitDirection * sineDip -
-                                                                   plane.radialUpUnitDirection * cosineDip,
-                                                               plane.upDipHorizontalUnitDirection);
+        dominantDipRadians = planeDipAngleRadians;
+        dominantPlaneNormalUnit = planeNormalUnit;
     }
 }
 
 [[nodiscard]] StructuralFieldEvaluation finalizeStructuralFieldEvaluation(
     const TectonicStrainRegimeInput& queryInput, const glm::dvec3& totalShearDisplacementMeters,
     double totalVerticalShearOffsetMeters, double crushedZoneDamageAddition, double dominantDipRadians,
-    const glm::dvec3& dominantNormalUnit, std::uint32_t contributingCount) noexcept {
-    const ContinuumFoldField foldField = evaluateContinuumFoldField(queryInput);
-    const CrossCuttingIntrusionBody intrusionBody = evaluateCrossCuttingIntrusionField(queryInput);
+    const glm::dvec3& dominantNormalUnit, std::uint32_t contributingCount,
+    const ContinuumFoldField* precomputedFoldField, const TileStructuralShellCache* intrusionShellCache) noexcept {
+    const ContinuumFoldField foldField =
+        precomputedFoldField != nullptr ? *precomputedFoldField : evaluateContinuumFoldField(queryInput);
+    const CrossCuttingIntrusionBody intrusionBody =
+        evaluateCrossCuttingIntrusionFieldWithCache(queryInput, intrusionShellCache);
 
     const glm::dvec3 totalMaterialDisplacementMeters =
         totalShearDisplacementMeters + foldField.horizontalShorteningShiftMeters;
@@ -79,11 +79,10 @@ void accumulateDiscontinuitySample(const ShearDiscontinuityPlane& plane, const D
     };
 }
 
-} // namespace
-
-StructuralFieldEvaluation evaluateBrittleDiscontinuityFieldWithPlanes(
-    const TectonicStrainRegimeInput& queryInput,
-    std::span<const ShearDiscontinuityPlane> explicitDiscontinuityPlanes) noexcept {
+template <typename PlaneVisitor>
+[[nodiscard]] StructuralFieldEvaluation evaluateDiscontinuityFieldOverPlanes(
+    const TectonicStrainRegimeInput& queryInput, PlaneVisitor&& visitPreparedPlanes,
+    const ContinuumFoldField* precomputedFoldField, const TileStructuralShellCache* intrusionShellCache) noexcept {
     glm::dvec3 totalShearDisplacementMeters{0.0, 0.0, 0.0};
     double totalVerticalShearOffsetMeters = 0.0;
     double crushedZoneDamageAddition = 0.0;
@@ -92,20 +91,72 @@ StructuralFieldEvaluation evaluateBrittleDiscontinuityFieldWithPlanes(
     glm::dvec3 dominantNormalUnit{0.0, 0.0, 0.0};
     std::uint32_t contributingCount = 0U;
 
-    for (const ShearDiscontinuityPlane& plane : explicitDiscontinuityPlanes) {
-        const DiscontinuityDisplacementSample sample = evaluateShearDiscontinuityPlaneAtPoint(
-            plane, queryInput.crustMaterialOriginDirection, queryInput.elevationMeters, queryInput.planetRadiusMeters);
-        accumulateDiscontinuitySample(plane, sample, totalShearDisplacementMeters, totalVerticalShearOffsetMeters,
+    const double safeRadiusMeters = std::max(queryInput.planetRadiusMeters, minimumPlanetRadiusMeters);
+    const glm::dvec3 queryOriginUnit =
+        normalizeDirectionOrFallback(queryInput.crustMaterialOriginDirection, glm::dvec3{0.0, 1.0, 0.0});
+    visitPreparedPlanes([&](const PreparedShearDiscontinuityPlane& preparedPlane) noexcept {
+        const DiscontinuityDisplacementSample sample = evaluatePreparedShearDiscontinuityPlaneAtPoint(
+            preparedPlane, queryOriginUnit, queryInput.elevationMeters, safeRadiusMeters);
+        accumulateDiscontinuitySample(preparedPlane.plane.dipAngleRadians, preparedPlane.planeNormalUnit, sample,
+                                      totalShearDisplacementMeters, totalVerticalShearOffsetMeters,
                                       crushedZoneDamageAddition, dominantMagnitude, dominantDipRadians,
                                       dominantNormalUnit, contributingCount);
-    }
+    });
 
     return finalizeStructuralFieldEvaluation(queryInput, totalShearDisplacementMeters, totalVerticalShearOffsetMeters,
                                              crushedZoneDamageAddition, dominantDipRadians, dominantNormalUnit,
-                                             contributingCount);
+                                             contributingCount, precomputedFoldField, intrusionShellCache);
 }
 
-StructuralFieldEvaluation evaluateBrittleDiscontinuityField(const TectonicStrainRegimeInput& queryInput) noexcept {
+} // namespace
+
+StructuralFieldEvaluation evaluateBrittleDiscontinuityFieldWithPreparedPlanes(
+    const TectonicStrainRegimeInput& queryInput, std::span<const PreparedShearDiscontinuityPlane> preparedPlanes,
+    const ContinuumFoldField* precomputedFoldField, const TileStructuralShellCache* intrusionShellCache) noexcept {
+    return evaluateDiscontinuityFieldOverPlanes(
+        queryInput,
+        [&](auto&& consumePlane) noexcept {
+            for (const PreparedShearDiscontinuityPlane& preparedPlane : preparedPlanes) {
+                consumePlane(preparedPlane);
+            }
+        },
+        precomputedFoldField, intrusionShellCache);
+}
+
+double evaluatePreparedShearVerticalOffsetOnly(
+    const glm::dvec3& queryOriginDirection, double queryElevationMeters, double planetRadiusMeters,
+    std::span<const PreparedShearDiscontinuityPlane> preparedPlanes) noexcept {
+    const double safeRadiusMeters = std::max(planetRadiusMeters, minimumPlanetRadiusMeters);
+    const glm::dvec3 queryOriginUnit = normalizeDirectionOrFallback(queryOriginDirection, glm::dvec3{0.0, 1.0, 0.0});
+    double totalVerticalShearOffsetMeters = 0.0;
+    for (const PreparedShearDiscontinuityPlane& preparedPlane : preparedPlanes) {
+        const DiscontinuityDisplacementSample sample = evaluatePreparedShearDiscontinuityPlaneAtPoint(
+            preparedPlane, queryOriginUnit, queryElevationMeters, safeRadiusMeters);
+        const double magnitudeMeters = glm::length(sample.worldDisplacementMeters);
+        if ((magnitudeMeters > 1.0e-12) || (sample.crushedZoneDamageAddition > 1.0e-9)) {
+            totalVerticalShearOffsetMeters += sample.verticalDisplacementMeters;
+        }
+    }
+    return totalVerticalShearOffsetMeters;
+}
+
+StructuralFieldEvaluation evaluateBrittleDiscontinuityFieldWithPlanes(
+    const TectonicStrainRegimeInput& queryInput,
+    std::span<const ShearDiscontinuityPlane> explicitDiscontinuityPlanes) noexcept {
+    return evaluateDiscontinuityFieldOverPlanes(
+        queryInput,
+        [&](auto&& consumePlane) noexcept {
+            for (const ShearDiscontinuityPlane& plane : explicitDiscontinuityPlanes) {
+                consumePlane(prepareShearDiscontinuityPlane(plane));
+            }
+        },
+        nullptr, nullptr);
+}
+
+StructuralFieldEvaluation evaluateBrittleDiscontinuityFieldWithCaches(
+    const TectonicStrainRegimeInput& queryInput, const TileStructuralShellCache* macroShearShellCache,
+    const TileStructuralShellCache* mesoShearShellCache, const ContinuumFoldField* precomputedFoldField,
+    const TileStructuralShellCache* intrusionShellCache) noexcept {
     glm::dvec3 totalShearDisplacementMeters{0.0, 0.0, 0.0};
     double totalVerticalShearOffsetMeters = 0.0;
     double crushedZoneDamageAddition = 0.0;
@@ -125,31 +176,39 @@ StructuralFieldEvaluation evaluateBrittleDiscontinuityField(const TectonicStrain
         const std::uint64_t baseSeed = queryInput.worldSeed != 0U ? queryInput.worldSeed : defaultStructuralSeed;
 
         const auto evaluateTier = [&](double spacingMeters, std::uint64_t seedSalt, bool isMacroTier,
-                                      double occupancyThreshold) noexcept {
-            visitStructuralShellNeighborhood(
-                queryShellPositionMeters, spacingMeters, safeRadiusMeters, baseSeed ^ seedSalt,
-                [&](const StructuralShellSite& site) noexcept {
-                    if (extractNormalizedUnitSample(site.deterministicHashBits, 48U) > occupancyThreshold) {
-                        return;
-                    }
-                    const ShearDiscontinuityPlane plane =
-                        synthesizeShellDiscontinuityPlane(site, queryInput, isMacroTier);
-                    const DiscontinuityDisplacementSample sample = evaluateShearDiscontinuityPlaneAtPoint(
-                        plane, queryOriginUnit, queryInput.elevationMeters, safeRadiusMeters);
-                    accumulateDiscontinuitySample(plane, sample, totalShearDisplacementMeters,
-                                                  totalVerticalShearOffsetMeters, crushedZoneDamageAddition,
-                                                  dominantMagnitude, dominantDipRadians, dominantNormalUnit,
-                                                  contributingCount);
-                });
+                                      double occupancyThreshold, const TileStructuralShellCache* tierCache) noexcept {
+            const auto visitSite = [&](const StructuralShellSite& site) noexcept {
+                if (extractNormalizedUnitSample(site.deterministicHashBits, 48U) > occupancyThreshold) {
+                    return;
+                }
+                const ShearDiscontinuityPlane plane = synthesizeShellDiscontinuityPlane(site, queryInput, isMacroTier);
+                const PreparedShearDiscontinuityPlane preparedPlane = prepareShearDiscontinuityPlane(plane);
+                const DiscontinuityDisplacementSample sample = evaluatePreparedShearDiscontinuityPlaneAtPoint(
+                    preparedPlane, queryOriginUnit, queryInput.elevationMeters, safeRadiusMeters);
+                accumulateDiscontinuitySample(plane.dipAngleRadians, preparedPlane.planeNormalUnit, sample,
+                                              totalShearDisplacementMeters, totalVerticalShearOffsetMeters,
+                                              crushedZoneDamageAddition, dominantMagnitude, dominantDipRadians,
+                                              dominantNormalUnit, contributingCount);
+            };
+            if (tierCache != nullptr) {
+                tierCache->visitNeighborhood(queryShellPositionMeters, visitSite);
+            } else {
+                visitStructuralShellNeighborhood(queryShellPositionMeters, spacingMeters, safeRadiusMeters,
+                                                 baseSeed ^ seedSalt, visitSite);
+            }
         };
 
-        evaluateTier(macroShearLatticeSpacingMeters, macroShearLatticeSeedSalt, true, 0.48);
-        evaluateTier(mesoShearLatticeSpacingMeters, mesoShearLatticeSeedSalt, false, 0.36);
+        evaluateTier(macroShearLatticeSpacingMeters, macroShearLatticeSeedSalt, true, 0.48, macroShearShellCache);
+        evaluateTier(mesoShearLatticeSpacingMeters, mesoShearLatticeSeedSalt, false, 0.36, mesoShearShellCache);
     }
 
     return finalizeStructuralFieldEvaluation(queryInput, totalShearDisplacementMeters, totalVerticalShearOffsetMeters,
                                              crushedZoneDamageAddition, dominantDipRadians, dominantNormalUnit,
-                                             contributingCount);
+                                             contributingCount, precomputedFoldField, intrusionShellCache);
+}
+
+StructuralFieldEvaluation evaluateBrittleDiscontinuityField(const TectonicStrainRegimeInput& queryInput) noexcept {
+    return evaluateBrittleDiscontinuityFieldWithCaches(queryInput, nullptr, nullptr, nullptr, nullptr);
 }
 
 } // namespace derivean::engine::brittleDiscontinuity

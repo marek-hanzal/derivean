@@ -1,5 +1,6 @@
 #pragma once
 
+#include "brittle-discontinuity/schema/TileStructuralShellCache.hpp"
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
 
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <cstdint>
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
+#include <numbers>
 #include <vector>
 
 namespace derivean::engine::regionalLandscape {
@@ -15,7 +17,15 @@ namespace derivean::engine::regionalLandscape {
 struct CachedShellLatticeSite {
     glm::dvec3 positionMeters{0.0, 0.0, 0.0};
     std::uint64_t hashBits = 0U;
+    double faultCrossSupportHalfWidthMeters = 0.0;
+    double foldStrikeDispersionSignedUnit = 0.0;
+    double foldAlongHalfLengthMeters = 0.0;
+    double foldCubicRelayCurvature = 0.0;
+    double foldSegmentWaveNumber = 0.0;
+    double foldCrossHalfWidthMeters = 0.0;
+    double foldSegmentSign = 1.0;
     bool onShell = false;
+    bool dikeActive = false;
 };
 
 namespace detail {
@@ -59,9 +69,14 @@ namespace detail {
 
 [[nodiscard]] inline CachedShellLatticeSite computeShellLatticeSite(std::int64_t cellX, std::int64_t cellY,
                                                                     std::int64_t cellZ, double spacingMeters,
-                                                                    double planetRadiusMeters,
-                                                                    std::uint64_t seed) noexcept {
+                                                                    double planetRadiusMeters, std::uint64_t seed,
+                                                                    bool filterActiveDikes = false) noexcept {
     const std::uint64_t cellHash = hashShellLatticeCell(cellX, cellY, cellZ, seed);
+    const double upperSixteenUnit = extractSixteenBitUnit(cellHash, 48U);
+    const bool dikeActive = upperSixteenUnit <= 0.28;
+    if (filterActiveDikes && !dikeActive) {
+        return {};
+    }
     // Exact 3x3x3 shell-lattice containment: jitter in [0.25, 0.75] and shell half-thickness <= 0.45 * spacing
     // ensure every unvisited +-2 cell projects >= (1.25 - 0.45) * spacing = 0.80 * spacing away.
     const glm::dvec3 rawPosition{
@@ -80,10 +95,23 @@ namespace detail {
         std::abs(radialLength - planetRadiusMeters) > spacingMeters * shellLatticeHalfThicknessRatio) {
         return {};
     }
+    constexpr double twoPi = 2.0 * std::numbers::pi;
+    const std::uint64_t detailHash = mixSplitMix64(cellHash);
+    const double segmentWavelengthMeters = 8'500.0 + 7'500.0 * extractSixteenBitUnit(cellHash, 32U);
     return CachedShellLatticeSite{
         .positionMeters = rawPosition * (planetRadiusMeters / radialLength),
         .hashBits = cellHash,
+        .faultCrossSupportHalfWidthMeters = faultDamageHalfWidthMeters * 2.6 * (0.85 + 0.30 * upperSixteenUnit),
+        .foldStrikeDispersionSignedUnit = 2.0 * extractSixteenBitUnit(cellHash, 16U) - 1.0,
+        .foldAlongHalfLengthMeters = foldHingeSupportRadiusMeters * (0.76 + 0.22 * upperSixteenUnit),
+        .foldCubicRelayCurvature = (2.0 * extractSixteenBitUnit(detailHash, 16U) - 1.0) * 0.22,
+        .foldSegmentWaveNumber = twoPi / segmentWavelengthMeters,
+        .foldCrossHalfWidthMeters =
+            std::min(foldHingeSupportRadiusMeters * 0.92,
+                     segmentWavelengthMeters * (1.50 + 0.55 * extractSixteenBitUnit(detailHash, 0U))),
+        .foldSegmentSign = extractSixteenBitUnit(detailHash, 32U) < 0.5 ? -1.0 : 1.0,
         .onShell = true,
+        .dikeActive = dikeActive,
     };
 }
 
@@ -96,45 +124,53 @@ struct RegionalTileShellSiteCache {
     double inverseSpacingMeters = 1.0;
     double planetRadiusMeters = referenceEarthRadiusMeters;
     std::uint64_t seed = 0U;
-    std::int64_t minimumCellX = 0;
-    std::int64_t minimumCellY = 0;
-    std::int64_t minimumCellZ = 0;
-    std::int64_t spanX = 0;
-    std::int64_t spanY = 0;
-    std::int64_t spanZ = 0;
+    bool filterActiveDikes = false;
+    brittleDiscontinuity::ShellLatticeGridWindow window{};
     std::vector<CachedShellLatticeSite> sites;
 
     void build(const glm::dvec3& minimumWorldMeters, const glm::dvec3& maximumWorldMeters, double latticeSpacingMeters,
-               double radiusMeters, std::uint64_t latticeSeed) {
+               double radiusMeters, std::uint64_t latticeSeed, bool filterDikes = false) {
         spacingMeters = latticeSpacingMeters;
         inverseSpacingMeters = 1.0 / latticeSpacingMeters;
         planetRadiusMeters = radiusMeters;
         seed = latticeSeed;
-        minimumCellX = static_cast<std::int64_t>(std::floor(minimumWorldMeters.x * inverseSpacingMeters)) - 1;
-        minimumCellY = static_cast<std::int64_t>(std::floor(minimumWorldMeters.y * inverseSpacingMeters)) - 1;
-        minimumCellZ = static_cast<std::int64_t>(std::floor(minimumWorldMeters.z * inverseSpacingMeters)) - 1;
-        const auto maximumCellX =
-            static_cast<std::int64_t>(std::floor(maximumWorldMeters.x * inverseSpacingMeters)) + 1;
-        const auto maximumCellY =
-            static_cast<std::int64_t>(std::floor(maximumWorldMeters.y * inverseSpacingMeters)) + 1;
-        const auto maximumCellZ =
-            static_cast<std::int64_t>(std::floor(maximumWorldMeters.z * inverseSpacingMeters)) + 1;
-        spanX = maximumCellX - minimumCellX + 1;
-        spanY = maximumCellY - minimumCellY + 1;
-        spanZ = maximumCellZ - minimumCellZ + 1;
+        filterActiveDikes = filterDikes;
+        const std::size_t totalCells =
+            window.initializeBounds(minimumWorldMeters, maximumWorldMeters, inverseSpacingMeters);
         sites.clear();
-        if (spanX <= 0 || spanY <= 0 || spanZ <= 0 || spanX * spanY * spanZ > 4'096) {
-            spanX = 0;
+        if (totalCells == 0U) {
             return;
         }
-        sites.resize(static_cast<std::size_t>(spanX * spanY * spanZ));
-        for (std::int64_t offsetZ = 0; offsetZ < spanZ; ++offsetZ) {
-            for (std::int64_t offsetY = 0; offsetY < spanY; ++offsetY) {
-                for (std::int64_t offsetX = 0; offsetX < spanX; ++offsetX) {
-                    const auto index = static_cast<std::size_t>((offsetZ * spanY + offsetY) * spanX + offsetX);
-                    sites[index] = detail::computeShellLatticeSite(minimumCellX + offsetX, minimumCellY + offsetY,
-                                                                   minimumCellZ + offsetZ, spacingMeters,
-                                                                   planetRadiusMeters, seed);
+        sites.resize(totalCells);
+        window.populateCells([&](std::size_t slot, std::int64_t cellX, std::int64_t cellY, std::int64_t cellZ) {
+            sites[slot] = detail::computeShellLatticeSite(cellX, cellY, cellZ, spacingMeters, planetRadiusMeters, seed,
+                                                          filterActiveDikes);
+        });
+    }
+
+    template <typename Visitor>
+    void visitNeighborhoodSites(const glm::dvec3& worldPositionMeters, Visitor&& visitor) const noexcept {
+        const auto baseX = static_cast<std::int64_t>(std::floor(worldPositionMeters.x * inverseSpacingMeters));
+        const auto baseY = static_cast<std::int64_t>(std::floor(worldPositionMeters.y * inverseSpacingMeters));
+        const auto baseZ = static_cast<std::int64_t>(std::floor(worldPositionMeters.z * inverseSpacingMeters));
+        const bool cached = window.coversThreeByThreeNeighborhood(baseX, baseY, baseZ);
+        for (std::int64_t offsetZ = -1; offsetZ <= 1; ++offsetZ) {
+            for (std::int64_t offsetY = -1; offsetY <= 1; ++offsetY) {
+                for (std::int64_t offsetX = -1; offsetX <= 1; ++offsetX) {
+                    if (cached) {
+                        const CachedShellLatticeSite& site =
+                            sites[window.linearSlotForCell(baseX + offsetX, baseY + offsetY, baseZ + offsetZ)];
+                        if (site.onShell) {
+                            visitor(site);
+                        }
+                    } else {
+                        const CachedShellLatticeSite site =
+                            detail::computeShellLatticeSite(baseX + offsetX, baseY + offsetY, baseZ + offsetZ,
+                                                            spacingMeters, planetRadiusMeters, seed, filterActiveDikes);
+                        if (site.onShell) {
+                            visitor(site);
+                        }
+                    }
                 }
             }
         }
@@ -142,33 +178,9 @@ struct RegionalTileShellSiteCache {
 
     template <typename Visitor>
     void visitNeighborhood(const glm::dvec3& worldPositionMeters, Visitor&& visitor) const noexcept {
-        const auto baseX = static_cast<std::int64_t>(std::floor(worldPositionMeters.x * inverseSpacingMeters));
-        const auto baseY = static_cast<std::int64_t>(std::floor(worldPositionMeters.y * inverseSpacingMeters));
-        const auto baseZ = static_cast<std::int64_t>(std::floor(worldPositionMeters.z * inverseSpacingMeters));
-        const bool cached = spanX > 0 && baseX - 1 >= minimumCellX && baseX + 1 < minimumCellX + spanX &&
-                            baseY - 1 >= minimumCellY && baseY + 1 < minimumCellY + spanY &&
-                            baseZ - 1 >= minimumCellZ && baseZ + 1 < minimumCellZ + spanZ;
-        for (std::int64_t offsetZ = -1; offsetZ <= 1; ++offsetZ) {
-            for (std::int64_t offsetY = -1; offsetY <= 1; ++offsetY) {
-                for (std::int64_t offsetX = -1; offsetX <= 1; ++offsetX) {
-                    if (cached) {
-                        const auto cacheIndex = static_cast<std::size_t>(
-                            (((baseZ + offsetZ - minimumCellZ) * spanY) + (baseY + offsetY - minimumCellY)) * spanX +
-                            (baseX + offsetX - minimumCellX));
-                        const CachedShellLatticeSite& site = sites[cacheIndex];
-                        if (site.onShell) {
-                            visitor(site.positionMeters, site.hashBits);
-                        }
-                    } else {
-                        const CachedShellLatticeSite site = detail::computeShellLatticeSite(
-                            baseX + offsetX, baseY + offsetY, baseZ + offsetZ, spacingMeters, planetRadiusMeters, seed);
-                        if (site.onShell) {
-                            visitor(site.positionMeters, site.hashBits);
-                        }
-                    }
-                }
-            }
-        }
+        visitNeighborhoodSites(worldPositionMeters, [&](const CachedShellLatticeSite& site) noexcept {
+            visitor(site.positionMeters, site.hashBits);
+        });
     }
 };
 

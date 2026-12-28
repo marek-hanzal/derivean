@@ -24,7 +24,7 @@ void applySpringMouthMineralAndMeltPhaseExchange(
         return;
     }
     const auto& solidRow = resolveSolidMaterialRow(catalog, outcropSpan.materialPropertyRowIndex);
-    const std::uint32_t fluidRowIndex = clampCarrierFluidRowIndex(outcropSpan.poreFluid.carrierFluidPropertyRowIndex);
+    const std::uint32_t fluidRowIndex = clampCarrierFluidRowIndex(outcropSpan.carrierFluidPropertyRowIndex);
     const auto& fluidRow = resolveCarrierFluidRow(catalog, fluidRowIndex);
     const double thicknessMeters =
         std::max(outcropSpan.topElevationMeters - outcropSpan.bottomElevationMeters, minimumSpanThicknessMeters);
@@ -32,8 +32,9 @@ void applySpringMouthMineralAndMeltPhaseExchange(
     const double ambientTemperature = std::max(parameters.ambientAirTemperatureKelvin, minimumTemperatureKelvin);
 
     auto computeAvailableSolidRoomMeters = [&]() noexcept {
-        const double currentSolidVolume = outcropSpan.solidMassKilogramsPerSquareMeter /
-                                          std::max(outcropSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter, 1.0);
+        const double currentSolidVolume =
+            outcropSpan.solidMassKilogramsPerSquareMeter /
+            std::max(static_cast<double>(outcropSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter), 1.0);
         const double currentFluidVolume = outcropSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter / fluidDensity;
         const double minimumOpenPore = std::max(solidRow.minimumPorosityFraction * thicknessMeters, currentFluidVolume);
         return std::max(0.0, thicknessMeters - currentSolidVolume - minimumOpenPore);
@@ -72,21 +73,22 @@ void applySpringMouthMineralAndMeltPhaseExchange(
             if (!(precipitatedMass > 0.0)) {
                 continue;
             }
-            const double oldSolidVolume = outcropSpan.solidMassKilogramsPerSquareMeter /
-                                          std::max(outcropSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter, 1.0);
+            const double oldSolidVolume =
+                outcropSpan.solidMassKilogramsPerSquareMeter /
+                std::max(static_cast<double>(outcropSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter), 1.0);
             const double addedSolidVolume = precipitatedMass / precipitatedDensity;
             dischargedSoluteMassPerAreaInOut[speciesIndex] -= precipitatedMass;
             outcropSpan.solidMassKilogramsPerSquareMeter += precipitatedMass;
             if (oldSolidVolume + addedSolidVolume > 1.0e-12) {
-                outcropSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter =
-                    outcropSpan.solidMassKilogramsPerSquareMeter / (oldSolidVolume + addedSolidVolume);
+                outcropSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter = static_cast<float>(
+                    outcropSpan.solidMassKilogramsPerSquareMeter / (oldSolidVolume + addedSolidVolume));
             }
-            const double poreRoomScale =
-                std::max(outcropSpan.porosityFraction * thicknessMeters, minimumFluidVolumeDepthMeters);
-            outcropSpan.cementationFraction =
-                std::clamp(outcropSpan.cementationFraction + std::clamp(addedSolidVolume / poreRoomScale, 0.0, 1.0) *
-                                                                 speciesRow.cementationEffectiveness,
-                           0.0, 1.0);
+            const double poreRoomScale = std::max(static_cast<double>(outcropSpan.porosityFraction) * thicknessMeters,
+                                                  minimumFluidVolumeDepthMeters);
+            outcropSpan.cementationFraction = static_cast<float>(std::clamp(
+                static_cast<double>(outcropSpan.cementationFraction) +
+                    std::clamp(addedSolidVolume / poreRoomScale, 0.0, 1.0) * speciesRow.cementationEffectiveness,
+                0.0, 1.0));
             localPhaseTransfersInOut.baseTransfers.precipitatedSoluteToSolidMassKilograms[speciesIndex] +=
                 precipitatedMass * cellAreaSquareMeters;
             precipitatedSolidMassKilogramsOut += precipitatedMass * cellAreaSquareMeters;
@@ -124,24 +126,26 @@ void applySpringMouthMineralAndMeltPhaseExchange(
                 localPhaseTransfersInOut.baseTransfers.solidifiedSoluteMassKilograms[speciesIndex] +=
                     trappedSolute * cellAreaSquareMeters;
             }
-            const double oldSolidVolume = outcropSpan.solidMassKilogramsPerSquareMeter /
-                                          std::max(outcropSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter, 1.0);
+            const double oldSolidVolume =
+                outcropSpan.solidMassKilogramsPerSquareMeter /
+                std::max(static_cast<double>(outcropSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter), 1.0);
             const double addedSolidMass = frozenFluidMass + trappedSoluteSum;
             const double addedSolidVolume = addedSolidMass / solidifiedDensity;
             dischargedFluidMassPerAreaInOut -= frozenFluidMass;
             outcropSpan.solidMassKilogramsPerSquareMeter += addedSolidMass;
             if (oldSolidVolume + addedSolidVolume > 1.0e-12) {
-                outcropSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter =
-                    outcropSpan.solidMassKilogramsPerSquareMeter / (oldSolidVolume + addedSolidVolume);
+                outcropSpan.effectiveSolidGrainDensityKilogramsPerCubicMeter = static_cast<float>(
+                    outcropSpan.solidMassKilogramsPerSquareMeter / (oldSolidVolume + addedSolidVolume));
             }
-            const double poreRoomScale =
-                std::max(outcropSpan.porosityFraction * thicknessMeters, minimumFluidVolumeDepthMeters);
+            const double poreRoomScale = std::max(static_cast<double>(outcropSpan.porosityFraction) * thicknessMeters,
+                                                  minimumFluidVolumeDepthMeters);
             const double filledFraction = std::clamp(addedSolidVolume / poreRoomScale, 0.0, 1.0);
-            outcropSpan.cementationFraction = std::clamp(
-                outcropSpan.cementationFraction + filledFraction * fluidRow.solidifiedCementationContribution, 0.0,
-                1.0);
-            outcropSpan.brittleDamageFraction =
-                std::clamp(outcropSpan.brittleDamageFraction * (1.0 - filledFraction), 0.0, 1.0);
+            outcropSpan.cementationFraction =
+                static_cast<float>(std::clamp(static_cast<double>(outcropSpan.cementationFraction) +
+                                                  filledFraction * fluidRow.solidifiedCementationContribution,
+                                              0.0, 1.0));
+            outcropSpan.brittleDamageFraction = static_cast<float>(
+                std::clamp(static_cast<double>(outcropSpan.brittleDamageFraction) * (1.0 - filledFraction), 0.0, 1.0));
             const double frozenKilograms = frozenFluidMass * cellAreaSquareMeters;
             localPhaseTransfersInOut.baseTransfers.solidifiedCarrierFluidMassKilograms += frozenKilograms;
             localPhaseTransfersInOut.solidifiedCarrierFluidMassByRowKilograms[fluidRowIndex] += frozenKilograms;

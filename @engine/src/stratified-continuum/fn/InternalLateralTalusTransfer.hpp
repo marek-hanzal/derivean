@@ -1,6 +1,7 @@
 #pragma once
 
 #include "stratified-continuum/fn/InternalWeatheringCollapseHelpers.hpp"
+#include "stratified-continuum/schema/FlatColumnBucketArena.hpp"
 #include "stratified-continuum/schema/StratifiedContinuumMaterialCatalog.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolume.hpp"
 #include "stratified-continuum/schema/StratifiedVolumeBoundaryFluxes.hpp"
@@ -8,6 +9,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace derivean::engine::stratifiedContinuum::detail {
@@ -23,7 +25,7 @@ void emitLateralWallTalusToExposedNeighbors(
 void gatherAndCanonicalizeLateralTalus(
     const StratifiedMatterVolume& volume, const StratifiedContinuumMaterialCatalog& catalog, core::WorkQueue* workQueue,
     const std::vector<std::array<DirectionalLateralTalusDrop, 4U>>& emittedLateralDrops,
-    std::vector<std::vector<StratifiedColumnSpan>>& perColumnSpans,
-    std::vector<StratifiedVolumeBoundaryFluxes>& columnFluxes);
+    const StratifiedColumnSpanArena& inputChunkedSpans, StratifiedColumnSpanArena& outputChunkedSpans,
+    std::vector<StratifiedVolumeBoundaryFluxes>& chunkFluxes, std::vector<std::uint8_t>& chunkMutatedFlags);
 
 } // namespace derivean::engine::stratifiedContinuum::detail

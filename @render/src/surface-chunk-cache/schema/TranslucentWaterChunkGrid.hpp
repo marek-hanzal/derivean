@@ -33,4 +33,10 @@ struct TranslucentWaterChunkGrid {
     bool hasCustomWaveExposure = false;
 };
 
+// Shared thread-local TranslucentWaterChunkGrid avoiding duplicate per-function thread-local allocations.
+[[nodiscard]] inline TranslucentWaterChunkGrid& acquireThreadLocalTranslucentWaterChunkGrid() noexcept {
+    thread_local TranslucentWaterChunkGrid waterGrid{};
+    return waterGrid;
+}
+
 } // namespace derivean::render::world

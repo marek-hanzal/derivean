@@ -30,17 +30,23 @@ void cascadeVerticalStackLoadDown(std::size_t beginOffset, std::size_t endOffset
 
 } // namespace
 
-std::vector<double> propagateArchingLoadToGroundedPillars(const StratifiedMatterVolume& volume,
-                                                          const std::vector<StratifiedSpanStressSummary>& summaries,
-                                                          double gravityMetersPerSecondSquared,
-                                                          core::WorkQueue* workQueue) {
+void propagateArchingLoadToGroundedPillars(const StratifiedMatterVolume& volume,
+                                           const std::vector<StratifiedSpanStressSummary>& summaries,
+                                           double gravityMetersPerSecondSquared, core::WorkQueue* workQueue,
+                                           StratifiedContinuumStepWorkspace& workspace) {
     const std::size_t columnCount =
         static_cast<std::size_t>(volume.columnCountEast) * static_cast<std::size_t>(volume.columnCountNorth);
     const std::size_t spanCount = volume.spans.size();
-    std::vector<double> pillarTransferredLoadPascals(spanCount, 0.0);
-    std::vector<double> minimumDistanceToSupport(spanCount, 0.0);
-    std::vector<double> activeFlowLoadPascals(spanCount, 0.0);
-    std::vector<std::uint32_t> horizontalDownhillCount(spanCount, 0U);
+    auto& pillarTransferredLoadPascals = workspace.pillarTransferredLoadPascals;
+    auto& minimumDistanceToSupport = workspace.minimumDistanceToSupport;
+    auto& activeFlowLoadPascals = workspace.activeFlowLoadPascals;
+    auto& horizontalDownhillCount = workspace.horizontalDownhillCount;
+    auto& nextFlowLoadPascals = workspace.nextFlowLoadPascals;
+
+    pillarTransferredLoadPascals.assign(spanCount, 0.0);
+    minimumDistanceToSupport.assign(spanCount, 0.0);
+    activeFlowLoadPascals.assign(spanCount, 0.0);
+    horizontalDownhillCount.assign(spanCount, 0U);
     double totalInitialUnsupportedLoad = 0.0;
 
     for (std::size_t spanIndex = 0U; spanIndex < spanCount; ++spanIndex) {
@@ -81,7 +87,7 @@ std::vector<double> propagateArchingLoadToGroundedPillars(const StratifiedMatter
     });
 
     const std::uint32_t maximumSweeps = (volume.columnCountEast + volume.columnCountNorth) * 2U;
-    std::vector<double> nextFlowLoadPascals(spanCount, 0.0);
+    nextFlowLoadPascals.resize(spanCount);
     for (std::uint32_t sweepIndex = 0U; sweepIndex < maximumSweeps; ++sweepIndex) {
         double maximumRemainingLoad = 0.0;
         for (const double load : activeFlowLoadPascals) {
@@ -127,8 +133,6 @@ std::vector<double> propagateArchingLoadToGroundedPillars(const StratifiedMatter
         });
         activeFlowLoadPascals.swap(nextFlowLoadPascals);
     }
-
-    return pillarTransferredLoadPascals;
 }
 
 } // namespace derivean::engine::stratifiedContinuum::detail

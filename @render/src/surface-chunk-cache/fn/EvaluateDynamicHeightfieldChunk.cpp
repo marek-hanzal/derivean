@@ -79,7 +79,7 @@ void buildDynamicContinuousHeightfieldBase(CachedDynamicChunkBase& baseOutput, g
     baseOutput.continuousHeightfieldMagmaVertices.assign(isMagmaFlow ? continuousHeightfieldPaddedElevationCount : 0U,
                                                          CachedDynamicMagmaHeightfieldVertex{});
     baseOutput.hasAnyBlendedCell = false;
-    thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
+    auto& regionalImpactCraters = engine::surfaceExplorer::acquireThreadLocalRegionalImpactCraterSet();
     PreparedHeightfieldRegionContext regionContext{};
     regionContext.spacingMeters = static_cast<double>(chunk.z) / static_cast<double>(cellsPerSide);
     regionContext.originMeters = glm::dvec2{chunk.x, chunk.y};
@@ -199,7 +199,7 @@ void bakeDynamicContinuousHeightfieldFromBase(CachedSurfaceChunkGeometry& output
     std::array<float, continuousHeightfieldPaddedElevationCount + 3U> primaryElevations{};
     std::array<float, continuousHeightfieldVertexCount + 3U> primaryTemperatures{};
     std::array<float, continuousHeightfieldVertexCount + 3U> primaryAlbedos{};
-    thread_local TranslucentWaterChunkGrid waterGrid{};
+    auto& waterGrid = acquireThreadLocalTranslucentWaterChunkGrid();
     bool initializedWaterGrid = false;
     PackedAlbedoCache albedoCache{};
     for (std::size_t paddedRow = 0U; paddedRow < heightfieldPaddedVerticesPerSide; ++paddedRow) {

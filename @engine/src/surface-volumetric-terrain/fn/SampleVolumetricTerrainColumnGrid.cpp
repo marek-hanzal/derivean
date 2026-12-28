@@ -13,6 +13,7 @@
 #include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedCoupling.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <glm/geometric.hpp>
@@ -54,7 +55,7 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
         glm::dvec2{static_cast<double>(columnGrid.anchorCountPerSide - 1U) * columnGrid.anchorSpacingMeters};
 
     std::uint32_t triangleHint = surfaceExplorer::invalidDelaunayTriangleHint;
-    simulation::crustalImpacts::RegionalImpactCraterSet regionalCraters{};
+    auto& regionalCraters = surfaceExplorer::acquireThreadLocalRegionalImpactCraterSet();
     surfaceExplorer::SingleDelaunayTriangleRegion singleTriangle{};
     surfaceExplorer::prepareChartRegionImpactCraters(planetary, explorer, radiusMeters,
                                                      columnGrid.anchorOriginChartMeters, maximumAnchorChartMeters,
@@ -107,14 +108,10 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
     const std::uint32_t count = columnGrid.cornerCountPerSide;
     columnGrid.cornerColumns.resize(static_cast<std::size_t>(count) * static_cast<std::size_t>(count));
     columnGrid.valid = true;
-    const std::uint32_t haloCount = count + 2U;
-    std::vector<double> haloSolidBedElevationMeters;
-    std::vector<std::uint8_t> haloModifiedByLiveOverlay;
-    if (applyNonStratifiedLiveOverlays) {
-        const std::size_t haloTotal = static_cast<std::size_t>(haloCount) * static_cast<std::size_t>(haloCount);
-        haloSolidBedElevationMeters.assign(haloTotal, 0.0);
-        haloModifiedByLiveOverlay.assign(haloTotal, 0U);
-    }
+    constexpr std::uint32_t haloCount = volumetricBrickSampledCornersPerSide + 2U;
+    constexpr std::size_t haloTotal = static_cast<std::size_t>(haloCount) * static_cast<std::size_t>(haloCount);
+    std::array<double, haloTotal> haloSolidBedElevationMeters{};
+    std::array<std::uint8_t, haloTotal> haloModifiedByLiveOverlay{};
     const double apronOffsetMeters = static_cast<double>(volumetricBrickApronCells) * columnGrid.voxelSpacingMeters;
     const auto evaluateLiveOverlayCornerAtOffset = [&](int offsetX, int offsetZ, bool& modifiedOut) noexcept {
         const double chartEastMeters = static_cast<double>(originEastMeters) - apronOffsetMeters +

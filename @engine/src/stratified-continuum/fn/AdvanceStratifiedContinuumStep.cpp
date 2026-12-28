@@ -9,14 +9,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <utility>
 
 namespace derivean::engine::stratifiedContinuum {
 
-StratifiedEvolutionStepReport advanceStratifiedContinuumStep(StratifiedMatterVolume& volume,
-                                                             const StratifiedContinuumMaterialCatalog& catalog,
-                                                             const StratifiedEvolutionParameters& parameters) {
+StratifiedEvolutionStepReport advanceStratifiedContinuumStepOnCandidate(
+    StratifiedMatterVolume& candidateVolume, const StratifiedContinuumMaterialCatalog& catalog,
+    const StratifiedEvolutionParameters& parameters) {
     StratifiedEvolutionStepReport report{};
-    report.inventoryBefore = computeStratifiedVolumeMassInventory(volume);
+    report.inventoryBefore = computeStratifiedVolumeMassInventory(candidateVolume);
     report.inventoryAfter = report.inventoryBefore;
 
     if (!std::isfinite(parameters.stepDeltaSeconds) || parameters.stepDeltaSeconds < 0.0 ||
@@ -24,12 +25,11 @@ StratifiedEvolutionStepReport advanceStratifiedContinuumStep(StratifiedMatterVol
         report.stepAccepted = false;
         return report;
     }
-    if (parameters.stepDeltaSeconds == 0.0 || volume.spans.empty()) {
+    if (parameters.stepDeltaSeconds == 0.0 || candidateVolume.spans.empty()) {
         report.stepAccepted = true;
         return report;
     }
 
-    StratifiedMatterVolume candidateVolume = volume;
     StratifiedVolumeMassInventory stageInventoryBefore = report.inventoryBefore;
     bool allSubstagesConserved = true;
     double maximumSubstepRelativeError = 0.0;
@@ -76,11 +76,14 @@ StratifiedEvolutionStepReport advanceStratifiedContinuumStep(StratifiedMatterVol
         const std::vector<StratifiedSpanStressSummary> stressSummaries =
             evaluateStratifiedStressField(candidateVolume, catalog, parameters);
         StratifiedVolumeBoundaryFluxes mechanicalFluxes{};
+        bool anyMechanicalMutation = false;
         applyStressControlledWeatheringAndCollapse(candidateVolume, stressSummaries, catalog, parameters,
                                                    parameters.stepDeltaSeconds, mechanicalFluxes,
-                                                   report.collapsedSpanCount);
+                                                   report.collapsedSpanCount, &anyMechanicalMutation);
         checkSubstageConservation(mechanicalFluxes, StratifiedInternalPhaseTransfers{});
-        (void)evaluateStratifiedStressField(candidateVolume, catalog, parameters);
+        if (anyMechanicalMutation) {
+            (void)evaluateStratifiedStressField(candidateVolume, catalog, parameters);
+        }
     }
 
     report.inventoryAfter = stageInventoryBefore;
@@ -108,8 +111,25 @@ StratifiedEvolutionStepReport advanceStratifiedContinuumStep(StratifiedMatterVol
     }
 
     accumulateBoundaryFluxes(candidateVolume.cumulativeBoundaryFluxes, report.stepBoundaryFluxes);
-    volume = std::move(candidateVolume);
     report.stepAccepted = true;
+    return report;
+}
+
+StratifiedEvolutionStepReport advanceStratifiedContinuumStep(StratifiedMatterVolume& volume,
+                                                             const StratifiedContinuumMaterialCatalog& catalog,
+                                                             const StratifiedEvolutionParameters& parameters) {
+    if (!std::isfinite(parameters.stepDeltaSeconds) || parameters.stepDeltaSeconds < 0.0 ||
+        !std::isfinite(parameters.conservationRelativeTolerance) || parameters.conservationRelativeTolerance < 0.0 ||
+        parameters.stepDeltaSeconds == 0.0 || volume.spans.empty()) {
+        return advanceStratifiedContinuumStepOnCandidate(volume, catalog, parameters);
+    }
+
+    StratifiedMatterVolume candidateVolume = volume;
+    StratifiedEvolutionStepReport report =
+        advanceStratifiedContinuumStepOnCandidate(candidateVolume, catalog, parameters);
+    if (report.stepAccepted) {
+        volume = std::move(candidateVolume);
+    }
     return report;
 }
 
