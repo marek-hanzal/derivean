@@ -43,10 +43,9 @@ VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const VolumetricTerra
     thread_local dualContouring::HermiteSampledGrid scratchHermiteGrid{};
     thread_local std::array<detail::PreparedVolumetricColumn, horizontalCornerTotal> scratchPreparedColumns{};
     thread_local std::array<float, totalCorners> scratchCornerDistancesFloat{};
-    thread_local detail::StratigraphicWaveTable scratchStrataTable{};
 
     if (!detail::sampleVolumetricBrickHermiteGridInto(columnGrid, key, scratchHermiteGrid, scratchPreparedColumns,
-                                                      scratchCornerDistancesFloat, scratchStrataTable)) {
+                                                      scratchCornerDistancesFloat)) {
         return brickMesh;
     }
 
@@ -146,8 +145,7 @@ VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const VolumetricTerra
                                           weightOneOne * preparedOneOne.tectonicFoldWarpMeters;
 
         const VolumetricTerrainMatterSample matter = evaluateVolumetricTerrainMatterPrepared(
-            columnGrid.cornerColumns[nearestSlot], prepared, positionMeters, unitNormal,
-            scratchStrataTable.valid ? &scratchStrataTable : nullptr);
+            columnGrid.cornerColumns[nearestSlot], prepared, positionMeters, unitNormal);
         const float bakedOcclusion = detail::evaluateBakedVolumetricAmbientOcclusionFast(
             scratchCornerDistancesFloat.data(), scratchHermiteGrid.specification, rawVertex.positionMeters,
             rawVertex.unitNormal);

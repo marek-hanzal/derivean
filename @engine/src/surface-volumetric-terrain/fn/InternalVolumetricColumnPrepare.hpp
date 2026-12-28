@@ -28,7 +28,7 @@ struct PreparedVolumetricColumn {
     double beddingDipOffsetMeters = 0.0;
     double tectonicFoldWarpMeters = 0.0;
     double compositionBias = 0.0;
-    double strataStrength = 0.0;
+    double bedResistance = 0.5;
     double cliffWeight = 0.0;
     double fractureActivity = 0.0;
     double fractureHorizontalWarpMeters = 0.0;
@@ -95,13 +95,8 @@ struct PreparedVolumetricColumn {
     const VolumetricBedrockSculptingDrives rockDrives =
         computeVolumetricBedrockSculptingDrives(column, horizontalSlope, prepared.sculptingWeight);
     prepared.compositionBias = rockDrives.compositionBias;
+    prepared.bedResistance = rockDrives.bedResistance;
     prepared.cliffWeight = rockDrives.cliffWeight;
-    // Suppress legacy 1D periodic elevation-wave contour terraces whenever authoritative #573 mesoscale stratigraphy
-    // or a #574 3D StratifiedMatterVolumeTile directly models the rock strata and relief.
-    prepared.strataStrength =
-        (column.hasAuthoritativeMesoscaleStratigraphy || prepared.stratifiedContinuumTileCount > 0U)
-            ? 0.0
-            : rockDrives.strataStrength;
     prepared.fractureActivity = prepared.stratifiedContinuumTileCount > 0U ? 0.0 : rockDrives.fractureActivity;
     prepared.talusWeight = rockDrives.talusWeight;
     if (prepared.fractureActivity > 1.0e-3) {
@@ -183,16 +178,11 @@ struct PreparedVolumetricColumn {
 
     prepared.snowThicknessScaleMeters = column.snowBlanketThicknessMeters * prepared.sculptingWeight;
     const double inverseCosineSlope = 1.0 / std::max(prepared.cosineSlope, 0.25);
-    const double lateralVerticalScale = prepared.sineSlope * inverseCosineSlope;
-    const double maximumPositiveLateralMeters = computeStratigraphicLateralScaleMeters(prepared.strataStrength, 1.0);
-    const double maximumNegativeLateralMeters = computeStratigraphicLateralScaleMeters(prepared.strataStrength, -1.0);
     prepared.activeUndercutExtentMeters =
-        0.35 + std::max(maximumNegativeLateralMeters * lateralVerticalScale +
-                            prepared.fractureActivity * volumetricMaximumFractureCarveDepthMeters * inverseCosineSlope,
+        0.35 + std::max(prepared.fractureActivity * volumetricMaximumFractureCarveDepthMeters * inverseCosineSlope,
                         prepared.clayCrackCarveDepthMeters);
     prepared.activeOverhangExtentMeters =
-        0.35 + maximumPositiveLateralMeters * lateralVerticalScale +
-        prepared.talusWeight * (0.08 + volumetricMaximumTalusReliefMeters) * inverseCosineSlope +
+        0.35 + prepared.talusWeight * (0.08 + volumetricMaximumTalusReliefMeters) * inverseCosineSlope +
         prepared.glacierThicknessMeters + prepared.snowThicknessScaleMeters;
     expandColumnExtentsForStratifiedTiles(prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount,
                                           prepared.solidBedElevationMeters, prepared.activeUndercutExtentMeters,
@@ -223,7 +213,7 @@ struct PreparedVolumetricColumn {
     output.beddingDipOffsetMeters = mixScalar(first.beddingDipOffsetMeters, second.beddingDipOffsetMeters);
     output.tectonicFoldWarpMeters = mixScalar(first.tectonicFoldWarpMeters, second.tectonicFoldWarpMeters);
     output.compositionBias = mixScalar(first.compositionBias, second.compositionBias);
-    output.strataStrength = mixScalar(first.strataStrength, second.strataStrength);
+    output.bedResistance = mixScalar(first.bedResistance, second.bedResistance);
     output.fractureActivity = mixScalar(first.fractureActivity, second.fractureActivity);
     output.fractureHorizontalWarpMeters =
         mixScalar(first.fractureHorizontalWarpMeters, second.fractureHorizontalWarpMeters);

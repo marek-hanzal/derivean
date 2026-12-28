@@ -40,6 +40,7 @@ constexpr GpuContractSuite suites[]{
      runDeviceContract<verifyCascadeShadowsAndOcclusionGpu>},
     {"volumetric-terrain", "volumetricTerrain", runDeviceContract<verifyVolumetricTerrainGpu>},
     {"stratigraphic-shell", "stratigraphicShell", runDeviceContract<verifyStratigraphicShellParityGpu>},
+    {"three-band-terrain", "threeBandTerrain", runDeviceContract<verifyThreeBandTerrainGpu>},
 };
 
 } // namespace

@@ -12,28 +12,6 @@
 #include <vector>
 
 namespace derivean::engine::horizonEnvelopePyramid {
-namespace {
-
-[[nodiscard]] glm::dvec2 evaluateSquarePerimeterPoint(double centerEastMeters, double centerSouthMeters,
-                                                      double halfExtentMeters, std::uint32_t perimeterIndex,
-                                                      std::uint32_t edgeSubdivisions) noexcept {
-    const std::uint32_t sideIndex = perimeterIndex / edgeSubdivisions;
-    const double edgeFraction =
-        static_cast<double>(perimeterIndex % edgeSubdivisions) / static_cast<double>(edgeSubdivisions);
-    const double signedOffsetMeters = (-1.0 + 2.0 * edgeFraction) * halfExtentMeters;
-    if (sideIndex == 0U) {
-        return {centerEastMeters + signedOffsetMeters, centerSouthMeters - halfExtentMeters};
-    }
-    if (sideIndex == 1U) {
-        return {centerEastMeters + halfExtentMeters, centerSouthMeters + signedOffsetMeters};
-    }
-    if (sideIndex == 2U) {
-        return {centerEastMeters - signedOffsetMeters, centerSouthMeters + halfExtentMeters};
-    }
-    return {centerEastMeters - halfExtentMeters, centerSouthMeters - signedOffsetMeters};
-}
-
-} // namespace
 
 CurvedHorizonRingMesh buildCurvedHorizonRingMesh(const HorizonEnvelopePyramid& pyramid,
                                                  double innerSquareHalfExtentMeters, double outerSquareHalfExtentMeters,
@@ -66,8 +44,8 @@ CurvedHorizonRingMesh buildCurvedHorizonRingMesh(const HorizonEnvelopePyramid& p
             std::pow(outerSquareHalfExtentMeters / innerSquareHalfExtentMeters, ringFraction);
 
         for (std::uint32_t perimeterIndex = 0U; perimeterIndex < perimeterVertexCount; ++perimeterIndex) {
-            const glm::dvec2 pointPlanform = evaluateSquarePerimeterPoint(centerEast, centerSouth, ringHalfExtentMeters,
-                                                                          perimeterIndex, innerEdgeSubdivisions);
+            const glm::dvec2 pointPlanform = evaluateHorizonSquarePerimeterPoint(
+                centerEast, centerSouth, ringHalfExtentMeters, perimeterIndex, innerEdgeSubdivisions);
             const double offsetEastMeters = pointPlanform.x - centerEast;
             const double offsetSouthMeters = pointPlanform.y - centerSouth;
             const double radialDistanceMeters = std::hypot(offsetEastMeters, offsetSouthMeters);
@@ -77,17 +55,16 @@ CurvedHorizonRingMesh buildCurvedHorizonRingMesh(const HorizonEnvelopePyramid& p
                     : sampleRidgePreservingElevationMeters(pyramid, pointPlanform.x, pointPlanform.y,
                                                            radialDistanceMeters);
 
-            // Project onto the curved planet via the exact gnomonic mapping shared with VolumetricTerrain.vert.slang
-            // and SurfaceHeightfieldVertex.slang (zero lateral foreshortening gap at the 60 km Band B seam).
-            const glm::dvec3 projectedRelativeMeters = projectChartPointGnomonicSphereMeters(
-                offsetEastMeters, uncurvedElevationMeters, offsetSouthMeters, planetRadiusMeters);
+            // Project onto the curved planet via the exact chart-origin gnomonic mapping shared with
+            // VolumetricTerrain.vert.slang, BreaklineMeshlet.vert.slang, and SurfaceHeightfieldVertex.slang.
+            const glm::dvec3 projectedPointMeters = projectChartPointGnomonicSphereMeters(
+                pointPlanform.x, uncurvedElevationMeters, pointPlanform.y, planetRadiusMeters);
             const std::size_t vertexIndex =
                 static_cast<std::size_t>(ringIndex) * static_cast<std::size_t>(perimeterVertexCount) + perimeterIndex;
             ringMesh.uncurvedEnvelopeElevationsMeters[vertexIndex] = static_cast<float>(uncurvedElevationMeters);
             ringMesh.vertexPositionsMeters[vertexIndex] =
-                glm::vec3{static_cast<float>(centerEast + projectedRelativeMeters.x),
-                          static_cast<float>(projectedRelativeMeters.y),
-                          static_cast<float>(centerSouth + projectedRelativeMeters.z)};
+                glm::vec3{static_cast<float>(projectedPointMeters.x), static_cast<float>(projectedPointMeters.y),
+                          static_cast<float>(projectedPointMeters.z)};
         }
     }
 

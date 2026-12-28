@@ -1,0 +1,161 @@
+#pragma once
+
+#include "breakline-meshlets/schema/CompiledStratigraphicShellBlock.hpp"
+#include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
+#include "three-band-terrain/constant/ThreeBandTerrainRenderConstants.hpp"
+#include "three-band-terrain/fn/BuildBandBMeshletTile.hpp"
+#include "three-band-terrain/fn/UploadThreeBandGpuBuffers.hpp"
+#include "three-band-terrain/schema/BreaklineMeshletBatchUniforms.hpp"
+#include "three-band-terrain/schema/BreaklineMeshletGpuVertex.hpp"
+#include "work-queue/service/WorkQueue.hpp"
+
+#include <SDL3/SDL_gpu.h>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace derivean::render::world::detail {
+
+struct CachedBandBMeshletEntry {
+    std::shared_ptr<const CompiledBandBMeshletTile> tile;
+    std::uint64_t lastUsedFrame = 0U;
+};
+
+using BandBMeshletTileCacheMap =
+    std::unordered_map<BandBMeshletTileKey, CachedBandBMeshletEntry, BandBMeshletTileKeyHash>;
+
+inline void evictStaleBandBTileCacheEntries(BandBMeshletTileCacheMap& tileCache) {
+    if (tileCache.size() <= bandBMaximumCachedTiles) {
+        return;
+    }
+    std::vector<std::pair<std::uint64_t, BandBMeshletTileKey>> agedKeys;
+    agedKeys.reserve(tileCache.size());
+    for (const auto& [key, entry] : tileCache) {
+        agedKeys.emplace_back(entry.lastUsedFrame, key);
+    }
+    const std::size_t removeCount = tileCache.size() - bandBMaximumCachedTiles;
+    std::nth_element(agedKeys.begin(), agedKeys.begin() + static_cast<std::ptrdiff_t>(removeCount), agedKeys.end(),
+                     [](const auto& left, const auto& right) noexcept {
+                         return left.first < right.first;
+                     });
+    for (std::size_t index = 0U; index < removeCount; ++index) {
+        tileCache.erase(agedKeys[index].second);
+    }
+}
+
+inline void buildMissingBandBTileCacheEntries(std::span<const BandBMeshletTileKey> missingKeys,
+                                              const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                              const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary,
+                                              double planetRadiusMeters, core::WorkQueue* workQueue,
+                                              bool allowProgressiveStreaming, bool initialWarmupCompleted,
+                                              std::uint64_t frameCounter, BandBMeshletTileCacheMap& tileCache,
+                                              std::size_t& remainingUnbuiltTileCountOut) {
+    const std::uint32_t frameBudget =
+        allowProgressiveStreaming
+            ? (initialWarmupCompleted ? bandBSteadyBuildBudgetPerFrame : bandBWarmupBuildBudgetPerFrame)
+            : static_cast<std::uint32_t>(missingKeys.size());
+    const std::size_t buildCount = std::min<std::size_t>(missingKeys.size(), static_cast<std::size_t>(frameBudget));
+    remainingUnbuiltTileCountOut = missingKeys.size() - buildCount;
+    std::vector<CompiledBandBMeshletTile> builtTiles(buildCount);
+    const auto buildOne = [&](std::size_t index) {
+        builtTiles[index] = buildBandBMeshletTile(missingKeys[index], explorer, planetary, planetRadiusMeters);
+    };
+    if (workQueue != nullptr && buildCount > 1U) {
+        workQueue->runBatch(buildCount, buildOne);
+    } else {
+        for (std::size_t index = 0U; index < buildCount; ++index) {
+            buildOne(index);
+        }
+    }
+    for (std::size_t index = 0U; index < buildCount; ++index) {
+        tileCache[missingKeys[index]] = CachedBandBMeshletEntry{
+            .tile = std::make_shared<CompiledBandBMeshletTile>(std::move(builtTiles[index])),
+            .lastUsedFrame = frameCounter,
+        };
+    }
+    evictStaleBandBTileCacheEntries(tileCache);
+}
+
+struct BreaklineMeshletDrawBatch {
+    std::uint32_t firstVertex = 0U;
+    std::uint32_t firstIndex = 0U;
+    std::uint32_t indexCount = 0U;
+    std::uint32_t shellBlockIndex = 0xFFFFFFFFU;
+};
+
+[[nodiscard]] inline bool stageAndUploadActiveBandBTiles(
+    SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer,
+    std::span<const std::shared_ptr<const CompiledBandBMeshletTile>> activeTiles,
+    std::vector<BreaklineMeshletGpuVertex>& stagedVertices, std::vector<std::uint16_t>& stagedIndices,
+    std::vector<engine::breaklineMeshlets::CompiledStratigraphicShellBlock>& stagedShellBlocks,
+    std::vector<BreaklineMeshletDrawBatch>& activeDrawBatchesOut, std::size_t& activeTriangleCountOut,
+    std::size_t& activeShellBlockCountOut, std::size_t& uploadedBytesOut, SDL_GPUBuffer*& vertexStorageBufferInOut,
+    std::uint32_t& vertexCapacityBytesInOut, SDL_GPUBuffer*& indexBufferInOut, std::uint32_t& indexCapacityBytesInOut,
+    SDL_GPUBuffer*& shellBlocksStorageBufferInOut, std::uint32_t& shellBlockCapacityBytesInOut) {
+    stagedVertices.clear();
+    stagedIndices.clear();
+    stagedShellBlocks.clear();
+    activeDrawBatchesOut.clear();
+    activeTriangleCountOut = activeShellBlockCountOut = uploadedBytesOut = 0U;
+
+    for (const auto& tile : activeTiles) {
+        const auto baseVertex = static_cast<std::uint32_t>(stagedVertices.size());
+        const auto baseIndex = static_cast<std::uint32_t>(stagedIndices.size());
+        std::uint32_t shellBlockIndex = bandBInvalidShellBlockIndex;
+        if (tile->hasActiveShellBlock && stagedShellBlocks.size() < static_cast<std::size_t>(bandBMaximumShellBlocks)) {
+            shellBlockIndex = static_cast<std::uint32_t>(stagedShellBlocks.size());
+            stagedShellBlocks.push_back(tile->stratigraphicShellBlock);
+        }
+        stagedVertices.insert(stagedVertices.end(), tile->vertices.begin(), tile->vertices.end());
+        stagedIndices.insert(stagedIndices.end(), tile->paddedIndices.begin(), tile->paddedIndices.end());
+        activeDrawBatchesOut.push_back(
+            BreaklineMeshletDrawBatch{baseVertex, baseIndex, tile->triangleIndexCount, shellBlockIndex});
+        activeTriangleCountOut += static_cast<std::size_t>(tile->triangleIndexCount / 3U);
+    }
+    activeShellBlockCountOut = stagedShellBlocks.size();
+    if (stagedShellBlocks.empty()) {
+        stagedShellBlocks.emplace_back();
+    }
+    if (stagedVertices.empty() || stagedIndices.empty()) {
+        return true;
+    }
+
+    const auto vertexBytes = std::as_bytes(std::span<const BreaklineMeshletGpuVertex>{stagedVertices});
+    const auto indexBytes = std::as_bytes(std::span<const std::uint16_t>{stagedIndices});
+    const auto shellBytes =
+        std::as_bytes(std::span<const engine::breaklineMeshlets::CompiledStratigraphicShellBlock>{stagedShellBlocks});
+    if (!ensureAndUploadGpuBufferBytes(device, commandBuffer, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, vertexBytes,
+                                       vertexStorageBufferInOut, vertexCapacityBytesInOut) ||
+        !ensureAndUploadGpuBufferBytes(device, commandBuffer, SDL_GPU_BUFFERUSAGE_INDEX, indexBytes, indexBufferInOut,
+                                       indexCapacityBytesInOut) ||
+        !ensureAndUploadGpuBufferBytes(device, commandBuffer, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, shellBytes,
+                                       shellBlocksStorageBufferInOut, shellBlockCapacityBytesInOut)) {
+        activeDrawBatchesOut.clear();
+        activeTriangleCountOut = activeShellBlockCountOut = 0U;
+        return false;
+    }
+    uploadedBytesOut = vertexBytes.size() + indexBytes.size() + shellBytes.size();
+    return true;
+}
+
+inline void issueBreaklineMeshletIndexedDraws(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
+                                              SDL_GPUBuffer* vertexStorageBuffer, SDL_GPUBuffer* indexBuffer,
+                                              const PlanetSurfaceUniforms& passUniforms,
+                                              std::span<const BreaklineMeshletDrawBatch> drawBatches) noexcept {
+    SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &vertexStorageBuffer, 1U);
+    const SDL_GPUBufferBinding indexBinding{indexBuffer, 0U};
+    SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+    SDL_PushGPUVertexUniformData(commandBuffer, 0U, &passUniforms, sizeof(passUniforms));
+    for (const BreaklineMeshletDrawBatch& batch : drawBatches) {
+        const BreaklineMeshletBatchUniforms batchUniforms{batch.firstVertex, batch.shellBlockIndex, 0U, 0U};
+        SDL_PushGPUVertexUniformData(commandBuffer, 1U, &batchUniforms, sizeof(batchUniforms));
+        SDL_DrawGPUIndexedPrimitives(renderPass, batch.indexCount, 1U, batch.firstIndex, 0, 0U);
+    }
+}
+
+} // namespace derivean::render::world::detail

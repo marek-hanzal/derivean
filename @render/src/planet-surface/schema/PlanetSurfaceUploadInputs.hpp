@@ -21,14 +21,17 @@ class WorkQueue;
 
 namespace derivean::render::world {
 
+class BreaklineMeshletRenderer;
 class DynamicSurfaceVoxelRenderer;
+class HorizonEnvelopeRenderer;
 class VolumetricPlumeRenderer;
 class VolumetricTerrainRenderer;
 
-// Bundled non-owning inputs for uploading per-frame volumetric terrain, surface chunks, voxels, and plumes.
+// Bundled non-owning inputs for uploading per-frame three-band terrain, surface chunks, voxels, and plumes.
 struct PlanetSurfaceUploadInputs {
     SDL_GPUDevice* device = nullptr;
     SDL_GPUCommandBuffer* commandBuffer = nullptr;
+    std::span<const glm::vec4> staticChunks{};
     std::span<const glm::vec4> volumetricCandidateChunks{};
     std::span<const SurfaceChunkCacheKey> staticFallbackAncestors{};
     std::span<const CachedSurfaceChunkGeometry* const> resolvedStaticEntries{};
@@ -42,6 +45,8 @@ struct PlanetSurfaceUploadInputs {
     SurfaceGeometryGpuBuffer* staticGeometryBuffer = nullptr;
     SurfaceGeometryGpuBuffer* dynamicGeometryBuffer = nullptr;
     VolumetricTerrainRenderer* volumetricTerrainRenderer = nullptr;
+    BreaklineMeshletRenderer* breaklineMeshletRenderer = nullptr;
+    HorizonEnvelopeRenderer* horizonEnvelopeRenderer = nullptr;
     DynamicSurfaceVoxelRenderer* dynamicVoxelRenderer = nullptr;
     VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;
     const engine::surfaceExplorer::SurfaceExplorer* explorer = nullptr;

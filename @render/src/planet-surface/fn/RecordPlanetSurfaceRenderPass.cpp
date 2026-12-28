@@ -20,6 +20,8 @@
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "surface-detail-textures/service/SurfaceDetailTextures.hpp"
 #include "surface-volumetric-terrain/service/VolumetricTerrainRenderer.hpp"
+#include "three-band-terrain/service/BreaklineMeshletRenderer.hpp"
+#include "three-band-terrain/service/HorizonEnvelopeRenderer.hpp"
 
 #include <array>
 #include <cstdint>
@@ -70,7 +72,12 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                                     inputs.dynamicGeometryBuffer->drawCounts.totalWordCount != 0U;
     const bool hasVolumetricTerrain =
         inputs.volumetricTerrainRenderer != nullptr && inputs.volumetricTerrainRenderer->hasDrawableBricks();
-    const bool hasAnyTerrainGeometry = hasSurfaceGeometry || hasVolumetricTerrain;
+    const bool hasBreaklineMeshlets =
+        inputs.breaklineMeshletRenderer != nullptr && inputs.breaklineMeshletRenderer->hasDrawableMeshlets();
+    const bool hasHorizonEnvelope =
+        inputs.horizonEnvelopeRenderer != nullptr && inputs.horizonEnvelopeRenderer->hasDrawableRing();
+    const bool hasAnyTerrainGeometry =
+        hasSurfaceGeometry || hasVolumetricTerrain || hasBreaklineMeshlets || hasHorizonEnvelope;
     if (inputs.skyRenderer != nullptr && skyUniforms.atmosphericShellParameters.x > 0.0f &&
         !inputs.skyRenderer->prepareAtmosphereLayer(inputs.commandBuffer, skyUniforms, *inputs.volumetricCloudNoise,
                                                     skyViewportWidthPixels, skyViewportHeightPixels,
@@ -95,6 +102,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     }
 
     const bool hasTranslucentWater = inputs.waterSurfaceRenderer != nullptr &&
+                                     inputs.atmosphereLookupTextures != nullptr &&
                                      (inputs.staticGeometryBuffer->drawCounts.waterSurfaceChunkCount != 0U ||
                                       inputs.dynamicGeometryBuffer->drawCounts.waterSurfaceChunkCount != 0U);
     const bool hasVolumetricPlumes = inputs.volumetricPlumeRenderer->uploadedInstanceCount() != 0U;
@@ -163,16 +171,28 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         drawSurfaceGeometryGpuBuffer(renderPass, inputs.commandBuffer, surfaceUniformsWithAmbientMoltenSkin,
                                      *inputs.dynamicGeometryBuffer);
     }
+    const AtmosphereLookupSamplingUniforms sharedAtmosphereLookupUniforms =
+        inputs.atmosphereLookupTextures != nullptr ? inputs.atmosphereLookupTextures->samplingUniforms()
+                                                   : AtmosphereLookupSamplingUniforms{};
+    const AtmosphereLookupSamplingUniforms* const sharedAtmosphereLookupPointer =
+        inputs.atmosphereLookupTextures != nullptr ? &sharedAtmosphereLookupUniforms : nullptr;
     if (hasVolumetricTerrain) {
-        const AtmosphereLookupSamplingUniforms lookupUniforms =
-            inputs.atmosphereLookupTextures != nullptr ? inputs.atmosphereLookupTextures->samplingUniforms()
-                                                       : AtmosphereLookupSamplingUniforms{};
         inputs.volumetricTerrainRenderer->drawOpaque(
-            renderPass, inputs.commandBuffer, surfaceUniformsWithAmbientMoltenSkin,
-            inputs.atmosphereLookupTextures != nullptr ? &lookupUniforms : nullptr, preparedFrame.magmaCrustUniforms,
+            renderPass, inputs.commandBuffer, surfaceUniformsWithAmbientMoltenSkin, sharedAtmosphereLookupPointer,
+            preparedFrame.magmaCrustUniforms, cascadeShadowUniforms, inputs.surfaceClipmap, inputs.volumetricCloudNoise,
+            inputs.atmosphereLookupTextures, inputs.surfaceDetailTextures, inputs.cascadeShadowRenderer,
+            inputs.screenSpaceOcclusion, useLinearHdrPipeline);
+    }
+    if (hasBreaklineMeshlets) {
+        inputs.breaklineMeshletRenderer->drawOpaque(
+            renderPass, inputs.commandBuffer, surfaceUniformsWithAmbientMoltenSkin, sharedAtmosphereLookupPointer,
             cascadeShadowUniforms, inputs.surfaceClipmap, inputs.volumetricCloudNoise, inputs.atmosphereLookupTextures,
-            inputs.surfaceDetailTextures, inputs.cascadeShadowRenderer, inputs.screenSpaceOcclusion,
-            useLinearHdrPipeline);
+            inputs.cascadeShadowRenderer, inputs.screenSpaceOcclusion, useLinearHdrPipeline);
+    }
+    if (hasHorizonEnvelope) {
+        inputs.horizonEnvelopeRenderer->drawOpaque(
+            renderPass, inputs.commandBuffer, surfaceUniformsWithAmbientMoltenSkin, sharedAtmosphereLookupPointer,
+            inputs.surfaceClipmap, inputs.volumetricCloudNoise, inputs.atmosphereLookupTextures, useLinearHdrPipeline);
     }
     if (hasDynamicVoxels) {
         inputs.dynamicVoxelRenderer->draw(renderPass, inputs.commandBuffer, surfaceUniforms, cascadeShadowUniforms,

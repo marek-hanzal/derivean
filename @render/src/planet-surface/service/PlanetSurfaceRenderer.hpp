@@ -2,6 +2,7 @@
 
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 #include "hdr-bloom/service/HdrBloomPostProcess.hpp"
+#include "planet-surface/schema/PlanetSurfaceClockAndExposureState.hpp"
 #include "planet-surface/schema/PlanetSurfaceDrawOptions.hpp"
 #include "planet-surface/schema/PlanetSurfaceGeometryState.hpp"
 #include "planet-surface/schema/PlanetSurfaceUploadState.hpp"
@@ -24,11 +25,11 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/service/VolumetricTerrainRenderer.hpp"
+#include "three-band-terrain/service/BreaklineMeshletRenderer.hpp"
+#include "three-band-terrain/service/HorizonEnvelopeRenderer.hpp"
 #include "work-queue/service/WorkQueue.hpp"
-#include "world/schema/CameraExposureAdaptationState.hpp"
 
 #include <SDL3/SDL_gpu.h>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <glm/vec4.hpp>
@@ -97,7 +98,7 @@ class PlanetSurfaceRenderer {
     }
 
     [[nodiscard]] std::size_t lastUploadedGeometryBytes() const noexcept {
-        return lastUploadedGeometryBytes_;
+        return clockAndExposure_.lastUploadedGeometryBytes;
     }
 
     [[nodiscard]] double lastRemeshMilliseconds() const noexcept {
@@ -105,7 +106,7 @@ class PlanetSurfaceRenderer {
     }
 
     [[nodiscard]] double lastGpuEncodeMilliseconds() const noexcept {
-        return lastGpuEncodeMilliseconds_;
+        return clockAndExposure_.lastGpuEncodeMilliseconds;
     }
 
     [[nodiscard]] double lastShadowPassEncodeMilliseconds() const noexcept {
@@ -132,6 +133,14 @@ class PlanetSurfaceRenderer {
         return volumetricTerrainRenderer_;
     }
 
+    [[nodiscard]] const BreaklineMeshletRenderer& breaklineMeshletRenderer() const noexcept {
+        return breaklineMeshletRenderer_;
+    }
+
+    [[nodiscard]] const HorizonEnvelopeRenderer& horizonEnvelopeRenderer() const noexcept {
+        return horizonEnvelopeRenderer_;
+    }
+
     [[nodiscard]] std::size_t volumetricVisibleBrickCount() const noexcept {
         return volumetricTerrainRenderer_.visibleBrickCount();
     }
@@ -153,11 +162,11 @@ class PlanetSurfaceRenderer {
     }
 
     [[nodiscard]] float lastCameraExposureScale() const noexcept {
-        return lastCameraExposureScale_;
+        return clockAndExposure_.lastCameraExposureScale;
     }
 
     [[nodiscard]] float lastTargetCameraExposureScale() const noexcept {
-        return lastTargetCameraExposureScale_;
+        return clockAndExposure_.lastTargetCameraExposureScale;
     }
 
     [[nodiscard]] HdrBloomPostProcess& hdrBloomPostProcess() noexcept {
@@ -165,7 +174,7 @@ class PlanetSurfaceRenderer {
     }
 
     void setSurfaceLandingGeneration(std::uint64_t landingGeneration) noexcept {
-        currentLandingGeneration_ = landingGeneration;
+        clockAndExposure_.currentLandingGeneration = landingGeneration;
         chunkCache_.setLandingGeneration(landingGeneration);
     }
 
@@ -174,7 +183,8 @@ class PlanetSurfaceRenderer {
     }
 
     [[nodiscard]] bool hasPendingProgressiveChunks() const noexcept {
-        return chunkCache_.hasPendingProgressiveChunks() || volumetricTerrainRenderer_.hasPendingProgressiveBricks();
+        return chunkCache_.hasPendingProgressiveChunks() || volumetricTerrainRenderer_.hasPendingProgressiveBricks() ||
+               breaklineMeshletRenderer_.hasPendingProgressiveTiles() || horizonEnvelopeRenderer_.hasPendingBuild();
     }
 
     [[nodiscard]] std::size_t activeStaticTransitionCount() const noexcept {
@@ -213,6 +223,8 @@ class PlanetSurfaceRenderer {
     CascadeShadowRenderer cascadeShadowRenderer_{};
     ScreenSpaceAmbientOcclusion screenSpaceOcclusion_{};
     VolumetricTerrainRenderer volumetricTerrainRenderer_{};
+    BreaklineMeshletRenderer breaklineMeshletRenderer_{};
+    HorizonEnvelopeRenderer horizonEnvelopeRenderer_{};
     DynamicSurfaceVoxelRenderer dynamicVoxelRenderer_{};
     VolumetricPlumeRenderer volumetricPlumeRenderer_{};
     VolumetricCloudNoiseTextures volumetricCloudNoise_{};
@@ -229,16 +241,7 @@ class PlanetSurfaceRenderer {
     SurfaceLightingClipmap surfaceClipmap_{};
     PlanetSurfaceUploadState uploadState_{};
     PlanetSurfaceGeometryState geometryState_{};
-    std::uint64_t currentLandingGeneration_ = 0U;
-    std::size_t lastUploadedGeometryBytes_ = 0U;
-    double lastGpuEncodeMilliseconds_ = 0.0;
-    CameraExposureAdaptationState exposureAdaptationState_{};
-    std::chrono::steady_clock::time_point displayClockOrigin_{};
-    bool hasDisplayClockOrigin_ = false;
-    std::chrono::steady_clock::time_point lastExposureFrameTimestamp_{};
-    bool hasExposureFrameTimestamp_ = false;
-    float lastTargetCameraExposureScale_ = 0.94f;
-    float lastCameraExposureScale_ = 0.94f;
+    PlanetSurfaceClockAndExposureState clockAndExposure_{};
 };
 
 } // namespace world

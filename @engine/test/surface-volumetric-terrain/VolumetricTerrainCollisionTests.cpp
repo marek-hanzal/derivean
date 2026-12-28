@@ -7,6 +7,7 @@
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainCollisionHelpers.hpp"
+#include "surface-volumetric-terrain/VolumetricTerrainCoreChecks.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainFallbackTests.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainTestFixtures.hpp"
 
@@ -26,16 +27,23 @@ bool checkVolumetricTerrainCollisionAndFlight() {
 
     SurfaceExplorer baseExplorer = makeMidLatitudeVolumetricExplorer();
     static_cast<void>(alignTerrainChart(baseExplorer, testEarthRadiusMeters));
-    const auto canyonPlanetary = buildSyntheticVolumetricPlanet(baseExplorer, SyntheticVolumetricPlanetConfiguration{
-                                                                                  .baseElevationMeters = 120.0,
-                                                                                  .eastSlopeGradient = 1.15,
-                                                                                  .coarseSiliciclasticMeters = 240.0f,
-                                                                                  .fineSiliciclasticMeters = 160.0f,
-                                                                                  .lithificationFraction = 0.90f,
-                                                                                  .brittleDamage = 0.45f,
-                                                                              });
-    const SurfaceRelief canyonRelief{.planetaryCells = canyonPlanetary, .baseRevision = 1U, .revision = 1U};
-    const OverhangColumnProbe overhang = locateWalkableOverhangColumn(baseExplorer, *canyonPlanetary);
+    const auto basePlanetary = buildSyntheticVolumetricPlanet(baseExplorer, SyntheticVolumetricPlanetConfiguration{
+                                                                                .baseElevationMeters = 118.0,
+                                                                                .eastSlopeGradient = 0.0,
+                                                                                .coarseSiliciclasticMeters = 240.0f,
+                                                                                .fineSiliciclasticMeters = 160.0f,
+                                                                                .lithificationFraction = 0.90f,
+                                                                            });
+    auto stratifiedCache = std::make_shared<stratifiedContinuum::StratifiedMatterVolumeTileCache>();
+    stratifiedCache->registerMutableTile(
+        volumetricCoreChecks::buildOverhangTestStratifiedTile(baseExplorer, 118.0, 120.06, 122.2));
+    const SurfaceRelief overhangRelief{
+        .planetaryCells = basePlanetary,
+        .stratifiedContinuumCache = stratifiedCache,
+        .baseRevision = 1U,
+        .revision = 1U,
+    };
+    const OverhangColumnProbe overhang = locateWalkableOverhangColumn(baseExplorer, *basePlanetary, &overhangRelief);
     if (!overhang.found) {
         std::fprintf(stderr, "[FAIL] VolumetricCollision: failed to locate walkable 3D overhang cavity\n");
         return false;
@@ -44,7 +52,7 @@ bool checkVolumetricTerrainCollisionAndFlight() {
     SurfacePlayerCollision collision{};
     constexpr double frameSeconds = 1.0 / 60.0;
     const auto readFeetElevation = [&](const SurfaceExplorer& explorer) noexcept {
-        return readSurfaceExplorerGroundElevationMeters(explorer, testEarthRadiusMeters, &canyonRelief) +
+        return readSurfaceExplorerGroundElevationMeters(explorer, testEarthRadiusMeters, &overhangRelief) +
                explorer.altitudeMeters;
     };
 
@@ -54,13 +62,13 @@ bool checkVolumetricTerrainCollisionAndFlight() {
     underWalker.chartMeters = overhang.chartMeters;
     underWalker.yawRadians = std::numbers::pi - underWalker.terrainChartYawOffsetRadians.value_or(0.0);
     const double initialGroundMeters =
-        readSurfaceExplorerGroundElevationMeters(underWalker, testEarthRadiusMeters, &canyonRelief);
+        readSurfaceExplorerGroundElevationMeters(underWalker, testEarthRadiusMeters, &overhangRelief);
     underWalker.altitudeMeters = (overhang.lowerFloorMeters + 0.08) - initialGroundMeters;
     underWalker.grounded = false;
 
     for (int frameIndex = 0; frameIndex < 25; ++frameIndex) {
         advanceSurfaceExplorer(collision, underWalker, SurfaceMotion{}, testEarthRadiusMeters, 9.81,
-                               maximumSurfaceAltitudeMeters, frameSeconds, &canyonRelief);
+                               maximumSurfaceAltitudeMeters, frameSeconds, &overhangRelief);
     }
     const double settledLowerFeetMeters = readFeetElevation(underWalker);
     if (!collision.hasActiveVolumetricTerrainCollision() || !underWalker.grounded ||
@@ -80,7 +88,7 @@ bool checkVolumetricTerrainCollisionAndFlight() {
         SurfaceMotion forwardMotion{};
         forwardMotion.forward = 1.0;
         advanceSurfaceExplorer(collision, underWalker, forwardMotion, testEarthRadiusMeters, 9.81,
-                               maximumSurfaceAltitudeMeters, frameSeconds, &canyonRelief);
+                               maximumSurfaceAltitudeMeters, frameSeconds, &overhangRelief);
         maximumWalkFeetMeters = std::max(maximumWalkFeetMeters, readFeetElevation(underWalker));
     }
     const double walkedDistanceMeters = glm::length(underWalker.chartMeters - walkStartChartMeters);
@@ -98,7 +106,7 @@ bool checkVolumetricTerrainCollisionAndFlight() {
     jumper.altitudeMeters = (overhang.lowerFloorMeters + 0.05) - initialGroundMeters;
     for (int frameIndex = 0; frameIndex < 20; ++frameIndex) {
         advanceSurfaceExplorer(collision, jumper, SurfaceMotion{}, testEarthRadiusMeters, 9.81,
-                               maximumSurfaceAltitudeMeters, frameSeconds, &canyonRelief);
+                               maximumSurfaceAltitudeMeters, frameSeconds, &overhangRelief);
     }
     const double jumpStartFeetMeters = readFeetElevation(jumper);
     bool observedCeilingHit = false;
@@ -107,7 +115,7 @@ bool checkVolumetricTerrainCollisionAndFlight() {
     double probeVerticalSpeed = jumpMetersPerSecond;
     for (int stepIndex = 0; stepIndex < 30; ++stepIndex) {
         const SurfacePlayerCollisionResult jumpStep =
-            collision.move(jumper, &canyonRelief, testEarthRadiusMeters, probeFeet, {0.0, 0.0, 0.0}, 0.0,
+            collision.move(jumper, &overhangRelief, testEarthRadiusMeters, probeFeet, {0.0, 0.0, 0.0}, 0.0,
                            probeVerticalSpeed, stepIndex == 0, 9.81, frameSeconds);
         probeFeet = jumpStep.feetMeters;
         probeVerticalSpeed = jumpStep.verticalMetersPerSecond;
@@ -126,20 +134,22 @@ bool checkVolumetricTerrainCollisionAndFlight() {
 
     // 3. Standing on top of the upper overhang caprock matches the 3D brick mesh within < 0.05 m.
     const glm::dvec2 caprockBenchChartMeters{overhang.chartMeters.x + 0.50, overhang.chartMeters.y};
-    const double initialBrickTopMeters = readExactBrickMeshTopElevationMeters(
-        baseExplorer, *canyonPlanetary, caprockBenchChartMeters, static_cast<double>(surfacePlayerRadiusMeters));
+    const double initialBrickTopMeters =
+        readExactBrickMeshTopElevationMeters(baseExplorer, *basePlanetary, caprockBenchChartMeters,
+                                             static_cast<double>(surfacePlayerRadiusMeters), &overhangRelief);
     SurfaceExplorer topWalker = baseExplorer;
     topWalker.flying = false;
     topWalker.chartMeters = caprockBenchChartMeters;
     const double caprockGroundMeters =
-        readSurfaceExplorerGroundElevationMeters(topWalker, testEarthRadiusMeters, &canyonRelief);
+        readSurfaceExplorerGroundElevationMeters(topWalker, testEarthRadiusMeters, &overhangRelief);
     topWalker.altitudeMeters = (initialBrickTopMeters + 0.20) - caprockGroundMeters;
     for (int frameIndex = 0; frameIndex < 40; ++frameIndex) {
         advanceSurfaceExplorer(collision, topWalker, SurfaceMotion{}, testEarthRadiusMeters, 9.81,
-                               maximumSurfaceAltitudeMeters, frameSeconds, &canyonRelief);
+                               maximumSurfaceAltitudeMeters, frameSeconds, &overhangRelief);
     }
-    const double exactBrickTopMeters = readExactBrickMeshTopElevationMeters(
-        baseExplorer, *canyonPlanetary, topWalker.chartMeters, static_cast<double>(surfacePlayerRadiusMeters));
+    const double exactBrickTopMeters =
+        readExactBrickMeshTopElevationMeters(baseExplorer, *basePlanetary, topWalker.chartMeters,
+                                             static_cast<double>(surfacePlayerRadiusMeters), &overhangRelief);
     const double settledTopFeetMeters = readFeetElevation(topWalker);
     const double topMeshDiscrepancyMeters = std::abs(settledTopFeetMeters - exactBrickTopMeters);
     if (!std::isfinite(exactBrickTopMeters) || !topWalker.grounded || !(topMeshDiscrepancyMeters < 0.05)) {
@@ -158,7 +168,7 @@ bool checkVolumetricTerrainCollisionAndFlight() {
     const std::uint64_t rebuildsBeforeFlight = collision.terrainRebuildCount();
     const glm::dvec3 startFlightFeet{overhang.chartMeters.x, overhang.ceilingMeters + 0.10, overhang.chartMeters.y};
     const SurfacePlayerCollisionResult flightMove = collision.move(
-        flyer, &canyonRelief, testEarthRadiusMeters, startFlightFeet, {12.0, 0.0, 0.0}, 0.0, 0.0, false, 9.81, 0.25);
+        flyer, &overhangRelief, testEarthRadiusMeters, startFlightFeet, {12.0, 0.0, 0.0}, 0.0, 0.0, false, 9.81, 0.25);
     if (collision.hasActiveVolumetricTerrainCollision() || collision.terrainRebuildCount() != rebuildsBeforeFlight ||
         flightMove.onGround || std::abs(flightMove.feetMeters.x - (startFlightFeet.x + 3.0)) > 1.0e-6) {
         std::fprintf(stderr, "[FAIL] VolumetricCollision: FLY mode was blocked or triggered Jolt collision rebuild\n");

@@ -11,6 +11,8 @@
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-volumetric-terrain/service/VolumetricTerrainRenderer.hpp"
+#include "three-band-terrain/service/BreaklineMeshletRenderer.hpp"
+#include "three-band-terrain/service/HorizonEnvelopeRenderer.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
@@ -45,6 +47,13 @@ inline void recordOpaqueSurfaceDepthGeometry(SDL_GPURenderPass* depthRenderPass,
                                                             depthPassMode);
         }
     }
+    if (inputs.breaklineMeshletRenderer != nullptr && inputs.breaklineMeshletRenderer->hasDrawableMeshlets()) {
+        inputs.breaklineMeshletRenderer->drawDepthOnly(depthRenderPass, commandBuffer, passUniforms, depthPassMode);
+    }
+    if (depthPassMode == SurfaceDepthPassMode::CameraDepthPrepass && inputs.horizonEnvelopeRenderer != nullptr &&
+        inputs.horizonEnvelopeRenderer->hasDrawableRing()) {
+        inputs.horizonEnvelopeRenderer->drawDepthPrepass(depthRenderPass, commandBuffer, passUniforms);
+    }
     if (inputs.dynamicVoxelRenderer != nullptr && inputs.dynamicVoxelRenderer->uploadedInstanceCount() != 0U) {
         inputs.dynamicVoxelRenderer->drawDepthOnly(depthRenderPass, commandBuffer, passUniforms, depthPassMode);
     }
@@ -60,8 +69,12 @@ inline void recordOpaqueSurfaceDepthGeometry(SDL_GPURenderPass* depthRenderPass,
     const PlanetSurfacePreparedFrame& preparedFrame = *inputs.preparedFrame;
     const bool hasVolumetricShadowCasters =
         inputs.volumetricTerrainRenderer != nullptr && inputs.volumetricTerrainRenderer->hasShadowCastingBricks();
-    const bool hasOpaqueDepthGeometry =
-        hasSurfaceGeometry || hasVolumetricTerrain || hasVolumetricShadowCasters || hasDynamicVoxels;
+    const bool hasBreaklineMeshlets =
+        inputs.breaklineMeshletRenderer != nullptr && inputs.breaklineMeshletRenderer->hasDrawableMeshlets();
+    const bool hasHorizonEnvelope =
+        inputs.horizonEnvelopeRenderer != nullptr && inputs.horizonEnvelopeRenderer->hasDrawableRing();
+    const bool hasOpaqueDepthGeometry = hasSurfaceGeometry || hasVolumetricTerrain || hasVolumetricShadowCasters ||
+                                        hasBreaklineMeshlets || hasHorizonEnvelope || hasDynamicVoxels;
     const bool hasResolvedDepthExtent = resolvedDepthWidthPixels > 0U && resolvedDepthHeightPixels > 0U;
     const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
 

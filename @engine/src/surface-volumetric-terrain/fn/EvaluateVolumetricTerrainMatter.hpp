@@ -13,11 +13,10 @@ namespace derivean::engine::surfaceVolumetricTerrain {
 [[nodiscard]] double evaluateVolumetricTerrainSignedDistanceMeters(const VolumetricTerrainColumnContext& column,
                                                                    glm::dvec3 pointChartMeters) noexcept;
 
-// Fast per-vertex matter classifier reusing an already-prepared column context and optional 1D strata lookup table.
+// Fast per-vertex matter classifier reusing an already-prepared column context.
 [[nodiscard]] VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
     const VolumetricTerrainColumnContext& column, const detail::PreparedVolumetricColumn& prepared,
-    glm::dvec3 pointChartMeters, glm::dvec3 outwardUnitNormal,
-    const detail::StratigraphicWaveTable* strataTable = nullptr) noexcept;
+    glm::dvec3 pointChartMeters, glm::dvec3 outwardUnitNormal) noexcept;
 
 // Evaluates the full 3D volumetric matter classification, iron-oxide stratigraphic band phase, linear mineralogy
 // albedo, roughness, wetness, and molten plate state at an extracted surface point with known outward unit normal.

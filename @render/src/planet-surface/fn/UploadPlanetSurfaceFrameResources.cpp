@@ -5,6 +5,8 @@
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
 #include "surface-volumetric-terrain/service/VolumetricTerrainRenderer.hpp"
+#include "three-band-terrain/service/BreaklineMeshletRenderer.hpp"
+#include "three-band-terrain/service/HorizonEnvelopeRenderer.hpp"
 
 namespace derivean::render::world {
 
@@ -17,6 +19,8 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
     SurfaceGeometryGpuBuffer& staticGeometryBuffer = *inputs.staticGeometryBuffer;
     SurfaceGeometryGpuBuffer& dynamicGeometryBuffer = *inputs.dynamicGeometryBuffer;
     VolumetricTerrainRenderer& volumetricTerrainRenderer = *inputs.volumetricTerrainRenderer;
+    BreaklineMeshletRenderer* const breaklineMeshletRenderer = inputs.breaklineMeshletRenderer;
+    HorizonEnvelopeRenderer* const horizonEnvelopeRenderer = inputs.horizonEnvelopeRenderer;
     DynamicSurfaceVoxelRenderer& dynamicVoxelRenderer = *inputs.dynamicVoxelRenderer;
     VolumetricPlumeRenderer& volumetricPlumeRenderer = *inputs.volumetricPlumeRenderer;
 
@@ -26,11 +30,50 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
             inputs.allowProgressiveChunkStreaming, inputs.landingGeneration)) {
         return false;
     }
-    buildStaticOpaqueRoofSuppressionMask(inputs.resolvedStaticEntries,
-                                         volumetricTerrainRenderer.coveredStaticChunkKeys(),
+    if (horizonEnvelopeRenderer != nullptr &&
+        !horizonEnvelopeRenderer->prepareAndUploadFrame(inputs.commandBuffer, inputs.staticChunks, *inputs.explorer,
+                                                        inputs.relief, inputs.radiusMeters, *inputs.surfaceUniforms,
+                                                        inputs.workQueue, inputs.allowProgressiveChunkStreaming,
+                                                        inputs.landingGeneration)) {
+        volumetricTerrainRenderer.finishSubmission(false);
+        return false;
+    }
+    const CoveredThreeBandStaticChunkSet emptyCoveredSet{};
+    if (breaklineMeshletRenderer != nullptr &&
+        !breaklineMeshletRenderer->prepareAndUploadFrame(
+            inputs.commandBuffer, inputs.staticChunks, inputs.staticFallbackAncestors,
+            volumetricTerrainRenderer.coveredStaticChunkKeys(),
+            horizonEnvelopeRenderer != nullptr ? horizonEnvelopeRenderer->coveredStaticChunkKeys() : emptyCoveredSet,
+            horizonEnvelopeRenderer != nullptr ? horizonEnvelopeRenderer->activeRingCenterMeters() : glm::dvec2{0.0},
+            horizonEnvelopeRenderer != nullptr && horizonEnvelopeRenderer->hasDrawableRing(), *inputs.explorer,
+            inputs.relief, inputs.radiusMeters, inputs.workQueue, inputs.allowProgressiveChunkStreaming,
+            inputs.landingGeneration)) {
+        volumetricTerrainRenderer.finishSubmission(false);
+        if (horizonEnvelopeRenderer != nullptr) {
+            horizonEnvelopeRenderer->finishSubmission(false);
+        }
+        return false;
+    }
+
+    CoveredThreeBandStaticChunkSet combinedCoveredStaticChunks;
+    combinedCoveredStaticChunks.reserve(
+        volumetricTerrainRenderer.coveredStaticChunkKeys().size() +
+        (breaklineMeshletRenderer != nullptr ? breaklineMeshletRenderer->coveredStaticChunkKeys().size() : 0U) +
+        (horizonEnvelopeRenderer != nullptr ? horizonEnvelopeRenderer->coveredStaticChunkKeys().size() : 0U));
+    combinedCoveredStaticChunks.insert(volumetricTerrainRenderer.coveredStaticChunkKeys().begin(),
+                                       volumetricTerrainRenderer.coveredStaticChunkKeys().end());
+    if (breaklineMeshletRenderer != nullptr) {
+        combinedCoveredStaticChunks.insert(breaklineMeshletRenderer->coveredStaticChunkKeys().begin(),
+                                           breaklineMeshletRenderer->coveredStaticChunkKeys().end());
+    }
+    if (horizonEnvelopeRenderer != nullptr) {
+        combinedCoveredStaticChunks.insert(horizonEnvelopeRenderer->coveredStaticChunkKeys().begin(),
+                                           horizonEnvelopeRenderer->coveredStaticChunkKeys().end());
+    }
+
+    buildStaticOpaqueRoofSuppressionMask(inputs.resolvedStaticEntries, combinedCoveredStaticChunks,
                                          uploadState.staticOpaqueRoofSuppressionMask);
-    buildStaticOpaqueRoofSuppressionMask(inputs.resolvedDynamicEntries,
-                                         volumetricTerrainRenderer.coveredStaticChunkKeys(),
+    buildStaticOpaqueRoofSuppressionMask(inputs.resolvedDynamicEntries, combinedCoveredStaticChunks,
                                          uploadState.dynamicOpaqueRoofSuppressionMask);
     evaluateSurfaceGeometryUploadRequirements(
         inputs.resolvedStaticEntries, inputs.resolvedDynamicEntries, inputs.staticTransitionsUpdated,
@@ -54,6 +97,12 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
             finishSurfaceGeometryGpuBufferSubmission(dynamicGeometryBuffer, false);
         }
         volumetricTerrainRenderer.finishSubmission(false);
+        if (breaklineMeshletRenderer != nullptr) {
+            breaklineMeshletRenderer->finishSubmission(false);
+        }
+        if (horizonEnvelopeRenderer != nullptr) {
+            horizonEnvelopeRenderer->finishSubmission(false);
+        }
         dynamicVoxelRenderer.finishSubmission(false);
     };
     if (staticUploadRequiredOut) {
@@ -84,6 +133,12 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
         return false;
     }
     uploadedGeometryBytesOut += volumetricTerrainRenderer.lastUploadedGeometryBytes();
+    if (breaklineMeshletRenderer != nullptr) {
+        uploadedGeometryBytesOut += breaklineMeshletRenderer->lastUploadedGeometryBytes();
+    }
+    if (horizonEnvelopeRenderer != nullptr) {
+        uploadedGeometryBytesOut += horizonEnvelopeRenderer->lastUploadedGeometryBytes();
+    }
     return true;
 }
 

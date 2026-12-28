@@ -1,0 +1,130 @@
+#pragma once
+
+#include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
+#include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
+#include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
+#include "three-band-terrain/fn/BuildBandCHorizonRingGeometry.hpp"
+#include "three-band-terrain/fn/PlanVisibleBandBChunks.hpp"
+#include "work-queue/service/WorkQueue.hpp"
+
+#include <SDL3/SDL_gpu.h>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
+#include <memory>
+#include <span>
+#include <thread>
+
+namespace derivean::render {
+namespace device {
+class GraphicsDevice;
+}
+
+namespace world {
+
+class AtmosphereLookupTextures;
+class SurfaceLightingClipmap;
+class VolumetricCloudNoiseTextures;
+
+// Owns Band C (65.5..262.1 km) asynchronous HorizonEnvelopePyramid + CurvedHorizonRingMesh builds, GPU vertex/index
+// buffer management, atomic static-heightfield roof suppression inside the ring annulus, depth prepass, and aerial-
+// perspective curved horizon rendering.
+class HorizonEnvelopeRenderer {
+  public:
+    HorizonEnvelopeRenderer() = default;
+    ~HorizonEnvelopeRenderer();
+    HorizonEnvelopeRenderer(const HorizonEnvelopeRenderer&) = delete;
+    HorizonEnvelopeRenderer& operator=(const HorizonEnvelopeRenderer&) = delete;
+
+    [[nodiscard]] bool initialize(const device::GraphicsDevice& graphicsDevice);
+    void release() noexcept;
+
+    [[nodiscard]] bool prepareAndUploadFrame(SDL_GPUCommandBuffer* commandBuffer,
+                                             std::span<const glm::vec4> candidateStaticChunks,
+                                             const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                             const engine::surfaceExplorer::SurfaceRelief* relief,
+                                             double planetRadiusMeters, const PlanetSurfaceUniforms& surfaceUniforms,
+                                             core::WorkQueue* workQueue, bool allowProgressiveStreaming,
+                                             std::uint64_t landingGeneration);
+
+    void drawDepthPrepass(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
+                          const PlanetSurfaceUniforms& passUniforms) const noexcept;
+
+    void drawOpaque(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
+                    const PlanetSurfaceUniforms& surfaceUniforms,
+                    const AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
+                    const SurfaceLightingClipmap* surfaceClipmap,
+                    const VolumetricCloudNoiseTextures* volumetricCloudNoise,
+                    const AtmosphereLookupTextures* atmosphereLookupTextures, bool useLinearHdrPipeline) const noexcept;
+
+    void finishSubmission(bool wasSubmitted) noexcept;
+
+    [[nodiscard]] const CoveredThreeBandStaticChunkSet& coveredStaticChunkKeys() const noexcept {
+        return coveredStaticChunkKeys_;
+    }
+
+    [[nodiscard]] bool hasDrawableRing() const noexcept {
+        return uploadedIndexCount_ >= 3U && vertexStorageBuffer_ != nullptr && indexBuffer_ != nullptr;
+    }
+
+    [[nodiscard]] bool hasPendingBuild() const noexcept {
+        return pendingAsyncBuild_ != nullptr && !pendingAsyncBuild_->completed.load(std::memory_order_acquire);
+    }
+
+    [[nodiscard]] glm::dvec2 activeRingCenterMeters() const noexcept {
+        return activeRingCenterMeters_;
+    }
+
+    [[nodiscard]] std::size_t triangleCount() const noexcept {
+        return static_cast<std::size_t>(uploadedIndexCount_ / 3U);
+    }
+
+    [[nodiscard]] double maximumRingElevationMeters() const noexcept {
+        return maximumRingElevationMeters_;
+    }
+
+    [[nodiscard]] std::size_t lastUploadedGeometryBytes() const noexcept {
+        return lastUploadedGeometryBytes_;
+    }
+
+    [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
+        return static_cast<std::size_t>(vertexCapacityBytes_) + static_cast<std::size_t>(indexCapacityBytes_);
+    }
+
+  private:
+    struct AsyncHorizonBuildJob {
+        ThreeBandFrameIdentity identity{};
+        glm::dvec2 centerOriginChartMeters{0.0, 0.0};
+        BuiltBandCHorizonRingPayload payload{};
+        std::atomic<bool> completed{false};
+        std::jthread workerThread{};
+    };
+
+    void cancelPendingAsyncBuild() noexcept;
+    void refreshCoveredStaticChunkKeys(std::span<const glm::vec4> candidateStaticChunks);
+    [[nodiscard]] bool uploadReadyPayload(SDL_GPUCommandBuffer* commandBuffer,
+                                          const BuiltBandCHorizonRingPayload& payload);
+
+    SDL_GPUDevice* device_ = nullptr;
+    SDL_GPUGraphicsPipeline* hdrOpaquePipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* sdrOpaquePipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* prepassDepthPipeline_ = nullptr;
+    SDL_GPUBuffer* vertexStorageBuffer_ = nullptr;
+    SDL_GPUBuffer* indexBuffer_ = nullptr;
+    std::uint32_t vertexCapacityBytes_ = 0U;
+    std::uint32_t indexCapacityBytes_ = 0U;
+    std::uint32_t uploadedIndexCount_ = 0U;
+    ThreeBandFrameIdentity uploadedIdentity_{};
+    glm::dvec2 activeRingCenterMeters_{0.0, 0.0};
+    double maximumRingElevationMeters_ = 0.0;
+    std::size_t lastUploadedGeometryBytes_ = 0U;
+    std::unique_ptr<AsyncHorizonBuildJob> pendingAsyncBuild_;
+    CoveredThreeBandStaticChunkSet coveredStaticChunkKeys_;
+};
+
+} // namespace world
+} // namespace derivean::render

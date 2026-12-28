@@ -33,7 +33,7 @@ namespace derivean::engine::breaklineMeshlets::detail {
     const ExtractedTileBreaklines& extracted, std::uint32_t countEast, std::uint32_t sideCellCount,
     std::uint32_t borderStepCells, bool reverseWinding, std::uint32_t targetInnerCoordinate,
     std::uint32_t candidateEast, std::uint32_t candidateSouth, glm::dvec3 candidateMeters, double minimumDoubleArea,
-    auto resolveOuterCoords, auto resolveInnerCoords) noexcept {
+    auto resolveOuterCoordinates, auto resolveInnerCoordinates) noexcept {
     const auto readPosition = [&](std::uint32_t gridEast, std::uint32_t gridSouth) noexcept {
         if (gridEast == candidateEast && gridSouth == candidateSouth) {
             return candidateMeters;
@@ -56,26 +56,26 @@ namespace derivean::engine::breaklineMeshlets::detail {
             continue;
         }
         const std::uint32_t innerMidpoint = (innerStart + innerEnd) / 2U;
-        const auto [outerStartEast, outerStartSouth] = resolveOuterCoords(segmentStart);
-        const auto [outerEndEast, outerEndSouth] = resolveOuterCoords(segmentEnd);
+        const auto [outerStartEast, outerStartSouth] = resolveOuterCoordinates(segmentStart);
+        const auto [outerEndEast, outerEndSouth] = resolveOuterCoordinates(segmentEnd);
         const glm::dvec3 outerStartPoint = readPosition(outerStartEast, outerStartSouth);
         const glm::dvec3 outerEndPoint = readPosition(outerEndEast, outerEndSouth);
 
         for (std::uint32_t innerIndex = innerStart; innerIndex < innerMidpoint; ++innerIndex) {
-            const auto [firstEast, firstSouth] = resolveInnerCoords(innerIndex);
-            const auto [secondEast, secondSouth] = resolveInnerCoords(innerIndex + 1U);
+            const auto [firstEast, firstSouth] = resolveInnerCoordinates(innerIndex);
+            const auto [secondEast, secondSouth] = resolveInnerCoordinates(innerIndex + 1U);
             if (!checkTriangle(outerStartPoint, readPosition(firstEast, firstSouth),
                                readPosition(secondEast, secondSouth))) {
                 return false;
             }
         }
-        const auto [midpointEast, midpointSouth] = resolveInnerCoords(innerMidpoint);
+        const auto [midpointEast, midpointSouth] = resolveInnerCoordinates(innerMidpoint);
         if (!checkTriangle(outerStartPoint, readPosition(midpointEast, midpointSouth), outerEndPoint)) {
             return false;
         }
         for (std::uint32_t innerIndex = innerMidpoint; innerIndex < innerEnd; ++innerIndex) {
-            const auto [firstEast, firstSouth] = resolveInnerCoords(innerIndex);
-            const auto [secondEast, secondSouth] = resolveInnerCoords(innerIndex + 1U);
+            const auto [firstEast, firstSouth] = resolveInnerCoordinates(innerIndex);
+            const auto [secondEast, secondSouth] = resolveInnerCoordinates(innerIndex + 1U);
             if (!checkTriangle(outerEndPoint, readPosition(firstEast, firstSouth),
                                readPosition(secondEast, secondSouth))) {
                 return false;

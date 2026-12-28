@@ -40,14 +40,14 @@ using namespace derivean::engine::test::volumetricFixtures;
         sampleVolumetricTerrainColumn(explorer, *canyonPlanet, testEarthRadiusMeters, {20.0, 0.0}, hint, 0.25,
                                       computeVolumetricLevelOfDetailSculptingWeight(4U));
     const VolumetricTerrainColumnContext midColumn =
-        sampleVolumetricTerrainColumn(explorer, *canyonPlanet, testEarthRadiusMeters, {1'024.0, 0.0}, hint, 8.0,
-                                      computeVolumetricLevelOfDetailSculptingWeight(128U));
-    const VolumetricTerrainColumnContext cutoffColumn =
-        sampleVolumetricTerrainColumn(explorer, *canyonPlanet, testEarthRadiusMeters, {1'536.0, 0.0}, hint, 16.0,
+        sampleVolumetricTerrainColumn(explorer, *canyonPlanet, testEarthRadiusMeters, {2'048.0, 0.0}, hint, 16.0,
                                       computeVolumetricLevelOfDetailSculptingWeight(256U));
+    const VolumetricTerrainColumnContext cutoffColumn =
+        sampleVolumetricTerrainColumn(explorer, *canyonPlanet, testEarthRadiusMeters, {3'072.0, 0.0}, hint, 32.0,
+                                      computeVolumetricLevelOfDetailSculptingWeight(512U));
 
     const double cutoffErrorMeters = std::abs(evaluateVolumetricTerrainSignedDistanceMeters(
-        cutoffColumn, {1'536.0, cutoffColumn.solidBedElevationMeters, 0.0}));
+        cutoffColumn, {3'072.0, cutoffColumn.solidBedElevationMeters, 0.0}));
 
     const auto magmaPlanet = buildSyntheticVolumetricPlanet(explorer, SyntheticVolumetricPlanetConfiguration{
                                                                           .baseElevationMeters = 120.0,

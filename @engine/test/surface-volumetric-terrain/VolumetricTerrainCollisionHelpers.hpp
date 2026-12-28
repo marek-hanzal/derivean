@@ -1,11 +1,14 @@
 #pragma once
 
+#include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainTestFixtures.hpp"
 #include "surface-volumetric-terrain/fn/BuildVolumetricTerrainBrick.hpp"
 #include "surface-volumetric-terrain/fn/EvaluateVolumetricTerrainMatter.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedCoupling.hpp"
 #include "surface-volumetric-terrain/fn/PlanVolumetricTerrainBricks.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 
@@ -30,7 +33,8 @@ struct OverhangColumnProbe {
 
 [[nodiscard]] inline double readExactBrickMeshTopElevationMeters(
     const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-    glm::dvec2 chartMeters, double cylinderFootRadiusMeters = 0.0) {
+    glm::dvec2 chartMeters, double cylinderFootRadiusMeters = 0.0,
+    const surfaceExplorer::SurfaceRelief* liveRelief = nullptr) {
     using namespace surfaceVolumetricTerrain;
     using namespace volumetricFixtures;
     const std::int32_t minimumOriginEast =
@@ -58,7 +62,7 @@ struct OverhangColumnProbe {
     for (std::int32_t originSouth = minimumOriginSouth; originSouth <= maximumOriginSouth; originSouth += 4) {
         for (std::int32_t originEast = minimumOriginEast; originEast <= maximumOriginEast; originEast += 4) {
             const VolumetricTerrainColumnGrid grid = sampleVolumetricTerrainColumnGrid(
-                explorer, planetary, testEarthRadiusMeters, originEast, originSouth, 4U);
+                explorer, planetary, testEarthRadiusMeters, originEast, originSouth, 4U, liveRelief);
             for (const VolumetricTerrainBrickKey& key : planVolumetricTerrainBricksFromColumnGrid(grid)) {
                 const VolumetricTerrainBrickMesh mesh = buildVolumetricTerrainBrickMesh(grid, key);
                 for (std::size_t offset = 0U; offset + 2U < mesh.triangleIndices.size(); offset += 3U) {
@@ -104,13 +108,28 @@ struct OverhangColumnProbe {
 }
 
 [[nodiscard]] inline OverhangColumnProbe locateWalkableOverhangColumn(
-    const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary) {
+    const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
+    const surfaceExplorer::SurfaceRelief* liveRelief = nullptr) {
     using namespace surfaceVolumetricTerrain;
     using namespace volumetricFixtures;
 
+    const auto sampleColumnAtChart = [&](const VolumetricTerrainColumnGrid& grid,
+                                         glm::dvec2 chartMeters) noexcept -> VolumetricTerrainColumnContext {
+        VolumetricTerrainColumnContext column = interpolateVolumetricTerrainColumn(grid, chartMeters);
+        if (liveRelief != nullptr && liveRelief->stratifiedContinuumCache) {
+            column.surfaceDirectionUnit = glm::normalize(surfaceExplorer::surfaceDirectionToWorld(
+                explorer, {chartMeters.x / testEarthRadiusMeters, 1.0, chartMeters.y / testEarthRadiusMeters}));
+            const auto overlapping = liveRelief->stratifiedContinuumCache->collectResidentTilesOverlappingChartBounds(
+                explorer.east, explorer.up, explorer.south, testEarthRadiusMeters, chartMeters, chartMeters);
+            column.stratifiedContinuumTiles =
+                detail::resolveCoveringStratifiedTilesForDirection(overlapping, column.surfaceDirectionUnit);
+        }
+        return column;
+    };
+
     const auto probeColumnInGrid = [&](const VolumetricTerrainColumnGrid& grid, glm::dvec2 chartMeters,
                                        OverhangColumnProbe& probeOut) -> bool {
-        const VolumetricTerrainColumnContext column = interpolateVolumetricTerrainColumn(grid, chartMeters);
+        const VolumetricTerrainColumnContext column = sampleColumnAtChart(grid, chartMeters);
         const double scanStartElevationMeters = column.solidBedElevationMeters - 9.0;
         constexpr int stepCount = 360;
         constexpr double stepMeters = 18.0 / static_cast<double>(stepCount);
@@ -154,7 +173,7 @@ struct OverhangColumnProbe {
     for (std::int32_t originSouth : {-20, -16, -12, -8, -4, 0, 4, 8, 12, 16, 20}) {
         for (std::int32_t originEast : {-32, -28, -24, -20, -16, -12, -8, -4, 0, 4, 8, 12, 16, 20, 24, 28, 32}) {
             const VolumetricTerrainColumnGrid grid = sampleVolumetricTerrainColumnGrid(
-                explorer, planetary, testEarthRadiusMeters, originEast, originSouth, 4U);
+                explorer, planetary, testEarthRadiusMeters, originEast, originSouth, 4U, liveRelief);
             for (int localSouth = 1; localSouth <= 7; ++localSouth) {
                 for (int localEast = 1; localEast <= 7; ++localEast) {
                     const glm::dvec2 candidate{static_cast<double>(originEast) + static_cast<double>(localEast) * 0.5,
@@ -184,7 +203,7 @@ struct OverhangColumnProbe {
                     const auto sampleSignedDistance = [&](double eastMeters, double elevationMeters,
                                                           double southMeters) noexcept {
                         const VolumetricTerrainColumnContext sampleColumn =
-                            interpolateVolumetricTerrainColumn(grid, {eastMeters, southMeters});
+                            sampleColumnAtChart(grid, {eastMeters, southMeters});
                         return evaluateVolumetricTerrainSignedDistanceMeters(
                             sampleColumn, {eastMeters, elevationMeters, southMeters});
                     };

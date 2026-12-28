@@ -1,5 +1,5 @@
 // Cohesive planetary point evaluation owner combining multiscale relief, geological optics, craters, basalt crust,
-// macro ocean/sea-ice, and regional ponded water into UnifiedCrustalPointEvaluation (271 lines).
+// macro ocean/sea-ice, and regional ponded water into UnifiedCrustalPointEvaluation.
 #pragma once
 
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
@@ -12,6 +12,7 @@
 #include "surface-relief/fn/InternalPlanetaryOverlayLayerStack.hpp"
 #include "surface-relief/fn/InterpolateSurfaceProcessFields.hpp"
 #include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
+#include "surface-relief/schema/PlanetaryCascadeTypes.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 
 #include <array>
@@ -20,58 +21,7 @@
 #include <glm/vec3.hpp>
 #include <vector>
 
-namespace derivean::engine::regionalCrustCascade {
-
-// Lightweight sampling hint retained for explorer, bolide, and chunk callers without procedural cascade overrides.
-struct RegionalCascadeSamplingOptions {
-    double anchorDistanceMeters = 0.0;
-    bool forceAuthoritativeStageB = false;
-    bool allowNonBlockingVisualFallback = false;
-    bool allowStageCVisualDetail = false;
-};
-
-} // namespace derivean::engine::regionalCrustCascade
-
 namespace derivean::engine::surfaceExplorer {
-
-enum class PlanetaryCascadeEvaluationMode : std::uint8_t {
-    BaseOnly = 0U,
-    StageBOnly = 1U,
-    StageAOnly = 2U,
-    StageBToStageA = 3U,
-    StageAToBase = 4U,
-    StageCOnly = 5U,
-    StageCToStageB = 6U,
-};
-
-struct DualStagePlanetaryPointEvaluation {
-    UnifiedCrustalPointEvaluation primary{};
-    UnifiedCrustalPointEvaluation secondary{};
-    bool hasDistinctSecondary = false;
-};
-
-inline constexpr std::uint64_t regionalCascadePresenceHashSeed = 14695981039346656037ULL;
-
-struct PlanetaryCascadeTileFootprint {
-    struct Entry {
-        std::uint64_t packedTileKey = 0U;
-        bool present = false;
-    };
-
-    std::vector<Entry> entries;
-    bool observedInconsistentPresence = false;
-
-    void finalize(std::vector<std::uint64_t>& touchedKeysOut, std::uint64_t& presenceHashOut,
-                  bool& anyMissingOut) const {
-        touchedKeysOut.clear();
-        presenceHashOut = regionalCascadePresenceHashSeed;
-        anyMissingOut = false;
-    }
-
-    [[nodiscard]] std::uint64_t computePresenceHash() const noexcept {
-        return regionalCascadePresenceHashSeed;
-    }
-};
 
 inline void applyImpactCraterCatalogEvaluation(
     const PlanetarySurfaceRelief& relief, const core::Vector3Double& direction, std::uint32_t nearestCellIndex,
@@ -89,23 +39,14 @@ inline void applyImpactCraterCatalogEvaluation(
                                           regionalImpactCraters, preLocatedVertices, preLocatedWeights);
 }
 
-// Smooth 5-octave log-linear Nyquist pre-filter across 64 m..2,048 m 3D mesh spacing: retains full 1.0 regional relief
-// on near-field 3D chunks and volumetric bricks (<= 64 m), keeps mid-distance 1,024 m chunks active within the local
-// cached regional footprint, and zeroes out >= 2,048 m far-horizon chunks so camera yaw sweeps never trigger cold
-// synchronous regional tile solves (<= 0.30 per-octave step, sealed by 160 m skirts).
+// True physical Nyquist mesh filter width: preserves full regional tectonic, fluvial, and scarp relief through Band A
+// (0..3 km), Band B (3..60 km), and Band C (60..220+ km, <= 3,500 m spacing) while letting RegionalLandscapeCache
+// smoothly attenuate ultra-coarse orbital samples (3,500..7,500 m) without premature >= 2,048 m horizon zeroing.
 [[nodiscard]] inline double computeThreeDimensionalMeshRegionalFilterWidthMeters(double meshSpacingMeters) noexcept {
-    constexpr double fullReliefSpacingCeilingMeters = 64.0;
-    constexpr double zeroReliefSpacingFloorMeters = 2'048.0;
-    if (!std::isfinite(meshSpacingMeters) || meshSpacingMeters <= fullReliefSpacingCeilingMeters) {
+    if (!std::isfinite(meshSpacingMeters) || meshSpacingMeters <= 0.0) {
         return 0.0;
     }
-    if (meshSpacingMeters >= zeroReliefSpacingFloorMeters) {
-        return regionalLandscape::filterWidthAttenuationEndMeters;
-    }
-    const double octaveFraction = std::log2(meshSpacingMeters / fullReliefSpacingCeilingMeters) /
-                                  std::log2(zeroReliefSpacingFloorMeters / fullReliefSpacingCeilingMeters);
-    return std::lerp(regionalLandscape::filterWidthAttenuationStartMeters,
-                     regionalLandscape::filterWidthAttenuationEndMeters, octaveFraction);
+    return meshSpacingMeters;
 }
 
 inline void applyPlanetaryCrustCratersAndHydrosphere(
@@ -139,8 +80,6 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
                 .cachedProcessCorners = cachedProcessCorners,
                 .cellDirections =
                     relief.grid ? std::span(relief.grid->cellDirections) : std::span<const core::Vector3Double>{},
-                // Smooth 5-octave log-linear Nyquist rolloff across 64 m..2,048 m chunks (1.0 <= 64 m, 0.0 >= 2,048 m),
-                // while forwarding raw un-remapped mesh spacing to the 16 m mesoscale Nyquist band (8..96 m).
                 .filterWidthMeters = computeThreeDimensionalMeshRegionalFilterWidthMeters(filterWidthMeters),
                 .mesoscaleFilterWidthMeters = filterWidthMeters,
             },

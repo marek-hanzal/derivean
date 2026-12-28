@@ -21,10 +21,10 @@ inline constexpr std::uint32_t volumetricMaximumVertexArenaCount = 4'194'304U;
 inline constexpr std::uint32_t volumetricInitialIndexArenaCount = 4'194'304U;
 inline constexpr std::uint32_t volumetricMaximumIndexArenaCount = 16'777'216U;
 inline constexpr std::uint32_t volumetricMaximumVerticesPerBrick = 65'535U;
-inline constexpr std::uint32_t volumetricWarmupBuildBudgetPerFrame = 48U;
-inline constexpr std::uint32_t volumetricSteadyBuildBudgetPerFrame = 16U;
+inline constexpr std::uint32_t volumetricWarmupBuildBudgetPerFrame = 64U;
+inline constexpr std::uint32_t volumetricSteadyBuildBudgetPerFrame = 20U;
 inline constexpr std::uint64_t volumetricGpuBrickStaleGraceFrames = 180U;
-inline constexpr std::size_t volumetricCpuCacheMaximumResidentBricks = 8'192U;
-inline constexpr std::size_t volumetricGpuBrickMaximumResidentCount = 6'144U;
+inline constexpr std::size_t volumetricCpuCacheMaximumResidentBricks = 10'240U;
+inline constexpr std::size_t volumetricGpuBrickMaximumResidentCount = 8'192U;
 
 } // namespace derivean::render::world

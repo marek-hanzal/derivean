@@ -117,9 +117,8 @@ bool verifySmoothDippingHillsideHasZeroContourTerraceStairs() {
                                           0.25, 1.0, nullptr, nullptr, &relief, true);
         const surfaceVolumetricTerrain::detail::PreparedVolumetricColumn prepared =
             surfaceVolumetricTerrain::detail::prepareVolumetricColumn(column);
-        if (prepared.strataStrength != 0.0 || prepared.stratifiedContinuumTileCount == 0U) {
-            std::printf("stratifiedContinuum FAIL: legacy wave terraces not suppressed (strata=%.4f)\n",
-                        prepared.strataStrength);
+        if (prepared.stratifiedContinuumTileCount == 0U) {
+            std::printf("stratifiedContinuum FAIL: authoritative stratified tile not attached\n");
             return false;
         }
         double lowElevation = column.solidBedElevationMeters - 6.0;

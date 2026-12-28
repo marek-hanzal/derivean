@@ -17,13 +17,13 @@ double evaluateVolumetricTerrainSignedDistanceMeters(const VolumetricTerrainColu
     return detail::evaluateVolumetricTerrainLayers(column, pointChartMeters).signedDistanceMeters;
 }
 
-VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
-    const VolumetricTerrainColumnContext& column, const detail::PreparedVolumetricColumn& prepared,
-    glm::dvec3 pointChartMeters, glm::dvec3 outwardUnitNormal,
-    const detail::StratigraphicWaveTable* strataTable) noexcept {
+VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(const VolumetricTerrainColumnContext& column,
+                                                                      const detail::PreparedVolumetricColumn& prepared,
+                                                                      glm::dvec3 pointChartMeters,
+                                                                      glm::dvec3 outwardUnitNormal) noexcept {
     using namespace surfaceExplorer;
     const detail::VolumetricTerrainLayerBreakdown layers =
-        detail::evaluatePreparedVolumetricLayers(prepared, pointChartMeters, true, strataTable);
+        detail::evaluatePreparedVolumetricLayers(prepared, pointChartMeters, true);
     const double horizontalSlope = std::hypot(column.macroGradientEast, column.macroGradientSouth);
     const std::uint8_t bedrockClass = detail::resolveBedrockMatterClass(column, layers.bedResistance);
     const glm::vec3 bedrockAlbedo = detail::computeStratifiedBedrockAlbedoRgb(

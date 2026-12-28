@@ -4,7 +4,6 @@
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricColumnPrepare.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricPlanetBasis.hpp"
-#include "surface-volumetric-terrain/fn/InternalVolumetricStrataTable.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedCoupling.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricTerrainNoise.hpp"
 
@@ -32,102 +31,35 @@ struct VolumetricTerrainLayerBreakdown {
     double rockUpwardNormalEstimate = 1.0;
 };
 
-struct EvaluatedStrataResponse {
-    double combinedWave = 0.0;
-    double laminaWave = 0.0;
-    double combinedDerivative = 0.0;
-};
-
-[[nodiscard]] inline EvaluatedStrataResponse evaluateStrataResponseAtCoordinate(
-    double stratigraphicCoordinate, double compositionBias, std::uint64_t planetSeed, bool needsDerivative,
-    const StratigraphicWaveTable* strataTable) noexcept {
-    if (strataTable != nullptr && strataTable->valid) {
-        const StratigraphicTableEntry entry = strataTable->sample(stratigraphicCoordinate);
-        const double biasedWave = static_cast<double>(entry.rawWave) + compositionBias;
-        return EvaluatedStrataResponse{
-            .combinedWave = shapeAperiodicStratigraphicWave(biasedWave),
-            .laminaWave = static_cast<double>(entry.laminaWave),
-            .combinedDerivative =
-                needsDerivative ? shapeAperiodicStratigraphicSlope(biasedWave, static_cast<double>(entry.rawDerivative))
-                                : 0.0,
-        };
-    }
-
-    const StratigraphicWaveSample majorWave = evaluateAlternatingFormationWaveWithDerivative(
-        stratigraphicCoordinate, 3.8, 3.0, planetSeed ^ 0x4A19C3E7B5D20111ULL);
-    const StratigraphicWaveSample mediumWave =
-        evaluateStratigraphicWaveWithDerivative(stratigraphicCoordinate, 7.6, planetSeed ^ 0x8F2B6D14E39A0222ULL, 1.6);
-    const StratigraphicWaveSample laminaWave =
-        evaluateStratigraphicWaveWithDerivative(stratigraphicCoordinate, 1.8, planetSeed ^ 0xC5E17A89043F0333ULL, 1.0);
-    const double biasedWave =
-        0.58 * majorWave.value + 0.30 * mediumWave.value + 0.12 * laminaWave.value + compositionBias;
-    double combinedDerivative = 0.0;
-    if (needsDerivative) {
-        const double rawDerivative = 0.58 * majorWave.derivativePerMeter + 0.30 * mediumWave.derivativePerMeter +
-                                     0.12 * laminaWave.derivativePerMeter;
-        combinedDerivative = shapeAperiodicStratigraphicSlope(biasedWave, rawDerivative);
-    }
-    return EvaluatedStrataResponse{
-        .combinedWave = shapeAperiodicStratigraphicWave(biasedWave),
-        .laminaWave = laminaWave.value,
-        .combinedDerivative = combinedDerivative,
-    };
-}
-
+// Evaluates the authoritative 3D volumetric terrain signed distance and surficial layers (StratifiedMatterVolume
+// multi-span solids, brittle fracture clefts, talus scree, cohesive clay desiccation cracks, glacier crevasses, and
+// repose-limited snowpack) with zero tacked-on 1D periodic contour waves.
 [[nodiscard]] inline VolumetricTerrainLayerBreakdown evaluatePreparedVolumetricLayers(
-    const PreparedVolumetricColumn& prepared, glm::dvec3 pointChartMeters, bool computeMetadata = true,
-    const StratigraphicWaveTable* strataTable = nullptr) noexcept {
+    const PreparedVolumetricColumn& prepared, glm::dvec3 pointChartMeters, bool computeMetadata = true) noexcept {
     VolumetricTerrainLayerBreakdown layers{};
     const double elevationMeters = pointChartMeters.y;
     const double elevationOffsetMeters = elevationMeters - prepared.solidBedElevationMeters;
     layers.effectiveSoilThicknessMeters = prepared.effectiveSoilThicknessMeters;
     layers.depthBelowSoilTopMeters = std::max(0.0, prepared.solidBedElevationMeters - elevationMeters);
+    layers.bedResistance = std::clamp(prepared.bedResistance, 0.0, 1.0);
+    layers.stratigraphicBandPhase = std::clamp(0.5 + 0.5 * prepared.compositionBias, 0.0, 1.0);
+    layers.cliffWeight = prepared.cliffWeight;
+    layers.rockUpwardNormalEstimate = prepared.cosineSlope;
+    if (computeMetadata) {
+        layers.stratigraphicCoordinateMeters =
+            elevationMeters + prepared.beddingDipOffsetMeters + prepared.tectonicFoldWarpMeters;
+    }
     if (prepared.sculptingWeight <= 1.0e-6) {
         layers.signedDistanceMeters = blendSignedDistanceWithStratifiedTiles(
             prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount, prepared.surfaceDirectionUnit,
             elevationMeters, elevationOffsetMeters);
-        layers.rockUpwardNormalEstimate = prepared.cosineSlope;
         return layers;
     }
 
     const double baseDistance = elevationOffsetMeters * prepared.cosineSlope;
     double signedDistance = baseDistance;
-    double strataVerticalGradient = prepared.cosineSlope;
-    const bool needsStratigraphy = prepared.strataStrength > 1.0e-5 || computeMetadata;
-    const bool needsSlopeDerivative = prepared.snowThicknessScaleMeters > 0.005 || computeMetadata;
-
-    if (needsStratigraphy) {
-        const double verticalFoldWave =
-            0.28 * fastVolumetricSineRadians(0.22 * elevationMeters + 0.35 * prepared.tectonicFoldWarpMeters);
-        const double stratigraphicCoordinate =
-            elevationMeters + prepared.beddingDipOffsetMeters + prepared.tectonicFoldWarpMeters + verticalFoldWave;
-        layers.stratigraphicCoordinateMeters = stratigraphicCoordinate;
-        const EvaluatedStrataResponse strata =
-            evaluateStrataResponseAtCoordinate(stratigraphicCoordinate, prepared.compositionBias, prepared.planetSeed,
-                                               needsSlopeDerivative && prepared.strataStrength > 1.0e-5, strataTable);
-
-        layers.bedResistance = std::clamp(0.5 + 0.45 * strata.combinedWave, 0.0, 1.0);
-        layers.stratigraphicBandPhase =
-            std::clamp(0.5 + 0.44 * strata.combinedWave + 0.14 * strata.laminaWave, 0.0, 1.0);
-        layers.cliffWeight = prepared.cliffWeight;
-
-        const VolumetricAttachmentSample attachment =
-            evaluateStrataAttachmentEnvelope(baseDistance, needsSlopeDerivative);
-        const double lateralScale =
-            computeStratigraphicLateralScaleMeters(prepared.strataStrength, strata.combinedWave);
-        const double lateralDisplacementMeters = lateralScale * (strata.combinedWave / 1.25);
-        const double projectedShiftMeters = lateralDisplacementMeters * prepared.sineSlope;
-        signedDistance -= projectedShiftMeters * attachment.weight;
-        if (needsSlopeDerivative && prepared.strataStrength > 1.0e-5) {
-            const double lateralSlopePerMeter = (lateralScale / 1.25) * strata.combinedDerivative;
-            strataVerticalGradient =
-                prepared.cosineSlope * (1.0 - projectedShiftMeters * attachment.derivativePerMeter) -
-                lateralSlopePerMeter * prepared.sineSlope * attachment.weight;
-        }
-    }
 
     if (prepared.fractureActivity > 1.0e-3) {
-        // Confine tectonic joint carving to the bedrock body so fractures never slice protruding caprock tips off.
         const double fractureAttachment = 1.0 - simulation::math::evaluateSmoothStep(-0.10, 0.35, baseDistance);
         if (fractureAttachment > 1.0e-4) {
             const VolumetricPlanetBasisProjection basis =
@@ -170,9 +102,6 @@ struct EvaluatedStrataResponse {
     }
 
     if (prepared.snowThicknessScaleMeters > 0.005) {
-        const double gradientLength = std::sqrt(std::max(1.0e-6, (1.0 - prepared.cosineSlope * prepared.cosineSlope) +
-                                                                     strataVerticalGradient * strataVerticalGradient));
-        layers.rockUpwardNormalEstimate = std::clamp(strataVerticalGradient / gradientLength, -1.0, 1.0);
         const double snowReposeWeight = simulation::math::evaluateSmoothStep(volumetricSnowSheddingLowerUpwardNormal,
                                                                              volumetricSnowSheddingUpperUpwardNormal,
                                                                              layers.rockUpwardNormalEstimate);
@@ -185,8 +114,6 @@ struct EvaluatedStrataResponse {
             layers.depthBelowSnowTopMeters = std::max(0.0, snowTopElevationMeters - elevationMeters);
             signedDistance -= layers.snowLayerThicknessMeters * std::max(0.35, layers.rockUpwardNormalEstimate);
         }
-    } else {
-        layers.rockUpwardNormalEstimate = prepared.cosineSlope;
     }
 
     layers.signedDistanceMeters =
