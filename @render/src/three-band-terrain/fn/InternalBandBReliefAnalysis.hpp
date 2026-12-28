@@ -3,6 +3,7 @@
 #include "horizon-envelope-pyramid/fn/EvaluateSphericalCurvature.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "three-band-terrain/fn/SynthesizeTileStratigraphicShellBlock.hpp"
+#include "three-band-terrain/schema/BreaklineMeshletGpuVertex.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,6 +12,9 @@
 #include <glm/vec3.hpp>
 #include <limits>
 #include <span>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 namespace derivean::render::world::detail {
 
@@ -62,6 +66,75 @@ inline void expandBandBTileCurvedBounds(double minimumEast, double maximumEast, 
                 maximumCurvedOut = glm::max(maximumCurvedOut, glm::vec3(curved));
             }
         }
+    }
+}
+
+// Appends outward-facing CCW downward perimeter skirts along every open topological outer boundary edge of a Band B
+// meshlet, sealing T-junction and geomorph elevation differences against Band C (65.5 km) and coastal static chunks
+// without modifying interior shading normals.
+inline void appendBandBPerimeterSkirts(std::vector<BreaklineMeshletGpuVertex>& verticesInOut,
+                                       std::vector<std::uint16_t>& indicesInOut, std::uint32_t& rawIndexCountInOut,
+                                       std::span<const std::uint8_t> boundaryEdgeMasks, double tileEdgeMeters) {
+    if (verticesInOut.empty() || rawIndexCountInOut < 3U || boundaryEdgeMasks.size() != verticesInOut.size()) {
+        return;
+    }
+    const auto packDirectedEdge = [](std::uint16_t first, std::uint16_t second) noexcept -> std::uint32_t {
+        return (static_cast<std::uint32_t>(first) << 16U) | static_cast<std::uint32_t>(second);
+    };
+    std::unordered_set<std::uint32_t> directedEdges;
+    directedEdges.reserve(static_cast<std::size_t>(rawIndexCountInOut));
+    for (std::uint32_t offset = 0U; offset + 2U < rawIndexCountInOut; offset += 3U) {
+        const std::uint16_t zero = indicesInOut[offset];
+        const std::uint16_t one = indicesInOut[offset + 1U];
+        const std::uint16_t two = indicesInOut[offset + 2U];
+        directedEdges.insert(packDirectedEdge(zero, one));
+        directedEdges.insert(packDirectedEdge(one, two));
+        directedEdges.insert(packDirectedEdge(two, zero));
+    }
+
+    const float skirtDropMeters = static_cast<float>(std::clamp(0.18 * tileEdgeMeters, 16.0, 240.0));
+    std::unordered_map<std::uint16_t, std::uint16_t> topToBottomVertex;
+    const auto acquireBottomVertex = [&](std::uint16_t topIndex) -> std::uint16_t {
+        if (const auto iterator = topToBottomVertex.find(topIndex); iterator != topToBottomVertex.end()) {
+            return iterator->second;
+        }
+        if (verticesInOut.size() >= 65'535U) {
+            return topIndex;
+        }
+        BreaklineMeshletGpuVertex skirtVertex = verticesInOut[topIndex];
+        skirtVertex.positionChartAndSteepShellWeight.y -= skirtDropMeters;
+        skirtVertex.positionChartAndSteepShellWeight.w = 0.0f;
+        const auto bottomIndex = static_cast<std::uint16_t>(verticesInOut.size());
+        verticesInOut.push_back(skirtVertex);
+        topToBottomVertex.emplace(topIndex, bottomIndex);
+        return bottomIndex;
+    };
+
+    indicesInOut.resize(static_cast<std::size_t>(rawIndexCountInOut));
+    for (const std::uint32_t packedEdge : directedEdges) {
+        const auto firstVertex = static_cast<std::uint16_t>(packedEdge >> 16U);
+        const auto secondVertex = static_cast<std::uint16_t>(packedEdge & 0xFFFFU);
+        if (boundaryEdgeMasks[firstVertex] == 0U || boundaryEdgeMasks[secondVertex] == 0U) {
+            continue;
+        }
+        if (directedEdges.contains(packDirectedEdge(secondVertex, firstVertex))) {
+            continue;
+        }
+        const std::uint16_t firstBottom = acquireBottomVertex(firstVertex);
+        const std::uint16_t secondBottom = acquireBottomVertex(secondVertex);
+        if (firstBottom == firstVertex || secondBottom == secondVertex) {
+            continue;
+        }
+        indicesInOut.push_back(firstVertex);
+        indicesInOut.push_back(firstBottom);
+        indicesInOut.push_back(secondVertex);
+        indicesInOut.push_back(secondVertex);
+        indicesInOut.push_back(firstBottom);
+        indicesInOut.push_back(secondBottom);
+    }
+    rawIndexCountInOut = static_cast<std::uint32_t>(indicesInOut.size());
+    if ((indicesInOut.size() & 1U) != 0U) {
+        indicesInOut.push_back(0U);
     }
 }
 

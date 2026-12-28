@@ -1,11 +1,13 @@
 #pragma once
 
+#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
+#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-chunk-cache/fn/ResolveProgressiveSurfaceChunks.hpp"
 #include "surface-chunk-cache/schema/SurfaceChunkBoundsKey.hpp"
 #include "surface-chunk-cache/schema/SurfaceChunkCacheKey.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
-#include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/PlanVisibleVolumetricChunks.hpp"
 #include "three-band-terrain/constant/ThreeBandTerrainRenderConstants.hpp"
@@ -26,36 +28,61 @@ namespace derivean::render::world {
 
 using CoveredThreeBandStaticChunkSet = std::unordered_set<SurfaceChunkBoundsKey, SurfaceChunkBoundsKeyHash>;
 
-// Planetary and tangent-chart revision signature shared by Band B and Band C caches.
+// Planetary, tangent-chart, and live bolide/seismic overlay revision signature shared by Band B and Band C caches.
 struct ThreeBandFrameIdentity {
     std::uint64_t planetSeed = 0U;
     std::uint64_t sourceRunIdentity = 0U;
     std::uint64_t sourceMatterRevision = 0U;
     std::uint64_t sourceCrustalSurfaceRevision = 0U;
+    std::uint64_t reliefBaseRevision = 0U;
+    std::uint64_t liveBolideLedgerRevision = 0U;
+    std::uint64_t liveBolideThermalBucketRevision = 0U;
+    std::uint64_t liveSeismicLedgerRevision = 0U;
+    std::uint64_t liveSeismicThermalBucketRevision = 0U;
     std::uint64_t landingGeneration = 0U;
     glm::dvec3 chartUp{0.0};
     glm::dvec3 chartEast{0.0};
     double planetRadiusMeters = 0.0;
     bool initialized = false;
 
+    [[nodiscard]] bool matchesBasePlanetaryIdentity(const ThreeBandFrameIdentity& other) const noexcept {
+        return initialized == other.initialized && planetSeed == other.planetSeed &&
+               sourceRunIdentity == other.sourceRunIdentity && sourceMatterRevision == other.sourceMatterRevision &&
+               sourceCrustalSurfaceRevision == other.sourceCrustalSurfaceRevision &&
+               reliefBaseRevision == other.reliefBaseRevision && landingGeneration == other.landingGeneration &&
+               chartUp == other.chartUp && chartEast == other.chartEast &&
+               planetRadiusMeters == other.planetRadiusMeters;
+    }
+
     [[nodiscard]] bool operator==(const ThreeBandFrameIdentity&) const noexcept = default;
 };
 
 [[nodiscard]] inline ThreeBandFrameIdentity makeThreeBandFrameIdentity(
-    const engine::surfaceExplorer::SurfaceExplorer& explorer,
-    const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary, double planetRadiusMeters,
-    std::uint64_t landingGeneration) noexcept {
-    return ThreeBandFrameIdentity{
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief& relief,
+    double planetRadiusMeters, std::uint64_t landingGeneration) noexcept {
+    const auto& planetary = *relief.planetaryCells;
+    ThreeBandFrameIdentity identity{
         .planetSeed = planetary.planetSeed,
-        .sourceRunIdentity = planetary.sourceRunIdentity,
-        .sourceMatterRevision = planetary.sourceMatterRevision,
+        .sourceRunIdentity = relief.sourceRunIdentity != 0U ? relief.sourceRunIdentity : planetary.sourceRunIdentity,
+        .sourceMatterRevision = std::max(relief.sourceMatterRevision, planetary.sourceMatterRevision),
         .sourceCrustalSurfaceRevision = planetary.sourceCrustalSurfaceRevision,
+        .reliefBaseRevision = relief.baseRevision,
         .landingGeneration = landingGeneration,
         .chartUp = explorer.up,
         .chartEast = explorer.east,
         .planetRadiusMeters = planetRadiusMeters,
         .initialized = true,
     };
+    if (relief.liveBolideCraters &&
+        engine::surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get())) {
+        identity.liveBolideLedgerRevision = std::max<std::uint64_t>(relief.liveBolideCraters->ledgerRevision, 1U);
+        identity.liveBolideThermalBucketRevision = relief.liveBolideCraters->thermalBucketRevision;
+    }
+    if (relief.liveSeismicEdits && engine::seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get())) {
+        identity.liveSeismicLedgerRevision = std::max<std::uint64_t>(relief.liveSeismicEdits->ledgerRevision, 1U);
+        identity.liveSeismicThermalBucketRevision = relief.liveSeismicEdits->thermalBucketRevision;
+    }
+    return identity;
 }
 
 struct PlannedBandBMeshletChunk {

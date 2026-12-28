@@ -32,11 +32,13 @@ namespace derivean::engine::horizonEnvelopePyramid {
 }
 
 // Build a watertight Band C curved spherical horizon ring mesh from innerSquareHalfExtentMeters (e.g. 60 km) to
-// outerSquareHalfExtentMeters (e.g. 220+ km). When innerBoundaryElevationsMeters supplies 4 * innerEdgeSubdivisions
-// elevations ordered North, East, South, West around the perimeter, inner seam vertices pin identically to Band B.
+// outerSquareHalfExtentMeters (e.g. 220+ km). When innerBoundaryElevationsMeters or outerBoundaryElevationsMeters
+// supplies 4 * innerEdgeSubdivisions elevations ordered North, East, South, West around the perimeter, those seam
+// vertices pin identically to Band B and far static heightfield rings.
 [[nodiscard]] CurvedHorizonRingMesh buildCurvedHorizonRingMesh(
     const HorizonEnvelopePyramid& pyramid, double innerSquareHalfExtentMeters, double outerSquareHalfExtentMeters,
     std::uint32_t innerEdgeSubdivisions, std::uint32_t radialRingCount,
-    std::span<const double> innerBoundaryElevationsMeters = {});
+    std::span<const double> innerBoundaryElevationsMeters = {},
+    std::span<const double> outerBoundaryElevationsMeters = {});
 
 } // namespace derivean::engine::horizonEnvelopePyramid

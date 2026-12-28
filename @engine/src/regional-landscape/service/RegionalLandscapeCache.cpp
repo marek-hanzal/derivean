@@ -2,6 +2,7 @@
 
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
 #include "regional-landscape/fn/EvaluateMesoscaleFocusHandoff.hpp"
+#include "regional-landscape/fn/InternalSampleAuthoritativeProfile.hpp"
 #include "regional-landscape/fn/MesoscaleTileBlendSet.hpp"
 #include "regional-landscape/fn/RegionalCubeProjection.hpp"
 #include "regional-landscape/fn/RegionalTileBlendSet.hpp"
@@ -215,6 +216,20 @@ RegionalLandscapeCacheStatistics RegionalLandscapeCache::mesoscaleStatistics() c
     const Implementation* const implementationPointer = implementation_.get();
     return implementationPointer != nullptr ? implementationPointer->mesoscaleStore.statistics()
                                             : RegionalLandscapeCacheStatistics{};
+}
+
+bool RegionalLandscapeCache::sampleAuthoritativeHorizonProfile(const glm::dvec3& unitDirection,
+                                                               mesoscaleIncision::StratifiedHorizonProfile& profileOut,
+                                                               double& macroReferenceElevationMetersOut) const {
+    if (!isValid() || !implementation_->hasColumnStratigraphy) {
+        profileOut = {};
+        macroReferenceElevationMetersOut = 0.0;
+        return false;
+    }
+    return detail::evaluatePlanetAnchoredHorizonProfile(
+        *implementation_->configuration.grid, *implementation_->configuration.sourceColumns, *this,
+        implementation_->configuration.planetRadiusMeters, implementation_->configuration.planetSeed, unitDirection,
+        profileOut, macroReferenceElevationMetersOut);
 }
 
 } // namespace derivean::engine::regionalLandscape

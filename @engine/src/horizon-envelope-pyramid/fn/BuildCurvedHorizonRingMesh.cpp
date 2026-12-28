@@ -16,7 +16,8 @@ namespace derivean::engine::horizonEnvelopePyramid {
 CurvedHorizonRingMesh buildCurvedHorizonRingMesh(const HorizonEnvelopePyramid& pyramid,
                                                  double innerSquareHalfExtentMeters, double outerSquareHalfExtentMeters,
                                                  std::uint32_t innerEdgeSubdivisions, std::uint32_t radialRingCount,
-                                                 std::span<const double> innerBoundaryElevationsMeters) {
+                                                 std::span<const double> innerBoundaryElevationsMeters,
+                                                 std::span<const double> outerBoundaryElevationsMeters) {
     CurvedHorizonRingMesh ringMesh{};
     if (pyramid.levels.empty() || innerEdgeSubdivisions == 0U || radialRingCount == 0U ||
         !(innerSquareHalfExtentMeters > 0.0) || !(outerSquareHalfExtentMeters > innerSquareHalfExtentMeters)) {
@@ -28,6 +29,7 @@ CurvedHorizonRingMesh buildCurvedHorizonRingMesh(const HorizonEnvelopePyramid& p
     const std::size_t totalVertices =
         static_cast<std::size_t>(totalRings) * static_cast<std::size_t>(perimeterVertexCount);
     const bool hasPinnedInnerBoundary = innerBoundaryElevationsMeters.size() == perimeterVertexCount;
+    const bool hasPinnedOuterBoundary = outerBoundaryElevationsMeters.size() == perimeterVertexCount;
 
     ringMesh.vertexPositionsMeters.resize(totalVertices);
     ringMesh.uncurvedEnvelopeElevationsMeters.resize(totalVertices);
@@ -52,8 +54,10 @@ CurvedHorizonRingMesh buildCurvedHorizonRingMesh(const HorizonEnvelopePyramid& p
             const double uncurvedElevationMeters =
                 (ringIndex == 0U && hasPinnedInnerBoundary)
                     ? innerBoundaryElevationsMeters[perimeterIndex]
-                    : sampleRidgePreservingElevationMeters(pyramid, pointPlanform.x, pointPlanform.y,
-                                                           radialDistanceMeters);
+                    : ((ringIndex == radialRingCount && hasPinnedOuterBoundary)
+                           ? outerBoundaryElevationsMeters[perimeterIndex]
+                           : sampleRidgePreservingElevationMeters(pyramid, pointPlanform.x, pointPlanform.y,
+                                                                  radialDistanceMeters));
 
             // Project onto the curved planet via the exact chart-origin gnomonic mapping shared with
             // VolumetricTerrain.vert.slang, BreaklineMeshlet.vert.slang, and SurfaceHeightfieldVertex.slang.
@@ -88,7 +92,10 @@ CurvedHorizonRingMesh buildCurvedHorizonRingMesh(const HorizonEnvelopePyramid& p
                 const glm::dvec3 positionOne = glm::dvec3(ringMesh.vertexPositionsMeters[vertexOne]);
                 const glm::dvec3 positionTwo = glm::dvec3(ringMesh.vertexPositionsMeters[vertexTwo]);
                 glm::dvec3 faceNormal = glm::cross(positionOne - positionZero, positionTwo - positionZero);
-                if (faceNormal.y < 0.0) {
+                const glm::dvec3 centroidMeters = (positionZero + positionOne + positionTwo) / 3.0;
+                const glm::dvec3 localRadialOutward = glm::normalize(
+                    glm::dvec3{centroidMeters.x, centroidMeters.y + planetRadiusMeters, centroidMeters.z});
+                if (glm::dot(faceNormal, localRadialOutward) < 0.0) {
                     std::swap(vertexOne, vertexTwo);
                     faceNormal = -faceNormal;
                 }

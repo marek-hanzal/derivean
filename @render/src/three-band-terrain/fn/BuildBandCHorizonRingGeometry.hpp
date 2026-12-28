@@ -2,7 +2,7 @@
 
 #include "horizon-envelope-pyramid/schema/HorizonEnvelopePyramid.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
-#include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
 #include "three-band-terrain/schema/HorizonRingGpuVertex.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -19,6 +19,8 @@ struct BuiltBandCHorizonRingPayload {
     engine::horizonEnvelopePyramid::HorizonEnvelopePyramid pyramid{};
     std::vector<HorizonRingGpuVertex> vertices;
     std::vector<std::uint32_t> triangleIndices;
+    std::uint32_t ringSurfaceVertexCount = 0U;
+    std::uint32_t perimeterVertexCount = 0U;
     double maximumRingElevationMeters = 0.0;
     bool valid = false;
 };
@@ -28,10 +30,16 @@ struct BuiltBandCHorizonRingPayload {
 [[nodiscard]] glm::dvec2 snapBandCHorizonRingCenterMeters(glm::dvec2 observerChartMeters) noexcept;
 
 // Builds the Band C ridge-and-scarp-preserving HorizonEnvelopePyramid and watertight CurvedHorizonRingMesh across
-// 65.5..262.1 km with pinned inner seam elevations and precomputed directional distant-ridge shadow visibility.
+// 65.5..262.1 km with live bolide/seismic relief sampling, pinned inner/outer seams, downward sealing skirts, and
+// precomputed directional distant-ridge shadow visibility.
 [[nodiscard]] BuiltBandCHorizonRingPayload buildBandCHorizonRingGeometry(
-    const engine::surfaceExplorer::SurfaceExplorer& explorer,
-    const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary, double planetRadiusMeters,
-    glm::dvec2 centerOriginChartMeters, glm::dvec3 solarDirectionChartUnit, core::WorkQueue* workQueue = nullptr);
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief& relief,
+    double planetRadiusMeters, glm::dvec2 centerOriginChartMeters, glm::dvec3 solarDirectionChartUnit,
+    core::WorkQueue* workQueue = nullptr);
+
+// Recomputes distant-ridge directional shadow visibility across the resident Band C ring vertices and skirt bottoms in
+// sub-millisecond time when the solar direction rotates during DayTime without rebuilding the pyramid.
+void refreshBandCHorizonSolarShadows(BuiltBandCHorizonRingPayload& payload, glm::dvec3 solarDirectionChartUnit,
+                                     core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::render::world

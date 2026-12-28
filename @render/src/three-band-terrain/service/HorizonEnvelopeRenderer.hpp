@@ -30,8 +30,8 @@ class AtmosphereLookupTextures;
 class SurfaceLightingClipmap;
 class VolumetricCloudNoiseTextures;
 
-// Owns Band C (65.5..262.1 km) asynchronous HorizonEnvelopePyramid + CurvedHorizonRingMesh builds, GPU vertex/index
-// buffer management, atomic static-heightfield roof suppression inside the ring annulus, depth prepass, and aerial-
+// Owns Band C (65.5..262.1 km) asynchronous HorizonEnvelopePyramid + CurvedHorizonRingMesh builds, resident pyramid
+// retention for sub-millisecond dynamic DayTime solar shadow refreshes, transactional GPU uploads, and aerial-
 // perspective curved horizon rendering.
 class HorizonEnvelopeRenderer {
   public:
@@ -68,7 +68,7 @@ class HorizonEnvelopeRenderer {
     }
 
     [[nodiscard]] bool hasDrawableRing() const noexcept {
-        return uploadedIndexCount_ >= 3U && vertexStorageBuffer_ != nullptr && indexBuffer_ != nullptr;
+        return activeState_.indexCount >= 3U && vertexStorageBuffer_ != nullptr && indexBuffer_ != nullptr;
     }
 
     [[nodiscard]] bool hasPendingBuild() const noexcept {
@@ -76,15 +76,15 @@ class HorizonEnvelopeRenderer {
     }
 
     [[nodiscard]] glm::dvec2 activeRingCenterMeters() const noexcept {
-        return activeRingCenterMeters_;
+        return activeState_.centerOriginChartMeters;
     }
 
     [[nodiscard]] std::size_t triangleCount() const noexcept {
-        return static_cast<std::size_t>(uploadedIndexCount_ / 3U);
+        return static_cast<std::size_t>(activeState_.indexCount / 3U);
     }
 
     [[nodiscard]] double maximumRingElevationMeters() const noexcept {
-        return maximumRingElevationMeters_;
+        return activeState_.maximumRingElevationMeters;
     }
 
     [[nodiscard]] std::size_t lastUploadedGeometryBytes() const noexcept {
@@ -95,10 +95,27 @@ class HorizonEnvelopeRenderer {
         return static_cast<std::size_t>(vertexCapacityBytes_) + static_cast<std::size_t>(indexCapacityBytes_);
     }
 
+    [[nodiscard]] std::uint64_t completedPyramidBuildCount() const noexcept {
+        return completedPyramidBuildCount_;
+    }
+
+    [[nodiscard]] std::uint64_t solarShadowRefreshCount() const noexcept {
+        return solarShadowRefreshCount_;
+    }
+
   private:
+    struct HorizonRingSubmissionState {
+        ThreeBandFrameIdentity identity{};
+        glm::dvec2 centerOriginChartMeters{0.0, 0.0};
+        glm::dvec3 solarDirectionChartUnit{0.0, 1.0, 0.0};
+        double maximumRingElevationMeters = 0.0;
+        std::uint32_t indexCount = 0U;
+    };
+
     struct AsyncHorizonBuildJob {
         ThreeBandFrameIdentity identity{};
         glm::dvec2 centerOriginChartMeters{0.0, 0.0};
+        glm::dvec3 solarDirectionChartUnit{0.0, 1.0, 0.0};
         BuiltBandCHorizonRingPayload payload{};
         std::atomic<bool> completed{false};
         std::jthread workerThread{};
@@ -106,8 +123,9 @@ class HorizonEnvelopeRenderer {
 
     void cancelPendingAsyncBuild() noexcept;
     void refreshCoveredStaticChunkKeys(std::span<const glm::vec4> candidateStaticChunks);
-    [[nodiscard]] bool uploadReadyPayload(SDL_GPUCommandBuffer* commandBuffer,
-                                          const BuiltBandCHorizonRingPayload& payload);
+    [[nodiscard]] bool uploadResidentPayload(SDL_GPUCommandBuffer* commandBuffer,
+                                             const ThreeBandFrameIdentity& identity, glm::dvec3 solarDirectionChartUnit,
+                                             bool vertexBufferOnly);
 
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUGraphicsPipeline* hdrOpaquePipeline_ = nullptr;
@@ -117,10 +135,15 @@ class HorizonEnvelopeRenderer {
     SDL_GPUBuffer* indexBuffer_ = nullptr;
     std::uint32_t vertexCapacityBytes_ = 0U;
     std::uint32_t indexCapacityBytes_ = 0U;
-    std::uint32_t uploadedIndexCount_ = 0U;
-    ThreeBandFrameIdentity uploadedIdentity_{};
-    glm::dvec2 activeRingCenterMeters_{0.0, 0.0};
-    double maximumRingElevationMeters_ = 0.0;
+    HorizonRingSubmissionState committedState_{};
+    HorizonRingSubmissionState activeState_{};
+    BuiltBandCHorizonRingPayload residentPayload_{};
+    ThreeBandFrameIdentity residentPayloadIdentity_{};
+    glm::dvec3 residentSolarDirectionChartUnit_{0.0, 1.0, 0.0};
+    bool hasPendingUpload_ = false;
+    bool pendingBufferMutation_ = false;
+    std::uint64_t completedPyramidBuildCount_ = 0U;
+    std::uint64_t solarShadowRefreshCount_ = 0U;
     std::size_t lastUploadedGeometryBytes_ = 0U;
     std::unique_ptr<AsyncHorizonBuildJob> pendingAsyncBuild_;
     CoveredThreeBandStaticChunkSet coveredStaticChunkKeys_;

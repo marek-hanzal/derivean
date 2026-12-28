@@ -50,7 +50,7 @@ inline void evictStaleBandBTileCacheEntries(BandBMeshletTileCacheMap& tileCache)
 
 inline void buildMissingBandBTileCacheEntries(std::span<const BandBMeshletTileKey> missingKeys,
                                               const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                              const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary,
+                                              const engine::surfaceExplorer::SurfaceRelief& relief,
                                               double planetRadiusMeters, core::WorkQueue* workQueue,
                                               bool allowProgressiveStreaming, bool initialWarmupCompleted,
                                               std::uint64_t frameCounter, BandBMeshletTileCacheMap& tileCache,
@@ -63,7 +63,7 @@ inline void buildMissingBandBTileCacheEntries(std::span<const BandBMeshletTileKe
     remainingUnbuiltTileCountOut = missingKeys.size() - buildCount;
     std::vector<CompiledBandBMeshletTile> builtTiles(buildCount);
     const auto buildOne = [&](std::size_t index) {
-        builtTiles[index] = buildBandBMeshletTile(missingKeys[index], explorer, planetary, planetRadiusMeters);
+        builtTiles[index] = buildBandBMeshletTile(missingKeys[index], explorer, relief, planetRadiusMeters);
     };
     if (workQueue != nullptr && buildCount > 1U) {
         workQueue->runBatch(buildCount, buildOne);

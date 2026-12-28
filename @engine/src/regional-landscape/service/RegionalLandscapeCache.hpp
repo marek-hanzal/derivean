@@ -1,5 +1,6 @@
 #pragma once
 
+#include "mesoscale-incision/schema/StratifiedHorizonProfile.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "regional-landscape/schema/MesoscaleStratifiedSample.hpp"
 #include "regional-landscape/schema/RegionalLandscapeQueryContext.hpp"
@@ -56,6 +57,12 @@ class RegionalLandscapeCache {
 
     [[nodiscard]] std::shared_ptr<const stratigraphicSubgrid::ParentColumnNormalizationScaleTable>
     acquireColumnNormalizationScaleTable(std::uint32_t parentColumnIndex) const;
+
+    // Evaluates the planet-anchored #572/#573 stratigraphic horizon stack at unitDirection without triggering a
+    // mesoscale tile solve (used by Band B shell compilation to match Band A horizon elevations across tile seams).
+    [[nodiscard]] bool sampleAuthoritativeHorizonProfile(const glm::dvec3& unitDirection,
+                                                         mesoscaleIncision::StratifiedHorizonProfile& profileOut,
+                                                         double& macroReferenceElevationMetersOut) const;
 
     [[nodiscard]] RegionalLandscapeCacheStatistics statistics() const noexcept;
     [[nodiscard]] RegionalLandscapeCacheStatistics mesoscaleStatistics() const noexcept;

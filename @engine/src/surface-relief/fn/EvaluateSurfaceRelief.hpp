@@ -70,7 +70,8 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
     double* continuousElevationOut = nullptr,
     const regionalCrustCascade::RegionalCascadeSamplingOptions* cascadeOptions = nullptr,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters = nullptr,
-    bool elevationOnly = false, const SingleDelaunayTriangleRegion* singleTriangleRegion = nullptr) noexcept;
+    bool elevationOnly = false, const SingleDelaunayTriangleRegion* singleTriangleRegion = nullptr,
+    double filterWidthMeters = 0.25) noexcept;
 
 [[nodiscard]] DualStageSurfaceMaterialSample sampleSurfaceReliefDualStageWithHint(
     const SurfaceRelief& relief, glm::dvec3 surfaceDirection, std::uint32_t& hintTriangleIndex,

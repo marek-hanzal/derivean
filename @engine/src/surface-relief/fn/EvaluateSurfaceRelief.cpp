@@ -8,7 +8,7 @@ SurfaceMaterialSample sampleSurfaceReliefWithHint(
     const SurfaceRelief& relief, glm::dvec3 surfaceDirection, std::uint32_t& hintTriangleIndex,
     double* continuousElevationOut, const regionalCrustCascade::RegionalCascadeSamplingOptions* cascadeOptions,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters, bool elevationOnly,
-    const SingleDelaunayTriangleRegion* singleTriangleRegion) noexcept {
+    const SingleDelaunayTriangleRegion* singleTriangleRegion, double filterWidthMeters) noexcept {
     double elevationMeters = surfaceVoxelColumnElevationMeters(relief.reference);
     SurfaceMaterialSample sample{
         .column = relief.reference,
@@ -19,7 +19,7 @@ SurfaceMaterialSample sampleSurfaceReliefWithHint(
     if (relief.planetaryCells && hasValidPlanetarySurfaceRelief(*relief.planetaryCells)) {
         sample = samplePlanetarySurfaceWithHint(*relief.planetaryCells, surfaceDirection, hintTriangleIndex,
                                                 &elevationMeters, cascadeOptions, regionalImpactCraters, elevationOnly,
-                                                singleTriangleRegion);
+                                                singleTriangleRegion, filterWidthMeters);
     }
     const bool usePhotometricAreaAverage = cascadeOptions != nullptr && cascadeOptions->allowNonBlockingVisualFallback;
     compositeSurfaceReliefOverlays(relief, surfaceDirection, usePhotometricAreaAverage, true, sample, elevationMeters);

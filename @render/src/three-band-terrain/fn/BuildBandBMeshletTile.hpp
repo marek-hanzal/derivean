@@ -4,7 +4,7 @@
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-chunk-cache/schema/SurfaceChunkBoundsKey.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
-#include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
 #include "three-band-terrain/schema/BreaklineMeshletGpuVertex.hpp"
 
 #include <cstdint>
@@ -44,9 +44,10 @@ struct CompiledBandBMeshletTile {
 };
 
 // Compiles one Band B static surface chunk into a watertight Garland & Heckbert QEM breakline-aligned adaptive meshlet
-// with packed 32-byte GPU vertices, 4-byte-padded 16-bit indices, and an authoritative CompiledStratigraphicShellBlock.
-[[nodiscard]] CompiledBandBMeshletTile buildBandBMeshletTile(
-    const BandBMeshletTileKey& tileKey, const engine::surfaceExplorer::SurfaceExplorer& explorer,
-    const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary, double planetRadiusMeters);
+// sampling live SurfaceRelief overlays, outward perimeter sealing skirts, and planet-anchored stratigraphy.
+[[nodiscard]] CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKey,
+                                                             const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                                             const engine::surfaceExplorer::SurfaceRelief& relief,
+                                                             double planetRadiusMeters);
 
 } // namespace derivean::render::world

@@ -27,8 +27,9 @@ inline constexpr std::uint32_t bandBMaximumShellBlocks = 1'024U;
 inline constexpr std::uint32_t bandBInvalidShellBlockIndex = 0xFFFFFFFFU;
 
 inline constexpr std::uint32_t bandCPyramidBaseGridSize = 128U;
-inline constexpr std::uint32_t bandCInnerEdgeSubdivisions = 64U;
+inline constexpr std::uint32_t bandCInnerEdgeSubdivisions = 128U;
 inline constexpr std::uint32_t bandCRadialRingCount = 24U;
 inline constexpr double bandCMaximumRingReanchorDriftMeters = 32'768.0;
+inline constexpr double bandCSolarRefreshCosineThreshold = 0.9994;
 
 } // namespace derivean::render::world

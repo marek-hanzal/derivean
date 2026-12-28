@@ -1,7 +1,6 @@
 #include "three-band-terrain/fn/BuildBandBMeshletTile.hpp"
 
 #include "breakline-meshlets/fn/CompileBreaklineMeshlet.hpp"
-#include "horizon-envelope-pyramid/fn/EvaluateSphericalCurvature.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
@@ -15,7 +14,6 @@
 #include "three-band-terrain/fn/SynthesizeTileStratigraphicShellBlock.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -37,12 +35,14 @@ using namespace engine::surfaceExplorer;
 } // namespace
 
 CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKey, const SurfaceExplorer& explorer,
-                                               const PlanetarySurfaceRelief& planetary, double planetRadiusMeters) {
+                                               const SurfaceRelief& relief, double planetRadiusMeters) {
     CompiledBandBMeshletTile result{.key = tileKey};
-    if (!planetary.grid || !(planetRadiusMeters > 0.0) || tileKey.boundsKey.edgeMeters <= 0) {
+    if (!relief.planetaryCells || !relief.planetaryCells->grid || !(planetRadiusMeters > 0.0) ||
+        tileKey.boundsKey.edgeMeters <= 0) {
         return result;
     }
 
+    const PlanetarySurfaceRelief& planetary = *relief.planetaryCells;
     constexpr std::uint32_t gridSide = bandBGridPointsPerSide;
     constexpr std::size_t nodeCount = static_cast<std::size_t>(gridSide) * static_cast<std::size_t>(gridSide);
     const double originEastMeters = static_cast<double>(tileKey.boundsKey.westMeters);
@@ -78,9 +78,9 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
             const glm::dvec3 surfaceDirectionUnit = glm::normalize(surfaceDirectionToWorld(
                 explorer, {eastMeters / planetRadiusMeters, 1.0, southMeters / planetRadiusMeters}));
             double continuousElevationMeters = 0.0;
-            const SurfaceMaterialSample sample = samplePlanetarySurfaceWithHint(
-                planetary, surfaceDirectionUnit, triangleHint, &continuousElevationMeters, nullptr, nullptr, false,
-                nullptr, nodeSpacingMeters);
+            const SurfaceMaterialSample sample =
+                sampleSurfaceReliefWithHint(relief, surfaceDirectionUnit, triangleHint, &continuousElevationMeters,
+                                            nullptr, nullptr, false, nullptr, nodeSpacingMeters);
             const auto& ocean = sample.oceanSurfaceDecomposition;
             if (ocean.seaIceConcentrationFraction > 0.05f || ocean.seaIceThicknessMeters > 0.01f) {
                 hasConsolidatedSeaIce = true;
@@ -105,16 +105,7 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
                     ? std::pow(10.0, static_cast<double>(sample.landformEvaluation.regionalDrainageAreaLog))
                     : 0.0;
 
-            const auto& process = planetary.processFields;
             const std::uint32_t columnIndex = sample.nearestColumnIndex;
-            const float coarseThickness =
-                readProcessChannel(process.cellCoarseSiliciclasticThicknessMeters, columnIndex);
-            const float fineThickness = readProcessChannel(process.cellFineSiliciclasticThicknessMeters, columnIndex);
-            const float carbonateThickness =
-                readProcessChannel(process.cellCarbonateThicknessMeters, columnIndex) +
-                readProcessChannel(process.cellBiogenicCarbonateThicknessMeters, columnIndex);
-            const float totalStratifiedThickness = coarseThickness + fineThickness + carbonateThickness;
-            const float inverseTotal = totalStratifiedThickness > 1.0e-3f ? (1.0f / totalStratifiedThickness) : 0.0f;
             const float overburdenCover =
                 std::clamp(sample.layerStack.soilCoverFraction + sample.layerStack.vegetationCoverFraction +
                                sample.layerStack.snowBlanketFraction + sample.layerStack.glacialBlueIceFraction,
@@ -130,16 +121,10 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
                                                 sample.landformEvaluation.exposedBedrockBoost),
                 .overburdenCoverFraction = overburdenCover,
                 .snowIceCoverFraction = sample.opticalProperties.snowIceCover,
-                .bedrockCompetenceFraction = mesoscale.applied ? mesoscale.exposedHorizonCompetenceFraction
-                                                               : sample.landformEvaluation.sedimentaryBedResistance,
                 .brittleDamageFraction = mesoscale.applied
                                              ? mesoscale.exposedHorizonBrittleDamageFraction
                                              : readProcessChannel(planetary.cellPlasticDamages, columnIndex),
                 .seepageWetnessFraction = mesoscale.applied ? mesoscale.seepageFaceWetnessWeight : 0.0f,
-                .stratifiedSequenceThicknessMeters = totalStratifiedThickness,
-                .coarseClasticFraction = coarseThickness * inverseTotal,
-                .fineClasticFraction = fineThickness * inverseTotal,
-                .carbonateFraction = carbonateThickness * inverseTotal,
                 .authoritativeMoltenPlate = sample.hasNearbyMoltenFluid && sample.liquidMassFraction > 0.05f,
             };
         }
@@ -155,9 +140,9 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
 
     detail::evaluateBandBGridSlopesAndBedrockExposure(tileInput.surfaceElevationMeters, sampledNodes, gridSide,
                                                       nodeSpacingMeters, maximumTileSlopeMagnitude);
-
     tileInput.stratigraphicShellBlock = detail::synthesizeTileStratigraphicShellBlock(
-        originEastMeters, originSouthMeters, minimumElevationMeters, maximumElevationMeters, maximumTileSlopeMagnitude,
+        explorer, planetary, planetRadiusMeters, originEastMeters + 0.5 * edgeMeters,
+        originSouthMeters + 0.5 * edgeMeters, minimumElevationMeters, maximumElevationMeters, maximumTileSlopeMagnitude,
         sampledNodes, result.hasActiveShellBlock);
 
     BreaklineMeshletCompileOptions compileOptions{};
@@ -172,13 +157,15 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
 
     const BreaklineAlignedMeshlet compiledMeshlet = compileBreaklineAlignedMeshlet(tileInput, compileOptions);
     if (compiledMeshlet.vertices.empty() || compiledMeshlet.triangleIndices.size() < 3U ||
-        compiledMeshlet.vertices.size() > 65'535U) {
+        compiledMeshlet.vertices.size() > 60'000U) {
         result.valid = true;
         result.eligibleForBandB = false;
         return result;
     }
 
-    result.vertices.reserve(compiledMeshlet.vertices.size());
+    result.vertices.reserve(compiledMeshlet.vertices.size() + 64U);
+    std::vector<std::uint8_t> boundaryEdgeMasks;
+    boundaryEdgeMasks.reserve(compiledMeshlet.vertices.size());
     for (const BreaklineMeshletVertex& sourceVertex : compiledMeshlet.vertices) {
         const BandBSampledNodeRecord attributes = detail::interpolateBandBNodeAttributes(
             sampledNodes, gridSide, originEastMeters, originSouthMeters, nodeSpacingMeters,
@@ -202,17 +189,17 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
                                                  sourceVertex.positionMeters.z, steepShellWeight},
             .octahedralNormalAndThermalAlbedo = {encodedNormal.x, encodedNormal.y, packedTemperature, packedAlbedo},
         });
+        boundaryEdgeMasks.push_back(sourceVertex.boundaryEdgeMask);
     }
 
     const std::size_t rawIndexCount = compiledMeshlet.triangleIndices.size();
-    result.paddedIndices.reserve((rawIndexCount + 1U) & ~std::size_t{1U});
+    result.paddedIndices.reserve(rawIndexCount + 384U);
     for (const std::uint32_t sourceIndex : compiledMeshlet.triangleIndices) {
         result.paddedIndices.push_back(static_cast<std::uint16_t>(sourceIndex));
     }
-    if ((result.paddedIndices.size() & 1U) != 0U) {
-        result.paddedIndices.push_back(0U);
-    }
     result.triangleIndexCount = static_cast<std::uint32_t>(rawIndexCount);
+    detail::appendBandBPerimeterSkirts(result.vertices, result.paddedIndices, result.triangleIndexCount,
+                                       boundaryEdgeMasks, edgeMeters);
     result.stratigraphicShellBlock = compiledMeshlet.stratigraphicShellBlock;
     detail::expandBandBTileCurvedBounds(originEastMeters, originEastMeters + edgeMeters, originSouthMeters,
                                         originSouthMeters + edgeMeters, minimumElevationMeters - 4.0,

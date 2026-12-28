@@ -75,22 +75,25 @@ void BreaklineMeshletRenderer::release() noexcept {
     remainingUnbuiltTileCount_ = activeTriangleCount_ = activeShellBlockCount_ = lastUploadedGeometryBytes_ = 0U;
 }
 
-void BreaklineMeshletRenderer::synchronizeFrameIdentity(
-    const engine::surfaceExplorer::SurfaceExplorer& explorer,
-    const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary, double planetRadiusMeters,
-    std::uint64_t landingGeneration) {
+void BreaklineMeshletRenderer::synchronizeFrameIdentity(const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                                        const engine::surfaceExplorer::SurfaceRelief& relief,
+                                                        double planetRadiusMeters, std::uint64_t landingGeneration) {
     const ThreeBandFrameIdentity nextIdentity =
-        makeThreeBandFrameIdentity(explorer, planetary, planetRadiusMeters, landingGeneration);
+        makeThreeBandFrameIdentity(explorer, relief, planetRadiusMeters, landingGeneration);
     if (activeFrameIdentity_.initialized && nextIdentity == activeFrameIdentity_) {
         return;
     }
+    const bool onlyLiveOverlayChanged =
+        activeFrameIdentity_.initialized && activeFrameIdentity_.matchesBasePlanetaryIdentity(nextIdentity);
     tileCache_.clear();
+    if (!onlyLiveOverlayChanged) {
+        initialWarmupCompleted_ = false;
+    }
     lastUploadedKeySequence_.clear();
     pendingUploadedKeySequence_.clear();
     activeDrawBatches_.clear();
     coveredStaticChunkKeys_.clear();
     activeFrameIdentity_ = nextIdentity;
-    initialWarmupCompleted_ = false;
 }
 
 bool BreaklineMeshletRenderer::prepareAndUploadFrame(SDL_GPUCommandBuffer* commandBuffer,
@@ -112,9 +115,8 @@ bool BreaklineMeshletRenderer::prepareAndUploadFrame(SDL_GPUCommandBuffer* comma
         return true;
     }
 
-    const auto& planetary = *relief->planetaryCells;
     ++frameCounter_;
-    synchronizeFrameIdentity(explorer, planetary, planetRadiusMeters, landingGeneration);
+    synchronizeFrameIdentity(explorer, *relief, planetRadiusMeters, landingGeneration);
     planVisibleBandBMeshletChunks(candidateStaticChunks, staticFallbackAncestors, excludedLowerBandKeys,
                                   excludedUpperBandKeys, explorer.chartMeters, horizonRingCenterMeters,
                                   horizonRingActive, plannedChunks_);
@@ -128,7 +130,7 @@ bool BreaklineMeshletRenderer::prepareAndUploadFrame(SDL_GPUCommandBuffer* comma
         }
     }
     if (!missingKeys.empty()) {
-        detail::buildMissingBandBTileCacheEntries(missingKeys, explorer, planetary, planetRadiusMeters, workQueue,
+        detail::buildMissingBandBTileCacheEntries(missingKeys, explorer, *relief, planetRadiusMeters, workQueue,
                                                   allowProgressiveStreaming, initialWarmupCompleted_, frameCounter_,
                                                   tileCache_, remainingUnbuiltTileCount_);
     } else {

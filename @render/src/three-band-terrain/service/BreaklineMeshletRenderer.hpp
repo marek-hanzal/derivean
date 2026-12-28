@@ -111,8 +111,8 @@ class BreaklineMeshletRenderer {
 
   private:
     void synchronizeFrameIdentity(const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                  const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary,
-                                  double planetRadiusMeters, std::uint64_t landingGeneration);
+                                  const engine::surfaceExplorer::SurfaceRelief& relief, double planetRadiusMeters,
+                                  std::uint64_t landingGeneration);
 
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUGraphicsPipeline* hdrOpaquePipeline_ = nullptr;
