@@ -103,7 +103,27 @@ namespace detail::regionalLandscapeTests {
            first.hasLakeSurface == second.hasLakeSurface &&
            bitsEqualFloat(first.glacialTroughWeight, second.glacialTroughWeight) &&
            bitsEqualFloat(first.volcanicConeWeight, second.volcanicConeWeight) &&
-           bitsEqualFloat(first.volcanicCalderaWeight, second.volcanicCalderaWeight);
+           bitsEqualFloat(first.volcanicCalderaWeight, second.volcanicCalderaWeight) &&
+           first.mesoscaleStratified.exposedStratigraphicHorizonIndex ==
+               second.mesoscaleStratified.exposedStratigraphicHorizonIndex &&
+           bitsEqualFloat(first.mesoscaleStratified.exposedHorizonPorosityFraction,
+                          second.mesoscaleStratified.exposedHorizonPorosityFraction) &&
+           bitsEqualFloat(first.mesoscaleStratified.exposedHorizonCementationFraction,
+                          second.mesoscaleStratified.exposedHorizonCementationFraction) &&
+           bitsEqualFloat(first.mesoscaleStratified.exposedHorizonBrittleDamageFraction,
+                          second.mesoscaleStratified.exposedHorizonBrittleDamageFraction) &&
+           bitsEqualDouble(first.mesoscaleStratified.subsurfaceFluidTableHeadMeters,
+                           second.mesoscaleStratified.subsurfaceFluidTableHeadMeters) &&
+           bitsEqualFloat(first.mesoscaleStratified.subsurfaceSaturatedThicknessMeters,
+                          second.mesoscaleStratified.subsurfaceSaturatedThicknessMeters) &&
+           bitsEqualFloat(first.mesoscaleStratified.seepageFaceDischargeCubicMetersPerSecond,
+                          second.mesoscaleStratified.seepageFaceDischargeCubicMetersPerSecond) &&
+           bitsEqualFloat(first.mesoscaleStratified.seepageFaceWetnessWeight,
+                          second.mesoscaleStratified.seepageFaceWetnessWeight) &&
+           bitsEqualFloat(first.mesoscaleStratified.breaklineSharpnessWeight,
+                          second.mesoscaleStratified.breaklineSharpnessWeight) &&
+           first.mesoscaleStratified.hasActiveOutcropSeepage == second.mesoscaleStratified.hasActiveOutcropSeepage &&
+           first.mesoscaleStratified.applied == second.mesoscaleStratified.applied;
 }
 
 struct SyntheticRegionalPlanetFixture {

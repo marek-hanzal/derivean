@@ -1,5 +1,6 @@
-// Cohesive regional-tile bicubic Catmull-Rom elevation/gradient sampling, bilinear process-weight interpolation,
-// horizontal basin water-level resolution, and 12-tile partition-of-unity blending (276 lines).
+// Cohesive regional-tile bicubic Catmull-Rom elevation/gradient sampling, shared bilinear stencil resolution,
+// bilinear process-weight interpolation, horizontal basin water-level resolution, and 12-tile partition-of-unity
+// blending (301 lines).
 #pragma once
 
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
@@ -51,6 +52,38 @@ struct SingleTileInterpolatedSample {
 
 namespace detail {
 
+struct TileCellBilinearStencil {
+    std::uint32_t baseColumn = 0U;
+    std::uint32_t baseRow = 0U;
+    double fractionU = 0.0;
+    double fractionV = 0.0;
+    double weightZeroZero = 1.0;
+    double weightOneZero = 0.0;
+    double weightZeroOne = 0.0;
+    double weightOneOne = 0.0;
+};
+
+[[nodiscard]] inline TileCellBilinearStencil resolveTileCellBilinearStencil(std::uint32_t gridSide, double localGridU,
+                                                                            double localGridV) noexcept {
+    const double maximumCoordinate = static_cast<double>(gridSide - 2U) - 1.0e-7;
+    const double clampedU = std::clamp(localGridU, 1.0, maximumCoordinate);
+    const double clampedV = std::clamp(localGridV, 1.0, maximumCoordinate);
+    const auto baseColumn = static_cast<std::uint32_t>(std::floor(clampedU));
+    const auto baseRow = static_cast<std::uint32_t>(std::floor(clampedV));
+    const double fractionU = clampedU - static_cast<double>(baseColumn);
+    const double fractionV = clampedV - static_cast<double>(baseRow);
+    return TileCellBilinearStencil{
+        .baseColumn = baseColumn,
+        .baseRow = baseRow,
+        .fractionU = fractionU,
+        .fractionV = fractionV,
+        .weightZeroZero = (1.0 - fractionU) * (1.0 - fractionV),
+        .weightOneZero = fractionU * (1.0 - fractionV),
+        .weightZeroOne = (1.0 - fractionU) * fractionV,
+        .weightOneOne = fractionU * fractionV,
+    };
+}
+
 inline void evaluateCatmullRomWeightsAndDerivatives(double fraction, std::array<double, 4U>& weightsOut,
                                                     std::array<double, 4U>& derivativesOut) noexcept {
     const double squared = fraction * fraction;
@@ -76,32 +109,27 @@ inline void evaluateCatmullRomWeightsAndDerivatives(double fraction, std::array<
         return sample;
     }
     const std::uint32_t gridSide = tileData.gridSide;
-    const double maximumCoordinate = static_cast<double>(gridSide - 2U) - 1.0e-7;
-    const double clampedU = std::clamp(blendWeight.localGridU, 1.0, maximumCoordinate);
-    const double clampedV = std::clamp(blendWeight.localGridV, 1.0, maximumCoordinate);
-    const auto baseColumn = static_cast<std::uint32_t>(std::floor(clampedU));
-    const auto baseRow = static_cast<std::uint32_t>(std::floor(clampedV));
-    const double fractionU = clampedU - static_cast<double>(baseColumn);
-    const double fractionV = clampedV - static_cast<double>(baseRow);
+    const detail::TileCellBilinearStencil stencil =
+        detail::resolveTileCellBilinearStencil(gridSide, blendWeight.localGridU, blendWeight.localGridV);
 
     std::array<double, 4U> weightsU{};
     std::array<double, 4U> derivativesU{};
     std::array<double, 4U> weightsV{};
     std::array<double, 4U> derivativesV{};
-    detail::evaluateCatmullRomWeightsAndDerivatives(fractionU, weightsU, derivativesU);
-    detail::evaluateCatmullRomWeightsAndDerivatives(fractionV, weightsV, derivativesV);
+    detail::evaluateCatmullRomWeightsAndDerivatives(stencil.fractionU, weightsU, derivativesU);
+    detail::evaluateCatmullRomWeightsAndDerivatives(stencil.fractionV, weightsV, derivativesV);
 
     double bicubicValue = 0.0;
     double derivativeWithGridU = 0.0;
     double derivativeWithGridV = 0.0;
     const auto& nodes = tileData.nodes;
     for (std::uint32_t offsetV = 0U; offsetV < 4U; ++offsetV) {
-        const std::size_t rowBase = static_cast<std::size_t>(baseRow + offsetV - 1U) * gridSide;
+        const std::size_t rowBase = static_cast<std::size_t>(stencil.baseRow + offsetV - 1U) * gridSide;
         double rowValue = 0.0;
         double rowDerivativeU = 0.0;
         for (std::uint32_t offsetU = 0U; offsetU < 4U; ++offsetU) {
             const double nodeElevation = static_cast<double>(
-                nodes[rowBase + static_cast<std::size_t>(baseColumn + offsetU - 1U)].elevationDeltaMeters);
+                nodes[rowBase + static_cast<std::size_t>(stencil.baseColumn + offsetU - 1U)].elevationDeltaMeters);
             rowValue += weightsU[offsetU] * nodeElevation;
             rowDerivativeU += derivativesU[offsetU] * nodeElevation;
         }
@@ -113,28 +141,24 @@ inline void evaluateCatmullRomWeightsAndDerivatives(double fraction, std::array<
     sample.gradientEastNorth = derivativeWithGridU * blendWeight.localGridUGradientEastNorth +
                                derivativeWithGridV * blendWeight.localGridVGradientEastNorth;
 
-    const std::size_t rowZero = static_cast<std::size_t>(baseRow) * gridSide;
-    const std::size_t rowOne = static_cast<std::size_t>(baseRow + 1U) * gridSide;
-    const RegionalLandscapeNode& cornerZeroZero = nodes[rowZero + baseColumn];
-    const RegionalLandscapeNode& cornerOneZero = nodes[rowZero + baseColumn + 1U];
-    const RegionalLandscapeNode& cornerZeroOne = nodes[rowOne + baseColumn];
-    const RegionalLandscapeNode& cornerOneOne = nodes[rowOne + baseColumn + 1U];
+    const std::size_t rowZero = static_cast<std::size_t>(stencil.baseRow) * gridSide;
+    const std::size_t rowOne = static_cast<std::size_t>(stencil.baseRow + 1U) * gridSide;
+    const RegionalLandscapeNode& cornerZeroZero = nodes[rowZero + stencil.baseColumn];
+    const RegionalLandscapeNode& cornerOneZero = nodes[rowZero + stencil.baseColumn + 1U];
+    const RegionalLandscapeNode& cornerZeroOne = nodes[rowOne + stencil.baseColumn];
+    const RegionalLandscapeNode& cornerOneOne = nodes[rowOne + stencil.baseColumn + 1U];
 
-    const double weightZeroZero = (1.0 - fractionU) * (1.0 - fractionV);
-    const double weightOneZero = fractionU * (1.0 - fractionV);
-    const double weightZeroOne = (1.0 - fractionU) * fractionV;
-    const double weightOneOne = fractionU * fractionV;
     const auto bilinearFloat = [&](auto memberPointer) noexcept -> double {
-        return weightZeroZero * static_cast<double>(cornerZeroZero.*memberPointer) +
-               weightOneZero * static_cast<double>(cornerOneZero.*memberPointer) +
-               weightZeroOne * static_cast<double>(cornerZeroOne.*memberPointer) +
-               weightOneOne * static_cast<double>(cornerOneOne.*memberPointer);
+        return stencil.weightZeroZero * static_cast<double>(cornerZeroZero.*memberPointer) +
+               stencil.weightOneZero * static_cast<double>(cornerOneZero.*memberPointer) +
+               stencil.weightZeroOne * static_cast<double>(cornerZeroOne.*memberPointer) +
+               stencil.weightOneOne * static_cast<double>(cornerOneOne.*memberPointer);
     };
     const auto bilinearPacked = [&](auto memberPointer) noexcept -> double {
-        return weightZeroZero * static_cast<double>(unpackRegionalUnitWeight(cornerZeroZero.*memberPointer)) +
-               weightOneZero * static_cast<double>(unpackRegionalUnitWeight(cornerOneZero.*memberPointer)) +
-               weightZeroOne * static_cast<double>(unpackRegionalUnitWeight(cornerZeroOne.*memberPointer)) +
-               weightOneOne * static_cast<double>(unpackRegionalUnitWeight(cornerOneOne.*memberPointer));
+        return stencil.weightZeroZero * static_cast<double>(unpackRegionalUnitWeight(cornerZeroZero.*memberPointer)) +
+               stencil.weightOneZero * static_cast<double>(unpackRegionalUnitWeight(cornerOneZero.*memberPointer)) +
+               stencil.weightZeroOne * static_cast<double>(unpackRegionalUnitWeight(cornerZeroOne.*memberPointer)) +
+               stencil.weightOneOne * static_cast<double>(unpackRegionalUnitWeight(cornerOneOne.*memberPointer));
     };
 
     sample.constructiveVolcanicDeltaMeters = bilinearFloat(&RegionalLandscapeNode::constructiveVolcanicDeltaMeters);
@@ -146,7 +170,8 @@ inline void evaluateCatmullRomWeightsAndDerivatives(double fraction, std::array<
     sample.lakeWaterDepthMeters = bilinearFloat(&RegionalLandscapeNode::lakeWaterDepthMeters);
     const std::array<const RegionalLandscapeNode*, 4U> corners{&cornerZeroZero, &cornerOneZero, &cornerZeroOne,
                                                                &cornerOneOne};
-    const std::array<double, 4U> cornerWeights{weightZeroZero, weightOneZero, weightZeroOne, weightOneOne};
+    const std::array<double, 4U> cornerWeights{stencil.weightZeroZero, stencil.weightOneZero, stencil.weightZeroOne,
+                                               stencil.weightOneOne};
     double lakeWetWeightSum = 0.0;
     double lakeSurfaceElevationSum = 0.0;
     for (std::size_t cornerIndex = 0U; cornerIndex < 4U; ++cornerIndex) {

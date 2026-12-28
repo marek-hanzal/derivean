@@ -45,9 +45,9 @@ struct ActiveCubeFaceBlend {
 
 // Evaluates a C^2 exact partition-of-unity tile blend set (weights sum to 1, gradients sum to 0) across tile seams,
 // tile corners, cube-face edges, and cube corners with exact spherical East-North analytical Jacobians.
-[[nodiscard]] inline RegionalTileBlendSet evaluateRegionalTileBlendSet(const glm::dvec3& unitDirection,
-                                                                       double planetRadiusMeters,
-                                                                       std::uint32_t tilesPerCubeFace) noexcept {
+[[nodiscard]] inline RegionalTileBlendSet evaluateParameterizedCubeTileBlendSet(
+    const glm::dvec3& unitDirection, double planetRadiusMeters, std::uint32_t tilesPerCubeFace,
+    std::uint32_t tileCoreCells, std::uint32_t tileApronCells, double seamBlendHalfFraction) noexcept {
     RegionalTileBlendSet blendSet{};
     const double directionLength = glm::length(unitDirection);
     if (!std::isfinite(directionLength) || !(directionLength > 1.0e-12) || tilesPerCubeFace == 0U) {
@@ -59,7 +59,7 @@ struct ActiveCubeFaceBlend {
     surfaceExplorer::detail::computeSphericalEastNorthAxes(normalizedDirection, eastUnit, northUnit);
 
     const double inverseRadiusMeters = 1.0 / std::max(planetRadiusMeters, minimumRegionalPlanetRadiusMeters);
-    const double faceBlendHalfSpan = (2.0 / static_cast<double>(tilesPerCubeFace)) * regionalTileSeamBlendHalfFraction;
+    const double faceBlendHalfSpan = (2.0 / static_cast<double>(tilesPerCubeFace)) * seamBlendHalfFraction;
     constexpr double fourOverPi = 4.0 / std::numbers::pi;
     const double jacobianScale = fourOverPi * inverseRadiusMeters;
 
@@ -121,8 +121,8 @@ struct ActiveCubeFaceBlend {
     }
 
     const double halfTilesPerFace = 0.5 * static_cast<double>(tilesPerCubeFace);
-    const double coreCellsDouble = static_cast<double>(regionalTileCoreCells);
-    const double apronCellsDouble = static_cast<double>(regionalTileApronCells);
+    const double coreCellsDouble = static_cast<double>(tileCoreCells);
+    const double apronCellsDouble = static_cast<double>(tileApronCells);
     const double inverseFaceWeightSum = 1.0 / faceWeightSum;
 
     for (std::uint32_t faceSlot = 0U; faceSlot < activeFaceCount; ++faceSlot) {
@@ -139,9 +139,9 @@ struct ActiveCubeFaceBlend {
         const glm::dvec2 tileVGradient = halfTilesPerFace * face.faceVGradientEastNorth;
 
         const detail::AxisTileBlendWeights weightsU =
-            detail::evaluateAxisTileWeights(continuousTileU, tilesPerCubeFace, regionalTileSeamBlendHalfFraction);
+            detail::evaluateAxisTileWeights(continuousTileU, tilesPerCubeFace, seamBlendHalfFraction);
         const detail::AxisTileBlendWeights weightsV =
-            detail::evaluateAxisTileWeights(continuousTileV, tilesPerCubeFace, regionalTileSeamBlendHalfFraction);
+            detail::evaluateAxisTileWeights(continuousTileV, tilesPerCubeFace, seamBlendHalfFraction);
 
         for (std::uint32_t slotV = 0U; slotV < weightsV.count; ++slotV) {
             for (std::uint32_t slotU = 0U; slotU < weightsU.count; ++slotU) {
@@ -169,6 +169,14 @@ struct ActiveCubeFaceBlend {
         }
     }
     return blendSet;
+}
+
+[[nodiscard]] inline RegionalTileBlendSet evaluateRegionalTileBlendSet(const glm::dvec3& unitDirection,
+                                                                       double planetRadiusMeters,
+                                                                       std::uint32_t tilesPerCubeFace) noexcept {
+    return evaluateParameterizedCubeTileBlendSet(unitDirection, planetRadiusMeters, tilesPerCubeFace,
+                                                 regionalTileCoreCells, regionalTileApronCells,
+                                                 regionalTileSeamBlendHalfFraction);
 }
 
 } // namespace derivean::engine::regionalLandscape

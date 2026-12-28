@@ -1,12 +1,15 @@
 #pragma once
 
+#include "regional-landscape/schema/MesoscaleStratifiedSample.hpp"
+
 #include <glm/vec2.hpp>
 
 namespace derivean::engine::regionalLandscape {
 
-// Authoritative regional physical landscape sample interpolated from cached deterministic FastScape + Priority-Flood +
-// nonlinear hillslope diffusion + differential lithology regional tiles (Braun & Willett 2013; Barnes et al. 2014;
-// Roering, Kirchner & Dietrich 1999; docs/credits.md).
+// Authoritative regional (~500 m) and mesoscale stratified (~16 m) landscape sample interpolated from cached
+// deterministic FastScape + Priority-Flood + nonlinear hillslope diffusion + 3D stratified discontinuity/seepage tiles
+// (Braun & Willett 2013; Barnes et al. 2014; Roering, Kirchner & Dietrich 1999; Okada 1985; Snow 1969;
+// docs/credits.md).
 struct RegionalLandscapeSample {
     double elevationDeltaMeters = 0.0;
     glm::dvec2 gradientEastNorth{0.0, 0.0};
@@ -27,6 +30,7 @@ struct RegionalLandscapeSample {
     float volcanicCalderaWeight = 0.0f;
     bool hasLakeSurface = false;
     bool applied = false;
+    MesoscaleStratifiedSample mesoscaleStratified{};
 };
 
 } // namespace derivean::engine::regionalLandscape

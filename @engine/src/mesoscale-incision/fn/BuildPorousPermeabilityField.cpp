@@ -104,7 +104,10 @@ void populatePermeabilityRow(std::uint32_t rowIndex, DifferentialIncisionTile& t
         }
 
         double peakHorizontalConductivity = exposedProperties.horizontalHydraulicConductivityMetersPerSecond;
-        double sealingStratigraphicElevation = horizonBottomElevations[0U];
+        const double phreaticFloorStratigraphicElevation =
+            stratigraphicSurfaceElevationMeters - maximumShallowPhreaticDepthMeters;
+        double sealingStratigraphicElevation =
+            std::max(horizonBottomElevations[0U], phreaticFloorStratigraphicElevation);
         double accumulatedThicknessMeters = 0.0;
         double horizontalConductivityThicknessSum = 0.0;
         double verticalResistanceSum = 0.0;
@@ -113,13 +116,25 @@ void populatePermeabilityRow(std::uint32_t rowIndex, DifferentialIncisionTile& t
 
         for (std::int32_t signedIndex = static_cast<std::int32_t>(exposedIndex); signedIndex >= 0; --signedIndex) {
             const auto horizonIndex = static_cast<std::uint32_t>(signedIndex);
+            const double upperClippedMeters =
+                std::min(stratigraphicSurfaceElevationMeters, horizonTopElevations[horizonIndex]);
+            const double lowerClippedMeters =
+                std::max(horizonBottomElevations[horizonIndex], phreaticFloorStratigraphicElevation);
+            const double clippedThicknessMeters = std::max(0.0, upperClippedMeters - lowerClippedMeters);
+            const double burialDepthMeters = (horizonIndex == exposedIndex)
+                                                 ? 0.0
+                                                 : std::max(0.0, stratigraphicSurfaceElevationMeters -
+                                                                     0.5 * (upperClippedMeters + lowerClippedMeters));
+            const double depthAttenuatedCrushedDamage =
+                structural.crushedZoneDamageAddition *
+                std::exp(-burialDepthMeters / fractureOverburdenClosureDepthMeters);
             EvaluatedHorizonProperties horizonProperties =
                 (horizonIndex == exposedIndex)
                     ? exposedProperties
                     : evaluateStratifiedHorizonProperties(profile.horizons[horizonIndex], tile.radialUpUnitDirection,
                                                           tile.baseRegimeInput.principalStrikeUnitDirection,
                                                           tile.baseRegimeInput.signedHorizontalConvergencePerSecond,
-                                                          structural.crushedZoneDamageAddition,
+                                                          depthAttenuatedCrushedDamage,
                                                           structural.intrusionBody.contactCementationBoost,
                                                           parameters.carrierFluidDensityKilogramsPerCubicMeter,
                                                           parameters.carrierFluidDynamicViscosityPascalSeconds,
@@ -140,10 +155,6 @@ void populatePermeabilityRow(std::uint32_t rowIndex, DifferentialIncisionTile& t
             }
 
             peakHorizontalConductivity = std::max(peakHorizontalConductivity, horizontalConductivity);
-            const double upperClippedMeters =
-                std::min(stratigraphicSurfaceElevationMeters, horizonTopElevations[horizonIndex]);
-            const double lowerClippedMeters = horizonBottomElevations[horizonIndex];
-            const double clippedThicknessMeters = std::max(0.0, upperClippedMeters - lowerClippedMeters);
             if (clippedThicknessMeters > 0.0) {
                 accumulatedThicknessMeters += clippedThicknessMeters;
                 horizontalConductivityThicknessSum += clippedThicknessMeters * horizontalConductivity;
@@ -154,6 +165,10 @@ void populatePermeabilityRow(std::uint32_t rowIndex, DifferentialIncisionTile& t
                     clippedThicknessMeters * horizonProperties.matrixPermeabilitySquareMeters;
                 fracturePermeabilityThicknessSum +=
                     clippedThicknessMeters * horizonProperties.horizontalFracturePermeabilitySquareMeters;
+            }
+            if (horizonBottomElevations[horizonIndex] <= phreaticFloorStratigraphicElevation) {
+                sealingStratigraphicElevation = phreaticFloorStratigraphicElevation;
+                break;
             }
             if (horizonIndex == 0U) {
                 sealingStratigraphicElevation = horizonBottomElevations[0U];

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
+#include <type_traits>
 
 namespace derivean::engine::brittleDiscontinuity {
 
@@ -126,9 +127,10 @@ inline void buildRightHandedTangentBasis(const glm::dvec3& originUnitDirection,
 
 // Visits the exact 3x3x3 shell-lattice neighborhood in deterministic lexicographic cell order.
 template <typename SiteVisitor>
-inline void visitStructuralShellNeighborhood(const glm::dvec3& worldShellPositionMeters, double latticeSpacingMeters,
-                                             double planetRadiusMeters, std::uint64_t tierSeed,
-                                             SiteVisitor&& visitor) noexcept {
+inline void visitStructuralShellNeighborhood(
+    const glm::dvec3& worldShellPositionMeters, double latticeSpacingMeters, double planetRadiusMeters,
+    std::uint64_t tierSeed,
+    SiteVisitor&& visitor) noexcept(std::is_nothrow_invocable_v<SiteVisitor&, const StructuralShellSite&>) {
     const double inverseSpacing = 1.0 / std::max(latticeSpacingMeters, 1.0);
     const auto anchorCellX = static_cast<std::int64_t>(std::floor(worldShellPositionMeters.x * inverseSpacing));
     const auto anchorCellY = static_cast<std::int64_t>(std::floor(worldShellPositionMeters.y * inverseSpacing));

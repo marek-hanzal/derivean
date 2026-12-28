@@ -1,9 +1,11 @@
 #pragma once
 
+#include "regional-landscape/schema/MesoscaleStratifiedSample.hpp"
+
 namespace derivean::engine::surfaceExplorer {
 
 // Combined canonical relief displacement, exact combined tangent slope magnitude, and optical feedback weights
-// produced by the Regional Physical Landscape Solver (or synthetic fallback cascade) coupled with Stage 3 coastal &
+// produced by the Regional Physical Landscape Solver + 16 m Mesoscale Stratified Solver coupled with Stage 3 coastal &
 // aeolian surficial laws.
 struct MultiscaleLandformEvaluation {
     double elevationDeltaMeters = 0.0;
@@ -39,6 +41,7 @@ struct MultiscaleLandformEvaluation {
     bool hasRegionalLakeSurface = false;
     bool usedRegionalLandscapeSolver = false;
     bool applied = false;
+    regionalLandscape::MesoscaleStratifiedSample mesoscaleStratified{};
 };
 
 } // namespace derivean::engine::surfaceExplorer

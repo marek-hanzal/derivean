@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "regional-landscape/schema/MesoscaleStratifiedSample.hpp"
 #include "regional-landscape/schema/RegionalLandscapeQueryContext.hpp"
 #include "regional-landscape/schema/RegionalLandscapeSample.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
@@ -48,6 +49,9 @@ class RegionalLandscapeCache {
 
     [[nodiscard]] RegionalLandscapeSample sample(const glm::dvec3& unitDirection,
                                                  const RegionalLandscapeQueryContext& context) const;
+
+    [[nodiscard]] MesoscaleStratifiedSample sampleMesoscaleStratified(
+        const glm::dvec3& unitDirection, const RegionalLandscapeQueryContext& context) const;
 
     [[nodiscard]] RegionalLandscapeCacheStatistics statistics() const noexcept;
 

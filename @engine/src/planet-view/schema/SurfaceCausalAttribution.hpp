@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 namespace derivean::engine::planetView {
 
 // Full causal point attribution explaining why a planetary surface point has its observed elevation, lithology,
@@ -81,6 +83,19 @@ struct SurfaceCausalAttribution {
     double surfaceWetness = 0.0;
     double snowIceCover = 0.0;
     double exposedBedrockStrata = 0.0;
+
+    // 16 m stratified mesoscale horizon exposure, perched groundwater table, and valley-wall seepage face.
+    std::uint32_t exposedStratigraphicHorizonIndex = 0U;
+    double exposedHorizonPorosityFraction = 0.0;
+    double exposedHorizonCementationFraction = 1.0;
+    double exposedHorizonBrittleDamageFraction = 0.0;
+    double subsurfaceFluidTableHeadMeters = 0.0;
+    double subsurfaceSaturatedThicknessMeters = 0.0;
+    double seepageFaceDischargeCubicMetersPerSecond = 0.0;
+    double seepageFaceWetnessWeight = 0.0;
+    double breaklineSharpnessWeight = 0.0;
+    bool hasActiveOutcropSeepage = false;
+    bool usedMesoscaleStratifiedSolver = false;
 };
 
 } // namespace derivean::engine::planetView
