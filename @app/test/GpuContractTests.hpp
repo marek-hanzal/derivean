@@ -22,6 +22,7 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyMagmaOceanCrustGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyCascadeShadowsAndOcclusionGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyVolumetricTerrainGpu(render::device::GraphicsDevice& graphicsDevice);
+bool verifyStratigraphicShellParityGpu(const render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainVisualAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainFoundationAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 

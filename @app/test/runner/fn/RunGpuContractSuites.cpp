@@ -39,6 +39,7 @@ constexpr GpuContractSuite suites[]{
     {"cascade-shadows-and-occlusion", "cascadeShadowsAndOcclusion",
      runDeviceContract<verifyCascadeShadowsAndOcclusionGpu>},
     {"volumetric-terrain", "volumetricTerrain", runDeviceContract<verifyVolumetricTerrainGpu>},
+    {"stratigraphic-shell", "stratigraphicShell", runDeviceContract<verifyStratigraphicShellParityGpu>},
 };
 
 } // namespace
