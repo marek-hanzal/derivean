@@ -1,5 +1,6 @@
 #include "horizon-envelope-pyramid/fn/QueryHorizonEnvelopePyramid.hpp"
 
+#include "horizon-envelope-pyramid/constant/HorizonEnvelopeConstants.hpp"
 #include "horizon-envelope-pyramid/fn/EvaluateSphericalCurvature.hpp"
 
 #include <algorithm>
@@ -28,6 +29,74 @@ namespace {
         0.5 * static_cast<double>(specification.baseGridSideCells) * specification.baseCellSpacingMeters;
     return std::abs(eastMeters - specification.centerOriginEastMeters) <= halfExtentMeters &&
            std::abs(southMeters - specification.centerOriginSouthMeters) <= halfExtentMeters;
+}
+
+[[nodiscard]] double smoothStepWeight(double lowerEdge, double upperEdge, double value) noexcept {
+    const double span = upperEdge - lowerEdge;
+    if (!(span > 1.0e-9)) {
+        return value >= upperEdge ? 1.0 : 0.0;
+    }
+    const double normalized = std::clamp((value - lowerEdge) / span, 0.0, 1.0);
+    return normalized * normalized * (3.0 - 2.0 * normalized);
+}
+
+[[nodiscard]] double sampleBilinearRidgePreservingLevelMeters(const HorizonEnvelopePyramid& pyramid, double eastMeters,
+                                                              double southMeters, std::uint32_t levelIndex) noexcept {
+    const HorizonEnvelopeLevel& level = pyramid.levels[levelIndex];
+    const double originEastMeters = computeDomainOriginEastMeters(pyramid.specification);
+    const double originSouthMeters = computeDomainOriginSouthMeters(pyramid.specification);
+    const double maximumCellIndex = static_cast<double>(level.gridSideCells - 1U);
+
+    // Bilinear interpolation across cell centers (exact on smooth planar flanks).
+    const double centeredEast =
+        std::clamp((eastMeters - originEastMeters) / level.cellSpacingMeters - 0.5, 0.0, maximumCellIndex);
+    const double centeredSouth =
+        std::clamp((southMeters - originSouthMeters) / level.cellSpacingMeters - 0.5, 0.0, maximumCellIndex);
+    const auto lowerEast = static_cast<std::uint32_t>(std::floor(centeredEast));
+    const auto lowerSouth = static_cast<std::uint32_t>(std::floor(centeredSouth));
+    const std::uint32_t upperEast = std::min(lowerEast + 1U, level.gridSideCells - 1U);
+    const std::uint32_t upperSouth = std::min(lowerSouth + 1U, level.gridSideCells - 1U);
+    const double fractionEast = centeredEast - static_cast<double>(lowerEast);
+    const double fractionSouth = centeredSouth - static_cast<double>(lowerSouth);
+
+    const auto readDominant = [&](std::uint32_t cellEast, std::uint32_t cellSouth) noexcept {
+        return static_cast<double>(
+            level.cells[static_cast<std::size_t>(cellSouth) * static_cast<std::size_t>(level.gridSideCells) + cellEast]
+                .dominantElevationMeters);
+    };
+    const double northRow = readDominant(lowerEast, lowerSouth) +
+                            fractionEast * (readDominant(upperEast, lowerSouth) - readDominant(lowerEast, lowerSouth));
+    const double southRow = readDominant(lowerEast, upperSouth) +
+                            fractionEast * (readDominant(upperEast, upperSouth) - readDominant(lowerEast, upperSouth));
+    const double bilinearElevationMeters = northRow + fractionSouth * (southRow - northRow);
+
+    // Smoothly pull toward the recorded sub-cell ridge peak location only when strong positive ridge curvature exists.
+    const double rawEast = (eastMeters - originEastMeters) / level.cellSpacingMeters;
+    const double rawSouth = (southMeters - originSouthMeters) / level.cellSpacingMeters;
+    const auto ownerEast =
+        static_cast<std::uint32_t>(std::clamp(static_cast<std::int64_t>(std::floor(rawEast)), std::int64_t{0},
+                                              static_cast<std::int64_t>(level.gridSideCells - 1U)));
+    const auto ownerSouth =
+        static_cast<std::uint32_t>(std::clamp(static_cast<std::int64_t>(std::floor(rawSouth)), std::int64_t{0},
+                                              static_cast<std::int64_t>(level.gridSideCells - 1U)));
+    const HorizonEnvelopeCell& ownerCell =
+        level.cells[static_cast<std::size_t>(ownerSouth) * static_cast<std::size_t>(level.gridSideCells) + ownerEast];
+    if (static_cast<double>(ownerCell.signedFeatureCurvatureMeters) <= ridgeProminenceBlendStartMeters) {
+        return bilinearElevationMeters;
+    }
+
+    const double peakEastMeters = originEastMeters + (static_cast<double>(ownerEast) + 0.5) * level.cellSpacingMeters +
+                                  static_cast<double>(ownerCell.peakOffsetEastMeters);
+    const double peakSouthMeters = originSouthMeters +
+                                   (static_cast<double>(ownerSouth) + 0.5) * level.cellSpacingMeters +
+                                   static_cast<double>(ownerCell.peakOffsetSouthMeters);
+    const double distanceFromPeakMeters = std::hypot(eastMeters - peakEastMeters, southMeters - peakSouthMeters);
+    const double radialPullWeight = 1.0 - smoothStepWeight(0.0, 0.5 * level.cellSpacingMeters, distanceFromPeakMeters);
+    const double ridgeCurvatureWeight = smoothStepWeight(ridgeProminenceBlendStartMeters, ridgeProminenceBlendEndMeters,
+                                                         static_cast<double>(ownerCell.signedFeatureCurvatureMeters));
+    const double pullWeight = radialPullWeight * ridgeCurvatureWeight;
+    return bilinearElevationMeters +
+           pullWeight * (static_cast<double>(ownerCell.dominantElevationMeters) - bilinearElevationMeters);
 }
 
 } // namespace
@@ -61,10 +130,20 @@ double sampleRidgePreservingElevationMeters(const HorizonEnvelopePyramid& pyrami
     const double desiredFootprintMeters =
         std::max(pyramid.specification.baseCellSpacingMeters, std::max(distanceFromObserverMeters, 0.0) * 0.015);
     const double ratio = desiredFootprintMeters / pyramid.specification.baseCellSpacingMeters;
-    const auto selectedLevel = static_cast<std::uint32_t>(
-        std::clamp(std::floor(std::log2(std::max(1.0, ratio))), 0.0, static_cast<double>(pyramid.levels.size() - 1U)));
-    const HorizonEnvelopeCell cell = sampleHorizonEnvelopeCell(pyramid, eastMeters, southMeters, selectedLevel);
-    return static_cast<double>(cell.dominantElevationMeters);
+    const double maximumLevel = static_cast<double>(pyramid.levels.size() - 1U);
+    const double continuousLevel = std::clamp(std::log2(std::max(1.0, ratio)), 0.0, maximumLevel);
+    const auto lowerLevel = static_cast<std::uint32_t>(std::floor(continuousLevel));
+    const std::uint32_t upperLevel = std::min(lowerLevel + 1U, static_cast<std::uint32_t>(pyramid.levels.size() - 1U));
+    const double levelFraction = continuousLevel - static_cast<double>(lowerLevel);
+
+    const double lowerElevationMeters =
+        sampleBilinearRidgePreservingLevelMeters(pyramid, eastMeters, southMeters, lowerLevel);
+    if (lowerLevel == upperLevel || levelFraction <= 1.0e-6) {
+        return lowerElevationMeters;
+    }
+    const double upperElevationMeters =
+        sampleBilinearRidgePreservingLevelMeters(pyramid, eastMeters, southMeters, upperLevel);
+    return lowerElevationMeters + levelFraction * (upperElevationMeters - lowerElevationMeters);
 }
 
 HorizonElevationConeSample evaluateDirectionalHorizonCone(const HorizonEnvelopePyramid& pyramid,
@@ -141,9 +220,7 @@ double evaluateDistantRidgeShadowVisibility(const HorizonEnvelopePyramid& pyrami
     const double marginRadians =
         solarElevationAngleRadians - static_cast<double>(coneSample.maximumElevationAngleRadians);
     const double penumbraHalfAngleRadians = std::max(solarAngularRadiusRadians, 1.0e-5);
-    const double normalized =
-        std::clamp((marginRadians + penumbraHalfAngleRadians) / (2.0 * penumbraHalfAngleRadians), 0.0, 1.0);
-    return normalized * normalized * (3.0 - 2.0 * normalized);
+    return smoothStepWeight(-penumbraHalfAngleRadians, penumbraHalfAngleRadians, marginRadians);
 }
 
 } // namespace derivean::engine::horizonEnvelopePyramid

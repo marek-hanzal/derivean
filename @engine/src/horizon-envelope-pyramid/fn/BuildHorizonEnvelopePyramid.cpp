@@ -43,6 +43,8 @@ namespace {
     float peakOffsetEast = children[0].peakOffsetEastMeters + childCenterEastOffsets[0];
     float peakOffsetSouth = children[0].peakOffsetSouthMeters + childCenterSouthOffsets[0];
     double meanAccumulator = static_cast<double>(children[0].meanElevationMeters);
+    double peakConvexityMeters = std::max(0.0, static_cast<double>(children[0].signedFeatureCurvatureMeters));
+    double troughConcavityMeters = std::max(0.0, -static_cast<double>(children[0].signedFeatureCurvatureMeters));
 
     for (std::size_t childIndex = 1U; childIndex < 4U; ++childIndex) {
         const HorizonEnvelopeCell& child = children[childIndex];
@@ -54,25 +56,38 @@ namespace {
         minimumElevation = std::min(minimumElevation, child.minimumElevationMeters);
         maximumBreaklineRelief = std::max(maximumBreaklineRelief, child.maximumBreaklineReliefMeters);
         meanAccumulator += static_cast<double>(child.meanElevationMeters);
+        peakConvexityMeters = std::max(peakConvexityMeters, static_cast<double>(child.signedFeatureCurvatureMeters));
+        troughConcavityMeters =
+            std::max(troughConcavityMeters, -static_cast<double>(child.signedFeatureCurvatureMeters));
     }
 
-    const float meanElevation = static_cast<float>(0.25 * meanAccumulator);
+    const double meanElevation = 0.25 * meanAccumulator;
     const double reliefSpan = static_cast<double>(maximumElevation) - static_cast<double>(minimumElevation);
     maximumBreaklineRelief = std::max(maximumBreaklineRelief, static_cast<float>(reliefSpan));
 
-    const double ridgeProminence = static_cast<double>(maximumElevation) - static_cast<double>(meanElevation);
-    const double troughDepth = static_cast<double>(meanElevation) - static_cast<double>(minimumElevation);
-    const float prominenceWeight =
-        evaluateSmoothRamp(ridgeProminenceBlendStartMeters, ridgeProminenceBlendEndMeters, reliefSpan);
-    const float extremeTargetElevation = ridgeProminence >= troughDepth ? maximumElevation : minimumElevation;
-    const float dominantElevation = meanElevation + prominenceWeight * (extremeTargetElevation - meanElevation);
+    // Lipschitz-continuous signed asymmetry + convexity blend: stays exact at meanElevation on smooth planar flanks
+    // (zero 1-ULP binary flip) while retaining > 95% crest/trough height on sharp ridges and incised valleys.
+    const double ridgeProminence = static_cast<double>(maximumElevation) - meanElevation;
+    const double troughDepth = meanElevation - static_cast<double>(minimumElevation);
+    const double halfReliefSpan = std::max(0.5 * reliefSpan, 1.0e-6);
+    const double skewnessSignal = (ridgeProminence - troughDepth) / halfReliefSpan;
+    const double netCurvatureMeters = peakConvexityMeters - troughConcavityMeters;
+    const double curvatureScaleMeters = std::max(0.25 * reliefSpan, ridgeProminenceBlendStartMeters);
+    const double signedFeatureBias = std::clamp(skewnessSignal + netCurvatureMeters / curvatureScaleMeters, -1.0, 1.0);
+
+    const double prominenceWeight = static_cast<double>(
+        evaluateSmoothRamp(ridgeProminenceBlendStartMeters, ridgeProminenceBlendEndMeters, reliefSpan));
+    const double targetDeltaMeters =
+        signedFeatureBias >= 0.0 ? (signedFeatureBias * ridgeProminence) : (signedFeatureBias * troughDepth);
+    const float dominantElevation = static_cast<float>(meanElevation + prominenceWeight * targetDeltaMeters);
 
     return HorizonEnvelopeCell{
         .maximumElevationMeters = maximumElevation,
         .minimumElevationMeters = minimumElevation,
-        .meanElevationMeters = meanElevation,
+        .meanElevationMeters = static_cast<float>(meanElevation),
         .dominantElevationMeters = dominantElevation,
         .maximumBreaklineReliefMeters = maximumBreaklineRelief,
+        .signedFeatureCurvatureMeters = static_cast<float>(netCurvatureMeters),
         .peakOffsetEastMeters = peakOffsetEast,
         .peakOffsetSouthMeters = peakOffsetSouth,
     };
@@ -105,7 +120,6 @@ HorizonEnvelopePyramid buildHorizonEnvelopePyramid(const HorizonEnvelopePyramidS
         return pyramid;
     }
 
-    // Level 0 population: compute local relief step contrast across immediate neighbors in parallel.
     HorizonEnvelopeLevel baseLevel{
         .levelIndex = 0U,
         .gridSideCells = sideCells,
@@ -121,12 +135,19 @@ HorizonEnvelopePyramid buildHorizonEnvelopePyramid(const HorizonEnvelopePyramidS
             const std::uint32_t eastNeighbor = eastIndex + 1U < sideCells ? (eastIndex + 1U) : (sideCells - 1U);
             const std::size_t index = cellLinearIndex(eastIndex, southIndex, sideCells);
             const double centerElevation = baseElevationsMeters[index];
-            const double maximumJumpMeters = std::max({
-                std::abs(centerElevation - baseElevationsMeters[cellLinearIndex(westNeighbor, southIndex, sideCells)]),
-                std::abs(centerElevation - baseElevationsMeters[cellLinearIndex(eastNeighbor, southIndex, sideCells)]),
-                std::abs(centerElevation - baseElevationsMeters[cellLinearIndex(eastIndex, northNeighbor, sideCells)]),
-                std::abs(centerElevation - baseElevationsMeters[cellLinearIndex(eastIndex, southNeighbor, sideCells)]),
-            });
+            const double westElevation = baseElevationsMeters[cellLinearIndex(westNeighbor, southIndex, sideCells)];
+            const double eastElevation = baseElevationsMeters[cellLinearIndex(eastNeighbor, southIndex, sideCells)];
+            const double northElevation = baseElevationsMeters[cellLinearIndex(eastIndex, northNeighbor, sideCells)];
+            const double southElevation = baseElevationsMeters[cellLinearIndex(eastIndex, southNeighbor, sideCells)];
+            const double maximumJumpMeters =
+                std::max({std::abs(centerElevation - westElevation), std::abs(centerElevation - eastElevation),
+                          std::abs(centerElevation - northElevation), std::abs(centerElevation - southElevation)});
+            const bool isInteriorCell =
+                eastIndex > 0U && eastIndex + 1U < sideCells && southIndex > 0U && southIndex + 1U < sideCells;
+            const double signedCurvatureMeters =
+                isInteriorCell
+                    ? (centerElevation - 0.25 * (westElevation + eastElevation + northElevation + southElevation))
+                    : 0.0;
             const auto centerFloat = static_cast<float>(centerElevation);
             baseLevel.cells[index] = HorizonEnvelopeCell{
                 .maximumElevationMeters = centerFloat,
@@ -134,6 +155,7 @@ HorizonEnvelopePyramid buildHorizonEnvelopePyramid(const HorizonEnvelopePyramidS
                 .meanElevationMeters = centerFloat,
                 .dominantElevationMeters = centerFloat,
                 .maximumBreaklineReliefMeters = static_cast<float>(maximumJumpMeters),
+                .signedFeatureCurvatureMeters = static_cast<float>(signedCurvatureMeters),
                 .peakOffsetEastMeters = 0.0f,
                 .peakOffsetSouthMeters = 0.0f,
             };
@@ -141,7 +163,6 @@ HorizonEnvelopePyramid buildHorizonEnvelopePyramid(const HorizonEnvelopePyramidS
     });
     pyramid.levels.push_back(std::move(baseLevel));
 
-    // Bottom-up 2x2 ridge-and-trough-preserving reduction up to the 1x1 root envelope.
     while (pyramid.levels.back().gridSideCells > 1U) {
         const HorizonEnvelopeLevel& childLevel = pyramid.levels.back();
         const std::uint32_t parentSide = childLevel.gridSideCells / 2U;
@@ -171,7 +192,6 @@ HorizonEnvelopePyramid buildHorizonEnvelopePyramid(const HorizonEnvelopePyramidS
         pyramid.levels.push_back(std::move(parentLevel));
     }
 
-    // Precompute directional horizon elevation-angle cones on a coarse resident level (up to 16x16 cells).
     std::uint32_t coneLevelIndex = 0U;
     for (std::uint32_t levelIndex = 0U; levelIndex < pyramid.levels.size(); ++levelIndex) {
         if (pyramid.levels[levelIndex].gridSideCells <= 16U) {
@@ -191,26 +211,25 @@ HorizonEnvelopePyramid buildHorizonEnvelopePyramid(const HorizonEnvelopePyramidS
     pyramid.directionalShadowCones.resize(static_cast<std::size_t>(coneSide) * static_cast<std::size_t>(coneSide) *
                                           static_cast<std::size_t>(sectorCount));
 
-    dispatchDeterministicRows(
-        static_cast<std::size_t>(coneSide) * static_cast<std::size_t>(coneSide), workQueue,
-        [&](std::size_t coneCellIndex) {
-            const auto cellEast = static_cast<std::uint32_t>(coneCellIndex % coneSide);
-            const auto cellSouth = static_cast<std::uint32_t>(coneCellIndex / coneSide);
-            const double originEastMeters =
-                domainOriginEastMeters + (static_cast<double>(cellEast) + 0.5) * coneLevel.cellSpacingMeters;
-            const double originSouthMeters =
-                domainOriginSouthMeters + (static_cast<double>(cellSouth) + 0.5) * coneLevel.cellSpacingMeters;
-            const double originElevationMeters =
-                static_cast<double>(coneLevel.cells[coneCellIndex].meanElevationMeters);
-            const std::size_t coneBaseOffset = coneCellIndex * static_cast<std::size_t>(sectorCount);
-            for (std::uint32_t sectorIndex = 0U; sectorIndex < sectorCount; ++sectorIndex) {
-                const double azimuthRadians =
-                    (2.0 * std::numbers::pi * static_cast<double>(sectorIndex)) / static_cast<double>(sectorCount);
-                pyramid.directionalShadowCones[coneBaseOffset + sectorIndex] =
-                    evaluateDirectionalHorizonCone(pyramid, originEastMeters, originSouthMeters, originElevationMeters,
-                                                   azimuthRadians, specification.maximumShadowConeRangeMeters);
-            }
-        });
+    const auto computeShadowConesForCell = [&](std::size_t coneCellIndex) {
+        const auto cellEast = static_cast<std::uint32_t>(coneCellIndex % coneSide);
+        const auto cellSouth = static_cast<std::uint32_t>(coneCellIndex / coneSide);
+        const double originEastMeters =
+            domainOriginEastMeters + (static_cast<double>(cellEast) + 0.5) * coneLevel.cellSpacingMeters;
+        const double originSouthMeters =
+            domainOriginSouthMeters + (static_cast<double>(cellSouth) + 0.5) * coneLevel.cellSpacingMeters;
+        const double originElevationMeters = static_cast<double>(coneLevel.cells[coneCellIndex].meanElevationMeters);
+        const std::size_t coneBaseOffset = coneCellIndex * static_cast<std::size_t>(sectorCount);
+        for (std::uint32_t sectorIndex = 0U; sectorIndex < sectorCount; ++sectorIndex) {
+            const double azimuthRadians =
+                (2.0 * std::numbers::pi * static_cast<double>(sectorIndex)) / static_cast<double>(sectorCount);
+            pyramid.directionalShadowCones[coneBaseOffset + sectorIndex] =
+                evaluateDirectionalHorizonCone(pyramid, originEastMeters, originSouthMeters, originElevationMeters,
+                                               azimuthRadians, specification.maximumShadowConeRangeMeters);
+        }
+    };
+    dispatchDeterministicRows(static_cast<std::size_t>(coneSide) * static_cast<std::size_t>(coneSide), workQueue,
+                              computeShadowConesForCell);
 
     return pyramid;
 }

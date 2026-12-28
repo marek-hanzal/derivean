@@ -65,7 +65,12 @@ CompiledStratigraphicShellBlock sanitizeCompiledStratigraphicShellBlock(
     }
 
     const float cleavageAmplitudeMeters = std::max(0.0f, sanitized.cleavageFrame.cleavageModulationParameters.x);
-    sanitized.shellDepthAndTransitionMeters.x = maximumRecessionMeters + cleavageAmplitudeMeters;
+    const float beddingPartingNotchDepthMeters = std::max(0.0f, sanitized.cleavageFrame.cleavageModulationParameters.y);
+    const float primaryJointStrength = std::clamp(sanitized.cleavageFrame.cleavageModulationParameters.z, 0.0f, 1.0f);
+    const float secondaryJointStrength = std::clamp(sanitized.cleavageFrame.cleavageModulationParameters.w, 0.0f, 1.0f);
+    sanitized.shellDepthAndTransitionMeters.x =
+        maximumRecessionMeters + cleavageAmplitudeMeters * (primaryJointStrength + secondaryJointStrength) +
+        beddingPartingNotchDepthMeters;
     if (sanitized.horizonCount > 0U && std::isfinite(minimumElevationMeters) && std::isfinite(maximumElevationMeters)) {
         sanitized.farTransitionAndElevationBoundsMeters.y = minimumElevationMeters;
         sanitized.farTransitionAndElevationBoundsMeters.z = maximumElevationMeters;

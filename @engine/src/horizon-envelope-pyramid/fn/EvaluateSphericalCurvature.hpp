@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <glm/vec3.hpp>
 
 namespace derivean::engine::horizonEnvelopePyramid {
 
@@ -16,6 +17,27 @@ namespace derivean::engine::horizonEnvelopePyramid {
     const double distanceSquared = horizontalDistanceMeters * horizontalDistanceMeters;
     const double hypotenuseMeters = std::hypot(planetRadiusMeters, horizontalDistanceMeters);
     return -distanceSquared / (planetRadiusMeters + hypotenuseMeters);
+}
+
+// Cancellation-free gnomonic spherical projection matching VolumetricTerrain.vert.slang and
+// SurfaceHeightfieldVertex.slang (projectElevatedRoof): P = (R + h) * (x, R, z) / sqrt(R^2 + x^2 + z^2) - (0, R, 0).
+[[nodiscard]] inline glm::dvec3 projectChartPointGnomonicSphereMeters(double chartEastMeters, double elevationMeters,
+                                                                      double chartSouthMeters,
+                                                                      double planetRadiusMeters) noexcept {
+    if (!(planetRadiusMeters > 0.0) || !std::isfinite(planetRadiusMeters)) {
+        return glm::dvec3{chartEastMeters, elevationMeters, chartSouthMeters};
+    }
+    const double scaledEast = chartEastMeters / planetRadiusMeters;
+    const double scaledSouth = chartSouthMeters / planetRadiusMeters;
+    const double squaredOffset = scaledEast * scaledEast + scaledSouth * scaledSouth;
+    const double lengthFactor = std::sqrt(1.0 + squaredOffset);
+    const double inverseLengthFactor = 1.0 / lengthFactor;
+    const double radialDropFactor = squaredOffset * inverseLengthFactor / (1.0 + lengthFactor);
+    return glm::dvec3{
+        (chartEastMeters + scaledEast * elevationMeters) * inverseLengthFactor,
+        elevationMeters - (planetRadiusMeters + elevationMeters) * radialDropFactor,
+        (chartSouthMeters + scaledSouth * elevationMeters) * inverseLengthFactor,
+    };
 }
 
 // Apparent elevation angle in radians from an observer at observerElevationMeters to a distant target at

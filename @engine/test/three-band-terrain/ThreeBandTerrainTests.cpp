@@ -5,12 +5,16 @@
 namespace derivean::engine::test {
 
 bool checkThreeBandTerrain() {
-    const bool bandA = checkBandAAnalyticalContouring();
-    const bool bandB = checkBandBBreaklineMeshlets();
-    const bool bandC = checkBandCHorizonEnvelopePyramid();
-    std::printf("[three-band-terrain] summary | bandA=%s bandB=%s bandC=%s\n", bandA ? "PASS" : "FAIL",
-                bandB ? "PASS" : "FAIL", bandC ? "PASS" : "FAIL");
-    return bandA && bandB && bandC;
+    const bool bandACorners = checkBandAAnalyticalContouring();
+    const bool bandAInternalCsg = checkBandAInternalBeddingCsg();
+    const bool bandBMeshlets = checkBandBBreaklineMeshlets();
+    const bool bandBStitching = checkBandBMeshletStitchingAndBatch();
+    const bool bandCHorizon = checkBandCHorizonEnvelopePyramid();
+    std::printf("[three-band-terrain] summary | bandACorners=%s bandAInternalCsg=%s bandBMeshlets=%s "
+                "bandBStitching=%s bandCHorizon=%s\n",
+                bandACorners ? "PASS" : "FAIL", bandAInternalCsg ? "PASS" : "FAIL", bandBMeshlets ? "PASS" : "FAIL",
+                bandBStitching ? "PASS" : "FAIL", bandCHorizon ? "PASS" : "FAIL");
+    return bandACorners && bandAInternalCsg && bandBMeshlets && bandBStitching && bandCHorizon;
 }
 
 } // namespace derivean::engine::test

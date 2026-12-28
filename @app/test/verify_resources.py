@@ -60,6 +60,7 @@ if __name__ == "__main__":
             "screen-space-occlusion/ComputeScreenSpaceOcclusion.comp",
             "screen-space-occlusion/FilterScreenSpaceOcclusion.comp",
             "space-sky/BakeComputedMilkyWay.comp",
+            "stratigraphic-shell/StratigraphicShellEvaluate.comp",
             "ui/InterfaceOverlay.vert",
             "ui/InterfaceOverlay.frag",
             "thermal-globe/ThermalGlobe.vert",

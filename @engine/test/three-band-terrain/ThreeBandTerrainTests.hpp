@@ -3,7 +3,9 @@
 namespace derivean::engine::test {
 
 [[nodiscard]] bool checkBandAAnalyticalContouring();
+[[nodiscard]] bool checkBandAInternalBeddingCsg();
 [[nodiscard]] bool checkBandBBreaklineMeshlets();
+[[nodiscard]] bool checkBandBMeshletStitchingAndBatch();
 [[nodiscard]] bool checkBandCHorizonEnvelopePyramid();
 [[nodiscard]] bool checkThreeBandTerrain();
 

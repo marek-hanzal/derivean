@@ -2,6 +2,7 @@
 
 #include "analytical-contouring/constant/AnalyticalContouringConstants.hpp"
 #include "analytical-contouring/schema/AnalyticalConvexSolid.hpp"
+#include "analytical-contouring/schema/AnalyticalStratifiedField.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -16,6 +17,8 @@ struct SegmentSolidInterval {
     double exitFraction = 1.0;
     glm::dvec3 enterUnitNormal{0.0, 1.0, 0.0};
     glm::dvec3 exitUnitNormal{0.0, 1.0, 0.0};
+    glm::dvec3 enterAnchorMeters{};
+    glm::dvec3 exitAnchorMeters{};
     bool hasEnterNormal = false;
     bool hasExitNormal = false;
 };
@@ -24,6 +27,9 @@ struct SegmentSolidInterval {
     const double lengthSquared = glm::dot(rawNormal, rawNormal);
     if (!std::isfinite(lengthSquared) || lengthSquared < minimumAnalyticalPlaneNormalLengthSquared) {
         return glm::dvec3{0.0, 1.0, 0.0};
+    }
+    if (std::abs(lengthSquared - 1.0) <= 1.0e-12) {
+        return rawNormal;
     }
     return rawNormal / std::sqrt(lengthSquared);
 }
@@ -55,6 +61,7 @@ struct SegmentSolidInterval {
                 (!interval.hasEnterNormal && rootFraction >= interval.enterFraction)) {
                 interval.enterFraction = rootFraction;
                 interval.enterUnitNormal = unitNormal;
+                interval.enterAnchorMeters = plane.anchorPointMeters;
                 interval.hasEnterNormal = true;
             }
         } else {
@@ -62,6 +69,7 @@ struct SegmentSolidInterval {
                 (!interval.hasExitNormal && rootFraction <= interval.exitFraction)) {
                 interval.exitFraction = rootFraction;
                 interval.exitUnitNormal = unitNormal;
+                interval.exitAnchorMeters = plane.anchorPointMeters;
                 interval.hasExitNormal = true;
             }
         }
@@ -92,6 +100,7 @@ inline void mergeSolidIntervals(std::vector<SegmentSolidInterval>& intervals) {
             if (candidate.exitFraction > active.exitFraction) {
                 active.exitFraction = candidate.exitFraction;
                 active.exitUnitNormal = candidate.exitUnitNormal;
+                active.exitAnchorMeters = candidate.exitAnchorMeters;
                 active.hasExitNormal = candidate.hasExitNormal;
             }
         } else {
@@ -118,6 +127,8 @@ inline void subtractVoidInterval(std::vector<SegmentSolidInterval>& solidInterva
                 .exitFraction = voidInterval.enterFraction,
                 .enterUnitNormal = solid.enterUnitNormal,
                 .exitUnitNormal = -voidInterval.enterUnitNormal,
+                .enterAnchorMeters = solid.enterAnchorMeters,
+                .exitAnchorMeters = voidInterval.enterAnchorMeters,
                 .hasEnterNormal = solid.hasEnterNormal,
                 .hasExitNormal = voidInterval.hasEnterNormal,
             });
@@ -128,12 +139,38 @@ inline void subtractVoidInterval(std::vector<SegmentSolidInterval>& solidInterva
                 .exitFraction = solid.exitFraction,
                 .enterUnitNormal = -voidInterval.exitUnitNormal,
                 .exitUnitNormal = solid.exitUnitNormal,
+                .enterAnchorMeters = voidInterval.exitAnchorMeters,
+                .exitAnchorMeters = solid.exitAnchorMeters,
                 .hasEnterNormal = voidInterval.hasExitNormal,
                 .hasExitNormal = solid.hasExitNormal,
             });
         }
     }
     solidIntervals.swap(scratchIntervals);
+}
+
+inline void computeSolidIntervalsAlongSegment(const AnalyticalStratifiedField& stratifiedField,
+                                              glm::dvec3 startPointMeters, glm::dvec3 endPointMeters,
+                                              std::vector<SegmentSolidInterval>& solidIntervals,
+                                              std::vector<SegmentSolidInterval>& scratchIntervals) {
+    solidIntervals.clear();
+    for (const AnalyticalConvexSolid& solidBlock : stratifiedField.solidBlocks) {
+        SegmentSolidInterval interval{};
+        if (clipSegmentAgainstConvexSolid(solidBlock, startPointMeters, endPointMeters, interval)) {
+            solidIntervals.push_back(interval);
+        }
+    }
+    mergeSolidIntervals(solidIntervals);
+
+    for (const AnalyticalConvexSolid& voidCavity : stratifiedField.voidCavities) {
+        SegmentSolidInterval voidInterval{};
+        if (clipSegmentAgainstConvexSolid(voidCavity, startPointMeters, endPointMeters, voidInterval)) {
+            subtractVoidInterval(solidIntervals, voidInterval, scratchIntervals);
+            if (solidIntervals.empty()) {
+                break;
+            }
+        }
+    }
 }
 
 } // namespace derivean::engine::analyticalContouring::detail

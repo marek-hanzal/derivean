@@ -1,6 +1,7 @@
 #include "breakline-meshlets/fn/ExtractReliefBreaklines.hpp"
 
 #include "breakline-meshlets/constant/BreaklineMeshletConstants.hpp"
+#include "breakline-meshlets/fn/InternalBreaklineSnapGuard.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -41,22 +42,6 @@ namespace {
     const double northValue = northWest + fractionEast * (northEast - northWest);
     const double southValue = southWest + fractionEast * (southEast - southWest);
     return northValue + fractionSouth * (southValue - northValue);
-}
-
-[[nodiscard]] bool preservesNeighborPlanformOrdering(const ExtractedTileBreaklines& extracted, std::uint32_t eastIndex,
-                                                     std::uint32_t southIndex, std::uint32_t countEast,
-                                                     glm::dvec3 candidateMeters, double spacingMeters) noexcept {
-    const double marginMeters = 0.08 * spacingMeters;
-    const glm::dvec3 westNeighbor =
-        extracted.vertexPositionsMeters[gridLinearIndex(eastIndex - 1U, southIndex, countEast)];
-    const glm::dvec3 eastNeighbor =
-        extracted.vertexPositionsMeters[gridLinearIndex(eastIndex + 1U, southIndex, countEast)];
-    const glm::dvec3 northNeighbor =
-        extracted.vertexPositionsMeters[gridLinearIndex(eastIndex, southIndex - 1U, countEast)];
-    const glm::dvec3 southNeighbor =
-        extracted.vertexPositionsMeters[gridLinearIndex(eastIndex, southIndex + 1U, countEast)];
-    return candidateMeters.x > westNeighbor.x + marginMeters && candidateMeters.x < eastNeighbor.x - marginMeters &&
-           candidateMeters.z > northNeighbor.z + marginMeters && candidateMeters.z < southNeighbor.z - marginMeters;
 }
 
 void detectImplicitReliefBreaklines(const StratifiedReliefTileInput& tileInput,
@@ -197,8 +182,9 @@ void alignExplicitBreaklineSegments(const StratifiedReliefTileInput& tileInput,
                        clampedFraction * (segment.endElevationMeters - segment.startElevationMeters))
                     : sampleBilinearElevationMeters(tileInput, snappedEast, snappedSouth);
             const glm::dvec3 candidateMeters{snappedEast, elevationMeters, snappedSouth};
-            if (!preservesNeighborPlanformOrdering(extracted, eastIndex, southIndex, countEast, candidateMeters,
-                                                   spacingMeters)) {
+            if (!detail::validateBreaklineVertexSnapPlanform(extracted, eastIndex, southIndex, countEast, countSouth,
+                                                             candidateMeters, spacingMeters,
+                                                             compileOptions.boundaryStitch)) {
                 continue;
             }
             bestSnapDistanceMeters[nodeIndex] = snapDistance;

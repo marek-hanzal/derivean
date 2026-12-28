@@ -68,20 +68,26 @@ CurvedHorizonRingMesh buildCurvedHorizonRingMesh(const HorizonEnvelopePyramid& p
         for (std::uint32_t perimeterIndex = 0U; perimeterIndex < perimeterVertexCount; ++perimeterIndex) {
             const glm::dvec2 pointPlanform = evaluateSquarePerimeterPoint(centerEast, centerSouth, ringHalfExtentMeters,
                                                                           perimeterIndex, innerEdgeSubdivisions);
-            const double radialDistanceMeters = std::hypot(pointPlanform.x - centerEast, pointPlanform.y - centerSouth);
+            const double offsetEastMeters = pointPlanform.x - centerEast;
+            const double offsetSouthMeters = pointPlanform.y - centerSouth;
+            const double radialDistanceMeters = std::hypot(offsetEastMeters, offsetSouthMeters);
             const double uncurvedElevationMeters =
                 (ringIndex == 0U && hasPinnedInnerBoundary)
                     ? innerBoundaryElevationsMeters[perimeterIndex]
                     : sampleRidgePreservingElevationMeters(pyramid, pointPlanform.x, pointPlanform.y,
                                                            radialDistanceMeters);
-            const double curvatureDropMeters =
-                computeSphericalCurvatureDropMeters(radialDistanceMeters, planetRadiusMeters);
+
+            // Project onto the curved planet via the exact gnomonic mapping shared with VolumetricTerrain.vert.slang
+            // and SurfaceHeightfieldVertex.slang (zero lateral foreshortening gap at the 60 km Band B seam).
+            const glm::dvec3 projectedRelativeMeters = projectChartPointGnomonicSphereMeters(
+                offsetEastMeters, uncurvedElevationMeters, offsetSouthMeters, planetRadiusMeters);
             const std::size_t vertexIndex =
                 static_cast<std::size_t>(ringIndex) * static_cast<std::size_t>(perimeterVertexCount) + perimeterIndex;
             ringMesh.uncurvedEnvelopeElevationsMeters[vertexIndex] = static_cast<float>(uncurvedElevationMeters);
-            ringMesh.vertexPositionsMeters[vertexIndex] = glm::vec3{
-                static_cast<float>(pointPlanform.x), static_cast<float>(uncurvedElevationMeters + curvatureDropMeters),
-                static_cast<float>(pointPlanform.y)};
+            ringMesh.vertexPositionsMeters[vertexIndex] =
+                glm::vec3{static_cast<float>(centerEast + projectedRelativeMeters.x),
+                          static_cast<float>(projectedRelativeMeters.y),
+                          static_cast<float>(centerSouth + projectedRelativeMeters.z)};
         }
     }
 

@@ -44,15 +44,26 @@ struct CompiledStratigraphicShellBlock {
     StratigraphicHorizonRecord horizons[maximumStratigraphicShellHorizons];
 };
 
+struct StratigraphicShellRaymarchGpuQuery {
+    float4 entryPositionAndDistanceMeters;
+    float4 macroWallUnitNormalAndReserved;
+    float4 viewRayDirectionUnitAndReserved;
+    float4 lightDirectionUnitAndReserved;
+    uint shellBlockIndex;
+    uint linearStepCount;
+    uint binaryRefinementStepCount;
+    uint shadowStepCount;
+};
+
 struct StratigraphicShellRaymarchResult {
-    float3 hitPositionMeters;
-    float displacedRayDepthMeters;
-    float3 surfaceUnitNormal;
-    float overhangSelfShadowVisibility;
-    float3 effectiveAlbedoRedGreenBlue;
-    float effectiveRoughness;
+    // xyz: hitPositionMeters, w: displacedRayDepthMeters.
+    float4 hitPositionAndDisplacedDepthMeters;
+    // xyz: surfaceUnitNormal, w: overhangSelfShadowVisibility.
+    float4 surfaceNormalAndShadowVisibility;
+    // xyz: effectiveAlbedoRedGreenBlue, w: effectiveRoughness.
+    float4 effectiveAlbedoAndRoughness;
     float cementationFraction;
     float shellFadeWeight;
     uint hitHorizonIndex;
-    bool hitValid;
+    uint hitValid;
 };
