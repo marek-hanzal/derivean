@@ -2,8 +2,10 @@
 
 #include "column-erosion/constant/ColumnErosionConstants.hpp"
 #include "column-erosion/fn/ColumnErosionRoutingHelpers.hpp"
+#include "column-erosion/fn/ColumnErosionThermodynamics.hpp"
 #include "column-erosion/schema/ColumnErosionWorkspace.hpp"
 #include "column-erosion/schema/FluvialSedimentPacket.hpp"
+#include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 
@@ -13,20 +15,45 @@
 
 namespace derivean::simulation::columnErosion::detail {
 
-// Exact local Airy isostatic elevation change [m] caused by adding (deltaBasaltKilograms, deltaFelsicKilograms) onto a
-// column of area cellAreaSquareMeters (matching ColumnIsostasy.cpp).
-[[nodiscard]] inline double computeSilicateAiryElevationChangeMeters(double deltaBasaltKilograms,
-                                                                     double deltaFelsicKilograms,
-                                                                     double cellAreaSquareMeters) noexcept {
+// Exact local Airy isostatic elevation change [m] caused by removing dense rock or depositing porous fresh sediment
+// (deltaBasalt, deltaFelsic, deltaCoarse, deltaFine, deltaCarbonate) onto a column of area cellAreaSquareMeters,
+// matching HorizonPhysicalProperties.hpp + ColumnIsostasy.cpp (subaqueous pore-water withdrawal cancels exactly in
+// net bedrock Airy balance: -m_w/rho_m in crust + m_w/rho_m from reduced ocean column load == 0).
+[[nodiscard]] inline double computeSilicateAiryElevationChangeMeters(
+    double deltaBasaltKilograms, double deltaFelsicKilograms, double cellAreaSquareMeters,
+    double deltaCoarseKilograms = 0.0, double deltaFineKilograms = 0.0, double deltaCarbonateKilograms = 0.0) noexcept {
     constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
-    constexpr double basaltBuoyancyOverDensity =
-        ((mantleDensity - planetColumns::referenceBasaltDensityKilogramsPerCubicMeter) / mantleDensity) /
-        planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
-    constexpr double felsicBuoyancyOverDensity =
-        ((mantleDensity - planetColumns::referenceFelsicDensityKilogramsPerCubicMeter) / mantleDensity) /
-        planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
-    return (deltaBasaltKilograms * basaltBuoyancyOverDensity + deltaFelsicKilograms * felsicBuoyancyOverDensity) /
-           std::max(cellAreaSquareMeters, 1.0);
+    constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+    constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+    constexpr double carbonateDensity = columnStratigraphy::carbonateGrainDensityKilogramsPerCubicMeter;
+    constexpr double basaltBuoyancyOverDensity = ((mantleDensity - basaltDensity) / mantleDensity) / basaltDensity;
+    constexpr double felsicBuoyancyOverDensity = ((mantleDensity - felsicDensity) / mantleDensity) / felsicDensity;
+    const double clampedArea = std::max(cellAreaSquareMeters, 1.0);
+
+    double elevationDeltaMeters = 0.0;
+    const double addedBasalt = std::max(0.0, deltaBasaltKilograms);
+    const double addedFelsic = std::max(0.0, deltaFelsicKilograms);
+    const double addedCarbonate = std::max(0.0, deltaCarbonateKilograms);
+    if (addedBasalt > 0.0 || addedFelsic > 0.0 || addedCarbonate > 0.0) {
+        const double carbonateRock =
+            addedCarbonate * columnStratigraphy::stoichiometricCarbonateMassPerCarbonDioxideMass;
+        const double solidVolume =
+            addedBasalt / basaltDensity + addedFelsic / felsicDensity + carbonateRock / carbonateDensity;
+        const double solidThicknessMeters = solidVolume / clampedArea;
+        const double porosity = static_cast<double>(computeFreshSedimentInitialPorosityFraction(
+            std::max(0.0, deltaCoarseKilograms), std::max(0.0, deltaFineKilograms), addedCarbonate,
+            solidThicknessMeters));
+        const double bulkVolume = solidVolume / std::max(1.0 - porosity, 0.05);
+        const double solidMass = addedBasalt + addedFelsic + carbonateRock;
+        elevationDeltaMeters += (bulkVolume - solidMass / mantleDensity) / clampedArea;
+    }
+    const double removedBasalt = std::max(0.0, -deltaBasaltKilograms);
+    const double removedFelsic = std::max(0.0, -deltaFelsicKilograms);
+    if (removedBasalt > 0.0 || removedFelsic > 0.0) {
+        elevationDeltaMeters -=
+            (removedBasalt * basaltBuoyancyOverDensity + removedFelsic * felsicBuoyancyOverDensity) / clampedArea;
+    }
+    return elevationDeltaMeters;
 }
 
 [[nodiscard]] inline double computeColumnCurrentProjectedElevationMeters(const planetColumns::PlanetColumns& columns,
@@ -34,22 +61,30 @@ namespace derivean::simulation::columnErosion::detail {
                                                                          std::uint32_t cellIndex,
                                                                          double cellAreaSquareMeters) noexcept {
     return columns.elevationMeters[cellIndex] +
-           computeSilicateAiryElevationChangeMeters(workspace.deltaBasaltKilograms[cellIndex],
-                                                    workspace.deltaFelsicKilograms[cellIndex], cellAreaSquareMeters);
+           computeSilicateAiryElevationChangeMeters(
+               workspace.deltaBasaltKilograms[cellIndex], workspace.deltaFelsicKilograms[cellIndex],
+               cellAreaSquareMeters, workspace.deltaCoarseKilograms[cellIndex], workspace.deltaFineKilograms[cellIndex],
+               workspace.deltaCarbonateKilograms[cellIndex]);
 }
 
-// Returns the uniform scaling factor in [0, 1] ensuring depositing (proposedBasalt, proposedFelsic) on cellIndex never
-// raises cellIndex above ceilingElevationMeters - minimumFluvialRoutingElevationDropMeters.
+// Returns the uniform scaling factor in [0, 1] ensuring depositing (proposedBasalt, proposedFelsic, proposedCoarse,
+// proposedFine, proposedCarbonate) on cellIndex never raises cellIndex above ceilingElevationMeters -
+// minimumFluvialRoutingElevationDropMeters.
 [[nodiscard]] inline double computeReceiverElevationCappedDepositionScale(
     const planetColumns::PlanetColumns& columns, const ColumnErosionWorkspace& workspace, std::uint32_t cellIndex,
     double cellAreaSquareMeters, double proposedBasaltKilograms, double proposedFelsicKilograms,
-    double ceilingElevationMeters) noexcept {
+    double ceilingElevationMeters, double proposedCoarseKilograms = 0.0, double proposedFineKilograms = 0.0,
+    double proposedCarbonateKilograms = 0.0) noexcept {
     if (!std::isfinite(ceilingElevationMeters)) {
         return 1.0;
     }
-    const double proposedRiseMeters = computeSilicateAiryElevationChangeMeters(
-        proposedBasaltKilograms, proposedFelsicKilograms, cellAreaSquareMeters);
-    if (!(proposedRiseMeters > 0.0)) {
+    const auto riseAtScale = [&](double scale) noexcept {
+        return computeSilicateAiryElevationChangeMeters(
+            proposedBasaltKilograms * scale, proposedFelsicKilograms * scale, cellAreaSquareMeters,
+            proposedCoarseKilograms * scale, proposedFineKilograms * scale, proposedCarbonateKilograms * scale);
+    };
+    const double fullRiseMeters = riseAtScale(1.0);
+    if (!(fullRiseMeters > 0.0)) {
         return 1.0;
     }
     const double currentProjectedElevationMeters =
@@ -59,7 +94,20 @@ namespace derivean::simulation::columnErosion::detail {
     if (!(allowedRiseMeters > 0.0)) {
         return 0.0;
     }
-    return proposedRiseMeters > allowedRiseMeters ? std::clamp(allowedRiseMeters / proposedRiseMeters, 0.0, 1.0) : 1.0;
+    if (fullRiseMeters <= allowedRiseMeters) {
+        return 1.0;
+    }
+    double lowScale = 0.0;
+    double highScale = 1.0;
+    for (int iteration = 0; iteration < 24; ++iteration) {
+        const double midScale = 0.5 * (lowScale + highScale);
+        if (riseAtScale(midScale) > allowedRiseMeters) {
+            highScale = midScale;
+        } else {
+            lowScale = midScale;
+        }
+    }
+    return lowScale;
 }
 
 inline void depositScaledFractionOfPacketToCell(ColumnErosionWorkspace& workspace, std::uint32_t cellIndex,

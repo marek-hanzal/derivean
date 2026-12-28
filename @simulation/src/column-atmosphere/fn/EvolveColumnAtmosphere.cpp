@@ -64,10 +64,21 @@ std::expected<ColumnAtmosphereStepSummary, std::string> evolveColumnAtmosphere(
         }
     }
 
-    // 7b. Keep per-column spatial crust carbonate CO2 synchronized to exact machine closure with atmosphere state.
-    synchronizeSpatialCrustCarbonatePartition(
-        columns, summary.weatheredCarbonDioxideMassKilograms, summary.subductedCarbonateRecycledMassKilograms,
-        summary.thermallyDecarbonatedMassKilograms, workQueue, outgassingResult.metamorphicDecarbonatedMassKilograms);
+    // 7b. Keep per-column spatial crust carbonate CO2 synchronized to exact machine closure with atmosphere state,
+    //     excluding subduction/thermal removals already performed directly on authoritative stratigraphic horizons.
+    const double pendingSpatialSubductionCarbonate =
+        std::max(0.0, summary.subductedCarbonateRecycledMassKilograms -
+                          outgassingResult.alreadyAppliedSpatialSubductionCarbonateKilograms);
+    const double pendingSpatialThermalCarbonate =
+        std::max(0.0, summary.thermallyDecarbonatedMassKilograms -
+                          outgassingResult.alreadyAppliedSpatialThermalDecarbonationKilograms);
+    synchronizeSpatialCrustCarbonatePartition(columns, summary.weatheredCarbonDioxideMassKilograms,
+                                              pendingSpatialSubductionCarbonate, pendingSpatialThermalCarbonate,
+                                              workQueue, outgassingResult.metamorphicDecarbonatedMassKilograms);
+    if (summary.weatheredCarbonDioxideMassKilograms > 0.0 || pendingSpatialSubductionCarbonate > 0.0 ||
+        pendingSpatialThermalCarbonate > 0.0 || outgassingResult.metamorphicDecarbonatedMassKilograms > 0.0) {
+        workingSurface = summarizeGlobalSurfaceColumns(columns, workQueue);
+    }
 
     // 8. Final self-consistent coupled phase + enthalpy closure so committed gas partial pressures, surface
     //    temperature, and stored volatile internal energy match exact Clausius-Clapeyron coexistence without lag.

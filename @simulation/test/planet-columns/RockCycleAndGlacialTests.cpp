@@ -15,6 +15,7 @@
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 
 #include <algorithm>
 #include <array>
@@ -292,6 +293,7 @@ void checkLithologyContrastAndDiagenesis(int& failures) {
             fineMeters * cellArea * planetColumns::fineSiliciclasticDensityKilogramsPerCubicMeter;
         columns.crustCarbonateCarbonDioxideMassKilograms[0U] = carbonateCarbonDioxideMass;
         columns.sedimentLithificationFraction[0U] = lithification;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(columns, 0U);
         return columnErosion::evaluateColumnLithologyErodibilityMultiplier(columns, 0U, cellArea, runoff,
                                                                            carbonDioxidePressure);
     };
@@ -319,6 +321,7 @@ void checkLithologyContrastAndDiagenesis(int& failures) {
         columns.fineSiliciclasticMassKilograms[0U] =
             fineMeters * cellArea * planetColumns::fineSiliciclasticDensityKilogramsPerCubicMeter;
         columns.sedimentLithificationFraction[0U] = lithification;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(columns, 0U);
         const double beforeSilicate = columns.basaltMassKilograms[0U] + columns.felsicMassKilograms[0U];
         columnHydrosphere::HydrosphereErosionClimateContext climate{};
         climate.subBoilingMask.assign(columns.columnCount(), 1U);
@@ -354,6 +357,7 @@ void checkLithologyContrastAndDiagenesis(int& failures) {
                 (carbonateCoverMeters * cellArea * planetColumns::carbonateRockDensityKilogramsPerCubicMeter) /
                 planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass;
             columns.sedimentLithificationFraction[0U] = 1.0;
+            planetColumns::seedColumnStratigraphyFromBulkScalars(columns, 0U);
         }
         const double basaltBefore = columns.basaltMassKilograms[0U];
         const double felsicBefore = columns.felsicMassKilograms[0U];
@@ -395,6 +399,8 @@ void checkLithologyContrastAndDiagenesis(int& failures) {
     singleStep.crustTemperatureKelvin[0U] = 420.0;
     singleStep.surfaceTemperatureKelvin[1U] = 310.0;
     singleStep.crustTemperatureKelvin[1U] = 310.0;
+    planetColumns::seedColumnStratigraphyFromBulkScalars(singleStep, 0U);
+    planetColumns::seedColumnStratigraphyFromBulkScalars(singleStep, 1U);
     auto multiStep = singleStep;
     const double thirtyMillionYears = 30.0e6 * chronology::secondsPerJulianYear;
     columnErosion::evolveColumnSedimentDiagenesis(singleStep, thirtyMillionYears);
@@ -413,6 +419,7 @@ void checkLithologyContrastAndDiagenesis(int& failures) {
     singleStep.crustTemperatureKelvin[0U] = 950.0;
     singleStep.evaporiteThicknessMeters[0U] = 50.0;
     singleStep.maficVolcanicEdificeThicknessMeters[0U] = 2'000.0;
+    planetColumns::seedColumnStratigraphyFromBulkScalars(singleStep, 0U);
     columnErosion::evolveColumnSedimentDiagenesis(singleStep, 30.0e6 * chronology::secondsPerJulianYear);
     requireSimulationCondition(
         failures,
@@ -433,6 +440,7 @@ void checkLithologyContrastAndDiagenesis(int& failures) {
     coolContinentDeepMelt.evaporiteThicknessMeters[0U] = 40.0;
     coolContinentDeepMelt.maficVolcanicEdificeThicknessMeters[0U] = 1'500.0;
     coolContinentDeepMelt.glacialErosionDepthMeters[0U] = 300.0;
+    planetColumns::seedColumnStratigraphyFromBulkScalars(coolContinentDeepMelt, 0U);
     columnErosion::evolveColumnSedimentDiagenesis(coolContinentDeepMelt, 30.0e6 * chronology::secondsPerJulianYear);
     requireSimulationCondition(
         failures,
@@ -450,6 +458,7 @@ void checkLithologyContrastAndDiagenesis(int& failures) {
     belowOnset.sedimentLithificationFraction[0U] = 0.20;
     belowOnset.surfaceTemperatureKelvin[0U] = 772.5;
     belowOnset.crustTemperatureKelvin[0U] = 772.5;
+    planetColumns::seedColumnStratigraphyFromBulkScalars(belowOnset, 0U);
     auto aboveOnset = belowOnset;
     aboveOnset.surfaceTemperatureKelvin[0U] = 773.5;
     aboveOnset.crustTemperatureKelvin[0U] = 773.5;

@@ -33,6 +33,7 @@
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-columns/fn/PlanetColumnInitialization.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "rheology/fn/MeltMobility.hpp"
@@ -98,6 +99,7 @@ void checkAiryAndPrattIsostasyClosedForm(int& failures) {
     const double columnZeroArea = columns->grid->cellAreasSquareMeters[0U];
     columns->felsicMassKilograms[0U] =
         planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * columnZeroArea * addedFelsicThicknessMeters;
+    planetColumns::seedColumnStratigraphyFromBulkScalars(*columns, 0U);
     planetColumns::computeColumnIsostasy(*columns);
 
     const double expectedContrastMeters = ((planetColumns::referenceMantleDensityKilogramsPerCubicMeter -
@@ -110,6 +112,7 @@ void checkAiryAndPrattIsostasyClosedForm(int& failures) {
 
     // Verify Pratt thermal isostasy sign: hotter mantle (+50 K) with identical H_L = 15 km MUST float higher (> 0).
     columns->felsicMassKilograms[0U] = 0.0;
+    planetColumns::seedColumnStratigraphyFromBulkScalars(*columns, 0U);
     std::fill(columns->lithosphereThicknessMeters.begin(), columns->lithosphereThicknessMeters.end(), 15'000.0);
     std::fill(columns->surfaceTemperatureKelvin.begin(), columns->surfaceTemperatureKelvin.end(), 260.0);
     std::fill(columns->mantleTemperatureKelvin.begin(), columns->mantleTemperatureKelvin.end(), 1600.0);
@@ -784,6 +787,7 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
         isopycnicTest->felsicMassKilograms[0U] =
             35'000.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * area;
         isopycnicTest->cratonicKeelThicknessMeters[0U] = 0.0;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(*isopycnicTest, 0U);
         planetColumns::computeColumnIsostasy(*isopycnicTest);
         const double keelFreeStepMeters = isopycnicTest->elevationMeters[0U] - isopycnicTest->elevationMeters[1U];
         isopycnicTest->cratonicKeelThicknessMeters[0U] =
@@ -841,6 +845,7 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
             advectionColumns->cratonicKeelThicknessMeters[cell] = insideCap ? 140'000.0 : 0.0;
             initialFelsicMassKilograms += felsicMass;
         }
+        planetColumns::seedPlanetStratigraphyFromBulkScalars(*advectionColumns);
         const double speedEquator = 0.05 / chronology::secondsPerJulianYear;
         const core::Vector3Double angularVelocity{0.0, 0.0, speedEquator};
         std::vector<double> edgeNormalVelocity(grid.edges.size(), 0.0);
@@ -933,6 +938,7 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
         recyclingColumns->basaltMassKilograms[0U] = 18'000.0 * basaltDensity * areaZero;
         recyclingColumns->felsicMassKilograms[0U] = 1'500.0 * felsicDensity * areaZero;
         recyclingColumns->brittleDamage[0U] = 0.50;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(*recyclingColumns, 0U);
         columnTectonics::recomputeColumnCrustAndMantleTemperatures(*recyclingColumns, 0U);
         recyclingColumns->slabPullLoadKilogramsPerSquareMeter[0U] =
             columnTectonics::computeColumnNegativeBuoyancyKilogramsPerSquareMeter(*recyclingColumns, 0U);
@@ -942,6 +948,7 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
         recyclingColumns->basaltMassKilograms[1U] = 18'000.0 * basaltDensity * areaOne;
         recyclingColumns->felsicMassKilograms[1U] = 35'000.0 * felsicDensity * areaOne;
         recyclingColumns->brittleDamage[1U] = 0.50;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(*recyclingColumns, 1U);
         columnTectonics::recomputeColumnCrustAndMantleTemperatures(*recyclingColumns, 1U);
         recyclingColumns->slabPullLoadKilogramsPerSquareMeter[1U] =
             columnTectonics::computeColumnNegativeBuoyancyKilogramsPerSquareMeter(*recyclingColumns, 1U);
@@ -958,6 +965,7 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
         columnTectonics::CrustalDifferentiationWorkspace differentiationWorkspace{};
         // Isolate cell 0 (subducting oceanic slab) by temporarily holding cell 1 at 7 km equilibrium basalt.
         recyclingColumns->basaltMassKilograms[1U] = 7'000.0 * basaltDensity * areaOne;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(*recyclingColumns, 1U);
         columnTectonics::recomputeColumnCrustAndMantleTemperatures(*recyclingColumns, 1U);
         const double felsicBeforeOcean = sumTotalFelsic();
         columnTectonics::ColumnTectonicsStepSummary oceanRecycleSummary{};
@@ -969,8 +977,10 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
 
         // Isolate cell 1 (buoyant continent) with 18 km basalt + 35 km felsic while holding cell 0 at 7 km basalt.
         recyclingColumns->basaltMassKilograms[0U] = 7'000.0 * basaltDensity * areaZero;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(*recyclingColumns, 0U);
         columnTectonics::recomputeColumnCrustAndMantleTemperatures(*recyclingColumns, 0U);
         recyclingColumns->basaltMassKilograms[1U] = 18'000.0 * basaltDensity * areaOne;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(*recyclingColumns, 1U);
         columnTectonics::recomputeColumnCrustAndMantleTemperatures(*recyclingColumns, 1U);
         const auto balanceBeforeContinent = planetColumns::computePlanetColumnBalance(*recyclingColumns);
         const double felsicBeforeContinent = sumTotalFelsic();
@@ -1015,11 +1025,13 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
             spreadingColumns->felsicThicknessMeters[cell] = 0.0;
             spreadingColumns->felsicMassKilograms[cell] = 0.0;
         }
+        planetColumns::seedPlanetStratigraphyFromBulkScalars(*spreadingColumns);
         const double areaZero = grid.cellAreasSquareMeters[0U];
         const auto runSpread = [&](double donorThicknessMeters) {
             spreadingColumns->felsicThicknessMeters[0U] = donorThicknessMeters;
             spreadingColumns->felsicMassKilograms[0U] = donorThicknessMeters * felsicDensity * areaZero;
             spreadingColumns->cratonicKeelThicknessMeters[0U] = std::min(200'000.0, 4.0 * donorThicknessMeters);
+            planetColumns::seedColumnStratigraphyFromBulkScalars(*spreadingColumns, 0U);
             std::vector<double> edgeRaw(grid.edges.size(), 0.0);
             std::vector<double> outMass(spreadingColumns->columnCount(), 0.0);
             std::vector<double> inMass(spreadingColumns->columnCount(), 0.0);
@@ -1041,6 +1053,7 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
         const double neighborArea = grid.cellAreasSquareMeters[continentalNeighbor];
         spreadingColumns->felsicThicknessMeters[continentalNeighbor] = 30'000.0;
         spreadingColumns->felsicMassKilograms[continentalNeighbor] = 30'000.0 * felsicDensity * neighborArea;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(*spreadingColumns, continentalNeighbor);
         const double cratonOutflow = runSpread(30'000.0);
         const double inlandOrogenOutflow = runSpread(55'000.0);
         requireSimulationCondition(
@@ -1206,6 +1219,7 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
             monotonicColumns->basaltMassKilograms[1U] = 13'000.0 * basaltDensity * areaOne;
             monotonicColumns->felsicMassKilograms[1U] = 10'000.0 * felsicDensity * areaOne;
             monotonicColumns->brittleDamage[1U] = 0.50;
+            planetColumns::seedPlanetStratigraphyFromBulkScalars(*monotonicColumns);
             columnTectonics::recomputeColumnCrustAndMantleTemperatures(*monotonicColumns, 0U);
             columnTectonics::recomputeColumnCrustAndMantleTemperatures(*monotonicColumns, 1U);
             monotonicColumns->mantleTemperatureKelvin[0U] = 1660.0;
@@ -1423,6 +1437,7 @@ void checkElasticLithosphericFlexurePhysics(int& failures) {
             felsicMeters * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * area;
         sphereColumns->cratonicKeelThicknessMeters[cell] = keelMeters;
         sphereColumns->brittleDamage[cell] = 0.0;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(*sphereColumns, cell);
     };
     setColumnState(0U, 270.0, 1660.0, 10'000.0, 7'000.0, 0.0, 0.0);         // Young ridge
     setColumnState(1U, 270.0, 1660.0, 95'000.0, 7'000.0, 0.0, 0.0);         // Mature ocean
@@ -1478,6 +1493,7 @@ void checkElasticLithosphericFlexurePhysics(int& failures) {
         flexureColumns->slabPullDirectionEast[cell] = 0.0;
         flexureColumns->slabPullDirectionNorth[cell] = 0.0;
     }
+    planetColumns::seedPlanetStratigraphyFromBulkScalars(*flexureColumns);
     planetColumns::computeColumnIsostasy(*flexureColumns);
     const time::PhysicalInterval zeroInterval{
         .beginSeconds = time::ExactSeconds{static_cast<std::int64_t>(chronology::planetGenerationEnd.epochSeconds)},
@@ -1517,6 +1533,7 @@ void checkElasticLithosphericFlexurePhysics(int& failures) {
         flexureColumns->relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cell] = cratonThicknessMeters * felsicDensity;
         flexureColumns->brittleDamage[cell] = inRiftFloor ? 0.95 : 0.0;
     }
+    planetColumns::seedPlanetStratigraphyFromBulkScalars(*flexureColumns);
     planetColumns::computeColumnIsostasy(*flexureColumns);
     auto riftFlexure = columnFlexure::evolveColumnFlexure(*flexureColumns, zeroInterval, {}, &workQueue);
     requireSimulationCondition(failures, riftFlexure.has_value(), "Continental rift unloading flexure succeeds");
@@ -1559,6 +1576,7 @@ void checkElasticLithosphericFlexurePhysics(int& failures) {
             trenchCells.push_back(cell);
         }
     }
+    planetColumns::seedPlanetStratigraphyFromBulkScalars(*flexureColumns);
     planetColumns::computeColumnIsostasy(*flexureColumns);
     auto trenchFlexure = columnFlexure::evolveColumnFlexure(*flexureColumns, zeroInterval, {}, &workQueue);
     requireSimulationCondition(failures, trenchFlexure.has_value() && !trenchCells.empty(),
@@ -1824,6 +1842,7 @@ void checkDeepReviewPhysicsInvariants(int& failures) {
     state->cratonicKeelThicknessMeters[continentCell] = 120'000.0;
     state->brittleDamage[trenchEdge.firstCellIndex] = 0.99;
     state->brittleDamage[trenchEdge.secondCellIndex] = 0.99;
+    planetColumns::seedPlanetStratigraphyFromBulkScalars(*state);
     planetColumns::computeColumnIsostasy(*state);
     const double convergentSpeed = 0.03 / chronology::secondsPerJulianYear;
     const auto& continentToOcean = trenchEdge.outwardTangentFromFirst;
@@ -1849,6 +1868,7 @@ void checkDeepReviewPhysicsInvariants(int& failures) {
     state->lithosphereThicknessMeters[continentCell] = 10'000.0;
     state->felsicMassKilograms[continentCell] = 0.0;
     state->cratonicKeelThicknessMeters[continentCell] = 0.0;
+    planetColumns::seedColumnStratigraphyFromBulkScalars(*state, continentCell);
     planetColumns::computeColumnIsostasy(*state);
     columnTectonics::computeSlabPullForces(*state, slabForces, maximumSlabLoad);
     const double thinOceanSuctionForce = core::computeVectorLength(slabForces[continentCell]);
@@ -1885,6 +1905,7 @@ void checkDeepReviewPhysicsInvariants(int& failures) {
     state->cratonicKeelThicknessMeters[matureCratonCell] = 120'000.0;
     state->lithosphereThicknessMeters[hotOrogenCell] = 55'000.0;
     state->felsicMassKilograms[hotOrogenCell] = 55'000.0 * felsicDensity * grid.cellAreasSquareMeters[hotOrogenCell];
+    planetColumns::seedPlanetStratigraphyFromBulkScalars(*state);
     planetColumns::computeColumnIsostasy(*state);
     const double oldOceanGpe = planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(*state, oldOceanCell, 1640.0);
     const double youngRidgeGpe =
@@ -1918,6 +1939,7 @@ void checkDeepReviewPhysicsInvariants(int& failures) {
             riftColumns->mantleTemperatureKelvin[cellIndex] = 1640.0;
             riftColumns->surfaceLiquidFraction[cellIndex] = 0.0;
         }
+        planetColumns::seedPlanetStratigraphyFromBulkScalars(*riftColumns);
         planetColumns::computeColumnIsostasy(*riftColumns);
         return std::move(*riftColumns);
     };
@@ -2167,6 +2189,7 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
         denudationColumns->felsicThicknessMeters[thinVeneerNeighbor] = 200.0;
         denudationColumns->felsicMassKilograms[thinVeneerNeighbor] =
             200.0 * felsicDensity * grid.cellAreasSquareMeters[thinVeneerNeighbor];
+        planetColumns::seedPlanetStratigraphyFromBulkScalars(*denudationColumns);
 
         auto evaluateSpreading = [&](double peakFelsicMeters, double keelMeters) {
             denudationColumns->felsicThicknessMeters[0U] = peakFelsicMeters;
@@ -2174,6 +2197,7 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
                 peakFelsicMeters * felsicDensity * grid.cellAreasSquareMeters[0U];
             denudationColumns->cratonicKeelThicknessMeters[0U] = keelMeters;
             denudationColumns->lithosphereThicknessMeters[0U] = std::max(70'000.0, peakFelsicMeters + keelMeters);
+            planetColumns::seedColumnStratigraphyFromBulkScalars(*denudationColumns, 0U);
             std::vector<double> edgeRaw(grid.edges.size(), 0.0);
             std::vector<double> outMass(cellCount, 0.0);
             std::vector<double> inMass(cellCount, 0.0);
@@ -2225,6 +2249,7 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
         }
         isostasyColumns->felsicMassKilograms[0U] = 30'000.0 * felsicDensity * grid.cellAreasSquareMeters[0U];
         isostasyColumns->cratonicKeelThicknessMeters[0U] = 0.0;
+        planetColumns::seedPlanetStratigraphyFromBulkScalars(*isostasyColumns);
         planetColumns::computeColumnIsostasy(*isostasyColumns);
         const double elevationNoKeel = isostasyColumns->elevationMeters[0U];
         isostasyColumns->cratonicKeelThicknessMeters[0U] = 150'000.0;
@@ -2267,6 +2292,7 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
             riftColumns->plateVelocityEastMetersPerSecond[cellIndex] = 0.0;
             riftColumns->plateVelocityNorthMetersPerSecond[cellIndex] = 0.0;
         }
+        planetColumns::seedPlanetStratigraphyFromBulkScalars(*riftColumns);
         planetColumns::computeColumnIsostasy(*riftColumns);
         std::fill(riftColumns->brittleDamage.begin(), riftColumns->brittleDamage.end(), 0.0);
         for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
@@ -2466,6 +2492,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                 initialDamageWeight += seededColumns->brittleDamage[cellIndex];
             }
         }
+        planetColumns::seedPlanetStratigraphyFromBulkScalars(*seededColumns);
         initialDamageCentroidZ /= std::max(initialDamageWeight, 1.0e-12);
         for (std::size_t edgeIndex = 0U; edgeIndex < grid.edges.size(); ++edgeIndex) {
             const auto& edge = grid.edges[edgeIndex];
@@ -2525,6 +2552,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             divergentColumns->felsicThicknessMeters[cellIndex] = 0.0;
             divergentColumns->felsicMassKilograms[cellIndex] = 0.0;
             divergentColumns->cratonicKeelThicknessMeters[cellIndex] = 0.0;
+            planetColumns::seedColumnStratigraphyFromBulkScalars(*divergentColumns, cellIndex);
             divergentColumns->slabPullLoadKilogramsPerSquareMeter[cellIndex] =
                 columnTectonics::computeColumnNegativeBuoyancyKilogramsPerSquareMeter(*divergentColumns, cellIndex);
         }
@@ -2558,6 +2586,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             divergentColumns->felsicMassKilograms[donorContinentCell] = 45'000.0 * felsicDensity * donorArea;
             divergentColumns->cratonicKeelThicknessMeters[donorContinentCell] = 180'000.0;
             divergentColumns->slabPullLoadKilogramsPerSquareMeter[donorContinentCell] = 0.0;
+            planetColumns::seedColumnStratigraphyFromBulkScalars(*divergentColumns, donorContinentCell);
             const double staleOceanSlabLoad = divergentColumns->slabPullLoadKilogramsPerSquareMeter[targetOceanCell];
 
             columnTectonics::CrustalAdvectionWorkspace advectionWorkspace{};
@@ -2621,6 +2650,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                                                               mildSubMohoExcessMeters;
         delaminationColumns->cratonicKeelThicknessMeters[2U] =
             columnTectonics::minimumDelaminatedSubMohoLidMeters + mildSubMohoExcessMeters;
+        planetColumns::seedPlanetStratigraphyFromBulkScalars(*delaminationColumns);
         // Recompute crust internal energies consistently with the assigned felsic masses before measuring balance.
         for (const std::uint32_t cellIndex : {0U, 1U, 2U}) {
             const double crustMass = delaminationColumns->basaltMassKilograms[cellIndex] +
@@ -2700,6 +2730,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             columns->mantleInternalEnergyJoules[cellIndex] =
                 columns->mantleMassKilograms[cellIndex] *
                 planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(columns->mantleTemperatureKelvin[cellIndex]);
+            planetColumns::seedColumnStratigraphyFromBulkScalars(*columns, cellIndex);
         }
         columns->mantleTemperatureKelvin[0U] = ambientMantleTemperature + plumeExcessKelvin;
         columns->mantleInternalEnergyJoules[0U] =
@@ -2773,6 +2804,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             columns->mantleInternalEnergyJoules[cellIndex] =
                 columns->mantleMassKilograms[cellIndex] *
                 planetColumns::mantleSpecificEnthalpyJoulesPerKilogram((cellIndex == 0U) ? 1950.0 : 1840.0);
+            planetColumns::seedColumnStratigraphyFromBulkScalars(*columns, cellIndex);
             columnTectonics::recomputeColumnCrustAndMantleTemperatures(*columns, cellIndex);
         }
         columnTectonics::CrustalDifferentiationWorkspace workspace{};
@@ -2822,6 +2854,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                 northernContinent ? 0.0 : (0.04 / chronology::secondsPerJulianYear);
             columns->plateVelocityEastMetersPerSecond[cellIndex] = 0.0;
         }
+        planetColumns::seedPlanetStratigraphyFromBulkScalars(*columns);
         planetColumns::computeColumnIsostasy(*columns);
         std::fill(columns->brittleDamage.begin(), columns->brittleDamage.end(), 0.0);
         for (std::size_t edgeIndex = 0U; edgeIndex < grid.edges.size(); ++edgeIndex) {
@@ -2973,6 +3006,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             columns->mantleInternalEnergyJoules[cellIndex] =
                 columns->mantleMassKilograms[cellIndex] *
                 planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin * 1620.0;
+            planetColumns::seedColumnStratigraphyFromBulkScalars(*columns, cellIndex);
         }
         planetColumns::computeColumnIsostasy(*columns);
 
@@ -3129,14 +3163,21 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         stiffnessColumns->mantleTemperatureKelvin[0U] = 1620.0;
         stiffnessColumns->lithosphereThicknessMeters[0U] = 65'000.0;
         stiffnessColumns->cratonicKeelThicknessMeters[0U] = 80'000.0;
-        stiffnessColumns->basaltThicknessMeters[0U] = 7'000.0;
-        stiffnessColumns->felsicThicknessMeters[0U] = 40'000.0;
+        const double areaZero = stiffnessColumns->grid->cellAreasSquareMeters[0U];
+        stiffnessColumns->basaltMassKilograms[0U] =
+            7'000.0 * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * areaZero;
+        stiffnessColumns->felsicMassKilograms[0U] =
+            40'000.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * areaZero;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(*stiffnessColumns, 0U);
         const double analyticStiffness =
             planetColumns::computeColumnCrustalGpeStiffnessNewtonsPerMeter(*stiffnessColumns, 0U);
         auto evaluateAtScale = [&](double scale) {
             auto perturbed = *stiffnessColumns;
-            perturbed.basaltThicknessMeters[0U] = 7'000.0 * scale;
-            perturbed.felsicThicknessMeters[0U] = 40'000.0 * scale;
+            perturbed.basaltMassKilograms[0U] =
+                7'000.0 * scale * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * areaZero;
+            perturbed.felsicMassKilograms[0U] =
+                40'000.0 * scale * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * areaZero;
+            planetColumns::seedColumnStratigraphyFromBulkScalars(perturbed, 0U);
             return planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(perturbed, 0U, 1620.0);
         };
         constexpr double perturbation = 1.0e-4;
@@ -3199,6 +3240,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         constexpr double startingFelsicThicknessMeters = 68'000.0;
         columns->felsicThicknessMeters[0U] = startingFelsicThicknessMeters;
         columns->felsicMassKilograms[0U] = startingFelsicThicknessMeters * felsicDensity * area;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(*columns, 0U);
         const double crustMass = columns->basaltMassKilograms[0U] + columns->felsicMassKilograms[0U];
         columns->crustInternalEnergyJoules[0U] = crustMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
                                                                  600.0, columns->felsicMassKilograms[0U] / crustMass);
@@ -3319,6 +3361,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             columns->basaltMassKilograms[0U] = 14'000.0 * basaltDensity * areaZero;
             columns->crustInternalEnergyJoules[0U] =
                 columns->basaltMassKilograms[0U] * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 0.0);
+            planetColumns::seedPlanetStratigraphyFromBulkScalars(*columns);
             columnTectonics::recomputeColumnCrustAndMantleTemperatures(*columns, 0U);
             columns->slabPullLoadKilogramsPerSquareMeter[0U] =
                 columnTectonics::computeColumnNegativeBuoyancyKilogramsPerSquareMeter(*columns, 0U);
@@ -3365,6 +3408,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                 columns->mantleInternalEnergyJoules[cell] =
                     columns->mantleMassKilograms[cell] * planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(1600.0);
                 columns->relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cell] = basaltMeters * basaltDensity;
+                planetColumns::seedColumnStratigraphyFromBulkScalars(*columns, cell);
                 columnTectonics::recomputeColumnCrustAndMantleTemperatures(*columns, cell);
             }
             columns->mantleInternalEnergyJoules[0U] =
@@ -3486,6 +3530,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             ceilingColumns->crustInternalEnergyJoules[trenchNeighbor] =
                 ceilingColumns->basaltMassKilograms[trenchNeighbor] *
                 planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 0.0);
+            planetColumns::seedPlanetStratigraphyFromBulkScalars(*ceilingColumns);
             columnTectonics::recomputeColumnCrustAndMantleTemperatures(*ceilingColumns, trenchNeighbor);
             for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
                 ceilingColumns->slabPullLoadKilogramsPerSquareMeter[cell] =
@@ -3555,6 +3600,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                     pocketColumns->cratonicKeelThicknessMeters[neighbor] = 60'000.0;
                 }
             }
+            planetColumns::seedPlanetStratigraphyFromBulkScalars(*pocketColumns);
             std::vector<double> edgeRaw(grid.edges.size(), 0.0);
             std::vector<double> outgoingMass(pocketColumns->columnCount(), 0.0);
             std::vector<double> incomingMass(pocketColumns->columnCount(), 0.0);
@@ -3635,6 +3681,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             columns->crustInternalEnergyJoules[0U] =
                 crustMassZero * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
                                     600.0, columns->felsicMassKilograms[0U] / crustMassZero);
+            planetColumns::seedPlanetStratigraphyFromBulkScalars(*columns);
             columnTectonics::recomputeColumnCrustAndMantleTemperatures(*columns, 0U);
             const double substepDuration = (5.0e6 * chronology::secondsPerJulianYear) / static_cast<double>(substeps);
             const double rateFactor =
@@ -3669,6 +3716,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                     unloadedRift->mantleMassKilograms[cell] *
                     planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin * 1600.0;
                 unloadedRift->relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cell] = 10'000.0 * basaltDensity;
+                planetColumns::seedColumnStratigraphyFromBulkScalars(*unloadedRift, cell);
                 columnTectonics::recomputeColumnCrustAndMantleTemperatures(*unloadedRift, cell);
             }
             // Tiny super-scatter excess (+25.1 K) tests C^0 continuity at decompressionExcess -> 0^+ with R_0 > M_0.
@@ -3745,6 +3793,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             jointTtgArcColumns->crustInternalEnergyJoules[trenchNeighbor] =
                 jointTtgArcColumns->basaltMassKilograms[trenchNeighbor] *
                 planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 0.0);
+            planetColumns::seedPlanetStratigraphyFromBulkScalars(*jointTtgArcColumns);
             columnTectonics::recomputeColumnCrustAndMantleTemperatures(*jointTtgArcColumns, trenchNeighbor);
             for (std::uint32_t cell = 0U; cell < jointTtgArcColumns->columnCount(); ++cell) {
                 jointTtgArcColumns->slabPullLoadKilogramsPerSquareMeter[cell] =

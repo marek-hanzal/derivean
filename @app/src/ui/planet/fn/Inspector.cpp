@@ -1,6 +1,7 @@
 #include "ui/planet/fn/Inspector.hpp"
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "planet-view/fn/ReadColumnStratigraphyBorehole.hpp"
 #include "planet/constant/PlanetLayers.hpp"
 #include "planet/fn/SurfaceDayTimeJumpPresets.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
@@ -8,6 +9,7 @@
 #include "ui/planet/fn/InspectionRows.hpp"
 #include "ui/planet/fn/InspectorCausalAttribution.hpp"
 #include "ui/planet/fn/InspectorFormatting.hpp"
+#include "ui/planet/fn/InspectorStratigraphyBorehole.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
 #include "ui/planet/fn/PlanetaryClockHud.hpp"
 
@@ -78,6 +80,10 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
             report += group("Material", materialRows);
             if (reading.surfaceAttribution) {
                 report += formatCausalAttributionGroups(*reading.surfaceAttribution);
+            }
+            if (columns != nullptr && !reading.isCentralCore && reading.columnIndex < columns->columnCount()) {
+                const auto borehole = engine::planetView::readColumnStratigraphyBorehole(*columns, reading.columnIndex);
+                report += formatStratigraphicBoreholeGroup(borehole);
             }
         } else {
             report += group("Material", "<div class='note'>Vacuum outside the planetary surface.</div>");

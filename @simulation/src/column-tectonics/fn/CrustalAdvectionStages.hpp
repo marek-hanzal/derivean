@@ -2,6 +2,7 @@
 
 #include "column-tectonics/schema/CellAdvectionTransferTotals.hpp"
 #include "column-tectonics/schema/ColumnSurfaceResurfacingOutput.hpp"
+#include "column-tectonics/schema/ColumnTectonicsResult.hpp"
 #include "column-tectonics/schema/CrustalAdvectionWorkspace.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
@@ -54,7 +55,8 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
                                    const CrustalAdvectionSubstepFlags& substepFlags,
                                    std::uint8_t globalActiveLithologyMask, double substepDuration,
                                    std::size_t cellChunkSize, CrustalAdvectionWorkspace& workspace,
-                                   core::WorkQueue* workQueue,
-                                   ColumnSurfaceResurfacingOutput* surfaceResurfacingOut = nullptr);
+                                   ColumnTectonicsStepSummary& summary, core::WorkQueue* workQueue,
+                                   ColumnSurfaceResurfacingOutput* surfaceResurfacingOut = nullptr,
+                                   double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds);
 
 } // namespace derivean::simulation::columnTectonics::detail

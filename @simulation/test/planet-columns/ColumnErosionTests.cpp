@@ -14,6 +14,7 @@
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -139,6 +140,7 @@ void setColumnCrustMassAndTemperature(planetColumns::PlanetColumns& columns, std
     columns.felsicMassKilograms[cellIndex] =
         felsicThicknessMeters * area * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
     columns.surfaceIronMassKilograms[cellIndex] = surfaceIronMassKilograms;
+    planetColumns::seedColumnStratigraphyFromBulkScalars(columns, cellIndex);
     columns.surfaceTemperatureKelvin[cellIndex] = surfaceTemperatureKelvin;
     columns.lithosphereThicknessMeters[cellIndex] = 80'000.0;
     const auto bulk = planetColumns::computeColumnCrustBulkProperties(columns, cellIndex);
@@ -843,6 +845,11 @@ void checkCoupledCoastlineRuggednessAndOverhead(int& failures) {
         totalErodedMilliseconds +=
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startEroded).count();
 
+        if (currentTest.verbose && (!controlResult || !erodedResult)) {
+            std::printf("  [ColumnErosion coupled error step %u] control='%s' eroded='%s'\n", stepIndex,
+                        controlResult ? "ok" : controlResult.error().c_str(),
+                        erodedResult ? "ok" : erodedResult.error().c_str());
+        }
         requireSimulationCondition(failures, controlResult.has_value() && erodedResult.has_value(),
                                    "Coupled erosion and control planet steps succeed with exact balance closure");
         if (!controlResult || !erodedResult) {
@@ -875,6 +882,35 @@ void checkCoupledCoastlineRuggednessAndOverhead(int& failures) {
     const planetEvolution::PlanetStepInputs singleThreadInputs{.workQueue = nullptr, .enableSurfaceErosion = true};
     auto coupledSingle = planetEvolution::advancePlanetColumns(erodedState, coupledParityInterval, singleThreadInputs);
     auto coupledMulti = planetEvolution::advancePlanetColumns(erodedState, coupledParityInterval, erodedInputs);
+    if (currentTest.verbose) {
+        std::printf("  [Coupled 1T==4T] single=%s multi=%s", coupledSingle ? "ok" : coupledSingle.error().c_str(),
+                    coupledMulti ? "ok" : coupledMulti.error().c_str());
+        if (coupledSingle && coupledMulti) {
+            std::printf(
+                " mass=%.3e bEq=%d fEq=%d eEq=%d zEq=%d\n", coupledSingle->erosion.transportedCrustMassKilograms,
+                std::memcmp(coupledSingle->columns.basaltMassKilograms.data(),
+                            coupledMulti->columns.basaltMassKilograms.data(),
+                            coupledSingle->columns.basaltMassKilograms.size() * sizeof(double)) == 0
+                    ? 1
+                    : 0,
+                std::memcmp(coupledSingle->columns.felsicMassKilograms.data(),
+                            coupledMulti->columns.felsicMassKilograms.data(),
+                            coupledSingle->columns.felsicMassKilograms.size() * sizeof(double)) == 0
+                    ? 1
+                    : 0,
+                std::memcmp(coupledSingle->columns.crustInternalEnergyJoules.data(),
+                            coupledMulti->columns.crustInternalEnergyJoules.data(),
+                            coupledSingle->columns.crustInternalEnergyJoules.size() * sizeof(double)) == 0
+                    ? 1
+                    : 0,
+                std::memcmp(coupledSingle->columns.elevationMeters.data(), coupledMulti->columns.elevationMeters.data(),
+                            coupledSingle->columns.elevationMeters.size() * sizeof(double)) == 0
+                    ? 1
+                    : 0);
+        } else {
+            std::printf("\n");
+        }
+    }
     requireSimulationCondition(
         failures,
         coupledSingle.has_value() && coupledMulti.has_value() &&
@@ -979,6 +1015,7 @@ void checkSedimentProvenanceCoastalPeninsulaAndFluvialSpillover(int& failures) {
             columns.soilRegolithMassKilograms[cellIndex] = 0.0;
             columns.sedimentLithificationFraction[cellIndex] = 0.0;
         }
+        planetColumns::seedPlanetStratigraphyFromBulkScalars(columns);
         planetColumns::computeColumnIsostasy(columns);
         const double basaltBeforeHost = columns.basaltMassKilograms[sedimentHostCell];
         const double felsicBeforeHost = columns.felsicMassKilograms[sedimentHostCell];
@@ -1185,6 +1222,7 @@ void checkSedimentProvenanceCoastalPeninsulaAndFluvialSpillover(int& failures) {
                 waveBaseColumns.basaltMassKilograms[islandCell] + waveBaseColumns.felsicMassKilograms[islandCell];
             waveBaseColumns.fineSiliciclasticMassKilograms[islandCell] = 0.50 * islandSilicateMass;
             waveBaseColumns.sedimentLithificationFraction[islandCell] = 0.0;
+            planetColumns::seedColumnStratigraphyFromBulkScalars(waveBaseColumns, islandCell);
             waveBaseColumns.brittleDamage[islandCell] = 1.0;
             waveBaseColumns.lithosphereFabric[islandCell] = 0.6;
             for (std::uint8_t slot = 0U; slot < islandNeighborCount; ++slot) {
@@ -1303,7 +1341,7 @@ void checkSedimentProvenanceCoastalPeninsulaAndFluvialSpillover(int& failures) {
             const bool isContinent = (coordinateX > 0.35);
             double felsicMeters = 0.0;
             if (cellIndex == pitCell) {
-                felsicMeters = 19'780.0; // Enclosed dry pit ~20 m below saddle rim so deposition cap actively triggers
+                felsicMeters = 19'740.0; // Enclosed dry pit ~26 m below saddle rim so deposition cap actively triggers
             } else if (cellIndex == saddleCell) {
                 felsicMeters = 20'000.0; // Lowest saddle outlet on the rim
             } else if (cellIndex == highPeakCell) {
@@ -1327,6 +1365,7 @@ void checkSedimentProvenanceCoastalPeninsulaAndFluvialSpillover(int& failures) {
             singleColumns.basaltMassKilograms[highPeakCell] + singleColumns.felsicMassKilograms[highPeakCell];
         singleColumns.fineSiliciclasticMassKilograms[highPeakCell] = 0.35 * peakSilicate;
         singleColumns.sedimentLithificationFraction[highPeakCell] = 0.0;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(singleColumns, highPeakCell);
         planetColumns::computeColumnIsostasy(singleColumns);
 
         std::uint32_t downstreamCell = cellCount;
@@ -1459,6 +1498,7 @@ void checkSedimentProvenanceCoastalPeninsulaAndFluvialSpillover(int& failures) {
             singleColumns.basaltMassKilograms[donorHighlandCell] + singleColumns.felsicMassKilograms[donorHighlandCell];
         singleColumns.fineSiliciclasticMassKilograms[donorHighlandCell] = 0.45 * donorSilicate;
         singleColumns.sedimentLithificationFraction[donorHighlandCell] = 0.0;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(singleColumns, donorHighlandCell);
         // Disable atmosphere so coastal wave abrasion is zero and strictly fluvial delta overflow is tested.
         singleColumns.parameters.enableAtmosphere = false;
         planetColumns::computeColumnIsostasy(singleColumns);
@@ -1581,6 +1621,7 @@ void checkSedimentProvenanceCoastalPeninsulaAndFluvialSpillover(int& failures) {
                                             singleColumns.felsicMassKilograms[mountainPeakCell];
             singleColumns.fineSiliciclasticMassKilograms[mountainPeakCell] = 0.45 * mountainSilicate;
             singleColumns.sedimentLithificationFraction[mountainPeakCell] = 0.0;
+            planetColumns::seedColumnStratigraphyFromBulkScalars(singleColumns, mountainPeakCell);
             planetColumns::computeColumnIsostasy(singleColumns);
 
             const double basinNeighborMassBefore = singleColumns.basaltMassKilograms[basinFloorNeighborCell] +

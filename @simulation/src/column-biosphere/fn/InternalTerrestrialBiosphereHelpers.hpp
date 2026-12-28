@@ -4,7 +4,10 @@
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "column-hydrosphere/fn/EvaluateColumnHydrologicDrainage.hpp"
 #include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
+#include "column-stratigraphy/fn/HorizonPhysicalProperties.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -48,6 +51,51 @@ namespace derivean::simulation::columnBiosphere::detail {
                       0.0, columnHydrosphere::maximumBudykoAridityIndex);
 }
 
+inline void adjustTopHorizonClasticSubPartitionKilograms(planetColumns::PlanetColumns& columns, std::size_t index,
+                                                         double deltaCoarseKilograms,
+                                                         double deltaFineKilograms) noexcept {
+    if (deltaCoarseKilograms == 0.0 && deltaFineKilograms == 0.0) {
+        return;
+    }
+    if (!columns.grid || index >= columns.stratigraphy.activeUnitCount.size() || columns.stratigraphy.layers.empty() ||
+        columns.stratigraphy.activeUnitCount[index] == 0U) {
+        columns.coarseSiliciclasticMassKilograms[index] =
+            std::max(0.0, columns.coarseSiliciclasticMassKilograms[index] + deltaCoarseKilograms);
+        columns.fineSiliciclasticMassKilograms[index] =
+            std::max(0.0, columns.fineSiliciclasticMassKilograms[index] + deltaFineKilograms);
+        return;
+    }
+    const std::uint8_t activeCount = columns.stratigraphy.activeUnitCount[index];
+    const double cellArea = std::max(columns.grid->cellAreasSquareMeters[index], 1.0);
+    const double inverseArea = 1.0 / cellArea;
+    double removeCoarsePerArea = std::max(0.0, -deltaCoarseKilograms) * inverseArea;
+    double removeFinePerArea = std::max(0.0, -deltaFineKilograms) * inverseArea;
+    for (std::uint32_t reverseSlot = activeCount;
+         reverseSlot > 0U && (removeCoarsePerArea > 0.0 || removeFinePerArea > 0.0); --reverseSlot) {
+        const std::uint32_t unitIndex = reverseSlot - 1U;
+        auto unit = columnStratigraphy::readStratigraphicHorizonUnit(columns.stratigraphy, index, unitIndex);
+        const double takeCoarse = std::min(unit.coarseClasticMassPerAreaKilogramsPerSquareMeter, removeCoarsePerArea);
+        const double takeFine = std::min(unit.fineClasticMassPerAreaKilogramsPerSquareMeter, removeFinePerArea);
+        unit.coarseClasticMassPerAreaKilogramsPerSquareMeter -= takeCoarse;
+        unit.fineClasticMassPerAreaKilogramsPerSquareMeter -= takeFine;
+        removeCoarsePerArea -= takeCoarse;
+        removeFinePerArea -= takeFine;
+        columnStratigraphy::clampStratigraphicHorizonUnitInPlace(unit);
+        columnStratigraphy::writeStratigraphicHorizonUnit(columns.stratigraphy, index, unitIndex, unit);
+    }
+    const double addCoarsePerArea = std::max(0.0, deltaCoarseKilograms) * inverseArea;
+    const double addFinePerArea = std::max(0.0, deltaFineKilograms) * inverseArea;
+    if (addCoarsePerArea > 0.0 || addFinePerArea > 0.0) {
+        const std::uint32_t topIndex = static_cast<std::uint32_t>(activeCount - 1U);
+        auto topUnit = columnStratigraphy::readStratigraphicHorizonUnit(columns.stratigraphy, index, topIndex);
+        topUnit.coarseClasticMassPerAreaKilogramsPerSquareMeter += addCoarsePerArea;
+        topUnit.fineClasticMassPerAreaKilogramsPerSquareMeter += addFinePerArea;
+        columnStratigraphy::clampStratigraphicHorizonUnitInPlace(topUnit);
+        columnStratigraphy::writeStratigraphicHorizonUnit(columns.stratigraphy, index, topIndex, topUnit);
+    }
+    planetColumns::refreshColumnDerivedAggregatesFromStratigraphy(columns, index);
+}
+
 // Updates soilRegolithMassKilograms strictly inside coarse + fine + soil <= basalt + felsic, drawing preferentially
 // from unlithified surficial clastics before crystalline basement and returning eroded soil to fineSiliciclastic.
 inline void applyColumnSoilMassChange(planetColumns::PlanetColumns& columns, std::size_t index,
@@ -58,8 +106,10 @@ inline void applyColumnSoilMassChange(planetColumns::PlanetColumns& columns, std
     if (deltaSoil > 0.0) {
         const double silicateMass =
             std::max(0.0, columns.basaltMassKilograms[index]) + std::max(0.0, columns.felsicMassKilograms[index]);
-        double coarse = std::max(0.0, columns.coarseSiliciclasticMassKilograms[index]);
-        double fine = std::max(0.0, columns.fineSiliciclasticMassKilograms[index]);
+        const double initialCoarse = std::max(0.0, columns.coarseSiliciclasticMassKilograms[index]);
+        const double initialFine = std::max(0.0, columns.fineSiliciclasticMassKilograms[index]);
+        double coarse = initialCoarse;
+        double fine = initialFine;
         const double clasticMass = coarse + fine;
         const double unlithifiedFraction = 1.0 - std::clamp(columns.sedimentLithificationFraction[index], 0.0, 1.0);
         const double fromUnlithified = std::min(deltaSoil, clasticMass * unlithifiedFraction);
@@ -87,15 +137,17 @@ inline void applyColumnSoilMassChange(planetColumns::PlanetColumns& columns, std
             fine -= takeFine;
             addedSoil += takeCoarse + takeFine;
         }
-        columns.coarseSiliciclasticMassKilograms[index] = coarse;
-        columns.fineSiliciclasticMassKilograms[index] = fine;
         columns.soilRegolithMassKilograms[index] = currentSoil + addedSoil;
+        adjustTopHorizonClasticSubPartitionKilograms(columns, index, coarse - initialCoarse, fine - initialFine);
     } else if (deltaSoil < 0.0) {
         const double erodedSoil = std::min(currentSoil, -deltaSoil);
         columns.soilRegolithMassKilograms[index] = std::max(0.0, currentSoil - erodedSoil);
-        columns.fineSiliciclasticMassKilograms[index] += erodedSoil;
+        adjustTopHorizonClasticSubPartitionKilograms(columns, index, 0.0, erodedSoil);
     }
-    planetColumns::clampColumnSiliciclasticSubPartition(columns, index);
+    const double maximumSoil = std::max(
+        0.0, (columns.basaltMassKilograms[index] + columns.felsicMassKilograms[index]) -
+                 (columns.coarseSiliciclasticMassKilograms[index] + columns.fineSiliciclasticMassKilograms[index]));
+    columns.soilRegolithMassKilograms[index] = std::clamp(columns.soilRegolithMassKilograms[index], 0.0, maximumSoil);
 }
 
 // Builds a fallback read-only climate context when evolveColumnBiosphere is invoked standalone without hydrosphere.

@@ -202,38 +202,35 @@ BioturbationCreepStepResult evaluateColumnBioturbationCreep(
     }
 
     // 4. Zero-scatter parallel cell gather in exact grid.cellIncidentEdgeIndices order (1T == NT bitwise identical).
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            for (std::size_t index = beginIndex; index < endIndex; ++index) {
-                const auto cellIndex = static_cast<std::uint32_t>(index);
-                double deltaBasalt = 0.0;
-                double deltaFelsic = 0.0;
-                double deltaEnergy = 0.0;
-                double deltaSoil = 0.0;
-                const auto& incidentEdges = grid.cellIncidentEdgeIndices[cellIndex];
-                const auto& incidentSigns = grid.cellIncidentEdgeSigns[cellIndex];
-                const std::uint8_t degree = grid.cellPolygonVertexCounts[cellIndex];
-                for (std::uint8_t slot = 0U; slot < degree; ++slot) {
-                    const EdgeErosionTransfer& transfer = workspace.edgeTransfers[incidentEdges[slot]];
-                    if (transfer.directionSign == 0.0) {
-                        continue;
-                    }
-                    const double signedOrientation = static_cast<double>(incidentSigns[slot]) * transfer.directionSign;
-                    if (signedOrientation > 0.0) {
-                        deltaBasalt -= transfer.basaltMassKilograms;
-                        deltaFelsic -= transfer.felsicMassKilograms;
-                        deltaEnergy -= transfer.crustInternalEnergyJoules;
-                        deltaSoil -= transfer.donorRemovedSoilKilograms;
-                    } else {
-                        deltaBasalt += transfer.basaltMassKilograms;
-                        deltaFelsic += transfer.felsicMassKilograms;
-                        deltaEnergy += transfer.crustInternalEnergyJoules;
-                        deltaSoil += transfer.receiverAddedSoilKilograms;
-                    }
+    detail::dispatchParallelErosionGatherWithRunoff(
+        columns, cellChunkSize, workQueue, [&](std::uint32_t cellIndex) noexcept -> double {
+            double deltaBasalt = 0.0;
+            double deltaFelsic = 0.0;
+            double deltaEnergy = 0.0;
+            double deltaSoil = 0.0;
+            const auto& incidentEdges = grid.cellIncidentEdgeIndices[cellIndex];
+            const auto& incidentSigns = grid.cellIncidentEdgeSigns[cellIndex];
+            const std::uint8_t degree = grid.cellPolygonVertexCounts[cellIndex];
+            for (std::uint8_t slot = 0U; slot < degree; ++slot) {
+                const EdgeErosionTransfer& transfer = workspace.edgeTransfers[incidentEdges[slot]];
+                if (transfer.directionSign == 0.0) {
+                    continue;
                 }
-                detail::commitColumnErosionAndLithologyDeltas(columns, cellIndex, deltaBasalt, deltaFelsic, deltaEnergy,
-                                                              0.0, 0.0, 0.0, 0.0, 0.0, 0.0, deltaSoil);
+                const double signedOrientation = static_cast<double>(incidentSigns[slot]) * transfer.directionSign;
+                if (signedOrientation > 0.0) {
+                    deltaBasalt -= transfer.basaltMassKilograms;
+                    deltaFelsic -= transfer.felsicMassKilograms;
+                    deltaEnergy -= transfer.crustInternalEnergyJoules;
+                    deltaSoil -= transfer.donorRemovedSoilKilograms;
+                } else {
+                    deltaBasalt += transfer.basaltMassKilograms;
+                    deltaFelsic += transfer.felsicMassKilograms;
+                    deltaEnergy += transfer.crustInternalEnergyJoules;
+                    deltaSoil += transfer.receiverAddedSoilKilograms;
+                }
             }
+            return detail::commitColumnErosionAndLithologyDeltas(columns, cellIndex, deltaBasalt, deltaFelsic,
+                                                                 deltaEnergy, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, deltaSoil);
         });
     return result;
 }

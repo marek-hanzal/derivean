@@ -27,6 +27,7 @@
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "planet-columns/schema/BedrockElevationRefreshHook.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
@@ -87,9 +88,10 @@ void checkIsostasyPreservationAndCrustalThicknessRefresh(int& failures) {
 
     // 1. refreshColumnCrustalThicknesses updates basalt/felsic thicknesses without touching elevation or flexure.
     const double addedBasaltThicknessMeters = 1'500.0;
+    const double expectedBasaltThickness = columns.basaltThicknessMeters[0U] + addedBasaltThicknessMeters;
     columns.basaltMassKilograms[0U] += addedBasaltThicknessMeters * grid.cellAreasSquareMeters[0U] *
                                        planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
-    const double expectedBasaltThickness = columns.basaltThicknessMeters[0U] + addedBasaltThicknessMeters;
+    planetColumns::seedColumnStratigraphyFromBulkScalars(columns, 0U);
     planetColumns::refreshColumnCrustalThicknesses(columns);
     const bool thicknessRefreshPreservedElevationAndFlexure =
         std::abs(columns.basaltThicknessMeters[0U] - expectedBasaltThickness) < 1.0e-9 &&
@@ -636,6 +638,7 @@ void checkMarineCarbonateAndReefsAvoidNewlyUpliftedLand(int& failures) {
     rockCycle::configureColumnCrustAndThermalState(columns, upliftedShelfCell, 7'000.0, 34'000.0, 380.0, 299.0);
     columns.crustCarbonateCarbonDioxideMassKilograms[upliftedShelfCell] = 0.0;
     columns.biogenicCarbonateCarbonDioxideMassKilograms[upliftedShelfCell] = 0.0;
+    planetColumns::seedColumnStratigraphyFromBulkScalars(columns, upliftedShelfCell);
     planetColumns::computeColumnIsostasy(columns);
 
     const auto surfaceSummary = columnAtmosphere::summarizeGlobalSurfaceColumns(columns, nullptr);

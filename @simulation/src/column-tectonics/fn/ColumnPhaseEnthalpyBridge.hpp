@@ -67,7 +67,31 @@ namespace derivean::simulation::columnTectonics::detail {
     return std::clamp(transferredSolidMassKilograms * bridgedSpecificEnthalpy, 0.0, crustInternalEnergyJoules);
 }
 
-// Reconciles vegetation carbon destroyed by volcanic resurfacing or slab subduction with the planetary atmosphere
+inline void refreshAtmosphereHydrostaticStateFromColumns(planetColumns::PlanetColumns& columns) noexcept {
+    const double gravityMetersPerSecondSquared = std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.1);
+    const double planetRadiusMeters = std::max(columns.parameters.referenceRadiusMeters, 1.0);
+    const double surfaceAreaSquareMeters = 4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters;
+    double referenceTemperatureKelvin = 288.0;
+    const std::size_t columnCount = columns.surfaceTemperatureKelvin.size();
+    if (columnCount > 0U) {
+        world::CompensatedSum weightedTemperature{};
+        world::CompensatedSum totalWeight{};
+        const bool hasSolidAngles = columns.grid && (columns.grid->cellSolidAnglesSteradians.size() == columnCount);
+        for (std::size_t cellIndex = 0U; cellIndex < columnCount; ++cellIndex) {
+            const double weight = hasSolidAngles ? columns.grid->cellSolidAnglesSteradians[cellIndex] : 1.0;
+            world::accumulate(weightedTemperature, weight * columns.surfaceTemperatureKelvin[cellIndex]);
+            world::accumulate(totalWeight, weight);
+        }
+        const double weightSum = world::combined(totalWeight);
+        if (weightSum > 0.0) {
+            referenceTemperatureKelvin = std::clamp(world::combined(weightedTemperature) / weightSum, 50.0, 6000.0);
+        }
+    }
+    columnAtmosphere::refreshHydrostaticAtmosphereState(columns.atmosphere, gravityMetersPerSecondSquared,
+                                                        surfaceAreaSquareMeters, referenceTemperatureKelvin);
+}
+
+// Reconciles vegetation carbon destroyed by resurfacing or slab subduction with the planetary atmosphere
 // via oxidizeOrBuryDestroyedVegetationCarbon (oxidizing to CO2 under available O2, burying only anoxic remainder)
 // and refreshes hydrostatic Dalton partial pressures when atmosphere is enabled.
 inline void reconcileTectonicDestroyedVegetationCarbon(planetColumns::PlanetColumns& columns,
@@ -78,28 +102,30 @@ inline void reconcileTectonicDestroyedVegetationCarbon(planetColumns::PlanetColu
     const double oxidizedCarbonKilograms =
         atmosphereState::oxidizeOrBuryDestroyedVegetationCarbon(columns.atmosphere, destroyedVegetationCarbonKilograms);
     if (oxidizedCarbonKilograms > 0.0 && columns.parameters.enableAtmosphere) {
-        const double gravityMetersPerSecondSquared =
-            std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.1);
-        const double planetRadiusMeters = std::max(columns.parameters.referenceRadiusMeters, 1.0);
-        const double surfaceAreaSquareMeters = 4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters;
-        double referenceTemperatureKelvin = 288.0;
-        const std::size_t columnCount = columns.surfaceTemperatureKelvin.size();
-        if (columnCount > 0U) {
-            world::CompensatedSum weightedTemperature{};
-            world::CompensatedSum totalWeight{};
-            const bool hasSolidAngles = columns.grid && (columns.grid->cellSolidAnglesSteradians.size() == columnCount);
-            for (std::size_t cellIndex = 0U; cellIndex < columnCount; ++cellIndex) {
-                const double weight = hasSolidAngles ? columns.grid->cellSolidAnglesSteradians[cellIndex] : 1.0;
-                world::accumulate(weightedTemperature, weight * columns.surfaceTemperatureKelvin[cellIndex]);
-                world::accumulate(totalWeight, weight);
-            }
-            const double weightSum = world::combined(totalWeight);
-            if (weightSum > 0.0) {
-                referenceTemperatureKelvin = std::clamp(world::combined(weightedTemperature) / weightSum, 50.0, 6000.0);
-            }
-        }
-        columnAtmosphere::refreshHydrostaticAtmosphereState(columns.atmosphere, gravityMetersPerSecondSquared,
-                                                            surfaceAreaSquareMeters, referenceTemperatureKelvin);
+        refreshAtmosphereHydrostaticStateFromColumns(columns);
+    }
+}
+
+// Reconciles actual local carbonate CO2 and crustal pore fluid removed from subducted or delaminated stratigraphic
+// horizons back into planetary atmosphere/hydrosphere reservoirs with exact zero mass and enthalpy drift.
+inline void reconcileTectonicRecycledCarbonateAndPoreFluid(planetColumns::PlanetColumns& columns,
+                                                           double recycledCarbonateCarbonDioxideKilograms,
+                                                           double recycledPoreFluidMassKilograms) noexcept {
+    bool atmosphereGasChanged = false;
+    if (recycledCarbonateCarbonDioxideKilograms > 0.0) {
+        const double availableCrustCarbonate =
+            std::max(0.0, columns.atmosphere.crustCarbonateCarbonDioxideMassKilograms);
+        const double transferredCarbonate = std::min(availableCrustCarbonate, recycledCarbonateCarbonDioxideKilograms);
+        columns.atmosphere.crustCarbonateCarbonDioxideMassKilograms =
+            std::max(0.0, availableCrustCarbonate - transferredCarbonate);
+        columns.atmosphere.atmosphericCarbonDioxideMassKilograms += transferredCarbonate;
+        atmosphereGasChanged = transferredCarbonate > 0.0;
+    }
+    if (recycledPoreFluidMassKilograms > 0.0 && columns.parameters.enableAtmosphere) {
+        columns.atmosphere.condensedSurfaceWaterMassKilograms += recycledPoreFluidMassKilograms;
+    }
+    if (atmosphereGasChanged && columns.parameters.enableAtmosphere) {
+        refreshAtmosphereHydrostaticStateFromColumns(columns);
     }
 }
 

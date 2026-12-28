@@ -10,6 +10,8 @@ struct ColumnTectonicsStepSummary {
     double ridgeBasaltEmplacedKilograms = 0.0;
     double decompressionMeltEmplacedKilograms = 0.0;
     double subductedBasaltRecycledKilograms = 0.0;
+    double locallyRecycledCarbonateCarbonDioxideKilograms = 0.0;
+    double locallyRecycledPoreFluidMassKilograms = 0.0;
     double arcFelsicProducedKilograms = 0.0;
     double archeanTtgFelsicProducedKilograms = 0.0;
     double maximumTectonicStressPascals = 0.0;

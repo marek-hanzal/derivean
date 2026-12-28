@@ -7,6 +7,7 @@
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 
 #include <algorithm>
@@ -29,6 +30,7 @@ inline void configureColumnCrustAndThermalState(planetColumns::PlanetColumns& co
     columns.felsicMassKilograms[cellIndex] =
         felsicThicknessMeters * area * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
     columns.surfaceIronMassKilograms[cellIndex] = 0.0;
+    planetColumns::seedColumnStratigraphyFromBulkScalars(columns, cellIndex);
     columns.surfaceTemperatureKelvin[cellIndex] = surfaceTemperatureKelvin;
     columns.lithosphereThicknessMeters[cellIndex] = 80'000.0;
     const auto bulk = planetColumns::computeColumnCrustBulkProperties(columns, cellIndex);

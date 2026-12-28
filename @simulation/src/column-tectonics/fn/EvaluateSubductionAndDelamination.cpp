@@ -287,16 +287,18 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
                 preSubductionFelsicMass > 0.0 ? std::clamp(recycledFelsicMass / preSubductionFelsicMass, 0.0, 0.95)
                                               : 0.0;
             workspace.cellSubductionFelsicRecycleFraction[cellIndex] = felsicRecycleFraction;
-            // Deep Moho delamination and deep-crustal eclogite root recycling NEVER wipe surface cover/vegetation:
-            // surfaceRecycleFraction tracks ONLY active oceanic-slab subduction recycling (felsic < 2.5 km, B_slab >
-            // 0).
+            workspace.cellLocalRecycledBasaltMass[cellIndex] = localRecycledBasaltMass;
+            workspace.cellLocalRecycledFelsicMass[cellIndex] = recycledFelsicMass;
+            // Deep Moho delamination never wipes surface cover/vegetation; oceanic-slab subduction and sagduction
+            // recycling carries the actual local carbonate and pore fluid residing in those recycled horizons even when
+            // negative slabPullLoad is still developing (eliminating the slabPullLoad == 0 blind spot).
+            const double oceanicCrustRecycledFraction =
+                std::clamp(((localRecycledBasaltMass + recycledFelsicMass) / std::max(preSubductionCrustMass, 1.0)) *
+                               oceanicVeneerGuard,
+                           0.0, 1.0);
             workspace.cellSurfaceRecycleFraction[cellIndex] =
-                (oceanicVeneerGuard > 0.0 && slabLoadCoupling > 0.0)
-                    ? std::clamp(
-                          ((localRecycledBasaltMass + recycledFelsicMass) / std::max(preSubductionCrustMass, 1.0)) *
-                              oceanicVeneerGuard,
-                          0.0, 1.0)
-                    : 0.0;
+                (oceanicVeneerGuard > 0.0 && slabLoadCoupling > 0.0) ? oceanicCrustRecycledFraction : 0.0;
+            workspace.cellLocalSubductionVolatileRecycleFraction[cellIndex] = oceanicCrustRecycledFraction;
             workspace.cellArcFelsicMass[cellIndex] = totalArcFelsicMass;
             workspace.cellLocalArcFelsicMass[cellIndex] = localArcFelsicMass;
             workspace.cellCrustSpecificEnergy[cellIndex] = crustSpecificEnergy;
@@ -304,7 +306,8 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
             delta.arcFelsicMassKilograms = totalArcFelsicMass;
             delta.localArcFelsicMassKilograms = localArcFelsicMass;
         }
-        if (delaminatedLidMeters > 0.0) {
+        if (delaminatedLidMeters > 0.0 || delaminatedBasaltMass > 0.0) {
+            workspace.cellDelaminatedBasaltMass[cellIndex] = delaminatedBasaltMass;
             workspace.cellDelaminatedLithosphereMeters[cellIndex] = delaminatedLidMeters;
             delta.delaminatedLithosphereMeters = delaminatedLidMeters;
             delta.activityMask |= CrustalDifferentiationWorkspace::activityDelaminationBit;

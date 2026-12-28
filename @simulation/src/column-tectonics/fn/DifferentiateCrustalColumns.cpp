@@ -19,11 +19,17 @@ void CrustalDifferentiationWorkspace::resize(std::uint32_t cellCount, std::size_
         baseCrustEnergyDelta.resize(cellCount);
         baseMantleEnergyDelta.resize(cellCount);
         cellFreshRidgeFraction.resize(cellCount);
+        cellRidgeEmplacedMass.resize(cellCount);
         cellDecompressionMeltMass.resize(cellCount);
         cellArcheanTtgMass.resize(cellCount);
+        cellArcheanTtgMeltedBasaltMass.resize(cellCount);
+        cellLocalRecycledBasaltMass.resize(cellCount);
+        cellLocalRecycledFelsicMass.resize(cellCount);
+        cellDelaminatedBasaltMass.resize(cellCount);
         cellDelaminatedLithosphereMeters.resize(cellCount);
         cellSubductionFelsicRecycleFraction.resize(cellCount);
         cellSurfaceRecycleFraction.resize(cellCount);
+        cellLocalSubductionVolatileRecycleFraction.resize(cellCount);
         cellArcFelsicMass.resize(cellCount);
         cellLocalArcFelsicMass.resize(cellCount);
         cellSelfArcCeilingMeters.resize(cellCount);
@@ -54,6 +60,8 @@ void CrustalDifferentiationWorkspace::resize(std::uint32_t cellCount, std::size_
         chunkArcheanTtgProduced.resize(chunkCount);
         chunkOverflowRecycled.resize(chunkCount);
         chunkBuriedVegetationCarbon.resize(chunkCount);
+        chunkRecycledCarbonateCarbonDioxide.resize(chunkCount);
+        chunkRecycledPoreFluid.resize(chunkCount);
     }
 }
 
@@ -122,7 +130,13 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
                 workspace.cellHasOverridingArc[cellIndex] = 0U;
                 workspace.cellArcTargetCount[cellIndex] = 0U;
                 workspace.cellArcheanTtgMass[cellIndex] = 0.0;
+                workspace.cellArcheanTtgMeltedBasaltMass[cellIndex] = 0.0;
+                workspace.cellRidgeEmplacedMass[cellIndex] = 0.0;
+                workspace.cellLocalRecycledBasaltMass[cellIndex] = 0.0;
+                workspace.cellLocalRecycledFelsicMass[cellIndex] = 0.0;
+                workspace.cellDelaminatedBasaltMass[cellIndex] = 0.0;
                 workspace.cellDelaminatedLithosphereMeters[cellIndex] = 0.0;
+                workspace.cellLocalSubductionVolatileRecycleFraction[cellIndex] = 0.0;
 
                 CellDifferentiationDelta delta{};
                 if (cellIndex < parameters.cellEdgeSubductedBasaltMassKilograms.size()) {
@@ -188,7 +202,7 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
 
     // Pass 3 (Cells): Gather finalized incoming + outgoing arc transfers jointly under one ceiling and commit.
     detail::gatherAndCommitCrustalDifferentiationPass(columns, *compactGeometry, hasAnyActiveArc, workspace, summary,
-                                                      workQueue, surfaceResurfacingOut);
+                                                      workQueue, surfaceResurfacingOut, elapsedSeconds);
 }
 
 } // namespace derivean::simulation::columnTectonics

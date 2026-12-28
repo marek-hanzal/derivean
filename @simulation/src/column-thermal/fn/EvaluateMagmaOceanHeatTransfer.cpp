@@ -101,20 +101,38 @@ CoupledColumnConductances evaluateCoupledColumnThermalConductances(
     double referenceCrustTemperatureKelvin, double referenceMantleTemperatureKelvin,
     double crustSpecificHeatCapacityJoulesPerKilogramKelvin, double mantleSpecificHeatCapacityJoulesPerKilogramKelvin,
     double effectiveEmissivity, double totalDownwellingFluxWattsPerSquareMeter) noexcept {
-    // Exact two-layer series thermal resistance (upper half-crust k_c, lower half-crust k_c + mantle lid k_m),
+    // Exact layered series thermal resistance (upper half-crust R_upper, lower half-crust R_lower + mantle lid k_m),
     // smoothly log-blended toward Solomatov (2000) / Lebrun et al. (2013) turbulent high-Rayleigh magma-ocean
-    // convective boundary-layer conductance when molten.
+    // convective boundary-layer conductance when molten. Reduces identically to crystalline h_half / k_c when porous
+    // sedimentary cover is absent, while capturing sedimentary thermal blanketing R_th = sum_u h_u / k_u(phi, S_f, T).
     const double crustHalfDepth =
         std::max(1.0, 0.5 * std::min(parameters.crustThicknessMeters, parameters.lithosphereThicknessMeters));
     const double lowerCrustLidDepth = std::max(
         0.0, std::min(parameters.crustThicknessMeters, parameters.lithosphereThicknessMeters) - crustHalfDepth);
     const double subCrustMantleLidDepth =
         std::max(0.0, parameters.lithosphereThicknessMeters - parameters.crustThicknessMeters);
-    const double solidSurfaceResistance = crustHalfDepth / parameters.crustConductivityWattsPerMeterKelvin;
-    const double solidMantleCrustResistance =
-        std::max(solidSurfaceResistance,
-                 (lowerCrustLidDepth / parameters.crustConductivityWattsPerMeterKelvin) +
-                     (subCrustMantleLidDepth / planetColumns::mantleThermalConductivityWattsPerMeterKelvin));
+    const double fallbackSurfaceResistance = crustHalfDepth / parameters.crustConductivityWattsPerMeterKelvin;
+    const double fallbackLowerCrustResistance = lowerCrustLidDepth / parameters.crustConductivityWattsPerMeterKelvin;
+    const double lidCrustFraction =
+        parameters.crustThicknessMeters > 0.0
+            ? std::clamp(parameters.lithosphereThicknessMeters / parameters.crustThicknessMeters, 0.0, 1.0)
+            : 0.0;
+    const bool useLayeredThermalResistance = parameters.crustalThermalResistanceSquareMeterKelvinPerWatt > 0.0 &&
+                                             parameters.crustalUpperHalfThermalResistanceSquareMeterKelvinPerWatt > 0.0;
+    const double solidSurfaceResistance =
+        useLayeredThermalResistance
+            ? std::max(1.0 / std::max(parameters.crustConductivityWattsPerMeterKelvin, 0.1),
+                       parameters.crustalUpperHalfThermalResistanceSquareMeterKelvinPerWatt * lidCrustFraction)
+            : fallbackSurfaceResistance;
+    const double lowerCrustResistance =
+        useLayeredThermalResistance
+            ? std::max(0.0, (parameters.crustalThermalResistanceSquareMeterKelvinPerWatt -
+                             parameters.crustalUpperHalfThermalResistanceSquareMeterKelvinPerWatt) *
+                                lidCrustFraction)
+            : fallbackLowerCrustResistance;
+    const double solidMantleCrustResistance = std::max(
+        solidSurfaceResistance,
+        lowerCrustResistance + (subCrustMantleLidDepth / planetColumns::mantleThermalConductivityWattsPerMeterKelvin));
     const double solidSurfaceConductance = 1.0 / solidSurfaceResistance;
     const double solidMantleCrustConductance = 1.0 / solidMantleCrustResistance;
 

@@ -35,6 +35,7 @@
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "rheology/fn/MeltMobility.hpp"
@@ -78,6 +79,7 @@ void configureColdSolidPlanetColumns(planetColumns::PlanetColumns& columns, doub
         columns.basaltMassKilograms[index] = basaltMass;
         columns.felsicMassKilograms[index] = felsicMass;
         columns.surfaceIronMassKilograms[index] = 0.0;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(columns, index);
         columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[index] = totalCrustMass / area;
         columns.crustTemperatureKelvin[index] = crustBulkTemperatureKelvin;
         columns.crustInternalEnergyJoules[index] =
@@ -6864,6 +6866,7 @@ void checkSurfaceErosionAndSedimentBurialCraterCoupling(int& failures) {
             wetPlanet.basaltMassKilograms[cellIndex] = basaltMassKilograms;
             wetPlanet.felsicMassKilograms[cellIndex] = felsicMassKilograms;
             wetPlanet.surfaceIronMassKilograms[cellIndex] = 0.0;
+            planetColumns::seedColumnStratigraphyFromBulkScalars(wetPlanet, cellIndex);
             wetPlanet.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex] =
                 totalCrustMassKilograms / areaSquareMeters;
             wetPlanet.crustTemperatureKelvin[cellIndex] = bulkTemperatureKelvin;

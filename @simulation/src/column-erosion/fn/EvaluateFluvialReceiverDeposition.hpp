@@ -68,7 +68,8 @@ inline void distributeSinkOverflowAcrossBasin(const planetColumns::PlanetColumns
             }
             const double cappedScale = computeReceiverElevationCappedDepositionScale(
                 columns, workspace, currentCell, cellArea, remainingInOut.basaltKilograms,
-                remainingInOut.felsicKilograms, cellCeiling);
+                remainingInOut.felsicKilograms, cellCeiling, remainingInOut.coarseKilograms,
+                remainingInOut.fineKilograms, remainingInOut.carbonateKilograms);
             if (cappedScale > 0.0) {
                 depositScaledFractionOfPacketToCell(workspace, currentCell, cappedScale, remainingInOut);
                 if (!remainingInOut.hasAnyMassOrEnergy()) {
@@ -129,7 +130,8 @@ inline void depositCappedSedimentAtSinkOrRiverMouth(
 
     if (!isSubmerged) {
         const double cappedScale = computeReceiverElevationCappedDepositionScale(
-            columns, workspace, cellIndex, cellArea, incoming.basaltKilograms, incoming.felsicKilograms, donorCeiling);
+            columns, workspace, cellIndex, cellArea, incoming.basaltKilograms, incoming.felsicKilograms, donorCeiling,
+            incoming.coarseKilograms, incoming.fineKilograms, incoming.carbonateKilograms);
         if (cappedScale > 0.0) {
             depositScaledFractionOfPacketToCell(workspace, cellIndex, cappedScale, incoming);
         }
@@ -201,7 +203,9 @@ inline void depositCappedSedimentAtSinkOrRiverMouth(
             const double neighborCeiling =
                 std::min(donorCeiling, columns.elevationMeters[neighborIndex] + neighborWaterDepth);
             const double shelfScale = computeReceiverElevationCappedDepositionScale(
-                columns, workspace, neighborIndex, neighborArea, rawBasalt, rawFelsic, neighborCeiling);
+                columns, workspace, neighborIndex, neighborArea, rawBasalt, rawFelsic, neighborCeiling, rawCoarse,
+                rawFine,
+                initialIncoming.carbonateKilograms * (coastalDeltaAdjacentShelfSplitFraction * normalizedWeight));
             if (!(shelfScale > 0.0)) {
                 continue;
             }
@@ -229,7 +233,8 @@ inline void depositCappedSedimentAtSinkOrRiverMouth(
     // 2. Deposit river-mouth delta topset strictly up to min(donorPostIncision, mouthSeaLevel), then route any excess
     //    suspended load offshore down the submerged bathymetric gradient.
     const double mouthScale = computeReceiverElevationCappedDepositionScale(
-        columns, workspace, cellIndex, cellArea, incoming.basaltKilograms, incoming.felsicKilograms, mouthCeiling);
+        columns, workspace, cellIndex, cellArea, incoming.basaltKilograms, incoming.felsicKilograms, mouthCeiling,
+        incoming.coarseKilograms, incoming.fineKilograms, incoming.carbonateKilograms);
     if (mouthScale > 0.0) {
         depositScaledFractionOfPacketToCell(workspace, cellIndex, mouthScale, incoming);
     }

@@ -24,10 +24,10 @@ struct HotSilicateColumnSample {
 double computeTargetVolatileWithPendingCarbonDioxideJoules(
     const PlanetAtmosphereState& atmosphere, double surfaceTemperatureKelvin, double mantleTemperatureKelvin,
     double spatialWaterMassKilograms, double spatialIceMassKilograms, double pendingCarbonDioxideKilograms,
-    double spatialVegetationCarbonMassKilograms) noexcept {
-    return computeVolatileReservoirTargetEnergyJoules(atmosphere, surfaceTemperatureKelvin, mantleTemperatureKelvin,
-                                                      spatialWaterMassKilograms, spatialIceMassKilograms,
-                                                      spatialVegetationCarbonMassKilograms) +
+    double spatialVegetationCarbonMassKilograms, double spatialCrustalPoreFluidMassKilograms) noexcept {
+    return computeVolatileReservoirTargetEnergyJoules(
+               atmosphere, surfaceTemperatureKelvin, mantleTemperatureKelvin, spatialWaterMassKilograms,
+               spatialIceMassKilograms, spatialVegetationCarbonMassKilograms, spatialCrustalPoreFluidMassKilograms) +
            std::max(0.0, pendingCarbonDioxideKilograms) * carbonDioxideGasSpecificHeatJoulesPerKilogramKelvin *
                surfaceTemperatureKelvin;
 }
@@ -129,7 +129,7 @@ double solveCoupledSurfacePhaseEquilibriumTemperatureKelvin(const planetColumns:
             std::min(surface.totalSpatialSurfaceIceMassKilograms, trialAtmosphere.condensedSurfaceWaterMassKilograms);
         const double trialTargetVolatileEnergy = computeTargetVolatileWithPendingCarbonDioxideJoules(
             trialAtmosphere, clampedCandidate, meanMantleTemperature, 0.0, trialIceMass, clampedPendingCarbonDioxide,
-            surface.totalSpatialVegetationCarbonMassKilograms);
+            surface.totalSpatialVegetationCarbonMassKilograms, surface.totalCrustalPoreFluidMassKilograms);
         const double requiredCrustEnergyChange = crustHeatCapacity * (clampedCandidate - initialSurfaceTemperature) +
                                                  signedBasaltMassDeltaKilograms * referenceCrustSpecificEnthalpy;
         return requiredCrustEnergyChange + trialTargetVolatileEnergy - storedVolatileEnergy;

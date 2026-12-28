@@ -29,6 +29,7 @@ struct SurfaceTotalsSample {
     double mantleEnergy = 0.0;
     double basaltMass = 0.0;
     double spatialWaterMass = 0.0;
+    double crustalPoreFluidMass = 0.0;
     double spatialIceMass = 0.0;
     double spatialVegetationCarbonMass = 0.0;
     double crustEnergy = 0.0;
@@ -52,6 +53,7 @@ struct SurfaceTotalsAccumulator {
     world::CompensatedSum mantleEnergy{};
     world::CompensatedSum basaltMass{};
     world::CompensatedSum spatialWaterMass{};
+    world::CompensatedSum crustalPoreFluidMass{};
     world::CompensatedSum spatialIceMass{};
     world::CompensatedSum spatialVegetationCarbonMass{};
     world::CompensatedSum crustEnergy{};
@@ -75,6 +77,7 @@ void accumulateSurfaceTotals(SurfaceTotalsAccumulator& accumulator, const Surfac
     world::accumulate(accumulator.mantleEnergy, sample.mantleEnergy);
     world::accumulate(accumulator.basaltMass, sample.basaltMass);
     world::accumulate(accumulator.spatialWaterMass, sample.spatialWaterMass);
+    world::accumulate(accumulator.crustalPoreFluidMass, sample.crustalPoreFluidMass);
     world::accumulate(accumulator.spatialIceMass, sample.spatialIceMass);
     world::accumulate(accumulator.spatialVegetationCarbonMass, sample.spatialVegetationCarbonMass);
     world::accumulate(accumulator.crustEnergy, sample.crustEnergy);
@@ -99,6 +102,7 @@ void accumulateSurfaceTotals(SurfaceTotalsAccumulator& accumulator, const Surfac
         .mantleEnergy = world::combined(accumulator.mantleEnergy),
         .basaltMass = world::combined(accumulator.basaltMass),
         .spatialWaterMass = world::combined(accumulator.spatialWaterMass),
+        .crustalPoreFluidMass = world::combined(accumulator.crustalPoreFluidMass),
         .spatialIceMass = world::combined(accumulator.spatialIceMass),
         .spatialVegetationCarbonMass = world::combined(accumulator.spatialVegetationCarbonMass),
         .crustEnergy = world::combined(accumulator.crustEnergy),
@@ -188,6 +192,7 @@ GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(const planetColumns::Pl
                         .spatialWaterMass = columns.waterMassKilograms[columnIndex] > 0.0
                                                 ? columns.waterMassKilograms[columnIndex]
                                                 : std::max(0.0, columns.surfaceIceMassKilograms[columnIndex]),
+                        .crustalPoreFluidMass = columns.crustalPoreFluidMassKilograms[columnIndex],
                         .spatialIceMass = columns.surfaceIceMassKilograms[columnIndex],
                         .spatialVegetationCarbonMass = vegetationCarbonMass,
                         .crustEnergy = columns.crustInternalEnergyJoules[columnIndex],
@@ -220,6 +225,7 @@ GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(const planetColumns::Pl
     summary.totalMantleEnergyJoules = globalTotals.mantleEnergy;
     summary.totalBasaltMassKilograms = globalTotals.basaltMass;
     summary.totalSpatialSurfaceWaterMassKilograms = globalTotals.spatialWaterMass;
+    summary.totalCrustalPoreFluidMassKilograms = globalTotals.crustalPoreFluidMass;
     summary.totalSpatialSurfaceIceMassKilograms = globalTotals.spatialIceMass;
     summary.totalSpatialVegetationCarbonMassKilograms = globalTotals.spatialVegetationCarbonMass;
     summary.totalCrustEnergyJoules = globalTotals.crustEnergy;

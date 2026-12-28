@@ -1,4 +1,4 @@
-// Cohesive magma-ocean exsolution, volcanic outgassing, and subduction volatile recycling (301 lines): couples
+// Cohesive magma-ocean exsolution, volcanic outgassing, and subduction volatile recycling (401 lines): couples
 // Dalton magma-ocean crystallization, ridge/arc volcanic degassing, oceanic carbonate recycling, hydrated-slab H2O &
 // sedimentary N2 deep-mantle regassing, metamorphic decarbonation, and surface thermal decarbonation.
 #include "column-atmosphere/fn/EvolveColumnAtmosphereInternal.hpp"
@@ -8,8 +8,13 @@
 #include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
 #include "column-atmosphere/fn/MagmaOceanVolatileEquilibrium.hpp"
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyThermalAndDiagenesis.hpp"
 #include "math/fn/Smoothstep.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/ColumnHydration.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -37,7 +42,7 @@ AtmosphereOutgassingStepResult applyAtmosphereMagmaOceanAndVolcanicOutgassing(
         const double totalCondensedSurfaceWater =
             atmosphere.condensedSurfaceWaterMassKilograms + workingSurface.totalSpatialSurfaceWaterMassKilograms;
         const double totalWater = atmosphere.mantleWaterMassKilograms + atmosphere.atmosphericWaterVaporMassKilograms +
-                                  totalCondensedSurfaceWater;
+                                  totalCondensedSurfaceWater + workingSurface.totalCrustalPoreFluidMassKilograms;
         const double releasableMantleWater =
             std::max(0.0, atmosphere.mantleWaterMassKilograms - totalWater * deepMantleWaterRetentionFraction);
         const double currentSurfaceWater = atmosphere.atmosphericWaterVaporMassKilograms + totalCondensedSurfaceWater;
@@ -121,9 +126,30 @@ AtmosphereOutgassingStepResult applyAtmosphereMagmaOceanAndVolcanicOutgassing(
         summary.volcanicOutgassedNitrogenMassKilograms = outgassedNitrogen;
     }
 
-    // 3a. Subduction oceanic-carbonate recycling (45% arc degassing, 55% deep mantle return; Plank & Manning 2019).
+    // 3a. Subduction oceanic-carbonate recycling (45% arc degassing, 55% deep mantle return; Plank & Manning 2019):
+    //     honors actual local horizon carbonate already recycled by column-tectonics subduction/delamination first
+    //     without double withdrawal, then applies any residual bulk slab recycling target cleanly.
     double resolvedArcDecarbonationRatePerYear = 0.0;
     const double durationYears = durationSeconds / chronology::secondsPerJulianYear;
+    const double locallyRecycledCarbonate =
+        std::min(std::max(0.0, volcanicForcing.locallyRecycledCarbonateCarbonDioxideKilograms),
+                 std::max(0.0, atmosphere.atmosphericCarbonDioxideMassKilograms));
+    if (locallyRecycledCarbonate > 0.0) {
+        const double localArcReturn = locallyRecycledCarbonate * subductionCarbonateArcDecarbonationFraction;
+        const double localMantleReturn = locallyRecycledCarbonate - localArcReturn;
+        atmosphere.atmosphericCarbonDioxideMassKilograms =
+            std::max(0.0, atmosphere.atmosphericCarbonDioxideMassKilograms - localMantleReturn);
+        atmosphere.mantleCarbonDioxideMassKilograms += localMantleReturn;
+        outgassingResult.subductedMantleReturnCarbonDioxideKilograms += localMantleReturn;
+        outgassingResult.alreadyAppliedSpatialSubductionCarbonateKilograms += locallyRecycledCarbonate;
+        summary.subductedCarbonateRecycledMassKilograms += locallyRecycledCarbonate;
+        if (durationYears > 0.0 &&
+            (atmosphere.crustCarbonateCarbonDioxideMassKilograms + locallyRecycledCarbonate) > 0.0) {
+            resolvedArcDecarbonationRatePerYear +=
+                localArcReturn /
+                ((atmosphere.crustCarbonateCarbonDioxideMassKilograms + locallyRecycledCarbonate) * durationYears);
+        }
+    }
     if (atmosphere.crustCarbonateCarbonDioxideMassKilograms > 0.0 &&
         volcanicForcing.subductedBasaltRecycledKilograms > 0.0 && workingSurface.totalBasaltMassKilograms > 0.0) {
         const double subductedRatio =
@@ -131,19 +157,25 @@ AtmosphereOutgassingStepResult applyAtmosphereMagmaOceanAndVolcanicOutgassing(
         const double oceanicCarbonateShare =
             std::max(0.05, 1.0 - workingSurface.continentalAreaFraction) * oceanicSubductableCarbonateFraction;
         const double recycledFraction = 1.0 - std::exp(-subductedRatio * oceanicCarbonateShare);
-        const double recycledCarbonate = atmosphere.crustCarbonateCarbonDioxideMassKilograms * recycledFraction;
-        if (recycledCarbonate > 0.0) {
-            const double arcVolcanicReturn = recycledCarbonate * subductionCarbonateArcDecarbonationFraction;
-            const double mantleReturn = recycledCarbonate - arcVolcanicReturn;
-            atmosphere.crustCarbonateCarbonDioxideMassKilograms -= recycledCarbonate;
+        const double totalPreSubductionCarbonate =
+            atmosphere.crustCarbonateCarbonDioxideMassKilograms + locallyRecycledCarbonate;
+        const double desiredTotalRecycled = totalPreSubductionCarbonate * recycledFraction;
+        const double residualRecycledCarbonate =
+            std::min(atmosphere.crustCarbonateCarbonDioxideMassKilograms,
+                     std::max(0.0, desiredTotalRecycled - locallyRecycledCarbonate));
+        if (residualRecycledCarbonate > 0.0) {
+            const double arcVolcanicReturn = residualRecycledCarbonate * subductionCarbonateArcDecarbonationFraction;
+            const double mantleReturn = residualRecycledCarbonate - arcVolcanicReturn;
+            atmosphere.crustCarbonateCarbonDioxideMassKilograms -= residualRecycledCarbonate;
             outgassingResult.stepCarbonDioxideSupplyKilograms += arcVolcanicReturn;
             atmosphere.mantleCarbonDioxideMassKilograms += mantleReturn;
-            outgassingResult.subductedMantleReturnCarbonDioxideKilograms = mantleReturn;
-            summary.subductedCarbonateRecycledMassKilograms = recycledCarbonate;
+            outgassingResult.subductedMantleReturnCarbonDioxideKilograms += mantleReturn;
+            summary.subductedCarbonateRecycledMassKilograms += residualRecycledCarbonate;
         }
         if (durationYears > 0.0) {
-            resolvedArcDecarbonationRatePerYear =
-                (subductedRatio * oceanicCarbonateShare * subductionCarbonateArcDecarbonationFraction) / durationYears;
+            resolvedArcDecarbonationRatePerYear = std::max(
+                resolvedArcDecarbonationRatePerYear,
+                (subductedRatio * oceanicCarbonateShare * subductionCarbonateArcDecarbonationFraction) / durationYears);
         }
     }
 
@@ -272,19 +304,87 @@ AtmosphereOutgassingStepResult applyAtmosphereMagmaOceanAndVolcanicOutgassing(
         }
     }
 
-    // 3c. Surface thermal decarbonation (CaCO3 -> CaO + CO2 above 950 K): strictly 100% released into the atmosphere
-    // (0% into deep mantle) and gated on secular step execution so Strang phase-sync calls never double-count duration.
-    if (applySecularWeatheringAndEscape && atmosphere.crustCarbonateCarbonDioxideMassKilograms > 0.0 &&
-        meanSurfaceTemperatureKelvin > carbonateThermalDecarbonationTemperatureKelvin) {
-        const double thermalRatePerSecond = math::evaluateSmoothStep(carbonateThermalDecarbonationTemperatureKelvin,
-                                                                     1300.0, meanSurfaceTemperatureKelvin) /
-                                            (1.0e5 * chronology::secondsPerJulianYear);
-        const double decarbonatedFraction = 1.0 - std::exp(-thermalRatePerSecond * durationSeconds);
-        const double thermalCarbonDioxide = atmosphere.crustCarbonateCarbonDioxideMassKilograms * decarbonatedFraction;
-        if (thermalCarbonDioxide > 0.0) {
-            atmosphere.crustCarbonateCarbonDioxideMassKilograms -= thermalCarbonDioxide;
-            outgassingResult.stepCarbonDioxideSupplyKilograms += thermalCarbonDioxide;
-            summary.thermallyDecarbonatedMassKilograms += thermalCarbonDioxide;
+    // 3c. Local horizon-resolved thermal/burial decarbonation (Harker & Tuttle 1956; Kerrick & Connolly 2001) and
+    //     supercritical pore-fluid dehydration: evaluates each column's layered geotherm and local molten crust contact
+    //     independently of global mean T_surf, eliminating molten-crust carbonate pileups while preserving zero
+    //     decarbonation in cool stagnant columns.
+    if (applySecularWeatheringAndEscape &&
+        (atmosphere.crustCarbonateCarbonDioxideMassKilograms > 0.0 ||
+         workingSurface.totalCrustalPoreFluidMassKilograms > 0.0) &&
+        columns.grid && columns.columnCount() > 0U) {
+        const std::uint32_t cellCount = columns.columnCount();
+        const auto& grid = *columns.grid;
+        const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+        const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
+        planetColumns::DeterministicChunkBuffer<double> chunkDecarbonatedBuffer(chunkCount, 0.0);
+        planetColumns::DeterministicChunkBuffer<double> chunkDehydratedBuffer(chunkCount, 0.0);
+        double* chunkDecarbonatedPointer = chunkDecarbonatedBuffer.data();
+        double* chunkDehydratedPointer = chunkDehydratedBuffer.data();
+
+        planetColumns::dispatchDeterministicChunks(
+            cellCount, chunkSize, workQueue,
+            [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                world::CompensatedSum localDecarbonated{};
+                world::CompensatedSum localDehydrated{};
+                for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
+                    if (!(columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex] > 0.0) &&
+                        !(columns.crustalPoreFluidMassKilograms[columnIndex] > 0.0)) {
+                        continue;
+                    }
+                    const double surfaceAccessibleLiquidFraction =
+                        planetColumns::computeSurfaceAccessibleCrustMeltFraction(
+                            columns.surfaceTemperatureKelvin[columnIndex], columns.surfaceLiquidFraction[columnIndex],
+                            columns.lithosphereThicknessMeters[columnIndex]);
+                    const auto result = columnStratigraphy::evolveSingleColumnLayeredDecarbonationAndDehydration(
+                        columns.stratigraphy, columnIndex, columns.surfaceTemperatureKelvin[columnIndex],
+                        columns.crustTemperatureKelvin[columnIndex], surfaceAccessibleLiquidFraction,
+                        columns.basalHeatFluxWattsPerSquareMeter[columnIndex], gravityMetersPerSecondSquared,
+                        durationSeconds, columns.mantleTemperatureKelvin[columnIndex],
+                        columns.lithosphereThicknessMeters[columnIndex]);
+                    if (result.decarbonatedCarbonDioxideMassPerAreaKilogramsPerSquareMeter > 0.0 ||
+                        result.dehydratedPoreFluidMassPerAreaKilogramsPerSquareMeter > 0.0) {
+                        const double cellArea = std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
+                        const double previousCarbonate = columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex];
+                        planetColumns::refreshColumnDerivedAggregatesFromStratigraphy(columns, columnIndex);
+                        if (previousCarbonate > 0.0) {
+                            const double retentionScale = std::clamp(
+                                columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex] / previousCarbonate, 0.0,
+                                1.0);
+                            columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] = std::min(
+                                columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex],
+                                columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] * retentionScale);
+                        }
+                        if (result.decarbonatedCarbonDioxideMassPerAreaKilogramsPerSquareMeter > 0.0) {
+                            world::accumulate(localDecarbonated,
+                                              result.decarbonatedCarbonDioxideMassPerAreaKilogramsPerSquareMeter *
+                                                  cellArea);
+                        }
+                        if (result.dehydratedPoreFluidMassPerAreaKilogramsPerSquareMeter > 0.0) {
+                            world::accumulate(localDehydrated,
+                                              result.dehydratedPoreFluidMassPerAreaKilogramsPerSquareMeter * cellArea);
+                        }
+                    }
+                }
+                chunkDecarbonatedPointer[chunkIndex] = world::combined(localDecarbonated);
+                chunkDehydratedPointer[chunkIndex] = world::combined(localDehydrated);
+            });
+
+        const double totalLocalDecarbonated =
+            planetColumns::sumDeterministicChunkTotals(chunkDecarbonatedBuffer.span());
+        if (totalLocalDecarbonated > 0.0) {
+            const double actualDecarbonated =
+                std::min(atmosphere.crustCarbonateCarbonDioxideMassKilograms, totalLocalDecarbonated);
+            atmosphere.crustCarbonateCarbonDioxideMassKilograms =
+                std::max(0.0, atmosphere.crustCarbonateCarbonDioxideMassKilograms - actualDecarbonated);
+            outgassingResult.stepCarbonDioxideSupplyKilograms += actualDecarbonated;
+            summary.thermallyDecarbonatedMassKilograms += actualDecarbonated;
+            outgassingResult.alreadyAppliedSpatialThermalDecarbonationKilograms += actualDecarbonated;
+        }
+        const double totalLocalDehydrated = planetColumns::sumDeterministicChunkTotals(chunkDehydratedBuffer.span());
+        if (totalLocalDehydrated > 0.0) {
+            atmosphere.condensedSurfaceWaterMassKilograms += totalLocalDehydrated;
+            workingSurface.totalCrustalPoreFluidMassKilograms =
+                std::max(0.0, workingSurface.totalCrustalPoreFluidMassKilograms - totalLocalDehydrated);
         }
     }
 

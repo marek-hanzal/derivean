@@ -132,18 +132,22 @@ struct CarbonateDepositionWeights {
     if (preferSubduction) {
         const double slabLoad = std::max(0.0, columns.slabPullLoadKilogramsPerSquareMeter[index]);
         const double slabForce = std::max(0.0, columns.slabPullForceNewtonsPerMeter[index]);
+        const double damage = std::clamp(columns.brittleDamage[index], 0.0, 1.0);
+        const bool isOceanicOrThinMargin = columns.felsicThicknessMeters[index] < 12'000.0;
         if (tier == 0) {
-            if (!(slabLoad > 0.0) && !(slabForce > 0.0)) {
-                return 0.0;
+            if (slabLoad > 0.0 || slabForce > 0.0) {
+                return available * (1.0 + slabLoad / 5.0e5 + slabForce / 1.0e12);
             }
-            return available * (1.0 + slabLoad / 5.0e5 + slabForce / 1.0e12);
+            if (isOceanicOrThinMargin && damage > 0.10) {
+                return available * (0.25 + 1.5 * damage);
+            }
+            return 0.0;
         }
-        const bool isOceanicCrust =
-            columns.waterMassKilograms[index] > 0.0 && columns.felsicThicknessMeters[index] < 12'000.0;
+        const bool isOceanicCrust = columns.waterMassKilograms[index] > 0.0 && isOceanicOrThinMargin;
         if (!isOceanicCrust) {
             return 0.0;
         }
-        return available * (0.25 + 2.0 * std::clamp(columns.brittleDamage[index], 0.0, 1.0));
+        return available * (0.25 + 2.0 * damage);
     }
     if (tier == 0) {
         const double peakTemperature =

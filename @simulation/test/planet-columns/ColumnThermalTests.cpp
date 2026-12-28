@@ -22,6 +22,7 @@
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 #include "planet-evolution/fn/EvaluatePlanetCoolingRegime.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
@@ -481,6 +482,7 @@ void checkSurfaceAccessibleFluidLidAndWarmLowerCrustFastPath(int& failures, core
         warmLowerCrustOceanPlanet.vegetationCarbonMassKilograms[columnIndex] =
             (columnIndex % 2U == 1U) ? (5.0 * area) : 0.0;
     }
+    planetColumns::seedPlanetStratigraphyFromBulkScalars(warmLowerCrustOceanPlanet);
     warmLowerCrustOceanPlanet.atmosphere.surfacePressurePascals = 1.0e5;
     warmLowerCrustOceanPlanet.atmosphere.nitrogenPartialPressurePascals = 8.0e4;
     warmLowerCrustOceanPlanet.atmosphere.carbonDioxidePartialPressurePascals = 2.0e4;
@@ -621,6 +623,7 @@ void checkHighMeltColumnAdaptiveSubIntegrationAndSnowCacheInvalidation(int& fail
         highMeltPlanet.basaltMassKilograms[columnIndex] = basaltMass;
         highMeltPlanet.felsicMassKilograms[columnIndex] = 0.0;
         highMeltPlanet.surfaceIronMassKilograms[columnIndex] = 0.0;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(highMeltPlanet, columnIndex);
         highMeltPlanet.basaltThicknessMeters[columnIndex] = basaltThicknessMeters;
         highMeltPlanet.felsicThicknessMeters[columnIndex] = 0.0;
         highMeltPlanet.crustInternalEnergyJoules[columnIndex] = basaltMass * solidSpinUpEnthalpy;

@@ -29,6 +29,7 @@
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 #include "planet-evolution/fn/AdvanceSubstepSurfaceEvolution.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -799,7 +800,8 @@ void checkContinentalIceSheetsEustasyGlacialIsostasyAndBasinConservation(int& fa
     columnAtmosphere::synchronizeSpatialCrustCarbonatePartition(firstOceanPlanet, firstOceanCarbonateDeposit, 0.0, 0.0,
                                                                 &workQueue);
     const double routedSpatialWater =
-        columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(firstOceanPlanet, &workQueue);
+        columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(firstOceanPlanet, &workQueue) +
+        planetColumns::computePlanetColumnBalance(firstOceanPlanet, &workQueue).crustalPoreFluidMassKilograms;
     requireSimulationCondition(
         failures,
         firstOceanRelevel.has_value() && firstOceanVerified.has_value() && lowOceanBasinCell < cellCount &&
@@ -853,6 +855,7 @@ void checkCarbonateAndContinentalIceIsostasyAndFlexure(int& failures, core::Work
         carbonateRockMassKilograms / planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass;
     auto carbonateAiry = airyBase;
     carbonateAiry.crustCarbonateCarbonDioxideMassKilograms[loadedCell] = carbonateCarbonDioxideMassKilograms;
+    planetColumns::seedColumnStratigraphyFromBulkScalars(carbonateAiry, loadedCell);
     planetColumns::computeColumnIsostasy(carbonateAiry, &workQueue);
     const double expectedCarbonateAiryDelta =
         ((referenceMantleDensity - planetColumns::carbonateRockDensityKilogramsPerCubicMeter) /
@@ -939,6 +942,7 @@ void checkCarbonateAndContinentalIceIsostasyAndFlexure(int& failures, core::Work
 
     auto rigidCarbonate = rigidBase;
     rigidCarbonate.crustCarbonateCarbonDioxideMassKilograms[loadedCell] = regionalCarbonateCarbonDioxideMass;
+    planetColumns::seedColumnStratigraphyFromBulkScalars(rigidCarbonate, loadedCell);
     planetColumns::computeColumnIsostasy(rigidCarbonate, &workQueue);
     auto rigidCarbonateFlexure = columnFlexure::evolveColumnFlexure(
         rigidCarbonate,
@@ -1002,6 +1006,7 @@ void checkCarbonateAndContinentalIceIsostasyAndFlexure(int& failures, core::Work
     const double preRidgeBasaltMass = postRidgeBasaltMass * (1.0 - freshRidgeFraction);
     const double addedRidgeBasaltMass = postRidgeBasaltMass - preRidgeBasaltMass;
     riftedCarbonatePlanet.basaltMassKilograms[riftCell] = preRidgeBasaltMass;
+    planetColumns::seedColumnStratigraphyFromBulkScalars(riftedCarbonatePlanet, riftCell);
     riftedCarbonatePlanet.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[riftCell] =
         planetColumns::computeColumnFlexuralCrustMassPerAreaKilogramsPerSquareMeter(riftedCarbonatePlanet, riftCell,
                                                                                     riftInverseArea);
@@ -1150,6 +1155,7 @@ void checkVolatileSubductionRegassingAndCarbonateAnchorFix(int& failures, core::
     constexpr double withdrawnSubductionCarbonate = 6.0e17;
     carbonatePlanet.atmosphere.crustCarbonateCarbonDioxideMassKilograms =
         initialTotalCarbonate - withdrawnSubductionCarbonate;
+    planetColumns::seedPlanetStratigraphyFromBulkScalars(carbonatePlanet);
 
     columnAtmosphere::synchronizeSpatialCrustCarbonatePartition(carbonatePlanet, 0.0, withdrawnSubductionCarbonate, 0.0,
                                                                 &workQueue);

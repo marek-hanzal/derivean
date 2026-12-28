@@ -41,6 +41,8 @@ void CrustalAdvectionWorkspace::resize(std::uint32_t cellCount, std::size_t edge
         chunkHasSurfaceIron.resize(cellChunkCount);
         chunkActiveLithologyMask.resize(cellChunkCount);
         chunkSubductedVegetationCarbon.resize(cellChunkCount);
+        chunkSubductedCarbonateCarbonDioxide.resize(cellChunkCount);
+        chunkSubductedPoreFluid.resize(cellChunkCount);
     }
     if (chunkHasEdgeSubduction.size() != edgeChunkCount) {
         chunkHasEdgeSubduction.resize(edgeChunkCount);
@@ -94,7 +96,8 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(
             columns, substepFlags, cellChunkSize, workspace, workQueue, candidateLithologyMask);
 
         detail::commitCrustalAdvectionSubstep(columns, substepFlags, globalActiveLithologyMask, substepDuration,
-                                              cellChunkSize, workspace, workQueue, surfaceResurfacingOut);
+                                              cellChunkSize, workspace, summary, workQueue, surfaceResurfacingOut,
+                                              elapsedSeconds);
 
         // Sparse differentiation pass (extensional MORB ridge basalt, adiabatic decompression melt, Katz 2003 hydrous
         // subduction arc melting driven by edge subduction flux, gravity-scaled eclogitic root delamination, and

@@ -1,5 +1,8 @@
+// Cohesive per-column invariant validator (259 lines): verifies finite non-negative conserved masses, stratigraphy
+// sub-partition bounds, enthalpy-temperature agreement, and impact-catalog bounds for one Voronoi column.
 #include "planet-columns/fn/PlanetColumnBalanceInternal.hpp"
 
+#include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 
@@ -80,6 +83,19 @@ bool isValidColumnAtIndex(const PlanetColumns& columns, std::size_t columnIndex)
         columns.glacialErosionDepthMeters[columnIndex] <= maximumGlacialErosionDepthMeters &&
         std::isfinite(columns.surfaceIronMassKilograms[columnIndex]) &&
         columns.surfaceIronMassKilograms[columnIndex] >= 0.0 &&
+        std::isfinite(columns.crustalPoreFluidMassKilograms[columnIndex]) &&
+        columns.crustalPoreFluidMassKilograms[columnIndex] >= 0.0 &&
+        std::isfinite(columns.crustalTotalThicknessMeters[columnIndex]) &&
+        columns.crustalTotalThicknessMeters[columnIndex] >= 0.0 &&
+        std::isfinite(columns.crustalTotalMassPerAreaKilogramsPerSquareMeter[columnIndex]) &&
+        columns.crustalTotalMassPerAreaKilogramsPerSquareMeter[columnIndex] >= 0.0 &&
+        std::isfinite(columns.crustalAiryElevationMeters[columnIndex]) &&
+        std::isfinite(columns.crustalHydrostaticMomentKilogramsPerMeter[columnIndex]) &&
+        columns.crustalHydrostaticMomentKilogramsPerMeter[columnIndex] >= 0.0 &&
+        std::isfinite(columns.crustalThermalResistanceSquareMeterKelvinPerWatt[columnIndex]) &&
+        columns.crustalThermalResistanceSquareMeterKelvinPerWatt[columnIndex] >= 0.0 &&
+        std::isfinite(columns.crustalUpperHalfThermalResistanceSquareMeterKelvinPerWatt[columnIndex]) &&
+        columns.crustalUpperHalfThermalResistanceSquareMeterKelvinPerWatt[columnIndex] >= 0.0 &&
         std::isfinite(columns.waterMassKilograms[columnIndex]) && columns.waterMassKilograms[columnIndex] >= 0.0 &&
         std::isfinite(columns.surfaceIceMassKilograms[columnIndex]) &&
         columns.surfaceIceMassKilograms[columnIndex] >= 0.0 &&
@@ -142,6 +158,64 @@ bool isValidColumnAtIndex(const PlanetColumns& columns, std::size_t columnIndex)
         std::isfinite(catalog.cellImpactDegradation[columnIndex]) &&
         catalog.cellImpactDegradation[columnIndex] >= 0.0F && catalog.cellImpactDegradation[columnIndex] <= 1.0F;
     if (!fieldsValid) {
+        return false;
+    }
+
+    // Verify authoritative ColumnStratigraphy horizons are physically valid and close exactly with derived 2D arrays.
+    const auto& stratigraphy = columns.stratigraphy;
+    const std::uint32_t activeCount = static_cast<std::uint32_t>(stratigraphy.activeUnitCount[columnIndex]);
+    if (activeCount > stratigraphy.layers.size() ||
+        activeCount > columnStratigraphy::maximumStratigraphicUnitsPerColumn) {
+        return false;
+    }
+    double sumMafic = 0.0;
+    double sumFelsic = 0.0;
+    double sumCoarse = 0.0;
+    double sumFine = 0.0;
+    double sumCarbonate = 0.0;
+    double sumIron = 0.0;
+    double sumPoreFluid = 0.0;
+    for (std::uint32_t unitIndex = 0U; unitIndex < activeCount; ++unitIndex) {
+        const auto& layer = stratigraphy.layers[unitIndex];
+        const double mafic = layer.maficSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex];
+        const double felsic = layer.felsicSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex];
+        const double coarse = layer.coarseClasticMassPerAreaKilogramsPerSquareMeter[columnIndex];
+        const double fine = layer.fineClasticMassPerAreaKilogramsPerSquareMeter[columnIndex];
+        const double carbonate = layer.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter[columnIndex];
+        const double evaporite = layer.evaporiteMassPerAreaKilogramsPerSquareMeter[columnIndex];
+        const double iron = layer.surfaceIronMassPerAreaKilogramsPerSquareMeter[columnIndex];
+        const double poreFluid = layer.poreFluidMassPerAreaKilogramsPerSquareMeter[columnIndex];
+        const float porosity = layer.porosityFraction[columnIndex];
+        const float cementation = layer.cementationFraction[columnIndex];
+        if (!std::isfinite(mafic) || mafic < 0.0 || !std::isfinite(felsic) || felsic < 0.0 || !std::isfinite(coarse) ||
+            coarse < 0.0 || !std::isfinite(fine) || fine < 0.0 || !std::isfinite(carbonate) || carbonate < 0.0 ||
+            !std::isfinite(evaporite) || evaporite < 0.0 || !std::isfinite(iron) || iron < 0.0 ||
+            !std::isfinite(poreFluid) || poreFluid < 0.0 || !std::isfinite(porosity) || porosity < 0.0F ||
+            porosity > columnStratigraphy::maximumStratigraphicPorosityFraction + 1.0e-5F ||
+            !std::isfinite(cementation) || cementation < 0.0F || cementation > 1.0F ||
+            (coarse + fine) > (mafic + felsic) + 1.0e-9 * std::max(mafic + felsic, 1.0)) {
+            return false;
+        }
+        sumMafic += mafic;
+        sumFelsic += felsic;
+        sumCoarse += coarse;
+        sumFine += fine;
+        sumCarbonate += carbonate;
+        sumIron += iron;
+        sumPoreFluid += poreFluid;
+    }
+    const double cellArea = std::max(columns.grid->cellAreasSquareMeters[columnIndex], 1.0);
+    const auto matchesDerived = [cellArea](double arealSum, double derivedMass) noexcept {
+        const double expected = arealSum * cellArea;
+        return std::abs(expected - derivedMass) <= 1.0e-9 * std::max({expected, derivedMass, 1.0});
+    };
+    if (!matchesDerived(sumMafic, columns.basaltMassKilograms[columnIndex]) ||
+        !matchesDerived(sumFelsic, columns.felsicMassKilograms[columnIndex]) ||
+        !matchesDerived(sumCoarse, columns.coarseSiliciclasticMassKilograms[columnIndex]) ||
+        !matchesDerived(sumFine, columns.fineSiliciclasticMassKilograms[columnIndex]) ||
+        !matchesDerived(sumCarbonate, columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]) ||
+        !matchesDerived(sumIron, columns.surfaceIronMassKilograms[columnIndex]) ||
+        !matchesDerived(sumPoreFluid, columns.crustalPoreFluidMassKilograms[columnIndex])) {
         return false;
     }
 

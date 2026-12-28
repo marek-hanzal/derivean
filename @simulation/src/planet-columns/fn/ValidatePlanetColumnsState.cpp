@@ -1,5 +1,6 @@
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 
+#include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/PlanetColumnBalanceInternal.hpp"
 
@@ -39,9 +40,9 @@ std::expected<void, std::string> validatePlanetColumnsScalarsAndLedgers(const Pl
         !hasColumnCount(columns.basalHeatFluxWattsPerSquareMeter) ||
         !hasColumnCount(columns.lithosphereThicknessMeters) || !hasColumnCount(columns.surfaceLiquidFraction) ||
         !hasColumnCount(columns.basaltMassKilograms) || !hasColumnCount(columns.felsicMassKilograms) ||
-        !hasColumnCount(columns.surfaceIronMassKilograms) || !hasColumnCount(columns.cratonicKeelThicknessMeters) ||
-        !hasColumnCount(columns.crustTemperatureKelvin) || !hasColumnCount(columns.crustInternalEnergyJoules) ||
-        !hasColumnCount(columns.crustAgeSeconds) ||
+        !hasColumnCount(columns.surfaceIronMassKilograms) || !hasColumnCount(columns.crustalPoreFluidMassKilograms) ||
+        !hasColumnCount(columns.cratonicKeelThicknessMeters) || !hasColumnCount(columns.crustTemperatureKelvin) ||
+        !hasColumnCount(columns.crustInternalEnergyJoules) || !hasColumnCount(columns.crustAgeSeconds) ||
         !hasColumnCount(columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter) ||
         !hasColumnCount(columns.waterMassKilograms) || !hasColumnCount(columns.surfaceIceMassKilograms) ||
         !hasColumnCount(columns.surfaceIceFraction) || !hasColumnCount(columns.coarseSiliciclasticMassKilograms) ||
@@ -54,6 +55,12 @@ std::expected<void, std::string> validatePlanetColumnsScalarsAndLedgers(const Pl
         !hasColumnCount(columns.vegetationCarbonMassKilograms) ||
         !hasColumnCount(columns.biogenicCarbonateCarbonDioxideMassKilograms) ||
         !hasColumnCount(columns.basaltThicknessMeters) || !hasColumnCount(columns.felsicThicknessMeters) ||
+        !hasColumnCount(columns.crustalTotalThicknessMeters) ||
+        !hasColumnCount(columns.crustalTotalMassPerAreaKilogramsPerSquareMeter) ||
+        !hasColumnCount(columns.crustalAiryElevationMeters) ||
+        !hasColumnCount(columns.crustalHydrostaticMomentKilogramsPerMeter) ||
+        !hasColumnCount(columns.crustalThermalResistanceSquareMeterKelvinPerWatt) ||
+        !hasColumnCount(columns.crustalUpperHalfThermalResistanceSquareMeterKelvinPerWatt) ||
         !hasColumnCount(columns.flexuralDeflectionMeters) || !hasColumnCount(columns.elevationMeters) ||
         !hasColumnCount(columns.mantleBuoyancyPotentialKelvin) ||
         !hasColumnCount(columns.climatePotentialTemperatureWarmStartKelvin) ||
@@ -68,6 +75,42 @@ std::expected<void, std::string> validatePlanetColumnsScalarsAndLedgers(const Pl
         !hasColumnCount(columns.slabPullForceNewtonsPerMeter) || !hasColumnCount(columns.slabPullDirectionEast) ||
         !hasColumnCount(columns.slabPullDirectionNorth)) {
         return std::unexpected("PlanetColumns SoA array sizes do not match carrier grid");
+    }
+    const auto& stratigraphy = columns.stratigraphy;
+    if (stratigraphy.columnCount != cellCount || !hasColumnCount(stratigraphy.activeUnitCount) ||
+        !hasColumnCount(stratigraphy.erosionHiatusPending) || stratigraphy.layers.empty() ||
+        stratigraphy.layers.size() > columnStratigraphy::maximumStratigraphicUnitsPerColumn ||
+        !hasColumnCount(stratigraphy.exposedSurface.exposedThicknessMeters) ||
+        !hasColumnCount(stratigraphy.exposedSurface.exposedCrystallineMaficFraction) ||
+        !hasColumnCount(stratigraphy.exposedSurface.exposedCrystallineFelsicFraction) ||
+        !hasColumnCount(stratigraphy.exposedSurface.exposedCoarseClasticFraction) ||
+        !hasColumnCount(stratigraphy.exposedSurface.exposedFineClasticFraction) ||
+        !hasColumnCount(stratigraphy.exposedSurface.exposedCarbonateFraction) ||
+        !hasColumnCount(stratigraphy.exposedSurface.exposedEvaporiteFraction) ||
+        !hasColumnCount(stratigraphy.exposedSurface.exposedPorosityFraction) ||
+        !hasColumnCount(stratigraphy.exposedSurface.exposedCementationFraction) ||
+        !hasColumnCount(stratigraphy.exposedSurface.exposedBrittleDamageFraction)) {
+        return std::unexpected("PlanetColumns stratigraphy state array sizes do not match carrier grid");
+    }
+    for (const auto& layer : stratigraphy.layers) {
+        if (!hasColumnCount(layer.maficSilicateMassPerAreaKilogramsPerSquareMeter) ||
+            !hasColumnCount(layer.felsicSilicateMassPerAreaKilogramsPerSquareMeter) ||
+            !hasColumnCount(layer.coarseClasticMassPerAreaKilogramsPerSquareMeter) ||
+            !hasColumnCount(layer.fineClasticMassPerAreaKilogramsPerSquareMeter) ||
+            !hasColumnCount(layer.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter) ||
+            !hasColumnCount(layer.evaporiteMassPerAreaKilogramsPerSquareMeter) ||
+            !hasColumnCount(layer.surfaceIronMassPerAreaKilogramsPerSquareMeter) ||
+            !hasColumnCount(layer.poreFluidMassPerAreaKilogramsPerSquareMeter) ||
+            !hasColumnCount(layer.dissolvedCarbonateSoluteFraction) ||
+            !hasColumnCount(layer.dissolvedSilicaAndIronSoluteFraction) ||
+            !hasColumnCount(layer.dissolvedHaliteSaltsSoluteFraction) || !hasColumnCount(layer.porosityFraction) ||
+            !hasColumnCount(layer.cementationFraction) || !hasColumnCount(layer.brittleDamageFraction) ||
+            !hasColumnCount(layer.fabricCoherenceFraction) || !hasColumnCount(layer.fabricStrikeRadians) ||
+            !hasColumnCount(layer.depositionLocalizationFraction) ||
+            !hasColumnCount(layer.transportSourceAzimuthRadians) || !hasColumnCount(layer.basalUnconformitySharpness) ||
+            !hasColumnCount(layer.depositionTimeGigayears) || !hasColumnCount(layer.causalHistoryEventIdentifier)) {
+            return std::unexpected("PlanetColumns stratigraphy horizon layer sizes do not match carrier grid");
+        }
     }
     if (!std::isfinite(columns.parameters.referenceRadiusMeters) || !(columns.parameters.referenceRadiusMeters > 0.0) ||
         !std::isfinite(columns.parameters.surfaceGravityMetersPerSecondSquared) ||

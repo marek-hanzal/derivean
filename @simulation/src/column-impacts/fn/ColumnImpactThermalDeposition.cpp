@@ -2,9 +2,12 @@
 
 #include "column-biosphere/constant/ColumnBiosphereConstants.hpp"
 #include "column-impacts/fn/ColumnImpactExcavationInternal.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyDeposition.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "rheology/fn/MeltMobility.hpp"
 
 #include <algorithm>
@@ -12,6 +15,7 @@
 #include <cstdint>
 #include <numbers>
 #include <span>
+#include <vector>
 
 namespace derivean::simulation::columnImpacts {
 namespace {
@@ -139,16 +143,84 @@ void depositShockHeatConservativelyOnCell(planetColumns::PlanetColumns& columns,
 
 void depositAccretedProjectileMassOnCell(planetColumns::PlanetColumns& columns, std::uint32_t cellIndex,
                                          const ProjectileMaterialComposition& projectileMaterial, double massKilograms,
-                                         double incomingEnthalpyJoules) noexcept {
+                                         double incomingEnthalpyJoules) {
     if (!(massKilograms > 0.0) && !(incomingEnthalpyJoules > 0.0)) {
         return;
     }
     const double ironMass = massKilograms * projectileMaterial.ironMassFraction;
     const double silicateMass = massKilograms - ironMass;
-    columns.surfaceIronMassKilograms[cellIndex] += ironMass;
-    columns.basaltMassKilograms[cellIndex] += silicateMass;
+    const double cellArea = std::max(columns.grid->cellAreasSquareMeters[cellIndex], 1.0);
+    const double inverseArea = 1.0 / cellArea;
+    if (ironMass > 0.0 || silicateMass > 0.0) {
+        columnStratigraphy::reserveAdditionalStratigraphySlots(columns.stratigraphy, 1U);
+        columnStratigraphy::StratigraphicDepositionRequest request{};
+        request.maficSilicateMassPerAreaKilogramsPerSquareMeter = silicateMass * inverseArea;
+        request.surfaceIronMassPerAreaKilogramsPerSquareMeter = ironMass * inverseArea;
+        request.initialPorosityFraction = 0.0F;
+        request.initialCementationFraction = 1.0F;
+        columnStratigraphy::depositOntoColumnStratigraphy(columns.stratigraphy, cellIndex, request);
+        planetColumns::refreshColumnDerivedAggregatesFromStratigraphy(columns, cellIndex);
+    }
     columns.crustInternalEnergyJoules[cellIndex] += incomingEnthalpyJoules;
     refreshColumnThermalStateAfterImpact(columns, cellIndex, 0.0, 0.0);
+}
+
+void depositResolvedBasinCombinedThermalEnergy(planetColumns::PlanetColumns& columns, std::uint32_t hostCell,
+                                               const crustalImpacts::BolideImpactSurfaceResponse& response,
+                                               double shockThermalEnergyJoules, double fallbackThermalEnergyJoules,
+                                               const ColumnImpactApplicationWorkspace& workspace, double meltWeightSum,
+                                               double accretionWeightSum) {
+    struct CellEnergyEntry {
+        std::uint32_t cellIndex = 0U;
+        double energyJoules = 0.0;
+    };
+
+    std::vector<CellEnergyEntry> entries;
+    entries.reserve(workspace.meltCells.size() + workspace.accretionCells.size() + 2U);
+
+    const auto appendDistribution = [&](double totalEnergyJoules, std::span<const std::uint32_t> targetCells,
+                                        std::span<const double> targetWeights, double totalWeightSum) {
+        if (!(totalEnergyJoules > 0.0)) {
+            return;
+        }
+        if (targetCells.empty() || !(totalWeightSum > 0.0)) {
+            entries.push_back(CellEnergyEntry{.cellIndex = hostCell, .energyJoules = totalEnergyJoules});
+            return;
+        }
+        double remainingHeat = totalEnergyJoules;
+        const std::size_t lastIndex = targetCells.size() - 1U;
+        for (std::size_t slot = 0U; slot <= lastIndex; ++slot) {
+            const double share = targetWeights[slot] / totalWeightSum;
+            const double heatShare =
+                (slot == lastIndex) ? remainingHeat : std::min(remainingHeat, totalEnergyJoules * share);
+            remainingHeat -= heatShare;
+            if (heatShare > 0.0) {
+                entries.push_back(CellEnergyEntry{.cellIndex = targetCells[slot], .energyJoules = heatShare});
+            }
+        }
+    };
+
+    appendDistribution(shockThermalEnergyJoules, workspace.meltCells, workspace.meltWeights, meltWeightSum);
+    appendDistribution(fallbackThermalEnergyJoules, workspace.accretionCells, workspace.accretionWeights,
+                       accretionWeightSum);
+    if (entries.empty()) {
+        return;
+    }
+
+    std::sort(entries.begin(), entries.end(), [](const CellEnergyEntry& first, const CellEnergyEntry& second) noexcept {
+        return first.cellIndex < second.cellIndex;
+    });
+    std::size_t entryIndex = 0U;
+    while (entryIndex < entries.size()) {
+        const std::uint32_t targetCell = entries[entryIndex].cellIndex;
+        double combinedEnergyJoules = 0.0;
+        while (entryIndex < entries.size() && entries[entryIndex].cellIndex == targetCell) {
+            combinedEnergyJoules += entries[entryIndex].energyJoules;
+            ++entryIndex;
+        }
+        depositShockHeatConservativelyOnCell(columns, targetCell, combinedEnergyJoules,
+                                             response.transientCraterDiameterMeters);
+    }
 }
 
 void depositResolvedBasinShockHeat(planetColumns::PlanetColumns& columns, std::uint32_t hostCell,

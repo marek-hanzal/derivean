@@ -42,11 +42,40 @@ namespace derivean::simulation::planetColumns {
 //                           (A(t) * H_felsic^2 / (2 * k)) * (1 - H_c / H_lid))
 // Shared identically by continental brittle/olivine support (ColumnContinentalSupport.cpp), flexural Moho coupling
 // (EffectiveElasticThickness.hpp), and Arrhenian lower-crustal spreading (EvaluateLowerCrustSpreadingProperties.cpp).
+// Effective harmonic crustal thermal conductivity k_eff [W/(m*K)] incorporating excess porous/sedimentary thermal
+// blanketing relative to dense crystalline basement while preserving exact felsic EOS conductivity on bare crystalline
+// crust so closed-form 1D continental Dirichlet geotherm solutions remain exact.
+[[nodiscard]] inline double computeStratifiedCrustalConductivityWattsPerMeterKelvin(
+    double totalCrustThicknessMeters, double crustalThermalResistanceSquareMeterKelvinPerWatt,
+    double basaltThicknessMeters = 0.0, double felsicThicknessMeters = 0.0) noexcept {
+    constexpr double fallbackConductivity =
+        thermodynamics::felsicEquationOfState.thermalConductivityWattsPerMeterKelvin;
+    constexpr double basaltConductivity = thermodynamics::basaltEquationOfState.thermalConductivityWattsPerMeterKelvin;
+    if (!(totalCrustThicknessMeters > 0.0) || !(crustalThermalResistanceSquareMeterKelvinPerWatt > 0.0)) {
+        return fallbackConductivity;
+    }
+    if (basaltThicknessMeters > 0.0 || felsicThicknessMeters > 0.0) {
+        const double crystallineReferenceResistance = std::max(0.0, basaltThicknessMeters) / basaltConductivity +
+                                                      std::max(0.0, felsicThicknessMeters) / fallbackConductivity;
+        const double excessBlanketingResistance =
+            std::max(0.0, crustalThermalResistanceSquareMeterKelvinPerWatt - crystallineReferenceResistance);
+        const double effectiveResistance =
+            (totalCrustThicknessMeters / fallbackConductivity) + excessBlanketingResistance;
+        return std::clamp(totalCrustThicknessMeters / std::max(effectiveResistance, 1.0e-6), 0.25,
+                          fallbackConductivity);
+    }
+    return std::clamp(totalCrustThicknessMeters / crustalThermalResistanceSquareMeterKelvinPerWatt, 0.25,
+                      thermodynamics::ironEquationOfState.thermalConductivityWattsPerMeterKelvin);
+}
+
 [[nodiscard]] inline double computeColumnSurfaceGeothermKelvinPerMeter(
     double surfaceTemperatureKelvin, double mantleTemperatureKelvin, double felsicThicknessMeters,
-    double thermalLidMeters, double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds) noexcept {
-    constexpr double conductivityWattsPerMeterKelvin =
-        thermodynamics::felsicEquationOfState.thermalConductivityWattsPerMeterKelvin;
+    double thermalLidMeters, double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds,
+    double totalCrustThicknessMeters = 0.0, double crustalThermalResistanceSquareMeterKelvinPerWatt = 0.0,
+    double basaltThicknessMeters = 0.0) noexcept {
+    const double conductivityWattsPerMeterKelvin = computeStratifiedCrustalConductivityWattsPerMeterKelvin(
+        totalCrustThicknessMeters, crustalThermalResistanceSquareMeterKelvinPerWatt, basaltThicknessMeters,
+        felsicThicknessMeters);
     const double radiogenicHeatProductionWattsPerCubicMeter =
         computeFelsicRadiogenicHeatProductionWattsPerCubicMeter(elapsedSeconds);
     const double clampedThermalLidMeters = std::max(thermalLidMeters, 1000.0);
@@ -62,9 +91,11 @@ namespace derivean::simulation::planetColumns {
 [[nodiscard]] inline double computeColumnMohoTemperatureKelvin(
     double surfaceTemperatureKelvin, double mantleTemperatureKelvin, double felsicThicknessMeters,
     double totalCrustThicknessMeters, double thermalLidMeters,
-    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds) noexcept {
-    constexpr double conductivityWattsPerMeterKelvin =
-        thermodynamics::felsicEquationOfState.thermalConductivityWattsPerMeterKelvin;
+    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds,
+    double crustalThermalResistanceSquareMeterKelvinPerWatt = 0.0, double basaltThicknessMeters = 0.0) noexcept {
+    const double conductivityWattsPerMeterKelvin = computeStratifiedCrustalConductivityWattsPerMeterKelvin(
+        totalCrustThicknessMeters, crustalThermalResistanceSquareMeterKelvinPerWatt, basaltThicknessMeters,
+        felsicThicknessMeters);
     const double radiogenicHeatProductionWattsPerCubicMeter =
         computeFelsicRadiogenicHeatProductionWattsPerCubicMeter(elapsedSeconds);
     const double clampedThermalLidMeters = std::max(thermalLidMeters, 1000.0);

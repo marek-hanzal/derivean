@@ -9,9 +9,9 @@
 
 namespace derivean::simulation::planetColumns {
 
-// Bumped to 108U after adding committed Eulerian climate solver warm-start fields (potential temperature, ocean
-// streamfunction, and atmospheric precipitable water) for bitwise-deterministic deep-time solver acceleration.
-inline constexpr std::uint32_t planetColumnsInitializationVersion = 108U;
+// Bumped to 109U after integrating authoritative layered ColumnStratigraphy & conserved crustal pore fluid into
+// PlanetColumns with symmetric layered Airy/GPE, local thermal decarbonation, and serial thermal resistance.
+inline constexpr std::uint32_t planetColumnsInitializationVersion = 109U;
 
 // Intentional simplification (replaces full 1D self-gravitating Murnaghan/Birch-Murnaghan hydrostatic integration of
 // Seager et al. 2007): fixed Earth-PREM self-compressed mean densities (Dziewonski & Anderson 1981; docs/credits.md).

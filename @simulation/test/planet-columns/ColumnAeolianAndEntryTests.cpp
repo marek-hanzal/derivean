@@ -32,6 +32,7 @@
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
@@ -638,6 +639,7 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
         const double addedEnergy = addedMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(290.0, 1.0, 0.0);
         columns.felsicMassKilograms[0U] += addedMass;
         columns.crustInternalEnergyJoules[0U] += addedEnergy;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(columns, 0U);
         const auto bulk = planetColumns::computeColumnCrustBulkProperties(columns, 0U);
         const double specificEnthalpy =
             bulk.totalMassKilograms > 0.0 ? (columns.crustInternalEnergyJoules[0U] / bulk.totalMassKilograms) : 0.0;
@@ -717,6 +719,7 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
                 columns.basaltMassKilograms[cellIndex] *
                 planetColumns::crustSpecificEnthalpyJoulesPerKilogram(crustTemperatureKelvin, 0.0, 0.0);
         }
+        planetColumns::seedPlanetStratigraphyFromBulkScalars(columns);
     };
 
     // 2a. Surface-skin enthalpy transfer (not deep 900 K interior crust) and < 1e-13 constituent mass & energy closure.
@@ -727,6 +730,7 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
         deepWarmCrustPlanet->felsicMassKilograms[0U] +=
             12'000.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * cellZeroArea;
         deepWarmCrustPlanet->brittleDamage[0U] = 0.8;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(*deepWarmCrustPlanet, 0U);
         const auto initializedBulkZero = planetColumns::computeColumnCrustBulkProperties(*deepWarmCrustPlanet, 0U);
         deepWarmCrustPlanet->crustInternalEnergyJoules[0U] =
             initializedBulkZero.totalMassKilograms *
@@ -844,6 +848,9 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
         addColumnFelsic(0U, 16'000.0);
         addColumnFelsic(subaerialNeighborCell, 10'000.0);
         addColumnBasalt(submarineSeamountCell, 3'000.0);
+        planetColumns::seedColumnStratigraphyFromBulkScalars(*oceanPlanet, 0U);
+        planetColumns::seedColumnStratigraphyFromBulkScalars(*oceanPlanet, subaerialNeighborCell);
+        planetColumns::seedColumnStratigraphyFromBulkScalars(*oceanPlanet, submarineSeamountCell);
         planetColumns::computeColumnIsostasy(*oceanPlanet);
 
         double totalSurfaceArea = 0.0;
@@ -1087,6 +1094,7 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
         mixedPrattPlanet->mantleInternalEnergyJoules[0U] =
             mixedPrattPlanet->mantleMassKilograms[0U] *
             planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(mixedPrattPlanet->mantleTemperatureKelvin[0U]);
+        planetColumns::seedPlanetStratigraphyFromBulkScalars(*mixedPrattPlanet);
         planetColumns::computeColumnIsostasy(*mixedPrattPlanet);
 
         const auto& incidentEdge = grid.edges[grid.cellIncidentEdgeIndices[0U][0U]];
@@ -1134,6 +1142,7 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
             bedrockFloorPlanet->crustTemperatureKelvin[cellIndex] = 500.0;
             bedrockFloorPlanet->surfaceLiquidFraction[cellIndex] = 0.0;
         }
+        planetColumns::seedPlanetStratigraphyFromBulkScalars(*bedrockFloorPlanet);
         const double cellZeroArea = grid.cellAreasSquareMeters[0U];
         const auto setCellZeroFelsicThickness = [&](planetColumns::PlanetColumns& planet, double thicknessMeters) {
             const double mass =
@@ -1144,6 +1153,7 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
             planet.crustTemperatureKelvin[0U] = 500.0;
             planet.surfaceLiquidFraction[0U] = 0.0;
             planet.brittleDamage[0U] = 0.8;
+            planetColumns::seedColumnStratigraphyFromBulkScalars(planet, 0U);
             planetColumns::computeColumnIsostasy(planet);
         };
 
@@ -1237,6 +1247,7 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
             const double coldHighlandMass =
                 12'000.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * cellZeroArea;
             coldCrustPlanet->felsicMassKilograms[0U] = coldHighlandMass;
+            planetColumns::seedPlanetStratigraphyFromBulkScalars(*coldCrustPlanet);
             const auto coldBulkZero = planetColumns::computeColumnCrustBulkProperties(*coldCrustPlanet, 0U);
             coldCrustPlanet->crustInternalEnergyJoules[0U] =
                 coldBulkZero.totalMassKilograms *
@@ -1332,6 +1343,7 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
                 bulk.totalMassKilograms * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
                                               500.0, bulk.felsicMassFraction, bulk.ironMassFraction);
         }
+        planetColumns::seedPlanetStratigraphyFromBulkScalars(*highIronPlanet);
         planetColumns::computeColumnIsostasy(*highIronPlanet);
 
         const auto highIronBulkZero = planetColumns::computeColumnCrustBulkProperties(*highIronPlanet, 0U);
@@ -1368,6 +1380,7 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
         bareRegolithPlanet->felsicMassKilograms[0U] += addedFelsic;
         bareRegolithPlanet->crustInternalEnergyJoules[0U] +=
             addedFelsic * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 1.0, 0.0);
+        planetColumns::seedColumnStratigraphyFromBulkScalars(*bareRegolithPlanet, 0U);
         planetColumns::computeColumnIsostasy(*bareRegolithPlanet);
 
         auto unburiedRegolithPlanet = *bareRegolithPlanet;
@@ -1417,6 +1430,7 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
         provenancePlanet->felsicMassKilograms[0U] = surficialFelsicSandMass;
         provenancePlanet->coarseSiliciclasticMassKilograms[0U] = surficialFelsicSandMass;
         provenancePlanet->brittleDamage[0U] = 0.8;
+        planetColumns::seedPlanetStratigraphyFromBulkScalars(*provenancePlanet);
         const auto donorBulk = planetColumns::computeColumnCrustBulkProperties(*provenancePlanet, 0U);
         provenancePlanet->crustInternalEnergyJoules[0U] =
             donorBulk.totalMassKilograms * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
@@ -1750,6 +1764,7 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
                                                          planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
             columns.surfaceIronMassKilograms[ironLagCell] = 8'000.0 * grid.cellAreasSquareMeters[ironLagCell] *
                                                             planetColumns::referenceIronDensityKilogramsPerCubicMeter;
+            planetColumns::seedColumnStratigraphyFromBulkScalars(columns, ironLagCell);
 
             const auto windField = columnHydrosphere::evaluatePlanetarySurfaceWindField(columns);
             columnHydrosphere::ColumnHydrologicDrainageSnapshot drainage{};
@@ -2024,6 +2039,7 @@ int runColumnAeolianAndEntryIntegrationTests() {
     const auto addThermodynamicallyConsistentHighland = [&](planetColumns::PlanetColumns& planet) noexcept {
         planet.felsicMassKilograms[0U] += highlandMass;
         planet.crustInternalEnergyJoules[0U] += highlandEnergy;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(planet, 0U);
         const auto bulk = planetColumns::computeColumnCrustBulkProperties(planet, 0U);
         const double specificEnthalpy =
             bulk.totalMassKilograms > 0.0 ? (planet.crustInternalEnergyJoules[0U] / bulk.totalMassKilograms) : 0.0;

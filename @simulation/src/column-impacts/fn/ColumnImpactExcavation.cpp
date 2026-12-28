@@ -1,11 +1,16 @@
-// Cohesive resolved impact basin excavation, ejecta deposition, and 4-component crustal load transfer (258 lines).
+// Cohesive resolved impact basin excavation, ejecta deposition, and 4-component crustal load transfer (284 lines).
 #include "column-impacts/fn/ColumnImpactExcavation.hpp"
 
 #include "column-impacts/fn/ColumnImpactExcavationInternal.hpp"
+#include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyDeposition.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyExcavation.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -120,30 +125,39 @@ bool excavateResolvedColumnImpactBasin(
 
         const double priorFlexuralMassPerArea =
             planetColumns::computeColumnFlexuralCrustMassPerAreaKilogramsPerSquareMeter(columns, cellIndex, 1.0 / area);
-        columns.felsicMassKilograms[cellIndex] -= felsicRemoved;
-        columns.basaltMassKilograms[cellIndex] -= basaltRemoved;
-        columns.surfaceIronMassKilograms[cellIndex] -= ironRemoved;
+        const double previousCarbonate = columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex];
+        const double removedEvaporitePerArea = std::max(0.0, columns.evaporiteThicknessMeters[cellIndex]) *
+                                               removedFraction *
+                                               columnStratigraphy::evaporiteGrainDensityKilogramsPerCubicMeter;
+        const double inverseArea = 1.0 / area;
+        const double liberatedFluidPerArea =
+            columnStratigraphy::removeExplicitConstituentsTopDownFromColumnStratigraphy(
+                columns.stratigraphy, cellIndex, basaltRemoved * inverseArea, felsicRemoved * inverseArea,
+                detachment.donorRemovedCoarseKilograms * inverseArea,
+                detachment.donorRemovedFineKilograms * inverseArea, removedCarbonate * inverseArea,
+                removedEvaporitePerArea, ironRemoved * inverseArea, true);
+        if (liberatedFluidPerArea > 0.0) {
+            const double runoff = planetColumns::returnLiberatedPoreFluidToColumnOrAtmosphereRunoff(
+                columns, cellIndex, liberatedFluidPerArea * area);
+            if (runoff > 0.0) {
+                columns.atmosphere.condensedSurfaceWaterMassKilograms += runoff;
+            }
+        }
         columns.crustInternalEnergyJoules[cellIndex] -= removedEnergy;
-        columns.coarseSiliciclasticMassKilograms[cellIndex] =
-            std::max(0.0, columns.coarseSiliciclasticMassKilograms[cellIndex] - detachment.donorRemovedCoarseKilograms);
-        columns.fineSiliciclasticMassKilograms[cellIndex] =
-            std::max(0.0, columns.fineSiliciclasticMassKilograms[cellIndex] - detachment.donorRemovedFineKilograms);
         columns.soilRegolithMassKilograms[cellIndex] = 0.0;
         static_cast<void>(detail::oxidizeOrBuryColumnDestroyedVegetationCarbon(columns, cellIndex, true));
-        const double previousCarbonate = columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex];
-        columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] -= removedCarbonate;
+        planetColumns::refreshColumnDerivedAggregatesFromStratigraphy(columns, cellIndex);
         planetColumns::scaleBiogenicCarbonateProportionally(columns, cellIndex, previousCarbonate);
         const double updatedFlexuralMassPerArea =
-            planetColumns::computeColumnFlexuralCrustMassPerAreaKilogramsPerSquareMeter(columns, cellIndex, 1.0 / area);
+            planetColumns::computeColumnFlexuralCrustMassPerAreaKilogramsPerSquareMeter(columns, cellIndex,
+                                                                                        inverseArea);
         columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex] =
             std::max(0.0, columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex] -
                               std::max(0.0, priorFlexuralMassPerArea - updatedFlexuralMassPerArea));
         const double surfaceRetention = std::clamp(1.0 - removedFraction, 0.0, 1.0);
-        columns.evaporiteThicknessMeters[cellIndex] *= surfaceRetention;
         columns.maficVolcanicEdificeThicknessMeters[cellIndex] *= surfaceRetention;
         columns.felsicVolcanicEdificeThicknessMeters[cellIndex] *= surfaceRetention;
         columns.glacialErosionDepthMeters[cellIndex] *= surfaceRetention;
-        planetColumns::clampColumnRockCycleBounds(columns, cellIndex);
         if (penetrationKeelFactor > 0.0 && columns.cratonicKeelThicknessMeters[cellIndex] > 0.0) {
             columns.cratonicKeelThicknessMeters[cellIndex] *=
                 std::max(0.0, 1.0 - penetrationKeelFactor * removedFraction);
@@ -179,6 +193,7 @@ bool excavateResolvedColumnImpactBasin(
     double remainingCoarse = totalExcavatedCoarse;
     double remainingFine = totalExcavatedFine;
     double remainingCarbonate = totalExcavatedCarbonate;
+    columnStratigraphy::reserveAdditionalStratigraphySlots(columns.stratigraphy, 1U);
     for (std::size_t entry = 0U; entry < workspace.quadratureCells.size(); ++entry) {
         const double deltaMeters = workspace.quadratureElevationDeltasMeters[entry];
         if (!(deltaMeters > 0.0)) {
@@ -204,27 +219,38 @@ bool excavateResolvedColumnImpactBasin(
         remainingFine -= addFine;
         remainingCarbonate -= addCarbonate;
 
-        const double existingSediment = planetColumns::computeColumnSedimentMassKilograms(columns, cellIndex);
-        const double inverseReceiverArea = 1.0 / std::max(workspace.quadratureCellAreasSquareMeters[entry], 1.0);
+        const double receiverArea = std::max(workspace.quadratureCellAreasSquareMeters[entry], 1.0);
+        const double inverseReceiverArea = 1.0 / receiverArea;
         const double priorFlexuralMassPerArea =
             planetColumns::computeColumnFlexuralCrustMassPerAreaKilogramsPerSquareMeter(columns, cellIndex,
                                                                                         inverseReceiverArea);
-        columns.felsicMassKilograms[cellIndex] += addFelsic;
-        columns.basaltMassKilograms[cellIndex] += addBasalt;
-        columns.surfaceIronMassKilograms[cellIndex] += addIron;
+        const double unfrozenWaterMass =
+            std::max(0.0, columns.waterMassKilograms[cellIndex] - columns.surfaceIceMassKilograms[cellIndex]);
+        columnStratigraphy::StratigraphicDepositionRequest request{};
+        request.maficSilicateMassPerAreaKilogramsPerSquareMeter = addBasalt * inverseReceiverArea;
+        request.felsicSilicateMassPerAreaKilogramsPerSquareMeter = addFelsic * inverseReceiverArea;
+        request.coarseClasticMassPerAreaKilogramsPerSquareMeter = addCoarse * inverseReceiverArea;
+        request.fineClasticMassPerAreaKilogramsPerSquareMeter = addFine * inverseReceiverArea;
+        request.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter = addCarbonate * inverseReceiverArea;
+        request.surfaceIronMassPerAreaKilogramsPerSquareMeter = addIron * inverseReceiverArea;
+        request.initialPorosityFraction = 0.25F;
+        request.initialCementationFraction = 0.0F;
+        request.forceUnconformityBoundary = true;
+        request.subaqueousDeposition = (unfrozenWaterMass > 0.0);
+        request.availableUnfrozenSurfaceWaterPerAreaKilogramsPerSquareMeter = unfrozenWaterMass * inverseReceiverArea;
+        const double withdrawnWaterPerArea =
+            columnStratigraphy::depositOntoColumnStratigraphy(columns.stratigraphy, cellIndex, request);
+        if (withdrawnWaterPerArea > 0.0) {
+            planetColumns::withdrawUnfrozenSurfaceWaterForPoreSaturation(columns, cellIndex,
+                                                                         withdrawnWaterPerArea * receiverArea);
+        }
         columns.crustInternalEnergyJoules[cellIndex] += addEnergy;
-        columns.coarseSiliciclasticMassKilograms[cellIndex] += addCoarse;
-        columns.fineSiliciclasticMassKilograms[cellIndex] += addFine;
-        columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] += addCarbonate;
+        planetColumns::refreshColumnDerivedAggregatesFromStratigraphy(columns, cellIndex);
         const double updatedFlexuralMassPerArea =
             planetColumns::computeColumnFlexuralCrustMassPerAreaKilogramsPerSquareMeter(columns, cellIndex,
                                                                                         inverseReceiverArea);
         columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex] +=
             std::max(0.0, updatedFlexuralMassPerArea - priorFlexuralMassPerArea);
-        planetColumns::blendColumnSedimentLithification(
-            columns, cellIndex, existingSediment,
-            addCoarse + addFine + planetColumns::computeStoichiometricCarbonateMassKilograms(addCarbonate), 0.0);
-        planetColumns::clampColumnRockCycleBounds(columns, cellIndex);
         refreshColumnThermalStateAfterImpact(columns, cellIndex, 0.0, 0.0);
     }
 

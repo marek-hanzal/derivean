@@ -19,6 +19,7 @@
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -92,6 +93,7 @@ inline planetColumns::PlanetColumns buildOceanContinentCacheFixture(int& failure
         const double surfaceTemperatureKelvin = 294.0 - 44.0 * absoluteLatitude * absoluteLatitude;
         setColumnSurfaceTemperature(columns, cellIndex, surfaceTemperatureKelvin);
     }
+    planetColumns::seedPlanetStratigraphyFromBulkScalars(columns);
     planetColumns::computeColumnIsostasy(columns);
     configureCacheFixtureAtmosphere(columns, 1.0e5, 40.0, 0.0);
     return columns;
@@ -254,6 +256,7 @@ inline void verifyCondensateSubBoilingExpansionInvalidation(int& failures, core:
             setColumnSurfaceTemperature(columns, cellIndex, 450.0);
         }
     }
+    planetColumns::seedPlanetStratigraphyFromBulkScalars(columns);
     planetColumns::computeColumnIsostasy(columns);
     configureCacheFixtureAtmosphere(columns, 1.0e5, 40.0, 5.0e17);
 

@@ -30,6 +30,7 @@
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
@@ -89,6 +90,7 @@ namespace derivean::simulation::test::biosphereDetail {
         columns.surfaceIceFraction[cellIndex] = 0.0;
         columns.elevationMeters[cellIndex] = isOcean ? -2'000.0 : 800.0;
     }
+    planetColumns::seedPlanetStratigraphyFromBulkScalars(columns);
 
     auto& atmosphere = columns.atmosphere;
     atmosphere.atmosphericWaterVaporMassKilograms = 0.0;
@@ -652,6 +654,7 @@ inline void checkTectonicsAndBolideConservativeBiosphereTransfer(int& failures) 
                 deepMeltPlanet->vegetationCarbonMassKilograms[cellIndex] = 8.0 * cellArea;
                 deepMeltPlanet->crustCarbonateCarbonDioxideMassKilograms[cellIndex] = 2.0e14;
                 deepMeltPlanet->biogenicCarbonateCarbonDioxideMassKilograms[cellIndex] = 1.0e14;
+                planetColumns::seedColumnStratigraphyFromBulkScalars(*deepMeltPlanet, cellIndex);
             };
             bool impactRefreshGatedProperly = true;
             constexpr double distalShockHeatJoules = 1.0e14;
@@ -768,6 +771,7 @@ inline void checkCoupledContinentalGreeningAndBiomeSpread(int& failures) {
         planet->waterMassKilograms[cellIndex] =
             isContinent ? 0.0 : (1'400.0 * area * planetColumns::referenceWaterDensityKilogramsPerCubicMeter);
     }
+    planetColumns::seedPlanetStratigraphyFromBulkScalars(*planet);
     planetColumns::computeColumnIsostasy(*planet);
     const auto preSurface = columnAtmosphere::summarizeGlobalSurfaceColumns(*planet, nullptr);
     planet->atmosphere.volatileAndAtmosphereInternalEnergyJoules =

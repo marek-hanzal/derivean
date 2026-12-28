@@ -4,6 +4,7 @@
 #include "column-erosion/fn/ColumnErosionDetachmentHelpers.hpp"
 #include "column-erosion/fn/ColumnErosionThermodynamics.hpp"
 #include "column-erosion/schema/ColumnErosionWorkspace.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
@@ -138,12 +139,18 @@ inline void buildSteepestDescentRoutingGraph(const world::voronoiSphere::Voronoi
 
 inline void commitWorkspaceErosionDeltas(planetColumns::PlanetColumns& columns, std::size_t cellChunkSize,
                                          const ColumnErosionWorkspace& workspace, core::WorkQueue* workQueue) {
+    columnStratigraphy::reserveAdditionalStratigraphySlots(columns.stratigraphy, 1U);
     const std::uint32_t cellCount = columns.columnCount();
+    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
+    planetColumns::DeterministicChunkBuffer<double> chunkRunoffSeepage(chunkCount, 0.0);
+    double* chunkRunoffPointer = chunkRunoffSeepage.data();
     planetColumns::dispatchDeterministicChunks(
-        cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+        cellCount, cellChunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            world::CompensatedSum localRunoff{};
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 const auto cellIndex = static_cast<std::uint32_t>(index);
-                commitColumnErosionAndLithologyDeltas(
+                const double runoff = commitColumnErosionAndLithologyDeltas(
                     columns, cellIndex, workspace.deltaBasaltKilograms[cellIndex],
                     workspace.deltaFelsicKilograms[cellIndex], workspace.deltaCrustEnergyJoules[cellIndex],
                     workspace.deltaCoarseKilograms[cellIndex], workspace.deltaFineKilograms[cellIndex],
@@ -151,8 +158,16 @@ inline void commitWorkspaceErosionDeltas(planetColumns::PlanetColumns& columns, 
                     workspace.deltaDepositedFreshSedimentKilograms[cellIndex],
                     workspace.deltaErodedRockDepthMeters[cellIndex],
                     workspace.deltaGlacialErosionDepthMeters[cellIndex], workspace.deltaSoilKilograms[cellIndex]);
+                if (runoff > 0.0) {
+                    world::accumulate(localRunoff, runoff);
+                }
             }
+            chunkRunoffPointer[chunkIndex] = world::combined(localRunoff);
         });
+    const double totalRunoffSeepage = planetColumns::sumDeterministicChunkTotals(chunkRunoffSeepage.span());
+    if (totalRunoffSeepage > 0.0) {
+        columns.atmosphere.condensedSurfaceWaterMassKilograms += totalRunoffSeepage;
+    }
 }
 
 struct GlacialDropBounds {

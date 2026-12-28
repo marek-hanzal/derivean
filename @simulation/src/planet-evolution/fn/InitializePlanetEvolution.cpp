@@ -5,12 +5,14 @@
 #include "column-atmosphere/fn/MagmaOceanVolatileEquilibrium.hpp"
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-columns/fn/PlanetColumnInitialization.hpp"
 #include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -58,8 +60,15 @@ std::expected<planetColumns::PlanetColumns, std::string> initializePlanetColumns
             const double removedFraction = std::clamp(initialSilicateVaporMass / totalBasaltMass, 0.0, 0.50);
             world::CompensatedSum actualRemovedSum{};
             for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
-                const double removed = columns.basaltMassKilograms[columnIndex] * removedFraction;
-                columns.basaltMassKilograms[columnIndex] -= removed;
+                const double beforeBasalt = columns.basaltMassKilograms[columnIndex];
+                const double retentionFraction = std::clamp(1.0 - removedFraction, 0.0, 1.0);
+                const std::uint8_t activeCount = columns.stratigraphy.activeUnitCount[columnIndex];
+                for (std::uint32_t unitIndex = 0U; unitIndex < activeCount; ++unitIndex) {
+                    columns.stratigraphy.layers[unitIndex]
+                        .maficSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex] *= retentionFraction;
+                }
+                planetColumns::refreshColumnDerivedAggregatesFromStratigraphy(columns, columnIndex);
+                const double removed = std::max(0.0, beforeBasalt - columns.basaltMassKilograms[columnIndex]);
                 const double actualAreaSquareMeters = std::max(columns.grid->cellAreasSquareMeters[columnIndex], 1.0);
                 columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[columnIndex] =
                     columns.basaltMassKilograms[columnIndex] / actualAreaSquareMeters;

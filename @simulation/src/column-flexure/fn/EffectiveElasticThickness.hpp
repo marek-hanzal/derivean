@@ -90,8 +90,13 @@ namespace derivean::simulation::columnFlexure {
     const auto brittleSupport = planetColumns::computeContinentalBrittleSupport(columns, columnIndex, elapsedSeconds);
     const double crustElasticMeters = solidFraction * brittleSupport.brittleCrustThicknessMeters;
 
+    const double crustalThermalResistance =
+        columnIndex < columns.crustalThermalResistanceSquareMeterKelvinPerWatt.size()
+            ? columns.crustalThermalResistanceSquareMeterKelvinPerWatt[columnIndex]
+            : 0.0;
     const double mohoTemperatureKelvin = planetColumns::computeColumnMohoTemperatureKelvin(
-        surfaceTemperature, mantleTemperature, felsicThickness, totalCrustThickness, thermalLidMeters, elapsedSeconds);
+        surfaceTemperature, mantleTemperature, felsicThickness, totalCrustThickness, thermalLidMeters, elapsedSeconds,
+        crustalThermalResistance, columns.basaltThicknessMeters[columnIndex]);
 
     // Sub-Moho mantle elastic core thickness follows the continuous radiogenic geotherm from T_Moho to T_mantle
     // across (H_L - H_crust), collapsing smoothly to 0 in hot thickened radiogenic orogens where T_Moho >= T_e,mantle

@@ -9,6 +9,7 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -60,6 +61,7 @@ void checkCoupledAllProcessConservationAndBitwiseParity(int& failures) {
             initialColumns.waterMassKilograms[cellIndex] = shelfDepth * area * waterDensity;
         }
     }
+    planetColumns::seedPlanetStratigraphyFromBulkScalars(initialColumns);
     initialColumns.parameters.presentSolarConstantWattsPerSquareMeter = 1'680.0;
     initialColumns.parameters.enableBolideBombardment = true;
     initialColumns.atmosphere.crustCarbonateCarbonDioxideMassKilograms = 4.0e19;
@@ -76,6 +78,10 @@ void checkCoupledAllProcessConservationAndBitwiseParity(int& failures) {
 
     auto singleStep = planetEvolution::advancePlanetColumns(initialColumns, coupledInterval, singleInputs);
     auto multiStep = planetEvolution::advancePlanetColumns(initialColumns, coupledInterval, multiInputs);
+    if (currentTest.verbose && (!singleStep || !multiStep)) {
+        std::printf("  [RockCycle coupled error] single='%s' multi='%s'\n",
+                    singleStep ? "ok" : singleStep.error().c_str(), multiStep ? "ok" : multiStep.error().c_str());
+    }
     requireSimulationCondition(failures, singleStep.has_value() && multiStep.has_value(),
                                "Coupled rock-cycle advancePlanetColumns succeeds on 1T and 4T with exact balance");
     if (!singleStep || !multiStep) {

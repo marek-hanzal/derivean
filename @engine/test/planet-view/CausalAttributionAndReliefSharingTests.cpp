@@ -14,6 +14,7 @@
 #include "planet-view/fn/BuildSurfaceCausalAttribution.hpp"
 #include "planet-view/fn/InternalSurfaceAttributionInterpolation.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "planet-view/fn/ReadColumnStratigraphyBorehole.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
 #include "surface-relief/fn/ClimateLithologyDiagnosticPalettes.hpp"
@@ -822,6 +823,28 @@ bool checkCausalAttributionAndReliefSharing() {
         }
         if (!checkLiveSurfaceFlowPositionInspection(snapshot, oceanCell)) {
             return false;
+        }
+
+        const auto borehole = planetView::readColumnStratigraphyBorehole(*columns, landCell);
+        if (borehole.columnIndex != landCell || borehole.unitsSurfaceToMoho.empty() ||
+            !(borehole.totalThicknessMeters > 0.0) ||
+            !(borehole.totalThermalResistanceSquareMeterKelvinPerWatt > 0.0)) {
+            std::fprintf(stderr,
+                         "[FAIL] CausalAttributionAndReliefSharingTests: invalid stratigraphic borehole reading "
+                         "(units=%zu thickness=%.1f resistance=%.1f)\n",
+                         borehole.unitsSurfaceToMoho.size(), borehole.totalThicknessMeters,
+                         borehole.totalThermalResistanceSquareMeterKelvinPerWatt);
+            return false;
+        }
+        double expectedTopDepthMeters = 0.0;
+        for (const auto& unit : borehole.unitsSurfaceToMoho) {
+            if (std::abs(unit.topDepthBelowSurfaceMeters - expectedTopDepthMeters) > 1.0e-6 ||
+                !(unit.baseDepthBelowSurfaceMeters >= unit.topDepthBelowSurfaceMeters)) {
+                std::fprintf(stderr,
+                             "[FAIL] CausalAttributionAndReliefSharingTests: non-contiguous borehole depth interval\n");
+                return false;
+            }
+            expectedTopDepthMeters = unit.baseDepthBelowSurfaceMeters;
         }
     }
 

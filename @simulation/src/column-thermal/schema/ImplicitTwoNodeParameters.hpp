@@ -16,6 +16,10 @@ struct ImplicitTwoNodeParameters {
     double crustThicknessMeters = 0.0;
     double lithosphereThicknessMeters = 0.0;
     double crustConductivityWattsPerMeterKelvin = 0.0;
+    // Optional exact serial thermal resistance R_th = sum_u h_u / k_u(phi_u, S_f,u, T_u) [m^2*K/W] and upper-half
+    // resistance from surface to 0.5*H_c (zero falls back to uniform crystalline half-crust resistance).
+    double crustalThermalResistanceSquareMeterKelvinPerWatt = 0.0;
+    double crustalUpperHalfThermalResistanceSquareMeterKelvinPerWatt = 0.0;
     double emissivity = 0.94;
     // Effective outgoing longwave radiative emissivity after atmospheric greenhouse blanketing (equals emissivity in
     // vacuum when enableAtmosphere == false or tau_IR == 0).

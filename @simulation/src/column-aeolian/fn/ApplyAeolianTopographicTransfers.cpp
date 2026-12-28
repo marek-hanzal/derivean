@@ -1,11 +1,18 @@
 #include "column-aeolian/fn/ColumnAeolianTransportSteps.hpp"
 
+#include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyDeposition.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyExcavation.hpp"
+#include "column-stratigraphy/fn/HorizonPhysicalProperties.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
+#include "planet-columns/fn/DepositSurficialStratigraphy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -101,9 +108,15 @@ void gatherAeolianCellTransfers(planetColumns::PlanetColumns& columns, std::size
     const std::uint32_t cellCount = columns.columnCount();
 
     // 4. Zero-scatter parallel cell gather guaranteeing bitwise 1T == NT parity, exact antisymmetric zero-sum
-    //    conservation of silicate mass, carbonate mass, and crustal internal energy, and exact enthalpy inversion.
+    //    conservation of silicate mass, carbonate mass, pore fluid, and crustal internal energy through stratigraphy.
+    columnStratigraphy::reserveAdditionalStratigraphySlots(columns.stratigraphy, 1U);
+    const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
+    planetColumns::DeterministicChunkBuffer<double> chunkRunoffSeepage(cellChunkCount, 0.0);
+    double* chunkRunoffPointer = chunkRunoffSeepage.data();
     planetColumns::dispatchDeterministicChunks(
-        cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+        cellCount, cellChunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            world::CompensatedSum localRunoff{};
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 double deltaBasalt = 0.0;
                 double deltaFelsic = 0.0;
@@ -112,7 +125,6 @@ void gatherAeolianCellTransfers(planetColumns::PlanetColumns& columns, std::size
                 double deltaFine = 0.0;
                 double deltaSoil = 0.0;
                 double deltaCarbonate = 0.0;
-                double depositedFreshSediment = 0.0;
                 double erodedRockDepth = 0.0;
                 const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
                 for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
@@ -139,43 +151,67 @@ void gatherAeolianCellTransfers(planetColumns::PlanetColumns& columns, std::size
                         deltaCoarse += transfer.receiverAddedCoarseKilograms;
                         deltaFine += transfer.receiverAddedFineKilograms;
                         deltaCarbonate += transfer.crustCarbonateCarbonDioxideMassKilograms;
-                        depositedFreshSediment += transfer.receiverAddedCoarseKilograms +
-                                                  transfer.receiverAddedFineKilograms +
-                                                  planetColumns::computeStoichiometricCarbonateMassKilograms(
-                                                      transfer.crustCarbonateCarbonDioxideMassKilograms);
                     }
                 }
                 if (deltaBasalt == 0.0 && deltaFelsic == 0.0 && deltaEnergy == 0.0 && deltaCoarse == 0.0 &&
                     deltaFine == 0.0 && deltaSoil == 0.0 && deltaCarbonate == 0.0 && erodedRockDepth == 0.0) {
                     continue;
                 }
-                columns.basaltMassKilograms[cellIndex] =
-                    std::max(0.0, columns.basaltMassKilograms[cellIndex] + deltaBasalt);
-                columns.felsicMassKilograms[cellIndex] =
-                    std::max(0.0, columns.felsicMassKilograms[cellIndex] + deltaFelsic);
+                const double cellArea = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
+                const double inverseArea = 1.0 / cellArea;
+                const double previousCarbonate = columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex];
+
+                const double removedBasaltPerArea = std::max(0.0, -deltaBasalt) * inverseArea;
+                const double removedFelsicPerArea = std::max(0.0, -deltaFelsic) * inverseArea;
+                const double removedCoarsePerArea = std::max(0.0, -deltaCoarse) * inverseArea;
+                const double removedFinePerArea = std::max(0.0, -deltaFine) * inverseArea;
+                const double removedCarbonatePerArea = std::max(0.0, -deltaCarbonate) * inverseArea;
+                if (removedBasaltPerArea > 0.0 || removedFelsicPerArea > 0.0 || removedCoarsePerArea > 0.0 ||
+                    removedFinePerArea > 0.0 || removedCarbonatePerArea > 0.0) {
+                    const double liberatedFluid =
+                        columnStratigraphy::removeExplicitConstituentsTopDownFromColumnStratigraphy(
+                            columns.stratigraphy, cellIndex, removedBasaltPerArea, removedFelsicPerArea,
+                            removedCoarsePerArea, removedFinePerArea, removedCarbonatePerArea, 0.0, 0.0,
+                            erodedRockDepth > 0.0);
+                    if (liberatedFluid > 0.0) {
+                        const double runoff = planetColumns::returnLiberatedPoreFluidToColumnOrAtmosphereRunoff(
+                            columns, cellIndex, liberatedFluid * cellArea);
+                        if (runoff > 0.0) {
+                            world::accumulate(localRunoff, runoff);
+                        }
+                    }
+                }
+
+                const double addedBasaltPerArea = std::max(0.0, deltaBasalt) * inverseArea;
+                const double addedFelsicPerArea = std::max(0.0, deltaFelsic) * inverseArea;
+                const double addedCoarsePerArea = std::max(0.0, deltaCoarse) * inverseArea;
+                const double addedFinePerArea = std::max(0.0, deltaFine) * inverseArea;
+                const double addedCarbonatePerArea = std::max(0.0, deltaCarbonate) * inverseArea;
+                const double depositSolidThicknessMeters =
+                    addedBasaltPerArea / columnStratigraphy::maficGrainDensityKilogramsPerCubicMeter +
+                    addedFelsicPerArea / columnStratigraphy::felsicGrainDensityKilogramsPerCubicMeter +
+                    (addedCarbonatePerArea * columnStratigraphy::stoichiometricCarbonateMassPerCarbonDioxideMass) /
+                        columnStratigraphy::carbonateGrainDensityKilogramsPerCubicMeter;
+                const float aeolianPorosity = columnStratigraphy::computeSelfCompactedDepositionalPorosityFraction(
+                    columnStratigraphy::coarseClasticInitialPorosityFraction,
+                    columnStratigraphy::coarseClasticCompactionDecayPerMeter, depositSolidThicknessMeters);
+                planetColumns::depositSurficialClasticsAndCarbonateIntoColumn(
+                    columns, cellIndex, cellArea, inverseArea, addedBasaltPerArea, addedFelsicPerArea,
+                    addedCoarsePerArea, addedFinePerArea, addedCarbonatePerArea, aeolianPorosity, false);
+
                 columns.crustInternalEnergyJoules[cellIndex] =
                     std::max(0.0, columns.crustInternalEnergyJoules[cellIndex] + deltaEnergy);
-                columns.coarseSiliciclasticMassKilograms[cellIndex] =
-                    std::max(0.0, columns.coarseSiliciclasticMassKilograms[cellIndex] + deltaCoarse);
-                columns.fineSiliciclasticMassKilograms[cellIndex] =
-                    std::max(0.0, columns.fineSiliciclasticMassKilograms[cellIndex] + deltaFine);
+                planetColumns::refreshColumnDerivedAggregatesFromStratigraphy(columns, cellIndex);
                 if (deltaSoil != 0.0 && cellIndex < columns.soilRegolithMassKilograms.size()) {
+                    const double maximumSoil = std::max(
+                        0.0, (columns.basaltMassKilograms[cellIndex] + columns.felsicMassKilograms[cellIndex]) -
+                                 (columns.coarseSiliciclasticMassKilograms[cellIndex] +
+                                  columns.fineSiliciclasticMassKilograms[cellIndex]));
                     columns.soilRegolithMassKilograms[cellIndex] =
-                        std::max(0.0, columns.soilRegolithMassKilograms[cellIndex] + deltaSoil);
+                        std::clamp(columns.soilRegolithMassKilograms[cellIndex] + deltaSoil, 0.0, maximumSoil);
                 }
-                const double previousCarbonate = columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex];
-                columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] =
-                    std::max(0.0, previousCarbonate + deltaCarbonate);
                 planetColumns::scaleBiogenicCarbonateProportionally(columns, cellIndex, previousCarbonate);
                 planetColumns::erodeColumnVolcanicEdifices(columns, cellIndex, erodedRockDepth);
-                if (depositedFreshSediment > 0.0) {
-                    const double updatedSediment =
-                        planetColumns::computeColumnSedimentMassKilograms(columns, cellIndex);
-                    planetColumns::blendColumnSedimentLithification(
-                        columns, cellIndex, std::max(0.0, updatedSediment - depositedFreshSediment),
-                        depositedFreshSediment, 0.0);
-                }
-                planetColumns::clampColumnRockCycleBounds(columns, cellIndex);
 
                 const double updatedCrustMass = columns.basaltMassKilograms[cellIndex] +
                                                 columns.felsicMassKilograms[cellIndex] +
@@ -192,7 +228,12 @@ void gatherAeolianCellTransfers(planetColumns::PlanetColumns& columns, std::size
                     columns.surfaceLiquidFraction[cellIndex] = thermalState.liquidFraction;
                 }
             }
+            chunkRunoffPointer[chunkIndex] = world::combined(localRunoff);
         });
+    const double totalRunoffSeepage = planetColumns::sumDeterministicChunkTotals(chunkRunoffSeepage.span());
+    if (totalRunoffSeepage > 0.0) {
+        columns.atmosphere.condensedSurfaceWaterMassKilograms += totalRunoffSeepage;
+    }
 }
 
 } // namespace derivean::simulation::columnAeolian::detail

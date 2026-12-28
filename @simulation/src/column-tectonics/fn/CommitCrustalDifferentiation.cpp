@@ -1,6 +1,14 @@
+// Cohesive single-column tectonic differentiation commit stage (390 lines): applies ridge basalt, decompression melt,
+// Archean cratonization, Moho delamination, subduction recycling, arc magmatism, Jordan (1978) H_c + H_keel <= H_L
+// clamping, and surface thermal/overlay synchronization atomically to authoritative ColumnStratigraphy.
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 
 #include "column-biosphere/constant/ColumnBiosphereConstants.hpp"
+#include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyDeposition.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyExcavation.hpp"
+#include "column-stratigraphy/fn/HorizonPhysicalProperties.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/DifferentiateCrustalColumns.hpp"
@@ -8,36 +16,210 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 
 namespace derivean::simulation::columnTectonics::detail {
+namespace {
 
-double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& columns, std::uint32_t selfCell,
-                                            const CellDifferentiationCommitInputs& commitInputs,
-                                            ColumnSurfaceResurfacingOutput* surfaceResurfacingOut) noexcept {
+void attenuateSurfaceOverlaysOnly(planetColumns::PlanetColumns& columns, std::uint32_t selfCell,
+                                  double resurfacingFraction) noexcept {
+    if (!(resurfacingFraction > 0.0)) {
+        return;
+    }
+    const double retention = std::clamp(1.0 - resurfacingFraction, 0.0, 1.0);
+    columns.soilRegolithMassKilograms[selfCell] *= retention;
+    columns.biogenicCarbonateCarbonDioxideMassKilograms[selfCell] =
+        std::min(columns.biogenicCarbonateCarbonDioxideMassKilograms[selfCell] * retention,
+                 columns.crustCarbonateCarbonDioxideMassKilograms[selfCell]);
+    columns.maficVolcanicEdificeThicknessMeters[selfCell] *= retention;
+    columns.felsicVolcanicEdificeThicknessMeters[selfCell] *= retention;
+    columns.glacialErosionDepthMeters[selfCell] *= retention;
+}
+
+void depositExtrusiveCrystallineOntoColumn(planetColumns::PlanetColumns& columns, std::uint32_t selfCell,
+                                           double extrusiveMaficPerArea, double extrusiveFelsicPerArea,
+                                           float emplacementTimeGigayears) noexcept {
+    if (!(extrusiveMaficPerArea > 0.0) && !(extrusiveFelsicPerArea > 0.0)) {
+        return;
+    }
+    const double solidThicknessMeters =
+        extrusiveMaficPerArea / columnStratigraphy::maficGrainDensityKilogramsPerCubicMeter +
+        extrusiveFelsicPerArea / columnStratigraphy::felsicGrainDensityKilogramsPerCubicMeter;
+    // Hot extrusive crystalline magma (~1,200-1,500 K >> H2O critical point 647 K) cools with dry vesicular/fracture
+    // porosity without drawing liquid surface ocean water during tectonic emplacement.
+    columnStratigraphy::StratigraphicDepositionRequest request{};
+    request.maficSilicateMassPerAreaKilogramsPerSquareMeter = extrusiveMaficPerArea;
+    request.felsicSilicateMassPerAreaKilogramsPerSquareMeter = extrusiveFelsicPerArea;
+    request.initialPorosityFraction = columnStratigraphy::computeSelfCompactedDepositionalPorosityFraction(
+        columnStratigraphy::extrusiveIgneousInitialPorosityFraction,
+        columnStratigraphy::crystallineCompactionDecayPerMeter, solidThicknessMeters);
+    request.initialCementationFraction = 1.0F;
+    request.depositionTimeGigayears = emplacementTimeGigayears;
+    request.isExtrusiveCrystallineEmplacement = true;
+    static_cast<void>(columnStratigraphy::depositOntoColumnStratigraphy(columns.stratigraphy, selfCell, request));
+}
+
+void emplaceMaficMagmaIntoStratigraphy(planetColumns::PlanetColumns& columns, std::uint32_t selfCell,
+                                       double addedMaficPerArea, float emplacementTimeGigayears,
+                                       double underplateFraction) noexcept {
+    if (!(addedMaficPerArea > 0.0)) {
+        return;
+    }
+    const double basalUnderplate = addedMaficPerArea * std::clamp(underplateFraction, 0.0, 1.0);
+    const double extrusiveMaficMelt = std::max(0.0, addedMaficPerArea - basalUnderplate);
+    if (basalUnderplate > 0.0) {
+        columnStratigraphy::emplaceBasalCrustIntoColumnStratigraphy(columns.stratigraphy, selfCell, basalUnderplate,
+                                                                    0.0, emplacementTimeGigayears, 0U);
+    }
+    depositExtrusiveCrystallineOntoColumn(columns, selfCell, extrusiveMaficMelt, 0.0, emplacementTimeGigayears);
+}
+
+void sumStratigraphySilicatePerArea(const columnStratigraphy::ColumnStratigraphyState& stratigraphy,
+                                    std::uint32_t selfCell, double& maficOut, double& felsicOut) noexcept {
+    maficOut = 0.0;
+    felsicOut = 0.0;
+    const std::uint32_t activeCount = std::min(static_cast<std::uint32_t>(stratigraphy.activeUnitCount[selfCell]),
+                                               static_cast<std::uint32_t>(stratigraphy.layers.size()));
+    for (std::uint32_t unitIndex = 0U; unitIndex < activeCount; ++unitIndex) {
+        maficOut += stratigraphy.layers[unitIndex].maficSilicateMassPerAreaKilogramsPerSquareMeter[selfCell];
+        felsicOut += stratigraphy.layers[unitIndex].felsicSilicateMassPerAreaKilogramsPerSquareMeter[selfCell];
+    }
+}
+
+} // namespace
+
+CellDifferentiationCommitResult commitCellDifferentiationColumnState(
+    planetColumns::PlanetColumns& columns, std::uint32_t selfCell, const CellDifferentiationCommitInputs& commitInputs,
+    ColumnSurfaceResurfacingOutput* surfaceResurfacingOut) noexcept {
     constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
     constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
-    constexpr double ironDensity = planetColumns::referenceIronDensityKilogramsPerCubicMeter;
     constexpr double minimumLithosphereMeters = planetColumns::minimumLithosphereThicknessMeters;
     constexpr double cratonicKeelMaturityFelsicScaleMeters = equilibriumRidgeBasaltThicknessMeters;
-    double destroyedVegetationCarbonKilograms = 0.0;
+
+    CellDifferentiationCommitResult commitResult{};
     const auto destroyVegetationFraction = [&](double fraction) noexcept {
         const double clampedFraction = std::clamp(fraction, 0.0, 1.0);
         const double currentVegetation = columns.vegetationCarbonMassKilograms[selfCell];
         if (clampedFraction > 0.0 && currentVegetation > 0.0) {
             const double destroyed = currentVegetation * clampedFraction;
             columns.vegetationCarbonMassKilograms[selfCell] = std::max(0.0, currentVegetation - destroyed);
-            destroyedVegetationCarbonKilograms += destroyed;
+            commitResult.destroyedVegetationCarbonKilograms += destroyed;
         }
     };
 
-    columns.basaltMassKilograms[selfCell] =
-        std::max(0.0, columns.basaltMassKilograms[selfCell] + commitInputs.basaltChangeKilograms);
-    columns.felsicMassKilograms[selfCell] =
-        std::max(0.0, columns.felsicMassKilograms[selfCell] + commitInputs.felsicChangeKilograms);
+    const double cellArea = std::max(columns.grid->cellAreasSquareMeters[selfCell], 1.0);
+    const double inverseArea = 1.0 / cellArea;
+    const float timeGigayears = commitInputs.emplacementTimeGigayears;
+
+    // 1. Apply each tectonic magmatic, conversion, delamination, and subduction mechanism directly to its physical
+    //    depth in authoritative ColumnStratigraphy (Moho unit 0 vs. extrusive surface vs. full recycled slab).
+    //    Mid-ocean ridge spreading emplaces crystalline oceanic basement from the Moho upward; intraplate/plume
+    //    decompression magmatism is ~85% intrusive plutonic/dike basement and ~15% extrusive surface flood basalt
+    //    (Crisp 1984; White et al. 2006 intrusive:extrusive ~ 5:1-10:1).
+    constexpr double intraplateIntrusiveBasementFraction = 0.85;
+    if (commitInputs.ridgeEmplacedMassKilograms > 0.0) {
+        columnStratigraphy::emplaceBasalCrustIntoColumnStratigraphy(
+            columns.stratigraphy, selfCell, commitInputs.ridgeEmplacedMassKilograms * inverseArea, 0.0, timeGigayears,
+            0U);
+    }
+    if (commitInputs.decompressionMeltMassKilograms > 0.0) {
+        emplaceMaficMagmaIntoStratigraphy(columns, selfCell, commitInputs.decompressionMeltMassKilograms * inverseArea,
+                                          timeGigayears, intraplateIntrusiveBasementFraction);
+    }
+    if (commitInputs.archeanCratonMeltedBasaltMassKilograms > 0.0) {
+        columnStratigraphy::convertBasalMaficToFelsicInColumnStratigraphy(
+            columns.stratigraphy, selfCell, commitInputs.archeanCratonMeltedBasaltMassKilograms * inverseArea,
+            commitInputs.archeanCratonMassKilograms * inverseArea, timeGigayears);
+    }
+    if (commitInputs.delaminatedBasaltMassKilograms > 0.0) {
+        const auto delaminatedVolatiles = columnStratigraphy::removeBasalDelaminatedMaficFromColumnStratigraphy(
+            columns.stratigraphy, selfCell, commitInputs.delaminatedBasaltMassKilograms * inverseArea);
+        commitResult.recycledCarbonateCarbonDioxideKilograms +=
+            delaminatedVolatiles.removedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter * cellArea;
+        commitResult.recycledPoreFluidMassKilograms +=
+            delaminatedVolatiles.removedPoreFluidMassPerAreaKilogramsPerSquareMeter * cellArea;
+    }
+    if (commitInputs.localRecycledBasaltMassKilograms > 0.0 || commitInputs.localRecycledFelsicMassKilograms > 0.0) {
+        double currentMaficPerArea = 0.0;
+        double currentFelsicPerArea = 0.0;
+        sumStratigraphySilicatePerArea(columns.stratigraphy, selfCell, currentMaficPerArea, currentFelsicPerArea);
+        const double maficRemovedFraction =
+            currentMaficPerArea > 0.0
+                ? std::clamp((commitInputs.localRecycledBasaltMassKilograms * inverseArea) / currentMaficPerArea, 0.0,
+                             1.0)
+                : 0.0;
+        const double felsicRemovedFraction =
+            currentFelsicPerArea > 0.0
+                ? std::clamp((commitInputs.localRecycledFelsicMassKilograms * inverseArea) / currentFelsicPerArea, 0.0,
+                             1.0)
+                : 0.0;
+        const auto subductedVolatiles = columnStratigraphy::recycleSubductedColumnStratigraphyFraction(
+            columns.stratigraphy, selfCell, maficRemovedFraction, felsicRemovedFraction,
+            commitInputs.localSubductionVolatileRecycleFraction);
+        commitResult.recycledCarbonateCarbonDioxideKilograms +=
+            subductedVolatiles.removedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter * cellArea;
+        commitResult.recycledPoreFluidMassKilograms +=
+            subductedVolatiles.removedPoreFluidMassPerAreaKilogramsPerSquareMeter * cellArea;
+    }
+    if (commitInputs.localAnatecticFelsicMassKilograms > 0.0) {
+        columnStratigraphy::emplaceBasalCrustIntoColumnStratigraphy(
+            columns.stratigraphy, selfCell, 0.0, commitInputs.localAnatecticFelsicMassKilograms * inverseArea,
+            timeGigayears, 0U);
+    }
+    if (commitInputs.incomingArcFelsicMassKilograms > 0.0) {
+        const double addedArcPerArea = commitInputs.incomingArcFelsicMassKilograms * inverseArea;
+        const double plutonicArcPerArea = addedArcPerArea * (1.0 - subductionArcExtrusiveEdificeFraction);
+        const double extrusiveArcPerArea = std::max(0.0, addedArcPerArea - plutonicArcPerArea);
+        if (plutonicArcPerArea > 0.0) {
+            columnStratigraphy::emplaceBasalCrustIntoColumnStratigraphy(columns.stratigraphy, selfCell, 0.0,
+                                                                        plutonicArcPerArea, timeGigayears, 0U);
+        }
+        if (extrusiveArcPerArea > 0.0) {
+            depositExtrusiveCrystallineOntoColumn(columns, selfCell, 0.0, extrusiveArcPerArea, timeGigayears);
+        }
+    }
+    const double accountedBasaltDelta =
+        commitInputs.ridgeEmplacedMassKilograms + commitInputs.decompressionMeltMassKilograms -
+        commitInputs.archeanCratonMeltedBasaltMassKilograms - commitInputs.delaminatedBasaltMassKilograms -
+        commitInputs.localRecycledBasaltMassKilograms;
+    const double accountedFelsicDelta =
+        commitInputs.archeanCratonMassKilograms + commitInputs.localAnatecticFelsicMassKilograms +
+        commitInputs.incomingArcFelsicMassKilograms - commitInputs.localRecycledFelsicMassKilograms;
+    const double residualBasaltDelta = commitInputs.basaltChangeKilograms - accountedBasaltDelta;
+    const double residualFelsicDelta = commitInputs.felsicChangeKilograms - accountedFelsicDelta;
+    if (residualBasaltDelta < -1.0e-6 && residualFelsicDelta > 1.0e-6) {
+        columnStratigraphy::convertBasalMaficToFelsicInColumnStratigraphy(
+            columns.stratigraphy, selfCell, (-residualBasaltDelta) * inverseArea, residualFelsicDelta * inverseArea,
+            timeGigayears);
+    } else {
+        if (residualBasaltDelta > 1.0e-6 || residualFelsicDelta > 1.0e-6) {
+            columnStratigraphy::emplaceBasalCrustIntoColumnStratigraphy(
+                columns.stratigraphy, selfCell, std::max(0.0, residualBasaltDelta) * inverseArea,
+                std::max(0.0, residualFelsicDelta) * inverseArea, timeGigayears, 0U);
+        }
+        if (residualBasaltDelta < -1.0e-6) {
+            const auto removedVolatiles = columnStratigraphy::removeBasalDelaminatedMaficFromColumnStratigraphy(
+                columns.stratigraphy, selfCell, (-residualBasaltDelta) * inverseArea);
+            commitResult.recycledCarbonateCarbonDioxideKilograms +=
+                removedVolatiles.removedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter * cellArea;
+            commitResult.recycledPoreFluidMassKilograms +=
+                removedVolatiles.removedPoreFluidMassPerAreaKilogramsPerSquareMeter * cellArea;
+        }
+        if (residualFelsicDelta < -1.0e-6) {
+            columnStratigraphy::withdrawBasalFelsicFromColumnStratigraphy(columns.stratigraphy, selfCell,
+                                                                          (-residualFelsicDelta) * inverseArea);
+        }
+    }
+    if (commitResult.recycledPoreFluidMassKilograms > 0.0 && !columns.parameters.enableAtmosphere) {
+        planetColumns::returnLiberatedPoreFluidToColumn(columns, selfCell, commitResult.recycledPoreFluidMassKilograms);
+        commitResult.recycledPoreFluidMassKilograms = 0.0;
+    }
+    planetColumns::refreshColumnDerivedAggregatesFromStratigraphy(columns, selfCell);
+
     columns.mantleMassKilograms[selfCell] =
         std::max(1.0, columns.mantleMassKilograms[selfCell] + commitInputs.mantleChangeKilograms);
     columns.crustInternalEnergyJoules[selfCell] =
@@ -53,24 +235,15 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
         columns.crustInternalEnergyJoules[selfCell] = 0.0;
     }
 
-    const double inverseArea = 1.0 / std::max(columns.grid->cellAreasSquareMeters[selfCell], 1.0);
-    const double updatedTotalCrustThicknessMeters =
-        ((columns.basaltMassKilograms[selfCell] * inverseArea) / basaltDensity) +
-        ((columns.felsicMassKilograms[selfCell] * inverseArea) / felsicDensity) +
-        ((columns.surfaceIronMassKilograms[selfCell] * inverseArea) / ironDensity);
+    const double updatedTotalCrustThicknessMeters = columns.crustalTotalThicknessMeters[selfCell];
     const double updatedSilicateAndIronMassPerArea = updatedCrustMassKilograms * inverseArea;
     const double carbonateRockMassPerArea =
         planetColumns::computeColumnFlexuralCrustMassPerAreaKilogramsPerSquareMeter(columns, selfCell, inverseArea) -
         updatedSilicateAndIronMassPerArea;
     const double addedDecompressionMassPerArea = commitInputs.decompressionMeltMassKilograms * inverseArea;
-    // Physical Archean TTG melts pre-existing thickened basalt in place; only incoming overriding-plate arc magma
-    // represents net mantle-derived felsic mass added on top of pre-existing crust.
     const double addedMantleFelsicMassPerArea = commitInputs.incomingArcFelsicMassKilograms * inverseArea;
 
     if (commitInputs.freshRidgeFraction > 0.0) {
-        // Match flexure's canonical 4-component crustal load (basalt + felsic + iron + stoichiometric CaCO3): ridge
-        // emplacement replaces fraction freshRidgeFraction of silicate/iron crust while preserving pre-existing
-        // carbonate rock mass across both pre-ridge and post-ridge columns (zero phantom unrelaxed carbonate load).
         const double postRidgeSilicateAndIronMassPerArea = std::max(
             0.0, updatedSilicateAndIronMassPerArea - addedDecompressionMassPerArea - addedMantleFelsicMassPerArea);
         const double postRidgeTotalCrustMassPerArea = postRidgeSilicateAndIronMassPerArea + carbonateRockMassPerArea;
@@ -83,8 +256,6 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
         columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] = std::max(
             0.0, postRidgeTotalCrustMassPerArea - priorUnrelaxedResidual * (1.0 - commitInputs.freshRidgeFraction));
         columns.cratonicKeelThicknessMeters[selfCell] *= (1.0 - commitInputs.freshRidgeFraction);
-        // Enforce ColumnLithosphereGeometry (H_L >= H_crust) on thick Archean MORB ridges so emplacing ~20 km basalt
-        // never pulls thermal lithosphere thinner than the new crust and destroys the sub-Moho mantle lid.
         const double effectiveYoungRidgeLithosphereMeters =
             std::min(planetColumns::maximumLithosphereThicknessMeters,
                      std::max(youngRidgeLithosphereThicknessMeters, updatedTotalCrustThicknessMeters));
@@ -92,33 +263,22 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
             std::max(minimumLithosphereMeters,
                      columns.lithosphereThicknessMeters[selfCell] * (1.0 - commitInputs.freshRidgeFraction) +
                          effectiveYoungRidgeLithosphereMeters * commitInputs.freshRidgeFraction);
-        planetColumns::attenuateColumnLithologyOnResurfacing(columns, selfCell, commitInputs.freshRidgeFraction);
+        attenuateSurfaceOverlaysOnly(columns, selfCell, commitInputs.freshRidgeFraction);
         destroyVegetationFraction(commitInputs.freshRidgeFraction);
     }
 
     if (commitInputs.surfaceRecycleFraction > 0.0) {
-        planetColumns::attenuateColumnLithologyOnResurfacing(columns, selfCell, commitInputs.surfaceRecycleFraction);
+        attenuateSurfaceOverlaysOnly(columns, selfCell, commitInputs.surfaceRecycleFraction);
         destroyVegetationFraction(commitInputs.surfaceRecycleFraction);
     }
 
     if (commitInputs.delaminatedLithosphereMeters > 0.0) {
-        // Dense sub-Moho mantle-lithosphere root delamination (Kay & Kay 1993; Bird 1979) detaches material from the
-        // base of the lithosphere (H_L -> H_L') without disturbing surface soils, sediments, or vegetation; the
-        // depleted sub-Moho cratonic keel [H_c, H_c + H_keel] is only truncated where H_L' rises above its base.
-        const double updatedLithosphereMeters =
+        columns.lithosphereThicknessMeters[selfCell] =
             std::max(minimumLithosphereMeters,
                      columns.lithosphereThicknessMeters[selfCell] - commitInputs.delaminatedLithosphereMeters);
-        columns.lithosphereThicknessMeters[selfCell] = updatedLithosphereMeters;
-        columns.cratonicKeelThicknessMeters[selfCell] =
-            std::min(columns.cratonicKeelThicknessMeters[selfCell],
-                     std::max(0.0, updatedLithosphereMeters - updatedTotalCrustThicknessMeters));
     }
 
     if (commitInputs.decompressionMeltMassKilograms > 0.0) {
-        // Adiabatic decompression melt partitions strictly 35% into locally compensated Moho underplating and 65% into
-        // unrelaxed surface volcanic edifice load flexing a Watts (2001) moat, preserving any pre-existing Weissel &
-        // Karner (1989) flexural rift unloading (R_0 > M_0) continuously at decompressionMeltMass -> 0^+, with exact
-        // semigroup-invariant conductive swell lid thinning toward max(25 km, H_crust) (Detrick & Crough 1978).
         columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] +=
             decompressionMeltUnderplateFraction * addedDecompressionMassPerArea;
         const double addedDecompressionBasaltMeters = addedDecompressionMassPerArea / basaltDensity;
@@ -137,7 +297,6 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
                 (columns.lithosphereThicknessMeters[selfCell] - effectiveDecompressionThinningFloorMeters) *
                     rejuvenationRetention;
         }
-        // Thermochemical cratonic keel erosion by plume & rift decompression magmatism (Buck 2004, 2006).
         if (addedDecompressionBasaltMeters > 0.0 && columns.cratonicKeelThicknessMeters[selfCell] > 0.0) {
             columns.cratonicKeelThicknessMeters[selfCell] *=
                 std::exp(-addedDecompressionBasaltMeters / decompressionMeltKeelRejuvenationScaleMeters);
@@ -151,16 +310,9 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
     if (commitInputs.felsicChangeKilograms > 0.0) {
         const double addedFelsicMeters = (commitInputs.felsicChangeKilograms * inverseArea) / felsicDensity;
         const double newFelsicMeters = (columns.felsicMassKilograms[selfCell] * inverseArea) / felsicDensity;
-        // Net mantle-derived magmatic arc emplacement (excluding in-place basalt-to-felsic anatexis & TTG whose mass
-        // is already accounted in pre-existing relaxed crust) partitions ~50% into deep Moho underplating (locally
-        // compensated; Watts 2001 Ch. 5) and ~50% into upper-crustal volcanic edifice loading.
         if (addedMantleFelsicMassPerArea > 0.0) {
             columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] += 0.5 * addedMantleFelsicMassPerArea;
         }
-        // Archean TTG differentiation extracts felsic melt directly from high-degree mantle-derived Archean plateau
-        // basalt, leaving a co-genetic depleted harzburgite cratonic root without waiting for prior continental
-        // thickness (Jordan 1978; Lee, Luffi & Chin 2011; Bedard 2006); non-TTG arc magmatism scales keel maturity
-        // smoothly with crustal thickness and hot Archean mantle T_m (smooth ramp across [1720 K, 1850 K]).
         const double archeanTtgFelsicMeters =
             std::min(addedFelsicMeters, (commitInputs.archeanCratonMassKilograms * inverseArea) / felsicDensity);
         const double otherAddedFelsicMeters = std::max(0.0, addedFelsicMeters - archeanTtgFelsicMeters);
@@ -169,33 +321,26 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
         const double highDegreeMeltingTemperatureWeight = math::evaluateSmoothStep(
             cratonicKeelFormationMinimumMantleTemperatureKelvin, cratonicKeelFormationFullMantleTemperatureKelvin,
             columns.mantleTemperatureKelvin[selfCell]);
-        const double maximumFeasibleKeelMeters = std::min(
-            maximumCratonicKeelThicknessMeters,
-            std::max(0.0, planetColumns::maximumLithosphereThicknessMeters - updatedTotalCrustThicknessMeters));
+        const double maximumFeasibleKeelMeters =
+            std::min(maximumCratonicKeelThicknessMeters,
+                     std::max(0.0, columns.lithosphereThicknessMeters[selfCell] - updatedTotalCrustThicknessMeters));
         columns.cratonicKeelThicknessMeters[selfCell] = std::min(
             maximumFeasibleKeelMeters, columns.cratonicKeelThicknessMeters[selfCell] +
                                            cratonicKeelPerFelsicThicknessRatio * highDegreeMeltingTemperatureWeight *
                                                (archeanTtgFelsicMeters + maturityWeight * otherAddedFelsicMeters));
     }
 
-    // Deep-Moho lower-crustal anatexis and Archean TTG crystallize as plutonic batholiths at depth (0.0 volcanic cone
-    // growth); only subduction arc magma contributes its extrusive fraction (0.15; Crisp 1984; White et al. 2006).
+    // Enforce Jordan (1978) sub-Moho keel invariant H_crust + H_keel <= H_L across all differentiation writers.
+    planetColumns::enforceColumnLithosphereKeelInvariant(columns.lithosphereThicknessMeters[selfCell],
+                                                         columns.cratonicKeelThicknessMeters[selfCell],
+                                                         updatedTotalCrustThicknessMeters);
+
     if (commitInputs.incomingArcFelsicMassKilograms > 0.0) {
         const double addedArcFelsicMeters = (commitInputs.incomingArcFelsicMassKilograms * inverseArea) / felsicDensity;
         columns.felsicVolcanicEdificeThicknessMeters[selfCell] =
             std::min(planetColumns::maximumVolcanicEdificeThicknessMeters,
                      columns.felsicVolcanicEdificeThicknessMeters[selfCell] +
                          subductionArcExtrusiveEdificeFraction * addedArcFelsicMeters);
-    }
-    // Edifices are already clamped above and resurfacing attenuates all lithology fractions identically; only when
-    // basalt or felsic mass decreased can coarse + fine + soil exceed updated silicate mass.
-    if (commitInputs.basaltChangeKilograms < 0.0 || commitInputs.felsicChangeKilograms < 0.0) {
-        const double totalSiliciclastic = columns.coarseSiliciclasticMassKilograms[selfCell] +
-                                          columns.fineSiliciclasticMassKilograms[selfCell] +
-                                          columns.soilRegolithMassKilograms[selfCell];
-        if (totalSiliciclastic > columns.basaltMassKilograms[selfCell] + columns.felsicMassKilograms[selfCell]) {
-            planetColumns::clampColumnSiliciclasticSubPartition(columns, selfCell);
-        }
     }
 
     if (surfaceResurfacingOut != nullptr && selfCell < surfaceResurfacingOut->cellStepResurfacingFraction.size()) {
@@ -223,9 +368,6 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
     }
 
     recomputeColumnCrustAndMantleTemperaturesWithInverseArea(columns, selfCell, inverseArea);
-    // Wipe surficial soil, biogenic reefs, and flora only on an actually thermally sterilized or molten-lid surface
-    // (never on a cool ocean/continental skin sitting over deep radiogenic or lower-crustal partial melt; partial
-    // ridge/subduction resurfacing already attenuated lithology proportionally above).
     const double currentSurfaceTemperatureKelvin = columns.surfaceTemperatureKelvin[selfCell];
     const bool hasSurfaceAccessibleMelt = planetColumns::hasSurfaceAccessiblePercolatingMelt(
         currentSurfaceTemperatureKelvin, columns.surfaceLiquidFraction[selfCell],
@@ -243,7 +385,7 @@ double commitCellDifferentiationColumnState(planetColumns::PlanetColumns& column
     }
     columns.slabPullLoadKilogramsPerSquareMeter[selfCell] =
         computeColumnNegativeBuoyancyKilogramsPerSquareMeter(columns, selfCell);
-    return destroyedVegetationCarbonKilograms;
+    return commitResult;
 }
 
 } // namespace derivean::simulation::columnTectonics::detail

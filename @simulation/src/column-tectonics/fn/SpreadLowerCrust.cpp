@@ -1,5 +1,6 @@
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
 
+#include "column-stratigraphy/fn/ColumnStratigraphyExcavation.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
@@ -95,8 +96,12 @@ void computeLowerCrustalSpreadingEdgeTransfers(const planetColumns::PlanetColumn
                 const double cellArea = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
                 const double effectiveExcessDonorMass =
                     workspace.cellEffectiveExcessOrogenMeters[cellIndex] * felsicDensity * cellArea;
-                const double maximumDonorFelsic =
-                    std::min(0.25 * columns.felsicMassKilograms[cellIndex], 0.50 * effectiveExcessDonorMass);
+                const double availableBasalFelsicMass =
+                    columnStratigraphy::computeAvailableCrystallineFelsicMassPerAreaKilogramsPerSquareMeter(
+                        columns.stratigraphy, cellIndex) *
+                    cellArea;
+                const double maximumDonorFelsic = std::min({0.25 * columns.felsicMassKilograms[cellIndex],
+                                                            0.50 * effectiveExcessDonorMass, availableBasalFelsicMass});
                 workspace.cellDonorLimiter[cellIndex] =
                     outgoingMass > maximumDonorFelsic ? (maximumDonorFelsic / outgoingMass) : 1.0;
                 const double maximumReceiverMantle = 0.15 * columns.mantleMassKilograms[cellIndex];

@@ -23,6 +23,7 @@
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -57,6 +58,7 @@ void configureUniformTestColumn(planetColumns::PlanetColumns& columns, std::uint
     columns.basaltMassKilograms[cellIndex] = basaltMass;
     columns.felsicMassKilograms[cellIndex] = felsicMass;
     columns.surfaceIronMassKilograms[cellIndex] = 0.0;
+    planetColumns::seedColumnStratigraphyFromBulkScalars(columns, cellIndex);
     const double crustMass = basaltMass + felsicMass;
     const double felsicFraction = crustMass > 0.0 ? (felsicMass / crustMass) : 0.0;
     columns.crustInternalEnergyJoules[cellIndex] =

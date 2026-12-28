@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
 #include "column-tectonics/schema/CellAdvectionGradients.hpp"
 #include "column-tectonics/schema/CellAdvectionScalars.hpp"
 #include "column-tectonics/schema/CellLithologyTransferSnapshot.hpp"
@@ -41,6 +42,9 @@ struct CrustalAdvectionWorkspace {
     std::vector<std::uint8_t> chunkHasEdgeSubduction;
     std::vector<std::uint8_t> chunkActiveLithologyMask;
     std::vector<double> chunkSubductedVegetationCarbon;
+    std::vector<double> chunkSubductedCarbonateCarbonDioxide;
+    std::vector<double> chunkSubductedPoreFluid;
+    columnStratigraphy::ColumnStratigraphyState preCommitStratigraphy{};
 
     void resize(std::uint32_t cellCount, std::size_t edgeCount, std::size_t cellChunkCount, std::size_t edgeChunkCount);
 };

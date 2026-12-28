@@ -6,6 +6,7 @@
 #include "column-tectonics/schema/ColumnTectonicsResult.hpp"
 #include "column-tectonics/schema/CrustalDifferentiationParameters.hpp"
 #include "column-tectonics/schema/CrustalDifferentiationWorkspace.hpp"
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 
@@ -51,7 +52,13 @@ void computeIncomingArcLimiters(const planetColumns::PlanetColumns& columns,
                                 const planetColumns::CompactColumnGridGeometry& compactGeometry,
                                 CrustalDifferentiationWorkspace& workspace, core::WorkQueue* workQueue);
 
-[[nodiscard]] double commitCellDifferentiationColumnState(
+struct CellDifferentiationCommitResult {
+    double destroyedVegetationCarbonKilograms = 0.0;
+    double recycledCarbonateCarbonDioxideKilograms = 0.0;
+    double recycledPoreFluidMassKilograms = 0.0;
+};
+
+[[nodiscard]] CellDifferentiationCommitResult commitCellDifferentiationColumnState(
     planetColumns::PlanetColumns& columns, std::uint32_t cellIndex, const CellDifferentiationCommitInputs& commitInputs,
     ColumnSurfaceResurfacingOutput* surfaceResurfacingOut) noexcept;
 
@@ -59,6 +66,7 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
                                                const planetColumns::CompactColumnGridGeometry& compactGeometry,
                                                bool hasAnyActiveArc, CrustalDifferentiationWorkspace& workspace,
                                                ColumnTectonicsStepSummary& summary, core::WorkQueue* workQueue,
-                                               ColumnSurfaceResurfacingOutput* surfaceResurfacingOut);
+                                               ColumnSurfaceResurfacingOutput* surfaceResurfacingOut,
+                                               double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds);
 
 } // namespace derivean::simulation::columnTectonics::detail

@@ -38,6 +38,7 @@ FluvialTransportStepResult evaluateFluvialStreamPowerTransport(
     result.ranFluvialSweep = true;
 
     const auto& grid = *columns.grid;
+    columnStratigraphy::reserveAdditionalStratigraphySlots(columns.stratigraphy, 1U);
     world::CompensatedSum transportedMassSum{};
     for (const std::uint32_t cellIndex : workspace.sortedCellIndices) {
         const double incomingBasalt = workspace.incomingSedimentBasaltKilograms[cellIndex];
@@ -112,7 +113,8 @@ FluvialTransportStepResult evaluateFluvialStreamPowerTransport(
                 std::min(depositionCeilingMeters, workspace.filledRoutingElevationMeters[cellIndex]);
         }
         const double depositionCapScale = detail::computeReceiverElevationCappedDepositionScale(
-            columns, workspace, cellIndex, cellArea, depositedBasalt, depositedFelsic, depositionCeilingMeters);
+            columns, workspace, cellIndex, cellArea, depositedBasalt, depositedFelsic, depositionCeilingMeters,
+            depositedCoarse, depositedFine, depositedCarbonate);
         if (depositionCapScale < 1.0) {
             depositedBasalt *= depositionCapScale;
             depositedFelsic *= depositionCapScale;

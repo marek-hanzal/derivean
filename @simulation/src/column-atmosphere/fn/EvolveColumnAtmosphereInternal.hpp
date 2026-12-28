@@ -53,7 +53,7 @@ void exchangeMantleVolatileEnthalpy(planetColumns::PlanetColumns& columns, Globa
 [[nodiscard]] double computeTargetVolatileWithPendingCarbonDioxideJoules(
     const PlanetAtmosphereState& atmosphere, double surfaceTemperatureKelvin, double mantleTemperatureKelvin,
     double spatialWaterMassKilograms, double spatialIceMassKilograms, double pendingCarbonDioxideKilograms,
-    double spatialVegetationCarbonMassKilograms = 0.0) noexcept;
+    double spatialVegetationCarbonMassKilograms = 0.0, double spatialCrustalPoreFluidMassKilograms = 0.0) noexcept;
 
 [[nodiscard]] double solveCoupledSurfacePhaseEquilibriumTemperatureKelvin(
     const planetColumns::PlanetColumns& columns, const PlanetAtmosphereState& atmosphere,

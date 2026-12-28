@@ -1,5 +1,7 @@
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 
+#include "chronology/constant/JulianTime.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
 #include "column-tectonics/fn/ColumnPhaseEnthalpyBridge.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -16,13 +18,19 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
                                                const planetColumns::CompactColumnGridGeometry&, bool hasAnyActiveArc,
                                                CrustalDifferentiationWorkspace& workspace,
                                                ColumnTectonicsStepSummary& summary, core::WorkQueue* workQueue,
-                                               ColumnSurfaceResurfacingOutput* surfaceResurfacingOut) {
+                                               ColumnSurfaceResurfacingOutput* surfaceResurfacingOut,
+                                               double elapsedSeconds) {
     constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::uint8_t* baseFlagsPointer = workspace.cellBaseActivityFlags.data();
     const std::uint8_t* hasArcPointer = workspace.cellHasOverridingArc.data();
     const double* incomingArcMassPointer = workspace.cellIncomingArcMass.data();
+    const float emplacementTimeGigayears =
+        static_cast<float>(std::max(0.0, elapsedSeconds / (1.0e9 * chronology::secondsPerJulianYear)));
+
+    // Reserve two extra horizon slots before parallel Pass 3 so worker threads never resize stratigraphy.layers.
+    columnStratigraphy::reserveAdditionalStratigraphySlots(columns.stratigraphy, 2U);
 
     planetColumns::dispatchDeterministicChunks(
         cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
@@ -31,6 +39,8 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
             world::CompensatedSum localArcheanCratonProduced{};
             world::CompensatedSum localOverflowRecycled{};
             world::CompensatedSum localDestroyedVegetationCarbon{};
+            world::CompensatedSum localRecycledCarbonateCarbonDioxide{};
+            world::CompensatedSum localRecycledPoreFluid{};
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const std::uint32_t selfCell = static_cast<std::uint32_t>(cellIndex);
                 const std::uint8_t baseFlag = baseFlagsPointer[selfCell];
@@ -40,6 +50,7 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
                 }
 
                 CellDifferentiationCommitInputs commitInputs{};
+                commitInputs.emplacementTimeGigayears = emplacementTimeGigayears;
                 if (baseFlag != 0U) {
                     commitInputs.basaltChangeKilograms += workspace.baseBasaltDelta[selfCell];
                     commitInputs.felsicChangeKilograms += workspace.baseFelsicDelta[selfCell];
@@ -48,15 +59,19 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
                     commitInputs.mantleEnergyChangeJoules += workspace.baseMantleEnergyDelta[selfCell];
                     if ((baseFlag & CrustalDifferentiationWorkspace::activityRidgeBit) != 0U) {
                         commitInputs.freshRidgeFraction = workspace.cellFreshRidgeFraction[selfCell];
+                        commitInputs.ridgeEmplacedMassKilograms = workspace.cellRidgeEmplacedMass[selfCell];
                     }
                     if ((baseFlag & CrustalDifferentiationWorkspace::activityDecompressionMeltBit) != 0U) {
                         commitInputs.decompressionMeltMassKilograms = workspace.cellDecompressionMeltMass[selfCell];
                     }
                     if ((baseFlag & CrustalDifferentiationWorkspace::activityArcheanTtgBit) != 0U) {
                         commitInputs.archeanCratonMassKilograms = workspace.cellArcheanTtgMass[selfCell];
+                        commitInputs.archeanCratonMeltedBasaltMassKilograms =
+                            workspace.cellArcheanTtgMeltedBasaltMass[selfCell];
                         world::accumulate(localArcheanCratonProduced, commitInputs.archeanCratonMassKilograms);
                     }
                     if ((baseFlag & CrustalDifferentiationWorkspace::activityDelaminationBit) != 0U) {
+                        commitInputs.delaminatedBasaltMassKilograms = workspace.cellDelaminatedBasaltMass[selfCell];
                         commitInputs.delaminatedLithosphereMeters =
                             workspace.cellDelaminatedLithosphereMeters[selfCell];
                     }
@@ -80,6 +95,10 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
                 if ((baseFlag & CrustalDifferentiationWorkspace::activitySubductionBit) != 0U) {
                     commitInputs.recycleFraction = workspace.cellSubductionFelsicRecycleFraction[selfCell];
                     commitInputs.surfaceRecycleFraction = workspace.cellSurfaceRecycleFraction[selfCell];
+                    commitInputs.localSubductionVolatileRecycleFraction =
+                        workspace.cellLocalSubductionVolatileRecycleFraction[selfCell];
+                    commitInputs.localRecycledBasaltMassKilograms = workspace.cellLocalRecycledBasaltMass[selfCell];
+                    commitInputs.localRecycledFelsicMassKilograms = workspace.cellLocalRecycledFelsicMass[selfCell];
                     const double totalArcFelsicMass = workspace.cellArcFelsicMass[selfCell];
                     const double localArcFelsicMass = workspace.cellLocalArcFelsicMass[selfCell];
                     if (totalArcFelsicMass > 0.0) {
@@ -123,6 +142,7 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
                             const double localOverflow = std::max(0.0, remainingLocalArc - localFelsic);
                             const double localToMantleMass = std::max(0.0, localArcFelsicMass - localFelsic);
 
+                            commitInputs.localAnatecticFelsicMassKilograms = localFelsic;
                             commitInputs.felsicChangeKilograms += localFelsic;
                             if (localToMantleMass > 0.0) {
                                 const double currentCrustEnergyJoules =
@@ -161,22 +181,40 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
                     continue;
                 }
 
-                const double destroyedVegetationCarbon =
+                const CellDifferentiationCommitResult commitResult =
                     commitCellDifferentiationColumnState(columns, selfCell, commitInputs, surfaceResurfacingOut);
-                if (destroyedVegetationCarbon > 0.0) {
-                    world::accumulate(localDestroyedVegetationCarbon, destroyedVegetationCarbon);
+                if (commitResult.destroyedVegetationCarbonKilograms > 0.0) {
+                    world::accumulate(localDestroyedVegetationCarbon, commitResult.destroyedVegetationCarbonKilograms);
+                }
+                if (commitResult.recycledCarbonateCarbonDioxideKilograms > 0.0) {
+                    world::accumulate(localRecycledCarbonateCarbonDioxide,
+                                      commitResult.recycledCarbonateCarbonDioxideKilograms);
+                }
+                if (commitResult.recycledPoreFluidMassKilograms > 0.0) {
+                    world::accumulate(localRecycledPoreFluid, commitResult.recycledPoreFluidMassKilograms);
                 }
             }
             workspace.chunkArcProduced[chunkIndex] = world::combined(localArcProduced);
             workspace.chunkArcheanTtgProduced[chunkIndex] = world::combined(localArcheanCratonProduced);
             workspace.chunkOverflowRecycled[chunkIndex] = world::combined(localOverflowRecycled);
             workspace.chunkBuriedVegetationCarbon[chunkIndex] = world::combined(localDestroyedVegetationCarbon);
+            workspace.chunkRecycledCarbonateCarbonDioxide[chunkIndex] =
+                world::combined(localRecycledCarbonateCarbonDioxide);
+            workspace.chunkRecycledPoreFluid[chunkIndex] = world::combined(localRecycledPoreFluid);
         });
 
     const double totalDestroyedVegetationCarbon =
         planetColumns::sumDeterministicChunkTotals(workspace.chunkBuriedVegetationCarbon);
     if (totalDestroyedVegetationCarbon > 0.0) {
         reconcileTectonicDestroyedVegetationCarbon(columns, totalDestroyedVegetationCarbon);
+    }
+    const double totalRecycledCarbonate =
+        planetColumns::sumDeterministicChunkTotals(workspace.chunkRecycledCarbonateCarbonDioxide);
+    const double totalRecycledPoreFluid = planetColumns::sumDeterministicChunkTotals(workspace.chunkRecycledPoreFluid);
+    if (totalRecycledCarbonate > 0.0 || totalRecycledPoreFluid > 0.0) {
+        reconcileTectonicRecycledCarbonateAndPoreFluid(columns, totalRecycledCarbonate, totalRecycledPoreFluid);
+        summary.locallyRecycledCarbonateCarbonDioxideKilograms += totalRecycledCarbonate;
+        summary.locallyRecycledPoreFluidMassKilograms += totalRecycledPoreFluid;
     }
 
     summary.ridgeBasaltEmplacedKilograms += planetColumns::sumDeterministicChunkTotals(workspace.chunkRidgeEmplaced);

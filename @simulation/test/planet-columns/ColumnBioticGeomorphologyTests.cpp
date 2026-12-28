@@ -25,6 +25,7 @@
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -152,6 +153,7 @@ void checkFluvialBioticAttenuationAndSoilStripping(int& failures) {
             50.0 * neighborArea * planetColumns::fineSiliciclasticDensityKilogramsPerCubicMeter;
         basePlanet.soilRegolithMassKilograms[neighbor] = 2.0 * neighborArea * soilDensity;
     }
+    planetColumns::seedPlanetStratigraphyFromBulkScalars(basePlanet);
     planetColumns::computeColumnIsostasy(basePlanet);
 
     const auto climate = buildUniformHumidClimateContext(cellCount, 1.5 / chronology::secondsPerJulianYear,

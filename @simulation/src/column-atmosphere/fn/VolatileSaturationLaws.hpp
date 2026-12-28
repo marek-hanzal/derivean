@@ -1,3 +1,5 @@
+// Cohesive volatile saturation vapor-pressure and sensible/latent enthalpy catalog (254 lines): owns IAPWS-95 H2O,
+// Murphy & Koop (2005) sublimation, Stewart & Mukhopadhyay rock-vapor, and atmosphere/volatile reservoir heat balance.
 #pragma once
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
@@ -204,15 +206,17 @@ namespace derivean::simulation::columnAtmosphere {
 [[nodiscard]] inline double computeSurfaceVolatileTargetEnergyJoules(
     const PlanetAtmosphereState& state, double meanSurfaceTemperatureKelvin,
     double spatialSurfaceWaterMassKilograms = 0.0, double spatialSurfaceIceMassKilograms = 0.0,
-    double spatialVegetationCarbonMassKilograms = 0.0) noexcept {
+    double spatialVegetationCarbonMassKilograms = 0.0, double spatialCrustalPoreFluidMassKilograms = 0.0) noexcept {
     const double clampedSurface = std::max(meanSurfaceTemperatureKelvin, 1.0);
     const double carbonateEnergy = state.crustCarbonateCarbonDioxideMassKilograms *
                                    crustalCarbonateSpecificHeatJoulesPerKilogramKelvin * clampedSurface;
-    const double totalCondensedSurfaceWaterMass =
+    const double freeCondensedSurfaceWaterMass =
         std::max(0.0, state.condensedSurfaceWaterMassKilograms) + std::max(0.0, spatialSurfaceWaterMassKilograms);
+    const double totalCondensedSurfaceWaterMass =
+        freeCondensedSurfaceWaterMass + std::max(0.0, spatialCrustalPoreFluidMassKilograms);
     const double liquidWaterEnergy =
         totalCondensedSurfaceWaterMass * computeCondensedWaterSpecificEnthalpyJoulesPerKilogram(clampedSurface);
-    const double clampedIceMass = std::clamp(spatialSurfaceIceMassKilograms, 0.0, totalCondensedSurfaceWaterMass);
+    const double clampedIceMass = std::clamp(spatialSurfaceIceMassKilograms, 0.0, freeCondensedSurfaceWaterMass);
     const double fusionEnthalpyOffset =
         std::min(clampedIceMass * waterLatentHeatOfFusionJoulesPerKilogram, liquidWaterEnergy);
     const double condensedWaterEnergy = liquidWaterEnergy - fusionEnthalpyOffset;
@@ -240,11 +244,11 @@ namespace derivean::simulation::columnAtmosphere {
 [[nodiscard]] inline double computeVolatileReservoirTargetEnergyJoules(
     const PlanetAtmosphereState& state, double meanSurfaceTemperatureKelvin, double meanMantleTemperatureKelvin,
     double spatialSurfaceWaterMassKilograms = 0.0, double spatialSurfaceIceMassKilograms = 0.0,
-    double spatialVegetationCarbonMassKilograms = 0.0) noexcept {
+    double spatialVegetationCarbonMassKilograms = 0.0, double spatialCrustalPoreFluidMassKilograms = 0.0) noexcept {
     return computeMantleVolatileTargetEnergyJoules(state, meanMantleTemperatureKelvin) +
-           computeSurfaceVolatileTargetEnergyJoules(state, meanSurfaceTemperatureKelvin,
-                                                    spatialSurfaceWaterMassKilograms, spatialSurfaceIceMassKilograms,
-                                                    spatialVegetationCarbonMassKilograms);
+           computeSurfaceVolatileTargetEnergyJoules(
+               state, meanSurfaceTemperatureKelvin, spatialSurfaceWaterMassKilograms, spatialSurfaceIceMassKilograms,
+               spatialVegetationCarbonMassKilograms, spatialCrustalPoreFluidMassKilograms);
 }
 
 } // namespace derivean::simulation::columnAtmosphere

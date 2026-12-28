@@ -22,6 +22,7 @@
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-columns/fn/PlanetColumnInitialization.hpp"
 #include "planet-columns/fn/SphericalSeedFields.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "rheology/fn/ShearViscosity.hpp"
@@ -59,6 +60,7 @@ void configureThermalColumnState(planetColumns::PlanetColumns& columns, std::uin
     columns.basaltMassKilograms[cellIndex] = basaltMeters * basaltDensity * areaSquareMeters;
     columns.felsicMassKilograms[cellIndex] = felsicMeters * felsicDensity * areaSquareMeters;
     columns.cratonicKeelThicknessMeters[cellIndex] = cratonicKeelMeters;
+    planetColumns::seedColumnStratigraphyFromBulkScalars(columns, cellIndex);
     const double crustMassKilograms = columns.basaltMassKilograms[cellIndex] + columns.felsicMassKilograms[cellIndex] +
                                       columns.surfaceIronMassKilograms[cellIndex];
     const double felsicFraction =
@@ -588,6 +590,7 @@ void checkGravityScaledEclogiteRootDelamination(int& failures) {
         columns->soilRegolithMassKilograms[0U] = 5.0e14;
         columns->vegetationCarbonMassKilograms[0U] = 2.0e13;
         columns->crustCarbonateCarbonDioxideMassKilograms[0U] = 1.0e15;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(*columns, 0U);
         planetColumns::computeColumnIsostasy(*columns);
 
         const auto balanceBefore = planetColumns::computePlanetColumnBalance(*columns);
@@ -692,6 +695,7 @@ void checkLowerCrustSpreadingDecouplingAndCfl(int& failures) {
         columns->felsicVolcanicEdificeThicknessMeters[cellIndex] = isOrogen ? 900.0 : 150.0;
         columns->glacialErosionDepthMeters[cellIndex] = isOrogen ? 400.0 : 50.0;
     }
+    planetColumns::seedPlanetStratigraphyFromBulkScalars(*columns);
     planetColumns::computeColumnIsostasy(*columns);
 
     const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);

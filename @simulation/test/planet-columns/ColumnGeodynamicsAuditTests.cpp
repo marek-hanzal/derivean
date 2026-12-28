@@ -42,6 +42,7 @@
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "spherical-multigrid/fn/ScreenedHelmholtzSolver.hpp"
 #include "thermodynamics/constant/CrustalSilicateEquationsOfState.hpp"
@@ -82,6 +83,7 @@ void setUniformThermalColumn(planetColumns::PlanetColumns& columns, std::uint32_
     columns.basaltMassKilograms[cellIndex] = basaltMass;
     columns.felsicMassKilograms[cellIndex] = felsicMass;
     columns.surfaceIronMassKilograms[cellIndex] = 0.0;
+    planetColumns::seedColumnStratigraphyFromBulkScalars(columns, cellIndex);
     const double crustMass = basaltMass + felsicMass;
     const double felsicFraction = crustMass > 0.0 ? (felsicMass / crustMass) : 0.0;
     columns.crustInternalEnergyJoules[cellIndex] =
@@ -1367,7 +1369,7 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
             for (std::uint32_t cellIndex = 0U; cellIndex < keelErosionColumns->columnCount(); ++cellIndex) {
                 setUniformThermalColumn(*keelErosionColumns, cellIndex, 270.0, 1600.0, 80'000.0, 7'000.0, 0.0, 0.0);
             }
-            setUniformThermalColumn(*keelErosionColumns, 0U, 270.0, 1800.0, 25'000.0, 2'000.0, 10'000.0, 30'000.0);
+            setUniformThermalColumn(*keelErosionColumns, 0U, 270.0, 1800.0, 25'000.0, 2'000.0, 10'000.0, 5'000.0);
             planetColumns::computeColumnIsostasy(*keelErosionColumns);
             const auto beforeKeelBalance = planetColumns::computePlanetColumnBalance(*keelErosionColumns);
             const double initialBasaltMeters = keelErosionColumns->basaltThicknessMeters[0U];
@@ -2498,6 +2500,7 @@ void runUnifiedKeelIsostasyAndGeothermAuditChecks(int& failures, core::WorkQueue
         freeboardColumns->waterMassKilograms[5U] = 0.0;
         freeboardColumns->surfaceIronMassKilograms[5U] =
             10'000.0 * planetColumns::referenceIronDensityKilogramsPerCubicMeter * grid.cellAreasSquareMeters[5U];
+        planetColumns::seedColumnStratigraphyFromBulkScalars(*freeboardColumns, 5U);
         planetColumns::computeColumnIsostasy(*freeboardColumns);
 
         const double seaLevelMeters = freeboardColumns->elevationMeters[0U] + 4'000.0;

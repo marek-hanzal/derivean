@@ -1,8 +1,14 @@
-// Cohesive conservative crustal advection commit stage: applies flux limiters, intensive relaxed-crust advection,
-// one-sided edge subduction sink mass/energy/H_L removal, and McKenzie lithospheric stretching (290 lines).
+// Cohesive conservative crustal advection commit stage (346 lines): applies flux limiters, stack-preserving layered
+// advection, Moho-only Bird (1991) lower-crustal spreading, one-sided edge subduction carbonate/pore-fluid recycling,
+// intensive relaxed-crust advection, McKenzie stretching, and the H_c + H_keel <= H_L invariant.
 #include "column-tectonics/fn/CrustalAdvectionStages.hpp"
 
+#include "chronology/constant/JulianTime.hpp"
 #include "column-fracture/constant/ColumnFractureConstants.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyAdvection.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyDeposition.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyExcavation.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/ColumnPhaseEnthalpyBridge.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
@@ -11,14 +17,17 @@
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 namespace derivean::simulation::columnTectonics::detail {
 
@@ -26,49 +35,48 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
                                    const CrustalAdvectionSubstepFlags& substepFlags,
                                    std::uint8_t globalActiveLithologyMask, double substepDuration,
                                    std::size_t cellChunkSize, CrustalAdvectionWorkspace& workspace,
-                                   core::WorkQueue* workQueue, ColumnSurfaceResurfacingOutput* surfaceResurfacingOut) {
+                                   ColumnTectonicsStepSummary& summary, core::WorkQueue* workQueue,
+                                   ColumnSurfaceResurfacingOutput* surfaceResurfacingOut, double elapsedSeconds) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const auto* snapshotsPointer = workspace.cellSnapshots.data();
-    const auto* lithologySnapshotsPointer = workspace.cellLithologySnapshots.data();
     const bool hasAnySurfaceIron = substepFlags.hasAnySurfaceIron;
-    const bool hasCoarseFine = (globalActiveLithologyMask & lithologyCoarseFineBit) != 0U;
     const bool hasSoil = (globalActiveLithologyMask & lithologySoilBit) != 0U;
     const bool hasVegetation = (globalActiveLithologyMask & lithologyVegetationBit) != 0U;
-    const bool hasCarbonate = (globalActiveLithologyMask & lithologyCarbonateBit) != 0U;
     const bool hasBiogenicCarbonate = (globalActiveLithologyMask & lithologyBiogenicCarbonateBit) != 0U;
-    const bool hasEvaporite = (globalActiveLithologyMask & lithologyEvaporiteBit) != 0U;
     const bool hasEdifice = (globalActiveLithologyMask & lithologyEdificeBit) != 0U;
     const bool hasGlacial = (globalActiveLithologyMask & lithologyGlacialBit) != 0U;
-    const bool hasSedimentOrCarbonate = hasCoarseFine || hasCarbonate;
     const double* cellAreasPointer = grid.cellAreasSquareMeters.data();
+    const float currentTimeGigayears =
+        static_cast<float>(std::max(0.0, elapsedSeconds / (1.0e9 * chronology::secondsPerJulianYear)));
 
-    // Fused Cell Pass 4: Evaluate exact canonical first->second advection, one-sided edge subduction, and lower-crustal
-    // spreading transfers inline from immutable Pass-2/3 state (strict bit-for-bit antisymmetry & conservation).
+    // Pre-reserve horizon slots and capture an active-only pre-commit stratigraphy snapshot in parallel before Pass 4.
+    columnStratigraphy::reserveAdditionalStratigraphySlots(columns.stratigraphy, 2U);
+    columnStratigraphy::prepareActiveStratigraphySnapshotCapacity(columns.stratigraphy,
+                                                                  workspace.preCommitStratigraphy);
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            columnStratigraphy::copyActiveStratigraphySnapshotRange(
+                columns.stratigraphy, workspace.preCommitStratigraphy, beginIndex, endIndex);
+        });
+
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum localSubductedVegetationCarbon{};
+            world::CompensatedSum localSubductedCarbonateCarbonDioxide{};
+            world::CompensatedSum localSubductedPoreFluid{};
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
                 const auto& selfSnapshot = snapshotsPointer[columnIndex];
                 const double cellArea = std::max(cellAreasPointer[columnIndex], 1.0);
                 const double inverseArea = 1.0 / cellArea;
-                const double oldBasalt = columns.basaltMassKilograms[columnIndex];
-                const double oldFelsic = columns.felsicMassKilograms[columnIndex];
-                const double oldSurfaceIron = hasAnySurfaceIron ? columns.surfaceIronMassKilograms[columnIndex] : 0.0;
-                const double oldCrustMass = oldBasalt + oldFelsic + oldSurfaceIron;
+                const double oldBasalt = selfSnapshot.basaltMassKilograms;
+                const double oldFelsic = selfSnapshot.felsicMassKilograms;
+                const double oldSurfaceIron = selfSnapshot.surfaceIronMassKilograms;
+                const double oldSilicate = oldBasalt + oldFelsic;
+                const double oldCrustMass = oldSilicate + oldSurfaceIron;
                 const double oldAgeMass = oldCrustMass * selfSnapshot.crustAgeSeconds;
-                const double oldCoarse = hasCoarseFine ? columns.coarseSiliciclasticMassKilograms[columnIndex] : 0.0;
-                const double oldFine = hasCoarseFine ? columns.fineSiliciclasticMassKilograms[columnIndex] : 0.0;
-                const double oldCarbonate =
-                    hasCarbonate ? columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex] : 0.0;
-                const double oldLithificationSediment =
-                    (hasSedimentOrCarbonate && (selfSnapshot.activeLithologyMask != 0U))
-                        ? ((oldCoarse + oldFine +
-                            planetColumns::computeStoichiometricCarbonateMassKilograms(oldCarbonate)) *
-                           lithologySnapshotsPointer[columnIndex].sedimentLithificationFraction)
-                        : 0.0;
 
                 CellAdvectionTransferTotals totals = gatherCellCrustalAdvectionTransfersInline(
                     grid, columnIndex, workspace, substepFlags, globalActiveLithologyMask);
@@ -92,15 +100,73 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
                 }
                 workspace.cellEdgeSubductedBasaltMassKilograms[columnIndex] = totals.edgeSubductedBasaltMassKilograms;
 
-                const double updatedBasalt = std::max(0.0, oldBasalt + totals.basaltDeltaKilograms);
-                const double updatedFelsic = std::max(0.0, oldFelsic + totals.felsicDeltaKilograms);
-                const double updatedSurfaceIron =
-                    hasAnySurfaceIron ? std::max(0.0, oldSurfaceIron + totals.surfaceIronDeltaKilograms) : 0.0;
-                columns.basaltMassKilograms[columnIndex] = updatedBasalt;
-                columns.felsicMassKilograms[columnIndex] = updatedFelsic;
-                if (hasAnySurfaceIron) {
-                    columns.surfaceIronMassKilograms[columnIndex] = updatedSurfaceIron;
+                const bool hasStratigraphyLateralExchange =
+                    totals.incomingStratigraphyContributionCount > 0U || totals.outgoingBasaltAdvectKilograms > 0.0 ||
+                    totals.outgoingFelsicAdvectKilograms > 0.0 || totals.outgoingIronAdvectKilograms > 0.0 ||
+                    totals.outgoingOffscrapedFelsicKilograms > 0.0 || totalEdgeSubductedMass > 0.0;
+                if (hasStratigraphyLateralExchange) {
+                    const double outBasaltTotal =
+                        totals.outgoingBasaltAdvectKilograms + totals.edgeSubductedBasaltMassKilograms;
+                    const double outFelsicTotal = totals.outgoingFelsicAdvectKilograms +
+                                                  totals.edgeSubductedVeneerFelsicMassKilograms +
+                                                  totals.outgoingOffscrapedFelsicKilograms;
+                    const double outSilicateForVolatiles =
+                        totals.outgoingSilicateAdvectKilograms + totals.outgoingOffscrapedFelsicKilograms;
+                    const columnStratigraphy::SelfRetentionAdvectionFractions selfRetention{
+                        .retainedBasaltFraction =
+                            oldBasalt > 0.0 ? std::clamp((oldBasalt - outBasaltTotal) / oldBasalt, 0.0, 1.0) : 1.0,
+                        .retainedFelsicFraction =
+                            oldFelsic > 0.0 ? std::clamp((oldFelsic - outFelsicTotal) / oldFelsic, 0.0, 1.0) : 1.0,
+                        .retainedIronFraction =
+                            oldSurfaceIron > 0.0
+                                ? std::clamp((oldSurfaceIron - totals.outgoingIronAdvectKilograms) / oldSurfaceIron,
+                                             0.0, 1.0)
+                                : 1.0,
+                        .retainedVolatileAndCarbonateFraction =
+                            oldSilicate > 0.0
+                                ? std::clamp((oldSilicate - outSilicateForVolatiles - totalEdgeSubductedMass) /
+                                                 oldSilicate,
+                                             0.0, 1.0)
+                                : 1.0,
+                        .subductedCarbonateAndFluidFraction =
+                            oldSilicate > 0.0 ? std::clamp(totalEdgeSubductedMass / oldSilicate, 0.0, 1.0) : 0.0,
+                    };
+                    const auto advectionResult = columnStratigraphy::applyConservativeStratigraphyAdvectionForColumn(
+                        columns.stratigraphy, workspace.preCommitStratigraphy, columnIndex, selfRetention,
+                        std::span<const columnStratigraphy::IncomingAdvectedStackContribution>(
+                            totals.incomingStratigraphyContributions.data(),
+                            totals.incomingStratigraphyContributionCount));
+                    if (advectionResult.subductedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter > 0.0) {
+                        world::accumulate(
+                            localSubductedCarbonateCarbonDioxide,
+                            advectionResult.subductedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter *
+                                cellArea);
+                    }
+                    if (advectionResult.subductedPoreFluidMassPerAreaKilogramsPerSquareMeter > 0.0) {
+                        const double subductedFluidMass =
+                            advectionResult.subductedPoreFluidMassPerAreaKilogramsPerSquareMeter * cellArea;
+                        if (columns.parameters.enableAtmosphere) {
+                            world::accumulate(localSubductedPoreFluid, subductedFluidMass);
+                        } else {
+                            planetColumns::returnLiberatedPoreFluidToColumn(columns, columnIndex, subductedFluidMass);
+                        }
+                    }
                 }
+                if (totals.outgoingSpreadFelsicKilograms > 0.0) {
+                    columnStratigraphy::withdrawBasalFelsicFromColumnStratigraphy(
+                        columns.stratigraphy, columnIndex, totals.outgoingSpreadFelsicKilograms * inverseArea);
+                }
+                if (totals.incomingSpreadFelsicKilograms > 0.0) {
+                    columnStratigraphy::emplaceBasalCrustIntoColumnStratigraphy(
+                        columns.stratigraphy, columnIndex, 0.0, totals.incomingSpreadFelsicKilograms * inverseArea,
+                        currentTimeGigayears, 0U);
+                }
+
+                if (hasStratigraphyLateralExchange || totals.outgoingSpreadFelsicKilograms > 0.0 ||
+                    totals.incomingSpreadFelsicKilograms > 0.0) {
+                    planetColumns::refreshColumnDerivedAggregatesFromStratigraphy(columns, columnIndex);
+                }
+
                 columns.mantleMassKilograms[columnIndex] =
                     std::max(1.0, columns.mantleMassKilograms[columnIndex] + totals.mantleDeltaKilograms);
                 columns.crustInternalEnergyJoules[columnIndex] =
@@ -112,41 +178,26 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
                     0.0, maximumCratonicKeelThicknessMeters);
 
                 if (globalActiveLithologyMask != 0U) {
-                    double updatedCoarse = 0.0;
-                    double updatedFine = 0.0;
-                    double updatedSoil = 0.0;
-                    double updatedCarbonate = 0.0;
-                    if (hasCoarseFine) {
-                        updatedCoarse = std::max(0.0, oldCoarse + totals.coarseSiliciclasticDeltaKilograms);
-                        updatedFine = std::max(0.0, oldFine + totals.fineSiliciclasticDeltaKilograms);
-                        columns.coarseSiliciclasticMassKilograms[columnIndex] = updatedCoarse;
-                        columns.fineSiliciclasticMassKilograms[columnIndex] = updatedFine;
-                    }
                     if (hasSoil) {
-                        updatedSoil = std::max(0.0, columns.soilRegolithMassKilograms[columnIndex] +
-                                                        totals.soilRegolithDeltaKilograms);
-                        columns.soilRegolithMassKilograms[columnIndex] = updatedSoil;
+                        columns.soilRegolithMassKilograms[columnIndex] = std::max(
+                            0.0, columns.soilRegolithMassKilograms[columnIndex] + totals.soilRegolithDeltaKilograms);
+                        const double maximumSoilMassKilograms = std::max(
+                            0.0, (columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex]) -
+                                     (columns.coarseSiliciclasticMassKilograms[columnIndex] +
+                                      columns.fineSiliciclasticMassKilograms[columnIndex]));
+                        columns.soilRegolithMassKilograms[columnIndex] =
+                            std::min(columns.soilRegolithMassKilograms[columnIndex], maximumSoilMassKilograms);
                     }
                     if (hasVegetation) {
                         columns.vegetationCarbonMassKilograms[columnIndex] =
                             std::max(0.0, columns.vegetationCarbonMassKilograms[columnIndex] +
                                               totals.vegetationCarbonDeltaKilograms);
                     }
-                    if (hasCarbonate) {
-                        updatedCarbonate = std::max(0.0, oldCarbonate + totals.crustCarbonateDeltaKilograms);
-                        columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex] = updatedCarbonate;
-                        if (hasBiogenicCarbonate) {
-                            columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] =
-                                std::clamp(columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] +
-                                               totals.biogenicCarbonateDeltaKilograms,
-                                           0.0, updatedCarbonate);
-                        }
-                    }
-                    if (hasEvaporite) {
-                        columns.evaporiteThicknessMeters[columnIndex] =
-                            std::clamp(columns.evaporiteThicknessMeters[columnIndex] +
-                                           totals.evaporiteVolumeDeltaCubicMeters * inverseArea,
-                                       0.0, planetColumns::maximumEvaporiteThicknessMeters);
+                    if (hasBiogenicCarbonate) {
+                        columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] =
+                            std::clamp(columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] +
+                                           totals.biogenicCarbonateDeltaKilograms,
+                                       0.0, columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]);
                     }
                     if (hasEdifice) {
                         columns.maficVolcanicEdificeThicknessMeters[columnIndex] =
@@ -164,32 +215,19 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
                                            totals.glacialErosionVolumeDeltaCubicMeters * inverseArea,
                                        0.0, planetColumns::maximumGlacialErosionDepthMeters);
                     }
-                    if (hasSedimentOrCarbonate) {
-                        const double newSedimentMass =
-                            updatedCoarse + updatedFine +
-                            planetColumns::computeStoichiometricCarbonateMassKilograms(updatedCarbonate);
-                        columns.sedimentLithificationFraction[columnIndex] =
-                            newSedimentMass > 0.0
-                                ? std::clamp((oldLithificationSediment + totals.lithificationSedimentDeltaKilograms) /
-                                                 newSedimentMass,
-                                             0.0, 1.0)
-                                : 0.0;
-                    } else if (columns.sedimentLithificationFraction[columnIndex] != 0.0) {
-                        columns.sedimentLithificationFraction[columnIndex] = 0.0;
-                    }
-                    if ((hasCoarseFine || hasSoil) &&
-                        (updatedCoarse + updatedFine + updatedSoil > updatedBasalt + updatedFelsic)) {
-                        planetColumns::clampColumnSiliciclasticSubPartition(columns, columnIndex);
-                    }
-                } else if (columns.sedimentLithificationFraction[columnIndex] != 0.0) {
-                    columns.sedimentLithificationFraction[columnIndex] = 0.0;
                 }
 
                 if (totalEdgeSubductedMass > 0.0) {
                     const double subductedSurfaceFraction =
                         std::clamp(totalEdgeSubductedMass / std::max(preSubductionCrustMass, 1.0), 0.0, 1.0);
-                    planetColumns::attenuateColumnLithologyOnResurfacing(columns, columnIndex,
-                                                                         subductedSurfaceFraction);
+                    const double overlayRetention = 1.0 - subductedSurfaceFraction;
+                    columns.soilRegolithMassKilograms[columnIndex] *= overlayRetention;
+                    columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] =
+                        std::min(columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] * overlayRetention,
+                                 columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]);
+                    columns.maficVolcanicEdificeThicknessMeters[columnIndex] *= overlayRetention;
+                    columns.felsicVolcanicEdificeThicknessMeters[columnIndex] *= overlayRetention;
+                    columns.glacialErosionDepthMeters[columnIndex] *= overlayRetention;
                     const double remainingVegetation = columns.vegetationCarbonMassKilograms[columnIndex];
                     if (remainingVegetation > 0.0) {
                         const double subductedVegetation = remainingVegetation * subductedSurfaceFraction;
@@ -202,8 +240,8 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
                         const double priorSurvival = std::clamp(
                             1.0 - static_cast<double>(surfaceResurfacingOut->cellStepResurfacingFraction[columnIndex]),
                             0.0, 1.0);
-                        surfaceResurfacingOut->cellStepResurfacingFraction[columnIndex] = static_cast<float>(
-                            std::clamp(1.0 - priorSurvival * (1.0 - subductedSurfaceFraction), 0.0, 1.0));
+                        surfaceResurfacingOut->cellStepResurfacingFraction[columnIndex] =
+                            static_cast<float>(std::clamp(1.0 - priorSurvival * overlayRetention, 0.0, 1.0));
                     }
                 }
 
@@ -225,12 +263,11 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
                     const double convergentThickeningFactor = std::exp(std::min(-0.5 * netAreaDivergence, 0.25));
                     updatedLithosphere *= convergentThickeningFactor;
                 }
-                columns.lithosphereThicknessMeters[columnIndex] =
-                    std::clamp(updatedLithosphere, minimumLithosphere, planetColumns::isostaticCompensationDepthMeters);
+                columns.lithosphereThicknessMeters[columnIndex] = updatedLithosphere;
+                planetColumns::enforceColumnLithosphereKeelInvariant(columns.lithosphereThicknessMeters[columnIndex],
+                                                                     columns.cratonicKeelThicknessMeters[columnIndex],
+                                                                     columns.crustalTotalThicknessMeters[columnIndex]);
 
-                // Resolution-invariant extensional divergence gate for passive MORB ridge emplacement: smoothstep
-                // deadband suppresses geometric Voronoi chord noise under solid-body rotation (exact 0.0) while opening
-                // cleanly on active spreading ridges and rifts (excluding subduction-sink area).
                 const double lateralNetAreaDivergence =
                     (totals.netOutflowAreaSquareMeters - totals.edgeSubductedAreaSquareMeters) * inverseArea;
                 const double positiveDivergenceFraction = std::max(0.0, lateralNetAreaDivergence);
@@ -255,13 +292,20 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
                     selfSnapshot.lithosphereFabric + totals.fabricAdvectionAreaSumSquareMeters * inverseArea,
                     std::max(-1.0, totals.minimumNeighborFabric), std::min(1.0, totals.maximumNeighborFabric));
 
+                columnStratigraphy::imprintTectonicDamageAndFabricOnColumnStratigraphy(
+                    columns.stratigraphy, columnIndex, updatedDamage, columns.lithosphereFabric[columnIndex],
+                    columns.plateVelocityEastMetersPerSecond[columnIndex],
+                    columns.plateVelocityNorthMetersPerSecond[columnIndex]);
+
                 const double relaxedInflowFraction = totals.totalRelaxedInflowAreaSquareMeters * inverseArea;
                 const double relaxedInflowLimiter = relaxedInflowFraction > 0.90 ? (0.90 / relaxedInflowFraction) : 1.0;
                 columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[columnIndex] =
                     std::max(0.0, selfSnapshot.relaxedCrustalMassPerAreaKilogramsPerSquareMeter +
                                       relaxedInflowLimiter * totals.relaxedInflowWeightedDifference * inverseArea);
 
-                const double newCrustMass = updatedBasalt + updatedFelsic + updatedSurfaceIron;
+                const double newCrustMass = columns.basaltMassKilograms[columnIndex] +
+                                            columns.felsicMassKilograms[columnIndex] +
+                                            columns.surfaceIronMassKilograms[columnIndex];
                 if (newCrustMass > 0.0) {
                     columns.crustAgeSeconds[columnIndex] =
                         std::max(0.0, (oldAgeMass + totals.ageMassDeltaKilogramSeconds) / newCrustMass);
@@ -278,12 +322,24 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
                     computeColumnNegativeBuoyancyKilogramsPerSquareMeter(columns, columnIndex);
             }
             workspace.chunkSubductedVegetationCarbon[chunkIndex] = world::combined(localSubductedVegetationCarbon);
+            workspace.chunkSubductedCarbonateCarbonDioxide[chunkIndex] =
+                world::combined(localSubductedCarbonateCarbonDioxide);
+            workspace.chunkSubductedPoreFluid[chunkIndex] = world::combined(localSubductedPoreFluid);
         });
 
     const double totalSubductedVegetationCarbon =
         planetColumns::sumDeterministicChunkTotals(workspace.chunkSubductedVegetationCarbon);
     if (totalSubductedVegetationCarbon > 0.0) {
         reconcileTectonicDestroyedVegetationCarbon(columns, totalSubductedVegetationCarbon);
+    }
+    const double totalSubductedCarbonate =
+        planetColumns::sumDeterministicChunkTotals(workspace.chunkSubductedCarbonateCarbonDioxide);
+    const double totalSubductedPoreFluid =
+        planetColumns::sumDeterministicChunkTotals(workspace.chunkSubductedPoreFluid);
+    if (totalSubductedCarbonate > 0.0 || totalSubductedPoreFluid > 0.0) {
+        reconcileTectonicRecycledCarbonateAndPoreFluid(columns, totalSubductedCarbonate, totalSubductedPoreFluid);
+        summary.locallyRecycledCarbonateCarbonDioxideKilograms += totalSubductedCarbonate;
+        summary.locallyRecycledPoreFluidMassKilograms += totalSubductedPoreFluid;
     }
 }
 

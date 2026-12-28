@@ -24,7 +24,7 @@ void depositShockHeatConservativelyOnCell(planetColumns::PlanetColumns& columns,
 
 void depositAccretedProjectileMassOnCell(planetColumns::PlanetColumns& columns, std::uint32_t cellIndex,
                                          const ProjectileMaterialComposition& projectileMaterial, double massKilograms,
-                                         double incomingEnthalpyJoules) noexcept;
+                                         double incomingEnthalpyJoules);
 
 // Performs exact polygon-quadrature volume- and enthalpy-conserving basin excavation and rim/ejecta redistribution on
 // PlanetColumns. Returns false without modifying columns if quadrature yields zero resolvable negative/positive volume
@@ -45,6 +45,15 @@ void overprintPriorCratersUnderResolvedBasin(planetColumns::PlanetColumns& colum
                                              double surfaceGravityMetersPerSecondSquared,
                                              ColumnImpactApplicationWorkspace& workspace,
                                              bool compactObliteratedMacroCraters);
+
+// Distributes shock, seismic, and ejecta fallback thermal energy conservatively in ONE combined pass per affected
+// column across the resolved crater interior melt sheet and proximal continuous ejecta footprint, guaranteeing
+// continuous thermal-skin transitions across the D = 2h resolved-vs-sub-resolution boundary.
+void depositResolvedBasinCombinedThermalEnergy(planetColumns::PlanetColumns& columns, std::uint32_t hostCell,
+                                               const crustalImpacts::BolideImpactSurfaceResponse& response,
+                                               double shockThermalEnergyJoules, double fallbackThermalEnergyJoules,
+                                               const ColumnImpactApplicationWorkspace& workspace, double meltWeightSum,
+                                               double accretionWeightSum);
 
 // Distributes shock thermal energy conservatively across the resolved crater interior melt sheet.
 void depositResolvedBasinShockHeat(planetColumns::PlanetColumns& columns, std::uint32_t hostCell,

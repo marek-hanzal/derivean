@@ -1,5 +1,6 @@
 #include "column-tectonics/fn/CrustalAdvectionStages.hpp"
 
+#include "column-stratigraphy/fn/ColumnStratigraphyExcavation.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -181,7 +182,12 @@ std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetC
                 if (hasAnyActiveOrogen) {
                     const double excessDonorMass =
                         workspace.cellEffectiveExcessOrogenMeters[cellIndex] * felsicDensity * cellArea;
-                    const double maximumDonorFelsic = std::min(0.25 * felsicMass, 0.50 * excessDonorMass);
+                    const double availableBasalFelsicMass =
+                        columnStratigraphy::computeAvailableCrystallineFelsicMassPerAreaKilogramsPerSquareMeter(
+                            columns.stratigraphy, cellIndex) *
+                        cellArea;
+                    const double maximumDonorFelsic =
+                        std::min({0.25 * felsicMass, 0.50 * excessDonorMass, availableBasalFelsicMass});
                     spreadDonorLimiter =
                         outgoingSpread > maximumDonorFelsic ? (maximumDonorFelsic / outgoingSpread) : 1.0;
                     const double maximumReceiverMantle = 0.15 * mantleMass;
@@ -210,6 +216,9 @@ std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetC
                     .lithosphereThicknessMeters = columns.lithosphereThicknessMeters[cellIndex],
                     .brittleDamage = columns.brittleDamage[cellIndex],
                     .lithosphereFabric = columns.lithosphereFabric[cellIndex],
+                    .basaltMassKilograms = basaltMass,
+                    .felsicMassKilograms = felsicMass,
+                    .surfaceIronMassKilograms = surfaceIronMass,
                     .activeLithologyMask = cellLithologyMask,
                 };
             }

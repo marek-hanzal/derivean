@@ -22,11 +22,17 @@ struct CrustalDifferentiationWorkspace {
     std::vector<double> baseCrustEnergyDelta;
     std::vector<double> baseMantleEnergyDelta;
     std::vector<double> cellFreshRidgeFraction;
+    std::vector<double> cellRidgeEmplacedMass;
     std::vector<double> cellDecompressionMeltMass;
     std::vector<double> cellArcheanTtgMass;
+    std::vector<double> cellArcheanTtgMeltedBasaltMass;
+    std::vector<double> cellLocalRecycledBasaltMass;
+    std::vector<double> cellLocalRecycledFelsicMass;
+    std::vector<double> cellDelaminatedBasaltMass;
     std::vector<double> cellDelaminatedLithosphereMeters;
     std::vector<double> cellSubductionFelsicRecycleFraction;
     std::vector<double> cellSurfaceRecycleFraction;
+    std::vector<double> cellLocalSubductionVolatileRecycleFraction;
     std::vector<double> cellArcFelsicMass;
     std::vector<double> cellLocalArcFelsicMass;
     std::vector<double> cellSelfArcCeilingMeters;
@@ -55,6 +61,8 @@ struct CrustalDifferentiationWorkspace {
     std::vector<double> chunkArcheanTtgProduced;
     std::vector<double> chunkOverflowRecycled;
     std::vector<double> chunkBuriedVegetationCarbon;
+    std::vector<double> chunkRecycledCarbonateCarbonDioxide;
+    std::vector<double> chunkRecycledPoreFluid;
 
     void resize(std::uint32_t cellCount, std::size_t chunkCount);
 };

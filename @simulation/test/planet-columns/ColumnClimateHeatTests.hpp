@@ -23,6 +23,7 @@
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -143,6 +144,7 @@ inline void checkHeterogeneousEarthConservationContrastLapseAndParity(int& failu
             }
         }
     }
+    planetColumns::seedPlanetStratigraphyFromBulkScalars(columns);
     resetSolidThermalColumnsAtTemperature(columns, 288.0);
     // Exact 1-bar modern Earth atmosphere (~100 kPa N2 + 400 ppm molar CO2 ~ 64 Pa).
     configureEarthOneBarAtmosphere(columns, 288.0, 100'000.0, 64.0, 0.0);
@@ -558,6 +560,7 @@ inline void checkVacuumUniformPressureRegimesAndAsymmetricSeaIce(int& failures) 
             uniformColumns.surfaceIronMassKilograms[cellIndex] = 0.0;
             uniformColumns.cratonicKeelThicknessMeters[cellIndex] = 0.0;
         }
+        planetColumns::seedPlanetStratigraphyFromBulkScalars(uniformColumns);
         resetSolidThermalColumnsAtTemperature(uniformColumns, 288.0);
         configureEarthOneBarAtmosphere(uniformColumns, 288.0, 100'000.0, 40.0, 0.0);
         const auto beforeUniform = uniformColumns;
@@ -701,6 +704,7 @@ inline void checkCoupledSubtropicalAnticycloneAndHumidityRadiativeForcing(int& f
                 5'000.0 * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * area;
         }
     }
+    planetColumns::seedPlanetStratigraphyFromBulkScalars(columns);
     resetSolidThermalColumnsAtTemperature(columns, 288.0);
     configureEarthOneBarAtmosphere(columns, 288.0, 100'000.0, 64.0, 0.0);
 
@@ -921,6 +925,7 @@ inline void checkThinCrustGeothermalConductanceRegularization(int& failures) {
         columns.basaltMassKilograms[0U] = 176.0 * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * area0;
         columns.felsicThicknessMeters[0U] = 0.0;
         columns.felsicMassKilograms[0U] = 0.0;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(columns, 0U);
         columns.lithosphereThicknessMeters[0U] = lithosphereMeters;
         columns.crustTemperatureKelvin[0U] = 4500.0;
         columns.surfaceTemperatureKelvin[0U] = 1200.0;

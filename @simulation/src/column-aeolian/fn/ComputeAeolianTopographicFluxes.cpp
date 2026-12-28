@@ -1,7 +1,7 @@
 #include "column-aeolian/fn/ColumnAeolianTransportSteps.hpp"
 
 #include "column-aeolian/constant/ColumnAeolianConstants.hpp"
-#include "column-erosion/fn/ColumnErosionDetachmentHelpers.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyExcavation.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
@@ -155,24 +155,24 @@ void computeAeolianTopographicFluxesAndLimiters(const planetColumns::PlanetColum
                                                        std::max(0.0, silicateMass - donorSoilMass));
                 workspace.cellDonorCoverStripRatio[cellIndex] =
                     postSoilOutgoing > 0.0 ? std::clamp(donorCoverMass / postSoilOutgoing, 0.0, 1.0) : 0.0;
-                const auto donorCompositionSplit = columnErosion::detail::computeStratifiedSilicateCompositionSplit(
-                    basaltMass, felsicMass, donorSoilMass + donorCoverMass, totalLimitedOutgoing);
-                const double totalSplitSilicateMass =
-                    donorCompositionSplit.erodedBasaltKilograms + donorCompositionSplit.erodedFelsicKilograms;
+                const auto donorTopSplit = columnStratigraphy::previewTopDownSilicateCompositionSplit(
+                    columns.stratigraphy, cellIndex, totalLimitedOutgoing / cellArea);
+                const double splitBasaltKilograms =
+                    donorTopSplit.maficSilicateMassPerAreaKilogramsPerSquareMeter * cellArea;
+                const double splitFelsicKilograms =
+                    donorTopSplit.felsicSilicateMassPerAreaKilogramsPerSquareMeter * cellArea;
+                const double totalSplitSilicateMass = splitBasaltKilograms + splitFelsicKilograms;
                 const double donorTransferredFelsicFraction =
-                    totalSplitSilicateMass > 0.0
-                        ? std::clamp(donorCompositionSplit.erodedFelsicKilograms / totalSplitSilicateMass, 0.0, 1.0)
-                        : 0.0;
+                    totalSplitSilicateMass > 0.0 ? std::clamp(splitFelsicKilograms / totalSplitSilicateMass, 0.0, 1.0)
+                                                 : 0.0;
                 workspace.cellDonorFelsicFraction[cellIndex] = donorTransferredFelsicFraction;
 
                 double donorSurfaceSpecificEnthalpy = 0.0;
                 if (totalLimitedOutgoing > 0.0 && silicateMass > 0.0) {
                     const double rawSurfaceSpecificEnthalpy = planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
                         columns.surfaceTemperatureKelvin[cellIndex], donorTransferredFelsicFraction, 0.0);
-                    const double remainingBasaltMass =
-                        std::max(0.0, basaltMass - donorCompositionSplit.erodedBasaltKilograms);
-                    const double remainingFelsicMass =
-                        std::max(0.0, felsicMass - donorCompositionSplit.erodedFelsicKilograms);
+                    const double remainingBasaltMass = std::max(0.0, basaltMass - splitBasaltKilograms);
+                    const double remainingFelsicMass = std::max(0.0, felsicMass - splitFelsicKilograms);
                     const double remainingCrustMass = remainingBasaltMass + remainingFelsicMass + surfaceIronMass;
                     const double remainingFelsicFraction =
                         remainingCrustMass > 0.0 ? std::clamp(remainingFelsicMass / remainingCrustMass, 0.0, 1.0) : 0.0;

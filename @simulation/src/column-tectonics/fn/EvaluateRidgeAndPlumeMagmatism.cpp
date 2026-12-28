@@ -180,6 +180,7 @@ void evaluateCellRidgeAndDecompressionMagmatism(const planetColumns::PlanetColum
                 const double updatedCrustMass = columns.basaltMassKilograms[cellIndex] +
                                                 columns.felsicMassKilograms[cellIndex] +
                                                 columns.surfaceIronMassKilograms[cellIndex] + emplacedMass;
+                workspace.cellRidgeEmplacedMass[cellIndex] = emplacedMass;
                 workspace.cellFreshRidgeFraction[cellIndex] =
                     std::clamp(emplacedMass / std::max(updatedCrustMass, 1.0), 0.0, 1.0);
                 postRidgeBasaltThickness += (emplacedMass / area) / basaltDensity;
@@ -339,6 +340,7 @@ void evaluateCellArcheanCratonNucleation(const planetColumns::PlanetColumns& col
     delta.crustEnergyDeltaJoules -= restiteEnergyJoules;
     delta.mantleEnergyDeltaJoules += restiteEnergyJoules;
     workspace.cellArcheanTtgMass[cellIndex] = ttgFelsicMass;
+    workspace.cellArcheanTtgMeltedBasaltMass[cellIndex] = meltedBasaltMass;
     delta.activityMask |= CrustalDifferentiationWorkspace::activityArcheanTtgBit;
 }
 

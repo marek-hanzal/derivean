@@ -82,9 +82,13 @@ ColumnLowerCrustSpreadingProperties computeColumnLowerCrustSpreadingProperties(
             const double thermalLidMeters = lithosphereGeometry.thermalLithosphereThicknessMeters;
             const double totalCrustThickness = lithosphereGeometry.totalCrustThicknessMeters;
             const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
+            const double crustalThermalResistance =
+                columnIndex < columns.crustalThermalResistanceSquareMeterKelvinPerWatt.size()
+                    ? columns.crustalThermalResistanceSquareMeterKelvinPerWatt[columnIndex]
+                    : 0.0;
             const double mohoTemperature = planetColumns::computeColumnMohoTemperatureKelvin(
                 surfaceTemperature, columns.mantleTemperatureKelvin[columnIndex], felsicThickness, totalCrustThickness,
-                thermalLidMeters, elapsedSeconds);
+                thermalLidMeters, elapsedSeconds, crustalThermalResistance, columns.basaltThicknessMeters[columnIndex]);
             const double mohoPressurePascals = computeLithostaticPressurePascals(
                 totalCrustThickness, columns.basaltThicknessMeters[columnIndex], felsicThickness, gravity);
             const double lowerCrustViscosity =

@@ -16,7 +16,7 @@ namespace derivean::simulation::columnErosion {
 // Karátson et al. (1999) local subaerial liquid-hydrologic topographic decay of dormant volcanic edifice morphology
 // (leaving conserved basalt/felsic masses untouched and preserving airless, arid, frozen, and submerged edifices), and
 // smooth amphibolite/magmatic metamorphic recrystallization. Guarantees exact 1T == NT bitwise parity.
-void evolveColumnSedimentDiagenesis(
+bool evolveColumnSedimentDiagenesis(
     planetColumns::PlanetColumns& columns, double durationSeconds, bool dissolveSubmergedEvaporites = false,
     core::WorkQueue* workQueue = nullptr,
     const columnHydrosphere::HydrosphereErosionClimateContext* climateContext = nullptr);

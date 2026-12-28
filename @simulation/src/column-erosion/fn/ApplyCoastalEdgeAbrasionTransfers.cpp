@@ -174,61 +174,57 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
     }
 
     // 3. Zero-scatter parallel gather in exact grid.cellIncidentEdgeIndices order (1T == NT bitwise identical).
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            for (std::size_t index = beginIndex; index < endIndex; ++index) {
-                const auto cellIndex = static_cast<std::uint32_t>(index);
-                double deltaBasalt = 0.0;
-                double deltaFelsic = 0.0;
-                double deltaEnergy = 0.0;
-                double deltaCoarse = 0.0;
-                double deltaFine = 0.0;
-                double deltaSoil = 0.0;
-                double deltaCarbonate = 0.0;
-                double depositedFreshSediment = 0.0;
-                double depositedSedimentVolume = 0.0;
-                double erodedRockDepth = 0.0;
-                const auto& incidentEdges = grid.cellIncidentEdgeIndices[cellIndex];
-                const auto& incidentSigns = grid.cellIncidentEdgeSigns[cellIndex];
-                const std::uint8_t degree = grid.cellPolygonVertexCounts[cellIndex];
-                for (std::uint8_t slot = 0U; slot < degree; ++slot) {
-                    const EdgeErosionTransfer& edgeTransfer = workspace.edgeTransfers[incidentEdges[slot]];
-                    if (edgeTransfer.directionSign == 0.0) {
-                        continue;
-                    }
-                    const bool cellIsDonor =
-                        (static_cast<double>(incidentSigns[slot]) * edgeTransfer.directionSign) > 0.0;
-                    if (cellIsDonor) {
-                        deltaBasalt -= edgeTransfer.basaltMassKilograms;
-                        deltaFelsic -= edgeTransfer.felsicMassKilograms;
-                        deltaEnergy -= edgeTransfer.crustInternalEnergyJoules;
-                        deltaCoarse -= edgeTransfer.donorRemovedCoarseKilograms;
-                        deltaFine -= edgeTransfer.donorRemovedFineKilograms;
-                        deltaSoil -= edgeTransfer.donorRemovedSoilKilograms;
-                        deltaCarbonate -= edgeTransfer.crustCarbonateCarbonDioxideMassKilograms;
-                        erodedRockDepth += edgeTransfer.donorErodedRockDepthMeters;
-                    } else {
-                        deltaBasalt += edgeTransfer.basaltMassKilograms;
-                        deltaFelsic += edgeTransfer.felsicMassKilograms;
-                        deltaEnergy += edgeTransfer.crustInternalEnergyJoules;
-                        deltaCoarse += edgeTransfer.receiverAddedCoarseKilograms;
-                        deltaFine += edgeTransfer.receiverAddedFineKilograms;
-                        deltaCarbonate += edgeTransfer.crustCarbonateCarbonDioxideMassKilograms;
-                        depositedFreshSediment += edgeTransfer.receiverAddedCoarseKilograms +
-                                                  edgeTransfer.receiverAddedFineKilograms +
-                                                  planetColumns::computeStoichiometricCarbonateMassKilograms(
-                                                      edgeTransfer.crustCarbonateCarbonDioxideMassKilograms);
-                        depositedSedimentVolume += computeDepositedSedimentVolumeCubicMeters(
-                            edgeTransfer.receiverAddedCoarseKilograms, edgeTransfer.receiverAddedFineKilograms,
-                            edgeTransfer.crustCarbonateCarbonDioxideMassKilograms);
-                    }
+    dispatchParallelErosionGatherWithRunoff(
+        columns, cellChunkSize, workQueue, [&](std::uint32_t cellIndex) noexcept -> double {
+            double deltaBasalt = 0.0;
+            double deltaFelsic = 0.0;
+            double deltaEnergy = 0.0;
+            double deltaCoarse = 0.0;
+            double deltaFine = 0.0;
+            double deltaSoil = 0.0;
+            double deltaCarbonate = 0.0;
+            double depositedFreshSediment = 0.0;
+            double depositedSedimentVolume = 0.0;
+            double erodedRockDepth = 0.0;
+            const auto& incidentEdges = grid.cellIncidentEdgeIndices[cellIndex];
+            const auto& incidentSigns = grid.cellIncidentEdgeSigns[cellIndex];
+            const std::uint8_t degree = grid.cellPolygonVertexCounts[cellIndex];
+            for (std::uint8_t slot = 0U; slot < degree; ++slot) {
+                const EdgeErosionTransfer& edgeTransfer = workspace.edgeTransfers[incidentEdges[slot]];
+                if (edgeTransfer.directionSign == 0.0) {
+                    continue;
                 }
-                workspace.deltaErodedRockDepthMeters[cellIndex] = erodedRockDepth;
-                workspace.deltaDepositedSedimentVolumeCubicMeters[cellIndex] = depositedSedimentVolume;
-                commitColumnErosionAndLithologyDeltas(columns, cellIndex, deltaBasalt, deltaFelsic, deltaEnergy,
-                                                      deltaCoarse, deltaFine, deltaCarbonate, depositedFreshSediment,
-                                                      erodedRockDepth, 0.0, deltaSoil);
+                const bool cellIsDonor = (static_cast<double>(incidentSigns[slot]) * edgeTransfer.directionSign) > 0.0;
+                if (cellIsDonor) {
+                    deltaBasalt -= edgeTransfer.basaltMassKilograms;
+                    deltaFelsic -= edgeTransfer.felsicMassKilograms;
+                    deltaEnergy -= edgeTransfer.crustInternalEnergyJoules;
+                    deltaCoarse -= edgeTransfer.donorRemovedCoarseKilograms;
+                    deltaFine -= edgeTransfer.donorRemovedFineKilograms;
+                    deltaSoil -= edgeTransfer.donorRemovedSoilKilograms;
+                    deltaCarbonate -= edgeTransfer.crustCarbonateCarbonDioxideMassKilograms;
+                    erodedRockDepth += edgeTransfer.donorErodedRockDepthMeters;
+                } else {
+                    deltaBasalt += edgeTransfer.basaltMassKilograms;
+                    deltaFelsic += edgeTransfer.felsicMassKilograms;
+                    deltaEnergy += edgeTransfer.crustInternalEnergyJoules;
+                    deltaCoarse += edgeTransfer.receiverAddedCoarseKilograms;
+                    deltaFine += edgeTransfer.receiverAddedFineKilograms;
+                    deltaCarbonate += edgeTransfer.crustCarbonateCarbonDioxideMassKilograms;
+                    depositedFreshSediment += edgeTransfer.receiverAddedCoarseKilograms +
+                                              edgeTransfer.receiverAddedFineKilograms +
+                                              planetColumns::computeStoichiometricCarbonateMassKilograms(
+                                                  edgeTransfer.crustCarbonateCarbonDioxideMassKilograms);
+                    depositedSedimentVolume += computeDepositedSedimentVolumeCubicMeters(
+                        edgeTransfer.receiverAddedCoarseKilograms, edgeTransfer.receiverAddedFineKilograms,
+                        edgeTransfer.crustCarbonateCarbonDioxideMassKilograms);
+                }
             }
+            workspace.deltaErodedRockDepthMeters[cellIndex] = erodedRockDepth;
+            workspace.deltaDepositedSedimentVolumeCubicMeters[cellIndex] = depositedSedimentVolume;
+            return commitColumnErosionAndLithologyDeltas(columns, cellIndex, deltaBasalt, deltaFelsic, deltaEnergy,
+                                                         deltaCoarse, deltaFine, deltaCarbonate, depositedFreshSediment,
+                                                         erodedRockDepth, 0.0, deltaSoil);
         });
     return result;
 }

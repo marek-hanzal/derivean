@@ -89,8 +89,8 @@ TerrestrialEvolutionOutput evolveColumnTerrestrialSoilAndFlora(
                     const double currentSoil = std::max(0.0, columns.soilRegolithMassKilograms[index]);
                     const double remainingSoil = currentSoil * submergedRetention;
                     columns.soilRegolithMassKilograms[index] = remainingSoil;
-                    columns.fineSiliciclasticMassKilograms[index] += std::max(0.0, currentSoil - remainingSoil);
-                    planetColumns::clampColumnSiliciclasticSubPartition(columns, index);
+                    adjustTopHorizonClasticSubPartitionKilograms(columns, index, 0.0,
+                                                                 std::max(0.0, currentSoil - remainingSoil));
                     biomassDensity *= std::exp(-std::min(durationYears / terrestrialDiebackTurnoverYears, 80.0));
                 } else {
                     double grossPrecipitation = 0.0;

@@ -1,10 +1,15 @@
+// Cohesive PlanetColumns initial-state constructor (261 lines): builds the neutral SCVT VoronoiSphereGrid, initializes
+// conserved core/mantle/crust/volatile SoA reservoirs, seeds authoritative ColumnStratigraphy, and evaluates initial
+// GPE.
 #include "planet-columns/fn/PlanetColumnInitialization.hpp"
 
+#include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/SphericalSeedFields.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "voronoi-sphere/constant/PlanetaryGridResolution.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 
@@ -117,9 +122,12 @@ std::expected<AllocatedPlanetColumns, std::string> allocateInitialPlanetColumns(
     columns.lithosphereThicknessMeters.assign(count, minimumLithosphereThicknessMeters);
     columns.surfaceLiquidFraction.assign(count, 0.0);
 
+    columnStratigraphy::initializeColumnStratigraphyState(columns.stratigraphy, count, 1U);
+
     columns.basaltMassKilograms.assign(count, 0.0);
     columns.felsicMassKilograms.assign(count, 0.0);
     columns.surfaceIronMassKilograms.assign(count, 0.0);
+    columns.crustalPoreFluidMassKilograms.assign(count, 0.0);
     columns.cratonicKeelThicknessMeters.assign(count, 0.0);
     columns.crustTemperatureKelvin.assign(count, parameters.initialPotentialTemperatureKelvin);
     columns.crustInternalEnergyJoules.assign(count, 0.0);
@@ -143,6 +151,12 @@ std::expected<AllocatedPlanetColumns, std::string> allocateInitialPlanetColumns(
 
     columns.basaltThicknessMeters.assign(count, 0.0);
     columns.felsicThicknessMeters.assign(count, 0.0);
+    columns.crustalTotalThicknessMeters.assign(count, 0.0);
+    columns.crustalTotalMassPerAreaKilogramsPerSquareMeter.assign(count, 0.0);
+    columns.crustalAiryElevationMeters.assign(count, 0.0);
+    columns.crustalHydrostaticMomentKilogramsPerMeter.assign(count, 0.0);
+    columns.crustalThermalResistanceSquareMeterKelvinPerWatt.assign(count, 0.0);
+    columns.crustalUpperHalfThermalResistanceSquareMeterKelvinPerWatt.assign(count, 0.0);
     columns.flexuralDeflectionMeters.assign(count, 0.0);
     columns.elevationMeters.assign(count, 0.0);
 
@@ -198,21 +212,30 @@ std::expected<AllocatedPlanetColumns, std::string> allocateInitialPlanetColumns(
                      parameters.initialPotentialTemperatureKelvin + perturbationKelvin[columnIndex]);
 
         columns.mantleMassKilograms[columnIndex] = mantleMass;
-        columns.basaltMassKilograms[columnIndex] = basaltMass;
         const double actualAreaSquareMeters = std::max(columns.grid->cellAreasSquareMeters[columnIndex], 1.0);
-        columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[columnIndex] = basaltMass / actualAreaSquareMeters;
+        if (basaltMass > 0.0) {
+            columnStratigraphy::StratigraphicHorizonUnit primordialBasalt{};
+            primordialBasalt.maficSilicateMassPerAreaKilogramsPerSquareMeter = basaltMass / actualAreaSquareMeters;
+            primordialBasalt.porosityFraction = columnStratigraphy::intrusiveCrystallineInitialPorosityFraction;
+            primordialBasalt.cementationFraction = 1.0F;
+            columnStratigraphy::writeStratigraphicHorizonUnit(columns.stratigraphy, columnIndex, 0U, primordialBasalt);
+            columns.stratigraphy.activeUnitCount[columnIndex] = 1U;
+        }
+        columns.crustTemperatureKelvin[columnIndex] = columnTemperatureKelvin;
+        refreshColumnDerivedAggregatesFromStratigraphy(columns, columnIndex);
+        columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+            columns.basaltMassKilograms[columnIndex] / actualAreaSquareMeters;
         columns.mantleTemperatureKelvin[columnIndex] = columnTemperatureKelvin;
         columns.mantleInternalEnergyJoules[columnIndex] =
             mantleMass * mantleSpecificEnthalpyJoulesPerKilogram(columnTemperatureKelvin);
 
-        columns.crustTemperatureKelvin[columnIndex] = columnTemperatureKelvin;
         columns.crustInternalEnergyJoules[columnIndex] =
-            basaltMass * crustSpecificEnthalpyJoulesPerKilogram(columnTemperatureKelvin);
+            columns.basaltMassKilograms[columnIndex] * crustSpecificEnthalpyJoulesPerKilogram(columnTemperatureKelvin);
         columns.surfaceTemperatureKelvin[columnIndex] = columnTemperatureKelvin;
         columns.surfaceLiquidFraction[columnIndex] = crustLiquidFractionFromTemperature(columnTemperatureKelvin);
 
         world::accumulate(totalMantleMassSum, mantleMass);
-        world::accumulate(totalBasaltMassSum, basaltMass);
+        world::accumulate(totalBasaltMassSum, columns.basaltMassKilograms[columnIndex]);
         world::accumulate(totalSurfaceAreaSum, columns.grid->cellAreasSquareMeters[columnIndex]);
         world::accumulate(weightedSurfaceTemperatureSum, solidAngle * columnTemperatureKelvin);
         world::accumulate(weightedMantleTemperatureSum, solidAngle * columnTemperatureKelvin);

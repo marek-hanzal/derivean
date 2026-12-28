@@ -49,11 +49,26 @@ namespace derivean::simulation::planetColumns {
     };
 }
 
+// Enforces the Jordan (1978) sub-Moho cratonic keel invariant H_crust + H_keel <= H_L across all lithosphere and keel
+// mutation writers so thermal conduction, Airy/Pratt isostasy, lithospheric GPE, and flexure share one exact geometry.
+inline void enforceColumnLithosphereKeelInvariant(double& lithosphereThicknessMeters,
+                                                  double& cratonicKeelThicknessMeters,
+                                                  double totalCrustThicknessMeters) noexcept {
+    lithosphereThicknessMeters =
+        std::clamp(lithosphereThicknessMeters, minimumLithosphereThicknessMeters, maximumLithosphereThicknessMeters);
+    const double availableSubMohoDepthMeters =
+        std::max(0.0, lithosphereThicknessMeters - std::max(0.0, totalCrustThicknessMeters));
+    cratonicKeelThicknessMeters = std::clamp(cratonicKeelThicknessMeters, 0.0, availableSubMohoDepthMeters);
+}
+
 [[nodiscard]] inline ColumnLithosphereGeometry computeColumnLithosphereGeometry(const PlanetColumns& columns,
                                                                                 std::uint32_t columnIndex) noexcept {
-    const double totalCrustThicknessMeters = std::max(0.0, columns.basaltThicknessMeters[columnIndex]) +
-                                             std::max(0.0, columns.felsicThicknessMeters[columnIndex]) +
-                                             computeColumnSurfaceIronThicknessMeters(columns, columnIndex);
+    const double totalCrustThicknessMeters = (columnIndex < columns.crustalTotalThicknessMeters.size() &&
+                                              columns.crustalTotalThicknessMeters[columnIndex] > 0.0)
+                                                 ? columns.crustalTotalThicknessMeters[columnIndex]
+                                                 : (std::max(0.0, columns.basaltThicknessMeters[columnIndex]) +
+                                                    std::max(0.0, columns.felsicThicknessMeters[columnIndex]) +
+                                                    computeColumnSurfaceIronThicknessMeters(columns, columnIndex));
     return computeColumnLithosphereGeometryForCrustThickness(columns, columnIndex, totalCrustThicknessMeters);
 }
 

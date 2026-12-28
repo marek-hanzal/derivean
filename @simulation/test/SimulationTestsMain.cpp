@@ -33,6 +33,8 @@ int runColumnHydrosphereIntegrationTests();
 int runColumnImpactsTests();
 int runColumnLatentVolatilesFlexureCoreTests();
 int runColumnMantleAndPlatePhysicsCoreTests();
+int runColumnStratigraphyCoreTests();
+int runColumnStratigraphyIntegrationTests();
 int runColumnSubductionOrogenyCoreTests();
 int runColumnThermalCoreTests();
 int runColumnThermalIntegrationTests();
@@ -103,6 +105,9 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "columnImpacts", .core = runColumnImpactsTests},
     {.name = "columnLatentVolatilesFlexure", .core = runColumnLatentVolatilesFlexureCoreTests},
     {.name = "columnMantleAndPlatePhysics", .core = runColumnMantleAndPlatePhysicsCoreTests},
+    {.name = "columnStratigraphy",
+     .core = runColumnStratigraphyCoreTests,
+     .integration = runColumnStratigraphyIntegrationTests},
     {.name = "columnSubductionOrogeny", .core = runColumnSubductionOrogenyCoreTests},
     {.name = "columnThermal", .core = runColumnThermalCoreTests, .integration = runColumnThermalIntegrationTests},
     {.name = "dayTimeContinuity", .integration = runDayTimeContinuityTests},

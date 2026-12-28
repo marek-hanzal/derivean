@@ -37,7 +37,11 @@ ColumnThermalTotals evolveSingleThermalColumnSubstep(
     const double felsicFraction = bulk.felsicMassFraction;
     const double ironFraction = bulk.ironMassFraction;
     const double basaltFraction = std::max(0.0, 1.0 - felsicFraction - ironFraction);
-    const double crustThicknessMeters = std::max(1.0, bulk.totalThicknessMeters);
+    const double stratifiedCrustThickness = (columnIndex < columns.crustalTotalThicknessMeters.size() &&
+                                             columns.crustalTotalThicknessMeters[columnIndex] > 0.0)
+                                                ? columns.crustalTotalThicknessMeters[columnIndex]
+                                                : bulk.totalThicknessMeters;
+    const double crustThicknessMeters = std::max(1.0, stratifiedCrustThickness);
 
     const double emissivity = basaltFraction * thermodynamics::basaltEquationOfState.surfaceThermalEmissivity +
                               felsicFraction * thermodynamics::felsicEquationOfState.surfaceThermalEmissivity +
@@ -73,9 +77,17 @@ ColumnThermalTotals evolveSingleThermalColumnSubstep(
     // cratonic keels stabilize a thicker equilibrium H_L up to 250 km so 1D conduction, isostasy, GPE, flexure, and
     // spreading share one exact thermal lid thickness.
     const auto lithosphereGeometry = planetColumns::computeColumnLithosphereGeometryForCrustThickness(
-        columns, columnIndex, bulk.totalThicknessMeters);
+        columns, columnIndex, stratifiedCrustThickness);
     const double thermalConductionLidMeters = std::max(lithosphereGeometry.thermalLithosphereThicknessMeters,
                                                        planetColumns::minimumLithosphereThicknessMeters);
+    const double crustalThermalResistance =
+        columnIndex < columns.crustalThermalResistanceSquareMeterKelvinPerWatt.size()
+            ? columns.crustalThermalResistanceSquareMeterKelvinPerWatt[columnIndex]
+            : 0.0;
+    const double crustalUpperHalfThermalResistance =
+        columnIndex < columns.crustalUpperHalfThermalResistanceSquareMeterKelvinPerWatt.size()
+            ? columns.crustalUpperHalfThermalResistanceSquareMeterKelvinPerWatt[columnIndex]
+            : 0.0;
 
     const ImplicitTwoNodeParameters solverParameters{
         .areaSquareMeters = areaSquareMeters,
@@ -89,6 +101,8 @@ ColumnThermalTotals evolveSingleThermalColumnSubstep(
         .crustThicknessMeters = crustThicknessMeters,
         .lithosphereThicknessMeters = thermalConductionLidMeters,
         .crustConductivityWattsPerMeterKelvin = crustConductivity,
+        .crustalThermalResistanceSquareMeterKelvinPerWatt = crustalThermalResistance,
+        .crustalUpperHalfThermalResistanceSquareMeterKelvinPerWatt = crustalUpperHalfThermalResistance,
         .emissivity = emissivity,
         .effectiveRadiativeEmissivity = effectiveRadiativeEmissivity,
         .absorbedSolarFluxWattsPerSquareMeter = absorbedSolarFlux,
@@ -117,8 +131,8 @@ ColumnThermalTotals evolveSingleThermalColumnSubstep(
     const double crustMeltMobility = solved.endMeltMobility;
     const ColumnLithosphereThermalUpdate lithosphereUpdate = advanceColumnLithosphereAndKeelSmooth(
         columns.lithosphereThicknessMeters[columnIndex], columns.cratonicKeelThicknessMeters[columnIndex],
-        bulk.totalThicknessMeters, solved.mantleTemperatureKelvin, solved.liquidFraction,
-        solved.endMantleLiquidFraction, substep.durationSeconds);
+        stratifiedCrustThickness, solved.mantleTemperatureKelvin, solved.liquidFraction, solved.endMantleLiquidFraction,
+        substep.durationSeconds);
     columns.lithosphereThicknessMeters[columnIndex] = lithosphereUpdate.lithosphereThicknessMeters;
     columns.cratonicKeelThicknessMeters[columnIndex] = lithosphereUpdate.cratonicKeelThicknessMeters;
 

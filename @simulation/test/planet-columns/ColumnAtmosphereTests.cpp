@@ -19,6 +19,7 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
@@ -411,6 +412,10 @@ void checkDecarbonationRoutingJeansEscapeAndImpactErosion(int& failures) {
     requireSimulationCondition(failures, carbonatePlanet.has_value(), "1200 K decarbonation test planet initializes");
     if (carbonatePlanet) {
         carbonatePlanet->atmosphere.crustCarbonateCarbonDioxideMassKilograms = 1.0e20;
+        const double perCellCarbonate = 1.0e20 / static_cast<double>(carbonatePlanet->columnCount());
+        std::fill(carbonatePlanet->crustCarbonateCarbonDioxideMassKilograms.begin(),
+                  carbonatePlanet->crustCarbonateCarbonDioxideMassKilograms.end(), perCellCarbonate);
+        planetColumns::seedPlanetStratigraphyFromBulkScalars(*carbonatePlanet);
         const double mantleBefore = carbonatePlanet->atmosphere.mantleCarbonDioxideMassKilograms;
         const double atmosphericBefore = carbonatePlanet->atmosphere.atmosphericCarbonDioxideMassKilograms;
         const columnAtmosphere::VolcanicAtmosphereForcing zeroVolcanicForcing{};
@@ -1069,6 +1074,7 @@ void checkHeterogeneousCrustThermalCouplingAndMantleRouting(int& failures) {
                 crustMass *
                 planetColumns::crustSpecificEnthalpyJoulesPerKilogram(initialTemperatureKelvin, felsicFraction);
         }
+        planetColumns::seedPlanetStratigraphyFromBulkScalars(columns);
         return columns;
     };
 
@@ -1680,6 +1686,7 @@ void checkMetamorphicCarbonateDecarbonation(int& failures) {
     columns.biogenicCarbonateCarbonDioxideMassKilograms[quietShelfCell] = 0.25 * initialGlobalCarbonateKilograms;
     columns.slabPullLoadKilogramsPerSquareMeter[quietShelfCell] = 0.0;
     columns.brittleDamage[quietShelfCell] = 0.0;
+    planetColumns::seedPlanetStratigraphyFromBulkScalars(columns);
 
     const double radius = columns.parameters.referenceRadiusMeters;
     const double surfaceArea = 4.0 * std::numbers::pi * radius * radius;

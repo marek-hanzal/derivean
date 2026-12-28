@@ -77,7 +77,9 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
             surfaceResurfacingOut->cellStepErodedRockDepthMeters.clear();
             surfaceResurfacingOut->cellStepSedimentBurialMeters.clear();
         }
-        evolveColumnSedimentDiagenesis(columns, durationSeconds, true, workQueue, &climateContext);
+        if (evolveColumnSedimentDiagenesis(columns, durationSeconds, true, workQueue, &climateContext)) {
+            planetColumns::invokeBedrockElevationRefresh(columns, workQueue, bedrockRefreshHook);
+        }
         return summary;
     }
 
@@ -172,7 +174,9 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
         }
     }
 
-    evolveColumnSedimentDiagenesis(columns, durationSeconds, !ranFluvialSweep, workQueue, &climateContext);
+    if (evolveColumnSedimentDiagenesis(columns, durationSeconds, !ranFluvialSweep, workQueue, &climateContext)) {
+        planetColumns::invokeBedrockElevationRefresh(columns, workQueue, bedrockRefreshHook);
+    }
     summary.transportedCrustMassKilograms =
         summary.fluvialTransportedCrustMassKilograms + summary.glacialTransportedCrustMassKilograms +
         summary.coastalTransportedCrustMassKilograms + summary.bioturbationTransportedSoilMassKilograms;

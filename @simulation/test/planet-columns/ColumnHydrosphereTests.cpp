@@ -36,6 +36,7 @@
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -175,6 +176,7 @@ void sculptTwoSeparatedSubZeroBasins(planetColumns::PlanetColumns& columns, doub
         }
         columns.basaltMassKilograms[cellIndex] = basaltThickness * area * basaltDensity;
         columns.felsicMassKilograms[cellIndex] = felsicThickness * area * felsicDensity;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(columns, cellIndex);
         const auto bulk = planetColumns::computeColumnCrustBulkProperties(columns, cellIndex);
         columns.crustInternalEnergyJoules[cellIndex] =
             bulk.totalMassKilograms *
@@ -843,6 +845,7 @@ int runColumnHydrosphereCoreTests() {
                 }
                 columns.basaltMassKilograms[cellIndex] = basaltThickness * area * basaltDensity;
                 columns.felsicMassKilograms[cellIndex] = felsicThickness * area * felsicDensity;
+                planetColumns::seedColumnStratigraphyFromBulkScalars(columns, cellIndex);
                 const auto bulk = planetColumns::computeColumnCrustBulkProperties(columns, cellIndex);
                 columns.crustInternalEnergyJoules[cellIndex] =
                     bulk.totalMassKilograms *

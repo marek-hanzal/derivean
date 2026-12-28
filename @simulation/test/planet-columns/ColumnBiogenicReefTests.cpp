@@ -25,6 +25,7 @@
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
+#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -184,6 +185,7 @@ void checkSpatialBiogenicCarbonateSelectivityAndZeroControls(int& failures) {
 
     columns.waterMassKilograms[5U] = 15.0 * grid.cellAreasSquareMeters[5U] * waterDensity;
     columns.surfaceTemperatureKelvin[5U] = 315.0;
+    planetColumns::seedPlanetStratigraphyFromBulkScalars(columns);
 
     // 1. Oxic Phanerozoic deposition test.
     auto oxicPlanet = columns;
@@ -239,10 +241,10 @@ void checkSpatialBiogenicCarbonateSelectivityAndZeroControls(int& failures) {
     abioticDisabledPlanet.atmosphere.crustCarbonateCarbonDioxideMassKilograms = depositMass;
     columnAtmosphere::synchronizeSpatialCrustCarbonatePartition(abioticDisabledPlanet, depositMass, 0.0, 0.0);
 
-    auto anoxicAbioticReference = anoxicPlanet;
+    auto anoxicAbioticReference = columns;
     anoxicAbioticReference.parameters.enableBiosphere = false;
-    std::fill(anoxicAbioticReference.crustCarbonateCarbonDioxideMassKilograms.begin(),
-              anoxicAbioticReference.crustCarbonateCarbonDioxideMassKilograms.end(), 0.0);
+    configureOxicCarbonateAtmosphere(anoxicAbioticReference, 400.0, 0.0, 100'000.0, 298.0);
+    anoxicAbioticReference.atmosphere.crustCarbonateCarbonDioxideMassKilograms = depositMass;
     columnAtmosphere::synchronizeSpatialCrustCarbonatePartition(anoxicAbioticReference, depositMass, 0.0, 0.0);
 
     auto disabledAtmospherePlanet = columns;
@@ -334,6 +336,7 @@ void checkFerrarioCoastalWaveAttenuationAndParity(int& failures) {
                                              planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass;
         reefShelfColumns.crustCarbonateCarbonDioxideMassKilograms[shelfCell] = reefCarbonDioxideMass;
         reefShelfColumns.biogenicCarbonateCarbonDioxideMassKilograms[shelfCell] = reefCarbonDioxideMass;
+        planetColumns::seedColumnStratigraphyFromBulkScalars(reefShelfColumns, shelfCell);
         addedCarbonateTotal += reefCarbonDioxideMass;
     }
     reefShelfColumns.atmosphere.crustCarbonateCarbonDioxideMassKilograms = addedCarbonateTotal;
@@ -360,9 +363,12 @@ void checkFerrarioCoastalWaveAttenuationAndParity(int& failures) {
                                     : 1.0;
     const double attenuationPercent = 100.0 * (1.0 - transportRatio);
     if (currentTest.verbose) {
-        std::printf("  [Ferrario Wave Damping] bareMass=%.3e reefMass=%.3e attenuation=%.1f%% retreatRatio=%.3f\n",
+        std::printf("  [Ferrario Wave Damping] bareMass=%.3e reefMass=%.3e attenuation=%.1f%% retreatRatio=%.3f "
+                    "abioReef=%.3e abioBare=%.3e 1T==4T=%d\n",
                     bareResult.transportedCrustMassKilograms, reefResult.transportedCrustMassKilograms,
-                    attenuationPercent, retreatRatio);
+                    attenuationPercent, retreatRatio, abioticReefResult.transportedCrustMassKilograms,
+                    abioticBareResult.transportedCrustMassKilograms,
+                    rockCycle::bitwiseRockCycleArraysEqual(reefShelfColumns, reefShelfMultiThread) ? 1 : 0);
     }
 
     requireSimulationCondition(
@@ -430,6 +436,7 @@ void checkUpliftedFossilPreservationAndCoupledConservation(int& failures) {
     upliftedPlanet.waterMassKilograms[upliftedReefCell] = 0.0;
     upliftedPlanet.felsicMassKilograms[upliftedReefCell] +=
         18'000.0 * area * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+    planetColumns::seedColumnStratigraphyFromBulkScalars(upliftedPlanet, upliftedReefCell);
     const auto bulk = planetColumns::computeColumnCrustBulkProperties(upliftedPlanet, upliftedReefCell);
     upliftedPlanet.crustInternalEnergyJoules[upliftedReefCell] =
         bulk.totalMassKilograms *
@@ -536,6 +543,10 @@ void checkUpliftedFossilPreservationAndCoupledConservation(int& failures) {
     const planetEvolution::PlanetStepInputs multiInputs{.workQueue = &workQueue, .enableSurfaceErosion = true};
     auto singleStep = planetEvolution::advancePlanetColumns(columns, coupledInterval, singleInputs);
     auto multiStep = planetEvolution::advancePlanetColumns(columns, coupledInterval, multiInputs);
+    if (currentTest.verbose && (!singleStep || !multiStep)) {
+        std::printf("  [BiogenicReef advancePlanetColumns error] single='%s' multi='%s'\n",
+                    singleStep ? "ok" : singleStep.error().c_str(), multiStep ? "ok" : multiStep.error().c_str());
+    }
     requireSimulationCondition(failures, singleStep.has_value() && multiStep.has_value(),
                                "Coupled biogenic-reef advancePlanetColumns succeeds on 1T and 4T");
     if (!singleStep || !multiStep) {
@@ -629,6 +640,7 @@ void checkMixedCarbonateAeolianDeflationPreservesBiogenicRatio(int& failures) {
     columns.biogenicCarbonateCarbonDioxideMassKilograms[highlandCell] =
         expectedBiogenicRatio * initialHighlandCarbonate;
     columns.atmosphere.crustCarbonateCarbonDioxideMassKilograms = initialHighlandCarbonate;
+    planetColumns::seedColumnStratigraphyFromBulkScalars(columns, highlandCell);
     planetColumns::computeColumnIsostasy(columns);
 
     const time::PhysicalInterval deflationInterval{

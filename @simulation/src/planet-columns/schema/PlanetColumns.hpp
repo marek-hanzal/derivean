@@ -1,6 +1,7 @@
 #pragma once
 
 #include "atmosphere-state/schema/PlanetAtmosphereState.hpp"
+#include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
 #include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
 #include "planet-columns/schema/BolideConservationLedger.hpp"
 #include "planet-columns/schema/PlanetCoreReservoir.hpp"
@@ -33,10 +34,17 @@ struct PlanetColumns {
     std::vector<double> lithosphereThicknessMeters;
     std::vector<double> surfaceLiquidFraction;
 
-    // --- Specialized Crustal Stratigraphy (per Voronoi column, explicit conserved masses) ---
+    // --- Authoritative Conserved Crustal Stratigraphy & Pore Fluid Owner (Two-Tier SoA) ---
+    // Single Source of Truth for solid crustal horizon masses and conserved crustal pore fluid across all Voronoi
+    // columns (Moho 0 -> exposed surface activeUnitCount - 1). Hot derived 2D aggregate arrays below are refreshed
+    // deterministically from stratigraphy so iterative 2D elliptic PDE solvers retain L2-cache-hot bandwidth.
+    columnStratigraphy::ColumnStratigraphyState stratigraphy{};
+
+    // --- Derived 2D Crustal Aggregates & Thermal/Isostatic Moments (refreshed deterministically from stratigraphy) ---
     std::vector<double> basaltMassKilograms;
     std::vector<double> felsicMassKilograms;
     std::vector<double> surfaceIronMassKilograms;
+    std::vector<double> crustalPoreFluidMassKilograms;
     std::vector<double> cratonicKeelThicknessMeters;
     std::vector<double> crustTemperatureKelvin;
     std::vector<double> crustInternalEnergyJoules;
@@ -66,9 +74,15 @@ struct PlanetColumns {
     std::vector<double> vegetationCarbonMassKilograms;
     std::vector<double> biogenicCarbonateCarbonDioxideMassKilograms;
 
-    // --- Derived Column Geometry (Airy + Pratt isostasy & spherical elastic lithospheric flexure) ---
+    // --- Derived Column Geometry (Airy + Pratt isostasy, layered GPE moments, serial thermal resistance & flexure) ---
     std::vector<double> basaltThicknessMeters;
     std::vector<double> felsicThicknessMeters;
+    std::vector<double> crustalTotalThicknessMeters;
+    std::vector<double> crustalTotalMassPerAreaKilogramsPerSquareMeter;
+    std::vector<double> crustalAiryElevationMeters;
+    std::vector<double> crustalHydrostaticMomentKilogramsPerMeter;
+    std::vector<double> crustalThermalResistanceSquareMeterKelvinPerWatt;
+    std::vector<double> crustalUpperHalfThermalResistanceSquareMeterKelvinPerWatt;
     std::vector<double> flexuralDeflectionMeters;
     std::vector<double> elevationMeters;
 

@@ -14,6 +14,7 @@ void accumulateChunkBalanceTotals(CompensatedBalanceAccumulator& accumulator,
     world::accumulate(accumulator.basaltMass, chunk.basaltMass);
     world::accumulate(accumulator.felsicMass, chunk.felsicMass);
     world::accumulate(accumulator.surfaceIronMass, chunk.surfaceIronMass);
+    world::accumulate(accumulator.crustalPoreFluidMass, chunk.crustalPoreFluidMass);
     world::accumulate(accumulator.waterMass, chunk.waterMass);
     world::accumulate(accumulator.surfaceIceMass, chunk.surfaceIceMass);
     world::accumulate(accumulator.continentalIceMass, chunk.continentalIceMass);
@@ -45,6 +46,7 @@ ChunkBalanceTotals combineChunkBalanceTotals(const CompensatedBalanceAccumulator
         .basaltMass = world::combined(accumulator.basaltMass),
         .felsicMass = world::combined(accumulator.felsicMass),
         .surfaceIronMass = world::combined(accumulator.surfaceIronMass),
+        .crustalPoreFluidMass = world::combined(accumulator.crustalPoreFluidMass),
         .waterMass = world::combined(accumulator.waterMass),
         .surfaceIceMass = world::combined(accumulator.surfaceIceMass),
         .continentalIceMass = world::combined(accumulator.continentalIceMass),
@@ -93,6 +95,7 @@ PlanetColumnBalance finalizePlanetColumnBalanceFromChunks(const PlanetColumns& c
     balance.basaltMassKilograms = world::combined(totals.basaltMass);
     balance.felsicMassKilograms = world::combined(totals.felsicMass);
     balance.surfaceIronMassKilograms = world::combined(totals.surfaceIronMass);
+    balance.crustalPoreFluidMassKilograms = world::combined(totals.crustalPoreFluidMass);
     balance.waterMassKilograms = world::combined(totals.waterMass);
     balance.surfaceIceMassKilograms = world::combined(totals.surfaceIceMass);
     balance.continentalIceMassKilograms = world::combined(totals.continentalIceMass);
@@ -116,8 +119,9 @@ PlanetColumnBalance finalizePlanetColumnBalanceFromChunks(const PlanetColumns& c
     balance.crustalOxidizedOxygenMassKilograms = atmosphere.crustalOxidizedOxygenMassKilograms;
     balance.condensedSurfaceWaterMassKilograms = atmosphere.condensedSurfaceWaterMassKilograms;
     balance.totalConservedWaterMassKilograms =
-        balance.waterMassKilograms + balance.continentalIceMassKilograms + atmosphere.mantleWaterMassKilograms +
-        atmosphere.condensedSurfaceWaterMassKilograms + atmosphere.atmosphericWaterVaporMassKilograms;
+        balance.waterMassKilograms + balance.continentalIceMassKilograms + balance.crustalPoreFluidMassKilograms +
+        atmosphere.mantleWaterMassKilograms + atmosphere.condensedSurfaceWaterMassKilograms +
+        atmosphere.atmosphericWaterVaporMassKilograms;
     balance.totalConservedCarbonDioxideMassKilograms = atmosphere.mantleCarbonDioxideMassKilograms +
                                                        atmosphere.crustCarbonateCarbonDioxideMassKilograms +
                                                        atmosphere.atmosphericCarbonDioxideMassKilograms;
@@ -148,6 +152,7 @@ PlanetColumnBalance finalizePlanetColumnBalanceFromChunks(const PlanetColumns& c
     world::accumulate(totalMass, balance.mantleMassKilograms);
     world::accumulate(totalMass, balance.basaltMassKilograms);
     world::accumulate(totalMass, balance.felsicMassKilograms);
+    world::accumulate(totalMass, balance.crustalPoreFluidMassKilograms);
     world::accumulate(totalMass, balance.waterMassKilograms);
     world::accumulate(totalMass, balance.continentalIceMassKilograms);
     world::accumulate(totalMass, balance.atmosphereGasMassKilograms);

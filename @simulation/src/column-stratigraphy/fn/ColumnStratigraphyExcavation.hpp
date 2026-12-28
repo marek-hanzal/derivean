@@ -1,0 +1,67 @@
+#pragma once
+
+#include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
+#include "column-stratigraphy/schema/StratigraphicExcavationResult.hpp"
+
+#include <cstddef>
+
+namespace derivean::simulation::columnStratigraphy {
+
+// Top-down preview of mafic vs. felsic silicate provenance detached from the exposed surface units (zero mutation).
+// Shared cleanly by column-erosion and column-aeolian, breaking the column-aeolian -> column-erosion SCC include edge.
+struct TopDownSilicateCompositionSplit {
+    double maficSilicateMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double felsicSilicateMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double coarseClasticMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double fineClasticMassPerAreaKilogramsPerSquareMeter = 0.0;
+};
+
+[[nodiscard]] TopDownSilicateCompositionSplit previewTopDownSilicateCompositionSplit(
+    const ColumnStratigraphyState& state, std::size_t columnIndex,
+    double requestedSilicateMassPerAreaKilogramsPerSquareMeter) noexcept;
+
+// Excavates up to requestedSilicateMassPerAreaKilogramsPerSquareMeter (and proportional carbonate/evaporite/iron/pore
+// fluid within each traversed horizon) strictly from the exposed top unit downward, stripping depleted surface units
+// to exhume underlying lithified basement and returning exact conserved solid & liberated pore fluid areal densities.
+[[nodiscard]] StratigraphicExcavationResult excavateColumnStratigraphyTopDown(
+    ColumnStratigraphyState& state, std::size_t columnIndex, double requestedSilicateMassPerAreaKilogramsPerSquareMeter,
+    bool excavateSurfaceIron, bool markErosionHiatus = true, double maximumCarbonateRemovalFraction = 1.0) noexcept;
+
+// Excavates explicit target areal masses of (mafic, felsic, surfaceIron, carbonate, evaporite) top-down across exposed
+// horizons (used by fluvial/glacial/coastal/aeolian erosion and impact basin excavation where caller pre-balanced
+// edge/basin conservation transfers), returning exact liberated pore fluid areal mass density [kg/m^2].
+double removeExplicitConstituentsTopDownFromColumnStratigraphy(
+    ColumnStratigraphyState& state, std::size_t columnIndex, double removedMaficPerArea, double removedFelsicPerArea,
+    double removedCoarsePerArea, double removedFinePerArea, double removedCarbonatePerArea,
+    double removedEvaporitePerArea, double removedIronPerArea, bool markErosionHiatus = true) noexcept;
+
+// Withdraws crystalline felsic mass strictly from basal horizons (unit 0..k, bottom-up) for Bird (1991) lower-crustal
+// ductile Poiseuille spreading without disturbing surficial sediments, carbonates, evaporites, or pore fluid.
+double withdrawBasalFelsicFromColumnStratigraphy(ColumnStratigraphyState& state, std::size_t columnIndex,
+                                                 double requestedFelsicMassPerAreaKilogramsPerSquareMeter) noexcept;
+
+// Computes total basal crystalline felsic areal mass density available for ductile lower-crustal spreading.
+[[nodiscard]] double computeAvailableCrystallineFelsicMassPerAreaKilogramsPerSquareMeter(
+    const ColumnStratigraphyState& state, std::size_t columnIndex) noexcept;
+
+// Removes delaminated mafic lower-crustal root strictly from basal horizons (unit 0..k), returning exact liberated
+// basal pore fluid and any deep-buried carbonate CO2 areal mass densities residing in those delaminated horizons.
+struct BasalRemovalVolatileOutput {
+    double removedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double removedPoreFluidMassPerAreaKilogramsPerSquareMeter = 0.0;
+};
+
+[[nodiscard]] BasalRemovalVolatileOutput removeBasalDelaminatedMaficFromColumnStratigraphy(
+    ColumnStratigraphyState& state, std::size_t columnIndex,
+    double removedMaficMassPerAreaKilogramsPerSquareMeter) noexcept;
+
+// Removes a subducted or ridge-resurfaced fraction across the column's stratigraphic horizons (explicitly carrying
+// the actual local carbonate and pore fluid residing in those subducted/recycled horizons!).
+[[nodiscard]] BasalRemovalVolatileOutput recycleSubductedColumnStratigraphyFraction(
+    ColumnStratigraphyState& state, std::size_t columnIndex, double maficRemovedFraction, double felsicRemovedFraction,
+    double volatileRemovedFraction) noexcept;
+
+// Removes empty trailing/interior zero-mass units so activeUnitCount stays compact after stripping or delamination.
+void compactEmptyStratigraphicHorizons(ColumnStratigraphyState& state, std::size_t columnIndex) noexcept;
+
+} // namespace derivean::simulation::columnStratigraphy

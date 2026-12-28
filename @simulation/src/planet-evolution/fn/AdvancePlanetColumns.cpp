@@ -174,6 +174,8 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
             .decompressionMeltEmplacedKilograms = tectonics->decompressionMeltEmplacedKilograms,
             .arcFelsicProducedKilograms = tectonics->arcFelsicProducedKilograms,
             .subductedBasaltRecycledKilograms = tectonics->subductedBasaltRecycledKilograms,
+            .locallyRecycledCarbonateCarbonDioxideKilograms = tectonics->locallyRecycledCarbonateCarbonDioxideKilograms,
+            .locallyRecycledPoreFluidMassKilograms = tectonics->locallyRecycledPoreFluidMassKilograms,
         };
         auto surfaceEvolution = detail::advanceSubstepSurfaceEvolution(
             result.columns, substepInterval, volcanicForcing, inputs, result, &stepClimateCache,

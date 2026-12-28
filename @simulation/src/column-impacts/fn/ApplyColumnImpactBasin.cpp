@@ -171,12 +171,10 @@ std::expected<void, std::string> applyBolideImpactToColumns(
             detail::computeGroundThermalizedEnergyPartition(response, grossGroundThermalizableEnergyJoules, erosion);
         detail::recordBolideLedgerSummary(bolide, response, accretion, erosion, groundPartition, planetRadiusMeters,
                                           summaryInOut);
-        depositResolvedBasinShockHeat(columns, hostCell, response, groundPartition.netShockThermalEnergyJoules,
-                                      workspace, resolvedMeltWeightSum);
-        depositResolvedBasinFallbackHeat(columns, hostCell, response,
-                                         groundPartition.netSeismicRadiatedEnergyJoules +
-                                             groundPartition.netEjectaAndExcavationEnergyJoules,
-                                         workspace, resolvedAccretionWeightSum);
+        depositResolvedBasinCombinedThermalEnergy(
+            columns, hostCell, response, groundPartition.netShockThermalEnergyJoules,
+            groundPartition.netSeismicRadiatedEnergyJoules + groundPartition.netEjectaAndExcavationEnergyJoules,
+            workspace, resolvedMeltWeightSum, resolvedAccretionWeightSum);
         ++summaryInOut.solidCrustImpactCount;
         ++summaryInOut.resolvedBasinCount;
         summaryInOut.maximumCraterDiameterMeters =

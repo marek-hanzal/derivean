@@ -15,8 +15,6 @@ ContinentalBrittleSupport computeContinentalBrittleSupportForThickness(const Pla
                                                                        double felsicThickness,
                                                                        double elapsedSeconds) noexcept {
     constexpr double quartzBrittleDuctileTransitionKelvin = 623.0;
-    constexpr double continentalConductivityWattsPerMeterKelvin =
-        thermodynamics::felsicEquationOfState.thermalConductivityWattsPerMeterKelvin;
     constexpr double frictionCoefficient = 0.60;
     constexpr double rockCohesionPascals = 20.0e6;
     constexpr double felsicDensity = referenceFelsicDensityKilogramsPerCubicMeter;
@@ -30,11 +28,17 @@ ContinentalBrittleSupport computeContinentalBrittleSupportForThickness(const Pla
         computeFelsicRadiogenicHeatProductionWattsPerCubicMeter(elapsedSeconds);
     const auto lithosphereGeometry = computeColumnLithosphereGeometry(columns, columnIndex);
     const double thermalLidMeters = std::max(lithosphereGeometry.thermalLithosphereThicknessMeters, 1000.0);
-    const double surfaceGeothermKelvinPerMeter =
-        computeColumnSurfaceGeothermKelvinPerMeter(surfaceTemperature, columns.mantleTemperatureKelvin[columnIndex],
-                                                   felsicThickness, thermalLidMeters, elapsedSeconds);
-    const double quadraticCoefficient =
-        continentalRadiogenicWattsPerCubicMeter / (2.0 * continentalConductivityWattsPerMeterKelvin);
+    const double crustalThermalResistance =
+        columnIndex < columns.crustalThermalResistanceSquareMeterKelvinPerWatt.size()
+            ? columns.crustalThermalResistanceSquareMeterKelvinPerWatt[columnIndex]
+            : 0.0;
+    const double basaltThickness = columns.basaltThicknessMeters[columnIndex];
+    const double surfaceGeothermKelvinPerMeter = computeColumnSurfaceGeothermKelvinPerMeter(
+        surfaceTemperature, columns.mantleTemperatureKelvin[columnIndex], felsicThickness, thermalLidMeters,
+        elapsedSeconds, lithosphereGeometry.totalCrustThicknessMeters, crustalThermalResistance, basaltThickness);
+    const double effectiveCrustConductivity = computeStratifiedCrustalConductivityWattsPerMeterKelvin(
+        lithosphereGeometry.totalCrustThicknessMeters, crustalThermalResistance, basaltThickness, felsicThickness);
+    const double quadraticCoefficient = continentalRadiogenicWattsPerCubicMeter / (2.0 * effectiveCrustConductivity);
     const double deltaTemperature = quartzBrittleDuctileTransitionKelvin - surfaceTemperature;
 
     double brittleThicknessMeters = felsicThickness;
@@ -92,8 +96,13 @@ double computeContinentalLithosphereSupportForThicknesses(const PlanetColumns& c
     const double mantleTemperature = columns.mantleTemperatureKelvin[columnIndex];
     const double thermalLidMeters = std::max(lithosphereGeometry.thermalLithosphereThicknessMeters, 1000.0);
     const double mohoDepthMeters = lithosphereGeometry.totalCrustThicknessMeters;
-    const double mohoTemperatureKelvin = computeColumnMohoTemperatureKelvin(
-        surfaceTemperature, mantleTemperature, felsicThickness, mohoDepthMeters, thermalLidMeters, elapsedSeconds);
+    const double crustalThermalResistance =
+        columnIndex < columns.crustalThermalResistanceSquareMeterKelvinPerWatt.size()
+            ? columns.crustalThermalResistanceSquareMeterKelvinPerWatt[columnIndex]
+            : 0.0;
+    const double mohoTemperatureKelvin =
+        computeColumnMohoTemperatureKelvin(surfaceTemperature, mantleTemperature, felsicThickness, mohoDepthMeters,
+                                           thermalLidMeters, elapsedSeconds, crustalThermalResistance, basaltThickness);
 
     if (mohoTemperatureKelvin < olivineBrittleDuctileTransitionKelvin && thermalLidMeters > mohoDepthMeters) {
         const double subMohoThicknessMeters = thermalLidMeters - mohoDepthMeters;

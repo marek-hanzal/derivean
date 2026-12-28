@@ -9,6 +9,8 @@ struct AtmosphereOutgassingStepResult {
     double subductedMantleReturnWaterKilograms = 0.0;
     double subductedMantleReturnNitrogenKilograms = 0.0;
     double metamorphicDecarbonatedMassKilograms = 0.0;
+    double alreadyAppliedSpatialSubductionCarbonateKilograms = 0.0;
+    double alreadyAppliedSpatialThermalDecarbonationKilograms = 0.0;
 };
 
 } // namespace derivean::simulation::columnAtmosphere
