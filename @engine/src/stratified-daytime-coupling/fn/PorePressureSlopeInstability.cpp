@@ -4,11 +4,10 @@
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/EvaluatePoreContinuumLaws.hpp"
 #include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
-#include "stratified-continuum/fn/InternalWeatheringCollapseHelpers.hpp"
 #include "stratified-daytime-coupling/constant/StratifiedDaytimeCouplingConstants.hpp"
 #include "stratified-daytime-coupling/fn/CoupledSurfaceFlowHelpers.hpp"
-#include "stratified-daytime-coupling/fn/InternalAerodynamicDeflationHelpers.hpp"
 #include "stratified-daytime-coupling/fn/InternalColumnDepositFinalizer.hpp"
+#include "stratified-daytime-coupling/fn/InternalMultiFluidDepositHelpers.hpp"
 #include "stratified-daytime-coupling/fn/InternalSlopeInstabilityRoutingHelpers.hpp"
 
 #include <algorithm>
@@ -17,7 +16,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <numbers>
 #include <vector>
 
 namespace derivean::engine::stratifiedDaytimeCoupling {
@@ -39,20 +37,25 @@ void applyPorePressureSlopeInstability(StratifiedMatterVolume& volume,
 
     const double cellAreaSquareMeters = volume.columnSpacingMeters * volume.columnSpacingMeters;
     const double gravity = catalog.surfaceGravityMetersPerSecondSquared;
+    const double rawSeismicHorizontal =
+        coseismicForcing != nullptr
+            ? std::max(std::max(0.0, coseismicForcing->peakGroundAccelerationHorizontalMetersPerSecondSquared),
+                       std::hypot(coseismicForcing->groundAccelerationEastMetersPerSecondSquared,
+                                  coseismicForcing->groundAccelerationNorthMetersPerSecondSquared))
+            : 0.0;
+    const double rawSeismicVertical =
+        coseismicForcing != nullptr
+            ? std::max(std::max(0.0, coseismicForcing->peakGroundAccelerationVerticalMetersPerSecondSquared),
+                       std::abs(coseismicForcing->groundAccelerationUpMetersPerSecondSquared))
+            : 0.0;
     const bool hasSeismic = coseismicForcing != nullptr && coseismicForcing->enableCoseismicLoading &&
-                            (coseismicForcing->peakGroundAccelerationHorizontalMetersPerSecondSquared > 0.0 ||
-                             coseismicForcing->peakGroundAccelerationVerticalMetersPerSecondSquared > 0.0);
-
-    std::vector<double> preSlideTopElevations(columnCount, volume.basalElevationMeters);
-    stratifiedContinuum::detail::runDeterministicIndexBatch(columnCount, workQueue, [&](std::size_t columnIndex) {
-        preSlideTopElevations[columnIndex] = computeStratifiedColumnTopElevationMeters(volume, columnIndex);
-    });
+                            (rawSeismicHorizontal > 0.0 || rawSeismicVertical > 0.0);
 
     std::vector<std::vector<StratifiedColumnSpan>> survivingSpansByColumn(columnCount);
     std::vector<detail::LandslideRoutedParcel> routedParcels(columnCount);
     std::vector<double> minimumFactorByColumn(columnCount, std::numeric_limits<double>::infinity());
 
-    // Phase 1: Parallel Iverson (2000) factor-of-safety evaluation, detachment, and downslope runout tracing.
+    // Phase 1: Parallel Iverson (2000) factor-of-safety evaluation, detachment, and multi-span air-interval runout.
     stratifiedContinuum::detail::runDeterministicIndexBatch(columnCount, workQueue, [&](std::size_t columnIndex) {
         const std::size_t beginOffset = volume.columnSpanOffsets[columnIndex];
         const std::size_t endOffset = volume.columnSpanOffsets[columnIndex + 1U];
@@ -68,16 +71,12 @@ void applyPorePressureSlopeInstability(StratifiedMatterVolume& volume,
         const double attenuation =
             hasSeismic ? detail::computeCoseismicSpatialAttenuation(volume, eastIndex, northIndex, *coseismicForcing)
                        : 0.0;
-        const double seismicHorizontal =
-            hasSeismic
-                ? std::max(0.0, coseismicForcing->peakGroundAccelerationHorizontalMetersPerSecondSquared) * attenuation
-                : 0.0;
-        const double seismicVertical =
-            hasSeismic
-                ? std::max(0.0, coseismicForcing->peakGroundAccelerationVerticalMetersPerSecondSquared) * attenuation
-                : 0.0;
+        const double seismicHorizontal = rawSeismicHorizontal * attenuation;
+        const double seismicVertical = rawSeismicVertical * attenuation;
 
         std::size_t failingLocalStart = localCount;
+        std::size_t failingLocalEnd = localCount;
+        double failingStackTopMeters = volume.basalElevationMeters;
         double failingRunoutFriction = 0.35;
         for (std::size_t localIndex = 1U; localIndex < localCount; ++localIndex) {
             const StratifiedColumnSpan& basalSpan = volume.spans[beginOffset + localIndex];
@@ -96,9 +95,9 @@ void applyPorePressureSlopeInstability(StratifiedMatterVolume& volume,
                 ++stackEndLocal;
             }
             const double stackTopMeters = volume.spans[beginOffset + stackEndLocal - 1U].topElevationMeters;
-            const double slopeTangent = detail::computeBasalSlipSlopeTangent(
-                volume, columnIndex, underlyingSpan.materialPropertyRowIndex, basalSpan.bottomElevationMeters,
-                stackTopMeters, preSlideTopElevations);
+            const double slopeTangent =
+                detail::computeBasalSlipSlopeTangent(volume, columnIndex, underlyingSpan.materialPropertyRowIndex,
+                                                     basalSpan.bottomElevationMeters, stackTopMeters);
             if (slopeTangent < parameters.minimumSlipDipTangent) {
                 continue;
             }
@@ -127,6 +126,8 @@ void applyPorePressureSlopeInstability(StratifiedMatterVolume& volume,
 
             if (factorOfSafety < 1.0) {
                 failingLocalStart = localIndex;
+                failingLocalEnd = stackEndLocal;
+                failingStackTopMeters = stackTopMeters;
                 const double buoyancyRelief =
                     std::clamp(0.85 * basalSpan.poreFluid.saturationFraction *
                                    (fluidRow.fluidDensityKilogramsPerCubicMeter / std::max(bulkDensity, 1.0)),
@@ -141,25 +142,28 @@ void applyPorePressureSlopeInstability(StratifiedMatterVolume& volume,
         }
         detail::LandslideRoutedParcel parcel{};
         parcel.active = true;
-        for (std::size_t localIndex = failingLocalStart; localIndex < localCount; ++localIndex) {
+        for (std::size_t localIndex = failingLocalStart; localIndex < failingLocalEnd; ++localIndex) {
             const StratifiedColumnSpan& detachedSpan = volume.spans[beginOffset + localIndex];
-            stratifiedContinuum::detail::accumulateDetachedMatter(
+            detail::accumulateMultiFluidDetachedMatter(
                 parcel.deposit, detachedSpan, detachedSpan.solidMassKilogramsPerSquareMeter,
                 detachedSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter,
                 detachedSpan.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter);
         }
-        survivingSpansByColumn[columnIndex].resize(failingLocalStart);
-        detail::routeDetachedParcelDownslope(columnIndex, volume, preSlideTopElevations, failingRunoutFriction,
+        survivingSpansByColumn[columnIndex].erase(
+            survivingSpansByColumn[columnIndex].begin() + static_cast<std::ptrdiff_t>(failingLocalStart),
+            survivingSpansByColumn[columnIndex].begin() + static_cast<std::ptrdiff_t>(failingLocalEnd));
+        detail::routeDetachedParcelDownslope(columnIndex, failingStackTopMeters, volume, failingRunoutFriction,
                                              parameters.maximumRunoutSteps, parcel);
         routedParcels[columnIndex] = parcel;
     });
 
-    // Phase 2: Deterministic index-ordered gather of incoming deposits and valley-floor debris deposition.
-    std::vector<stratifiedContinuum::detail::DetachedTalusDeposit> incomingByColumn(columnCount);
+    // Phase 2: Deterministic index-ordered gather of incoming deposits and floor-targeted debris deposition.
+    std::vector<std::vector<detail::TargetedColumnDeposit>> incomingByColumn(columnCount);
     std::vector<std::uint8_t> columnTouched(columnCount, 0U);
     world::CompensatedSum movedSolidSum{};
     world::CompensatedSum exportedSolidSum{};
     world::CompensatedSum exportedFluidSum{};
+    std::array<world::CompensatedSum, maximumCarrierFluidRows> exportedFluidByRowSums{};
     std::array<world::CompensatedSum, maximumReactiveSoluteSpeciesCount> exportedSoluteSums{};
     std::uint64_t detachedColumns = 0U;
 
@@ -176,24 +180,32 @@ void applyPorePressureSlopeInstability(StratifiedMatterVolume& volume,
         if (parcel.exportedOffTile) {
             world::accumulate(exportedSolidSum,
                               parcel.deposit.solidMassPerAreaKilogramsPerSquareMeter * cellAreaSquareMeters);
-            world::accumulate(exportedFluidSum,
-                              parcel.deposit.carrierFluidMassPerAreaKilogramsPerSquareMeter * cellAreaSquareMeters);
-            for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-                world::accumulate(exportedSoluteSums[speciesIndex],
-                                  parcel.deposit.soluteMassPerAreaKilogramsPerSquareMeter[speciesIndex] *
-                                      cellAreaSquareMeters);
+            for (std::size_t rowIndex = 0U; rowIndex < maximumCarrierFluidRows; ++rowIndex) {
+                const double fluidMass =
+                    parcel.deposit.fluidMassPerAreaByRowKilogramsPerSquareMeter[rowIndex] * cellAreaSquareMeters;
+                world::accumulate(exportedFluidByRowSums[rowIndex], fluidMass);
+                world::accumulate(exportedFluidSum, fluidMass);
+                for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
+                    world::accumulate(
+                        exportedSoluteSums[speciesIndex],
+                        parcel.deposit.soluteMassPerAreaByFluidRowKilogramsPerSquareMeter[rowIndex][speciesIndex] *
+                            cellAreaSquareMeters);
+                }
             }
             continue;
         }
         if (parcel.hasSecondaryDestination) {
-            const auto halfDeposit = detail::scaleDetachedDeposit(parcel.deposit, 0.5);
+            const auto halfDeposit = detail::scaleMultiFluidDetachedDeposit(parcel.deposit, 0.5);
             columnTouched[parcel.primaryDestinationColumnIndex] = 1U;
             columnTouched[parcel.secondaryDestinationColumnIndex] = 1U;
-            detail::mergeDetachedDeposits(incomingByColumn[parcel.primaryDestinationColumnIndex], halfDeposit);
-            detail::mergeDetachedDeposits(incomingByColumn[parcel.secondaryDestinationColumnIndex], halfDeposit);
+            detail::appendTargetedColumnDeposit(incomingByColumn[parcel.primaryDestinationColumnIndex],
+                                                parcel.primaryDestinationFloorElevationMeters, halfDeposit);
+            detail::appendTargetedColumnDeposit(incomingByColumn[parcel.secondaryDestinationColumnIndex],
+                                                parcel.secondaryDestinationFloorElevationMeters, halfDeposit);
         } else {
             columnTouched[parcel.primaryDestinationColumnIndex] = 1U;
-            detail::mergeDetachedDeposits(incomingByColumn[parcel.primaryDestinationColumnIndex], parcel.deposit);
+            detail::appendTargetedColumnDeposit(incomingByColumn[parcel.primaryDestinationColumnIndex],
+                                                parcel.primaryDestinationFloorElevationMeters, parcel.deposit);
         }
     }
     if (detachedColumns == 0U) {
@@ -205,6 +217,10 @@ void applyPorePressureSlopeInstability(StratifiedMatterVolume& volume,
     boundaryFluxesInOut.landslideExportSolidMassKilograms +=
         world::combined(exportedSolidSum) + finalized.drainedSolidMassKilograms;
     boundaryFluxesInOut.landslideExportCarrierFluidMassKilograms += world::combined(exportedFluidSum);
+    for (std::size_t rowIndex = 0U; rowIndex < maximumCarrierFluidRows; ++rowIndex) {
+        boundaryFluxesInOut.landslideExportFluidMassByRowKilograms[rowIndex] +=
+            world::combined(exportedFluidByRowSums[rowIndex]);
+    }
     for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
         boundaryFluxesInOut.landslideExportSoluteMassKilograms[speciesIndex] +=
             world::combined(exportedSoluteSums[speciesIndex]);

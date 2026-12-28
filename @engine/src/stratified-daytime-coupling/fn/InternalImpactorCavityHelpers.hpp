@@ -1,13 +1,14 @@
 #pragma once
 
+#include "matter/fn/MaterialTotals.hpp"
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
-#include "stratified-continuum/fn/InternalWeatheringCollapseHelpers.hpp"
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
 #include "stratified-continuum/schema/StratifiedColumnSpan.hpp"
 #include "stratified-continuum/schema/StratifiedContinuumMaterialCatalog.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolume.hpp"
 #include "stratified-daytime-coupling/constant/StratifiedDaytimeCouplingConstants.hpp"
 #include "stratified-daytime-coupling/fn/CoupledSurfaceFlowHelpers.hpp"
+#include "stratified-daytime-coupling/fn/InternalMultiFluidDepositHelpers.hpp"
 #include "stratified-daytime-coupling/schema/ImpactorExcavationSpecification.hpp"
 
 #include <algorithm>
@@ -39,12 +40,47 @@ namespace derivean::engine::stratifiedDaytimeCoupling::detail {
     return computeStratifiedColumnTopElevationMeters(volume, centerColumnIndex);
 }
 
+// Sums Melosh (1989) r^-3 ejecta blanket weights over the complete discrete lattice annulus around
+// the impact center (including off-tile cells) so border-clipped craters preserve physically consistent
+// rim thickness and route the off-tile azimuthal ejecta fraction cleanly into the escape ledger.
+[[nodiscard]] inline double computeFullAnnulusMeloshRimWeight(const stratifiedContinuum::StratifiedMatterVolume& volume,
+                                                              const ImpactorExcavationSpecification& specification,
+                                                              double cavityRadiusMeters,
+                                                              double rimOuterRadiusMeters) noexcept {
+    if (!(rimOuterRadiusMeters > cavityRadiusMeters) || !(cavityRadiusMeters > 0.0)) {
+        return 0.0;
+    }
+    const double spacing = std::max(volume.columnSpacingMeters, minimumCoupledCellSpacingMeters);
+    const auto centerEastLattice = static_cast<std::int64_t>(
+        std::floor((specification.impactCenterEastMeters - volume.originEastMeters) / spacing));
+    const auto centerNorthLattice = static_cast<std::int64_t>(
+        std::floor((specification.impactCenterNorthMeters - volume.originNorthMeters) / spacing));
+    const auto searchRadiusCells = static_cast<std::int64_t>(std::ceil(rimOuterRadiusMeters / spacing)) + 1;
+
+    world::CompensatedSum fullAnnulusWeightSum{};
+    for (std::int64_t latticeNorth = centerNorthLattice - searchRadiusCells;
+         latticeNorth <= centerNorthLattice + searchRadiusCells; ++latticeNorth) {
+        const double cellNorthMeters = volume.originNorthMeters + (static_cast<double>(latticeNorth) + 0.5) * spacing;
+        const double deltaNorth = cellNorthMeters - specification.impactCenterNorthMeters;
+        for (std::int64_t latticeEast = centerEastLattice - searchRadiusCells;
+             latticeEast <= centerEastLattice + searchRadiusCells; ++latticeEast) {
+            const double cellEastMeters = volume.originEastMeters + (static_cast<double>(latticeEast) + 0.5) * spacing;
+            const double radialDistance = std::hypot(cellEastMeters - specification.impactCenterEastMeters, deltaNorth);
+            if (radialDistance >= cavityRadiusMeters && radialDistance <= rimOuterRadiusMeters) {
+                world::accumulate(fullAnnulusWeightSum, std::pow(cavityRadiusMeters / radialDistance,
+                                                                 defaultImpactorEjectaBlanketPowerExponent));
+            }
+        }
+    }
+    return world::combined(fullAnnulusWeightSum);
+}
+
 inline void clipColumnSpansAgainstParaboloidalCavity(
     const stratifiedContinuum::StratifiedMatterVolume& volume, std::size_t beginOffset, std::size_t endOffset,
     double cavityFloorMeters, double cavityDepthMeters, double peakShockDamage, double thermalHeatingKelvin,
     const stratifiedContinuum::StratifiedContinuumMaterialCatalog& catalog,
     std::vector<stratifiedContinuum::StratifiedColumnSpan>& survivingSpansOut,
-    stratifiedContinuum::detail::DetachedTalusDeposit& excavatedDepositOut, bool& anyExcavatedOut) {
+    MultiFluidDetachedDeposit& excavatedDepositOut, bool& anyExcavatedOut) {
     using namespace stratifiedContinuum;
     for (std::size_t spanIndex = beginOffset; spanIndex < endOffset; ++spanIndex) {
         StratifiedColumnSpan span = volume.spans[spanIndex];
@@ -60,10 +96,9 @@ inline void clipColumnSpansAgainstParaboloidalCavity(
         }
         if (span.bottomElevationMeters >= cavityFloorMeters) {
             anyExcavatedOut = true;
-            stratifiedContinuum::detail::accumulateDetachedMatter(
-                excavatedDepositOut, span, span.solidMassKilogramsPerSquareMeter,
-                span.poreFluid.carrierFluidMassKilogramsPerSquareMeter,
-                span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter);
+            accumulateMultiFluidDetachedMatter(excavatedDepositOut, span, span.solidMassKilogramsPerSquareMeter,
+                                               span.poreFluid.carrierFluidMassKilogramsPerSquareMeter,
+                                               span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter);
             continue;
         }
         anyExcavatedOut = true;
@@ -78,8 +113,7 @@ inline void clipColumnSpansAgainstParaboloidalCavity(
                 span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] * removedFraction;
             span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] -= removedSolutes[speciesIndex];
         }
-        stratifiedContinuum::detail::accumulateDetachedMatter(excavatedDepositOut, span, removedSolid, removedFluid,
-                                                              removedSolutes);
+        accumulateMultiFluidDetachedMatter(excavatedDepositOut, span, removedSolid, removedFluid, removedSolutes);
         span.topElevationMeters = cavityFloorMeters;
         span.solidMassKilogramsPerSquareMeter -= removedSolid;
         span.poreFluid.carrierFluidMassKilogramsPerSquareMeter -= removedFluid;

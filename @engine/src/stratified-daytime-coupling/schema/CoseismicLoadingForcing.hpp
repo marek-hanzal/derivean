@@ -10,6 +10,10 @@ struct CoseismicLoadingForcing {
     bool enableCoseismicLoading = false;
     double peakGroundAccelerationHorizontalMetersPerSecondSquared = 0.0;
     double peakGroundAccelerationVerticalMetersPerSecondSquared = 0.0;
+    // Signed local (east, north, up) ground acceleration components preserving true directional azimuth.
+    double groundAccelerationEastMetersPerSecondSquared = 0.0;
+    double groundAccelerationNorthMetersPerSecondSquared = 0.0;
+    double groundAccelerationUpMetersPerSecondSquared = 0.0;
     double dynamicShearStressPascals = 0.0;
     double coseismicShearStrain = 0.0;
     double epicenterEastMeters = 0.0;

@@ -1,6 +1,7 @@
 #include "stratified-daytime-coupling/fn/InternalPorousSurfaceExchangeHelpers.hpp"
 
 #include "stratified-continuum/fn/AdvanceReactiveMineralTransfer.hpp"
+#include "stratified-daytime-coupling/fn/InternalMultiFluidDepositHelpers.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -15,7 +16,7 @@ void applySpringMouthMineralAndMeltPhaseExchange(
     StratifiedColumnSpan& outcropSpan, double& dischargedFluidMassPerAreaInOut,
     std::array<double, maximumReactiveSoluteSpeciesCount>& dischargedSoluteMassPerAreaInOut,
     const StratifiedContinuumMaterialCatalog& catalog, const PorousSurfaceCouplingParameters& parameters,
-    double stepDeltaSeconds, double cellAreaSquareMeters, StratifiedInternalPhaseTransfers& localPhaseTransfersInOut,
+    double stepDeltaSeconds, double cellAreaSquareMeters, CoupledDaytimePhaseTransfers& localPhaseTransfersInOut,
     double& precipitatedSolidMassKilogramsOut, double& solidifiedFluidMassKilogramsOut) noexcept {
     precipitatedSolidMassKilogramsOut = 0.0;
     solidifiedFluidMassKilogramsOut = 0.0;
@@ -23,7 +24,8 @@ void applySpringMouthMineralAndMeltPhaseExchange(
         return;
     }
     const auto& solidRow = resolveSolidMaterialRow(catalog, outcropSpan.materialPropertyRowIndex);
-    const auto& fluidRow = resolveCarrierFluidRow(catalog, outcropSpan.poreFluid.carrierFluidPropertyRowIndex);
+    const std::uint32_t fluidRowIndex = clampCarrierFluidRowIndex(outcropSpan.poreFluid.carrierFluidPropertyRowIndex);
+    const auto& fluidRow = resolveCarrierFluidRow(catalog, fluidRowIndex);
     const double thicknessMeters =
         std::max(outcropSpan.topElevationMeters - outcropSpan.bottomElevationMeters, minimumSpanThicknessMeters);
     const double fluidDensity = std::max(fluidRow.fluidDensityKilogramsPerCubicMeter, 1.0);
@@ -85,7 +87,7 @@ void applySpringMouthMineralAndMeltPhaseExchange(
                 std::clamp(outcropSpan.cementationFraction + std::clamp(addedSolidVolume / poreRoomScale, 0.0, 1.0) *
                                                                  speciesRow.cementationEffectiveness,
                            0.0, 1.0);
-            localPhaseTransfersInOut.precipitatedSoluteToSolidMassKilograms[speciesIndex] +=
+            localPhaseTransfersInOut.baseTransfers.precipitatedSoluteToSolidMassKilograms[speciesIndex] +=
                 precipitatedMass * cellAreaSquareMeters;
             precipitatedSolidMassKilogramsOut += precipitatedMass * cellAreaSquareMeters;
         }
@@ -119,7 +121,7 @@ void applySpringMouthMineralAndMeltPhaseExchange(
                 const double trappedSolute = dischargedSoluteMassPerAreaInOut[speciesIndex] * trappedFraction;
                 dischargedSoluteMassPerAreaInOut[speciesIndex] -= trappedSolute;
                 trappedSoluteSum += trappedSolute;
-                localPhaseTransfersInOut.solidifiedSoluteMassKilograms[speciesIndex] +=
+                localPhaseTransfersInOut.baseTransfers.solidifiedSoluteMassKilograms[speciesIndex] +=
                     trappedSolute * cellAreaSquareMeters;
             }
             const double oldSolidVolume = outcropSpan.solidMassKilogramsPerSquareMeter /
@@ -140,8 +142,10 @@ void applySpringMouthMineralAndMeltPhaseExchange(
                 1.0);
             outcropSpan.brittleDamageFraction =
                 std::clamp(outcropSpan.brittleDamageFraction * (1.0 - filledFraction), 0.0, 1.0);
-            localPhaseTransfersInOut.solidifiedCarrierFluidMassKilograms += frozenFluidMass * cellAreaSquareMeters;
-            solidifiedFluidMassKilogramsOut += frozenFluidMass * cellAreaSquareMeters;
+            const double frozenKilograms = frozenFluidMass * cellAreaSquareMeters;
+            localPhaseTransfersInOut.baseTransfers.solidifiedCarrierFluidMassKilograms += frozenKilograms;
+            localPhaseTransfersInOut.solidifiedCarrierFluidMassByRowKilograms[fluidRowIndex] += frozenKilograms;
+            solidifiedFluidMassKilogramsOut += frozenKilograms;
         }
     }
 }

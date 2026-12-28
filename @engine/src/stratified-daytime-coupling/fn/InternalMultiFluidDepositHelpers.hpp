@@ -1,0 +1,76 @@
+#pragma once
+
+#include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
+#include "stratified-continuum/schema/StratifiedColumnSpan.hpp"
+#include "stratified-continuum/schema/StratifiedContinuumMaterialCatalog.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <vector>
+
+namespace derivean::engine::stratifiedDaytimeCoupling::detail {
+
+// Detached fragmented solid + pore fluid payload strictly partitioned by carrierFluidPropertyRowIndex (0..3)
+// so incompatible carrier fluids (e.g. aqueous fluid vs. silicate melt) can never be transmuted during transport.
+struct MultiFluidDetachedDeposit {
+    double solidMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double solidVolumeDepthMeters = 0.0;
+    std::uint32_t materialPropertyRowIndex = 0U;
+    double weightedTemperatureSum = 0.0;
+    std::array<double, stratifiedContinuum::maximumCarrierFluidRows> fluidMassPerAreaByRowKilogramsPerSquareMeter{};
+    std::array<std::array<double, stratifiedContinuum::maximumReactiveSoluteSpeciesCount>,
+               stratifiedContinuum::maximumCarrierFluidRows>
+        soluteMassPerAreaByFluidRowKilogramsPerSquareMeter{};
+
+    [[nodiscard]] bool hasAnyMass() const noexcept;
+    [[nodiscard]] double totalFluidMassPerAreaKilogramsPerSquareMeter() const noexcept;
+};
+
+struct TargetedColumnDeposit {
+    // Non-finite targets the open-sky top of the column; finite resolves the matching multi-span air-interval floor.
+    double targetFloorElevationMeters = std::numeric_limits<double>::infinity();
+    MultiFluidDetachedDeposit deposit{};
+};
+
+[[nodiscard]] inline std::uint32_t clampCarrierFluidRowIndex(std::uint32_t carrierFluidRowIndex) noexcept {
+    return carrierFluidRowIndex < stratifiedContinuum::maximumCarrierFluidRows
+               ? carrierFluidRowIndex
+               : static_cast<std::uint32_t>(stratifiedContinuum::maximumCarrierFluidRows - 1U);
+}
+
+void accumulateMultiFluidDetachedMatter(
+    MultiFluidDetachedDeposit& deposit, const stratifiedContinuum::StratifiedColumnSpan& sourceSpan,
+    double solidMassRemoved, double fluidMassRemoved,
+    const std::array<double, stratifiedContinuum::maximumReactiveSoluteSpeciesCount>& soluteMassRemoved) noexcept;
+
+[[nodiscard]] MultiFluidDetachedDeposit scaleMultiFluidDetachedDeposit(const MultiFluidDetachedDeposit& source,
+                                                                       double scaleFactor) noexcept;
+
+void mergeMultiFluidDetachedDeposits(MultiFluidDetachedDeposit& target,
+                                     const MultiFluidDetachedDeposit& source) noexcept;
+
+void appendTargetedColumnDeposit(std::vector<TargetedColumnDeposit>& columnDeposits, double targetFloorElevationMeters,
+                                 const MultiFluidDetachedDeposit& deposit);
+
+void drainIncompatibleTraceFluidBeforeInfiltration(
+    stratifiedContinuum::StratifiedColumnSpan& targetSpan, std::uint32_t incomingFluidRowIndex,
+    const stratifiedContinuum::StratifiedContinuumMaterialCatalog& catalog,
+    std::array<double, stratifiedContinuum::maximumCarrierFluidRows>& drainedFluidByRowPerAreaInOut,
+    std::array<double, stratifiedContinuum::maximumReactiveSoluteSpeciesCount>& drainedSolutesPerAreaInOut) noexcept;
+
+void depositMultiFluidTalusAtInsertionIndex(
+    MultiFluidDetachedDeposit& deposit, std::vector<stratifiedContinuum::StratifiedColumnSpan>& columnSpans,
+    std::size_t insertionIndex, double basalElevationMeters, double ceilingCapElevationMeters,
+    const stratifiedContinuum::StratifiedContinuumMaterialCatalog& catalog, double& drainedSolidPerAreaInOut,
+    std::array<double, stratifiedContinuum::maximumCarrierFluidRows>& drainedFluidByRowPerAreaInOut,
+    std::array<double, stratifiedContinuum::maximumReactiveSoluteSpeciesCount>& drainedSolutesPerAreaInOut);
+
+void canonicalizeColumnSpansWithPerRowDrain(
+    std::vector<stratifiedContinuum::StratifiedColumnSpan>& columnSpans,
+    const stratifiedContinuum::StratifiedContinuumMaterialCatalog& catalog, double& drainedSolidPerAreaInOut,
+    std::array<double, stratifiedContinuum::maximumCarrierFluidRows>& drainedFluidByRowPerAreaInOut,
+    std::array<double, stratifiedContinuum::maximumReactiveSoluteSpeciesCount>& drainedSolutesPerAreaInOut);
+
+} // namespace derivean::engine::stratifiedDaytimeCoupling::detail

@@ -1,9 +1,9 @@
 #pragma once
 
-#include "stratified-continuum/schema/StratifiedInternalPhaseTransfers.hpp"
 #include "stratified-daytime-coupling/schema/CollapsedDebrisRecord.hpp"
 #include "stratified-daytime-coupling/schema/CoupledDaytimeBoundaryFluxes.hpp"
 #include "stratified-daytime-coupling/schema/CoupledDaytimeMassInventory.hpp"
+#include "stratified-daytime-coupling/schema/CoupledDaytimePhaseTransfers.hpp"
 #include "stratified-daytime-coupling/schema/StratifiedDirtyRegionMask.hpp"
 #include "surface-flow/schema/SurfaceFlowLedger.hpp"
 
@@ -24,7 +24,7 @@ struct StratifiedDaytimeStepReport {
     CoupledDaytimeMassInventory inventoryBefore{};
     CoupledDaytimeMassInventory inventoryAfter{};
     CoupledDaytimeBoundaryFluxes stepBoundaryFluxes{};
-    stratifiedContinuum::StratifiedInternalPhaseTransfers stepInternalPhaseTransfers{};
+    CoupledDaytimePhaseTransfers stepInternalPhaseTransfers{};
 
     double infiltratedRainfallFluidMassKilograms = 0.0;
     double infiltratedSurfaceFlowFluidMassKilograms = 0.0;

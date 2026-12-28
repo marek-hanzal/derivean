@@ -18,7 +18,7 @@ void advancePorousSurfaceFlowCoupling(StratifiedMatterVolume& volume, const Stra
                                       CoupledSurfaceFlowTarget* surfaceFlowTarget,
                                       const PorousSurfaceCouplingParameters& parameters, double stepDeltaSeconds,
                                       core::WorkQueue* workQueue, CoupledDaytimeBoundaryFluxes& boundaryFluxesInOut,
-                                      StratifiedInternalPhaseTransfers& internalPhaseTransfersInOut,
+                                      CoupledDaytimePhaseTransfers& internalPhaseTransfersInOut,
                                       PorousSurfaceCouplingDiagnostics& diagnosticsInOut) {
     if (volume.spans.empty() || !(stepDeltaSeconds > 0.0)) {
         return;
@@ -26,7 +26,8 @@ void advancePorousSurfaceFlowCoupling(StratifiedMatterVolume& volume, const Stra
     detail::applyAtmosphericRainfallInfiltration(volume, catalog, surfaceFlowTarget, parameters, stepDeltaSeconds,
                                                  workQueue, boundaryFluxesInOut, diagnosticsInOut);
     detail::applySurfaceFlowInfiltrationAndBankImbibition(volume, catalog, surfaceFlowTarget, parameters,
-                                                          stepDeltaSeconds, workQueue, diagnosticsInOut);
+                                                          stepDeltaSeconds, workQueue, boundaryFluxesInOut,
+                                                          diagnosticsInOut);
     if (!parameters.enablePerchedSpringSeepage) {
         return;
     }
@@ -35,7 +36,7 @@ void advancePorousSurfaceFlowCoupling(StratifiedMatterVolume& volume, const Stra
         static_cast<std::size_t>(volume.columnCountEast) * static_cast<std::size_t>(volume.columnCountNorth);
     const bool hasValidFlow = surfaceFlowTarget != nullptr && surfaceFlowTarget->isValid();
     std::vector<std::vector<detail::SpringDischargePacket>> packetsByColumn(columnCount);
-    std::vector<StratifiedInternalPhaseTransfers> phaseTransfersByColumn(columnCount);
+    std::vector<CoupledDaytimePhaseTransfers> phaseTransfersByColumn(columnCount);
     std::vector<double> precipitatedByColumn(columnCount, 0.0);
     std::vector<double> solidifiedByColumn(columnCount, 0.0);
 
@@ -47,8 +48,10 @@ void advancePorousSurfaceFlowCoupling(StratifiedMatterVolume& volume, const Stra
 
     world::CompensatedSum springFluidSum{};
     world::CompensatedSum externalFluidSum{};
+    std::array<world::CompensatedSum, maximumCarrierFluidRows> externalFluidByRowSums{};
     world::CompensatedSum precipitatedSum{};
     world::CompensatedSum solidifiedSum{};
+    std::array<world::CompensatedSum, maximumCarrierFluidRows> solidifiedByRowSums{};
     std::array<world::CompensatedSum, maximumReactiveSoluteSpeciesCount> externalSoluteSums{};
     std::array<world::CompensatedSum, maximumReactiveSoluteSpeciesCount> precipitatedSoluteSums{};
     std::array<world::CompensatedSum, maximumReactiveSoluteSpeciesCount> solidifiedSoluteSums{};
@@ -56,11 +59,17 @@ void advancePorousSurfaceFlowCoupling(StratifiedMatterVolume& volume, const Stra
     for (std::size_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
         world::accumulate(precipitatedSum, precipitatedByColumn[columnIndex]);
         world::accumulate(solidifiedSum, solidifiedByColumn[columnIndex]);
+        for (std::size_t rowIndex = 0U; rowIndex < maximumCarrierFluidRows; ++rowIndex) {
+            world::accumulate(solidifiedByRowSums[rowIndex],
+                              phaseTransfersByColumn[columnIndex].solidifiedCarrierFluidMassByRowKilograms[rowIndex]);
+        }
         for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-            world::accumulate(precipitatedSoluteSums[speciesIndex],
-                              phaseTransfersByColumn[columnIndex].precipitatedSoluteToSolidMassKilograms[speciesIndex]);
-            world::accumulate(solidifiedSoluteSums[speciesIndex],
-                              phaseTransfersByColumn[columnIndex].solidifiedSoluteMassKilograms[speciesIndex]);
+            world::accumulate(
+                precipitatedSoluteSums[speciesIndex],
+                phaseTransfersByColumn[columnIndex].baseTransfers.precipitatedSoluteToSolidMassKilograms[speciesIndex]);
+            world::accumulate(
+                solidifiedSoluteSums[speciesIndex],
+                phaseTransfersByColumn[columnIndex].baseTransfers.solidifiedSoluteMassKilograms[speciesIndex]);
         }
         for (const auto& packet : packetsByColumn[columnIndex]) {
             world::accumulate(springFluidSum, packet.fluidMassKilograms);
@@ -77,6 +86,8 @@ void advancePorousSurfaceFlowCoupling(StratifiedMatterVolume& volume, const Stra
                 }
             } else {
                 world::accumulate(externalFluidSum, packet.fluidMassKilograms);
+                world::accumulate(externalFluidByRowSums[packet.carrierFluidPropertyRowIndex],
+                                  packet.fluidMassKilograms);
                 for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
                     world::accumulate(externalSoluteSums[speciesIndex], packet.soluteMassKilograms[speciesIndex]);
                 }
@@ -85,16 +96,22 @@ void advancePorousSurfaceFlowCoupling(StratifiedMatterVolume& volume, const Stra
     }
 
     boundaryFluxesInOut.externalSeepageOutflowFluidMassKilograms += world::combined(externalFluidSum);
-    internalPhaseTransfersInOut.solidifiedCarrierFluidMassKilograms += world::combined(solidifiedSum);
+    internalPhaseTransfersInOut.baseTransfers.solidifiedCarrierFluidMassKilograms += world::combined(solidifiedSum);
+    for (std::size_t rowIndex = 0U; rowIndex < maximumCarrierFluidRows; ++rowIndex) {
+        boundaryFluxesInOut.externalSeepageOutflowFluidMassByRowKilograms[rowIndex] +=
+            world::combined(externalFluidByRowSums[rowIndex]);
+        internalPhaseTransfersInOut.solidifiedCarrierFluidMassByRowKilograms[rowIndex] +=
+            world::combined(solidifiedByRowSums[rowIndex]);
+    }
     diagnosticsInOut.springDischargedFluidMassKilograms += world::combined(springFluidSum);
     diagnosticsInOut.springMouthPrecipitatedSolidMassKilograms += world::combined(precipitatedSum);
     diagnosticsInOut.springMouthSolidifiedFluidMassKilograms += world::combined(solidifiedSum);
     for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
         boundaryFluxesInOut.externalSeepageOutflowSoluteMassKilograms[speciesIndex] +=
             world::combined(externalSoluteSums[speciesIndex]);
-        internalPhaseTransfersInOut.precipitatedSoluteToSolidMassKilograms[speciesIndex] +=
+        internalPhaseTransfersInOut.baseTransfers.precipitatedSoluteToSolidMassKilograms[speciesIndex] +=
             world::combined(precipitatedSoluteSums[speciesIndex]);
-        internalPhaseTransfersInOut.solidifiedSoluteMassKilograms[speciesIndex] +=
+        internalPhaseTransfersInOut.baseTransfers.solidifiedSoluteMassKilograms[speciesIndex] +=
             world::combined(solidifiedSoluteSums[speciesIndex]);
     }
 }

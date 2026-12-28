@@ -4,6 +4,7 @@
 #include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
 #include "stratified-daytime-coupling/fn/CoupledSurfaceFlowHelpers.hpp"
+#include "stratified-daytime-coupling/fn/InternalMultiFluidDepositHelpers.hpp"
 #include "stratified-daytime-coupling/fn/InternalPorousSurfaceExchangeHelpers.hpp"
 
 #include <algorithm>
@@ -23,15 +24,17 @@ void applyAtmosphericRainfallInfiltration(StratifiedMatterVolume& volume,
                                           const PorousSurfaceCouplingParameters& parameters, double stepDeltaSeconds,
                                           core::WorkQueue* workQueue, CoupledDaytimeBoundaryFluxes& boundaryFluxesInOut,
                                           PorousSurfaceCouplingDiagnostics& diagnosticsInOut) {
-    if (!parameters.enableRainfallInfiltration || !(parameters.precipitationFluxMetersPerSecond > 0.0)) {
+    if (!parameters.enableRainfallInfiltration || !(parameters.precipitationFluxMetersPerSecond > 0.0) ||
+        parameters.precipitationCarrierFluidRowIndex >= maximumCarrierFluidRows) {
         return;
     }
     const std::size_t columnCount =
         static_cast<std::size_t>(volume.columnCountEast) * static_cast<std::size_t>(volume.columnCountNorth);
     const double cellAreaSquareMeters = volume.columnSpacingMeters * volume.columnSpacingMeters;
     const bool hasValidFlow = surfaceFlowTarget != nullptr && surfaceFlowTarget->isValid();
+    const std::uint32_t rainFluidRowIndex = parameters.precipitationCarrierFluidRowIndex;
 
-    const auto& rainFluidRow = resolveCarrierFluidRow(catalog, parameters.precipitationCarrierFluidRowIndex);
+    const auto& rainFluidRow = resolveCarrierFluidRow(catalog, rainFluidRowIndex);
     const double rainDensity = std::max(rainFluidRow.fluidDensityKilogramsPerCubicMeter, 1.0);
     const double rainVolumePerArea = parameters.precipitationFluxMetersPerSecond * stepDeltaSeconds;
     const double rainMassPerArea = rainVolumePerArea * rainDensity;
@@ -45,6 +48,8 @@ void applyAtmosphericRainfallInfiltration(StratifiedMatterVolume& volume,
     std::vector<double> infiltratedMassByColumn(columnCount, 0.0);
     std::vector<double> runoffFluidMassByColumn(columnCount, 0.0);
     std::vector<std::array<double, maximumReactiveSoluteSpeciesCount>> runoffSoluteMassByColumn(columnCount);
+    std::vector<std::array<double, maximumCarrierFluidRows>> drainedTraceFluidByColumn(columnCount);
+    std::vector<std::array<double, maximumReactiveSoluteSpeciesCount>> drainedTraceSolutesByColumn(columnCount);
 
     stratifiedContinuum::detail::runDeterministicIndexBatch(columnCount, workQueue, [&](std::size_t columnIndex) {
         const std::size_t beginOffset = volume.columnSpanOffsets[columnIndex];
@@ -53,14 +58,12 @@ void applyAtmosphericRainfallInfiltration(StratifiedMatterVolume& volume,
         if (beginOffset < endOffset) {
             StratifiedColumnSpan& topSpan = volume.spans[endOffset - 1U];
             const double capacityPerArea = computeTopInfiltrationCapacityMassPerAreaKilogramsPerSquareMeter(
-                topSpan, 0.0, parameters.precipitationCarrierFluidRowIndex, stepDeltaSeconds, catalog);
+                topSpan, 0.0, rainFluidRowIndex, stepDeltaSeconds, catalog);
             infiltratedPerArea = std::min(rainMassPerArea, capacityPerArea);
             if (infiltratedPerArea > 0.0) {
-                const auto& existingRow =
-                    resolveCarrierFluidRow(catalog, topSpan.poreFluid.carrierFluidPropertyRowIndex);
-                if (isSpanEffectivelyDry(topSpan, existingRow)) {
-                    topSpan.poreFluid.carrierFluidPropertyRowIndex = parameters.precipitationCarrierFluidRowIndex;
-                }
+                drainIncompatibleTraceFluidBeforeInfiltration(topSpan, rainFluidRowIndex, catalog,
+                                                              drainedTraceFluidByColumn[columnIndex],
+                                                              drainedTraceSolutesByColumn[columnIndex]);
                 const double infiltratedFraction = std::clamp(infiltratedPerArea / rainMassPerArea, 0.0, 1.0);
                 topSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter += infiltratedPerArea;
                 for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
@@ -84,14 +87,22 @@ void applyAtmosphericRainfallInfiltration(StratifiedMatterVolume& volume,
     world::CompensatedSum totalRainInflow{};
     world::CompensatedSum totalInfiltrated{};
     world::CompensatedSum totalUncoupledRunoff{};
+    std::array<world::CompensatedSum, maximumCarrierFluidRows> totalDrainedTraceFluidByRow{};
     std::array<world::CompensatedSum, maximumReactiveSoluteSpeciesCount> totalRainSoluteInflow{};
     std::array<world::CompensatedSum, maximumReactiveSoluteSpeciesCount> totalUncoupledRunoffSolute{};
+    std::array<world::CompensatedSum, maximumReactiveSoluteSpeciesCount> totalDrainedTraceSolutes{};
     for (std::size_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
         world::accumulate(totalRainInflow, rainMassPerArea * cellAreaSquareMeters);
         world::accumulate(totalInfiltrated, infiltratedMassByColumn[columnIndex]);
+        for (std::size_t rowIndex = 0U; rowIndex < maximumCarrierFluidRows; ++rowIndex) {
+            world::accumulate(totalDrainedTraceFluidByRow[rowIndex],
+                              drainedTraceFluidByColumn[columnIndex][rowIndex] * cellAreaSquareMeters);
+        }
         for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
             world::accumulate(totalRainSoluteInflow[speciesIndex],
                               rainSolutePerArea[speciesIndex] * cellAreaSquareMeters);
+            world::accumulate(totalDrainedTraceSolutes[speciesIndex],
+                              drainedTraceSolutesByColumn[columnIndex][speciesIndex] * cellAreaSquareMeters);
         }
         if (!(runoffFluidMassByColumn[columnIndex] > 0.0)) {
             continue;
@@ -101,8 +112,7 @@ void applyAtmosphericRainfallInfiltration(StratifiedMatterVolume& volume,
         const auto mappedCell =
             hasValidFlow ? mapStratifiedColumnToSurfaceFlowCellIndex(volume, eastIndex, northIndex, *surfaceFlowTarget)
                          : std::nullopt;
-        if (mappedCell &&
-            parameters.precipitationCarrierFluidRowIndex == surfaceFlowTarget->carrierFluidPropertyRowIndex) {
+        if (mappedCell && rainFluidRowIndex == surfaceFlowTarget->carrierFluidPropertyRowIndex) {
             depositConservedFluidAndSolutesIntoSurfaceFlowCell(
                 *surfaceFlowTarget, *mappedCell, runoffFluidMassByColumn[columnIndex], rainDensity,
                 parameters.precipitationTemperatureKelvin, runoffSoluteMassByColumn[columnIndex]);
@@ -121,14 +131,25 @@ void applyAtmosphericRainfallInfiltration(StratifiedMatterVolume& volume,
         }
     }
 
-    boundaryFluxesInOut.rainfallInflowCarrierFluidMassKilograms += world::combined(totalRainInflow);
-    boundaryFluxesInOut.uncoupledSurfaceRunoffFluidMassKilograms += world::combined(totalUncoupledRunoff);
+    const double rainInflowKilograms = world::combined(totalRainInflow);
+    const double uncoupledRunoffKilograms = world::combined(totalUncoupledRunoff);
+    boundaryFluxesInOut.rainfallInflowCarrierFluidMassKilograms += rainInflowKilograms;
+    boundaryFluxesInOut.rainfallInflowFluidMassByRowKilograms[rainFluidRowIndex] += rainInflowKilograms;
+    boundaryFluxesInOut.uncoupledSurfaceRunoffFluidMassKilograms += uncoupledRunoffKilograms;
+    boundaryFluxesInOut.uncoupledSurfaceRunoffFluidMassByRowKilograms[rainFluidRowIndex] += uncoupledRunoffKilograms;
     diagnosticsInOut.infiltratedRainfallFluidMassKilograms += world::combined(totalInfiltrated);
+    for (std::size_t rowIndex = 0U; rowIndex < maximumCarrierFluidRows; ++rowIndex) {
+        const double drainedRowKilograms = world::combined(totalDrainedTraceFluidByRow[rowIndex]);
+        boundaryFluxesInOut.externalSeepageOutflowFluidMassKilograms += drainedRowKilograms;
+        boundaryFluxesInOut.externalSeepageOutflowFluidMassByRowKilograms[rowIndex] += drainedRowKilograms;
+    }
     for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
         boundaryFluxesInOut.rainfallInflowSoluteMassKilograms[speciesIndex] +=
             world::combined(totalRainSoluteInflow[speciesIndex]);
         boundaryFluxesInOut.uncoupledSurfaceRunoffSoluteMassKilograms[speciesIndex] +=
             world::combined(totalUncoupledRunoffSolute[speciesIndex]);
+        boundaryFluxesInOut.externalSeepageOutflowSoluteMassKilograms[speciesIndex] +=
+            world::combined(totalDrainedTraceSolutes[speciesIndex]);
     }
 }
 

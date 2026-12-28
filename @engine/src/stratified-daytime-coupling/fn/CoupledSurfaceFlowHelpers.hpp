@@ -2,6 +2,7 @@
 
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolume.hpp"
+#include "stratified-daytime-coupling/schema/CoupledDaytimeBoundaryFluxes.hpp"
 #include "stratified-daytime-coupling/schema/CoupledSurfaceFlowTarget.hpp"
 
 #include <array>
@@ -27,6 +28,12 @@ namespace derivean::engine::stratifiedDaytimeCoupling {
 [[nodiscard]] double computeStratifiedColumnTopElevationMeters(
     const stratifiedContinuum::StratifiedMatterVolume& volume, std::size_t columnIndex) noexcept;
 
+// Resolves a column's active unobstructed air-interval floor elevation closest to referenceBedElevationMeters,
+// preserving sub-arch channels beneath natural overhangs and raising beds when arches collapse or debris lands.
+[[nodiscard]] double resolveColumnActiveSurfaceFlowBedElevationMeters(
+    const stratifiedContinuum::StratifiedMatterVolume& volume, std::size_t columnIndex,
+    double referenceBedElevationMeters) noexcept;
+
 [[nodiscard]] double computeSurfaceFlowCellMobileFluidMassKilograms(const CoupledSurfaceFlowTarget& target,
                                                                     std::size_t cellIndex) noexcept;
 
@@ -43,14 +50,17 @@ void withdrawConservedFluidAndSolutesFromSurfaceFlowCell(
         withdrawnSoluteMassKilogramsOut) noexcept;
 
 // Re-synchronizes surface-flow cell bed elevations deterministically from overlapping StratifiedMatterVolume
-// top solid surfaces while leaving mobile fluid depths and total fluid mass strictly invariant.
+// active air-interval floors while leaving mobile fluid depths and total fluid mass strictly invariant.
 void synchronizeSurfaceFlowBedElevations(const stratifiedContinuum::StratifiedMatterVolume& volume,
                                          CoupledSurfaceFlowTarget* surfaceFlowTarget);
 
-// Conservatively advects surface-flow dissolved solutes along exact paired edge volume fluxes
-// emitted by simulation::surfaceFlow::evolveSurfaceFlowWithFluxes (1T == NT bitwise deterministic).
+// Conservatively advects surface-flow dissolved solutes along exact paired edge volume fluxes and open-boundary
+// outflows emitted by simulation::surfaceFlow::evolveSurfaceFlowWithFluxes (1T == NT bitwise deterministic),
+// recording exported boundary solutes in boundaryFluxesInOut.surfaceFlowOpenBoundarySoluteMassKilograms.
 void advectSurfaceFlowSolutesAlongEdges(const CoupledSurfaceFlowTarget& target,
                                         const std::vector<double>& preStepMobileVolumesCubicMeters,
-                                        const std::vector<double>& edgeVolumeFluxesCubicMeters);
+                                        const std::vector<double>& edgeVolumeFluxesCubicMeters,
+                                        const std::vector<double>& boundaryVolumeFluxesCubicMeters,
+                                        CoupledDaytimeBoundaryFluxes& boundaryFluxesInOut);
 
 } // namespace derivean::engine::stratifiedDaytimeCoupling

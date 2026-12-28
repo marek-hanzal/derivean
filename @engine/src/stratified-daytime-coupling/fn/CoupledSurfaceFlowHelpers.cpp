@@ -2,10 +2,12 @@
 
 #include "matter/fn/MaterialTotals.hpp"
 #include "stratified-daytime-coupling/constant/StratifiedDaytimeCouplingConstants.hpp"
+#include "stratified-daytime-coupling/fn/InternalMultiSpanAirIntervalHelpers.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 
 namespace derivean::engine::stratifiedDaytimeCoupling {
 
@@ -68,6 +70,22 @@ double computeStratifiedColumnTopElevationMeters(const stratifiedContinuum::Stra
         return volume.basalElevationMeters;
     }
     return volume.spans[endOffset - 1U].topElevationMeters;
+}
+
+double resolveColumnActiveSurfaceFlowBedElevationMeters(const stratifiedContinuum::StratifiedMatterVolume& volume,
+                                                        std::size_t columnIndex,
+                                                        double referenceBedElevationMeters) noexcept {
+    if (columnIndex + 1U >= volume.columnSpanOffsets.size()) {
+        return volume.basalElevationMeters;
+    }
+    const std::size_t beginOffset = volume.columnSpanOffsets[columnIndex];
+    const std::size_t endOffset = volume.columnSpanOffsets[columnIndex + 1U];
+    const std::span<const stratifiedContinuum::StratifiedColumnSpan> columnSpans(
+        volume.spans.data() + beginOffset,
+        (endOffset >= beginOffset && endOffset <= volume.spans.size()) ? (endOffset - beginOffset) : 0U);
+    return detail::resolveColumnClosestAirInterval(columnSpans, volume.basalElevationMeters,
+                                                   referenceBedElevationMeters)
+        .floorElevationMeters;
 }
 
 double computeSurfaceFlowCellMobileFluidMassKilograms(const CoupledSurfaceFlowTarget& target,
@@ -186,8 +204,9 @@ void synchronizeSurfaceFlowBedElevations(const stratifiedContinuum::StratifiedMa
             const std::size_t columnIndex =
                 static_cast<std::size_t>(northIndex) * static_cast<std::size_t>(volume.columnCountEast) +
                 static_cast<std::size_t>(eastIndex);
-            world::accumulate(elevationSums[*mappedCellIndex],
-                              computeStratifiedColumnTopElevationMeters(volume, columnIndex));
+            const double referenceBedMeters = surfaceFlowTarget->state->cells[*mappedCellIndex].bedElevationMeters;
+            world::accumulate(elevationSums[*mappedCellIndex], resolveColumnActiveSurfaceFlowBedElevationMeters(
+                                                                   volume, columnIndex, referenceBedMeters));
             ++overlapCounts[*mappedCellIndex];
         }
     }

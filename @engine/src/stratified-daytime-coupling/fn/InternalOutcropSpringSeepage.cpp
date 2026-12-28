@@ -5,6 +5,7 @@
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
 #include "stratified-daytime-coupling/constant/StratifiedDaytimeCouplingConstants.hpp"
 #include "stratified-daytime-coupling/fn/CoupledSurfaceFlowHelpers.hpp"
+#include "stratified-daytime-coupling/fn/InternalMultiFluidDepositHelpers.hpp"
 
 #include <algorithm>
 #include <array>
@@ -47,7 +48,7 @@ void evaluateColumnOutcropSpringDischarges(std::size_t columnIndex, StratifiedMa
                                            const CoupledSurfaceFlowTarget* surfaceFlowTarget,
                                            const PorousSurfaceCouplingParameters& parameters, double stepDeltaSeconds,
                                            std::vector<SpringDischargePacket>& packetsOut,
-                                           StratifiedInternalPhaseTransfers& phaseTransfersOut,
+                                           CoupledDaytimePhaseTransfers& phaseTransfersOut,
                                            double& precipitatedKilogramsOut, double& solidifiedKilogramsOut) {
     const std::size_t beginOffset = volume.columnSpanOffsets[columnIndex];
     const std::size_t endOffset = volume.columnSpanOffsets[columnIndex + 1U];
@@ -69,8 +70,9 @@ void evaluateColumnOutcropSpringDischarges(std::size_t columnIndex, StratifiedMa
         if (span.poreFluid.saturationFraction < parameters.springSeepageMinimumSaturationFraction) {
             continue;
         }
+        const std::uint32_t fluidRowIndex = clampCarrierFluidRowIndex(span.poreFluid.carrierFluidPropertyRowIndex);
         const auto& solidRow = resolveSolidMaterialRow(catalog, span.materialPropertyRowIndex);
-        const auto& fluidRow = resolveCarrierFluidRow(catalog, span.poreFluid.carrierFluidPropertyRowIndex);
+        const auto& fluidRow = resolveCarrierFluidRow(catalog, fluidRowIndex);
         const double fluidDensity = std::max(fluidRow.fluidDensityKilogramsPerCubicMeter, 1.0);
         const double thickness =
             std::max(span.topElevationMeters - span.bottomElevationMeters, minimumSpanThicknessMeters);
@@ -126,8 +128,7 @@ void evaluateColumnOutcropSpringDischarges(std::size_t columnIndex, StratifiedMa
                                           (exposedHeight / safeSpacing) * fluidDensity;
             if (seepagePerArea > 0.0) {
                 const bool compatibleFlow =
-                    neighborFlowCell.has_value() &&
-                    (span.poreFluid.carrierFluidPropertyRowIndex == surfaceFlowTarget->carrierFluidPropertyRowIndex);
+                    neighborFlowCell.has_value() && (fluidRowIndex == surfaceFlowTarget->carrierFluidPropertyRowIndex);
                 directionValid[directionIndex] = true;
                 directionToFlow[directionIndex] = compatibleFlow;
                 directionFlowCell[directionIndex] = compatibleFlow ? *neighborFlowCell : 0U;
@@ -174,6 +175,7 @@ void evaluateColumnOutcropSpringDischarges(std::size_t columnIndex, StratifiedMa
             SpringDischargePacket packet{};
             packet.routesToSurfaceFlowCell = directionToFlow[directionIndex];
             packet.targetFlowCellIndex = directionFlowCell[directionIndex];
+            packet.carrierFluidPropertyRowIndex = fluidRowIndex;
             packet.fluidMassKilograms = remainingFluidPerArea * weight * cellAreaSquareMeters;
             packet.fluidDensityKilogramsPerCubicMeter = fluidDensity;
             packet.fluidTemperatureKelvin = span.temperatureKelvin;

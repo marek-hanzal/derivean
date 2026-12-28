@@ -4,18 +4,13 @@
 #include "stratified-continuum/schema/StratifiedContinuumMaterialCatalog.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolume.hpp"
 #include "stratified-daytime-coupling/constant/StratifiedDaytimeCouplingConstants.hpp"
+#include "stratified-daytime-coupling/schema/AerodynamicDeflationDiagnostics.hpp"
 #include "stratified-daytime-coupling/schema/AerodynamicDeflationForcing.hpp"
 #include "stratified-daytime-coupling/schema/CoupledDaytimeBoundaryFluxes.hpp"
 #include "stratified-daytime-coupling/schema/CoupledSurfaceFlowTarget.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 namespace derivean::engine::stratifiedDaytimeCoupling {
-
-struct AerodynamicDeflationDiagnostics {
-    double deflatedSolidMassKilograms = 0.0;
-    double transportedInTileSolidMassKilograms = 0.0;
-    double exportedBoundarySolidMassKilograms = 0.0;
-};
 
 // Fecan, Marticorena & Bergametti (1999, Ann. Geophys. 17(1), 149-157, DOI 10.1007/s00585-999-0149-7, Eq. 14)
 // residual adsorbed moisture threshold w' [%] as a function of clay mass fraction [%].
@@ -38,7 +33,7 @@ struct AerodynamicDeflationDiagnostics {
 
 // Applies aerodynamic wind-shear deflation across subaerial top spans of StratifiedMatterVolume,
 // transporting entrained granular matter conservatively downwind (1T == NT two-phase gather/scatter)
-// and recording exported aeolian mass at open tile boundaries.
+// and recording exported aeolian mass at open tile boundaries without carrier-fluid transmutation.
 void applyAerodynamicSpanDeflation(stratifiedContinuum::StratifiedMatterVolume& volume,
                                    const stratifiedContinuum::StratifiedContinuumMaterialCatalog& catalog,
                                    CoupledSurfaceFlowTarget* surfaceFlowTarget,

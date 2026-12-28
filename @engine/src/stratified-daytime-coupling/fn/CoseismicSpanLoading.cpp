@@ -1,16 +1,15 @@
 #include "stratified-daytime-coupling/fn/CoseismicSpanLoading.hpp"
 
-#include "matter/fn/MaterialTotals.hpp"
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/EvaluatePoreContinuumLaws.hpp"
 #include "stratified-continuum/fn/EvaluateStratifiedStressField.hpp"
 #include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
-#include "stratified-continuum/fn/InternalWeatheringCollapseHelpers.hpp"
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
 #include "stratified-continuum/schema/StratifiedEvolutionParameters.hpp"
 #include "stratified-daytime-coupling/constant/StratifiedDaytimeCouplingConstants.hpp"
 #include "stratified-daytime-coupling/fn/CoupledSurfaceFlowHelpers.hpp"
 #include "stratified-daytime-coupling/fn/InternalCoseismicLoadingHelpers.hpp"
+#include "stratified-daytime-coupling/fn/InternalMultiFluidDepositHelpers.hpp"
 #include "stratified-daytime-coupling/fn/InternalSlopeInstabilityRoutingHelpers.hpp"
 
 #include <algorithm>
@@ -25,36 +24,18 @@ namespace derivean::engine::stratifiedDaytimeCoupling {
 
 using namespace derivean::engine::stratifiedContinuum;
 
-CoseismicLoadingForcing makeCoseismicForcingFromGroundMotion(
-    const seismicMechanics::SeismicGroundMotionSample& groundMotionSample, double coseismicShearStrain,
-    bool exportCollapsedMassToBallisticQueue) noexcept {
-    CoseismicLoadingForcing forcing{};
-    const double horizontalFromVector = std::hypot(groundMotionSample.accelerationChartMetersPerSecondSquared.x,
-                                                   groundMotionSample.accelerationChartMetersPerSecondSquared.z);
-    const double horizontalPeak =
-        std::max(horizontalFromVector, std::max(0.0, groundMotionSample.peakGroundAccelerationMetersPerSecondSquared));
-    const double verticalPeak = std::abs(groundMotionSample.accelerationChartMetersPerSecondSquared.y);
-    const double dynamicShear = std::max(0.0, groundMotionSample.dynamicShearStressPascals);
-    const double shearStrain = std::max(0.0, coseismicShearStrain);
-
-    forcing.enableCoseismicLoading =
-        (horizontalPeak > 0.0 || verticalPeak > 0.0 || dynamicShear > 0.0 || shearStrain > 0.0);
-    forcing.peakGroundAccelerationHorizontalMetersPerSecondSquared = horizontalPeak;
-    forcing.peakGroundAccelerationVerticalMetersPerSecondSquared = verticalPeak;
-    forcing.dynamicShearStressPascals = dynamicShear;
-    forcing.coseismicShearStrain = shearStrain;
-    forcing.exportCollapsedMassToBallisticQueue = exportCollapsedMassToBallisticQueue;
-    return forcing;
-}
-
 void applyCoseismicSpanLoading(StratifiedMatterVolume& volume, const StratifiedContinuumMaterialCatalog& catalog,
                                CoupledSurfaceFlowTarget* surfaceFlowTarget, const CoseismicLoadingForcing& forcing,
                                core::WorkQueue* workQueue, CoupledDaytimeBoundaryFluxes& boundaryFluxesInOut,
                                CoseismicSpanLoadingDiagnostics& diagnosticsInOut) {
     const std::size_t columnCount =
         static_cast<std::size_t>(volume.columnCountEast) * static_cast<std::size_t>(volume.columnCountNorth);
-    const double baseHorizontal = std::max(0.0, forcing.peakGroundAccelerationHorizontalMetersPerSecondSquared);
-    const double baseVertical = std::max(0.0, forcing.peakGroundAccelerationVerticalMetersPerSecondSquared);
+    const double directionalHorizontal = std::hypot(forcing.groundAccelerationEastMetersPerSecondSquared,
+                                                    forcing.groundAccelerationNorthMetersPerSecondSquared);
+    const double baseHorizontal =
+        std::max(std::max(0.0, forcing.peakGroundAccelerationHorizontalMetersPerSecondSquared), directionalHorizontal);
+    const double baseVertical = std::max(std::max(0.0, forcing.peakGroundAccelerationVerticalMetersPerSecondSquared),
+                                         std::abs(forcing.groundAccelerationUpMetersPerSecondSquared));
     const double baseDynamicShearMegapascals = std::max(0.0, forcing.dynamicShearStressPascals) / pascalsPerMegapascal;
     const double baseShearStrain = std::max(0.0, forcing.coseismicShearStrain);
     if (!forcing.enableCoseismicLoading || columnCount == 0U || volume.spans.empty() ||
@@ -71,16 +52,18 @@ void applyCoseismicSpanLoading(StratifiedMatterVolume& volume, const StratifiedC
     const double gravity = std::max(catalog.surfaceGravityMetersPerSecondSquared, 0.05);
     const double cellAreaSquareMeters = volume.columnSpacingMeters * volume.columnSpacingMeters;
     const double damageThreshold = std::max(forcing.damageInitiationAccelerationMetersPerSecondSquared, 0.05);
+    const bool hasSignedHorizontal = directionalHorizontal > 0.0;
+    const bool hasSignedVertical = forcing.groundAccelerationUpMetersPerSecondSquared != 0.0;
 
     std::vector<std::vector<StratifiedColumnSpan>> updatedColumns(columnCount);
     std::vector<std::vector<CollapsedDebrisRecord>> columnDebrisRecords(columnCount);
     std::vector<std::uint64_t> collapsedByColumn(columnCount, 0U);
     std::vector<std::uint64_t> fracturedByColumn(columnCount, 0U);
     std::vector<double> ballisticSolidByColumn(columnCount, 0.0);
-    std::vector<double> ballisticFluidByColumn(columnCount, 0.0);
+    std::vector<std::array<double, maximumCarrierFluidRows>> ballisticFluidByRowByColumn(columnCount);
     std::vector<std::array<double, maximumReactiveSoluteSpeciesCount>> ballisticSolutesByColumn(columnCount);
     std::vector<double> drainedSolidByColumn(columnCount, 0.0);
-    std::vector<double> drainedFluidByColumn(columnCount, 0.0);
+    std::vector<std::array<double, maximumCarrierFluidRows>> drainedFluidByRowByColumn(columnCount);
     std::vector<std::array<double, maximumReactiveSoluteSpeciesCount>> drainedSolutesByColumn(columnCount);
 
     stratifiedContinuum::detail::runDeterministicIndexBatch(columnCount, workQueue, [&](std::size_t columnIndex) {
@@ -91,12 +74,20 @@ void applyCoseismicSpanLoading(StratifiedMatterVolume& volume, const StratifiedC
         const double attenuation = detail::computeCoseismicSpatialAttenuation(volume, eastIndex, northIndex, forcing);
         const double horizontalAcceleration = baseHorizontal * attenuation;
         const double verticalAcceleration = baseVertical * attenuation;
+        const double launchEastAcceleration = hasSignedHorizontal
+                                                  ? (forcing.groundAccelerationEastMetersPerSecondSquared * attenuation)
+                                                  : horizontalAcceleration;
+        const double launchNorthAcceleration =
+            hasSignedHorizontal ? (forcing.groundAccelerationNorthMetersPerSecondSquared * attenuation) : 0.0;
+        const double launchUpAcceleration = hasSignedVertical
+                                                ? (forcing.groundAccelerationUpMetersPerSecondSquared * attenuation)
+                                                : verticalAcceleration;
         const double dynamicShearMegapascals = baseDynamicShearMegapascals * attenuation;
         const double shearStrain = baseShearStrain * attenuation;
 
         auto& updatedColumnSpans = updatedColumns[columnIndex];
         updatedColumnSpans.reserve((endOffset - beginOffset) + 1U);
-        stratifiedContinuum::detail::DetachedTalusDeposit pendingFloorTalus{};
+        detail::MultiFluidDetachedDeposit pendingFloorTalus{};
         bool cascadeCollapseActive = false;
         std::size_t activeAirGapInsertionIndex = 0U;
 
@@ -110,7 +101,7 @@ void applyCoseismicSpanLoading(StratifiedMatterVolume& volume, const StratifiedC
             if (startsDisconnectedBlock) {
                 detail::resetAirGapCollapseStateAndFlushTalus(
                     pendingFloorTalus, updatedColumnSpans, volume.basalElevationMeters, span.bottomElevationMeters,
-                    catalog, drainedSolidByColumn[columnIndex], drainedFluidByColumn[columnIndex],
+                    catalog, drainedSolidByColumn[columnIndex], drainedFluidByRowByColumn[columnIndex],
                     drainedSolutesByColumn[columnIndex], cascadeCollapseActive, activeAirGapInsertionIndex);
             }
 
@@ -152,12 +143,14 @@ void applyCoseismicSpanLoading(StratifiedMatterVolume& volume, const StratifiedC
                 ++collapsedByColumn[columnIndex];
                 if (forcing.emitCollapsedDebrisRecords) {
                     columnDebrisRecords[columnIndex].push_back(detail::buildCollapsedDebrisRecord(
-                        eastIndex, northIndex, span, cellAreaSquareMeters, horizontalAcceleration, verticalAcceleration,
-                        forcing.exportCollapsedMassToBallisticQueue));
+                        eastIndex, northIndex, span, cellAreaSquareMeters, launchEastAcceleration,
+                        launchNorthAcceleration, launchUpAcceleration, forcing.exportCollapsedMassToBallisticQueue));
                 }
                 if (forcing.exportCollapsedMassToBallisticQueue) {
+                    const std::uint32_t fluidRow =
+                        detail::clampCarrierFluidRowIndex(span.poreFluid.carrierFluidPropertyRowIndex);
                     ballisticSolidByColumn[columnIndex] += span.solidMassKilogramsPerSquareMeter * cellAreaSquareMeters;
-                    ballisticFluidByColumn[columnIndex] +=
+                    ballisticFluidByRowByColumn[columnIndex][fluidRow] +=
                         span.poreFluid.carrierFluidMassKilogramsPerSquareMeter * cellAreaSquareMeters;
                     for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount;
                          ++speciesIndex) {
@@ -166,7 +159,7 @@ void applyCoseismicSpanLoading(StratifiedMatterVolume& volume, const StratifiedC
                             cellAreaSquareMeters;
                     }
                 } else {
-                    stratifiedContinuum::detail::accumulateDetachedMatter(
+                    detail::accumulateMultiFluidDetachedMatter(
                         pendingFloorTalus, span, span.solidMassKilogramsPerSquareMeter,
                         span.poreFluid.carrierFluidMassKilogramsPerSquareMeter,
                         span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter);
@@ -181,9 +174,9 @@ void applyCoseismicSpanLoading(StratifiedMatterVolume& volume, const StratifiedC
                 const double ceilingCap = (insertIndex < updatedColumnSpans.size())
                                               ? updatedColumnSpans[insertIndex].bottomElevationMeters
                                               : span.bottomElevationMeters;
-                stratifiedContinuum::detail::depositTalusAtInsertionIndex(
+                detail::depositMultiFluidTalusAtInsertionIndex(
                     pendingFloorTalus, updatedColumnSpans, insertIndex, volume.basalElevationMeters, ceilingCap,
-                    catalog, drainedSolidByColumn[columnIndex], drainedFluidByColumn[columnIndex],
+                    catalog, drainedSolidByColumn[columnIndex], drainedFluidByRowByColumn[columnIndex],
                     drainedSolutesByColumn[columnIndex]);
                 if (!startsDisconnectedBlock) {
                     ++activeAirGapInsertionIndex;
@@ -193,50 +186,21 @@ void applyCoseismicSpanLoading(StratifiedMatterVolume& volume, const StratifiedC
         }
 
         if (pendingFloorTalus.hasAnyMass()) {
-            stratifiedContinuum::detail::depositTalusAtInsertionIndex(
+            detail::depositMultiFluidTalusAtInsertionIndex(
                 pendingFloorTalus, updatedColumnSpans, updatedColumnSpans.size(), volume.basalElevationMeters,
                 std::numeric_limits<double>::infinity(), catalog, drainedSolidByColumn[columnIndex],
-                drainedFluidByColumn[columnIndex], drainedSolutesByColumn[columnIndex]);
+                drainedFluidByRowByColumn[columnIndex], drainedSolutesByColumn[columnIndex]);
         }
-        canonicalizeColumnSpans(updatedColumnSpans, catalog, drainedSolidByColumn[columnIndex],
-                                drainedFluidByColumn[columnIndex], drainedSolutesByColumn[columnIndex]);
+        detail::canonicalizeColumnSpansWithPerRowDrain(updatedColumnSpans, catalog, drainedSolidByColumn[columnIndex],
+                                                       drainedFluidByRowByColumn[columnIndex],
+                                                       drainedSolutesByColumn[columnIndex]);
     });
 
     stratifiedContinuum::detail::packCanonicalColumnSpansIntoVolume(updatedColumns, volume);
-
-    world::CompensatedSum ballisticSolidSum{};
-    world::CompensatedSum ballisticFluidSum{};
-    world::CompensatedSum drainedSolidSum{};
-    world::CompensatedSum drainedFluidSum{};
-    std::array<world::CompensatedSum, maximumReactiveSoluteSpeciesCount> ballisticSoluteSums{};
-    std::array<world::CompensatedSum, maximumReactiveSoluteSpeciesCount> drainedSoluteSums{};
-    for (std::size_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
-        diagnosticsInOut.collapsedSpanCount += collapsedByColumn[columnIndex];
-        diagnosticsInOut.fracturedSpanCount += fracturedByColumn[columnIndex];
-        for (const auto& record : columnDebrisRecords[columnIndex]) {
-            diagnosticsInOut.collapsedDebrisRecords.push_back(record);
-        }
-        world::accumulate(ballisticSolidSum, ballisticSolidByColumn[columnIndex]);
-        world::accumulate(ballisticFluidSum, ballisticFluidByColumn[columnIndex]);
-        world::accumulate(drainedSolidSum, drainedSolidByColumn[columnIndex] * cellAreaSquareMeters);
-        world::accumulate(drainedFluidSum, drainedFluidByColumn[columnIndex] * cellAreaSquareMeters);
-        for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-            world::accumulate(ballisticSoluteSums[speciesIndex], ballisticSolutesByColumn[columnIndex][speciesIndex]);
-            world::accumulate(drainedSoluteSums[speciesIndex],
-                              drainedSolutesByColumn[columnIndex][speciesIndex] * cellAreaSquareMeters);
-        }
-    }
-
-    boundaryFluxesInOut.ballisticExportSolidMassKilograms += world::combined(ballisticSolidSum);
-    boundaryFluxesInOut.ballisticExportCarrierFluidMassKilograms += world::combined(ballisticFluidSum);
-    boundaryFluxesInOut.weatheredExportSolidMassKilograms += world::combined(drainedSolidSum);
-    boundaryFluxesInOut.externalSeepageOutflowFluidMassKilograms += world::combined(drainedFluidSum);
-    for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-        boundaryFluxesInOut.ballisticExportSoluteMassKilograms[speciesIndex] +=
-            world::combined(ballisticSoluteSums[speciesIndex]);
-        boundaryFluxesInOut.externalSeepageOutflowSoluteMassKilograms[speciesIndex] +=
-            world::combined(drainedSoluteSums[speciesIndex]);
-    }
+    detail::reduceCoseismicColumnOutputs(cellAreaSquareMeters, collapsedByColumn, fracturedByColumn,
+                                         columnDebrisRecords, ballisticSolidByColumn, ballisticFluidByRowByColumn,
+                                         ballisticSolutesByColumn, drainedSolidByColumn, drainedFluidByRowByColumn,
+                                         drainedSolutesByColumn, boundaryFluxesInOut, diagnosticsInOut);
     if (forcing.synchronizeCoupledSurfaceFlowBeds && diagnosticsInOut.collapsedSpanCount > 0U) {
         synchronizeSurfaceFlowBedElevations(volume, surfaceFlowTarget);
     }

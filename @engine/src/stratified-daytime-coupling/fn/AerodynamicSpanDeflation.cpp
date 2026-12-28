@@ -3,18 +3,18 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
-#include "stratified-continuum/fn/InternalWeatheringCollapseHelpers.hpp"
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
 #include "stratified-daytime-coupling/fn/CoupledSurfaceFlowHelpers.hpp"
 #include "stratified-daytime-coupling/fn/InternalAerodynamicDeflationHelpers.hpp"
 #include "stratified-daytime-coupling/fn/InternalColumnDepositFinalizer.hpp"
-#include "stratified-daytime-coupling/fn/InternalSlopeInstabilityRoutingHelpers.hpp"
+#include "stratified-daytime-coupling/fn/InternalMultiFluidDepositHelpers.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -27,7 +27,7 @@ namespace {
 struct DeflationSplitFlux {
     bool hasDestination = false;
     std::size_t destinationColumnIndex = 0U;
-    stratifiedContinuum::detail::DetachedTalusDeposit deposit{};
+    detail::MultiFluidDetachedDeposit deposit{};
 };
 
 } // namespace
@@ -112,9 +112,9 @@ void applyAerodynamicSpanDeflation(StratifiedMatterVolume& volume, const Stratif
                 topSpan.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] * removedFraction;
         }
 
-        stratifiedContinuum::detail::DetachedTalusDeposit detached{};
-        stratifiedContinuum::detail::accumulateDetachedMatter(detached, topSpan, deflatedSolidPerArea,
-                                                              removedFluidPerArea, removedSolutesPerArea);
+        detail::MultiFluidDetachedDeposit detached{};
+        detail::accumulateMultiFluidDetachedMatter(detached, topSpan, deflatedSolidPerArea, removedFluidPerArea,
+                                                   removedSolutesPerArea);
         deflatedSolidMassByColumn[columnIndex] = deflatedSolidPerArea * cellAreaSquareMeters;
 
         if (removedFraction >= 1.0 - 1.0e-12) {
@@ -153,18 +153,19 @@ void applyAerodynamicSpanDeflation(StratifiedMatterVolume& volume, const Stratif
                 .destinationColumnIndex = inside ? (static_cast<std::size_t>(targetNorth) * volume.columnCountEast +
                                                     static_cast<std::size_t>(targetEast))
                                                  : 0U,
-                .deposit = detail::scaleDetachedDeposit(detached, weight),
+                .deposit = detail::scaleMultiFluidDetachedDeposit(detached, weight),
             };
         }
     });
 
-    // Phase 2: Deterministic index-ordered gather into downwind columns and export ledger.
-    std::vector<stratifiedContinuum::detail::DetachedTalusDeposit> incomingByColumn(columnCount);
+    // Phase 2: Deterministic index-ordered gather into downwind columns and per-row export ledger.
+    std::vector<std::vector<detail::TargetedColumnDeposit>> incomingByColumn(columnCount);
     std::vector<std::uint8_t> columnTouched(columnCount, 0U);
     world::CompensatedSum deflatedSum{};
     world::CompensatedSum inTileSum{};
     world::CompensatedSum exportedSolidSum{};
     world::CompensatedSum exportedFluidSum{};
+    std::array<world::CompensatedSum, maximumCarrierFluidRows> exportedFluidByRowSums{};
     std::array<world::CompensatedSum, maximumReactiveSoluteSpeciesCount> exportedSoluteSums{};
 
     for (std::size_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
@@ -178,18 +179,26 @@ void applyAerodynamicSpanDeflation(StratifiedMatterVolume& volume, const Stratif
             }
             if (splitFlux.hasDestination) {
                 columnTouched[splitFlux.destinationColumnIndex] = 1U;
-                detail::mergeDetachedDeposits(incomingByColumn[splitFlux.destinationColumnIndex], splitFlux.deposit);
+                detail::appendTargetedColumnDeposit(incomingByColumn[splitFlux.destinationColumnIndex],
+                                                    std::numeric_limits<double>::infinity(), splitFlux.deposit);
                 world::accumulate(inTileSum,
                                   splitFlux.deposit.solidMassPerAreaKilogramsPerSquareMeter * cellAreaSquareMeters);
             } else {
                 world::accumulate(exportedSolidSum,
                                   splitFlux.deposit.solidMassPerAreaKilogramsPerSquareMeter * cellAreaSquareMeters);
-                world::accumulate(exportedFluidSum, splitFlux.deposit.carrierFluidMassPerAreaKilogramsPerSquareMeter *
-                                                        cellAreaSquareMeters);
-                for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-                    world::accumulate(exportedSoluteSums[speciesIndex],
-                                      splitFlux.deposit.soluteMassPerAreaKilogramsPerSquareMeter[speciesIndex] *
-                                          cellAreaSquareMeters);
+                for (std::size_t rowIndex = 0U; rowIndex < maximumCarrierFluidRows; ++rowIndex) {
+                    const double fluidMass =
+                        splitFlux.deposit.fluidMassPerAreaByRowKilogramsPerSquareMeter[rowIndex] * cellAreaSquareMeters;
+                    world::accumulate(exportedFluidByRowSums[rowIndex], fluidMass);
+                    world::accumulate(exportedFluidSum, fluidMass);
+                    for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount;
+                         ++speciesIndex) {
+                        world::accumulate(
+                            exportedSoluteSums[speciesIndex],
+                            splitFlux.deposit
+                                    .soluteMassPerAreaByFluidRowKilogramsPerSquareMeter[rowIndex][speciesIndex] *
+                                cellAreaSquareMeters);
+                    }
                 }
             }
         }
@@ -203,6 +212,10 @@ void applyAerodynamicSpanDeflation(StratifiedMatterVolume& volume, const Stratif
     const double totalExportedSolid = world::combined(exportedSolidSum) + finalized.drainedSolidMassKilograms;
     boundaryFluxesInOut.aeolianExportSolidMassKilograms += totalExportedSolid;
     boundaryFluxesInOut.aeolianExportCarrierFluidMassKilograms += world::combined(exportedFluidSum);
+    for (std::size_t rowIndex = 0U; rowIndex < maximumCarrierFluidRows; ++rowIndex) {
+        boundaryFluxesInOut.aeolianExportFluidMassByRowKilograms[rowIndex] +=
+            world::combined(exportedFluidByRowSums[rowIndex]);
+    }
     for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
         boundaryFluxesInOut.aeolianExportSoluteMassKilograms[speciesIndex] +=
             world::combined(exportedSoluteSums[speciesIndex]);

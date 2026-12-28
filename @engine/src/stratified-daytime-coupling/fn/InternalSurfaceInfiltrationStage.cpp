@@ -4,6 +4,8 @@
 #include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
 #include "stratified-daytime-coupling/fn/CoupledSurfaceFlowHelpers.hpp"
+#include "stratified-daytime-coupling/fn/InternalMultiFluidDepositHelpers.hpp"
+#include "stratified-daytime-coupling/fn/InternalMultiSpanAirIntervalHelpers.hpp"
 #include "stratified-daytime-coupling/fn/InternalPorousSurfaceExchangeHelpers.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
 
@@ -11,6 +13,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace derivean::engine::stratifiedDaytimeCoupling::detail {
@@ -22,8 +25,10 @@ void applySurfaceFlowInfiltrationAndBankImbibition(StratifiedMatterVolume& volum
                                                    CoupledSurfaceFlowTarget* surfaceFlowTarget,
                                                    const PorousSurfaceCouplingParameters& parameters,
                                                    double stepDeltaSeconds, core::WorkQueue* workQueue,
+                                                   CoupledDaytimeBoundaryFluxes& boundaryFluxesInOut,
                                                    PorousSurfaceCouplingDiagnostics& diagnosticsInOut) {
     if (surfaceFlowTarget == nullptr || !surfaceFlowTarget->isValid() ||
+        surfaceFlowTarget->carrierFluidPropertyRowIndex >= maximumCarrierFluidRows ||
         (!parameters.enableSurfaceFlowInfiltration && !parameters.enableLateralBankImbibition)) {
         return;
     }
@@ -32,7 +37,8 @@ void applySurfaceFlowInfiltrationAndBankImbibition(StratifiedMatterVolume& volum
         static_cast<std::size_t>(volume.columnCountEast) * static_cast<std::size_t>(volume.columnCountNorth);
     const std::size_t flowCellCount = surfaceFlowTarget->state->cells.size();
     const double cellAreaSquareMeters = volume.columnSpacingMeters * volume.columnSpacingMeters;
-    const auto& flowFluidRow = resolveCarrierFluidRow(catalog, surfaceFlowTarget->carrierFluidPropertyRowIndex);
+    const std::uint32_t flowFluidRowIndex = surfaceFlowTarget->carrierFluidPropertyRowIndex;
+    const auto& flowFluidRow = resolveCarrierFluidRow(catalog, flowFluidRowIndex);
     const double flowFluidDensity = std::max(flowFluidRow.fluidDensityKilogramsPerCubicMeter, 1.0);
 
     std::vector<ColumnSurfaceInfiltrationRequest> topRequests(columnCount);
@@ -52,17 +58,23 @@ void applySurfaceFlowInfiltrationAndBankImbibition(StratifiedMatterVolume& volum
                     mapStratifiedColumnToSurfaceFlowCellIndex(volume, eastIndex, northIndex, *surfaceFlowTarget)) {
                 const auto& flowCell = surfaceFlowTarget->state->cells[*mappedCell];
                 if (flowCell.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters) {
-                    const std::size_t topSpanIndex = endOffset - 1U;
-                    const double capacityPerArea = computeTopInfiltrationCapacityMassPerAreaKilogramsPerSquareMeter(
-                        volume.spans[topSpanIndex], flowCell.mobileDepthMeters,
-                        surfaceFlowTarget->carrierFluidPropertyRowIndex, stepDeltaSeconds, catalog);
-                    if (capacityPerArea > 0.0) {
-                        topRequests[columnIndex] = ColumnSurfaceInfiltrationRequest{
-                            .hasSurfaceFlowRequest = true,
-                            .sourceFlowCellIndex = *mappedCell,
-                            .targetSpanIndex = topSpanIndex,
-                            .requestedFluidMassKilograms = capacityPerArea * cellAreaSquareMeters,
-                        };
+                    const std::span<const StratifiedColumnSpan> columnSpans(volume.spans.data() + beginOffset,
+                                                                            endOffset - beginOffset);
+                    const auto activeBed = resolveColumnClosestAirInterval(columnSpans, volume.basalElevationMeters,
+                                                                           flowCell.bedElevationMeters);
+                    if (activeBed.hasFloorSpan) {
+                        const std::size_t targetSpanIndex = beginOffset + activeBed.floorSpanLocalIndex;
+                        const double capacityPerArea = computeTopInfiltrationCapacityMassPerAreaKilogramsPerSquareMeter(
+                            volume.spans[targetSpanIndex], flowCell.mobileDepthMeters, flowFluidRowIndex,
+                            stepDeltaSeconds, catalog);
+                        if (capacityPerArea > 0.0) {
+                            topRequests[columnIndex] = ColumnSurfaceInfiltrationRequest{
+                                .hasSurfaceFlowRequest = true,
+                                .sourceFlowCellIndex = *mappedCell,
+                                .targetSpanIndex = targetSpanIndex,
+                                .requestedFluidMassKilograms = capacityPerArea * cellAreaSquareMeters,
+                            };
+                        }
                     }
                 }
             }
@@ -75,7 +87,7 @@ void applySurfaceFlowInfiltrationAndBankImbibition(StratifiedMatterVolume& volum
             const StratifiedColumnSpan& span = volume.spans[spanIndex];
             const auto& existingRow = resolveCarrierFluidRow(catalog, span.poreFluid.carrierFluidPropertyRowIndex);
             if (!isSpanEffectivelyDry(span, existingRow) &&
-                span.poreFluid.carrierFluidPropertyRowIndex != surfaceFlowTarget->carrierFluidPropertyRowIndex) {
+                span.poreFluid.carrierFluidPropertyRowIndex != flowFluidRowIndex) {
                 continue;
             }
             const double topAlreadyRequested = (topRequests[columnIndex].hasSurfaceFlowRequest &&
@@ -164,6 +176,8 @@ void applySurfaceFlowInfiltrationAndBankImbibition(StratifiedMatterVolume& volum
 
     world::CompensatedSum totalSurfaceInfiltrated{};
     world::CompensatedSum totalBankImbibed{};
+    std::array<double, maximumCarrierFluidRows> drainedTraceFluidPerAreaByRow{};
+    std::array<double, maximumReactiveSoluteSpeciesCount> drainedTraceSolutesPerArea{};
     auto applyFlowTransferToSpan = [&](std::size_t sourceFlowCellIndex, std::size_t targetSpanIndex,
                                        double rawRequestedMassKilograms, world::CompensatedSum& tallySum) {
         const double scaledMassKilograms = rawRequestedMassKilograms * flowCellDonorScale[sourceFlowCellIndex];
@@ -179,10 +193,8 @@ void applySurfaceFlowInfiltrationAndBankImbibition(StratifiedMatterVolume& volum
             return;
         }
         StratifiedColumnSpan& span = volume.spans[targetSpanIndex];
-        const auto& existingRow = resolveCarrierFluidRow(catalog, span.poreFluid.carrierFluidPropertyRowIndex);
-        if (isSpanEffectivelyDry(span, existingRow)) {
-            span.poreFluid.carrierFluidPropertyRowIndex = surfaceFlowTarget->carrierFluidPropertyRowIndex;
-        }
+        drainIncompatibleTraceFluidBeforeInfiltration(span, flowFluidRowIndex, catalog, drainedTraceFluidPerAreaByRow,
+                                                      drainedTraceSolutesPerArea);
         span.poreFluid.carrierFluidMassKilogramsPerSquareMeter += withdrawnFluidKilograms / cellAreaSquareMeters;
         for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
             span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] +=
@@ -202,6 +214,15 @@ void applySurfaceFlowInfiltrationAndBankImbibition(StratifiedMatterVolume& volum
             applyFlowTransferToSpan(request.sourceFlowCellIndex, request.targetSpanIndex,
                                     request.requestedFluidMassKilograms, totalBankImbibed);
         }
+    }
+    for (std::size_t rowIndex = 0U; rowIndex < maximumCarrierFluidRows; ++rowIndex) {
+        const double drainedKilograms = drainedTraceFluidPerAreaByRow[rowIndex] * cellAreaSquareMeters;
+        boundaryFluxesInOut.externalSeepageOutflowFluidMassKilograms += drainedKilograms;
+        boundaryFluxesInOut.externalSeepageOutflowFluidMassByRowKilograms[rowIndex] += drainedKilograms;
+    }
+    for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
+        boundaryFluxesInOut.externalSeepageOutflowSoluteMassKilograms[speciesIndex] +=
+            drainedTraceSolutesPerArea[speciesIndex] * cellAreaSquareMeters;
     }
     diagnosticsInOut.infiltratedSurfaceFlowFluidMassKilograms += world::combined(totalSurfaceInfiltrated);
     diagnosticsInOut.lateralBankImbibedFluidMassKilograms += world::combined(totalBankImbibed);

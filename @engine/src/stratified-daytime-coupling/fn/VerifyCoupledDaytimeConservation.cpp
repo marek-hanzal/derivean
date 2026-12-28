@@ -45,6 +45,22 @@ CoupledDaytimeMassInventory computeCoupledDaytimeMassInventory(
     CoupledDaytimeMassInventory inventory{};
     inventory.stratifiedInventory = stratifiedContinuum::computeStratifiedVolumeMassInventory(volume);
 
+    const double cellAreaSquareMeters = volume.columnSpacingMeters * volume.columnSpacingMeters;
+    std::array<world::CompensatedSum, stratifiedContinuum::maximumCarrierFluidRows> stratifiedFluidRowSums{};
+    for (const auto& span : volume.spans) {
+        const std::uint32_t fluidRowIndex = span.poreFluid.carrierFluidPropertyRowIndex;
+        if (fluidRowIndex >= stratifiedContinuum::maximumCarrierFluidRows) {
+            inventory.hasInvalidCarrierFluidRowIndex = true;
+            continue;
+        }
+        world::accumulate(stratifiedFluidRowSums[fluidRowIndex],
+                          span.poreFluid.carrierFluidMassKilogramsPerSquareMeter * cellAreaSquareMeters);
+    }
+    for (std::size_t rowIndex = 0U; rowIndex < stratifiedContinuum::maximumCarrierFluidRows; ++rowIndex) {
+        inventory.stratifiedCarrierFluidMassByRowKilograms[rowIndex] =
+            world::combined(stratifiedFluidRowSums[rowIndex]);
+    }
+
     if (surfaceFlowTarget != nullptr && surfaceFlowTarget->isValid()) {
         world::CompensatedSum mobileFluidSum{};
         world::CompensatedSum accretedSolidSum{};
@@ -68,6 +84,12 @@ CoupledDaytimeMassInventory computeCoupledDaytimeMassInventory(
         }
         inventory.surfaceFlowMobileFluidMassKilograms = world::combined(mobileFluidSum);
         inventory.surfaceFlowAccretedSolidMassKilograms = world::combined(accretedSolidSum);
+        if (surfaceFlowTarget->carrierFluidPropertyRowIndex < stratifiedContinuum::maximumCarrierFluidRows) {
+            inventory.surfaceFlowMobileFluidMassByRowKilograms[surfaceFlowTarget->carrierFluidPropertyRowIndex] =
+                inventory.surfaceFlowMobileFluidMassKilograms;
+        } else {
+            inventory.hasInvalidCarrierFluidRowIndex = true;
+        }
         for (std::size_t speciesIndex = 0U; speciesIndex < stratifiedContinuum::maximumReactiveSoluteSpeciesCount;
              ++speciesIndex) {
             inventory.surfaceFlowSoluteMassKilograms[speciesIndex] = world::combined(surfaceSoluteSums[speciesIndex]);
@@ -78,6 +100,11 @@ CoupledDaytimeMassInventory computeCoupledDaytimeMassInventory(
         inventory.stratifiedInventory.totalSolidMassKilograms + inventory.surfaceFlowAccretedSolidMassKilograms;
     inventory.totalCoupledFluidMassKilograms =
         inventory.stratifiedInventory.totalCarrierFluidMassKilograms + inventory.surfaceFlowMobileFluidMassKilograms;
+    for (std::size_t rowIndex = 0U; rowIndex < stratifiedContinuum::maximumCarrierFluidRows; ++rowIndex) {
+        inventory.totalCoupledFluidMassByRowKilograms[rowIndex] =
+            inventory.stratifiedCarrierFluidMassByRowKilograms[rowIndex] +
+            inventory.surfaceFlowMobileFluidMassByRowKilograms[rowIndex];
+    }
 
     world::CompensatedSum totalSystemSum{};
     world::accumulate(totalSystemSum, inventory.totalCoupledSolidMassKilograms);
@@ -93,81 +120,22 @@ CoupledDaytimeMassInventory computeCoupledDaytimeMassInventory(
     return inventory;
 }
 
-void accumulateCoupledDaytimeBoundaryFluxes(CoupledDaytimeBoundaryFluxes& cumulative,
-                                            const CoupledDaytimeBoundaryFluxes& stepFluxes) noexcept {
-    cumulative.rainfallInflowCarrierFluidMassKilograms += stepFluxes.rainfallInflowCarrierFluidMassKilograms;
-    cumulative.uncoupledSurfaceRunoffFluidMassKilograms += stepFluxes.uncoupledSurfaceRunoffFluidMassKilograms;
-    cumulative.externalSeepageOutflowFluidMassKilograms += stepFluxes.externalSeepageOutflowFluidMassKilograms;
-    cumulative.evaporatedCarrierFluidMassKilograms += stepFluxes.evaporatedCarrierFluidMassKilograms;
-    cumulative.weatheredExportSolidMassKilograms += stepFluxes.weatheredExportSolidMassKilograms;
-    cumulative.weatheredExportCarrierFluidMassKilograms += stepFluxes.weatheredExportCarrierFluidMassKilograms;
-    cumulative.landslideExportSolidMassKilograms += stepFluxes.landslideExportSolidMassKilograms;
-    cumulative.landslideExportCarrierFluidMassKilograms += stepFluxes.landslideExportCarrierFluidMassKilograms;
-    cumulative.aeolianExportSolidMassKilograms += stepFluxes.aeolianExportSolidMassKilograms;
-    cumulative.aeolianExportCarrierFluidMassKilograms += stepFluxes.aeolianExportCarrierFluidMassKilograms;
-    cumulative.impactorEscapeSolidMassKilograms += stepFluxes.impactorEscapeSolidMassKilograms;
-    cumulative.impactorEscapeCarrierFluidMassKilograms += stepFluxes.impactorEscapeCarrierFluidMassKilograms;
-    cumulative.ballisticExportSolidMassKilograms += stepFluxes.ballisticExportSolidMassKilograms;
-    cumulative.ballisticExportCarrierFluidMassKilograms += stepFluxes.ballisticExportCarrierFluidMassKilograms;
-    cumulative.continuumRechargeInflowCarrierFluidMassKilograms +=
-        stepFluxes.continuumRechargeInflowCarrierFluidMassKilograms;
-    cumulative.surfaceFlowOpenBoundaryFluidMassKilograms += stepFluxes.surfaceFlowOpenBoundaryFluidMassKilograms;
-
-    for (std::size_t speciesIndex = 0U; speciesIndex < stratifiedContinuum::maximumReactiveSoluteSpeciesCount;
-         ++speciesIndex) {
-        cumulative.rainfallInflowSoluteMassKilograms[speciesIndex] +=
-            stepFluxes.rainfallInflowSoluteMassKilograms[speciesIndex];
-        cumulative.uncoupledSurfaceRunoffSoluteMassKilograms[speciesIndex] +=
-            stepFluxes.uncoupledSurfaceRunoffSoluteMassKilograms[speciesIndex];
-        cumulative.externalSeepageOutflowSoluteMassKilograms[speciesIndex] +=
-            stepFluxes.externalSeepageOutflowSoluteMassKilograms[speciesIndex];
-        cumulative.weatheredExportSoluteMassKilograms[speciesIndex] +=
-            stepFluxes.weatheredExportSoluteMassKilograms[speciesIndex];
-        cumulative.landslideExportSoluteMassKilograms[speciesIndex] +=
-            stepFluxes.landslideExportSoluteMassKilograms[speciesIndex];
-        cumulative.aeolianExportSoluteMassKilograms[speciesIndex] +=
-            stepFluxes.aeolianExportSoluteMassKilograms[speciesIndex];
-        cumulative.impactorEscapeSoluteMassKilograms[speciesIndex] +=
-            stepFluxes.impactorEscapeSoluteMassKilograms[speciesIndex];
-        cumulative.ballisticExportSoluteMassKilograms[speciesIndex] +=
-            stepFluxes.ballisticExportSoluteMassKilograms[speciesIndex];
-        cumulative.continuumRechargeInflowSoluteMassKilograms[speciesIndex] +=
-            stepFluxes.continuumRechargeInflowSoluteMassKilograms[speciesIndex];
-        cumulative.surfaceFlowOpenBoundarySoluteMassKilograms[speciesIndex] +=
-            stepFluxes.surfaceFlowOpenBoundarySoluteMassKilograms[speciesIndex];
+bool verifyCoupledDaytimeMassConservation(const CoupledDaytimeMassInventory& inventoryBefore,
+                                          const CoupledDaytimeMassInventory& inventoryAfter,
+                                          const CoupledDaytimeBoundaryFluxes& stepBoundaryFluxes,
+                                          const CoupledDaytimePhaseTransfers& internalPhaseTransfers,
+                                          double relativeTolerance, double& maximumRelativeErrorOut,
+                                          double& absoluteTotalResidualKilogramsOut) noexcept {
+    if (inventoryBefore.hasInvalidCarrierFluidRowIndex || inventoryAfter.hasInvalidCarrierFluidRowIndex) {
+        maximumRelativeErrorOut = 1.0;
+        absoluteTotalResidualKilogramsOut = 0.0;
+        return false;
     }
-}
 
-void appendStratifiedContinuumBoundaryFluxes(
-    CoupledDaytimeBoundaryFluxes& coupledFluxesInOut,
-    const stratifiedContinuum::StratifiedVolumeBoundaryFluxes& continuumFluxes) noexcept {
-    coupledFluxesInOut.continuumRechargeInflowCarrierFluidMassKilograms +=
-        continuumFluxes.rechargeInflowCarrierFluidMassKilograms;
-    coupledFluxesInOut.externalSeepageOutflowFluidMassKilograms +=
-        continuumFluxes.seepageOutflowCarrierFluidMassKilograms;
-    coupledFluxesInOut.evaporatedCarrierFluidMassKilograms += continuumFluxes.evaporatedCarrierFluidMassKilograms;
-    coupledFluxesInOut.weatheredExportSolidMassKilograms += continuumFluxes.weatheredExportSolidMassKilograms;
-    coupledFluxesInOut.weatheredExportCarrierFluidMassKilograms +=
-        continuumFluxes.weatheredExportCarrierFluidMassKilograms;
-    for (std::size_t speciesIndex = 0U; speciesIndex < stratifiedContinuum::maximumReactiveSoluteSpeciesCount;
-         ++speciesIndex) {
-        coupledFluxesInOut.continuumRechargeInflowSoluteMassKilograms[speciesIndex] +=
-            continuumFluxes.rechargeInflowSoluteMassKilograms[speciesIndex];
-        coupledFluxesInOut.externalSeepageOutflowSoluteMassKilograms[speciesIndex] +=
-            continuumFluxes.seepageOutflowSoluteMassKilograms[speciesIndex];
-        coupledFluxesInOut.weatheredExportSoluteMassKilograms[speciesIndex] +=
-            continuumFluxes.weatheredExportSoluteMassKilograms[speciesIndex];
-    }
-}
-
-bool verifyCoupledDaytimeMassConservation(
-    const CoupledDaytimeMassInventory& inventoryBefore, const CoupledDaytimeMassInventory& inventoryAfter,
-    const CoupledDaytimeBoundaryFluxes& stepBoundaryFluxes,
-    const stratifiedContinuum::StratifiedInternalPhaseTransfers& internalPhaseTransfers, double relativeTolerance,
-    double& maximumRelativeErrorOut, double& absoluteTotalResidualKilogramsOut) noexcept {
     PoolConservationAccumulator accumulator{
         .relativeTolerance = std::max(relativeTolerance, 0.0),
     };
+    const auto& baseTransfers = internalPhaseTransfers.baseTransfers;
 
     // 1. Combined solid constituent balance.
     world::CompensatedSum expectedSolidDelta{};
@@ -176,19 +144,17 @@ bool verifyCoupledDaytimeMassConservation(
     world::accumulate(expectedSolidDelta, -stepBoundaryFluxes.aeolianExportSolidMassKilograms);
     world::accumulate(expectedSolidDelta, -stepBoundaryFluxes.impactorEscapeSolidMassKilograms);
     world::accumulate(expectedSolidDelta, -stepBoundaryFluxes.ballisticExportSolidMassKilograms);
-    world::accumulate(expectedSolidDelta, internalPhaseTransfers.solidifiedCarrierFluidMassKilograms);
+    world::accumulate(expectedSolidDelta, baseTransfers.solidifiedCarrierFluidMassKilograms);
     for (std::size_t speciesIndex = 0U; speciesIndex < stratifiedContinuum::maximumReactiveSoluteSpeciesCount;
          ++speciesIndex) {
-        world::accumulate(expectedSolidDelta, internalPhaseTransfers.solidifiedSoluteMassKilograms[speciesIndex]);
-        world::accumulate(expectedSolidDelta,
-                          internalPhaseTransfers.precipitatedSoluteToSolidMassKilograms[speciesIndex]);
-        world::accumulate(expectedSolidDelta,
-                          -internalPhaseTransfers.dissolvedSolidToSoluteMassKilograms[speciesIndex]);
+        world::accumulate(expectedSolidDelta, baseTransfers.solidifiedSoluteMassKilograms[speciesIndex]);
+        world::accumulate(expectedSolidDelta, baseTransfers.precipitatedSoluteToSolidMassKilograms[speciesIndex]);
+        world::accumulate(expectedSolidDelta, -baseTransfers.dissolvedSolidToSoluteMassKilograms[speciesIndex]);
     }
     (void)accumulator.evaluate(inventoryBefore.totalCoupledSolidMassKilograms,
                                inventoryAfter.totalCoupledSolidMassKilograms, world::combined(expectedSolidDelta));
 
-    // 2. Combined fluid constituent balance (StratifiedMatterVolume carrier fluid + SurfaceFlowState mobile fluid).
+    // 2. Combined fluid balance and independent per-carrier-fluid-row balances (0..3) blocking fluid transmutation.
     world::CompensatedSum expectedFluidDelta{};
     world::accumulate(expectedFluidDelta, stepBoundaryFluxes.rainfallInflowCarrierFluidMassKilograms);
     world::accumulate(expectedFluidDelta, stepBoundaryFluxes.continuumRechargeInflowCarrierFluidMassKilograms);
@@ -201,9 +167,32 @@ bool verifyCoupledDaytimeMassConservation(
     world::accumulate(expectedFluidDelta, -stepBoundaryFluxes.aeolianExportCarrierFluidMassKilograms);
     world::accumulate(expectedFluidDelta, -stepBoundaryFluxes.impactorEscapeCarrierFluidMassKilograms);
     world::accumulate(expectedFluidDelta, -stepBoundaryFluxes.ballisticExportCarrierFluidMassKilograms);
-    world::accumulate(expectedFluidDelta, -internalPhaseTransfers.solidifiedCarrierFluidMassKilograms);
+    world::accumulate(expectedFluidDelta, -baseTransfers.solidifiedCarrierFluidMassKilograms);
     (void)accumulator.evaluate(inventoryBefore.totalCoupledFluidMassKilograms,
                                inventoryAfter.totalCoupledFluidMassKilograms, world::combined(expectedFluidDelta));
+
+    for (std::size_t rowIndex = 0U; rowIndex < stratifiedContinuum::maximumCarrierFluidRows; ++rowIndex) {
+        world::CompensatedSum expectedRowDelta{};
+        world::accumulate(expectedRowDelta, stepBoundaryFluxes.rainfallInflowFluidMassByRowKilograms[rowIndex]);
+        world::accumulate(expectedRowDelta,
+                          stepBoundaryFluxes.continuumRechargeInflowFluidMassByRowKilograms[rowIndex]);
+        world::accumulate(expectedRowDelta,
+                          stepBoundaryFluxes.surfaceFlowOpenBoundaryFluidMassByRowKilograms[rowIndex]);
+        world::accumulate(expectedRowDelta,
+                          -stepBoundaryFluxes.uncoupledSurfaceRunoffFluidMassByRowKilograms[rowIndex]);
+        world::accumulate(expectedRowDelta,
+                          -stepBoundaryFluxes.externalSeepageOutflowFluidMassByRowKilograms[rowIndex]);
+        world::accumulate(expectedRowDelta, -stepBoundaryFluxes.evaporatedFluidMassByRowKilograms[rowIndex]);
+        world::accumulate(expectedRowDelta, -stepBoundaryFluxes.weatheredExportFluidMassByRowKilograms[rowIndex]);
+        world::accumulate(expectedRowDelta, -stepBoundaryFluxes.landslideExportFluidMassByRowKilograms[rowIndex]);
+        world::accumulate(expectedRowDelta, -stepBoundaryFluxes.aeolianExportFluidMassByRowKilograms[rowIndex]);
+        world::accumulate(expectedRowDelta, -stepBoundaryFluxes.impactorEscapeFluidMassByRowKilograms[rowIndex]);
+        world::accumulate(expectedRowDelta, -stepBoundaryFluxes.ballisticExportFluidMassByRowKilograms[rowIndex]);
+        world::accumulate(expectedRowDelta, -internalPhaseTransfers.solidifiedCarrierFluidMassByRowKilograms[rowIndex]);
+        (void)accumulator.evaluate(inventoryBefore.totalCoupledFluidMassByRowKilograms[rowIndex],
+                                   inventoryAfter.totalCoupledFluidMassByRowKilograms[rowIndex],
+                                   world::combined(expectedRowDelta));
+    }
 
     // 3. Individual dissolved solute species balances + total system sum.
     world::CompensatedSum expectedTotalDelta{};
@@ -227,11 +216,9 @@ bool verifyCoupledDaytimeMassConservation(
         world::accumulate(expectedSpeciesDelta, -stepBoundaryFluxes.aeolianExportSoluteMassKilograms[speciesIndex]);
         world::accumulate(expectedSpeciesDelta, -stepBoundaryFluxes.impactorEscapeSoluteMassKilograms[speciesIndex]);
         world::accumulate(expectedSpeciesDelta, -stepBoundaryFluxes.ballisticExportSoluteMassKilograms[speciesIndex]);
-        world::accumulate(expectedSpeciesDelta, -internalPhaseTransfers.solidifiedSoluteMassKilograms[speciesIndex]);
-        world::accumulate(expectedSpeciesDelta,
-                          internalPhaseTransfers.dissolvedSolidToSoluteMassKilograms[speciesIndex]);
-        world::accumulate(expectedSpeciesDelta,
-                          -internalPhaseTransfers.precipitatedSoluteToSolidMassKilograms[speciesIndex]);
+        world::accumulate(expectedSpeciesDelta, -baseTransfers.solidifiedSoluteMassKilograms[speciesIndex]);
+        world::accumulate(expectedSpeciesDelta, baseTransfers.dissolvedSolidToSoluteMassKilograms[speciesIndex]);
+        world::accumulate(expectedSpeciesDelta, -baseTransfers.precipitatedSoluteToSolidMassKilograms[speciesIndex]);
 
         const double speciesDeltaValue = world::combined(expectedSpeciesDelta);
         (void)accumulator.evaluate(inventoryBefore.totalCoupledSoluteMassKilograms[speciesIndex],

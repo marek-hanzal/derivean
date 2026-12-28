@@ -79,4 +79,17 @@ struct CoupledFlowFixture {
     return fixture;
 }
 
+[[nodiscard]] inline double sumChannelBandDepthMeters(const simulation::surfaceFlow::SurfaceFlowState& state,
+                                                      std::uint32_t eastCount, std::uint32_t eastBegin,
+                                                      std::uint32_t eastEnd, std::uint32_t northBegin,
+                                                      std::uint32_t northEnd) noexcept {
+    double depthSum = 0.0;
+    for (std::uint32_t northIndex = northBegin; northIndex <= northEnd; ++northIndex) {
+        for (std::uint32_t eastIndex = eastBegin; eastIndex <= eastEnd; ++eastIndex) {
+            depthSum += state.cells[static_cast<std::size_t>(northIndex) * eastCount + eastIndex].mobileDepthMeters;
+        }
+    }
+    return depthSum;
+}
+
 } // namespace derivean::engine::test::daytimeCouplingFixture

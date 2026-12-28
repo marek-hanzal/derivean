@@ -37,7 +37,7 @@ inline constexpr double coseismicHorizontalFlexuralAmplificationFactor = 1.5;
 inline constexpr double defaultCoseismicDamageInitiationAccelerationMetersPerSecondSquared = 1.2;
 inline constexpr double defaultCoseismicDamageAccumulationScale = 0.12;
 inline constexpr double minimumCoseismicAttenuationRadiusMeters = 1.0;
-inline constexpr double coseismicBallisticLaunchVelocityScale = 0.5;
+inline constexpr double coseismicBallisticImpulseDurationSeconds = 0.5;
 
 // Aerodynamic deflation constants: Bagnold (1941) / Shao & Lu (2000) fluid threshold + Fecan, Marticorena &
 // Bergametti (1999, DOI 10.1007/s00585-999-0149-7, Eqs. 14-15) capillary moisture cohesion stiffening.

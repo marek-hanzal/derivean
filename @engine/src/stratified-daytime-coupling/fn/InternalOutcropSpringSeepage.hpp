@@ -1,9 +1,9 @@
 #pragma once
 
 #include "stratified-continuum/schema/StratifiedContinuumMaterialCatalog.hpp"
-#include "stratified-continuum/schema/StratifiedInternalPhaseTransfers.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolume.hpp"
 #include "stratified-daytime-coupling/fn/InternalPorousSurfaceExchangeHelpers.hpp"
+#include "stratified-daytime-coupling/schema/CoupledDaytimePhaseTransfers.hpp"
 #include "stratified-daytime-coupling/schema/CoupledSurfaceFlowTarget.hpp"
 #include "stratified-daytime-coupling/schema/PorousSurfaceCouplingParameters.hpp"
 
@@ -17,7 +17,7 @@ void evaluateColumnOutcropSpringDischarges(std::size_t columnIndex, stratifiedCo
                                            const CoupledSurfaceFlowTarget* surfaceFlowTarget,
                                            const PorousSurfaceCouplingParameters& parameters, double stepDeltaSeconds,
                                            std::vector<SpringDischargePacket>& packetsOut,
-                                           stratifiedContinuum::StratifiedInternalPhaseTransfers& phaseTransfersOut,
+                                           CoupledDaytimePhaseTransfers& phaseTransfersOut,
                                            double& precipitatedKilogramsOut, double& solidifiedKilogramsOut);
 
 } // namespace derivean::engine::stratifiedDaytimeCoupling::detail

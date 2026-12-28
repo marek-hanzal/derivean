@@ -210,10 +210,9 @@ bool verifySelectiveDirtyRegionBudgetAndBitwiseDeterminism() {
           singleReport.dirtyRegionMask.dirtyVolumetricBricks == fourReport.dirtyRegionMask.dirtyVolumetricBricks &&
           singleReport.dirtyRegionMask.dirtyCollisionTiles == fourReport.dirtyRegionMask.dirtyCollisionTiles &&
           !rejectedReport.stepAccepted && areVolumesBitwiseEqual(rollbackVolume, singleThreadVolume))) {
-        std::printf("determinism FAIL: oneThread=%d fourThreads=%d volumeEqual=%d flowEqual=%d err1=%.3e err4=%.3e\n",
-                    singleReport.stepAccepted ? 1 : 0, fourReport.stepAccepted ? 1 : 0,
-                    areVolumesBitwiseEqual(singleThreadVolume, fourThreadVolume) ? 1 : 0, flowBitwiseEqual ? 1 : 0,
-                    singleReport.maximumRelativeMassError, fourReport.maximumRelativeMassError);
+        std::printf("determinism FAIL: one=%d four=%d volEq=%d flowEq=%d\n", singleReport.stepAccepted ? 1 : 0,
+                    fourReport.stepAccepted ? 1 : 0,
+                    areVolumesBitwiseEqual(singleThreadVolume, fourThreadVolume) ? 1 : 0, flowBitwiseEqual ? 1 : 0);
         return false;
     }
     std::printf("  stratifiedDaytimeCoupling metrics | 128x128_step=%.3fms dirtyFraction=%.4f bricks=%zu tiles=%zu "
@@ -237,12 +236,15 @@ bool checkStratifiedDaytimeCoupling() {
     const bool coseismicAeolian = checkCoseismicAndAeolianCausalityTests();
     const bool impactorLeaching = checkImpactorExcavationTests();
     const bool budgetDeterminism = checkDirtyRegionBudgetAndDeterminismTests();
-    std::printf(
-        "  stratifiedDaytimeCoupling | porousFlow=%s iversonLandslide=%s coseismicAeolian=%s impactorLeaching=%s "
-        "budgetDeterminism=%s\n",
-        porousFlow ? "PASS" : "FAIL", iversonLandslide ? "PASS" : "FAIL", coseismicAeolian ? "PASS" : "FAIL",
-        impactorLeaching ? "PASS" : "FAIL", budgetDeterminism ? "PASS" : "FAIL");
-    return porousFlow && iversonLandslide && coseismicAeolian && impactorLeaching && budgetDeterminism;
+    const bool reviewContracts =
+        checkMultiFluidAndBoundaryContractTests() && checkMultiSpanArchAndDirectionalSeismicTests();
+    std::printf("  stratifiedDaytimeCoupling | porousFlow=%s iversonLandslide=%s coseismicAeolian=%s "
+                "impactorLeaching=%s budgetDeterminism=%s reviewContracts=%s\n",
+                porousFlow ? "PASS" : "FAIL", iversonLandslide ? "PASS" : "FAIL", coseismicAeolian ? "PASS" : "FAIL",
+                impactorLeaching ? "PASS" : "FAIL", budgetDeterminism ? "PASS" : "FAIL",
+                reviewContracts ? "PASS" : "FAIL");
+    return porousFlow && iversonLandslide && coseismicAeolian && impactorLeaching && budgetDeterminism &&
+           reviewContracts;
 }
 
 } // namespace derivean::engine::test

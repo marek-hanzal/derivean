@@ -1,12 +1,9 @@
 #pragma once
 
-#include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
-#include "stratified-continuum/fn/InternalWeatheringCollapseHelpers.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolume.hpp"
 #include "stratified-daytime-coupling/schema/AerodynamicDeflationForcing.hpp"
 
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <utility>
 
@@ -35,20 +32,6 @@ namespace derivean::engine::stratifiedDaytimeCoupling::detail {
         }
     }
     return {windEast, windNorth};
-}
-
-[[nodiscard]] inline stratifiedContinuum::detail::DetachedTalusDeposit scaleDetachedDeposit(
-    const stratifiedContinuum::detail::DetachedTalusDeposit& source, double weight) noexcept {
-    stratifiedContinuum::detail::DetachedTalusDeposit scaled = source;
-    scaled.solidMassPerAreaKilogramsPerSquareMeter *= weight;
-    scaled.solidVolumeDepthMeters *= weight;
-    scaled.carrierFluidMassPerAreaKilogramsPerSquareMeter *= weight;
-    scaled.weightedTemperatureSum *= weight;
-    for (std::size_t speciesIndex = 0U; speciesIndex < stratifiedContinuum::maximumReactiveSoluteSpeciesCount;
-         ++speciesIndex) {
-        scaled.soluteMassPerAreaKilogramsPerSquareMeter[speciesIndex] *= weight;
-    }
-    return scaled;
 }
 
 } // namespace derivean::engine::stratifiedDaytimeCoupling::detail
