@@ -1,6 +1,6 @@
 #pragma once
 
-#include "stratified-continuum/schema/StratifiedMatterVolumeTile.hpp"
+#include "stratified-continuum/schema/StratifiedTileOverlapSet.hpp"
 #include "surface-relief/fn/InternalSedimentaryStratigraphyProfile.hpp"
 #include "surface-relief/schema/SurfaceMaterialLayerStack.hpp"
 #include "surface-relief/schema/SurfaceOpticalProperties.hpp"
@@ -59,7 +59,7 @@ struct VolumetricTerrainColumnContext {
     float regionalTalusDepthMeters = 0.0f;
     bool usedRegionalLandscapeSolver = false;
     bool hasAuthoritativeMesoscaleStratigraphy = false;
-    std::shared_ptr<const stratifiedContinuum::StratifiedMatterVolumeTile> stratifiedContinuumTile{};
+    stratifiedContinuum::StratifiedTileOverlapSet stratifiedContinuumTiles{};
     std::uint64_t planetSeed = 0U;
 };
 

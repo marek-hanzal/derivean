@@ -7,6 +7,7 @@
 #include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
+#include "surface-explorer/fn/EvaluateVolumetricSurfaceSupport.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/fn/SurfaceSupport.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
@@ -30,7 +31,7 @@ using namespace derivean::engine::surfaceExplorer;
 using namespace derivean::engine::surfaceVolumetricTerrain;
 using namespace derivean::engine::test::volumetricFixtures;
 
-bool verifySubCellBilinearEdgeContinuity() {
+bool verifySubCellEdgeContinuityAndSteepCliffLinearity() {
     const StratifiedContinuumMaterialCatalog catalog = buildDefaultStratifiedContinuumCatalog();
     const std::array<double, maximumReactiveSoluteSpeciesCount> zeroSolutes{};
     const auto makeSpan = [&](double bottom, double top) noexcept {
@@ -51,12 +52,11 @@ bool verifySubCellBilinearEdgeContinuity() {
             }
         }
     }
-    StratifiedMatterVolume volume =
-        buildStratifiedVolumeFromColumnSpans(4U, 4U, 1.0, -2.0, -2.0, 0.0, std::move(columns), catalog);
     const SurfaceExplorer explorer = makeMidLatitudeVolumetricExplorer();
-    const auto tile = buildExplicitStratifiedMatterVolumeTile(
+    const auto edgeTile = buildExplicitStratifiedMatterVolumeTile(
         StratifiedMatterVolumeTileKey{explicitStratifiedTileCubeFaceIndex, 91U, 91U}, explorer.up, explorer.east,
-        -explorer.south, testEarthRadiusMeters, 0.0, catalog, std::move(volume));
+        -explorer.south, testEarthRadiusMeters, 0.0, catalog,
+        buildStratifiedVolumeFromColumnSpans(4U, 4U, 1.0, -2.0, -2.0, 0.0, std::move(columns), catalog));
 
     for (const double elevationMeters : {1.0, 3.0, 5.0, 7.0, 9.0}) {
         const glm::dvec3 leftDirectionUnit =
@@ -66,19 +66,52 @@ bool verifySubCellBilinearEdgeContinuity() {
             glm::normalize(explorer.up + ((-0.5 + 1.0e-7) / testEarthRadiusMeters) * explorer.east +
                            ((-1.05) / testEarthRadiusMeters) * (-explorer.south));
         const double distanceLeft =
-            evaluateStratifiedTileSignedDistanceMeters(*tile, leftDirectionUnit, elevationMeters);
+            evaluateStratifiedTileSignedDistanceMeters(*edgeTile, leftDirectionUnit, elevationMeters);
         const double distanceRight =
-            evaluateStratifiedTileSignedDistanceMeters(*tile, rightDirectionUnit, elevationMeters);
+            evaluateStratifiedTileSignedDistanceMeters(*edgeTile, rightDirectionUnit, elevationMeters);
         if (!(std::abs(distanceLeft - distanceRight) < 1.0e-5)) {
             std::printf("stratifiedContinuum FAIL: C0 discontinuity at edge z=%.1f (%.6f vs %.6f)\n", elevationMeters,
                         distanceLeft, distanceRight);
             return false;
         }
     }
+
+    // [P2]-1: Steep 10 m/cell (84.3 deg) 3-cell single-span cliff must have zero 1.0 m grid stair-stepping.
+    std::vector<std::vector<StratifiedColumnSpan>> cliffColumns(16U);
+    for (std::uint32_t northIndex = 0U; northIndex < 4U; ++northIndex) {
+        for (std::uint32_t eastIndex = 0U; eastIndex < 4U; ++eastIndex) {
+            cliffColumns[northIndex * 4U + eastIndex].push_back(makeSpan(-2.0, static_cast<double>(eastIndex) * 10.0));
+        }
+    }
+    const auto cliffTile = buildExplicitStratifiedMatterVolumeTile(
+        StratifiedMatterVolumeTileKey{explicitStratifiedTileCubeFaceIndex, 94U, 94U}, explorer.up, explorer.east,
+        -explorer.south, testEarthRadiusMeters, 0.0, catalog,
+        buildStratifiedVolumeFromColumnSpans(4U, 4U, 1.0, -2.0, -2.0, -2.0, std::move(cliffColumns), catalog));
+    for (const double elevationMeters : {2.0, 5.0, 8.0, 12.0, 15.0, 18.0, 25.0}) {
+        double lowEast = -1.5;
+        double highEast = 1.5;
+        for (int iteration = 0; iteration < 48; ++iteration) {
+            const double middleEast = 0.5 * (lowEast + highEast);
+            const glm::dvec3 probeDirection =
+                glm::normalize(explorer.up + (middleEast / testEarthRadiusMeters) * explorer.east);
+            if (evaluateStratifiedTileSignedDistanceMeters(*cliffTile, probeDirection, elevationMeters) > 0.0) {
+                lowEast = middleEast;
+            } else {
+                highEast = middleEast;
+            }
+        }
+        const double observedZeroEast = 0.5 * (lowEast + highEast);
+        const double expectedZeroEast = -1.5 + elevationMeters / 10.0;
+        if (!(std::abs(observedZeroEast - expectedZeroEast) < 1.0e-5)) {
+            std::printf("stratifiedContinuum FAIL: steep cliff stair-stepping z=%.1f x=%.6f expected=%.6f\n",
+                        elevationMeters, observedZeroEast, expectedZeroEast);
+            return false;
+        }
+    }
     return true;
 }
 
-bool verifyMultiTierPillarFlyStopAndGroundedArchReconcile() {
+bool verifyMultiTierPillarFlyStopAndCavityReconcileContracts() {
     SurfaceExplorer baseExplorer = makeMidLatitudeVolumetricExplorer();
     static_cast<void>(alignTerrainChart(baseExplorer, testEarthRadiusMeters));
     const auto flatPlanetary = buildSyntheticVolumetricPlanet(
@@ -90,33 +123,38 @@ bool verifyMultiTierPillarFlyStopAndGroundedArchReconcile() {
                                         aqueousCarrierFluidRowIndex, 0.05, zeroSolutes, catalog);
     };
     constexpr std::uint32_t side = 24U;
-    std::vector<std::vector<StratifiedColumnSpan>> columns(side * side);
-    for (std::uint32_t northIndex = 0U; northIndex < side; ++northIndex) {
-        for (std::uint32_t eastIndex = 0U; eastIndex < side; ++eastIndex) {
-            auto& column = columns[northIndex * side + eastIndex];
-            const bool insideArchBand = (northIndex >= 9U && northIndex <= 14U);
-            const bool isMultiTierPillar = insideArchBand && (eastIndex >= 2U && eastIndex <= 5U);
-            const bool isArchSpan = insideArchBand && (eastIndex >= 6U && eastIndex <= 17U);
-            if (isMultiTierPillar) {
-                column.push_back(makeSpan(110.0, 122.0));
-                column.push_back(makeSpan(124.0, 126.0));
-            } else {
-                column.push_back(makeSpan(110.0, 114.0));
-                if (isArchSpan) {
-                    column.push_back(makeSpan(121.0, 125.0));
+    const auto buildArchRelief = [&](double deckTopMeters, bool includeThinShelf) {
+        std::vector<std::vector<StratifiedColumnSpan>> columns(side * side);
+        for (std::uint32_t northIndex = 0U; northIndex < side; ++northIndex) {
+            for (std::uint32_t eastIndex = 0U; eastIndex < side; ++eastIndex) {
+                auto& column = columns[northIndex * side + eastIndex];
+                const bool insideArchBand = (northIndex >= 9U && northIndex <= 14U);
+                const bool isMultiTierPillar = insideArchBand && (eastIndex >= 2U && eastIndex <= 5U);
+                const bool isArchSpan = insideArchBand && (eastIndex >= 6U && eastIndex <= 17U);
+                if (isMultiTierPillar) {
+                    column.push_back(makeSpan(110.0, 122.0));
+                    column.push_back(makeSpan(124.0, 126.0));
+                } else {
+                    column.push_back(makeSpan(110.0, 114.0));
+                    if (includeThinShelf && isArchSpan) {
+                        column.push_back(makeSpan(114.40, 115.20));
+                    }
+                    if (isArchSpan) {
+                        column.push_back(makeSpan(121.0, deckTopMeters));
+                    }
                 }
             }
         }
-    }
-    StratifiedMatterVolume volume =
-        buildStratifiedVolumeFromColumnSpans(side, side, 1.0, -12.0, -12.0, 110.0, std::move(columns), catalog);
-    auto cache = std::make_shared<StratifiedMatterVolumeTileCache>();
-    cache->registerMutableTile(buildExplicitStratifiedMatterVolumeTile(
-        StratifiedMatterVolumeTileKey{explicitStratifiedTileCubeFaceIndex, 92U, 92U}, baseExplorer.up,
-        baseExplorer.east, -baseExplorer.south, testEarthRadiusMeters, 2.0, catalog, std::move(volume)));
-    const SurfaceRelief relief{.planetaryCells = flatPlanetary, .stratifiedContinuumCache = cache, .revision = 1U};
+        auto cache = std::make_shared<StratifiedMatterVolumeTileCache>();
+        cache->registerMutableTile(buildExplicitStratifiedMatterVolumeTile(
+            StratifiedMatterVolumeTileKey{explicitStratifiedTileCubeFaceIndex, 92U, 92U}, baseExplorer.up,
+            baseExplorer.east, -baseExplorer.south, testEarthRadiusMeters, 2.0, catalog,
+            buildStratifiedVolumeFromColumnSpans(side, side, 1.0, -12.0, -12.0, 110.0, std::move(columns), catalog)));
+        return SurfaceRelief{.planetaryCells = flatPlanetary, .stratifiedContinuumCache = cache, .revision = 1U};
+    };
 
-    // [P2]-2: Flying sideways at 116.5 m into multi-tier abutment pillar ([110,122] + [124,126]) must stop laterally.
+    const SurfaceRelief relief = buildArchRelief(125.0, false);
+    // [P2]-2 (multi-tier pillar): FLY sideways at 116.5 m into ([110,122] + [124,126]) must stop laterally.
     SurfacePlayerCollision collision{};
     SurfaceExplorer flyer = baseExplorer;
     flyer.flying = true;
@@ -140,17 +178,39 @@ bool verifyMultiTierPillarFlyStopAndGroundedArchReconcile() {
     }
 
     // [P3]-2: Grounded walker resting at exact floor contact (114.0 m) stays under arch across reconcileSurfaceSupport.
-    SurfaceExplorer walker = baseExplorer;
-    walker.flying = false;
-    walker.grounded = true;
-    walker.insideSurfaceGap = true;
-    walker.chartMeters = {0.0, 0.0};
-    walker.altitudeMeters = 114.0 - 125.0;
-    reconcileSurfaceSupport(walker, testEarthRadiusMeters, relief, relief);
-    const double resolvedFeetMeters = 125.0 + walker.altitudeMeters;
-    if (!walker.insideSurfaceGap || resolvedFeetMeters > 114.1) {
+    SurfaceExplorer underWalker = baseExplorer;
+    underWalker.flying = false;
+    underWalker.grounded = true;
+    underWalker.insideSurfaceGap = true;
+    underWalker.chartMeters = {0.0, 0.0};
+    underWalker.altitudeMeters = 114.0 - 125.0;
+    reconcileSurfaceSupport(underWalker, testEarthRadiusMeters, relief, relief);
+    if (!underWalker.insideSurfaceGap || (125.0 + underWalker.altitudeMeters) > 114.1) {
         std::printf("stratifiedContinuum FAIL: grounded under-arch walker snapped to %.2f m on reconcile\n",
-                    resolvedFeetMeters);
+                    125.0 + underWalker.altitudeMeters);
+        return false;
+    }
+
+    // [P2]-2 (top surface +0.05 m uplift): grounded top-deck walker lifts to 125.05 m with insideSurfaceGap == false.
+    const SurfaceRelief upliftedRelief = buildArchRelief(125.05, false);
+    SurfaceExplorer topDeckWalker = baseExplorer;
+    topDeckWalker.flying = false;
+    topDeckWalker.grounded = true;
+    topDeckWalker.insideSurfaceGap = false;
+    topDeckWalker.chartMeters = {0.0, 0.0};
+    topDeckWalker.altitudeMeters = 0.0;
+    reconcileSurfaceSupport(topDeckWalker, testEarthRadiusMeters, relief, upliftedRelief);
+    if (topDeckWalker.insideSurfaceGap || std::abs((125.05 + topDeckWalker.altitudeMeters) - 125.05) > 0.02) {
+        std::printf("stratifiedContinuum FAIL: top-deck +0.05m uplift falsely set gap=%d feet=%.3f\n",
+                    static_cast<int>(topDeckWalker.insideSurfaceGap), 125.05 + topDeckWalker.altitudeMeters);
+        return false;
+    }
+
+    // [P2]-2 (thin 0.80 m mid-body shelf): [114.40, 115.20] above 114.00 m floor must reject open cavity.
+    const SurfaceRelief shelfRelief = buildArchRelief(125.0, true);
+    if (surfaceExplorer::detail::hasOpenVolumetricCavityAtFeet(baseExplorer, shelfRelief, testEarthRadiusMeters,
+                                                               {0.0, 0.0}, 114.0, 125.0)) {
+        std::printf("stratifiedContinuum FAIL: 0.80 m mid-body rock shelf falsely reported open cavity\n");
         return false;
     }
     return true;
@@ -159,7 +219,8 @@ bool verifyMultiTierPillarFlyStopAndGroundedArchReconcile() {
 } // namespace
 
 bool checkStratifiedContinuumContinuityAndClearance() {
-    return verifySubCellBilinearEdgeContinuity() && verifyMultiTierPillarFlyStopAndGroundedArchReconcile();
+    return verifySubCellEdgeContinuityAndSteepCliffLinearity() &&
+           verifyMultiTierPillarFlyStopAndCavityReconcileContracts();
 }
 
 } // namespace derivean::engine::test

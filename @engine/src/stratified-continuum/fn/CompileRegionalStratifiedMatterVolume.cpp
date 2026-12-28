@@ -50,7 +50,9 @@ std::shared_ptr<StratifiedMatterVolumeTile> compileRegionalStratifiedMatterVolum
     const std::uint32_t countNorth = std::clamp(parameters.columnCountNorth, 8U, 256U);
     const double spacingMeters = std::clamp(parameters.columnSpacingMeters, 0.25, 2.0);
     const double tileEdgeMeters = static_cast<double>(std::max(countEast, countNorth)) * spacingMeters;
-    const std::uint32_t tilesPerFace = computeStratifiedTilesPerCubeFace(planetRadiusMeters, tileEdgeMeters);
+    const double tilePitchMeters =
+        computeStratifiedTileNominalPitchMeters(tileEdgeMeters, parameters.edgeBlendMarginMeters);
+    const std::uint32_t tilesPerFace = computeStratifiedTilesPerCubeFace(planetRadiusMeters, tilePitchMeters);
     const StratifiedTileTangentFrame frame = buildStratifiedTileTangentFrame(tileKey, tilesPerFace);
     const double halfEastMeters = 0.5 * static_cast<double>(countEast) * spacingMeters;
     const double halfNorthMeters = 0.5 * static_cast<double>(countNorth) * spacingMeters;

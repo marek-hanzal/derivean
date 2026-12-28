@@ -4,9 +4,12 @@
 #include "stratified-continuum/fn/CompileRegionalStratifiedMatterVolume.hpp"
 #include "stratified-continuum/fn/EvaluateStratifiedMatterVolumeTile.hpp"
 #include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
+#include "surface-relief/fn/SphericalTangentFrame.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <glm/geometric.hpp>
 
@@ -30,22 +33,59 @@ bool ensureNearFieldStratifiedMatterVolumeTiles(const surfaceExplorer::SurfaceRe
     }
     const glm::dvec3 unitDirection = observerDirectionUnit / directionLength;
 
+    auto& tileCache = *relief->stratifiedContinuumCache;
+    // Only short-circuit for explicitly registered synthetic/live-injected tiles, never for adjacent regional tiles
+    // whose decaying outer aprons still cover observerDirectionUnit.
+    if (tileCache.hasExplicitResidentTileCoveringDirection(unitDirection)) {
+        return false;
+    }
+
     StratifiedTileCompilationParameters parameters{};
     parameters.requireActiveOutcropFeature = true;
     parameters.workQueue = workQueue;
     const double tileEdgeMeters =
         static_cast<double>(std::max(parameters.columnCountEast, parameters.columnCountNorth)) *
         std::clamp(parameters.columnSpacingMeters, 0.25, 2.0);
-    const StratifiedMatterVolumeTileKey tileKey =
-        locateStratifiedContinuumTileKey(unitDirection, planetRadiusMeters, tileEdgeMeters);
+    const double tilePitchMeters =
+        computeStratifiedTileNominalPitchMeters(tileEdgeMeters, parameters.edgeBlendMarginMeters);
 
-    auto& tileCache = *relief->stratifiedContinuumCache;
-    if (tileCache.containsTileKey(tileKey) || tileCache.findResidentTileCoveringDirection(unitDirection) != nullptr) {
-        return false;
-    }
+    glm::dvec3 sphereEast{1.0, 0.0, 0.0};
+    glm::dvec3 sphereNorth{0.0, 0.0, 1.0};
+    surfaceExplorer::detail::computeSphericalEastNorthAxes(unitDirection, sphereEast, sphereNorth);
+    constexpr double nearFieldPrefetchRadiusMeters = 36.0;
+    const std::array<glm::dvec2, 5U> probeOffsetsMeters{{
+        {0.0, 0.0},
+        {nearFieldPrefetchRadiusMeters, nearFieldPrefetchRadiusMeters},
+        {-nearFieldPrefetchRadiusMeters, nearFieldPrefetchRadiusMeters},
+        {nearFieldPrefetchRadiusMeters, -nearFieldPrefetchRadiusMeters},
+        {-nearFieldPrefetchRadiusMeters, -nearFieldPrefetchRadiusMeters},
+    }};
 
+    std::array<StratifiedMatterVolumeTileKey, 5U> seenKeys{};
+    std::size_t seenKeyCount = 0U;
     const std::uint64_t revisionBefore = tileCache.mutationRevision();
-    static_cast<void>(tileCache.acquireOrCompileTile(planetary, unitDirection, planetRadiusMeters, parameters));
+    for (const glm::dvec2& offsetMeters : probeOffsetsMeters) {
+        const glm::dvec3 probeDirection =
+            glm::normalize(unitDirection + (offsetMeters.x / planetRadiusMeters) * sphereEast +
+                           (offsetMeters.y / planetRadiusMeters) * sphereNorth);
+        const StratifiedMatterVolumeTileKey key =
+            locateStratifiedContinuumTileKey(probeDirection, planetRadiusMeters, tilePitchMeters);
+        bool alreadyVisited = false;
+        for (std::size_t index = 0U; index < seenKeyCount; ++index) {
+            if (seenKeys[index] == key) {
+                alreadyVisited = true;
+                break;
+            }
+        }
+        if (alreadyVisited) {
+            continue;
+        }
+        seenKeys[seenKeyCount++] = key;
+        if (tileCache.containsTileKey(key)) {
+            continue;
+        }
+        static_cast<void>(tileCache.acquireOrCompileTile(planetary, probeDirection, planetRadiusMeters, parameters));
+    }
     return tileCache.mutationRevision() != revisionBefore;
 }
 

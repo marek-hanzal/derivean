@@ -83,8 +83,9 @@ struct EvaluatedStrataResponse {
     layers.effectiveSoilThicknessMeters = prepared.effectiveSoilThicknessMeters;
     layers.depthBelowSoilTopMeters = std::max(0.0, prepared.solidBedElevationMeters - elevationMeters);
     if (prepared.sculptingWeight <= 1.0e-6) {
-        layers.signedDistanceMeters = blendSignedDistanceWithStratifiedTile(
-            prepared.stratifiedContinuumTile, prepared.surfaceDirectionUnit, elevationMeters, elevationOffsetMeters);
+        layers.signedDistanceMeters = blendSignedDistanceWithStratifiedTiles(
+            prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount, prepared.surfaceDirectionUnit,
+            elevationMeters, elevationOffsetMeters);
         layers.rockUpwardNormalEstimate = prepared.cosineSlope;
         return layers;
     }
@@ -188,8 +189,9 @@ struct EvaluatedStrataResponse {
         layers.rockUpwardNormalEstimate = prepared.cosineSlope;
     }
 
-    layers.signedDistanceMeters = blendSignedDistanceWithStratifiedTile(
-        prepared.stratifiedContinuumTile, prepared.surfaceDirectionUnit, elevationMeters, signedDistance);
+    layers.signedDistanceMeters =
+        blendSignedDistanceWithStratifiedTiles(prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount,
+                                               prepared.surfaceDirectionUnit, elevationMeters, signedDistance);
     return layers;
 }
 

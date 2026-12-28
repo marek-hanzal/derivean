@@ -132,8 +132,8 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
             liveRelief, exactDirectionUnit, columnGrid.voxelSpacingMeters, includeDepositedVoxels, interpolated,
             &interpolated.dryBedAlbedoRgb, applyLiveWaterFlowOverlay, true);
         if (!overlappingStratifiedTiles.empty()) {
-            interpolated.stratifiedContinuumTile =
-                detail::resolveBestStratifiedTileForDirection(overlappingStratifiedTiles, exactDirectionUnit);
+            interpolated.stratifiedContinuumTiles =
+                detail::resolveCoveringStratifiedTilesForDirection(overlappingStratifiedTiles, exactDirectionUnit);
         }
         return interpolated;
     };
@@ -213,9 +213,9 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
             std::min(columnGrid.minimumEnvelopeElevationMeters, bedMeters - extents.undercutMeters);
         columnGrid.maximumEnvelopeElevationMeters =
             std::max(columnGrid.maximumEnvelopeElevationMeters, bedMeters + extents.overhangAndCryosphereMeters);
-        detail::expandEnvelopeForStratifiedTile(corner.stratifiedContinuumTile.get(),
-                                                columnGrid.minimumEnvelopeElevationMeters,
-                                                columnGrid.maximumEnvelopeElevationMeters);
+        detail::expandEnvelopeForStratifiedTiles(corner.stratifiedContinuumTiles,
+                                                 columnGrid.minimumEnvelopeElevationMeters,
+                                                 columnGrid.maximumEnvelopeElevationMeters);
     }
     return columnGrid;
 }

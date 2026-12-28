@@ -3,6 +3,7 @@
 #include "stratified-continuum/fn/CompileRegionalStratifiedMatterVolume.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolumeTile.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolumeTileKey.hpp"
+#include "stratified-continuum/schema/StratifiedTileOverlapSet.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -42,6 +43,10 @@ class StratifiedMatterVolumeTileCache final {
 
     [[nodiscard]] std::shared_ptr<const StratifiedMatterVolumeTile> findResidentTileCoveringDirection(
         const glm::dvec3& unitDirection) const;
+
+    [[nodiscard]] StratifiedTileOverlapSet collectResidentTilesCoveringDirection(const glm::dvec3& unitDirection) const;
+
+    [[nodiscard]] bool hasExplicitResidentTileCoveringDirection(const glm::dvec3& unitDirection) const;
 
     [[nodiscard]] std::vector<std::shared_ptr<const StratifiedMatterVolumeTile>>
     collectResidentTilesOverlappingChartBounds(const glm::dvec3& chartEast, const glm::dvec3& chartUp,

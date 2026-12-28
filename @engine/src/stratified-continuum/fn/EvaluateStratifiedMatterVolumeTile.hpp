@@ -16,12 +16,15 @@ struct StratifiedTileTangentFrame {
     glm::dvec3 northAxisUnit{0.0, 0.0, 1.0};
 };
 
+[[nodiscard]] double computeStratifiedTileNominalPitchMeters(double tileEdgeMeters,
+                                                             double edgeBlendMarginMeters) noexcept;
+
 [[nodiscard]] std::uint32_t computeStratifiedTilesPerCubeFace(double planetRadiusMeters,
-                                                              double tileEdgeMeters) noexcept;
+                                                              double tilePitchMeters) noexcept;
 
 [[nodiscard]] StratifiedMatterVolumeTileKey locateStratifiedContinuumTileKey(const glm::dvec3& unitDirection,
                                                                              double planetRadiusMeters,
-                                                                             double tileEdgeMeters) noexcept;
+                                                                             double tilePitchMeters) noexcept;
 
 [[nodiscard]] StratifiedTileTangentFrame buildStratifiedTileTangentFrame(const StratifiedMatterVolumeTileKey& tileKey,
                                                                          std::uint32_t tilesPerCubeFace) noexcept;

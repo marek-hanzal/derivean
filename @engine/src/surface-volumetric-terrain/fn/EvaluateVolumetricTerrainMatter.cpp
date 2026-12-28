@@ -45,10 +45,11 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
     sample.secondaryMatterClass = bedrockClass;
     sample.mineralogyAlbedoRgb = bedrockAlbedo;
 
-    if (prepared.stratifiedContinuumTile != nullptr && !column.overriddenByLiveSurfaceEdit &&
+    if (prepared.stratifiedContinuumTileCount > 0U && !column.overriddenByLiveSurfaceEdit &&
         !column.hasAuthoritativeMoltenSurface && (!column.hasWater || column.consolidatedSeaIce)) {
-        detail::applyStratifiedTileMaterialAttribution(prepared.stratifiedContinuumTile, prepared.surfaceDirectionUnit,
-                                                       pointChartMeters.y, sample);
+        detail::applyStratifiedTileMaterialAttribution(prepared.stratifiedContinuumTiles,
+                                                       prepared.stratifiedContinuumTileCount,
+                                                       prepared.surfaceDirectionUnit, pointChartMeters.y, sample);
         return sample;
     }
 

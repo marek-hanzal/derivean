@@ -1,5 +1,6 @@
 #include "surface-explorer/fn/SurfaceSupport.hpp"
 
+#include "stratified-continuum/fn/EnsureNearFieldStratifiedTiles.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/EvaluateVolumetricSurfaceSupport.hpp"
@@ -54,6 +55,8 @@ void settleSurfaceLanding(SurfaceExplorer& explorer, double radiusMeters, const 
     if (hasPlanetarySurfaceRelief(&relief)) {
         alignTerrainChart(explorer, radiusMeters);
     }
+    static_cast<void>(stratifiedContinuum::ensureNearFieldStratifiedMatterVolumeTiles(
+        &relief, surfaceGroundDirection(explorer, radiusMeters), radiusMeters, nullptr));
     const double supportElevationMeters = sampleAuthoritativeSupportElevationMeters(explorer, radiusMeters, relief);
     const auto volumetricFootprintMaximum =
         detail::evaluateVolumetricFootprintMaximumElevationMeters(explorer, relief, radiusMeters, explorer.chartMeters);
@@ -81,13 +84,16 @@ void reconcileSurfaceSupport(SurfaceExplorer& explorer, double radiusMeters, con
     if (chartChanged) {
         rotateSurfaceExplorerHorizontalVelocity(previousExplorer, explorer);
     }
+    static_cast<void>(stratifiedContinuum::ensureNearFieldStratifiedMatterVolumeTiles(
+        &next, surfaceGroundDirection(explorer, radiusMeters), radiusMeters, nullptr));
     const double afterElevationMeters = sampleAuthoritativeSupportElevationMeters(explorer, radiusMeters, next);
     const double feetMeters = hasActiveAbsoluteFlightElevation(explorer)
                                   ? explorer.absoluteFlightElevationMeters
                                   : (beforeElevationMeters + explorer.altitudeMeters);
     if (surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(&next) &&
         (explorer.insideSurfaceGap || feetMeters < afterElevationMeters - surfacePlayerContactToleranceMeters) &&
-        detail::hasOpenVolumetricCavityAtFeet(explorer, next, radiusMeters, explorer.chartMeters, feetMeters)) {
+        detail::hasOpenVolumetricCavityAtFeet(explorer, next, radiusMeters, explorer.chartMeters, feetMeters,
+                                              afterElevationMeters)) {
         explorer.altitudeMeters = feetMeters - afterElevationMeters;
         explorer.insideSurfaceGap = explorer.altitudeMeters < -surfacePlayerContactToleranceMeters;
         if (explorer.flying) {
@@ -162,7 +168,7 @@ void applySurfaceContact(SurfaceExplorer& explorer, double radiusMeters, const S
     if (usedVolumetricSupport && relief != nullptr &&
         feetElevationMeters < supportElevationMeters - surfacePlayerContactToleranceMeters &&
         detail::hasOpenVolumetricCavityAtFeet(explorer, *relief, radiusMeters, explorer.chartMeters,
-                                              feetElevationMeters)) {
+                                              feetElevationMeters, supportElevationMeters)) {
         explorer.altitudeMeters = feetElevationMeters - supportElevationMeters;
         explorer.insideSurfaceGap = true;
         if (explorer.flying) {

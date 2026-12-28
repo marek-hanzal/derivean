@@ -230,17 +230,18 @@ bool checkStratifiedContinuum() {
     const bool archNavigationPassed = checkStratifiedContinuumArchNavigation();
     const bool productionCachePassed = checkStratifiedContinuumProductionCache();
     const bool continuityClearancePassed = checkStratifiedContinuumContinuityAndClearance();
+    const bool tileSeamReconcilePassed = checkStratifiedContinuumTileSeamAndReconcile();
     if (!(percolationPassed && reactionsPassed && stressAndCollapsePassed && clearanceAndDeterminismPassed &&
           reviewContractsPassed && volumetricBridgePassed && archNavigationPassed && productionCachePassed &&
-          continuityClearancePassed)) {
+          continuityClearancePassed && tileSeamReconcilePassed)) {
         std::printf("stratifiedContinuum sub-suites | percolation=%s reactions=%s stressCollapse=%s "
                     "clearanceDet=%s reviewContracts=%s volumetricBridge=%s archNavigation=%s productionCache=%s "
-                    "continuityClearance=%s\n",
+                    "continuityClearance=%s tileSeamReconcile=%s\n",
                     percolationPassed ? "PASS" : "FAIL", reactionsPassed ? "PASS" : "FAIL",
                     stressAndCollapsePassed ? "PASS" : "FAIL", clearanceAndDeterminismPassed ? "PASS" : "FAIL",
                     reviewContractsPassed ? "PASS" : "FAIL", volumetricBridgePassed ? "PASS" : "FAIL",
                     archNavigationPassed ? "PASS" : "FAIL", productionCachePassed ? "PASS" : "FAIL",
-                    continuityClearancePassed ? "PASS" : "FAIL");
+                    continuityClearancePassed ? "PASS" : "FAIL", tileSeamReconcilePassed ? "PASS" : "FAIL");
         return false;
     }
     return true;

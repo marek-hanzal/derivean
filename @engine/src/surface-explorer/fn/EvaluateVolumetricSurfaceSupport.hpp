@@ -40,7 +40,7 @@ namespace derivean::engine::surfaceExplorer::detail {
         surfaceVolumetricTerrain::detail::prepareVolumetricColumn(column);
     double topSolidElevationMeters = column.solidBedElevationMeters;
     const bool hasActiveSculpting =
-        prepared.stratifiedContinuumTile != nullptr ||
+        prepared.stratifiedContinuumTileCount > 0U ||
         (prepared.sculptingWeight > 1.0e-6 &&
          (prepared.strataStrength > 1.0e-5 || prepared.fractureActivity > 1.0e-5 || prepared.talusWeight > 1.0e-5 ||
           prepared.glacierThicknessMeters > 1.0e-5 || prepared.snowThicknessScaleMeters > 1.0e-5 ||
@@ -53,10 +53,12 @@ namespace derivean::engine::surfaceExplorer::detail {
         };
         double scanTopMeters = column.solidBedElevationMeters + prepared.activeOverhangExtentMeters + 0.50;
         double scanBottomMeters = column.solidBedElevationMeters - prepared.activeUndercutExtentMeters - 0.50;
-        if (prepared.stratifiedContinuumTile != nullptr) {
-            scanTopMeters = std::max(scanTopMeters, prepared.stratifiedContinuumTile->maximumElevationMeters + 0.50);
-            scanBottomMeters =
-                std::min(scanBottomMeters, prepared.stratifiedContinuumTile->minimumElevationMeters - 0.50);
+        for (std::uint8_t tileIndex = 0U; tileIndex < prepared.stratifiedContinuumTileCount; ++tileIndex) {
+            const auto* tile = prepared.stratifiedContinuumTiles[tileIndex];
+            if (tile != nullptr && tile->active) {
+                scanTopMeters = std::max(scanTopMeters, tile->maximumElevationMeters + 0.50);
+                scanBottomMeters = std::min(scanBottomMeters, tile->minimumElevationMeters - 0.50);
+            }
         }
         for (int expandStep = 0; expandStep < 8 && samplePreparedDistanceMeters(scanTopMeters) <= 0.0; ++expandStep) {
             scanTopMeters += 0.50;
@@ -133,9 +135,14 @@ namespace derivean::engine::surfaceExplorer::detail {
 
 [[nodiscard]] inline bool hasOpenVolumetricCavityAtFeet(const SurfaceExplorer& explorer, const SurfaceRelief& relief,
                                                         double radiusMeters, glm::dvec2 chartPositionMeters,
-                                                        double feetElevationMeters) noexcept {
+                                                        double feetElevationMeters,
+                                                        double highestSupportElevationMeters) noexcept {
+    const double playerHeightDoubleMeters = static_cast<double>(surfacePlayerHeightMeters);
     if (!surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(&relief) ||
-        !hasValidSurfaceChartInputs(radiusMeters, chartPositionMeters)) {
+        !hasValidSurfaceChartInputs(radiusMeters, chartPositionMeters) || !std::isfinite(feetElevationMeters) ||
+        !std::isfinite(highestSupportElevationMeters) ||
+        highestSupportElevationMeters <=
+            feetElevationMeters + playerHeightDoubleMeters + surfacePlayerContactToleranceMeters) {
         return false;
     }
     std::uint32_t triangleHint = invalidDelaunayTriangleHint;
@@ -144,15 +151,20 @@ namespace derivean::engine::surfaceExplorer::detail {
     if (column.consolidatedSeaIce) {
         return false;
     }
-    // Probe lower-body clearance slightly above floor contact skin (0.10 m) so grounded under-arch walkers resting at
-    // exact SDF == 0 floor contact stay inside the open cavity during reconcileSurfaceSupport instead of roof-snapping.
+    // Probe dense body heights from lower contact skin (+0.10 m) to head (+playerHeight) at <= 0.35 m spacing so
+    // thin mid-body rock shelves (< 1.62 m) cannot straddle between probes, while confirming an overhead solid roof.
+    constexpr std::array<double, 6U> bodyProbeFractions{{0.0, 0.2, 0.4, 0.6, 0.8, 1.0}};
     constexpr double lowerBodyProbeOffsetMeters = 0.10;
-    const double feetSignedDistanceMeters = evaluateCombinedVolumetricAimSignedDistanceMeters(
-        column, {chartPositionMeters.x, feetElevationMeters + lowerBodyProbeOffsetMeters, chartPositionMeters.y});
-    const double headSignedDistanceMeters = evaluateCombinedVolumetricAimSignedDistanceMeters(
-        column, {chartPositionMeters.x, feetElevationMeters + static_cast<double>(surfacePlayerHeightMeters),
-                 chartPositionMeters.y});
-    return feetSignedDistanceMeters > 0.0 && headSignedDistanceMeters > 0.0;
+    const double probeSpanMeters = std::max(playerHeightDoubleMeters - lowerBodyProbeOffsetMeters, 0.25);
+    for (const double fraction : bodyProbeFractions) {
+        const double probeElevationMeters =
+            feetElevationMeters + lowerBodyProbeOffsetMeters + fraction * probeSpanMeters;
+        if (evaluateCombinedVolumetricAimSignedDistanceMeters(
+                column, {chartPositionMeters.x, probeElevationMeters, chartPositionMeters.y}) <= 0.0) {
+            return false;
+        }
+    }
+    return true;
 }
 
 } // namespace derivean::engine::surfaceExplorer::detail

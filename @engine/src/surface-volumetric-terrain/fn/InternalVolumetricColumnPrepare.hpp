@@ -43,7 +43,8 @@ struct PreparedVolumetricColumn {
     double activeUndercutExtentMeters = 0.5;
     double activeOverhangExtentMeters = 0.5;
     double sculptingWeight = 1.0;
-    const stratifiedContinuum::StratifiedMatterVolumeTile* stratifiedContinuumTile = nullptr;
+    StratifiedTilePointerArray stratifiedContinuumTiles{};
+    std::uint8_t stratifiedContinuumTileCount = 0U;
     std::uint64_t planetSeed = volumetricDefaultPlanetSeed;
 };
 
@@ -53,9 +54,12 @@ struct PreparedVolumetricColumn {
     prepared.planetFixedSurfaceMeters = column.planetFixedSurfaceMeters;
     prepared.surfaceDirectionUnit = column.surfaceDirectionUnit;
     prepared.solidBedElevationMeters = column.solidBedElevationMeters;
-    prepared.stratifiedContinuumTile = (column.stratifiedContinuumTile && column.stratifiedContinuumTile->active)
-                                           ? column.stratifiedContinuumTile.get()
-                                           : nullptr;
+    for (std::uint8_t index = 0U; index < column.stratifiedContinuumTiles.tileCount; ++index) {
+        const auto& tile = column.stratifiedContinuumTiles.tiles[index];
+        if (tile && tile->active) {
+            prepared.stratifiedContinuumTiles[prepared.stratifiedContinuumTileCount++] = tile.get();
+        }
+    }
     prepared.macroGradientEast = column.macroGradientEast;
     prepared.macroGradientSouth = column.macroGradientSouth;
     const double abyssalSculptSuppression =
@@ -80,8 +84,9 @@ struct PreparedVolumetricColumn {
                                                    horizontalSlope);
     prepared.effectiveSoilThicknessMeters = column.soilThicknessMeters * soilSlopeRetention;
     if (prepared.sculptingWeight <= 1.0e-6) {
-        expandColumnExtentsForStratifiedTile(prepared.stratifiedContinuumTile, prepared.solidBedElevationMeters,
-                                             prepared.activeUndercutExtentMeters, prepared.activeOverhangExtentMeters);
+        expandColumnExtentsForStratifiedTiles(prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount,
+                                              prepared.solidBedElevationMeters, prepared.activeUndercutExtentMeters,
+                                              prepared.activeOverhangExtentMeters);
         return prepared;
     }
 
@@ -94,10 +99,10 @@ struct PreparedVolumetricColumn {
     // Suppress legacy 1D periodic elevation-wave contour terraces whenever authoritative #573 mesoscale stratigraphy
     // or a #574 3D StratifiedMatterVolumeTile directly models the rock strata and relief.
     prepared.strataStrength =
-        (column.hasAuthoritativeMesoscaleStratigraphy || prepared.stratifiedContinuumTile != nullptr)
+        (column.hasAuthoritativeMesoscaleStratigraphy || prepared.stratifiedContinuumTileCount > 0U)
             ? 0.0
             : rockDrives.strataStrength;
-    prepared.fractureActivity = prepared.stratifiedContinuumTile != nullptr ? 0.0 : rockDrives.fractureActivity;
+    prepared.fractureActivity = prepared.stratifiedContinuumTileCount > 0U ? 0.0 : rockDrives.fractureActivity;
     prepared.talusWeight = rockDrives.talusWeight;
     if (prepared.fractureActivity > 1.0e-3) {
         prepared.fractureHorizontalWarpMeters =
@@ -189,8 +194,9 @@ struct PreparedVolumetricColumn {
         0.35 + maximumPositiveLateralMeters * lateralVerticalScale +
         prepared.talusWeight * (0.08 + volumetricMaximumTalusReliefMeters) * inverseCosineSlope +
         prepared.glacierThicknessMeters + prepared.snowThicknessScaleMeters;
-    expandColumnExtentsForStratifiedTile(prepared.stratifiedContinuumTile, prepared.solidBedElevationMeters,
-                                         prepared.activeUndercutExtentMeters, prepared.activeOverhangExtentMeters);
+    expandColumnExtentsForStratifiedTiles(prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount,
+                                          prepared.solidBedElevationMeters, prepared.activeUndercutExtentMeters,
+                                          prepared.activeOverhangExtentMeters);
     return prepared;
 }
 
@@ -231,10 +237,10 @@ struct PreparedVolumetricColumn {
     output.glacierCrevasseFraction = mixScalar(first.glacierCrevasseFraction, second.glacierCrevasseFraction);
     output.snowThicknessScaleMeters = mixScalar(first.snowThicknessScaleMeters, second.snowThicknessScaleMeters);
     output.sculptingWeight = mixScalar(first.sculptingWeight, second.sculptingWeight);
-    if (output.stratifiedContinuumTile == nullptr) {
-        output.stratifiedContinuumTile =
-            first.stratifiedContinuumTile != nullptr ? first.stratifiedContinuumTile : second.stratifiedContinuumTile;
-    }
+    mergeStratifiedTilePointers(output.stratifiedContinuumTiles, output.stratifiedContinuumTileCount,
+                                first.stratifiedContinuumTiles, first.stratifiedContinuumTileCount);
+    mergeStratifiedTilePointers(output.stratifiedContinuumTiles, output.stratifiedContinuumTileCount,
+                                second.stratifiedContinuumTiles, second.stratifiedContinuumTileCount);
     return output;
 }
 

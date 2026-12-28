@@ -19,16 +19,25 @@ namespace {
 
 } // namespace
 
-std::uint32_t computeStratifiedTilesPerCubeFace(double planetRadiusMeters, double tileEdgeMeters) noexcept {
-    const double safeRadiusMeters = std::max(planetRadiusMeters, 1'000.0);
+double computeStratifiedTileNominalPitchMeters(double tileEdgeMeters, double edgeBlendMarginMeters) noexcept {
     const double safeEdgeMeters = std::max(tileEdgeMeters, 8.0);
+    const double safeMarginMeters = std::clamp(edgeBlendMarginMeters, 0.0, 0.25 * safeEdgeMeters);
+    // Reserve >= 2 * edgeBlendMarginMeters + safety margin of overlap apron between adjacent equiangular cubed-sphere
+    // tiles so every boundary and 4-tile corner maintains sum(perimeterBlendWeight) >= 1.0 (zero macro SDF seam dip).
+    const double overlapApronMeters = 2.0 * safeMarginMeters + std::min(4.0, 0.5 * safeMarginMeters);
+    return std::max(0.5 * safeEdgeMeters, safeEdgeMeters - overlapApronMeters);
+}
+
+std::uint32_t computeStratifiedTilesPerCubeFace(double planetRadiusMeters, double tilePitchMeters) noexcept {
+    const double safeRadiusMeters = std::max(planetRadiusMeters, 1'000.0);
+    const double safePitchMeters = std::max(tilePitchMeters, 4.0);
     const double faceArcMeters = safeRadiusMeters * (0.5 * std::numbers::pi);
-    return static_cast<std::uint32_t>(std::clamp(std::round(faceArcMeters / safeEdgeMeters), 1.0, 1'000'000.0));
+    return static_cast<std::uint32_t>(std::clamp(std::round(faceArcMeters / safePitchMeters), 1.0, 1'000'000.0));
 }
 
 StratifiedMatterVolumeTileKey locateStratifiedContinuumTileKey(const glm::dvec3& unitDirection,
                                                                double planetRadiusMeters,
-                                                               double tileEdgeMeters) noexcept {
+                                                               double tilePitchMeters) noexcept {
     const double absoluteX = std::abs(unitDirection.x);
     const double absoluteY = std::abs(unitDirection.y);
     const double absoluteZ = std::abs(unitDirection.z);
@@ -40,7 +49,7 @@ StratifiedMatterVolumeTileKey locateStratifiedContinuumTileKey(const glm::dvec3&
     } else {
         cubeFaceIndex = unitDirection.z >= 0.0 ? 4U : 5U;
     }
-    const std::uint32_t tilesPerFace = computeStratifiedTilesPerCubeFace(planetRadiusMeters, tileEdgeMeters);
+    const std::uint32_t tilesPerFace = computeStratifiedTilesPerCubeFace(planetRadiusMeters, tilePitchMeters);
     const auto projection = regionalLandscape::projectUnitDirectionToRegionalCubeFace(unitDirection, cubeFaceIndex);
     const double normalizedEast = std::clamp(0.5 * (projection.faceCoordinateU + 1.0), 0.0, 1.0);
     const double normalizedNorth = std::clamp(0.5 * (projection.faceCoordinateV + 1.0), 0.0, 1.0);

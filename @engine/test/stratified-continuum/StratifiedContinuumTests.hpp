@@ -12,6 +12,7 @@ namespace derivean::engine::test {
 [[nodiscard]] bool checkStratifiedContinuumArchNavigation();
 [[nodiscard]] bool checkStratifiedContinuumProductionCache();
 [[nodiscard]] bool checkStratifiedContinuumContinuityAndClearance();
+[[nodiscard]] bool checkStratifiedContinuumTileSeamAndReconcile();
 [[nodiscard]] bool checkStratifiedContinuum();
 
 } // namespace derivean::engine::test

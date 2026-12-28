@@ -217,8 +217,8 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
         static_cast<void>(detail::applyVolumetricLiveReliefOverlaysToColumn(
             liveRelief, directionUnit, filterWidthMeters, includeDepositedVoxels, context, &context.dryBedAlbedoRgb));
         if (liveRelief->stratifiedContinuumCache && liveRelief->stratifiedContinuumCache->hasAnyResidentActiveTile()) {
-            context.stratifiedContinuumTile =
-                liveRelief->stratifiedContinuumCache->findResidentTileCoveringDirection(directionUnit);
+            context.stratifiedContinuumTiles =
+                liveRelief->stratifiedContinuumCache->collectResidentTilesCoveringDirection(directionUnit);
         }
     }
     return context;

@@ -69,8 +69,9 @@ bool verifySmoothDippingHillsideHasZeroContourTerraceStairs() {
                                                                                 .brittleDamage = 0.10f,
                                                                                 .soilThicknessMeters = 1.2f,
                                                                             });
+    const double tilePitchMeters = computeStratifiedTileNominalPitchMeters(32.0, 4.0);
     const StratifiedMatterVolumeTileKey tileKey =
-        locateStratifiedContinuumTileKey(explorer.up, testEarthRadiusMeters, 32.0);
+        locateStratifiedContinuumTileKey(explorer.up, testEarthRadiusMeters, tilePitchMeters);
     core::WorkQueue singleQueue{1U};
     core::WorkQueue quadQueue{4U};
     StratifiedTileCompilationParameters singleParameters{
@@ -116,7 +117,7 @@ bool verifySmoothDippingHillsideHasZeroContourTerraceStairs() {
                                           0.25, 1.0, nullptr, nullptr, &relief, true);
         const surfaceVolumetricTerrain::detail::PreparedVolumetricColumn prepared =
             surfaceVolumetricTerrain::detail::prepareVolumetricColumn(column);
-        if (prepared.strataStrength != 0.0 || prepared.stratifiedContinuumTile == nullptr) {
+        if (prepared.strataStrength != 0.0 || prepared.stratifiedContinuumTileCount == 0U) {
             std::printf("stratifiedContinuum FAIL: legacy wave terraces not suppressed (strata=%.4f)\n",
                         prepared.strataStrength);
             return false;

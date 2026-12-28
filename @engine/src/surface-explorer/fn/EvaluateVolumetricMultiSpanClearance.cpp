@@ -74,10 +74,10 @@ std::optional<VolumetricMultiSpanAirClearance> evaluateVolumetricColumnAirCleara
     const surfaceVolumetricTerrain::detail::PreparedVolumetricColumn prepared =
         surfaceVolumetricTerrain::detail::prepareVolumetricColumn(column);
 
-    if (prepared.stratifiedContinuumTile != nullptr) {
+    if (prepared.stratifiedContinuumTileCount == 1U && prepared.stratifiedContinuumTiles[0U] != nullptr) {
         double perimeterBlendWeight = 0.0;
         const auto tileClearance = stratifiedContinuum::evaluateStratifiedTileAirClearance(
-            *prepared.stratifiedContinuumTile, column.surfaceDirectionUnit, queryFeetElevationMeters,
+            *prepared.stratifiedContinuumTiles[0U], column.surfaceDirectionUnit, queryFeetElevationMeters,
             boundedHeightMeters, 0.0, perimeterBlendWeight);
         if (perimeterBlendWeight >= 0.99) {
             const double floorMeters = hasOpenWaterSurface ? std::max(tileClearance.localFloorElevationMeters,
@@ -94,7 +94,7 @@ std::optional<VolumetricMultiSpanAirClearance> evaluateVolumetricColumnAirCleara
     }
 
     const bool hasActiveSculpting =
-        prepared.stratifiedContinuumTile != nullptr ||
+        prepared.stratifiedContinuumTileCount > 0U ||
         (prepared.sculptingWeight > 1.0e-6 &&
          (prepared.strataStrength > 1.0e-5 || prepared.fractureActivity > 1.0e-5 || prepared.talusWeight > 1.0e-5 ||
           prepared.glacierThicknessMeters > 1.0e-5 || prepared.snowThicknessScaleMeters > 1.0e-5 ||
@@ -118,9 +118,11 @@ std::optional<VolumetricMultiSpanAirClearance> evaluateVolumetricColumnAirCleara
 
     double scanBottomMeters = column.solidBedElevationMeters - prepared.activeUndercutExtentMeters - 1.0;
     double scanTopMeters = column.solidBedElevationMeters + prepared.activeOverhangExtentMeters + 1.0;
-    if (prepared.stratifiedContinuumTile != nullptr) {
-        scanBottomMeters = std::min(scanBottomMeters, prepared.stratifiedContinuumTile->minimumElevationMeters - 1.0);
-        scanTopMeters = std::max(scanTopMeters, prepared.stratifiedContinuumTile->maximumElevationMeters + 1.0);
+    for (std::uint8_t index = 0U; index < prepared.stratifiedContinuumTileCount; ++index) {
+        if (const auto* tile = prepared.stratifiedContinuumTiles[index]; tile != nullptr && tile->active) {
+            scanBottomMeters = std::min(scanBottomMeters, tile->minimumElevationMeters - 1.0);
+            scanTopMeters = std::max(scanTopMeters, tile->maximumElevationMeters + 1.0);
+        }
     }
     if (hasOpenWaterSurface) {
         scanTopMeters = std::max(scanTopMeters, column.waterSurfaceElevationMeters + 1.0);
@@ -131,7 +133,6 @@ std::optional<VolumetricMultiSpanAirClearance> evaluateVolumetricColumnAirCleara
     for (int step = 0; step < 8 && sampleDistance(scanTopMeters) <= 0.0; ++step) {
         scanTopMeters += 1.0;
     }
-
     constexpr double scanStepMeters = 0.25;
     const int stepCount =
         std::clamp(static_cast<int>(std::ceil((scanTopMeters - scanBottomMeters) / scanStepMeters)) + 1, 4, 512);
@@ -149,8 +150,7 @@ std::optional<VolumetricMultiSpanAirClearance> evaluateVolumetricColumnAirCleara
         } else if (inAir && !currentIsAir && intervalCount < airIntervals.size()) {
             airIntervals[intervalCount++] = {
                 activeFloor,
-                bisectVolumetricZeroCrossingMeters(sampleDistance, previousElevation, currentElevation, false),
-            };
+                bisectVolumetricZeroCrossingMeters(sampleDistance, previousElevation, currentElevation, false)};
         }
         inAir = currentIsAir;
         previousElevation = currentElevation;

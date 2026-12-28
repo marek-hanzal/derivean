@@ -1,5 +1,3 @@
-// Cohesive single-owner renderer service (253 lines): owns GPU pipeline lifecycle, selective live-overlay cache
-// synchronization, arena upload orchestration, and depth/opaque draw dispatch for 3D volumetric terrain bricks.
 #include "surface-volumetric-terrain/service/VolumetricTerrainRenderer.hpp"
 
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
@@ -8,8 +6,10 @@
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
+#include "stratified-continuum/fn/EnsureNearFieldStratifiedTiles.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "surface-detail-textures/service/SurfaceDetailTextures.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainRenderConstants.hpp"
 #include "surface-volumetric-terrain/fn/AcquireVolumetricTerrainPipelines.hpp"
 #include "surface-volumetric-terrain/fn/VolumetricTerrainDrawDispatch.hpp"
@@ -138,25 +138,23 @@ bool VolumetricTerrainRenderer::prepareAndUploadFrame(
     coveredStaticChunkKeys_.clear();
     activeCoveredBrickSlots_.clear();
     activeCameraDrawableBricks_.clear();
-    remainingUnbuiltBrickCount_ = 0U;
-    activeUploadedTriangleCount_ = 0U;
+    remainingUnbuiltBrickCount_ = activeUploadedTriangleCount_ = 0U;
     gpuArena_.lastUploadedBytes = 0U;
-
     if (device_ == nullptr || commandBuffer == nullptr || !isVolumetricTerrainEligible(relief)) {
         return true;
     }
-
     const auto& planetary = *relief->planetaryCells;
     ++frameCounter_;
+    static_cast<void>(engine::stratifiedContinuum::ensureNearFieldStratifiedMatterVolumeTiles(
+        relief, engine::surfaceExplorer::surfaceGroundDirection(explorer, planetRadiusMeters), planetRadiusMeters,
+        workQueue));
     synchronizeFrameIdentity(explorer, *relief, planetRadiusMeters, landingGeneration);
-
     planVisibleVolumetricTerrainBricks(candidateStaticChunks, staticFallbackAncestors, explorer, *relief,
                                        planetRadiusMeters, explorer.chartMeters, chunkPlanCache_, plannedStaticChunks_,
                                        requestedBrickKeys_);
     if (requestedBrickKeys_.empty()) {
         return true;
     }
-
     const std::uint32_t buildBudget =
         allowProgressiveStreaming
             ? (initialWarmupCompleted_ ? volumetricSteadyBuildBudgetPerFrame : volumetricWarmupBuildBudgetPerFrame)
@@ -167,13 +165,11 @@ bool VolumetricTerrainRenderer::prepareAndUploadFrame(
     if (remainingUnbuiltBrickCount_ == 0U) {
         initialWarmupCompleted_ = true;
     }
-
     if (!uploadVolumetricTerrainBricksToArena(device_, commandBuffer, gpuArena_, visibleMeshes, brickCache_,
                                               planetRadiusMeters, frameCounter_)) {
         finishVolumetricTerrainGpuArenaSubmission(gpuArena_, false);
         return false;
     }
-
     detail::collectAtomicCoveredVolumetricBricks(plannedStaticChunks_, brickCache_, gpuArena_, surfaceUniforms,
                                                  coveredStaticChunkKeys_, activeCoveredBrickSlots_,
                                                  activeCameraDrawableBricks_, activeUploadedTriangleCount_);

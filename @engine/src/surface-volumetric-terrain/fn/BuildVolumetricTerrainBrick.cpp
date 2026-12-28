@@ -90,17 +90,18 @@ VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const VolumetricTerra
         const detail::PreparedVolumetricColumn& preparedZeroOne = scratchPreparedColumns[upperRowOffset];
         const detail::PreparedVolumetricColumn& preparedOneOne = scratchPreparedColumns[upperRowOffset + 1U];
         detail::PreparedVolumetricColumn prepared = scratchPreparedColumns[nearestSlot];
-        if (prepared.stratifiedContinuumTile == nullptr) {
-            if (preparedZeroZero.stratifiedContinuumTile != nullptr) {
-                prepared.stratifiedContinuumTile = preparedZeroZero.stratifiedContinuumTile;
-            } else if (preparedOneZero.stratifiedContinuumTile != nullptr) {
-                prepared.stratifiedContinuumTile = preparedOneZero.stratifiedContinuumTile;
-            } else if (preparedZeroOne.stratifiedContinuumTile != nullptr) {
-                prepared.stratifiedContinuumTile = preparedZeroOne.stratifiedContinuumTile;
-            } else if (preparedOneOne.stratifiedContinuumTile != nullptr) {
-                prepared.stratifiedContinuumTile = preparedOneOne.stratifiedContinuumTile;
-            }
-        }
+        detail::mergeStratifiedTilePointers(prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount,
+                                            preparedZeroZero.stratifiedContinuumTiles,
+                                            preparedZeroZero.stratifiedContinuumTileCount);
+        detail::mergeStratifiedTilePointers(prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount,
+                                            preparedOneZero.stratifiedContinuumTiles,
+                                            preparedOneZero.stratifiedContinuumTileCount);
+        detail::mergeStratifiedTilePointers(prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount,
+                                            preparedZeroOne.stratifiedContinuumTiles,
+                                            preparedZeroOne.stratifiedContinuumTileCount);
+        detail::mergeStratifiedTilePointers(prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount,
+                                            preparedOneOne.stratifiedContinuumTiles,
+                                            preparedOneOne.stratifiedContinuumTileCount);
         prepared.planetFixedSurfaceMeters = weightZeroZero * preparedZeroZero.planetFixedSurfaceMeters +
                                             weightOneZero * preparedOneZero.planetFixedSurfaceMeters +
                                             weightZeroOne * preparedZeroOne.planetFixedSurfaceMeters +

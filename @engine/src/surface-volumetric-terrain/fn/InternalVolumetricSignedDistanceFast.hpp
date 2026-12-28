@@ -142,8 +142,9 @@ struct HoistedColumnVerticalProjection {
     const HoistedElevationAngleBasis& level, const StratigraphicWaveTable* strataTable) noexcept {
     const double elevationOffsetMeters = level.elevationMeters - prepared.solidBedElevationMeters;
     if (prepared.sculptingWeight <= 1.0e-6) {
-        return blendSignedDistanceWithStratifiedTile(prepared.stratifiedContinuumTile, prepared.surfaceDirectionUnit,
-                                                     level.elevationMeters, elevationOffsetMeters);
+        return blendSignedDistanceWithStratifiedTiles(
+            prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount, prepared.surfaceDirectionUnit,
+            level.elevationMeters, elevationOffsetMeters);
     }
 
     const double baseDistance = elevationOffsetMeters * prepared.cosineSlope;
@@ -236,8 +237,9 @@ struct HoistedColumnVerticalProjection {
         }
     }
 
-    return blendSignedDistanceWithStratifiedTile(prepared.stratifiedContinuumTile, prepared.surfaceDirectionUnit,
-                                                 level.elevationMeters, signedDistance);
+    return blendSignedDistanceWithStratifiedTiles(prepared.stratifiedContinuumTiles,
+                                                  prepared.stratifiedContinuumTileCount, prepared.surfaceDirectionUnit,
+                                                  level.elevationMeters, signedDistance);
 }
 
 } // namespace derivean::engine::surfaceVolumetricTerrain::detail

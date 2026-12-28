@@ -3,6 +3,7 @@
 #include "stratified-continuum/fn/EvaluateStratifiedMatterVolumeTile.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -61,8 +62,10 @@ std::shared_ptr<const StratifiedMatterVolumeTile> StratifiedMatterVolumeTileCach
     const double tileEdgeMeters =
         static_cast<double>(std::max(parameters.columnCountEast, parameters.columnCountNorth)) *
         std::clamp(parameters.columnSpacingMeters, 0.25, 2.0);
+    const double tilePitchMeters =
+        computeStratifiedTileNominalPitchMeters(tileEdgeMeters, parameters.edgeBlendMarginMeters);
     const StratifiedMatterVolumeTileKey key =
-        locateStratifiedContinuumTileKey(unitDirection, planetRadiusMeters, tileEdgeMeters);
+        locateStratifiedContinuumTileKey(unitDirection, planetRadiusMeters, tilePitchMeters);
     {
         const std::lock_guard lock{mutex_};
         if (const auto iterator = indexMap_.find(key); iterator != indexMap_.end()) {
@@ -119,28 +122,58 @@ bool StratifiedMatterVolumeTileCache::mutateResidentTile(
 
 std::shared_ptr<const StratifiedMatterVolumeTile> StratifiedMatterVolumeTileCache::findResidentTileCoveringDirection(
     const glm::dvec3& unitDirection) const {
+    const StratifiedTileOverlapSet overlap = collectResidentTilesCoveringDirection(unitDirection);
+    return overlap.tileCount > 0U ? overlap.tiles[0U] : nullptr;
+}
+
+StratifiedTileOverlapSet StratifiedMatterVolumeTileCache::collectResidentTilesCoveringDirection(
+    const glm::dvec3& unitDirection) const {
+    StratifiedTileOverlapSet overlap{};
     if (!hasActiveTile_.load(std::memory_order_acquire)) {
-        return nullptr;
+        return overlap;
     }
+    std::array<double, maximumOverlappingStratifiedTiles> weights{};
     const std::lock_guard lock{mutex_};
-    std::shared_ptr<const StratifiedMatterVolumeTile> bestTile{};
-    double bestWeight = 0.0;
     for (const CacheSlot& slot : recencyList_) {
-        if (!slot.tile || !slot.tile->active) {
-            continue;
-        }
         glm::dvec2 localMeters{0.0, 0.0};
         double blendWeight = 0.0;
-        if (projectDirectionToStratifiedTileMeters(*slot.tile, unitDirection, localMeters, blendWeight) &&
-            blendWeight > bestWeight) {
-            bestWeight = blendWeight;
-            bestTile = slot.tile;
-            if (blendWeight >= 1.0 - 1.0e-9) {
-                break;
-            }
+        if (!slot.tile || !slot.tile->active ||
+            !projectDirectionToStratifiedTileMeters(*slot.tile, unitDirection, localMeters, blendWeight) ||
+            blendWeight <= 1.0e-6) {
+            continue;
+        }
+        std::size_t insertSlot = overlap.tileCount;
+        if (insertSlot < maximumOverlappingStratifiedTiles) {
+            ++overlap.tileCount;
+        } else if (blendWeight <= weights[maximumOverlappingStratifiedTiles - 1U]) {
+            continue;
+        } else {
+            insertSlot = maximumOverlappingStratifiedTiles - 1U;
+        }
+        for (; insertSlot > 0U && blendWeight > weights[insertSlot - 1U]; --insertSlot) {
+            overlap.tiles[insertSlot] = overlap.tiles[insertSlot - 1U];
+            weights[insertSlot] = weights[insertSlot - 1U];
+        }
+        overlap.tiles[insertSlot] = slot.tile;
+        weights[insertSlot] = blendWeight;
+    }
+    return overlap;
+}
+
+bool StratifiedMatterVolumeTileCache::hasExplicitResidentTileCoveringDirection(const glm::dvec3& unitDirection) const {
+    if (!hasActiveTile_.load(std::memory_order_acquire)) {
+        return false;
+    }
+    const std::lock_guard lock{mutex_};
+    for (const CacheSlot& slot : recencyList_) {
+        glm::dvec2 localMeters{0.0, 0.0};
+        double blendWeight = 0.0;
+        if (slot.tile && slot.tile->active && slot.tile->key.cubeFaceIndex == explicitStratifiedTileCubeFaceIndex &&
+            projectDirectionToStratifiedTileMeters(*slot.tile, unitDirection, localMeters, blendWeight)) {
+            return true;
         }
     }
-    return bestTile;
+    return false;
 }
 
 std::vector<std::shared_ptr<const StratifiedMatterVolumeTile>> StratifiedMatterVolumeTileCache::
