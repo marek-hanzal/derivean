@@ -25,8 +25,9 @@ inline constexpr double mesoscaleTileSeamBlendHalfFraction =
     static_cast<double>(mesoscaleTileSeamBlendHalfCells) / static_cast<double>(mesoscaleTileCoreCells);
 inline constexpr std::uint32_t mesoscaleTileOuterRelaxationCells = 4U;
 
-// Filter-width handoff: full 1.0 mesoscale stratified detail for fine surface & near-field queries (<= 32 m), smooth
-// C^1 fade to 0.0 at >= 96 m so coarse 3D chunks and orbital globe tiles skip 16 m solves cleanly.
+// Nyquist filter-width handoff: preserves exact 1.0 mesoscale stratified parity across near-field surface, collision,
+// and <= 32 m 3D chunks (2 * 16 m grid Nyquist), attenuates smoothly through 64 m (0.50), and reaches exact 0.0 at
+// >= 96 m so coarse >= 96 m chunks and orbital globe tiles incur zero mesoscaleStore cache misses.
 inline constexpr double mesoscaleFilterWidthStartMeters = 32.0;
 inline constexpr double mesoscaleFilterWidthEndMeters = 96.0;
 inline constexpr std::size_t defaultMaximumCachedMesoscaleTiles = 64U;

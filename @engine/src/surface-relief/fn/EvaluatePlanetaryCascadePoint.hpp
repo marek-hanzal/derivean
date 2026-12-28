@@ -1,5 +1,5 @@
 // Cohesive planetary point evaluation owner combining multiscale relief, geological optics, craters, basalt crust,
-// macro ocean/sea-ice, and regional ponded water into UnifiedCrustalPointEvaluation (269 lines).
+// macro ocean/sea-ice, and regional ponded water into UnifiedCrustalPointEvaluation (271 lines).
 #pragma once
 
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
@@ -139,8 +139,10 @@ inline void applyPlanetaryCrustCratersAndHydrosphere(
                 .cachedProcessCorners = cachedProcessCorners,
                 .cellDirections =
                     relief.grid ? std::span(relief.grid->cellDirections) : std::span<const core::Vector3Double>{},
-                // Smooth 5-octave log-linear Nyquist rolloff across 64 m..2,048 m chunks (1.0 <= 64 m, 0.0 >= 2,048 m).
+                // Smooth 5-octave log-linear Nyquist rolloff across 64 m..2,048 m chunks (1.0 <= 64 m, 0.0 >= 2,048 m),
+                // while forwarding raw un-remapped mesh spacing to the 16 m mesoscale Nyquist band (8..96 m).
                 .filterWidthMeters = computeThreeDimensionalMeshRegionalFilterWidthMeters(filterWidthMeters),
+                .mesoscaleFilterWidthMeters = filterWidthMeters,
             },
             evaluationInOut.elevationMeters, &resolvedProcessSample, &hasResolvedProcessSample);
     }

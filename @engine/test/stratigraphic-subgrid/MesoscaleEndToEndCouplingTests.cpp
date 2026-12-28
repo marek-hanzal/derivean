@@ -2,6 +2,7 @@
 #include "brittle-discontinuity/schema/ShearDiscontinuityPlane.hpp"
 #include "planet-view/fn/BuildSurfaceCausalAttribution.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "regional-landscape/fn/EvaluateMesoscaleFocusHandoff.hpp"
 #include "regional-landscape/fn/MesoscaleTileBlendSet.hpp"
 #include "regional-landscape/service/RegionalLandscapeCache.hpp"
 #include "stratigraphic-subgrid/MesoscaleCouplingTestFixture.hpp"
@@ -151,11 +152,11 @@ bool verifyMesoscaleEndToEndStratifiedCoupling() {
     double peakWetnessAtSeepage = 0.0;
     double peakSaturatedThickness = 0.0;
     std::array<std::uint32_t, 5U> horizonHistogram{};
-    for (int northIndex = -12; northIndex <= 12; ++northIndex) {
-        for (int eastIndex = -12; eastIndex <= 12; ++eastIndex) {
+    for (int northIndex = -24; northIndex <= 24; ++northIndex) {
+        for (int eastIndex = -24; eastIndex <= 24; ++eastIndex) {
             const glm::dvec3 probeDirection =
-                detail::offsetDirectionOnSphere(exactSeamDirection, radiusMeters, static_cast<double>(eastIndex) * 32.0,
-                                                static_cast<double>(northIndex) * 32.0);
+                detail::offsetDirectionOnSphere(exactSeamDirection, radiusMeters, static_cast<double>(eastIndex) * 16.0,
+                                                static_cast<double>(northIndex) * 16.0);
             const RegionalLandscapeSample sample = seamCache.sample(probeDirection, seamContext);
             const std::uint32_t horizon = sample.mesoscaleStratified.exposedStratigraphicHorizonIndex;
             horizonHistogram[std::min<std::uint32_t>(horizon, 4U)] += 1U;

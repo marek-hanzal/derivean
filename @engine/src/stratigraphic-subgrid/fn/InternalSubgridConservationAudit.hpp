@@ -2,7 +2,9 @@
 
 #include "arithmetic/fn/ExactSum.hpp"
 #include "column-stratigraphy/schema/StratigraphicHorizonUnit.hpp"
+#include "planet-columns/schema/PlanetColumns.hpp"
 #include "stratigraphic-subgrid/schema/StratigraphicInventorySubgrid.hpp"
+#include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -12,6 +14,19 @@
 #include <vector>
 
 namespace derivean::engine::stratigraphicSubgrid::detail {
+
+[[nodiscard]] inline double interpolateDelaunayColumnElevation(
+    const simulation::planetColumns::PlanetColumns& columns,
+    const world::voronoiSphere::DelaunayBarycentricLocation& location) noexcept {
+    double elevationMeters = 0.0;
+    for (std::size_t corner = 0U; corner < 3U; ++corner) {
+        const std::uint32_t cellIndex = location.vertexCellIndices[corner];
+        if (cellIndex < columns.elevationMeters.size()) {
+            elevationMeters += location.barycentricWeights[corner] * columns.elevationMeters[cellIndex];
+        }
+    }
+    return elevationMeters;
+}
 
 [[nodiscard]] inline double computeSubgridExactSum(std::span<const double> values) noexcept {
     double runningSum = 0.0;

@@ -6,6 +6,7 @@
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "stratigraphic-subgrid/schema/StratigraphicInventorySubgrid.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <glm/vec3.hpp>
@@ -26,6 +27,16 @@ namespace derivean::engine::stratigraphicSubgrid {
 [[nodiscard]] brittleDiscontinuity::TectonicStrainRegimeInput buildTectonicStrainRegimeFromPlanetColumns(
     const simulation::planetColumns::PlanetColumns& columns,
     const simulation::columnTectonics::ColumnDeformationFieldSnapshot* deformationSnapshot, std::uint32_t columnIndex,
+    const glm::dvec3& worldUnitDirection, double elevationMeters, double referenceDatumElevationMeters,
+    std::uint64_t worldSeed) noexcept;
+
+// Continuously interpolates a planet-global Lagrangian TectonicStrainRegimeInput across the 3 Delaunay vertices of
+// worldUnitDirection with nematic principal-strike alignment and parallel transport into the Lagrangian frame
+// (zero Voronoi-edge discontinuities, zero tile-center dependence, rigid plate-rotation invariance).
+[[nodiscard]] brittleDiscontinuity::TectonicStrainRegimeInput buildContinuousTectonicStrainRegimeFromPlanetColumns(
+    const simulation::planetColumns::PlanetColumns& columns,
+    const simulation::columnTectonics::ColumnDeformationFieldSnapshot* deformationSnapshot,
+    const std::array<std::uint32_t, 3U>& vertexCellIndices, const std::array<double, 3U>& barycentricWeights,
     const glm::dvec3& worldUnitDirection, double elevationMeters, double referenceDatumElevationMeters,
     std::uint64_t worldSeed) noexcept;
 

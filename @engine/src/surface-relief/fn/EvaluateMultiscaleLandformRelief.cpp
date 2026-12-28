@@ -37,6 +37,7 @@ MultiscaleLandformEvaluation evaluateActiveMultiscaleLandformRelief(const Multis
                                                  .cellLiquidMassFractions = inputs.cellLiquidMassFractions,
                                                  .hasAuthoritativeSurfaceWater = inputs.hasAuthoritativeSurfaceWater,
                                                  .filterWidthMeters = inputs.filterWidthMeters,
+                                                 .mesoscaleFilterWidthMeters = inputs.mesoscaleFilterWidthMeters,
                                              });
         if (!regional.applied && inputs.filterWidthMeters >= 7'500.0) {
             return {};

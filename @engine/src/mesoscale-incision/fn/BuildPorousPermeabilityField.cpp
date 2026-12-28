@@ -59,7 +59,9 @@ void populatePermeabilityRow(std::uint32_t rowIndex, DifferentialIncisionTile& t
 
         std::array<double, maximumStratigraphicHorizonsPerColumn> horizonBottomElevations{};
         std::array<double, maximumStratigraphicHorizonsPerColumn> horizonTopElevations{};
-        double runningBottomMeters = profile.baseElevationMeters;
+        const double profileTopShiftMeters =
+            nodeIndex < tile.nodeProfileTopElevationMeters.size() ? tile.nodeProfileTopElevationMeters[nodeIndex] : 0.0;
+        double runningBottomMeters = profile.baseElevationMeters + profileTopShiftMeters;
         std::uint32_t exposedIndex = boundedCount - 1U;
         bool locatedExposed = false;
         for (std::uint32_t horizonIndex = 0U; horizonIndex < boundedCount; ++horizonIndex) {
@@ -75,11 +77,15 @@ void populatePermeabilityRow(std::uint32_t rowIndex, DifferentialIncisionTile& t
         }
 
         field.exposedHorizonIndices[nodeIndex] = exposedIndex;
+        const brittleDiscontinuity::TectonicStrainRegimeInput& activeRegime =
+            nodeIndex < tile.nodeRegimeInputs.size() ? tile.nodeRegimeInputs[nodeIndex] : tile.baseRegimeInput;
+        const glm::dvec3 beddingNormalUnit = nodeIndex < tile.nodeRegimeInputs.size()
+                                                 ? activeRegime.crustMaterialOriginDirection
+                                                 : tile.radialUpUnitDirection;
 
         EvaluatedHorizonProperties exposedProperties = evaluateStratifiedHorizonProperties(
-            profile.horizons[exposedIndex], tile.radialUpUnitDirection,
-            tile.baseRegimeInput.principalStrikeUnitDirection,
-            tile.baseRegimeInput.signedHorizontalConvergencePerSecond, structural.crushedZoneDamageAddition,
+            profile.horizons[exposedIndex], beddingNormalUnit, activeRegime.principalStrikeUnitDirection,
+            activeRegime.signedHorizontalConvergencePerSecond, structural.crushedZoneDamageAddition,
             structural.intrusionBody.contactCementationBoost, parameters.carrierFluidDensityKilogramsPerCubicMeter,
             parameters.carrierFluidDynamicViscosityPascalSeconds, parameters.surfaceGravityMetersPerSecondSquared);
         applyIntrusionMaterialOverride(exposedProperties, structural.intrusionBody.intrusionOccupancyFraction,
@@ -103,7 +109,7 @@ void populatePermeabilityRow(std::uint32_t rowIndex, DifferentialIncisionTile& t
             continue;
         }
 
-        double peakHorizontalConductivity = exposedProperties.horizontalHydraulicConductivityMetersPerSecond;
+        double peakHorizontalConductivity = 0.0;
         const double phreaticFloorStratigraphicElevation =
             stratigraphicSurfaceElevationMeters - maximumShallowPhreaticDepthMeters;
         double sealingStratigraphicElevation =
@@ -121,30 +127,22 @@ void populatePermeabilityRow(std::uint32_t rowIndex, DifferentialIncisionTile& t
             const double lowerClippedMeters =
                 std::max(horizonBottomElevations[horizonIndex], phreaticFloorStratigraphicElevation);
             const double clippedThicknessMeters = std::max(0.0, upperClippedMeters - lowerClippedMeters);
-            const double burialDepthMeters = (horizonIndex == exposedIndex)
-                                                 ? 0.0
-                                                 : std::max(0.0, stratigraphicSurfaceElevationMeters -
-                                                                     0.5 * (upperClippedMeters + lowerClippedMeters));
+            // Evaluate all horizons uniformly at clipped midpoint burial depth so exhuming a horizon across the final
+            // millimeter of overlying cover never causes a step jump in underlying fracture conductivity.
+            const double burialDepthMeters =
+                std::max(0.0, stratigraphicSurfaceElevationMeters - 0.5 * (upperClippedMeters + lowerClippedMeters));
             const double depthAttenuatedCrushedDamage =
                 structural.crushedZoneDamageAddition *
                 std::exp(-burialDepthMeters / fractureOverburdenClosureDepthMeters);
-            EvaluatedHorizonProperties horizonProperties =
-                (horizonIndex == exposedIndex)
-                    ? exposedProperties
-                    : evaluateStratifiedHorizonProperties(profile.horizons[horizonIndex], tile.radialUpUnitDirection,
-                                                          tile.baseRegimeInput.principalStrikeUnitDirection,
-                                                          tile.baseRegimeInput.signedHorizontalConvergencePerSecond,
-                                                          depthAttenuatedCrushedDamage,
-                                                          structural.intrusionBody.contactCementationBoost,
-                                                          parameters.carrierFluidDensityKilogramsPerCubicMeter,
-                                                          parameters.carrierFluidDynamicViscosityPascalSeconds,
-                                                          parameters.surfaceGravityMetersPerSecondSquared);
-            if (horizonIndex != exposedIndex) {
-                applyIntrusionMaterialOverride(horizonProperties, structural.intrusionBody.intrusionOccupancyFraction,
-                                               parameters.carrierFluidDensityKilogramsPerCubicMeter,
-                                               parameters.carrierFluidDynamicViscosityPascalSeconds,
-                                               parameters.surfaceGravityMetersPerSecondSquared);
-            }
+            EvaluatedHorizonProperties horizonProperties = evaluateStratifiedHorizonProperties(
+                profile.horizons[horizonIndex], beddingNormalUnit, activeRegime.principalStrikeUnitDirection,
+                activeRegime.signedHorizontalConvergencePerSecond, depthAttenuatedCrushedDamage,
+                structural.intrusionBody.contactCementationBoost, parameters.carrierFluidDensityKilogramsPerCubicMeter,
+                parameters.carrierFluidDynamicViscosityPascalSeconds, parameters.surfaceGravityMetersPerSecondSquared);
+            applyIntrusionMaterialOverride(horizonProperties, structural.intrusionBody.intrusionOccupancyFraction,
+                                           parameters.carrierFluidDensityKilogramsPerCubicMeter,
+                                           parameters.carrierFluidDynamicViscosityPascalSeconds,
+                                           parameters.surfaceGravityMetersPerSecondSquared);
 
             const double horizontalConductivity = horizonProperties.horizontalHydraulicConductivityMetersPerSecond;
             if (horizonIndex != exposedIndex &&

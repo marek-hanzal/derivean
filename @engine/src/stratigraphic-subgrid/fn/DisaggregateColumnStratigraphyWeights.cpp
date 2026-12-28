@@ -19,6 +19,11 @@ namespace {
     if (parentColumnIndex < craters.cellMaterialOriginX.size() &&
         parentColumnIndex < craters.cellMaterialOriginY.size() &&
         parentColumnIndex < craters.cellMaterialOriginZ.size()) {
+        if (craters.cellMaterialOriginX[parentColumnIndex] == static_cast<float>(fallbackDirection.x) &&
+            craters.cellMaterialOriginY[parentColumnIndex] == static_cast<float>(fallbackDirection.y) &&
+            craters.cellMaterialOriginZ[parentColumnIndex] == static_cast<float>(fallbackDirection.z)) {
+            return fallbackDirection;
+        }
         const glm::dvec3 rawOrigin{
             static_cast<double>(craters.cellMaterialOriginX[parentColumnIndex]),
             static_cast<double>(craters.cellMaterialOriginY[parentColumnIndex]),
@@ -30,24 +35,6 @@ namespace {
         }
     }
     return fallbackDirection;
-}
-
-// Applies the minimal geodesic rotation taking sourceUnit -> targetUnit to vectorToRotate.
-[[nodiscard]] glm::dvec3 applyMinimalSphericalRotation(const glm::dvec3& sourceUnit, const glm::dvec3& targetUnit,
-                                                       const glm::dvec3& vectorToRotate) noexcept {
-    const double cosineAngle = std::clamp(glm::dot(sourceUnit, targetUnit), -1.0, 1.0);
-    if (cosineAngle > 1.0 - 1.0e-12) {
-        return vectorToRotate;
-    }
-    if (cosineAngle < -1.0 + 1.0e-12) {
-        glm::dvec3 referenceAxis = std::abs(sourceUnit.y) < 0.9 ? glm::dvec3{0.0, 1.0, 0.0} : glm::dvec3{1.0, 0.0, 0.0};
-        const glm::dvec3 rotationAxis = glm::normalize(glm::cross(sourceUnit, referenceAxis));
-        return 2.0 * glm::dot(rotationAxis, vectorToRotate) * rotationAxis - vectorToRotate;
-    }
-    const glm::dvec3 crossAxis = glm::cross(sourceUnit, targetUnit);
-    const double onePlusCosine = 1.0 + cosineAngle;
-    const glm::dvec3 crossWithVector = glm::cross(crossAxis, vectorToRotate);
-    return vectorToRotate + crossWithVector + glm::cross(crossAxis, crossWithVector) / onePlusCosine;
 }
 
 [[nodiscard]] double evaluateLagrangianSmoothModulation(const glm::dvec3& lagrangianDirection,
@@ -75,6 +62,24 @@ namespace {
 
 } // namespace
 
+glm::dvec3 applyMinimalSphericalRotation(const glm::dvec3& sourceUnit, const glm::dvec3& targetUnit,
+                                         const glm::dvec3& vectorToRotate) noexcept {
+    const double cosineAngle = std::clamp(glm::dot(sourceUnit, targetUnit), -1.0, 1.0);
+    if (cosineAngle > 1.0 - 1.0e-12) {
+        return vectorToRotate;
+    }
+    if (cosineAngle < -1.0 + 1.0e-12) {
+        const glm::dvec3 referenceAxis =
+            std::abs(sourceUnit.y) < 0.9 ? glm::dvec3{0.0, 1.0, 0.0} : glm::dvec3{1.0, 0.0, 0.0};
+        const glm::dvec3 rotationAxis = glm::normalize(glm::cross(sourceUnit, referenceAxis));
+        return 2.0 * glm::dot(rotationAxis, vectorToRotate) * rotationAxis - vectorToRotate;
+    }
+    const glm::dvec3 crossAxis = glm::cross(sourceUnit, targetUnit);
+    const double onePlusCosine = 1.0 + cosineAngle;
+    const glm::dvec3 crossWithVector = glm::cross(crossAxis, vectorToRotate);
+    return vectorToRotate + crossWithVector + glm::cross(crossAxis, crossWithVector) / onePlusCosine;
+}
+
 glm::dvec3 computeLagrangianSubcellDirection(const simulation::planetColumns::PlanetColumns& columns,
                                              std::uint32_t parentColumnIndex,
                                              const glm::dvec3& worldUnitDirection) noexcept {
@@ -90,6 +95,48 @@ glm::dvec3 computeLagrangianSubcellDirection(const simulation::planetColumns::Pl
     const glm::dvec3 transportedDirection =
         applyMinimalSphericalRotation(columnCenterUnit, columnOriginUnit, normalizedWorld);
     return brittleDiscontinuity::normalizeDirectionOrFallback(transportedDirection, columnOriginUnit);
+}
+
+glm::dvec3 computeContinuousLagrangianDirection(const simulation::planetColumns::PlanetColumns& columns,
+                                                const std::array<std::uint32_t, 3U>& vertexCellIndices,
+                                                const std::array<double, 3U>& barycentricWeights,
+                                                const glm::dvec3& worldUnitDirection) noexcept {
+    const glm::dvec3 normalizedWorld =
+        brittleDiscontinuity::normalizeDirectionOrFallback(worldUnitDirection, glm::dvec3{0.0, 1.0, 0.0});
+    if (!columns.grid || columns.grid->cellDirections.empty()) {
+        return normalizedWorld;
+    }
+    // Ray-triangle barycentric weights satisfy normalize(sum w_k * v_k) == x, so normalize(sum w_k * origin_k)
+    // is exactly SO(3)-equivariant for arbitrary 3D Euler-pole plate rotations (zero spherical holonomy drift) and
+    // strictly C^0-continuous across every Delaunay edge, with suture fallback if opposing plates cancel.
+    glm::dvec3 blendedOrigin{0.0, 0.0, 0.0};
+    double weightSum = 0.0;
+    double bestWeight = -1.0;
+    std::uint32_t dominantVertex = vertexCellIndices[0U];
+    for (std::size_t corner = 0U; corner < 3U; ++corner) {
+        const double weight = std::max(0.0, barycentricWeights[corner]);
+        const std::uint32_t cellIndex = vertexCellIndices[corner];
+        if (!(weight > 0.0) || cellIndex >= columns.grid->cellDirections.size()) {
+            continue;
+        }
+        const auto& rawCenter = columns.grid->cellDirections[cellIndex];
+        const glm::dvec3 fallbackCenter = brittleDiscontinuity::normalizeDirectionOrFallback(
+            glm::dvec3{rawCenter.coordinateX, rawCenter.coordinateY, rawCenter.coordinateZ}, normalizedWorld);
+        blendedOrigin += weight * readParentColumnMaterialOrigin(columns, cellIndex, fallbackCenter);
+        weightSum += weight;
+        if (weight > bestWeight) {
+            bestWeight = weight;
+            dominantVertex = cellIndex;
+        }
+    }
+    if (!(weightSum > 0.0)) {
+        return normalizedWorld;
+    }
+    const double blendedLength = glm::length(blendedOrigin);
+    if (std::isfinite(blendedLength) && blendedLength > 0.1 * weightSum) {
+        return blendedOrigin / blendedLength;
+    }
+    return computeLagrangianSubcellDirection(columns, dominantVertex, normalizedWorld);
 }
 
 DisaggregationSpatialWeights evaluateDisaggregatedHorizonWeights(

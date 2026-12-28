@@ -6,14 +6,13 @@
 #include "mesoscale-incision/schema/DifferentialIncisionTile.hpp"
 #include "mesoscale-incision/schema/MesoscaleIncisionParameters.hpp"
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
+#include "regional-landscape/fn/InternalMesoscaleBridgeProfiles.hpp"
+#include "regional-landscape/fn/InternalMesoscaleRegimeInterpolation.hpp"
 #include "regional-landscape/fn/InternalMesoscaleRegionalBridge.hpp"
 #include "regional-landscape/fn/InternalMesoscaleTileAssembly.hpp"
 #include "regional-landscape/fn/MesoscaleTileBlendSet.hpp"
 #include "regional-landscape/service/RegionalLandscapeCache.hpp"
-#include "stratigraphic-subgrid/fn/BuildStratigraphicInventorySubgrid.hpp"
-#include "stratigraphic-subgrid/fn/ConvertStratigraphicSubgridToMesoscale.hpp"
 #include "surface-relief/fn/SphericalTangentFrame.hpp"
-#include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -40,7 +39,6 @@ MesoscaleStratifiedTileData solveMesoscaleStratifiedTile(const RegionalLandscape
         return result;
     }
 
-    const auto& grid = *solveInputs.grid;
     const auto& columns = *solveInputs.sourceColumns;
     const auto& context = *solveInputs.queryContext;
     const auto& processFields = *context.processFields;
@@ -68,47 +66,30 @@ MesoscaleStratifiedTileData solveMesoscaleStratifiedTile(const RegionalLandscape
         plusVDirection - tileCenterDirection * glm::dot(plusVDirection, tileCenterDirection),
         glm::dvec3{0.0, 0.0, 1.0});
 
-    // Build conservative ~2 km StratigraphicInventorySubgrid covering the tile footprint.
+    const auto& centerBridgeNode = coarseBridge[coarseBridge.size() / 2U];
     const double tileSpanMeters = static_cast<double>(mesoscaleTileGridSide) * nodeSpacingMeters;
-    const stratigraphicSubgrid::StratigraphicInventorySubgrid subgrid =
-        stratigraphicSubgrid::buildRegionalStratigraphicSubgrid(
-            columns, tileCenterDirection,
-            stratigraphicSubgrid::StratigraphicSubgridBuildParameters{
-                .windowSpanMeters = tileSpanMeters + 4'000.0,
-                .cellSpacingMeters = stratigraphicSubgrid::defaultSubgridCellSpacingMeters,
-                .worldSeed = solveInputs.planetSeed,
-                .workQueue = context.workQueue,
-            });
-    if (subgrid.cells.empty()) {
-        return result;
-    }
 
-    const std::uint32_t centerColumnIndex = world::voronoiSphere::locateVoronoiCell(
-        grid, core::Vector3Double{tileCenterDirection.x, tileCenterDirection.y, tileCenterDirection.z});
-    const double centerDatumElevation = coarseBridge[coarseBridge.size() / 2U].baselineElevationMeters;
+    mesoscaleIncision::MesoscaleIncisionParameters incisionParameters{
+        .coreSideCells = mesoscaleTileCoreCells,
+        .apronCells = mesoscaleTileApronCells,
+        .nodeSpacingMeters = nodeSpacingMeters,
+        .evolutionStepCount = 3U,
+        .stepDurationYears = 30'000.0,
+        .surfaceGravityMetersPerSecondSquared = columns.parameters.surfaceGravityMetersPerSecondSquared,
+        .planetRadiusMeters = radiusMeters,
+        .worldSeed = solveInputs.planetSeed,
+        .enableShellLatticeDiscontinuities = false,
+        .enableSeepageSappingCoupling = true,
+        .useFixedHeadOuterBoundary = true,
+        .workQueue = context.workQueue,
+    };
 
-    mesoscaleIncision::MesoscaleIncisionParameters incisionParameters{};
-    incisionParameters.coreSideCells = mesoscaleTileCoreCells;
-    incisionParameters.apronCells = mesoscaleTileApronCells;
-    incisionParameters.nodeSpacingMeters = nodeSpacingMeters;
-    incisionParameters.planetRadiusMeters = radiusMeters;
-    incisionParameters.worldSeed = solveInputs.planetSeed;
-    incisionParameters.evolutionStepCount = 3U;
-    incisionParameters.stepDurationYears = 30'000.0;
-    incisionParameters.surfaceGravityMetersPerSecondSquared = columns.parameters.surfaceGravityMetersPerSecondSquared;
-    incisionParameters.enableShellLatticeDiscontinuities = false;
-    incisionParameters.enableSeepageSappingCoupling = true;
-    incisionParameters.useFixedHeadOuterBoundary = true;
-    incisionParameters.workQueue = context.workQueue;
-
-    mesoscaleIncision::DifferentialIncisionTile tile = mesoscaleIncision::createDifferentialIncisionTile(
-        incisionParameters, tileCenterDirection, tileAxisU, centerDatumElevation);
+    mesoscaleIncision::DifferentialIncisionTile tile =
+        mesoscaleIncision::createDifferentialIncisionTile(incisionParameters, tileCenterDirection, tileAxisU, 0.0);
     tile.eastUnitDirection = tileAxisU;
     tile.northUnitDirection = tileAxisV;
     tile.radialUpUnitDirection = tileCenterDirection;
-    tile.baseRegimeInput = stratigraphicSubgrid::buildTectonicStrainRegimeFromPlanetColumns(
-        columns, &processFields.deformation, centerColumnIndex, tileCenterDirection, centerDatumElevation,
-        centerDatumElevation, solveInputs.planetSeed);
+    tile.baseRegimeInput = centerBridgeNode.continuousRegime;
 
     std::vector<brittleDiscontinuity::ShearDiscontinuityPlane> ownedPlanes;
     if (!context.explicitDiscontinuityPlanes.empty()) {
@@ -116,32 +97,21 @@ MesoscaleStratifiedTileData solveMesoscaleStratifiedTile(const RegionalLandscape
     } else {
         ownedPlanes =
             detail::collectTileGlobalDiscontinuityPlanes(columns, &processFields.deformation, tileCenterDirection,
+                                                         centerBridgeNode.continuousRegime.crustMaterialOriginDirection,
                                                          0.75 * tileSpanMeters, radiusMeters, solveInputs.planetSeed);
         incisionParameters.explicitDiscontinuityPlanes = ownedPlanes;
     }
 
-    // Keep beddingDipU/V zero on the tile profile so stratigraphic tilt comes strictly from planet-global Biot (1961)
-    // continuum folds and Okada 3D shear discontinuities with zero tile-center coordinate phase jump across seams.
-    // Anchor each subgrid cell's stratigraphic top to its pre-incision datum so incised valleys cut into deeper strata.
-    RegionalLandscapeQueryContext regionalOnlyContext = context;
-    regionalOnlyContext.enableMesoscaleStratifiedRefinement = false;
-    regionalOnlyContext.filterWidthMeters = 0.0;
-    tile.horizonProfiles.reserve(subgrid.cells.size());
-    for (const auto& subgridCell : subgrid.cells) {
-        const RegionalLandscapeSample cellRegional =
-            solveInputs.regionalCache->sample(subgridCell.worldUnitDirection, regionalOnlyContext);
-        const double preErosionTopMeters = subgridCell.referenceElevationMeters + cellRegional.elevationDeltaMeters -
-                                           std::min(0.0, cellRegional.fluvialIncisionDeltaMeters) -
-                                           std::min(0.0, cellRegional.glacialReliefDeltaMeters);
-        tile.horizonProfiles.push_back(
-            stratigraphicSubgrid::convertSubgridCellToHorizonProfile(subgridCell, preErosionTopMeters, 0.0, 0.0));
-    }
+    detail::buildContinuousBridgeHorizonProfiles(columns, *solveInputs.regionalCache, coarseBridge, radiusMeters,
+                                                 solveInputs.planetSeed, tile.horizonProfiles);
 
     const double regionalNodeSpacingMeters = std::max(solveInputs.regionalCache->approximateNodeSpacingMeters(), 100.0);
     const double regionalCellArea = regionalNodeSpacingMeters * regionalNodeSpacingMeters;
     const double widthTransferRatio = std::clamp(nodeSpacingMeters / regionalNodeSpacingMeters, 0.01, 1.0);
     std::vector<double> regionalBaselineElevationMeters(mesoscaleTileNodeCount, 0.0);
     tile.nodeProfileIndices.assign(mesoscaleTileNodeCount, 0U);
+    tile.nodeProfileTopElevationMeters.assign(mesoscaleTileNodeCount, 0.0);
+    tile.nodeRegimeInputs.resize(mesoscaleTileNodeCount);
 
     glm::dvec3 geographicEastUnit{1.0, 0.0, 0.0};
     glm::dvec3 geographicNorthUnit{0.0, 1.0, 0.0};
@@ -152,6 +122,9 @@ MesoscaleStratifiedTileData solveMesoscaleStratifiedTile(const RegionalLandscape
         const std::uint32_t coarseRowZero =
             std::min(rowIndex / detail::coarseRegionalBridgeStride, detail::coarseRegionalBridgeGridSide - 2U);
         const std::uint32_t coarseRowOne = coarseRowZero + 1U;
+        const std::uint32_t nearestBridgeRow =
+            std::min((rowIndex + detail::coarseRegionalBridgeStride / 2U) / detail::coarseRegionalBridgeStride,
+                     detail::coarseRegionalBridgeGridSide - 1U);
         const double fractionV = static_cast<double>(rowIndex - coarseRowZero * detail::coarseRegionalBridgeStride) /
                                  static_cast<double>(detail::coarseRegionalBridgeStride);
         const std::uint32_t rowBase = rowIndex * mesoscaleTileGridSide;
@@ -161,6 +134,9 @@ MesoscaleStratifiedTileData solveMesoscaleStratifiedTile(const RegionalLandscape
             const std::uint32_t coarseColumnZero =
                 std::min(columnIndex / detail::coarseRegionalBridgeStride, detail::coarseRegionalBridgeGridSide - 2U);
             const std::uint32_t coarseColumnOne = coarseColumnZero + 1U;
+            const std::uint32_t nearestBridgeColumn =
+                std::min((columnIndex + detail::coarseRegionalBridgeStride / 2U) / detail::coarseRegionalBridgeStride,
+                         detail::coarseRegionalBridgeGridSide - 1U);
             const double fractionU =
                 static_cast<double>(columnIndex - coarseColumnZero * detail::coarseRegionalBridgeStride) /
                 static_cast<double>(detail::coarseRegionalBridgeStride);
@@ -177,22 +153,28 @@ MesoscaleStratifiedTileData solveMesoscaleStratifiedTile(const RegionalLandscape
             const double baselineElevation = detail::interpolateBridgeBilinear(
                 bridgeZeroZero.baselineElevationMeters, bridgeOneZero.baselineElevationMeters,
                 bridgeZeroOne.baselineElevationMeters, bridgeOneOne.baselineElevationMeters, fractionU, fractionV);
+            const double preErosionTopElevation = detail::interpolateBridgeBilinear(
+                bridgeZeroZero.preErosionDatumElevationMeters, bridgeOneZero.preErosionDatumElevationMeters,
+                bridgeZeroOne.preErosionDatumElevationMeters, bridgeOneOne.preErosionDatumElevationMeters, fractionU,
+                fractionV);
             const double dryLandMask = detail::interpolateBridgeBilinear(
                 bridgeZeroZero.dryLandMask, bridgeOneZero.dryLandMask, bridgeZeroOne.dryLandMask,
                 bridgeOneOne.dryLandMask, fractionU, fractionV);
             const bool isSubmerged = dryLandMask < 0.5;
             regionalBaselineElevationMeters[nodeIndex] = baselineElevation;
 
-            const glm::dvec3 nodeDirection =
-                mesoscaleIncision::computeTileNodeOriginDirection(tile, rowIndex, columnIndex, radiusMeters);
             tile.nodeProfileIndices[nodeIndex] =
-                stratigraphicSubgrid::locateNearestSubgridCellIndex(subgrid, nodeDirection);
+                nearestBridgeRow * detail::coarseRegionalBridgeGridSide + nearestBridgeColumn;
+            tile.nodeProfileTopElevationMeters[nodeIndex] = preErosionTopElevation;
+
+            brittleDiscontinuity::TectonicStrainRegimeInput nodeRegime = detail::interpolateBridgeRegimeBilinear(
+                bridgeZeroZero.continuousRegime, bridgeOneZero.continuousRegime, bridgeZeroOne.continuousRegime,
+                bridgeOneOne.continuousRegime, fractionU, fractionV);
+            nodeRegime.elevationMeters = baselineElevation;
+            tile.nodeRegimeInputs[nodeIndex] = nodeRegime;
 
             double scarpOffsetMeters = 0.0;
             if (!incisionParameters.explicitDiscontinuityPlanes.empty() && dryLandMask > 0.0) {
-                brittleDiscontinuity::TectonicStrainRegimeInput nodeRegime = tile.baseRegimeInput;
-                nodeRegime.crustMaterialOriginDirection = nodeDirection;
-                nodeRegime.elevationMeters = baselineElevation;
                 const auto structural = brittleDiscontinuity::evaluateBrittleDiscontinuityFieldWithPlanes(
                     nodeRegime, incisionParameters.explicitDiscontinuityPlanes);
                 scarpOffsetMeters = dryLandMask * structural.verticalShearOffsetMeters;

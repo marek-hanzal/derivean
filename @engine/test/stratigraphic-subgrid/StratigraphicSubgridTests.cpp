@@ -23,6 +23,8 @@
 namespace derivean::engine::test {
 
 [[nodiscard]] bool verifyMesoscaleEndToEndStratifiedCoupling();
+[[nodiscard]] bool verifyStratigraphicWindowInvarianceAndMultiLevelCoverage();
+[[nodiscard]] bool verifyMesoscaleReviewRegressions();
 
 namespace {
 
@@ -189,7 +191,9 @@ using namespace derivean::simulation::planetColumns;
 } // namespace
 
 bool checkStratigraphicSubgrid() {
-    return verifyClosedPartitionConservationAndDeterminism() && verifyMesoscaleEndToEndStratifiedCoupling();
+    return verifyClosedPartitionConservationAndDeterminism() &&
+           verifyStratigraphicWindowInvarianceAndMultiLevelCoverage() && verifyMesoscaleEndToEndStratifiedCoupling() &&
+           verifyMesoscaleReviewRegressions();
 }
 
 } // namespace derivean::engine::test

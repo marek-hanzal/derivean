@@ -39,6 +39,7 @@ struct MultiscaleLandformReliefInputs {
     const std::array<SurfaceProcessPointSample, 3U>* cachedProcessCorners = nullptr;
     std::span<const core::Vector3Double> cellDirections{};
     double filterWidthMeters = 0.0;
+    double mesoscaleFilterWidthMeters = 0.0;
 };
 
 // Returns true strictly when all 3 Delaunay vertices are wet and the MINIMUM corner water surface across the 3 wet

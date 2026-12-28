@@ -22,6 +22,7 @@ struct RegionalLandscapeQueryContext {
     std::span<const float> cellLiquidMassFractions{};
     bool hasAuthoritativeSurfaceWater = false;
     double filterWidthMeters = 0.0;
+    double mesoscaleFilterWidthMeters = -1.0;
     core::WorkQueue* workQueue = nullptr;
     MesoscaleFocusDomain mesoscaleFocusDomain{};
     std::span<const brittleDiscontinuity::ShearDiscontinuityPlane> explicitDiscontinuityPlanes{};

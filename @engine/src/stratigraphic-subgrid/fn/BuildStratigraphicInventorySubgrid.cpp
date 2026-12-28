@@ -1,10 +1,10 @@
 #include "stratigraphic-subgrid/fn/BuildStratigraphicInventorySubgrid.hpp"
 
-#include "brittle-discontinuity/constant/BrittleDiscontinuityConstants.hpp"
 #include "brittle-discontinuity/fn/ShellLatticePrimitives.hpp"
 #include "stratigraphic-subgrid/constant/StratigraphicSubgridConstants.hpp"
+#include "stratigraphic-subgrid/fn/ComputeParentColumnNormalization.hpp"
 #include "stratigraphic-subgrid/fn/DisaggregateColumnStratigraphyWeights.hpp"
-#include "stratigraphic-subgrid/fn/InternalSubgridConservation.hpp"
+#include "stratigraphic-subgrid/fn/InternalSubgridConservationAudit.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -12,25 +12,25 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <glm/geometric.hpp>
 #include <limits>
-#include <numbers>
+#include <unordered_map>
 #include <vector>
 
 namespace derivean::engine::stratigraphicSubgrid {
 
 namespace {
 
-[[nodiscard]] double interpolateDelaunayElevation(
-    const simulation::planetColumns::PlanetColumns& columns,
-    const world::voronoiSphere::DelaunayBarycentricLocation& location) noexcept {
-    double interpolatedElevation = 0.0;
-    for (std::size_t corner = 0U; corner < 3U; ++corner) {
-        const std::uint32_t vertexColumn = location.vertexCellIndices[corner];
-        if (vertexColumn < columns.elevationMeters.size()) {
-            interpolatedElevation += location.barycentricWeights[corner] * columns.elevationMeters[vertexColumn];
-        }
-    }
-    return interpolatedElevation;
+void mergeConservationReport(StratigraphicSubgridConservationReport& target,
+                             const StratigraphicSubgridConservationReport& source) noexcept {
+    target.maximumSolidConstituentRelativeError =
+        std::max(target.maximumSolidConstituentRelativeError, source.maximumSolidConstituentRelativeError);
+    target.maximumPoreFluidRelativeError =
+        std::max(target.maximumPoreFluidRelativeError, source.maximumPoreFluidRelativeError);
+    target.verifiedColumnCount += source.verifiedColumnCount;
+    target.verifiedHorizonCount += source.verifiedHorizonCount;
+    target.hasNegativeMassViolation = target.hasNegativeMassViolation || source.hasNegativeMassViolation;
+    target.hasSubpartitionViolation = target.hasSubpartitionViolation || source.hasSubpartitionViolation;
 }
 
 } // namespace
@@ -39,9 +39,11 @@ StratigraphicInventorySubgrid buildRegionalStratigraphicSubgrid(const simulation
                                                                 const glm::dvec3& centerOriginDirection,
                                                                 const StratigraphicSubgridBuildParameters& parameters) {
     StratigraphicInventorySubgrid subgrid{};
-    if (!columns.grid || columns.columnCount() == 0U || columns.stratigraphy.activeUnitCount.empty()) {
+    if (!columns.grid || columns.columnCount() == 0U || columns.stratigraphy.activeUnitCount.empty() ||
+        columns.stratigraphy.layers.empty()) {
         return subgrid;
     }
+
     const double radiusMeters =
         std::max(columns.parameters.referenceRadiusMeters, brittleDiscontinuity::minimumPlanetRadiusMeters);
     const double spacingMeters = std::max(parameters.cellSpacingMeters, minimumSubgridCellSpacingMeters);
@@ -74,7 +76,7 @@ StratigraphicInventorySubgrid buildRegionalStratigraphicSubgrid(const simulation
 
     const double halfSpanMeters = 0.5 * static_cast<double>(gridSide - 1U) * spacingMeters;
     const double cellAreaSquareMeters = spacingMeters * spacingMeters;
-    const auto populateRow = [&](std::size_t rowIndex) noexcept {
+    const auto locateRow = [&](std::size_t rowIndex) noexcept {
         const double localNorthMeters = static_cast<double>(rowIndex) * spacingMeters - halfSpanMeters;
         std::uint32_t hintTriangle = std::numeric_limits<std::uint32_t>::max();
         for (std::uint32_t columnIndex = 0U; columnIndex < gridSide; ++columnIndex) {
@@ -83,46 +85,78 @@ StratigraphicInventorySubgrid buildRegionalStratigraphicSubgrid(const simulation
                 upUnit * radiusMeters + eastUnit * localEastMeters + northUnit * localNorthMeters, upUnit);
             const auto location = world::voronoiSphere::locateDelaunayBarycentricWithHint(
                 *columns.grid, core::Vector3Double{worldDirection.x, worldDirection.y, worldDirection.z}, hintTriangle);
-            const std::size_t flatIndex = rowIndex * static_cast<std::size_t>(gridSide) + columnIndex;
-            StratigraphicSubgridCell& cell = subgrid.cells[flatIndex];
+            StratigraphicSubgridCell& cell = subgrid.cells[rowIndex * static_cast<std::size_t>(gridSide) + columnIndex];
             cell.parentColumnIndex = location.nearestCellIndex;
             cell.subcellAreaSquareMeters = cellAreaSquareMeters;
             cell.worldUnitDirection = worldDirection;
             cell.lagrangianMaterialOriginDirection =
                 computeLagrangianSubcellDirection(columns, location.nearestCellIndex, worldDirection);
-            cell.referenceElevationMeters = interpolateDelaunayElevation(columns, location);
+            cell.referenceElevationMeters = detail::interpolateDelaunayColumnElevation(columns, location);
         }
     };
-
     if (parameters.workQueue != nullptr && parameters.workQueue->threadCount() > 1U) {
-        parameters.workQueue->runBatch(gridSide, populateRow);
+        parameters.workQueue->runBatch(gridSide, locateRow);
     } else {
         for (std::size_t rowIndex = 0U; rowIndex < gridSide; ++rowIndex) {
-            populateRow(rowIndex);
+            locateRow(rowIndex);
         }
     }
 
-    std::vector<detail::ParentColumnCellGroup> groups;
-    for (std::uint32_t cellIndex = 0U; cellIndex < subgrid.cells.size(); ++cellIndex) {
-        const std::uint32_t parentColumn = subgrid.cells[cellIndex].parentColumnIndex;
-        auto iterator =
-            std::find_if(groups.begin(), groups.end(), [&](const detail::ParentColumnCellGroup& existing) noexcept {
-                return existing.parentColumnIndex == parentColumn;
-            });
-        if (iterator == groups.end()) {
-            groups.push_back(
-                detail::ParentColumnCellGroup{.parentColumnIndex = parentColumn, .subcellIndices = {cellIndex}});
-        } else {
-            iterator->subcellIndices.push_back(cellIndex);
+    // Collect every unique parent Voronoi column touched by the window and compute its full-parent-column
+    // normalization table alpha_{c,u,C} so m_{c,u}(x) is strictly invariant to window size and shifts.
+    std::vector<std::uint32_t> uniqueColumns;
+    uniqueColumns.reserve(subgrid.cells.size());
+    for (const auto& cell : subgrid.cells) {
+        uniqueColumns.push_back(cell.parentColumnIndex);
+    }
+    std::sort(uniqueColumns.begin(), uniqueColumns.end());
+    uniqueColumns.erase(std::unique(uniqueColumns.begin(), uniqueColumns.end()), uniqueColumns.end());
+
+    std::vector<ParentColumnNormalizationScaleTable> scaleTables(uniqueColumns.size());
+    const auto computeColumnTable = [&](std::size_t index) {
+        scaleTables[index] =
+            computeParentColumnNormalizationScaleTable(columns, uniqueColumns[index], spacingMeters, subgrid.worldSeed);
+    };
+    if (parameters.workQueue != nullptr && parameters.workQueue->threadCount() > 1U && uniqueColumns.size() > 1U) {
+        parameters.workQueue->runBatch(uniqueColumns.size(), computeColumnTable);
+    } else {
+        for (std::size_t index = 0U; index < uniqueColumns.size(); ++index) {
+            computeColumnTable(index);
         }
     }
-    std::sort(groups.begin(), groups.end(),
-              [](const detail::ParentColumnCellGroup& left, const detail::ParentColumnCellGroup& right) noexcept {
-                  return left.parentColumnIndex < right.parentColumnIndex;
-              });
 
-    detail::finalizeGroupsConservatively(columns, groups, radiusMeters, subgrid.worldSeed, false, parameters.workQueue,
-                                         subgrid);
+    std::unordered_map<std::uint32_t, std::size_t> columnToTableIndex;
+    columnToTableIndex.reserve(uniqueColumns.size());
+    subgrid.representedParentColumns = uniqueColumns;
+    for (std::size_t index = 0U; index < uniqueColumns.size(); ++index) {
+        columnToTableIndex.emplace(uniqueColumns[index], index);
+        mergeConservationReport(subgrid.conservationReport, scaleTables[index].closedColumnAuditReport);
+    }
+
+    const auto evaluateCellRow = [&](std::size_t rowIndex) noexcept {
+        for (std::uint32_t columnIndex = 0U; columnIndex < gridSide; ++columnIndex) {
+            StratigraphicSubgridCell& cell = subgrid.cells[rowIndex * static_cast<std::size_t>(gridSide) + columnIndex];
+            const auto iterator = columnToTableIndex.find(cell.parentColumnIndex);
+            if (iterator == columnToTableIndex.end()) {
+                continue;
+            }
+            const ParentColumnNormalizationScaleTable& table = scaleTables[iterator->second];
+            cell.activeHorizonCount = table.activeHorizonCount;
+            const double elevationOffset = cell.referenceElevationMeters - table.parentElevationMeters;
+            for (std::uint32_t unitIndex = 0U; unitIndex < table.activeHorizonCount; ++unitIndex) {
+                cell.horizons[unitIndex] =
+                    evaluateParentColumnHorizonAtPoint(table, unitIndex, cell.lagrangianMaterialOriginDirection,
+                                                       elevationOffset, radiusMeters, subgrid.worldSeed);
+            }
+        }
+    };
+    if (parameters.workQueue != nullptr && parameters.workQueue->threadCount() > 1U) {
+        parameters.workQueue->runBatch(gridSide, evaluateCellRow);
+    } else {
+        for (std::size_t rowIndex = 0U; rowIndex < gridSide; ++rowIndex) {
+            evaluateCellRow(rowIndex);
+        }
+    }
     return subgrid;
 }
 
@@ -143,76 +177,40 @@ StratigraphicInventorySubgrid buildClosedColumnStratigraphicPartition(
     subgrid.sourceColumnsRevision = columns.revision;
     subgrid.isClosedColumnPartition = true;
 
-    std::vector<std::uint32_t> uniqueColumns(parentColumnIndices.begin(), parentColumnIndices.end());
+    std::vector<std::uint32_t> uniqueColumns;
+    uniqueColumns.reserve(parentColumnIndices.size());
+    for (const std::uint32_t columnIndex : parentColumnIndices) {
+        if (columnIndex < columns.columnCount()) {
+            uniqueColumns.push_back(columnIndex);
+        }
+    }
     std::sort(uniqueColumns.begin(), uniqueColumns.end());
     uniqueColumns.erase(std::unique(uniqueColumns.begin(), uniqueColumns.end()), uniqueColumns.end());
 
-    std::vector<detail::ParentColumnCellGroup> groups;
-    groups.reserve(uniqueColumns.size());
-    for (const std::uint32_t columnIndex : uniqueColumns) {
-        if (columnIndex >= columns.columnCount()) {
-            continue;
+    std::vector<ParentColumnNormalizationScaleTable> scaleTables(uniqueColumns.size());
+    std::vector<std::vector<StratigraphicSubgridCell>> perColumnCells(uniqueColumns.size());
+    const auto computePartition = [&](std::size_t index) {
+        scaleTables[index] = computeParentColumnNormalizationScaleTable(columns, uniqueColumns[index], spacingMeters,
+                                                                        subgrid.worldSeed, &perColumnCells[index]);
+    };
+    if (workQueue != nullptr && workQueue->threadCount() > 1U && uniqueColumns.size() > 1U) {
+        workQueue->runBatch(uniqueColumns.size(), computePartition);
+    } else {
+        for (std::size_t index = 0U; index < uniqueColumns.size(); ++index) {
+            computePartition(index);
         }
-        const auto& rawDirection = columns.grid->cellDirections[columnIndex];
-        const glm::dvec3 centerUnit = brittleDiscontinuity::normalizeDirectionOrFallback(
-            glm::dvec3{rawDirection.coordinateX, rawDirection.coordinateY, rawDirection.coordinateZ},
-            glm::dvec3{0.0, 1.0, 0.0});
-        const double columnArea = columns.grid->cellAreasSquareMeters[columnIndex];
-        const double searchRadiusMeters = 1.65 * std::sqrt(std::max(columnArea, 1.0) / std::numbers::pi);
-        const auto halfSteps = static_cast<std::int32_t>(
-            std::clamp<std::int64_t>(static_cast<std::int64_t>(std::ceil(searchRadiusMeters / spacingMeters)), 2, 48));
-
-        glm::dvec3 eastUnit{};
-        glm::dvec3 northUnit{};
-        glm::dvec3 upUnit{};
-        const glm::dvec3 eastHint =
-            std::abs(centerUnit.y) < 0.99 ? glm::dvec3{centerUnit.z, 0.0, -centerUnit.x} : glm::dvec3{1.0, 0.0, 0.0};
-        brittleDiscontinuity::buildRightHandedTangentBasis(centerUnit, eastHint, eastUnit, northUnit, upUnit);
-
-        detail::ParentColumnCellGroup group{.parentColumnIndex = columnIndex, .subcellIndices = {}};
-        std::uint32_t hintTriangle = std::numeric_limits<std::uint32_t>::max();
-        for (std::int32_t rowOffset = -halfSteps; rowOffset <= halfSteps; ++rowOffset) {
-            for (std::int32_t columnOffset = -halfSteps; columnOffset <= halfSteps; ++columnOffset) {
-                const glm::dvec3 candidateDirection = brittleDiscontinuity::normalizeDirectionOrFallback(
-                    upUnit * radiusMeters + eastUnit * (static_cast<double>(columnOffset) * spacingMeters) +
-                        northUnit * (static_cast<double>(rowOffset) * spacingMeters),
-                    upUnit);
-                const auto location = world::voronoiSphere::locateDelaunayBarycentricWithHint(
-                    *columns.grid,
-                    core::Vector3Double{candidateDirection.x, candidateDirection.y, candidateDirection.z},
-                    hintTriangle);
-                if (location.nearestCellIndex != columnIndex) {
-                    continue;
-                }
-                const auto nextIndex = static_cast<std::uint32_t>(subgrid.cells.size());
-                subgrid.cells.push_back(StratigraphicSubgridCell{
-                    .parentColumnIndex = columnIndex,
-                    .subcellAreaSquareMeters = spacingMeters * spacingMeters,
-                    .worldUnitDirection = candidateDirection,
-                    .lagrangianMaterialOriginDirection =
-                        computeLagrangianSubcellDirection(columns, columnIndex, candidateDirection),
-                    .referenceElevationMeters = interpolateDelaunayElevation(columns, location),
-                });
-                group.subcellIndices.push_back(nextIndex);
-            }
-        }
-        if (group.subcellIndices.empty()) {
-            const auto nextIndex = static_cast<std::uint32_t>(subgrid.cells.size());
-            subgrid.cells.push_back(StratigraphicSubgridCell{
-                .parentColumnIndex = columnIndex,
-                .subcellAreaSquareMeters = columnArea,
-                .worldUnitDirection = centerUnit,
-                .lagrangianMaterialOriginDirection =
-                    computeLagrangianSubcellDirection(columns, columnIndex, centerUnit),
-                .referenceElevationMeters =
-                    columnIndex < columns.elevationMeters.size() ? columns.elevationMeters[columnIndex] : 0.0,
-            });
-            group.subcellIndices.push_back(nextIndex);
-        }
-        groups.push_back(std::move(group));
     }
 
-    detail::finalizeGroupsConservatively(columns, groups, radiusMeters, subgrid.worldSeed, true, workQueue, subgrid);
+    subgrid.representedParentColumns = uniqueColumns;
+    std::size_t totalCells = 0U;
+    for (const auto& columnCells : perColumnCells) {
+        totalCells += columnCells.size();
+    }
+    subgrid.cells.reserve(totalCells);
+    for (std::size_t index = 0U; index < uniqueColumns.size(); ++index) {
+        mergeConservationReport(subgrid.conservationReport, scaleTables[index].closedColumnAuditReport);
+        subgrid.cells.insert(subgrid.cells.end(), perColumnCells[index].begin(), perColumnCells[index].end());
+    }
     return subgrid;
 }
 

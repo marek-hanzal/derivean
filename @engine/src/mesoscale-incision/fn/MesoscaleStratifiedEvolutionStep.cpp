@@ -35,12 +35,20 @@ namespace {
         nodeIndex < tile.nodeProfileIndices.size() ? tile.nodeProfileIndices[nodeIndex] : 0U;
     const StratifiedHorizonProfile& profile =
         tile.horizonProfiles[std::min<std::size_t>(profileIndex, tile.horizonProfiles.size() - 1U)];
+    const double shiftedElevationMeters = nodeIndex < tile.nodeProfileTopElevationMeters.size()
+                                              ? (elevationMeters - tile.nodeProfileTopElevationMeters[nodeIndex])
+                                              : elevationMeters;
+    const brittleDiscontinuity::TectonicStrainRegimeInput& activeRegime =
+        nodeIndex < tile.nodeRegimeInputs.size() ? tile.nodeRegimeInputs[nodeIndex] : tile.baseRegimeInput;
+    const glm::dvec3 beddingNormalUnit = nodeIndex < tile.nodeRegimeInputs.size()
+                                             ? activeRegime.crustMaterialOriginDirection
+                                             : tile.radialUpUnitDirection;
     return sampleExposedHorizonAtElevation(
-        profile, localEastMeters, localNorthMeters, elevationMeters, tile.structuralEvaluations[nodeIndex],
-        tile.eastUnitDirection, tile.northUnitDirection, tile.radialUpUnitDirection,
-        tile.baseRegimeInput.principalStrikeUnitDirection, tile.baseRegimeInput.signedHorizontalConvergencePerSecond,
-        parameters.carrierFluidDensityKilogramsPerCubicMeter, parameters.carrierFluidDynamicViscosityPascalSeconds,
-        parameters.surfaceGravityMetersPerSecondSquared, outHorizonIndex, outDistanceToLowerContactMeters);
+        profile, localEastMeters, localNorthMeters, shiftedElevationMeters, tile.structuralEvaluations[nodeIndex],
+        tile.eastUnitDirection, tile.northUnitDirection, beddingNormalUnit, activeRegime.principalStrikeUnitDirection,
+        activeRegime.signedHorizontalConvergencePerSecond, parameters.carrierFluidDensityKilogramsPerCubicMeter,
+        parameters.carrierFluidDynamicViscosityPascalSeconds, parameters.surfaceGravityMetersPerSecondSquared,
+        outHorizonIndex, outDistanceToLowerContactMeters);
 }
 
 } // namespace

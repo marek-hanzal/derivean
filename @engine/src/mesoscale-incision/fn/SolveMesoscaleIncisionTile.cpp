@@ -23,13 +23,17 @@ void evaluateStructuralFieldRow(std::uint32_t rowIndex, DifferentialIncisionTile
                                 const MesoscaleIncisionParameters& parameters) noexcept {
     const std::uint32_t gridSide = tile.gridSide;
     const std::uint32_t rowBaseIndex = rowIndex * gridSide;
+    const bool hasPerNodeRegimeInputs = tile.nodeRegimeInputs.size() == static_cast<std::size_t>(gridSide) * gridSide;
     for (std::uint32_t columnIndex = 0U; columnIndex < gridSide; ++columnIndex) {
         const std::uint32_t nodeIndex = rowBaseIndex + columnIndex;
-        brittleDiscontinuity::TectonicStrainRegimeInput queryInput = tile.baseRegimeInput;
-        queryInput.crustMaterialOriginDirection =
-            computeTileNodeOriginDirection(tile, rowIndex, columnIndex, parameters.planetRadiusMeters);
+        brittleDiscontinuity::TectonicStrainRegimeInput queryInput =
+            hasPerNodeRegimeInputs ? tile.nodeRegimeInputs[nodeIndex] : tile.baseRegimeInput;
+        if (!hasPerNodeRegimeInputs) {
+            queryInput.crustMaterialOriginDirection =
+                computeTileNodeOriginDirection(tile, rowIndex, columnIndex, parameters.planetRadiusMeters);
+            queryInput.referenceDatumElevationMeters = tile.referenceDatumElevationMeters;
+        }
         queryInput.elevationMeters = tile.surfaceElevationMeters[nodeIndex];
-        queryInput.referenceDatumElevationMeters = tile.referenceDatumElevationMeters;
         queryInput.planetRadiusMeters = parameters.planetRadiusMeters;
         queryInput.worldSeed = parameters.worldSeed;
 

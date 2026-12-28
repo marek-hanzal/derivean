@@ -1,6 +1,7 @@
 #include "regional-landscape/service/RegionalLandscapeCache.hpp"
 
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
+#include "regional-landscape/fn/EvaluateMesoscaleFocusHandoff.hpp"
 #include "regional-landscape/fn/MesoscaleTileBlendSet.hpp"
 #include "regional-landscape/fn/RegionalCubeProjection.hpp"
 #include "regional-landscape/fn/RegionalTileBlendSet.hpp"
@@ -8,15 +9,18 @@
 #include "regional-landscape/fn/SampleRegionalLandscapeTile.hpp"
 #include "regional-landscape/fn/SolveMesoscaleStratifiedTile.hpp"
 #include "regional-landscape/fn/SolveRegionalLandscapeTile.hpp"
-#include "regional-landscape/schema/MesoscaleFocusDomain.hpp"
 #include "regional-landscape/schema/MesoscaleStratifiedTileData.hpp"
 #include "regional-landscape/schema/RegionalLandscapeTileData.hpp"
 #include "regional-landscape/service/InternalMesoscaleTileCacheStore.hpp"
+#include "stratigraphic-subgrid/constant/StratigraphicSubgridConstants.hpp"
+#include "stratigraphic-subgrid/fn/ComputeParentColumnNormalization.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <memory>
+#include <mutex>
+#include <unordered_map>
 #include <utility>
 
 namespace derivean::engine::regionalLandscape {
@@ -30,6 +34,10 @@ struct RegionalLandscapeCache::Implementation {
     double approximateNodeSpacingMeters = 0.0;
     detail::SingleFlightLruTileStore<RegionalLandscapeTileData> regionalStore;
     detail::SingleFlightLruTileStore<MesoscaleStratifiedTileData> mesoscaleStore;
+    mutable std::mutex columnNormalizationMutex;
+    mutable std::unordered_map<std::uint32_t,
+                               std::shared_ptr<const stratigraphicSubgrid::ParentColumnNormalizationScaleTable>>
+        columnNormalizationTables;
 
     explicit Implementation(RegionalLandscapeCacheConfiguration inputConfiguration)
         : configuration(std::move(inputConfiguration)),
@@ -91,7 +99,9 @@ MesoscaleStratifiedSample RegionalLandscapeCache::sampleMesoscaleStratified(
         !context.processFields->valid) {
         return {};
     }
-    const double filterHandoff = computeMesoscaleFilterWidthHandoffWeight(context.filterWidthMeters);
+    const double effectiveMesoscaleFilterWidthMeters =
+        context.mesoscaleFilterWidthMeters >= 0.0 ? context.mesoscaleFilterWidthMeters : context.filterWidthMeters;
+    const double filterHandoff = computeMesoscaleFilterWidthHandoffWeight(effectiveMesoscaleFilterWidthMeters);
     const MesoscaleFocusHandoffEvaluation focusHandoff = evaluateMesoscaleFocusHandoffWeightAndGradient(
         context.mesoscaleFocusDomain, unitDirection, implementation_->configuration.planetRadiusMeters);
     const double handoffWeight = filterHandoff * focusHandoff.weight;
@@ -171,9 +181,39 @@ RegionalLandscapeSample RegionalLandscapeCache::sample(const glm::dvec3& unitDir
     return regionalSample;
 }
 
+std::shared_ptr<const stratigraphicSubgrid::ParentColumnNormalizationScaleTable> RegionalLandscapeCache::
+    acquireColumnNormalizationScaleTable(std::uint32_t parentColumnIndex) const {
+    const Implementation* const implementationPointer = implementation_.get();
+    if (implementationPointer == nullptr || !implementationPointer->hasColumnStratigraphy ||
+        parentColumnIndex >= implementationPointer->configuration.sourceColumns->columnCount()) {
+        return {};
+    }
+    {
+        std::scoped_lock lock(implementationPointer->columnNormalizationMutex);
+        const auto iterator = implementationPointer->columnNormalizationTables.find(parentColumnIndex);
+        if (iterator != implementationPointer->columnNormalizationTables.end()) {
+            return iterator->second;
+        }
+    }
+    auto computed = std::make_shared<stratigraphicSubgrid::ParentColumnNormalizationScaleTable>(
+        stratigraphicSubgrid::computeParentColumnNormalizationScaleTable(
+            *implementationPointer->configuration.sourceColumns, parentColumnIndex,
+            stratigraphicSubgrid::defaultSubgridCellSpacingMeters, implementationPointer->configuration.planetSeed));
+    std::scoped_lock lock(implementationPointer->columnNormalizationMutex);
+    const auto [iterator, inserted] =
+        implementationPointer->columnNormalizationTables.emplace(parentColumnIndex, std::move(computed));
+    return iterator->second;
+}
+
 RegionalLandscapeCacheStatistics RegionalLandscapeCache::statistics() const noexcept {
     const Implementation* const implementationPointer = implementation_.get();
     return implementationPointer != nullptr ? implementationPointer->regionalStore.statistics()
+                                            : RegionalLandscapeCacheStatistics{};
+}
+
+RegionalLandscapeCacheStatistics RegionalLandscapeCache::mesoscaleStatistics() const noexcept {
+    const Implementation* const implementationPointer = implementation_.get();
+    return implementationPointer != nullptr ? implementationPointer->mesoscaleStore.statistics()
                                             : RegionalLandscapeCacheStatistics{};
 }
 

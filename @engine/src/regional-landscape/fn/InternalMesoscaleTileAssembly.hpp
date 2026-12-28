@@ -1,5 +1,6 @@
 #pragma once
 
+#include "brittle-discontinuity/fn/ShellLatticePrimitives.hpp"
 #include "mesoscale-incision/constant/MesoscaleIncisionConstants.hpp"
 #include "mesoscale-incision/fn/EvaluateHorizonMaterialProperties.hpp"
 #include "mesoscale-incision/schema/DifferentialIncisionTile.hpp"
@@ -55,7 +56,6 @@ inline void packSolvedMesoscaleTileNodes(const mesoscaleIncision::DifferentialIn
     outTileData.nodes.resize(nodeCount);
 
     const double spacingMeters = std::max(solvedTile.nodeSpacingMeters, 1.0);
-    const double curvatureBreaklineScale = 0.22 * spacingMeters;
 
     for (std::uint32_t rowIndex = 0U; rowIndex < gridSide; ++rowIndex) {
         const std::uint32_t rowBase = rowIndex * gridSide;
@@ -106,14 +106,19 @@ inline void packSolvedMesoscaleTileNodes(const mesoscaleIncision::DifferentialIn
             const double laplacianV =
                 std::abs(solvedTile.surfaceElevationMeters[upRow * gridSide + columnIndex] - 2.0 * solvedElevation +
                          solvedTile.surfaceElevationMeters[downRow * gridSide + columnIndex]);
-            const double curvatureBreakline =
-                std::clamp(std::max(laplacianU, laplacianV) / curvatureBreaklineScale, 0.0, 1.0);
+            // Smooth lower curvature deadzone preserves pure C^1 Catmull-Rom gradients on gentle parabolic slopes,
+            // while lowering the onset across stratigraphic contacts with genuine bench/scarp curvature breaks.
+            const double maximumLaplacianMeters = std::max(laplacianU, laplacianV);
+            const double lowerCurvatureThresholdMeters = (horizonContactEdge ? 0.025 : 0.06) * spacingMeters;
+            const double upperCurvatureThresholdMeters = (horizonContactEdge ? 0.12 : 0.24) * spacingMeters;
+            const double curvatureBreakline = brittleDiscontinuity::evaluateSmoothRamp(
+                lowerCurvatureThresholdMeters, upperCurvatureThresholdMeters, maximumLaplacianMeters);
             const double shearBreakline =
                 nodeIndex < solvedTile.structuralEvaluations.size()
-                    ? std::clamp(solvedTile.structuralEvaluations[nodeIndex].crushedZoneDamageAddition * 3.0, 0.0, 1.0)
+                    ? brittleDiscontinuity::evaluateSmoothRamp(
+                          0.08, 0.35, solvedTile.structuralEvaluations[nodeIndex].crushedZoneDamageAddition)
                     : 0.0;
-            const double breaklineStrength =
-                horizonContactEdge ? 1.0 : std::clamp(std::max(curvatureBreakline, shearBreakline), 0.0, 1.0);
+            const double breaklineStrength = std::clamp(std::max(curvatureBreakline, shearBreakline), 0.0, 1.0);
 
             std::array<std::uint8_t, 7U> speciesBytes{};
             double porosity = 0.0;
@@ -136,10 +141,15 @@ inline void packSolvedMesoscaleTileNodes(const mesoscaleIncision::DifferentialIn
                         nodeIndex < solvedTile.structuralEvaluations.size()
                             ? solvedTile.structuralEvaluations[nodeIndex].intrusionBody.contactCementationBoost
                             : 0.0;
+                    const brittleDiscontinuity::TectonicStrainRegimeInput& activeRegime =
+                        nodeIndex < solvedTile.nodeRegimeInputs.size() ? solvedTile.nodeRegimeInputs[nodeIndex]
+                                                                       : solvedTile.baseRegimeInput;
+                    const glm::dvec3 beddingNormalUnit = nodeIndex < solvedTile.nodeRegimeInputs.size()
+                                                             ? activeRegime.crustMaterialOriginDirection
+                                                             : solvedTile.radialUpUnitDirection;
                     const auto properties = mesoscaleIncision::evaluateStratifiedHorizonProperties(
-                        descriptor, solvedTile.radialUpUnitDirection,
-                        solvedTile.baseRegimeInput.principalStrikeUnitDirection,
-                        solvedTile.baseRegimeInput.signedHorizontalConvergencePerSecond, addedDamage, addedCement,
+                        descriptor, beddingNormalUnit, activeRegime.principalStrikeUnitDirection,
+                        activeRegime.signedHorizontalConvergencePerSecond, addedDamage, addedCement,
                         parameters.carrierFluidDensityKilogramsPerCubicMeter,
                         parameters.carrierFluidDynamicViscosityPascalSeconds,
                         parameters.surfaceGravityMetersPerSecondSquared);

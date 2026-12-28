@@ -8,18 +8,20 @@
 
 namespace derivean::engine::test::detail {
 
-[[nodiscard]] inline simulation::planetColumns::PlanetColumns buildMultiHorizonStratifiedColumnsFixture() {
+[[nodiscard]] inline simulation::planetColumns::PlanetColumns buildMultiHorizonStratifiedColumnsFixture(
+    std::uint32_t subdivisionLevel = 4U) {
     using namespace derivean::simulation::columnStratigraphy;
     using namespace derivean::simulation::planetColumns;
     constexpr double earthRadiusMeters = 6'371'000.0;
-    auto grid = world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(4U, earthRadiusMeters);
+    auto grid =
+        world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(subdivisionLevel, earthRadiusMeters);
     const std::uint32_t cellCount = grid->totalCellCount;
 
     PlanetColumns columns{};
     columns.revision = 7U;
     columns.grid = grid;
     columns.parameters.seed = 1337U;
-    columns.parameters.subdivisionLevel = 4U;
+    columns.parameters.subdivisionLevel = subdivisionLevel;
     columns.parameters.referenceRadiusMeters = earthRadiusMeters;
     columns.parameters.surfaceGravityMetersPerSecondSquared = 9.80665;
     columns.elevationMeters.assign(cellCount, 600.0);

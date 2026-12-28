@@ -4,6 +4,7 @@
 #include "regional-landscape/schema/MesoscaleStratifiedSample.hpp"
 #include "regional-landscape/schema/RegionalLandscapeQueryContext.hpp"
 #include "regional-landscape/schema/RegionalLandscapeSample.hpp"
+#include "stratigraphic-subgrid/schema/ParentColumnNormalizationScaleTable.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <cstddef>
@@ -53,7 +54,11 @@ class RegionalLandscapeCache {
     [[nodiscard]] MesoscaleStratifiedSample sampleMesoscaleStratified(
         const glm::dvec3& unitDirection, const RegionalLandscapeQueryContext& context) const;
 
+    [[nodiscard]] std::shared_ptr<const stratigraphicSubgrid::ParentColumnNormalizationScaleTable>
+    acquireColumnNormalizationScaleTable(std::uint32_t parentColumnIndex) const;
+
     [[nodiscard]] RegionalLandscapeCacheStatistics statistics() const noexcept;
+    [[nodiscard]] RegionalLandscapeCacheStatistics mesoscaleStatistics() const noexcept;
 
   private:
     struct Implementation;

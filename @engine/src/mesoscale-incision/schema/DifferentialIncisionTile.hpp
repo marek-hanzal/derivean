@@ -29,6 +29,12 @@ struct DifferentialIncisionTile {
 
     std::vector<StratifiedHorizonProfile> horizonProfiles;
     std::vector<std::uint32_t> nodeProfileIndices;
+    // Optional per-node continuous top elevation shift [m] (when populated, profiles use baseElevationMeters =
+    // -totalThickness and each 16 m node anchors its horizon stack continuously at nodeProfileTopElevationMeters).
+    std::vector<double> nodeProfileTopElevationMeters;
+    // Optional per-node continuous Lagrangian tectonic regime (when populated, preserves Lagrangian
+    // crustMaterialOriginDirection and planet-global regime inputs across Voronoi and tile boundaries).
+    std::vector<brittleDiscontinuity::TectonicStrainRegimeInput> nodeRegimeInputs;
 
     std::vector<double> surfaceElevationMeters;
     std::vector<double> initialElevationMeters;
