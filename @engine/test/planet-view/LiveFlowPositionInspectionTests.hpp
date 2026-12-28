@@ -13,8 +13,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <expected>
 #include <glm/geometric.hpp>
 #include <memory>
+#include <string>
 
 namespace derivean::engine::test {
 
@@ -51,20 +53,25 @@ namespace derivean::engine::test {
     const auto baseActiveDatum = sampleAuthoritativeSurfaceDatum(snapshot, activeFlowDirection, true);
     const auto baseUntouchedDatum = sampleAuthoritativeSurfaceDatum(snapshot, untouchedOceanDirection, true);
 
-    auto makeHalfNonWaterFlow = [&]() {
+    const auto makeBaseFlowPatch = [&](SurfaceFlowFluidKind fluidKind, std::uint32_t gridSideCells,
+                                       double edgeBlendMarginMeters, std::uint64_t revision) {
         auto patch = std::make_shared<LocalSurfaceFlowSnapshot>();
-        patch->fluidKind = SurfaceFlowFluidKind::Magma;
+        patch->fluidKind = fluidKind;
         patch->centerDirectionUnit = centerUnit;
         patch->eastAxisUnit = eastAxisUnit;
         patch->southAxisUnit = southAxisUnit;
         patch->planetRadiusMeters = radiusMeters;
         patch->cellSpacingMeters = 2.0;
-        patch->halfExtentMeters = 128.0;
-        patch->edgeBlendMarginMeters = 30.0;
-        patch->minimumNormalDot = std::cos(192.0 / radiusMeters);
-        patch->gridSideCells = 128U;
-        patch->patchRevision = 1U;
+        patch->halfExtentMeters = static_cast<double>(gridSideCells);
+        patch->edgeBlendMarginMeters = edgeBlendMarginMeters;
+        patch->minimumNormalDot = std::cos((patch->halfExtentMeters * 1.5) / radiusMeters);
+        patch->gridSideCells = gridSideCells;
+        patch->patchRevision = revision;
         patch->hasActiveMobileFlow = true;
+        return patch;
+    };
+    auto makeHalfNonWaterFlow = [&]() {
+        auto patch = makeBaseFlowPatch(SurfaceFlowFluidKind::Magma, 128U, 30.0, 1U);
         const std::size_t cellCount = 128U * 128U;
         const double emergentElevationMeters = baseActiveDatum.elevationMeters + 2.5;
         patch->surfaceElevationMeters.assign(cellCount, baseActiveDatum.elevationMeters);
@@ -92,13 +99,39 @@ namespace derivean::engine::test {
         return patch;
     };
 
-    const SurfaceRelief liveNonWaterRelief{
-        .localFlow = makeHalfNonWaterFlow(),
-        .sourceRunIdentity = snapshot.runIdentity,
-        .sourceMatterRevision = snapshot.revision(),
-        .baseRevision = 1U,
-        .revision = 1U,
+    const auto makeRelief = [&](std::shared_ptr<const LocalSurfaceFlowSnapshot> localFlow, std::uint64_t revision) {
+        return SurfaceRelief{.localFlow = std::move(localFlow),
+                             .sourceRunIdentity = snapshot.runIdentity,
+                             .sourceMatterRevision = snapshot.revision(),
+                             .baseRevision = 1U,
+                             .revision = revision};
     };
+    const auto makeSurfaceAnchor = [&](const core::Vector3Double& direction, double surfaceRadiusMeters) {
+        return planetView::Selection{
+            .positionMeters = core::scaleVector(direction, surfaceRadiusMeters * (1.0 - 1.0e-12)),
+            .surfaceDirectionUnit = direction,
+            .columnIndex = oceanCell,
+            .depthMeters = 0.0,
+            .followsSurfaceDepth = true,
+        };
+    };
+
+    struct ReprojectedProbe {
+        std::expected<planetView::Selection, std::string> selection = std::unexpected(std::string{});
+        planetView::Reading reading{};
+    };
+
+    const auto reprojectAndInspect = [&](const planetView::Selection& anchor, const SurfaceRelief& relief) {
+        ReprojectedProbe probe{};
+        probe.selection = planetView::selectAtDepth(snapshot, anchor, anchor.depthMeters, true, &relief);
+        if (probe.selection) {
+            probe.reading =
+                planetView::inspectPosition(snapshot, probe.selection->positionMeters, true, nullptr, &relief);
+        }
+        return probe;
+    };
+
+    const SurfaceRelief liveNonWaterRelief = makeRelief(makeHalfNonWaterFlow(), 1U);
     const auto liveActiveDatum =
         sampleAuthoritativeSurfaceDatum(snapshot, activeFlowDirection, true, &liveNonWaterRelief);
     const auto liveUntouchedDatum =
@@ -128,38 +161,24 @@ namespace derivean::engine::test {
         liveUntouchedReading.surfaceAttribution->waterDepthMeters > 100.0;
 
     // Coastal liquid-water SWE drawdown over the same ocean column exposes the seabed and zeroes water depth.
-    auto drawdownPatch = std::make_shared<LocalSurfaceFlowSnapshot>();
-    drawdownPatch->fluidKind = SurfaceFlowFluidKind::Water;
-    drawdownPatch->centerDirectionUnit = centerUnit;
-    drawdownPatch->eastAxisUnit = eastAxisUnit;
-    drawdownPatch->southAxisUnit = southAxisUnit;
-    drawdownPatch->planetRadiusMeters = radiusMeters;
-    drawdownPatch->cellSpacingMeters = 2.0;
-    drawdownPatch->halfExtentMeters = 24.0;
-    drawdownPatch->edgeBlendMarginMeters = 2.0;
-    drawdownPatch->minimumNormalDot = std::cos(48.0 / radiusMeters);
-    drawdownPatch->gridSideCells = 24U;
-    drawdownPatch->patchRevision = 2U;
-    drawdownPatch->hasActiveMobileFlow = true;
-    drawdownPatch->carriesObstacleAwareWaves = true;
-    constexpr std::size_t drawdownCells = 24U * 24U;
-    drawdownPatch->surfaceElevationMeters.assign(drawdownCells, baseOceanDatum.elevationMeters - 5'000.0);
-    drawdownPatch->temperatureKelvin.assign(drawdownCells, 286.0f);
-    drawdownPatch->bulkTemperatureKelvin.assign(drawdownCells, 286.0f);
-    drawdownPatch->liquidMassFraction.assign(drawdownCells, 0.0f);
-    drawdownPatch->mobileDepthMeters.assign(drawdownCells, 0.0f);
-    drawdownPatch->accretedBedThicknessMeters.assign(drawdownCells, 0.0f);
-    drawdownPatch->matteAlbedoRgb.assign(drawdownCells, glm::vec3{0.25f, 0.22f, 0.18f});
-    drawdownPatch->initialWaterMask.assign(drawdownCells, 1U);
-    drawdownPatch->waveExposureFraction.assign(drawdownCells, 0.0f);
-    drawdownPatch->breakingFoamFraction.assign(drawdownCells, 0.0f);
-    const SurfaceRelief liveDrawdownRelief{
-        .localFlow = drawdownPatch,
-        .sourceRunIdentity = snapshot.runIdentity,
-        .sourceMatterRevision = snapshot.revision(),
-        .baseRevision = 1U,
-        .revision = 2U,
+    const auto makeWaterPatch = [&](double surfaceElevationMeters, float mobileDepthMeters, std::uint64_t revision) {
+        auto patch = makeBaseFlowPatch(SurfaceFlowFluidKind::Water, 24U, 2.0, revision);
+        patch->carriesObstacleAwareWaves = true;
+        constexpr std::size_t drawdownCells = 24U * 24U;
+        patch->surfaceElevationMeters.assign(drawdownCells, surfaceElevationMeters);
+        patch->temperatureKelvin.assign(drawdownCells, 286.0f);
+        patch->bulkTemperatureKelvin.assign(drawdownCells, 286.0f);
+        patch->liquidMassFraction.assign(drawdownCells, 0.0f);
+        patch->mobileDepthMeters.assign(drawdownCells, mobileDepthMeters);
+        patch->accretedBedThicknessMeters.assign(drawdownCells, 0.0f);
+        patch->matteAlbedoRgb.assign(drawdownCells, glm::vec3{0.25f, 0.22f, 0.18f});
+        patch->initialWaterMask.assign(drawdownCells, 1U);
+        patch->waveExposureFraction.assign(drawdownCells, 0.0f);
+        patch->breakingFoamFraction.assign(drawdownCells, 0.0f);
+        return patch;
     };
+    const SurfaceRelief liveDrawdownRelief =
+        makeRelief(makeWaterPatch(baseOceanDatum.elevationMeters - 5'000.0, 0.0f, 2U), 2U);
     const auto drawdownDatum = sampleAuthoritativeSurfaceDatum(snapshot, oceanDirection, true, &liveDrawdownRelief);
     const core::Vector3Double drawdownContact =
         core::scaleVector(oceanDirection, drawdownDatum.surfaceRadiusMeters * (1.0 - 1.0e-12));
@@ -170,19 +189,55 @@ namespace derivean::engine::test {
                                drawdownReading.surfaceAttribution->waterDepthMeters == 0.0 &&
                                drawdownReading.surfaceAttribution->surfaceIceFraction == 0.0;
 
-    if (!activeNonWaterValid || !untouchedOceanValid || !drawdownValid) {
-        std::fprintf(
-            stderr,
-            "[FAIL] LiveFlowPositionInspection: active=%d(dElev=%.2f T=%.1f liq=%.2f wDepth=%.2f) "
-            "untouched=%d(dElev=%.2e T=%.1f vs %.1f wDepth=%.1f) drawdown=%d(dElev=%.1f wDepth=%.2f)\n",
-            activeNonWaterValid ? 1 : 0, liveActiveDatum.elevationMeters - baseActiveDatum.elevationMeters,
-            liveActiveReading.temperatureKelvin, liveActiveReading.liquidMassFraction,
-            liveActiveReading.surfaceAttribution ? liveActiveReading.surfaceAttribution->waterDepthMeters : -1.0,
-            untouchedOceanValid ? 1 : 0, liveUntouchedDatum.elevationMeters - baseUntouchedDatum.elevationMeters,
-            liveUntouchedReading.temperatureKelvin, staticUntouchedReading.temperatureKelvin,
-            liveUntouchedReading.surfaceAttribution ? liveUntouchedReading.surfaceAttribution->waterDepthMeters : -1.0,
-            drawdownValid ? 1 : 0, drawdownDatum.elevationMeters - baseOceanDatum.elevationMeters,
-            drawdownReading.surfaceAttribution ? drawdownReading.surfaceAttribution->waterDepthMeters : -1.0);
+    // Stationary followsSurfaceDepth selection reprojection (+2.5 m emergent non-water flow, -2.0 m partial water
+    // drawdown, and full seabed drawdown) plus interior 3D position selection depth parity without render prepare().
+    const auto staticActiveAnchor = makeSurfaceAnchor(activeFlowDirection, baseActiveDatum.surfaceRadiusMeters);
+    const auto staleActiveReading =
+        planetView::inspectPosition(snapshot, staticActiveAnchor.positionMeters, true, nullptr, &liveNonWaterRelief);
+    const auto reprojectedActive = reprojectAndInspect(staticActiveAnchor, liveNonWaterRelief);
+    const core::Vector3Double interiorFlowProbeMeters =
+        core::scaleVector(activeFlowDirection, liveActiveDatum.surfaceRadiusMeters - 1.5);
+    const auto interiorFlowSelection =
+        planetView::selectAtPosition(snapshot, interiorFlowProbeMeters, true, &liveNonWaterRelief);
+    const auto interiorFlowReading =
+        planetView::inspectPosition(snapshot, interiorFlowProbeMeters, true, nullptr, &liveNonWaterRelief);
+
+    const SurfaceRelief livePartialDrawdownRelief =
+        makeRelief(makeWaterPatch(baseOceanDatum.elevationMeters - 2.0, 14.0f, 3U), 3U);
+    const auto staticOceanAnchor = makeSurfaceAnchor(oceanDirection, baseOceanDatum.surfaceRadiusMeters);
+    const auto stalePartialReading = planetView::inspectPosition(snapshot, staticOceanAnchor.positionMeters, true,
+                                                                 nullptr, &livePartialDrawdownRelief);
+    const auto reprojectedPartial = reprojectAndInspect(staticOceanAnchor, livePartialDrawdownRelief);
+    const auto reprojectedFull = reprojectAndInspect(staticOceanAnchor, liveDrawdownRelief);
+
+    const bool selectionReprojectionValid =
+        staleActiveReading.depthBelowSurfaceMeters > 2.0 && reprojectedActive.selection.has_value() &&
+        reprojectedActive.selection->followsSurfaceDepth && reprojectedActive.selection->depthMeters == 0.0 &&
+        reprojectedActive.reading.occupied && reprojectedActive.reading.depthBelowSurfaceMeters < 1.0e-3 &&
+        std::abs(reprojectedActive.reading.temperatureKelvin - 1'420.0) < 5.0 &&
+        reprojectedActive.reading.surfaceAttribution.has_value() &&
+        reprojectedActive.reading.surfaceAttribution->waterDepthMeters == 0.0 && interiorFlowSelection.has_value() &&
+        interiorFlowReading.occupied &&
+        std::abs(interiorFlowSelection->depthMeters - interiorFlowReading.depthBelowSurfaceMeters) < 1.0e-6 &&
+        std::abs(interiorFlowSelection->depthMeters - 1.5) < 0.05 && !stalePartialReading.occupied &&
+        reprojectedPartial.selection.has_value() && reprojectedPartial.selection->depthMeters == 0.0 &&
+        reprojectedPartial.reading.occupied && reprojectedPartial.reading.depthBelowSurfaceMeters < 1.0e-3 &&
+        reprojectedFull.selection.has_value() && reprojectedFull.selection->depthMeters == 0.0 &&
+        reprojectedFull.reading.occupied && reprojectedFull.reading.depthBelowSurfaceMeters < 1.0e-3 &&
+        reprojectedFull.reading.surfaceAttribution.has_value() &&
+        reprojectedFull.reading.surfaceAttribution->waterDepthMeters == 0.0;
+
+    if (!activeNonWaterValid || !untouchedOceanValid || !drawdownValid || !selectionReprojectionValid) {
+        std::fprintf(stderr,
+                     "[FAIL] LiveFlowPositionInspection: active=%d untouched=%d drawdown=%d reproj=%d "
+                     "(staleDepth=%.2f activeOcc=%d activeT=%.1f intSel=%.3f intRead=%.3f partialStaleOcc=%d "
+                     "partialOcc=%d fullOcc=%d)\n",
+                     activeNonWaterValid ? 1 : 0, untouchedOceanValid ? 1 : 0, drawdownValid ? 1 : 0,
+                     selectionReprojectionValid ? 1 : 0, staleActiveReading.depthBelowSurfaceMeters,
+                     reprojectedActive.reading.occupied ? 1 : 0, reprojectedActive.reading.temperatureKelvin,
+                     interiorFlowSelection ? interiorFlowSelection->depthMeters : -1.0,
+                     interiorFlowReading.depthBelowSurfaceMeters, stalePartialReading.occupied ? 1 : 0,
+                     reprojectedPartial.reading.occupied ? 1 : 0, reprojectedFull.reading.occupied ? 1 : 0);
         return false;
     }
     return true;

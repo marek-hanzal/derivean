@@ -29,11 +29,15 @@ std::expected<nlohmann::json, std::string> queryPlanet(const PlanetControl& plan
     if (!selected) {
         return std::unexpected(std::move(selected.error()));
     }
-    if (arguments.contains("depthMeters")) {
-        selected = engine::planetView::selectAtDepth(snapshot, *selected, arguments.at("depthMeters").get<double>(),
-                                                     true, liveSurfaceRelief);
-        if (!selected) {
-            return std::unexpected(std::move(selected.error()));
+    if (arguments.contains("depthMeters") || selected->followsSurfaceDepth) {
+        const double targetDepthMeters =
+            arguments.contains("depthMeters") ? arguments.at("depthMeters").get<double>() : selected->depthMeters;
+        auto reprojected =
+            engine::planetView::selectAtDepth(snapshot, *selected, targetDepthMeters, true, liveSurfaceRelief);
+        if (reprojected) {
+            selected = *reprojected;
+        } else if (arguments.contains("depthMeters")) {
+            return std::unexpected(std::move(reprojected.error()));
         }
     }
 

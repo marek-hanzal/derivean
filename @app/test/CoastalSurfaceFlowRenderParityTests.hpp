@@ -173,34 +173,35 @@ namespace derivean::application::test {
         albedoBlueOut = blueNormalized * blueNormalized;
     };
 
-    float untouchedOceanY = 0.0f;
-    float untouchedOceanEmit = 0.0f;
+    float untouchedOceanElevationMeters = 0.0f;
+    float untouchedOceanEmissionRed = 0.0f;
     float untouchedOceanBlue = 0.0f;
-    sampleClipmapPoint(oceanFlowRelief, *temperateOceanPlanetary, {-20.0, 0.0}, untouchedOceanY, untouchedOceanEmit,
-                       untouchedOceanBlue);
+    sampleClipmapPoint(oceanFlowRelief, *temperateOceanPlanetary, {-20.0, 0.0}, untouchedOceanElevationMeters,
+                       untouchedOceanEmissionRed, untouchedOceanBlue);
 
-    float untouchedPolarY = 0.0f;
-    float untouchedPolarEmit = 0.0f;
+    float untouchedPolarElevationMeters = 0.0f;
+    float untouchedPolarEmissionRed = 0.0f;
     float untouchedPolarBlue = 0.0f;
-    sampleClipmapPoint(polarFlowRelief, *polarSeaIcePlanetary, untouchedFloeChart, untouchedPolarY, untouchedPolarEmit,
-                       untouchedPolarBlue);
+    sampleClipmapPoint(polarFlowRelief, *polarSeaIcePlanetary, untouchedFloeChart, untouchedPolarElevationMeters,
+                       untouchedPolarEmissionRed, untouchedPolarBlue);
 
-    float outerRingY = 0.0f;
-    float outerRingEmit = 0.0f;
+    float outerRingElevationMeters = 0.0f;
+    float outerRingEmissionRed = 0.0f;
     float outerRingBlue = 0.0f;
-    sampleClipmapPoint(oceanFlowRelief, *temperateOceanPlanetary, {113.0, 0.0}, outerRingY, outerRingEmit,
-                       outerRingBlue);
+    sampleClipmapPoint(oceanFlowRelief, *temperateOceanPlanetary, {113.0, 0.0}, outerRingElevationMeters,
+                       outerRingEmissionRed, outerRingBlue);
 
-    float emergentFlowY = 0.0f;
-    float emergentFlowEmit = 0.0f;
+    float emergentFlowElevationMeters = 0.0f;
+    float emergentFlowEmissionRed = 0.0f;
     float emergentFlowBlue = 0.0f;
-    sampleClipmapPoint(oceanFlowRelief, *temperateOceanPlanetary, {20.0, 0.0}, emergentFlowY, emergentFlowEmit,
-                       emergentFlowBlue);
+    sampleClipmapPoint(oceanFlowRelief, *temperateOceanPlanetary, {20.0, 0.0}, emergentFlowElevationMeters,
+                       emergentFlowEmissionRed, emergentFlowBlue);
 
     const bool clipmapParityValid =
-        std::abs(untouchedOceanY) < 0.02f && untouchedOceanEmit == 0.0f && untouchedPolarY > 0.05f &&
-        untouchedPolarEmit == 0.0f && untouchedPolarBlue > 0.35f && std::abs(outerRingY) < 0.02f &&
-        outerRingEmit == 0.0f && std::abs(emergentFlowY - 1.5f) < 0.05f && emergentFlowEmit > 0.0f;
+        std::abs(untouchedOceanElevationMeters) < 0.02f && untouchedOceanEmissionRed == 0.0f &&
+        untouchedPolarElevationMeters > 0.05f && untouchedPolarEmissionRed == 0.0f && untouchedPolarBlue > 0.35f &&
+        std::abs(outerRingElevationMeters) < 0.02f && outerRingEmissionRed == 0.0f &&
+        std::abs(emergentFlowElevationMeters - 1.5f) < 0.05f && emergentFlowEmissionRed > 0.0f;
 
     const bool passed = untouchedOceanPassTwoWaterValid && polarChunkPreservedSeaIce && clipmapParityValid;
     if (!passed) {
@@ -210,13 +211,15 @@ namespace derivean::application::test {
                      "flowEmit=%.3f)\n",
                      untouchedOceanPassTwoWaterValid ? 1 : 0, directBakedOceanChunk.waterSurfaceWords.size(),
                      dynamicBakedOceanChunk.waterSurfaceWords.size(), polarChunkPreservedSeaIce ? 1 : 0,
-                     clipmapParityValid ? 1 : 0, untouchedOceanY, untouchedPolarY, untouchedPolarBlue, outerRingY,
-                     outerRingEmit, emergentFlowY, emergentFlowEmit);
+                     clipmapParityValid ? 1 : 0, untouchedOceanElevationMeters, untouchedPolarElevationMeters,
+                     untouchedPolarBlue, outerRingElevationMeters, outerRingEmissionRed, emergentFlowElevationMeters,
+                     emergentFlowEmissionRed);
         return false;
     }
     std::printf("[surface-lighting] coastal-nonwater-flow-parity PASS pass2Words=%zu polarY=%.2f m outerRingY=%.2f m "
                 "emergentY=%.2f m\n",
-                dynamicBakedOceanChunk.waterSurfaceWords.size(), untouchedPolarY, outerRingY, emergentFlowY);
+                dynamicBakedOceanChunk.waterSurfaceWords.size(), untouchedPolarElevationMeters,
+                outerRingElevationMeters, emergentFlowElevationMeters);
     return true;
 }
 

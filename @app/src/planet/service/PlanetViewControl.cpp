@@ -159,9 +159,12 @@ PlanetControl::Result PlanetControl::setDepth(double depthMeters) {
         return std::unexpected("Select a location on the planet first.");
     }
     const bool includeFullProcessRelief = resolveSelectionProcessReliefFlag(mapCache_, status);
+    const engine::surfaceExplorer::SurfaceRelief* const liveSurfaceRelief =
+        surfaceSession_.surface.active ? surfaceSession_.surface.relief.get() : nullptr;
     return commitSelectionResult(viewport_, mapCache_, presentation_,
                                  engine::planetView::selectAtDepth(*status.snapshot, *viewport_.view.selection,
-                                                                   depthMeters, includeFullProcessRelief));
+                                                                   depthMeters, includeFullProcessRelief,
+                                                                   liveSurfaceRelief));
 }
 
 PlanetControl::Result PlanetControl::selectCenter() {
@@ -181,9 +184,11 @@ PlanetControl::Result PlanetControl::selectPosition(core::Vector3Double position
         return std::unexpected("No planet available.");
     }
     const bool includeFullProcessRelief = resolveSelectionProcessReliefFlag(mapCache_, status);
-    return commitSelectionResult(
-        viewport_, mapCache_, presentation_,
-        engine::planetView::selectAtPosition(*status.snapshot, positionMeters, includeFullProcessRelief));
+    const engine::surfaceExplorer::SurfaceRelief* const liveSurfaceRelief =
+        surfaceSession_.surface.active ? surfaceSession_.surface.relief.get() : nullptr;
+    return commitSelectionResult(viewport_, mapCache_, presentation_,
+                                 engine::planetView::selectAtPosition(*status.snapshot, positionMeters,
+                                                                      includeFullProcessRelief, liveSurfaceRelief));
 }
 
 PlanetControl::Result PlanetControl::pick(double normalizedHorizontal, double normalizedVertical) {

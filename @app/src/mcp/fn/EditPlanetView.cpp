@@ -80,10 +80,19 @@ PlanetControl::Result editPlanetView(PlanetControl& planet, const nlohmann::json
         cachedRelief =
             engine::surfaceExplorer::acquireAuthoritativeCrustalReliefData(*snapshot, planet.interactiveWorkQueue());
     }
+    const engine::surfaceExplorer::SurfaceRelief* const liveSurfaceRelief =
+        planet.surfaceActive() ? planet.surfaceState().relief.get() : nullptr;
     if (arguments.contains("positionMeters") || arguments.contains("screen")) {
-        auto selected = detail::selectSite(planet, *snapshot, next, arguments);
+        auto selected = detail::selectSite(planet, *snapshot, next, arguments, liveSurfaceRelief);
         if (!selected) {
             return std::unexpected(std::move(selected.error()));
+        }
+        if (liveSurfaceRelief != nullptr && selected->followsSurfaceDepth) {
+            if (auto reprojected = engine::planetView::selectAtDepth(*snapshot, *selected, selected->depthMeters, true,
+                                                                     liveSurfaceRelief);
+                reprojected) {
+                *selected = *reprojected;
+            }
         }
         next.selection = *selected;
     }
@@ -91,8 +100,8 @@ PlanetControl::Result editPlanetView(PlanetControl& planet, const nlohmann::json
         if (!next.selection) {
             return std::unexpected("Select a site before setting depthMeters.");
         }
-        auto deep =
-            engine::planetView::selectAtDepth(*snapshot, *next.selection, arguments.at("depthMeters").get<double>());
+        auto deep = engine::planetView::selectAtDepth(
+            *snapshot, *next.selection, arguments.at("depthMeters").get<double>(), true, liveSurfaceRelief);
         if (!deep) {
             return std::unexpected(std::move(deep.error()));
         }

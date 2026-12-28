@@ -1,5 +1,5 @@
 // Cohesive causal point attribution, zero-copy relief sharing, fast live-playback relief cache isolation, and
-// climate/lithology/biosphere diagnostic layer test suite (831 lines).
+// climate/lithology/biosphere diagnostic layer test suite (836 lines).
 #include "planet-view/CausalAttributionAndReliefSharingTests.hpp"
 
 #include "planet-view/LiveFlowPositionInspectionTests.hpp"
