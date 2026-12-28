@@ -179,6 +179,7 @@ void accumulateTectonicsAndFractureSummary(columnTectonics::ColumnTectonicsStepS
     tectonicsDestination.locallyRecycledPoreFluidMassKilograms += increment.locallyRecycledPoreFluidMassKilograms;
     tectonicsDestination.arcFelsicProducedKilograms += increment.arcFelsicProducedKilograms;
     tectonicsDestination.archeanTtgFelsicProducedKilograms += increment.archeanTtgFelsicProducedKilograms;
+    tectonicsDestination.segregatedCoreIronMassKilograms += increment.segregatedCoreIronMassKilograms;
     tectonicsDestination.newlyFracturedEdgeCount += increment.newlyFracturedEdgeCount;
     tectonicsDestination.activeDamagedEdgeCount = increment.activeDamagedEdgeCount;
     tectonicsDestination.maximumTectonicStressPascals =

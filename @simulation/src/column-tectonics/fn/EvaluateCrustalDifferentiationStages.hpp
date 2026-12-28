@@ -56,6 +56,8 @@ struct CellDifferentiationCommitResult {
     double destroyedVegetationCarbonKilograms = 0.0;
     double recycledCarbonateCarbonDioxideKilograms = 0.0;
     double recycledPoreFluidMassKilograms = 0.0;
+    double segregatedCoreIronMassKilograms = 0.0;
+    double segregatedCoreIronEnergyJoules = 0.0;
 };
 
 [[nodiscard]] CellDifferentiationCommitResult commitCellDifferentiationColumnState(

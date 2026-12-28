@@ -23,6 +23,7 @@ struct CellAdvectionTransferTotals {
     double totalRelaxedInflowAreaSquareMeters = 0.0;
     double edgeSubductedBasaltMassKilograms = 0.0;
     double edgeSubductedVeneerFelsicMassKilograms = 0.0;
+    double edgeSubductedSurfaceIronMassKilograms = 0.0;
     double edgeSubductedAreaSquareMeters = 0.0;
     double outgoingBasaltAdvectKilograms = 0.0;
     double outgoingFelsicAdvectKilograms = 0.0;

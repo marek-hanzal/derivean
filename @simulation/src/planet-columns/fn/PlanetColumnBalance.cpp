@@ -87,16 +87,7 @@ PlanetColumnBalance computePlanetColumnBalance(const PlanetColumns& columns, cor
     const std::uint32_t cellCount = columns.columnCount();
     if (cellCount == 0U) {
         PlanetColumnBalance balance{};
-        balance.coreMassKilograms = columns.core.massKilograms;
-        balance.coreInternalEnergyJoules = columns.core.internalEnergyJoules;
-        balance.coreInternalEnergyCompensationJoules = columns.core.internalEnergyCompensationJoules;
-        balance.cumulativeRadiatedEnergyJoules = columns.cumulativeRadiatedEnergyJoules;
-        balance.cumulativeRadiatedEnergyCompensationJoules = columns.cumulativeRadiatedEnergyCompensationJoules;
-        balance.cumulativeSolarInputEnergyJoules = columns.cumulativeSolarInputEnergyJoules;
-        balance.cumulativeSolarInputEnergyCompensationJoules = columns.cumulativeSolarInputEnergyCompensationJoules;
-        balance.cumulativeRadiogenicHeatJoules = columns.cumulativeRadiogenicHeatJoules;
-        balance.cumulativeRadiogenicHeatCompensationJoules = columns.cumulativeRadiogenicHeatCompensationJoules;
-        balance.bolideLedger = columns.bolideLedger;
+        detail::populatePlanetColumnBalanceGlobalLedgers(columns, balance);
         balance.totalMassKilograms = balance.coreMassKilograms;
         balance.totalInternalEnergyJoules = balance.coreInternalEnergyJoules;
         return balance;

@@ -71,10 +71,7 @@ ChunkBalanceTotals combineChunkBalanceTotals(const CompensatedBalanceAccumulator
     };
 }
 
-PlanetColumnBalance finalizePlanetColumnBalanceFromChunks(const PlanetColumns& columns,
-                                                          const ChunkBalanceTotals* chunkTotals,
-                                                          std::size_t chunkCount) noexcept {
-    PlanetColumnBalance balance{};
+void populatePlanetColumnBalanceGlobalLedgers(const PlanetColumns& columns, PlanetColumnBalance& balance) noexcept {
     balance.coreMassKilograms = columns.core.massKilograms;
     balance.coreInternalEnergyJoules = columns.core.internalEnergyJoules;
     balance.coreInternalEnergyCompensationJoules = columns.core.internalEnergyCompensationJoules;
@@ -84,7 +81,17 @@ PlanetColumnBalance finalizePlanetColumnBalanceFromChunks(const PlanetColumns& c
     balance.cumulativeSolarInputEnergyCompensationJoules = columns.cumulativeSolarInputEnergyCompensationJoules;
     balance.cumulativeRadiogenicHeatJoules = columns.cumulativeRadiogenicHeatJoules;
     balance.cumulativeRadiogenicHeatCompensationJoules = columns.cumulativeRadiogenicHeatCompensationJoules;
+    balance.cumulativeSegregatedCoreIronMassKilograms = columns.cumulativeSegregatedCoreIronMassKilograms;
+    balance.cumulativeSegregatedCoreIronMassCompensationKilograms =
+        columns.cumulativeSegregatedCoreIronMassCompensationKilograms;
     balance.bolideLedger = columns.bolideLedger;
+}
+
+PlanetColumnBalance finalizePlanetColumnBalanceFromChunks(const PlanetColumns& columns,
+                                                          const ChunkBalanceTotals* chunkTotals,
+                                                          std::size_t chunkCount) noexcept {
+    PlanetColumnBalance balance{};
+    populatePlanetColumnBalanceGlobalLedgers(columns, balance);
 
     CompensatedBalanceAccumulator totals{};
     for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {

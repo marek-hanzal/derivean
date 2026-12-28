@@ -1,6 +1,6 @@
-// Cohesive convergent subduction recycling, Katz et al. (2003) hydrous sub-arc wedge melting, and gravity-scaled
-// Kay & Kay (1993) / Bird (1979) / Jull & Kelemen (2001) dense sub-Moho eclogite root delamination evaluator (331
-// lines).
+// Cohesive convergent subduction recycling, Katz et al. (2003) hydrous sub-arc wedge melting, dense metallic-iron
+// core co-segregation, and gravity-scaled Kay & Kay (1993) / Bird (1979) / Jull & Kelemen (2001) dense sub-Moho
+// eclogite root delamination evaluator (365 lines).
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
@@ -11,6 +11,7 @@
 #include "planet-columns/fn/ColumnGeotherm.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
+#include "planet-columns/fn/DepositMetallicIronToCore.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 #include "thermodynamics/fn/HydrousSolidusDepression.hpp"
 
@@ -218,6 +219,7 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
     // isostatic uplift.
     double delaminatedLidMeters = 0.0;
     double delaminatedBasaltMass = 0.0;
+    double delaminationDecayFraction = 0.0;
     if (delta.needsEclogiteDelamination) {
         const double gravity = parameters.surfaceGravityMetersPerSecondSquared;
         const double silicateMohoPressurePascals =
@@ -259,6 +261,7 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
                 (excessLidMeters * decayFactor) /
                 std::sqrt(1.0 + 2.0 * normalizedExcess * normalizedExcess * (1.0 - decayFactorSquared));
             delaminatedLidMeters = std::max(0.0, excessLidMeters - remainingExcessLidMeters);
+            delaminationDecayFraction = std::clamp(1.0 - decayFactor, 0.0, 1.0);
             const double lidUpliftMeters = computeDelaminationThermalLidUpliftMeters(
                 columns, static_cast<std::uint32_t>(cellIndex), totalCrustThickness, delaminatedLidMeters);
             const double eclogitizedBasaltMeters =
@@ -279,26 +282,53 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
         }
     }
 
+    // Co-segregate dense metallic iron riding on subducting oceanic slabs or delaminating dense roots directly into
+    // PlanetCoreReservoir rather than stranding 7,874 kg/m^3 iron at convergent trenches (Rubie et al. 2003; Golabek
+    // et al. 2009).
+    const double preSubductionSurfaceIronMass = std::max(0.0, columns.surfaceIronMassKilograms[cellIndex]);
+    const double localSubductedIronFraction = (localRecycledBasaltMass > 0.0 && preSubductionSurfaceIronMass > 0.0)
+                                                  ? std::clamp(subductedBasaltFraction, 0.0, 1.0)
+                                                  : 0.0;
+    const double localSubductedIronMass = preSubductionSurfaceIronMass * localSubductedIronFraction;
+    const double remainingIronAfterSubduction = std::max(0.0, preSubductionSurfaceIronMass - localSubductedIronMass);
+    const double delaminatedSurfaceIronMass = (delaminationDecayFraction > 0.0 && remainingIronAfterSubduction > 0.0)
+                                                  ? (remainingIronAfterSubduction * delaminationDecayFraction)
+                                                  : 0.0;
+    const double totalSegregatedCoreIronMass = localSubductedIronMass + delaminatedSurfaceIronMass;
+
     const double totalDirectToMantleMass = localRecycledToMantleMass + recycledFelsicMass + delaminatedBasaltMass;
     const double totalRemovedBasaltMass = localRecycledBasaltMass + delaminatedBasaltMass;
     if (totalRemovedBasaltMass > 0.0 || recycledFelsicMass > 0.0 || delaminatedLidMeters > 0.0 ||
-        totalArcFelsicMass > 0.0) {
+        totalArcFelsicMass > 0.0 || totalSegregatedCoreIronMass > 0.0) {
         const double transferredEnergyJoules = computeConservativeCrustToMantleTransferEnergyJoules(
             columns.crustTemperatureKelvin[cellIndex], crustSpecificEnergy, currentCrustMassKilograms,
             currentCrustEnergyJoules, totalDirectToMantleMass);
+        double segregatedCoreIronEnergyJoules = 0.0;
+        if (totalSegregatedCoreIronMass > 0.0) {
+            const double remainingCrustMassAfterSilicate =
+                std::max(0.0, currentCrustMassKilograms - totalDirectToMantleMass);
+            const double remainingCrustEnergyAfterSilicate =
+                std::max(0.0, currentCrustEnergyJoules - transferredEnergyJoules);
+            segregatedCoreIronEnergyJoules = planetColumns::computeConservativeCrustMetallicIronTransferEnergyJoules(
+                columns.crustTemperatureKelvin[cellIndex], columns.surfaceLiquidFraction[cellIndex],
+                std::max(remainingCrustMassAfterSilicate, totalSegregatedCoreIronMass),
+                remainingCrustEnergyAfterSilicate, totalSegregatedCoreIronMass);
+        }
         delta.basaltMassDeltaKilograms -= totalRemovedBasaltMass;
         delta.felsicMassDeltaKilograms -= recycledFelsicMass;
         delta.mantleMassDeltaKilograms += totalDirectToMantleMass;
-        delta.crustEnergyDeltaJoules -= transferredEnergyJoules;
+        delta.crustEnergyDeltaJoules -= (transferredEnergyJoules + segregatedCoreIronEnergyJoules);
         delta.mantleEnergyDeltaJoules += transferredEnergyJoules;
 
-        if (localRecycledBasaltMass > 0.0 || recycledFelsicMass > 0.0 || totalArcFelsicMass > 0.0) {
+        if (localRecycledBasaltMass > 0.0 || recycledFelsicMass > 0.0 || totalArcFelsicMass > 0.0 ||
+            localSubductedIronFraction > 0.0) {
             const double felsicRecycleFraction =
                 preSubductionFelsicMass > 0.0 ? std::clamp(recycledFelsicMass / preSubductionFelsicMass, 0.0, 0.95)
                                               : 0.0;
             workspace.cellSubductionFelsicRecycleFraction[cellIndex] = felsicRecycleFraction;
             workspace.cellLocalRecycledBasaltMass[cellIndex] = localRecycledBasaltMass;
             workspace.cellLocalRecycledFelsicMass[cellIndex] = recycledFelsicMass;
+            workspace.cellLocalSubductedIronFraction[cellIndex] = localSubductedIronFraction;
             // Deep Moho delamination never wipes surface cover/vegetation; oceanic-slab subduction and sagduction
             // recycling carries the actual local carbonate and pore fluid residing in those recycled horizons even when
             // negative slabPullLoad is still developing (eliminating the slabPullLoad == 0 blind spot).
@@ -316,11 +346,15 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
             delta.arcFelsicMassKilograms = totalArcFelsicMass;
             delta.localArcFelsicMassKilograms = localArcFelsicMass;
         }
-        if (delaminatedLidMeters > 0.0 || delaminatedBasaltMass > 0.0) {
+        if (delaminatedLidMeters > 0.0 || delaminatedBasaltMass > 0.0 || delaminatedSurfaceIronMass > 0.0) {
             workspace.cellDelaminatedBasaltMass[cellIndex] = delaminatedBasaltMass;
+            workspace.cellDelaminatedSurfaceIronMass[cellIndex] = delaminatedSurfaceIronMass;
             workspace.cellDelaminatedLithosphereMeters[cellIndex] = delaminatedLidMeters;
             delta.delaminatedLithosphereMeters = delaminatedLidMeters;
             delta.activityMask |= CrustalDifferentiationWorkspace::activityDelaminationBit;
+        }
+        if (segregatedCoreIronEnergyJoules > 0.0) {
+            workspace.cellSegregatedCoreIronEnergy[cellIndex] = segregatedCoreIronEnergyJoules;
         }
         delta.basaltRecycledMassKilograms = localRecycledToMantleMass + delaminatedBasaltMass;
         delta.slabLoadKilogramsPerSquareMeter = slabLoad;

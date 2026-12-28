@@ -52,10 +52,19 @@ std::expected<double, std::string> verifyConstituentMassStep(const PlanetColumnB
         return std::unexpected("Bolide volatile accretion ledger does not match per-species volatile delivery sum");
     }
 
+    const double segregatedCoreIronDelta =
+        computeCompensatedScalarDelta(beforeBalance.cumulativeSegregatedCoreIronMassKilograms,
+                                      beforeBalance.cumulativeSegregatedCoreIronMassCompensationKilograms,
+                                      afterBalance.cumulativeSegregatedCoreIronMassKilograms,
+                                      afterBalance.cumulativeSegregatedCoreIronMassCompensationKilograms);
+    if (segregatedCoreIronDelta < -1.0) {
+        return std::unexpected("Cumulative crustal-to-core metallic iron segregation ledger decreased across a step");
+    }
+
     const double beforeIron = beforeBalance.coreMassKilograms + beforeBalance.surfaceIronMassKilograms;
     const double afterIron = afterBalance.coreMassKilograms + afterBalance.surfaceIronMassKilograms;
     const double coreDrift = std::abs((afterBalance.coreMassKilograms - beforeBalance.coreMassKilograms) -
-                                      bolideDeltas.coreAccretedMassKilograms);
+                                      (bolideDeltas.coreAccretedMassKilograms + segregatedCoreIronDelta));
     const double ironDrift = std::abs((afterIron - beforeIron) - bolideDeltas.ironAccretedMassKilograms);
     const double beforeSilicate = beforeBalance.mantleMassKilograms + beforeBalance.basaltMassKilograms +
                                   beforeBalance.felsicMassKilograms +

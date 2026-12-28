@@ -45,21 +45,28 @@ double withdrawBasalFelsicFromColumnStratigraphy(ColumnStratigraphyState& state,
     const ColumnStratigraphyState& state, std::size_t columnIndex) noexcept;
 
 // Removes delaminated mafic lower-crustal root strictly from basal horizons (unit 0..k), returning exact liberated
-// basal pore fluid and any deep-buried carbonate CO2 areal mass densities residing in those delaminated horizons.
+// basal pore fluid, deep-buried carbonate CO2, and any co-segregated metallic iron areal mass densities.
 struct BasalRemovalVolatileOutput {
     double removedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter = 0.0;
     double removedPoreFluidMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double removedSurfaceIronMassPerAreaKilogramsPerSquareMeter = 0.0;
 };
 
 [[nodiscard]] BasalRemovalVolatileOutput removeBasalDelaminatedMaficFromColumnStratigraphy(
     ColumnStratigraphyState& state, std::size_t columnIndex,
     double removedMaficMassPerAreaKilogramsPerSquareMeter) noexcept;
 
+// Removes dense metallic iron strictly bottom-up across horizons (unit 0..k, deepest diapiric horizons first) so
+// foundering/delaminating metallic slabs sink conservatively while preserving thin surficial oxidized veneers.
+[[nodiscard]] BasalRemovalVolatileOutput removeBasalSurfaceIronFromColumnStratigraphy(
+    ColumnStratigraphyState& state, std::size_t columnIndex,
+    double requestedSurfaceIronMassPerAreaKilogramsPerSquareMeter) noexcept;
+
 // Removes a subducted or ridge-resurfaced fraction across the column's stratigraphic horizons (explicitly carrying
-// the actual local carbonate and pore fluid residing in those subducted/recycled horizons!).
+// the actual local carbonate, pore fluid, and dense metallic iron residing in those subducted/recycled horizons!).
 [[nodiscard]] BasalRemovalVolatileOutput recycleSubductedColumnStratigraphyFraction(
     ColumnStratigraphyState& state, std::size_t columnIndex, double maficRemovedFraction, double felsicRemovedFraction,
-    double volatileRemovedFraction) noexcept;
+    double volatileRemovedFraction, double surfaceIronRemovedFraction = 0.0) noexcept;
 
 // Removes empty trailing/interior zero-mass units so activeUnitCount stays compact after stripping or delamination.
 void compactEmptyStratigraphicHorizons(ColumnStratigraphyState& state, std::size_t columnIndex) noexcept;

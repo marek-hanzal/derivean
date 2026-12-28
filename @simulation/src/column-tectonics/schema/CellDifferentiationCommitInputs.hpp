@@ -17,7 +17,10 @@ struct CellDifferentiationCommitInputs {
     double localSubductionVolatileRecycleFraction = 0.0;
     double localRecycledBasaltMassKilograms = 0.0;
     double localRecycledFelsicMassKilograms = 0.0;
+    double localSubductedIronFraction = 0.0;
     double delaminatedBasaltMassKilograms = 0.0;
+    double delaminatedSurfaceIronMassKilograms = 0.0;
+    double segregatedCoreIronEnergyJoules = 0.0;
     double delaminatedLithosphereMeters = 0.0;
     double incomingArcFelsicMassKilograms = 0.0;
     double localAnatecticFelsicMassKilograms = 0.0;

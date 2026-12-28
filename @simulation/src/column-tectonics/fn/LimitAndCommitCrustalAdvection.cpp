@@ -1,6 +1,6 @@
-// Cohesive conservative crustal advection commit stage (346 lines): applies flux limiters, stack-preserving layered
-// advection, Moho-only Bird (1991) lower-crustal spreading, one-sided edge subduction carbonate/pore-fluid recycling,
-// intensive relaxed-crust advection, McKenzie stretching, and the H_c + H_keel <= H_L invariant.
+// Cohesive conservative crustal advection commit stage (382 lines): applies flux limiters, stack-preserving layered
+// advection, Moho-only Bird (1991) lower-crustal spreading, one-sided edge subduction carbonate/pore-fluid/core-iron
+// recycling, intensive relaxed-crust advection, McKenzie stretching, and the H_c + H_keel <= H_L invariant.
 #include "column-tectonics/fn/CrustalAdvectionStages.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -19,6 +19,7 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
+#include "planet-columns/fn/DepositMetallicIronToCore.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -66,6 +67,8 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
             world::CompensatedSum localSubductedVegetationCarbon{};
             world::CompensatedSum localSubductedCarbonateCarbonDioxide{};
             world::CompensatedSum localSubductedPoreFluid{};
+            world::CompensatedSum localSubductedCoreIronMass{};
+            world::CompensatedSum localSubductedCoreIronEnergy{};
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
                 const auto& selfSnapshot = snapshotsPointer[columnIndex];
@@ -81,22 +84,43 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
                 CellAdvectionTransferTotals totals = gatherCellCrustalAdvectionTransfersInline(
                     grid, columnIndex, workspace, substepFlags, globalActiveLithologyMask);
 
-                const double totalEdgeSubductedMass =
+                const double totalEdgeSubductedSilicateMass =
                     totals.edgeSubductedBasaltMassKilograms + totals.edgeSubductedVeneerFelsicMassKilograms;
+                const double totalEdgeSubductedIronMass =
+                    hasAnySurfaceIron ? totals.edgeSubductedSurfaceIronMassKilograms : 0.0;
+                const double totalEdgeSubductedMass = totalEdgeSubductedSilicateMass + totalEdgeSubductedIronMass;
                 const double preSubductionCrustMass =
                     oldCrustMass + totals.basaltDeltaKilograms + totals.felsicDeltaKilograms +
                     (hasAnySurfaceIron ? totals.surfaceIronDeltaKilograms : 0.0) + totalEdgeSubductedMass;
                 const double preSubductionCrustEnergy =
                     std::max(0.0, columns.crustInternalEnergyJoules[columnIndex] + totals.crustEnergyDeltaJoules);
-                if (totalEdgeSubductedMass > 0.0) {
-                    const double effectivePreSubductionMass = std::max(preSubductionCrustMass, totalEdgeSubductedMass);
-                    const double preSubductionSpecificEnergy = preSubductionCrustEnergy / effectivePreSubductionMass;
+                double remainingCrustMassForSubduction = std::max(preSubductionCrustMass, totalEdgeSubductedMass);
+                double remainingCrustEnergyForSubduction = preSubductionCrustEnergy;
+                if (totalEdgeSubductedSilicateMass > 0.0) {
+                    const double preSubductionSpecificEnergy =
+                        remainingCrustEnergyForSubduction / remainingCrustMassForSubduction;
                     const double subductedEnergyJoules = computeConservativeCrustToMantleTransferEnergyJoules(
-                        selfSnapshot.crustTemperatureKelvin, preSubductionSpecificEnergy, effectivePreSubductionMass,
-                        preSubductionCrustEnergy, totalEdgeSubductedMass);
+                        selfSnapshot.crustTemperatureKelvin, preSubductionSpecificEnergy,
+                        remainingCrustMassForSubduction, remainingCrustEnergyForSubduction,
+                        totalEdgeSubductedSilicateMass);
                     totals.crustEnergyDeltaJoules -= subductedEnergyJoules;
                     totals.mantleEnergyDeltaJoules += subductedEnergyJoules;
-                    totals.ageMassDeltaKilogramSeconds -= totalEdgeSubductedMass * selfSnapshot.crustAgeSeconds;
+                    totals.ageMassDeltaKilogramSeconds -= totalEdgeSubductedSilicateMass * selfSnapshot.crustAgeSeconds;
+                    remainingCrustMassForSubduction =
+                        std::max(0.0, remainingCrustMassForSubduction - totalEdgeSubductedSilicateMass);
+                    remainingCrustEnergyForSubduction =
+                        std::max(0.0, remainingCrustEnergyForSubduction - subductedEnergyJoules);
+                }
+                if (totalEdgeSubductedIronMass > 0.0) {
+                    const double subductedIronEnergyJoules =
+                        planetColumns::computeConservativeCrustMetallicIronTransferEnergyJoules(
+                            selfSnapshot.crustTemperatureKelvin, columns.surfaceLiquidFraction[columnIndex],
+                            std::max(remainingCrustMassForSubduction, totalEdgeSubductedIronMass),
+                            remainingCrustEnergyForSubduction, totalEdgeSubductedIronMass);
+                    totals.crustEnergyDeltaJoules -= subductedIronEnergyJoules;
+                    totals.ageMassDeltaKilogramSeconds -= totalEdgeSubductedIronMass * selfSnapshot.crustAgeSeconds;
+                    world::accumulate(localSubductedCoreIronMass, totalEdgeSubductedIronMass);
+                    world::accumulate(localSubductedCoreIronEnergy, subductedIronEnergyJoules);
                 }
                 workspace.cellEdgeSubductedBasaltMassKilograms[columnIndex] = totals.edgeSubductedBasaltMassKilograms;
 
@@ -110,6 +134,7 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
                     const double outFelsicTotal = totals.outgoingFelsicAdvectKilograms +
                                                   totals.edgeSubductedVeneerFelsicMassKilograms +
                                                   totals.outgoingOffscrapedFelsicKilograms;
+                    const double outIronTotal = totals.outgoingIronAdvectKilograms + totalEdgeSubductedIronMass;
                     const double outSilicateForVolatiles =
                         totals.outgoingSilicateAdvectKilograms + totals.outgoingOffscrapedFelsicKilograms;
                     const columnStratigraphy::SelfRetentionAdvectionFractions selfRetention{
@@ -119,17 +144,17 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
                             oldFelsic > 0.0 ? std::clamp((oldFelsic - outFelsicTotal) / oldFelsic, 0.0, 1.0) : 1.0,
                         .retainedIronFraction =
                             oldSurfaceIron > 0.0
-                                ? std::clamp((oldSurfaceIron - totals.outgoingIronAdvectKilograms) / oldSurfaceIron,
-                                             0.0, 1.0)
+                                ? std::clamp((oldSurfaceIron - outIronTotal) / oldSurfaceIron, 0.0, 1.0)
                                 : 1.0,
                         .retainedVolatileAndCarbonateFraction =
                             oldSilicate > 0.0
-                                ? std::clamp((oldSilicate - outSilicateForVolatiles - totalEdgeSubductedMass) /
+                                ? std::clamp((oldSilicate - outSilicateForVolatiles - totalEdgeSubductedSilicateMass) /
                                                  oldSilicate,
                                              0.0, 1.0)
                                 : 1.0,
                         .subductedCarbonateAndFluidFraction =
-                            oldSilicate > 0.0 ? std::clamp(totalEdgeSubductedMass / oldSilicate, 0.0, 1.0) : 0.0,
+                            oldSilicate > 0.0 ? std::clamp(totalEdgeSubductedSilicateMass / oldSilicate, 0.0, 1.0)
+                                              : 0.0,
                     };
                     const auto advectionResult = columnStratigraphy::applyConservativeStratigraphyAdvectionForColumn(
                         columns.stratigraphy, workspace.preCommitStratigraphy, columnIndex, selfRetention,
@@ -325,6 +350,8 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
             workspace.chunkSubductedCarbonateCarbonDioxide[chunkIndex] =
                 world::combined(localSubductedCarbonateCarbonDioxide);
             workspace.chunkSubductedPoreFluid[chunkIndex] = world::combined(localSubductedPoreFluid);
+            workspace.chunkSubductedCoreIronMass[chunkIndex] = world::combined(localSubductedCoreIronMass);
+            workspace.chunkSubductedCoreIronEnergy[chunkIndex] = world::combined(localSubductedCoreIronEnergy);
         });
 
     const double totalSubductedVegetationCarbon =
@@ -340,6 +367,15 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
         reconcileTectonicRecycledCarbonateAndPoreFluid(columns, totalSubductedCarbonate, totalSubductedPoreFluid);
         summary.locallyRecycledCarbonateCarbonDioxideKilograms += totalSubductedCarbonate;
         summary.locallyRecycledPoreFluidMassKilograms += totalSubductedPoreFluid;
+    }
+    const double totalSubductedCoreIronMass =
+        planetColumns::sumDeterministicChunkTotals(workspace.chunkSubductedCoreIronMass);
+    const double totalSubductedCoreIronEnergy =
+        planetColumns::sumDeterministicChunkTotals(workspace.chunkSubductedCoreIronEnergy);
+    if (totalSubductedCoreIronMass > 0.0 || totalSubductedCoreIronEnergy > 0.0) {
+        planetColumns::depositMetallicIronIntoCoreReservoir(columns, totalSubductedCoreIronMass,
+                                                            totalSubductedCoreIronEnergy, true);
+        summary.segregatedCoreIronMassKilograms += totalSubductedCoreIronMass;
     }
 }
 

@@ -14,6 +14,7 @@ struct ColumnTectonicsStepSummary {
     double locallyRecycledPoreFluidMassKilograms = 0.0;
     double arcFelsicProducedKilograms = 0.0;
     double archeanTtgFelsicProducedKilograms = 0.0;
+    double segregatedCoreIronMassKilograms = 0.0;
     double maximumTectonicStressPascals = 0.0;
     double maximumTensileStressPascals = 0.0;
     double maximumEdgeDamage = 0.0;

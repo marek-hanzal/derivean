@@ -34,6 +34,8 @@ void accumulateChunkBalanceTotals(CompensatedBalanceAccumulator& accumulator, co
 [[nodiscard]] ChunkBalanceTotals combineChunkBalanceTotals(const CompensatedBalanceAccumulator& accumulator,
                                                            std::size_t firstFailedColumnValue) noexcept;
 
+void populatePlanetColumnBalanceGlobalLedgers(const PlanetColumns& columns, PlanetColumnBalance& balance) noexcept;
+
 [[nodiscard]] PlanetColumnBalance finalizePlanetColumnBalanceFromChunks(const PlanetColumns& columns,
                                                                         const ChunkBalanceTotals* chunkTotals,
                                                                         std::size_t chunkCount) noexcept;

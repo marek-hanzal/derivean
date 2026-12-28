@@ -132,6 +132,11 @@ namespace derivean::simulation::columnTectonics::detail {
     const double offscrapeFraction = overridingBackstopWeight * (1.0 - channelSubductionShare);
     packet.rawSubductedVeneerFelsicMassKilograms = baseSubductableVeneerFelsicMass * (1.0 - offscrapeFraction);
     packet.rawOffscrapedVeneerFelsicMassKilograms = baseSubductableVeneerFelsicMass * offscrapeFraction;
+    const double subductingCellArea = std::max(grid.cellAreasSquareMeters[subductingCell], 1.0);
+    packet.rawSubductedSurfaceIronMassKilograms =
+        columns.surfaceIronMassKilograms[subductingCell] > 0.0
+            ? (subductedArea / subductingCellArea) * columns.surfaceIronMassKilograms[subductingCell]
+            : 0.0;
     packet.subductedAreaSquareMeters = subductedArea;
     packet.effectiveLateralSweptAreaSquareMeters = effectiveLateralSweptArea;
     packet.subductingEndSign = firstSubducts ? std::int8_t{1} : std::int8_t{-1};

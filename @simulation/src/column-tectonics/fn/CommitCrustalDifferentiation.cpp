@@ -1,6 +1,6 @@
-// Cohesive single-column tectonic differentiation commit stage (408 lines): applies ridge basalt, decompression melt,
-// Archean cratonization, Moho delamination, subduction recycling, arc magmatism, Jordan (1978) H_c + H_keel <= H_L
-// clamping, and surface thermal/overlay synchronization atomically to authoritative ColumnStratigraphy.
+// Cohesive single-column tectonic differentiation commit stage (425 lines): applies ridge basalt, decompression melt,
+// Archean cratonization, Moho delamination, subduction recycling, core-iron segregation, arc magmatism, Jordan (1978)
+// H_c + H_keel <= H_L clamping, and surface thermal/overlay synchronization atomically to authoritative Stratigraphy.
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 
 #include "column-biosphere/constant/ColumnBiosphereConstants.hpp"
@@ -143,7 +143,8 @@ CellDifferentiationCommitResult commitCellDifferentiationColumnState(
         commitResult.recycledPoreFluidMassKilograms +=
             delaminatedVolatiles.removedPoreFluidMassPerAreaKilogramsPerSquareMeter * cellArea;
     }
-    if (commitInputs.localRecycledBasaltMassKilograms > 0.0 || commitInputs.localRecycledFelsicMassKilograms > 0.0) {
+    if (commitInputs.localRecycledBasaltMassKilograms > 0.0 || commitInputs.localRecycledFelsicMassKilograms > 0.0 ||
+        commitInputs.localSubductedIronFraction > 0.0) {
         double currentMaficPerArea = 0.0;
         double currentFelsicPerArea = 0.0;
         sumStratigraphySilicatePerArea(columns.stratigraphy, selfCell, currentMaficPerArea, currentFelsicPerArea);
@@ -159,12 +160,23 @@ CellDifferentiationCommitResult commitCellDifferentiationColumnState(
                 : 0.0;
         const auto subductedVolatiles = columnStratigraphy::recycleSubductedColumnStratigraphyFraction(
             columns.stratigraphy, selfCell, maficRemovedFraction, felsicRemovedFraction,
-            commitInputs.localSubductionVolatileRecycleFraction);
+            commitInputs.localSubductionVolatileRecycleFraction, commitInputs.localSubductedIronFraction);
         commitResult.recycledCarbonateCarbonDioxideKilograms +=
             subductedVolatiles.removedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter * cellArea;
         commitResult.recycledPoreFluidMassKilograms +=
             subductedVolatiles.removedPoreFluidMassPerAreaKilogramsPerSquareMeter * cellArea;
+        commitResult.segregatedCoreIronMassKilograms +=
+            subductedVolatiles.removedSurfaceIronMassPerAreaKilogramsPerSquareMeter * cellArea;
     }
+    if (commitInputs.delaminatedSurfaceIronMassKilograms > 0.0) {
+        const auto delaminatedIron = columnStratigraphy::removeBasalSurfaceIronFromColumnStratigraphy(
+            columns.stratigraphy, selfCell, commitInputs.delaminatedSurfaceIronMassKilograms * inverseArea);
+        commitResult.segregatedCoreIronMassKilograms +=
+            delaminatedIron.removedSurfaceIronMassPerAreaKilogramsPerSquareMeter * cellArea;
+        commitResult.recycledPoreFluidMassKilograms +=
+            delaminatedIron.removedPoreFluidMassPerAreaKilogramsPerSquareMeter * cellArea;
+    }
+    commitResult.segregatedCoreIronEnergyJoules = commitInputs.segregatedCoreIronEnergyJoules;
     if (commitInputs.localAnatecticFelsicMassKilograms > 0.0) {
         columnStratigraphy::emplaceBasalCrustIntoColumnStratigraphy(
             columns.stratigraphy, selfCell, 0.0, commitInputs.localAnatecticFelsicMassKilograms * inverseArea,
@@ -282,6 +294,11 @@ CellDifferentiationCommitResult commitCellDifferentiationColumnState(
         columns.lithosphereThicknessMeters[selfCell] =
             std::max(minimumLithosphereMeters,
                      columns.lithosphereThicknessMeters[selfCell] - commitInputs.delaminatedLithosphereMeters);
+    }
+    if (commitResult.segregatedCoreIronMassKilograms > 0.0) {
+        columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] =
+            std::max(0.0, columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] -
+                              commitResult.segregatedCoreIronMassKilograms * inverseArea);
     }
 
     if (commitInputs.decompressionMeltMassKilograms > 0.0) {

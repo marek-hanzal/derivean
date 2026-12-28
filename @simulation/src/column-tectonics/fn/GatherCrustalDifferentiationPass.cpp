@@ -1,3 +1,5 @@
+// Cohesive sparse tectonic differentiation gather-and-commit driver (264 lines): combines overriding arc inflows,
+// local anatectic recycling, volatile reconciliation, and deterministic subducted/delaminated core-iron segregation.
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -5,6 +7,7 @@
 #include "column-tectonics/fn/ColumnPhaseEnthalpyBridge.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/DepositMetallicIronToCore.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -41,6 +44,8 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
             world::CompensatedSum localDestroyedVegetationCarbon{};
             world::CompensatedSum localRecycledCarbonateCarbonDioxide{};
             world::CompensatedSum localRecycledPoreFluid{};
+            world::CompensatedSum localSegregatedCoreIronMass{};
+            world::CompensatedSum localSegregatedCoreIronEnergy{};
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const std::uint32_t selfCell = static_cast<std::uint32_t>(cellIndex);
                 const std::uint8_t baseFlag = baseFlagsPointer[selfCell];
@@ -72,9 +77,12 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
                     }
                     if ((baseFlag & CrustalDifferentiationWorkspace::activityDelaminationBit) != 0U) {
                         commitInputs.delaminatedBasaltMassKilograms = workspace.cellDelaminatedBasaltMass[selfCell];
+                        commitInputs.delaminatedSurfaceIronMassKilograms =
+                            workspace.cellDelaminatedSurfaceIronMass[selfCell];
                         commitInputs.delaminatedLithosphereMeters =
                             workspace.cellDelaminatedLithosphereMeters[selfCell];
                     }
+                    commitInputs.segregatedCoreIronEnergyJoules = workspace.cellSegregatedCoreIronEnergy[selfCell];
                 }
 
                 // Extract incoming overriding-plate subduction arc magma from overriding mantle wedge, accounting for
@@ -99,6 +107,7 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
                         workspace.cellLocalSubductionVolatileRecycleFraction[selfCell];
                     commitInputs.localRecycledBasaltMassKilograms = workspace.cellLocalRecycledBasaltMass[selfCell];
                     commitInputs.localRecycledFelsicMassKilograms = workspace.cellLocalRecycledFelsicMass[selfCell];
+                    commitInputs.localSubductedIronFraction = workspace.cellLocalSubductedIronFraction[selfCell];
                     const double totalArcFelsicMass = workspace.cellArcFelsicMass[selfCell];
                     const double localArcFelsicMass = workspace.cellLocalArcFelsicMass[selfCell];
                     if (totalArcFelsicMass > 0.0) {
@@ -181,7 +190,9 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
                 if (commitInputs.basaltChangeKilograms == 0.0 && commitInputs.felsicChangeKilograms == 0.0 &&
                     commitInputs.mantleChangeKilograms == 0.0 && commitInputs.freshRidgeFraction == 0.0 &&
                     commitInputs.decompressionMeltMassKilograms == 0.0 && commitInputs.recycleFraction == 0.0 &&
-                    commitInputs.delaminatedLithosphereMeters == 0.0) {
+                    commitInputs.delaminatedLithosphereMeters == 0.0 &&
+                    commitInputs.localSubductedIronFraction == 0.0 &&
+                    commitInputs.delaminatedSurfaceIronMassKilograms == 0.0) {
                     continue;
                 }
 
@@ -197,6 +208,12 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
                 if (commitResult.recycledPoreFluidMassKilograms > 0.0) {
                     world::accumulate(localRecycledPoreFluid, commitResult.recycledPoreFluidMassKilograms);
                 }
+                if (commitResult.segregatedCoreIronMassKilograms > 0.0) {
+                    world::accumulate(localSegregatedCoreIronMass, commitResult.segregatedCoreIronMassKilograms);
+                }
+                if (commitResult.segregatedCoreIronEnergyJoules > 0.0) {
+                    world::accumulate(localSegregatedCoreIronEnergy, commitResult.segregatedCoreIronEnergyJoules);
+                }
             }
             workspace.chunkArcProduced[chunkIndex] = world::combined(localArcProduced);
             workspace.chunkArcheanTtgProduced[chunkIndex] = world::combined(localArcheanCratonProduced);
@@ -205,6 +222,8 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
             workspace.chunkRecycledCarbonateCarbonDioxide[chunkIndex] =
                 world::combined(localRecycledCarbonateCarbonDioxide);
             workspace.chunkRecycledPoreFluid[chunkIndex] = world::combined(localRecycledPoreFluid);
+            workspace.chunkSegregatedCoreIronMass[chunkIndex] = world::combined(localSegregatedCoreIronMass);
+            workspace.chunkSegregatedCoreIronEnergy[chunkIndex] = world::combined(localSegregatedCoreIronEnergy);
         });
 
     const double totalDestroyedVegetationCarbon =
@@ -219,6 +238,15 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
         reconcileTectonicRecycledCarbonateAndPoreFluid(columns, totalRecycledCarbonate, totalRecycledPoreFluid);
         summary.locallyRecycledCarbonateCarbonDioxideKilograms += totalRecycledCarbonate;
         summary.locallyRecycledPoreFluidMassKilograms += totalRecycledPoreFluid;
+    }
+    const double totalSegregatedCoreIronMass =
+        planetColumns::sumDeterministicChunkTotals(workspace.chunkSegregatedCoreIronMass);
+    const double totalSegregatedCoreIronEnergy =
+        planetColumns::sumDeterministicChunkTotals(workspace.chunkSegregatedCoreIronEnergy);
+    if (totalSegregatedCoreIronMass > 0.0 || totalSegregatedCoreIronEnergy > 0.0) {
+        planetColumns::depositMetallicIronIntoCoreReservoir(columns, totalSegregatedCoreIronMass,
+                                                            totalSegregatedCoreIronEnergy, true);
+        summary.segregatedCoreIronMassKilograms += totalSegregatedCoreIronMass;
     }
 
     summary.ridgeBasaltEmplacedKilograms += planetColumns::sumDeterministicChunkTotals(workspace.chunkRidgeEmplaced);

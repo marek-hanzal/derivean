@@ -115,11 +115,43 @@ BasalRemovalVolatileOutput removeBasalDelaminatedMaficFromColumnStratigraphy(
     return output;
 }
 
-BasalRemovalVolatileOutput recycleSubductedColumnStratigraphyFraction(ColumnStratigraphyState& state,
-                                                                      std::size_t columnIndex,
-                                                                      double maficRemovedFraction,
-                                                                      double felsicRemovedFraction,
-                                                                      double volatileRemovedFraction) noexcept {
+BasalRemovalVolatileOutput removeBasalSurfaceIronFromColumnStratigraphy(
+    ColumnStratigraphyState& state, std::size_t columnIndex,
+    double requestedSurfaceIronMassPerAreaKilogramsPerSquareMeter) noexcept {
+    BasalRemovalVolatileOutput output{};
+    double remainingIron = std::max(0.0, requestedSurfaceIronMassPerAreaKilogramsPerSquareMeter);
+    if (!(remainingIron > 0.0) || columnIndex >= state.activeUnitCount.size()) {
+        return output;
+    }
+    const std::uint8_t activeCount = state.activeUnitCount[columnIndex];
+    for (std::uint32_t unitIndex = 0U; unitIndex < activeCount && remainingIron > 0.0; ++unitIndex) {
+        StratigraphicHorizonUnit unit = readStratigraphicHorizonUnit(state, columnIndex, unitIndex);
+        if (!(unit.surfaceIronMassPerAreaKilogramsPerSquareMeter > 0.0)) {
+            continue;
+        }
+        const double beforeSolid = computeHorizonTotalSolidMassPerAreaKilogramsPerSquareMeter(unit);
+        const double takeIron = std::min(unit.surfaceIronMassPerAreaKilogramsPerSquareMeter, remainingIron);
+        unit.surfaceIronMassPerAreaKilogramsPerSquareMeter =
+            std::max(0.0, unit.surfaceIronMassPerAreaKilogramsPerSquareMeter - takeIron);
+        remainingIron = std::max(0.0, remainingIron - takeIron);
+        output.removedSurfaceIronMassPerAreaKilogramsPerSquareMeter += takeIron;
+        if (beforeSolid > 0.0 && unit.poreFluidMassPerAreaKilogramsPerSquareMeter > 0.0) {
+            const double removedShare = std::clamp(takeIron / beforeSolid, 0.0, 1.0);
+            const double takeFluid = unit.poreFluidMassPerAreaKilogramsPerSquareMeter * removedShare;
+            unit.poreFluidMassPerAreaKilogramsPerSquareMeter =
+                std::max(0.0, unit.poreFluidMassPerAreaKilogramsPerSquareMeter - takeFluid);
+            output.removedPoreFluidMassPerAreaKilogramsPerSquareMeter += takeFluid;
+        }
+        clampStratigraphicHorizonUnitInPlace(unit);
+        writeStratigraphicHorizonUnit(state, columnIndex, unitIndex, unit);
+    }
+    compactEmptyStratigraphicHorizons(state, columnIndex);
+    return output;
+}
+
+BasalRemovalVolatileOutput recycleSubductedColumnStratigraphyFraction(
+    ColumnStratigraphyState& state, std::size_t columnIndex, double maficRemovedFraction, double felsicRemovedFraction,
+    double volatileRemovedFraction, double surfaceIronRemovedFraction) noexcept {
     BasalRemovalVolatileOutput output{};
     if (columnIndex >= state.activeUnitCount.size()) {
         return output;
@@ -128,6 +160,7 @@ BasalRemovalVolatileOutput recycleSubductedColumnStratigraphyFraction(ColumnStra
     const double felsicRetention = std::clamp(1.0 - felsicRemovedFraction, 0.0, 1.0);
     const double volatileRemoval = std::clamp(volatileRemovedFraction, 0.0, 1.0);
     const double volatileRetention = 1.0 - volatileRemoval;
+    const double surfaceIronRemoval = std::clamp(surfaceIronRemovedFraction, 0.0, 1.0);
     const std::uint8_t activeCount = state.activeUnitCount[columnIndex];
     for (std::uint32_t unitIndex = 0U; unitIndex < activeCount; ++unitIndex) {
         StratigraphicHorizonUnit unit = readStratigraphicHorizonUnit(state, columnIndex, unitIndex);
@@ -136,6 +169,12 @@ BasalRemovalVolatileOutput recycleSubductedColumnStratigraphyFraction(ColumnStra
         unit.coarseClasticMassPerAreaKilogramsPerSquareMeter *= volatileRetention;
         unit.fineClasticMassPerAreaKilogramsPerSquareMeter *= volatileRetention;
         unit.evaporiteMassPerAreaKilogramsPerSquareMeter *= volatileRetention;
+        if (unit.surfaceIronMassPerAreaKilogramsPerSquareMeter > 0.0 && surfaceIronRemoval > 0.0) {
+            const double removedIron = unit.surfaceIronMassPerAreaKilogramsPerSquareMeter * surfaceIronRemoval;
+            unit.surfaceIronMassPerAreaKilogramsPerSquareMeter =
+                std::max(0.0, unit.surfaceIronMassPerAreaKilogramsPerSquareMeter - removedIron);
+            output.removedSurfaceIronMassPerAreaKilogramsPerSquareMeter += removedIron;
+        }
         if (unit.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter > 0.0 && volatileRemoval > 0.0) {
             const double removedCarbonate =
                 unit.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter * volatileRemoval;

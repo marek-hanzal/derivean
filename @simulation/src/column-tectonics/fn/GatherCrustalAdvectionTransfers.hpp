@@ -1,6 +1,6 @@
-// Cohesive finite-volume crustal advection transfer accumulator (350 lines): couples Pass-1 tectonic rock/surface
-// advection and trench offscraping with Pass-2 Bird (1991) lower-crustal Poiseuille flow and intensive relaxed-crust
-// material-derivative advection in one owner so edge conservation signs stay provably matched.
+// Cohesive finite-volume crustal advection transfer accumulator (358 lines): couples Pass-1 tectonic rock/surface
+// advection and trench offscraping/core-iron subduction with Pass-2 Bird (1991) lower-crustal Poiseuille flow and
+// intensive relaxed-crust material-derivative advection in one owner so edge conservation signs stay provably matched.
 #pragma once
 
 #include "column-tectonics/fn/CrustalAdvectionStages.hpp"
@@ -244,12 +244,20 @@ inline CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfersInline(
                     const double offscrapedVeneerFelsic =
                         subduction.rawOffscrapedVeneerFelsicMassKilograms *
                         std::min(selfSnapshot.felsicOutLimiter, neighborSnapshot.inLimiter);
+                    const double subductedSurfaceIron =
+                        hasAnySurfaceIron
+                            ? (subduction.rawSubductedSurfaceIronMassKilograms * selfSnapshot.surfaceIronOutLimiter)
+                            : 0.0;
                     const double appliedAreaScale = subduction.rawSubductedBasaltMassKilograms > 0.0
                                                         ? selfSnapshot.basaltOutLimiter
                                                         : selfSnapshot.felsicOutLimiter;
                     const double appliedSubductedArea = subduction.subductedAreaSquareMeters * appliedAreaScale;
                     totals.basaltDeltaKilograms -= subductedBasalt;
                     totals.felsicDeltaKilograms -= (subductedVeneerFelsic + offscrapedVeneerFelsic);
+                    if (hasAnySurfaceIron) {
+                        totals.surfaceIronDeltaKilograms -= subductedSurfaceIron;
+                        totals.edgeSubductedSurfaceIronMassKilograms += subductedSurfaceIron;
+                    }
                     totals.mantleDeltaKilograms += subductedBasalt + subductedVeneerFelsic + offscrapedVeneerFelsic;
                     totals.edgeSubductedBasaltMassKilograms += subductedBasalt;
                     totals.edgeSubductedVeneerFelsicMassKilograms += subductedVeneerFelsic;

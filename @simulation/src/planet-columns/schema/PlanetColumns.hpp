@@ -122,6 +122,8 @@ struct PlanetColumns {
     double cumulativeSolarInputEnergyCompensationJoules = 0.0;
     double cumulativeRadiogenicHeatJoules = 0.0;
     double cumulativeRadiogenicHeatCompensationJoules = 0.0;
+    double cumulativeSegregatedCoreIronMassKilograms = 0.0;
+    double cumulativeSegregatedCoreIronMassCompensationKilograms = 0.0;
     BolideConservationLedger bolideLedger{};
 
     [[nodiscard]] std::uint32_t columnCount() const noexcept {

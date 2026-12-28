@@ -8,6 +8,7 @@
 #include "column-impacts/fn/ApplyColumnImpactBasin.hpp"
 #include "column-impacts/fn/ColumnImpactExcavation.hpp"
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
+#include "planet-columns/fn/DepositMetallicIronToCore.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -208,15 +209,12 @@ void depositRefractoryIntoMoltenColumn(planetColumns::PlanetColumns& columns, st
         accretion.solidIncomingEnthalpyJoules * accretion.solidProjectileMaterial.ironMassFraction;
     const double silicateEnthalpyJoules = accretion.solidIncomingEnthalpyJoules - ironEnthalpyJoules;
     if (accretion.accretedIronMassKilograms > 0.0) {
-        // Explicit accounting boundary: metallic iron rains into the core conserving mass and incoming thermal
-        // enthalpy; gravitational segregation energy release Delta E_grav ~ m_Fe * g * (R_planet - R_core) (Rubie et
-        // al. 2003) is intentionally omitted here because VerifyPlanetColumnStep closes internal energy strictly
-        // against thermal + bolide kinetic ledgers without a gravitational-potential reservoir.
-        columns.core.massKilograms += accretion.accretedIronMassKilograms;
-        columns.core.internalEnergyJoules += ironEnthalpyJoules;
-        const double coreHeatCapacity =
-            columns.core.massKilograms * columns.core.specificHeatCapacityJoulesPerKilogramKelvin;
-        columns.core.temperatureKelvin = columns.core.internalEnergyJoules / std::max(coreHeatCapacity, 1.0);
+        // Explicit accounting boundary: metallic iron rains into the core conserving mass and 106-bit compensated
+        // incoming thermal enthalpy; gravitational segregation energy release Delta E_grav ~ m_Fe * g * (R_planet -
+        // R_core) (Rubie et al. 2003) is intentionally omitted here because VerifyPlanetColumnStep closes internal
+        // energy strictly against thermal + bolide kinetic ledgers without a gravitational-potential reservoir.
+        planetColumns::depositMetallicIronIntoCoreReservoir(columns, accretion.accretedIronMassKilograms,
+                                                            ironEnthalpyJoules, false);
         summaryInOut.accretedCoreMassKilograms += accretion.accretedIronMassKilograms;
     }
     if (accretion.accretedSilicateMassKilograms > 0.0 || silicateEnthalpyJoules > 0.0) {

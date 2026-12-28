@@ -28,7 +28,10 @@ struct CrustalDifferentiationWorkspace {
     std::vector<double> cellArcheanTtgMeltedBasaltMass;
     std::vector<double> cellLocalRecycledBasaltMass;
     std::vector<double> cellLocalRecycledFelsicMass;
+    std::vector<double> cellLocalSubductedIronFraction;
     std::vector<double> cellDelaminatedBasaltMass;
+    std::vector<double> cellDelaminatedSurfaceIronMass;
+    std::vector<double> cellSegregatedCoreIronEnergy;
     std::vector<double> cellDelaminatedLithosphereMeters;
     std::vector<double> cellSubductionFelsicRecycleFraction;
     std::vector<double> cellSurfaceRecycleFraction;
@@ -63,6 +66,8 @@ struct CrustalDifferentiationWorkspace {
     std::vector<double> chunkBuriedVegetationCarbon;
     std::vector<double> chunkRecycledCarbonateCarbonDioxide;
     std::vector<double> chunkRecycledPoreFluid;
+    std::vector<double> chunkSegregatedCoreIronMass;
+    std::vector<double> chunkSegregatedCoreIronEnergy;
 
     void resize(std::uint32_t cellCount, std::size_t chunkCount);
 };

@@ -76,6 +76,9 @@ std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetC
                                 outgoingBasalt += subduction.rawSubductedBasaltMassKilograms;
                                 outgoingFelsic += subduction.rawSubductedVeneerFelsicMassKilograms +
                                                   subduction.rawOffscrapedVeneerFelsicMassKilograms;
+                                if (hasAnySurfaceIron) {
+                                    outgoingSurfaceIron += subduction.rawSubductedSurfaceIronMassKilograms;
+                                }
                             } else if (subductionSign < 0.0) {
                                 incomingCrust += subduction.rawOffscrapedVeneerFelsicMassKilograms;
                             }

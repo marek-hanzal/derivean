@@ -2,6 +2,7 @@
 
 #include "column-impacts/fn/ApplyColumnImpactBasinInternal.hpp"
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
+#include "column-impacts/fn/SegregateImpactMetallicCore.hpp"
 #include "crustal-impacts/fn/EvaluateAftermathHarmonics.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 #include "crustal-impacts/schema/ImpactCraterRecord.hpp"
@@ -151,18 +152,21 @@ std::expected<void, std::string> applyBolideImpactToColumns(
     double resolvedAccretionWeightSum = 0.0;
     crustalImpacts::VolumeConservingCraterDimensions resolvedDimensions{};
     crustalImpacts::ImpactCraterRecord resolvedBasinCrater{};
+    const PromptImpactIronCorePartition promptCorePartition =
+        partitionPromptSolidImpactRefractoryAccretion(response, accretion);
     if (isResolvedOnGrid) {
         resolvedBasinCrater =
             createImpactCraterRecordForDiameter(bolide, hostCell, resolvedBasinDiameterMeters,
                                                 target.surfaceGravityMetersPerSecondSquared, resolvedDimensions);
         excavatedOnGrid = excavateResolvedColumnImpactBasin(
-            columns, hostCell, resolvedBasinCrater, response, accretion.solidProjectileMaterial,
-            accretion.solidAccretedMassKilograms, accretion.solidIncomingEnthalpyJoules,
+            columns, hostCell, resolvedBasinCrater, response, promptCorePartition.crustRetainedProjectileMaterial,
+            promptCorePartition.crustRetainedMassKilograms, promptCorePartition.crustRetainedEnthalpyJoules,
             target.surfaceGravityMetersPerSecondSquared, characteristicCellSpacingMeters, workspace, summaryInOut,
             resolvedMeltWeightSum, resolvedAccretionWeightSum);
     }
 
     if (excavatedOnGrid) {
+        commitPromptImpactIronCoreSegregation(columns, promptCorePartition, summaryInOut);
         overprintPriorCratersUnderResolvedBasin(columns, resolvedBasinCrater,
                                                 target.surfaceGravityMetersPerSecondSquared, workspace,
                                                 newMacroCraterArrivalTimesOut == nullptr);
@@ -206,6 +210,7 @@ std::expected<void, std::string> applyBolideImpactToColumns(
                 newMacroCraterArrivalTimesOut->push_back(bolide.impactTimeSeconds);
             }
         }
+        commitPromptImpactIronCoreSegregation(columns, promptCorePartition, summaryInOut);
         const auto erosion = applyAtmosphereExchange();
         const auto groundPartition =
             detail::computeGroundThermalizedEnergyPartition(response, grossGroundThermalizableEnergyJoules, erosion);
@@ -217,9 +222,9 @@ std::expected<void, std::string> applyBolideImpactToColumns(
             std::max(summaryInOut.maximumCraterDiameterMeters, catalogCraterDiameterMeters);
         summaryInOut.maximumCraterExcavationDepthMeters =
             std::max(summaryInOut.maximumCraterExcavationDepthMeters, catalogDimensions.excavationDepthMeters);
-        depositAccretedProjectileMassOnCell(columns, hostCell, accretion.solidProjectileMaterial,
-                                            accretion.solidAccretedMassKilograms,
-                                            accretion.solidIncomingEnthalpyJoules);
+        depositAccretedProjectileMassOnCell(columns, hostCell, promptCorePartition.crustRetainedProjectileMaterial,
+                                            promptCorePartition.crustRetainedMassKilograms,
+                                            promptCorePartition.crustRetainedEnthalpyJoules);
         depositShockHeatConservativelyOnCell(columns, hostCell, groundPartition.totalGroundThermalizedJoules,
                                              response.transientCraterDiameterMeters);
     }

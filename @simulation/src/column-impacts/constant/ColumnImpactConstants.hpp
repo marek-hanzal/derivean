@@ -61,4 +61,17 @@ inline constexpr double minimumCraterDenudationReliefScaleMeters = 10.0;
 inline constexpr double craterDenudationRimHeightWeight = 0.65;
 inline constexpr double craterDenudationExcavationDepthFraction = 0.5;
 
+// Resolution-invariant prompt impact-pond metallic-iron diapiric core segregation bounds (Rubie et al. 2003; Monteux
+// et al. 2009; Dahl & Stevenson 2010; Golabek et al. 2009; Kendall & Melosh 2016; Marchi et al. 2018):
+//   - Impact melt pond mobilization activates across V_melt / V_Fe in [1.0, 5.0] so coalesced liquid metal separates
+//     inside a continuous shock-melted silicate pool.
+//   - Through-lithosphere diapir breach ramps across d_tc / H_L in [0.50, 1.00] (matching cratonic keel disruption).
+//   - On fully solid lithosphere impacts, up to 95% of coalesced metallic iron plunges diapirically into the core,
+//     leaving >= 5% finely emulsified late-veneer meteoritic iron in the proximal crust.
+inline constexpr double minimumImpactMeltToIronVolumeRatioForDiapirSegregation = 1.0;
+inline constexpr double fullImpactMeltToIronVolumeRatioForDiapirSegregation = 5.0;
+inline constexpr double impactDiapirLithosphericPenetrationOnsetRatio = 0.50;
+inline constexpr double impactDiapirLithosphericPenetrationFullRatio = 1.00;
+inline constexpr double maximumSolidImpactPromptCoreIronSegregationFraction = 0.95;
+
 } // namespace derivean::simulation::columnImpacts

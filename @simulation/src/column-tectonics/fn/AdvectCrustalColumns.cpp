@@ -2,6 +2,7 @@
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/CrustalAdvectionStages.hpp"
+#include "column-tectonics/fn/EvaluateMetallicDiapirSegregation.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
@@ -43,6 +44,8 @@ void CrustalAdvectionWorkspace::resize(std::uint32_t cellCount, std::size_t edge
         chunkSubductedVegetationCarbon.resize(cellChunkCount);
         chunkSubductedCarbonateCarbonDioxide.resize(cellChunkCount);
         chunkSubductedPoreFluid.resize(cellChunkCount);
+        chunkSubductedCoreIronMass.resize(cellChunkCount);
+        chunkSubductedCoreIronEnergy.resize(cellChunkCount);
     }
     if (chunkHasEdgeSubduction.size() != edgeChunkCount) {
         chunkHasEdgeSubduction.resize(edgeChunkCount);
@@ -107,6 +110,13 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(
             compactGeometry.get(), archeanCratonRateFactor, decompressionMeltRateFactor, surfaceResurfacingOut,
             workspace.cellEdgeSubductedBasaltMassKilograms, workspace.cellExtensionalDivergenceGate,
             workspace.cellLateralDivergenceFraction, elapsedSeconds);
+
+        // Secular Rayleigh-Taylor / Stokes diapiric foundering of any excess dense metallic iron above crustal yield
+        // support (Monteux et al. 2009; Golabek et al. 2009; Rubie et al. 2003), exact semigroup invariant across
+        // substep duration.
+        const MetallicDiapirSegregationSummary diapirSummary =
+            evolveColumnMetallicDiapirSegregation(columns, substepDuration, workQueue);
+        summary.segregatedCoreIronMassKilograms += diapirSummary.segregatedCoreIronMassKilograms;
 
         // Subsequent substeps only re-scan lithology fields present on earlier substeps plus volcanic edifices
         // (differentiation can emplace fresh mafic/felsic volcanic edifices, never soil/veg/evaporite/glacial).

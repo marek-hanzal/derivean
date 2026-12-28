@@ -10,6 +10,7 @@ struct EdgeSubductionSinkPacket {
     double rawSubductedBasaltMassKilograms = 0.0;
     double rawSubductedVeneerFelsicMassKilograms = 0.0;
     double rawOffscrapedVeneerFelsicMassKilograms = 0.0;
+    double rawSubductedSurfaceIronMassKilograms = 0.0;
     double subductedAreaSquareMeters = 0.0;
     double effectiveLateralSweptAreaSquareMeters = 0.0;
     std::int8_t subductingEndSign = 0; // +1 = firstCell subducts, -1 = secondCell subducts, 0 = inactive

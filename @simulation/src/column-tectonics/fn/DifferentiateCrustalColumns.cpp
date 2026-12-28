@@ -25,7 +25,10 @@ void CrustalDifferentiationWorkspace::resize(std::uint32_t cellCount, std::size_
         cellArcheanTtgMeltedBasaltMass.resize(cellCount);
         cellLocalRecycledBasaltMass.resize(cellCount);
         cellLocalRecycledFelsicMass.resize(cellCount);
+        cellLocalSubductedIronFraction.resize(cellCount);
         cellDelaminatedBasaltMass.resize(cellCount);
+        cellDelaminatedSurfaceIronMass.resize(cellCount);
+        cellSegregatedCoreIronEnergy.resize(cellCount);
         cellDelaminatedLithosphereMeters.resize(cellCount);
         cellSubductionFelsicRecycleFraction.resize(cellCount);
         cellSurfaceRecycleFraction.resize(cellCount);
@@ -62,6 +65,8 @@ void CrustalDifferentiationWorkspace::resize(std::uint32_t cellCount, std::size_
         chunkBuriedVegetationCarbon.resize(chunkCount);
         chunkRecycledCarbonateCarbonDioxide.resize(chunkCount);
         chunkRecycledPoreFluid.resize(chunkCount);
+        chunkSegregatedCoreIronMass.resize(chunkCount);
+        chunkSegregatedCoreIronEnergy.resize(chunkCount);
     }
 }
 
@@ -134,7 +139,10 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
                 workspace.cellRidgeEmplacedMass[cellIndex] = 0.0;
                 workspace.cellLocalRecycledBasaltMass[cellIndex] = 0.0;
                 workspace.cellLocalRecycledFelsicMass[cellIndex] = 0.0;
+                workspace.cellLocalSubductedIronFraction[cellIndex] = 0.0;
                 workspace.cellDelaminatedBasaltMass[cellIndex] = 0.0;
+                workspace.cellDelaminatedSurfaceIronMass[cellIndex] = 0.0;
+                workspace.cellSegregatedCoreIronEnergy[cellIndex] = 0.0;
                 workspace.cellDelaminatedLithosphereMeters[cellIndex] = 0.0;
                 workspace.cellLocalSubductionVolatileRecycleFraction[cellIndex] = 0.0;
 

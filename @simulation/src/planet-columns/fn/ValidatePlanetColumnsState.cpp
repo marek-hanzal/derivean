@@ -135,6 +135,10 @@ std::expected<void, std::string> validatePlanetColumnsScalarsAndLedgers(const Pl
         !std::isfinite(columns.cumulativeSolarInputEnergyCompensationJoules) ||
         !std::isfinite(columns.cumulativeRadiogenicHeatJoules) ||
         !std::isfinite(columns.cumulativeRadiogenicHeatCompensationJoules) ||
+        !isValidNonNegativeCompensatedScalar(columns.cumulativeSegregatedCoreIronMassKilograms,
+                                             columns.cumulativeSegregatedCoreIronMassCompensationKilograms,
+                                             columns.cumulativeSegregatedCoreIronMassKilograms +
+                                                 columns.cumulativeSegregatedCoreIronMassCompensationKilograms) ||
         !isValidNonNegativeCompensatedScalar(bolideLedger.incomingMassKilograms,
                                              bolideLedger.incomingMassCompensationKilograms,
                                              bolideLedger.totalIncomingMassKilograms()) ||
