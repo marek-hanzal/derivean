@@ -35,6 +35,7 @@ struct MantleTransportWorkspace {
     std::vector<double> cellEnergyDeltaJoules;
     std::vector<double> cellEnergyPositivityScale;
     std::vector<double> cellOverturningCoolingScale;
+    std::vector<double> cellInsulatingLidBlanketingFactor;
     std::vector<double> cellBoundaryLayerSourceSpecificEnthalpy;
     std::vector<double> cellBoundaryLayerPotentialSpecificEnthalpy;
     std::vector<double> cellMassWeightsSquareMeters;

@@ -81,12 +81,15 @@ void computeMantleAdvectionAndOverturningMassFluxes(const planetColumns::PlanetC
     workspace.cellPlateDivergencePerSecond.resize(cellCount);
     workspace.cellPlateConvergencePerSecond.resize(cellCount);
     workspace.cellMaximumAdvectiveRatePerSecond.resize(cellCount);
+    workspace.cellInsulatingLidBlanketingFactor.resize(cellCount);
     workspace.chunkMaximumAdvectiveRate.resize(context.cellChunkCount);
     planetColumns::dispatchDeterministicChunks(
         cellCount, context.cellChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             double localMaximumRate = 0.0;
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                workspace.cellInsulatingLidBlanketingFactor[cellIndex] =
+                    computeContinentalLidBlanketingFactor(columns.felsicThicknessMeters[cellIndex]);
                 const double inverseArea = 1.0 / std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
                 const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
                 double mantleFluxSum = 0.0;

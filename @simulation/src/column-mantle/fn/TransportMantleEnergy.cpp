@@ -116,19 +116,21 @@ namespace {
     const double convectiveMixingDiffusivity =
         eddyThermalDiffusivityMixingFactor * rootMeanSquareMantleSpeedMetersPerSecond * convectionDepthMeters;
     const double effectiveConvectionExcessKelvin = std::max(bottomPlumeExcessKelvin, internalConvectionScaleKelvin);
-    const double wholeMantleStabilityDiffusivity =
-        wholeMantleLinearStabilityDiffusivityFactor * stokesVelocityFactor * effectiveConvectionExcessKelvin;
-
     const double upwellingReturnExcessKelvin =
         std::max(bottomPlumeExcessKelvin, internalConvectionUpwellingReturnFraction * internalConvectionScaleKelvin);
+    // Match linear-stability eddy diffusivity to the actual superadiabatic overturning amplitude so the convective
+    // dispersion peak (l = 5..6) and short-wavelength cutoff (l >= 10) remain invariant across both bottom-heated and
+    // internally heated regimes instead of collapsing to l = 2..3 during internally heated Archean/Proterozoic epochs.
+    const double wholeMantleStabilityDiffusivity =
+        wholeMantleLinearStabilityDiffusivityFactor * stokesVelocityFactor * upwellingReturnExcessKelvin;
     const double upwellingTargetEnthalpy = planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(
         enthalpyMeanMantleTemperatureKelvin + upwellingReturnExcessKelvin);
     const double downwellingTargetEnthalpy = planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(
         std::max(1.0, enthalpyMeanMantleTemperatureKelvin - effectiveConvectionExcessKelvin));
     const double downwellingSoftFloorEnthalpy = planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(
-        std::max(1.0, enthalpyMeanMantleTemperatureKelvin - 0.75 * effectiveConvectionExcessKelvin));
+        std::max(1.0, enthalpyMeanMantleTemperatureKelvin - 0.55 * effectiveConvectionExcessKelvin));
     const double downwellingHardFloorEnthalpy = planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(
-        std::max(1.0, enthalpyMeanMantleTemperatureKelvin - 1.50 * effectiveConvectionExcessKelvin));
+        std::max(1.0, enthalpyMeanMantleTemperatureKelvin - 1.15 * effectiveConvectionExcessKelvin));
 
     context.totalMantleMassKilograms = totalMantleMass;
     context.meanSpecificEnthalpyJoulesPerKilogram = meanSpecificEnthalpyJoulesPerKilogram;

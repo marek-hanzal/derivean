@@ -112,16 +112,17 @@ void applyMantleAdvectionAndOverturningSubstep(planetColumns::PlanetColumns& col
     const double downwellingSoftFloorEnthalpy = context.downwellingSoftFloorSpecificEnthalpyJoulesPerKilogram;
     const bool hasSuperadiabaticOverturning = (upwellingDeltaEnthalpy > 0.0);
     const bool hasDownwellingFloor = (downwellingSoftFloorEnthalpy > downwellingHardFloorEnthalpy);
+    const std::uint32_t cellCount = columns.columnCount();
+    const bool hasInsulatingLidFactor = (workspace.cellInsulatingLidBlanketingFactor.size() == cellCount);
 
     // Strictly local antisymmetric 2-layer edge energy flux (zero global Robin-Hood correction, exact 0.0 J on
     // inactive antipodes):
     //   - Hot upwind plumes (h_upwind >= h_mean) spread heat down-gradient without cooling below h_mean.
     //   - Cold upwind convergence (h_upwind < h_mean) and 2-layer superadiabatic overturning both extract enthalpy from
-    //     the downwind converging cell; gating both smoothly by coldDownwellingHeadroom(h_downwind) and bounding
-    //     cumulative per-cell cooling within 0.50 * available headroom above downwellingHardFloorEnthalpy preserves
-    //     exact antisymmetry and zero-sum energy closure while mathematically eliminating localized single-column
-    //     downwelling undercooling runaways across multi-edge converging sinks.
-    const std::uint32_t cellCount = columns.columnCount();
+    //     the downwind converging cell; buoyant insulating felsic lids suppress vertical surface-boundary-layer
+    //     overturning beneath craton interiors by (1 - blanketingFactor[downwind]) (Gurnis 1988; Coltice et al. 2007;
+    //     Rolf, Coltice & Tackley 2012), matching slab-cooling suppression while keeping dispersal upwellings toward
+    //     open oceanic margins unimpeded and preserving exact pairwise antisymmetry and zero-sum energy closure.
     if (hasDownwellingFloor) {
         workspace.cellOverturningCoolingScale.resize(cellCount);
         planetColumns::dispatchDeterministicChunks(
@@ -135,6 +136,8 @@ void applyMantleAdvectionAndOverturningSubstep(planetColumns::PlanetColumns& col
                         workspace.cellOverturningCoolingScale[cellIndex] = 0.0;
                         continue;
                     }
+                    const double openSurfaceOverturningTransmission =
+                        hasInsulatingLidFactor ? (1.0 - workspace.cellInsulatingLidBlanketingFactor[cellIndex]) : 1.0;
                     double rawDownwellingCoolingEnergy = 0.0;
                     const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
                     for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
@@ -156,7 +159,8 @@ void applyMantleAdvectionAndOverturningSubstep(planetColumns::PlanetColumns& col
                             const double signedMantleOutflow =
                                 sign * workspace.edgeMantleMassExchangeKilograms[edgeIndex];
                             if (signedMantleOutflow < 0.0) {
-                                rawDownwellingCoolingEnergy += (-signedMantleOutflow) * upwellingDeltaEnthalpy;
+                                rawDownwellingCoolingEnergy += (-signedMantleOutflow) * upwellingDeltaEnthalpy *
+                                                               openSurfaceOverturningTransmission;
                             }
                         }
                     }
@@ -197,13 +201,17 @@ void applyMantleAdvectionAndOverturningSubstep(planetColumns::PlanetColumns& col
                     if (mantleMassExchange != 0.0) {
                         const std::uint32_t mantleDownwindCell =
                             (mantleMassExchange >= 0.0) ? edge.secondCellIndex : edge.firstCellIndex;
+                        const double openSurfaceOverturningTransmission =
+                            hasInsulatingLidFactor
+                                ? (1.0 - workspace.cellInsulatingLidBlanketingFactor[mantleDownwindCell])
+                                : 1.0;
                         const double coldDownwellingHeadroom =
                             math::evaluateSmoothStep(downwellingHardFloorEnthalpy, downwellingSoftFloorEnthalpy,
                                                      workspace.specificEnthalpyJoulesPerKilogram[mantleDownwindCell]);
                         const double coolingScale =
                             hasDownwellingFloor ? workspace.cellOverturningCoolingScale[mantleDownwindCell] : 1.0;
-                        energyFlux -=
-                            mantleMassExchange * upwellingDeltaEnthalpy * coldDownwellingHeadroom * coolingScale;
+                        energyFlux -= mantleMassExchange * upwellingDeltaEnthalpy * openSurfaceOverturningTransmission *
+                                      coldDownwellingHeadroom * coolingScale;
                     }
                 }
                 workspace.edgeEnergyFluxJoules[edgeIndex] = energyFlux;

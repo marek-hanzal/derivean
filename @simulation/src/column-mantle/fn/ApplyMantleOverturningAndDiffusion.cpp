@@ -88,9 +88,10 @@ bool applyLocalBoundaryLayerConservativeExchange(planetColumns::PlanetColumns& c
                 }
 
                 const double currentEnthalpy = workspace.specificEnthalpyJoulesPerKilogram[cellIndex];
-                const double felsicRatio =
-                    columns.felsicThicknessMeters[cellIndex] / continentalBlanketingHalfThicknessMeters;
-                const double blanketingFactor = (felsicRatio * felsicRatio) / (1.0 + felsicRatio * felsicRatio);
+                const double blanketingFactor =
+                    workspace.cellInsulatingLidBlanketingFactor.size() == cellCount
+                        ? workspace.cellInsulatingLidBlanketingFactor[cellIndex]
+                        : computeContinentalLidBlanketingFactor(columns.felsicThicknessMeters[cellIndex]);
 
                 double rawSourceSpecificEnthalpy = 0.0;
                 if (blanketingFactor > 1.0e-6 && blanketingTargetEnthalpy > currentEnthalpy) {
@@ -139,7 +140,8 @@ bool applyLocalBoundaryLayerConservativeExchange(planetColumns::PlanetColumns& c
     }
 
     // Solve mass-weighted screened Helmholtz (M - l_exch^2 * L) psi = M * q over the local upper-mantle convective
-    // boundary-layer exchange length l_exch = 2.0 * D_conv (~2,300 km on Earth): committing
+    // boundary-layer exchange length l_exch = continentalBlanketingExchangeDepthMultiplier * D_conv (~2,400 km on
+    // Earth): committing
     //   Delta E_i = rho_A * l_exch^2 * sum_{j~i} (L_e / d_e) * (psi_i - psi_j) = m_i * (q_i - psi_i)
     // via exact antisymmetric edge fluxes balances continental warming against local peri-continental margin cooling
     // with exponential antipodal decay, exact mesh-resolution invariance, and zero global Robin-Hood teleportation.
