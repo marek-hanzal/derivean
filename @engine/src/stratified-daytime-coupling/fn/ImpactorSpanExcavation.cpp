@@ -1,0 +1,204 @@
+#include "stratified-daytime-coupling/fn/ImpactorSpanExcavation.hpp"
+
+#include "matter/fn/MaterialTotals.hpp"
+#include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
+#include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
+#include "stratified-continuum/fn/InternalWeatheringCollapseHelpers.hpp"
+#include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
+#include "stratified-daytime-coupling/constant/StratifiedDaytimeCouplingConstants.hpp"
+#include "stratified-daytime-coupling/fn/CoupledSurfaceFlowHelpers.hpp"
+#include "stratified-daytime-coupling/fn/InternalColumnDepositFinalizer.hpp"
+#include "stratified-daytime-coupling/fn/InternalImpactorCavityHelpers.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace derivean::engine::stratifiedDaytimeCoupling {
+
+using namespace derivean::engine::stratifiedContinuum;
+
+void applyImpactorSpanExcavation(StratifiedMatterVolume& volume, const StratifiedContinuumMaterialCatalog& catalog,
+                                 CoupledSurfaceFlowTarget* surfaceFlowTarget,
+                                 const ImpactorExcavationSpecification& specification, core::WorkQueue* workQueue,
+                                 CoupledDaytimeBoundaryFluxes& boundaryFluxesInOut,
+                                 ImpactorExcavationDiagnostics& diagnosticsInOut) {
+    const std::size_t columnCount =
+        static_cast<std::size_t>(volume.columnCountEast) * static_cast<std::size_t>(volume.columnCountNorth);
+    if (columnCount == 0U || volume.spans.empty() || !(specification.transientCavityRadiusMeters > 0.0) ||
+        !(specification.transientCavityDepthMeters > 0.0)) {
+        return;
+    }
+
+    const double cavityRadius = specification.transientCavityRadiusMeters;
+    const double cavityDepth = specification.transientCavityDepthMeters;
+    const double rimOuterRadius = cavityRadius * std::max(specification.ejectaRimOuterRadiusMultiplier, 1.0);
+    const double fractureOuterRadius = cavityRadius * std::max(specification.subCraterFractureRadiusMultiplier, 1.0);
+    const double peakShockDamage = std::clamp(specification.peakShockDamageFraction, 0.0, 1.0);
+    const double thermalHeating = std::max(0.0, specification.impactThermalHeatingKelvin);
+    const double cellAreaSquareMeters = volume.columnSpacingMeters * volume.columnSpacingMeters;
+    const double referenceElevationMeters = detail::sampleImpactReferenceElevationMeters(volume, specification);
+
+    std::vector<std::vector<StratifiedColumnSpan>> updatedColumns(columnCount);
+    std::vector<stratifiedContinuum::detail::DetachedTalusDeposit> excavatedByColumn(columnCount);
+    std::vector<double> rimWeights(columnCount, 0.0);
+    std::vector<std::uint8_t> columnTouched(columnCount, 0U);
+    std::vector<std::uint8_t> columnExcavated(columnCount, 0U);
+
+    // Phase 1: Parallel Multi-Span RLE paraboloidal cavity clipping and sub-crater shock fracturing.
+    stratifiedContinuum::detail::runDeterministicIndexBatch(columnCount, workQueue, [&](std::size_t columnIndex) {
+        const std::size_t beginOffset = volume.columnSpanOffsets[columnIndex];
+        const std::size_t endOffset = volume.columnSpanOffsets[columnIndex + 1U];
+        const auto eastIndex = static_cast<std::uint32_t>(columnIndex % volume.columnCountEast);
+        const auto northIndex = static_cast<std::uint32_t>(columnIndex / volume.columnCountEast);
+        const double columnEastMeters =
+            volume.originEastMeters + (static_cast<double>(eastIndex) + 0.5) * volume.columnSpacingMeters;
+        const double columnNorthMeters =
+            volume.originNorthMeters + (static_cast<double>(northIndex) + 0.5) * volume.columnSpacingMeters;
+        const double radialDistance = std::hypot(columnEastMeters - specification.impactCenterEastMeters,
+                                                 columnNorthMeters - specification.impactCenterNorthMeters);
+
+        auto& updatedColumnSpans = updatedColumns[columnIndex];
+        updatedColumnSpans.reserve(endOffset - beginOffset);
+
+        if (radialDistance < cavityRadius) {
+            columnTouched[columnIndex] = 1U;
+            const double normalizedRadius = radialDistance / cavityRadius;
+            const double cavityFloorMeters =
+                referenceElevationMeters - cavityDepth * (1.0 - normalizedRadius * normalizedRadius);
+            bool anyExcavated = false;
+            detail::clipColumnSpansAgainstParaboloidalCavity(
+                volume, beginOffset, endOffset, cavityFloorMeters, cavityDepth, peakShockDamage, thermalHeating,
+                catalog, updatedColumnSpans, excavatedByColumn[columnIndex], anyExcavated);
+            if (anyExcavated) {
+                columnExcavated[columnIndex] = 1U;
+            }
+            return;
+        }
+
+        updatedColumnSpans.assign(volume.spans.begin() + static_cast<std::ptrdiff_t>(beginOffset),
+                                  volume.spans.begin() + static_cast<std::ptrdiff_t>(endOffset));
+        if (radialDistance <= rimOuterRadius && rimOuterRadius > cavityRadius) {
+            rimWeights[columnIndex] =
+                std::pow(cavityRadius / radialDistance, defaultImpactorEjectaBlanketPowerExponent);
+            columnTouched[columnIndex] = 1U;
+        }
+        if (radialDistance <= fractureOuterRadius && fractureOuterRadius > cavityRadius) {
+            const double decayFraction = 1.0 - (radialDistance - cavityRadius) / (fractureOuterRadius - cavityRadius);
+            const double rimDamage = peakShockDamage * 0.5 * std::clamp(decayFraction, 0.0, 1.0);
+            if (rimDamage > 0.0) {
+                columnTouched[columnIndex] = 1U;
+                for (StratifiedColumnSpan& span : updatedColumnSpans) {
+                    span.brittleDamageFraction = std::clamp(span.brittleDamageFraction + rimDamage, 0.0, 1.0);
+                    synchronizeSpanDerivedState(span, catalog);
+                }
+            }
+        }
+    });
+
+    // Deterministic Neumaier-compensated reduction of total excavated mass and rim weights.
+    world::CompensatedSum totalSolidPerAreaSum{};
+    world::CompensatedSum totalSolidVolumeSum{};
+    world::CompensatedSum totalFluidPerAreaSum{};
+    world::CompensatedSum totalWeightedTemperatureSum{};
+    std::array<world::CompensatedSum, maximumReactiveSoluteSpeciesCount> totalSolutePerAreaSums{};
+    world::CompensatedSum totalRimWeightSum{};
+    std::uint32_t dominantSolidMaterialRow = 0U;
+    double largestSolidContribution = 0.0;
+    std::uint32_t dominantFluidRow = 0U;
+    double largestFluidContribution = 0.0;
+    std::uint64_t excavatedColumnCount = 0U;
+    std::uint64_t rimDepositColumnCount = 0U;
+
+    for (std::size_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+        if (rimWeights[columnIndex] > 0.0) {
+            world::accumulate(totalRimWeightSum, rimWeights[columnIndex]);
+            ++rimDepositColumnCount;
+        }
+        if (columnExcavated[columnIndex] == 0U || !excavatedByColumn[columnIndex].hasAnyMass()) {
+            continue;
+        }
+        ++excavatedColumnCount;
+        const auto& payload = excavatedByColumn[columnIndex];
+        if (payload.solidMassPerAreaKilogramsPerSquareMeter > largestSolidContribution) {
+            largestSolidContribution = payload.solidMassPerAreaKilogramsPerSquareMeter;
+            dominantSolidMaterialRow = payload.materialPropertyRowIndex;
+        }
+        if (payload.carrierFluidMassPerAreaKilogramsPerSquareMeter > largestFluidContribution) {
+            largestFluidContribution = payload.carrierFluidMassPerAreaKilogramsPerSquareMeter;
+            dominantFluidRow = payload.carrierFluidPropertyRowIndex;
+        }
+        world::accumulate(totalSolidPerAreaSum, payload.solidMassPerAreaKilogramsPerSquareMeter);
+        world::accumulate(totalSolidVolumeSum, payload.solidVolumeDepthMeters);
+        world::accumulate(totalFluidPerAreaSum, payload.carrierFluidMassPerAreaKilogramsPerSquareMeter);
+        world::accumulate(totalWeightedTemperatureSum, payload.weightedTemperatureSum);
+        for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
+            world::accumulate(totalSolutePerAreaSums[speciesIndex],
+                              payload.soluteMassPerAreaKilogramsPerSquareMeter[speciesIndex]);
+        }
+    }
+
+    const double totalExcavatedSolidPerArea = world::combined(totalSolidPerAreaSum);
+    const double totalExcavatedSolidVolume = world::combined(totalSolidVolumeSum);
+    const double totalExcavatedFluidPerArea = world::combined(totalFluidPerAreaSum);
+    const double totalRimWeight = world::combined(totalRimWeightSum);
+    const double effectiveEscapeFraction =
+        totalRimWeight > 0.0 ? std::clamp(specification.escapedEjectaFraction, 0.0, 1.0) : 1.0;
+    const double rimRetentionFraction = 1.0 - effectiveEscapeFraction;
+    const double meanEjectaTemperatureKelvin =
+        totalExcavatedSolidPerArea > 0.0
+            ? (world::combined(totalWeightedTemperatureSum) / totalExcavatedSolidPerArea + thermalHeating)
+            : (defaultAmbientAirTemperatureKelvin + thermalHeating);
+
+    std::vector<stratifiedContinuum::detail::DetachedTalusDeposit> rimDepositsByColumn(columnCount);
+    if (rimRetentionFraction > 0.0 && totalRimWeight > 0.0 &&
+        (totalExcavatedSolidPerArea > 0.0 || totalExcavatedFluidPerArea > 0.0)) {
+        for (std::size_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+            if (!(rimWeights[columnIndex] > 0.0)) {
+                continue;
+            }
+            const double share = rimRetentionFraction * (rimWeights[columnIndex] / totalRimWeight);
+            auto& rimDeposit = rimDepositsByColumn[columnIndex];
+            rimDeposit.materialPropertyRowIndex = dominantSolidMaterialRow;
+            rimDeposit.carrierFluidPropertyRowIndex = dominantFluidRow;
+            rimDeposit.solidMassPerAreaKilogramsPerSquareMeter = totalExcavatedSolidPerArea * share;
+            rimDeposit.solidVolumeDepthMeters = totalExcavatedSolidVolume * share;
+            rimDeposit.carrierFluidMassPerAreaKilogramsPerSquareMeter = totalExcavatedFluidPerArea * share;
+            rimDeposit.weightedTemperatureSum =
+                rimDeposit.solidMassPerAreaKilogramsPerSquareMeter * meanEjectaTemperatureKelvin;
+            for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
+                rimDeposit.soluteMassPerAreaKilogramsPerSquareMeter[speciesIndex] =
+                    world::combined(totalSolutePerAreaSums[speciesIndex]) * share;
+            }
+        }
+    }
+
+    const auto finalized = detail::finalizeTouchedColumnDepositsAndPack(volume, catalog, updatedColumns,
+                                                                        &rimDepositsByColumn, columnTouched, workQueue);
+    const double escapedSolidKilograms = totalExcavatedSolidPerArea * effectiveEscapeFraction * cellAreaSquareMeters +
+                                         finalized.drainedSolidMassKilograms;
+    boundaryFluxesInOut.impactorEscapeSolidMassKilograms += escapedSolidKilograms;
+    boundaryFluxesInOut.impactorEscapeCarrierFluidMassKilograms +=
+        totalExcavatedFluidPerArea * effectiveEscapeFraction * cellAreaSquareMeters;
+    for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
+        boundaryFluxesInOut.impactorEscapeSoluteMassKilograms[speciesIndex] +=
+            world::combined(totalSolutePerAreaSums[speciesIndex]) * effectiveEscapeFraction * cellAreaSquareMeters;
+    }
+    detail::appendDrainedFluidAndSolutesToExternalSeepage(boundaryFluxesInOut, finalized);
+
+    diagnosticsInOut.excavatedColumnCount += excavatedColumnCount;
+    diagnosticsInOut.rimDepositColumnCount += (rimRetentionFraction > 0.0 ? rimDepositColumnCount : 0U);
+    diagnosticsInOut.excavatedSolidMassKilograms += totalExcavatedSolidPerArea * cellAreaSquareMeters;
+    diagnosticsInOut.depositedRimSolidMassKilograms +=
+        totalExcavatedSolidPerArea * rimRetentionFraction * cellAreaSquareMeters;
+    diagnosticsInOut.escapedSolidMassKilograms += escapedSolidKilograms;
+
+    if (specification.synchronizeCoupledSurfaceFlowBeds) {
+        synchronizeSurfaceFlowBedElevations(volume, surfaceFlowTarget);
+    }
+}
+
+} // namespace derivean::engine::stratifiedDaytimeCoupling

@@ -1,0 +1,205 @@
+#include "stratified-daytime-coupling/fn/AdvanceStratifiedDaytimeStep.hpp"
+
+#include "stratified-continuum/fn/AdvanceStratifiedContinuumStep.hpp"
+#include "stratified-continuum/fn/VerifyStratifiedConservation.hpp"
+#include "stratified-daytime-coupling/fn/AerodynamicSpanDeflation.hpp"
+#include "stratified-daytime-coupling/fn/CoseismicSpanLoading.hpp"
+#include "stratified-daytime-coupling/fn/CoupledSurfaceFlowHelpers.hpp"
+#include "stratified-daytime-coupling/fn/ImpactorSpanExcavation.hpp"
+#include "stratified-daytime-coupling/fn/InternalCoupledSurfaceFlowStep.hpp"
+#include "stratified-daytime-coupling/fn/PorePressureSlopeInstability.hpp"
+#include "stratified-daytime-coupling/fn/PorousSurfaceFlowCoupling.hpp"
+#include "stratified-daytime-coupling/fn/StratifiedDirtyRegionTracker.hpp"
+#include "stratified-daytime-coupling/fn/VerifyCoupledDaytimeConservation.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <utility>
+#include <vector>
+
+namespace derivean::engine::stratifiedDaytimeCoupling {
+
+using namespace derivean::engine::stratifiedContinuum;
+
+StratifiedDaytimeStepReport advanceStratifiedDaytimeCouplingStep(StratifiedMatterVolume& volume,
+                                                                 const StratifiedContinuumMaterialCatalog& catalog,
+                                                                 CoupledSurfaceFlowTarget* surfaceFlowTarget,
+                                                                 const StratifiedDaytimeStepParameters& parameters) {
+    StratifiedDaytimeStepReport report{};
+    const bool hasValidFlow = surfaceFlowTarget != nullptr && surfaceFlowTarget->isValid();
+    report.inventoryBefore = computeCoupledDaytimeMassInventory(volume, hasValidFlow ? surfaceFlowTarget : nullptr);
+    report.inventoryAfter = report.inventoryBefore;
+
+    if (!std::isfinite(parameters.stepDeltaSeconds) || parameters.stepDeltaSeconds < 0.0 ||
+        !std::isfinite(parameters.conservationRelativeTolerance) || parameters.conservationRelativeTolerance < 0.0) {
+        report.stepAccepted = false;
+        return report;
+    }
+    if (parameters.stepDeltaSeconds == 0.0 || volume.spans.empty()) {
+        report.stepAccepted = true;
+        return report;
+    }
+
+    StratifiedMatterVolume candidateVolume = volume;
+    simulation::surfaceFlow::SurfaceFlowState candidateFlowState{};
+    std::vector<std::array<double, maximumReactiveSoluteSpeciesCount>> candidateFlowSolutes{};
+    CoupledSurfaceFlowTarget candidateFlowTarget{};
+    CoupledSurfaceFlowTarget* candidateFlowPointer = nullptr;
+    if (hasValidFlow) {
+        candidateFlowState = *surfaceFlowTarget->state;
+        candidateFlowTarget = *surfaceFlowTarget;
+        candidateFlowTarget.state = &candidateFlowState;
+        candidateFlowTarget.localPatch = nullptr;
+        if (surfaceFlowTarget->cellDissolvedSoluteMassKilogramsPerSquareMeter != nullptr) {
+            candidateFlowSolutes = *surfaceFlowTarget->cellDissolvedSoluteMassKilogramsPerSquareMeter;
+            candidateFlowTarget.cellDissolvedSoluteMassKilogramsPerSquareMeter = &candidateFlowSolutes;
+        }
+        candidateFlowPointer = &candidateFlowTarget;
+    }
+
+    CoupledDaytimeMassInventory stageInventoryBefore = report.inventoryBefore;
+    bool allSubstagesConserved = true;
+    double maximumSubstepRelativeError = 0.0;
+
+    const auto checkSubstage = [&](const CoupledDaytimeBoundaryFluxes& stageFluxes,
+                                   const StratifiedInternalPhaseTransfers& stagePhaseTransfers) {
+        const CoupledDaytimeMassInventory stageInventoryAfter =
+            computeCoupledDaytimeMassInventory(candidateVolume, candidateFlowPointer);
+        double stageRelativeError = 0.0;
+        double stageResidualKilograms = 0.0;
+        const bool conserved = verifyCoupledDaytimeMassConservation(
+            stageInventoryBefore, stageInventoryAfter, stageFluxes, stagePhaseTransfers,
+            parameters.conservationRelativeTolerance, stageRelativeError, stageResidualKilograms);
+        maximumSubstepRelativeError = std::max(maximumSubstepRelativeError, stageRelativeError);
+        allSubstagesConserved = allSubstagesConserved && conserved;
+        accumulateCoupledDaytimeBoundaryFluxes(report.stepBoundaryFluxes, stageFluxes);
+        accumulateInternalPhaseTransfers(report.stepInternalPhaseTransfers, stagePhaseTransfers);
+        stageInventoryBefore = stageInventoryAfter;
+    };
+
+    if (parameters.enablePorousSurfaceCoupling) {
+        CoupledDaytimeBoundaryFluxes stageFluxes{};
+        StratifiedInternalPhaseTransfers stageTransfers{};
+        PorousSurfaceCouplingDiagnostics couplingDiagnostics{};
+        advancePorousSurfaceFlowCoupling(candidateVolume, catalog, candidateFlowPointer,
+                                         parameters.porousSurfaceCoupling, parameters.stepDeltaSeconds,
+                                         parameters.workQueue, stageFluxes, stageTransfers, couplingDiagnostics);
+        report.infiltratedRainfallFluidMassKilograms = couplingDiagnostics.infiltratedRainfallFluidMassKilograms;
+        report.infiltratedSurfaceFlowFluidMassKilograms = couplingDiagnostics.infiltratedSurfaceFlowFluidMassKilograms;
+        report.lateralBankImbibedFluidMassKilograms = couplingDiagnostics.lateralBankImbibedFluidMassKilograms;
+        report.springDischargedFluidMassKilograms = couplingDiagnostics.springDischargedFluidMassKilograms;
+        report.springMouthPrecipitatedSolidMassKilograms =
+            couplingDiagnostics.springMouthPrecipitatedSolidMassKilograms;
+        report.springMouthSolidifiedFluidMassKilograms = couplingDiagnostics.springMouthSolidifiedFluidMassKilograms;
+        checkSubstage(stageFluxes, stageTransfers);
+    }
+
+    if (parameters.enableSubsurfaceContinuumStep) {
+        StratifiedEvolutionParameters continuumParameters = parameters.continuumEvolution;
+        continuumParameters.stepDeltaSeconds = parameters.stepDeltaSeconds;
+        continuumParameters.workQueue = parameters.workQueue;
+        continuumParameters.conservationRelativeTolerance = parameters.conservationRelativeTolerance;
+        if (parameters.enablePorousSurfaceCoupling) {
+            continuumParameters.topSurfaceRechargeFluxMetersPerSecond = 0.0;
+            continuumParameters.enableLateralSeepageOutflow = false;
+        }
+        const StratifiedEvolutionStepReport continuumReport =
+            advanceStratifiedContinuumStep(candidateVolume, catalog, continuumParameters);
+        allSubstagesConserved = allSubstagesConserved && continuumReport.stepAccepted;
+        CoupledDaytimeBoundaryFluxes continuumBoundaryFluxes{};
+        appendStratifiedContinuumBoundaryFluxes(continuumBoundaryFluxes, continuumReport.stepBoundaryFluxes);
+        if (candidateFlowPointer != nullptr) {
+            synchronizeSurfaceFlowBedElevations(candidateVolume, candidateFlowPointer);
+        }
+        checkSubstage(continuumBoundaryFluxes, continuumReport.stepInternalPhaseTransfers);
+    }
+
+    if (parameters.coseismicLoading.enableCoseismicLoading) {
+        CoupledDaytimeBoundaryFluxes stageFluxes{};
+        CoseismicSpanLoadingDiagnostics seismicDiagnostics{};
+        applyCoseismicSpanLoading(candidateVolume, catalog, candidateFlowPointer, parameters.coseismicLoading,
+                                  parameters.workQueue, stageFluxes, seismicDiagnostics);
+        report.coseismicCollapsedSpanCount = seismicDiagnostics.collapsedSpanCount;
+        report.coseismicFracturedSpanCount = seismicDiagnostics.fracturedSpanCount;
+        report.collapsedDebrisRecords = std::move(seismicDiagnostics.collapsedDebrisRecords);
+        checkSubstage(stageFluxes, StratifiedInternalPhaseTransfers{});
+    }
+
+    if (parameters.slopeInstability.enableSlopeInstability) {
+        CoupledDaytimeBoundaryFluxes stageFluxes{};
+        SlopeInstabilityDiagnostics slopeDiagnostics{};
+        applyPorePressureSlopeInstability(candidateVolume, catalog, candidateFlowPointer, parameters.slopeInstability,
+                                          &parameters.coseismicLoading, parameters.workQueue, stageFluxes,
+                                          slopeDiagnostics);
+        report.landslideDetachedColumnCount = slopeDiagnostics.detachedColumnCount;
+        report.landslideMovedSolidMassKilograms = slopeDiagnostics.movedSolidMassKilograms;
+        report.minimumSlopeFactorOfSafety = slopeDiagnostics.minimumFactorOfSafety;
+        checkSubstage(stageFluxes, StratifiedInternalPhaseTransfers{});
+    }
+
+    if (parameters.aerodynamicDeflation.enableAerodynamicDeflation) {
+        CoupledDaytimeBoundaryFluxes stageFluxes{};
+        AerodynamicDeflationDiagnostics deflationDiagnostics{};
+        applyAerodynamicSpanDeflation(candidateVolume, catalog, candidateFlowPointer, parameters.aerodynamicDeflation,
+                                      parameters.stepDeltaSeconds, parameters.workQueue, stageFluxes,
+                                      deflationDiagnostics);
+        report.aerodynamicDeflatedSolidMassKilograms = deflationDiagnostics.deflatedSolidMassKilograms;
+        checkSubstage(stageFluxes, StratifiedInternalPhaseTransfers{});
+    }
+
+    for (const auto& impactorSpecification : parameters.impactorExcavations) {
+        CoupledDaytimeBoundaryFluxes stageFluxes{};
+        ImpactorExcavationDiagnostics impactorDiagnostics{};
+        applyImpactorSpanExcavation(candidateVolume, catalog, candidateFlowPointer, impactorSpecification,
+                                    parameters.workQueue, stageFluxes, impactorDiagnostics);
+        report.impactorExcavatedSolidMassKilograms += impactorDiagnostics.excavatedSolidMassKilograms;
+        report.impactorDepositedRimSolidMassKilograms += impactorDiagnostics.depositedRimSolidMassKilograms;
+        checkSubstage(stageFluxes, StratifiedInternalPhaseTransfers{});
+    }
+
+    if (parameters.advanceCoupledSurfaceFlow && candidateFlowPointer != nullptr) {
+        CoupledDaytimeBoundaryFluxes stageFluxes{};
+        StratifiedInternalPhaseTransfers stageTransfers{};
+        const bool flowSucceeded = detail::advanceCoupledSurfaceFlowHydrodynamics(
+            *candidateFlowPointer, parameters.stepDeltaSeconds, parameters.surfaceFlowSubstepCount,
+            parameters.workQueue, stageFluxes, stageTransfers, report.surfaceFlowLedger);
+        allSubstagesConserved = allSubstagesConserved && flowSucceeded;
+        checkSubstage(stageFluxes, stageTransfers);
+    }
+
+    report.inventoryAfter = stageInventoryBefore;
+    report.maximumSubstepRelativeMassError = maximumSubstepRelativeError;
+
+    double fullIntervalRelativeError = 0.0;
+    double fullIntervalResidualKilograms = 0.0;
+    const bool fullIntervalConserved = verifyCoupledDaytimeMassConservation(
+        report.inventoryBefore, report.inventoryAfter, report.stepBoundaryFluxes, report.stepInternalPhaseTransfers,
+        parameters.conservationRelativeTolerance, fullIntervalRelativeError, fullIntervalResidualKilograms);
+    report.maximumRelativeMassError = fullIntervalRelativeError;
+    report.absoluteTotalMassResidualKilograms = fullIntervalResidualKilograms;
+
+    if (!allSubstagesConserved || !fullIntervalConserved) {
+        report.stepAccepted = false;
+        report.inventoryAfter = report.inventoryBefore;
+        return report;
+    }
+
+    report.dirtyRegionMask =
+        buildStratifiedDirtyRegionMask(volume, candidateVolume, parameters.dirtyVolumetricBrickEdgeMeters,
+                                       parameters.dirtyCollisionTileEdgeMeters, parameters.workQueue);
+    volume = std::move(candidateVolume);
+    if (hasValidFlow) {
+        *surfaceFlowTarget->state = std::move(candidateFlowState);
+        if (surfaceFlowTarget->cellDissolvedSoluteMassKilogramsPerSquareMeter != nullptr) {
+            *surfaceFlowTarget->cellDissolvedSoluteMassKilogramsPerSquareMeter = std::move(candidateFlowSolutes);
+        }
+        if (surfaceFlowTarget->localPatch != nullptr) {
+            synchronizeSurfaceFlowBedElevations(volume, surfaceFlowTarget);
+        }
+    }
+    report.stepAccepted = true;
+    return report;
+}
+
+} // namespace derivean::engine::stratifiedDaytimeCoupling
