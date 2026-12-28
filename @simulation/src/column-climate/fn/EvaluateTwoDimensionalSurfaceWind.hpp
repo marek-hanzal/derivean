@@ -23,6 +23,13 @@ void evaluateThreeCellBaseWindFactors(double sineLatitude, double& eastFactorOut
 //   4. Optional closed-form divergence-free atmospheric streamfunction psi_atm and exact triangle-averaged edge volume
 //      fluxes Q_atm (sum s_{i,e} Q_atm[e] == 0 to machine precision).
 // Bitwise 1T == NT deterministic; strictly zero in vacuum.
+// Allocation-reusing overload populating fieldOut in place while retaining existing vector capacities.
+void evaluateTwoDimensionalSurfaceWindInto(
+    const planetColumns::PlanetColumns& columns, TwoDimensionalSurfaceWindField& fieldOut,
+    double elapsedSeconds = static_cast<double>(chronology::planetGenerationEnd.epochSeconds),
+    core::WorkQueue* workQueue = nullptr, bool computeAtmosphericStreamfunction = true,
+    double planetaryRotationRateRadiansPerSecond = referenceEarthRotationRateRadiansPerSecond);
+
 [[nodiscard]] TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(
     const planetColumns::PlanetColumns& columns,
     double elapsedSeconds = static_cast<double>(chronology::planetGenerationEnd.epochSeconds),

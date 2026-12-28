@@ -12,6 +12,7 @@
 #include "column-tectonics/schema/StaticPlateEdgeRheology.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
@@ -106,6 +107,42 @@ inline constexpr double activeCollisionVelocityScaleMetersPerSecond = 0.005 / ch
     return (staticEdge.fourMeanSolidLithosphere * edgeState.effectiveViscosityPascalSeconds +
             stabilizationViscosityMeters) *
            staticEdge.geometryFactor;
+}
+
+// Module-shared thread_local PlateVelocityWorkspace reused by SolvePlateVelocity and EvaluateSecularPlateKinematics
+// to eliminate duplicate ~20-25 MB workspace residency without altering Picard or AMG topology state.
+[[nodiscard]] PlateVelocityWorkspace& acquireThreadLocalPlateVelocityWorkspace() noexcept;
+
+inline void snapshotPreconditionerReferenceViscosity(std::size_t edgeCount, std::size_t edgeChunkSize,
+                                                     bool recordTopologyReference, bool recordPreconditionerReference,
+                                                     PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue) {
+    if (!recordTopologyReference && !recordPreconditionerReference) {
+        return;
+    }
+    auto* edgeStates = workspace.picardEdgeState.data();
+    planetColumns::dispatchDeterministicChunks(
+        edgeCount, edgeChunkSize, workQueue, [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
+            for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+                const double logViscosity = edgeStates[edgeIndex].logEffectiveViscosity;
+                if (recordTopologyReference) {
+                    edgeStates[edgeIndex].logViscosityAtLastTopologyBuild = logViscosity;
+                }
+                if (recordPreconditionerReference) {
+                    edgeStates[edgeIndex].logViscosityAtLastPreconditionerBuild = logViscosity;
+                }
+            }
+        });
+}
+
+inline void resetPicardStepHistory(std::size_t edgeCount, std::size_t edgeChunkSize, PlateVelocityWorkspace& workspace,
+                                   core::WorkQueue* workQueue) {
+    auto* edgeStates = workspace.picardEdgeState.data();
+    planetColumns::dispatchDeterministicChunks(
+        edgeCount, edgeChunkSize, workQueue, [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
+            for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+                edgeStates[edgeIndex].previousStepLog = 0.0;
+            }
+        });
 }
 
 struct PlateRheologyEnvironment {

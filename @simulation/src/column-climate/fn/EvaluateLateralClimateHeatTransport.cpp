@@ -2,6 +2,7 @@
 
 #include "column-climate/constant/ColumnClimateConstants.hpp"
 #include "column-climate/fn/BuildSparseVoronoiMultigrid.hpp"
+#include "column-climate/fn/ClearClimateFields.hpp"
 #include "column-climate/fn/EvaluateEnvironmentalLapseRate.hpp"
 #include "column-climate/fn/LateralClimateColumnSetup.hpp"
 #include "column-climate/fn/LateralClimateEdgeWeights.hpp"
@@ -24,13 +25,15 @@
 
 namespace derivean::simulation::columnClimate {
 
-LateralClimateThermalForcing evaluateLateralClimateHeatTransport(
-    const planetColumns::PlanetColumns& columns, const TwoDimensionalSurfaceWindField& surfaceWindField,
-    const PlanetaryOceanCirculationField& oceanCirculationField, const LateralClimateHeatTransportInputs& inputs,
-    core::WorkQueue* workQueue, LateralClimateHeatTransportWorkspace* workspace) {
-    LateralClimateThermalForcing forcing{};
+void evaluateLateralClimateHeatTransportInto(const planetColumns::PlanetColumns& columns,
+                                             const TwoDimensionalSurfaceWindField& surfaceWindField,
+                                             const PlanetaryOceanCirculationField& oceanCirculationField,
+                                             const LateralClimateHeatTransportInputs& inputs,
+                                             LateralClimateThermalForcing& forcing, core::WorkQueue* workQueue,
+                                             LateralClimateHeatTransportWorkspace* workspace) {
+    clearLateralClimateThermalForcing(forcing);
     if (!columns.grid || columns.columnCount() == 0U) {
-        return forcing;
+        return;
     }
 
     const auto& grid = *columns.grid;
@@ -48,37 +51,14 @@ LateralClimateThermalForcing evaluateLateralClimateHeatTransport(
     const bool hasAtmosphereTransport = inputs.atmosphereActive && (columns.atmosphere.surfacePressurePascals > 0.0);
     const bool hasOceanTransport = oceanCirculationField.hasActiveOceanCirculation;
     if (!hasAtmosphereTransport && !hasOceanTransport) {
-        return forcing;
+        return;
     }
 
     core::WorkQueue* activeWorkQueue =
         (cellCount >= detail::sparseVoronoiParallelDispatchMinimumCells) ? workQueue : nullptr;
     thread_local LateralClimateSurfaceScan scratchSurfaceScan{};
-    const LateralClimateSurfaceScan* surfaceScanPointer = nullptr;
-    if (inputs.precomputedSurfaceScan != nullptr &&
-        inputs.precomputedSurfaceScan->waterDepthMeters.size() == cellCount &&
-        inputs.precomputedSurfaceScan->surfaceBoundaryHeightMeters.size() == cellCount) {
-        surfaceScanPointer = inputs.precomputedSurfaceScan;
-    }
-    if (inputs.precomputedTerrestrialSnowCoverFraction.size() == cellCount) {
-        forcing.terrestrialSnowCoverFraction.assign(inputs.precomputedTerrestrialSnowCoverFraction.begin(),
-                                                    inputs.precomputedTerrestrialSnowCoverFraction.end());
-    } else {
-        static_cast<void>(evaluateTerrestrialSnowCoverAndMeanBareAlbedo(
-            columns, inputs.latitudeInsolationFactors, inputs.atmosphereActive,
-            inputs.totalSpatialSurfaceWaterMassKilograms, forcing.terrestrialSnowCoverFraction, workQueue,
-            surfaceScanPointer == nullptr ? &scratchSurfaceScan : nullptr, inputs.meanSurfaceTemperatureKelvin));
-        if (surfaceScanPointer == nullptr) {
-            surfaceScanPointer = &scratchSurfaceScan;
-        }
-    }
-    if (surfaceScanPointer == nullptr) {
-        detail::scanLateralClimateSurfaceStateInto(
-            columns, inputs.atmosphereActive, inputs.meanSurfaceTemperatureKelvin,
-            inputs.totalSpatialSurfaceWaterMassKilograms, scratchSurfaceScan, activeWorkQueue);
-        surfaceScanPointer = &scratchSurfaceScan;
-    }
-    const LateralClimateSurfaceScan& surfaceScan = *surfaceScanPointer;
+    const LateralClimateSurfaceScan& surfaceScan = detail::resolveLateralClimateSurfaceScanAndSnow(
+        columns, inputs, forcing, scratchSurfaceScan, workQueue, activeWorkQueue);
 
     const double specificHeatAir = computeAtmosphericMixtureSpecificHeatJoulesPerKilogramKelvin(columns.atmosphere);
     thread_local detail::LateralClimateColumnParameters threadLocalColumnParameters{};
@@ -102,12 +82,7 @@ LateralClimateThermalForcing evaluateLateralClimateHeatTransport(
 
     thread_local LateralClimateHeatTransportWorkspace threadLocalWorkspace{};
     LateralClimateHeatTransportWorkspace& activeWorkspace = workspace != nullptr ? *workspace : threadLocalWorkspace;
-    activeWorkspace.newtonSystem.rightHandSide.assign(cellCount, 0.0);
-    activeWorkspace.newtonStepKelvin.assign(cellCount, 0.0);
-    activeWorkspace.atmosphericEdgeFluxWatts.assign(edgeCount, 0.0);
-    activeWorkspace.oceanEdgeFluxWatts.assign(edgeCount, 0.0);
-    activeWorkspace.upwellingHeatFlux.assign(cellCount, 0.0);
-    activeWorkspace.upwellingDamping.assign(cellCount, 0.0);
+    detail::prepareLateralClimateWorkspaceForSolve(activeWorkspace, cellCount, edgeCount);
     auto& newtonSystem = activeWorkspace.newtonSystem;
     auto& baseTransportDiagonal = activeWorkspace.baseTransportDiagonal;
     auto& solverWorkspace = activeWorkspace.solverWorkspace;
@@ -212,7 +187,7 @@ LateralClimateThermalForcing evaluateLateralClimateHeatTransport(
                                            linearTolerance, sparseVoronoiSolverDefaultMaximumIterations,
                                            hasMultigridHierarchy ? &activeWorkspace.multigridHierarchy : nullptr);
         if (!solveResult.converged) {
-            return forcing;
+            return;
         }
 
         const double maximumStep = detail::applyDampedClimateNewtonStep(
@@ -239,6 +214,15 @@ LateralClimateThermalForcing evaluateLateralClimateHeatTransport(
                                              upwellingHeatFlux,
                                              columnParameters.cloudShortwaveFluxAnomalyWattsPerSquareMeter,
                                              cellChunkSize, cellChunkCount, forcing, activeWorkQueue);
+}
+
+LateralClimateThermalForcing evaluateLateralClimateHeatTransport(
+    const planetColumns::PlanetColumns& columns, const TwoDimensionalSurfaceWindField& surfaceWindField,
+    const PlanetaryOceanCirculationField& oceanCirculationField, const LateralClimateHeatTransportInputs& inputs,
+    core::WorkQueue* workQueue, LateralClimateHeatTransportWorkspace* workspace) {
+    LateralClimateThermalForcing forcing{};
+    evaluateLateralClimateHeatTransportInto(columns, surfaceWindField, oceanCirculationField, inputs, forcing,
+                                            workQueue, workspace);
     return forcing;
 }
 

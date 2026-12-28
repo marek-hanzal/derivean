@@ -1,15 +1,40 @@
 #pragma once
 
+#include "column-stratigraphy/fn/ColumnStratigraphySummary.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
+#include <cstdint>
 
 namespace derivean::core {
 class WorkQueue;
 }
 
 namespace derivean::simulation::planetColumns {
+
+// Builds non-owning SoA output pointers once per pass for chunk/block-tiled stratigraphy derived refreshes.
+[[nodiscard]] columnStratigraphy::ColumnStratigraphyDerivedOutputBuffers buildStratigraphyDerivedOutputBuffers(
+    PlanetColumns& columns) noexcept;
+
+// Refreshes every column with a set bit in mutatedMask over [blockBegin, blockBegin + 64) by coalescing contiguous
+// runs into L1-tiled evaluateAndWriteColumnStratigraphyDerivedRange calls (0-ULP bit-identical to per-column calls).
+inline void refreshMutatedColumnStratigraphyMaskInBlock(
+    columnStratigraphy::ColumnStratigraphyState& stratigraphy, std::size_t blockBegin, std::uint64_t mutatedMask,
+    const columnStratigraphy::ColumnStratigraphyDerivedOutputBuffers& outputs) noexcept {
+    while (mutatedMask != 0ULL) {
+        const unsigned int runBeginOffset = static_cast<unsigned int>(std::countr_zero(mutatedMask));
+        const unsigned int runLength = static_cast<unsigned int>(std::countr_one(mutatedMask >> runBeginOffset));
+        columnStratigraphy::evaluateAndWriteColumnStratigraphyDerivedRange(
+            stratigraphy, blockBegin + runBeginOffset, blockBegin + runBeginOffset + runLength, outputs);
+        const unsigned int runEndOffset = runBeginOffset + runLength;
+        if (runEndOffset >= 64U) {
+            break;
+        }
+        mutatedMask &= (~0ULL) << runEndOffset;
+    }
+}
 
 // Authoritative single refresh point synchronizing one column's hot derived 2D aggregate arrays, exposed-surface mask,
 // Airy elevation, layered hydrostatic GPE moment, and serial thermal resistance directly from columns.stratigraphy.

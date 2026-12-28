@@ -20,16 +20,21 @@ struct CoarseBlockEntry {
 
 bool coarsenRigidPlateLevel(RigidPlateMultigridLevel& fineLevel, std::uint32_t coarseAggregateCount,
                             RigidPlateMultigridLevel& coarseLevelOut) {
-    coarseLevelOut = RigidPlateMultigridLevel{};
     coarseLevelOut.aggregateCount = coarseAggregateCount;
     coarseLevelOut.diagonalBlocks.assign(coarseAggregateCount, SymmetricBlock3x3Double{});
     coarseLevelOut.inverseDiagonalBlocks.resize(coarseAggregateCount);
-    coarseLevelOut.rowOffsets.resize(static_cast<std::size_t>(coarseAggregateCount) + 1U, 0U);
+    coarseLevelOut.rowOffsets.assign(static_cast<std::size_t>(coarseAggregateCount) + 1U, 0U);
+    coarseLevelOut.neighborAggregates.clear();
+    coarseLevelOut.offDiagonalBlocks.clear();
+    coarseLevelOut.parentAggregateByChild.clear();
+    coarseLevelOut.childOffsetsByParent.clear();
+    coarseLevelOut.childIndicesByParent.clear();
+    coarseLevelOut.fineOffDiagonalToCoarseSlot.clear();
     coarseLevelOut.neighborAggregates.reserve(static_cast<std::size_t>(coarseAggregateCount) * 8U);
     coarseLevelOut.offDiagonalBlocks.reserve(static_cast<std::size_t>(coarseAggregateCount) * 8U);
     fineLevel.fineOffDiagonalToCoarseSlot.assign(fineLevel.offDiagonalBlocks.size(), rigidPlateCoarseSentinelSlot);
 
-    std::vector<CoarseBlockEntry> localRow;
+    thread_local std::vector<CoarseBlockEntry> localRow;
     localRow.reserve(32U);
     for (std::uint32_t coarseNode = 0U; coarseNode < coarseAggregateCount; ++coarseNode) {
         SymmetricBlock3x3Double diagonal{};

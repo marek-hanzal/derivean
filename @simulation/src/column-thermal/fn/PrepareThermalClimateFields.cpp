@@ -1,5 +1,6 @@
 #include "column-thermal/fn/ColumnThermalEvolutionSteps.hpp"
 
+#include "column-climate/fn/ClearClimateFields.hpp"
 #include "column-climate/fn/EvaluateLateralClimateHeatTransport.hpp"
 #include "column-climate/fn/EvaluatePlanetaryOceanCirculation.hpp"
 #include "column-climate/fn/EvaluateTwoDimensionalSurfaceWind.hpp"
@@ -67,8 +68,8 @@ void populateThermalClimateCirculationFields(const planetColumns::PlanetColumns&
     if (canReuseWind) {
         context.surfaceWindField = stepClimateCache->surfaceWindField;
     } else {
-        context.surfaceWindField =
-            columnClimate::evaluateTwoDimensionalSurfaceWind(columns, evaluationSeconds, workQueue, true);
+        columnClimate::evaluateTwoDimensionalSurfaceWindInto(columns, context.surfaceWindField, evaluationSeconds,
+                                                             workQueue, true);
         if (stepClimateCache != nullptr) {
             columnClimate::recordCachedSurfaceWind(*stepClimateCache, columns, context.surfaceWindField, oceanSignature,
                                                    context.currentMeanSurfaceTemperatureKelvin, currentSurfacePressure);
@@ -81,8 +82,8 @@ void populateThermalClimateCirculationFields(const planetColumns::PlanetColumns&
                                                                           currentSurfacePressure)) {
             context.oceanCirculationField = stepClimateCache->oceanCirculationField;
         } else {
-            context.oceanCirculationField =
-                columnClimate::evaluatePlanetaryOceanCirculation(columns, context.surfaceWindField, workQueue);
+            columnClimate::evaluatePlanetaryOceanCirculationInto(columns, context.surfaceWindField,
+                                                                 context.oceanCirculationField, workQueue);
             if (stepClimateCache != nullptr) {
                 columnClimate::recordCachedOceanCirculation(*stepClimateCache, context.oceanCirculationField,
                                                             oceanSignature, context.currentMeanSurfaceTemperatureKelvin,
@@ -90,7 +91,7 @@ void populateThermalClimateCirculationFields(const planetColumns::PlanetColumns&
             }
         }
     } else {
-        context.oceanCirculationField = {};
+        columnClimate::clearPlanetaryOceanCirculationField(context.oceanCirculationField);
         if (stepClimateCache != nullptr) {
             stepClimateCache->oceanSignature = oceanSignature;
             stepClimateCache->oceanWindGeneration = 0U;
@@ -208,9 +209,9 @@ const columnClimate::LateralClimateThermalForcing* refreshCachedLateralClimateFo
             .thermalSubstepDurationSeconds = substepDurationSeconds,
             .atmosphereActive = context.atmosphereActive,
         };
-        context.cachedLateralForcing = columnClimate::evaluateLateralClimateHeatTransport(
-            columns, context.surfaceWindField, context.oceanCirculationField, heatInputs, workQueue,
-            &context.lateralClimateWorkspace);
+        columnClimate::evaluateLateralClimateHeatTransportInto(
+            columns, context.surfaceWindField, context.oceanCirculationField, heatInputs, context.cachedLateralForcing,
+            workQueue, &context.lateralClimateWorkspace);
         context.hasCachedLateralForcing = true;
         bool hasAnyCachedSnow = false;
         for (const double snowFraction : context.cachedLateralForcing.terrestrialSnowCoverFraction) {

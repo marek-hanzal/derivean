@@ -139,7 +139,7 @@ ColumnThermalTotals evolveSingleThermalColumnSubstep(
     // across partial-melt mobility regimes while collapsing smoothly to A += dt (solid) and A *= exp(-dt/tau) (molten).
     const double erosionRatePerSecond = crustMeltMobility / moltenLithosphereErosionTimescaleSeconds;
     const double erosionOpticalDepth = erosionRatePerSecond * substep.durationSeconds;
-    const double ageRetention = std::exp(-erosionOpticalDepth);
+    const double ageRetention = erosionOpticalDepth > 0.0 ? std::exp(-erosionOpticalDepth) : 1.0;
     const double ageIncrement =
         erosionOpticalDepth <= 1.0e-8
             ? ((1.0 - crustMeltMobility) * substep.durationSeconds * (1.0 - 0.5 * erosionOpticalDepth))

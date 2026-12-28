@@ -1,8 +1,12 @@
 #pragma once
 
+#include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
 #include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
+#include "column-stratigraphy/schema/HorizonPhysicalProperties.hpp"
 #include "column-stratigraphy/schema/HorizonThermalProfileSample.hpp"
+#include "column-stratigraphy/schema/StratigraphicHorizonUnit.hpp"
 
+#include <array>
 #include <cstddef>
 
 namespace derivean::simulation::columnStratigraphy {
@@ -20,6 +24,17 @@ struct SingleColumnDecarbonationOutput {
 };
 
 // Evaluates the 2-node-consistent serial thermal resistance geotherm and overburden pressure at every active horizon's
+// midpoint (Moho 0 -> exposed surface activeUnitCount - 1), also exporting the gathered units and initial physical
+// properties so diagenesis and decarbonation avoid re-gathering the 21 SoA horizon vectors.
+[[nodiscard]] HorizonThermalProfileSample evaluateColumnHorizonThermalProfileWithUnits(
+    const ColumnStratigraphyState& state, std::size_t columnIndex, double surfaceTemperatureKelvin,
+    double crustTemperatureKelvin, double surfaceLiquidFraction, double basalHeatFluxWattsPerSquareMeter,
+    double surfaceGravityMetersPerSecondSquared,
+    std::array<StratigraphicHorizonUnit, maximumStratigraphicUnitsPerColumn>& unitsOut,
+    std::array<HorizonPhysicalProperties, maximumStratigraphicUnitsPerColumn>& initialPropertiesOut,
+    double mantleTemperatureKelvin = 0.0, double lithosphereThicknessMeters = 0.0) noexcept;
+
+// Evaluates the 2-node-consistent serial thermal resistance geotherm and overburden pressure at every active horizon's
 // midpoint (Moho 0 -> exposed surface activeUnitCount - 1), accounting for porous thermal blanketing and local molten
 // crust contact.
 [[nodiscard]] HorizonThermalProfileSample evaluateColumnHorizonThermalProfile(
@@ -35,7 +50,7 @@ struct SingleColumnDecarbonationOutput {
     ColumnStratigraphyState& state, std::size_t columnIndex, double surfaceTemperatureKelvin,
     double crustTemperatureKelvin, double surfaceLiquidFraction, double basalHeatFluxWattsPerSquareMeter,
     double surfaceGravityMetersPerSecondSquared, double durationSeconds, double mantleTemperatureKelvin = 0.0,
-    double lithosphereThicknessMeters = 0.0) noexcept;
+    double lithosphereThicknessMeters = 0.0, double precomputedCompactionRelaxation = -1.0) noexcept;
 
 // Evolves local horizon-resolved thermal/burial decarbonation (Harker & Tuttle 1956; Kerrick & Connolly 2001) and
 // supercritical/metamorphic pore-fluid dehydration strictly from each horizon's local temperature, overburden pressure,

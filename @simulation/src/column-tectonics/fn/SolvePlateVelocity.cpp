@@ -1,4 +1,3 @@
-// Cohesive visco-plastic thin-viscous-sheet Picard plate velocity solver driver (268 lines).
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
 
 #include "column-fracture/fn/MatrixFreeMembraneSolver.hpp"
@@ -14,41 +13,11 @@
 #include <cstdint>
 
 namespace derivean::simulation::columnTectonics {
-namespace {
 
-void snapshotPreconditionerReferenceViscosity(std::size_t edgeCount, std::size_t edgeChunkSize,
-                                              bool recordTopologyReference, bool recordPreconditionerReference,
-                                              PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue) {
-    if (!recordTopologyReference && !recordPreconditionerReference) {
-        return;
-    }
-    auto* edgeStates = workspace.picardEdgeState.data();
-    planetColumns::dispatchDeterministicChunks(
-        edgeCount, edgeChunkSize, workQueue, [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
-            for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
-                const double logViscosity = edgeStates[edgeIndex].logEffectiveViscosity;
-                if (recordTopologyReference) {
-                    edgeStates[edgeIndex].logViscosityAtLastTopologyBuild = logViscosity;
-                }
-                if (recordPreconditionerReference) {
-                    edgeStates[edgeIndex].logViscosityAtLastPreconditionerBuild = logViscosity;
-                }
-            }
-        });
+PlateVelocityWorkspace& detail::acquireThreadLocalPlateVelocityWorkspace() noexcept {
+    thread_local PlateVelocityWorkspace workspace{};
+    return workspace;
 }
-
-void resetPicardStepHistory(std::size_t edgeCount, std::size_t edgeChunkSize, PlateVelocityWorkspace& workspace,
-                            core::WorkQueue* workQueue) {
-    auto* edgeStates = workspace.picardEdgeState.data();
-    planetColumns::dispatchDeterministicChunks(
-        edgeCount, edgeChunkSize, workQueue, [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
-            for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
-                edgeStates[edgeIndex].previousStepLog = 0.0;
-            }
-        });
-}
-
-} // namespace
 
 void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& columns,
                                             std::span<const core::Vector3Double> slabPullForcesNewtons,
@@ -70,7 +39,7 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
     // identical deterministic chunk boundaries and exact 1T == NT bitwise parity.
     core::WorkQueue* const linearSolverWorkQueue = (cellCount >= 4096U) ? workQueue : nullptr;
 
-    thread_local PlateVelocityWorkspace workspace{};
+    PlateVelocityWorkspace& workspace = detail::acquireThreadLocalPlateVelocityWorkspace();
     const PlateDrivingForcePreparation drivingForcePreparation = detail::preparePlateDrivingForcesAndWarmStart(
         columns, adaptiveCellChunkSize, cellChunkCount, workspace, workQueue, elapsedSeconds);
     detail::evaluateStaticPlateEdgeRheology(columns, drivingForcePreparation.dryYieldStiffeningMultiplier,
@@ -168,8 +137,8 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
             ++picardIterationsSinceTopologyBuild;
         }
 
-        snapshotPreconditionerReferenceViscosity(edgeCount, adaptiveEdgeChunkSize, shouldRebuildTopology,
-                                                 shouldRefreshPreconditioner, workspace, linearSolverWorkQueue);
+        detail::snapshotPreconditionerReferenceViscosity(edgeCount, adaptiveEdgeChunkSize, shouldRebuildTopology,
+                                                         shouldRefreshPreconditioner, workspace, linearSolverWorkQueue);
         const auto report = columnFracture::solveMatrixFreeMembraneEquilibrium(
             grid, workspace.cellTotalDragStiffness, workspace.edgeViscousStiffness, workspace.membraneWorkspace,
             effectiveMaximumIterations, solveTolerance, linearSolverWorkQueue, workspace.edgeEffectiveYieldFraction,
@@ -223,7 +192,7 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
             slabPullConverged = (!slabUpdate.significantDragChange && slabUpdate.relativeSlabForceChange <= 1.5e-2);
             if (picardIteration <= 2U &&
                 (slabUpdate.significantDragChange || slabUpdate.relativeSlabForceChange > 0.15)) {
-                resetPicardStepHistory(edgeCount, adaptiveEdgeChunkSize, workspace, linearSolverWorkQueue);
+                detail::resetPicardStepHistory(edgeCount, adaptiveEdgeChunkSize, workspace, linearSolverWorkQueue);
                 consecutiveConvergedVelocityPasses = 0U;
                 continue;
             }

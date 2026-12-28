@@ -2,6 +2,7 @@
 
 #include "column-hydrosphere/fn/BuildDepressionMergeTree.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicBoilingMask.hpp"
+#include "column-hydrosphere/fn/HydrosphereRoutingWorkspace.hpp"
 #include "column-hydrosphere/fn/RouteBasinFillSpillMerge.hpp"
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -41,7 +42,8 @@ std::expected<void, std::string> relevelHydrostaticSurfaceBasins(planetColumns::
 
     // 1. Build routing bedrock elevations (unloading local Airy water depression when coupled Airy isostasy is active
     //    and adding Archimedes flotation height on grounded continental ice sheets).
-    thread_local std::vector<double> routingBedrockElevations;
+    auto& routingWorkspace = detail::acquireThreadLocalHydrosphereRoutingWorkspace();
+    auto& routingBedrockElevations = routingWorkspace.unloadedBedrockElevations;
     buildBasinRoutingBedrockElevations(columns, routingBedrockElevations, applyCoupledWaterLoadIsostasy, workQueue);
 
     if (cancellation.stop_requested()) {
@@ -58,8 +60,8 @@ std::expected<void, std::string> relevelHydrostaticSurfaceBasins(planetColumns::
     const double boilingThresholdKelvin =
         atmosphereActive ? detail::computeEffectiveLocalBoilingThresholdKelvin(columns, meanSurfaceTemperature) : 0.0;
 
-    thread_local std::vector<std::uint8_t> subBoilingMask;
-    thread_local std::vector<double> routedColumnWaterMass;
+    auto& subBoilingMask = routingWorkspace.subBoilingMask;
+    auto& routedColumnWaterMass = routingWorkspace.routedColumnWaterMass;
     subBoilingMask.assign(cellCount, 0U);
     routedColumnWaterMass.assign(cellCount, 0.0);
     world::CompensatedSum eligibleAreaSum{};
@@ -100,7 +102,7 @@ std::expected<void, std::string> relevelHydrostaticSurfaceBasins(planetColumns::
 
     // 3. Re-level basins via exact Fill-Spill-Merge (which also conserves grounded continental ice across marine
     //    transgressions and melts stranded sea ice strictly locally with exact fusion latent heat closure).
-    thread_local DepressionMergeTree mergeTree{};
+    auto& mergeTree = routingWorkspace.mergeTree;
     buildDepressionMergeTreeInto(grid, routingBedrockElevations, subBoilingMask, mergeTree);
     if (cancellation.stop_requested()) {
         return std::unexpected("Hydrostatic basin re-leveling cancelled");

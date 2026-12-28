@@ -1,72 +1,47 @@
-// Cohesive top-level coupled substep orchestrator (272 lines): owns exact Stage 1-8 operator splitting, Strang-split
-// flexure relaxation, quasi-static asthenospheric bedrock preservation, per-substep and full-interval balance closure.
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 
 #include "column-atmosphere/schema/VolcanicAtmosphereForcing.hpp"
-#include "column-climate/schema/StepClimateTransferCache.hpp"
+#include "column-climate/fn/ClearClimateFields.hpp"
 #include "column-flexure/constant/ColumnFlexureConstants.hpp"
 #include "column-flexure/fn/EvolveColumnFlexure.hpp"
-#include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
-#include "column-tectonics/schema/ColumnSurfaceResurfacingOutput.hpp"
-#include "history/service/CausalHistoryLedger.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
+#include "planet-evolution/fn/AdvancePlanetColumnsHelpers.hpp"
 #include "planet-evolution/fn/AdvanceSubstepSurfaceEvolution.hpp"
 #include "planet-evolution/fn/AdvanceSubstepThermalAndBolides.hpp"
 #include "planet-evolution/fn/EvaluatePlanetCoolingRegime.hpp"
 #include "planet-evolution/fn/QuasiStaticBedrockElevation.hpp"
 #include "planet-evolution/fn/ReconcileStepImpactCraters.hpp"
 #include "planet-evolution/fn/RecordPlanetStepSummaries.hpp"
+#include "planet-evolution/schema/PlanetStepScratchWorkspace.hpp"
 
 #include <cmath>
 #include <cstdint>
-#include <limits>
-#include <span>
 #include <utility>
-#include <vector>
 
 namespace derivean::simulation::planetEvolution {
 
 std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetColumns::PlanetColumns& committedColumns,
                                                                   const time::PhysicalInterval& interval,
                                                                   const PlanetStepInputs& inputs) {
-    if (interval.durationSeconds <= time::ExactSeconds{0}) {
-        return std::unexpected("Planet step requires a positive physical duration");
+    auto validatedCommitted = detail::validateCommittedPlanetStepStart(committedColumns, interval, inputs);
+    if (!validatedCommitted) {
+        return std::unexpected(std::move(validatedCommitted.error()));
     }
-    if (committedColumns.revision == std::numeric_limits<std::uint64_t>::max()) {
-        return std::unexpected("Planet revision exhausted");
-    }
-    if (inputs.historyLedger && !inputs.historyLedger->hasActiveCandidate()) {
-        return std::unexpected("Planet step requires an open history candidate");
-    }
-    if (inputs.cancellation.stop_requested()) {
-        return std::unexpected("Planet calculation cancelled");
-    }
-
-    planetColumns::PlanetColumnBalance committedBalance{};
-    if (inputs.precomputedCommittedBalance != nullptr) {
-        if (auto valid = planetColumns::validatePlanetColumnsState(committedColumns, inputs.workQueue); !valid) {
-            return std::unexpected(std::move(valid.error()));
-        }
-        committedBalance = *inputs.precomputedCommittedBalance;
-    } else {
-        auto validatedCommitted =
-            planetColumns::validateAndComputePlanetColumnBalance(committedColumns, inputs.workQueue);
-        if (!validatedCommitted) {
-            return std::unexpected(std::move(validatedCommitted.error()));
-        }
-        committedBalance = *validatedCommitted;
-    }
+    const planetColumns::PlanetColumnBalance committedBalance = *validatedCommitted;
     planetColumns::PlanetColumnBalance substepStartBalance = committedBalance;
 
     PlanetStepResult result{};
     result.columns = committedColumns;
 
-    columnTectonics::ColumnSurfaceResurfacingOutput surfaceResurfacing{};
-    columnImpacts::NewlyCreatedMacroCraters newlyCreatedMacroCraters{};
+    thread_local detail::PlanetStepScratchWorkspace scratch{};
+    scratch.surfaceResurfacing.cellStepResurfacingFraction.clear();
+    scratch.surfaceResurfacing.cellStepEruptiveBurialMeters.clear();
+    scratch.newlyCreatedMacroCraters.firstNewMacroCraterIndex = 0U;
+    scratch.newlyCreatedMacroCraters.arrivalTimesSeconds.clear();
     time::ExactSeconds substepCursor = interval.beginSeconds;
     const time::ExactSeconds intervalEnd = interval.beginSeconds + interval.durationSeconds;
     std::uint32_t executedSubstepCount = 0U;
@@ -82,26 +57,27 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         substepCursor = substepEnd;
         ++executedSubstepCount;
 
-        newlyCreatedMacroCraters.firstNewMacroCraterIndex = result.columns.impactCraters.macroCraters.size();
-        newlyCreatedMacroCraters.arrivalTimesSeconds.clear();
+        scratch.newlyCreatedMacroCraters.firstNewMacroCraterIndex = result.columns.impactCraters.macroCraters.size();
+        scratch.newlyCreatedMacroCraters.arrivalTimesSeconds.clear();
         const std::uint32_t previousImpactFracturedEdges = result.impacts.newlyFracturedEdgeCount;
         const double substepDurationSeconds = substepInterval.durationSeconds.toDouble();
         constexpr double asthenosphericRelaxationCaptureHorizonSeconds =
             100.0 * columnFlexure::asthenosphericFlexuralRelaxationTimescaleSeconds;
-        QuasiStaticBedrockSnapshot bedrockSnapshot{};
+        scratch.bedrockSnapshot.captured = false;
         if (substepDurationSeconds < asthenosphericRelaxationCaptureHorizonSeconds &&
             !detail::hasActiveFluidLidSolidification(result.columns)) {
-            bedrockSnapshot = detail::captureQuasiStaticBedrockSnapshot(result.columns, inputs.workQueue);
+            detail::captureQuasiStaticBedrockSnapshotInto(result.columns, inputs.workQueue, scratch.bedrockSnapshot);
         }
 
         // Pre-generate the substep's deterministic bolide stream ONCE and slice contiguous arrival spans by cursor.
         const auto substepBolides =
             columnImpacts::generateColumnBolideEventsInInterval(result.columns, substepInterval);
-        columnClimate::StepClimateTransferCache stepClimateCache{};
+        columnClimate::resetStepClimateTransferCache(scratch.stepClimateCache);
 
         auto deferredSecondThermalHalf = detail::advanceSubstepThermalAndBolides(
             result.columns, substepInterval, substepBolides, atmospherePathActiveAtStart, substepStartBalance, inputs,
-            result.impacts, result.atmosphere, newlyCreatedMacroCraters.arrivalTimesSeconds, &stepClimateCache);
+            result.impacts, result.atmosphere, scratch.newlyCreatedMacroCraters.arrivalTimesSeconds,
+            &scratch.stepClimateCache);
         if (!deferredSecondThermalHalf) {
             return std::unexpected(std::move(deferredSecondThermalHalf.error()));
         }
@@ -109,7 +85,7 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         const std::uint32_t substepImpactFracturedEdges =
             result.impacts.newlyFracturedEdgeCount - previousImpactFracturedEdges;
         const bool canRelaxFromPriorBedrock =
-            bedrockSnapshot.captured && !detail::hasActiveFluidLidSolidification(result.columns);
+            scratch.bedrockSnapshot.captured && !detail::hasActiveFluidLidSolidification(result.columns);
         const double asthenosphericRetentionDecay =
             canRelaxFromPriorBedrock
                 ? std::exp(-substepDurationSeconds / columnFlexure::asthenosphericFlexuralRelaxationTimescaleSeconds)
@@ -117,7 +93,7 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         const double activeBedrockRetentionFactor =
             asthenosphericRetentionDecay > 1.0e-12 ? asthenosphericRetentionDecay : 0.0;
         const QuasiStaticBedrockSnapshot* activeQuasiStaticBedrock =
-            activeBedrockRetentionFactor > 0.0 ? &bedrockSnapshot : nullptr;
+            activeBedrockRetentionFactor > 0.0 ? &scratch.bedrockSnapshot : nullptr;
 
         // Engine 2 (Slice 3A): Decoupled 2D spherical upper-mantle poloidal convection, basal traction, and
         // conservative horizontal mantle heat transport.
@@ -130,18 +106,18 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
 
         // Refresh derived isostatic thicknesses and elevation before unified visco-plastic plate evolution, saving
         // prior flexure across Deep-Time tectonics so pre-surface submarine flexure sees exact unflexed water depths.
-        std::vector<double> priorStepFlexuralDeflectionMeters;
         if (activeQuasiStaticBedrock != nullptr) {
             detail::refreshQuasiStaticBedrockElevation(result.columns, *activeQuasiStaticBedrock,
                                                        activeBedrockRetentionFactor, inputs.workQueue);
         } else {
-            priorStepFlexuralDeflectionMeters = result.columns.flexuralDeflectionMeters;
+            scratch.priorStepFlexuralDeflectionMeters.assign(result.columns.flexuralDeflectionMeters.begin(),
+                                                             result.columns.flexuralDeflectionMeters.end());
             planetColumns::refreshColumnIsostasyPreservingFlexure(result.columns, inputs.workQueue);
         }
 
         // Engine 3: Unified visco-plastic plate tectonics, damage evolution, crustal transport, and differentiation.
         auto tectonics = columnTectonics::evolveColumnTectonics(result.columns, substepInterval, inputs.cancellation,
-                                                                inputs.workQueue, &surfaceResurfacing,
+                                                                inputs.workQueue, &scratch.surfaceResurfacing,
                                                                 activeQuasiStaticBedrock == nullptr);
         if (!tectonics) {
             return std::unexpected("Column tectonics: " + tectonics.error());
@@ -154,7 +130,8 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
             detail::refreshQuasiStaticBedrockElevation(result.columns, *activeQuasiStaticBedrock,
                                                        activeBedrockRetentionFactor, inputs.workQueue);
         } else {
-            result.columns.flexuralDeflectionMeters = priorStepFlexuralDeflectionMeters;
+            result.columns.flexuralDeflectionMeters.assign(scratch.priorStepFlexuralDeflectionMeters.begin(),
+                                                           scratch.priorStepFlexuralDeflectionMeters.end());
             planetColumns::refreshColumnIsostasyPreservingFlexure(result.columns, inputs.workQueue);
             const time::PhysicalInterval preSurfaceFlexureInterval{
                 .beginSeconds = substepInterval.beginSeconds,
@@ -177,71 +154,48 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
             .locallyRecycledCarbonateCarbonDioxideKilograms = tectonics->locallyRecycledCarbonateCarbonDioxideKilograms,
             .locallyRecycledPoreFluidMassKilograms = tectonics->locallyRecycledPoreFluidMassKilograms,
         };
-        auto surfaceEvolution = detail::advanceSubstepSurfaceEvolution(
-            result.columns, substepInterval, volcanicForcing, inputs, result, &stepClimateCache,
-            activeQuasiStaticBedrock, activeBedrockRetentionFactor);
-        if (!surfaceEvolution) {
+        if (auto surfaceEvolution = detail::advanceSubstepSurfaceEvolutionInto(
+                result.columns, substepInterval, volcanicForcing, inputs, result, scratch.surfaceEvolutionOutput,
+                scratch.erosionClimateContext, &scratch.stepClimateCache, activeQuasiStaticBedrock,
+                activeBedrockRetentionFactor);
+            !surfaceEvolution) {
             return std::unexpected(std::move(surfaceEvolution.error()));
         }
 
         // Post-tectonics RK2 semi-Lagrangian impact catalog advection, dt-independent resurfacing survival, volcanic
         // burial, and causal macro-crater relaxation using fresh post-atmosphere screening & aeolian crater abrasion.
         const columnImpacts::ColumnImpactSurfaceResurfacing impactResurfacing{
-            .cellStepResurfacingFraction = surfaceResurfacing.cellStepResurfacingFraction,
-            .cellStepEruptiveBurialMeters = surfaceResurfacing.cellStepEruptiveBurialMeters,
-            .cellStepErodedRockDepthMeters = surfaceEvolution->erosionResurfacing.cellStepErodedRockDepthMeters,
-            .cellStepSedimentBurialMeters = surfaceEvolution->erosionResurfacing.cellStepSedimentBurialMeters,
-            .cellStepAeolianCraterExposure = surfaceEvolution->cellStepAeolianCraterExposure,
+            .cellStepResurfacingFraction = scratch.surfaceResurfacing.cellStepResurfacingFraction,
+            .cellStepEruptiveBurialMeters = scratch.surfaceResurfacing.cellStepEruptiveBurialMeters,
+            .cellStepErodedRockDepthMeters =
+                scratch.surfaceEvolutionOutput.erosionResurfacing.cellStepErodedRockDepthMeters,
+            .cellStepSedimentBurialMeters =
+                scratch.surfaceEvolutionOutput.erosionResurfacing.cellStepSedimentBurialMeters,
+            .cellStepAeolianCraterExposure = scratch.surfaceEvolutionOutput.cellStepAeolianCraterExposure,
             .aeolianCraterDiffusivitySquareMetersPerSecond =
-                surfaceEvolution->aeolianCraterDiffusivitySquareMetersPerSecond,
+                scratch.surfaceEvolutionOutput.aeolianCraterDiffusivitySquareMetersPerSecond,
         };
         if (auto catalogEvolved = columnImpacts::advectAndRelaxColumnImpactCatalog(
-                result.columns, substepInterval, impactResurfacing, &newlyCreatedMacroCraters, inputs.cancellation,
-                inputs.workQueue);
+                result.columns, substepInterval, impactResurfacing, &scratch.newlyCreatedMacroCraters,
+                inputs.cancellation, inputs.workQueue);
             !catalogEvolved) {
             return std::unexpected("Column impacts catalog: " + catalogEvolved.error());
         }
 
         if (auto postCatalogSynchronized = detail::completePostCatalogThermalAndParitySynchronization(
                 result.columns, substepInterval, *deferredSecondThermalHalf,
-                surfaceEvolution->surfaceTransportedCrustMassKilograms, inputs, result.atmosphere, &stepClimateCache);
+                scratch.surfaceEvolutionOutput.surfaceTransportedCrustMassKilograms, inputs, result.atmosphere,
+                &scratch.stepClimateCache);
             !postCatalogSynchronized) {
             return std::unexpected(std::move(postCatalogSynchronized.error()));
         }
 
-        const time::PhysicalInterval finalFlexureInterval =
-            activeQuasiStaticBedrock != nullptr
-                ? substepInterval
-                : time::PhysicalInterval{
-                      .beginSeconds = substepInterval.beginSeconds + firstFlexureHalfDuration,
-                      .durationSeconds = substepInterval.durationSeconds - firstFlexureHalfDuration,
-                  };
-        if (activeQuasiStaticBedrock != nullptr) {
-            detail::refreshQuasiStaticBedrockElevation(result.columns, *activeQuasiStaticBedrock,
-                                                       activeBedrockRetentionFactor, inputs.workQueue);
-        } else {
-            planetColumns::refreshColumnIsostasyPreservingFlexure(result.columns, inputs.workQueue);
+        if (auto finalFlexureAndHydrosphere = detail::completeSubstepFinalFlexureAndHydrosphere(
+                substepInterval, firstFlexureHalfDuration, substepDurationSeconds, activeQuasiStaticBedrock,
+                activeBedrockRetentionFactor, inputs, scratch, result);
+            !finalFlexureAndHydrosphere) {
+            return std::unexpected(std::move(finalFlexureAndHydrosphere.error()));
         }
-        const std::span<const double> priorFlexureForSolve =
-            activeQuasiStaticBedrock != nullptr ? std::span<const double>(bedrockSnapshot.flexuralDeflectionMeters)
-                                                : std::span<const double>{};
-        auto flexure = columnFlexure::evolveColumnFlexure(result.columns, finalFlexureInterval, inputs.cancellation,
-                                                          inputs.workQueue, priorFlexureForSolve);
-        if (!flexure) {
-            return std::unexpected("Column flexure: " + flexure.error());
-        }
-        detail::accumulateFlexureSummary(result.flexure, *flexure);
-
-        // Drain any incremental condensate from the second thermal half and re-level basins hydrostatically over the
-        // newly flexed trenches/forebulges with applyCoupledWaterLoadIsostasy = false (submarine flexure already
-        // incorporates true (rho_m - rho_w) * g water-infill coupling without local 1.435x Airy amplification).
-        auto postFlexureHydrosphere = columnHydrosphere::evolveColumnHydrosphere(
-            result.columns, substepInterval, inputs.cancellation, inputs.workQueue, false, nullptr,
-            &surfaceEvolution->substepOceanBasalHeatFlux, &stepClimateCache, 0.5 * substepDurationSeconds, false);
-        if (!postFlexureHydrosphere) {
-            return std::unexpected("Column hydrosphere (post-flexure): " + postFlexureHydrosphere.error());
-        }
-        detail::accumulateHydrosphereSummary(result.hydrosphere, *postFlexureHydrosphere);
 
         // Verify each physically distinct sub-interval individually before opposite errors across substeps can cancel.
         if (executedSubstepCount > 1U || substepCursor < intervalEnd) {

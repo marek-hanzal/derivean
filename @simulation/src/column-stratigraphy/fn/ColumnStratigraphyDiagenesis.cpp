@@ -6,6 +6,7 @@
 #include "column-stratigraphy/fn/HorizonPhysicalProperties.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 
@@ -50,19 +51,25 @@ SingleColumnDiagenesisOutput evolveSingleColumnStratigraphyDiagenesis(
     ColumnStratigraphyState& state, std::size_t columnIndex, double surfaceTemperatureKelvin,
     double crustTemperatureKelvin, double surfaceLiquidFraction, double basalHeatFluxWattsPerSquareMeter,
     double surfaceGravityMetersPerSecondSquared, double durationSeconds, double mantleTemperatureKelvin,
-    double lithosphereThicknessMeters) noexcept {
+    double lithosphereThicknessMeters, double precomputedCompactionRelaxation) noexcept {
     SingleColumnDiagenesisOutput output{};
     if (!(durationSeconds > 0.0)) {
         return output;
     }
-    const HorizonThermalProfileSample profile = evaluateColumnHorizonThermalProfile(
+    std::array<StratigraphicHorizonUnit, maximumStratigraphicUnitsPerColumn> gatheredUnits{};
+    std::array<HorizonPhysicalProperties, maximumStratigraphicUnitsPerColumn> initialProperties{};
+    const HorizonThermalProfileSample profile = evaluateColumnHorizonThermalProfileWithUnits(
         state, columnIndex, surfaceTemperatureKelvin, crustTemperatureKelvin, surfaceLiquidFraction,
-        basalHeatFluxWattsPerSquareMeter, surfaceGravityMetersPerSecondSquared, mantleTemperatureKelvin,
-        lithosphereThicknessMeters);
+        basalHeatFluxWattsPerSquareMeter, surfaceGravityMetersPerSecondSquared, gatheredUnits, initialProperties,
+        mantleTemperatureKelvin, lithosphereThicknessMeters);
     const std::uint32_t activeCount = profile.activeUnitCount;
     if (activeCount == 0U) {
         return output;
     }
+    const double compactionRelaxation =
+        precomputedCompactionRelaxation >= 0.0
+            ? precomputedCompactionRelaxation
+            : (1.0 - std::exp(-durationSeconds / compactionMechanicalRelaxationTimescaleSeconds));
 
     // Walk bottom-up (Moho 0 -> surface activeUnitCount - 1) so compaction-expelled pore fluid migrates upward through
     // overlying unsaturated pore space before emerging conservatively onto the planetary surface.
@@ -72,13 +79,13 @@ SingleColumnDiagenesisOutput evolveSingleColumnStratigraphyDiagenesis(
     double risingHaliteSoluteMass = 0.0;
 
     for (std::uint32_t unitIndex = 0U; unitIndex < activeCount; ++unitIndex) {
-        StratigraphicHorizonUnit unit = readStratigraphicHorizonUnit(state, columnIndex, unitIndex);
+        StratigraphicHorizonUnit& unit = gatheredUnits[unitIndex];
+        const HorizonPhysicalProperties& preProperties = initialProperties[unitIndex];
         const double horizonTemperature = std::max(profile.midpointTemperatureKelvin[unitIndex], 1.0);
         const double overburdenDepthMeters = profile.overburdenMassPerAreaKilogramsPerSquareMeter[unitIndex] /
                                              compactionReferenceOverburdenDensityKilogramsPerCubicMeter;
 
         // 1. Reactive cementation (Walderhaug 1996 Arrhenius + Steefel & Lasaga 1994 pore-fluid solute acceleration).
-        const HorizonPhysicalProperties preProperties = evaluateHorizonPhysicalProperties(unit, horizonTemperature);
         const double cementation = std::clamp(static_cast<double>(unit.cementationFraction), 0.0, 1.0);
         const double reactiveSoluteSum =
             std::clamp(static_cast<double>(unit.dissolvedCarbonateSoluteFraction) +
@@ -116,8 +123,6 @@ SingleColumnDiagenesisOutput evolveSingleColumnStratigraphyDiagenesis(
                        0.0, static_cast<double>(maximumStratigraphicPorosityFraction));
         double updatedPorosity = static_cast<double>(unit.porosityFraction);
         if (updatedPorosity > equilibriumPorosity) {
-            const double compactionRelaxation =
-                1.0 - std::exp(-durationSeconds / compactionMechanicalRelaxationTimescaleSeconds);
             updatedPorosity =
                 equilibriumPorosity + (updatedPorosity - equilibriumPorosity) * (1.0 - compactionRelaxation);
         }
@@ -143,8 +148,15 @@ SingleColumnDiagenesisOutput evolveSingleColumnStratigraphyDiagenesis(
         unit.cementationFraction = static_cast<float>(std::clamp(updatedCementation, 0.0, 1.0));
 
         // 4. Conservative upward pore-fluid migration and dewatering expulsion against compacted pore capacity.
-        const HorizonPhysicalProperties postProperties = evaluateHorizonPhysicalProperties(unit, horizonTemperature);
-        const double poreCapacity = postProperties.poreFluidCapacityPerAreaKilogramsPerSquareMeter;
+        // Solid grain volume is invariant across cementation, compaction, and clastic->crystalline recrystallization,
+        // so recomputing pore capacity directly from preProperties.solidGrainVolumePerAreaMeters is 0-ULP identical.
+        const double solidVolume = preProperties.solidGrainVolumePerAreaMeters;
+        const double postPorosity = std::clamp(static_cast<double>(unit.porosityFraction), 0.0,
+                                               static_cast<double>(maximumStratigraphicPorosityFraction));
+        const double postBaseBulkThickness =
+            solidVolume > 0.0 ? (solidVolume / std::max(1.0 - postPorosity, 0.05)) : 0.0;
+        const double poreCapacity =
+            std::max(0.0, postBaseBulkThickness - solidVolume) * poreFluidReferenceDensityKilogramsPerCubicMeter;
         const double currentFluid = std::max(0.0, unit.poreFluidMassPerAreaKilogramsPerSquareMeter);
         const double totalAvailableFluid = currentFluid + risingPoreFluidPerArea;
         if (totalAvailableFluid > 0.0) {

@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <vector>
 
 namespace derivean::simulation::columnStratigraphy {
 
@@ -33,6 +34,21 @@ struct ColumnAdvectionStratigraphyOutput {
     double subductedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter = 0.0;
     double subductedPoreFluidMassPerAreaKilogramsPerSquareMeter = 0.0;
 };
+
+// Prepares ping-pong stratigraphy storage matching active's columnCount and exact layer count without freeing memory
+// (parking surplus layers in spareLayers when switching to a shallower planet on the same thread).
+void preparePingPongStratigraphyBuffers(const ColumnStratigraphyState& active, ColumnStratigraphyState& pingPong,
+                                        std::vector<StratigraphicHorizonLayer>& spareLayers);
+
+// O(1) ping-pong swap of activeUnitCount and horizon layers between authoritative state and pre-commit snapshot while
+// preserving erosionHiatusPending and exposedSurface in place on active.
+void swapActiveStratigraphyLayersWithPingPong(ColumnStratigraphyState& active,
+                                              ColumnStratigraphyState& pingPong) noexcept;
+
+// Copies only active horizons for an unmutated column from snapshot into destination and clears any stale slots above.
+void copyUnmutatedColumnStratigraphyFromSnapshot(const ColumnStratigraphyState& snapshot,
+                                                 ColumnStratigraphyState& destination,
+                                                 std::size_t columnIndex) noexcept;
 
 // Prepares reusable snapshot storage capacity for active layers without shrinking existing layer buffers.
 void prepareActiveStratigraphySnapshotCapacity(const ColumnStratigraphyState& source,

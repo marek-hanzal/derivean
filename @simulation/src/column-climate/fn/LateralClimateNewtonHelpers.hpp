@@ -2,6 +2,7 @@
 
 #include "column-climate/constant/ColumnClimateConstants.hpp"
 #include "column-climate/fn/EvaluateLateralClimateHeatTransport.hpp"
+#include "column-climate/fn/LateralClimateSurfaceScan.hpp"
 #include "column-climate/schema/LateralClimateHeatTransportWorkspace.hpp"
 #include "column-climate/schema/LateralClimateThermalForcing.hpp"
 #include "column-climate/schema/PlanetaryOceanCirculationField.hpp"
@@ -18,6 +19,48 @@
 #include <vector>
 
 namespace derivean::simulation::columnClimate::detail {
+
+[[nodiscard]] inline const LateralClimateSurfaceScan& resolveLateralClimateSurfaceScanAndSnow(
+    const planetColumns::PlanetColumns& columns, const LateralClimateHeatTransportInputs& inputs,
+    LateralClimateThermalForcing& forcing, LateralClimateSurfaceScan& scratchSurfaceScan, core::WorkQueue* workQueue,
+    core::WorkQueue* activeWorkQueue) {
+    const std::size_t cellCount = columns.columnCount();
+    const LateralClimateSurfaceScan* surfaceScanPointer = nullptr;
+    if (inputs.precomputedSurfaceScan != nullptr &&
+        inputs.precomputedSurfaceScan->waterDepthMeters.size() == cellCount &&
+        inputs.precomputedSurfaceScan->surfaceBoundaryHeightMeters.size() == cellCount) {
+        surfaceScanPointer = inputs.precomputedSurfaceScan;
+    }
+    if (inputs.precomputedTerrestrialSnowCoverFraction.size() == cellCount) {
+        forcing.terrestrialSnowCoverFraction.assign(inputs.precomputedTerrestrialSnowCoverFraction.begin(),
+                                                    inputs.precomputedTerrestrialSnowCoverFraction.end());
+    } else {
+        static_cast<void>(evaluateTerrestrialSnowCoverAndMeanBareAlbedo(
+            columns, inputs.latitudeInsolationFactors, inputs.atmosphereActive,
+            inputs.totalSpatialSurfaceWaterMassKilograms, forcing.terrestrialSnowCoverFraction, workQueue,
+            surfaceScanPointer == nullptr ? &scratchSurfaceScan : nullptr, inputs.meanSurfaceTemperatureKelvin));
+        if (surfaceScanPointer == nullptr) {
+            surfaceScanPointer = &scratchSurfaceScan;
+        }
+    }
+    if (surfaceScanPointer == nullptr) {
+        scanLateralClimateSurfaceStateInto(columns, inputs.atmosphereActive, inputs.meanSurfaceTemperatureKelvin,
+                                           inputs.totalSpatialSurfaceWaterMassKilograms, scratchSurfaceScan,
+                                           activeWorkQueue);
+        surfaceScanPointer = &scratchSurfaceScan;
+    }
+    return *surfaceScanPointer;
+}
+
+inline void prepareLateralClimateWorkspaceForSolve(LateralClimateHeatTransportWorkspace& activeWorkspace,
+                                                   std::size_t cellCount, std::size_t edgeCount) {
+    activeWorkspace.newtonSystem.rightHandSide.assign(cellCount, 0.0);
+    activeWorkspace.newtonStepKelvin.assign(cellCount, 0.0);
+    activeWorkspace.atmosphericEdgeFluxWatts.assign(edgeCount, 0.0);
+    activeWorkspace.oceanEdgeFluxWatts.assign(edgeCount, 0.0);
+    activeWorkspace.upwellingHeatFlux.assign(cellCount, 0.0);
+    activeWorkspace.upwellingDamping.assign(cellCount, 0.0);
+}
 
 // Resolves the best available warm-start potential temperature: full-precision in-step workspace first, then
 // committed PlanetColumns float warm-start across steps (strictly deterministic on replay and 1T == NT).

@@ -50,6 +50,14 @@ namespace {
 
 } // namespace
 
+columnStratigraphy::ColumnStratigraphyDerivedOutputBuffers buildStratigraphyDerivedOutputBuffers(
+    PlanetColumns& columns) noexcept {
+    if (!columns.grid || columns.grid->totalCellCount == 0U) {
+        return {};
+    }
+    return buildDerivedOutputBuffers(columns, columns.grid->totalCellCount);
+}
+
 void refreshColumnDerivedAggregatesFromStratigraphy(PlanetColumns& columns, std::size_t columnIndex) noexcept {
     if (!columns.grid || columnIndex >= columns.grid->totalCellCount) {
         return;

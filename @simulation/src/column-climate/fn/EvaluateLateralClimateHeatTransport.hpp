@@ -44,6 +44,15 @@ namespace derivean::simulation::columnClimate {
 // theta = T + Delta T_lapse via damped Newton-BiCGSTAB over strictly diagonally dominant M-matrix Jacobians.
 // Emits exact skew-symmetric edge-flux lateral heat convergence (sum_i A_i F_lat[i] == 0 to < 1e-14 relative),
 // elevation-attenuated greenhouse factors, terrestrial snow cover, and ocean basal heat flux (bitwise 1T == NT).
+// Allocation-reusing overload populating forcingOut in place while retaining existing vector capacities.
+void evaluateLateralClimateHeatTransportInto(const planetColumns::PlanetColumns& columns,
+                                             const TwoDimensionalSurfaceWindField& surfaceWindField,
+                                             const PlanetaryOceanCirculationField& oceanCirculationField,
+                                             const LateralClimateHeatTransportInputs& inputs,
+                                             LateralClimateThermalForcing& forcingOut,
+                                             core::WorkQueue* workQueue = nullptr,
+                                             LateralClimateHeatTransportWorkspace* workspace = nullptr);
+
 [[nodiscard]] LateralClimateThermalForcing evaluateLateralClimateHeatTransport(
     const planetColumns::PlanetColumns& columns, const TwoDimensionalSurfaceWindField& surfaceWindField,
     const PlanetaryOceanCirculationField& oceanCirculationField, const LateralClimateHeatTransportInputs& inputs,

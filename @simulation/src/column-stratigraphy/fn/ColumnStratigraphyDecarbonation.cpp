@@ -7,6 +7,7 @@
 #include "math/fn/Smoothstep.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 
@@ -26,10 +27,12 @@ SingleColumnDecarbonationOutput evolveSingleColumnLayeredDecarbonationAndDehydra
     if (!(durationSeconds > 0.0)) {
         return output;
     }
-    const HorizonThermalProfileSample profile = evaluateColumnHorizonThermalProfile(
+    std::array<StratigraphicHorizonUnit, maximumStratigraphicUnitsPerColumn> gatheredUnits{};
+    std::array<HorizonPhysicalProperties, maximumStratigraphicUnitsPerColumn> unusedInitialProperties{};
+    const HorizonThermalProfileSample profile = evaluateColumnHorizonThermalProfileWithUnits(
         state, columnIndex, surfaceTemperatureKelvin, crustTemperatureKelvin, surfaceLiquidFraction,
-        basalHeatFluxWattsPerSquareMeter, surfaceGravityMetersPerSecondSquared, mantleTemperatureKelvin,
-        lithosphereThicknessMeters);
+        basalHeatFluxWattsPerSquareMeter, surfaceGravityMetersPerSecondSquared, gatheredUnits, unusedInitialProperties,
+        mantleTemperatureKelvin, lithosphereThicknessMeters);
     const std::uint32_t activeCount = profile.activeUnitCount;
     if (activeCount == 0U) {
         return output;
@@ -48,7 +51,7 @@ SingleColumnDecarbonationOutput evolveSingleColumnLayeredDecarbonationAndDehydra
 
     bool mutatedAnyHorizon = false;
     for (std::uint32_t unitIndex = 0U; unitIndex < activeCount; ++unitIndex) {
-        StratigraphicHorizonUnit unit = readStratigraphicHorizonUnit(state, columnIndex, unitIndex);
+        StratigraphicHorizonUnit& unit = gatheredUnits[unitIndex];
         const bool hasCarbonate = unit.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter > 0.0;
         const bool hasPoreFluid = unit.poreFluidMassPerAreaKilogramsPerSquareMeter > 0.0;
         if (!hasCarbonate && !hasPoreFluid) {

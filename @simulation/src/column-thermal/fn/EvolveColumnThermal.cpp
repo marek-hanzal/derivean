@@ -46,8 +46,9 @@ std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumn
     const std::uint32_t count = columns.columnCount();
     const double beginSeconds = interval.beginSeconds.toDouble();
     thread_local std::vector<double> scratchLatitudeFactors;
-    ThermalEvolutionContext context = detail::prepareThermalColumnRadiativeInputs(
-        columns, beginSeconds, durationSeconds, scratchLatitudeFactors, workQueue, stepClimateCache);
+    thread_local ThermalEvolutionContext context{};
+    detail::prepareThermalColumnRadiativeInputsInto(columns, beginSeconds, durationSeconds, scratchLatitudeFactors,
+                                                    context, workQueue, stepClimateCache);
 
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(count);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(count, chunkSize);

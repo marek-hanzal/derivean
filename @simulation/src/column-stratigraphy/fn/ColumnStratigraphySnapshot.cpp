@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 
 namespace derivean::simulation::columnStratigraphy {
 namespace {
@@ -56,6 +57,68 @@ void copyStratigraphicHorizonLayerRange(const StratigraphicHorizonLayer& source,
 }
 
 } // namespace
+
+void preparePingPongStratigraphyBuffers(const ColumnStratigraphyState& active, ColumnStratigraphyState& pingPong,
+                                        std::vector<StratigraphicHorizonLayer>& spareLayers) {
+    const std::size_t targetLayerCount = active.layers.size();
+    const bool geometryChanged = (pingPong.columnCount != active.columnCount) ||
+                                 (pingPong.activeUnitCount.size() != active.activeUnitCount.size());
+    if (geometryChanged) {
+        while (!pingPong.layers.empty()) {
+            spareLayers.push_back(std::move(pingPong.layers.back()));
+            pingPong.layers.pop_back();
+        }
+        pingPong.columnCount = active.columnCount;
+        pingPong.activeUnitCount.assign(active.columnCount, 0U);
+    }
+    bool shrankLayerCount = false;
+    while (pingPong.layers.size() > targetLayerCount) {
+        spareLayers.push_back(std::move(pingPong.layers.back()));
+        pingPong.layers.pop_back();
+        shrankLayerCount = true;
+    }
+    if (shrankLayerCount) {
+        const auto clampedLimit = static_cast<std::uint8_t>(targetLayerCount);
+        for (std::uint8_t& activeCount : pingPong.activeUnitCount) {
+            if (activeCount > clampedLimit) {
+                activeCount = clampedLimit;
+            }
+        }
+    }
+    while (pingPong.layers.size() < targetLayerCount) {
+        StratigraphicHorizonLayer layer{};
+        if (!spareLayers.empty()) {
+            layer = std::move(spareLayers.back());
+            spareLayers.pop_back();
+        }
+        resizeStratigraphicHorizonLayer(layer, active.columnCount);
+        pingPong.layers.push_back(std::move(layer));
+    }
+}
+
+void swapActiveStratigraphyLayersWithPingPong(ColumnStratigraphyState& active,
+                                              ColumnStratigraphyState& pingPong) noexcept {
+    active.activeUnitCount.swap(pingPong.activeUnitCount);
+    active.layers.swap(pingPong.layers);
+}
+
+void copyUnmutatedColumnStratigraphyFromSnapshot(const ColumnStratigraphyState& snapshot,
+                                                 ColumnStratigraphyState& destination,
+                                                 std::size_t columnIndex) noexcept {
+    const std::uint32_t sourceActiveCount = std::min(static_cast<std::uint32_t>(snapshot.activeUnitCount[columnIndex]),
+                                                     static_cast<std::uint32_t>(snapshot.layers.size()));
+    const std::uint32_t previousDestinationActive =
+        std::min(static_cast<std::uint32_t>(destination.activeUnitCount[columnIndex]),
+                 static_cast<std::uint32_t>(destination.layers.size()));
+    for (std::uint32_t unitIndex = 0U; unitIndex < sourceActiveCount; ++unitIndex) {
+        writeStratigraphicHorizonUnit(destination, columnIndex, unitIndex,
+                                      readStratigraphicHorizonUnit(snapshot, columnIndex, unitIndex));
+    }
+    for (std::uint32_t clearIndex = sourceActiveCount; clearIndex < previousDestinationActive; ++clearIndex) {
+        clearStratigraphicHorizonSlot(destination, columnIndex, clearIndex);
+    }
+    destination.activeUnitCount[columnIndex] = snapshot.activeUnitCount[columnIndex];
+}
 
 void prepareActiveStratigraphySnapshotCapacity(const ColumnStratigraphyState& source,
                                                ColumnStratigraphyState& destination) {
@@ -108,6 +171,9 @@ void imprintTectonicDamageAndFabricOnColumnStratigraphy(ColumnStratigraphyState&
                                                static_cast<std::uint32_t>(state.layers.size()));
     const float clampedDamage = static_cast<float>(std::clamp(columnBrittleDamage, 0.0, 1.0));
     const float clampedCoherence = static_cast<float>(std::clamp(std::abs(columnLithosphereFabric), 0.0, 1.0));
+    if (clampedDamage <= 0.0F && clampedCoherence <= 0.0F) {
+        return;
+    }
     bool strikeComputed = false;
     float strike = 0.0F;
     for (std::uint32_t unitIndex = 0U; unitIndex < activeCount; ++unitIndex) {

@@ -1,11 +1,12 @@
 #include "column-climate/fn/EvaluatePlanetaryOceanCirculation.hpp"
 
 #include "column-aeolian/fn/EvaluateAeolianTransportPhysics.hpp"
-#include "column-climate/fn/BuildSparseVoronoiMultigrid.hpp"
+#include "column-climate/fn/ClearClimateFields.hpp"
 #include "column-climate/fn/EvaluateTwoDimensionalSurfaceWind.hpp"
 #include "column-climate/fn/OceanEkmanAndHeatTransport.hpp"
 #include "column-climate/fn/SolveSparseVoronoiLinearSystem.hpp"
 #include "column-climate/fn/SparseVoronoiSolverPrimitives.hpp"
+#include "column-climate/fn/StommelOceanOperatorCache.hpp"
 #include "column-climate/fn/VoronoiDualEdgeTopology.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicBoilingMask.hpp"
 #include "column-hydrosphere/fn/EvaluateJonswapSeaStateLaws.hpp"
@@ -22,13 +23,13 @@
 
 namespace derivean::simulation::columnClimate {
 
-PlanetaryOceanCirculationField evaluatePlanetaryOceanCirculation(const planetColumns::PlanetColumns& columns,
-                                                                 const TwoDimensionalSurfaceWindField& surfaceWindField,
-                                                                 core::WorkQueue* workQueue,
-                                                                 double planetaryRotationRateRadiansPerSecond) {
-    PlanetaryOceanCirculationField field{};
+void evaluatePlanetaryOceanCirculationInto(const planetColumns::PlanetColumns& columns,
+                                           const TwoDimensionalSurfaceWindField& surfaceWindField,
+                                           PlanetaryOceanCirculationField& field, core::WorkQueue* workQueue,
+                                           double planetaryRotationRateRadiansPerSecond) {
+    clearPlanetaryOceanCirculationField(field);
     if (!columns.grid || columns.columnCount() == 0U) {
-        return field;
+        return;
     }
 
     const auto& grid = *columns.grid;
@@ -49,7 +50,7 @@ PlanetaryOceanCirculationField evaluatePlanetaryOceanCirculation(const planetCol
         surfaceWindField.windNorthMetersPerSecond.size() != cellCount ||
         surfaceWindField.windSpeedTenMetersPerSecond.size() != cellCount ||
         !(surfaceWindField.surfaceAirDensityKilogramsPerCubicMeter > 0.0)) {
-        return field;
+        return;
     }
 
     const double meanSurfaceTemperatureKelvin =
@@ -119,91 +120,16 @@ PlanetaryOceanCirculationField evaluatePlanetaryOceanCirculation(const planetCol
     for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
         totalActiveOceanCells += activeCountPointer[chunkIndex];
     }
-    if (totalActiveOceanCells < minimumActiveOceanCellCount) {
-        return field;
-    }
-
-    const double absoluteRotationRate = std::abs(planetaryRotationRateRadiansPerSecond);
-    if (!(absoluteRotationRate > 0.0)) {
-        return field;
+    if (totalActiveOceanCells < minimumActiveOceanCellCount ||
+        !(std::abs(planetaryRotationRateRadiansPerSecond) > 0.0)) {
+        return;
     }
 
     const auto dualTopology = acquireVoronoiDualEdgeTopology(grid);
-    const double planetRadiusMeters = std::max(grid.planetRadiusMeters, 1.0);
-    const double meanGridSpacingMeters =
-        planetRadiusMeters * std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(cellCount));
-    const double boundaryLayerWidthMeters =
-        std::max(stommelMinimumBoundaryLayerWidthMeters, stommelGridSpacingBoundaryLayerFactor * meanGridSpacingMeters);
-    const double stommelFrictionPerSecond =
-        (2.0 * absoluteRotationRate / planetRadiusMeters) * boundaryLayerWidthMeters;
-    const double aquaplanetRegularization =
-        (stommelAquaplanetRegularizationRatio * stommelFrictionPerSecond) / (planetRadiusMeters * planetRadiusMeters);
-
-    thread_local SparseVoronoiLinearSystem threadLocalStommelSystem{};
-    auto& stommelSystem = threadLocalStommelSystem;
-    stommelSystem.rows.resize(cellCount);
-    stommelSystem.rightHandSide.assign(cellCount, 0.0);
-
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, cellChunkSize, activeWorkQueue,
-        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            for (std::size_t index = beginIndex; index < endIndex; ++index) {
-                auto& row = stommelSystem.rows[index];
-                if (field.activeOceanMask[index] == 0U) {
-                    row.diagonalWeight = 1.0;
-                    row.neighborCount = 0U;
-                    stommelSystem.rightHandSide[index] = 0.0;
-                    continue;
-                }
-                const double cellArea = std::max(grid.cellAreasSquareMeters[index], 1.0);
-                const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[index];
-                double diagonalSum = aquaplanetRegularization * cellArea;
-                double windStressCurlIntegral = 0.0;
-                std::uint8_t activeSlotCount = 0U;
-                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                    const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[index][slot];
-                    const std::int8_t incidentSign = grid.cellIncidentEdgeSigns[index][slot];
-                    const auto& edge = grid.edges[edgeIndex];
-                    const auto& dualEdge = dualTopology->edges[edgeIndex];
-                    const std::uint32_t neighborIndex =
-                        (edge.firstCellIndex == index) ? edge.secondCellIndex : edge.firstCellIndex;
-                    const bool neighborActive = field.activeOceanMask[neighborIndex] != 0U;
-
-                    const double diffusionConductance =
-                        stommelFrictionPerSecond * dualEdge.edgeLengthOverCenterDistance;
-                    const double rossbyFlux = static_cast<double>(incidentSign) * 2.0 *
-                                              planetaryRotationRateRadiansPerSecond *
-                                              dualEdge.deltaSineLatitudeStartMinusEnd;
-                    const double absoluteRossby = std::abs(rossbyFlux);
-                    const double upwindBlend =
-                        (absoluteRossby > 1.0e-30 && diffusionConductance < 0.65 * absoluteRossby)
-                            ? std::clamp(1.0 - (1.5 * diffusionConductance) / absoluteRossby, 0.0, 1.0)
-                            : 0.0;
-
-                    diagonalSum += diffusionConductance + 0.5 * rossbyFlux + 0.5 * upwindBlend * absoluteRossby;
-                    if (neighborActive) {
-                        row.neighborCellIndices[activeSlotCount] = neighborIndex;
-                        row.offDiagonalWeights[activeSlotCount] =
-                            -diffusionConductance + 0.5 * rossbyFlux - 0.5 * upwindBlend * absoluteRossby;
-                        ++activeSlotCount;
-                    }
-
-                    const core::Vector3Double faceStress =
-                        neighborActive ? core::scaleVector(core::addVectors(surfaceWindStressPascals[index],
-                                                                            surfaceWindStressPascals[neighborIndex]),
-                                                           0.5)
-                                       : surfaceWindStressPascals[index];
-                    const double edgeLengthMeters = edge.edgeArcRadians * planetRadiusMeters;
-                    windStressCurlIntegral +=
-                        static_cast<double>(incidentSign) *
-                        core::computeDotProduct(faceStress, dualEdge.counterClockwiseUnitTangent) * edgeLengthMeters;
-                }
-                row.neighborCount = activeSlotCount;
-                row.diagonalWeight = diagonalSum;
-                stommelSystem.rightHandSide[index] =
-                    -windStressCurlIntegral / referenceSeawaterDensityKilogramsPerCubicMeter;
-            }
-        });
+    thread_local detail::CachedStommelOceanOperator threadLocalStommelOperator{};
+    detail::assembleStommelOceanSystemAndMultigrid(grid, *dualTopology, field.activeOceanMask, surfaceWindStressPascals,
+                                                   planetaryRotationRateRadiansPerSecond, cellChunkSize,
+                                                   activeWorkQueue, threadLocalStommelOperator);
 
     bool hasWarmStartStreamfunction = false;
     if (columns.oceanStreamfunctionWarmStartCubicMetersPerSecond.size() == cellCount) {
@@ -219,28 +145,45 @@ PlanetaryOceanCirculationField evaluatePlanetaryOceanCirculation(const planetCol
         }
     }
 
-    thread_local SparseVoronoiMultigridHierarchy threadLocalStommelMultigrid{};
-    const bool hasMultigrid =
-        buildSparseVoronoiMultigridHierarchy(stommelSystem, grid.subdivisionLevel, threadLocalStommelMultigrid, 1.0);
     static_cast<void>(solveSparseVoronoiLinearSystem(
-        stommelSystem, field.barotropicStreamfunctionCubicMetersPerSecond, hasWarmStartStreamfunction, activeWorkQueue,
-        stommelOceanSolverRelativeTolerance, sparseVoronoiSolverDefaultMaximumIterations,
-        hasMultigrid ? &threadLocalStommelMultigrid : nullptr));
+        threadLocalStommelOperator.stommelSystem, field.barotropicStreamfunctionCubicMetersPerSecond,
+        hasWarmStartStreamfunction, activeWorkQueue, stommelOceanSolverRelativeTolerance,
+        sparseVoronoiSolverDefaultMaximumIterations,
+        threadLocalStommelOperator.hasMultigrid ? &threadLocalStommelOperator.stommelMultigrid : nullptr));
 
     detail::populateOceanEdgeFluxesAndVelocities(grid, *dualTopology, waterDepthMeters, field, activeWorkQueue);
     detail::evaluateOceanEkmanUpwellingAndHeatConvergence(
         grid, columns, surfaceWindStressPascals, planetaryRotationRateRadiansPerSecond, field, activeWorkQueue);
     field.hasActiveOceanCirculation = true;
+}
+
+void evaluatePlanetaryOceanCirculationInto(const planetColumns::PlanetColumns& columns,
+                                           PlanetaryOceanCirculationField& fieldOut, double elapsedSeconds,
+                                           core::WorkQueue* workQueue, double planetaryRotationRateRadiansPerSecond) {
+    thread_local TwoDimensionalSurfaceWindField threadLocalSurfaceWindField{};
+    evaluateTwoDimensionalSurfaceWindInto(columns, threadLocalSurfaceWindField, elapsedSeconds, workQueue, false,
+                                          planetaryRotationRateRadiansPerSecond);
+    evaluatePlanetaryOceanCirculationInto(columns, threadLocalSurfaceWindField, fieldOut, workQueue,
+                                          planetaryRotationRateRadiansPerSecond);
+}
+
+PlanetaryOceanCirculationField evaluatePlanetaryOceanCirculation(const planetColumns::PlanetColumns& columns,
+                                                                 const TwoDimensionalSurfaceWindField& surfaceWindField,
+                                                                 core::WorkQueue* workQueue,
+                                                                 double planetaryRotationRateRadiansPerSecond) {
+    PlanetaryOceanCirculationField field{};
+    evaluatePlanetaryOceanCirculationInto(columns, surfaceWindField, field, workQueue,
+                                          planetaryRotationRateRadiansPerSecond);
     return field;
 }
 
 PlanetaryOceanCirculationField evaluatePlanetaryOceanCirculation(const planetColumns::PlanetColumns& columns,
                                                                  double elapsedSeconds, core::WorkQueue* workQueue,
                                                                  double planetaryRotationRateRadiansPerSecond) {
-    const auto surfaceWindField = evaluateTwoDimensionalSurfaceWind(columns, elapsedSeconds, workQueue, false,
-                                                                    planetaryRotationRateRadiansPerSecond);
-    return evaluatePlanetaryOceanCirculation(columns, surfaceWindField, workQueue,
-                                             planetaryRotationRateRadiansPerSecond);
+    PlanetaryOceanCirculationField field{};
+    evaluatePlanetaryOceanCirculationInto(columns, field, elapsedSeconds, workQueue,
+                                          planetaryRotationRateRadiansPerSecond);
+    return field;
 }
 
 } // namespace derivean::simulation::columnClimate

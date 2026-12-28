@@ -12,11 +12,13 @@
 
 namespace derivean::simulation::columnStratigraphy {
 
-HorizonThermalProfileSample evaluateColumnHorizonThermalProfile(
+HorizonThermalProfileSample evaluateColumnHorizonThermalProfileWithUnits(
     const ColumnStratigraphyState& state, std::size_t columnIndex, double surfaceTemperatureKelvin,
     double crustTemperatureKelvin, double surfaceLiquidFraction, double basalHeatFluxWattsPerSquareMeter,
-    double surfaceGravityMetersPerSecondSquared, double mantleTemperatureKelvin,
-    double lithosphereThicknessMeters) noexcept {
+    double surfaceGravityMetersPerSecondSquared,
+    std::array<StratigraphicHorizonUnit, maximumStratigraphicUnitsPerColumn>& unitsOut,
+    std::array<HorizonPhysicalProperties, maximumStratigraphicUnitsPerColumn>& initialPropertiesOut,
+    double mantleTemperatureKelvin, double lithosphereThicknessMeters) noexcept {
     HorizonThermalProfileSample sample{};
     if (columnIndex >= state.activeUnitCount.size()) {
         return sample;
@@ -34,6 +36,8 @@ HorizonThermalProfileSample evaluateColumnHorizonThermalProfile(
     for (std::uint32_t unitIndex = 0U; unitIndex < activeCount; ++unitIndex) {
         const StratigraphicHorizonUnit unit = readStratigraphicHorizonUnit(state, columnIndex, unitIndex);
         const HorizonPhysicalProperties properties = evaluateHorizonPhysicalProperties(unit, referenceTemperature);
+        unitsOut[unitIndex] = unit;
+        initialPropertiesOut[unitIndex] = properties;
         sample.bulkThicknessMeters[unitIndex] = properties.bulkThicknessMeters;
         sample.thermalResistanceSquareMeterKelvinPerWatt[unitIndex] =
             properties.thermalResistanceSquareMeterKelvinPerWatt;
@@ -127,6 +131,19 @@ HorizonThermalProfileSample evaluateColumnHorizonThermalProfile(
     }
     sample.mohoTemperatureKelvin = evaluateConductiveTemperature(sample.totalThermalResistanceSquareMeterKelvinPerWatt);
     return sample;
+}
+
+HorizonThermalProfileSample evaluateColumnHorizonThermalProfile(
+    const ColumnStratigraphyState& state, std::size_t columnIndex, double surfaceTemperatureKelvin,
+    double crustTemperatureKelvin, double surfaceLiquidFraction, double basalHeatFluxWattsPerSquareMeter,
+    double surfaceGravityMetersPerSecondSquared, double mantleTemperatureKelvin,
+    double lithosphereThicknessMeters) noexcept {
+    std::array<StratigraphicHorizonUnit, maximumStratigraphicUnitsPerColumn> unusedUnits{};
+    std::array<HorizonPhysicalProperties, maximumStratigraphicUnitsPerColumn> unusedProperties{};
+    return evaluateColumnHorizonThermalProfileWithUnits(
+        state, columnIndex, surfaceTemperatureKelvin, crustTemperatureKelvin, surfaceLiquidFraction,
+        basalHeatFluxWattsPerSquareMeter, surfaceGravityMetersPerSecondSquared, unusedUnits, unusedProperties,
+        mantleTemperatureKelvin, lithosphereThicknessMeters);
 }
 
 } // namespace derivean::simulation::columnStratigraphy

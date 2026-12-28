@@ -51,17 +51,21 @@ constexpr double carbonateAiryBuoyancyFactor = (planetColumns::referenceMantleDe
 
 } // namespace
 
-QuasiStaticBedrockSnapshot captureQuasiStaticBedrockSnapshot(const planetColumns::PlanetColumns& columns,
-                                                             core::WorkQueue* workQueue) {
-    QuasiStaticBedrockSnapshot snapshot{};
+void captureQuasiStaticBedrockSnapshotInto(const planetColumns::PlanetColumns& columns, core::WorkQueue* workQueue,
+                                           QuasiStaticBedrockSnapshot& snapshot) {
+    snapshot.captured = false;
     if (!columns.grid || columns.columnCount() == 0U) {
-        return snapshot;
+        snapshot.flexuralDeflectionMeters.clear();
+        snapshot.unflexedLoadedBedrockElevationMeters.clear();
+        snapshot.crustalAiryContributionMeters.clear();
+        return;
     }
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
-    snapshot.flexuralDeflectionMeters = columns.flexuralDeflectionMeters;
-    snapshot.unflexedLoadedBedrockElevationMeters.resize(cellCount, 0.0);
-    snapshot.crustalAiryContributionMeters.resize(cellCount, 0.0);
+    snapshot.flexuralDeflectionMeters.assign(columns.flexuralDeflectionMeters.begin(),
+                                             columns.flexuralDeflectionMeters.end());
+    snapshot.unflexedLoadedBedrockElevationMeters.resize(cellCount);
+    snapshot.crustalAiryContributionMeters.resize(cellCount);
     snapshot.captured = true;
 
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
@@ -84,6 +88,12 @@ QuasiStaticBedrockSnapshot captureQuasiStaticBedrockSnapshot(const planetColumns
                     columns.elevationMeters[columnIndex] - priorFlexureData[columnIndex];
             }
         });
+}
+
+QuasiStaticBedrockSnapshot captureQuasiStaticBedrockSnapshot(const planetColumns::PlanetColumns& columns,
+                                                             core::WorkQueue* workQueue) {
+    QuasiStaticBedrockSnapshot snapshot{};
+    captureQuasiStaticBedrockSnapshotInto(columns, workQueue, snapshot);
     return snapshot;
 }
 

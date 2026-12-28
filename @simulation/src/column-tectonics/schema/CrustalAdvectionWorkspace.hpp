@@ -47,6 +47,7 @@ struct CrustalAdvectionWorkspace {
     std::vector<double> chunkSubductedCoreIronMass;
     std::vector<double> chunkSubductedCoreIronEnergy;
     columnStratigraphy::ColumnStratigraphyState preCommitStratigraphy{};
+    std::vector<columnStratigraphy::StratigraphicHorizonLayer> spareStratigraphyLayers;
 
     void resize(std::uint32_t cellCount, std::size_t edgeCount, std::size_t cellChunkCount, std::size_t edgeChunkCount);
 };

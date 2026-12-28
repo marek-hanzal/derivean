@@ -23,8 +23,25 @@ struct SubstepSurfaceEvolutionOutput {
     double surfaceTransportedCrustMassKilograms = 0.0;
 };
 
+inline void resetSubstepSurfaceEvolutionOutput(SubstepSurfaceEvolutionOutput& output) noexcept {
+    output.substepOceanBasalHeatFlux.clear();
+    output.erosionResurfacing.cellStepErodedRockDepthMeters.clear();
+    output.erosionResurfacing.cellStepSedimentBurialMeters.clear();
+    output.cellStepAeolianCraterExposure.clear();
+    output.aeolianCraterDiffusivitySquareMetersPerSecond = 0.0;
+    output.surfaceTransportedCrustMassKilograms = 0.0;
+}
+
 // Executes the coupled atmosphere, hydrosphere, global biosphere redox, fluvial/coastal/glacial erosion, and aeolian
-// surface transport sub-pipeline in exact physical operator order.
+// surface transport sub-pipeline in exact physical operator order, reusing caller scratch capacities.
+[[nodiscard]] std::expected<void, std::string> advanceSubstepSurfaceEvolutionInto(
+    planetColumns::PlanetColumns& columns, const time::PhysicalInterval& substepInterval,
+    const columnAtmosphere::VolcanicAtmosphereForcing& volcanicForcing, const PlanetStepInputs& inputs,
+    PlanetStepResult& resultInOut, SubstepSurfaceEvolutionOutput& output,
+    columnHydrosphere::HydrosphereErosionClimateContext& erosionClimateContext,
+    columnClimate::StepClimateTransferCache* stepClimateCache = nullptr,
+    const QuasiStaticBedrockSnapshot* quasiStaticBedrock = nullptr, double quasiStaticBedrockRetentionFactor = 0.0);
+
 [[nodiscard]] std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceEvolution(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& substepInterval,
     const columnAtmosphere::VolcanicAtmosphereForcing& volcanicForcing, const PlanetStepInputs& inputs,

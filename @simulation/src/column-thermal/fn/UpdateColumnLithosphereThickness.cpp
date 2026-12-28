@@ -155,7 +155,7 @@ ColumnLithosphereThermalUpdate advanceColumnLithosphereAndKeelSmooth(
                                                        double stepSeconds) noexcept -> double {
         const double targetSquared = targetLithosphereMeters * targetLithosphereMeters;
         const double startSquared = startLithosphereMeters * startLithosphereMeters;
-        const double decayFactor = std::exp(-evolutionRatePerSecond * stepSeconds);
+        const double decayFactor = evolutionRatePerSecond > 0.0 ? std::exp(-evolutionRatePerSecond * stepSeconds) : 1.0;
         const double nextSquared = targetSquared + (startSquared - targetSquared) * decayFactor;
         return std::clamp(std::sqrt(std::max(nextSquared, minimumSquared)), minimumLithosphereMeters,
                           maximumLithosphereMeters);
@@ -179,8 +179,7 @@ ColumnLithosphereThermalUpdate advanceColumnLithosphereAndKeelSmooth(
             .lithosphereThicknessMeters =
                 advanceExponentialLithosphereStep(lithosphereMeters, initialLaw.targetLithosphereMeters,
                                                   initialLaw.evolutionRatePerSecond, clampedDurationSeconds),
-            .cratonicKeelThicknessMeters =
-                cratonicKeelMeters * std::exp(-keelErosionRatePerSecond * clampedDurationSeconds),
+            .cratonicKeelThicknessMeters = cratonicKeelMeters,
         };
     }
 

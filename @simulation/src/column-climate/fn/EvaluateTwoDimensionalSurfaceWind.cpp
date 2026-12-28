@@ -2,9 +2,11 @@
 
 #include "column-aeolian/constant/ColumnAeolianConstants.hpp"
 #include "column-aeolian/fn/EvaluateAeolianTransportPhysics.hpp"
+#include "column-climate/fn/ClearClimateFields.hpp"
 #include "column-climate/fn/OrographicWindDeflectionHelpers.hpp"
 #include "column-climate/fn/SmoothRegionalThermalAnomaly.hpp"
 #include "column-climate/fn/SparseVoronoiSolverPrimitives.hpp"
+#include "column-climate/fn/SurfaceWindLatitudeCache.hpp"
 #include "column-climate/fn/TwoDimensionalSurfaceWindHelpers.hpp"
 #include "column-climate/fn/VoronoiDualEdgeTopology.hpp"
 #include "column-hydrosphere/constant/OceanWindWaveConstants.hpp"
@@ -48,13 +50,13 @@ void evaluateThreeCellBaseWindFactors(double sineLatitude, double& eastFactorOut
     northFactorOut = meridionalFactor * beltSpeedFactor;
 }
 
-TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetColumns::PlanetColumns& columns,
-                                                                 double elapsedSeconds, core::WorkQueue* workQueue,
-                                                                 bool computeAtmosphericStreamfunction,
-                                                                 double planetaryRotationRateRadiansPerSecond) {
-    TwoDimensionalSurfaceWindField field{};
+void evaluateTwoDimensionalSurfaceWindInto(const planetColumns::PlanetColumns& columns,
+                                           TwoDimensionalSurfaceWindField& field, double elapsedSeconds,
+                                           core::WorkQueue* workQueue, bool computeAtmosphericStreamfunction,
+                                           double planetaryRotationRateRadiansPerSecond) {
+    clearTwoDimensionalSurfaceWindField(field);
     if (!columns.grid || columns.columnCount() == 0U) {
-        return field;
+        return;
     }
 
     const auto& grid = *columns.grid;
@@ -71,7 +73,7 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
 
     if (!columns.parameters.enableAtmosphere || !(columns.atmosphere.surfacePressurePascals > 0.0) ||
         !(columns.atmosphere.meanMolarMassKilogramsPerMole > 0.0)) {
-        return field;
+        return;
     }
 
     const double meanSurfaceTemperatureKelvin =
@@ -85,7 +87,7 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
         columnAeolian::evaluatePlanetaryAeolianRegime(columns, elapsedSeconds, meanSurfaceTemperatureKelvin);
     const double landFrictionVelocity = aeolianRegime.characteristicWindFrictionVelocityMetersPerSecond;
     if (!(aeolianRegime.surfaceAirDensityKilogramsPerCubicMeter > 0.0) || !(landFrictionVelocity > 0.0)) {
-        return field;
+        return;
     }
 
     const double referenceLandWindSpeed =
@@ -99,6 +101,7 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
 
     auto geometryScan = detail::scanSurfaceWindColumnGeometry(columns, meanSurfaceTemperatureKelvin, activeWorkQueue);
     const auto dualTopology = acquireVoronoiDualEdgeTopology(grid);
+    const auto latitudeCache = detail::acquireStaticSurfaceWindLatitudeCache(grid);
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const double streamfunctionReferenceSpeed = 0.5 * (referenceLandWindSpeed + referenceOceanWindSpeed);
     const double planetRadiusMeters = std::max(grid.planetRadiusMeters, 1.0);
@@ -114,10 +117,8 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
                     field.windNorthMetersPerSecond[index] = 0.0;
                     field.windSpeedTenMetersPerSecond[index] = speed;
                     if (computeAtmosphericStreamfunction) {
-                        const double latitude =
-                            std::asin(std::clamp(grid.cellDirections[index].coordinateY, -1.0, 1.0));
                         field.atmosphericStreamfunctionSquareMetersPerSecond[index] =
-                            -planetRadiusMeters * streamfunctionReferenceSpeed * latitude;
+                            -planetRadiusMeters * streamfunctionReferenceSpeed * latitudeCache->latitudeRadians[index];
                     }
                 }
             });
@@ -126,8 +127,9 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
                 grid, *dualTopology, field.atmosphericStreamfunctionSquareMetersPerSecond,
                 field.atmosphericEdgeFluxCubicMetersPerSecond, activeWorkQueue);
         }
-        field.seaLevelReducedTemperatureKelvin = std::move(geometryScan.seaLevelReducedTemperatureKelvin);
-        return field;
+        field.seaLevelReducedTemperatureKelvin.assign(geometryScan.seaLevelReducedTemperatureKelvin.begin(),
+                                                      geometryScan.seaLevelReducedTemperatureKelvin.end());
+        return;
     }
 
     std::array<double, zonalTemperatureLatitudeNodeCount> zonalTemperatureProfile{};
@@ -148,17 +150,15 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
     const double thermalPressureCoupling =
         matsunoGillThermalPressureDepthFactor * specificGasConstantAir * pressureCoupling;
     const double rayleighFriction = planetaryBoundaryLayerRayleighFrictionPerSecond;
-    const auto zonalIntegralTable = detail::buildZonalStreamfunctionIntegralTable();
 
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, activeWorkQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
-                const double sineLatitude = std::clamp(grid.cellDirections[index].coordinateY, -1.0, 1.0);
+                const double sineLatitude = latitudeCache->sineLatitude[index];
                 const double localReferenceSpeed =
                     geometryScan.openWaterMask[index] != 0U ? referenceOceanWindSpeed : referenceLandWindSpeed;
-                double baseEastFactor = 0.0;
-                double baseNorthFactor = 0.0;
-                evaluateThreeCellBaseWindFactors(sineLatitude, baseEastFactor, baseNorthFactor);
+                double baseEastFactor = latitudeCache->baseEastFactor[index];
+                const double baseNorthFactor = latitudeCache->baseNorthFactor[index];
                 if (hasTemperatureContrast) {
                     baseEastFactor += detail::computeZonalBaroclinicEastWindBoostFactor(
                         zonalTemperatureProfile, sineLatitude, planetRadiusMeters);
@@ -198,9 +198,9 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
                                                   slopeEast, slopeNorth);
                 const double elevationAboveSeaLevelMeters = std::max(
                     0.0, geometryScan.surfaceBoundaryHeightMeters[index] - geometryScan.seaLevelReferenceMeters);
-                const double cellSpacingMeters = std::sqrt(std::max(grid.cellAreasSquareMeters[index], 1.0));
-                detail::applyDimensionlessMountainWindBlocking(elevationAboveSeaLevelMeters, cellSpacingMeters,
-                                                               slopeEast, slopeNorth, windEast, windNorth);
+                detail::applyDimensionlessMountainWindBlocking(elevationAboveSeaLevelMeters,
+                                                               latitudeCache->cellSpacingMeters[index], slopeEast,
+                                                               slopeNorth, windEast, windNorth);
 
                 double windSpeed = std::hypot(windEast, windNorth);
                 if (windSpeed > columnHydrosphere::maximumOceanWindSpeedMetersPerSecond) {
@@ -214,9 +214,8 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
                 field.windSpeedTenMetersPerSecond[index] = windSpeed;
 
                 if (computeAtmosphericStreamfunction) {
-                    const double zonalStreamfunction =
-                        planetRadiusMeters * streamfunctionReferenceSpeed *
-                        detail::sampleZonalStreamfunctionIntegral(zonalIntegralTable, sineLatitude);
+                    const double zonalStreamfunction = planetRadiusMeters * streamfunctionReferenceSpeed *
+                                                       latitudeCache->normalizedZonalStreamfunctionSample[index];
                     field.atmosphericStreamfunctionSquareMetersPerSecond[index] =
                         zonalStreamfunction + streamfunctionPerturbation;
                 }
@@ -231,7 +230,17 @@ TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetCol
             grid, *dualTopology, field.atmosphericStreamfunctionSquareMetersPerSecond,
             field.atmosphericEdgeFluxCubicMetersPerSecond, activeWorkQueue);
     }
-    field.seaLevelReducedTemperatureKelvin = std::move(geometryScan.seaLevelReducedTemperatureKelvin);
+    field.seaLevelReducedTemperatureKelvin.assign(geometryScan.seaLevelReducedTemperatureKelvin.begin(),
+                                                  geometryScan.seaLevelReducedTemperatureKelvin.end());
+}
+
+TwoDimensionalSurfaceWindField evaluateTwoDimensionalSurfaceWind(const planetColumns::PlanetColumns& columns,
+                                                                 double elapsedSeconds, core::WorkQueue* workQueue,
+                                                                 bool computeAtmosphericStreamfunction,
+                                                                 double planetaryRotationRateRadiansPerSecond) {
+    TwoDimensionalSurfaceWindField field{};
+    evaluateTwoDimensionalSurfaceWindInto(columns, field, elapsedSeconds, workQueue, computeAtmosphericStreamfunction,
+                                          planetaryRotationRateRadiansPerSecond);
     return field;
 }
 

@@ -4,6 +4,7 @@
 #include "column-atmosphere/fn/EvolveColumnAtmosphere.hpp"
 #include "column-biosphere/fn/EvolveColumnBiosphere.hpp"
 #include "column-erosion/fn/EvolveColumnSurfaceErosion.hpp"
+#include "column-hydrosphere/fn/ClearHydrosphereClimateContext.hpp"
 #include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/schema/BedrockElevationRefreshHook.hpp"
@@ -33,12 +34,15 @@ void refreshBedrockElevationFromQuasiStaticContext(planetColumns::PlanetColumns&
 
 } // namespace
 
-std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceEvolution(
+std::expected<void, std::string> advanceSubstepSurfaceEvolutionInto(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& substepInterval,
     const columnAtmosphere::VolcanicAtmosphereForcing& volcanicForcing, const PlanetStepInputs& inputs,
-    PlanetStepResult& resultInOut, columnClimate::StepClimateTransferCache* stepClimateCache,
-    const QuasiStaticBedrockSnapshot* quasiStaticBedrock, double quasiStaticBedrockRetentionFactor) {
-    SubstepSurfaceEvolutionOutput output{};
+    PlanetStepResult& resultInOut, SubstepSurfaceEvolutionOutput& output,
+    columnHydrosphere::HydrosphereErosionClimateContext& erosionClimateContext,
+    columnClimate::StepClimateTransferCache* stepClimateCache, const QuasiStaticBedrockSnapshot* quasiStaticBedrock,
+    double quasiStaticBedrockRetentionFactor) {
+    resetSubstepSurfaceEvolutionOutput(output);
+    columnHydrosphere::resetHydrosphereErosionClimateContext(erosionClimateContext);
     const double halfSubstepSeaIceDurationSeconds = 0.5 * substepInterval.durationSeconds.toDouble();
     const QuasiStaticBedrockRefreshContext quasiStaticRefreshContext{
         .snapshot = quasiStaticBedrock,
@@ -83,7 +87,6 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
     const bool needHydrosphereClimateContext =
         inputs.enableSurfaceErosion ||
         (columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0);
-    columnHydrosphere::HydrosphereErosionClimateContext erosionClimateContext{};
     auto preAeolianHydrosphere = columnHydrosphere::evolveColumnHydrosphere(
         columns, substepInterval, inputs.cancellation, inputs.workQueue, true,
         needHydrosphereClimateContext ? &erosionClimateContext : nullptr, &output.substepOceanBasalHeatFlux,
@@ -146,6 +149,22 @@ std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceE
         substepAeolianTransportedMassKilograms + substepErosionTransportedMassKilograms;
     if (output.surfaceTransportedCrustMassKilograms > 0.0) {
         planetColumns::invokeBedrockElevationRefresh(columns, inputs.workQueue, activeBedrockRefreshHook);
+    }
+    return {};
+}
+
+std::expected<SubstepSurfaceEvolutionOutput, std::string> advanceSubstepSurfaceEvolution(
+    planetColumns::PlanetColumns& columns, const time::PhysicalInterval& substepInterval,
+    const columnAtmosphere::VolcanicAtmosphereForcing& volcanicForcing, const PlanetStepInputs& inputs,
+    PlanetStepResult& resultInOut, columnClimate::StepClimateTransferCache* stepClimateCache,
+    const QuasiStaticBedrockSnapshot* quasiStaticBedrock, double quasiStaticBedrockRetentionFactor) {
+    SubstepSurfaceEvolutionOutput output{};
+    columnHydrosphere::HydrosphereErosionClimateContext erosionClimateContext{};
+    auto status = advanceSubstepSurfaceEvolutionInto(columns, substepInterval, volcanicForcing, inputs, resultInOut,
+                                                     output, erosionClimateContext, stepClimateCache,
+                                                     quasiStaticBedrock, quasiStaticBedrockRetentionFactor);
+    if (!status) {
+        return std::unexpected(std::move(status.error()));
     }
     return output;
 }

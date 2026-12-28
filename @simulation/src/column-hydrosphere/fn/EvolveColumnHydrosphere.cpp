@@ -1,19 +1,17 @@
-// Cohesive planetary hydrosphere orchestrator (300 lines): boiling/evaporation/precipitation climate forcing, exact
-// Fill-Spill-Merge basin routing, local Stefan/Hibler sea ice, mass-conserving continental ice sheets with eustatic
-// sea-level coupling and GIA load feedback, and radiative atmosphere refresh.
 #include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
 
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
-#include "column-climate/fn/EvaluateLateralClimateHeatTransport.hpp"
-#include "column-climate/fn/EvaluatePlanetaryOceanCirculation.hpp"
-#include "column-climate/fn/StepClimateCacheHelpers.hpp"
+#include "column-climate/fn/ClearClimateFields.hpp"
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "column-hydrosphere/fn/BuildDepressionMergeTree.hpp"
+#include "column-hydrosphere/fn/ClearHydrosphereClimateContext.hpp"
 #include "column-hydrosphere/fn/EvaluateColumnContinentalIce.hpp"
 #include "column-hydrosphere/fn/EvaluateColumnSeaIce.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicClimateForcing.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicPrecipitationWeights.hpp"
+#include "column-hydrosphere/fn/HydrosphereRoutingWorkspace.hpp"
+#include "column-hydrosphere/fn/ResolveOceanBasalHeatFlux.hpp"
 #include "column-hydrosphere/fn/RouteBasinFillSpillMerge.hpp"
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -23,6 +21,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace derivean::simulation::columnHydrosphere {
@@ -34,7 +33,7 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
     double seaIceDurationOverrideSeconds, bool applyCoupledWaterLoadIsostasy) {
     ColumnHydrosphereStepSummary summary{};
     if (erosionClimateOut != nullptr) {
-        *erosionClimateOut = HydrosphereErosionClimateContext{};
+        resetHydrosphereErosionClimateContext(*erosionClimateOut);
     }
     if (!columns.grid || columns.columnCount() == 0U) {
         return std::unexpected("Column hydrosphere evolution requires initialized PlanetColumns");
@@ -69,7 +68,8 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
 
     // 1. Build routing bedrock elevations (unloading local Airy water depression when coupled Airy isostasy is active
     //    and adding Archimedes flotation height on grounded continental ice sheets).
-    thread_local std::vector<double> unloadedBedrockElevations;
+    auto& routingWorkspace = detail::acquireThreadLocalHydrosphereRoutingWorkspace();
+    auto& unloadedBedrockElevations = routingWorkspace.unloadedBedrockElevations;
     buildBasinRoutingBedrockElevations(columns, unloadedBedrockElevations, applyCoupledWaterLoadIsostasy, workQueue);
 
     if (cancellation.stop_requested()) {
@@ -79,14 +79,18 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
     // 2. Apply boiling off superheated/molten crust, Clausius-Clapeyron evaporation, atmospheric moisture transport,
     //    Hadley/Ferrel/orographic precipitation, and Budyko (1974) aridity closure.
     const double midpointElapsedSeconds = interval.beginSeconds.toDouble() + 0.5 * durationSeconds;
-    thread_local std::vector<double> routedColumnWaterMass;
-    thread_local std::vector<std::uint8_t> subBoilingMask;
-    columnClimate::TwoDimensionalSurfaceWindField cachedSurfaceWindField{};
-    HydrosphereErosionClimateContext localClimateContext{};
-    HydrosphereErosionClimateContext* activeClimateContext =
-        erosionClimateOut != nullptr
-            ? erosionClimateOut
-            : ((applyClimateWeatherCycle && durationSeconds > 0.0) ? &localClimateContext : nullptr);
+    auto& routedColumnWaterMass = routingWorkspace.routedColumnWaterMass;
+    auto& subBoilingMask = routingWorkspace.subBoilingMask;
+    thread_local columnClimate::TwoDimensionalSurfaceWindField cachedSurfaceWindField{};
+    columnClimate::clearTwoDimensionalSurfaceWindField(cachedSurfaceWindField);
+    thread_local HydrosphereErosionClimateContext localClimateContext{};
+    HydrosphereErosionClimateContext* activeClimateContext = nullptr;
+    if (erosionClimateOut != nullptr) {
+        activeClimateContext = erosionClimateOut;
+    } else if (applyClimateWeatherCycle && durationSeconds > 0.0) {
+        resetHydrosphereErosionClimateContext(localClimateContext);
+        activeClimateContext = &localClimateContext;
+    }
     const HydrologicClimateForcingResult forcingResult = evaluateHydrologicClimateForcing(
         columns, unloadedBedrockElevations, midpointElapsedSeconds, durationSeconds, applyClimateWeatherCycle,
         routedColumnWaterMass, subBoilingMask, workQueue, activeClimateContext, &cachedSurfaceWindField,
@@ -127,7 +131,7 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
 
     // 3. Build deterministic lower-star spherical depression merge tree strictly over sub-boiling columns and solve
     //    exact coupled Fill-Spill-Merge so runoff never settles back onto molten or superheated pits.
-    thread_local DepressionMergeTree mergeTree{};
+    auto& mergeTree = routingWorkspace.mergeTree;
     buildDepressionMergeTreeInto(grid, unloadedBedrockElevations, subBoilingMask, mergeTree);
     if (cancellation.stop_requested()) {
         return std::unexpected("Column hydrosphere evolution cancelled");
@@ -137,76 +141,9 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
 
     // 4. Update authoritative per-column sea ice strictly on wet sub-freezing columns and close fusion latent heat,
     //    modulating polar ocean basal heat flux by Stommel-Ekman ocean heat convergence when sea ice can form.
-    std::vector<double> oceanBasalHeatFluxWattsPerSquareMeter;
-    bool hasSubFreezingOceanColumn = false;
-    if (columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0 &&
-        !columns.parameters.uniformInsolationControl) {
-        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            if (columns.waterMassKilograms[cellIndex] > 0.0 &&
-                (columns.surfaceTemperatureKelvin[cellIndex] < seaIceFreezingOnsetTemperatureKelvin ||
-                 columns.surfaceIceMassKilograms[cellIndex] > 0.0)) {
-                hasSubFreezingOceanColumn = true;
-                break;
-            }
-        }
-    }
-    if (hasSubFreezingOceanColumn) {
-        const bool reuseCachedBasalFlux = !applyClimateWeatherCycle && oceanBasalHeatFluxCacheInOut != nullptr &&
-                                          oceanBasalHeatFluxCacheInOut->size() == cellCount;
-        if (reuseCachedBasalFlux) {
-            oceanBasalHeatFluxWattsPerSquareMeter = *oceanBasalHeatFluxCacheInOut;
-        } else {
-            const double meanSurfaceTemperature =
-                cachedSurfaceWindField.meanSurfaceTemperatureKelvin > 0.0
-                    ? cachedSurfaceWindField.meanSurfaceTemperatureKelvin
-                    : planetColumns::computeSolidAngleWeightedMean(grid.cellSolidAnglesSteradians,
-                                                                   columns.surfaceTemperatureKelvin, 288.0, workQueue);
-            const auto currentOceanMask =
-                columnClimate::computeActiveOceanMaskSignature(columns, meanSurfaceTemperature);
-            const bool canReuseStepOcean = columnClimate::canReuseCachedOceanCirculation(
-                stepClimateCache, cellCount, currentOceanMask, meanSurfaceTemperature,
-                columns.atmosphere.surfacePressurePascals);
-            columnClimate::PlanetaryOceanCirculationField computedOceanCirculation{};
-            const columnClimate::PlanetaryOceanCirculationField* activeOceanCirculation = nullptr;
-            if (canReuseStepOcean) {
-                activeOceanCirculation = &stepClimateCache->oceanCirculationField;
-            } else {
-                const bool hasCachedStepWind = cachedSurfaceWindField.windSpeedTenMetersPerSecond.size() == cellCount;
-                computedOceanCirculation =
-                    hasCachedStepWind
-                        ? columnClimate::evaluatePlanetaryOceanCirculation(columns, cachedSurfaceWindField, workQueue)
-                        : columnClimate::evaluatePlanetaryOceanCirculation(columns, midpointElapsedSeconds, workQueue);
-                activeOceanCirculation = &computedOceanCirculation;
-                if (computedOceanCirculation.hasActiveOceanCirculation &&
-                    computedOceanCirculation.barotropicStreamfunctionCubicMetersPerSecond.size() == cellCount) {
-                    columnClimate::commitFloatWarmStartVector(
-                        computedOceanCirculation.barotropicStreamfunctionCubicMetersPerSecond,
-                        columns.oceanStreamfunctionWarmStartCubicMetersPerSecond, false);
-                }
-                if (stepClimateCache != nullptr) {
-                    const bool pairedWithCachedWind =
-                        applyClimateWeatherCycle && hasCachedStepWind && stepClimateCache->hasSurfaceWindField;
-                    columnClimate::recordCachedOceanCirculation(
-                        *stepClimateCache, computedOceanCirculation, currentOceanMask, meanSurfaceTemperature,
-                        columns.atmosphere.surfacePressurePascals, pairedWithCachedWind);
-                }
-            }
-            if (activeOceanCirculation->hasActiveOceanCirculation &&
-                activeOceanCirculation->oceanHeatConvergenceWattsPerSquareMeter.size() == cellCount) {
-                oceanBasalHeatFluxWattsPerSquareMeter.assign(cellCount, temperatePolarOceanHeatFluxWattsPerSquareMeter);
-                for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-                    if (activeOceanCirculation->activeOceanMask[cellIndex] != 0U) {
-                        oceanBasalHeatFluxWattsPerSquareMeter[cellIndex] =
-                            columnClimate::computeOceanBasalHeatFluxWattsPerSquareMeter(
-                                activeOceanCirculation->oceanHeatConvergenceWattsPerSquareMeter[cellIndex]);
-                    }
-                }
-            }
-            if (oceanBasalHeatFluxCacheInOut != nullptr) {
-                *oceanBasalHeatFluxCacheInOut = oceanBasalHeatFluxWattsPerSquareMeter;
-            }
-        }
-    }
+    const std::span<const double> oceanBasalHeatFluxWattsPerSquareMeter = detail::resolveOceanBasalHeatFluxForSeaIce(
+        columns, cachedSurfaceWindField, midpointElapsedSeconds, applyClimateWeatherCycle, oceanBasalHeatFluxCacheInOut,
+        stepClimateCache, workQueue);
     const double effectiveSeaIceDurationSeconds =
         seaIceDurationOverrideSeconds >= 0.0 ? seaIceDurationOverrideSeconds : durationSeconds;
     const ColumnSeaIceEvaluationResult seaIce =

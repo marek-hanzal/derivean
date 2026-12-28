@@ -3,14 +3,12 @@
 #include "chronology/constant/JulianTime.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "column-climate/constant/ColumnClimateConstants.hpp"
-#include "column-hydrosphere/fn/ComputeColumnSurfaceBondAlbedo.hpp"
 #include "column-thermal/fn/ColumnThermalSolver.hpp"
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
 #include "column-thermal/fn/RadiogenicHeat.hpp"
+#include "column-thermal/fn/ResetThermalEvolutionContext.hpp"
+#include "column-thermal/fn/ThermalRadiativePreScan.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
-#include "matter/fn/MaterialTotals.hpp"
-#include "planet-columns/constant/PlanetColumnConstants.hpp"
-#include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 
@@ -18,7 +16,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <numbers>
 
 namespace derivean::simulation::columnThermal::detail {
@@ -107,11 +104,11 @@ std::vector<ThermalSubstepForcing> buildThermalSubstepForcings(double beginSecon
     return substeps;
 }
 
-ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns::PlanetColumns& columns,
-                                                            double beginSeconds, double durationSeconds,
-                                                            std::vector<double>& latitudeFactorsOutput,
-                                                            core::WorkQueue* workQueue,
-                                                            columnClimate::StepClimateTransferCache* stepClimateCache) {
+void prepareThermalColumnRadiativeInputsInto(const planetColumns::PlanetColumns& columns, double beginSeconds,
+                                             double durationSeconds, std::vector<double>& latitudeFactorsOutput,
+                                             ThermalEvolutionContext& context, core::WorkQueue* workQueue,
+                                             columnClimate::StepClimateTransferCache* stepClimateCache) {
+    resetThermalEvolutionContextForCall(context);
     const auto& grid = *columns.grid;
     const std::uint32_t count = columns.columnCount();
     const bool atmosphereActive =
@@ -119,68 +116,17 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
     computeNormalizedLatitudeInsolationFactors(grid, columns.parameters.uniformInsolationControl,
                                                latitudeFactorsOutput);
 
-    // Fused pre-scan: count thin-lid / fluid-lid columns and compute initial global solid-angle mean temperature and
-    // composition-weighted bare Bond albedo.
-    std::uint32_t thinLidColumnCount = 0U;
-    std::uint32_t activeFluidLidColumnCount = 0U;
-    bool hasAnyMoltenSurfaceColumn = false;
-    double minimumSurfaceTemperature = std::numeric_limits<double>::infinity();
-    double maximumSurfaceTemperature = -std::numeric_limits<double>::infinity();
-    world::CompensatedSum totalSolidAngleSum{};
-    world::CompensatedSum totalMantleMassSum{};
-    world::CompensatedSum totalBasaltMassSum{};
-    world::CompensatedSum totalFelsicMassSum{};
-    world::CompensatedSum totalInsolationSolidAngleSum{};
-    world::CompensatedSum spatialSurfaceWaterMassSum{};
-    world::CompensatedSum initialWeightedSurfaceTemperatureSum{};
-    world::CompensatedSum initialWeightedLiquidFractionSum{};
-    world::CompensatedSum weightedBareBondAlbedoSum{};
-    for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
-        const double liquidFraction = columns.surfaceLiquidFraction[columnIndex];
-        const double lithosphereMeters = columns.lithosphereThicknessMeters[columnIndex];
-        const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
-        minimumSurfaceTemperature = std::min(minimumSurfaceTemperature, surfaceTemperature);
-        maximumSurfaceTemperature = std::max(maximumSurfaceTemperature, surfaceTemperature);
-        // Restrict thin-lid and 5 yr magma-ocean geometric ramps strictly to surface-accessible molten or thin lids
-        // (never cool ocean/continental planets carrying deep lower-crustal partial melt beneath a thick solid lid).
-        if (lithosphereMeters < 2000.0 ||
-            planetColumns::hasSurfaceAccessiblePercolatingMelt(surfaceTemperature, liquidFraction, lithosphereMeters)) {
-            ++thinLidColumnCount;
-        }
-        const double surfaceAccessibleLiquidFraction = planetColumns::computeSurfaceAccessibleCrustMeltFraction(
-            surfaceTemperature, liquidFraction, lithosphereMeters);
-        if (surfaceAccessibleLiquidFraction > 0.0 ||
-            surfaceTemperature > planetColumns::basaltSolidusTemperatureKelvin) {
-            hasAnyMoltenSurfaceColumn = true;
-        }
-        if (planetColumns::hasSurfaceAccessibleFluidLidMelt(surfaceTemperature, liquidFraction, lithosphereMeters)) {
-            ++activeFluidLidColumnCount;
-        }
-        const double columnBareAlbedo = columnHydrosphere::computeColumnSurfaceBondAlbedoAtIndex(columns, columnIndex);
-        const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
-        const double insolationWeight =
-            solidAngle * (latitudeFactorsOutput.empty() ? 1.0 : latitudeFactorsOutput[columnIndex]);
-        world::accumulate(totalSolidAngleSum, solidAngle);
-        world::accumulate(totalMantleMassSum, std::max(0.0, columns.mantleMassKilograms[columnIndex]));
-        world::accumulate(totalBasaltMassSum, std::max(0.0, columns.basaltMassKilograms[columnIndex]));
-        world::accumulate(totalFelsicMassSum, std::max(0.0, columns.felsicMassKilograms[columnIndex]));
-        world::accumulate(totalInsolationSolidAngleSum, insolationWeight);
-        if (columns.waterMassKilograms[columnIndex] > 0.0) {
-            world::accumulate(spatialSurfaceWaterMassSum, columns.waterMassKilograms[columnIndex]);
-        }
-        world::accumulate(initialWeightedSurfaceTemperatureSum, solidAngle * surfaceTemperature);
-        world::accumulate(initialWeightedLiquidFractionSum, solidAngle * liquidFraction);
-        world::accumulate(weightedBareBondAlbedoSum, insolationWeight * columnBareAlbedo);
-    }
+    // Parallel deterministic fused pre-scan (1T == NT): count thin-lid / fluid-lid columns and compute initial global
+    // solid-angle mean temperature and composition-weighted bare Bond albedo.
+    const ThermalColumnRadiativePreScan preScan =
+        scanThermalColumnRadiativeInputsDeterministic(columns, latitudeFactorsOutput, workQueue);
 
-    const double totalSolidAngle = std::max(world::combined(totalSolidAngleSum), 1.0e-12);
-    const double totalInsolationSolidAngle = std::max(world::combined(totalInsolationSolidAngleSum), 1.0e-12);
-    const double totalSpatialSurfaceWaterMass = world::combined(spatialSurfaceWaterMassSum);
-    const double initialMeanSurfaceTemperature =
-        world::combined(initialWeightedSurfaceTemperatureSum) / totalSolidAngle;
-    const double initialMeanLiquidFraction = world::combined(initialWeightedLiquidFractionSum) / totalSolidAngle;
-    const double meanBareBondAlbedo =
-        std::clamp(world::combined(weightedBareBondAlbedoSum) / totalInsolationSolidAngle, 0.0, 0.95);
+    const double totalSolidAngle = std::max(preScan.totalSolidAngle, 1.0e-12);
+    const double totalInsolationSolidAngle = std::max(preScan.totalInsolationSolidAngle, 1.0e-12);
+    const double totalSpatialSurfaceWaterMass = preScan.totalSpatialSurfaceWaterMassKilograms;
+    const double initialMeanSurfaceTemperature = preScan.initialWeightedSurfaceTemperature / totalSolidAngle;
+    const double initialMeanLiquidFraction = preScan.initialWeightedLiquidFraction / totalSolidAngle;
+    const double meanBareBondAlbedo = std::clamp(preScan.weightedBareBondAlbedo / totalInsolationSolidAngle, 0.0, 0.95);
     double initialGreenhouseBlanketing = 1.0;
     double initialEffectiveBondAlbedo = meanBareBondAlbedo;
     if (atmosphereActive) {
@@ -199,7 +145,7 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
         (1.0 - initialEffectiveBondAlbedo);
     const double initialNetRadiativeFlux =
         (initialBlackbodyFlux / std::max(initialGreenhouseBlanketing, 1.0)) - initialAbsorbedSolarFlux;
-    const bool hasActiveFluidLidMelt = (activeFluidLidColumnCount * 100U >= count);
+    const bool hasActiveFluidLidMelt = (preScan.activeFluidLidColumnCount * 100U >= count);
     const bool needsSteamCondensationResolution =
         atmosphereActive && initialMeanSurfaceTemperature > postSolidificationSteamResolutionTemperatureKelvin &&
         durationSeconds > initialThinSolidLidThermalSubstepSeconds && std::abs(initialNetRadiativeFlux) > 15.0;
@@ -214,35 +160,44 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
         !hasHotAtmosphericMagmaSkin &&
         initialMeanSurfaceTemperature <= columnClimate::climateBalanceMoltenOrHotSurfaceThresholdKelvin;
 
-    ThermalEvolutionContext context{
-        .atmosphereActive = atmosphereActive,
-        .totalSolidAngle = totalSolidAngle,
-        .totalMantleMassKilograms = world::combined(totalMantleMassSum),
-        .totalBasaltMassKilograms = world::combined(totalBasaltMassSum),
-        .totalFelsicMassKilograms = world::combined(totalFelsicMassSum),
-        .totalSpatialSurfaceWaterMassKilograms = totalSpatialSurfaceWaterMass,
-        .meanBareBondAlbedo = meanBareBondAlbedo,
-        .currentMeanSurfaceTemperatureKelvin = initialMeanSurfaceTemperature,
-        .currentMinimumSurfaceTemperatureKelvin = minimumSurfaceTemperature,
-        .currentMeanLiquidFraction = initialMeanLiquidFraction,
-        .initialGreenhouseBlanketingFactor = initialGreenhouseBlanketing,
-        .hasAnyMoltenSurfaceColumn = hasAnyMoltenSurfaceColumn,
-        .hasActiveFluidLidMelt = hasActiveFluidLidMelt,
-        .needsThinLidResolution = (thinLidColumnCount * 100U >= count) || needsSteamCondensationResolution,
-        .hasHotAtmosphericMagmaSkin = hasHotAtmosphericMagmaSkin,
-        .needsCirculationContrastRefresh =
-            climateCirculationEligible && ((maximumSurfaceTemperature - minimumSurfaceTemperature) < 2.0),
-        .coreAreaSquareMeters = 4.0 * std::numbers::pi * columns.core.radiusMeters * columns.core.radiusMeters,
-        .coreBoundaryLayerThicknessMeters = std::min(referenceCoreMantleBoundaryLayerThicknessMeters,
-                                                     std::max(1000.0, 0.5 * columns.core.radiusMeters)),
-        .mantleDepthMeters = std::max(1000.0, columns.parameters.referenceRadiusMeters - columns.core.radiusMeters),
-        .coreHeatCapacityJoulesPerKelvin =
-            columns.core.massKilograms * columns.core.specificHeatCapacityJoulesPerKilogramKelvin,
-    };
+    context.atmosphereActive = atmosphereActive;
+    context.totalSolidAngle = totalSolidAngle;
+    context.totalMantleMassKilograms = preScan.totalMantleMassKilograms;
+    context.totalBasaltMassKilograms = preScan.totalBasaltMassKilograms;
+    context.totalFelsicMassKilograms = preScan.totalFelsicMassKilograms;
+    context.totalSpatialSurfaceWaterMassKilograms = totalSpatialSurfaceWaterMass;
+    context.meanBareBondAlbedo = meanBareBondAlbedo;
+    context.currentMeanSurfaceTemperatureKelvin = initialMeanSurfaceTemperature;
+    context.currentMinimumSurfaceTemperatureKelvin = preScan.minimumSurfaceTemperatureKelvin;
+    context.currentMeanLiquidFraction = initialMeanLiquidFraction;
+    context.initialGreenhouseBlanketingFactor = initialGreenhouseBlanketing;
+    context.hasAnyMoltenSurfaceColumn = (preScan.hasAnyMoltenSurfaceColumn != 0U);
+    context.hasActiveFluidLidMelt = hasActiveFluidLidMelt;
+    context.needsThinLidResolution = (preScan.thinLidColumnCount * 100U >= count) || needsSteamCondensationResolution;
+    context.hasHotAtmosphericMagmaSkin = hasHotAtmosphericMagmaSkin;
+    context.needsCirculationContrastRefresh =
+        climateCirculationEligible &&
+        ((preScan.maximumSurfaceTemperatureKelvin - preScan.minimumSurfaceTemperatureKelvin) < 2.0);
+    context.coreAreaSquareMeters = 4.0 * std::numbers::pi * columns.core.radiusMeters * columns.core.radiusMeters;
+    context.coreBoundaryLayerThicknessMeters =
+        std::min(referenceCoreMantleBoundaryLayerThicknessMeters, std::max(1000.0, 0.5 * columns.core.radiusMeters));
+    context.mantleDepthMeters = std::max(1000.0, columns.parameters.referenceRadiusMeters - columns.core.radiusMeters);
+    context.coreHeatCapacityJoulesPerKelvin =
+        columns.core.massKilograms * columns.core.specificHeatCapacityJoulesPerKilogramKelvin;
     if (climateCirculationEligible) {
         populateThermalClimateCirculationFields(columns, beginSeconds + 0.5 * durationSeconds, context, workQueue,
                                                 stepClimateCache);
     }
+}
+
+ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns::PlanetColumns& columns,
+                                                            double beginSeconds, double durationSeconds,
+                                                            std::vector<double>& latitudeFactorsOutput,
+                                                            core::WorkQueue* workQueue,
+                                                            columnClimate::StepClimateTransferCache* stepClimateCache) {
+    ThermalEvolutionContext context{};
+    prepareThermalColumnRadiativeInputsInto(columns, beginSeconds, durationSeconds, latitudeFactorsOutput, context,
+                                            workQueue, stepClimateCache);
     return context;
 }
 
