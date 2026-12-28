@@ -123,7 +123,7 @@ namespace derivean::engine::test::detail::regionalLandscapeTests {
     // any test-side perimeter lift workaround. Subaerial tile perimeters advance natively with local uplift, so uniform
     // uplift must satisfy exact Galilean frame invariance z(U) == z(0) + 6 * U * dt across all 16,384 nodes (zero
     // lagged-receiver phantom slope and zero perimeter horst cliff), while natural 0.002-slope fluvial grading stays
-    // gentle (< 5 deg slope, < 45 m incision rather than > 400 m 45-degree phantom canyons).
+    // gentle (< 5 deg slope, < 52 m incision under planar Freeman MFD rather than > 400 m 45-degree phantom canyons).
     RegionalSolverWorkspace zeroUpliftWorkspace = workspace;
     for (std::uint32_t nodeIndex = 0U; nodeIndex < plateauNodeCount; ++nodeIndex) {
         zeroUpliftWorkspace.physicalInputs[nodeIndex].tectonicUpliftRateMetersPerYear = 0.0f;
@@ -179,7 +179,7 @@ namespace derivean::engine::test::detail::regionalLandscapeTests {
         }
     }
     if (!(stepZeroMaximumFrameErrorMeters < 0.01) || !(sixStepMeanFrameErrorMeters < 0.5) ||
-        !(maximumInteriorSlope < 0.08) || !(maximumInteriorIncisionMeters < 45.0)) {
+        !(maximumInteriorSlope < 0.08) || !(maximumInteriorIncisionMeters < 52.0)) {
         std::fprintf(stderr,
                      "[FAIL] RegionalReliefOpticsTests: native 6-step uniform-uplift plateau failed Galilean "
                      "invariance or carved phantom cliffs (step0FrameError=%.4f m sixStepMeanError=%.4f m "

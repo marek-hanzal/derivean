@@ -115,8 +115,13 @@ struct PreparedVolumetricColumn {
     const double bareSoilExposure =
         1.0 - simulation::math::evaluateSmoothStep(0.12, 0.42,
                                                    static_cast<double>(column.layerStack.vegetationCoverFraction));
+    // Shannon (1949) Nyquist anti-aliasing for 0.24 m half-width desiccation cracks: preserve full 3D crack depth at
+    // LOD 0-1 (0.25..0.50 m voxels) and smoothly fade to 0.0 by 2.0 m voxels so coarse 16 m LOD-6 bricks never alias
+    // sub-voxel mudcracks into 16 m potholes or Band A <-> Band B 3 km seam tears.
+    const double clayCrackNyquistWeight =
+        1.0 - simulation::math::evaluateSmoothStep(0.50, 2.0, column.voxelFilterWidthMeters);
     const double cohesiveClayGate =
-        (cohesiveClayRegimeAllowed ? 1.0 : 0.0) * prepared.sculptingWeight * bareSoilExposure *
+        (cohesiveClayRegimeAllowed ? 1.0 : 0.0) * prepared.sculptingWeight * clayCrackNyquistWeight * bareSoilExposure *
         simulation::math::evaluateSmoothStep(0.22, 0.55, prepared.effectiveSoilThicknessMeters) *
         (1.0 - simulation::math::evaluateSmoothStep(
                    0.45, 0.85, static_cast<double>(column.processPoint.sandAccumulationPotential))) *

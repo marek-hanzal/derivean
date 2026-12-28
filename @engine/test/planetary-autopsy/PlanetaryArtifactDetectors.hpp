@@ -53,22 +53,22 @@ namespace detail {
     return explorer;
 }
 
-// Checks whether a Dual Contouring cell stencil (center plus +-voxelSpacing corners) lies completely outside an
+// Checks whether a Dual Contouring 3x3 cell stencil (+-voxelSpacing in east/south) lies completely outside an
 // intentional narrow sub-voxel crack/crevasse so mudcrack wall cells are distinguished from smooth-slope stairs.
 [[nodiscard]] inline bool isSmoothVolumetricRegolithStencil(
     const surfaceVolumetricTerrain::VolumetricTerrainColumnGrid& columnGrid, glm::dvec2 chartPositionMeters,
     double stencilRadiusMeters) noexcept {
-    const auto isColumnSmooth = [&](glm::dvec2 probePositionMeters) noexcept {
-        const auto column =
-            surfaceVolumetricTerrain::interpolateVolumetricTerrainColumn(columnGrid, probePositionMeters);
-        const auto prepared = surfaceVolumetricTerrain::detail::prepareVolumetricColumn(column);
-        return prepared.clayCrackCarveDepthMeters < 1.0e-3 && prepared.glacierCrevasseFraction < 1.0e-3;
-    };
-    return isColumnSmooth(chartPositionMeters) &&
-           isColumnSmooth({chartPositionMeters.x - stencilRadiusMeters, chartPositionMeters.y - stencilRadiusMeters}) &&
-           isColumnSmooth({chartPositionMeters.x + stencilRadiusMeters, chartPositionMeters.y - stencilRadiusMeters}) &&
-           isColumnSmooth({chartPositionMeters.x - stencilRadiusMeters, chartPositionMeters.y + stencilRadiusMeters}) &&
-           isColumnSmooth({chartPositionMeters.x + stencilRadiusMeters, chartPositionMeters.y + stencilRadiusMeters});
+    for (const double offsetSouth : {-stencilRadiusMeters, 0.0, stencilRadiusMeters}) {
+        for (const double offsetEast : {-stencilRadiusMeters, 0.0, stencilRadiusMeters}) {
+            const auto column = surfaceVolumetricTerrain::interpolateVolumetricTerrainColumn(
+                columnGrid, {chartPositionMeters.x + offsetEast, chartPositionMeters.y + offsetSouth});
+            const auto prepared = surfaceVolumetricTerrain::detail::prepareVolumetricColumn(column);
+            if (prepared.clayCrackCarveDepthMeters >= 1.0e-3 || prepared.glacierCrevasseFraction >= 1.0e-3) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 [[nodiscard]] inline bool sampleVolumetricBrickMeshElevationAtPoint(

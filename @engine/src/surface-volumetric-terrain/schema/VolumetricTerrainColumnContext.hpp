@@ -49,6 +49,7 @@ struct VolumetricTerrainColumnContext {
     double rockResistanceScale = 0.5;
     double tectonicFoldWarpMeters = 0.0;
     double sculptingLevelOfDetailWeight = 1.0;
+    double voxelFilterWidthMeters = 0.25;
     double moltenSuppressionWeight = 1.0;
     float regionalSedimentaryBedResistance = 0.5f;
     float regionalCanyonWallExposure = 0.0f;

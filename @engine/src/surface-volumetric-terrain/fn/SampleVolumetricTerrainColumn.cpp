@@ -30,6 +30,7 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     context.chartPositionMeters = chartPositionMeters;
     context.planetSeed = planetary.planetSeed != 0U ? planetary.planetSeed : volumetricDefaultPlanetSeed;
     context.sculptingLevelOfDetailWeight = std::clamp(sculptingLevelOfDetailWeight, 0.0, 1.0);
+    context.voxelFilterWidthMeters = std::max(filterWidthMeters, 0.25);
     if (!planetary.grid || !(radiusMeters > 0.0)) {
         return context;
     }
