@@ -192,8 +192,8 @@ namespace derivean::engine::test {
         return false;
     }
 
-    // 4. Mid-range high-altitude aim (160 m < distance <= 1,536 m) resolves on the 3D volumetric isosurface,
-    //    and very-long-range aim (> 1,536 m) hands off cleanly to far-field raymarch.
+    // 4. Mid-range high-altitude aim (160 m < distance <= 3,072 m) resolves on the 3D volumetric isosurface,
+    //    and very-long-range aim (> 3,072 m) hands off cleanly to far-field raymarch.
     SurfaceExplorer highFlyer = baseExplorer;
     highFlyer.flying = true;
     highFlyer.altitudeMeters = 500.0;
@@ -201,7 +201,7 @@ namespace derivean::engine::test {
     const auto midRangeDestination = resolveSurfaceAimTeleport(highFlyer, &plateauRelief, testEarthRadiusMeters);
     if (!midRangeDestination || !(midRangeDestination->rayHitDistanceMeters > 160.0) ||
         !(midRangeDestination->rayHitDistanceMeters <= volumetricTerrainCutoffRadiusMeters)) {
-        std::fprintf(stderr, "[FAIL] VolumetricAimTeleport: mid-range volumetric aim (160..1536 m) failed\n");
+        std::fprintf(stderr, "[FAIL] VolumetricAimTeleport: mid-range volumetric aim (160..3072 m) failed\n");
         return false;
     }
     const SurfaceExplorer midRangeHitExplorer = relocateSurfaceAimExplorer(

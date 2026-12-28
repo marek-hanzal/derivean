@@ -10,6 +10,8 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/SphericalTangentFrame.hpp"
+#include "surface-volumetric-terrain/fn/BuildVolumetricTerrainBrick.hpp"
+#include "surface-volumetric-terrain/fn/PlanVolumetricTerrainBricks.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 
 #include <algorithm>
@@ -24,17 +26,6 @@
 
 namespace derivean::engine::test::planetaryAutopsy::detail {
 namespace {
-
-[[nodiscard]] surfaceExplorer::SurfaceExplorer makePeakExplorer(const glm::dvec3& directionUnit) noexcept {
-    surfaceExplorer::SurfaceExplorer explorer{};
-    explorer.up = glm::normalize(directionUnit);
-    glm::dvec3 eastAxis{};
-    glm::dvec3 northAxis{};
-    surfaceExplorer::detail::computeSphericalEastNorthAxes(explorer.up, eastAxis, northAxis);
-    explorer.east = eastAxis;
-    explorer.south = -northAxis;
-    return explorer;
-}
 
 [[nodiscard]] double sampleReliefElevationAtChart(const surfaceExplorer::SurfaceExplorer& explorer,
                                                   const surfaceExplorer::PlanetarySurfaceRelief& planetary,
@@ -58,17 +49,20 @@ void populateBandABAndBandBCSeamMetrics(const simulation::planetColumns::PlanetC
     const auto& grid = *columns.grid;
     const auto& planetary = *surfaceRelief.planetaryCells;
     const double planetRadiusMeters = std::max(planetary.referenceRadiusMeters, grid.planetRadiusMeters);
-    const surfaceExplorer::SurfaceExplorer peakExplorer = makePeakExplorer(metricsInOut.mountainPeakDirectionUnit);
+    const surfaceExplorer::SurfaceExplorer peakExplorer =
+        makeAutopsyExplorerAtDirection(metricsInOut.mountainPeakDirectionUnit);
 
-    // 1. Watertight 3,072 m Band A <-> Band B seam check on the real evolved mountain-peak site.
+    // 1. Non-tautological 3,072 m Band A <-> Band B seam check on the real evolved mountain-peak site:
+    //    build actual Band A Dual Contouring bricks at x in [2816, 3072] m and compare directly against Band B's
+    //    native compiled meshlet border at x = 3,072 m without any westBorderElevationOverridesMeters shortcut.
     const auto outerBandAGrid = surfaceVolumetricTerrain::sampleVolumetricTerrainColumnGrid(
         peakExplorer, planetary, planetRadiusMeters, 2'816, 0, 256U, &surfaceRelief);
-    std::vector<double> bandABoundaryElevations(17U, 0.0);
-    for (std::uint32_t southIndex = 0U; southIndex < 17U; ++southIndex) {
-        const double southMeters = static_cast<double>(southIndex) * 16.0;
-        bandABoundaryElevations[southIndex] =
-            surfaceVolumetricTerrain::interpolateVolumetricTerrainColumn(outerBandAGrid, {3'072.0, southMeters})
-                .solidBedElevationMeters;
+    const auto outerBandABrickKeys =
+        surfaceVolumetricTerrain::planVolumetricTerrainBricksFromColumnGrid(outerBandAGrid);
+    std::vector<surfaceVolumetricTerrain::VolumetricTerrainBrickMesh> outerBandABricks;
+    outerBandABricks.reserve(outerBandABrickKeys.size());
+    for (const auto& brickKey : outerBandABrickKeys) {
+        outerBandABricks.push_back(surfaceVolumetricTerrain::buildVolumetricTerrainBrickMesh(outerBandAGrid, brickKey));
     }
     breaklineMeshlets::StratifiedReliefTileInput bandBInnerTile{
         .gridPointCountEast = 17U,
@@ -87,18 +81,29 @@ void populateBandABAndBandBCSeamMetrics(const simulation::planetColumns::PlanetC
                                              static_cast<double>(southIndex) * 16.0, 16.0, hintTriangle);
         }
     }
-    breaklineMeshlets::BreaklineMeshletCompileOptions bandBInnerOptions{};
-    bandBInnerOptions.boundaryStitch.westBorderElevationOverridesMeters = bandABoundaryElevations;
+    const breaklineMeshlets::BreaklineMeshletCompileOptions bandBInnerOptions{};
     const auto bandBInnerMeshlet = breaklineMeshlets::compileBreaklineAlignedMeshlet(bandBInnerTile, bandBInnerOptions);
     for (const auto& vertex : bandBInnerMeshlet.vertices) {
         if (std::abs(static_cast<double>(vertex.positionMeters.x) - 3'072.0) < 1.0e-3) {
-            const auto southIndex =
-                static_cast<std::size_t>(std::llround(static_cast<double>(vertex.positionMeters.z) / 16.0));
-            if (southIndex < bandABoundaryElevations.size()) {
-                metricsInOut.bandABThreeKilometerSeamMaximumGapMeters = std::max(
-                    metricsInOut.bandABThreeKilometerSeamMaximumGapMeters,
-                    std::abs(static_cast<double>(vertex.positionMeters.y) - bandABoundaryElevations[southIndex]));
+            const double southMeters = std::clamp(static_cast<double>(vertex.positionMeters.z), 0.01, 255.99);
+            double bandAElevationMeters = 0.0;
+            bool bandAHit = false;
+            for (const auto& brickMesh : outerBandABricks) {
+                double candidateElevation = 0.0;
+                if (sampleVolumetricBrickMeshElevationAtPoint(brickMesh, 3'071.99, southMeters, candidateElevation)) {
+                    bandAElevationMeters =
+                        bandAHit ? std::max(bandAElevationMeters, candidateElevation) : candidateElevation;
+                    bandAHit = true;
+                }
             }
+            if (!bandAHit) {
+                bandAElevationMeters =
+                    surfaceVolumetricTerrain::interpolateVolumetricTerrainColumn(outerBandAGrid, {3'072.0, southMeters})
+                        .solidBedElevationMeters;
+            }
+            metricsInOut.bandABThreeKilometerSeamMaximumGapMeters =
+                std::max(metricsInOut.bandABThreeKilometerSeamMaximumGapMeters,
+                         std::abs(static_cast<double>(vertex.positionMeters.y) - bandAElevationMeters));
         }
     }
 
@@ -179,7 +184,7 @@ void populateBandABAndBandBCSeamMetrics(const simulation::planetColumns::PlanetC
             bandBOuterTile.surfaceElevationMeters[static_cast<std::size_t>(southIndex) * 17U + eastIndex] =
                 sampleReliefElevationAtChart(peakExplorer, planetary, planetRadiusMeters,
                                              57'344.0 + static_cast<double>(eastIndex) * 512.0,
-                                             -4'096.0 + static_cast<double>(southIndex) * 512.0, 1'024.0, hintTriangle);
+                                             -4'096.0 + static_cast<double>(southIndex) * 512.0, 512.0, hintTriangle);
         }
     }
     breaklineMeshlets::BreaklineMeshletCompileOptions bandBOuterOptions{};

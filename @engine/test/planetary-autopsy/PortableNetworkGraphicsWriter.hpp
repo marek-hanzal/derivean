@@ -8,6 +8,8 @@
 #include <span>
 #include <vector>
 
+// Minimal dependency-free PNG writer implementing RFC 1950 (ZLIB), RFC 1951 (uncompressed DEFLATE stored blocks), and
+// ISO/IEC 15948 / W3C PNG framing (CRC-32, Adler-32, IHDR/IDAT/IEND) for diagnostic autopsy maps (docs/credits.md).
 namespace derivean::engine::test::planetaryAutopsy {
 namespace detail {
 

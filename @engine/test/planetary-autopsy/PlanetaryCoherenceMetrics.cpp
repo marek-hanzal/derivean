@@ -188,9 +188,8 @@ OrogenicRidgeCoherenceMetrics computeOrogenicRidgeCoherenceMetrics(
     double mountainThreshold = 1'000.0;
     if (!dryLandElevations.empty()) {
         std::ranges::sort(dryLandElevations);
-        mountainThreshold = std::min(
-            1'000.0,
-            dryLandElevations[static_cast<std::size_t>(0.85 * static_cast<double>(dryLandElevations.size() - 1U))]);
+        mountainThreshold =
+            dryLandElevations[static_cast<std::size_t>(0.85 * static_cast<double>(dryLandElevations.size() - 1U))];
     }
     std::ranges::sort(sortedStrainRates);
     const double strainThreshold =

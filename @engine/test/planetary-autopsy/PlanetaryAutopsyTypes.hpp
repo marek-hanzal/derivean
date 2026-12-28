@@ -30,6 +30,9 @@ struct ContinentCoastlineMetrics {
     std::uint32_t connectedLandmassCount = 0U;
     std::uint32_t majorContinentCount = 0U;
     double largestContinentAreaFraction = 0.0;
+    // Spherical isoperimetric quotient Q = 4*pi*A*(1 - A/(4*pi*R^2)) / P^2 (Osserman 1978; docs/credits.md).
+    // Evaluated on discrete hexagonal/pentagonal Voronoi cell boundaries, where Cauchy-Crofton discretization of a
+    // smooth spherical cap yields an upper ceiling near (pi / 4)^2 ~= 0.617 rather than 1.0.
     double areaWeightedIsoperimetricQuotient = 0.0;
     double minimumMajorIsoperimetricQuotient = 0.0;
     double maximumMajorIsoperimetricQuotient = 0.0;
@@ -81,6 +84,8 @@ struct ThreeBandTerrainAuditMetrics {
     double smoothSlopeGradient = 0.0;
     double bandASmoothSlopeMaximumResidualMeters = 0.0;
     double bandASecondDifferencePeriodicPeakRatio = 0.0;
+    std::uint32_t bandASmoothVertexCount = 0U;
+    std::uint32_t bandASmoothTransectSampleCount = 0U;
     std::uint32_t bandAContourTerraceStepCount = 0U;
     std::uint32_t bandAVoxelStairCount = 0U;
     double bandABThreeKilometerSeamMaximumGapMeters = 0.0;

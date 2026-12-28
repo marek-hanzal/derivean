@@ -117,17 +117,18 @@ void printSeedAutopsyReport(const SeedAutopsyReport& report) {
                 stamps.worstSpikeLatitudeDegrees, stamps.worstSpikeLongitudeDegrees, stamps.worstSpikeElevationMeters,
                 stamps.worstSpikeNeighborDeltaMeters, stamps.worstSpikeBoreholeSummary.c_str());
     std::printf("  [3-Band 3D]  smoothSlope=(lat=%.2f lon=%.2f elev=%.0f m grad=%.3f) maxRes=%.4f m "
-                "fftPeakRatio=%.2f terraceSteps=%u voxelStairs=%u\n"
+                "fftPeakRatio=%.2f terraceSteps=%u voxelStairs=%u (verts=%u transect=%u)\n"
                 "               seam3kmGap=%.4f m | seam65.5kmGap=%.4f m | bandC150kmRetention=%.1f%%\n"
                 "               peakSite=(lat=%.2f lon=%.2f elev=%.0f m) outcropSite=(lat=%.2f lon=%.2f elev=%.0f m)\n",
                 terrain.smoothSlopeLatitudeDegrees, terrain.smoothSlopeLongitudeDegrees,
                 terrain.smoothSlopeElevationMeters, terrain.smoothSlopeGradient,
                 terrain.bandASmoothSlopeMaximumResidualMeters, terrain.bandASecondDifferencePeriodicPeakRatio,
-                terrain.bandAContourTerraceStepCount, terrain.bandAVoxelStairCount,
-                terrain.bandABThreeKilometerSeamMaximumGapMeters, terrain.bandBCSixtyFiveKilometerSeamMaximumGapMeters,
-                terrain.bandCHorizonPeakRetentionFraction * 100.0, terrain.mountainPeakLatitudeDegrees,
-                terrain.mountainPeakLongitudeDegrees, terrain.mountainPeakElevationMeters,
-                terrain.outcropLatitudeDegrees, terrain.outcropLongitudeDegrees, terrain.outcropElevationMeters);
+                terrain.bandAContourTerraceStepCount, terrain.bandAVoxelStairCount, terrain.bandASmoothVertexCount,
+                terrain.bandASmoothTransectSampleCount, terrain.bandABThreeKilometerSeamMaximumGapMeters,
+                terrain.bandBCSixtyFiveKilometerSeamMaximumGapMeters, terrain.bandCHorizonPeakRetentionFraction * 100.0,
+                terrain.mountainPeakLatitudeDegrees, terrain.mountainPeakLongitudeDegrees,
+                terrain.mountainPeakElevationMeters, terrain.outcropLatitudeDegrees, terrain.outcropLongitudeDegrees,
+                terrain.outcropElevationMeters);
     std::fflush(stdout);
 }
 
@@ -161,10 +162,12 @@ void printSeedAutopsyReport(const SeedAutopsyReport& report) {
     const bool finiteMetrics = std::isfinite(reportOut.hypsometry.ashmanBimodalityIndex) &&
                                std::isfinite(reportOut.continents.coastlineFractalDimension) &&
                                std::isfinite(reportOut.coherence.mountainBeltMeanCoherence);
-    const bool threeBandClean = terrain.bandAContourTerraceStepCount == 0U && terrain.bandAVoxelStairCount == 0U &&
-                                terrain.bandASmoothSlopeMaximumResidualMeters < 0.15 &&
-                                terrain.bandABThreeKilometerSeamMaximumGapMeters < 0.05 &&
-                                terrain.bandBCSixtyFiveKilometerSeamMaximumGapMeters < 0.05;
+    const bool threeBandClean =
+        terrain.bandASmoothVertexCount >= 32U && terrain.bandASmoothTransectSampleCount >= 32U &&
+        terrain.bandAContourTerraceStepCount == 0U && terrain.bandAVoxelStairCount == 0U &&
+        terrain.bandASmoothSlopeMaximumResidualMeters < 0.15 && terrain.bandASecondDifferencePeriodicPeakRatio < 12.0 &&
+        terrain.bandABThreeKilometerSeamMaximumGapMeters < 0.50 &&
+        terrain.bandBCSixtyFiveKilometerSeamMaximumGapMeters < 0.05;
     if (!mapsExported || !finiteMetrics || !threeBandClean) {
         std::fprintf(stderr, "[planetary-autopsy] FAIL Seed %llu (maps=%d finite=%d 3band=%d)\n",
                      static_cast<unsigned long long>(seed), mapsExported ? 1 : 0, finiteMetrics ? 1 : 0,

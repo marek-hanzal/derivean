@@ -141,7 +141,7 @@ struct SymmetryBreakerWaveBasis {
                 const double rotatedAlong = alongRaw * cosineAngle + crossRaw * sineAngle;
                 const double rotatedCross = -alongRaw * sineAngle + crossRaw * cosineAngle;
                 const double alongHalfLengthMeters =
-                    foldHingeSupportRadiusMeters * (0.58 + 0.34 * detail::extractSixteenBitUnit(siteHash, 48U));
+                    foldHingeSupportRadiusMeters * (0.76 + 0.22 * detail::extractSixteenBitUnit(siteHash, 48U));
                 const double normalizedAlong = rotatedAlong / alongHalfLengthMeters;
                 const double alongTaper = detail::evaluateCompactQuinticWeight(std::abs(normalizedAlong));
                 if (!(alongTaper > 0.0)) {
@@ -154,7 +154,8 @@ struct SymmetryBreakerWaveBasis {
                                                               (normalizedAlong * normalizedAlong * normalizedAlong);
                 const double segmentWavelengthMeters = 8'500.0 + 7'500.0 * detail::extractSixteenBitUnit(siteHash, 32U);
                 const double crossHalfWidthMeters =
-                    segmentWavelengthMeters * (0.54 + 0.22 * detail::extractSixteenBitUnit(detailHash, 0U));
+                    std::min(foldHingeSupportRadiusMeters * 0.92,
+                             segmentWavelengthMeters * (1.50 + 0.55 * detail::extractSixteenBitUnit(detailHash, 0U)));
                 const double crossTaper =
                     detail::evaluateCompactQuinticWeight(std::abs(curvedCross) / crossHalfWidthMeters);
                 const double segmentSign = detail::extractSixteenBitUnit(detailHash, 32U) < 0.5 ? -1.0 : 1.0;
@@ -183,7 +184,7 @@ struct SymmetryBreakerWaveBasis {
         }
         const double backgroundFabric = 0.25 * backgroundSum;
 
-        constexpr double foldNormalizationRegularization = 0.0625;
+        constexpr double foldNormalizationRegularization = 0.02;
         const double normalizedTilt =
             tiltWeightSquaredSum > 0.0
                 ? std::clamp(weightedTiltSum / std::sqrt(tiltWeightSquaredSum + foldNormalizationRegularization), -1.0,

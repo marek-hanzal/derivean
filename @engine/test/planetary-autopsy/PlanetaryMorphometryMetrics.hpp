@@ -26,6 +26,7 @@ namespace detail {
 void populateActiveMarginsAndCoastlineFractal(const simulation::planetColumns::PlanetColumns& columns,
                                               const surfaceExplorer::PlanetarySurfaceRelief& relief,
                                               const std::vector<std::uint8_t>& isDryLand,
+                                              const std::vector<std::uint8_t>& isMajorContinentCell,
                                               ContinentCoastlineMetrics& metricsInOut);
 
 } // namespace detail

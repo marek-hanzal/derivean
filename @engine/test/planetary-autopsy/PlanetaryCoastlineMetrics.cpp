@@ -45,6 +45,7 @@ ContinentCoastlineMetrics computeContinentCoastlineMetrics(const simulation::pla
     }
 
     std::vector<std::uint8_t> visited(cellCount, 0U);
+    std::vector<std::uint8_t> isMajorContinentCell(cellCount, 0U);
     std::vector<std::uint32_t> traversalQueue;
     traversalQueue.reserve(cellCount / 4U);
     double weightedQuotientSum = 0.0;
@@ -93,11 +94,16 @@ ContinentCoastlineMetrics computeContinentCoastlineMetrics(const simulation::pla
         const double areaFraction = componentArea / std::max(sphereAreaSquareMeters, 1.0);
         metrics.largestContinentAreaFraction = std::max(metrics.largestContinentAreaFraction, areaFraction);
         if (areaFraction >= 0.005 && componentPerimeter > 1.0) {
+            // Osserman (1978) spherical isoperimetric quotient on discrete Voronoi cell boundaries (Cauchy-Crofton
+            // discrete ceiling ~= (pi / 4)^2 ~= 0.617 for a smooth spherical cap; docs/credits.md).
             const double sphericalCorrection = std::max(1.0 - areaFraction, 1.0e-6);
             const double quotient = std::clamp((4.0 * std::numbers::pi * componentArea * sphericalCorrection) /
                                                    (componentPerimeter * componentPerimeter),
                                                0.0, 1.0);
             ++metrics.majorContinentCount;
+            for (const std::uint32_t memberCell : traversalQueue) {
+                isMajorContinentCell[memberCell] = 1U;
+            }
             weightedQuotientSum += componentArea * quotient;
             majorAreaSum += componentArea;
             metrics.minimumMajorIsoperimetricQuotient = std::min(metrics.minimumMajorIsoperimetricQuotient, quotient);
@@ -140,7 +146,7 @@ ContinentCoastlineMetrics computeContinentCoastlineMetrics(const simulation::pla
         metrics.minimumMajorIsoperimetricQuotient = 0.0;
     }
 
-    detail::populateActiveMarginsAndCoastlineFractal(columns, relief, isDryLand, metrics);
+    detail::populateActiveMarginsAndCoastlineFractal(columns, relief, isDryLand, isMajorContinentCell, metrics);
     return metrics;
 }
 

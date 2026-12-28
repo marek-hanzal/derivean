@@ -53,7 +53,9 @@ inline void buildEightDirectionReceiverGraphAndTopologicalStack(std::uint32_t gr
             std::uint32_t bestReceiver = nodeIndex;
             float bestSlope = 0.0f;
             float bestDistance = cardinalSpacing;
-            for (std::uint32_t directionIndex = 0U; directionIndex < 8U; ++directionIndex) {
+            const std::uint32_t directionStart = (nodeIndex * 3U) & 7U;
+            for (std::uint32_t directionOffset = 0U; directionOffset < 8U; ++directionOffset) {
+                const std::uint32_t directionIndex = (directionStart + directionOffset) & 7U;
                 const auto neighborRow = static_cast<std::uint32_t>(static_cast<std::int32_t>(rowIndex) +
                                                                     neighborRowOffsets[directionIndex]);
                 const auto neighborColumn = static_cast<std::uint32_t>(static_cast<std::int32_t>(columnIndex) +
@@ -133,8 +135,11 @@ inline void accumulateRegionalDrainageDischarge(std::uint32_t gridSide, double n
     auto& effectiveArea = workspace.effectiveDrainageAreaSquareMeters;
     auto& geometricArea = workspace.geometricDrainageAreaSquareMeters;
     const auto& physicalInputs = workspace.physicalInputs;
+    const auto& elevation = workspace.elevationMeters;
     const auto& routedElevation = workspace.routedElevationMeters;
+    const auto& lakeWaterDepth = workspace.lakeWaterDepthMeters;
     const auto& receivers = workspace.receiverNodeIndices;
+    const auto& receiverDistances = workspace.receiverDistanceMeters;
     const auto& floodOrder = workspace.priorityFloodOrder;
     const auto& floodRank = workspace.priorityFloodRank;
 
@@ -176,12 +181,17 @@ inline void accumulateRegionalDrainageDischarge(std::uint32_t gridSide, double n
         if (!(nodeEffectiveArea > 0.0f) && !(nodeGeometricArea > 0.0f)) {
             continue;
         }
-        // Smooth C^1 transition from divergent Freeman (1991) MFD on hillslopes toward concentrated thalweg routing in
-        // formed trunk channels (no abrupt binary threshold snap or rectangular D8 pixel artifacts).
+        // Smooth C^1 transition from divergent MFD to concentrated thalweg routing, gated on genuine pre-flood bed
+        // gradient so synthetic 1e-3 m Priority-Flood flat cones stay divergent and never carve 1-pixel grooves.
         const float normalizedConcentration =
             std::clamp((nodeGeometricArea - concentrationLowerArea) * inverseConcentrationSpan, 0.0f, 1.0f);
+        const float rawBedSlope = std::max(0.0f, elevation[nodeIndex] - elevation[primaryReceiver]) /
+                                  std::max(receiverDistances[nodeIndex], 1.0f);
+        const float clampedSlope = std::clamp((rawBedSlope - 2.0e-5f) / 2.3e-4f, 0.0f, 1.0f);
+        const float bedSlopeGate =
+            lakeWaterDepth[nodeIndex] > 0.0f ? 0.0f : (clampedSlope * clampedSlope * (3.0f - 2.0f * clampedSlope));
         const float thalwegShare =
-            normalizedConcentration * normalizedConcentration * (3.0f - 2.0f * normalizedConcentration);
+            normalizedConcentration * normalizedConcentration * (3.0f - 2.0f * normalizedConcentration) * bedSlopeGate;
         const float multipleFlowDirectionShare = 1.0f - thalwegShare;
         if (thalwegShare > 0.0f) {
             effectiveArea[primaryReceiver] += thalwegShare * nodeEffectiveArea;

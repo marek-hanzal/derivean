@@ -12,6 +12,8 @@
 #include <utility>
 #include <vector>
 
+// Area-weighted two-component Gaussian EM hypsometric bimodality audit and Ashman, Bird & Zepf (1994) Eq. A1
+// separation index D = sqrt(2) * |mu_1 - mu_2| / sqrt(sigma_1^2 + sigma_2^2) (docs/credits.md).
 namespace derivean::engine::test::planetaryAutopsy {
 namespace {
 

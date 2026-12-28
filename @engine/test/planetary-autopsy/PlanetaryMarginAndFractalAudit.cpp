@@ -49,6 +49,14 @@ namespace {
     return (faceIdentifier << 40U) | (cellHorizontal << 20U) | cellVertical;
 }
 
+struct ShorelineArcSegment {
+    core::Vector3Double startDirection;
+    core::Vector3Double endDirection;
+    double arcLengthMeters = 0.0;
+};
+
+// Multi-scale spherical box-counting coastline fractal dimension (Mandelbrot 1967, Science 156:636-638;
+// docs/credits.md) sampling continuous 1D Voronoi shoreline great-circle segments at step <= 0.25 * box.
 void fitCoastlineFractalRegression(const std::vector<double>& logInverseScales, const std::vector<double>& logBoxCounts,
                                    ContinentCoastlineMetrics& metricsInOut) noexcept {
     if (logInverseScales.size() < 3U) {
@@ -87,6 +95,7 @@ void fitCoastlineFractalRegression(const std::vector<double>& logInverseScales, 
 void populateActiveMarginsAndCoastlineFractal(const simulation::planetColumns::PlanetColumns& columns,
                                               const surfaceExplorer::PlanetarySurfaceRelief& relief,
                                               const std::vector<std::uint8_t>& isDryLand,
+                                              const std::vector<std::uint8_t>& isMajorContinentCell,
                                               ContinentCoastlineMetrics& metricsInOut) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
@@ -97,15 +106,18 @@ void populateActiveMarginsAndCoastlineFractal(const simulation::planetColumns::P
     const auto isCellActiveSubductionZone = [&](std::uint32_t targetCell) noexcept {
         const bool hasSlabPull = columns.slabPullForceNewtonsPerMeter[targetCell] > 5.0e10 ||
                                  columns.slabPullLoadKilogramsPerSquareMeter[targetCell] > 1.0e5;
-        const bool hasFlexuralTrench = columns.flexuralDeflectionMeters[targetCell] < -400.0;
+        const bool hasFlexuralTrench = columns.flexuralDeflectionMeters[targetCell] < -400.0 && hasConvergence &&
+                                       relief.processFields.deformation.signedConvergencePerSecond[targetCell] > 0.0F;
         const bool hasActiveConvergence =
             hasConvergence && relief.processFields.deformation.signedConvergencePerSecond[targetCell] > 2.0e-16F;
         return hasSlabPull || hasFlexuralTrench || hasActiveConvergence;
     };
 
+    const bool filterToMajorContinents =
+        metricsInOut.majorContinentCount > 0U && isMajorContinentCell.size() == static_cast<std::size_t>(cellCount);
     double totalMarginPerimeterMeters = 0.0;
     double activeMarginPerimeterMeters = 0.0;
-    std::vector<core::Vector3Double> shorelinePoints;
+    std::vector<ShorelineArcSegment> shorelineSegments;
     for (const auto& edge : grid.edges) {
         if (edge.firstCellIndex >= cellCount || edge.secondCellIndex >= cellCount ||
             isDryLand[edge.firstCellIndex] == isDryLand[edge.secondCellIndex]) {
@@ -134,18 +146,12 @@ void populateActiveMarginsAndCoastlineFractal(const simulation::planetColumns::P
         if (edgeIsActiveMargin) {
             activeMarginPerimeterMeters += edge.edgeLengthMeters;
         }
-
-        const auto& firstDirection = grid.cellDirections[edge.firstCellIndex];
-        const auto& secondDirection = grid.cellDirections[edge.secondCellIndex];
-        const core::Vector3Double midpoint{0.5 * (firstDirection.coordinateX + secondDirection.coordinateX),
-                                           0.5 * (firstDirection.coordinateY + secondDirection.coordinateY),
-                                           0.5 * (firstDirection.coordinateZ + secondDirection.coordinateZ)};
-        const double length =
-            std::sqrt(midpoint.coordinateX * midpoint.coordinateX + midpoint.coordinateY * midpoint.coordinateY +
-                      midpoint.coordinateZ * midpoint.coordinateZ);
-        if (length > 1.0e-12) {
-            shorelinePoints.push_back(
-                {midpoint.coordinateX / length, midpoint.coordinateY / length, midpoint.coordinateZ / length});
+        if (!filterToMajorContinents || isMajorContinentCell[landCell] != 0U) {
+            shorelineSegments.push_back(ShorelineArcSegment{
+                .startDirection = edge.voronoiStartDirection,
+                .endDirection = edge.voronoiEndDirection,
+                .arcLengthMeters = edge.edgeLengthMeters,
+            });
         }
     }
     if (totalMarginPerimeterMeters > 0.0) {
@@ -153,7 +159,7 @@ void populateActiveMarginsAndCoastlineFractal(const simulation::planetColumns::P
         metricsInOut.passiveMarginFraction = 1.0 - metricsInOut.activeSubductionMarginFraction;
     }
 
-    if (shorelinePoints.size() < 16U) {
+    if (shorelineSegments.size() < 12U) {
         return;
     }
     const double cellSpacingMeters = std::sqrt(sphereAreaSquareMeters / static_cast<double>(cellCount));
@@ -165,10 +171,31 @@ void populateActiveMarginsAndCoastlineFractal(const simulation::planetColumns::P
         const auto cellsPerFace = static_cast<std::uint32_t>(
             std::clamp(std::round(quarterCircumferenceMeters / (cellSpacingMeters * multiplier)), 4.0, 512.0));
         const double effectiveBoxMeters = quarterCircumferenceMeters / static_cast<double>(cellsPerFace);
+        const double maximumSampleStepMeters = std::max(0.25 * effectiveBoxMeters, 1.0);
         std::unordered_set<std::uint64_t> occupiedBoxes;
-        occupiedBoxes.reserve(shorelinePoints.size());
-        for (const auto& point : shorelinePoints) {
-            occupiedBoxes.insert(encodeCubeSphereBoxIdentifier(point, cellsPerFace));
+        occupiedBoxes.reserve(shorelineSegments.size() * 4U);
+        for (const ShorelineArcSegment& segment : shorelineSegments) {
+            const auto stepCount =
+                static_cast<std::uint32_t>(std::max(1.0, std::ceil(segment.arcLengthMeters / maximumSampleStepMeters)));
+            for (std::uint32_t sampleIndex = 0U; sampleIndex <= stepCount; ++sampleIndex) {
+                const double blend = static_cast<double>(sampleIndex) / static_cast<double>(stepCount);
+                const core::Vector3Double blended{
+                    segment.startDirection.coordinateX +
+                        blend * (segment.endDirection.coordinateX - segment.startDirection.coordinateX),
+                    segment.startDirection.coordinateY +
+                        blend * (segment.endDirection.coordinateY - segment.startDirection.coordinateY),
+                    segment.startDirection.coordinateZ +
+                        blend * (segment.endDirection.coordinateZ - segment.startDirection.coordinateZ),
+                };
+                const double length =
+                    std::sqrt(blended.coordinateX * blended.coordinateX + blended.coordinateY * blended.coordinateY +
+                              blended.coordinateZ * blended.coordinateZ);
+                if (length > 1.0e-12) {
+                    occupiedBoxes.insert(encodeCubeSphereBoxIdentifier(
+                        {blended.coordinateX / length, blended.coordinateY / length, blended.coordinateZ / length},
+                        cellsPerFace));
+                }
+            }
         }
         if (!occupiedBoxes.empty()) {
             logInverseScales.push_back(std::log(1.0 / effectiveBoxMeters));
