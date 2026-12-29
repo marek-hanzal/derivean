@@ -4,6 +4,8 @@
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalMoltenCrustSlabField.hpp"
+#include "terrain-archetypes/fn/InternalOrogenicFoldBeltField.hpp"
+#include "terrain-archetypes/fn/InternalOrogenicSurfaceMatter.hpp"
 #include "terrain-archetypes/schema/LocalFeatureArchetypeResult.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/schema/Vector3Double.hpp"
@@ -142,6 +144,43 @@ namespace derivean::engine::terrainArchetypes::detail {
             .isFallback = false,
         };
     }
+    return result;
+}
+
+[[nodiscard]] inline LocalFeatureArchetypeResult evaluateOrogenicFoldBeltArchetype(
+    const core::Vector3Double& queryPositionMeters, double queryElevationMeters,
+    const WorldArchetypeContext& worldContext, double clampedDetailBudget,
+    double horizontalFilterWidthMeters = 0.25) noexcept {
+    const double baseElevationMeters = sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
+    const OrogenicMacroEvaluationSample macroSample =
+        evaluateOrogenicFoldBeltMacroSample(queryPositionMeters, worldContext, horizontalFilterWidthMeters);
+    const double sculptedElevationMeters = baseElevationMeters + macroSample.reliefMeters * clampedDetailBudget;
+    const OrogenicSurfaceMatterResult surfaceMatter = evaluateOrogenicSurfaceMatter(
+        queryPositionMeters, sculptedElevationMeters, macroSample.macroUpwardNormalCosine, macroSample.talusApronWeight,
+        macroSample.cirqueBowlWeight, macroSample.foliationPhase, worldContext);
+    const double threeDimensionalNyquist =
+        1.0 - evaluateHermiteSmoothStep(1.2, 5.5, sanitizeNonNegativeDouble(horizontalFilterWidthMeters));
+
+    LocalFeatureArchetypeResult result{};
+    result.volume = ArchetypeVolumeSample{
+        .signedDistanceMeters = queryElevationMeters - sculptedElevationMeters,
+        .linearAlbedoRgb = surfaceMatter.linearAlbedoRgb,
+        .roughness = surfaceMatter.roughness,
+        .temperatureKelvin = surfaceMatter.temperatureKelvin,
+        .moltenCrustWeight = 0.0f,
+        .wetnessFraction = 0.0f,
+        .snowCapThicknessMeters = 0.0f,
+        .biogenicCarbonateFraction =
+            static_cast<float>(sanitizeClampedUnitDouble(worldContext.biogenicCarbonateFraction)),
+        .primaryMatterClass = surfaceMatter.primaryMatterClass,
+        .secondaryMatterClass = surfaceMatter.secondaryMatterClass,
+        .secondaryMatterBlend = surfaceMatter.secondaryMatterBlend,
+        .stratigraphicBandPhase = surfaceMatter.stratigraphicBandPhase,
+        .snowIceCoverFraction = surfaceMatter.snowIceCoverFraction,
+        .bareBedrockExposure = surfaceMatter.bareBedrockExposure,
+        .threeDimensionalDetailAmplitudeMeters = static_cast<float>(4.2 * threeDimensionalNyquist * clampedDetailBudget),
+        .isFallbackGrey = false,
+    };
     return result;
 }
 

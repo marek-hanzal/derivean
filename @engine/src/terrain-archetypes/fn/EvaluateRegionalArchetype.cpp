@@ -88,7 +88,7 @@ RegionalArchetypeWeights evaluateRegionalArchetype(const WorldArchetypeContext& 
                                                    const ArchetypeDebugSettings& debugSettings) noexcept {
     RegionalArchetypeWeights result{};
     result.revisionSignature = computeArchetypeTileRevisionSignature(worldContext);
-    result.weights = {1.0f, 0.0f, 0.0f};
+    result.weights = {1.0f, 0.0f, 0.0f, 0.0f};
     result.primaryIdentifier = ArchetypeIdentifier::Fallback;
     result.isFallback = true;
 
@@ -100,6 +100,11 @@ RegionalArchetypeWeights evaluateRegionalArchetype(const WorldArchetypeContext& 
         detail::sanitizeFiniteDouble(worldContext.surfaceTemperatureKelvin, defaultSurfaceTemperatureKelvin);
     const double liquidFraction = detail::sanitizeClampedUnitDouble(worldContext.surfaceLiquidFraction);
     const double waterDepthMeters = detail::sanitizeNonNegativeDouble(worldContext.waterDepthMeters);
+    const double elevationMeters = detail::sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
+    const double crustalTotalThicknessMeters =
+        detail::sanitizeNonNegativeDouble(worldContext.crustalTotalThicknessMeters);
+    const double brittleDamage = detail::sanitizeClampedUnitDouble(worldContext.brittleDamage);
+    const double localSlopeGradient = detail::sanitizeNonNegativeDouble(worldContext.localSlopeGradient);
 
     double moltenAffinity = 0.0;
     if (isArchetypeEnabledInDebugSettings(debugSettings, ArchetypeIdentifier::MoltenSilicateOcean) &&
@@ -126,13 +131,28 @@ RegionalArchetypeWeights evaluateRegionalArchetype(const WorldArchetypeContext& 
         waterAffinity = std::clamp(depthSignal * subcriticalGate * (1.0 - moltenAffinity), 0.0, 1.0);
     }
 
-    const double coveredWeight = std::clamp(moltenAffinity + waterAffinity, 0.0, 1.0);
+    double orogenicAffinity = 0.0;
+    if (isArchetypeEnabledInDebugSettings(debugSettings, ArchetypeIdentifier::OrogenicFoldBelt) &&
+        waterDepthMeters < liquidWaterMinimumDepthMeters) {
+        const double elevationSignal = detail::evaluateHermiteSmoothStep(550.0, 1'400.0, elevationMeters);
+        const double highSummitSignal = detail::evaluateHermiteSmoothStep(1'250.0, 2'200.0, elevationMeters);
+        const double crustThicknessSignal =
+            detail::evaluateHermiteSmoothStep(32'000.0, 44'000.0, crustalTotalThicknessMeters);
+        const double deformationSignal = std::max(detail::evaluateHermiteSmoothStep(0.08, 0.35, brittleDamage),
+                                                  detail::evaluateHermiteSmoothStep(0.008, 0.035, localSlopeGradient));
+        orogenicAffinity =
+            std::clamp(std::max(highSummitSignal, elevationSignal * std::max(crustThicknessSignal, deformationSignal)) *
+                           (1.0 - moltenAffinity) * (1.0 - waterAffinity),
+                       0.0, 1.0);
+    }
+
+    const double coveredWeight = std::clamp(moltenAffinity + waterAffinity + orogenicAffinity, 0.0, 1.0);
     double fallbackAffinity = 1.0 - coveredWeight;
     if (!isArchetypeEnabledInDebugSettings(debugSettings, ArchetypeIdentifier::Fallback) && coveredWeight > 1.0e-6) {
         fallbackAffinity = 0.0;
     }
 
-    const double totalAffinity = fallbackAffinity + moltenAffinity + waterAffinity;
+    const double totalAffinity = fallbackAffinity + moltenAffinity + waterAffinity + orogenicAffinity;
     if (!(totalAffinity > 1.0e-6)) {
         return result;
     }
@@ -144,6 +164,8 @@ RegionalArchetypeWeights evaluateRegionalArchetype(const WorldArchetypeContext& 
         static_cast<float>(moltenAffinity * inverseTotal);
     result.weights[archetypeIdentifierIndex(ArchetypeIdentifier::LiquidWaterOcean)] =
         static_cast<float>(waterAffinity * inverseTotal);
+    result.weights[archetypeIdentifierIndex(ArchetypeIdentifier::OrogenicFoldBelt)] =
+        static_cast<float>(orogenicAffinity * inverseTotal);
 
     ArchetypeIdentifier bestIdentifier = ArchetypeIdentifier::Fallback;
     float bestWeight = result.weights[archetypeIdentifierIndex(ArchetypeIdentifier::Fallback)];

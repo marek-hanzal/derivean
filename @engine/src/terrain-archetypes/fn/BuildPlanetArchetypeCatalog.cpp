@@ -49,6 +49,13 @@ struct ScoredArchetypeCandidate {
                0.25 * std::log1p(detail::sanitizeNonNegativeDouble(worldContext.waterDepthMeters)) +
                0.35 * detail::sanitizeClampedUnitDouble(worldContext.surfaceIceFraction) +
                0.50 * detail::sanitizeClampedUnitDouble(worldContext.biogenicCarbonateFraction);
+    case ArchetypeIdentifier::OrogenicFoldBelt:
+        return 2.0 * primaryWeight +
+               1.60 * std::clamp(detail::sanitizeFiniteDouble(worldContext.elevationMeters, 0.0) / 3'500.0, 0.0, 2.5) +
+               0.85 * std::min(detail::sanitizeNonNegativeDouble(worldContext.localSlopeGradient) * 20.0, 2.0) +
+               0.75 * std::clamp(detail::sanitizeNonNegativeDouble(worldContext.crustalTotalThicknessMeters) / 50'000.0,
+                                 0.0, 1.5) +
+               0.65 * detail::sanitizeClampedUnitDouble(worldContext.brittleDamage);
     case ArchetypeIdentifier::Fallback:
         return 2.0 * primaryWeight +
                std::min(std::abs(detail::sanitizeFiniteDouble(worldContext.elevationMeters, 0.0)) / 4'000.0, 1.0) +

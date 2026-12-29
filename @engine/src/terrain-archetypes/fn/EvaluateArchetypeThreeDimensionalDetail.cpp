@@ -1,5 +1,13 @@
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 
+#include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalOrogenicFoldBeltField.hpp"
+#include "terrain-archetypes/fn/InternalOrogenicSurfaceMatter.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
+
+#include <cmath>
+#include <numbers>
+
 namespace derivean::engine::terrainArchetypes {
 
 double evaluateArchetypeThreeDimensionalSignedDistanceDelta(const core::Vector3Double& queryWorldPositionMeters,
@@ -8,12 +16,6 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDelta(const core::Vector3D
                                                             const WorldArchetypeContext& worldContext,
                                                             const RegionalArchetypeWeights& regionalWeights,
                                                             double horizontalFilterWidthMeters) noexcept {
-    static_cast<void>(queryWorldPositionMeters);
-    static_cast<void>(queryElevationMeters);
-    static_cast<void>(macroSurfaceElevationMeters);
-    static_cast<void>(worldContext);
-    static_cast<void>(horizontalFilterWidthMeters);
-
     if (regionalWeights.isFallback) {
         return 0.0;
     }
@@ -22,6 +24,14 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDelta(const core::Vector3D
     case ArchetypeIdentifier::MoltenSilicateOcean:
     case ArchetypeIdentifier::LiquidWaterOcean:
         return 0.0;
+    case ArchetypeIdentifier::OrogenicFoldBelt: {
+        const double orogenicWeight = static_cast<double>(
+            regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::OrogenicFoldBelt)]);
+        return orogenicWeight *
+               detail::evaluateOrogenicThreeDimensionalSignedDistanceDelta(
+                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters, worldContext,
+                   horizontalFilterWidthMeters);
+    }
     }
     return 0.0;
 }
@@ -31,13 +41,8 @@ ArchetypeThreeDimensionalDetailSample evaluateArchetypeThreeDimensionalSurfaceMa
     double macroSurfaceElevationMeters, const core::Vector3Double& outwardUnitNormalWorld, double upwardNormalCosine,
     const WorldArchetypeContext& worldContext, const RegionalArchetypeWeights& regionalWeights,
     double horizontalFilterWidthMeters) noexcept {
-    static_cast<void>(queryWorldPositionMeters);
-    static_cast<void>(queryElevationMeters);
     static_cast<void>(macroSurfaceElevationMeters);
     static_cast<void>(outwardUnitNormalWorld);
-    static_cast<void>(upwardNormalCosine);
-    static_cast<void>(worldContext);
-    static_cast<void>(horizontalFilterWidthMeters);
 
     ArchetypeThreeDimensionalDetailSample sample{};
     if (regionalWeights.isFallback) {
@@ -48,6 +53,39 @@ ArchetypeThreeDimensionalDetailSample evaluateArchetypeThreeDimensionalSurfaceMa
     case ArchetypeIdentifier::MoltenSilicateOcean:
     case ArchetypeIdentifier::LiquidWaterOcean:
         return sample;
+    case ArchetypeIdentifier::OrogenicFoldBelt: {
+        const core::Vector3Double unitDirection = detail::sanitizeUnitDirectionVector(
+            core::finitePosition(queryWorldPositionMeters) && core::computeVectorLength(queryWorldPositionMeters) > 1.0
+                ? queryWorldPositionMeters
+                : worldContext.unitDirection);
+        const auto frames = detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed);
+        const auto axisWeights =
+            detail::computeOrogenicAxisWeights(unitDirection, worldContext.tectonicStrikeWorldUnit, frames);
+        const detail::OrogenicReliefPointSample pointSample = detail::evaluateOrogenicReliefPoint(
+            unitDirection, worldContext, horizontalFilterWidthMeters, frames, axisWeights);
+
+        const auto rotationBasis = detail::buildGlobalSeededRotationBasis(worldContext.planetSeed);
+        const double dippingCoordinate =
+            queryElevationMeters + 0.36 * core::computeDotProduct(queryWorldPositionMeters, rotationBasis[0U]) -
+            0.18 * core::computeDotProduct(queryWorldPositionMeters, rotationBasis[2U]);
+        const double localFoliation =
+            std::clamp(0.65 * pointSample.foliationPhase +
+                           0.35 * (0.5 + 0.5 * std::sin(2.0 * std::numbers::pi * (dippingCoordinate / 15.0))),
+                       0.0, 1.0);
+        const detail::OrogenicSurfaceMatterResult matter = detail::evaluateOrogenicSurfaceMatter(
+            queryWorldPositionMeters, queryElevationMeters, upwardNormalCosine, pointSample.talusApronWeight,
+            pointSample.cirqueBowlWeight, localFoliation, worldContext);
+        sample.hasMaterialOverride = true;
+        sample.linearAlbedoRgb = matter.linearAlbedoRgb;
+        sample.roughness = matter.roughness;
+        sample.wetnessFraction = 0.0f;
+        sample.snowIceCoverFraction = matter.snowIceCoverFraction;
+        sample.stratigraphicBandPhase = matter.stratigraphicBandPhase;
+        sample.primaryMatterClass = matter.primaryMatterClass;
+        sample.secondaryMatterClass = matter.secondaryMatterClass;
+        sample.secondaryMatterBlend = matter.secondaryMatterBlend;
+        return sample;
+    }
     }
     return sample;
 }

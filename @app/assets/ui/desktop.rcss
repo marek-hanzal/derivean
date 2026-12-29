@@ -117,6 +117,7 @@ button.archetypePin {
 }
 button.archetypePin.archetypePinMoltenSilicateOcean { border-color: #ff8c3a; background-color: #2b1608ee; color: #ffdfb8; }
 button.archetypePin.archetypePinLiquidWaterOcean { border-color: #3fa9f5; background-color: #091e30ee; color: #d0eeff; }
+button.archetypePin.archetypePinOrogenicFoldBelt { border-color: #b8d0e4; background-color: #1a2530ee; color: #eef6ff; }
 button.archetypePin.archetypePinFallback { border-color: #d99d4f; background-color: #242b32ee; color: #f2d6a7; }
 button.archetypePin.archetypePinCustom { border-color: #8addca; background-color: #112625ee; color: #d6faf0; }
 button.archetypePin:hover { background-color: #243747f5; color: #ffffff; }
@@ -245,6 +246,7 @@ button.archetypeFilterRow.archetypeFilterFallbackWarning { border-left: 3dp #d98
 .archetypeDot { width: 9dp; height: 9dp; border-radius: 5dp; flex-shrink: 0; background-color: #8addca; }
 .archetypeDot.archetypeDotMoltenSilicateOcean { background-color: #ff8c3a; }
 .archetypeDot.archetypeDotLiquidWaterOcean { background-color: #3fa9f5; }
+.archetypeDot.archetypeDotOrogenicFoldBelt { background-color: #b8d0e4; }
 .archetypeDot.archetypeDotFallback { background-color: #8b99a6; border: 2dp #e0a352; }
 .archetypeDot.archetypeDotCustom { background-color: #8addca; }
 .archetypeCoverageBadge { font-family: "JetBrains Mono"; font-size: 11dp; color: #c7d6e2; }
@@ -270,6 +272,7 @@ button.archetypeListFocus.chosen { background-color: #193734; border-color: #4a9
 }
 .archetypeBadge.archetypePinMoltenSilicateOcean { border-color: #ff8c3a; background-color: #2b1608; color: #ffdfb8; }
 .archetypeBadge.archetypePinLiquidWaterOcean { border-color: #3fa9f5; background-color: #091e30; color: #d0eeff; }
+.archetypeBadge.archetypePinOrogenicFoldBelt { border-color: #b8d0e4; background-color: #1a2530; color: #eef6ff; }
 .archetypeBadge.archetypePinFallback { border-color: #d99d4f; background-color: #242b32; color: #f2d6a7; }
 .archetypeItemMeta { font-family: "JetBrains Mono"; font-size: 10dp; color: #9eb1c0; margin-top: 2dp; }
 button.archetypeLandButton {

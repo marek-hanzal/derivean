@@ -41,9 +41,14 @@ void applyLiveSurficialArchetypeModifiers(const WorldArchetypeContext& worldCont
     const double precipitationWetness = detail::evaluateHermiteSmoothStep(
         0.0, livePrecipitationFullWetnessRateMetersPerSecond,
         detail::sanitizeNonNegativeDouble(worldContext.livePrecipitationRateMetersPerSecond));
-    const double moistureWetness =
+    const double rawMoistureWetness =
         std::max(detail::sanitizeClampedUnitDouble(worldContext.poreMoistureFraction), precipitationWetness);
-    if (!fluidSample.hasFluid && moistureWetness > 0.0 && temperatureKelvin >= wetnessFreezingFloorTemperatureKelvin &&
+    const double effectiveSurfaceTemperatureKelvin =
+        std::min(temperatureKelvin, static_cast<double>(volumeInOut.temperatureKelvin));
+    const double moistureWetness =
+        rawMoistureWetness * (1.0 - std::clamp(static_cast<double>(volumeInOut.snowIceCoverFraction), 0.0, 1.0));
+    if (!fluidSample.hasFluid && moistureWetness > 0.0 &&
+        effectiveSurfaceTemperatureKelvin >= wetnessFreezingFloorTemperatureKelvin &&
         temperatureKelvin < liquidWaterSupercriticalCutoffKelvin) {
         volumeInOut.linearAlbedoRgb =
             surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(volumeInOut.linearAlbedoRgb, moistureWetness);
@@ -54,10 +59,15 @@ void applyLiveSurficialArchetypeModifiers(const WorldArchetypeContext& worldCont
     }
 
     // 3. Dynamic 3D snow/ice mantle cap driven by live snowpack mass, terrestrial ice, temperature, and slope repose.
+    // Land archetypes with analytical lapse-rate snow-shedding (e.g. OrogenicFoldBelt) govern their own snowpack so
+    // coarse SCVT column slopes never blanket steep alpine cliffs.
     const float moltenWeight =
         regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::MoltenSilicateOcean)];
     const float waterWeight = regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::LiquidWaterOcean)];
-    if (moltenWeight < 0.5f && waterWeight < 0.5f && temperatureKelvin <= snowFreezingUpperTemperatureKelvin) {
+    const float orogenicWeight =
+        regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::OrogenicFoldBelt)];
+    if (moltenWeight < 0.5f && waterWeight < 0.5f && orogenicWeight < 0.5f &&
+        temperatureKelvin <= snowFreezingUpperTemperatureKelvin) {
         const double snowThicknessFromMassMeters =
             detail::sanitizeNonNegativeDouble(worldContext.snowMassKilogramsPerSquareMeter) /
             snowPackBulkDensityKilogramsPerCubicMeter;

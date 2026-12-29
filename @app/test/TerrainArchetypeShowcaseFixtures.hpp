@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ThreeBandTerrainTestFixtures.hpp"
+#include "TerrainArchetypeShowcasePresets.hpp"
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
@@ -164,8 +165,23 @@ struct ShowcaseArchetypeFixture {
     fields.surfaceWind.windEastMetersPerSecond.assign(cellCount, 6.0f);
     fields.surfaceWind.windNorthMetersPerSecond.assign(cellCount, 0.0f);
 
+    if (archetypeName == "orogenic") {
+        SurfaceRelief relief{};
+        relief.planetaryCells = planetary;
+        relief.sourceRunIdentity = 901U;
+        relief.sourceMatterRevision = 1U;
+        relief.baseRevision = 1U;
+        relief.revision = 1U;
+        std::vector<ShowcaseCameraPose> orogenicPoses;
+        populateOrogenicShowcasePreset(*columns, *planetary, explorer, planetRadiusMeters, relief, orogenicPoses);
+        return ShowcaseArchetypeFixture{
+            .relief = std::move(relief),
+            .poses = std::move(orogenicPoses),
+            .planetRadiusMeters = planetRadiusMeters,
+        };
+    }
+
     // Default "smoke" preset: dry continental plateau bordering a sunlit liquid water ocean edge.
-    static_cast<void>(archetypeName);
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const auto& cellDirection = grid->cellDirections[cellIndex];
         const glm::dvec3 direction{cellDirection.coordinateX, cellDirection.coordinateY, cellDirection.coordinateZ};

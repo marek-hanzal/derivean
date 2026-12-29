@@ -5,6 +5,7 @@
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "terrain-archetypes/TerrainArchetypeDirectSamplerChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeEpochChecks.hpp"
+#include "terrain-archetypes/TerrainArchetypeOrogenicChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
 #include "terrain-archetypes/fn/BuildWorldArchetypeContext.hpp"
@@ -142,8 +143,10 @@ namespace {
         mixedSingleThread.summaries[archetypeIdentifierIndex(ArchetypeIdentifier::MoltenSilicateOcean)];
     const auto& waterSummary =
         mixedSingleThread.summaries[archetypeIdentifierIndex(ArchetypeIdentifier::LiquidWaterOcean)];
-    const std::uint32_t summedColumns =
-        fallbackSummary.columnCount + moltenSummary.columnCount + waterSummary.columnCount;
+    std::uint32_t summedColumns = 0U;
+    for (const ArchetypeIdentifier identifier : orderedArchetypeIdentifiers) {
+        summedColumns += mixedSingleThread.summaries[archetypeIdentifierIndex(identifier)].columnCount;
+    }
 
     bool allPinsValid = !mixedSingleThread.pins.empty();
     bool sawFallbackPin = false;
@@ -194,7 +197,8 @@ namespace {
         return false;
     }
 
-    if (!detail::verifyDirectRawScvtContextSampler(**snapshot)) {
+    if (!detail::verifyDirectRawScvtContextSampler(**snapshot) ||
+        !detail::verifyOrogenicFoldBeltArchetype(stepZeroColumns, fourThreadQueue)) {
         return false;
     }
 

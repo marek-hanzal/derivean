@@ -58,6 +58,10 @@ struct EvaluatedThreeBandArchetypeNode {
             ? (1.0 - simulation::math::evaluateSmoothStep(bandBMinimumDistanceMeters, bandBMaximumHalfExtentMeters,
                                                           horizontalDistanceMeters))
             : 1.0;
+    const double continuousFilterWidthMeters =
+        isEraOneArchetype
+            ? std::max(horizontalFilterWidthMeters, 0.25)
+            : std::clamp(16.0 + 0.011 * std::max(horizontalDistanceMeters - bandAMaximumDistanceMeters, 0.0), 16.0, 240.0);
     const engine::terrainArchetypes::LocalFeatureArchetypeResult localFeature =
         engine::terrainArchetypes::evaluateLocalFeatureArchetype(
             archetypeContext.worldPositionMeters, archetypeContext, regionalWeights,
@@ -65,7 +69,7 @@ struct EvaluatedThreeBandArchetypeNode {
                 .detailBudget = detailBudgetValue,
                 .distanceMeters = horizontalDistanceMeters,
                 .bandIndex = 1U,
-                .horizontalFilterWidthMeters = std::max(horizontalFilterWidthMeters, 0.25),
+                .horizontalFilterWidthMeters = continuousFilterWidthMeters,
             },
             debugSettings);
 

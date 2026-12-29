@@ -93,7 +93,7 @@ inline void appendBandBPerimeterSkirts(std::vector<BreaklineMeshletGpuVertex>& v
         directedEdges.insert(packDirectedEdge(two, zero));
     }
 
-    const float skirtDropMeters = std::clamp(0.08f * static_cast<float>(tileEdgeMeters) / 16.0f, 0.25f, 4.0f);
+    const float skirtDropMeters = std::clamp(0.03f * static_cast<float>(tileEdgeMeters), 2.0f, 80.0f);
     double tileCenterEastMeters = 0.0;
     double tileCenterSouthMeters = 0.0;
     for (const BreaklineMeshletGpuVertex& vertex : verticesInOut) {

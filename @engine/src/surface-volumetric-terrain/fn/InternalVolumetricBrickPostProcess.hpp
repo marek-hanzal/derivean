@@ -156,8 +156,8 @@ inline void projectAndSealCoarseNeighborBoundaries(const VolumetricTerrainBrickK
     std::ranges::sort(perimeterDirectedEdges);
 
     // Extrude vertical downward skirts along all open horizontal perimeter edges so stepped magma slabs (1.7 m) and
-    // steep 3D cliffs never open 1px black slits across same-size or 2:1 Band A brick boundaries.
-    const float skirtDropMeters = static_cast<float>(std::clamp(std::max(0.85 * spacingMeters, 2.4), 0.35, 8.0));
+    // steep 3D alpine cliffs never open 1px black slits across same-size or 2:1 Band A brick boundaries.
+    const float skirtDropMeters = static_cast<float>(std::clamp(std::max(1.5 * spacingMeters, 2.4), 0.35, 32.0));
     thread_local std::vector<std::uint32_t> sourceToSkirtBottomIndex;
     sourceToSkirtBottomIndex.assign(originalVertexCount, invalidVertexIndex);
     const auto acquireVerticalSkirtBottomVertex = [&](std::uint32_t sourceVertexIndex) -> std::uint32_t {

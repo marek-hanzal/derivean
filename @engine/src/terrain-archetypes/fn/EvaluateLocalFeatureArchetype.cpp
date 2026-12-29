@@ -46,6 +46,8 @@ LocalFeatureArchetypeResult evaluateLocalFeatureArchetype(const core::Vector3Dou
     const float moltenWeight =
         regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::MoltenSilicateOcean)];
     const float waterWeight = regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::LiquidWaterOcean)];
+    const float orogenicWeight =
+        regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::OrogenicFoldBelt)];
 
     const LocalFeatureArchetypeResult moltenResult =
         moltenWeight > 0.0f
@@ -57,30 +59,51 @@ LocalFeatureArchetypeResult evaluateLocalFeatureArchetype(const core::Vector3Dou
             ? detail::evaluateLiquidWaterOceanArchetype(queryPositionMeters, queryElevationMeters, worldContext,
                                                         clampedDetailBudget, horizontalFilterWidthMeters)
             : LocalFeatureArchetypeResult{};
+    const LocalFeatureArchetypeResult orogenicResult =
+        orogenicWeight > 0.0f
+            ? detail::evaluateOrogenicFoldBeltArchetype(queryPositionMeters, queryElevationMeters, worldContext,
+                                                        clampedDetailBudget, horizontalFilterWidthMeters)
+            : LocalFeatureArchetypeResult{};
 
     if (!debugSettings.enableVolumeChannel) {
         output.volume = ArchetypeVolumeSample{
             .signedDistanceMeters = fallbackVolume.signedDistanceMeters,
             .isFallbackGrey = regionalWeights.isFallback,
         };
-    } else if (moltenWeight > 0.0f || waterWeight > 0.0f) {
+    } else if (moltenWeight > 0.0f || waterWeight > 0.0f || orogenicWeight > 0.0f) {
         output.volume.signedDistanceMeters =
             static_cast<double>(fallbackWeight) * fallbackVolume.signedDistanceMeters +
             static_cast<double>(moltenWeight) * moltenResult.volume.signedDistanceMeters +
-            static_cast<double>(waterWeight) * waterResult.volume.signedDistanceMeters;
+            static_cast<double>(waterWeight) * waterResult.volume.signedDistanceMeters +
+            static_cast<double>(orogenicWeight) * orogenicResult.volume.signedDistanceMeters;
         output.volume.linearAlbedoRgb = detail::sanitizeLinearAlbedoRgb(
             fallbackVolume.linearAlbedoRgb * fallbackWeight + moltenResult.volume.linearAlbedoRgb * moltenWeight +
-            waterResult.volume.linearAlbedoRgb * waterWeight);
+            waterResult.volume.linearAlbedoRgb * waterWeight + orogenicResult.volume.linearAlbedoRgb * orogenicWeight);
         output.volume.roughness = fallbackVolume.roughness * fallbackWeight +
                                   moltenResult.volume.roughness * moltenWeight +
-                                  waterResult.volume.roughness * waterWeight;
+                                  waterResult.volume.roughness * waterWeight +
+                                  orogenicResult.volume.roughness * orogenicWeight;
         output.volume.temperatureKelvin = fallbackVolume.temperatureKelvin * fallbackWeight +
                                           moltenResult.volume.temperatureKelvin * moltenWeight +
-                                          waterResult.volume.temperatureKelvin * waterWeight;
+                                          waterResult.volume.temperatureKelvin * waterWeight +
+                                          orogenicResult.volume.temperatureKelvin * orogenicWeight;
         output.volume.moltenCrustWeight = moltenResult.volume.moltenCrustWeight * moltenWeight;
         output.volume.wetnessFraction = waterResult.volume.wetnessFraction * waterWeight;
-        output.volume.biogenicCarbonateFraction = fallbackVolume.biogenicCarbonateFraction * fallbackWeight +
-                                                  waterResult.volume.biogenicCarbonateFraction * waterWeight;
+        output.volume.biogenicCarbonateFraction =
+            fallbackVolume.biogenicCarbonateFraction * fallbackWeight +
+            waterResult.volume.biogenicCarbonateFraction * waterWeight +
+            orogenicResult.volume.biogenicCarbonateFraction * orogenicWeight;
+        output.volume.snowIceCoverFraction = orogenicResult.volume.snowIceCoverFraction * orogenicWeight;
+        output.volume.bareBedrockExposure = orogenicResult.volume.bareBedrockExposure * orogenicWeight;
+        output.volume.stratigraphicBandPhase =
+            0.5f * (1.0f - orogenicWeight) + orogenicResult.volume.stratigraphicBandPhase * orogenicWeight;
+        output.volume.threeDimensionalDetailAmplitudeMeters =
+            orogenicResult.volume.threeDimensionalDetailAmplitudeMeters * orogenicWeight;
+        if (regionalWeights.primaryIdentifier == ArchetypeIdentifier::OrogenicFoldBelt) {
+            output.volume.primaryMatterClass = orogenicResult.volume.primaryMatterClass;
+            output.volume.secondaryMatterClass = orogenicResult.volume.secondaryMatterClass;
+            output.volume.secondaryMatterBlend = orogenicResult.volume.secondaryMatterBlend;
+        }
         output.volume.isFallbackGrey = regionalWeights.isFallback;
     }
 

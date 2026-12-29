@@ -13,14 +13,16 @@ enum class ArchetypeIdentifier : std::uint8_t {
     Fallback = 0U,
     MoltenSilicateOcean = 1U,
     LiquidWaterOcean = 2U,
+    OrogenicFoldBelt = 3U,
 };
 
-inline constexpr std::size_t archetypeIdentifierCount = 3U;
+inline constexpr std::size_t archetypeIdentifierCount = 4U;
 
 inline constexpr std::array<ArchetypeIdentifier, archetypeIdentifierCount> orderedArchetypeIdentifiers{{
     ArchetypeIdentifier::Fallback,
     ArchetypeIdentifier::MoltenSilicateOcean,
     ArchetypeIdentifier::LiquidWaterOcean,
+    ArchetypeIdentifier::OrogenicFoldBelt,
 }};
 
 [[nodiscard]] constexpr std::size_t archetypeIdentifierIndex(ArchetypeIdentifier identifier) noexcept {
@@ -34,7 +36,8 @@ inline constexpr std::array<ArchetypeIdentifier, archetypeIdentifierCount> order
 inline constexpr std::uint32_t allArchetypesEnabledBitmask =
     archetypeIdentifierBitmaskBit(ArchetypeIdentifier::Fallback) |
     archetypeIdentifierBitmaskBit(ArchetypeIdentifier::MoltenSilicateOcean) |
-    archetypeIdentifierBitmaskBit(ArchetypeIdentifier::LiquidWaterOcean);
+    archetypeIdentifierBitmaskBit(ArchetypeIdentifier::LiquidWaterOcean) |
+    archetypeIdentifierBitmaskBit(ArchetypeIdentifier::OrogenicFoldBelt);
 
 [[nodiscard]] constexpr std::string_view archetypeIdentifierStableKey(ArchetypeIdentifier identifier) noexcept {
     switch (identifier) {
@@ -44,6 +47,8 @@ inline constexpr std::uint32_t allArchetypesEnabledBitmask =
         return "molten-silicate-ocean";
     case ArchetypeIdentifier::LiquidWaterOcean:
         return "liquid-water-ocean";
+    case ArchetypeIdentifier::OrogenicFoldBelt:
+        return "orogenic-fold-belt";
     }
     return "fallback";
 }
@@ -56,6 +61,8 @@ inline constexpr std::uint32_t allArchetypesEnabledBitmask =
         return "Molten Silicate Ocean";
     case ArchetypeIdentifier::LiquidWaterOcean:
         return "Liquid Water Ocean";
+    case ArchetypeIdentifier::OrogenicFoldBelt:
+        return "Alpine Mountain Range";
     }
     return "Fallback";
 }

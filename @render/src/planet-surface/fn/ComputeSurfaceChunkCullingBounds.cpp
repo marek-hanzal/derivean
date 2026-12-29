@@ -5,6 +5,9 @@
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
+#include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
+#include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
 
 #include <algorithm>
 #include <array>
@@ -110,6 +113,7 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
         const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters =
             regionalImpactCraters.valid ? &regionalImpactCraters : nullptr;
         bool allProbesSmoothMoltenOrAbyssal = !planetary->hasImpactCraters;
+        bool sawSculptedLandArchetype = false;
         const double spacingMeters = edge / static_cast<double>(engine::surfaceExplorer::cellsPerSurfaceChunkSide);
         const double probeFilterWidthMeters =
             chunk.edgeMeters >= 256 ? std::max(spacingMeters, engine::regionalLandscape::mesoscaleFilterWidthEndMeters)
@@ -118,23 +122,54 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
         const auto sampleElevationAtChart = [&](const glm::dvec3& localDirection) noexcept {
             const glm::dvec3 worldDirection =
                 glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(*explorer, localDirection));
-            double sampledElevationMeters = 0.0;
-            const auto sample = engine::surfaceExplorer::samplePlanetarySurfaceWithHint(
-                *planetary, worldDirection, triangleHint, &sampledElevationMeters, nullptr, activeRegionalCraters, true,
-                nullptr, probeFilterWidthMeters);
+            const core::Vector3Double worldDirectionCore{worldDirection.x, worldDirection.y, worldDirection.z};
+            const engine::terrainArchetypes::WorldArchetypeContext archetypeContext =
+                engine::terrainArchetypes::sampleWorldArchetypeContextFromPlanetaryReliefDirect(
+                    *planetary, worldDirectionCore, planetRadiusMeters, triangleHint, nullptr, activeRegionalCraters,
+                    nullptr);
+            constexpr engine::terrainArchetypes::ArchetypeDebugSettings cullingDebugSettings{
+                .enableMicroLayer = false,
+                .enableInstanceChannel = false,
+            };
+            const engine::terrainArchetypes::RegionalArchetypeWeights regionalWeights =
+                engine::terrainArchetypes::evaluateRegionalArchetype(archetypeContext, cullingDebugSettings);
+            const auto primaryArchetype = regionalWeights.primaryIdentifier;
+            const bool isLandArchetype =
+                primaryArchetype != engine::terrainArchetypes::ArchetypeIdentifier::Fallback &&
+                primaryArchetype != engine::terrainArchetypes::ArchetypeIdentifier::MoltenSilicateOcean &&
+                primaryArchetype != engine::terrainArchetypes::ArchetypeIdentifier::LiquidWaterOcean;
+            double sampledElevationMeters = archetypeContext.solidSeabedElevationMeters;
+            if (isLandArchetype) {
+                sawSculptedLandArchetype = true;
+                const engine::terrainArchetypes::LocalFeatureArchetypeResult localFeature =
+                    engine::terrainArchetypes::evaluateLocalFeatureArchetype(
+                        archetypeContext.worldPositionMeters, archetypeContext, regionalWeights,
+                        engine::terrainArchetypes::ArchetypeDetailBudget{
+                            .detailBudget = 1.0,
+                            .horizontalFilterWidthMeters = std::max(probeFilterWidthMeters, 0.25),
+                        },
+                        cullingDebugSettings);
+                sampledElevationMeters =
+                    archetypeContext.solidSeabedElevationMeters - localFeature.volume.signedDistanceMeters;
+            } else if (archetypeContext.hasWater) {
+                sampledElevationMeters =
+                    std::max(archetypeContext.solidSeabedElevationMeters,
+                             archetypeContext.waterSurfaceReferenceElevationMeters +
+                                 std::max(0.0, archetypeContext.seaIceFreeboardDeltaMeters));
+            }
             localMinimum = std::min(localMinimum, sampledElevationMeters);
             localMaximum = std::max(localMaximum, sampledElevationMeters);
             if (allProbesSmoothMoltenOrAbyssal) {
-                const bool isMolten = sample.surfaceTemperatureKelvin >= 1100.0f || sample.liquidMassFraction >= 0.05f;
-                const bool isDeepAbyssal = sample.oceanSurfaceDecomposition.hasWater &&
-                                           sample.oceanSurfaceDecomposition.effectiveWaterDepthMeters > 510.0;
-                allProbesSmoothMoltenOrAbyssal = isMolten || isDeepAbyssal;
+                const bool isMolten = archetypeContext.surfaceTemperatureKelvin >= 1100.0 ||
+                                      archetypeContext.surfaceLiquidFraction >= 0.05;
+                const bool isDeepAbyssal = archetypeContext.hasWater && archetypeContext.waterDepthMeters > 510.0;
+                allProbesSmoothMoltenOrAbyssal = !isLandArchetype && (isMolten || isDeepAbyssal);
             }
         };
         for (std::size_t sampleIndex = 0U; sampleIndex < sampleDirections.size(); ++sampleIndex) {
             sampleElevationAtChart(sampleDirections[sampleIndex]);
         }
-        if (hasRegionalRelief && chunk.edgeMeters >= 16) {
+        if ((hasRegionalRelief || sawSculptedLandArchetype) && chunk.edgeMeters >= 16) {
             const std::array<glm::dvec2, 4U> edgeMidpoints{{
                 {west + halfEdge, north},
                 {west + halfEdge, north + edge},
@@ -154,10 +189,11 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
                                        !planetary->hydrosphere.cellOceanSignificantWaveHeightMeters.empty();
         const double smoothInteriorFloor = (planetary->hasSolidifiedBasaltCrust || hasOceanWindWaves) ? 16.0 : 4.0;
         double interiorReliefPadding = smoothInteriorFloor;
-        if (hasRegionalRelief && !allProbesSmoothMoltenOrAbyssal) {
-            const double fineChunkFloor =
-                planetary->hasImpactCraters ? 48.0 : std::min(48.0, std::max(smoothInteriorFloor, 3.0 * edge));
-            interiorReliefPadding = std::clamp(0.65 * edge, fineChunkFloor, 1'200.0);
+        if ((hasRegionalRelief || sawSculptedLandArchetype) && !allProbesSmoothMoltenOrAbyssal) {
+            const double fineChunkFloor = (planetary->hasImpactCraters || sawSculptedLandArchetype)
+                                              ? 48.0
+                                              : std::min(48.0, std::max(smoothInteriorFloor, 3.0 * edge));
+            interiorReliefPadding = std::clamp(0.75 * edge, fineChunkFloor, 1'400.0);
         }
         const double verticalMargin = std::max(interiorReliefPadding, 0.25 * (localMaximum - localMinimum));
         // Cover submerged seabeds down to 72.0 m below waterline so grazing views never frustum-cull seabed chunks.
