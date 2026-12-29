@@ -7,6 +7,9 @@
 #include "terrain-archetypes/fn/InternalGlacialCryosphereDetail.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereField.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereMatter.hpp"
+#include "terrain-archetypes/fn/InternalHumusCanopyFloorDetail.hpp"
+#include "terrain-archetypes/fn/InternalHumusCanopyFloorField.hpp"
+#include "terrain-archetypes/fn/InternalHumusCanopyFloorMatter.hpp"
 #include "terrain-archetypes/fn/InternalJointedAreniteDetail.hpp"
 #include "terrain-archetypes/fn/InternalJointedAreniteField.hpp"
 #include "terrain-archetypes/fn/InternalJointedAreniteMatter.hpp"
@@ -16,10 +19,38 @@
 #include "terrain-archetypes/fn/InternalStratifiedIncisionMatter.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
 namespace derivean::engine::terrainArchetypes {
+namespace {
+
+[[nodiscard]] core::Vector3Double resolveQueryUnitDirection(const core::Vector3Double& queryWorldPositionMeters,
+                                                            const WorldArchetypeContext& worldContext) noexcept {
+    return detail::sanitizeUnitDirectionVector(
+        core::finitePosition(queryWorldPositionMeters) && core::computeVectorLength(queryWorldPositionMeters) > 1.0
+            ? queryWorldPositionMeters
+            : worldContext.unitDirection);
+}
+
+template <typename MatterResult>
+[[nodiscard]] ArchetypeThreeDimensionalDetailSample populateThreeDimensionalDetailSample(
+    const MatterResult& matter, float wetnessFraction, float snowIceCoverFraction) noexcept {
+    return ArchetypeThreeDimensionalDetailSample{
+        .hasMaterialOverride = true,
+        .linearAlbedoRgb = matter.linearAlbedoRgb,
+        .roughness = matter.roughness,
+        .wetnessFraction = wetnessFraction,
+        .snowIceCoverFraction = snowIceCoverFraction,
+        .stratigraphicBandPhase = matter.stratigraphicBandPhase,
+        .primaryMatterClass = matter.primaryMatterClass,
+        .secondaryMatterClass = matter.secondaryMatterClass,
+        .secondaryMatterBlend = matter.secondaryMatterBlend,
+    };
+}
+
+} // namespace
 
 double evaluateArchetypeThreeDimensionalSignedDistanceDelta(const core::Vector3Double& queryWorldPositionMeters,
                                                             double queryElevationMeters,
@@ -30,51 +61,37 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDelta(const core::Vector3D
     if (regionalWeights.isFallback) {
         return 0.0;
     }
+    const double primaryWeight =
+        static_cast<double>(regionalWeights.weights[archetypeIdentifierIndex(regionalWeights.primaryIdentifier)]);
     switch (regionalWeights.primaryIdentifier) {
     case ArchetypeIdentifier::Fallback:
     case ArchetypeIdentifier::MoltenSilicateOcean:
     case ArchetypeIdentifier::LiquidWaterOcean:
         return 0.0;
-    case ArchetypeIdentifier::OrogenicFoldBelt: {
-        const double orogenicWeight = static_cast<double>(
-            regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::OrogenicFoldBelt)]);
-        return orogenicWeight *
-               detail::evaluateOrogenicThreeDimensionalSignedDistanceDelta(
-                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters, worldContext,
-                   horizontalFilterWidthMeters);
-    }
-    case ArchetypeIdentifier::StratifiedFluvialIncision: {
-        const double stratifiedWeight = static_cast<double>(
-            regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::StratifiedFluvialIncision)]);
-        return stratifiedWeight *
-               detail::evaluateStratifiedIncisionThreeDimensionalSignedDistanceDelta(
-                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters, worldContext,
-                   horizontalFilterWidthMeters);
-    }
-    case ArchetypeIdentifier::GlacialCryosphereTrough: {
-        const double glacialWeight = static_cast<double>(
-            regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::GlacialCryosphereTrough)]);
-        return glacialWeight *
-               detail::evaluateGlacialCryosphereThreeDimensionalSignedDistanceDelta(
-                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters, worldContext,
-                   horizontalFilterWidthMeters);
-    }
-    case ArchetypeIdentifier::JointedArenitePillarField: {
-        const double jointedAreniteWeight = static_cast<double>(
-            regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::JointedArenitePillarField)]);
-        return jointedAreniteWeight *
-               detail::evaluateJointedAreniteThreeDimensionalSignedDistanceDelta(
-                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters, worldContext,
-                   horizontalFilterWidthMeters);
-    }
-    case ArchetypeIdentifier::CarbonateCascadeTerrace: {
-        const double carbonateCascadeWeight = static_cast<double>(
-            regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::CarbonateCascadeTerrace)]);
-        return carbonateCascadeWeight *
-               detail::evaluateCarbonateCascadeThreeDimensionalSignedDistanceDelta(
-                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters, worldContext,
-                   horizontalFilterWidthMeters);
-    }
+    case ArchetypeIdentifier::OrogenicFoldBelt:
+        return primaryWeight * detail::evaluateOrogenicThreeDimensionalSignedDistanceDelta(
+                                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters,
+                                   worldContext, horizontalFilterWidthMeters);
+    case ArchetypeIdentifier::StratifiedFluvialIncision:
+        return primaryWeight * detail::evaluateStratifiedIncisionThreeDimensionalSignedDistanceDelta(
+                                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters,
+                                   worldContext, horizontalFilterWidthMeters);
+    case ArchetypeIdentifier::GlacialCryosphereTrough:
+        return primaryWeight * detail::evaluateGlacialCryosphereThreeDimensionalSignedDistanceDelta(
+                                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters,
+                                   worldContext, horizontalFilterWidthMeters);
+    case ArchetypeIdentifier::JointedArenitePillarField:
+        return primaryWeight * detail::evaluateJointedAreniteThreeDimensionalSignedDistanceDelta(
+                                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters,
+                                   worldContext, horizontalFilterWidthMeters);
+    case ArchetypeIdentifier::CarbonateCascadeTerrace:
+        return primaryWeight * detail::evaluateCarbonateCascadeThreeDimensionalSignedDistanceDelta(
+                                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters,
+                                   worldContext, horizontalFilterWidthMeters);
+    case ArchetypeIdentifier::HumusCanopyFloor:
+        return primaryWeight * detail::evaluateHumusCanopyFloorThreeDimensionalSignedDistanceDelta(
+                                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters,
+                                   worldContext, horizontalFilterWidthMeters);
     }
     return 0.0;
 }
@@ -87,26 +104,21 @@ ArchetypeThreeDimensionalDetailSample evaluateArchetypeThreeDimensionalSurfaceMa
     static_cast<void>(macroSurfaceElevationMeters);
     static_cast<void>(outwardUnitNormalWorld);
 
-    ArchetypeThreeDimensionalDetailSample sample{};
     if (regionalWeights.isFallback) {
-        return sample;
+        return ArchetypeThreeDimensionalDetailSample{};
     }
+    const core::Vector3Double unitDirection = resolveQueryUnitDirection(queryWorldPositionMeters, worldContext);
     switch (regionalWeights.primaryIdentifier) {
     case ArchetypeIdentifier::Fallback:
     case ArchetypeIdentifier::MoltenSilicateOcean:
     case ArchetypeIdentifier::LiquidWaterOcean:
-        return sample;
+        return ArchetypeThreeDimensionalDetailSample{};
     case ArchetypeIdentifier::OrogenicFoldBelt: {
-        const core::Vector3Double unitDirection = detail::sanitizeUnitDirectionVector(
-            core::finitePosition(queryWorldPositionMeters) && core::computeVectorLength(queryWorldPositionMeters) > 1.0
-                ? queryWorldPositionMeters
-                : worldContext.unitDirection);
         const auto frames = detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed);
         const auto axisWeights =
             detail::computeOrogenicAxisWeights(unitDirection, worldContext.tectonicStrikeWorldUnit, frames);
         const detail::OrogenicReliefPointSample pointSample = detail::evaluateOrogenicReliefPoint(
             unitDirection, worldContext, horizontalFilterWidthMeters, frames, axisWeights);
-
         const auto rotationBasis = detail::buildGlobalSeededRotationBasis(worldContext.planetSeed);
         const double dippingCoordinate =
             queryElevationMeters + 0.36 * core::computeDotProduct(queryWorldPositionMeters, rotationBasis[0U]) -
@@ -118,22 +130,9 @@ ArchetypeThreeDimensionalDetailSample evaluateArchetypeThreeDimensionalSurfaceMa
         const detail::OrogenicSurfaceMatterResult matter = detail::evaluateOrogenicSurfaceMatter(
             queryWorldPositionMeters, queryElevationMeters, upwardNormalCosine, pointSample.talusApronWeight,
             pointSample.cirqueBowlWeight, localFoliation, worldContext);
-        sample.hasMaterialOverride = true;
-        sample.linearAlbedoRgb = matter.linearAlbedoRgb;
-        sample.roughness = matter.roughness;
-        sample.wetnessFraction = 0.0f;
-        sample.snowIceCoverFraction = matter.snowIceCoverFraction;
-        sample.stratigraphicBandPhase = matter.stratigraphicBandPhase;
-        sample.primaryMatterClass = matter.primaryMatterClass;
-        sample.secondaryMatterClass = matter.secondaryMatterClass;
-        sample.secondaryMatterBlend = matter.secondaryMatterBlend;
-        return sample;
+        return populateThreeDimensionalDetailSample(matter, 0.0f, matter.snowIceCoverFraction);
     }
     case ArchetypeIdentifier::StratifiedFluvialIncision: {
-        const core::Vector3Double unitDirection = detail::sanitizeUnitDirectionVector(
-            core::finitePosition(queryWorldPositionMeters) && core::computeVectorLength(queryWorldPositionMeters) > 1.0
-                ? queryWorldPositionMeters
-                : worldContext.unitDirection);
         const auto basis = detail::buildGlobalSeededRotationBasis(worldContext.planetSeed ^ 0x5354524154494631ULL);
         const auto frames = detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x5354524154494632ULL);
         const detail::StratifiedIncisionPointSample pointSample = detail::evaluateStratifiedIncisionPoint(
@@ -141,85 +140,48 @@ ArchetypeThreeDimensionalDetailSample evaluateArchetypeThreeDimensionalSurfaceMa
         const detail::StratifiedIncisionMatterResult matter = detail::evaluateStratifiedIncisionSurfaceMatter(
             queryWorldPositionMeters, queryElevationMeters, upwardNormalCosine,
             pointSample.caprockElevationOffsetMeters, pointSample.trunkNormalizedCoordinate, worldContext);
-        sample.hasMaterialOverride = true;
-        sample.linearAlbedoRgb = matter.linearAlbedoRgb;
-        sample.roughness = matter.roughness;
-        sample.wetnessFraction = matter.wetnessFraction;
-        sample.snowIceCoverFraction = 0.0f;
-        sample.stratigraphicBandPhase = matter.stratigraphicBandPhase;
-        sample.primaryMatterClass = matter.primaryMatterClass;
-        sample.secondaryMatterClass = matter.secondaryMatterClass;
-        sample.secondaryMatterBlend = matter.secondaryMatterBlend;
-        return sample;
+        return populateThreeDimensionalDetailSample(matter, matter.wetnessFraction, 0.0f);
     }
     case ArchetypeIdentifier::GlacialCryosphereTrough: {
-        const core::Vector3Double unitDirection = detail::sanitizeUnitDirectionVector(
-            core::finitePosition(queryWorldPositionMeters) && core::computeVectorLength(queryWorldPositionMeters) > 1.0
-                ? queryWorldPositionMeters
-                : worldContext.unitDirection);
         const auto basis = detail::buildGlobalSeededRotationBasis(worldContext.planetSeed ^ 0x474C414349414C31ULL);
         const auto frames = detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x474C414349414C32ULL);
         const detail::GlacialCryospherePointSample pointSample = detail::evaluateGlacialCryospherePoint(
             unitDirection, worldContext, horizontalFilterWidthMeters, basis, frames);
         const detail::GlacialCryosphereMatterResult matter = detail::evaluateGlacialCryosphereSurfaceMatter(
             queryWorldPositionMeters, queryElevationMeters, upwardNormalCosine, pointSample, worldContext);
-        sample.hasMaterialOverride = true;
-        sample.linearAlbedoRgb = matter.linearAlbedoRgb;
-        sample.roughness = matter.roughness;
-        sample.wetnessFraction = 0.0f;
-        sample.snowIceCoverFraction = matter.snowIceCoverFraction;
-        sample.stratigraphicBandPhase = matter.stratigraphicBandPhase;
-        sample.primaryMatterClass = matter.primaryMatterClass;
-        sample.secondaryMatterClass = matter.secondaryMatterClass;
-        sample.secondaryMatterBlend = matter.secondaryMatterBlend;
-        return sample;
+        return populateThreeDimensionalDetailSample(matter, 0.0f, matter.snowIceCoverFraction);
     }
     case ArchetypeIdentifier::JointedArenitePillarField: {
-        const core::Vector3Double unitDirection = detail::sanitizeUnitDirectionVector(
-            core::finitePosition(queryWorldPositionMeters) && core::computeVectorLength(queryWorldPositionMeters) > 1.0
-                ? queryWorldPositionMeters
-                : worldContext.unitDirection);
         const auto basis = detail::buildGlobalSeededRotationBasis(worldContext.planetSeed ^ 0x4152454E49544531ULL);
         const auto frames = detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x4152454E49544532ULL);
         const detail::JointedArenitePointSample pointSample = detail::evaluateJointedArenitePoint(
             unitDirection, worldContext, horizontalFilterWidthMeters, basis, frames);
         const detail::JointedAreniteMatterResult matter = detail::evaluateJointedAreniteSurfaceMatter(
             queryWorldPositionMeters, queryElevationMeters, upwardNormalCosine, pointSample, worldContext);
-        sample.hasMaterialOverride = true;
-        sample.linearAlbedoRgb = matter.linearAlbedoRgb;
-        sample.roughness = matter.roughness;
-        sample.wetnessFraction = matter.wetnessFraction;
-        sample.snowIceCoverFraction = 0.0f;
-        sample.stratigraphicBandPhase = matter.stratigraphicBandPhase;
-        sample.primaryMatterClass = matter.primaryMatterClass;
-        sample.secondaryMatterClass = matter.secondaryMatterClass;
-        sample.secondaryMatterBlend = matter.secondaryMatterBlend;
-        return sample;
+        return populateThreeDimensionalDetailSample(matter, matter.wetnessFraction, 0.0f);
     }
     case ArchetypeIdentifier::CarbonateCascadeTerrace: {
-        const core::Vector3Double unitDirection = detail::sanitizeUnitDirectionVector(
-            core::finitePosition(queryWorldPositionMeters) && core::computeVectorLength(queryWorldPositionMeters) > 1.0
-                ? queryWorldPositionMeters
-                : worldContext.unitDirection);
         const auto basis = detail::buildGlobalSeededRotationBasis(worldContext.planetSeed ^ 0x4341534341444531ULL);
         const auto frames = detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x4341534341444532ULL);
         const detail::CarbonateCascadePointSample pointSample = detail::evaluateCarbonateCascadePoint(
             unitDirection, worldContext, horizontalFilterWidthMeters, basis, frames);
         const detail::CarbonateCascadeMatterResult matter = detail::evaluateCarbonateCascadeSurfaceMatter(
             queryWorldPositionMeters, queryElevationMeters, upwardNormalCosine, pointSample, worldContext);
-        sample.hasMaterialOverride = true;
-        sample.linearAlbedoRgb = matter.linearAlbedoRgb;
-        sample.roughness = matter.roughness;
-        sample.wetnessFraction = matter.wetnessFraction;
-        sample.snowIceCoverFraction = 0.0f;
-        sample.stratigraphicBandPhase = matter.stratigraphicBandPhase;
-        sample.primaryMatterClass = matter.primaryMatterClass;
-        sample.secondaryMatterClass = matter.secondaryMatterClass;
-        sample.secondaryMatterBlend = matter.secondaryMatterBlend;
-        return sample;
+        return populateThreeDimensionalDetailSample(matter, matter.wetnessFraction, 0.0f);
+    }
+    case ArchetypeIdentifier::HumusCanopyFloor: {
+        const auto basis =
+            detail::buildGlobalSeededRotationBasis(worldContext.planetSeed ^ detail::humusCanopyFloorBasisSeedSalt);
+        const auto frames =
+            detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ detail::humusCanopyFloorFrameSeedSalt);
+        const detail::HumusCanopyFloorPointSample pointSample = detail::evaluateHumusCanopyFloorPoint(
+            unitDirection, worldContext, horizontalFilterWidthMeters, basis, frames);
+        const detail::HumusCanopyFloorMatterResult matter = detail::evaluateHumusCanopyFloorSurfaceMatter(
+            queryWorldPositionMeters, queryElevationMeters, upwardNormalCosine, pointSample, worldContext);
+        return populateThreeDimensionalDetailSample(matter, matter.wetnessFraction, 0.0f);
     }
     }
-    return sample;
+    return ArchetypeThreeDimensionalDetailSample{};
 }
 
 } // namespace derivean::engine::terrainArchetypes

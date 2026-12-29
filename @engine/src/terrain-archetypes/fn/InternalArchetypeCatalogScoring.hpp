@@ -92,6 +92,23 @@ namespace derivean::engine::terrainArchetypes::detail {
         return 2.0 * primaryWeight + 1.40 * std::clamp(carbonateThicknessMeters / 120.0, 0.0, 1.8) +
                0.95 * carbonateFraction + 1.05 * poreMoistureFraction + 0.85 * runoffScore + 0.55 * moderateSlopeScore;
     }
+    case ArchetypeIdentifier::HumusCanopyFloor: {
+        const double vegetationCarbon = sanitizeNonNegativeDouble(worldContext.vegetationCarbonKilogramsPerSquareMeter);
+        const double soilThicknessMeters = sanitizeNonNegativeDouble(worldContext.soilThicknessMeters);
+        const double budykoAridityIndex = sanitizeFiniteDouble(worldContext.budykoAridityIndex, 1.0);
+        const double runoffScore = std::clamp(
+            std::log1p(sanitizeNonNegativeDouble(worldContext.runoffDischargeCubicMetersPerSecond)) / 4.5, 0.0, 1.3);
+        const double localSlope = sanitizeNonNegativeDouble(worldContext.localSlopeGradient);
+        const double rollingSlopeScore = 1.0 - evaluateHermiteSmoothStep(0.10, 0.28, localSlope);
+        const double elevationMeters = sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
+        const double lowlandFoothillScore =
+            evaluateHermiteSmoothStep(40.0, 260.0, elevationMeters) *
+            (1.0 - 0.45 * evaluateHermiteSmoothStep(900.0, 1'450.0, elevationMeters));
+        return 2.0 * primaryWeight + 1.45 * std::clamp(vegetationCarbon / 3.5, 0.0, 1.8) +
+               1.05 * std::clamp(soilThicknessMeters / 1.2, 0.0, 1.5) +
+               0.85 * (1.0 - evaluateHermiteSmoothStep(0.55, 1.75, budykoAridityIndex)) + 0.65 * runoffScore +
+               0.55 * rollingSlopeScore + 0.35 * lowlandFoothillScore;
+    }
     case ArchetypeIdentifier::Fallback:
         return 2.0 * primaryWeight +
                std::min(std::abs(sanitizeFiniteDouble(worldContext.elevationMeters, 0.0)) / 4'000.0, 1.0) +

@@ -164,9 +164,30 @@ namespace derivean::engine::terrainArchetypes::detail {
         carbonateCascadeAffinity *= (1.0 - 0.85 * glacialAffinity);
     }
 
+    // Moist temperate/sub-boreal humus-mantled vegetated lowlands and rolling foothills (0..1,550 m).
+    double humusCanopyFloorAffinity = 0.0;
+    const double vegetationCarbon = sanitizeNonNegativeDouble(worldContext.vegetationCarbonKilogramsPerSquareMeter);
+    const double soilThicknessMeters = sanitizeNonNegativeDouble(worldContext.soilThicknessMeters);
+    if (isArchetypeEnabledInDebugSettings(debugSettings, ArchetypeIdentifier::HumusCanopyFloor) &&
+        waterDepthMeters < liquidWaterMinimumDepthMeters && temperatureKelvin >= 273.5 && elevationMeters >= 0.0 &&
+        elevationMeters <= 1'550.0 && vegetationCarbon >= 0.30 && soilThicknessMeters >= 0.15 &&
+        budykoAridityIndex < 1.85) {
+        const double warmSurfaceSignal = evaluateHermiteSmoothStep(273.5, 281.0, temperatureKelvin);
+        const double elevationBandSignal = (0.65 + 0.35 * evaluateHermiteSmoothStep(0.0, 40.0, elevationMeters)) *
+                                           (1.0 - evaluateHermiteSmoothStep(1'250.0, 1'550.0, elevationMeters));
+        const double vegetationSignal = evaluateHermiteSmoothStep(0.30, 0.95, vegetationCarbon);
+        const double soilSignal = evaluateHermiteSmoothStep(0.15, 0.55, soilThicknessMeters);
+        const double moistureSignal = 1.0 - evaluateHermiteSmoothStep(1.25, 1.85, budykoAridityIndex);
+        humusCanopyFloorAffinity = std::clamp(
+            warmSurfaceSignal * elevationBandSignal * vegetationSignal * soilSignal * moistureSignal *
+                (1.0 - moltenAffinity) * (1.0 - waterAffinity) * (1.0 - glacialAffinity) * (1.0 - orogenicAffinity) *
+                (1.0 - stratifiedIncisionAffinity) * (1.0 - jointedAreniteAffinity) * (1.0 - carbonateCascadeAffinity),
+            0.0, 1.0);
+    }
+
     const double coveredWeight =
         std::clamp(moltenAffinity + waterAffinity + orogenicAffinity + stratifiedIncisionAffinity + glacialAffinity +
-                       jointedAreniteAffinity + carbonateCascadeAffinity,
+                       jointedAreniteAffinity + carbonateCascadeAffinity + humusCanopyFloorAffinity,
                    0.0, 1.0);
     double fallbackAffinity = 1.0 - coveredWeight;
     if (!isArchetypeEnabledInDebugSettings(debugSettings, ArchetypeIdentifier::Fallback) && coveredWeight > 1.0e-6) {
@@ -182,6 +203,7 @@ namespace derivean::engine::terrainArchetypes::detail {
     affinities[archetypeIdentifierIndex(ArchetypeIdentifier::GlacialCryosphereTrough)] = glacialAffinity;
     affinities[archetypeIdentifierIndex(ArchetypeIdentifier::JointedArenitePillarField)] = jointedAreniteAffinity;
     affinities[archetypeIdentifierIndex(ArchetypeIdentifier::CarbonateCascadeTerrace)] = carbonateCascadeAffinity;
+    affinities[archetypeIdentifierIndex(ArchetypeIdentifier::HumusCanopyFloor)] = humusCanopyFloorAffinity;
     return affinities;
 }
 

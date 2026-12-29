@@ -18,9 +18,10 @@ enum class ArchetypeIdentifier : std::uint8_t {
     GlacialCryosphereTrough = 5U,
     JointedArenitePillarField = 6U,
     CarbonateCascadeTerrace = 7U,
+    HumusCanopyFloor = 8U,
 };
 
-inline constexpr std::size_t archetypeIdentifierCount = 8U;
+inline constexpr std::size_t archetypeIdentifierCount = 9U;
 
 inline constexpr std::array<ArchetypeIdentifier, archetypeIdentifierCount> orderedArchetypeIdentifiers{{
     ArchetypeIdentifier::Fallback,
@@ -31,6 +32,7 @@ inline constexpr std::array<ArchetypeIdentifier, archetypeIdentifierCount> order
     ArchetypeIdentifier::GlacialCryosphereTrough,
     ArchetypeIdentifier::JointedArenitePillarField,
     ArchetypeIdentifier::CarbonateCascadeTerrace,
+    ArchetypeIdentifier::HumusCanopyFloor,
 }};
 
 [[nodiscard]] constexpr std::size_t archetypeIdentifierIndex(ArchetypeIdentifier identifier) noexcept {
@@ -49,7 +51,8 @@ inline constexpr std::uint32_t allArchetypesEnabledBitmask =
     archetypeIdentifierBitmaskBit(ArchetypeIdentifier::StratifiedFluvialIncision) |
     archetypeIdentifierBitmaskBit(ArchetypeIdentifier::GlacialCryosphereTrough) |
     archetypeIdentifierBitmaskBit(ArchetypeIdentifier::JointedArenitePillarField) |
-    archetypeIdentifierBitmaskBit(ArchetypeIdentifier::CarbonateCascadeTerrace);
+    archetypeIdentifierBitmaskBit(ArchetypeIdentifier::CarbonateCascadeTerrace) |
+    archetypeIdentifierBitmaskBit(ArchetypeIdentifier::HumusCanopyFloor);
 
 [[nodiscard]] constexpr std::string_view archetypeIdentifierStableKey(ArchetypeIdentifier identifier) noexcept {
     switch (identifier) {
@@ -69,6 +72,8 @@ inline constexpr std::uint32_t allArchetypesEnabledBitmask =
         return "jointed-arenite-pillar-field";
     case ArchetypeIdentifier::CarbonateCascadeTerrace:
         return "carbonate-cascade-terrace";
+    case ArchetypeIdentifier::HumusCanopyFloor:
+        return "humus-canopy-floor";
     }
     return "fallback";
 }
@@ -91,6 +96,8 @@ inline constexpr std::uint32_t allArchetypesEnabledBitmask =
         return "Rock Pillar Field";
     case ArchetypeIdentifier::CarbonateCascadeTerrace:
         return "Cascade Terraces";
+    case ArchetypeIdentifier::HumusCanopyFloor:
+        return "Forest Floor";
     }
     return "Fallback";
 }

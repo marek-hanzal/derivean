@@ -39,6 +39,8 @@ inline constexpr double minimumArchetypePinHemisphereDotProduct = 0.08;
         return "archetypeDotJointedArenitePillarField";
     case engine::terrainArchetypes::ArchetypeIdentifier::CarbonateCascadeTerrace:
         return "archetypeDotCarbonateCascadeTerrace";
+    case engine::terrainArchetypes::ArchetypeIdentifier::HumusCanopyFloor:
+        return "archetypeDotHumusCanopyFloor";
     }
     return "archetypeDotCustom";
 }
@@ -62,6 +64,8 @@ inline constexpr double minimumArchetypePinHemisphereDotProduct = 0.08;
         return "archetypePinJointedArenitePillarField";
     case engine::terrainArchetypes::ArchetypeIdentifier::CarbonateCascadeTerrace:
         return "archetypePinCarbonateCascadeTerrace";
+    case engine::terrainArchetypes::ArchetypeIdentifier::HumusCanopyFloor:
+        return "archetypePinHumusCanopyFloor";
     }
     return "archetypePinCustom";
 }
@@ -85,6 +89,8 @@ inline constexpr double minimumArchetypePinHemisphereDotProduct = 0.08;
         return "P";
     case engine::terrainArchetypes::ArchetypeIdentifier::CarbonateCascadeTerrace:
         return "T";
+    case engine::terrainArchetypes::ArchetypeIdentifier::HumusCanopyFloor:
+        return "F";
     }
     return "A";
 }

@@ -87,7 +87,8 @@ RegionalArchetypeWeights evaluateRegionalArchetype(const WorldArchetypeContext& 
                                                    const ArchetypeDebugSettings& debugSettings) noexcept {
     RegionalArchetypeWeights result{};
     result.revisionSignature = computeArchetypeTileRevisionSignature(worldContext);
-    result.weights = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    result.weights.fill(0.0f);
+    result.weights[archetypeIdentifierIndex(ArchetypeIdentifier::Fallback)] = 1.0f;
     result.primaryIdentifier = ArchetypeIdentifier::Fallback;
     result.isFallback = true;
 

@@ -4,12 +4,60 @@
 #include "terrain-archetypes/fn/ApplyLiveSurficialArchetypeModifiers.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalLocalFeatureChannels.hpp"
-#include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
+#include <array>
 #include <cmath>
+#include <cstddef>
 
 namespace derivean::engine::terrainArchetypes {
+namespace {
+
+[[nodiscard]] bool archetypeEmitsExplicitMatterClasses(ArchetypeIdentifier identifier) noexcept {
+    return identifier == ArchetypeIdentifier::OrogenicFoldBelt ||
+           identifier == ArchetypeIdentifier::StratifiedFluvialIncision ||
+           identifier == ArchetypeIdentifier::GlacialCryosphereTrough ||
+           identifier == ArchetypeIdentifier::JointedArenitePillarField ||
+           identifier == ArchetypeIdentifier::CarbonateCascadeTerrace ||
+           identifier == ArchetypeIdentifier::HumusCanopyFloor;
+}
+
+[[nodiscard]] LocalFeatureArchetypeResult evaluateArchetypeChannelResult(
+    ArchetypeIdentifier identifier, const core::Vector3Double& queryPositionMeters, double queryElevationMeters,
+    const WorldArchetypeContext& worldContext, double clampedDetailBudget,
+    double horizontalFilterWidthMeters) noexcept {
+    switch (identifier) {
+    case ArchetypeIdentifier::Fallback:
+        return LocalFeatureArchetypeResult{};
+    case ArchetypeIdentifier::MoltenSilicateOcean:
+        return detail::evaluateMoltenSilicateArchetype(queryPositionMeters, queryElevationMeters, worldContext,
+                                                       clampedDetailBudget, horizontalFilterWidthMeters);
+    case ArchetypeIdentifier::LiquidWaterOcean:
+        return detail::evaluateLiquidWaterOceanArchetype(queryPositionMeters, queryElevationMeters, worldContext,
+                                                         clampedDetailBudget, horizontalFilterWidthMeters);
+    case ArchetypeIdentifier::OrogenicFoldBelt:
+        return detail::evaluateOrogenicFoldBeltArchetype(queryPositionMeters, queryElevationMeters, worldContext,
+                                                         clampedDetailBudget, horizontalFilterWidthMeters);
+    case ArchetypeIdentifier::StratifiedFluvialIncision:
+        return detail::evaluateStratifiedFluvialIncisionArchetype(
+            queryPositionMeters, queryElevationMeters, worldContext, clampedDetailBudget, horizontalFilterWidthMeters);
+    case ArchetypeIdentifier::GlacialCryosphereTrough:
+        return detail::evaluateGlacialCryosphereTroughArchetype(queryPositionMeters, queryElevationMeters, worldContext,
+                                                                clampedDetailBudget, horizontalFilterWidthMeters);
+    case ArchetypeIdentifier::JointedArenitePillarField:
+        return detail::evaluateJointedArenitePillarFieldArchetype(
+            queryPositionMeters, queryElevationMeters, worldContext, clampedDetailBudget, horizontalFilterWidthMeters);
+    case ArchetypeIdentifier::CarbonateCascadeTerrace:
+        return detail::evaluateCarbonateCascadeTerraceArchetype(queryPositionMeters, queryElevationMeters, worldContext,
+                                                                clampedDetailBudget, horizontalFilterWidthMeters);
+    case ArchetypeIdentifier::HumusCanopyFloor:
+        return detail::evaluateHumusCanopyFloorArchetype(queryPositionMeters, queryElevationMeters, worldContext,
+                                                         clampedDetailBudget, horizontalFilterWidthMeters);
+    }
+    return LocalFeatureArchetypeResult{};
+}
+
+} // namespace
 
 LocalFeatureArchetypeResult evaluateLocalFeatureArchetype(const core::Vector3Double& queryPositionMeters,
                                                           const WorldArchetypeContext& worldContext,
@@ -42,168 +90,95 @@ LocalFeatureArchetypeResult evaluateLocalFeatureArchetype(const core::Vector3Dou
         return output;
     }
 
-    const float fallbackWeight = regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::Fallback)];
-    const float moltenWeight =
-        regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::MoltenSilicateOcean)];
-    const float waterWeight = regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::LiquidWaterOcean)];
-    const float orogenicWeight =
-        regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::OrogenicFoldBelt)];
-    const float stratifiedIncisionWeight =
-        regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::StratifiedFluvialIncision)];
-    const float glacialCryosphereWeight =
-        regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::GlacialCryosphereTrough)];
-    const float jointedAreniteWeight =
-        regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::JointedArenitePillarField)];
-    const float carbonateCascadeWeight =
-        regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::CarbonateCascadeTerrace)];
-
-    const LocalFeatureArchetypeResult moltenResult =
-        moltenWeight > 0.0f
-            ? detail::evaluateMoltenSilicateArchetype(queryPositionMeters, queryElevationMeters, worldContext,
-                                                      clampedDetailBudget, horizontalFilterWidthMeters)
-            : LocalFeatureArchetypeResult{};
-    const LocalFeatureArchetypeResult waterResult =
-        waterWeight > 0.0f
-            ? detail::evaluateLiquidWaterOceanArchetype(queryPositionMeters, queryElevationMeters, worldContext,
-                                                        clampedDetailBudget, horizontalFilterWidthMeters)
-            : LocalFeatureArchetypeResult{};
-    const LocalFeatureArchetypeResult orogenicResult =
-        orogenicWeight > 0.0f
-            ? detail::evaluateOrogenicFoldBeltArchetype(queryPositionMeters, queryElevationMeters, worldContext,
-                                                        clampedDetailBudget, horizontalFilterWidthMeters)
-            : LocalFeatureArchetypeResult{};
-    const LocalFeatureArchetypeResult stratifiedIncisionResult =
-        stratifiedIncisionWeight > 0.0f
-            ? detail::evaluateStratifiedFluvialIncisionArchetype(queryPositionMeters, queryElevationMeters,
-                                                                 worldContext, clampedDetailBudget,
-                                                                 horizontalFilterWidthMeters)
-            : LocalFeatureArchetypeResult{};
-    const LocalFeatureArchetypeResult glacialCryosphereResult =
-        glacialCryosphereWeight > 0.0f
-            ? detail::evaluateGlacialCryosphereTroughArchetype(queryPositionMeters, queryElevationMeters, worldContext,
-                                                               clampedDetailBudget, horizontalFilterWidthMeters)
-            : LocalFeatureArchetypeResult{};
-    const LocalFeatureArchetypeResult jointedAreniteResult =
-        jointedAreniteWeight > 0.0f
-            ? detail::evaluateJointedArenitePillarFieldArchetype(queryPositionMeters, queryElevationMeters,
-                                                                 worldContext, clampedDetailBudget,
-                                                                 horizontalFilterWidthMeters)
-            : LocalFeatureArchetypeResult{};
-    const LocalFeatureArchetypeResult carbonateCascadeResult =
-        carbonateCascadeWeight > 0.0f
-            ? detail::evaluateCarbonateCascadeTerraceArchetype(queryPositionMeters, queryElevationMeters, worldContext,
-                                                               clampedDetailBudget, horizontalFilterWidthMeters)
-            : LocalFeatureArchetypeResult{};
+    std::array<LocalFeatureArchetypeResult, archetypeIdentifierCount> channelResults{};
+    bool hasAnyActiveArchetype = false;
+    for (const ArchetypeIdentifier identifier : orderedArchetypeIdentifiers) {
+        if (identifier == ArchetypeIdentifier::Fallback) {
+            continue;
+        }
+        const std::size_t slotIndex = archetypeIdentifierIndex(identifier);
+        if (regionalWeights.weights[slotIndex] > 0.0f) {
+            hasAnyActiveArchetype = true;
+            channelResults[slotIndex] = evaluateArchetypeChannelResult(
+                identifier, queryPositionMeters, queryElevationMeters, worldContext, clampedDetailBudget,
+                horizontalFilterWidthMeters);
+        }
+    }
 
     if (!debugSettings.enableVolumeChannel) {
         output.volume = ArchetypeVolumeSample{
             .signedDistanceMeters = fallbackVolume.signedDistanceMeters,
             .isFallbackGrey = regionalWeights.isFallback,
         };
-    } else if (moltenWeight > 0.0f || waterWeight > 0.0f || orogenicWeight > 0.0f ||
-               stratifiedIncisionWeight > 0.0f || glacialCryosphereWeight > 0.0f || jointedAreniteWeight > 0.0f ||
-               carbonateCascadeWeight > 0.0f) {
-        output.volume.signedDistanceMeters =
-            static_cast<double>(fallbackWeight) * fallbackVolume.signedDistanceMeters +
-            static_cast<double>(moltenWeight) * moltenResult.volume.signedDistanceMeters +
-            static_cast<double>(waterWeight) * waterResult.volume.signedDistanceMeters +
-            static_cast<double>(orogenicWeight) * orogenicResult.volume.signedDistanceMeters +
-            static_cast<double>(stratifiedIncisionWeight) * stratifiedIncisionResult.volume.signedDistanceMeters +
-            static_cast<double>(glacialCryosphereWeight) * glacialCryosphereResult.volume.signedDistanceMeters +
-            static_cast<double>(jointedAreniteWeight) * jointedAreniteResult.volume.signedDistanceMeters +
-            static_cast<double>(carbonateCascadeWeight) * carbonateCascadeResult.volume.signedDistanceMeters;
-        output.volume.linearAlbedoRgb = detail::sanitizeLinearAlbedoRgb(
-            fallbackVolume.linearAlbedoRgb * fallbackWeight + moltenResult.volume.linearAlbedoRgb * moltenWeight +
-            waterResult.volume.linearAlbedoRgb * waterWeight + orogenicResult.volume.linearAlbedoRgb * orogenicWeight +
-            stratifiedIncisionResult.volume.linearAlbedoRgb * stratifiedIncisionWeight +
-            glacialCryosphereResult.volume.linearAlbedoRgb * glacialCryosphereWeight +
-            jointedAreniteResult.volume.linearAlbedoRgb * jointedAreniteWeight +
-            carbonateCascadeResult.volume.linearAlbedoRgb * carbonateCascadeWeight);
-        output.volume.roughness = fallbackVolume.roughness * fallbackWeight +
-                                  moltenResult.volume.roughness * moltenWeight +
-                                  waterResult.volume.roughness * waterWeight +
-                                  orogenicResult.volume.roughness * orogenicWeight +
-                                  stratifiedIncisionResult.volume.roughness * stratifiedIncisionWeight +
-                                  glacialCryosphereResult.volume.roughness * glacialCryosphereWeight +
-                                  jointedAreniteResult.volume.roughness * jointedAreniteWeight +
-                                  carbonateCascadeResult.volume.roughness * carbonateCascadeWeight;
-        output.volume.temperatureKelvin =
-            fallbackVolume.temperatureKelvin * fallbackWeight +
-            moltenResult.volume.temperatureKelvin * moltenWeight +
-            waterResult.volume.temperatureKelvin * waterWeight +
-            orogenicResult.volume.temperatureKelvin * orogenicWeight +
-            stratifiedIncisionResult.volume.temperatureKelvin * stratifiedIncisionWeight +
-            glacialCryosphereResult.volume.temperatureKelvin * glacialCryosphereWeight +
-            jointedAreniteResult.volume.temperatureKelvin * jointedAreniteWeight +
-            carbonateCascadeResult.volume.temperatureKelvin * carbonateCascadeWeight;
-        output.volume.moltenCrustWeight = moltenResult.volume.moltenCrustWeight * moltenWeight;
-        output.volume.wetnessFraction = waterResult.volume.wetnessFraction * waterWeight +
-                                        stratifiedIncisionResult.volume.wetnessFraction * stratifiedIncisionWeight +
-                                        jointedAreniteResult.volume.wetnessFraction * jointedAreniteWeight +
-                                        carbonateCascadeResult.volume.wetnessFraction * carbonateCascadeWeight;
-        output.volume.biogenicCarbonateFraction =
-            fallbackVolume.biogenicCarbonateFraction * fallbackWeight +
-            waterResult.volume.biogenicCarbonateFraction * waterWeight +
-            orogenicResult.volume.biogenicCarbonateFraction * orogenicWeight +
-            stratifiedIncisionResult.volume.biogenicCarbonateFraction * stratifiedIncisionWeight +
-            glacialCryosphereResult.volume.biogenicCarbonateFraction * glacialCryosphereWeight +
-            jointedAreniteResult.volume.biogenicCarbonateFraction * jointedAreniteWeight +
-            carbonateCascadeResult.volume.biogenicCarbonateFraction * carbonateCascadeWeight;
-        output.volume.snowIceCoverFraction =
-            orogenicResult.volume.snowIceCoverFraction * orogenicWeight +
-            glacialCryosphereResult.volume.snowIceCoverFraction * glacialCryosphereWeight;
-        output.volume.bareBedrockExposure =
-            orogenicResult.volume.bareBedrockExposure * orogenicWeight +
-            stratifiedIncisionResult.volume.bareBedrockExposure * stratifiedIncisionWeight +
-            glacialCryosphereResult.volume.bareBedrockExposure * glacialCryosphereWeight +
-            jointedAreniteResult.volume.bareBedrockExposure * jointedAreniteWeight +
-            carbonateCascadeResult.volume.bareBedrockExposure * carbonateCascadeWeight;
-        const float nonStratifiedWeight =
-            std::max(0.0f, 1.0f - orogenicWeight - stratifiedIncisionWeight - glacialCryosphereWeight -
-                               jointedAreniteWeight - carbonateCascadeWeight);
-        output.volume.stratigraphicBandPhase =
-            0.5f * nonStratifiedWeight + orogenicResult.volume.stratigraphicBandPhase * orogenicWeight +
-            stratifiedIncisionResult.volume.stratigraphicBandPhase * stratifiedIncisionWeight +
-            glacialCryosphereResult.volume.stratigraphicBandPhase * glacialCryosphereWeight +
-            jointedAreniteResult.volume.stratigraphicBandPhase * jointedAreniteWeight +
-            carbonateCascadeResult.volume.stratigraphicBandPhase * carbonateCascadeWeight;
-        output.volume.threeDimensionalDetailAmplitudeMeters =
-            orogenicResult.volume.threeDimensionalDetailAmplitudeMeters * orogenicWeight +
-            stratifiedIncisionResult.volume.threeDimensionalDetailAmplitudeMeters * stratifiedIncisionWeight +
-            glacialCryosphereResult.volume.threeDimensionalDetailAmplitudeMeters * glacialCryosphereWeight +
-            jointedAreniteResult.volume.threeDimensionalDetailAmplitudeMeters * jointedAreniteWeight +
-            carbonateCascadeResult.volume.threeDimensionalDetailAmplitudeMeters * carbonateCascadeWeight;
-        if (regionalWeights.primaryIdentifier == ArchetypeIdentifier::OrogenicFoldBelt) {
-            output.volume.primaryMatterClass = orogenicResult.volume.primaryMatterClass;
-            output.volume.secondaryMatterClass = orogenicResult.volume.secondaryMatterClass;
-            output.volume.secondaryMatterBlend = orogenicResult.volume.secondaryMatterBlend;
-        } else if (regionalWeights.primaryIdentifier == ArchetypeIdentifier::StratifiedFluvialIncision) {
-            output.volume.primaryMatterClass = stratifiedIncisionResult.volume.primaryMatterClass;
-            output.volume.secondaryMatterClass = stratifiedIncisionResult.volume.secondaryMatterClass;
-            output.volume.secondaryMatterBlend = stratifiedIncisionResult.volume.secondaryMatterBlend;
-        } else if (regionalWeights.primaryIdentifier == ArchetypeIdentifier::GlacialCryosphereTrough) {
-            output.volume.primaryMatterClass = glacialCryosphereResult.volume.primaryMatterClass;
-            output.volume.secondaryMatterClass = glacialCryosphereResult.volume.secondaryMatterClass;
-            output.volume.secondaryMatterBlend = glacialCryosphereResult.volume.secondaryMatterBlend;
-        } else if (regionalWeights.primaryIdentifier == ArchetypeIdentifier::JointedArenitePillarField) {
-            output.volume.primaryMatterClass = jointedAreniteResult.volume.primaryMatterClass;
-            output.volume.secondaryMatterClass = jointedAreniteResult.volume.secondaryMatterClass;
-            output.volume.secondaryMatterBlend = jointedAreniteResult.volume.secondaryMatterBlend;
-        } else if (regionalWeights.primaryIdentifier == ArchetypeIdentifier::CarbonateCascadeTerrace) {
-            output.volume.primaryMatterClass = carbonateCascadeResult.volume.primaryMatterClass;
-            output.volume.secondaryMatterClass = carbonateCascadeResult.volume.secondaryMatterClass;
-            output.volume.secondaryMatterBlend = carbonateCascadeResult.volume.secondaryMatterBlend;
+    } else if (hasAnyActiveArchetype) {
+        const float fallbackWeight = regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::Fallback)];
+        double signedDistanceSum = static_cast<double>(fallbackWeight) * fallbackVolume.signedDistanceMeters;
+        glm::vec3 linearAlbedoSum = fallbackVolume.linearAlbedoRgb * fallbackWeight;
+        float roughnessSum = fallbackVolume.roughness * fallbackWeight;
+        float temperatureSum = fallbackVolume.temperatureKelvin * fallbackWeight;
+        float moltenCrustSum = 0.0f;
+        float wetnessSum = 0.0f;
+        float biogenicCarbonateSum = fallbackVolume.biogenicCarbonateFraction * fallbackWeight;
+        float snowIceCoverSum = 0.0f;
+        float bareBedrockSum = 0.0f;
+        float stratigraphicPhaseSum = 0.5f * fallbackWeight;
+        float threeDimensionalAmplitudeSum = 0.0f;
+
+        for (const ArchetypeIdentifier identifier : orderedArchetypeIdentifiers) {
+            if (identifier == ArchetypeIdentifier::Fallback) {
+                continue;
+            }
+            const std::size_t slotIndex = archetypeIdentifierIndex(identifier);
+            const float weight = regionalWeights.weights[slotIndex];
+            if (!(weight > 0.0f)) {
+                continue;
+            }
+            const ArchetypeVolumeSample& channelVolume = channelResults[slotIndex].volume;
+            signedDistanceSum += static_cast<double>(weight) * channelVolume.signedDistanceMeters;
+            linearAlbedoSum += channelVolume.linearAlbedoRgb * weight;
+            roughnessSum += channelVolume.roughness * weight;
+            temperatureSum += channelVolume.temperatureKelvin * weight;
+            moltenCrustSum += channelVolume.moltenCrustWeight * weight;
+            wetnessSum += channelVolume.wetnessFraction * weight;
+            biogenicCarbonateSum += channelVolume.biogenicCarbonateFraction * weight;
+            snowIceCoverSum += channelVolume.snowIceCoverFraction * weight;
+            bareBedrockSum += channelVolume.bareBedrockExposure * weight;
+            stratigraphicPhaseSum += channelVolume.stratigraphicBandPhase * weight;
+            threeDimensionalAmplitudeSum += channelVolume.threeDimensionalDetailAmplitudeMeters * weight;
+        }
+
+        output.volume.signedDistanceMeters = signedDistanceSum;
+        output.volume.linearAlbedoRgb = detail::sanitizeLinearAlbedoRgb(linearAlbedoSum);
+        output.volume.roughness = roughnessSum;
+        output.volume.temperatureKelvin = temperatureSum;
+        output.volume.moltenCrustWeight = moltenCrustSum;
+        output.volume.wetnessFraction = wetnessSum;
+        output.volume.biogenicCarbonateFraction = biogenicCarbonateSum;
+        output.volume.snowIceCoverFraction = snowIceCoverSum;
+        output.volume.bareBedrockExposure = bareBedrockSum;
+        output.volume.stratigraphicBandPhase = stratigraphicPhaseSum;
+        output.volume.threeDimensionalDetailAmplitudeMeters = threeDimensionalAmplitudeSum;
+        if (archetypeEmitsExplicitMatterClasses(regionalWeights.primaryIdentifier)) {
+            const ArchetypeVolumeSample& primaryVolume =
+                channelResults[archetypeIdentifierIndex(regionalWeights.primaryIdentifier)].volume;
+            output.volume.primaryMatterClass = primaryVolume.primaryMatterClass;
+            output.volume.secondaryMatterClass = primaryVolume.secondaryMatterClass;
+            output.volume.secondaryMatterBlend = primaryVolume.secondaryMatterBlend;
         }
         output.volume.isFallbackGrey = regionalWeights.isFallback;
     }
 
+    const std::size_t moltenSlot = archetypeIdentifierIndex(ArchetypeIdentifier::MoltenSilicateOcean);
+    const std::size_t waterSlot = archetypeIdentifierIndex(ArchetypeIdentifier::LiquidWaterOcean);
+    const std::size_t stratifiedSlot = archetypeIdentifierIndex(ArchetypeIdentifier::StratifiedFluvialIncision);
     if (debugSettings.enableFluidChannel) {
-        if (moltenWeight > 0.0f && moltenResult.fluid.hasFluid && moltenWeight >= waterWeight) {
-            output.fluid = moltenResult.fluid;
-        } else if (waterWeight > 0.0f && waterResult.fluid.hasFluid) {
-            output.fluid = waterResult.fluid;
-        } else if (stratifiedIncisionWeight > 0.0f && stratifiedIncisionResult.fluid.hasFluid) {
-            output.fluid = stratifiedIncisionResult.fluid;
+        if (regionalWeights.weights[moltenSlot] > 0.0f && channelResults[moltenSlot].fluid.hasFluid &&
+            regionalWeights.weights[moltenSlot] >= regionalWeights.weights[waterSlot]) {
+            output.fluid = channelResults[moltenSlot].fluid;
+        } else if (regionalWeights.weights[waterSlot] > 0.0f && channelResults[waterSlot].fluid.hasFluid) {
+            output.fluid = channelResults[waterSlot].fluid;
+        } else if (regionalWeights.weights[stratifiedSlot] > 0.0f && channelResults[stratifiedSlot].fluid.hasFluid) {
+            output.fluid = channelResults[stratifiedSlot].fluid;
         } else {
             output.fluid = ArchetypeFluidSample{.isFallback = regionalWeights.isFallback};
         }

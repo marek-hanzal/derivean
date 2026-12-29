@@ -38,15 +38,18 @@ void applyLiveSurficialArchetypeModifiers(const WorldArchetypeContext& worldCont
     }
 
     // 2. Live pore moisture and rainfall wetting via Lekner & Dorf (1988) diffuse internal reflection.
-    // CarbonateCascadeTerrace models its own wet pools, aerated spillways, and dry ivory travertine rims identically
-    // across Band A and Band B/C, so baseline pore moisture never darkens travertine lips or raises pool roughness.
+    // CarbonateCascadeTerrace and HumusCanopyFloor govern their own wet channels, damp gravel margins, and matte
+    // terrestrial surfaces identically across Band A and Band B/C, so baseline pore moisture never darkens dry moss or
+    // travertine lips or introduces Band A/B specular mismatch.
     const float carbonateCascadeWeight =
         regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::CarbonateCascadeTerrace)];
+    const float humusCanopyFloorWeight =
+        regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::HumusCanopyFloor)];
     const double precipitationWetness = detail::evaluateHermiteSmoothStep(
         0.0, livePrecipitationFullWetnessRateMetersPerSecond,
         detail::sanitizeNonNegativeDouble(worldContext.livePrecipitationRateMetersPerSecond));
     const double rawMoistureWetness =
-        carbonateCascadeWeight >= 0.5f
+        (carbonateCascadeWeight >= 0.5f || humusCanopyFloorWeight >= 0.5f)
             ? precipitationWetness
             : std::max(detail::sanitizeClampedUnitDouble(worldContext.poreMoistureFraction), precipitationWetness);
     const double effectiveSurfaceTemperatureKelvin =
@@ -81,7 +84,7 @@ void applyLiveSurficialArchetypeModifiers(const WorldArchetypeContext& worldCont
         regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::JointedArenitePillarField)];
     if (moltenWeight < 0.5f && waterWeight < 0.5f && orogenicWeight < 0.5f && stratifiedIncisionWeight < 0.5f &&
         glacialCryosphereWeight < 0.5f && jointedAreniteWeight < 0.5f && carbonateCascadeWeight < 0.5f &&
-        temperatureKelvin <= snowFreezingUpperTemperatureKelvin) {
+        humusCanopyFloorWeight < 0.5f && temperatureKelvin <= snowFreezingUpperTemperatureKelvin) {
         const double snowThicknessFromMassMeters =
             detail::sanitizeNonNegativeDouble(worldContext.snowMassKilogramsPerSquareMeter) /
             snowPackBulkDensityKilogramsPerCubicMeter;

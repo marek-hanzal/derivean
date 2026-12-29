@@ -2,6 +2,7 @@
 
 #include "ThreeBandTerrainTestFixtures.hpp"
 #include "TerrainArchetypeShowcaseCascadePreset.hpp"
+#include "TerrainArchetypeShowcaseForestPreset.hpp"
 #include "TerrainArchetypeShowcaseGlacialPreset.hpp"
 #include "TerrainArchetypeShowcasePillarPreset.hpp"
 #include "TerrainArchetypeShowcasePresets.hpp"
@@ -170,7 +171,7 @@ struct ShowcaseArchetypeFixture {
     fields.surfaceWind.windNorthMetersPerSecond.assign(cellCount, 0.0f);
 
     if (archetypeName == "orogenic" || archetypeName == "canyon" || archetypeName == "glacier" ||
-        archetypeName == "pillars" || archetypeName == "cascades") {
+        archetypeName == "pillars" || archetypeName == "cascades" || archetypeName == "forest") {
         SurfaceRelief relief{.planetaryCells = planetary, .sourceRunIdentity = 901U, .sourceMatterRevision = 1U,
                              .baseRevision = 1U, .revision = 1U};
         std::vector<ShowcaseCameraPose> archetypePoses;
@@ -185,15 +186,15 @@ struct ShowcaseArchetypeFixture {
         } else if (archetypeName == "pillars") {
             populateJointedArenitePillarShowcasePreset(*columns, *planetary, explorer, planetRadiusMeters, relief,
                                                        archetypePoses);
-        } else {
+        } else if (archetypeName == "cascades") {
             populateCarbonateCascadeShowcasePreset(*columns, *planetary, explorer, planetRadiusMeters, relief,
                                                    archetypePoses);
+        } else {
+            populateForestFloorShowcasePreset(*columns, *planetary, explorer, planetRadiusMeters, relief,
+                                              archetypePoses);
         }
         return ShowcaseArchetypeFixture{
-            .relief = std::move(relief),
-            .poses = std::move(archetypePoses),
-            .planetRadiusMeters = planetRadiusMeters,
-        };
+            .relief = std::move(relief), .poses = std::move(archetypePoses), .planetRadiusMeters = planetRadiusMeters};
     }
 
     // Default "smoke" preset: dry continental plateau bordering a sunlit liquid water ocean edge.
