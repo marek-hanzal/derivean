@@ -5,6 +5,7 @@
 #include "column-stratigraphy/fn/ColumnStratigraphyAdvectionStack.hpp"
 #include "column-stratigraphy/fn/ColumnStratigraphyMerge.hpp"
 #include "column-stratigraphy/fn/HorizonPhysicalProperties.hpp"
+#include "column-stratigraphy/fn/PoreFluidSolutePartition.hpp"
 
 #include <algorithm>
 #include <array>
@@ -165,13 +166,33 @@ ColumnAdvectionStratigraphyOutput applyConservativeStratigraphyAdvectionForColum
     const std::uint32_t previousDestinationActive =
         std::min(static_cast<std::uint32_t>(destination.activeUnitCount[columnIndex]),
                  static_cast<std::uint32_t>(destination.layers.size()));
+    std::uint32_t writeIndex = 0U;
     for (std::uint32_t unitIndex = 0U; unitIndex < workingCount; ++unitIndex) {
-        writeStratigraphicHorizonUnit(destination, columnIndex, unitIndex, workingStack[unitIndex].finalizeUnit());
+        StratigraphicHorizonUnit finalized = workingStack[unitIndex].finalizeUnit();
+        if (finalized.poreFluidMassPerAreaKilogramsPerSquareMeter > 0.0 ||
+            computeHorizonDissolvedSoluteMassPerAreaKilogramsPerSquareMeter(finalized) > 0.0) {
+            const auto sanitized = sanitizeUnitPoreFluidAndSolutesConservatively(finalized);
+            output.subductedPoreFluidMassPerAreaKilogramsPerSquareMeter +=
+                sanitized.releasedPoreFluidMassPerAreaKilogramsPerSquareMeter;
+            output.subductedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter +=
+                sanitized.releasedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
+            output.subductedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter +=
+                sanitized.releasedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
+            output.subductedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter +=
+                sanitized.releasedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
+        }
+        const double totalMass = computeHorizonTotalSolidMassPerAreaKilogramsPerSquareMeter(finalized) +
+                                 std::max(0.0, finalized.poreFluidMassPerAreaKilogramsPerSquareMeter) +
+                                 computeHorizonDissolvedSoluteMassPerAreaKilogramsPerSquareMeter(finalized);
+        if (totalMass > 0.0) {
+            writeStratigraphicHorizonUnit(destination, columnIndex, writeIndex, finalized);
+            ++writeIndex;
+        }
     }
-    for (std::uint32_t clearIndex = workingCount; clearIndex < previousDestinationActive; ++clearIndex) {
+    for (std::uint32_t clearIndex = writeIndex; clearIndex < previousDestinationActive; ++clearIndex) {
         clearStratigraphicHorizonSlot(destination, columnIndex, clearIndex);
     }
-    destination.activeUnitCount[columnIndex] = static_cast<std::uint8_t>(workingCount);
+    destination.activeUnitCount[columnIndex] = static_cast<std::uint8_t>(writeIndex);
     return output;
 }
 

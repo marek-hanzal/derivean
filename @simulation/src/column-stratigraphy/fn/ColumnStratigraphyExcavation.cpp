@@ -3,6 +3,7 @@
 #include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
 #include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
 #include "column-stratigraphy/fn/HorizonPhysicalProperties.hpp"
+#include "column-stratigraphy/fn/PoreFluidSolutePartition.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -104,15 +105,7 @@ StratigraphicExcavationResult excavateColumnStratigraphyTopDown(
         const double removedEvaporite = unit.evaporiteMassPerAreaKilogramsPerSquareMeter * takeFraction;
         const double removedIron =
             excavateSurfaceIron ? (unit.surfaceIronMassPerAreaKilogramsPerSquareMeter * takeFraction) : 0.0;
-        const double removedFluid = unit.poreFluidMassPerAreaKilogramsPerSquareMeter * takeFraction;
-        const double remainingFluid = std::max(0.0, unit.poreFluidMassPerAreaKilogramsPerSquareMeter - removedFluid);
-        const double soluteFraction = remainingFluid > 0.0 ? takeFraction : 1.0;
-        const double removedCarbSolute =
-            unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter * soluteFraction;
-        const double removedSilSolute =
-            unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter * soluteFraction;
-        const double removedSaltSolute =
-            unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter * soluteFraction;
+        const auto fluidPartition = partitionUnitPoreFluidAndSolutesByRemovalFraction(unit, takeFraction);
 
         unit.maficSilicateMassPerAreaKilogramsPerSquareMeter -= removedMafic;
         unit.felsicSilicateMassPerAreaKilogramsPerSquareMeter -= removedFelsic;
@@ -121,14 +114,6 @@ StratigraphicExcavationResult excavateColumnStratigraphyTopDown(
         unit.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter -= removedCarbonate;
         unit.evaporiteMassPerAreaKilogramsPerSquareMeter -= removedEvaporite;
         unit.surfaceIronMassPerAreaKilogramsPerSquareMeter -= removedIron;
-        unit.poreFluidMassPerAreaKilogramsPerSquareMeter = remainingFluid;
-        unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter =
-            std::max(0.0, unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter - removedCarbSolute);
-        unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter =
-            std::max(0.0, unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter - removedSilSolute);
-        unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter =
-            std::max(0.0, unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter - removedSaltSolute);
-        syncStratigraphicUnitSoluteFractionsFromMasses(unit);
         clampStratigraphicHorizonUnitInPlace(unit);
         writeStratigraphicHorizonUnit(state, columnIndex, unitIndex, unit);
 
@@ -139,10 +124,14 @@ StratigraphicExcavationResult excavateColumnStratigraphyTopDown(
         result.removedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter += removedCarbonate;
         result.removedEvaporiteMassPerAreaKilogramsPerSquareMeter += removedEvaporite;
         result.removedSurfaceIronMassPerAreaKilogramsPerSquareMeter += removedIron;
-        result.liberatedPoreFluidMassPerAreaKilogramsPerSquareMeter += removedFluid;
-        result.liberatedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter += removedCarbSolute;
-        result.liberatedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter += removedSilSolute;
-        result.liberatedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter += removedSaltSolute;
+        result.liberatedPoreFluidMassPerAreaKilogramsPerSquareMeter +=
+            fluidPartition.releasedPoreFluidMassPerAreaKilogramsPerSquareMeter;
+        result.liberatedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter +=
+            fluidPartition.releasedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
+        result.liberatedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter +=
+            fluidPartition.releasedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
+        result.liberatedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter +=
+            fluidPartition.releasedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
         result.excavatedBulkThicknessMeters += properties.bulkThicknessMeters * takeFraction;
         if (takeFraction >= 1.0 - 1.0e-12) {
             result.strippedAtLeastOneFullUnit = true;

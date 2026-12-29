@@ -109,6 +109,12 @@ inline constexpr std::array<ConstituentAqueousSolubilityRow, aqueousPoreSoluteSp
 
 inline constexpr double maximumTotalPoreSoluteSolutionMassFraction = 0.31;
 
+// Minimum normal-precision pore-fluid areal mass [kg/m^2] retained in a stratigraphic horizon (~1e18 * DBL_MIN).
+// Prevents IEEE-754 subnormal quantization from inflating dissolved solute mass fractions (e.g., 1*DBL_TRUE_MIN /
+// 3*DBL_TRUE_MIN = 1/3 > 0.30) during repeated exponential dehydration, dewatering, excavation, or advection; any
+// residual pore-fluid and solute trace below this floor is transferred conservatively to the outgoing flux.
+inline constexpr double minimumNormalPoreFluidMassPerAreaKilogramsPerSquareMeter = 1.0e-290;
+
 // Reactive cementation kinetics coupling Walderhaug (1996) burial/thermal diagenesis with Steefel & Lasaga (1994,
 // Am. J. Sci. 294(5):529-592) pore-fluid solute saturation-ratio acceleration.
 inline constexpr double reactiveSoluteCementationAccelerationGain = 2.5;

@@ -36,6 +36,9 @@ void drawAmbientSubaqueousPoreSolutes(const StratigraphicDepositionRequest& requ
     };
 
     const double totalWaterAfterDraw = incoming.poreFluidMassPerAreaKilogramsPerSquareMeter;
+    if (!(totalWaterAfterDraw >= minimumNormalPoreFluidMassPerAreaKilogramsPerSquareMeter)) {
+        return;
+    }
     std::array<double, aqueousPoreSoluteSpeciesCount> drawnSolutes{0.0, 0.0, 0.0};
     double proposedAddedTotal = 0.0;
     for (std::size_t speciesIndex = 0U; speciesIndex < aqueousPoreSoluteSpeciesCount; ++speciesIndex) {

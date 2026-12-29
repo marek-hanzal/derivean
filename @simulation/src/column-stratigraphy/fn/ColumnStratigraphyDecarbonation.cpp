@@ -4,6 +4,7 @@
 #include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
 #include "column-stratigraphy/fn/ColumnStratigraphyExcavation.hpp"
 #include "column-stratigraphy/fn/HorizonPhysicalProperties.hpp"
+#include "column-stratigraphy/fn/PoreFluidSolutePartition.hpp"
 #include "math/fn/Smoothstep.hpp"
 
 #include <algorithm>
@@ -115,56 +116,34 @@ SingleColumnDecarbonationOutput evolveSingleColumnLayeredDecarbonationAndDehydra
 
         if (hasPoreFluid) {
             const double initialFluid = unit.poreFluidMassPerAreaKilogramsPerSquareMeter;
-            double removedUnitFluid = 0.0;
+            double desiredRetainedFluid = initialFluid;
             const double dehydrationRamp =
                 math::evaluateSmoothStep(localPoreFluidDehydrationLowerTemperatureKelvin,
                                          localPoreFluidDehydrationUpperTemperatureKelvin, horizonTemperature);
             const double dehydrationRate = (dehydrationRamp / localPoreFluidDehydrationTimescaleSeconds) +
                                            (surfaceMoltenContactRamp / localMoltenContactDecarbonationTimescaleSeconds);
             if (dehydrationRate > 0.0) {
-                const double releaseFraction = 1.0 - std::exp(-dehydrationRate * durationSeconds);
-                const double removedFluid = unit.poreFluidMassPerAreaKilogramsPerSquareMeter * releaseFraction;
-                if (removedFluid > 0.0) {
-                    unit.poreFluidMassPerAreaKilogramsPerSquareMeter =
-                        std::max(0.0, unit.poreFluidMassPerAreaKilogramsPerSquareMeter - removedFluid);
-                    removedUnitFluid += removedFluid;
-                    unitMutated = true;
-                }
+                desiredRetainedFluid =
+                    computeExponentiallyRetainedMass(initialFluid, dehydrationRate * durationSeconds);
             }
-            if (unitMutated && unit.poreFluidMassPerAreaKilogramsPerSquareMeter > 0.0) {
+            if ((unitMutated || desiredRetainedFluid < initialFluid) && desiredRetainedFluid > 0.0) {
                 const HorizonPhysicalProperties updatedProperties =
                     evaluateHorizonPhysicalProperties(unit, std::max(horizonTemperature, 300.0));
-                if (unit.poreFluidMassPerAreaKilogramsPerSquareMeter >
-                    updatedProperties.poreFluidCapacityPerAreaKilogramsPerSquareMeter) {
-                    const double overflowFluid = unit.poreFluidMassPerAreaKilogramsPerSquareMeter -
-                                                 updatedProperties.poreFluidCapacityPerAreaKilogramsPerSquareMeter;
-                    unit.poreFluidMassPerAreaKilogramsPerSquareMeter =
-                        updatedProperties.poreFluidCapacityPerAreaKilogramsPerSquareMeter;
-                    removedUnitFluid += overflowFluid;
-                }
+                desiredRetainedFluid =
+                    std::min(desiredRetainedFluid, updatedProperties.poreFluidCapacityPerAreaKilogramsPerSquareMeter);
             }
-            if (removedUnitFluid > 0.0) {
-                output.dehydratedPoreFluidMassPerAreaKilogramsPerSquareMeter += removedUnitFluid;
-                const double soluteReleaseFraction =
-                    (unit.poreFluidMassPerAreaKilogramsPerSquareMeter > 0.0 && initialFluid > 0.0)
-                        ? std::clamp(removedUnitFluid / initialFluid, 0.0, 1.0)
-                        : 1.0;
-                const double removedCarbSolute =
-                    unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter * soluteReleaseFraction;
-                const double removedSilSolute =
-                    unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter * soluteReleaseFraction;
-                const double removedSaltSolute =
-                    unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter * soluteReleaseFraction;
-                unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter =
-                    std::max(0.0, unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter - removedCarbSolute);
-                unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter = std::max(
-                    0.0, unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter - removedSilSolute);
-                unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter = std::max(
-                    0.0, unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter - removedSaltSolute);
-                output.dehydratedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter += removedCarbSolute;
-                output.dehydratedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter += removedSilSolute;
-                output.dehydratedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter += removedSaltSolute;
-                syncStratigraphicUnitSoluteFractionsFromMasses(unit);
+            if (desiredRetainedFluid < initialFluid ||
+                initialFluid < minimumNormalPoreFluidMassPerAreaKilogramsPerSquareMeter) {
+                const auto partition = partitionUnitPoreFluidAndSolutesByRetainedFluid(unit, desiredRetainedFluid);
+                output.dehydratedPoreFluidMassPerAreaKilogramsPerSquareMeter +=
+                    partition.releasedPoreFluidMassPerAreaKilogramsPerSquareMeter;
+                output.dehydratedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter +=
+                    partition.releasedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
+                output.dehydratedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter +=
+                    partition.releasedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
+                output.dehydratedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter +=
+                    partition.releasedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
+                unitMutated = true;
             }
         }
 

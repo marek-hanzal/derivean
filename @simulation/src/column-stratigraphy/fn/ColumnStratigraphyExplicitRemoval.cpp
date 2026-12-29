@@ -3,6 +3,7 @@
 #include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
 #include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
 #include "column-stratigraphy/fn/HorizonPhysicalProperties.hpp"
+#include "column-stratigraphy/fn/PoreFluidSolutePartition.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -92,29 +93,16 @@ ExplicitConstituentRemovalResult removeExplicitConstituentsTopDownFromColumnStra
                 removedAnything = true;
                 if (beforeSolidMass > 0.0 && unit.poreFluidMassPerAreaKilogramsPerSquareMeter > 0.0) {
                     const double fluidReleaseFraction = std::clamp(removedSolid / beforeSolidMass, 0.0, 1.0);
-                    const double releasedFluid =
-                        unit.poreFluidMassPerAreaKilogramsPerSquareMeter * fluidReleaseFraction;
-                    const double remainingFluid =
-                        std::max(0.0, unit.poreFluidMassPerAreaKilogramsPerSquareMeter - releasedFluid);
-                    const double soluteReleaseFraction = remainingFluid > 0.0 ? fluidReleaseFraction : 1.0;
-                    const double releasedCarbSolute =
-                        unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter * soluteReleaseFraction;
-                    const double releasedSilSolute =
-                        unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter * soluteReleaseFraction;
-                    const double releasedSaltSolute =
-                        unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter * soluteReleaseFraction;
-                    unit.poreFluidMassPerAreaKilogramsPerSquareMeter = remainingFluid;
-                    unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter = std::max(
-                        0.0, unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter - releasedCarbSolute);
-                    unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter = std::max(
-                        0.0, unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter - releasedSilSolute);
-                    unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter = std::max(
-                        0.0, unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter - releasedSaltSolute);
-                    result.liberatedPoreFluidMassPerAreaKilogramsPerSquareMeter += releasedFluid;
-                    result.liberatedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter += releasedCarbSolute;
-                    result.liberatedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter += releasedSilSolute;
-                    result.liberatedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter += releasedSaltSolute;
-                    syncStratigraphicUnitSoluteFractionsFromMasses(unit);
+                    const auto fluidPartition =
+                        partitionUnitPoreFluidAndSolutesByRemovalFraction(unit, fluidReleaseFraction);
+                    result.liberatedPoreFluidMassPerAreaKilogramsPerSquareMeter +=
+                        fluidPartition.releasedPoreFluidMassPerAreaKilogramsPerSquareMeter;
+                    result.liberatedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter +=
+                        fluidPartition.releasedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
+                    result.liberatedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter +=
+                        fluidPartition.releasedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
+                    result.liberatedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter +=
+                        fluidPartition.releasedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
                 }
             }
             clampStratigraphicHorizonUnitInPlace(unit);

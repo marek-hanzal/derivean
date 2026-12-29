@@ -4,6 +4,7 @@
 #include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
 #include "column-stratigraphy/fn/ColumnStratigraphyExcavation.hpp"
 #include "column-stratigraphy/fn/HorizonPhysicalProperties.hpp"
+#include "column-stratigraphy/fn/PoreFluidSolutePartition.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "planet-columns/fn/SurfaceSoluteExchangeHelpers.hpp"
 #include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
@@ -78,32 +79,18 @@ namespace derivean::simulation::columnErosion::detail {
             const auto properties = columnStratigraphy::evaluateHorizonPhysicalProperties(unit);
             if (unit.poreFluidMassPerAreaKilogramsPerSquareMeter >
                 properties.poreFluidCapacityPerAreaKilogramsPerSquareMeter) {
-                const double beforeFluid = unit.poreFluidMassPerAreaKilogramsPerSquareMeter;
-                const double retainedFluid = properties.poreFluidCapacityPerAreaKilogramsPerSquareMeter;
-                const double expelled = beforeFluid - retainedFluid;
-                const double soluteExpelFraction =
-                    (retainedFluid > 0.0 && beforeFluid > 0.0) ? std::clamp(expelled / beforeFluid, 0.0, 1.0) : 1.0;
-                const double expelledCarb =
-                    unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter * soluteExpelFraction;
-                const double expelledSil =
-                    unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter * soluteExpelFraction;
-                const double expelledSalt =
-                    unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter * soluteExpelFraction;
-                unit.poreFluidMassPerAreaKilogramsPerSquareMeter = retainedFluid;
-                unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter =
-                    std::max(0.0, unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter - expelledCarb);
-                unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter =
-                    std::max(0.0, unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter - expelledSil);
-                unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter =
-                    std::max(0.0, unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter - expelledSalt);
-                columnStratigraphy::syncStratigraphicUnitSoluteFractionsFromMasses(unit);
+                const auto fluidPartition = columnStratigraphy::partitionUnitPoreFluidAndSolutesByRetainedFluid(
+                    unit, properties.poreFluidCapacityPerAreaKilogramsPerSquareMeter);
                 const double runoff = planetColumns::returnLiberatedPoreFluidToColumnOrAtmosphereRunoff(
-                    columns, index, expelled * cellArea);
+                    columns, index, fluidPartition.releasedPoreFluidMassPerAreaKilogramsPerSquareMeter * cellArea);
                 localExchange.accumulate(planetColumns::SurfaceFluidAndSoluteExchange{
                     .surfaceRunoffWaterMassKilograms = runoff,
-                    .dissolvedCarbonateSoluteMassKilograms = expelledCarb * cellArea,
-                    .dissolvedSilicaSoluteMassKilograms = expelledSil * cellArea,
-                    .dissolvedHaliteSaltMassKilograms = expelledSalt * cellArea,
+                    .dissolvedCarbonateSoluteMassKilograms =
+                        fluidPartition.releasedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter * cellArea,
+                    .dissolvedSilicaSoluteMassKilograms =
+                        fluidPartition.releasedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter * cellArea,
+                    .dissolvedHaliteSaltMassKilograms =
+                        fluidPartition.releasedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter * cellArea,
                 });
             }
         }

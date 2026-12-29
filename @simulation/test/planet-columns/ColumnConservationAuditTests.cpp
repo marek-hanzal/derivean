@@ -195,11 +195,13 @@ void checkUreyCarbonateCationAndDecarbonationConservation(int& failures) {
 } // namespace
 
 void runColumnPoreSoluteAuditChecks(int& failures);
+void runColumnPoreSolutePartitionRegressionChecks(int& failures);
 
 void runColumnConservationAuditChecks(int& failures) {
     checkEvaporiteClosedCycleSubductionAndUnclampedValidation(failures);
     checkUreyCarbonateCationAndDecarbonationConservation(failures);
     runColumnPoreSoluteAuditChecks(failures);
+    runColumnPoreSolutePartitionRegressionChecks(failures);
 }
 
 } // namespace derivean::simulation::test::columnStratigraphySuite

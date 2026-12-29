@@ -5,6 +5,7 @@
 #include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
 #include "column-stratigraphy/fn/ColumnStratigraphyDiagenesisHelpers.hpp"
 #include "column-stratigraphy/fn/HorizonPhysicalProperties.hpp"
+#include "column-stratigraphy/fn/PoreFluidSolutePartition.hpp"
 
 #include <algorithm>
 #include <array>
@@ -163,32 +164,21 @@ SingleColumnDiagenesisOutput evolveSingleColumnStratigraphyDiagenesis(
             risingSilicaIronSoluteMass;
         const double totalHaliteSolute =
             std::max(0.0, unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter) + risingHaliteSoluteMass;
-        if (totalAvailableFluid > 0.0) {
-            const double retainedFluid = std::min(totalAvailableFluid, poreCapacity);
-            const double expelledFluid = std::max(0.0, totalAvailableFluid - retainedFluid);
-            const double expelledFraction =
-                retainedFluid > 0.0 ? std::clamp(expelledFluid / totalAvailableFluid, 0.0, 1.0) : 1.0;
-            risingPoreFluidPerArea = expelledFluid;
-            risingCarbonateSoluteMass = totalCarbonateSolute * expelledFraction;
-            risingSilicaIronSoluteMass = totalSilicaSolute * expelledFraction;
-            risingHaliteSoluteMass = totalHaliteSolute * expelledFraction;
-            unit.poreFluidMassPerAreaKilogramsPerSquareMeter = retainedFluid;
-            unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter =
-                std::max(0.0, totalCarbonateSolute - risingCarbonateSoluteMass);
-            unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter =
-                std::max(0.0, totalSilicaSolute - risingSilicaIronSoluteMass);
-            unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter =
-                std::max(0.0, totalHaliteSolute - risingHaliteSoluteMass);
-        } else {
-            risingPoreFluidPerArea = 0.0;
-            risingCarbonateSoluteMass = totalCarbonateSolute;
-            risingSilicaIronSoluteMass = totalSilicaSolute;
-            risingHaliteSoluteMass = totalHaliteSolute;
-            unit.poreFluidMassPerAreaKilogramsPerSquareMeter = 0.0;
-            unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
-            unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
-            unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
-        }
+        const auto partition =
+            partitionPoreFluidAndSolutesByRetainedFluid(totalAvailableFluid, totalCarbonateSolute, totalSilicaSolute,
+                                                        totalHaliteSolute, std::min(totalAvailableFluid, poreCapacity));
+        risingPoreFluidPerArea = partition.releasedPoreFluidMassPerAreaKilogramsPerSquareMeter;
+        risingCarbonateSoluteMass = partition.releasedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
+        risingSilicaIronSoluteMass = partition.releasedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
+        risingHaliteSoluteMass = partition.releasedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
+        unit.poreFluidMassPerAreaKilogramsPerSquareMeter =
+            partition.retainedPoreFluidMassPerAreaKilogramsPerSquareMeter;
+        unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter =
+            partition.retainedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
+        unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter =
+            partition.retainedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
+        unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter =
+            partition.retainedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
         syncStratigraphicUnitSoluteFractionsFromMasses(unit);
         clampStratigraphicHorizonUnitInPlace(unit);
         writeStratigraphicHorizonUnit(state, columnIndex, unitIndex, unit);
