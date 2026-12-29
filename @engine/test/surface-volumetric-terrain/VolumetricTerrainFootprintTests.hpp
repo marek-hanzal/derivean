@@ -57,8 +57,8 @@ using namespace derivean::engine::test::volumetricFixtures;
         !planVolumetricTerrainBricks(explorer, *shallowOceanPlanet, testEarthRadiusMeters, singleChunkStream,
                                      {0.0, 0.0})
              .empty() &&
-        planVolumetricTerrainBricks(explorer, *deepAbyssalPlanet, testEarthRadiusMeters, singleChunkStream, {0.0, 0.0})
-            .empty();
+        !planVolumetricTerrainBricks(explorer, *deepAbyssalPlanet, testEarthRadiusMeters, singleChunkStream, {0.0, 0.0})
+             .empty();
     return allEdgesCovered && submergedValid;
 }
 

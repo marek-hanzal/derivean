@@ -1,7 +1,7 @@
 #pragma once
 
-#include "surface-chunk-cache/schema/DynamicFlowAnchorIdentity.hpp"
-#include "surface-chunk-cache/schema/SurfaceChunkCacheIdentity.hpp"
+#include "planet-surface/schema/DynamicFlowAnchorIdentity.hpp"
+#include "planet-surface/schema/SurfaceChunkCacheIdentity.hpp"
 #include "surface-clipmap/constant/SurfaceClipmapSettings.hpp"
 #include "surface-clipmap/schema/SurfaceClipmapRingState.hpp"
 #include "surface-clipmap/schema/SurfaceClipmapUniforms.hpp"

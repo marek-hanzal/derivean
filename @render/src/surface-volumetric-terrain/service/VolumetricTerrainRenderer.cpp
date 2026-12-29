@@ -131,8 +131,7 @@ void VolumetricTerrainRenderer::synchronizeFrameIdentity(const engine::surfaceEx
 }
 
 bool VolumetricTerrainRenderer::prepareAndUploadFrame(
-    SDL_GPUCommandBuffer* commandBuffer, std::span<const glm::vec4> candidateStaticChunks,
-    std::span<const SurfaceChunkCacheKey> staticFallbackAncestors,
+    SDL_GPUCommandBuffer* commandBuffer, std::span<const glm::vec4> candidateBandAChunks,
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief* relief,
     double planetRadiusMeters, const PlanetSurfaceUniforms& surfaceUniforms, core::WorkQueue* workQueue,
     bool allowProgressiveStreaming, std::uint64_t landingGeneration, double gpuUploadBudgetMilliseconds,
@@ -152,8 +151,8 @@ bool VolumetricTerrainRenderer::prepareAndUploadFrame(
         relief, engine::surfaceExplorer::surfaceGroundDirection(explorer, planetRadiusMeters), planetRadiusMeters,
         workQueue, allowProgressiveStreaming ? 1U : 5U, &hasPendingNearFieldStratifiedTiles_));
     synchronizeFrameIdentity(explorer, *relief, planetRadiusMeters, landingGeneration);
-    planVisibleVolumetricTerrainBricks(candidateStaticChunks, staticFallbackAncestors, explorer, *relief,
-                                       planetRadiusMeters, explorer.chartMeters, chunkPlanCache_, plannedStaticChunks_,
+    planVisibleVolumetricTerrainBricks(candidateBandAChunks, explorer, *relief, planetRadiusMeters,
+                                       explorer.chartMeters, chunkPlanCache_, plannedStaticChunks_,
                                        requestedBrickKeys_);
     if (requestedBrickKeys_.empty()) {
         return true;

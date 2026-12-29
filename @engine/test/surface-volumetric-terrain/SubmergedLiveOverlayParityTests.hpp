@@ -274,11 +274,11 @@ namespace derivean::engine::test::submergedOverlayParity {
         walkVerticalSpeed = lastWalkStep.verticalMetersPerSecond;
     }
 
-    const bool usesTwoDimensionalFallback =
-        !shouldUseVolumetricTerrainCollision(polarWalker, &polarCraterRelief, testEarthRadiusMeters, walkFeet);
+    const bool usesUnifiedVolumetricCollision =
+        shouldUseVolumetricTerrainCollision(polarWalker, &polarCraterRelief, testEarthRadiusMeters, walkFeet);
     const float preEditPolarIceConcentration = preEditIceSample.oceanSurfaceDecomposition.seaIceConcentrationFraction;
     const bool polarSeaIcePunchThroughValid =
-        usesTwoDimensionalFallback && punchedCraterSample.oceanSurfaceDecomposition.hasWater &&
+        usesUnifiedVolumetricCollision && punchedCraterSample.oceanSurfaceDecomposition.hasWater &&
         punchedCraterSample.oceanSurfaceDecomposition.seaIceBlendWeight == 0.0f &&
         punchedCraterSample.oceanSurfaceDecomposition.seaIceFreeboardDeltaMeters == 0.0 &&
         std::abs(punchedCraterSample.oceanSurfaceDecomposition.seaIceConcentrationFraction -
@@ -299,7 +299,7 @@ namespace derivean::engine::test::submergedOverlayParity {
         polarRimSample.opticalProperties.snowIceCover > 0.5f && polarRimElevationMeters > 0.5 &&
         !volumetricRimSupport.has_value() &&
         std::abs(resolvedRimGroundElevationMeters - polarRimElevationMeters) < 1.0e-4 &&
-        !collision.hasActiveVolumetricTerrainCollision() && lastWalkStep.onGround && std::abs(walkFeet.y) < 0.12;
+        collision.hasActiveVolumetricTerrainCollision() && lastWalkStep.onGround && std::abs(walkFeet.y) < 0.12;
 
     // 4. Shallow non-punching crater dent, shallow non-punching fissure, and outer ejecta apron on thick polar sea ice
     //    retain floating ocean+sea-ice state, updated freeboard, and snow/ice optics with exact collision parity.

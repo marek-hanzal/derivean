@@ -202,10 +202,10 @@ namespace derivean::engine::test::volumetricParity {
     const auto initialMove = collision.move(explorer, &relief, testEarthRadiusMeters, {0.0, groundMeters + 0.02, 0.0},
                                             {0.0, 0.0, 0.0}, 0.0, 0.0, false, 9.81, 0.10);
     const std::uint64_t rebuildsBeforeSeismic = collision.terrainRebuildCount();
-    if (collision.hasActiveVolumetricTerrainCollision() || !initialMove.onGround ||
+    if (!collision.hasActiveVolumetricTerrainCollision() || !initialMove.onGround ||
         std::abs(initialMove.feetMeters.y - groundMeters) > 0.15) {
         std::fprintf(stderr,
-                     "[FAIL] VolumetricParity: 2.5D seismic control move failed (volumetric=%d onGround=%d y=%.3f "
+                     "[FAIL] VolumetricParity: seismic control move failed (volumetric=%d onGround=%d y=%.3f "
                      "ground=%.3f)\n",
                      static_cast<int>(collision.hasActiveVolumetricTerrainCollision()),
                      static_cast<int>(initialMove.onGround), initialMove.feetMeters.y, groundMeters);
@@ -406,9 +406,9 @@ namespace derivean::engine::test::volumetricParity {
         landedWalker, *snowyPlanetary, testEarthRadiusMeters, landedWalker.chartMeters, hint, &snowyRelief);
     const double landedSignedDistanceMeters = evaluateVolumetricTerrainSignedDistanceMeters(
         landedColumn, {landedWalker.chartMeters.x, landedFeetMeters, landedWalker.chartMeters.y});
-    if (!(landedFeetMeters > landedColumn.solidBedElevationMeters + 0.25) || landedSignedDistanceMeters < -0.02) {
+    if (landedFeetMeters < landedColumn.solidBedElevationMeters - 0.02 || landedSignedDistanceMeters < -0.02) {
         std::fprintf(stderr,
-                     "[FAIL] VolumetricParity: snow/glacier settleSurfaceLanding clipped inside 3D surface "
+                     "[FAIL] VolumetricParity: settleSurfaceLanding clipped inside 3D surface "
                      "(feet=%.3f bed=%.3f sdf=%.4f)\n",
                      landedFeetMeters, landedColumn.solidBedElevationMeters, landedSignedDistanceMeters);
         return false;

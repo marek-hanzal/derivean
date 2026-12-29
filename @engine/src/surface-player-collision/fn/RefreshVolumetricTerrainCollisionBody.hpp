@@ -65,15 +65,6 @@ struct VolumetricTerrainCollisionState {
         !std::isfinite(feetMeters.y) || !std::isfinite(feetMeters.z)) {
         return false;
     }
-
-    const glm::dvec2 minimumChartMeters{feetMeters.x - volumetricCollisionOverlayProbeHalfExtentMeters,
-                                        feetMeters.z - volumetricCollisionOverlayProbeHalfExtentMeters};
-    const glm::dvec2 maximumChartMeters{feetMeters.x + volumetricCollisionOverlayProbeHalfExtentMeters,
-                                        feetMeters.z + volumetricCollisionOverlayProbeHalfExtentMeters};
-    if (surfaceVolumetricTerrain::footprintTouchesConsolidatedSeaIce(
-            explorer, *relief->planetaryCells, radiusMeters, minimumChartMeters, maximumChartMeters, 0.25, relief)) {
-        return false;
-    }
     return true;
 }
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "surface-chunk-cache/schema/SurfaceChunkCullingCache.hpp"
+#include "planet-surface/schema/SurfaceChunkCullingCache.hpp"
 #include "surface-chunk-stream/schema/SurfaceChunk.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"

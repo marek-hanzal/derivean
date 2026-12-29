@@ -1,7 +1,7 @@
 #include "surface-volumetric-terrain/fn/PackVolumetricTerrainGpuVertices.hpp"
 
-#include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
-#include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
+#include "planet-surface/fn/PackSurfaceAlbedo.hpp"
+#include "planet-surface/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "surface-relief/schema/SurfaceOpticalProperties.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainRenderConstants.hpp"

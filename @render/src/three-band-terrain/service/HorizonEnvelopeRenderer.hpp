@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
+#include "planet-surface/schema/MagmaCrustShaderUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
@@ -59,7 +60,7 @@ class HorizonEnvelopeRenderer {
     void drawOpaque(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                     const PlanetSurfaceUniforms& surfaceUniforms,
                     const AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
-                    const SurfaceLightingClipmap* surfaceClipmap,
+                    const MagmaCrustShaderUniforms& magmaCrustUniforms, const SurfaceLightingClipmap* surfaceClipmap,
                     const VolumetricCloudNoiseTextures* volumetricCloudNoise,
                     const AtmosphereLookupTextures* atmosphereLookupTextures, bool useLinearHdrPipeline) const noexcept;
 
@@ -80,6 +81,16 @@ class HorizonEnvelopeRenderer {
 
     [[nodiscard]] glm::dvec2 activeRingCenterMeters() const noexcept {
         return activeState_.centerOriginChartMeters;
+    }
+
+    [[nodiscard]] double activeInnerHalfExtentMeters() const noexcept {
+        return activeState_.innerHalfExtentMeters > 0.0 ? activeState_.innerHalfExtentMeters
+                                                        : bandCAlignedInnerHalfExtentMeters;
+    }
+
+    [[nodiscard]] double activeOuterHalfExtentMeters() const noexcept {
+        return activeState_.outerHalfExtentMeters > 0.0 ? activeState_.outerHalfExtentMeters
+                                                        : bandCOuterHalfExtentMeters;
     }
 
     [[nodiscard]] std::size_t triangleCount() const noexcept {
@@ -110,6 +121,8 @@ class HorizonEnvelopeRenderer {
     struct HorizonRingSubmissionState {
         ThreeBandFrameIdentity identity{};
         glm::dvec2 centerOriginChartMeters{0.0, 0.0};
+        double innerHalfExtentMeters = bandCAlignedInnerHalfExtentMeters;
+        double outerHalfExtentMeters = bandCOuterHalfExtentMeters;
         glm::dvec3 solarDirectionChartUnit{0.0, 1.0, 0.0};
         double maximumRingElevationMeters = 0.0;
         std::uint32_t indexCount = 0U;
@@ -120,6 +133,8 @@ class HorizonEnvelopeRenderer {
     struct AsyncHorizonBuildJob {
         ThreeBandFrameIdentity identity{};
         glm::dvec2 centerOriginChartMeters{0.0, 0.0};
+        double innerHalfExtentMeters = bandCAlignedInnerHalfExtentMeters;
+        double outerHalfExtentMeters = bandCOuterHalfExtentMeters;
         glm::dvec3 solarDirectionChartUnit{0.0, 1.0, 0.0};
         BuiltBandCHorizonRingPayload payload{};
         bool bakedWithIncandescentLiveBolide = false;
@@ -131,6 +146,7 @@ class HorizonEnvelopeRenderer {
     void cancelPendingAsyncBuild() noexcept { pendingAsyncBuild_.reset(); }
     void refreshCoveredStaticChunkKeys(std::span<const glm::vec4> candidateStaticChunks) {
         collectBandCCoveredStaticChunkKeys(candidateStaticChunks, activeState_.centerOriginChartMeters,
+                                           activeInnerHalfExtentMeters(), activeOuterHalfExtentMeters(),
                                            hasDrawableRing(), coveredStaticChunkKeys_);
     }
     [[nodiscard]] bool uploadResidentPayload(SDL_GPUCommandBuffer* commandBuffer,

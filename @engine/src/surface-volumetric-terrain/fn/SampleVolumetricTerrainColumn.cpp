@@ -9,6 +9,7 @@
 #include "surface-relief/fn/LocateSurfaceReliefTriangle.hpp"
 #include "surface-relief/fn/SphericalTangentFrame.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricArchetypeEvaluation.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlays.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricPlanetBasis.hpp"
 
@@ -214,6 +215,13 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
         foldEnvelope, context.planetSeed);
     context.beddingDipOffsetMeters = structuralOffsets.beddingDipOffsetMeters;
     context.tectonicFoldWarpMeters = structuralOffsets.tectonicFoldWarpMeters;
+
+    // Evaluate base planetary terrain archetype BEFORE live overlays so craters, fissures, coastal lava fronts, and
+    // water drawdown preserve their authoritative overrides cleanly.
+    detail::applyAuthoritativeArchetypeToVolumetricColumn(materialSample, directionUnit, radiusMeters,
+                                                          sampledElevationMeters, sculptingLevelOfDetailWeight,
+                                                          context);
+
     if (liveRelief != nullptr) {
         static_cast<void>(detail::applyVolumetricLiveReliefOverlaysToColumn(
             liveRelief, directionUnit, filterWidthMeters, includeDepositedVoxels, context, &context.dryBedAlbedoRgb));

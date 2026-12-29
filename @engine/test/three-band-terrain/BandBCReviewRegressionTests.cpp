@@ -135,21 +135,25 @@ using namespace derivean::engine::horizonEnvelopePyramid;
         buildCurvedHorizonRingMesh(pyramid, innerHalfExtentMeters, outerHalfExtentMeters, innerSubdivisions,
                                    radialRings, innerBoundaryElevations, outerBoundaryElevations);
 
-    // Compile an 8,192 m Band B meshlet adjacent to the east 65,536 m seam with 1,024 m conformal east border spacing.
+    // Compile a Band B meshlet adjacent to the east inner seam with conformal 2x east border spacing matching the
+    // Band C inner perimeter vertex pitch.
+    const double innerPerimeterSpacingMeters = (2.0 * innerHalfExtentMeters) / static_cast<double>(innerSubdivisions);
+    const double bandBNodeSpacingMeters = 0.5 * innerPerimeterSpacingMeters;
+    const double bandBTileEdgeMeters = 16.0 * bandBNodeSpacingMeters;
     StratifiedReliefTileInput tileInput{
         .gridPointCountEast = 17U,
         .gridPointCountSouth = 17U,
-        .originEastMeters = 57'344.0,
-        .originSouthMeters = -4'096.0,
-        .nodeSpacingMeters = 512.0,
+        .originEastMeters = innerHalfExtentMeters - bandBTileEdgeMeters,
+        .originSouthMeters = -0.5 * bandBTileEdgeMeters,
+        .nodeSpacingMeters = bandBNodeSpacingMeters,
     };
     tileInput.surfaceElevationMeters.resize(17U * 17U, 0.0);
     tileInput.shearDiscontinuityDisplacementMeters.resize(17U * 17U, 0.0);
     tileInput.drainageAccumulationSquareMeters.resize(17U * 17U, 0.0);
     for (std::uint32_t southIndex = 0U; southIndex < 17U; ++southIndex) {
-        const double southMeters = tileInput.originSouthMeters + static_cast<double>(southIndex) * 512.0;
+        const double southMeters = tileInput.originSouthMeters + static_cast<double>(southIndex) * bandBNodeSpacingMeters;
         for (std::uint32_t eastIndex = 0U; eastIndex < 17U; ++eastIndex) {
-            const double eastMeters = tileInput.originEastMeters + static_cast<double>(eastIndex) * 512.0;
+            const double eastMeters = tileInput.originEastMeters + static_cast<double>(eastIndex) * bandBNodeSpacingMeters;
             tileInput.surfaceElevationMeters[static_cast<std::size_t>(southIndex) * 17U + eastIndex] =
                 evaluateNonFlatMountainRidgeElevationMeters(eastMeters, southMeters);
         }
@@ -206,9 +210,14 @@ using namespace derivean::engine::horizonEnvelopePyramid;
         defaultShell.shellDepthAndTransitionMeters.z == defaultBandBNearTransitionEndMeters &&
         defaultShell.shellDepthAndTransitionMeters.w == defaultBandBFarTransitionStartMeters &&
         defaultShell.farTransitionAndElevationBoundsMeters.x == defaultBandBMaximumDistanceMeters;
-    const bool bandCMatches = defaultHorizonInnerRadiusMeters == canonicalBandBMaximumDistanceMeters &&
-                              defaultHorizonOuterRadiusMeters == canonicalBandCOuterHalfExtentMeters &&
-                              defaultPyramid.maximumShadowConeRangeMeters == canonicalBandCOuterHalfExtentMeters;
+    const bool bandCMatches =
+        defaultHorizonInnerRadiusMeters == canonicalBandBMaximumDistanceMeters &&
+        defaultHorizonOuterRadiusMeters == canonicalBandCOuterHalfExtentMeters &&
+        defaultPyramid.maximumShadowConeRangeMeters == canonicalBandCOuterHalfExtentMeters &&
+        computeAdaptiveBandCOuterHalfExtentMeters(defaultPlanetaryReferenceRadiusMeters, 0.0) >=
+            canonicalBandCOuterHalfExtentMeters &&
+        computeAdaptiveBandCOuterHalfExtentMeters(defaultPlanetaryReferenceRadiusMeters, 25'000.0) >
+            canonicalBandCOuterHalfExtentMeters;
     return bandAMatches && bandBMatches && bandCMatches;
 }
 

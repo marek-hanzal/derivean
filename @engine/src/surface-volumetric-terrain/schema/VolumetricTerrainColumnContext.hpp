@@ -5,6 +5,8 @@
 #include "surface-relief/schema/SurfaceMaterialLayerStack.hpp"
 #include "surface-relief/schema/SurfaceOpticalProperties.hpp"
 #include "surface-relief/schema/SurfaceProcessPointSample.hpp"
+#include "terrain-archetypes/constant/ArchetypeConstants.hpp"
+#include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
 
 #include <cstdint>
 #include <glm/vec2.hpp>
@@ -62,6 +64,13 @@ struct VolumetricTerrainColumnContext {
     bool hasAuthoritativeMesoscaleStratigraphy = false;
     stratifiedContinuum::StratifiedTileOverlapSet stratifiedContinuumTiles{};
     std::uint64_t planetSeed = 0U;
+    terrainArchetypes::ArchetypeIdentifier primaryArchetype = terrainArchetypes::ArchetypeIdentifier::Fallback;
+    bool isArchetypeFallbackGrey = true;
+    glm::vec3 archetypeLinearAlbedoRgb = terrainArchetypes::fallbackLinearAlbedoRgb;
+    float archetypeRoughness = terrainArchetypes::fallbackSurfaceRoughness;
+    float archetypeTemperatureKelvin = 288.15f;
+    float archetypeMoltenCrustWeight = 0.0f;
+    float archetypeWetnessFraction = 0.0f;
 };
 
 } // namespace derivean::engine::surfaceVolumetricTerrain

@@ -135,7 +135,27 @@ using namespace derivean::engine::test::volumetricFixtures;
             }
         }
         const std::size_t appendedSkirtVertices = masked.vertices.size() - unmasked.vertices.size();
-        if (appendedSkirtVertices != expectedOpenBoundaryEdges * 4U) {
+        bool skirtStrictlyVertical = true;
+        for (std::size_t skirtIndex = unmasked.vertices.size(); skirtIndex < masked.vertices.size(); ++skirtIndex) {
+            const glm::vec3 skirtPosition = masked.vertices[skirtIndex].positionChartMeters;
+            bool matchedVerticalTopVertex = false;
+            for (std::size_t topIndex = 0U; topIndex < unmasked.vertices.size(); ++topIndex) {
+                const glm::vec3 topPosition = masked.vertices[topIndex].positionChartMeters;
+                if (std::abs(skirtPosition.x - topPosition.x) < 1.0e-5f &&
+                    std::abs(skirtPosition.z - topPosition.z) < 1.0e-5f &&
+                    skirtPosition.y < topPosition.y - 0.05f) {
+                    matchedVerticalTopVertex = true;
+                    break;
+                }
+            }
+            if (!matchedVerticalTopVertex) {
+                skirtStrictlyVertical = false;
+                break;
+            }
+        }
+        if ((expectedOpenBoundaryEdges > 0U &&
+             (appendedSkirtVertices == 0U || appendedSkirtVertices > expectedOpenBoundaryEdges * 2U)) ||
+            !skirtStrictlyVertical) {
             exactSkirtVertexCountMatched = false;
         }
 

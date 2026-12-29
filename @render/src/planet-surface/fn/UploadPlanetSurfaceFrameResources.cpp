@@ -1,31 +1,54 @@
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
 #include "planet-surface/constant/SurfaceUploadBudgetConstants.hpp"
-#include "planet-surface/fn/SurfaceChunkRevisionHelpers.hpp"
-#include "planet-surface/fn/SurfaceGeometryBufferOperations.hpp"
+#include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
+#include "planet-surface/fn/PreparePlanetSurfaceFrame.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
 #include "surface-volumetric-terrain/service/VolumetricTerrainRenderer.hpp"
+#include "three-band-terrain/fn/PartitionThreeBandTiles.hpp"
 #include "three-band-terrain/service/BreaklineMeshletRenderer.hpp"
 #include "three-band-terrain/service/HorizonEnvelopeRenderer.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
+#include <cstdint>
 
 namespace derivean::render::world {
+namespace {
 
-bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, bool& staticUploadRequiredOut,
-                                       bool& dynamicUploadRequiredOut, std::size_t& uploadedGeometryBytesOut,
+[[nodiscard]] std::uint64_t computeThreeBandChartIdentityHash(const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                                              const engine::surfaceExplorer::SurfaceRelief* relief,
+                                                              double radiusMeters,
+                                                              std::uint64_t landingGeneration) noexcept {
+    std::uint64_t hash = mixSurfaceChunkHash(landingGeneration);
+    hash ^= mixSurfaceChunkHash(std::bit_cast<std::uint64_t>(radiusMeters) + hash);
+    hash ^= mixSurfaceChunkHash(std::bit_cast<std::uint64_t>(explorer.up.x) + hash);
+    hash ^= mixSurfaceChunkHash(std::bit_cast<std::uint64_t>(explorer.up.y) + hash);
+    hash ^= mixSurfaceChunkHash(std::bit_cast<std::uint64_t>(explorer.up.z) + hash);
+    hash ^= mixSurfaceChunkHash(std::bit_cast<std::uint64_t>(explorer.east.x) + hash);
+    hash ^= mixSurfaceChunkHash(std::bit_cast<std::uint64_t>(explorer.east.y) + hash);
+    hash ^= mixSurfaceChunkHash(std::bit_cast<std::uint64_t>(explorer.east.z) + hash);
+    if (relief != nullptr) {
+        hash ^= mixSurfaceChunkHash(relief->baseRevision + hash);
+        if (relief->planetaryCells) {
+            hash ^= mixSurfaceChunkHash(relief->planetaryCells->planetSeed + hash);
+        }
+    }
+    return mixSurfaceChunkHash(hash);
+}
+
+} // namespace
+
+bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, std::size_t& uploadedGeometryBytesOut,
                                        double* uploadedGpuMillisecondsOut) {
     uploadedGeometryBytesOut = 0U;
-    staticUploadRequiredOut = dynamicUploadRequiredOut = false;
     if (uploadedGpuMillisecondsOut != nullptr) {
         *uploadedGpuMillisecondsOut = 0.0;
     }
 
-    PlanetSurfaceUploadState& uploadState = *inputs.uploadState;
-    SurfaceGeometryGpuBuffer& staticGeometryBuffer = *inputs.staticGeometryBuffer;
-    SurfaceGeometryGpuBuffer& dynamicGeometryBuffer = *inputs.dynamicGeometryBuffer;
+    PlanetSurfaceGeometryState& geometryState = *inputs.geometryState;
     VolumetricTerrainRenderer& volumetricTerrainRenderer = *inputs.volumetricTerrainRenderer;
     BreaklineMeshletRenderer* const breaklineMeshletRenderer = inputs.breaklineMeshletRenderer;
     HorizonEnvelopeRenderer* const horizonEnvelopeRenderer = inputs.horizonEnvelopeRenderer;
@@ -34,44 +57,64 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
 
     double accumulatedGpuUploadMilliseconds = 0.0;
     const bool enforceProgressiveUploadBudget = inputs.allowProgressiveChunkStreaming;
-    const double threeBandBudgetCeilingMilliseconds =
-        (inputs.staticTransitionsUpdated || inputs.dynamicChanged || !uploadState.hasUploadedStaticBuffer)
-            ? std::max(0.0, maximumProgressiveSurfaceGpuUploadMilliseconds -
-                                progressiveStaticSurfaceUploadReserveMilliseconds)
-            : maximumProgressiveSurfaceGpuUploadMilliseconds;
     const auto computeRemainingThreeBandBudgetMilliseconds = [&]() noexcept {
         if (!enforceProgressiveUploadBudget) {
             return -1.0;
         }
-        return std::max(0.0, threeBandBudgetCeilingMilliseconds - accumulatedGpuUploadMilliseconds);
+        return std::max(0.0, maximumProgressiveSurfaceGpuUploadMilliseconds - accumulatedGpuUploadMilliseconds);
     };
 
-    if (!volumetricTerrainRenderer.prepareAndUploadFrame(
-            inputs.commandBuffer, inputs.volumetricCandidateChunks, inputs.staticFallbackAncestors, *inputs.explorer,
-            inputs.relief, inputs.radiusMeters, *inputs.surfaceUniforms, inputs.workQueue,
-            inputs.allowProgressiveChunkStreaming, inputs.landingGeneration,
-            computeRemainingThreeBandBudgetMilliseconds(), &accumulatedGpuUploadMilliseconds)) {
-        return false;
-    }
+    // 1. Update Band C first so the single-owner partitioner aligns Band B cleanly to Band C's active inner perimeter.
     if (horizonEnvelopeRenderer != nullptr &&
         !horizonEnvelopeRenderer->prepareAndUploadFrame(
-            inputs.commandBuffer, inputs.staticChunks, *inputs.explorer, inputs.relief, inputs.radiusMeters,
+            inputs.commandBuffer, geometryState.visibleChunks, *inputs.explorer, inputs.relief, inputs.radiusMeters,
             *inputs.surfaceUniforms, inputs.workQueue, inputs.allowProgressiveChunkStreaming, inputs.landingGeneration,
             computeRemainingThreeBandBudgetMilliseconds(), &accumulatedGpuUploadMilliseconds)) {
-        volumetricTerrainRenderer.finishSubmission(false);
         return false;
     }
+
+    // 2. Run ThreeBandTilePartitioner ONCE per frame on culled leaves with +/-20% band hysteresis.
+    const bool horizonRingActive = horizonEnvelopeRenderer != nullptr && horizonEnvelopeRenderer->hasDrawableRing();
+    const glm::dvec2 horizonRingCenterMeters =
+        horizonRingActive ? horizonEnvelopeRenderer->activeRingCenterMeters() : inputs.explorer->chartMeters;
+    const double horizonRingInnerHalfExtentMeters = horizonRingActive
+                                                        ? horizonEnvelopeRenderer->activeInnerHalfExtentMeters()
+                                                        : bandCAlignedInnerHalfExtentMeters;
+    const std::uint64_t chartIdentityHash =
+        computeThreeBandChartIdentityHash(*inputs.explorer, inputs.relief, inputs.radiusMeters, inputs.landingGeneration);
+    partitionThreeBandTiles(geometryState.visibleChunks, inputs.explorer->chartMeters, horizonRingCenterMeters,
+                            horizonRingInnerHalfExtentMeters, horizonRingActive, chartIdentityHash,
+                            geometryState.threeBandPartitionState, geometryState.threeBandPartition);
+
+    // 3. Upload Band A (volumetric 3D bricks) including near-field 360-degree shadow casters.
+    geometryState.bandACandidateChunks = geometryState.threeBandPartition.bandAChunks;
+    if (inputs.stream != nullptr) {
+        collectBandANearFieldShadowChunks(*inputs.stream, *inputs.explorer, geometryState.bandACandidateChunks);
+    }
+    if (!volumetricTerrainRenderer.prepareAndUploadFrame(
+            inputs.commandBuffer, geometryState.bandACandidateChunks, *inputs.explorer, inputs.relief,
+            inputs.radiusMeters, *inputs.surfaceUniforms, inputs.workQueue, inputs.allowProgressiveChunkStreaming,
+            inputs.landingGeneration, computeRemainingThreeBandBudgetMilliseconds(),
+            &accumulatedGpuUploadMilliseconds)) {
+        if (horizonEnvelopeRenderer != nullptr) {
+            horizonEnvelopeRenderer->finishSubmission(false);
+        }
+        return false;
+    }
+
+    // 4. Zero-hole progressive handoff: keep Band B active on newly promoted Band A tiles until Band A commits.
+    buildBandBCandidatesWithZeroHoleHandoff(geometryState.threeBandPartition,
+                                            volumetricTerrainRenderer.coveredStaticChunkKeys(),
+                                            geometryState.bandBEffectiveChunks);
     const CoveredThreeBandStaticChunkSet emptyCoveredSet{};
     if (breaklineMeshletRenderer != nullptr &&
         !breaklineMeshletRenderer->prepareAndUploadFrame(
-            inputs.commandBuffer, inputs.staticChunks, inputs.staticFallbackAncestors,
+            inputs.commandBuffer, geometryState.bandBEffectiveChunks,
             volumetricTerrainRenderer.coveredStaticChunkKeys(),
             horizonEnvelopeRenderer != nullptr ? horizonEnvelopeRenderer->coveredStaticChunkKeys() : emptyCoveredSet,
-            horizonEnvelopeRenderer != nullptr ? horizonEnvelopeRenderer->activeRingCenterMeters() : glm::dvec2{0.0},
-            horizonEnvelopeRenderer != nullptr && horizonEnvelopeRenderer->hasDrawableRing(), *inputs.explorer,
-            inputs.relief, inputs.radiusMeters, inputs.workQueue, inputs.allowProgressiveChunkStreaming,
-            inputs.landingGeneration, computeRemainingThreeBandBudgetMilliseconds(),
-            &accumulatedGpuUploadMilliseconds)) {
+            *inputs.explorer, inputs.relief, inputs.radiusMeters, inputs.workQueue,
+            inputs.allowProgressiveChunkStreaming, inputs.landingGeneration,
+            computeRemainingThreeBandBudgetMilliseconds(), &accumulatedGpuUploadMilliseconds)) {
         volumetricTerrainRenderer.finishSubmission(false);
         if (horizonEnvelopeRenderer != nullptr) {
             horizonEnvelopeRenderer->finishSubmission(false);
@@ -79,47 +122,11 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
         return false;
     }
 
-    CoveredThreeBandStaticChunkSet combinedCoveredStaticChunks;
-    combinedCoveredStaticChunks.reserve(
-        volumetricTerrainRenderer.coveredStaticChunkKeys().size() +
-        (breaklineMeshletRenderer != nullptr ? breaklineMeshletRenderer->coveredStaticChunkKeys().size() : 0U) +
-        (horizonEnvelopeRenderer != nullptr ? horizonEnvelopeRenderer->coveredStaticChunkKeys().size() : 0U));
-    combinedCoveredStaticChunks.insert(volumetricTerrainRenderer.coveredStaticChunkKeys().begin(),
-                                       volumetricTerrainRenderer.coveredStaticChunkKeys().end());
-    if (breaklineMeshletRenderer != nullptr) {
-        combinedCoveredStaticChunks.insert(breaklineMeshletRenderer->coveredStaticChunkKeys().begin(),
-                                           breaklineMeshletRenderer->coveredStaticChunkKeys().end());
-    }
-    if (horizonEnvelopeRenderer != nullptr) {
-        combinedCoveredStaticChunks.insert(horizonEnvelopeRenderer->coveredStaticChunkKeys().begin(),
-                                           horizonEnvelopeRenderer->coveredStaticChunkKeys().end());
-    }
-
-    buildStaticOpaqueRoofSuppressionMask(inputs.resolvedStaticEntries, combinedCoveredStaticChunks,
-                                         uploadState.staticOpaqueRoofSuppressionMask);
-    buildStaticOpaqueRoofSuppressionMask(inputs.resolvedDynamicEntries, combinedCoveredStaticChunks,
-                                         uploadState.dynamicOpaqueRoofSuppressionMask);
-    evaluateSurfaceGeometryUploadRequirements(
-        inputs.resolvedStaticEntries, inputs.resolvedDynamicEntries, inputs.staticTransitionsUpdated,
-        inputs.dynamicChanged, inputs.currentStaticEpoch, uploadState.lastUploadedStaticEpoch,
-        uploadState.hasUploadedStaticBuffer, uploadState.hasUploadedDynamicBuffer, uploadState.hasPendingDynamicUpload,
-        dynamicGeometryBuffer.drawCounts, uploadState.lastUploadedStaticEntrySignatures,
-        uploadState.lastUploadedDynamicEntrySignatures, staticUploadRequiredOut, dynamicUploadRequiredOut,
-        uploadState.staticOpaqueRoofSuppressionMask, uploadState.dynamicOpaqueRoofSuppressionMask);
-    if (staticUploadRequiredOut) {
-        uploadState.hasUploadedStaticBuffer = uploadState.hasPendingStaticUpload = false;
-    }
-    if (dynamicUploadRequiredOut) {
-        uploadState.hasUploadedDynamicBuffer = uploadState.hasPendingDynamicUpload = false;
-    }
-
-    const auto rollbackUploadedGeometry = [&]() noexcept {
-        if (staticUploadRequiredOut) {
-            finishSurfaceGeometryGpuBufferSubmission(staticGeometryBuffer, false);
-        }
-        if (dynamicUploadRequiredOut) {
-            finishSurfaceGeometryGpuBufferSubmission(dynamicGeometryBuffer, false);
-        }
+    const auto dynamicUploadStarted = std::chrono::steady_clock::now();
+    if (!dynamicVoxelRenderer.uploadInstances(inputs.commandBuffer, *inputs.explorer, *inputs.explorerView,
+                                              inputs.radiusMeters, inputs.drawOptions->dynamicVoxels) ||
+        !volumetricPlumeRenderer.uploadInstances(inputs.commandBuffer, *inputs.explorer, *inputs.explorerView,
+                                                 inputs.radiusMeters, inputs.drawOptions->volumetricPlumes)) {
         volumetricTerrainRenderer.finishSubmission(false);
         if (breaklineMeshletRenderer != nullptr) {
             breaklineMeshletRenderer->finishSubmission(false);
@@ -128,40 +135,11 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
             horizonEnvelopeRenderer->finishSubmission(false);
         }
         dynamicVoxelRenderer.finishSubmission(false);
-    };
-    const auto surfaceBufferUploadStarted = std::chrono::steady_clock::now();
-    if (staticUploadRequiredOut) {
-        std::size_t uploadedBytes = 0U;
-        if (!uploadCachedSurfaceChunksToGpuBuffer(inputs.device, inputs.commandBuffer, staticGeometryBuffer,
-                                                  inputs.resolvedStaticEntries, uploadedBytes,
-                                                  uploadState.staticOpaqueRoofSuppressionMask)) {
-            rollbackUploadedGeometry();
-            return false;
-        }
-        uploadedGeometryBytesOut += uploadedBytes;
-    }
-    if (dynamicUploadRequiredOut) {
-        std::size_t uploadedBytes = 0U;
-        if (!uploadCachedSurfaceChunksToGpuBuffer(inputs.device, inputs.commandBuffer, dynamicGeometryBuffer,
-                                                  inputs.resolvedDynamicEntries, uploadedBytes,
-                                                  uploadState.dynamicOpaqueRoofSuppressionMask)) {
-            rollbackUploadedGeometry();
-            return false;
-        }
-        uploadedGeometryBytesOut += uploadedBytes;
-    }
-    if (!dynamicVoxelRenderer.uploadInstances(inputs.commandBuffer, *inputs.explorer, *inputs.explorerView,
-                                              inputs.radiusMeters, inputs.drawOptions->dynamicVoxels) ||
-        !volumetricPlumeRenderer.uploadInstances(inputs.commandBuffer, *inputs.explorer, *inputs.explorerView,
-                                                 inputs.radiusMeters, inputs.drawOptions->volumetricPlumes)) {
-        rollbackUploadedGeometry();
         return false;
     }
-    if (staticUploadRequiredOut || dynamicUploadRequiredOut || !inputs.drawOptions->dynamicVoxels.empty() ||
-        !inputs.drawOptions->volumetricPlumes.empty()) {
+    if (!inputs.drawOptions->dynamicVoxels.empty() || !inputs.drawOptions->volumetricPlumes.empty()) {
         accumulatedGpuUploadMilliseconds +=
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - surfaceBufferUploadStarted)
-                .count();
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - dynamicUploadStarted).count();
     }
     if (uploadedGpuMillisecondsOut != nullptr) {
         *uploadedGpuMillisecondsOut = accumulatedGpuUploadMilliseconds;

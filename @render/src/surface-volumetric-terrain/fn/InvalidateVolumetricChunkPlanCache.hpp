@@ -1,7 +1,7 @@
 #pragma once
 
-#include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
-#include "surface-chunk-cache/schema/SurfaceChunkBoundsKey.hpp"
+#include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
+#include "planet-surface/schema/SurfaceChunkBoundsKey.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"

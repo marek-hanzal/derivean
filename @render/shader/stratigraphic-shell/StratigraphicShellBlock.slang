@@ -5,8 +5,8 @@
 
 static const uint maximumStratigraphicShellHorizons = 16u;
 static const uint stratigraphicShellBlockFlagShadingOnlyCleavageNormals = 1u;
-static const float canonicalBandAMaximumDistanceMeters = 3072.0;
-static const float canonicalBandBMaximumDistanceMeters = 65536.0;
+static const float canonicalBandAMaximumDistanceMeters = 1024.0;
+static const float canonicalBandBMaximumDistanceMeters = 60000.0;
 
 struct StratigraphicHorizonRecord {
     // x: bottomElevationMeters, y: topElevationMeters, z: recessionOffsetMeters, w: cementationFraction [0..1].

@@ -2,8 +2,7 @@
 
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
-#include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
-#include "surface-chunk-cache/fn/ResolveProgressiveSurfaceChunks.hpp"
+#include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-clipmap/fn/BakeSurfaceClipmapRegions.hpp"
 #include "surface-clipmap/fn/EvaluateClipmapLiveLedgerChanges.hpp"
 #include "surface-clipmap/fn/SurfaceClipmapRegionMath.hpp"

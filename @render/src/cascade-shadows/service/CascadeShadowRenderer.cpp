@@ -1,7 +1,6 @@
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 
 #include "cascade-shadows/constant/CascadeShadowSettings.hpp"
-#include "cascade-shadows/fn/AcquireDepthOnlySurfacePipeline.hpp"
 #include "device/service/GraphicsDevice.hpp"
 
 namespace derivean::render::world {
@@ -34,23 +33,9 @@ bool CascadeShadowRenderer::initialize(const device::GraphicsDevice& graphicsDev
     };
     shadowDepthArrayTexture_ = SDL_CreateGPUTexture(device_, &shadowArrayDescription);
 
-    const device::ShaderLoadSpecification surfaceVertexSpecification{
-        .resourcePath = "shader/planet-surface/PlanetSurface.vert",
-        .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-        .storageBufferCount = 1U,
-        .uniformBufferCount = 1U,
-    };
-    shadowHeightfieldPipeline_ = acquireDepthOnlySurfacePipeline(
-        graphicsDevice, "planet-surface-heightfield", surfaceVertexSpecification, SurfaceDepthPassMode::ShadowCascade,
-        SDL_GPU_CULLMODE_BACK, "shader/planet-surface/SurfaceShadowDepth.frag");
-    prepassHeightfieldPipeline_ =
-        acquireDepthOnlySurfacePipeline(graphicsDevice, "planet-surface-heightfield", surfaceVertexSpecification,
-                                        SurfaceDepthPassMode::CameraDepthPrepass);
-
     hasInitializedShadowTexture_ = false;
     hasPendingShadowTextureInitialization_ = false;
-    if (shadowDepthArrayTexture_ == nullptr || nearestClampSampler_ == nullptr ||
-        shadowHeightfieldPipeline_ == nullptr || prepassHeightfieldPipeline_ == nullptr) {
+    if (shadowDepthArrayTexture_ == nullptr || nearestClampSampler_ == nullptr) {
         release();
         return false;
     }
@@ -64,8 +49,6 @@ void CascadeShadowRenderer::release() noexcept {
     device_ = nullptr;
     shadowDepthArrayTexture_ = nullptr;
     nearestClampSampler_ = nullptr;
-    shadowHeightfieldPipeline_ = nullptr;
-    prepassHeightfieldPipeline_ = nullptr;
     hasInitializedShadowTexture_ = false;
     hasPendingShadowTextureInitialization_ = false;
     lastShadowCascadesActive_ = false;

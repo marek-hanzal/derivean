@@ -1,5 +1,6 @@
 #include "three-band-terrain/ThreeBandTerrainTests.hpp"
 
+#include "breakline-meshlets/constant/ThreeBandTerrainBoundaryConstants.hpp"
 #include "breakline-meshlets/fn/CompileBreaklineMeshlet.hpp"
 #include "horizon-envelope-pyramid/fn/BuildCurvedHorizonRingMesh.hpp"
 #include "horizon-envelope-pyramid/fn/BuildHorizonEnvelopePyramid.hpp"
@@ -127,7 +128,8 @@ bool checkBandABAnalyticalVolumeCoupling() {
     }
 
     const bool bandAReachValid =
-        volumetricMaximumBrickEdgeMeters == 256U && volumetricTerrainCutoffRadiusMeters >= 3'072.0;
+        volumetricMaximumBrickEdgeMeters == 256U &&
+        volumetricTerrainCutoffRadiusMeters == threeBandTerrain::canonicalBandAMaximumDistanceMeters;
     const bool analyticalOverhangValid =
         overhangCeilingTriangleCount > 0U && minimumCeilingNormalY < -0.95 && maximumCeilingErrorMeters < 0.15;
     const bool smoothHillClean = maximumSmoothHillResidualMeters < 0.05;

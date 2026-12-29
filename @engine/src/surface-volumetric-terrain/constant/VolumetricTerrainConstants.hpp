@@ -29,7 +29,7 @@ inline constexpr std::uint32_t volumetricColumnAnchorCountPerSide =
 
 inline constexpr std::uint32_t volumetricMinimumBrickEdgeMeters = 4U;
 inline constexpr std::uint32_t volumetricMaximumBrickEdgeMeters = 256U;
-inline constexpr double volumetricTerrainCutoffRadiusMeters = 3'072.0;
+inline constexpr double volumetricTerrainCutoffRadiusMeters = 1'024.0;
 
 // Pure deterministic observer-independent LOD sculpting weight: uniform 1.0 across all Band A volumetric bricks
 // (4..256 m) for zero cross-LOD geometric steps, dropping cleanly to 0.0 beyond the 3 km Band A -> Band B boundary.

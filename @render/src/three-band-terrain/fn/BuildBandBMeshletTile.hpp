@@ -1,8 +1,8 @@
 #pragma once
 
 #include "breakline-meshlets/schema/CompiledStratigraphicShellBlock.hpp"
-#include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
-#include "surface-chunk-cache/schema/SurfaceChunkBoundsKey.hpp"
+#include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
+#include "planet-surface/schema/SurfaceChunkBoundsKey.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "three-band-terrain/schema/BreaklineMeshletGpuVertex.hpp"

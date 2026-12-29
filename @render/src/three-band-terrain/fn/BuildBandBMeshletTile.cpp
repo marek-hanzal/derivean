@@ -2,15 +2,16 @@
 
 #include "breakline-meshlets/fn/CompileBreaklineMeshlet.hpp"
 #include "math/fn/Smoothstep.hpp"
+#include "planet-surface/fn/PackSurfaceAlbedo.hpp"
+#include "planet-surface/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "regional-landscape/fn/MesoscaleTileBlendSet.hpp"
-#include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
-#include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
-#include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-volumetric-terrain/fn/PackVolumetricTerrainGpuVertices.hpp"
 #include "three-band-terrain/constant/ThreeBandTerrainRenderConstants.hpp"
+#include "three-band-terrain/fn/EvaluateThreeBandArchetypeNode.hpp"
 #include "three-band-terrain/fn/InternalBandBReliefAnalysis.hpp"
 #include "three-band-terrain/fn/MeasureAuthoritativeBandBReliefResidual.hpp"
 #include "three-band-terrain/fn/SynthesizeTileStratigraphicShellBlock.hpp"
@@ -69,9 +70,8 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
     double minimumElevationMeters = std::numeric_limits<double>::infinity();
     double maximumElevationMeters = -std::numeric_limits<double>::infinity();
     double maximumTileSlopeMagnitude = 0.0;
-    bool hasWaterSurface = false;
-    bool hasConsolidatedSeaIce = false;
-    bool hasDryLandNode = false;
+    bool tileHasAnyFallbackNode = false;
+    bool tileHasAnyNonFallbackNode = false;
 
     for (std::uint32_t southIndex = 0U; southIndex < gridSide; ++southIndex) {
         const double southMeters = originSouthMeters + static_cast<double>(southIndex) * nodeSpacingMeters;
@@ -82,8 +82,8 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
                 explorer, {eastMeters / planetRadiusMeters, 1.0, southMeters / planetRadiusMeters}));
             const double horizontalDistanceMeters =
                 std::hypot(eastMeters - explorer.chartMeters.x, southMeters - explorer.chartMeters.y);
-            constexpr double bandBMesoscaleHandoffRampStartMeters = 3'584.0;
-            constexpr double bandBMesoscaleHandoffRampEndMeters = 5'632.0;
+            constexpr double bandBMesoscaleHandoffRampStartMeters = 1'536.0;
+            constexpr double bandBMesoscaleHandoffRampEndMeters = 4'096.0;
             const double mesoscaleCutoffFilterWidthMeters =
                 std::max(nodeSpacingMeters, engine::regionalLandscape::mesoscaleFilterWidthEndMeters);
             const double farMesoscaleAttenuationWeight = simulation::math::evaluateSmoothStep(
@@ -95,67 +95,57 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
             const SurfaceMaterialSample sample =
                 sampleSurfaceReliefWithHint(relief, surfaceDirectionUnit, triangleHint, &continuousElevationMeters,
                                             nullptr, nullptr, false, nullptr, effectiveFilterWidthMeters);
-            const auto& ocean = sample.oceanSurfaceDecomposition;
-            if (ocean.seaIceConcentrationFraction > 0.05f || ocean.seaIceThicknessMeters > 0.01f) {
-                hasConsolidatedSeaIce = true;
-            }
-            if (ocean.hasWater || sample.landformEvaluation.hasRegionalLakeSurface) {
-                hasWaterSurface = true;
-            } else {
-                hasDryLandNode = true;
-            }
+            const detail::EvaluatedThreeBandArchetypeNode evaluatedNode = detail::evaluateBandBArchetypeNode(
+                sample, surfaceDirectionUnit, planetRadiusMeters, planetary.planetSeed, continuousElevationMeters,
+                horizontalDistanceMeters);
+            const bool isFallback = evaluatedNode.isFallbackGrey;
+            tileHasAnyFallbackNode = tileHasAnyFallbackNode || isFallback;
+            tileHasAnyNonFallbackNode = tileHasAnyNonFallbackNode || !isFallback;
 
-            tileInput.surfaceElevationMeters[slot] = continuousElevationMeters;
-            minimumElevationMeters = std::min(minimumElevationMeters, continuousElevationMeters);
-            maximumElevationMeters = std::max(maximumElevationMeters, continuousElevationMeters);
+            tileInput.surfaceElevationMeters[slot] = evaluatedNode.elevationMeters;
+            minimumElevationMeters = std::min(minimumElevationMeters, evaluatedNode.elevationMeters);
+            maximumElevationMeters = std::max(maximumElevationMeters, evaluatedNode.elevationMeters);
             maximumTileSlopeMagnitude =
                 std::max(maximumTileSlopeMagnitude, std::max(0.0, sample.landformEvaluation.combinedSlopeMagnitude));
             tileInput.shearDiscontinuityDisplacementMeters[slot] =
-                static_cast<double>(sample.landformEvaluation.regionalFaultFractureWeight) *
-                    std::max(1.0, std::abs(sample.landformEvaluation.tectonicElevationDeltaMeters)) +
-                static_cast<double>(sample.landformEvaluation.mesoscaleStratified.breaklineSharpnessWeight) * 4.0;
+                isFallback
+                    ? 0.0
+                    : (static_cast<double>(sample.landformEvaluation.regionalFaultFractureWeight) *
+                           std::max(1.0, std::abs(sample.landformEvaluation.tectonicElevationDeltaMeters)) +
+                       static_cast<double>(sample.landformEvaluation.mesoscaleStratified.breaklineSharpnessWeight) *
+                           4.0);
             tileInput.drainageAccumulationSquareMeters[slot] =
-                sample.landformEvaluation.regionalDrainageAreaLog > 0.0f
+                (!isFallback && sample.landformEvaluation.regionalDrainageAreaLog > 0.0f)
                     ? std::pow(10.0, static_cast<double>(sample.landformEvaluation.regionalDrainageAreaLog))
                     : 0.0;
 
             const std::uint32_t columnIndex = sample.nearestColumnIndex;
-            const float overburdenCover =
-                std::clamp(sample.layerStack.soilCoverFraction + sample.layerStack.vegetationCoverFraction +
-                               sample.layerStack.snowBlanketFraction + sample.layerStack.glacialBlueIceFraction,
-                           0.0f, 1.0f);
             const auto& mesoscale = sample.landformEvaluation.mesoscaleStratified;
             sampledNodes[slot] = BandBSampledNodeRecord{
-                .elevationMeters = continuousElevationMeters,
-                .mesoscaleElevationDeltaMeters = mesoscale.applied ? mesoscale.elevationDeltaMeters : 0.0,
-                .linearAlbedo = sample.matteAlbedoRgb,
-                .bedrockSubstrateAlbedo = sample.layerStack.mineralSubstrateAlbedoRgb,
-                .opticalProperties = sample.opticalProperties,
-                .surfaceTemperatureKelvin = sample.surfaceTemperatureKelvin,
-                .bareBedrockExposure = std::max(sample.opticalProperties.exposedBedrockStrata,
-                                                sample.landformEvaluation.exposedBedrockBoost),
-                .overburdenCoverFraction = overburdenCover,
-                .snowIceCoverFraction = sample.opticalProperties.snowIceCover,
-                .brittleDamageFraction = mesoscale.applied
-                                             ? mesoscale.exposedHorizonBrittleDamageFraction
-                                             : readProcessChannel(planetary.cellPlasticDamages, columnIndex),
-                .seepageWetnessFraction = mesoscale.applied ? mesoscale.seepageFaceWetnessWeight : 0.0f,
-                .mesoscaleApplied = mesoscale.applied,
-                .authoritativeMoltenPlate = sample.hasNearbyMoltenFluid && sample.liquidMassFraction > 0.05f,
+                .elevationMeters = evaluatedNode.elevationMeters,
+                .mesoscaleElevationDeltaMeters = (!isFallback && mesoscale.applied) ? mesoscale.elevationDeltaMeters : 0.0,
+                .linearAlbedo = evaluatedNode.linearAlbedoRgb,
+                .bedrockSubstrateAlbedo = evaluatedNode.linearAlbedoRgb,
+                .opticalProperties = evaluatedNode.opticalProperties,
+                .surfaceTemperatureKelvin = evaluatedNode.surfaceTemperatureKelvin,
+                .bareBedrockExposure = 0.0f,
+                .overburdenCoverFraction = 1.0f,
+                .snowIceCoverFraction = evaluatedNode.snowIceCoverFraction,
+                .brittleDamageFraction =
+                    (!isFallback && mesoscale.applied)
+                        ? mesoscale.exposedHorizonBrittleDamageFraction
+                        : (isFallback ? 0.0f : readProcessChannel(planetary.cellPlasticDamages, columnIndex)),
+                .seepageWetnessFraction = (!isFallback && mesoscale.applied) ? mesoscale.seepageFaceWetnessWeight : 0.0f,
+                .mesoscaleApplied = !isFallback && mesoscale.applied,
+                .authoritativeMoltenPlate = evaluatedNode.authoritativeMoltenPlate,
             };
         }
     }
 
-    const bool exceedsTranslucentWaterEdge =
-        tileKey.boundsKey.edgeMeters > static_cast<std::int32_t>(maximumTranslucentWaterChunkMeters);
-    if (hasConsolidatedSeaIce || !hasDryLandNode || (hasWaterSurface && exceedsTranslucentWaterEdge)) {
-        result.valid = true;
-        result.eligibleForBandB = false;
-        return result;
+    if (tileHasAnyNonFallbackNode) {
+        detail::evaluateBandBGridSlopesAndBedrockExposure(tileInput.surfaceElevationMeters, sampledNodes, gridSide,
+                                                          nodeSpacingMeters, maximumTileSlopeMagnitude);
     }
-
-    detail::evaluateBandBGridSlopesAndBedrockExposure(tileInput.surfaceElevationMeters, sampledNodes, gridSide,
-                                                      nodeSpacingMeters, maximumTileSlopeMagnitude);
 
     BreaklineMeshletCompileOptions compileOptions{};
     compileOptions.boundaryStitch = MeshletBoundaryStitchSpecification{
@@ -179,10 +169,14 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
         detail::measureAuthoritativeBandBReliefResidual(tileInput.surfaceElevationMeters, sampledNodes, gridSide,
                                                         originEastMeters, originSouthMeters, nodeSpacingMeters,
                                                         compiledMeshlet);
-    result.stratigraphicShellBlock = detail::synthesizeTileStratigraphicShellBlock(
-        explorer, planetary, planetRadiusMeters, originEastMeters + 0.5 * edgeMeters,
-        originSouthMeters + 0.5 * edgeMeters, minimumElevationMeters, maximumElevationMeters, maximumTileSlopeMagnitude,
-        sampledNodes, authoritativeResidual, result.hasActiveShellBlock);
+    if (tileHasAnyNonFallbackNode && !tileHasAnyFallbackNode) {
+        result.stratigraphicShellBlock = detail::synthesizeTileStratigraphicShellBlock(
+            explorer, planetary, planetRadiusMeters, originEastMeters + 0.5 * edgeMeters,
+            originSouthMeters + 0.5 * edgeMeters, minimumElevationMeters, maximumElevationMeters,
+            maximumTileSlopeMagnitude, sampledNodes, authoritativeResidual, result.hasActiveShellBlock);
+    } else {
+        result.hasActiveShellBlock = false;
+    }
 
     result.vertices.reserve(compiledMeshlet.vertices.size() + 64U);
     thread_local std::vector<std::uint8_t> boundaryEdgeMasks;

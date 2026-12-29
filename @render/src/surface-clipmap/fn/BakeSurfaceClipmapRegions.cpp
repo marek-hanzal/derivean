@@ -2,8 +2,8 @@
 
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
-#include "surface-chunk-cache/fn/PrepareRenderRegionImpactCraters.hpp"
-#include "surface-chunk-cache/fn/RunParallelChunkRange.hpp"
+#include "planet-surface/fn/PrepareRenderRegionImpactCraters.hpp"
+#include "planet-surface/fn/RunParallelChunkRange.hpp"
 #include "surface-clipmap/fn/SampleClipmapTexel.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 

@@ -5,9 +5,9 @@
 #include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
 #include "planet-surface/schema/MagmaCrustShaderUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
-#include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
-#include "surface-chunk-cache/schema/SurfaceChunkBoundsKey.hpp"
-#include "surface-chunk-cache/schema/SurfaceChunkCacheKey.hpp"
+#include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
+#include "planet-surface/schema/SurfaceChunkBoundsKey.hpp"
+#include "planet-surface/schema/SurfaceChunkCacheKey.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainRenderConstants.hpp"
@@ -56,8 +56,7 @@ class VolumetricTerrainRenderer {
     void release() noexcept;
 
     [[nodiscard]] bool prepareAndUploadFrame(SDL_GPUCommandBuffer* commandBuffer,
-                                             std::span<const glm::vec4> candidateStaticChunks,
-                                             std::span<const SurfaceChunkCacheKey> staticFallbackAncestors,
+                                             std::span<const glm::vec4> candidateBandAChunks,
                                              const engine::surfaceExplorer::SurfaceExplorer& explorer,
                                              const engine::surfaceExplorer::SurfaceRelief* relief,
                                              double planetRadiusMeters, const PlanetSurfaceUniforms& surfaceUniforms,

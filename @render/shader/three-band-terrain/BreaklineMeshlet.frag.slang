@@ -1,6 +1,8 @@
 #include "planet-surface/AtmosphereLookupUniforms.slang"
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "planet-surface/SurfaceCascadeShadowSampling.slang"
+#include "planet-surface/SurfaceMagmaCrustField.slang"
+#include "planet-surface/SurfaceMagmaCrustUniforms.slang"
 #include "stratigraphic-shell/StratigraphicShellRaymarch.slang"
 #include "three-band-terrain/BreaklineMeshletCommon.slang"
 #include "three-band-terrain/ThreeBandSurfaceShading.slang"
@@ -17,6 +19,7 @@
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms : register(b1, space3);
 ConstantBuffer<CascadeShadowShaderUniforms> cascadeShadowUniforms : register(b2, space3);
+ConstantBuffer<MagmaCrustShaderUniforms> magmaCrustUniforms : register(b3, space3);
 ByteAddressBuffer stratigraphicShellBlocks : register(t10, space2);
 
 CompiledStratigraphicShellBlock loadStratigraphicShellBlock(uint blockIndex) {
@@ -26,6 +29,7 @@ CompiledStratigraphicShellBlock loadStratigraphicShellBlock(uint blockIndex) {
 ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
 ConstantBuffer<CascadeShadowShaderUniforms> cascadeShadowUniforms;
+ConstantBuffer<MagmaCrustShaderUniforms> magmaCrustUniforms;
 StructuredBuffer<CompiledStratigraphicShellBlock> stratigraphicShellBlocks;
 
 CompiledStratigraphicShellBlock loadStratigraphicShellBlock(uint blockIndex) {
@@ -33,10 +37,13 @@ CompiledStratigraphicShellBlock loadStratigraphicShellBlock(uint blockIndex) {
 }
 #endif
 
-// Band B (3,072..65,536 m) breakline-aligned meshlet shading with Policarpo et al. (2005) 4-8 step Stratigraphic Shell
-// Raymarching strictly on steep bare bedrock faces and smooth zero-pop handoff at 3,072 m and 65,536 m.
+// Band B (1,024..60,000 m) breakline-aligned meshlet shading with optional Policarpo et al. (2005) Stratigraphic
+// Shell Raymarching, procedural multi-scale chilled magma-crust emission, and raw grey Fallback parity.
 [shader("fragment")]
 float4 fragmentMain(BreaklineMeshletVertexOutput input) : SV_Target {
+    const float3 materialDerivativeX = ddx(input.materialCoordinatesMeters);
+    const float3 materialDerivativeY = ddy(input.materialCoordinatesMeters);
+
     const float3 radialUp = normalize(input.planetCenteredPosition);
     const float3 macroCurvedNormal = normalize(input.worldCurvedNormal);
     const float planetRadiusMeters = max(uniforms.eyeMetersAndRadius.w, 1.0);
@@ -117,6 +124,40 @@ float4 fragmentMain(BreaklineMeshletVertexOutput input) : SV_Target {
         clipmapOuterFadeWeight, baseClipmapRingIndex, horizonShadowStartDistanceMeters, atmospherePressureScale, 1.0,
         0.0, sunlight, directLunarLightTint, moonDirectionUnit, unusedDirectMoonTransmittance);
 
+    float resolvedTemperatureKelvin = input.opticalChannelsAndTemperature.w;
+    const float moltenPlateWeight = saturate(input.moltenPlateFlag);
+    if (magmaCrustUniforms.stateParameters.x > 0.5 && moltenPlateWeight > 1.0e-3) {
+        const float magmaRadiusMeters = max(magmaCrustUniforms.anchorSurfaceChartAndRadius.w, 10000.0);
+        const float2 scaledChart = chartPositionMeters / magmaRadiusMeters;
+        const float squaredOffset = dot(scaledChart, scaledChart);
+        const float lengthFactor = sqrt(1.0 + squaredOffset);
+        const float inverseLengthFactor = 1.0 / lengthFactor;
+        const float3 fragmentSurfaceChart = float3(
+            chartPositionMeters.x * inverseLengthFactor,
+            -magmaRadiusMeters * squaredOffset * inverseLengthFactor / (1.0 + lengthFactor),
+            chartPositionMeters.y * inverseLengthFactor);
+        const float3 deltaSurfaceChart = fragmentSurfaceChart - magmaCrustUniforms.anchorSurfaceChartAndRadius.xyz;
+        const float3 deltaWorldMeters =
+            deltaSurfaceChart.x * uniforms.chartEastWorldAndReserved.xyz +
+            deltaSurfaceChart.y * uniforms.chartUpWorldAndReserved.xyz +
+            deltaSurfaceChart.z * uniforms.chartSouthWorldAndReserved.xyz;
+        const float horizontalFootprintMeters =
+            max(max(length(materialDerivativeX.xz), length(materialDerivativeY.xz)), 1.0e-3);
+        const float visibilityFootprintMeters = clamp(horizontalFootprintMeters, 0.05, 512.0);
+        const GpuMagmaCrustFieldSample magmaField = evaluateGpuMagmaCrustField(
+            magmaCrustUniforms, deltaWorldMeters, uniforms.chartEastWorldAndReserved.xyz,
+            uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, materialDerivativeX,
+            materialDerivativeY, max(resolvedTemperatureKelvin, magmaCrustUniforms.stateParameters.z + 50.0),
+            visibilityFootprintMeters, eyeDistanceMeters);
+        const float liquidExposure = max(magmaField.combinedRiftFactor, magmaField.combinedFounderingFraction);
+        const float solidCrustMask = (1.0 - smoothstep(0.16, 0.68, liquidExposure)) * (1.0 - magmaField.meltoutFraction);
+        resolvedAlbedo = lerp(resolvedAlbedo, lerp(float3(0.05, 0.04, 0.035), float3(0.025, 0.024, 0.024), solidCrustMask),
+                              moltenPlateWeight);
+        resolvedRoughness = lerp(resolvedRoughness, lerp(0.32, 0.58, solidCrustMask), moltenPlateWeight);
+        resolvedTemperatureKelvin =
+            lerp(resolvedTemperatureKelvin, magmaField.surfaceTemperatureKelvin, moltenPlateWeight);
+    }
+
     const float screenSpaceOcclusion = sampleScreenSpaceAmbientOcclusion(
         screenSpaceAmbientOcclusionTexture, cascadeShadowUniforms, input.clipPosition.xy);
     const float4 resolvedOpticalChannels =
@@ -126,7 +167,7 @@ float4 fragmentMain(BreaklineMeshletVertexOutput input) : SV_Target {
         aerialPerspectiveOpticalDepthTexture, atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms, uniforms,
         resolvedAlbedo, shadingNormal, macroCurvedNormal, radialUp, surfacePointMeters,
         input.surfaceOffsetFromEyeMeters, chartPositionMeters, input.clipPosition.xy, planetRadiusMeters,
-        resolvedOpticalChannels, input.opticalChannelsAndTemperature.w, directSolarVisibility,
+        resolvedOpticalChannels, resolvedTemperatureKelvin, directSolarVisibility,
         solarContext.horizonFraction, solarContext.solarEclipseVisibility, sunDirection, moonDirectionUnit,
         directMoonIrradianceOverPi, screenSpaceOcclusion, clipmapOuterFadeWeight, baseClipmapRingIndex);
 }

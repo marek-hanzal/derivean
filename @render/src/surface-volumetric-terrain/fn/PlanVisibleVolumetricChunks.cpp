@@ -1,7 +1,6 @@
 #include "surface-volumetric-terrain/fn/PlanVisibleVolumetricChunks.hpp"
 
-#include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
-#include "surface-chunk-cache/fn/ResolveProgressiveSurfaceChunks.hpp"
+#include "breakline-meshlets/constant/ThreeBandTerrainBoundaryConstants.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/PlanVolumetricTerrainBricks.hpp"
@@ -49,20 +48,20 @@ bool isVolumetricTerrainEligible(const engine::surfaceExplorer::SurfaceRelief* r
 }
 
 void planVisibleVolumetricTerrainBricks(
-    std::span<const glm::vec4> candidateStaticChunks, std::span<const SurfaceChunkCacheKey> staticFallbackAncestors,
-    const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief& relief,
-    double planetRadiusMeters, glm::dvec2 observerChartMeters, VolumetricChunkPlanCacheMap& chunkPlanCacheInOut,
-    std::vector<PlannedVolumetricStaticChunk>& plannedChunksOut,
+    std::span<const glm::vec4> candidateBandAChunks, const engine::surfaceExplorer::SurfaceExplorer& explorer,
+    const engine::surfaceExplorer::SurfaceRelief& relief, double planetRadiusMeters, glm::dvec2 observerChartMeters,
+    VolumetricChunkPlanCacheMap& chunkPlanCacheInOut, std::vector<PlannedVolumetricStaticChunk>& plannedChunksOut,
     std::vector<engine::surfaceVolumetricTerrain::VolumetricTerrainBrickKey>& orderedRequestedBricksOut) {
     using namespace engine::surfaceVolumetricTerrain;
     plannedChunksOut.clear();
     orderedRequestedBricksOut.clear();
-    if (!isVolumetricTerrainEligible(&relief) || candidateStaticChunks.empty()) {
+    if (!isVolumetricTerrainEligible(&relief) || candidateBandAChunks.empty()) {
         return;
     }
 
     const auto& planetary = *relief.planetaryCells;
-    const auto maximumWaterBrickEdge = static_cast<std::int32_t>(maximumTranslucentWaterChunkMeters);
+    const double maximumHysteresisRadiusMeters =
+        volumetricTerrainCutoffRadiusMeters * engine::threeBandTerrain::canonicalBandHysteresisDemoteScale + 1.0;
     std::uint32_t triangleHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
 
     struct AcceptedChunkPlan {
@@ -74,17 +73,16 @@ void planVisibleVolumetricTerrainBricks(
     };
 
     std::vector<AcceptedChunkPlan> acceptedChunks;
-    acceptedChunks.reserve(candidateStaticChunks.size());
+    acceptedChunks.reserve(candidateBandAChunks.size());
     std::unordered_set<SurfaceChunkBoundsKey, SurfaceChunkBoundsKeyHash> acceptedBoundsSet;
-    acceptedBoundsSet.reserve(candidateStaticChunks.size() * 2U);
+    acceptedBoundsSet.reserve(candidateBandAChunks.size() * 2U);
     std::unordered_set<SurfaceChunkBoundsKey, SurfaceChunkBoundsKeyHash> visitedBoundsKeys;
-    visitedBoundsKeys.reserve(candidateStaticChunks.size() * 2U);
+    visitedBoundsKeys.reserve(candidateBandAChunks.size() * 2U);
 
-    for (const glm::vec4& chunkHeader : candidateStaticChunks) {
+    for (const glm::vec4& chunkHeader : candidateBandAChunks) {
         const auto edgeMeters = static_cast<std::int32_t>(std::lround(chunkHeader.z));
         if (edgeMeters < static_cast<std::int32_t>(volumetricMinimumBrickEdgeMeters) ||
-            edgeMeters > static_cast<std::int32_t>(volumetricMaximumBrickEdgeMeters) ||
-            surfaceChunkCoveredByFallbackAncestors(chunkHeader, staticFallbackAncestors)) {
+            edgeMeters > static_cast<std::int32_t>(volumetricMaximumBrickEdgeMeters)) {
             continue;
         }
         const auto westMeters = static_cast<std::int32_t>(std::lround(chunkHeader.x));
@@ -94,7 +92,7 @@ void planVisibleVolumetricTerrainBricks(
         const double edgeDouble = static_cast<double>(edgeMeters);
         const double radialDistanceMeters = computeHorizontalChunkDistanceMeters(
             observerChartMeters, minimumEast, minimumEast + edgeDouble, minimumSouth, minimumSouth + edgeDouble);
-        if (radialDistanceMeters >= volumetricTerrainCutoffRadiusMeters) {
+        if (radialDistanceMeters > maximumHysteresisRadiusMeters) {
             continue;
         }
 
@@ -106,8 +104,7 @@ void planVisibleVolumetricTerrainBricks(
                 evaluateStaticChunkPlanEntry(explorer, planetary, relief, planetRadiusMeters, boundsKey, triangleHint);
         }
         const VolumetricTerrainChunkPlanEntry& entry = iterator->second;
-        if (!entry.valid || entry.hasConsolidatedSeaIce || entry.allProbesAbyssalWater ||
-            (entry.hasWater && edgeMeters > maximumWaterBrickEdge)) {
+        if (!entry.valid) {
             continue;
         }
 

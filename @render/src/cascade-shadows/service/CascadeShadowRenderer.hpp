@@ -87,11 +87,6 @@ class CascadeShadowRenderer {
 
     void bindShadowMap(SDL_GPURenderPass* renderPass, std::uint32_t slotIndex = 12U) const noexcept;
 
-    [[nodiscard]] SDL_GPUGraphicsPipeline* surfaceDepthPipeline(SurfaceDepthPassMode depthPassMode) const noexcept {
-        return depthPassMode == SurfaceDepthPassMode::ShadowCascade ? shadowHeightfieldPipeline_
-                                                                    : prepassHeightfieldPipeline_;
-    }
-
     [[nodiscard]] double lastShadowPassEncodeMilliseconds() const noexcept {
         return lastShadowPassEncodeMilliseconds_;
     }
@@ -115,8 +110,6 @@ class CascadeShadowRenderer {
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUTexture* shadowDepthArrayTexture_ = nullptr;
     SDL_GPUSampler* nearestClampSampler_ = nullptr;
-    SDL_GPUGraphicsPipeline* shadowHeightfieldPipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* prepassHeightfieldPipeline_ = nullptr;
     bool hasInitializedShadowTexture_ = false;
     bool hasPendingShadowTextureInitialization_ = false;
     bool lastShadowCascadesActive_ = false;

@@ -44,14 +44,6 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(const Volu
     sample.secondaryMatterClass = bedrockClass;
     sample.mineralogyAlbedoRgb = bedrockAlbedo;
 
-    if (prepared.stratifiedContinuumTileCount > 0U && !column.overriddenByLiveSurfaceEdit &&
-        !column.hasAuthoritativeMoltenSurface && (!column.hasWater || column.consolidatedSeaIce)) {
-        detail::applyStratifiedTileMaterialAttribution(prepared.stratifiedContinuumTiles,
-                                                       prepared.stratifiedContinuumTileCount,
-                                                       prepared.surfaceDirectionUnit, pointChartMeters.y, sample);
-        return sample;
-    }
-
     if (column.overriddenByLiveSurfaceEdit) {
         const bool retainedCryosphereSurface =
             column.consolidatedSeaIce && column.opticalProperties.snowIceCover >= volumetricConsolidatedSeaIceThreshold;
@@ -65,14 +57,49 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(const Volu
         return sample;
     }
 
-    if (column.hasAuthoritativeMoltenSurface || column.moltenSuppressionWeight < 0.5) {
+    if (column.isArchetypeFallbackGrey ||
+        column.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::Fallback) {
+        sample.primaryMatterClass = volumetricMatterIgneousGranite;
+        sample.secondaryMatterClass = volumetricMatterIgneousGranite;
+        sample.secondaryMatterBlend = 0.0f;
+        sample.mineralogyAlbedoRgb = terrainArchetypes::fallbackLinearAlbedoRgb;
+        sample.roughness = terrainArchetypes::fallbackSurfaceRoughness;
+        sample.wetness = 0.0f;
+        sample.surfaceTemperatureKelvin = column.archetypeTemperatureKelvin;
+        sample.authoritativeMoltenPlate = false;
+        return sample;
+    }
+
+    if (column.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::MoltenSilicateOcean ||
+        column.hasAuthoritativeMoltenSurface || column.moltenSuppressionWeight < 0.5) {
         sample.primaryMatterClass = volumetricMatterMoltenSilicateCrust;
         sample.secondaryMatterClass = volumetricMatterMaficCrystalline;
-        sample.secondaryMatterBlend = static_cast<float>(std::clamp(column.moltenSuppressionWeight, 0.0, 1.0));
-        sample.mineralogyAlbedoRgb = column.matteAlbedoRgb;
-        sample.roughness = column.opticalProperties.roughness;
+        sample.secondaryMatterBlend = std::clamp(1.0f - column.archetypeMoltenCrustWeight, 0.0f, 1.0f);
+        sample.mineralogyAlbedoRgb = column.archetypeLinearAlbedoRgb;
+        sample.roughness = column.archetypeRoughness;
         sample.wetness = 0.0f;
+        sample.surfaceTemperatureKelvin = column.archetypeTemperatureKelvin;
         sample.authoritativeMoltenPlate = true;
+        return sample;
+    }
+
+    if (column.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::LiquidWaterOcean) {
+        sample.primaryMatterClass = volumetricMatterMaficCrystalline;
+        sample.secondaryMatterClass = volumetricMatterCarbonateLimestone;
+        sample.secondaryMatterBlend = 0.0f;
+        sample.mineralogyAlbedoRgb = column.archetypeLinearAlbedoRgb;
+        sample.roughness = column.archetypeRoughness;
+        sample.wetness = column.archetypeWetnessFraction;
+        sample.surfaceTemperatureKelvin = column.archetypeTemperatureKelvin;
+        sample.authoritativeMoltenPlate = false;
+        return sample;
+    }
+
+    if (prepared.stratifiedContinuumTileCount > 0U && !column.overriddenByLiveSurfaceEdit &&
+        !column.hasAuthoritativeMoltenSurface && (!column.hasWater || column.consolidatedSeaIce)) {
+        detail::applyStratifiedTileMaterialAttribution(prepared.stratifiedContinuumTiles,
+                                                       prepared.stratifiedContinuumTileCount,
+                                                       prepared.surfaceDirectionUnit, pointChartMeters.y, sample);
         return sample;
     }
 

@@ -16,6 +16,8 @@ namespace derivean::render::world {
 // Built Band C (65.5..262.1 km) curved spherical horizon ring payload plus its resident ridge-preserving pyramid.
 struct BuiltBandCHorizonRingPayload {
     glm::dvec2 centerOriginChartMeters{0.0, 0.0};
+    double innerHalfExtentMeters = 0.0;
+    double outerHalfExtentMeters = 0.0;
     engine::horizonEnvelopePyramid::HorizonEnvelopePyramid pyramid{};
     std::vector<HorizonRingGpuVertex> vertices;
     std::vector<std::uint32_t> triangleIndices;
@@ -35,7 +37,7 @@ struct BuiltBandCHorizonRingPayload {
 [[nodiscard]] BuiltBandCHorizonRingPayload buildBandCHorizonRingGeometry(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief& relief,
     double planetRadiusMeters, glm::dvec2 centerOriginChartMeters, glm::dvec3 solarDirectionChartUnit,
-    core::WorkQueue* workQueue = nullptr);
+    core::WorkQueue* workQueue = nullptr, double innerHalfExtentMeters = 0.0, double outerHalfExtentMeters = 0.0);
 
 // Recomputes distant-ridge directional shadow visibility across the resident Band C ring vertices and skirt bottoms in
 // sub-millisecond time when the solar direction rotates during DayTime without rebuilding the pyramid.

@@ -91,8 +91,8 @@ namespace derivean::engine::test::volumetricCollision {
         collision.move(probeExplorer, &moltenRelief, testEarthRadiusMeters,
                        {probeExplorer.chartMeters.x, groundMeters + 0.03, probeExplorer.chartMeters.y}, {0.0, 0.0, 0.0},
                        0.0, 0.0, false, 9.81, 0.10);
-    if (collision.hasActiveVolumetricTerrainCollision() || !moltenMove.onGround) {
-        std::fprintf(stderr, "[FAIL] VolumetricCollision: molten planet did not fall back to 2D patch\n");
+    if (!collision.hasActiveVolumetricTerrainCollision() || !moltenMove.onGround) {
+        std::fprintf(stderr, "[FAIL] VolumetricCollision: molten planet failed to stay on volumetric collision\n");
         return false;
     }
 
@@ -173,14 +173,14 @@ namespace derivean::engine::test::volumetricCollision {
         return false;
     }
     const glm::dvec3 seaIceFeet{seaIceChartMeters.x, seaIceColumn.solidBedElevationMeters + 0.05, seaIceChartMeters.y};
-    if (shouldUseVolumetricTerrainCollision(probeExplorer, &seaIceRelief, testEarthRadiusMeters, seaIceFeet)) {
-        std::fprintf(stderr, "[FAIL] VolumetricCollision: consolidated sea ice did not disable volumetric WALK\n");
+    if (!shouldUseVolumetricTerrainCollision(probeExplorer, &seaIceRelief, testEarthRadiusMeters, seaIceFeet)) {
+        std::fprintf(stderr, "[FAIL] VolumetricCollision: consolidated sea ice dropped volumetric WALK eligibility\n");
         return false;
     }
-    static_cast<void>(collision.move(probeExplorer, &seaIceRelief, testEarthRadiusMeters, seaIceFeet, {0.0, 0.0, 0.0},
-                                     0.0, 0.0, false, 9.81, 0.10));
-    if (collision.hasActiveVolumetricTerrainCollision()) {
-        std::fprintf(stderr, "[FAIL] VolumetricCollision: consolidated sea ice retained active volumetric body\n");
+    const auto seaIceMove = collision.move(probeExplorer, &seaIceRelief, testEarthRadiusMeters, seaIceFeet,
+                                           {0.0, 0.0, 0.0}, 0.0, 0.0, false, 9.81, 0.10);
+    if (!collision.hasActiveVolumetricTerrainCollision() || !seaIceMove.onGround) {
+        std::fprintf(stderr, "[FAIL] VolumetricCollision: consolidated sea ice failed unified volumetric support\n");
         return false;
     }
 

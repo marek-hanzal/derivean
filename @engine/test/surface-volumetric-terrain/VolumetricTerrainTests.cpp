@@ -142,6 +142,8 @@ using volumetricCoreChecks::buildOverhangTestStratifiedTile;
     baseColumn.regionalTalusDepthMeters = 0.0f;
     baseColumn.usedRegionalLandscapeSolver = false;
 
+    const detail::PreparedVolumetricColumn fallbackPrepared = detail::prepareVolumetricColumn(baseColumn);
+    baseColumn.isArchetypeFallbackGrey = false;
     VolumetricTerrainColumnContext regionalColumn = baseColumn;
     regionalColumn.regionalCanyonWallExposure = 0.90f;
     regionalColumn.regionalExposedBedrockBoost = 0.85f;
@@ -171,7 +173,8 @@ using volumetricCoreChecks::buildOverhangTestStratifiedTile;
     const double alluvialBedErrorMeters = std::abs(evaluateVolumetricTerrainSignedDistanceMeters(
         alluvialPlainColumn, {6.0, alluvialPlainColumn.solidBedElevationMeters, 2.0}));
 
-    const bool passed = regionalPrepared.fractureActivity > basePrepared.fractureActivity + 0.35 &&
+    const bool passed = fallbackPrepared.sculptingWeight == 0.0 && fallbackPrepared.fractureActivity == 0.0 &&
+                        regionalPrepared.fractureActivity > basePrepared.fractureActivity + 0.35 &&
                         regionalPrepared.talusWeight > basePrepared.talusWeight + 0.25 &&
                         alluvialPrepared.fractureActivity == 0.0 && alluvialBedErrorMeters < 1.0e-6;
     std::printf(

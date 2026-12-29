@@ -3,12 +3,13 @@
 #include "horizon-envelope-pyramid/fn/BuildCurvedHorizonRingMesh.hpp"
 #include "horizon-envelope-pyramid/fn/BuildHorizonEnvelopePyramid.hpp"
 #include "horizon-envelope-pyramid/fn/QueryHorizonEnvelopePyramid.hpp"
-#include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
-#include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
+#include "planet-surface/fn/PackSurfaceAlbedo.hpp"
+#include "planet-surface/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-volumetric-terrain/fn/PackVolumetricTerrainGpuVertices.hpp"
 #include "three-band-terrain/constant/ThreeBandTerrainRenderConstants.hpp"
+#include "three-band-terrain/fn/EvaluateThreeBandArchetypeNode.hpp"
 #include "three-band-terrain/fn/InternalBandCSkirtsAndShadows.hpp"
 
 #include <algorithm>
@@ -79,19 +80,33 @@ BuiltBandCHorizonRingPayload buildBandCHorizonRingGeometry(const engine::surface
                                                            double planetRadiusMeters,
                                                            glm::dvec2 centerOriginChartMeters,
                                                            glm::dvec3 solarDirectionChartUnit,
-                                                           core::WorkQueue* workQueue) {
+                                                           core::WorkQueue* workQueue, double innerHalfExtentMeters,
+                                                           double outerHalfExtentMeters) {
     using namespace engine::horizonEnvelopePyramid;
     using namespace engine::surfaceExplorer;
 
-    BuiltBandCHorizonRingPayload payload{.centerOriginChartMeters = centerOriginChartMeters};
+    const double resolvedInnerHalfExtentMeters =
+        innerHalfExtentMeters > 0.0 ? innerHalfExtentMeters : bandCAlignedInnerHalfExtentMeters;
+    const double resolvedOuterHalfExtentMeters =
+        outerHalfExtentMeters > resolvedInnerHalfExtentMeters
+            ? outerHalfExtentMeters
+            : engine::threeBandTerrain::computeAdaptiveBandCOuterHalfExtentMeters(planetRadiusMeters,
+                                                                                  explorer.altitudeMeters);
+
+    BuiltBandCHorizonRingPayload payload{
+        .centerOriginChartMeters = centerOriginChartMeters,
+        .innerHalfExtentMeters = resolvedInnerHalfExtentMeters,
+        .outerHalfExtentMeters = resolvedOuterHalfExtentMeters,
+    };
     if (!relief.planetaryCells || !relief.planetaryCells->grid || !(planetRadiusMeters > 0.0)) {
         return payload;
     }
 
+    const PlanetarySurfaceRelief& planetary = *relief.planetaryCells;
     constexpr std::uint32_t gridSide = bandCPyramidBaseGridSize;
-    const double cellSpacingMeters = (2.0 * bandCOuterHalfExtentMeters) / static_cast<double>(gridSide);
-    const double originEastMeters = centerOriginChartMeters.x - bandCOuterHalfExtentMeters;
-    const double originSouthMeters = centerOriginChartMeters.y - bandCOuterHalfExtentMeters;
+    const double cellSpacingMeters = (2.0 * resolvedOuterHalfExtentMeters) / static_cast<double>(gridSide);
+    const double originEastMeters = centerOriginChartMeters.x - resolvedOuterHalfExtentMeters;
+    const double originSouthMeters = centerOriginChartMeters.y - resolvedOuterHalfExtentMeters;
     const std::size_t totalCells = static_cast<std::size_t>(gridSide) * static_cast<std::size_t>(gridSide);
     std::vector<double> baseElevationsMeters(totalCells, 0.0);
     std::vector<detail::HorizonOpticalCellRecord> opticalCells(totalCells);
@@ -107,26 +122,17 @@ BuiltBandCHorizonRingPayload buildBandCHorizonRingGeometry(const engine::surface
             const SurfaceMaterialSample sample =
                 sampleSurfaceReliefWithHint(relief, directionUnit, triangleHint, &elevationMeters, nullptr, nullptr,
                                             false, nullptr, bandCSamplingFilterWidthMeters);
-            const auto& ocean = sample.oceanSurfaceDecomposition;
-            const bool hasSeaIce = ocean.seaIceConcentrationFraction > 0.05f || ocean.seaIceThicknessMeters > 0.01f;
-            const bool submergedSurface = ocean.hasWater && !hasSeaIce &&
-                                          std::isfinite(ocean.waterSurfaceReferenceElevationMeters) &&
-                                          ocean.waterSurfaceReferenceElevationMeters > elevationMeters;
+            const detail::EvaluatedThreeBandArchetypeNode evaluatedNode = detail::evaluateBandCArchetypeNode(
+                sample, directionUnit, planetRadiusMeters, planetary.planetSeed, elevationMeters);
             const std::size_t slot = rowIndex * static_cast<std::size_t>(gridSide) + eastIndex;
-            baseElevationsMeters[slot] =
-                submergedSurface ? ocean.waterSurfaceReferenceElevationMeters : elevationMeters;
-            detail::HorizonOpticalCellRecord opticalRecord{
-                .linearAlbedo = submergedSurface ? glm::vec3{0.015f, 0.042f, 0.085f} : sample.matteAlbedoRgb,
-                .opticalProperties = sample.opticalProperties,
-                .surfaceTemperatureKelvin = sample.surfaceTemperatureKelvin,
-                .snowIceCoverFraction = sample.opticalProperties.snowIceCover,
-                .authoritativeMoltenPlate = sample.hasNearbyMoltenFluid && sample.liquidMassFraction > 0.05f,
+            baseElevationsMeters[slot] = evaluatedNode.elevationMeters;
+            opticalCells[slot] = detail::HorizonOpticalCellRecord{
+                .linearAlbedo = evaluatedNode.linearAlbedoRgb,
+                .opticalProperties = evaluatedNode.opticalProperties,
+                .surfaceTemperatureKelvin = evaluatedNode.surfaceTemperatureKelvin,
+                .snowIceCoverFraction = evaluatedNode.snowIceCoverFraction,
+                .authoritativeMoltenPlate = evaluatedNode.authoritativeMoltenPlate,
             };
-            if (submergedSurface) {
-                opticalRecord.opticalProperties.roughness = 0.18f;
-                opticalRecord.opticalProperties.wetness = 1.0f;
-            }
-            opticalCells[slot] = opticalRecord;
         }
     };
     if (workQueue != nullptr) {
@@ -144,22 +150,22 @@ BuiltBandCHorizonRingPayload buildBandCHorizonRingGeometry(const engine::surface
         .baseGridSideCells = gridSide,
         .planetRadiusMeters = planetRadiusMeters,
         .azimuthSectorCount = defaultHorizonAzimuthSectorCount,
-        .maximumShadowConeRangeMeters = bandCOuterHalfExtentMeters,
+        .maximumShadowConeRangeMeters = resolvedOuterHalfExtentMeters,
     };
     payload.pyramid = buildHorizonEnvelopePyramid(specification, baseElevationsMeters, workQueue);
     if (payload.pyramid.levels.empty()) {
         return payload;
     }
 
-    const std::vector<double> innerBoundaryElevationsMeters =
-        detail::sampleBandCPerimeterBoundaryElevations(explorer, relief, planetRadiusMeters, centerOriginChartMeters,
-                                                       bandCInnerHalfExtentMeters, bandCInnerEdgeSubdivisions, 1'024.0);
-    const std::vector<double> outerBoundaryElevationsMeters =
-        detail::sampleBandCPerimeterBoundaryElevations(explorer, relief, planetRadiusMeters, centerOriginChartMeters,
-                                                       bandCOuterHalfExtentMeters, bandCInnerEdgeSubdivisions, 4'096.0);
+    const std::vector<double> innerBoundaryElevationsMeters = detail::sampleBandCPerimeterBoundaryElevations(
+        explorer, relief, planetRadiusMeters, centerOriginChartMeters, resolvedInnerHalfExtentMeters,
+        bandCInnerEdgeSubdivisions, 1'024.0);
+    const std::vector<double> outerBoundaryElevationsMeters = detail::sampleBandCPerimeterBoundaryElevations(
+        explorer, relief, planetRadiusMeters, centerOriginChartMeters, resolvedOuterHalfExtentMeters,
+        bandCInnerEdgeSubdivisions, 4'096.0);
 
     const CurvedHorizonRingMesh ringMesh = buildCurvedHorizonRingMesh(
-        payload.pyramid, bandCInnerHalfExtentMeters, bandCOuterHalfExtentMeters, bandCInnerEdgeSubdivisions,
+        payload.pyramid, resolvedInnerHalfExtentMeters, resolvedOuterHalfExtentMeters, bandCInnerEdgeSubdivisions,
         bandCRadialRingCount, innerBoundaryElevationsMeters, outerBoundaryElevationsMeters);
     if (ringMesh.vertexPositionsMeters.empty() || ringMesh.triangleIndices.size() < 3U) {
         return payload;
@@ -173,8 +179,9 @@ BuiltBandCHorizonRingPayload buildBandCHorizonRingGeometry(const engine::surface
 
     for (std::uint32_t ringIndex = 0U; ringIndex < totalRings; ++ringIndex) {
         const double ringFraction = static_cast<double>(ringIndex) / static_cast<double>(bandCRadialRingCount);
-        const double ringHalfExtent = bandCInnerHalfExtentMeters *
-                                      std::pow(bandCOuterHalfExtentMeters / bandCInnerHalfExtentMeters, ringFraction);
+        const double ringHalfExtent =
+            resolvedInnerHalfExtentMeters *
+            std::pow(resolvedOuterHalfExtentMeters / resolvedInnerHalfExtentMeters, ringFraction);
         for (std::uint32_t perimeterIndex = 0U; perimeterIndex < perimeterCount; ++perimeterIndex) {
             const std::size_t vertexIndex =
                 static_cast<std::size_t>(ringIndex) * static_cast<std::size_t>(perimeterCount) + perimeterIndex;

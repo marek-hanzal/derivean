@@ -1,10 +1,9 @@
 #include "planet-surface/fn/ResolveStreamChunkCullingBounds.hpp"
 
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
-#include "surface-chunk-cache/fn/BlendHeightfieldChunkTransition.hpp"
-#include "surface-chunk-cache/fn/EvictLeastRecentlyUsed.hpp"
-#include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
-#include "surface-chunk-cache/fn/RunParallelChunkRange.hpp"
+#include "planet-surface/fn/EvictLeastRecentlyUsed.hpp"
+#include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
+#include "planet-surface/fn/RunParallelChunkRange.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -21,6 +20,7 @@ namespace {
 
 constexpr std::size_t maximumCullingCacheEntries = 16'384U;
 constexpr std::size_t cullingBoundsParallelBatchSize = 8U;
+constexpr double elevationUnionTransitionDurationSeconds = 0.25;
 
 void computeChunkBoundingSphereForElevations(const engine::surfaceExplorer::SurfaceChunk& chunk,
                                              double planetRadiusMeters, double minimumElevationMeters,
@@ -146,7 +146,7 @@ void resolveStreamChunkCullingBounds(std::span<const engine::surfaceExplorer::Su
                     bounds.minimumElevationMeters = unionMinimum;
                     bounds.maximumElevationMeters = unionMaximum;
                     bounds.unionExpiryDisplayTimeSeconds =
-                        displayTimeSeconds + heightfieldTemporalTransitionDurationSeconds;
+                        displayTimeSeconds + elevationUnionTransitionDurationSeconds;
                     bounds.hasActiveElevationUnion = true;
                     computeChunkBoundingSphereForElevations(chunk, planetRadiusMeters, bounds.minimumElevationMeters,
                                                             bounds.maximumElevationMeters, bounds.boundingCenterMeters,

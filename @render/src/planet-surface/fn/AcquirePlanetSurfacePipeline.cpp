@@ -11,40 +11,26 @@ namespace derivean::render::world {
 SDL_GPUGraphicsPipeline* acquirePlanetSurfacePipeline(const device::GraphicsDevice& graphicsDevice,
                                                       PlanetSurfacePipelineKind pipelineKind,
                                                       SDL_GPUTextureFormat requestedColorFormat) {
-    const bool isSkyPipeline = pipelineKind != PlanetSurfacePipelineKind::Surface;
     const bool isVacuumSkyPipeline = pipelineKind == PlanetSurfacePipelineKind::VacuumSky;
     const device::ShaderLoadSpecification vertexShaderSpecification{
-        .resourcePath =
-            isSkyPipeline ? "shader/planet-surface/PlanetSurfaceSky.vert" : "shader/planet-surface/PlanetSurface.vert",
+        .resourcePath = "shader/planet-surface/PlanetSurfaceSky.vert",
         .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-        .storageBufferCount = isSkyPipeline ? 0U : 1U,
+        .storageBufferCount = 0U,
         .uniformBufferCount = 1U,
     };
-    const char* fragmentResourcePath = "shader/planet-surface/PlanetSurface.frag";
-    const char* pipelineLabel = "planet-surface";
-    std::uint32_t fragmentSamplerCount = 14U;
-    std::uint32_t fragmentUniformBufferCount = 4U;
-    if (isVacuumSkyPipeline) {
-        fragmentResourcePath = "shader/planet-surface/PlanetSurfaceVacuumSky.frag";
-        pipelineLabel = "planet-surface-vacuum-sky";
-        fragmentSamplerCount = 3U;
-        fragmentUniformBufferCount = 1U;
-    } else if (isSkyPipeline) {
-        fragmentResourcePath = "shader/planet-surface/PlanetSurfaceSky.frag";
-        pipelineLabel = "planet-surface-sky";
-        fragmentSamplerCount = 5U;
-        fragmentUniformBufferCount = 1U;
-    }
+    const char* const fragmentResourcePath = isVacuumSkyPipeline ? "shader/planet-surface/PlanetSurfaceVacuumSky.frag"
+                                                                 : "shader/planet-surface/PlanetSurfaceSky.frag";
+    const char* const pipelineLabel = isVacuumSkyPipeline ? "planet-surface-vacuum-sky" : "planet-surface-sky";
+    const std::uint32_t fragmentSamplerCount = isVacuumSkyPipeline ? 3U : 5U;
     const device::ShaderLoadSpecification fragmentShaderSpecification{
         .resourcePath = fragmentResourcePath,
         .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
         .samplerCount = fragmentSamplerCount,
-        .uniformBufferCount = fragmentUniformBufferCount,
+        .uniformBufferCount = 1U,
     };
-    return acquireSurfaceDepthGraphicsPipeline(
-        graphicsDevice, pipelineLabel, requestedColorFormat, vertexShaderSpecification, fragmentShaderSpecification,
-        !isSkyPipeline, isSkyPipeline ? SDL_GPU_COMPAREOP_GREATER_OR_EQUAL : SDL_GPU_COMPAREOP_GREATER,
-        isSkyPipeline ? SDL_GPU_CULLMODE_NONE : SDL_GPU_CULLMODE_BACK);
+    return acquireSurfaceDepthGraphicsPipeline(graphicsDevice, pipelineLabel, requestedColorFormat,
+                                               vertexShaderSpecification, fragmentShaderSpecification, false,
+                                               SDL_GPU_COMPAREOP_GREATER_OR_EQUAL, SDL_GPU_CULLMODE_NONE);
 }
 
 SDL_GPUGraphicsPipeline* acquirePlanetSurfaceSkyAtmospherePipeline(const device::GraphicsDevice& graphicsDevice) {

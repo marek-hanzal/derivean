@@ -12,12 +12,12 @@
 
 namespace derivean::engine::surfaceVolumetricTerrain {
 
-// Shared single source of truth determining whether a planet relief supports 3D volumetric terrain rendering and
-// collision (valid planetary process fields and non-molten authoritative crust).
+// Shared single source of truth determining whether a planet relief supports unified 3-band volumetric terrain
+// rendering and collision (any valid planetary relief — molten silicate oceans, liquid water oceans, sea ice, or dry
+// fallback surfaces).
 [[nodiscard]] inline bool isVolumetricTerrainPlanetEligible(const surfaceExplorer::SurfaceRelief* relief) noexcept {
     return relief != nullptr && relief->planetaryCells &&
-           surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief->planetaryCells) &&
-           relief->planetaryCells->processFields.valid && !relief->planetaryCells->hasAuthoritativeMoltenSurface;
+           surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief->planetaryCells);
 }
 
 // Probes 5 points (4 corners + center) across a chart-space footprint and returns true whenever consolidated polar

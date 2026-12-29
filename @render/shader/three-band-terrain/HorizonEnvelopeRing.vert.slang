@@ -34,6 +34,7 @@ HorizonRingVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
     const float packedTemperatureWord = octahedralNormalAndThermalAlbedo.z;
     const float packedAlbedoWord = octahedralNormalAndThermalAlbedo.w;
     const float surfaceTemperatureKelvin = unpackSurfaceTemperatureKelvin(packedTemperatureWord);
+    const float authoritativeMoltenPlateFlag = unpackSurfaceMagmaMoltenPlateFlag(packedTemperatureWord);
     const float3 linearAlbedo = unpackSurfaceMatteAlbedo(packedAlbedoWord);
     const float4 opticalChannels = unpackSurfaceOpticalChannels(packedTemperatureWord, packedAlbedoWord);
 
@@ -50,5 +51,6 @@ HorizonRingVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
     output.linearAlbedoAndDistantShadowVisibility = float4(linearAlbedo, distantShadowVisibility);
     output.opticalChannelsAndTemperature =
         float4(opticalChannels.x, opticalChannels.y, opticalChannels.w, surfaceTemperatureKelvin);
+    output.moltenPlateFlag = authoritativeMoltenPlateFlag;
     return output;
 }

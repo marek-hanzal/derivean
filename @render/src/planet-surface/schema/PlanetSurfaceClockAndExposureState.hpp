@@ -8,9 +8,13 @@
 
 namespace derivean::render::world {
 
-// Per-renderer frame timing, landing generation, and physical exposure adaptation clock state.
+// Per-renderer frame timing, landing generation commitment, and physical exposure adaptation clock state.
 struct PlanetSurfaceClockAndExposureState {
     std::uint64_t currentLandingGeneration = 0U;
+    std::uint64_t pendingLandingGeneration = 0U;
+    std::uint64_t committedLandingGeneration = 0U;
+    bool hasPendingLandingGeneration = false;
+    bool hasCommittedLandingGeneration = false;
     std::size_t lastUploadedGeometryBytes = 0U;
     double lastGpuUploadMilliseconds = 0.0;
     double lastGpuEncodeMilliseconds = 0.0;

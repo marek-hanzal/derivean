@@ -319,8 +319,8 @@ namespace derivean::engine::test::volumetricShallowWaterParity {
                                             probeMaximum, 0.25, &coastalDrawdownRelief) &&
         !footprintTouchesConsolidatedSeaIce(explorer, *deepSeaIcePlanet, testEarthRadiusMeters, probeMinimum,
                                             probeMaximum, 0.25, &punchedSeaIceRelief) &&
-        !shouldUseVolumetricTerrainCollision(walkExplorer, &coastalBaseRelief, testEarthRadiusMeters,
-                                             {floeChartMeters.x, 0.25, floeChartMeters.y}) &&
+        shouldUseVolumetricTerrainCollision(walkExplorer, &coastalBaseRelief, testEarthRadiusMeters,
+                                            {floeChartMeters.x, 0.25, floeChartMeters.y}) &&
         shouldUseVolumetricTerrainCollision(walkExplorer, &coastalDrawdownRelief, testEarthRadiusMeters,
                                             {floeChartMeters.x, -1.5, floeChartMeters.y});
 

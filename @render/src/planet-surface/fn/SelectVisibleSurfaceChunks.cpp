@@ -3,7 +3,7 @@
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
-#include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
+#include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"

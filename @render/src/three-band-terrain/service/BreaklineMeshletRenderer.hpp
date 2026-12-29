@@ -4,8 +4,9 @@
 #include "cascade-shadows/schema/CascadeShadowShaderUniforms.hpp"
 #include "cascade-shadows/schema/SurfaceDepthPassMode.hpp"
 #include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
+#include "planet-surface/schema/MagmaCrustShaderUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
-#include "surface-chunk-cache/schema/SurfaceChunkCacheKey.hpp"
+#include "planet-surface/schema/SurfaceChunkCacheKey.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "three-band-terrain/fn/BreaklineMeshletGpuDispatch.hpp"
@@ -51,11 +52,9 @@ class BreaklineMeshletRenderer {
     void release() noexcept;
 
     [[nodiscard]] bool prepareAndUploadFrame(SDL_GPUCommandBuffer* commandBuffer,
-                                             std::span<const glm::vec4> candidateStaticChunks,
-                                             std::span<const SurfaceChunkCacheKey> staticFallbackAncestors,
+                                             std::span<const glm::vec4> candidateBandBChunks,
                                              const CoveredThreeBandStaticChunkSet& excludedLowerBandKeys,
                                              const CoveredThreeBandStaticChunkSet& excludedUpperBandKeys,
-                                             glm::dvec2 horizonRingCenterMeters, bool horizonRingActive,
                                              const engine::surfaceExplorer::SurfaceExplorer& explorer,
                                              const engine::surfaceExplorer::SurfaceRelief* relief,
                                              double planetRadiusMeters, core::WorkQueue* workQueue,
@@ -69,6 +68,7 @@ class BreaklineMeshletRenderer {
     void drawOpaque(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                     const PlanetSurfaceUniforms& surfaceUniforms,
                     const AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
+                    const MagmaCrustShaderUniforms& magmaCrustUniforms,
                     const CascadeShadowShaderUniforms& cascadeShadowUniforms,
                     const SurfaceLightingClipmap* surfaceClipmap,
                     const VolumetricCloudNoiseTextures* volumetricCloudNoise,

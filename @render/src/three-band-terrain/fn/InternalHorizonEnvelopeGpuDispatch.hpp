@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
+#include "planet-surface/schema/MagmaCrustShaderUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
@@ -89,26 +90,31 @@ inline void releaseHorizonEnvelopeGpuBuffers(SDL_GPUDevice* device, SDL_GPUBuffe
 
 template <typename AsyncJobType>
 [[nodiscard]] inline std::unique_ptr<AsyncJobType> launchAsyncHorizonEnvelopeBuildJob(
-    const ThreeBandFrameIdentity& targetIdentity, glm::dvec2 targetCenterMeters, glm::dvec3 normalizedSolar,
+    const ThreeBandFrameIdentity& targetIdentity, glm::dvec2 targetCenterMeters, double targetInnerHalfExtentMeters,
+    double targetOuterHalfExtentMeters, glm::dvec3 normalizedSolar,
     const ThreeBandIncandescentOverlayFlags& incandescentFlags,
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief& relief,
     double planetRadiusMeters) {
     auto job = std::make_unique<AsyncJobType>();
     job->identity = targetIdentity;
     job->centerOriginChartMeters = targetCenterMeters;
+    job->innerHalfExtentMeters = targetInnerHalfExtentMeters;
+    job->outerHalfExtentMeters = targetOuterHalfExtentMeters;
     job->solarDirectionChartUnit = normalizedSolar;
     job->bakedWithIncandescentLiveBolide = incandescentFlags.hasIncandescentLiveBolide;
     job->bakedWithIncandescentLiveSeismic = incandescentFlags.hasIncandescentLiveSeismic;
     const auto reliefSnapshot = snapshotImmutableSurfaceReliefForAsyncBuild(relief);
     const auto explorerSnapshot = explorer;
     AsyncJobType* rawJob = job.get();
-    job->workerThread = std::jthread([rawJob, explorerSnapshot, reliefSnapshot, planetRadiusMeters, targetCenterMeters,
-                                      normalizedSolar]() {
-        core::WorkQueue backgroundQueue(2U);
-        rawJob->payload = buildBandCHorizonRingGeometry(explorerSnapshot, reliefSnapshot, planetRadiusMeters,
-                                                        targetCenterMeters, normalizedSolar, &backgroundQueue);
-        rawJob->completed.store(true, std::memory_order_release);
-    });
+    job->workerThread =
+        std::jthread([rawJob, explorerSnapshot, reliefSnapshot, planetRadiusMeters, targetCenterMeters,
+                      targetInnerHalfExtentMeters, targetOuterHalfExtentMeters, normalizedSolar]() {
+            core::WorkQueue backgroundQueue(2U);
+            rawJob->payload = buildBandCHorizonRingGeometry(explorerSnapshot, reliefSnapshot, planetRadiusMeters,
+                                                            targetCenterMeters, normalizedSolar, &backgroundQueue,
+                                                            targetInnerHalfExtentMeters, targetOuterHalfExtentMeters);
+            rawJob->completed.store(true, std::memory_order_release);
+        });
     return job;
 }
 
@@ -160,6 +166,7 @@ inline void issueHorizonEnvelopeOpaqueDraw(SDL_GPURenderPass* renderPass, SDL_GP
                                            SDL_GPUBuffer* indexBuffer, std::uint32_t indexCount,
                                            const PlanetSurfaceUniforms& surfaceUniforms,
                                            const AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
+                                           const MagmaCrustShaderUniforms& magmaCrustUniforms,
                                            const SurfaceLightingClipmap* surfaceClipmap,
                                            const VolumetricCloudNoiseTextures* volumetricCloudNoise,
                                            const AtmosphereLookupTextures* atmosphereLookupTextures) noexcept {
@@ -180,6 +187,7 @@ inline void issueHorizonEnvelopeOpaqueDraw(SDL_GPURenderPass* renderPass, SDL_GP
         atmosphereLookupUniforms != nullptr ? *atmosphereLookupUniforms : AtmosphereLookupSamplingUniforms{};
     SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
     SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &resolvedLookup, sizeof(resolvedLookup));
+    SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &magmaCrustUniforms, sizeof(magmaCrustUniforms));
     SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &vertexStorageBuffer, 1U);
     const SDL_GPUBufferBinding indexBinding{indexBuffer, 0U};
     SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);

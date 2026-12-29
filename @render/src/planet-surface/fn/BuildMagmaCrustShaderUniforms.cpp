@@ -1,10 +1,10 @@
 #include "planet-surface/fn/BuildMagmaCrustShaderUniforms.hpp"
 
 #include "regional-landscape/fn/MesoscaleTileBlendSet.hpp"
-#include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-relief/constant/MagmaOceanCrustConstants.hpp"
 #include "surface-relief/fn/EvaluateMagmaCrustVoronoi.hpp"
+#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
 #include <algorithm>
@@ -67,6 +67,42 @@ void splitWorldPointForLatticePeriod(const glm::dvec3& worldMeters, double perio
     return scale;
 }
 
+struct MagmaCrustUniformContext {
+    double planetRadiusMeters = 6'371'000.0;
+    double solidusTemperatureKelvin = 0.0;
+    double liquidusTemperatureKelvin = 0.0;
+    double elapsedSeconds = 0.0;
+    std::uint64_t worldCrustSeed = 0U;
+    bool enabled = false;
+};
+
+[[nodiscard]] MagmaCrustUniformContext makeMagmaCrustUniformContext(
+    const engine::surfaceExplorer::SurfaceRelief& relief,
+    const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary, double radiusMeters) noexcept {
+    MagmaCrustUniformContext context{};
+    if (planetary == nullptr) {
+        return context;
+    }
+    context.planetRadiusMeters = radiusMeters > 0.0 ? radiusMeters : planetary->referenceRadiusMeters;
+    const auto* localFlow = relief.localFlow.get();
+    if (localFlow != nullptr && localFlow->ambientSkinSolidusKelvin > 0.0 &&
+        localFlow->ambientSkinLiquidusKelvin > localFlow->ambientSkinSolidusKelvin) {
+        context.solidusTemperatureKelvin = localFlow->ambientSkinSolidusKelvin;
+        context.liquidusTemperatureKelvin = localFlow->ambientSkinLiquidusKelvin;
+    }
+    if (localFlow != nullptr && std::isfinite(localFlow->sessionElapsedSeconds) &&
+        localFlow->sessionElapsedSeconds > 0.0) {
+        context.elapsedSeconds = localFlow->sessionElapsedSeconds;
+    }
+    const std::uint64_t planetarySeed = engine::surfaceExplorer::derivePlanetaryBasaltCrustSeed(planetary->planetSeed);
+    context.worldCrustSeed =
+        (localFlow != nullptr && localFlow->worldCrustSeed != 0U) ? localFlow->worldCrustSeed : planetarySeed;
+    context.enabled = planetary->hasAuthoritativeMoltenSurface ||
+                      (localFlow != nullptr && !localFlow->useUniformAmbientShaderCooling &&
+                       localFlow->ambientSkinSolidusKelvin > 0.0);
+    return context;
+}
+
 } // namespace
 
 MagmaCrustShaderUniforms buildMagmaCrustShaderUniforms(const engine::surfaceExplorer::SurfaceExplorer& explorer,
@@ -84,11 +120,11 @@ MagmaCrustShaderUniforms buildMagmaCrustShaderUniforms(const engine::surfaceExpl
     if (localFlow != nullptr && localFlow->useUniformAmbientShaderCooling) {
         return uniforms;
     }
-    const ChunkMagmaCrustContext crustContext = makeChunkMagmaCrustContext(*relief, planetary, radiusMeters);
+    const MagmaCrustUniformContext crustContext = makeMagmaCrustUniformContext(*relief, planetary, radiusMeters);
     const bool hasMoltenFlow = localFlow != nullptr && localFlow->fluidKind == SurfaceFlowFluidKind::Magma &&
                                localFlow->ambientSkinSolidusKelvin >= minimumSilicateMagmaSolidusKelvin &&
                                localFlow->ambientSkinLiquidusKelvin > localFlow->ambientSkinSolidusKelvin;
-    const bool hasMoltenPlanet = planetaryHasAnyMoltenSurface(planetary, crustContext.solidusTemperatureKelvin);
+    const bool hasMoltenPlanet = planetary != nullptr && planetary->hasAuthoritativeMoltenSurface;
     if (!crustContext.enabled || !(hasMoltenPlanet || hasMoltenFlow)) {
         return uniforms;
     }

@@ -21,6 +21,7 @@ struct BreaklineMeshletVertexOutput {
     float3 tangentEastUnit : TEXCOORD7;
     float3 tangentSouthUnit : TEXCOORD8;
     nointerpolation uint shellBlockIndex : TEXCOORD9;
+    float moltenPlateFlag : TEXCOORD10;
 };
 
 struct HorizonRingVertexOutput {
@@ -31,6 +32,7 @@ struct HorizonRingVertexOutput {
     float3 planetCenteredPosition : TEXCOORD3;
     float4 linearAlbedoAndDistantShadowVisibility : TEXCOORD4;
     float4 opticalChannelsAndTemperature : TEXCOORD5;
+    float moltenPlateFlag : TEXCOORD6;
 };
 
 struct GnomonicCurvedSurfaceProjection {

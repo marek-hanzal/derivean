@@ -36,6 +36,7 @@ BreaklineMeshletVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
     const float packedTemperatureWord = octahedralNormalAndThermalAlbedo.z;
     const float packedAlbedoWord = octahedralNormalAndThermalAlbedo.w;
     const float surfaceTemperatureKelvin = unpackSurfaceTemperatureKelvin(packedTemperatureWord);
+    const float authoritativeMoltenPlateFlag = unpackSurfaceMagmaMoltenPlateFlag(packedTemperatureWord);
     const float3 linearAlbedo = unpackSurfaceMatteAlbedo(packedAlbedoWord);
     const float4 opticalChannels = unpackSurfaceOpticalChannels(packedTemperatureWord, packedAlbedoWord);
 
@@ -59,5 +60,6 @@ BreaklineMeshletVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
     output.tangentEastUnit = projection.eastTangentUnit;
     output.tangentSouthUnit = projection.southTangentUnit;
     output.shellBlockIndex = batchUniforms.shellBlockIndex;
+    output.moltenPlateFlag = authoritativeMoltenPlateFlag;
     return output;
 }

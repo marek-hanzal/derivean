@@ -7,7 +7,6 @@
 namespace derivean::render::world {
 
 enum class PlanetSurfacePipelineKind : std::uint8_t {
-    Surface,
     AtmosphericSky,
     VacuumSky,
 };

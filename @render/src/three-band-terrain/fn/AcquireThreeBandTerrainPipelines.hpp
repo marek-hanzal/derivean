@@ -21,7 +21,7 @@ inline constexpr device::ShaderLoadSpecification breaklineMeshletFragmentSpecifi
     .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
     .samplerCount = 10U,
     .storageBufferCount = 1U,
-    .uniformBufferCount = 3U,
+    .uniformBufferCount = 4U,
 };
 
 inline constexpr device::ShaderLoadSpecification horizonEnvelopeRingVertexSpecification{
@@ -35,7 +35,7 @@ inline constexpr device::ShaderLoadSpecification horizonEnvelopeRingFragmentSpec
     .resourcePath = "shader/three-band-terrain/HorizonEnvelopeRing.frag",
     .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
     .samplerCount = 8U,
-    .uniformBufferCount = 2U,
+    .uniformBufferCount = 3U,
 };
 
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireBreaklineMeshletOpaquePipeline(

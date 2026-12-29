@@ -1,9 +1,7 @@
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
 
+#include "planet-surface/fn/PrepareRenderRegionImpactCraters.hpp"
 #include "regional-landscape/fn/MesoscaleTileBlendSet.hpp"
-#include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
-#include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
-#include "surface-chunk-cache/fn/PrepareRenderRegionImpactCraters.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -162,15 +160,10 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
             interiorReliefPadding = std::clamp(0.65 * edge, fineChunkFloor, 1'200.0);
         }
         const double verticalMargin = std::max(interiorReliefPadding, 0.25 * (localMaximum - localMinimum));
-        // Pass 1 translucent water chunks (<= 32 m) lower open-water seabeds down to -64 m below waterline and emit
-        // submerged sea-ice keels, while 64 m Pass 1 water chunks drop a 72 m underwater closing skirt along the
-        // 32 m <-> 64 m boundary. Cover both with 72.0 m downward padding so grazing/steep views never frustum-cull
-        // submerged seabeds or closing skirts.
+        // Cover submerged seabeds down to 72.0 m below waterline so grazing views never frustum-cull seabed chunks.
+        constexpr double seabedCullingPaddingMeters = 72.0;
         const double translucentSeabedPadding =
-            (planetary->hasAuthoritativeSurfaceWater &&
-             static_cast<float>(chunk.edgeMeters) <= 2.0f * maximumTranslucentWaterChunkMeters)
-                ? (maximumOpaqueSeabedDepthBelowWaterMeters + 8.0)
-                : 0.0;
+            (planetary->hasAuthoritativeSurfaceWater && chunk.edgeMeters <= 64) ? seabedCullingPaddingMeters : 0.0;
         const double downwardVerticalMargin = std::max(verticalMargin, translucentSeabedPadding);
         chunkMinimumElevation = std::max(globalMinimumElevation, localMinimum - downwardVerticalMargin);
         chunkMaximumElevation = std::min(globalMaximumElevation, localMaximum + verticalMargin);

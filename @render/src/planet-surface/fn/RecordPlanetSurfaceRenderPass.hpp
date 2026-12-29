@@ -7,14 +7,13 @@
 
 namespace derivean::render::world {
 
-// Uploads volumetric terrain bricks, dirty static/dynamic surface geometry, dynamic voxels, and volumetric plumes
-// within the progressive per-frame GPU upload time budget when progressive streaming is enabled.
+// Partitions visible leaves via the single-owner ThreeBandTilePartitioner and uploads Band A/B/C terrain,
+// dynamic voxels, and volumetric plumes within the progressive per-frame GPU upload time budget.
 [[nodiscard]] bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs,
-                                                     bool& staticUploadRequiredOut, bool& dynamicUploadRequiredOut,
                                                      std::size_t& uploadedGeometryBytesOut,
                                                      double* uploadedGpuMillisecondsOut = nullptr);
 
-// Records the opaque surface + dynamic voxel + sky render pass, volumetric plume pass, and HDR bloom resolve.
+// Records the opaque three-band terrain + dynamic voxel + sky render pass, volumetric plume pass, and HDR bloom.
 [[nodiscard]] bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noexcept;
 
 } // namespace derivean::render::world

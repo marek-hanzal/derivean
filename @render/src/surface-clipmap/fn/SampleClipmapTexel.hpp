@@ -2,7 +2,7 @@
 
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
-#include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
+#include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-clipmap/constant/SurfaceClipmapSettings.hpp"
 #include "surface-clipmap/fn/EncodeHalfFloat.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"

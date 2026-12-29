@@ -1,11 +1,10 @@
 #pragma once
 
+#include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
+#include "planet-surface/schema/SurfaceChunkBoundsKey.hpp"
+#include "planet-surface/schema/SurfaceChunkCacheKey.hpp"
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
-#include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
-#include "surface-chunk-cache/fn/ResolveProgressiveSurfaceChunks.hpp"
-#include "surface-chunk-cache/schema/SurfaceChunkBoundsKey.hpp"
-#include "surface-chunk-cache/schema/SurfaceChunkCacheKey.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
@@ -95,22 +94,18 @@ struct PlannedBandBMeshletChunk {
     double distanceMeters = 0.0;
 };
 
-inline void planVisibleBandBMeshletChunks(std::span<const glm::vec4> candidateStaticChunks,
-                                          std::span<const SurfaceChunkCacheKey> staticFallbackAncestors,
+inline void planVisibleBandBMeshletChunks(std::span<const glm::vec4> candidateBandBChunks,
                                           const CoveredThreeBandStaticChunkSet& excludedLowerBandKeys,
                                           const CoveredThreeBandStaticChunkSet& excludedUpperBandKeys,
-                                          glm::dvec2 observerChartMeters, glm::dvec2 horizonRingCenterMeters,
-                                          bool horizonRingActive,
+                                          glm::dvec2 observerChartMeters,
                                           std::vector<PlannedBandBMeshletChunk>& plannedChunksOut) {
     plannedChunksOut.clear();
-    plannedChunksOut.reserve(candidateStaticChunks.size());
-    const glm::dvec2 referenceCenter = horizonRingActive ? horizonRingCenterMeters : observerChartMeters;
+    plannedChunksOut.reserve(candidateBandBChunks.size());
 
-    for (const glm::vec4& chunkHeader : candidateStaticChunks) {
+    for (const glm::vec4& chunkHeader : candidateBandBChunks) {
         const auto edgeMeters = static_cast<std::int32_t>(std::lround(chunkHeader.z));
         if (edgeMeters < static_cast<std::int32_t>(bandBMinimumChunkEdgeMeters) ||
-            edgeMeters > static_cast<std::int32_t>(bandBMaximumChunkEdgeMeters) ||
-            surfaceChunkCoveredByFallbackAncestors(chunkHeader, staticFallbackAncestors)) {
+            edgeMeters > static_cast<std::int32_t>(bandBMaximumChunkEdgeMeters)) {
             continue;
         }
         const auto westMeters = static_cast<std::int32_t>(std::lround(chunkHeader.x));
@@ -125,17 +120,6 @@ inline void planVisibleBandBMeshletChunks(std::span<const glm::vec4> candidateSt
         const double maximumSouth = minimumSouth + static_cast<double>(edgeMeters);
         const double distanceMeters = computeHorizontalChunkDistanceMeters(observerChartMeters, minimumEast,
                                                                            maximumEast, minimumSouth, maximumSouth);
-        if (distanceMeters < bandBMinimumDistanceMeters &&
-            edgeMeters <=
-                static_cast<std::int32_t>(engine::surfaceVolumetricTerrain::volumetricMaximumBrickEdgeMeters)) {
-            continue;
-        }
-        const double maximumChebyshevMeters =
-            std::max({std::abs(minimumEast - referenceCenter.x), std::abs(maximumEast - referenceCenter.x),
-                      std::abs(minimumSouth - referenceCenter.y), std::abs(maximumSouth - referenceCenter.y)});
-        if (maximumChebyshevMeters > bandBMaximumHalfExtentMeters + 0.5) {
-            continue;
-        }
         const auto coarseEdgesMask =
             static_cast<std::uint8_t>(static_cast<unsigned>(std::lround(chunkHeader.w)) & 0x0FU);
         plannedChunksOut.push_back(PlannedBandBMeshletChunk{{boundsKey, coarseEdgesMask}, distanceMeters});
@@ -154,7 +138,8 @@ inline void planVisibleBandBMeshletChunks(std::span<const glm::vec4> candidateSt
 }
 
 inline void collectBandCCoveredStaticChunkKeys(std::span<const glm::vec4> candidateStaticChunks,
-                                               glm::dvec2 activeRingCenterMeters, bool hasDrawableRing,
+                                               glm::dvec2 activeRingCenterMeters, double activeInnerHalfExtentMeters,
+                                               double activeOuterHalfExtentMeters, bool hasDrawableRing,
                                                CoveredThreeBandStaticChunkSet& coveredKeysOut) {
     coveredKeysOut.clear();
     if (!hasDrawableRing) {
@@ -173,12 +158,13 @@ inline void collectBandCCoveredStaticChunkKeys(std::span<const glm::vec4> candid
         const double maximumSouth = minimumSouth + static_cast<double>(edgeMeters);
         const double maximumChebyshev =
             std::max({std::abs(minimumEast), std::abs(maximumEast), std::abs(minimumSouth), std::abs(maximumSouth)});
-        if (maximumChebyshev > bandCOuterHalfExtentMeters + 0.5) {
+        if (maximumChebyshev > activeOuterHalfExtentMeters + 0.5) {
             continue;
         }
-        const bool strictlyOutsideInnerSquare =
-            (maximumEast <= -bandCInnerHalfExtentMeters + 0.5) || (minimumEast >= bandCInnerHalfExtentMeters - 0.5) ||
-            (maximumSouth <= -bandCInnerHalfExtentMeters + 0.5) || (minimumSouth >= bandCInnerHalfExtentMeters - 0.5);
+        const bool strictlyOutsideInnerSquare = (maximumEast <= -activeInnerHalfExtentMeters + 0.5) ||
+                                                (minimumEast >= activeInnerHalfExtentMeters - 0.5) ||
+                                                (maximumSouth <= -activeInnerHalfExtentMeters + 0.5) ||
+                                                (minimumSouth >= activeInnerHalfExtentMeters - 0.5);
         if (strictlyOutsideInnerSquare) {
             coveredKeysOut.insert(SurfaceChunkBoundsKey{westMeters, northMeters, edgeMeters});
         }

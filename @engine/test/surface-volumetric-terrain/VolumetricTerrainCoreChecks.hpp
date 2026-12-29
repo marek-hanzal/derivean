@@ -11,6 +11,7 @@
 #include "surface-volumetric-terrain/fn/EvaluateVolumetricTerrainMatter.hpp"
 #include "surface-volumetric-terrain/fn/PlanVolumetricTerrainBricks.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
+#include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 
 #include <algorithm>
 #include <array>
@@ -103,7 +104,9 @@ using namespace derivean::engine::test::volumetricFixtures;
                     const double depthBelowSurface = column.solidBedElevationMeters - vertex.positionChartMeters.y;
                     const float luminance = 0.2126f * vertex.linearAlbedoRgb.r + 0.7152f * vertex.linearAlbedoRgb.g +
                                             0.0722f * vertex.linearAlbedoRgb.b;
-                    if (depthBelowSurface < 0.08 && vertex.primaryMatterClass == volumetricMatterSoilClayLoam &&
+                    if (std::abs(depthBelowSurface) < 0.08 &&
+                        glm::length(vertex.linearAlbedoRgb - terrainArchetypes::fallbackLinearAlbedoRgb) < 1.0e-3f &&
+                        std::abs(vertex.roughness - terrainArchetypes::fallbackSurfaceRoughness) < 1.0e-3f &&
                         glm::dot(vertex.unitNormal, expectedHillNormal) > 0.96f) {
                         ++smoothClayCount;
                         smoothClayOcclusionSum += vertex.bakedVolumetricOcclusion;
@@ -151,13 +154,18 @@ using namespace derivean::engine::test::volumetricFixtures;
                                                                          .snowIceFraction = 0.90f,
                                                                          .glacierFraction = 0.95f});
 
-    std::uint32_t flatSnowTopCount = 0U;
+    std::uint32_t flatFallbackGreyCount = 0U;
+    double maximumFlatBedResidualMeters = 0.0;
     const VolumetricTerrainColumnGrid flatGrid =
         sampleVolumetricTerrainColumnGrid(explorer, *flatSnowPlanet, testEarthRadiusMeters, 0, 0, 4U);
     for (const VolumetricTerrainBrickKey& key : planVolumetricTerrainBricksFromColumnGrid(flatGrid)) {
         for (const VolumetricTerrainVertex& vertex : buildVolumetricTerrainBrickMesh(flatGrid, key).vertices) {
-            if (vertex.primaryMatterClass == volumetricMatterSnowFirn) {
-                ++flatSnowTopCount;
+            const VolumetricTerrainColumnContext column =
+                interpolateVolumetricTerrainColumn(flatGrid, {vertex.positionChartMeters.x, vertex.positionChartMeters.z});
+            maximumFlatBedResidualMeters = std::max(
+                maximumFlatBedResidualMeters, std::abs(column.solidBedElevationMeters - vertex.positionChartMeters.y));
+            if (glm::length(vertex.linearAlbedoRgb - terrainArchetypes::fallbackLinearAlbedoRgb) < 1.0e-3f) {
+                ++flatFallbackGreyCount;
             }
         }
     }
@@ -177,23 +185,25 @@ using namespace derivean::engine::test::volumetricFixtures;
         }
     }
 
-    std::uint32_t glacierBlueIceVertices = 0U;
+    std::uint32_t glacierFallbackVertices = 0U;
     for (std::int32_t originEast : {0, 4}) {
         const VolumetricTerrainColumnGrid glacierGrid =
             sampleVolumetricTerrainColumnGrid(explorer, *glacierPlanet, testEarthRadiusMeters, originEast, 0, 4U);
         for (const VolumetricTerrainBrickKey& key : planVolumetricTerrainBricksFromColumnGrid(glacierGrid)) {
             for (const VolumetricTerrainVertex& vertex : buildVolumetricTerrainBrickMesh(glacierGrid, key).vertices) {
-                if (vertex.primaryMatterClass == volumetricMatterGlacialBlueIce) {
-                    ++glacierBlueIceVertices;
+                if (glm::length(vertex.linearAlbedoRgb - terrainArchetypes::fallbackLinearAlbedoRgb) < 1.0e-3f) {
+                    ++glacierFallbackVertices;
                 }
             }
         }
     }
 
-    const bool passed = flatSnowTopCount >= 100U && steepRockVertices >= 60U && steepSnowViolations == 0U &&
-                        glacierBlueIceVertices >= 100U;
-    std::printf("[volumetric-terrain] cryosphere flatSnow=%u steepRock=%u steepSnowViolations=%u glacierBlueIce=%u\n",
-                flatSnowTopCount, steepRockVertices, steepSnowViolations, glacierBlueIceVertices);
+    const bool passed = flatFallbackGreyCount >= 100U && maximumFlatBedResidualMeters < 0.05 &&
+                        steepRockVertices >= 60U && steepSnowViolations == 0U && glacierFallbackVertices >= 100U;
+    std::printf("[volumetric-terrain] cryosphere-fallback flatGrey=%u maxBedErr=%.3e m steepRock=%u "
+                "steepSnowViolations=%u glacierGrey=%u\n",
+                flatFallbackGreyCount, maximumFlatBedResidualMeters, steepRockVertices, steepSnowViolations,
+                glacierFallbackVertices);
     return passed;
 }
 

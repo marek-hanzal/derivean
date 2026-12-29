@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
 #include <limits>
 #include <span>
@@ -92,7 +93,17 @@ inline void appendBandBPerimeterSkirts(std::vector<BreaklineMeshletGpuVertex>& v
         directedEdges.insert(packDirectedEdge(two, zero));
     }
 
-    const float skirtDropMeters = static_cast<float>(std::clamp(0.18 * tileEdgeMeters, 16.0, 240.0));
+    const float skirtDropMeters = static_cast<float>(std::clamp(0.06 * tileEdgeMeters, 0.5, 96.0));
+    double tileCenterEastMeters = 0.0;
+    double tileCenterSouthMeters = 0.0;
+    for (const BreaklineMeshletGpuVertex& vertex : verticesInOut) {
+        tileCenterEastMeters += static_cast<double>(vertex.positionChartAndSteepShellWeight.x);
+        tileCenterSouthMeters += static_cast<double>(vertex.positionChartAndSteepShellWeight.z);
+    }
+    const double inverseVertexCount = 1.0 / static_cast<double>(verticesInOut.size());
+    tileCenterEastMeters *= inverseVertexCount;
+    tileCenterSouthMeters *= inverseVertexCount;
+
     std::unordered_map<std::uint16_t, std::uint16_t> topToBottomVertex;
     const auto acquireBottomVertex = [&](std::uint16_t topIndex) -> std::uint16_t {
         if (const auto iterator = topToBottomVertex.find(topIndex); iterator != topToBottomVertex.end()) {
@@ -125,12 +136,30 @@ inline void appendBandBPerimeterSkirts(std::vector<BreaklineMeshletGpuVertex>& v
         if (firstBottom == firstVertex || secondBottom == secondVertex) {
             continue;
         }
-        indicesInOut.push_back(firstVertex);
-        indicesInOut.push_back(firstBottom);
-        indicesInOut.push_back(secondVertex);
-        indicesInOut.push_back(secondVertex);
-        indicesInOut.push_back(firstBottom);
-        indicesInOut.push_back(secondBottom);
+        const glm::vec4 firstPosition = verticesInOut[firstVertex].positionChartAndSteepShellWeight;
+        const glm::vec4 secondPosition = verticesInOut[secondVertex].positionChartAndSteepShellWeight;
+        const glm::dvec3 vertexZero{firstPosition.x, firstPosition.y, firstPosition.z};
+        const glm::dvec3 vertexOne{firstPosition.x, firstPosition.y - static_cast<double>(skirtDropMeters),
+                                   firstPosition.z};
+        const glm::dvec3 vertexTwo{secondPosition.x, secondPosition.y, secondPosition.z};
+        const glm::dvec3 candidateNormal = glm::cross(vertexOne - vertexZero, vertexTwo - vertexZero);
+        const glm::dvec3 desiredOutward{0.5 * (firstPosition.x + secondPosition.x) - tileCenterEastMeters, 0.0,
+                                        0.5 * (firstPosition.z + secondPosition.z) - tileCenterSouthMeters};
+        if (glm::dot(candidateNormal, desiredOutward) >= 0.0) {
+            indicesInOut.push_back(firstVertex);
+            indicesInOut.push_back(firstBottom);
+            indicesInOut.push_back(secondVertex);
+            indicesInOut.push_back(secondVertex);
+            indicesInOut.push_back(firstBottom);
+            indicesInOut.push_back(secondBottom);
+        } else {
+            indicesInOut.push_back(firstVertex);
+            indicesInOut.push_back(secondVertex);
+            indicesInOut.push_back(firstBottom);
+            indicesInOut.push_back(secondVertex);
+            indicesInOut.push_back(secondBottom);
+            indicesInOut.push_back(firstBottom);
+        }
     }
     rawIndexCountInOut = static_cast<std::uint32_t>(indicesInOut.size());
     if ((indicesInOut.size() & 1U) != 0U) {

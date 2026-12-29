@@ -38,6 +38,7 @@ struct PreparedVolumetricColumn {
     double activeUndercutExtentMeters = 0.5;
     double activeOverhangExtentMeters = 0.5;
     double sculptingWeight = 1.0;
+    bool isArchetypeFallbackGrey = false;
     StratifiedTilePointerArray stratifiedContinuumTiles{};
     std::uint8_t stratifiedContinuumTileCount = 0U;
     std::uint64_t planetSeed = volumetricDefaultPlanetSeed;
@@ -64,8 +65,17 @@ struct PreparedVolumetricColumn {
                                                           column.waterDepthMeters))
             : 1.0;
     const double liveEditSculptSuppression = column.overriddenByLiveSurfaceEdit ? 0.0 : 1.0;
+    prepared.isArchetypeFallbackGrey = column.isArchetypeFallbackGrey;
+    // Raw grey Fallback and Era-1 ocean archetypes emit pure VolumeChannel SDF without procedural rock/talus/snow.
+    const double archetypeSculptingSuppression =
+        (column.isArchetypeFallbackGrey ||
+         column.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::MoltenSilicateOcean ||
+         column.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::LiquidWaterOcean)
+            ? 0.0
+            : 1.0;
     prepared.sculptingWeight = std::clamp(column.sculptingLevelOfDetailWeight * column.moltenSuppressionWeight *
-                                              abyssalSculptSuppression * liveEditSculptSuppression,
+                                              abyssalSculptSuppression * liveEditSculptSuppression *
+                                              archetypeSculptingSuppression,
                                           0.0, 1.0);
     const double horizontalSlope = std::hypot(column.macroGradientEast, column.macroGradientSouth);
     prepared.cosineSlope = 1.0 / std::sqrt(1.0 + horizontalSlope * horizontalSlope);

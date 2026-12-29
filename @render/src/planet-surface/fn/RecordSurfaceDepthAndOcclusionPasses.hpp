@@ -4,7 +4,6 @@
 #include "cascade-shadows/fn/BuildCascadeShadowPlan.hpp"
 #include "cascade-shadows/schema/CascadeShadowShaderUniforms.hpp"
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
-#include "planet-surface/fn/SurfaceGeometryBufferOperations.hpp"
 #include "planet-surface/schema/PlanetSurfacePassInputs.hpp"
 #include "planet-surface/schema/PlanetSurfacePreparedFrame.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
@@ -19,25 +18,11 @@
 
 namespace derivean::render::world {
 
-// Single opaque depth draw hook shared by 3-cascade shadows and the reversed-Z camera depth prepass.
-// Slice 3 VolumetricTerrainRenderer plugs directly here (2 lines) to cast shadows and populate GTAO depth.
+// Single opaque depth draw hook shared by 3-cascade shadows and the reversed-Z camera depth prepass across all 3 bands.
 inline void recordOpaqueSurfaceDepthGeometry(SDL_GPURenderPass* depthRenderPass, SDL_GPUCommandBuffer* commandBuffer,
                                              const PlanetSurfacePassInputs& inputs,
                                              const PlanetSurfaceUniforms& passUniforms,
-                                             SurfaceDepthPassMode depthPassMode, bool hasSurfaceGeometry) noexcept {
-    if (hasSurfaceGeometry && inputs.cascadeShadowRenderer != nullptr) {
-        if (SDL_GPUGraphicsPipeline* surfaceDepthPipeline =
-                inputs.cascadeShadowRenderer->surfaceDepthPipeline(depthPassMode);
-            surfaceDepthPipeline != nullptr) {
-            SDL_BindGPUGraphicsPipeline(depthRenderPass, surfaceDepthPipeline);
-            const SDL_GPUBufferBinding indexBinding{inputs.indexBuffer, 0U};
-            SDL_BindGPUIndexBuffer(depthRenderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-            drawSurfaceGeometryGpuBuffer(depthRenderPass, commandBuffer, passUniforms, *inputs.staticGeometryBuffer,
-                                         false);
-            drawSurfaceGeometryGpuBuffer(depthRenderPass, commandBuffer, passUniforms, *inputs.dynamicGeometryBuffer,
-                                         false);
-        }
-    }
+                                             SurfaceDepthPassMode depthPassMode) noexcept {
     if (inputs.volumetricTerrainRenderer != nullptr) {
         const bool hasVolumetricForPass = (depthPassMode == SurfaceDepthPassMode::ShadowCascade)
                                               ? inputs.volumetricTerrainRenderer->hasShadowCastingBricks()
@@ -62,8 +47,8 @@ inline void recordOpaqueSurfaceDepthGeometry(SDL_GPURenderPass* depthRenderPass,
 // Encodes 3-cascade directional shadow maps, reversed-Z camera depth prepass, and half-res compute GTAO before Pass 1.
 [[nodiscard]] inline bool recordSurfaceShadowPrepassAndOcclusion(
     const PlanetSurfacePassInputs& inputs, const PlanetSurfaceUniforms& surfaceUniforms,
-    std::uint32_t resolvedDepthWidthPixels, std::uint32_t resolvedDepthHeightPixels, bool hasSurfaceGeometry,
-    bool hasVolumetricTerrain, bool hasDynamicVoxels, CascadeShadowShaderUniforms& cascadeShadowUniformsOut) noexcept {
+    std::uint32_t resolvedDepthWidthPixels, std::uint32_t resolvedDepthHeightPixels, bool hasVolumetricTerrain,
+    bool hasDynamicVoxels, CascadeShadowShaderUniforms& cascadeShadowUniformsOut) noexcept {
     bool depthPrepassExecuted = false;
     const PlanetSurfaceDrawOptions& options = *inputs.drawOptions;
     const PlanetSurfacePreparedFrame& preparedFrame = *inputs.preparedFrame;
@@ -73,8 +58,8 @@ inline void recordOpaqueSurfaceDepthGeometry(SDL_GPURenderPass* depthRenderPass,
         inputs.breaklineMeshletRenderer != nullptr && inputs.breaklineMeshletRenderer->hasDrawableMeshlets();
     const bool hasHorizonEnvelope =
         inputs.horizonEnvelopeRenderer != nullptr && inputs.horizonEnvelopeRenderer->hasDrawableRing();
-    const bool hasOpaqueDepthGeometry = hasSurfaceGeometry || hasVolumetricTerrain || hasVolumetricShadowCasters ||
-                                        hasBreaklineMeshlets || hasHorizonEnvelope || hasDynamicVoxels;
+    const bool hasOpaqueDepthGeometry = hasVolumetricTerrain || hasVolumetricShadowCasters || hasBreaklineMeshlets ||
+                                        hasHorizonEnvelope || hasDynamicVoxels;
     const bool hasResolvedDepthExtent = resolvedDepthWidthPixels > 0U && resolvedDepthHeightPixels > 0U;
     const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
 
@@ -89,7 +74,7 @@ inline void recordOpaqueSurfaceDepthGeometry(SDL_GPURenderPass* depthRenderPass,
     const auto recordDepthGeometry = [&](SDL_GPURenderPass* depthPass, SDL_GPUCommandBuffer* commands,
                                          const PlanetSurfaceUniforms& passUniforms,
                                          SurfaceDepthPassMode depthPassMode) noexcept {
-        recordOpaqueSurfaceDepthGeometry(depthPass, commands, inputs, passUniforms, depthPassMode, hasSurfaceGeometry);
+        recordOpaqueSurfaceDepthGeometry(depthPass, commands, inputs, passUniforms, depthPassMode);
     };
 
     if (inputs.cascadeShadowRenderer != nullptr &&

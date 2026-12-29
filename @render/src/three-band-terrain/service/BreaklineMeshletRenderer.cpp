@@ -100,11 +100,9 @@ void BreaklineMeshletRenderer::synchronizeFrameIdentity(const engine::surfaceExp
 }
 
 bool BreaklineMeshletRenderer::prepareAndUploadFrame(SDL_GPUCommandBuffer* commandBuffer,
-                                                     std::span<const glm::vec4> candidateStaticChunks,
-                                                     std::span<const SurfaceChunkCacheKey> staticFallbackAncestors,
+                                                     std::span<const glm::vec4> candidateBandBChunks,
                                                      const CoveredThreeBandStaticChunkSet& excludedLowerBandKeys,
                                                      const CoveredThreeBandStaticChunkSet& excludedUpperBandKeys,
-                                                     glm::dvec2 horizonRingCenterMeters, bool horizonRingActive,
                                                      const engine::surfaceExplorer::SurfaceExplorer& explorer,
                                                      const engine::surfaceExplorer::SurfaceRelief* relief,
                                                      double planetRadiusMeters, core::WorkQueue* workQueue,
@@ -116,7 +114,7 @@ bool BreaklineMeshletRenderer::prepareAndUploadFrame(SDL_GPUCommandBuffer* comma
     remainingUnbuiltTileCount_ = pendingTriangleCount_ = pendingShellBlockCount_ = lastUploadedGeometryBytes_ = 0U;
     hasPendingUpload_ = pendingBufferMutation_ = activeFrameDrawsCommitted_ = deferredGpuUploadPending_ = false;
     if (device_ == nullptr || commandBuffer == nullptr || !isVolumetricTerrainEligible(relief) ||
-        candidateStaticChunks.empty()) {
+        candidateBandBChunks.empty()) {
         coveredStaticChunkKeys_.clear();
         coveredKeysMatchLastUpload_ = false;
         return true;
@@ -124,9 +122,8 @@ bool BreaklineMeshletRenderer::prepareAndUploadFrame(SDL_GPUCommandBuffer* comma
 
     ++frameCounter_;
     synchronizeFrameIdentity(explorer, *relief, planetRadiusMeters, landingGeneration);
-    planVisibleBandBMeshletChunks(candidateStaticChunks, staticFallbackAncestors, excludedLowerBandKeys,
-                                  excludedUpperBandKeys, explorer.chartMeters, horizonRingCenterMeters,
-                                  horizonRingActive, plannedChunks_);
+    planVisibleBandBMeshletChunks(candidateBandBChunks, excludedLowerBandKeys, excludedUpperBandKeys,
+                                  explorer.chartMeters, plannedChunks_);
 
     detail::collectActiveBandBTilesFromCache(plannedChunks_, tileCache_, frameCounter_, activeKeySequence_,
                                              activeTiles_, &missingKeys_);
@@ -209,15 +206,15 @@ void BreaklineMeshletRenderer::drawDepthOnly(SDL_GPURenderPass* renderPass, SDL_
 void BreaklineMeshletRenderer::drawOpaque(
     SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer, const PlanetSurfaceUniforms& surfaceUniforms,
     const AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
-    const CascadeShadowShaderUniforms& cascadeShadowUniforms, const SurfaceLightingClipmap* surfaceClipmap,
-    const VolumetricCloudNoiseTextures* volumetricCloudNoise, const AtmosphereLookupTextures* atmosphereLookupTextures,
-    const CascadeShadowRenderer* cascadeShadowRenderer, const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
-    bool useLinearHdrPipeline) const noexcept {
+    const MagmaCrustShaderUniforms& magmaCrustUniforms, const CascadeShadowShaderUniforms& cascadeShadowUniforms,
+    const SurfaceLightingClipmap* surfaceClipmap, const VolumetricCloudNoiseTextures* volumetricCloudNoise,
+    const AtmosphereLookupTextures* atmosphereLookupTextures, const CascadeShadowRenderer* cascadeShadowRenderer,
+    const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion, bool useLinearHdrPipeline) const noexcept {
     SDL_GPUGraphicsPipeline* pipeline = useLinearHdrPipeline ? hdrOpaquePipeline_ : sdrOpaquePipeline_;
     detail::issueBreaklineMeshletOpaqueDraw(
         renderPass, commandBuffer, pipeline, vertexStorageBuffer_, indexBuffer_, shellBlocksStorageBuffer_,
-        activeDrawBatches(), surfaceUniforms, atmosphereLookupUniforms, cascadeShadowUniforms, surfaceClipmap,
-        volumetricCloudNoise, atmosphereLookupTextures, cascadeShadowRenderer, screenSpaceOcclusion);
+        activeDrawBatches(), surfaceUniforms, atmosphereLookupUniforms, magmaCrustUniforms, cascadeShadowUniforms,
+        surfaceClipmap, volumetricCloudNoise, atmosphereLookupTextures, cascadeShadowRenderer, screenSpaceOcclusion);
 }
 
 void BreaklineMeshletRenderer::finishSubmission(bool wasSubmitted) noexcept {

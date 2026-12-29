@@ -11,6 +11,7 @@
 #include "surface-volumetric-terrain/fn/EvaluateVolumetricTerrainMatter.hpp"
 #include "surface-volumetric-terrain/fn/PlanVolumetricTerrainBricks.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
+#include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 
 #include <algorithm>
 #include <array>
@@ -71,59 +72,38 @@ using namespace derivean::engine::test::volumetricFixtures;
     const double coarseBedErrorMeters = std::abs(evaluateVolumetricTerrainSignedDistanceMeters(
         coarseColumn, {16.0, coarseColumn.solidBedElevationMeters, 16.0}));
 
-    const auto checkCoarseMatterClass = [&](const SyntheticVolumetricPlanetConfiguration& configuration,
-                                            std::uint8_t expectedClass, glm::dvec3 outwardNormal = {0.0, 1.0, 0.0},
-                                            bool forceTalusLayer = false) -> bool {
+    const auto evaluateLod256Matter = [&](const SyntheticVolumetricPlanetConfiguration& configuration,
+                                          glm::dvec3 outwardNormal = {0.0, 1.0, 0.0}) -> VolumetricTerrainMatterSample {
         const auto planet = buildSyntheticVolumetricPlanet(explorer, configuration);
         std::uint32_t localHint = surfaceExplorer::invalidDelaunayTriangleHint;
-        VolumetricTerrainColumnContext column =
+        const VolumetricTerrainColumnContext column =
             sampleVolumetricTerrainColumn(explorer, *planet, testEarthRadiusMeters, {0.0, 0.0}, localHint, 16.0,
                                           computeVolumetricLevelOfDetailSculptingWeight(256U));
-        if (forceTalusLayer) {
-            column.macroGradientEast = 0.65;
-            column.layerStack.talusScreeCoverFraction = 0.75f;
-            column.layerStack.soilCoverFraction = 0.0f;
-            column.layerStack.vegetationCoverFraction = 0.0f;
-            column.soilThicknessMeters = 0.0;
-        }
-        const VolumetricTerrainMatterSample sample =
-            evaluateVolumetricTerrainMatter(column, {0.0, column.solidBedElevationMeters, 0.0}, outwardNormal);
-        return sample.primaryMatterClass == expectedClass;
+        return evaluateVolumetricTerrainMatter(column, {0.0, column.solidBedElevationMeters, 0.0}, outwardNormal);
     };
 
-    const bool coarseSnowMatched = checkCoarseMatterClass({.baseElevationMeters = 120.0,
-                                                           .eastSlopeGradient = 0.04,
-                                                           .surfaceTemperatureKelvin = 256.0f,
-                                                           .snowIceFraction = 0.92f},
-                                                          volumetricMatterSnowFirn);
-    const bool coarseGlacierMatched =
-        checkCoarseMatterClass({.baseElevationMeters = 120.0,
-                                .eastSlopeGradient = 0.22,
-                                .surfaceTemperatureKelvin = 248.0f,
-                                .snowIceFraction = 0.90f,
-                                .glacierFraction = 0.95f},
-                               volumetricMatterGlacialBlueIce, glm::normalize(glm::dvec3{-0.72, 0.69, 0.0}));
-    const bool coarseVegetationMatched = checkCoarseMatterClass({.baseElevationMeters = 120.0,
-                                                                 .eastSlopeGradient = 0.08,
-                                                                 .soilThicknessMeters = 0.8f,
-                                                                 .vegetationBiomass = 4.5f,
-                                                                 .budykoAridityIndex = 0.65f},
-                                                                volumetricMatterOrganicTurfMoss);
-    const bool coarseSoilMatched = checkCoarseMatterClass({.baseElevationMeters = 120.0,
-                                                           .eastSlopeGradient = 0.08,
-                                                           .soilThicknessMeters = 1.25f,
-                                                           .budykoAridityIndex = 1.40f},
-                                                          volumetricMatterSoilClayLoam);
-    const bool coarseTalusMatched = checkCoarseMatterClass({.baseElevationMeters = 120.0, .eastSlopeGradient = 0.65},
-                                                           volumetricMatterTalusScree, {0.0, 1.0, 0.0}, true);
+    const VolumetricTerrainMatterSample fallbackSample = evaluateLod256Matter({.baseElevationMeters = 120.0,
+                                                                               .eastSlopeGradient = 0.08,
+                                                                               .soilThicknessMeters = 1.25f,
+                                                                               .budykoAridityIndex = 1.40f});
+    const bool fallbackGreyMatched =
+        glm::length(fallbackSample.mineralogyAlbedoRgb - terrainArchetypes::fallbackLinearAlbedoRgb) < 1.0e-5f &&
+        std::abs(fallbackSample.roughness - terrainArchetypes::fallbackSurfaceRoughness) < 1.0e-5f &&
+        !fallbackSample.authoritativeMoltenPlate;
+
+    const VolumetricTerrainMatterSample moltenSample = evaluateLod256Matter({.baseElevationMeters = 120.0,
+                                                                             .eastSlopeGradient = 0.20,
+                                                                             .surfaceTemperatureKelvin = 1'480.0f,
+                                                                             .liquidMassFraction = 0.88f,
+                                                                             .hasAuthoritativeMoltenSurface = true});
+    const bool moltenMatched = moltenSample.primaryMatterClass == volumetricMatterMoltenSilicateCrust &&
+                               moltenSample.authoritativeMoltenPlate && moltenSample.surfaceTemperatureKelvin > 900.0f;
 
     const bool passed = bitwiseIdentical && coarseColumn.sculptingLevelOfDetailWeight == 0.0 &&
-                        coarseBedErrorMeters < 1.0e-6 && coarseSnowMatched && coarseGlacierMatched &&
-                        coarseVegetationMatched && coarseSoilMatched && coarseTalusMatched;
+                        coarseBedErrorMeters < 1.0e-6 && fallbackGreyMatched && moltenMatched;
     std::printf("[volumetric-terrain] observer-invariance-lod256 bitwise=%d bedErr=%.2e m "
-                "lod256Shade=(snow=%d,glacier=%d,veg=%d,soil=%d,talus=%d)\n",
-                bitwiseIdentical ? 1 : 0, coarseBedErrorMeters, coarseSnowMatched ? 1 : 0, coarseGlacierMatched ? 1 : 0,
-                coarseVegetationMatched ? 1 : 0, coarseSoilMatched ? 1 : 0, coarseTalusMatched ? 1 : 0);
+                "archetypes=(fallbackGrey=%d,molten=%d)\n",
+                bitwiseIdentical ? 1 : 0, coarseBedErrorMeters, fallbackGreyMatched ? 1 : 0, moltenMatched ? 1 : 0);
     return passed;
 }
 

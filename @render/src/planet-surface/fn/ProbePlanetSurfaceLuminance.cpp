@@ -2,7 +2,7 @@
 
 #include "math/fn/Smoothstep.hpp"
 #include "planet-surface/fn/SampleExposureGroundSurface.hpp"
-#include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "planet-surface/fn/PackSurfaceAlbedo.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "world/fn/ComputeAtmosphericOpticalUniforms.hpp"
 #include "world/fn/ComputeSurfaceDirectSunTransmittance.hpp"

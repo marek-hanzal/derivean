@@ -217,6 +217,27 @@ VolumetricTerrainColumnContext interpolateVolumetricTerrainColumn(const Volumetr
         corner00.hasAuthoritativeMesoscaleStratigraphy || corner10.hasAuthoritativeMesoscaleStratigraphy ||
         corner01.hasAuthoritativeMesoscaleStratigraphy || corner11.hasAuthoritativeMesoscaleStratigraphy;
     output.sculptingLevelOfDetailWeight = columnGrid.sculptingLevelOfDetailWeight;
+    output.primaryArchetype = dominant.primaryArchetype;
+    output.isArchetypeFallbackGrey = dominant.isArchetypeFallbackGrey;
+    output.archetypeLinearAlbedoRgb =
+        output.isArchetypeFallbackGrey
+            ? terrainArchetypes::fallbackLinearAlbedoRgb
+            : stencil.blendColor(corner00.archetypeLinearAlbedoRgb, corner10.archetypeLinearAlbedoRgb,
+                                 corner01.archetypeLinearAlbedoRgb, corner11.archetypeLinearAlbedoRgb);
+    output.archetypeRoughness =
+        output.isArchetypeFallbackGrey
+            ? terrainArchetypes::fallbackSurfaceRoughness
+            : stencil.blendFloat(corner00.archetypeRoughness, corner10.archetypeRoughness, corner01.archetypeRoughness,
+                                 corner11.archetypeRoughness);
+    output.archetypeTemperatureKelvin =
+        stencil.blendFloat(corner00.archetypeTemperatureKelvin, corner10.archetypeTemperatureKelvin,
+                           corner01.archetypeTemperatureKelvin, corner11.archetypeTemperatureKelvin);
+    output.archetypeMoltenCrustWeight =
+        stencil.blendFloat(corner00.archetypeMoltenCrustWeight, corner10.archetypeMoltenCrustWeight,
+                           corner01.archetypeMoltenCrustWeight, corner11.archetypeMoltenCrustWeight);
+    output.archetypeWetnessFraction =
+        stencil.blendFloat(corner00.archetypeWetnessFraction, corner10.archetypeWetnessFraction,
+                           corner01.archetypeWetnessFraction, corner11.archetypeWetnessFraction);
     return output;
 }
 

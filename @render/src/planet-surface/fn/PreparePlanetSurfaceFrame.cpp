@@ -1,13 +1,14 @@
 #include "planet-surface/fn/PreparePlanetSurfaceFrame.hpp"
 
+#include "breakline-meshlets/constant/ThreeBandTerrainBoundaryConstants.hpp"
 #include "planet-surface/fn/BuildMagmaCrustShaderUniforms.hpp"
 #include "planet-surface/fn/BuildOceanWaveFieldFrameData.hpp"
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
 #include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"
+#include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
-#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/PlanVisibleVolumetricChunks.hpp"
 #include "worker-pool/fn/WorkerPoolBudget.hpp"
@@ -19,6 +20,7 @@
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <numbers>
+#include <unordered_set>
 
 namespace derivean::render::world {
 
@@ -27,49 +29,20 @@ std::unique_ptr<core::WorkQueue> createPlanetSurfaceWorkQueue() {
                                              core::threading::ThreadQualityOfService::PerformanceCore);
 }
 
-namespace {
-
-[[nodiscard]] bool chunkOverlapsActiveLocalFlow(glm::vec4 chunk,
-                                                const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& activeFlow,
-                                                const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                                double radiusMeters) noexcept {
-    const double spacingMeters =
-        static_cast<double>(chunk.z) / static_cast<double>(engine::surfaceExplorer::cellsPerSurfaceChunkSide);
-    const double borderPaddingMeters = 2.0 * spacingMeters;
-    const glm::dvec2 minimum{static_cast<double>(chunk.x) - borderPaddingMeters,
-                             static_cast<double>(chunk.y) - borderPaddingMeters};
-    const glm::dvec2 maximum{static_cast<double>(chunk.x) + static_cast<double>(chunk.z) + borderPaddingMeters,
-                             static_cast<double>(chunk.y) + static_cast<double>(chunk.z) + borderPaddingMeters};
-    return engine::surfaceExplorer::chartBoundsOverlapLocalSurfaceFlow(activeFlow, explorer, radiusMeters, minimum,
-                                                                       maximum) &&
-           (activeFlow.fluidKind != engine::surfaceExplorer::SurfaceFlowFluidKind::Water ||
-            engine::surfaceExplorer::chartBoundsOverlapWetWaterFlowCells(activeFlow, explorer, radiusMeters, minimum,
-                                                                         maximum));
-}
-
-} // namespace
-
-void partitionVisibleSurfaceChunksByLocalFlow(std::span<const glm::vec4> visibleChunks,
-                                              const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& activeFlow,
-                                              const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                              double radiusMeters, std::vector<glm::vec4>& staticChunksOut,
-                                              std::vector<glm::vec4>& dynamicCandidatesOut) {
-    for (const glm::vec4 chunk : visibleChunks) {
-        if (chunkOverlapsActiveLocalFlow(chunk, activeFlow, explorer, radiusMeters)) {
-            dynamicCandidatesOut.push_back(chunk);
-        } else {
-            staticChunksOut.push_back(chunk);
-        }
-    }
-}
-
-void collectVolumetricStaticCandidateChunks(const engine::surfaceExplorer::SurfaceChunkStream& stream,
-                                            const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* /*activeFlow*/,
-                                            const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                            double /*radiusMeters*/,
-                                            std::vector<glm::vec4>& volumetricCandidateChunksOut) {
+void collectBandANearFieldShadowChunks(const engine::surfaceExplorer::SurfaceChunkStream& stream,
+                                       const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                       std::vector<glm::vec4>& bandACandidateChunksInOut) {
     using namespace engine::surfaceVolumetricTerrain;
-    volumetricCandidateChunksOut.clear();
+    std::unordered_set<SurfaceChunkBoundsKey, SurfaceChunkBoundsKeyHash> existingKeys;
+    existingKeys.reserve(bandACandidateChunksInOut.size() * 2U + 64U);
+    for (const glm::vec4& chunkHeader : bandACandidateChunksInOut) {
+        existingKeys.insert(SurfaceChunkBoundsKey{
+            .westMeters = static_cast<std::int32_t>(std::lround(chunkHeader.x)),
+            .northMeters = static_cast<std::int32_t>(std::lround(chunkHeader.y)),
+            .edgeMeters = static_cast<std::int32_t>(std::lround(chunkHeader.z)),
+        });
+    }
+    const double shadowCutoffRadiusMeters = engine::threeBandTerrain::canonicalBandAMaximumDistanceMeters;
     for (const engine::surfaceExplorer::SurfaceChunk& chunk : stream.chunks) {
         if (chunk.edgeMeters < static_cast<int>(volumetricMinimumBrickEdgeMeters) ||
             chunk.edgeMeters > static_cast<int>(volumetricMaximumBrickEdgeMeters)) {
@@ -79,15 +52,19 @@ void collectVolumetricStaticCandidateChunks(const engine::surfaceExplorer::Surfa
         const double minimumSouth = static_cast<double>(chunk.northMeters);
         const double edgeDouble = static_cast<double>(chunk.edgeMeters);
         if (computeHorizontalChunkDistanceMeters(explorer.chartMeters, minimumEast, minimumEast + edgeDouble,
-                                                 minimumSouth,
-                                                 minimumSouth + edgeDouble) >= volumetricTerrainCutoffRadiusMeters) {
+                                                 minimumSouth, minimumSouth + edgeDouble) >= shadowCutoffRadiusMeters) {
+            continue;
+        }
+        const SurfaceChunkBoundsKey boundsKey{chunk.westMeters, chunk.northMeters, chunk.edgeMeters};
+        if (!existingKeys.insert(boundsKey).second) {
             continue;
         }
         const unsigned encodedEdgeFlags =
             static_cast<unsigned>(chunk.coarseEdges) | (static_cast<unsigned>(chunk.fineEdges) << 4U);
-        const glm::vec4 encodedChunk{static_cast<float>(chunk.westMeters), static_cast<float>(chunk.northMeters),
-                                     static_cast<float>(chunk.edgeMeters), static_cast<float>(encodedEdgeFlags)};
-        volumetricCandidateChunksOut.push_back(encodedChunk);
+        bandACandidateChunksInOut.emplace_back(static_cast<float>(chunk.westMeters),
+                                               static_cast<float>(chunk.northMeters),
+                                               static_cast<float>(chunk.edgeMeters),
+                                               static_cast<float>(encodedEdgeFlags));
     }
 }
 

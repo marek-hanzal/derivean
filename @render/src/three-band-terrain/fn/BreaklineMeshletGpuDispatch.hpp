@@ -4,6 +4,7 @@
 #include "cascade-shadows/schema/CascadeShadowShaderUniforms.hpp"
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 #include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
+#include "planet-surface/schema/MagmaCrustShaderUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
@@ -213,36 +214,27 @@ inline void issueBreaklineMeshletOpaqueDraw(
     SDL_GPUBuffer* vertexStorageBuffer, SDL_GPUBuffer* indexBuffer, SDL_GPUBuffer* shellBlocksStorageBuffer,
     std::span<const BreaklineMeshletDrawBatch> drawBatches, const PlanetSurfaceUniforms& surfaceUniforms,
     const AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
-    const CascadeShadowShaderUniforms& cascadeShadowUniforms, const SurfaceLightingClipmap* surfaceClipmap,
-    const VolumetricCloudNoiseTextures* volumetricCloudNoise, const AtmosphereLookupTextures* atmosphereLookupTextures,
-    const CascadeShadowRenderer* cascadeShadowRenderer,
+    const MagmaCrustShaderUniforms& magmaCrustUniforms, const CascadeShadowShaderUniforms& cascadeShadowUniforms,
+    const SurfaceLightingClipmap* surfaceClipmap, const VolumetricCloudNoiseTextures* volumetricCloudNoise,
+    const AtmosphereLookupTextures* atmosphereLookupTextures, const CascadeShadowRenderer* cascadeShadowRenderer,
     const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion) noexcept {
     if (pipeline == nullptr || drawBatches.empty() || vertexStorageBuffer == nullptr || indexBuffer == nullptr ||
         shellBlocksStorageBuffer == nullptr) {
         return;
     }
     SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
-    if (surfaceClipmap != nullptr) {
-        surfaceClipmap->bind(renderPass);
-    }
-    if (volumetricCloudNoise != nullptr) {
-        volumetricCloudNoise->bind(renderPass, 3U);
-    }
-    if (atmosphereLookupTextures != nullptr) {
-        atmosphereLookupTextures->bind(renderPass, 5U);
-    }
-    if (cascadeShadowRenderer != nullptr) {
-        cascadeShadowRenderer->bindShadowMap(renderPass, 8U);
-    }
-    if (screenSpaceOcclusion != nullptr) {
-        screenSpaceOcclusion->bind(renderPass, 9U);
-    }
+    if (surfaceClipmap != nullptr) { surfaceClipmap->bind(renderPass); }
+    if (volumetricCloudNoise != nullptr) { volumetricCloudNoise->bind(renderPass, 3U); }
+    if (atmosphereLookupTextures != nullptr) { atmosphereLookupTextures->bind(renderPass, 5U); }
+    if (cascadeShadowRenderer != nullptr) { cascadeShadowRenderer->bindShadowMap(renderPass, 8U); }
+    if (screenSpaceOcclusion != nullptr) { screenSpaceOcclusion->bind(renderPass, 9U); }
     SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, &shellBlocksStorageBuffer, 1U);
     const AtmosphereLookupSamplingUniforms resolvedLookup =
         atmosphereLookupUniforms != nullptr ? *atmosphereLookupUniforms : AtmosphereLookupSamplingUniforms{};
     SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
     SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &resolvedLookup, sizeof(resolvedLookup));
     SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &cascadeShadowUniforms, sizeof(cascadeShadowUniforms));
+    SDL_PushGPUFragmentUniformData(commandBuffer, 3U, &magmaCrustUniforms, sizeof(magmaCrustUniforms));
     issueBreaklineMeshletIndexedDraws(renderPass, commandBuffer, vertexStorageBuffer, indexBuffer, surfaceUniforms,
                                       drawBatches);
 }

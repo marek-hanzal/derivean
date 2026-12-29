@@ -148,32 +148,21 @@ inline void projectAndSealCoarseNeighborBoundaries(const VolumetricTerrainBrickK
         }
     }
 
-    const float overlapReachMeters = static_cast<float>(1.65 * spacingMeters);
-    const float maximumLapLengthMeters = static_cast<float>(2.60 * spacingMeters);
-    const float tuckInsetMeters = static_cast<float>(0.05 * spacingMeters);
-    const float curtainDepthMeters = std::max(static_cast<float>(1.15 * spacingMeters), 0.28f);
-    const auto buildLapVertex = [&](const VolumetricTerrainVertex& source, const glm::vec3& extrusionNormal,
-                                    glm::vec2 outwardDirection) noexcept {
-        VolumetricTerrainVertex lap = source;
-        const glm::vec3 outwardHorizontal{outwardDirection.x, 0.0f, outwardDirection.y};
-        const glm::vec3 tangentStep =
-            outwardHorizontal - glm::dot(outwardHorizontal, extrusionNormal) * extrusionNormal;
-        const float horizontalTangentLength = std::hypot(tangentStep.x, tangentStep.z);
-        glm::vec3 displacement = horizontalTangentLength > 0.25f
-                                     ? (tangentStep * (overlapReachMeters / std::max(horizontalTangentLength, 0.55f)))
-                                     : (glm::normalize(outwardHorizontal) * overlapReachMeters);
-        const float displacementLength = glm::length(displacement);
-        if (displacementLength > maximumLapLengthMeters) {
-            displacement *= (maximumLapLengthMeters / displacementLength);
+    // Extrude a strictly vertical downward drop skirt along open coarse-neighbor boundary edges with zero horizontal
+    // overhang so T-junctions seal cleanly without protruding lap flaps or oblique curtain stripes.
+    const float skirtDropMeters = static_cast<float>(std::clamp(0.35 * spacingMeters, 0.08, 4.0));
+    std::map<std::uint32_t, std::uint32_t> sourceToSkirtBottomIndex;
+    const auto acquireVerticalSkirtBottomVertex = [&](std::uint32_t sourceVertexIndex) -> std::uint32_t {
+        if (const auto iterator = sourceToSkirtBottomIndex.find(sourceVertexIndex);
+            iterator != sourceToSkirtBottomIndex.end()) {
+            return iterator->second;
         }
-        lap.positionChartMeters += displacement - tuckInsetMeters * extrusionNormal;
-        return lap;
-    };
-    const auto appendDoubleSidedQuad = [&](std::uint32_t firstIndex, std::uint32_t secondIndex,
-                                           std::uint32_t thirdIndex, std::uint32_t fourthIndex) {
-        brickMesh.triangleIndices.insert(brickMesh.triangleIndices.end(),
-                                         {firstIndex, fourthIndex, thirdIndex, firstIndex, thirdIndex, secondIndex,
-                                          firstIndex, thirdIndex, fourthIndex, firstIndex, secondIndex, thirdIndex});
+        VolumetricTerrainVertex dropVertex = brickMesh.vertices[sourceVertexIndex];
+        dropVertex.positionChartMeters.y -= skirtDropMeters;
+        const auto bottomIndex = static_cast<std::uint32_t>(brickMesh.vertices.size());
+        brickMesh.vertices.push_back(dropVertex);
+        sourceToSkirtBottomIndex.emplace(sourceVertexIndex, bottomIndex);
+        return bottomIndex;
     };
 
     for (const auto& [weldedEdge, record] : directedWeldedEdgeCounts) {
@@ -185,20 +174,26 @@ inline void projectAndSealCoarseNeighborBoundaries(const VolumetricTerrainBrickK
         if (glm::dot(firstOutward, firstOutward) < 0.25f || glm::dot(secondOutward, secondOutward) < 0.25f) {
             continue;
         }
-        const glm::vec3 firstExtrusionNormal = glm::vec3(weldedUnitNormals[weldedEdge.first]);
-        const glm::vec3 secondExtrusionNormal = glm::vec3(weldedUnitNormals[weldedEdge.second]);
-        VolumetricTerrainVertex firstLap =
-            buildLapVertex(brickMesh.vertices[record.firstSourceVertexIndex], firstExtrusionNormal, firstOutward);
-        VolumetricTerrainVertex secondLap =
-            buildLapVertex(brickMesh.vertices[record.secondSourceVertexIndex], secondExtrusionNormal, secondOutward);
-        VolumetricTerrainVertex firstDrop = firstLap;
-        VolumetricTerrainVertex secondDrop = secondLap;
-        firstDrop.positionChartMeters -= curtainDepthMeters * firstExtrusionNormal;
-        secondDrop.positionChartMeters -= curtainDepthMeters * secondExtrusionNormal;
-        const auto baseIndex = static_cast<std::uint32_t>(brickMesh.vertices.size());
-        brickMesh.vertices.insert(brickMesh.vertices.end(), {firstLap, secondLap, firstDrop, secondDrop});
-        appendDoubleSidedQuad(record.firstSourceVertexIndex, record.secondSourceVertexIndex, baseIndex + 1U, baseIndex);
-        appendDoubleSidedQuad(baseIndex, baseIndex + 1U, baseIndex + 3U, baseIndex + 2U);
+        const std::uint32_t firstTop = record.firstSourceVertexIndex;
+        const std::uint32_t secondTop = record.secondSourceVertexIndex;
+        const std::uint32_t firstBottom = acquireVerticalSkirtBottomVertex(firstTop);
+        const std::uint32_t secondBottom = acquireVerticalSkirtBottomVertex(secondTop);
+
+        const glm::dvec3 positionFirst(brickMesh.vertices[firstTop].positionChartMeters);
+        const glm::dvec3 positionSecond(brickMesh.vertices[secondTop].positionChartMeters);
+        const glm::dvec3 positionFirstDrop{positionFirst.x, positionFirst.y - static_cast<double>(skirtDropMeters),
+                                           positionFirst.z};
+        const glm::dvec3 candidateNormal = glm::cross(positionFirstDrop - positionFirst, positionSecond - positionFirst);
+        const glm::vec2 averageOutward = firstOutward + secondOutward;
+        const glm::dvec3 desiredOutward{static_cast<double>(averageOutward.x), 0.0,
+                                        static_cast<double>(averageOutward.y)};
+        if (glm::dot(candidateNormal, desiredOutward) >= 0.0) {
+            brickMesh.triangleIndices.insert(brickMesh.triangleIndices.end(),
+                                             {firstTop, firstBottom, secondTop, secondTop, firstBottom, secondBottom});
+        } else {
+            brickMesh.triangleIndices.insert(brickMesh.triangleIndices.end(),
+                                             {firstTop, secondTop, firstBottom, secondTop, secondBottom, firstBottom});
+        }
     }
 
     float minimumElevationMeters = std::numeric_limits<float>::infinity();
