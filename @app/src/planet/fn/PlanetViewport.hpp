@@ -15,10 +15,10 @@ namespace derivean::application {
     const int width = static_cast<int>(widthPixels);
     const int height = static_cast<int>(heightPixels);
     const bool narrow = width < pixels(768);
-    const int top = fullViewport ? 0 : std::min(pixels(narrow ? 36 : 38), std::max(height - 1, 0));
+    const bool medium = width < pixels(1090);
     const int bottom = fullViewport ? 0 : pixels(40);
-    const int side = panelVisible ? pixels(narrow ? 270 : 352) : 0;
-    return {0, top, std::max(1, width - side), std::max(1, height - top - bottom)};
+    const int side = panelVisible ? pixels(narrow ? 270 : (medium ? 360 : 460)) : 0;
+    return {0, 0, std::max(1, width - side), std::max(1, height - bottom)};
 }
 
 } // namespace derivean::application

@@ -39,9 +39,9 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
     auto* saveButton = desktop.document()->GetElementById("savePlanet");
     auto* helpButton = desktop.document()->GetElementById("help");
     auto* quitButton = desktop.document()->GetElementById("quit");
-    if (!header || header->IsVisible(true) || std::abs(setupBounds.top) > 0.5f ||
+    if (header != nullptr || saveButton != nullptr || std::abs(setupBounds.top) > 0.5f ||
         std::abs(setupBounds.height - 360.0f) > 0.5f || desktop.document()->GetElementById("setupSystem") != nullptr ||
-        desktop.document()->GetElementById("inspect")->IsVisible(true) || !helpButton || !helpButton->IsVisible(true) ||
+        desktop.document()->GetElementById("inspect") != nullptr || !helpButton || !helpButton->IsVisible(true) ||
         !quitButton || !quitButton->IsVisible(true)) {
         return fail("Clean Home screen layout contract violated.");
     }
@@ -51,8 +51,8 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
     if (!(loadBounds.top < helpBounds.top && helpBounds.top < quitBounds.top)) {
         return fail("Expected Help and Quit below Load at bottom of Home menu.");
     }
-    if (!loadButton || !saveButton || !loadButton->IsClassSet("inactive") || !saveButton->IsClassSet("inactive")) {
-        return fail("Expected #loadPlanet and #savePlanet inactive before planet/save.");
+    if (!loadButton || !loadButton->IsClassSet("inactive")) {
+        return fail("Expected #loadPlanet inactive before save migration.");
     }
     const float loadCenterX = loadBounds.left + loadBounds.width * 0.5f;
     const float loadCenterY = loadBounds.top + loadBounds.height * 0.5f;
@@ -124,33 +124,45 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
         scene.releaseRenderResources();
         return false;
     }
-    const auto headerBounds = readElementBoundsLogical(desktop, "header");
+    const auto orbitalViewportCheck = desktop.planetViewport();
     const auto timelineBounds = readElementBoundsLogical(desktop, "timeline");
-    const std::string identityText = desktop.document()->GetElementById("identity")->GetInnerRML();
-    if (!header->IsVisible(true) || headerBounds.height > 40.0f || timelineBounds.height > 44.0f ||
-        identityText.find("Seed 7") == std::string::npos || identityText.find("Voronoi") != std::string::npos ||
-        identityText.find("cells") != std::string::npos || desktop.document()->GetElementById("daylight") != nullptr ||
+    auto* shortcutStrip = desktop.document()->GetElementById("shortcutStrip");
+    if (orbitalViewportCheck.y != 0 || timelineBounds.height > 44.0f || shortcutStrip == nullptr ||
+        !shortcutStrip->IsVisible(true) || desktop.document()->GetElementById("zoomOut") != nullptr ||
+        desktop.document()->GetElementById("zoomIn") != nullptr ||
+        desktop.document()->GetElementById("resetView") != nullptr ||
+        desktop.document()->GetElementById("toggleProjection") != nullptr ||
+        desktop.document()->GetElementById("daylight") != nullptr ||
         desktop.document()->GetElementById("flatMap") != nullptr ||
         desktop.document()->GetElementById("grid") != nullptr) {
-        return fail("Ultra-compact orbital header/timeline or removed secondary toolbar contract violated.");
+        return fail(
+            "Full-height orbital viewport, removed toolbar/header controls, or shortcut strip contract failed.");
+    }
+    const auto shortcutBounds = readElementBoundsLogical(desktop, "shortcutStrip");
+    sendMouseMotion(desktop, shortcutBounds.left + shortcutBounds.width * 0.5f,
+                    shortcutBounds.top + shortcutBounds.height * 0.5f);
+    if (const auto* hoveredShortcut = desktop.context() ? desktop.context()->GetHoverElement() : nullptr;
+        hoveredShortcut != nullptr && hoveredShortcut->GetId() == "shortcutStrip") {
+        return fail("Bottom-left #shortcutStrip must be non-interactive (pointer-events: none).");
     }
 
-    // Jittered single-click on #inspect opens and closes Inspector cleanly.
-    const auto inspectBounds = readElementBoundsLogical(desktop, "inspect");
-    const float inspectCenterX = inspectBounds.left + inspectBounds.width * 0.5f;
-    const float inspectCenterY = inspectBounds.top + inspectBounds.height * 0.5f;
-    sendMouseMotion(desktop, inspectBounds.left + 2.0f, inspectBounds.top + 2.0f);
-    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, inspectBounds.left + 2.0f,
-                    inspectBounds.top + 2.0f);
-    sendMouseMotion(desktop, inspectCenterX, inspectCenterY);
-    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, inspectCenterX, inspectCenterY);
-    if (!desktop.inspectorVisible()) {
-        return fail("Jittered single-click on #inspect failed to open Inspector.");
+    // I key opens Inspector cleanly with Seed in header, Vector arrows kept, and stripped redundant sections removed.
+    sendKeyDown(desktop, SDLK_I, SDL_KMOD_NONE, SDL_SCANCODE_I);
+    if (!desktop.inspectorVisible() || !drawTestFrame(graphics, desktop, scene)) {
+        return fail("I shortcut failed to open Inspector.");
     }
-    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, inspectCenterX, inspectCenterY);
-    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, inspectCenterX, inspectCenterY);
-    if (desktop.inspectorVisible()) {
-        return fail("Second single-click on #inspect failed to close Inspector.");
+    const std::string inspectorSeedText = desktop.document()->GetElementById("inspectorSeed")->GetInnerRML();
+    if (inspectorSeedText.find("Seed 7") == std::string::npos ||
+        inspectorSeedText.find("Voronoi") != std::string::npos ||
+        desktop.document()->GetElementById("surfaceControls") != nullptr ||
+        desktop.document()->GetElementById("depthControls") != nullptr ||
+        desktop.document()->GetElementById("technical") != nullptr ||
+        desktop.document()->GetElementById("inspectorVectorControls") == nullptr) {
+        return fail("Streamlined Inspector seed/controls contract violated.");
+    }
+    sendKeyDown(desktop, SDLK_I, SDL_KMOD_NONE, SDL_SCANCODE_I);
+    if (desktop.inspectorVisible() || !drawTestFrame(graphics, desktop, scene)) {
+        return fail("Second I shortcut failed to close Inspector.");
     }
 
     // 4. Orbital globe left-drag & right-drag rotate in natural grab direction AND freely cross the pole (>180 deg).
@@ -216,11 +228,12 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
         return fail("Orbital globe drag failed to rotate freely past the pole.");
     }
 
-    // 5. #navigation gap passes through for orbital drag, and #resetView snaps cleanly back to upright Prime Meridian.
-    const auto zoomInBounds = readElementBoundsLogical(desktop, "zoomIn");
-    const auto resetBounds = readElementBoundsLogical(desktop, "resetView");
-    const float gapX = 0.5f * (zoomInBounds.left + zoomInBounds.width + resetBounds.left);
-    const float gapY = resetBounds.top + resetBounds.height * 0.5f;
+    // 5. #navigation gap passes through for orbital drag, R snaps cleanly back to upright Prime Meridian, and
+    //    clicking the globe places #inspectionPin which hides on the back hemisphere and deselects when clicked.
+    const auto contoursBounds = readElementBoundsLogical(desktop, "toggleContours");
+    const auto legendBounds = readElementBoundsLogical(desktop, "toggleLegendPanel");
+    const float gapX = 0.5f * (contoursBounds.left + contoursBounds.width + legendBounds.left);
+    const float gapY = contoursBounds.top + contoursBounds.height * 0.5f;
     const auto beforeGapDrag = scene.planet.view();
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, gapX, gapY);
     sendMouseMotion(desktop, gapX + 60.0f, gapY + 20.0f);
@@ -228,14 +241,40 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
     if (scene.planet.view().orbitalOrientation == beforeGapDrag.orbitalOrientation) {
         return fail("Drag starting in #navigation gap was blocked.");
     }
-    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, resetBounds.left + 2.0f,
-                    resetBounds.top + resetBounds.height * 0.5f);
-    sendMouseMotion(desktop, resetBounds.left + resetBounds.width * 0.5f, resetBounds.top + resetBounds.height * 0.5f);
-    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, resetBounds.left + resetBounds.width * 0.5f,
-                    resetBounds.top + resetBounds.height * 0.5f);
+    sendKeyDown(desktop, SDLK_R, SDL_KMOD_NONE, SDL_SCANCODE_R);
     const auto resetBasis = engine::camera::computeOrbitalBasis(scene.planet.view().orbitalOrientation);
     if (!(resetBasis.upDirection.y > 0.999 && resetBasis.backDirection.x > 0.999)) {
-        return fail("Clicking #resetView did not restore upright Prime Meridian framing.");
+        return fail("Pressing R did not restore upright Prime Meridian framing.");
+    }
+    if (!drawTestFrame(graphics, desktop, scene)) {
+        return fail("Failed redrawing after R camera reset.");
+    }
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, centerX, centerY, 1U, 100'000'000U);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, centerX, centerY, 1U, 120'000'000U);
+    if (!scene.planet.view().selection.has_value() || !desktop.inspectionPinVisible() ||
+        desktop.document()->GetElementById("inspectionPin") == nullptr) {
+        return fail("Single-click on globe did not show #inspectionPin at clicked location.");
+    }
+    // Rotating 180 degrees onto the far hemisphere hides #inspectionPin; rotating back restores it.
+    auto backHemisphereView = scene.planet.view();
+    backHemisphereView = engine::planetView::setViewSphericalAngles(backHemisphereView, std::numbers::pi, 0.0);
+    if (!scene.planet.applyView(backHemisphereView) || !drawTestFrame(graphics, desktop, scene) ||
+        desktop.inspectionPinVisible()) {
+        return fail("#inspectionPin did not hide when rotated onto the back hemisphere.");
+    }
+    sendKeyDown(desktop, SDLK_R, SDL_KMOD_NONE, SDL_SCANCODE_R);
+    if (!drawTestFrame(graphics, desktop, scene) || !desktop.inspectionPinVisible()) {
+        return fail("#inspectionPin did not reappear after rotating back to front hemisphere.");
+    }
+    const auto pinBounds = readElementBoundsLogical(desktop, "inspectionPin");
+    const float pinClickX = pinBounds.left + pinBounds.width * 0.5f;
+    const float pinClickY = pinBounds.top + pinBounds.height * 0.5f;
+    sendMouseMotion(desktop, pinClickX, pinClickY);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, pinClickX, pinClickY, 1U, 600'000'000U);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, pinClickX, pinClickY, 1U, 620'000'000U);
+    if (scene.planet.view().selection.has_value() || desktop.inspectionPinVisible() ||
+        desktop.document()->GetElementById("inspectionPin") != nullptr) {
+        return fail("Clicking #inspectionPin did not deselect location and hide pin.");
     }
 
     // Keyboard shortcuts D (daylight) and F1 (Help) work without the removed secondary toolbar.
@@ -287,6 +326,27 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
     if (zoomedFlat.flatZoom <= 1.5 ||
         (pannedZoomedFlat.flatCenterLatitudeRadians - zoomedFlat.flatCenterLatitudeRadians) < 0.05) {
         return fail("2:1 flat map wheel zoom or natural vertical drag failed.");
+    }
+    if (!drawTestFrame(graphics, desktop, scene)) {
+        return fail("Failed redrawing zoomed 2:1 flat map before inspection pin check.");
+    }
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, dragStartX, dragStartY, 1U, 1'000'000'000U);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, dragStartX, dragStartY, 1U, 1'020'000'000U);
+    if (!scene.planet.view().selection.has_value() || !desktop.inspectionPinVisible() ||
+        desktop.document()->GetElementById("inspectionPin") == nullptr) {
+        return fail("Single-click on 2:1 flat map did not place #inspectionPin.");
+    }
+    const auto flatPinBounds = readElementBoundsLogical(desktop, "inspectionPin");
+    const float flatPinClickX = flatPinBounds.left + flatPinBounds.width * 0.5f;
+    const float flatPinClickY = flatPinBounds.top + flatPinBounds.height * 0.5f;
+    sendMouseMotion(desktop, flatPinClickX, flatPinClickY);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, flatPinClickX, flatPinClickY, 1U,
+                    1'600'000'000U);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, flatPinClickX, flatPinClickY, 1U,
+                    1'620'000'000U);
+    if (scene.planet.view().selection.has_value() || desktop.inspectionPinVisible() ||
+        desktop.document()->GetElementById("inspectionPin") != nullptr) {
+        return fail("Clicking #inspectionPin on 2:1 flat map did not deselect and hide pin.");
     }
 
     scene.releaseRenderResources();

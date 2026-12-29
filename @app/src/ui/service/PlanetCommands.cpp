@@ -111,6 +111,24 @@ void DiagnosticHud::activate(const std::string& action) {
     const auto currentStatus = planet_->read();
     const bool dayTime =
         currentStatus.snapshot && currentStatus.snapshot->sample->time.mode == simulation::time::TimeMode::DayTime;
+    const auto launchTargetFromDestination = [&]() -> PlanetControl::Result {
+        const auto target =
+            readClampedTargetStep(field(*document_, "destination").GetValue(), currentStatus.configuration.stepCount);
+        if (!target) {
+            return std::unexpected(target.error());
+        }
+        const bool resumeExistingTarget = currentStatus.phase == Phase::paused && *target == currentStatus.targetStep &&
+                                          currentStatus.snapshot != nullptr &&
+                                          currentStatus.snapshot->sample->time.step < *target;
+        auto result = resumeExistingTarget ? planet_->resume() : planet_->runTo(*target);
+        if (result) {
+            field(*document_, "destination").SetValue(std::to_string(*target));
+            panelVisibility_.displayedTarget = *target;
+            updatePlaybackButtonState(*document_, planet_->read());
+            document_->Focus();
+        }
+        return result;
+    };
     PlanetControl::Result outcome{};
     if (action == "one") {
         outcome = dayTime ? planet_->advanceDayTime(simulation::time::ExactSeconds{60}) : planet_->advance(1U);
@@ -120,25 +138,19 @@ void DiagnosticHud::activate(const std::string& action) {
         outcome = dayTime ? planet_->advanceDayTime(simulation::time::ExactSeconds{86400}) : planet_->advance(5U);
     } else if (action == "playback") {
         const auto phase = currentStatus.phase;
-        outcome = (phase == Phase::running || phase == Phase::initializing) ? planet_->pause() : planet_->resume();
+        if (phase == Phase::running || phase == Phase::initializing) {
+            outcome = planet_->pause();
+        } else if (phase == Phase::failed) {
+            outcome = planet_->resume();
+        } else {
+            outcome = launchTargetFromDestination();
+        }
     } else if (action == "timeMode") {
         outcome = dayTime ? planet_->returnToDeepTime() : planet_->enterDayTime();
     } else if (action == "fastGeneration") {
         outcome = planet_->toggleFastGenerationMode();
     } else if (action == "runTo") {
-        const auto target =
-            readClampedTargetStep(field(*document_, "destination").GetValue(), currentStatus.configuration.stepCount);
-        if (target) {
-            outcome = planet_->runTo(*target);
-            if (outcome) {
-                field(*document_, "destination").SetValue(std::to_string(*target));
-                panelVisibility_.displayedTarget = *target;
-                updateRunToButtonState(*document_, planet_->read());
-                document_->Focus();
-            }
-        } else {
-            outcome = std::unexpected(target.error());
-        }
+        outcome = launchTargetFromDestination();
     } else if (action == "zoomIn") {
         outcome = planet_->zoom(1.3);
     } else if (action == "zoomOut") {
@@ -178,22 +190,6 @@ void DiagnosticHud::activate(const std::string& action) {
     } else if (action == "nextVectorOverlay") {
         outcome = planet_->cycleVectorOverlay();
         refreshMapOverlays();
-    } else if (action == "top") {
-        outcome = planet_->setDepth(0.0);
-        if (outcome) {
-            field(*document_, "depth").SetValue("0");
-            updateDepthButtonState(*document_);
-        }
-    } else if (action == "center") {
-        outcome = planet_->selectCenter();
-        if (outcome && planet_->view().selection) {
-            field(*document_, "depth")
-                .SetValue(std::to_string(static_cast<std::uint64_t>(planet_->view().selection->depthMeters)));
-            updateDepthButtonState(*document_);
-        }
-    } else if (action == "applyDepth") {
-        auto depth = readDepth(field(*document_, "depth").GetValue());
-        outcome = depth ? planet_->setDepth(*depth) : std::unexpected(depth.error());
     } else if (action.starts_with("inspectorVector_")) {
         if (const auto vectorOverlay = findPlanetVectorOverlayByKey(std::string_view{action}.substr(16U));
             vectorOverlay) {

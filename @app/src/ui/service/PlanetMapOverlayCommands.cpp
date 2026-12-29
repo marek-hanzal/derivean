@@ -127,21 +127,18 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
         }
         return true;
     }
+    if (action == "inspectionPin") {
+        if (planet_ != nullptr) {
+            auto outcome = planet_->clearSelection();
+            setFeedback(outcome ? std::string{} : outcome.error());
+            refreshMapOverlays();
+        }
+        return true;
+    }
     if (action.starts_with("mapLayer_")) {
         if (const auto layer = findPlanetLayerByKey(std::string_view{action}.substr(9U)); layer) {
             if (planet_ != nullptr) {
                 auto outcome = planet_->setLayer(*layer);
-                setFeedback(outcome ? std::string{} : outcome.error());
-                refreshMapOverlays();
-            }
-            return true;
-        }
-    }
-    if (action.starts_with("mapVector_")) {
-        if (const auto vectorOverlay = findPlanetVectorOverlayByKey(std::string_view{action}.substr(10U));
-            vectorOverlay) {
-            if (planet_ != nullptr) {
-                auto outcome = planet_->setVectorOverlay(*vectorOverlay);
                 setFeedback(outcome ? std::string{} : outcome.error());
                 refreshMapOverlays();
             }
@@ -199,6 +196,7 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
                 overlay.lastFocusedPopoverCatalogIndex = catalogIndex;
                 overlay.lastFocusedPopoverNanoseconds = nowNanoseconds;
                 overlay.openPopoverPointIdentifier = point.stableIdentifier;
+                overlay.suppressInspectionPinAtPlayer = false;
                 auto outcome = planet_->focusPointOfInterest(point, true);
                 setFeedback(outcome ? std::string{} : outcome.error());
                 refreshMapOverlays();

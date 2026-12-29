@@ -28,20 +28,23 @@ bool verifyDisabledStatesAndNotices(render::device::GraphicsDevice& graphics) {
         return false;
     }
 
-    // 1. Live disabled validation for #runTo and #applyDepth via real keyboard/text input events.
-    auto* runToButton = desktop.document()->GetElementById("runTo");
-    auto* applyDepthButton = desktop.document()->GetElementById("applyDepth");
-    if (!runToButton->IsClassSet("inactive") || !applyDepthButton->IsClassSet("inactive")) {
-        std::fprintf(stderr, "[ui-test] Expected #runTo and #applyDepth inactive initially.\n");
+    // 1. Live disabled validation for merged #playback Run/Pause button via real keyboard/text input events.
+    auto* playbackButton = desktop.document()->GetElementById("playback");
+    if (!playbackButton || !playbackButton->IsClassSet("inactive") ||
+        desktop.document()->GetElementById("runTo") != nullptr ||
+        desktop.document()->GetElementById("depthControls") != nullptr) {
+        std::fprintf(stderr,
+                     "[ui-test] Expected merged #playback inactive initially and #runTo/#depthControls removed.\n");
         scene.releaseRenderResources();
         return false;
     }
     replaceFieldText(desktop, "destination", "10");
-    if (runToButton->IsClassSet("inactive")) {
+    if (playbackButton->IsClassSet("inactive")) {
         auto* destinationInput =
             static_cast<Rml::ElementFormControlInput*>(desktop.document()->GetElementById("destination"));
         std::fprintf(
-            stderr, "[ui-test] Expected #runTo active for valid target step 10 (value='%s' phase=%d step=%llu/%llu).\n",
+            stderr,
+            "[ui-test] Expected #playback active for valid target step 10 (value='%s' phase=%d step=%llu/%llu).\n",
             destinationInput->GetValue().c_str(), static_cast<int>(scene.planet.read().phase),
             static_cast<unsigned long long>(scene.planet.read().snapshot->sample->time.step),
             static_cast<unsigned long long>(scene.planet.read().configuration.stepCount));
@@ -49,63 +52,40 @@ bool verifyDisabledStatesAndNotices(render::device::GraphicsDevice& graphics) {
         return false;
     }
     replaceFieldText(desktop, "destination", "99");
-    if (runToButton->IsClassSet("inactive")) {
-        std::fprintf(stderr, "[ui-test] Expected #runTo active for target step 99 (clamped to maximum on launch).\n");
+    if (playbackButton->IsClassSet("inactive")) {
+        std::fprintf(stderr,
+                     "[ui-test] Expected #playback active for target step 99 (clamped to maximum on launch).\n");
         scene.releaseRenderResources();
         return false;
     }
     replaceFieldText(desktop, "destination", "999999999999999999999999");
-    if (runToButton->IsClassSet("inactive")) {
-        std::fprintf(stderr, "[ui-test] Expected #runTo active for overflowing digit target step.\n");
+    if (playbackButton->IsClassSet("inactive")) {
+        std::fprintf(stderr, "[ui-test] Expected #playback active for overflowing digit target step.\n");
         scene.releaseRenderResources();
         return false;
     }
     replaceFieldText(desktop, "destination", "abc");
-    if (!runToButton->IsClassSet("inactive")) {
-        std::fprintf(stderr, "[ui-test] Expected #runTo inactive for non-numeric destination.\n");
+    if (!playbackButton->IsClassSet("inactive")) {
+        std::fprintf(stderr, "[ui-test] Expected #playback inactive for non-numeric destination.\n");
         scene.releaseRenderResources();
         return false;
     }
     replaceFieldText(desktop, "destination", "");
-    if (!runToButton->IsClassSet("inactive")) {
-        std::fprintf(stderr, "[ui-test] Expected #runTo inactive for empty destination.\n");
-        scene.releaseRenderResources();
-        return false;
-    }
-    // Select planet center so #depthControls and #depth become visible for live input testing.
-    if (!scene.planet.pick(0.5, 0.5) || !drawTestFrame(graphics, desktop, scene)) {
-        scene.releaseRenderResources();
-        return false;
-    }
-    replaceFieldText(desktop, "depth", "-5");
-    if (!applyDepthButton->IsClassSet("inactive")) {
-        std::fprintf(stderr, "[ui-test] Expected #applyDepth inactive for negative depth.\n");
-        scene.releaseRenderResources();
-        return false;
-    }
-    replaceFieldText(desktop, "depth", "250");
-    if (applyDepthButton->IsClassSet("inactive")) {
-        auto* depthInput = static_cast<Rml::ElementFormControlInput*>(desktop.document()->GetElementById("depth"));
-        std::fprintf(stderr, "[ui-test] Expected #applyDepth active for valid depth 250 (value='%s' visible=%d).\n",
-                     depthInput->GetValue().c_str(), depthInput->IsVisible(true) ? 1 : 0);
-        scene.releaseRenderResources();
-        return false;
-    }
-    replaceFieldText(desktop, "depth", "");
-    if (!applyDepthButton->IsClassSet("inactive")) {
-        std::fprintf(stderr, "[ui-test] Expected #applyDepth inactive for empty depth.\n");
+    if (!playbackButton->IsClassSet("inactive")) {
+        std::fprintf(stderr, "[ui-test] Expected #playback inactive for empty destination.\n");
         scene.releaseRenderResources();
         return false;
     }
     desktop.document()->Focus();
 
-    // 2. Save/Load controls stay visible and permanently inactive during first-class history migration.
-    if (!desktop.document()->GetElementById("savePlanet")->IsClassSet("inactive") ||
+    // 2. Save/Load controls stay visible and permanently inactive in Home/Pause menus during history migration.
+    if (desktop.document()->GetElementById("savePlanet") != nullptr ||
         !desktop.document()->GetElementById("loadPlanet")->IsClassSet("inactive") ||
         !desktop.document()->GetElementById("menuSavePlanet")->IsClassSet("inactive") ||
         !desktop.document()->GetElementById("menuLoadPlanet")->IsClassSet("inactive") ||
         scene.planet.savePlanet().has_value() || scene.planet.loadPlanet().has_value()) {
-        std::fprintf(stderr, "[ui-test] Expected Save/Load controls permanently inactive and disabled.\n");
+        std::fprintf(stderr,
+                     "[ui-test] Expected Save/Load controls permanently inactive and top #savePlanet removed.\n");
         scene.releaseRenderResources();
         return false;
     }
@@ -202,19 +182,20 @@ bool verifyDisabledStatesAndNotices(render::device::GraphicsDevice& graphics) {
         return false;
     }
 
-    // 4. Launching a target above stepCount via clicking #runTo clamps #destination to stepCount and drops focus.
+    // 4. Launching a target above stepCount via clicking merged #playback clamps #destination to stepCount and drops
+    //    focus.
     replaceFieldText(desktop, "destination", "99");
-    const auto runToBounds = readElementBoundsLogical(desktop, "runTo");
-    const float runToCenterX = runToBounds.left + runToBounds.width * 0.5f;
-    const float runToCenterY = runToBounds.top + runToBounds.height * 0.5f;
-    sendMouseMotion(desktop, runToCenterX, runToCenterY);
-    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, runToCenterX, runToCenterY);
-    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, runToCenterX, runToCenterY);
+    const auto playbackBounds = readElementBoundsLogical(desktop, "playback");
+    const float playbackCenterX = playbackBounds.left + playbackBounds.width * 0.5f;
+    const float playbackCenterY = playbackBounds.top + playbackBounds.height * 0.5f;
+    sendMouseMotion(desktop, playbackCenterX, playbackCenterY);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, playbackCenterX, playbackCenterY);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, playbackCenterX, playbackCenterY);
     sendTextInput(desktop, "xyz");
     if (desktop.document()->GetContext()->GetFocusElement() == destinationInput ||
         destinationInput->GetValue() != "50" || scene.planet.read().targetStep != 50U) {
         std::fprintf(stderr,
-                     "[ui-test] Expected clicking #runTo with 99 to clamp to 50 and drop focus (value='%s' "
+                     "[ui-test] Expected clicking #playback with 99 to clamp to 50 and drop focus (value='%s' "
                      "target=%llu).\n",
                      destinationInput->GetValue().c_str(),
                      static_cast<unsigned long long>(scene.planet.read().targetStep));

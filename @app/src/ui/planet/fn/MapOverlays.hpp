@@ -30,8 +30,7 @@ void renderLegendPanel(Rml::ElementDocument& document,
                        const engine::planetPointOfInterest::PointOfInterestFilter& filter, bool atlasLabelsVisible,
                        bool bolideMarkersVisible, bool hasUpcomingBolide, bool visible);
 
-void renderMapLayersPanel(Rml::ElementDocument& document, engine::planetView::Layer activeLayer,
-                          engine::camera::VectorOverlayMode activeVectorOverlay, bool flatMapActive,
+void renderMapLayersPanel(Rml::ElementDocument& document, engine::planetView::Layer activeLayer, bool flatMapActive,
                           bool contoursVisible, bool visible);
 
 } // namespace derivean::application::ui

@@ -256,8 +256,14 @@ bool runMapPointOfInterestVerification(render::device::GraphicsDevice& graphics)
         return fail("Expected zooming into a multi-column cluster to spread pins into >= 2 visible items.");
     }
     sendKeyDown(desktop, SDLK_M, SDL_KMOD_NONE, SDL_SCANCODE_M);
-    if (!desktop.mapLayersPanelVisible() || !desktop.document()->GetElementById("mapLayersPanel")->IsVisible(true)) {
-        return fail("M failed to open #mapLayersPanel.");
+    if (!desktop.mapLayersPanelVisible() || !desktop.document()->GetElementById("mapLayersPanel")->IsVisible(true) ||
+        desktop.document()->GetElementById("mapVector_none") != nullptr) {
+        return fail("M failed to open streamlined #mapLayersPanel without Vector Arrows section.");
+    }
+    const auto layersPanelBounds = readElementBoundsLogical(desktop, "mapLayersPanel");
+    const auto shortcutStripBounds = readElementBoundsLogical(desktop, "shortcutStrip");
+    if (layersPanelBounds.top + layersPanelBounds.height >= shortcutStripBounds.top - 4.0f) {
+        return fail("#mapLayersPanel collided vertically with bottom-left #shortcutStrip.");
     }
     if (!clickElementByIdentifier(desktop, "mapLayer_temperature") ||
         scene.planet.view().layer != engine::planetView::Layer::temperature) {

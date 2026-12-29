@@ -19,8 +19,7 @@ void DiagnosticHud::requestQuit() {
 }
 
 void DiagnosticHud::updateStorageButtons() {
-    // Save/Load controls stay visible in the chrome but permanently disabled during first-class history migration.
-    element(*document_, "savePlanet").SetClass("inactive", true);
+    // Save/Load controls stay visible in Home/Pause menus but permanently disabled during history migration.
     element(*document_, "menuSavePlanet").SetClass("inactive", true);
     element(*document_, "loadPlanet").SetClass("inactive", true);
     element(*document_, "menuLoadPlanet").SetClass("inactive", true);

@@ -3,7 +3,6 @@
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "planet-view/fn/ReadColumnStratigraphyBorehole.hpp"
 #include "planet/constant/PlanetLayers.hpp"
-#include "planet/fn/SurfaceDayTimeJumpPresets.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/InspectionRows.hpp"
@@ -23,36 +22,13 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
     const auto* columns = snapshot.columns();
 
     const bool inThreeDimensionalSurface = frame.surface.active && !frame.surface.mapOverlayOpen;
-    show(document, "surfaceControls", interactive);
-    show(document, "layerControls", interactive && !inThreeDimensionalSurface);
-    show(document, "depthControls", interactive && !inThreeDimensionalSurface && frame.selection.has_value());
-    updateDepthButtonState(document);
-    element(document, "globeMode")
-        .SetClass("chosen", frame.surface.active ? !frame.surface.mapOverlayOpen : !frame.view.flatMap);
-    element(document, "mapMode")
-        .SetClass("chosen", frame.surface.active ? frame.surface.mapOverlayOpen : frame.view.flatMap);
-    label(document, "globeMode", frame.surface.active ? "3D Surface" : "Globe");
-    label(document, "mapMode", frame.surface.active ? (frame.view.flatMap ? "Flat map" : "Globe") : "Flat map");
-    for (const auto& [layer, layerKey] : planetLayers) {
-        element(document, std::string{layerKey}).SetClass("chosen", frame.view.layer == layer);
-    }
+    show(document, "vectorControls", interactive && !inThreeDimensionalSurface);
     for (const auto& [vectorMode, vectorKey] : planetVectorOverlays) {
         element(document, std::string{"inspectorVector_"} + std::string{vectorKey})
             .SetClass("chosen", frame.view.vectorOverlay == vectorMode);
     }
 
     std::string report;
-    if (frame.surface.active) {
-        std::string surfaceRows;
-        surfaceRows += row("Mode", frame.surface.explorer.flying ? "Flying" : "Walking (Jolt)");
-        surfaceRows += row("Altitude", std::format("{:.2f} m", frame.surface.explorer.altitudeMeters));
-        surfaceRows += row("Ground elevation", std::format("{:.2f} m", frame.surface.groundElevationMeters));
-        surfaceRows += row("Cruise speed", std::format("{:.1f} m/s", frame.surface.cruiseMetersPerSecond));
-        surfaceRows +=
-            row("Day Time jump", std::format("+{}", surfaceDayTimeJumpLabel(frame.surface.dayTimeJumpPresetIndex)));
-        surfaceRows += row("Streamed chunks", std::to_string(frame.surface.chunkStream.chunks.size()));
-        report += group("Surface Explorer", surfaceRows);
-    }
     if (frame.selection) {
         const auto& reading = *frame.selection;
         std::string locationRows;

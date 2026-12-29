@@ -37,11 +37,10 @@ namespace derivean::application::ui {
             return true;
         }
         const std::string_view identifier = current->GetId();
-        if (identifier == "header" || identifier == "details" || identifier == "timeline" || identifier == "setup" ||
-            identifier == "guide" || identifier == "pauseMenu" || identifier == "storageNotice" ||
-            identifier == "feedback" || identifier == "legendPanel" || identifier == "mapLayersPanel" ||
-            identifier == "archetypesPanel" || identifier == "poiPopover" || identifier == "bolidePopover" ||
-            identifier == "archetypePopover") {
+        if (identifier == "details" || identifier == "timeline" || identifier == "setup" || identifier == "guide" ||
+            identifier == "pauseMenu" || identifier == "storageNotice" || identifier == "feedback" ||
+            identifier == "legendPanel" || identifier == "mapLayersPanel" || identifier == "archetypesPanel" ||
+            identifier == "poiPopover" || identifier == "bolidePopover" || identifier == "archetypePopover") {
             return true;
         }
     }

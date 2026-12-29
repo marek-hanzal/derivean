@@ -13,28 +13,26 @@ namespace derivean::application::test {
 namespace {
 
 struct TimelineAnchors {
-    ElementBounds phaseBadge{};
-    ElementBounds playback{};
     ElementBounds stepOne{};
     ElementBounds timeMode{};
     ElementBounds fastGeneration{};
+    ElementBounds step{};
     ElementBounds age{};
     ElementBounds progress{};
     ElementBounds destination{};
-    ElementBounds runTo{};
+    ElementBounds playback{};
 };
 
 TimelineAnchors measureTimelineAnchors(ui::DiagnosticHud& desktop) {
     return {
-        .phaseBadge = readElementBoundsLogical(desktop, "phaseBadge"),
-        .playback = readElementBoundsLogical(desktop, "playback"),
         .stepOne = readElementBoundsLogical(desktop, "one"),
         .timeMode = readElementBoundsLogical(desktop, "timeMode"),
         .fastGeneration = readElementBoundsLogical(desktop, "fastGeneration"),
+        .step = readElementBoundsLogical(desktop, "step"),
         .age = readElementBoundsLogical(desktop, "age"),
         .progress = readElementBoundsLogical(desktop, "progress"),
         .destination = readElementBoundsLogical(desktop, "destination"),
-        .runTo = readElementBoundsLogical(desktop, "runTo"),
+        .playback = readElementBoundsLogical(desktop, "playback"),
     };
 }
 
@@ -44,19 +42,19 @@ bool anchorsMatchExactly(const TimelineAnchors& reference, const TimelineAnchors
     const float modeWidthDelta = std::abs(candidate.timeMode.width - reference.timeMode.width);
     const float fastDelta = std::abs(candidate.fastGeneration.left - reference.fastGeneration.left);
     const float fastWidthDelta = std::abs(candidate.fastGeneration.width - reference.fastGeneration.width);
+    const float stepDelta = std::abs(candidate.step.left - reference.step.left);
     const float ageDelta = std::abs(candidate.age.left - reference.age.left);
     const float progressDelta = std::abs(candidate.progress.left - reference.progress.left);
-    const float runToDelta = std::abs(candidate.runTo.left - reference.runTo.left);
+    const float playbackLeftDelta = std::abs(candidate.playback.left - reference.playback.left);
     const float playbackWidthDelta = std::abs(candidate.playback.width - reference.playback.width);
-    const float phaseWidthDelta = std::abs(candidate.phaseBadge.width - reference.phaseBadge.width);
     if (oneDelta > 1.0e-4f || modeDelta > 1.0e-4f || modeWidthDelta > 1.0e-4f || fastDelta > 1.0e-4f ||
-        fastWidthDelta > 1.0e-4f || ageDelta > 1.0e-4f || progressDelta > 1.0e-4f || runToDelta > 1.0e-4f ||
-        playbackWidthDelta > 1.0e-4f || phaseWidthDelta > 1.0e-4f) {
+        fastWidthDelta > 1.0e-4f || stepDelta > 1.0e-4f || ageDelta > 1.0e-4f || progressDelta > 1.0e-4f ||
+        playbackLeftDelta > 1.0e-4f || playbackWidthDelta > 1.0e-4f) {
         std::fprintf(stderr,
                      "[timeline-layout-test] Horizontal jump in %s: dOne=%.4f dMode=%.4f dModeW=%.4f dFast=%.4f "
-                     "dFastW=%.4f dAge=%.4f dProgress=%.4f dRunTo=%.4f dPlaybackW=%.4f dPhaseW=%.4f\n",
-                     stateLabel, oneDelta, modeDelta, modeWidthDelta, fastDelta, fastWidthDelta, ageDelta,
-                     progressDelta, runToDelta, playbackWidthDelta, phaseWidthDelta);
+                     "dFastW=%.4f dStep=%.4f dAge=%.4f dProgress=%.4f dPlaybackX=%.4f dPlaybackW=%.4f\n",
+                     stateLabel, oneDelta, modeDelta, modeWidthDelta, fastDelta, fastWidthDelta, stepDelta, ageDelta,
+                     progressDelta, playbackLeftDelta, playbackWidthDelta);
         return false;
     }
     return true;
@@ -141,7 +139,7 @@ void saveTimelineComparisonStrip(const SDL_Surface& pausedSurface, const SDL_Sur
 }
 
 bool verifyTimelineAtResolution(render::device::GraphicsDevice& graphics, int widthPixels, int heightPixels,
-                                float expectedPhaseWidth, float expectedPlaybackWidth, bool captureComparison) {
+                                float expectedPlaybackWidth, bool captureComparison) {
     ui::DiagnosticHud desktop;
     if (!desktop.initialize(graphics, widthPixels, heightPixels, 1.0f, false, false)) {
         return false;
@@ -166,9 +164,15 @@ bool verifyTimelineAtResolution(render::device::GraphicsDevice& graphics, int wi
         return false;
     }
     auto* playbackElement = desktop.document()->GetElementById("playback");
-    if (!playbackElement || !playbackElement->IsVisible(true) || !playbackElement->IsClassSet("inactive") ||
-        playbackElement->IsClassSet("primary")) {
-        std::fprintf(stderr, "[timeline-layout-test] Expected #playback visible and muted/inactive at Step 0.\n");
+    auto* stepElement = desktop.document()->GetElementById("step");
+    if (desktop.document()->GetElementById("phaseBadge") != nullptr ||
+        desktop.document()->GetElementById("runTo") != nullptr || !playbackElement ||
+        !playbackElement->IsVisible(true) || !playbackElement->IsClassSet("inactive") ||
+        playbackElement->IsClassSet("primary") || playbackElement->GetInnerRML() != "Run" || !stepElement ||
+        stepElement->GetInnerRML() != "0 / 4568") {
+        std::fprintf(stderr,
+                     "[timeline-layout-test] Expected streamlined timeline (no #phaseBadge/#runTo, step='0 / 4568', "
+                     "inactive 'Run' #playback at Step 0).\n");
         scene.releaseRenderResources();
         return false;
     }
@@ -176,22 +180,22 @@ bool verifyTimelineAtResolution(render::device::GraphicsDevice& graphics, int wi
     const bool targetVisible = desktop.document()->GetElementById("targetControls")->IsVisible(true);
     const bool progressOverlapsTarget =
         targetVisible && (baseline.progress.left + baseline.progress.width > baseline.destination.left + 0.5f);
-    const bool runToOverflowsViewport =
-        targetVisible && (baseline.runTo.left + baseline.runTo.width > static_cast<float>(widthPixels) + 0.5f);
-    if (std::abs(baseline.phaseBadge.width - expectedPhaseWidth) > 0.5f ||
-        std::abs(baseline.playback.width - expectedPlaybackWidth) > 0.5f || baseline.progress.width < 12.0f ||
-        progressOverlapsTarget || runToOverflowsViewport) {
+    const bool playbackOverflowsViewport =
+        targetVisible && (baseline.playback.left + baseline.playback.width > static_cast<float>(widthPixels) + 0.5f);
+    const bool playbackToRightOfDestination = baseline.playback.left > baseline.destination.left + 1.0f;
+    if (std::abs(baseline.playback.width - expectedPlaybackWidth) > 0.5f || baseline.progress.width < 12.0f ||
+        progressOverlapsTarget || playbackOverflowsViewport || !playbackToRightOfDestination) {
         std::fprintf(stderr,
-                     "[timeline-layout-test] Unexpected fixed widths or overflow at %dx%d: phase=%.2f playback=%.2f "
-                     "progress=[%.1f, %.1f] destX=%.1f runToRight=%.1f\n",
-                     widthPixels, heightPixels, baseline.phaseBadge.width, baseline.playback.width,
-                     baseline.progress.left, baseline.progress.left + baseline.progress.width,
-                     baseline.destination.left, baseline.runTo.left + baseline.runTo.width);
+                     "[timeline-layout-test] Unexpected fixed widths or overflow at %dx%d: playback=%.2f "
+                     "progress=[%.1f, %.1f] destX=%.1f playbackRight=%.1f\n",
+                     widthPixels, heightPixels, baseline.playback.width, baseline.progress.left,
+                     baseline.progress.left + baseline.progress.width, baseline.destination.left,
+                     baseline.playback.left + baseline.playback.width);
         scene.releaseRenderResources();
         return false;
     }
 
-    // Enter Running state toward a distant target so we capture active Pause + Running badge.
+    // Enter Running state toward a distant target so we capture active Pause on far right.
     if (!scene.planet.runTo(4568U)) {
         scene.releaseRenderResources();
         return false;
@@ -204,15 +208,17 @@ bool verifyTimelineAtResolution(render::device::GraphicsDevice& graphics, int wi
     const TimelineAnchors runningAnchors = measureTimelineAnchors(desktop);
     const bool runningStatePassed = playbackElement->IsVisible(true) && playbackElement->IsClassSet("primary") &&
                                     !playbackElement->IsClassSet("inactive") &&
+                                    playbackElement->GetInnerRML() == "Pause" &&
                                     anchorsMatchExactly(baseline, runningAnchors, "Running");
 
-    // Pause before target -> verify active Resume and 0.0 px horizontal shift.
+    // Pause before target -> verify active Run and 0.0 px horizontal shift.
     if (!scene.planet.pause() || !waitPlanetReady(scene.planet) || !drawTestFrame(graphics, desktop, scene)) {
         scene.releaseRenderResources();
         return false;
     }
     const TimelineAnchors pausedBelowTargetAnchors = measureTimelineAnchors(desktop);
     const bool pausedBelowTargetPassed = playbackElement->IsVisible(true) && playbackElement->IsClassSet("primary") &&
+                                         playbackElement->GetInnerRML() == "Run" &&
                                          anchorsMatchExactly(baseline, pausedBelowTargetAnchors, "PausedBelowTarget");
 
     // Ensure we reach at least Step 15 (15 000 000 yr) and settle in Paused state.
@@ -255,8 +261,8 @@ bool verifyTimelineAtResolution(render::device::GraphicsDevice& graphics, int wi
 
     const bool resolutionPassed =
         runningStatePassed && pausedBelowTargetPassed && stepFifteenPassed && dayTimeTogglePassed;
-    std::printf("[timeline-layout-test] %dx%d oneX=%.1f progressX=%.1f runToX=%.1f shift=0.0px passed=%d\n",
-                widthPixels, heightPixels, baseline.stepOne.left, baseline.progress.left, baseline.runTo.left,
+    std::printf("[timeline-layout-test] %dx%d oneX=%.1f progressX=%.1f playbackX=%.1f shift=0.0px passed=%d\n",
+                widthPixels, heightPixels, baseline.stepOne.left, baseline.progress.left, baseline.playback.left,
                 resolutionPassed ? 1 : 0);
     scene.releaseRenderResources();
     return resolutionPassed;
@@ -316,7 +322,7 @@ bool verifyTimelineLayoutInvariance(render::device::GraphicsDevice& graphicsDevi
     if (SDL_Window* hiddenDesktopWindow = SDL_CreateWindow("DeRivean Timeline Test", 1280, 720, SDL_WINDOW_HIDDEN)) {
         render::device::GraphicsDevice desktopGraphics;
         if (desktopGraphics.initialize(hiddenDesktopWindow)) {
-            desktopPassed = verifyTimelineAtResolution(desktopGraphics, 1280, 720, 92.0f, 68.0f, true);
+            desktopPassed = verifyTimelineAtResolution(desktopGraphics, 1280, 720, 78.0f, true);
             desktopGraphics.shutdown();
         }
         SDL_DestroyWindow(hiddenDesktopWindow);
@@ -326,12 +332,12 @@ bool verifyTimelineLayoutInvariance(render::device::GraphicsDevice& graphicsDevi
             SDL_CreateWindow("DeRivean Timeline Medium Test", 768, 480, SDL_WINDOW_HIDDEN)) {
         render::device::GraphicsDevice mediumGraphics;
         if (mediumGraphics.initialize(hiddenMediumWindow)) {
-            mediumPassed = verifyTimelineAtResolution(mediumGraphics, 768, 480, 84.0f, 62.0f, false);
+            mediumPassed = verifyTimelineAtResolution(mediumGraphics, 768, 480, 70.0f, false);
             mediumGraphics.shutdown();
         }
         SDL_DestroyWindow(hiddenMediumWindow);
     }
-    const bool narrowPassed = verifyTimelineAtResolution(graphicsDevice, 640, 360, 82.0f, 60.0f, false);
+    const bool narrowPassed = verifyTimelineAtResolution(graphicsDevice, 640, 360, 64.0f, false);
     return desktopPassed && mediumPassed && narrowPassed;
 }
 

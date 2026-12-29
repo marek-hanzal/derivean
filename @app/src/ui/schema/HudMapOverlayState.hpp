@@ -50,6 +50,8 @@ struct HudMapOverlayState {
     bool incomingBolideMarkerVisible = false;
     bool bolideMarkersVisible = false;
     bool bolidePopoverOpen = false;
+    bool inspectionPinVisible = false;
+    bool suppressInspectionPinAtPlayer = false;
     std::uint64_t lastBolidePinClickNanoseconds = 0U;
     std::uint64_t catalogGeneration = 0U;
     std::uint64_t archetypeCatalogGeneration = 0U;

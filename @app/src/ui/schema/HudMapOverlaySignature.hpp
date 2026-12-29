@@ -24,6 +24,7 @@ struct HudMapOverlaySignature {
     bool archetypePinsMutedInPanel = false;
     bool bolideMarkersVisible = false;
     bool bolidePopoverOpen = false;
+    bool suppressInspectionPinAtPlayer = false;
     int viewportX = 0;
     int viewportY = 0;
     int viewportWidth = 0;

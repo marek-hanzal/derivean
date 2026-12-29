@@ -37,46 +37,24 @@ void DiagnosticHud::updateLayout() {
             owner.InsertBefore(control.GetParentNode()->RemoveChild(&control), &next);
         }
     };
-    place("navigation", 260.0f, "surfaceControls");
-    place("legend", 840.0f, "depthControls");
+    place("navigation", 260.0f, "vectorControls");
+    place("legend", 780.0f, "readings");
 
     auto& storageNotice = element(document, "storageNotice");
-    auto& storageNoticeOwner = visibility.setupVisible ? element(document, "setup")
-                                                       : (hideChromeForSurface ? stage : element(document, "header"));
+    auto& storageNoticeOwner = visibility.setupVisible ? element(document, "setup") : stage;
     if (storageNotice.GetParentNode() != &storageNoticeOwner) {
-        auto& next =
-            element(document, visibility.setupVisible ? "home" : (hideChromeForSurface ? "feedback" : "actions"));
+        auto& next = element(document, visibility.setupVisible ? "home" : "feedback");
         storageNoticeOwner.InsertBefore(storageNotice.GetParentNode()->RemoveChild(&storageNotice), &next);
     }
 
-    auto& load = element(document, "loadPlanet");
-    auto& loadOwner = element(document, home ? "choices" : "actions");
-    if (load.GetParentNode() != &loadOwner) {
-        auto& next = element(document, home ? "homeDivider" : "inspect");
-        loadOwner.InsertBefore(load.GetParentNode()->RemoveChild(&load), &next);
-    }
-    load.SetClass("quiet", !home);
-    label(document, "loadPlanet", "Load");
-
-    const bool showHeaderBar = !hideChromeForSurface && !visibility.setupVisible;
-    show(document, "header", showHeaderBar);
     show(document, "home", home);
     show(document, "form", visibility.customSetup);
-    show(document, "actions", visibility.interactive && showHeaderBar);
     show(document, "setup", visibility.setupVisible);
     show(document, "pauseMenu", visibility.homeMenuVisible && !visibility.setupVisible && !visibility.helpVisible);
     show(document, "guide", visibility.helpVisible);
     show(document, "shade", visibility.helpVisible || (visibility.homeMenuVisible && !visibility.setupVisible));
-    show(document, "newPlanet", showHeaderBar);
-    show(document, "savePlanet", showHeaderBar && visibility.displayedRun != 0U);
-    show(document, "openMenu", showHeaderBar && visibility.displayedRun != 0U);
-    show(document, "identity", showHeaderBar && visibility.displayedRun != 0U);
     show(document, "stage", !visibility.setupVisible);
     show(document, "waiting", !visibility.globeAvailable);
-    show(document, "zoomOut", !inThreeDimensionalSurface);
-    show(document, "zoomIn", !inThreeDimensionalSurface);
-    show(document, "resetView", !inThreeDimensionalSurface);
-    show(document, "toggleProjection", !inThreeDimensionalSurface);
     show(document, "toggleContours", !inThreeDimensionalSurface);
     show(document, "toggleLegendPanel", !inThreeDimensionalSurface);
     show(document, "toggleMapLayersPanel", !inThreeDimensionalSurface);
@@ -97,17 +75,15 @@ void DiagnosticHud::updateLayout() {
         label(document, "bolideCountdownPill", "");
     }
     show(document, "navigation", showNavigation);
+    show(document, "shortcutStrip", showNavigation);
     show(document, "timeline", !visibility.setupVisible && visibility.displayedRun != 0U && !hideChromeForSurface);
     show(document, "transport", visibility.interactive);
     show(document, "details", inspectorVisible() && !visibility.setupVisible);
     element(document, "guide").SetClass("setupDetails", visibility.setupVisible);
     element(document, "guide").SetClass("fullHeight", hideChromeForSurface);
     show(document, "inspection", visibility.globeAvailable);
-    show(document, "inspect", showHeaderBar && visibility.globeAvailable);
     element(document, "details").SetClass("setupDetails", visibility.displayedRun == 0U);
     element(document, "details").SetClass("fullHeight", hideChromeForSurface);
-    element(document, "inspect").SetClass("chosen", inspectorVisible());
-    element(document, "openMenu").SetClass("chosen", visibility.homeMenuVisible);
     element(document, "help").SetClass("chosen", visibility.helpVisible);
     if (!visibility.globeAvailable || inThreeDimensionalSurface) {
         show(document, "legend", false);

@@ -13,12 +13,10 @@ namespace derivean::application::ui {
 [[nodiscard]] std::expected<std::uint64_t, std::string> readWholeNumber(std::string_view text, std::string_view name);
 [[nodiscard]] std::expected<std::uint64_t, std::string> readClampedTargetStep(std::string_view text,
                                                                               std::uint64_t maximumStep);
-[[nodiscard]] std::expected<double, std::string> readDepth(std::string_view text);
 [[nodiscard]] std::string percentage(std::uint64_t step, std::uint64_t count);
 [[nodiscard]] std::expected<engine::planetRun::Configuration, std::string> readForm(Rml::ElementDocument& document);
 void openForm(Rml::ElementDocument& document, const engine::planetRun::Configuration& configuration, bool replacing);
 void refreshForm(Rml::ElementDocument& document, bool replacing);
-void updateRunToButtonState(Rml::ElementDocument& document, const engine::planetRun::Status& status);
-void updateDepthButtonState(Rml::ElementDocument& document);
+void updatePlaybackButtonState(Rml::ElementDocument& document, const engine::planetRun::Status& status);
 
 } // namespace derivean::application::ui

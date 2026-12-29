@@ -81,15 +81,14 @@ bool checkControls(render::device::GraphicsDevice& graphics) {
     if (!submitted || desktop.inspectorVisible() || desktop.helpVisible()) {
         return false;
     }
-    // Home screen must hide #header completely, remove the System button, and show Help + Quit at bottom of menu.
+    // Home screen has no top #header, no #inspect or #setupSystem buttons, and shows Help + Quit at bottom of menu.
     auto* headerElement = desktop.document()->GetElementById("header");
     auto* inspectElement = desktop.document()->GetElementById("inspect");
     auto* setupSystemElement = desktop.document()->GetElementById("setupSystem");
     auto* helpElement = desktop.document()->GetElementById("help");
     auto* quitElement = desktop.document()->GetElementById("quit");
-    if (!headerElement || headerElement->IsVisible(true) || (inspectElement && inspectElement->IsVisible(true)) ||
-        setupSystemElement != nullptr || !helpElement || !helpElement->IsVisible(true) || !quitElement ||
-        !quitElement->IsVisible(true)) {
+    if (headerElement != nullptr || inspectElement != nullptr || setupSystemElement != nullptr || !helpElement ||
+        !helpElement->IsVisible(true) || !quitElement || !quitElement->IsVisible(true)) {
         std::fprintf(stderr, "Home screen header/System/Help/Quit contract violated.\n");
         return false;
     }

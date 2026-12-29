@@ -13,8 +13,18 @@ enum class Failure { None, Upload, GlyphTexture, VertexBuffer, IndexBuffer };
 
 thread_local Failure pendingFailure = Failure::None;
 thread_local int remainingAllocations = 0;
+thread_local int observedGlyphTextureAllocations = 0;
+thread_local int observedVertexBufferAllocations = 0;
 
 bool interrupt(Failure operation) {
+    if (pendingFailure == Failure::None) {
+        if (operation == Failure::GlyphTexture) {
+            ++observedGlyphTextureAllocations;
+        } else if (operation == Failure::VertexBuffer) {
+            ++observedVertexBufferAllocations;
+        }
+        return false;
+    }
     if (pendingFailure != operation || --remainingAllocations > 0) {
         return false;
     }
@@ -79,8 +89,11 @@ bool verifyCaptureRecovery() {
     if (!graphics.initialize(nullptr)) {
         return false;
     }
+    observedGlyphTextureAllocations = 0;
+    observedVertexBufferAllocations = 0;
     const auto reference = capture(graphics, Failure::None, 0);
-    if (reference.empty() || *std::max_element(reference.begin(), reference.end()) <= 128) {
+    if (reference.empty() || *std::max_element(reference.begin(), reference.end()) <= 128 ||
+        observedGlyphTextureAllocations <= 0 || observedVertexBufferAllocations <= 0) {
         return false;
     }
     const auto check = [&](Failure failure, int ordinal, const char* name) {
@@ -88,9 +101,11 @@ bool verifyCaptureRecovery() {
         std::printf("Capture after %s failure at %d matched complete control: %d\n", name, ordinal, matched);
         return matched;
     };
+    const int glyphOrdinal = std::min(3, observedGlyphTextureAllocations);
+    const int vertexOrdinal = std::min(8, observedVertexBufferAllocations);
     bool matched = check(Failure::Upload, 1, "transfer");
-    matched &= check(Failure::GlyphTexture, 3, "glyph texture");
-    matched &= check(Failure::VertexBuffer, 8, "vertex buffer");
+    matched &= check(Failure::GlyphTexture, glyphOrdinal, "glyph texture");
+    matched &= check(Failure::VertexBuffer, vertexOrdinal, "vertex buffer");
     matched &= check(Failure::IndexBuffer, 1, "index buffer");
     return matched;
 }

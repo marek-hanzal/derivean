@@ -134,8 +134,6 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     if (runChanged) {
         visibility.displayedRun = status.runIdentity;
         visibility.displayedTarget.reset();
-        field(*document_, "depth").SetValue("");
-        updateDepthButtonState(*document_);
         element(*document_, "details").SetScrollTop(0);
         noticeBanner_.feedback.clear();
         noticeBanner_.feedbackDeadlineNanoseconds.reset();
@@ -206,10 +204,10 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         updateFeedback();
     }
 
-    label(document, "identity",
+    label(document, "inspectorSeed",
           status.configuration.initializationMode == engine::planetRun::PlanetInitializationMode::SandboxShowcase
-              ? std::format("·  Sandbox · Seed {}", status.configuration.seed)
-              : std::format("·  Seed {}", status.configuration.seed));
+              ? std::format("Sandbox · Seed {}", status.configuration.seed)
+              : std::format("Seed {}", status.configuration.seed));
 
     if (visibility.displayedTarget != status.targetStep) {
         field(document, "destination").SetValue(std::to_string(status.targetStep));

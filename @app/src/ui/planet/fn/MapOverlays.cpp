@@ -190,23 +190,19 @@ void renderLegendPanel(Rml::ElementDocument& document, const PlanetPointOfIntere
     markup(document, "legendCategoryFilters", filterMarkup);
 }
 
-void renderMapLayersPanel(Rml::ElementDocument& document, Layer activeLayer,
-                          engine::camera::VectorOverlayMode activeVectorOverlay, bool flatMapActive,
-                          bool contoursVisible, bool visible) {
-    const std::string projectionText = flatMapActive ? "Globe [P]" : "Flat Map [P]";
-    label(document, "toggleProjection", projectionText);
-    element(document, "toggleProjection").SetClass("chosen", flatMapActive);
+void renderMapLayersPanel(Rml::ElementDocument& document, Layer activeLayer, bool flatMapActive, bool contoursVisible,
+                          bool visible) {
+    const char* shortcutSummary = flatMapActive
+                                      ? "P Globe · R Reset · +/- Zoom · V Vectors · I Inspector · Esc Menu"
+                                      : "P Flat Map · R Reset · +/- Zoom · V Vectors · I Inspector · Esc Menu";
+    label(document, "shortcutStrip", shortcutSummary);
     element(document, "toggleContours").SetClass("chosen", contoursVisible);
     show(document, "mapLayersPanel", visible);
     if (!visible) {
         return;
     }
-    for (const auto& [layer, layerKey] : planetLayers) {
+    for (const auto& [layer, layerKey] : mapDrawerLayers) {
         element(document, std::string{"mapLayer_"} + std::string{layerKey}).SetClass("chosen", activeLayer == layer);
-    }
-    for (const auto& [vectorMode, vectorKey] : planetVectorOverlays) {
-        element(document, std::string{"mapVector_"} + std::string{vectorKey})
-            .SetClass("chosen", activeVectorOverlay == vectorMode);
     }
 }
 

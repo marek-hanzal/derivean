@@ -85,6 +85,7 @@ class PlanetControl final {
     [[nodiscard]] Result selectPosition(core::Vector3Double positionMeters);
     [[nodiscard]] Result pick(double normalizedHorizontal, double normalizedVertical);
     [[nodiscard]] Result pickPixel(double horizontal, double vertical);
+    [[nodiscard]] Result clearSelection();
     [[nodiscard]] Result landAtPixel(double horizontal, double vertical);
     [[nodiscard]] Result focusPointOfInterest(
         const engine::planetPointOfInterest::PlanetPointOfInterest& pointOfInterest, bool zoomCloser = false);

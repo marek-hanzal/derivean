@@ -553,23 +553,24 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
             passed = false;
         }
 
-        // 6. Verify all 19 scalar diagnostic layers & 4 vector overlays in HUD DOM, PlanetSurfaceMap, and GPU draw.
+        // 6. Verify curated Map Layers drawer entries, Inspector-only vector controls, and full PlanetSurfaceMap
+        // layers.
         if (desktop.document() != nullptr) {
-            for (const auto& [layer, layerKey] : planetLayers) {
-                const bool hasMapButton =
+            for (const auto& [layer, layerKey] : mapDrawerLayers) {
+                passed &=
                     desktop.document()->GetElementById(std::string{"mapLayer_"} + std::string{layerKey}) != nullptr;
-                const bool hasInspectorButton = desktop.document()->GetElementById(std::string{layerKey}) != nullptr;
-                passed &= hasMapButton && hasInspectorButton;
+            }
+            for (const auto& [layer, layerKey] : planetLayers) {
+                passed &= desktop.document()->GetElementById(std::string{layerKey}) == nullptr;
             }
             for (const auto& [vectorMode, vectorKey] : planetVectorOverlays) {
-                const bool hasMapVector =
-                    desktop.document()->GetElementById(std::string{"mapVector_"} + std::string{vectorKey}) != nullptr;
+                const bool hasNoMapVector =
+                    desktop.document()->GetElementById(std::string{"mapVector_"} + std::string{vectorKey}) == nullptr;
                 const bool hasInspectorVector = desktop.document()->GetElementById(std::string{"inspectorVector_"} +
                                                                                    std::string{vectorKey}) != nullptr;
-                passed &= hasMapVector && hasInspectorVector;
+                passed &= hasNoMapVector && hasInspectorVector;
             }
-            // Projection toggle lives once in the top toolbar (never duplicated in the MAP LAYERS footer).
-            passed &= desktop.document()->GetElementById("toggleProjection") != nullptr;
+            passed &= desktop.document()->GetElementById("toggleProjection") == nullptr;
             passed &= desktop.document()->GetElementById("mapPanelProjection") == nullptr;
         } else {
             passed = false;

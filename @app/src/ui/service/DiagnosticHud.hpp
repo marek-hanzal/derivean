@@ -125,6 +125,10 @@ class DiagnosticHud final : public Rml::EventListener {
         return mapOverlay_.incomingBolideMarkerVisible;
     }
 
+    [[nodiscard]] bool inspectionPinVisible() const noexcept {
+        return mapOverlay_.inspectionPinVisible;
+    }
+
     [[nodiscard]] std::size_t visiblePointOfInterestClusterCount() const noexcept {
         return mapOverlay_.visibleClusters.size();
     }

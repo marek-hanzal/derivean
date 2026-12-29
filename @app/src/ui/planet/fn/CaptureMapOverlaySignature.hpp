@@ -30,6 +30,7 @@ namespace derivean::application::ui {
         .archetypePinsMutedInPanel = overlay.archetypePinsMutedInPanel,
         .bolideMarkersVisible = overlay.bolideMarkersVisible,
         .bolidePopoverOpen = overlay.bolidePopoverOpen,
+        .suppressInspectionPinAtPlayer = overlay.suppressInspectionPinAtPlayer,
         .viewportX = viewport.x,
         .viewportY = viewport.y,
         .viewportWidth = viewport.w,

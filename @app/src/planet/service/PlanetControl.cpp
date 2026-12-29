@@ -131,6 +131,14 @@ void PlanetControl::retireOffMainThread(std::shared_ptr<const void> object) noex
     retirePlanetMapCacheObject(mapCache_, std::move(object));
 }
 
+PlanetControl::Result PlanetControl::clearSelection() {
+    if (viewport_.view.selection.has_value()) {
+        viewport_.view.selection.reset();
+        invalidatePreparedFrame();
+    }
+    return {};
+}
+
 PlanetControl::Result PlanetControl::setFastGenerationMode(bool enabled) {
     if (viewport_.fastGenerationMode != enabled) {
         viewport_.fastGenerationMode = enabled;

@@ -4,25 +4,6 @@
     <link type="text/rcss" href="desktop.rcss"/>
 </head>
 <body>
-    <div id="header" class="strip">
-        <div id="signature" class="line">
-            <div id="mark"></div>
-            <div id="brand">DeRivean</div>
-            <div id="identity" class="number"></div>
-        </div>
-        <div id="storageNotice" class="banner">
-            <div id="storageNoticeText" class="bannerText"></div>
-            <button id="dismissStorageNotice" class="quiet bannerClose">×</button>
-        </div>
-        <div id="actions" class="line">
-            <button id="newPlanet" class="quiet">New</button>
-            <button id="savePlanet" class="quiet single">Save</button>
-            <button id="loadPlanet" class="quiet single">Load</button>
-            <button id="inspect" class="quiet">Inspector [I]</button>
-            <button id="openMenu" class="quiet">Menu [Esc]</button>
-        </div>
-    </div>
-
     <div id="stage">
         <div id="waiting">
             <div class="eyebrow">PLANET</div>
@@ -33,11 +14,8 @@
         <div id="poiLayer"></div>
         <div id="archetypePinLayer"></div>
         <div id="bolideOverlayLayer"></div>
+        <div id="inspectionPinLayer"></div>
         <div id="navigation" class="line">
-            <button id="zoomOut" class="quiet">−</button>
-            <button id="zoomIn" class="quiet">+</button>
-            <button id="resetView" class="quiet">Reset</button>
-            <button id="toggleProjection" class="quiet">Flat Map [P]</button>
             <button id="toggleContours" class="quiet">Contours [C]</button>
             <button id="toggleLegendPanel" class="quiet">Legend [L]</button>
             <button id="toggleMapLayersPanel" class="quiet">Layers [M]</button>
@@ -61,43 +39,30 @@
                 <button id="closeMapLayersPanel" class="quiet bannerClose">×</button>
             </div>
             <div id="mapLayersList">
+                <div class="layerGroupLabel firstLayerGroup">OVERVIEW</div>
                 <button id="mapLayer_natural" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Natural</div></button>
                 <button id="mapLayer_elevation" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Elevation</div></button>
-                <button id="mapLayer_temperature" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Temperature</div></button>
                 <button id="mapLayer_waterDepth" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Water Depth</div></button>
+                <button id="mapLayer_temperature" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Temperature</div></button>
                 <button id="mapLayer_seaIce" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Sea Ice</div></button>
+                <div class="layerGroupLabel">CLIMATE &amp; SURFACE</div>
                 <button id="mapLayer_precipitation" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Precipitation</div></button>
                 <button id="mapLayer_aridity" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Aridity</div></button>
-                <button id="mapLayer_soilThickness" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Soil Thickness</div></button>
                 <button id="mapLayer_vegetationBiomass" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Vegetation Biomass</div></button>
-                <button id="mapLayer_biogenicCarbonate" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Biogenic Carbonate</div></button>
+                <button id="mapLayer_soilThickness" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Soil Thickness</div></button>
                 <button id="mapLayer_sedimentCover" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Sediment Cover</div></button>
-                <button id="mapLayer_volcanicEdifices" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Volcanic Edifices</div></button>
-                <button id="mapLayer_glacialErosion" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Glacial Erosion</div></button>
-                <button id="mapLayer_heatFlux" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Surface Heat Flux</div></button>
-                <button id="mapLayer_mantleFlow" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Mantle Convection</div></button>
+                <div class="layerGroupLabel">GEOLOGY &amp; TECTONICS</div>
+                <button id="mapLayer_upperCrustFelsic" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Felsic Crust</div></button>
+                <button id="mapLayer_lowerCrustBasalt" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Basaltic Crust</div></button>
+                <button id="mapLayer_cratonicKeel" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Cratonic Keel</div></button>
+                <button id="mapLayer_thermalLithosphere" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Thermal Lithosphere</div></button>
                 <button id="mapLayer_crustalMotion" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Crustal Motion</div></button>
                 <button id="mapLayer_crustalStrain" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Crustal Strain</div></button>
-                <button id="mapLayer_plasticDamage" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Plastic Damage</div></button>
-                <button id="mapLayer_thermalLithosphere" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Thermal Lithosphere</div></button>
-                <button id="mapLayer_lowerCrustBasalt" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Lower Crust (Basalt)</div></button>
-                <button id="mapLayer_upperCrustFelsic" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Upper Crust (Felsic)</div></button>
-                <button id="mapLayer_cratonicKeel" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Cratonic Keel</div></button>
-                <button id="mapLayer_slabPull" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Slab Pull Load</div></button>
-                <button id="mapLayer_iron" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Iron</div></button>
-                <button id="mapLayer_pressure" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Pressure</div></button>
-                <button id="mapLayer_density" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Density</div></button>
-                <button id="mapLayer_liquid" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Liquid / Melt</div></button>
-                <button id="mapLayer_gravity" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Gravity</div></button>
-            </div>
-            <div class="panelSectionDivider"></div>
-            <div class="caption panelSectionLabel">Vector Arrows [V]</div>
-            <div id="mapVectorControls" class="vectorChipGrid">
-                <button id="mapVector_none" class="quiet smallChip vectorChip">Off</button>
-                <button id="mapVector_mantleVelocity" class="quiet smallChip vectorChip">Mantle Flow</button>
-                <button id="mapVector_plateVelocity" class="quiet smallChip vectorChip">Plate Velocity</button>
-                <button id="mapVector_slabPull" class="quiet smallChip vectorChip">Slab Pull</button>
-                <button id="mapVector_ridgePush" class="quiet smallChip vectorChip">Ridge Push</button>
+                <button id="mapLayer_plasticDamage" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Brittle Damage</div></button>
+                <button id="mapLayer_volcanicEdifices" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Volcanic Edifices</div></button>
+                <button id="mapLayer_heatFlux" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Surface Heat Flux</div></button>
+                <button id="mapLayer_mantleFlow" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Mantle Convection</div></button>
+                <button id="mapLayer_liquid" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Melt Fraction</div></button>
             </div>
         </div>
         <div id="archetypesPanel" class="floatingPanel">
@@ -144,11 +109,16 @@
         <div id="planetaryClockBar"><div id="planetaryClockPill" class="number"></div></div>
         <div id="bolideCountdownPill" class="number"></div>
         <div id="localTerrainStatus" class="number"></div>
+        <div id="shortcutStrip">P Flat Map · R Reset · +/- Zoom · V Vectors · I Inspector · Esc Menu</div>
         <div id="legend">
             <div id="legendTitle" class="caption"></div>
             <div id="layerValue" class="number"></div>
             <div id="colors" class="line"></div>
             <div class="split number"><div id="low"></div><div id="middle"></div><div id="high"></div></div>
+        </div>
+        <div id="storageNotice" class="banner">
+            <div id="storageNoticeText" class="bannerText"></div>
+            <button id="dismissStorageNotice" class="quiet bannerClose">×</button>
         </div>
         <div id="feedback" class="banner">
             <div id="feedbackText" class="bannerText"></div>
@@ -158,28 +128,11 @@
 
     <div id="details" class="panel">
         <div id="inspection">
-            <div class="eyebrow">INSPECTOR</div>
-            <div id="surfaceControls" class="line pair">
-                <button id="globeMode">Globe</button><button id="mapMode">Flat map</button>
+            <div class="split inspectorHeader">
+                <div class="eyebrow">INSPECTOR</div>
+                <div id="inspectorSeed" class="number"></div>
             </div>
-            <div id="layerControls">
-                <div class="line layers">
-                    <button id="natural">Natural</button><button id="elevation">Elevation</button>
-                    <button id="waterDepth">Water</button><button id="seaIce">Sea Ice</button>
-                    <button id="precipitation">Precipitation</button><button id="aridity">Aridity</button>
-                    <button id="sedimentCover">Sediment</button><button id="volcanicEdifices">Volcanic</button>
-                    <button id="glacialErosion">Glacial</button>
-                    <button id="soilThickness">Soil</button><button id="vegetationBiomass">Biomass</button>
-                    <button id="biogenicCarbonate">Reefs</button>
-                    <button id="temperature">Temperature</button><button id="heatFlux">Heat Flux</button>
-                    <button id="mantleFlow">Mantle</button><button id="crustalMotion">Motion</button>
-                    <button id="crustalStrain">Strain</button><button id="plasticDamage">Damage</button>
-                    <button id="thermalLithosphere">Lithosphere</button><button id="lowerCrustBasalt">Basalt</button>
-                    <button id="upperCrustFelsic">Felsic</button><button id="cratonicKeel">Keel</button>
-                    <button id="slabPull">Slab Pull</button><button id="iron">Iron</button>
-                    <button id="pressure">Pressure</button><button id="density">Density</button>
-                    <button id="liquid">Liquid</button><button id="gravity">Gravity</button>
-                </div>
+            <div id="vectorControls">
                 <div class="caption">Vector arrows [V]</div>
                 <div id="inspectorVectorControls" class="line vectorRow">
                     <button id="inspectorVector_none">Off</button>
@@ -189,33 +142,14 @@
                     <button id="inspectorVector_ridgePush">Ridge Push</button>
                 </div>
             </div>
-            <div id="depthControls">
-                <div class="caption">Depth below the surface (m)</div>
-                <div class="line"><input id="depth" type="text"/><button id="applyDepth">Set</button></div>
-                <div class="line pair"><button id="top">Surface</button><button id="center">Core</button></div>
-            </div>
             <div id="readings"></div>
-            <div class="group">
-                <div class="caption">Processes</div>
-                <div class="note">Universal EOS, self-gravity and SCVT Voronoi radial columns active.</div>
-            </div>
             <div id="runDetails"></div>
-        </div>
-        <div id="technical" class="group">
-            <div class="eyebrow">SYSTEM</div>
-            <div class="split"><div>Graphics driver</div><span id="renderer" class="number"></span></div>
-            <div class="split"><div>Local MCP</div><span id="connection" class="number"></span></div>
         </div>
     </div>
 
     <div id="timeline" class="strip">
         <div id="timelineLeft" class="line">
-            <div id="phaseBadge" class="line">
-                <div id="phaseDot"></div>
-                <div id="phase" class="accent"></div>
-            </div>
             <div id="transport" class="line">
-                <button id="playback" class="single inactive">Resume</button>
                 <button id="one" class="single number">+1</button>
                 <button id="two" class="single number">+2</button>
                 <button id="five" class="single number">+5</button>
@@ -232,9 +166,8 @@
         </div>
         <div id="targetDivider" class="timelineDivider"></div>
         <div id="targetControls" class="line">
-            <div class="caption wide">Target</div>
             <input id="destination" type="text"/>
-            <button id="runTo" class="single">Go</button>
+            <button id="playback" class="single inactive">Run</button>
         </div>
     </div>
 
@@ -245,6 +178,7 @@
                 <button id="play" class="single primary">Play</button>
                 <button id="customPlanet" class="single">Custom planet</button>
                 <button id="sandbox" class="single">Sandbox</button>
+                <button id="loadPlanet" class="single">Load</button>
                 <div id="homeDivider"></div>
                 <button id="help" class="single quiet">Help</button>
                 <button id="quit" class="single quiet">Quit</button>
@@ -353,7 +287,7 @@
         </div>
         <div class="group">
             <div class="eyebrow">PLANET &amp; TIME</div>
-            <div class="split"><div>New planet</div><span>New / Esc</span></div>
+            <div class="split"><div>New planet</div><span>Esc</span></div>
             <div class="split"><div>Save planet</div><span>F5</span></div>
             <div class="split"><div>Load planet</div><span>F9</span></div>
             <div class="split"><div>Advance steps / Day Time</div><span>1 / 2 / 5</span></div>

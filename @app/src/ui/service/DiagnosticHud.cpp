@@ -25,7 +25,7 @@ DiagnosticHud::~DiagnosticHud() {
 
 bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDevice, std::uint32_t viewportWidthPixels,
                                std::uint32_t viewportHeightPixels, float displayDensityScale, bool inspectorVisible,
-                               bool localControl) {
+                               bool /*localControl*/) {
     constexpr auto documentPath = "ui/desktop.rml";
     viewportWidthPixels_ = viewportWidthPixels;
     viewportHeightPixels_ = viewportHeightPixels;
@@ -77,9 +77,6 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
         shutdown();
         return false;
     }
-    const auto* driver = SDL_GetGPUDeviceDriver(graphicsDevice.deviceHandle());
-    label(*document_, "renderer", driver ? driver : "Unknown");
-    label(*document_, "connection", localControl ? "Listening" : "Off");
     if (panelVisibility_.interactive) {
         document_->AddEventListener(Rml::EventId::Click, this);
         document_->AddEventListener(Rml::EventId::Change, this);
@@ -90,7 +87,6 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
     updateLayout();
     updateFeedback();
     updateStorageButtons();
-    updateDepthButtonState(*document_);
     clearStorageNotice();
     document_->Show();
     context_->Update();

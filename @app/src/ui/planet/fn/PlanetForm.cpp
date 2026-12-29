@@ -119,15 +119,6 @@ std::expected<std::uint64_t, std::string> readClampedTargetStep(std::string_view
     return std::min(value, maximumStep);
 }
 
-std::expected<double, std::string> readDepth(std::string_view text) {
-    double depth = 0.0;
-    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), depth);
-    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || !std::isfinite(depth) || depth < 0.0) {
-        return std::unexpected("Enter a non-negative depth in meters.");
-    }
-    return depth;
-}
-
 std::string percentage(std::uint64_t step, std::uint64_t count) {
     if (count == 0U) {
         return "0%";
@@ -197,25 +188,29 @@ void openForm(Rml::ElementDocument& document, const engine::planetRun::Configura
     refreshForm(document, replacing);
 }
 
-void updateRunToButtonState(Rml::ElementDocument& document, const engine::planetRun::Status& status) {
+void updatePlaybackButtonState(Rml::ElementDocument& document, const engine::planetRun::Status& status) {
+    using engine::planetRun::Phase;
     const bool available = status.snapshot != nullptr;
-    const bool paused =
-        status.phase == engine::planetRun::Phase::paused || status.phase == engine::planetRun::Phase::failed;
+    const bool running = status.phase == Phase::running || status.phase == Phase::initializing;
+    const bool pauseRequested = status.phase == Phase::pauseRequested;
+    const bool failed = status.phase == Phase::failed;
+    const bool paused = status.phase == Phase::paused;
     const bool dayTime = available && status.snapshot->sample->time.mode == simulation::time::TimeMode::DayTime;
     const std::uint64_t currentStep = available ? status.snapshot->sample->time.step : 0U;
     const std::uint64_t stepCount = status.configuration.stepCount;
-    bool enabled = available && paused && !dayTime && currentStep < stepCount;
-    if (enabled) {
-        const auto target = readClampedTargetStep(field(document, "destination").GetValue(), stepCount);
-        enabled = target.has_value() && *target > currentStep;
-    }
-    element(document, "runTo").SetClass("inactive", !enabled);
-}
 
-void updateDepthButtonState(Rml::ElementDocument& document) {
-    const auto depthText = field(document, "depth").GetValue();
-    const bool valid = !depthText.empty() && readDepth(depthText).has_value();
-    element(document, "applyDepth").SetClass("inactive", !valid);
+    bool canRunTarget = false;
+    if (available && paused && !dayTime && currentStep < stepCount) {
+        const auto target = readClampedTargetStep(field(document, "destination").GetValue(), stepCount);
+        canRunTarget = target.has_value() && *target > currentStep;
+    }
+
+    const bool active = running || failed || canRunTarget;
+    auto& playbackButton = element(document, "playback");
+    playbackButton.SetClass("primary", active);
+    playbackButton.SetClass("inactive", !active);
+    const char* buttonText = (running || pauseRequested) ? "Pause" : (failed ? "Retry" : "Run");
+    label(document, "playback", buttonText);
 }
 
 } // namespace derivean::application::ui

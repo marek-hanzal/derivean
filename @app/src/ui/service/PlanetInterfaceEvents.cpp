@@ -16,9 +16,7 @@ void DiagnosticHud::ProcessEvent(Rml::Event& event) {
         if (panelVisibility_.setupVisible && panelVisibility_.customSetup) {
             refreshForm(*document_, panelVisibility_.displayedRun != 0U);
         } else if (target->GetId() == "destination" && planet_ != nullptr) {
-            updateRunToButtonState(*document_, planet_->read());
-        } else if (target->GetId() == "depth") {
-            updateDepthButtonState(*document_);
+            updatePlaybackButtonState(*document_, planet_->read());
         }
         return;
     }

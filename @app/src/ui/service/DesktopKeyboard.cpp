@@ -83,8 +83,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
     if (inField) {
         if (enter) {
             if (!event.repeat) {
-                const auto& identifier = context_->GetFocusElement()->GetId();
-                activate(panelVisibility_.setupVisible ? "start" : identifier == "depth" ? "applyDepth" : "runTo");
+                activate(panelVisibility_.setupVisible ? "start" : "runTo");
             }
         } else if (const auto identifier = input::editingKey(key); identifier != Rml::Input::KI_UNKNOWN) {
             context_->ProcessKeyDown(identifier, input::modifiers(event.mod));

@@ -43,22 +43,10 @@ scrollbarvertical { width: 9dp; }
 scrollbarvertical slidertrack { background-color: #131e27; }
 scrollbarvertical sliderbar { width: 7dp; min-height: 30dp; background-color: #425665; border-radius: 3dp; }
 scrollbarvertical sliderbar:hover { background-color: #8addca; }
-#header {
-    position: absolute; top: 0; left: 0; right: 0; z-index: 4;
-    height: 38dp; padding: 0 14dp;
-    background-color: #0e151d; border-bottom: 1dp #22303b;
-}
-#signature { gap: 7dp; flex-shrink: 0; }
-#mark { width: 9dp; height: 9dp; background-color: #8addca; border-radius: 2dp; }
-#brand { font-size: 15dp; font-weight: bold; letter-spacing: -0.3dp; }
-#identity { font-size: 12dp; color: #9eb1c0; white-space: nowrap; }
 #storageNotice {
-    flex: 1; min-width: 0; max-width: 44%; max-height: 30dp; overflow-y: auto;
-    padding: 2dp 8dp; text-align: center; word-break: break-word; font-size: 12dp;
-    border: 1dp #334351; border-radius: 4dp; background-color: #111922; color: #dce8f0;
+    overflow-y: auto; text-align: center; word-break: break-word; font-size: 12dp;
+    border: 1dp #334351; border-radius: 5dp; background-color: #111922eb; color: #dce8f0;
 }
-#actions { flex-shrink: 0; gap: 4dp; }
-#actions button { height: 26dp; line-height: 24dp; padding: 0 9dp; font-size: 12dp; }
 #storageNotice.error { border-color: #ffba83; background-color: #281e19; color: #ffd3b3; }
 #storageNotice.pending { cursor: default; }
 .banner {
@@ -72,7 +60,7 @@ button.bannerClose {
 }
 #storageNotice.error button.bannerClose, #feedback button.bannerClose { color: #ffd3b3; }
 #stage { position: absolute; left: 0; z-index: 0; }
-#atlasLabelLayer, #poiLayer, #archetypePinLayer, #bolideOverlayLayer {
+#atlasLabelLayer, #poiLayer, #archetypePinLayer, #bolideOverlayLayer, #inspectionPinLayer {
     position: absolute; top: 0; left: 0; right: 0; bottom: 0;
     pointer-events: none; overflow: hidden;
 }
@@ -80,6 +68,7 @@ button.bannerClose {
 #poiLayer { z-index: 1; }
 #archetypePinLayer { z-index: 2; }
 #bolideOverlayLayer { z-index: 2; }
+#inspectionPinLayer { z-index: 2; }
 .atlasLabel {
     position: absolute; font-family: Inter; font-size: 11dp; font-weight: bold;
     letter-spacing: 1.4dp; line-height: 15dp; white-space: nowrap;
@@ -143,8 +132,27 @@ button.bolidePin.chosen { background-color: #5a2a0ef7; border-color: #ffffff; co
     font-family: "JetBrains Mono"; font-size: 11dp; font-weight: bold; line-height: 16dp;
     color: #ffd8b0;
 }
+button.inspectionPin {
+    position: absolute; pointer-events: auto;
+    display: block; padding: 0;
+    width: 24dp; height: 26dp; margin-left: -12dp; margin-top: -27dp;
+    border-width: 0; background-color: #00000000;
+}
+button.inspectionPin:hover, button.inspectionPin:active { background-color: #00000000; }
+.inspectionPinDrop {
+    position: absolute; left: 4dp; top: 5dp; width: 16dp; height: 16dp;
+    border-radius: 8dp 8dp 8dp 0dp;
+    transform: rotate(-45deg);
+    background-color: #ffba83; border: 2dp #ffffff;
+    pointer-events: none;
+}
+button.inspectionPin:hover .inspectionPinDrop { background-color: #ffd9b3; border-color: #ffffff; }
+.inspectionPinCore {
+    position: absolute; left: 4dp; top: 4dp; width: 4dp; height: 4dp;
+    border-radius: 2dp; background-color: #0e151d; pointer-events: none;
+}
 #navigation {
-    position: absolute; top: 10dp; left: 12dp; gap: 4dp; z-index: 2;
+    position: absolute; top: 12dp; left: 12dp; gap: 4dp; z-index: 2;
     pointer-events: none;
 }
 #navigation button {
@@ -153,7 +161,6 @@ button.bolidePin.chosen { background-color: #5a2a0ef7; border-color: #ffffff; co
 }
 #navigation button:hover { background-color: #243340; border-color: #4a6375; color: #ffffff; }
 #navigation button.chosen { background-color: #193734e8; border-color: #4a9388; color: #9ff0dd; }
-#zoomOut, #zoomIn { padding: 0; width: 24dp; height: 24dp; font-size: 14dp; line-height: 22dp; }
 .floatingPanel {
     position: absolute; background-color: #0e161ff2; border: 1dp #2b3d4c;
     border-radius: 6dp; padding: 10dp 12dp; font-size: 13dp; color: #e6edf2;
@@ -191,10 +198,15 @@ button.poiFilterRow.emptyCategory { color: #677a88; border-color: #1b2833; backg
     padding: 0 6dp; height: 17dp; line-height: 17dp; border-radius: 8dp; background-color: #0a1017;
 }
 #mapLayersPanel { left: 12dp; top: 44dp; width: 244dp; z-index: 3; }
-#mapLayersList { display: block; max-height: 316dp; overflow-y: auto; padding-right: 2dp; }
+#mapLayersList { display: block; max-height: 440dp; overflow-y: auto; padding-right: 2dp; }
+.layerGroupLabel {
+    font-family: "JetBrains Mono"; font-size: 10dp; letter-spacing: 1.4dp;
+    color: #7d94a4; margin: 9dp 0 4dp 2dp;
+}
+.layerGroupLabel.firstLayerGroup { margin-top: 0; }
 button.layerOption {
-    display: flex; align-items: center; gap: 8dp; width: 100%; height: 26dp;
-    line-height: 24dp; padding: 0 9dp; margin-bottom: 3dp; font-size: 12dp; text-align: left;
+    display: flex; align-items: center; gap: 8dp; width: 100%; height: 24dp;
+    line-height: 22dp; padding: 0 9dp; margin-bottom: 3dp; font-size: 12dp; text-align: left;
     background-color: #131e28; border: 1dp #243442; color: #c7d6e2;
 }
 button.layerOption.chosen { background-color: #193734; border-color: #4a9388; color: #9ff0dd; }
@@ -203,10 +215,6 @@ button.layerOption.chosen { background-color: #193734; border-color: #4a9388; co
     border: 1dp #5b7282; background-color: #0b1219;
 }
 button.layerOption.chosen .radioDot { background-color: #8addca; border-color: #8addca; }
-.panelSectionDivider { height: 1dp; background-color: #243440; margin: 7dp 0 8dp; }
-.panelSectionLabel { margin-bottom: 5dp; font-size: 11dp; }
-.vectorChipGrid { display: flex; flex-wrap: wrap; gap: 4dp; }
-button.vectorChip { width: 48%; text-align: center; padding: 0 4dp; }
 #archetypesPanel { left: 12dp; top: 44dp; width: 280dp; display: block; z-index: 3; }
 .archetypeFallbackBanner {
     display: flex; align-items: center; justify-content: space-between; gap: 6dp;
@@ -326,6 +334,14 @@ button.bolideWatchButton:hover { background-color: #ffb87a; color: #120802; }
     background-color: #0b1118c8; border: 1dp #33435188;
     border-radius: 6dp; color: #e6edf2; pointer-events: none;
 }
+#shortcutStrip {
+    position: absolute; left: 12dp; bottom: 10dp; z-index: 2;
+    font-family: "JetBrains Mono"; font-size: 11dp; line-height: 16dp;
+    color: #93a7b6c8;
+    background-color: #0b1118a4; border: 1dp #22303c70; border-radius: 4dp;
+    padding: 3dp 9dp; white-space: nowrap;
+    pointer-events: none;
+}
 #feedback {
     position: absolute; top: 48dp; left: 50%; margin-left: -210dp; width: 420dp; max-height: 140dp;
     overflow-y: auto; z-index: 6; padding: 8dp 12dp;
@@ -363,57 +379,63 @@ button.stageChip { height: 30dp; line-height: 28dp; padding: 0 10dp; font-size: 
     background-color: #0e151d; border-top: 1dp #22303b;
 }
 #timelineLeft { flex-shrink: 0; gap: 8dp; }
-#phaseBadge {
-    width: 92dp; min-width: 92dp; gap: 6dp; flex-shrink: 0; padding: 0 8dp; height: 24dp;
-    justify-content: flex-start;
-    border-radius: 12dp; background-color: #16212b; border: 1dp #243440;
-}
-#phaseDot { width: 6dp; height: 6dp; flex-shrink: 0; border-radius: 3dp; background-color: #7996a8; }
-#phaseDot.running { background-color: #8addca; }
-#phaseDot.failed, #phaseDot.dayTime { background-color: #ffba83; }
-#phase { font-size: 12dp; white-space: nowrap; overflow: hidden; }
 #transport { gap: 4dp; flex-shrink: 0; }
 #transport button { height: 26dp; line-height: 24dp; padding: 0 9dp; font-size: 12dp; flex-shrink: 0; }
-#transport #playback { width: 68dp; min-width: 68dp; padding: 0; text-align: center; }
 #transport button.number { width: 36dp; min-width: 36dp; padding: 0; font-size: 12dp; text-align: center; }
 #transport #timeMode { width: 76dp; min-width: 76dp; padding: 0; text-align: center; }
 #transport #fastGeneration { width: 46dp; min-width: 46dp; padding: 0; text-align: center; }
 .timelineDivider { width: 1dp; height: 18dp; background-color: #243440; flex-shrink: 0; }
 #clock { flex: 1; min-width: 0; gap: 8dp; }
-#step { width: 124dp; min-width: 124dp; font-size: 12dp; white-space: nowrap; overflow: hidden; flex-shrink: 0; text-align: left; }
-#age { width: 156dp; min-width: 156dp; font-size: 12dp; white-space: nowrap; overflow: hidden; flex-shrink: 0; text-align: left; }
+#step { width: 92dp; min-width: 92dp; font-size: 12dp; white-space: nowrap; overflow: hidden; flex-shrink: 0; text-align: left; }
+#age { width: 148dp; min-width: 148dp; font-size: 12dp; white-space: nowrap; overflow: hidden; flex-shrink: 0; text-align: left; }
 .timelineSeparator { color: #5b7282; font-size: 12dp; flex-shrink: 0; }
 #progress { flex: 1; min-width: 24dp; height: 4dp; border-radius: 2dp; overflow: hidden; }
 #elapsed { height: 100%; background-color: #8addca; border-radius: 2dp; }
 #targetControls { gap: 6dp; flex-shrink: 0; }
-#targetControls .caption { font-size: 12dp; white-space: nowrap; }
-#destination { width: 76dp; height: 26dp; padding: 2dp 8dp; font-size: 12dp; line-height: 20dp; flex-shrink: 0; }
-#runTo { width: 40dp; min-width: 40dp; height: 26dp; line-height: 24dp; padding: 0; font-size: 12dp; flex-shrink: 0; }
+#destination { width: 72dp; height: 26dp; padding: 2dp 8dp; font-size: 12dp; line-height: 20dp; flex-shrink: 0; }
+#targetControls #playback {
+    width: 78dp; min-width: 78dp; max-width: 78dp;
+    height: 26dp; line-height: 24dp; padding: 0; font-size: 12dp; text-align: center; flex-shrink: 0;
+}
 .panel {
-    position: absolute; right: 0; top: 38dp; bottom: 40dp; width: 352dp;
+    position: absolute; right: 0; top: 0; bottom: 40dp; width: 460dp;
     padding: 18dp; overflow-y: auto; overflow-x: hidden;
     background-color: #111922; border-left: 1dp #243440;
     word-break: break-word; font-size: 14dp;
 }
+.inspectorHeader { margin: 0 0 8dp; }
+#inspectorSeed { font-size: 12dp; color: #9eb1c0; white-space: nowrap; }
 #details { z-index: 1; }
 #shade { position: absolute; top: 0; bottom: 0; left: 0; right: 0; background-color: #060c1466; z-index: 2; }
 #guide { background-color: #15202a; z-index: 3; }
 #guide.setupDetails { top: 0; bottom: 0; }
 #guide span, .panel .number { color: #dfecf3; font-size: 13dp; text-align: right; }
-.panel .split { margin: 7dp 0; color: #a8bccb; }
-.panel .group, #depthControls { margin: 16dp 0 0; padding-top: 14dp; border-top: 1dp #2a3945; }
+.panel .split { margin: 6dp 0; color: #a8bccb; }
+.panel .group { margin: 16dp 0 0; padding-top: 14dp; border-top: 1dp #2a3945; }
 .panel .caption { color: #95d9ce; margin-bottom: 7dp; }
 .panel button { padding: 0 9dp; height: 32dp; line-height: 30dp; font-size: 13dp; }
-.pair { margin: 9dp 0; }
-.pair button { flex: 1; }
-.layers { flex-wrap: wrap; gap: 5dp; margin: 10dp 0; }
-.layers button { width: 31%; padding: 0; font-size: 12dp; }
-.vectorRow { flex-wrap: wrap; gap: 5dp; margin: 6dp 0 10dp; }
-.vectorRow button { width: 48%; height: 28dp; line-height: 26dp; padding: 0 4dp; font-size: 12dp; }
-#depth { flex: 1; }
+#vectorControls { margin-top: 6dp; }
+.vectorRow { flex-wrap: wrap; gap: 5dp; margin: 6dp 0 4dp; }
+.vectorRow button { flex: 1; min-width: 72dp; height: 28dp; line-height: 26dp; padding: 0 6dp; font-size: 12dp; }
 #readings { margin-top: 14dp; }
+.boreholeUnitCard {
+    margin-top: 8dp; padding: 8dp 10dp;
+    background-color: #15202b; border: 1dp #253543; border-radius: 5dp;
+}
+.boreholeUnitHeader {
+    display: flex; align-items: center; justify-content: space-between; gap: 8dp;
+    padding-bottom: 5dp; margin-bottom: 6dp; border-bottom: 1dp #22313e;
+}
+.boreholeUnitTitle { font-size: 13dp; font-weight: bold; color: #e6f0f7; }
+.panel .boreholeUnitThickness { font-size: 13dp; font-weight: bold; color: #8addca; white-space: nowrap; }
+.boreholeUnitGrid { display: flex; flex-wrap: wrap; justify-content: space-between; row-gap: 4dp; }
+.boreholeMetric {
+    display: flex; align-items: center; justify-content: space-between; gap: 6dp;
+    width: 47.5%; font-size: 12dp;
+}
+.boreholeMetricLabel { color: #8fa6b8; white-space: nowrap; }
+.boreholeMetricValue { color: #dfecf3; font-size: 12dp; text-align: right; white-space: nowrap; }
 #details.setupDetails { top: 0; bottom: 0; }
-#details.setupDetails #technical { border-top-width: 0; margin-top: 0; }
 #details.fullHeight, #guide.fullHeight { top: 0; bottom: 0; }
 #boundaries { position: absolute; left: 0; right: 0; top: -3dp; height: 8dp; }
 #boundaries div { position: absolute; top: 0; width: 1dp; height: 8dp; background-color: #607789; }
@@ -454,31 +476,26 @@ button.stageChip { height: 30dp; line-height: 28dp; padding: 0 10dp; font-size: 
     display: block; width: 100%; height: 40dp; line-height: 38dp;
     margin-top: 8dp; font-size: 15dp;
 }
-.medium .wide { display: none; }
 .medium #timeline { padding: 0 8dp; gap: 5dp; }
 .medium #timelineLeft { gap: 5dp; }
-.medium #phaseBadge { width: 84dp; min-width: 84dp; padding: 0 7dp; gap: 5dp; }
 .medium #transport { gap: 3dp; }
 .medium #transport button { font-size: 11dp; }
-.medium #transport #playback { width: 62dp; min-width: 62dp; }
-.medium #transport button.number { width: 30dp; min-width: 30dp; font-size: 11dp; }
-.medium #transport #timeMode { width: 66dp; min-width: 66dp; }
-.medium #transport #fastGeneration { width: 38dp; min-width: 38dp; }
+.medium #transport button.number { width: 32dp; min-width: 32dp; font-size: 11dp; }
+.medium #transport #timeMode { width: 68dp; min-width: 68dp; }
+.medium #transport #fastGeneration { width: 40dp; min-width: 40dp; }
 .medium #clock { gap: 5dp; }
-.medium #step { width: 106dp; min-width: 106dp; font-size: 11dp; }
-.medium #age { width: 116dp; min-width: 116dp; font-size: 11dp; }
-.medium #targetControls { gap: 4dp; }
-.medium #destination { width: 52dp; font-size: 11dp; padding: 2dp 6dp; }
-.medium #runTo { width: 34dp; min-width: 34dp; font-size: 11dp; }
+.medium #step { width: 84dp; min-width: 84dp; font-size: 11dp; }
+.medium #age { width: 122dp; min-width: 122dp; font-size: 11dp; }
+.medium #targetControls { gap: 5dp; }
+.medium #destination { width: 58dp; font-size: 11dp; padding: 2dp 6dp; }
+.medium #targetControls #playback { width: 70dp; min-width: 70dp; max-width: 70dp; font-size: 11dp; }
+.medium .panel { width: 360dp; padding: 14dp; }
+.medium #shortcutStrip { left: 10dp; bottom: 8dp; font-size: 10dp; padding: 2dp 7dp; }
 .medium #feedback { margin-left: -190dp; width: 380dp; }
-.narrow #header { height: 36dp; padding: 0 10dp; }
-.narrow #actions { gap: 2dp; }
-.narrow #actions button { padding: 0 6dp; font-size: 12dp; }
-.narrow .wide { display: none; }
 .narrow #headline { font-size: 31dp; }
 .narrow #preview { font-size: 16dp; }
 .narrow #form { padding: 20dp 0; }
-.narrow .panel { top: 36dp; bottom: 40dp; width: 270dp; padding: 12dp; }
+.narrow .panel { top: 0; bottom: 40dp; width: 270dp; padding: 12dp; }
 .narrow #guide.setupDetails, .narrow #details.setupDetails, .narrow #guide.fullHeight, .narrow #details.fullHeight {
     top: 0; bottom: 0;
 }
@@ -492,7 +509,7 @@ button.stageChip { height: 30dp; line-height: 28dp; padding: 0 10dp; font-size: 
 .narrow #legendPanel { left: 8dp; top: 38dp; width: 214dp; padding: 8dp; }
 .narrow #mapLayersPanel { left: 8dp; top: 38dp; width: 210dp; padding: 8dp; }
 .narrow #archetypesPanel { left: 8dp; top: 38dp; width: 224dp; padding: 8dp; }
-.narrow #mapLayersList { max-height: 210dp; }
+.narrow #mapLayersList { max-height: 196dp; }
 .narrow #poiPopover { width: 230dp; padding: 8dp; }
 .narrow #archetypePopover { width: 236dp; padding: 8dp; }
 .narrow #bolidePopover { width: 240dp; padding: 8dp; }
@@ -500,27 +517,25 @@ button.stageChip { height: 30dp; line-height: 28dp; padding: 0 10dp; font-size: 
 .narrow #planetaryClockPill { padding: 4dp 10dp; font-size: 11dp; }
 .narrow #bolideCountdownPill { top: 40dp; margin-left: -165dp; width: 330dp; font-size: 11dp; padding: 4dp 8dp; }
 .narrow #feedback { top: 40dp; margin-left: -165dp; width: 330dp; }
-.narrow #timeline { height: 40dp; padding: 0 4dp; gap: 3dp; }
-.narrow #timelineLeft { gap: 3dp; }
-.narrow #phaseBadge { width: 82dp; min-width: 82dp; padding: 0 6dp; gap: 5dp; }
-.narrow #phase { font-size: 11dp; }
+.narrow #shortcutStrip { left: 8dp; bottom: 8dp; font-size: 9dp; padding: 2dp 6dp; }
+.narrow #timeline { height: 40dp; padding: 0 6dp; gap: 4dp; }
+.narrow #timelineLeft { gap: 4dp; }
 .narrow #transport { gap: 2dp; }
-.narrow #transport button { font-size: 11dp; padding: 0 6dp; }
-.narrow #transport #playback { width: 60dp; min-width: 60dp; padding: 0; }
-.narrow #transport button.number { width: 26dp; min-width: 26dp; padding: 0; font-size: 10dp; }
-.narrow #transport #timeMode { width: 56dp; min-width: 56dp; padding: 0; font-size: 10dp; }
-.narrow #transport #fastGeneration { width: 32dp; min-width: 32dp; padding: 0; font-size: 10dp; }
-.narrow #clock { gap: 3dp; }
-.narrow #step { width: 94dp; min-width: 94dp; font-size: 10dp; }
-.narrow #age { width: 94dp; min-width: 94dp; font-size: 10dp; }
+.narrow #transport button { font-size: 10dp; padding: 0 6dp; }
+.narrow #transport button.number { width: 28dp; min-width: 28dp; padding: 0; font-size: 10dp; }
+.narrow #transport #timeMode { width: 60dp; min-width: 60dp; padding: 0; font-size: 10dp; }
+.narrow #transport #fastGeneration { width: 36dp; min-width: 36dp; padding: 0; font-size: 10dp; }
+.narrow #clock { gap: 4dp; }
+.narrow #step { width: 74dp; min-width: 74dp; font-size: 10dp; }
+.narrow #age { width: 106dp; min-width: 106dp; font-size: 10dp; }
 .narrow #progress { min-width: 14dp; }
-.narrow #targetControls { gap: 2dp; }
-.narrow #destination { width: 38dp; font-size: 10dp; padding: 2dp 4dp; }
-.narrow #runTo { width: 26dp; min-width: 26dp; font-size: 10dp; padding: 0; }
+.narrow #targetControls { gap: 4dp; }
+.narrow #destination { width: 48dp; font-size: 10dp; padding: 2dp 5dp; }
+.narrow #targetControls #playback { width: 64dp; min-width: 64dp; max-width: 64dp; font-size: 10dp; padding: 0; }
 .narrow .panel .split { flex-wrap: wrap; row-gap: 1dp; }
-.narrow #legend { right: 4%; padding: 6dp; font-size: 10dp; }
+.narrow #legend { right: 8dp; bottom: 8dp; width: 210dp; padding: 6dp 8dp; font-size: 10dp; }
 .narrow #layerValue { font-size: 12dp; }
-.narrow .layers button { font-size: 12dp; width: 48%; }
+.narrow .boreholeMetric { width: 100%; }
 .compact #form { padding: 8dp 0; }
 .compact #headline { font-size: 25dp; letter-spacing: -0.5dp; }
 .compact #preview { font-size: 16dp; margin-top: 0; }
@@ -534,7 +549,8 @@ button.stageChip { height: 30dp; line-height: 28dp; padding: 0 10dp; font-size: 
 .compact #start { height: 36dp; line-height: 34dp; }
 .compact .field, .compact #start { font-size: 14dp; }
 .compact #legend { bottom: 6dp; }
-.compact #navigation { top: 6dp; }
+.compact #mapLayersList { max-height: 196dp; }
+.compact #navigation { top: 8dp; }
 .compact #planetaryClockBar { top: 6dp; }
 .compact #home { padding: 10dp 0 12dp; }
 .compact #title { font-size: 40dp; margin-bottom: 10dp; letter-spacing: -1dp; }

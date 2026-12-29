@@ -77,9 +77,10 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
     const std::string expectedGroundedRadialToken = std::format("· R {:.3f} km", groundedRadialDistanceMeters * 1.0e-3);
     const std::string groundedTerrainStatus = desktop.document()->GetElementById("localTerrainStatus")->GetInnerRML();
     if (surfaceViewport.y != 0 || surfaceViewport.h != 360 || surfaceViewport.w != 640 ||
-        desktop.document()->GetElementById("header")->IsVisible(true) ||
+        desktop.document()->GetElementById("header") != nullptr ||
         desktop.document()->GetElementById("timeline")->IsVisible(true) ||
         desktop.document()->GetElementById("navigation")->IsVisible(true) ||
+        desktop.document()->GetElementById("shortcutStrip")->IsVisible(true) ||
         !desktop.document()->GetElementById("crosshair")->IsVisible(true) ||
         !desktop.document()->GetElementById("localTerrainStatus")->IsVisible(true) ||
         groundedTerrainStatus.find("Alt ") == std::string::npos ||
@@ -144,9 +145,8 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
     }
     sendKeyDown(desktop, SDLK_I, SDL_KMOD_NONE, SDL_SCANCODE_I);
     if (!drawTestFrame(graphics, desktop, scene) ||
-        desktop.document()->GetElementById("readings")->GetInnerRML().find("Day Time jump") == std::string::npos ||
-        desktop.document()->GetElementById("readings")->GetInnerRML().find("+6h") == std::string::npos) {
-        return fail("Inspector Surface Explorer group did not show updated Day Time jump +6h row.");
+        desktop.document()->GetElementById("readings")->GetInnerRML().find("Surface Explorer") != std::string::npos) {
+        return fail("Removed Surface Explorer section unexpectedly appeared in Inspector.");
     }
     sendKeyDown(desktop, SDLK_I, SDL_KMOD_NONE, SDL_SCANCODE_I);
     // Negative modifier (Ctrl/Cmd) and key-repeat checks for , / . / T in 3D surface mode.
@@ -414,12 +414,11 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
         desktop.setupVisible() || !drawTestFrame(graphics, desktop, scene)) {
         return fail("Tab after landing from Orbital Globe did not reopen Globe map overlay.");
     }
-    sendKeyDown(desktop, SDLK_I, SDL_KMOD_NONE, SDL_SCANCODE_I);
-    if (!drawTestFrame(graphics, desktop, scene) ||
-        desktop.document()->GetElementById("mapMode")->GetInnerRML() != "Globe") {
-        return fail("Inspector #mapMode label did not reflect active Globe map projection.");
+    if (desktop.document()->GetElementById("globeMode") != nullptr ||
+        desktop.document()->GetElementById("mapMode") != nullptr ||
+        desktop.document()->GetElementById("shortcutStrip")->GetInnerRML().find("P Flat Map") == std::string::npos) {
+        return fail("Expected removed Inspector mode toggles and active Globe shortcut hint.");
     }
-    sendKeyDown(desktop, SDLK_I, SDL_KMOD_NONE, SDL_SCANCODE_I);
     sendKeyDown(desktop, SDLK_TAB, SDL_KMOD_NONE, SDL_SCANCODE_TAB);
     if (scene.planet.surfaceMapOverlayOpen() || !scene.planet.surfaceActive()) {
         return fail("Tab from Globe map overlay failed to return to 3D surface.");
@@ -429,15 +428,10 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
         return fail("Second Tab cycle failed to remember Globe projection.");
     }
     sendKeyDown(desktop, SDLK_P, SDL_KMOD_NONE, SDL_SCANCODE_P);
-    sendKeyDown(desktop, SDLK_I, SDL_KMOD_NONE, SDL_SCANCODE_I);
     if (!scene.planet.surfaceFlatMap() || !scene.planet.surfaceState().flatMap || desktop.setupVisible() ||
         !drawTestFrame(graphics, desktop, scene) ||
-        desktop.document()->GetElementById("mapMode")->GetInnerRML() != "Flat map") {
+        desktop.document()->GetElementById("shortcutStrip")->GetInnerRML().find("P Globe") == std::string::npos) {
         return fail("P inside Tab map overlay failed to switch to In-Game 2:1 Map.");
-    }
-    sendKeyDown(desktop, SDLK_I, SDL_KMOD_NONE, SDL_SCANCODE_I);
-    if (!drawTestFrame(graphics, desktop, scene)) {
-        return fail("Failed to close Inspector before 2:1 map interaction check.");
     }
     const auto mapViewport = desktop.planetViewport();
     const float aspectRatio = static_cast<float>(mapViewport.w) / static_cast<float>(std::max(1, mapViewport.h));

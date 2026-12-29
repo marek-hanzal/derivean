@@ -41,6 +41,10 @@ void DiagnosticHud::selectPlace(float horizontal, float vertical) {
     const double scaledHorizontal = static_cast<double>(horizontal) * static_cast<double>(displayDensityScale_);
     const double scaledVertical = static_cast<double>(vertical) * static_cast<double>(displayDensityScale_);
     auto outcome = planet_->pickPixel(scaledHorizontal, scaledVertical);
+    if (outcome) {
+        mapOverlay_.suppressInspectionPinAtPlayer = false;
+        refreshMapOverlays();
+    }
     setFeedback((outcome || isEmptySpacePickMiss(outcome.error())) ? std::string{} : outcome.error());
 }
 
