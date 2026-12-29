@@ -88,7 +88,7 @@ RegionalArchetypeWeights evaluateRegionalArchetype(const WorldArchetypeContext& 
                                                    const ArchetypeDebugSettings& debugSettings) noexcept {
     RegionalArchetypeWeights result{};
     result.revisionSignature = computeArchetypeTileRevisionSignature(worldContext);
-    result.weights = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    result.weights = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     result.primaryIdentifier = ArchetypeIdentifier::Fallback;
     result.isFallback = true;
 
@@ -175,15 +175,34 @@ RegionalArchetypeWeights evaluateRegionalArchetype(const WorldArchetypeContext& 
         orogenicAffinity *= (1.0 - stratifiedIncisionAffinity * gentlePlateauShield);
     }
 
-    const double coveredWeight =
-        std::clamp(moltenAffinity + waterAffinity + orogenicAffinity + stratifiedIncisionAffinity, 0.0, 1.0);
+    double glacialAffinity = 0.0;
+    if (isArchetypeEnabledInDebugSettings(debugSettings, ArchetypeIdentifier::GlacialCryosphereTrough) &&
+        waterDepthMeters < liquidWaterMinimumDepthMeters && temperatureKelvin < 273.5) {
+        const double coldGate = 1.0 - detail::evaluateHermiteSmoothStep(264.0, 273.5, temperatureKelvin);
+        const double surfaceIceFraction = detail::sanitizeClampedUnitDouble(worldContext.surfaceIceFraction);
+        const double snowMassPerSquareMeter =
+            detail::sanitizeNonNegativeDouble(worldContext.snowMassKilogramsPerSquareMeter);
+        const double glacialErosionDepthMeters =
+            detail::sanitizeNonNegativeDouble(worldContext.glacialErosionDepthMeters);
+        const double iceSignal = std::max({
+            detail::evaluateHermiteSmoothStep(0.12, 0.45, surfaceIceFraction),
+            detail::evaluateHermiteSmoothStep(240.0, 900.0, snowMassPerSquareMeter),
+            detail::evaluateHermiteSmoothStep(0.40, 4.0, glacialErosionDepthMeters),
+        });
+        glacialAffinity = std::clamp(coldGate * iceSignal * (1.0 - moltenAffinity) * (1.0 - waterAffinity), 0.0, 1.0);
+        orogenicAffinity *= (1.0 - 0.85 * glacialAffinity);
+        stratifiedIncisionAffinity *= (1.0 - 0.85 * glacialAffinity);
+    }
+
+    const double coveredWeight = std::clamp(
+        moltenAffinity + waterAffinity + orogenicAffinity + stratifiedIncisionAffinity + glacialAffinity, 0.0, 1.0);
     double fallbackAffinity = 1.0 - coveredWeight;
     if (!isArchetypeEnabledInDebugSettings(debugSettings, ArchetypeIdentifier::Fallback) && coveredWeight > 1.0e-6) {
         fallbackAffinity = 0.0;
     }
 
-    const double totalAffinity =
-        fallbackAffinity + moltenAffinity + waterAffinity + orogenicAffinity + stratifiedIncisionAffinity;
+    const double totalAffinity = fallbackAffinity + moltenAffinity + waterAffinity + orogenicAffinity +
+                                 stratifiedIncisionAffinity + glacialAffinity;
     if (!(totalAffinity > 1.0e-6)) {
         return result;
     }
@@ -199,6 +218,8 @@ RegionalArchetypeWeights evaluateRegionalArchetype(const WorldArchetypeContext& 
         static_cast<float>(orogenicAffinity * inverseTotal);
     result.weights[archetypeIdentifierIndex(ArchetypeIdentifier::StratifiedFluvialIncision)] =
         static_cast<float>(stratifiedIncisionAffinity * inverseTotal);
+    result.weights[archetypeIdentifierIndex(ArchetypeIdentifier::GlacialCryosphereTrough)] =
+        static_cast<float>(glacialAffinity * inverseTotal);
 
     ArchetypeIdentifier bestIdentifier = ArchetypeIdentifier::Fallback;
     float bestWeight = result.weights[archetypeIdentifierIndex(ArchetypeIdentifier::Fallback)];

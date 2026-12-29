@@ -77,6 +77,20 @@ struct ScoredArchetypeCandidate {
                0.95 * detail::sanitizeClampedUnitDouble(worldContext.sedimentLithificationFraction) +
                0.85 * elevationScore + 0.65 * aridityRunoffScore;
     }
+    case ArchetypeIdentifier::GlacialCryosphereTrough: {
+        const double temperature =
+            detail::sanitizeFiniteDouble(worldContext.surfaceTemperatureKelvin, defaultSurfaceTemperatureKelvin);
+        const double elevation = detail::sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
+        const double elevationScore = detail::evaluateHermiteSmoothStep(0.0, 450.0, elevation) *
+                                      (1.0 - 0.35 * detail::evaluateHermiteSmoothStep(2'400.0, 3'600.0, elevation));
+        const double snowScore = std::clamp(
+            std::log1p(detail::sanitizeNonNegativeDouble(worldContext.snowMassKilogramsPerSquareMeter)) / 10.0, 0.0, 1.4);
+        const double erosionScore =
+            std::clamp(detail::sanitizeNonNegativeDouble(worldContext.glacialErosionDepthMeters) / 220.0, 0.0, 1.8);
+        return 2.0 * primaryWeight + 1.50 * erosionScore +
+               1.10 * detail::sanitizeClampedUnitDouble(worldContext.surfaceIceFraction) + 0.75 * snowScore +
+               0.70 * (1.0 - detail::evaluateHermiteSmoothStep(238.0, 272.0, temperature)) + 0.55 * elevationScore;
+    }
     case ArchetypeIdentifier::Fallback:
         return 2.0 * primaryWeight +
                std::min(std::abs(detail::sanitizeFiniteDouble(worldContext.elevationMeters, 0.0)) / 4'000.0, 1.0) +

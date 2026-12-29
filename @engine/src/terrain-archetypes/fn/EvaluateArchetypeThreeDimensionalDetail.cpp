@@ -1,6 +1,9 @@
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalGlacialCryosphereDetail.hpp"
+#include "terrain-archetypes/fn/InternalGlacialCryosphereField.hpp"
+#include "terrain-archetypes/fn/InternalGlacialCryosphereMatter.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicFoldBeltField.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicSurfaceMatter.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionField.hpp"
@@ -39,6 +42,14 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDelta(const core::Vector3D
             regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::StratifiedFluvialIncision)]);
         return stratifiedWeight *
                detail::evaluateStratifiedIncisionThreeDimensionalSignedDistanceDelta(
+                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters, worldContext,
+                   horizontalFilterWidthMeters);
+    }
+    case ArchetypeIdentifier::GlacialCryosphereTrough: {
+        const double glacialWeight = static_cast<double>(
+            regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::GlacialCryosphereTrough)]);
+        return glacialWeight *
+               detail::evaluateGlacialCryosphereThreeDimensionalSignedDistanceDelta(
                    queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters, worldContext,
                    horizontalFilterWidthMeters);
     }
@@ -113,6 +124,28 @@ ArchetypeThreeDimensionalDetailSample evaluateArchetypeThreeDimensionalSurfaceMa
         sample.roughness = matter.roughness;
         sample.wetnessFraction = matter.wetnessFraction;
         sample.snowIceCoverFraction = 0.0f;
+        sample.stratigraphicBandPhase = matter.stratigraphicBandPhase;
+        sample.primaryMatterClass = matter.primaryMatterClass;
+        sample.secondaryMatterClass = matter.secondaryMatterClass;
+        sample.secondaryMatterBlend = matter.secondaryMatterBlend;
+        return sample;
+    }
+    case ArchetypeIdentifier::GlacialCryosphereTrough: {
+        const core::Vector3Double unitDirection = detail::sanitizeUnitDirectionVector(
+            core::finitePosition(queryWorldPositionMeters) && core::computeVectorLength(queryWorldPositionMeters) > 1.0
+                ? queryWorldPositionMeters
+                : worldContext.unitDirection);
+        const auto basis = detail::buildGlobalSeededRotationBasis(worldContext.planetSeed ^ 0x474C414349414C31ULL);
+        const auto frames = detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x474C414349414C32ULL);
+        const detail::GlacialCryospherePointSample pointSample = detail::evaluateGlacialCryospherePoint(
+            unitDirection, worldContext, horizontalFilterWidthMeters, basis, frames);
+        const detail::GlacialCryosphereMatterResult matter = detail::evaluateGlacialCryosphereSurfaceMatter(
+            queryWorldPositionMeters, queryElevationMeters, upwardNormalCosine, pointSample, worldContext);
+        sample.hasMaterialOverride = true;
+        sample.linearAlbedoRgb = matter.linearAlbedoRgb;
+        sample.roughness = matter.roughness;
+        sample.wetnessFraction = 0.0f;
+        sample.snowIceCoverFraction = matter.snowIceCoverFraction;
         sample.stratigraphicBandPhase = matter.stratigraphicBandPhase;
         sample.primaryMatterClass = matter.primaryMatterClass;
         sample.secondaryMatterClass = matter.secondaryMatterClass;

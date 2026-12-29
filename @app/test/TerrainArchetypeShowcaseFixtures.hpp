@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ThreeBandTerrainTestFixtures.hpp"
+#include "TerrainArchetypeShowcaseGlacialPreset.hpp"
 #include "TerrainArchetypeShowcasePresets.hpp"
 #include "TerrainArchetypeShowcaseStratifiedPreset.hpp"
 
@@ -166,7 +167,7 @@ struct ShowcaseArchetypeFixture {
     fields.surfaceWind.windEastMetersPerSecond.assign(cellCount, 6.0f);
     fields.surfaceWind.windNorthMetersPerSecond.assign(cellCount, 0.0f);
 
-    if (archetypeName == "orogenic" || archetypeName == "canyon") {
+    if (archetypeName == "orogenic" || archetypeName == "canyon" || archetypeName == "glacier") {
         SurfaceRelief relief{};
         relief.planetaryCells = planetary;
         relief.sourceRunIdentity = 901U;
@@ -176,9 +177,12 @@ struct ShowcaseArchetypeFixture {
         std::vector<ShowcaseCameraPose> archetypePoses;
         if (archetypeName == "orogenic") {
             populateOrogenicShowcasePreset(*columns, *planetary, explorer, planetRadiusMeters, relief, archetypePoses);
-        } else {
+        } else if (archetypeName == "canyon") {
             populateStratifiedCanyonShowcasePreset(*columns, *planetary, explorer, planetRadiusMeters, relief,
                                                    archetypePoses);
+        } else {
+            populateGlacialIcefieldShowcasePreset(*columns, *planetary, explorer, planetRadiusMeters, relief,
+                                                  archetypePoses);
         }
         return ShowcaseArchetypeFixture{
             .relief = std::move(relief),
