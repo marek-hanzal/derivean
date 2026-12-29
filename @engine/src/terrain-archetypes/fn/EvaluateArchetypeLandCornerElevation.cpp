@@ -205,6 +205,8 @@ ArchetypeLandCornerElevationSample evaluateArchetypeLandCornerElevationSample(
     const double safeFilter = detail::sanitizeNonNegativeDouble(horizontalFilterWidthMeters);
     const double safeBudget = detail::sanitizeClampedUnitDouble(clampedDetailBudget);
     const double baseElevation = detail::sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
+    ArchetypeCachedPointSample localMacroPointSample{};
+    ArchetypeCachedPointSample* primaryPointSink = cachedPointOut != nullptr ? cachedPointOut : &localMacroPointSample;
     double reliefSum = 0.0;
     float amplitudeSum = 0.0f;
     for (const ArchetypeIdentifier identifier : orderedArchetypeIdentifiers) {
@@ -217,7 +219,7 @@ ArchetypeLandCornerElevationSample evaluateArchetypeLandCornerElevationSample(
         }
         float channelAmplitude = 0.0f;
         ArchetypeCachedPointSample* channelCache =
-            (cachedPointOut != nullptr && identifier == regionalWeights.primaryIdentifier) ? cachedPointOut : nullptr;
+            (identifier == regionalWeights.primaryIdentifier) ? primaryPointSink : nullptr;
         const double channelRelief =
             evaluateSingleArchetypeMacroReliefMeters(identifier, unitDirection, worldContext, safeBudget, safeFilter,
                                                      channelAmplitude, channelCache, preparedBolideCraters);
@@ -230,7 +232,7 @@ ArchetypeLandCornerElevationSample evaluateArchetypeLandCornerElevationSample(
     if (applyBandBGeologicalProjection) {
         detail::applyBandBGeologicalSurfaceProjectionToCornerSample(
             unitDirection, worldContext, regionalWeights, safeFilter, stratigraphyState, solidBedElevationMeters,
-            threeDimensionalDetailAmplitudeMeters, cachedPointOut);
+            threeDimensionalDetailAmplitudeMeters, primaryPointSink, cachedPointOut);
     }
     return ArchetypeLandCornerElevationSample{
         .solidBedElevationMeters = solidBedElevationMeters,

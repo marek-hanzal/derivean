@@ -19,6 +19,7 @@ inline constexpr std::uint8_t surficialDepositKindNone = 0U;
 inline constexpr std::uint8_t surficialDepositKindTalus = 1U;
 inline constexpr std::uint8_t surficialDepositKindSoilMantle = 2U;
 inline constexpr std::uint8_t surficialDepositKindSnowMantle = 3U;
+inline constexpr std::uint8_t surficialDepositKindGlacialIce = 4U;
 
 // Uniform data-driven constituent mechanical and optical property row evaluated across all conserved crustal
 // constituents (Selby 1993; Paterson & Wong 2005; Kokaly et al. 2017 USGS Spectral Library v7; docs/credits.md).

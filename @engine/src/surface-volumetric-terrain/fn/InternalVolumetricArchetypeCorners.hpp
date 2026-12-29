@@ -7,6 +7,7 @@
 #include "surface-volumetric-terrain/fn/InternalVolumetricArchetypeEvaluation.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnGrid.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
+#include "terrain-archetypes/fn/InternalGeologicalColumnMacroCoupling.hpp"
 #include "terrain-archetypes/fn/ResolveArchetypeGeologicalStackRecipe.hpp"
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
 #include "terrain-archetypes/schema/PreparedBolideTileCraterList.hpp"
@@ -98,11 +99,12 @@ inline void refineCoarseLandArchetypeCornerGrid(const surfaceExplorer::SurfaceEx
                         : blendedContext.solidSeabedElevationMeters;
                 continue;
             }
+            terrainArchetypes::ArchetypeCachedPointSample cornerCachedPoint{};
             const terrainArchetypes::ArchetypeLandCornerElevationSample sample =
                 terrainArchetypes::evaluateArchetypeLandCornerElevationSample(
                     blendedContext.unitDirection, blendedContext, blendedWeights,
-                    columnGrid.sculptingLevelOfDetailWeight, filterWidthMeters, nullptr, activeBolideCraters, nullptr,
-                    false);
+                    columnGrid.sculptingLevelOfDetailWeight, filterWidthMeters,
+                    isInteriorCorner ? &cornerCachedPoint : nullptr, activeBolideCraters, nullptr, false);
             if (!sample.valid) {
                 continue;
             }
@@ -124,6 +126,8 @@ inline void refineCoarseLandArchetypeCornerGrid(const surfaceExplorer::SurfaceEx
                 corner.hasGeologicalStackRecipe = resolvedRecipe.active;
                 corner.geologicalStackRecipeWeight = resolvedRecipe.activeWeight;
                 corner.geologicalStackRecipe = resolvedRecipe.recipe;
+                corner.geologicalColumnMacroCoupling = terrainArchetypes::detail::extractGeologicalColumnMacroCoupling(
+                    cornerCachedPoint, sample.solidBedElevationMeters, blendedContext.elevationMeters);
             }
         }
     }

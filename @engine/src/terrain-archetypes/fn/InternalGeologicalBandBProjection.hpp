@@ -5,6 +5,7 @@
 #include "terrain-archetypes/constant/GeologicalVolumeStackConstants.hpp"
 #include "terrain-archetypes/fn/EvaluateGeologicalVolumeStack.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalGeologicalColumnMacroCoupling.hpp"
 #include "terrain-archetypes/fn/PrepareGeologicalColumnStack.hpp"
 #include "terrain-archetypes/fn/ResolveArchetypeGeologicalStackRecipe.hpp"
 #include "terrain-archetypes/schema/ArchetypeCachedPointSample.hpp"
@@ -41,14 +42,23 @@ inline void applyBandBGeologicalSurfaceProjectionToCornerSample(
     const core::Vector3Double& unitDirection, const WorldArchetypeContext& worldContext,
     const RegionalArchetypeWeights& regionalWeights, double safeFilterWidthMeters,
     const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState, double& solidBedElevationInOut,
-    float& detailAmplitudeInOut, ArchetypeCachedPointSample* cachedPointOut) noexcept {
+    float& detailAmplitudeInOut, const ArchetypeCachedPointSample* macroPointSample,
+    ArchetypeCachedPointSample* cachedPointOut) noexcept {
     const ResolvedGeologicalStackRecipe resolved =
         resolveArchetypeGeologicalStackRecipe(regionalWeights.primaryIdentifier, worldContext, regionalWeights);
     if (!resolved.active || !(resolved.activeWeight > 1.0e-5f)) {
         return;
     }
 
-    const PreparedGeologicalColumnStack preparedColumn = prepareGeologicalColumnStack(worldContext, stratigraphyState);
+    PreparedGeologicalColumnStack preparedColumn = prepareGeologicalColumnStack(worldContext, stratigraphyState);
+    const GeologicalColumnMacroCoupling macroCoupling =
+        macroPointSample != nullptr
+            ? extractGeologicalColumnMacroCoupling(*macroPointSample, solidBedElevationInOut,
+                                                   preparedColumn.baseMacroElevationMeters)
+            : GeologicalColumnMacroCoupling{.localMacroReliefMeters =
+                                                solidBedElevationInOut - preparedColumn.baseMacroElevationMeters};
+    applyGeologicalColumnMacroCoupling(macroCoupling, preparedColumn);
+
     const double planetRadiusMeters =
         (std::isfinite(worldContext.planetRadiusMeters) && worldContext.planetRadiusMeters > 0.0)
             ? worldContext.planetRadiusMeters
@@ -63,8 +73,14 @@ inline void applyBandBGeologicalSurfaceProjectionToCornerSample(
     const core::Vector3Double surfaceWorldPositionMeters =
         core::scaleVector(unitDirection, planetRadiusMeters + solidBedElevationInOut);
     const ArchetypeLodContext lodContext = makeBandBGeologicalLodContext(safeFilterWidthMeters);
-    const GeologicalFieldSample projectedSample = evaluateGeologicalSurfaceProjection(
-        surfaceWorldPositionMeters, macroNormalUnit, preparedColumn, resolved.recipe, lodContext);
+    GeologicalFieldSample projectedSample{};
+    if (cachedPointOut != nullptr) {
+        projectedSample = evaluateGeologicalSurfaceProjection(surfaceWorldPositionMeters, macroNormalUnit,
+                                                              preparedColumn, resolved.recipe, lodContext);
+    } else {
+        projectedSample.signedDistanceMeters = evaluateGeologicalSurfaceProjectionSignedDistanceMeters(
+            surfaceWorldPositionMeters, macroNormalUnit, preparedColumn, resolved.recipe, lodContext);
+    }
 
     const double outerElevationDeltaMeters = -projectedSample.signedDistanceMeters / std::max(cosineSlope, 0.35);
     const double weight = static_cast<double>(resolved.activeWeight);
@@ -76,7 +92,8 @@ inline void applyBandBGeologicalSurfaceProjectionToCornerSample(
     if (hasActiveCliffOrOverride) {
         const double stackOverhangAmplitudeMeters =
             (sanitizeNonNegativeDouble(resolved.recipe.hardLedgeProtrusionMeters) +
-             sanitizeNonNegativeDouble(resolved.recipe.softLayerRecessDepthMeters)) *
+             sanitizeNonNegativeDouble(resolved.recipe.softLayerRecessDepthMeters) +
+             sanitizeNonNegativeDouble(resolved.recipe.carbonateRimstoneLipOverhangMeters)) *
             threeDimensionalGate * weight;
         detailAmplitudeInOut =
             std::max(detailAmplitudeInOut, static_cast<float>(std::max(0.0, stackOverhangAmplitudeMeters)));
@@ -87,8 +104,8 @@ inline void applyBandBGeologicalSurfaceProjectionToCornerSample(
         cachedPointOut->geologicalStackWeight = resolved.activeWeight;
         cachedPointOut->geologicalStackCachedUpwardCosine = cosineSlope;
         cachedPointOut->geologicalStackRecipe = resolved.recipe;
+        cachedPointOut->geologicalColumnMacroCoupling = macroCoupling;
         cachedPointOut->geologicalFieldSample = projectedSample;
-        // Adjust cached stratigraphicHeightMeters linearly if Pass 5 mantle shifted outer surface elevation slightly.
         if (std::abs(outerElevationDeltaMeters * weight) > 1.0e-4) {
             const core::Vector3Double shiftedPositionMeters =
                 core::scaleVector(unitDirection, planetRadiusMeters + solidBedElevationInOut);
@@ -123,8 +140,9 @@ struct BandBGeologicalMatterOverlay {
         if (std::abs(fineUpwardCosine - cachedPoint->geologicalStackCachedUpwardCosine) < 0.14) {
             fieldSample = cachedPoint->geologicalFieldSample;
         } else {
-            const PreparedGeologicalColumnStack preparedColumn =
+            PreparedGeologicalColumnStack preparedColumn =
                 prepareGeologicalColumnStack(worldContext, stratigraphyState);
+            applyGeologicalColumnMacroCoupling(cachedPoint->geologicalColumnMacroCoupling, preparedColumn);
             const double sineSlope = std::sqrt(std::max(0.0, 1.0 - fineUpwardCosine * fineUpwardCosine));
             const core::Vector3Double normalWorldUnit = sanitizeUnitDirectionVector(
                 core::addVectors(core::scaleVector(preparedColumn.radialUpUnit, fineUpwardCosine),
@@ -140,8 +158,15 @@ struct BandBGeologicalMatterOverlay {
             return BandBGeologicalMatterOverlay{};
         }
         activeWeight = resolved.activeWeight;
-        const PreparedGeologicalColumnStack preparedColumn =
-            prepareGeologicalColumnStack(worldContext, stratigraphyState);
+        PreparedGeologicalColumnStack preparedColumn = prepareGeologicalColumnStack(worldContext, stratigraphyState);
+        if (cachedPoint != nullptr && cachedPoint->valid) {
+            applyGeologicalColumnMacroCoupling(
+                extractGeologicalColumnMacroCoupling(*cachedPoint, fineElevationMeters,
+                                                     preparedColumn.baseMacroElevationMeters),
+                preparedColumn);
+        } else {
+            preparedColumn.localMacroReliefMeters = fineElevationMeters - preparedColumn.baseMacroElevationMeters;
+        }
         const double sineSlope = std::sqrt(std::max(0.0, 1.0 - fineUpwardCosine * fineUpwardCosine));
         const core::Vector3Double normalWorldUnit = sanitizeUnitDirectionVector(
             core::addVectors(core::scaleVector(preparedColumn.radialUpUnit, fineUpwardCosine),
@@ -152,8 +177,10 @@ struct BandBGeologicalMatterOverlay {
     }
 
     const float weight = std::clamp(activeWeight, 0.0f, 1.0f);
-    const float fieldSnowCover =
-        fieldSample.surficialDepositKind == surficialDepositKindSnowMantle ? fieldSample.mantleCoverWeight : 0.0f;
+    const float fieldSnowCover = (fieldSample.surficialDepositKind == surficialDepositKindSnowMantle ||
+                                  fieldSample.surficialDepositKind == surficialDepositKindGlacialIce)
+                                     ? fieldSample.mantleCoverWeight
+                                     : 0.0f;
     if (weight >= 0.999f) {
         linearAlbedoRgbInOut = fieldSample.linearAlbedoRgb;
         roughnessInOut = fieldSample.roughness;

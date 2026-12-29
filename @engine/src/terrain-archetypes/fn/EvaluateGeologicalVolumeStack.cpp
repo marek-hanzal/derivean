@@ -22,14 +22,19 @@ template <bool ComputeOptics, bool SurfaceProjectionMode>
     if constexpr (!ComputeOptics && !SurfaceProjectionMode) {
         const double safeDistanceMeters = detail::sanitizeFiniteDouble(baseSignedDistanceMeters, 0.0);
         const double archHeightMeters = detail::sanitizeNonNegativeDouble(recipe.basalArchApertureHeightMeters);
-        const double maximumAddMeters = 1.25 * detail::sanitizeNonNegativeDouble(recipe.hardLedgeProtrusionMeters) +
-                                        1.35 * detail::sanitizeNonNegativeDouble(recipe.talusDepositThicknessMeters) +
-                                        detail::sanitizeNonNegativeDouble(recipe.soilMantleCapThicknessMeters) +
-                                        detail::sanitizeNonNegativeDouble(recipe.soilMantleLipOverhangMeters) +
-                                        detail::sanitizeNonNegativeDouble(recipe.snowAccumulationThicknessMeters) +
-                                        0.60;
-        const double maximumCarveMeters = 1.75 * detail::sanitizeNonNegativeDouble(recipe.softLayerRecessDepthMeters) +
-                                          5.2 * detail::sanitizeNonNegativeDouble(recipe.fractureApertureMeters) + 0.60;
+        const double maximumAddMeters =
+            1.25 * detail::sanitizeNonNegativeDouble(recipe.hardLedgeProtrusionMeters) +
+            1.10 * detail::sanitizeNonNegativeDouble(recipe.carbonateRimstoneLipOverhangMeters) +
+            1.35 * detail::sanitizeNonNegativeDouble(recipe.talusDepositThicknessMeters) +
+            detail::sanitizeNonNegativeDouble(recipe.soilMantleCapThicknessMeters) +
+            detail::sanitizeNonNegativeDouble(recipe.soilMantleLipOverhangMeters) +
+            detail::sanitizeNonNegativeDouble(recipe.snowAccumulationThicknessMeters) +
+            detail::sanitizeNonNegativeDouble(recipe.cryosphereIceMantleThicknessMeters) + 0.60;
+        const double maximumCarveMeters =
+            1.75 * detail::sanitizeNonNegativeDouble(recipe.softLayerRecessDepthMeters) +
+            1.10 * detail::sanitizeNonNegativeDouble(recipe.carbonateRimstoneLipOverhangMeters) +
+            5.2 * detail::sanitizeNonNegativeDouble(recipe.fractureApertureMeters) +
+            2.5 * detail::sanitizeNonNegativeDouble(recipe.cryosphereCrevasseApertureMeters) + 0.60;
         if (safeDistanceMeters > maximumAddMeters) {
             return GeologicalFieldSample{.signedDistanceMeters = safeDistanceMeters};
         }
@@ -98,10 +103,10 @@ template <bool ComputeOptics, bool SurfaceProjectionMode>
         .temperatureKelvin = static_cast<float>(preparedColumn.surfaceTemperatureKelvin),
     };
 
-    // Pass 5: 3D surficial mantle deposition (repose-bounded talus, 3D soil cap + turf lip, leeward/ledge snow).
+    // Pass 5: 3D surficial mantle deposition (repose-bounded talus, 3D soil cap + turf lip, snow/glacial ice mantle).
     depositSurficialMantle3D(worldPositionMeters, fractureSample.fracturedSignedDistanceMeters, baseGradientUnit,
                              horizonSample, fractureSample.fractureProximity, preparedColumn, recipe, lodContext,
-                             fieldSample, ComputeOptics);
+                             fieldSample, ComputeOptics, SurfaceProjectionMode);
 
     return fieldSample;
 }
@@ -136,6 +141,16 @@ GeologicalFieldSample evaluateGeologicalSurfaceProjection(const core::Vector3Dou
                                                           const ArchetypeLodContext& lodContext) noexcept {
     return evaluateGeologicalVolumeStackInternal<true, true>(surfaceWorldPositionMeters, 0.0, surfaceNormalUnit,
                                                              preparedColumn, recipe, lodContext);
+}
+
+double evaluateGeologicalSurfaceProjectionSignedDistanceMeters(const core::Vector3Double& surfaceWorldPositionMeters,
+                                                               const core::Vector3Double& surfaceNormalUnit,
+                                                               const PreparedGeologicalColumnStack& preparedColumn,
+                                                               const GeologicalStackRecipe& recipe,
+                                                               const ArchetypeLodContext& lodContext) noexcept {
+    return evaluateGeologicalVolumeStackInternal<false, true>(surfaceWorldPositionMeters, 0.0, surfaceNormalUnit,
+                                                              preparedColumn, recipe, lodContext)
+        .signedDistanceMeters;
 }
 
 } // namespace derivean::engine::terrainArchetypes

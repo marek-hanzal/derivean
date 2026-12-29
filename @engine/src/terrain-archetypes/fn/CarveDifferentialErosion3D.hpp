@@ -35,25 +35,34 @@ namespace derivean::engine::terrainArchetypes {
 
     const double softRecessDepthMeters = detail::sanitizeNonNegativeDouble(recipe.softLayerRecessDepthMeters);
     const double hardProtrusionMeters = detail::sanitizeNonNegativeDouble(recipe.hardLedgeProtrusionMeters);
+    const double rimstoneLipMeters = detail::sanitizeNonNegativeDouble(recipe.carbonateRimstoneLipOverhangMeters);
+    const double columnCarvingGate =
+        detail::sanitizeClampedUnitDouble(preparedColumn.localDifferentialCarvingGate) *
+        (1.0 - detail::evaluateHermiteSmoothStep(
+                   0.04, 0.28, detail::sanitizeClampedUnitDouble(preparedColumn.localSurfaceFluidMask)));
     double erodedSignedDistanceMeters = safeBaseSignedDistanceMeters;
-    if (softRecessDepthMeters > 1.0e-6 || hardProtrusionMeters > 1.0e-6) {
+    if ((softRecessDepthMeters > 1.0e-6 || hardProtrusionMeters > 1.0e-6 || rimstoneLipMeters > 1.0e-6) &&
+        columnCarvingGate > 1.0e-6) {
         // Strict Nyquist & Band B LOD self-gating: sub-grid overhangs vanish when coarse filter width dominates.
         const double characteristicOverhangWavelengthMeters =
             std::max(2.5 * std::max(std::min(detail::sanitizeNonNegativeDouble(recipe.subStrataScaleMeters),
-                                             softRecessDepthMeters + hardProtrusionMeters),
+                                             softRecessDepthMeters + hardProtrusionMeters + rimstoneLipMeters),
                                     0.5),
                      1.0);
         const double wavelengthNyquistWeight = detail::evaluateWavelengthNyquistWeight(
             characteristicOverhangWavelengthMeters, lodContext.horizontalFilterWidthMeters);
         const double threeDimensionalLodGate = detail::evaluateThreeDimensionalLodGate(lodContext);
         const double nyquistCarvingGate = wavelengthNyquistWeight * threeDimensionalLodGate;
-        const double cliffExposureGate = detail::evaluateHermiteSmoothStep(0.28, 0.65, horizontalNormalComponent);
+        const double cliffExposureGate = rimstoneLipMeters > 1.0e-6
+                                             ? detail::evaluateHermiteSmoothStep(0.18, 0.55, horizontalNormalComponent)
+                                             : detail::evaluateHermiteSmoothStep(0.28, 0.65, horizontalNormalComponent);
         const double envelopeHalfWidthMeters =
             std::max(detail::sanitizeNonNegativeDouble(recipe.overhangEnvelopeVerticalMeters), 1.0);
         const double surfaceEnvelopeGate =
             1.0 - detail::evaluateHermiteSmoothStep(0.35 * envelopeHalfWidthMeters, envelopeHalfWidthMeters,
                                                     std::abs(safeBaseSignedDistanceMeters));
-        const double combinedCarvingGate = cliffExposureGate * surfaceEnvelopeGate * nyquistCarvingGate;
+        const double combinedCarvingGate =
+            cliffExposureGate * surfaceEnvelopeGate * nyquistCarvingGate * columnCarvingGate;
 
         if (combinedCarvingGate > 1.0e-6) {
             const double gullyScaleMeters =
@@ -117,9 +126,28 @@ namespace derivean::engine::terrainArchetypes {
             const double exposureAmplifier =
                 1.0 + 0.20 * detail::sanitizeClampedUnitDouble(preparedColumn.erosionExposureIntensity);
 
-            double differentialOffsetMeters = (softnessFactor * softRecessDepthMeters + faultGougeRecessMeters -
-                                               resistanceFactor * hardProtrusionMeters) *
-                                              exposureAmplifier * combinedCarvingGate;
+            double rimstoneDraperyOffsetMeters = 0.0;
+            if (rimstoneLipMeters > 1.0e-6) {
+                const double radialProjection =
+                    core::computeDotProduct(worldPositionMeters, preparedColumn.radialUpUnit);
+                const core::Vector3Double tangentialMeters = core::subtractVectors(
+                    worldPositionMeters, core::scaleVector(preparedColumn.radialUpUnit, radialProjection));
+                const core::Vector3Double stretchedVertical = core::addVectors(
+                    tangentialMeters, core::scaleVector(preparedColumn.radialUpUnit, radialProjection * 0.14));
+                const double verticalFluteWave = detail::evaluateSmoothLatticeNoiseSigned(
+                    stretchedVertical, 7.5, preparedColumn.planetSeed ^ 0x52494D464C33ULL);
+                const double bandPhaseRadians =
+                    6.283185307179586 * static_cast<double>(horizonSample.stratigraphicBandPhase);
+                const double lipWave = -std::cos(bandPhaseRadians);
+                rimstoneDraperyOffsetMeters =
+                    rimstoneLipMeters * (0.52 * lipWave - 0.48 * verticalFluteWave) * verticalBrinkSafetyGate;
+            }
+
+            double differentialOffsetMeters = ((softnessFactor * softRecessDepthMeters + faultGougeRecessMeters -
+                                                resistanceFactor * hardProtrusionMeters) *
+                                                   exposureAmplifier +
+                                               rimstoneDraperyOffsetMeters) *
+                                              combinedCarvingGate;
             if (suppressOverhangUndercut) {
                 differentialOffsetMeters = std::min(0.0, differentialOffsetMeters);
             }

@@ -27,7 +27,8 @@ namespace derivean::engine::test::detail {
 
 [[nodiscard]] inline terrainArchetypes::RegionalArchetypeWeights makeSingleArchetypeWeight(
     terrainArchetypes::ArchetypeIdentifier identifier) noexcept {
-    terrainArchetypes::RegionalArchetypeWeights weights{.primaryIdentifier = identifier, .isFallback = false};
+    terrainArchetypes::RegionalArchetypeWeights weights{
+        identifier, {}, identifier == terrainArchetypes::ArchetypeIdentifier::Fallback, {}};
     weights.weights[terrainArchetypes::archetypeIdentifierIndex(identifier)] = 1.0f;
     return weights;
 }
@@ -133,10 +134,11 @@ namespace derivean::engine::test::detail {
 [[nodiscard]] inline bool verifyFlagshipArchetypeVolumeStackMigration(core::WorkQueue& fourThreadQueue) {
     using namespace terrainArchetypes;
     const WorldArchetypeContext referenceContext = makeFlagshipWorldContext(ArchetypeIdentifier::OrogenicFoldBelt);
-    for (const ArchetypeIdentifier unmigrated :
-         {ArchetypeIdentifier::GlacialCryosphereTrough, ArchetypeIdentifier::CarbonateCascadeTerrace,
-          ArchetypeIdentifier::HumusCanopyFloor, ArchetypeIdentifier::BolideImpactField}) {
-        if (resolveArchetypeGeologicalStackRecipe(unmigrated, referenceContext, makeSingleArchetypeWeight(unmigrated))
+    for (const ArchetypeIdentifier nonSolidLand :
+         {ArchetypeIdentifier::Fallback, ArchetypeIdentifier::MoltenSilicateOcean,
+          ArchetypeIdentifier::LiquidWaterOcean}) {
+        if (resolveArchetypeGeologicalStackRecipe(nonSolidLand, referenceContext,
+                                                  makeSingleArchetypeWeight(nonSolidLand))
                 .active) {
             return false;
         }

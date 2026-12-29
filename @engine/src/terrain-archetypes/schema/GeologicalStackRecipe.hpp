@@ -16,6 +16,8 @@ struct GeologicalStackRecipe {
     double faultDipDegrees = 45.0;
     double faultThrowMeters = 0.0;
     double tectonicStrainAmplification = 1.0;
+    double radialUpliftStrataBendingGain = 0.0;
+    double radialUpliftReferenceOffsetMeters = 0.0;
 
     // Pass 1b: Multi-scale nested 3D domain warping (macro -> meso -> micro, Nyquist-gated by horizontal filter width)
     // breaking sinusoidal fold and straight joint regularity into organic three-dimensional geological deformation.
@@ -49,6 +51,7 @@ struct GeologicalStackRecipe {
     double basalArchSpanWidthMeters = 0.0;
     double basalArchCellSpacingMeters = 0.0;
     double basalArchFloorClearanceMeters = 0.0;
+    double carbonateRimstoneLipOverhangMeters = 0.0;
 
     // Pass 4: Conjugate 3D brittle fracture planes and block separation.
     std::uint32_t conjugateJointSetCount = 2U;
@@ -65,7 +68,10 @@ struct GeologicalStackRecipe {
     double talusBenchPeriodMeters = 0.0;
     double soilMantleCapThicknessMeters = 0.55;
     double soilMantleLipOverhangMeters = 0.18;
+    double soilHorizonStratificationContrast = 0.0;
     double snowAccumulationThicknessMeters = 0.60;
+    double cryosphereIceMantleThicknessMeters = 0.0;
+    double cryosphereCrevasseApertureMeters = 0.0;
 
     bool operator==(const GeologicalStackRecipe&) const = default;
 };

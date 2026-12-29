@@ -1,6 +1,10 @@
 #pragma once
 
 #include "terrain-archetypes/constant/GeologicalStackPresets.hpp"
+#include "terrain-archetypes/fn/InternalBolideImpactSlumps.hpp"
+#include "terrain-archetypes/fn/InternalCarbonateCascadeProfile.hpp"
+#include "terrain-archetypes/fn/InternalGlacialCryosphereProfile.hpp"
+#include "terrain-archetypes/fn/InternalHumusCanopyFloorProfile.hpp"
 #include "terrain-archetypes/fn/InternalJointedAreniteProfile.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionProfile.hpp"
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
@@ -77,10 +81,46 @@ namespace derivean::engine::terrainArchetypes {
             .active = true,
         };
     }
-    case ArchetypeIdentifier::GlacialCryosphereTrough:
-    case ArchetypeIdentifier::CarbonateCascadeTerrace:
-    case ArchetypeIdentifier::HumusCanopyFloor:
-    case ArchetypeIdentifier::BolideImpactField:
+    case ArchetypeIdentifier::GlacialCryosphereTrough: {
+        GeologicalStackRecipe recipe = cryosphereScouredBedrockRecipe;
+        const double glacialVigor = detail::computeGlacialCryosphereVigor(worldContext);
+        recipe.stratigraphicReferenceTopOffsetMeters = 680.0 * glacialVigor;
+        return ResolvedGeologicalStackRecipe{
+            .recipe = recipe,
+            .activeWeight = primaryWeight,
+            .active = true,
+        };
+    }
+    case ArchetypeIdentifier::CarbonateCascadeTerrace: {
+        GeologicalStackRecipe recipe = precipitatedCarbonateTerraceRecipe;
+        const double cascadeVigor = detail::computeCarbonateCascadeVigor(worldContext);
+        recipe.stratigraphicReferenceTopOffsetMeters = 180.0 * cascadeVigor;
+        return ResolvedGeologicalStackRecipe{
+            .recipe = recipe,
+            .activeWeight = primaryWeight,
+            .active = true,
+        };
+    }
+    case ArchetypeIdentifier::HumusCanopyFloor: {
+        GeologicalStackRecipe recipe = mantledHillslopeRecipe;
+        const double humusVigor = detail::computeHumusCanopyFloorVigor(worldContext);
+        recipe.stratigraphicReferenceTopOffsetMeters = 90.0 * humusVigor;
+        return ResolvedGeologicalStackRecipe{
+            .recipe = recipe,
+            .activeWeight = primaryWeight,
+            .active = true,
+        };
+    }
+    case ArchetypeIdentifier::BolideImpactField: {
+        GeologicalStackRecipe recipe = impactFracturedBedrockRecipe;
+        const double bolideVigor = detail::computeBolideImpactVigor(worldContext);
+        recipe.stratigraphicReferenceTopOffsetMeters = 280.0 * bolideVigor;
+        return ResolvedGeologicalStackRecipe{
+            .recipe = recipe,
+            .activeWeight = primaryWeight,
+            .active = true,
+        };
+    }
     default:
         return ResolvedGeologicalStackRecipe{};
     }

@@ -47,16 +47,8 @@ struct PlanetFixedLatticeCandidate {
 
 inline void extractSphereFacePlaneCoordinates(const core::Vector3Double& surfacePositionMeters, std::int64_t faceIndex,
                                               double& horizontalMetersOut, double& verticalMetersOut) noexcept {
-    if (faceIndex < 2) {
-        horizontalMetersOut = surfacePositionMeters.coordinateY;
-        verticalMetersOut = surfacePositionMeters.coordinateZ;
-    } else if (faceIndex < 4) {
-        horizontalMetersOut = surfacePositionMeters.coordinateX;
-        verticalMetersOut = surfacePositionMeters.coordinateZ;
-    } else {
-        horizontalMetersOut = surfacePositionMeters.coordinateX;
-        verticalMetersOut = surfacePositionMeters.coordinateY;
-    }
+    horizontalMetersOut = faceIndex < 2 ? surfacePositionMeters.coordinateY : surfacePositionMeters.coordinateX;
+    verticalMetersOut = faceIndex < 4 ? surfacePositionMeters.coordinateZ : surfacePositionMeters.coordinateY;
 }
 
 [[nodiscard]] inline bool reconstructSphereDirectionFromFacePlane(std::int64_t faceIndex, double horizontalMeters,
@@ -156,13 +148,10 @@ inline void extractSphereFacePlaneCoordinates(const core::Vector3Double& surface
     const double inverseSpacing = 1.0 / latticeSpacingMeters;
     for (std::size_t slot = 0U; slot < uniqueFaceCount; ++slot) {
         const std::int64_t faceIndex = uniqueFaces[slot];
-        double minimumHorizontal = std::numeric_limits<double>::infinity();
-        double maximumHorizontal = -std::numeric_limits<double>::infinity();
-        double minimumVertical = std::numeric_limits<double>::infinity();
-        double maximumVertical = -std::numeric_limits<double>::infinity();
+        double minimumHorizontal = std::numeric_limits<double>::infinity(), maximumHorizontal = -minimumHorizontal;
+        double minimumVertical = minimumHorizontal, maximumVertical = maximumHorizontal;
         for (const core::Vector3Double& cornerDirection : cornerDirections) {
-            double horizontalMeters = 0.0;
-            double verticalMeters = 0.0;
+            double horizontalMeters = 0.0, verticalMeters = 0.0;
             extractSphereFacePlaneCoordinates(core::scaleVector(cornerDirection, planetRadiusMeters), faceIndex,
                                               horizontalMeters, verticalMeters);
             minimumHorizontal = std::min(minimumHorizontal, horizontalMeters);
@@ -181,64 +170,73 @@ inline void extractSphereFacePlaneCoordinates(const core::Vector3Double& surface
     return uniqueFaceCount;
 }
 
-template <typename CandidateConsumer>
-void forEachPlanetFixedTileLatticeCandidate(const MicroClutterTileBounds& tileBounds, std::uint64_t planetSeed,
-                                            std::uint64_t streamSalt, double latticeSpacingMeters,
-                                            std::size_t maximumEmittedCount, CandidateConsumer&& consumeCandidate) {
-    if (!(tileBounds.edgeMeters > 0.0) || !(latticeSpacingMeters > 0.0) || maximumEmittedCount == 0U) {
+template <typename AnchorConsumer>
+void forEachPlanetFixedClusterAnchorCandidate(const MicroClutterTileBounds& tileBounds, std::uint64_t planetSeed,
+                                              std::uint64_t streamSalt, double anchorSpacingMeters,
+                                              double haloPaddingMeters, AnchorConsumer&& consumeAnchor) {
+    if (!(tileBounds.edgeMeters > 0.0) || !(anchorSpacingMeters > 0.0)) {
         return;
     }
     const double safeRadiusMeters = resolveTilePlanetRadiusMeters(tileBounds);
-    const double eastEndMeters = tileBounds.westMeters + tileBounds.edgeMeters;
-    const double southEndMeters = tileBounds.northMeters + tileBounds.edgeMeters;
+    const double safeHaloMeters = sanitizeNonNegativeDouble(haloPaddingMeters);
+    const double westPadded = tileBounds.westMeters - safeHaloMeters;
+    const double eastPadded = tileBounds.westMeters + tileBounds.edgeMeters + safeHaloMeters;
+    const double northPadded = tileBounds.northMeters - safeHaloMeters;
+    const double southPadded = tileBounds.northMeters + tileBounds.edgeMeters + safeHaloMeters;
     const std::array<core::Vector3Double, 4U> cornerDirections{{
-        projectTileChartToUnitDirection(tileBounds, tileBounds.westMeters, tileBounds.northMeters),
-        projectTileChartToUnitDirection(tileBounds, eastEndMeters, tileBounds.northMeters),
-        projectTileChartToUnitDirection(tileBounds, tileBounds.westMeters, southEndMeters),
-        projectTileChartToUnitDirection(tileBounds, eastEndMeters, southEndMeters),
+        projectTileChartToUnitDirection(tileBounds, westPadded, northPadded),
+        projectTileChartToUnitDirection(tileBounds, eastPadded, northPadded),
+        projectTileChartToUnitDirection(tileBounds, westPadded, southPadded),
+        projectTileChartToUnitDirection(tileBounds, eastPadded, southPadded),
     }};
     std::array<SphereFaceLatticeWindow, 4U> faceWindows{};
     const std::size_t faceWindowCount =
-        collectActiveFaceWindows(cornerDirections, safeRadiusMeters, latticeSpacingMeters, faceWindows);
-    std::size_t emittedCount = 0U;
+        collectActiveFaceWindows(cornerDirections, safeRadiusMeters, anchorSpacingMeters, faceWindows);
 
-    for (std::size_t windowIndex = 0U; windowIndex < faceWindowCount && emittedCount < maximumEmittedCount;
-         ++windowIndex) {
+    for (std::size_t windowIndex = 0U; windowIndex < faceWindowCount; ++windowIndex) {
         const SphereFaceLatticeWindow& window = faceWindows[windowIndex];
-        for (std::int64_t verticalCell = window.minimumVertical;
-             verticalCell <= window.maximumVertical && emittedCount < maximumEmittedCount; ++verticalCell) {
-            for (std::int64_t horizontalCell = window.minimumHorizontal;
-                 horizontalCell <= window.maximumHorizontal && emittedCount < maximumEmittedCount; ++horizontalCell) {
+        for (std::int64_t verticalCell = window.minimumVertical; verticalCell <= window.maximumVertical;
+             ++verticalCell) {
+            for (std::int64_t horizontalCell = window.minimumHorizontal; horizontalCell <= window.maximumHorizontal;
+                 ++horizontalCell) {
                 const std::uint64_t cellSeed =
                     hashLatticeCoordinates(horizontalCell, verticalCell, window.faceIndex, planetSeed ^ streamSalt);
                 const double horizontalMeters =
                     (static_cast<double>(horizontalCell) +
                      convertBitsToUnitDouble(mixSplitMix64Bits(cellSeed ^ 0x1111111111111111ULL))) *
-                    latticeSpacingMeters;
+                    anchorSpacingMeters;
                 const double verticalMeters =
                     (static_cast<double>(verticalCell) +
                      convertBitsToUnitDouble(mixSplitMix64Bits(cellSeed ^ 0x2222222222222222ULL))) *
-                    latticeSpacingMeters;
+                    anchorSpacingMeters;
                 core::Vector3Double candidateDirection{};
-                double dominantAxisCosine = 1.0;
-                double chartEastMeters = 0.0;
-                double chartSouthMeters = 0.0;
+                double dominantAxisCosine = 1.0, chartEastMeters = 0.0, chartSouthMeters = 0.0;
                 if (!reconstructSphereDirectionFromFacePlane(window.faceIndex, horizontalMeters, verticalMeters,
                                                              safeRadiusMeters, candidateDirection,
                                                              dominantAxisCosine) ||
                     !projectUnitDirectionToTileChart(tileBounds, candidateDirection, chartEastMeters,
                                                      chartSouthMeters) ||
-                    chartEastMeters < tileBounds.westMeters || chartEastMeters >= eastEndMeters ||
-                    chartSouthMeters < tileBounds.northMeters || chartSouthMeters >= southEndMeters) {
+                    chartEastMeters < westPadded || chartEastMeters >= eastPadded || chartSouthMeters < northPadded ||
+                    chartSouthMeters >= southPadded) {
                     continue;
                 }
-                if (consumeCandidate(PlanetFixedLatticeCandidate{cellSeed, horizontalCell, verticalCell,
-                                                                 candidateDirection, dominantAxisCosine})) {
-                    ++emittedCount;
+                if (!consumeAnchor(PlanetFixedLatticeCandidate{cellSeed, horizontalCell, verticalCell,
+                                                               candidateDirection, dominantAxisCosine})) {
+                    return;
                 }
             }
         }
     }
+}
+
+[[nodiscard]] inline bool isDirectionInsideMicroClutterTile(const MicroClutterTileBounds& tileBounds,
+                                                            const core::Vector3Double& unitDirection) noexcept {
+    double chartEastMeters = 0.0, chartSouthMeters = 0.0;
+    return projectUnitDirectionToTileChart(tileBounds, unitDirection, chartEastMeters, chartSouthMeters) &&
+           chartEastMeters >= tileBounds.westMeters &&
+           chartEastMeters < (tileBounds.westMeters + tileBounds.edgeMeters) &&
+           chartSouthMeters >= tileBounds.northMeters &&
+           chartSouthMeters < (tileBounds.northMeters + tileBounds.edgeMeters);
 }
 
 } // namespace derivean::engine::terrainArchetypes::detail

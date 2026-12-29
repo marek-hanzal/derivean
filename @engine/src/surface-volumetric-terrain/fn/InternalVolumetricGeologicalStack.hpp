@@ -7,6 +7,7 @@
 #include "surface-volumetric-terrain/schema/VolumetricTerrainMatterSample.hpp"
 #include "terrain-archetypes/fn/EvaluateGeologicalVolumeStack.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalGeologicalColumnMacroCoupling.hpp"
 #include "terrain-archetypes/fn/PrepareGeologicalColumnStack.hpp"
 #include "terrain-archetypes/schema/ArchetypeLodContext.hpp"
 #include "terrain-archetypes/schema/GeologicalFieldSample.hpp"
@@ -25,9 +26,15 @@
 
 namespace derivean::engine::surfaceVolumetricTerrain {
 
-// Hoists one PreparedGeologicalColumnStack per 2D (east, south) corner column of the 19x19 VolumetricTerrainColumnGrid
-// whenever at least one corner activates a GeologicalStackRecipe (zero allocations when inactive; zero per-voxel or
-// per-vertex heap allocations during inner 19^3 Dual Contouring evaluation).
+[[nodiscard]] inline terrainArchetypes::PreparedGeologicalColumnStack prepareVolumetricGeologicalColumnStack(
+    const VolumetricTerrainColumnContext& column,
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState = nullptr) noexcept {
+    terrainArchetypes::PreparedGeologicalColumnStack preparedStack =
+        terrainArchetypes::prepareGeologicalColumnStack(column.archetypeWorldContext, stratigraphyState);
+    terrainArchetypes::detail::applyGeologicalColumnMacroCoupling(column.geologicalColumnMacroCoupling, preparedStack);
+    return preparedStack;
+}
+
 inline void prepareVolumetricColumnGridGeologicalStacks(
     VolumetricTerrainColumnGrid& columnGridInOut,
     const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState = nullptr) {
@@ -36,28 +43,22 @@ inline void prepareVolumetricColumnGridGeologicalStacks(
     if (!columnGridInOut.valid || columnGridInOut.cornerColumns.empty()) {
         return;
     }
-
-    bool anyActiveCorner = false;
-    for (const VolumetricTerrainColumnContext& corner : columnGridInOut.cornerColumns) {
-        if (corner.hasGeologicalStackRecipe && corner.geologicalStackRecipeWeight > 1.0e-5f &&
-            !corner.overriddenByLiveSurfaceEdit && !corner.hasAuthoritativeMoltenSurface) {
-            anyActiveCorner = true;
-            break;
-        }
-    }
+    const bool anyActiveCorner = std::any_of(
+        columnGridInOut.cornerColumns.begin(), columnGridInOut.cornerColumns.end(), [](const auto& corner) noexcept {
+            return corner.hasGeologicalStackRecipe && corner.geologicalStackRecipeWeight > 1.0e-5f &&
+                   !corner.overriddenByLiveSurfaceEdit && !corner.hasAuthoritativeMoltenSurface;
+        });
     if (!anyActiveCorner) {
         return;
     }
-
     columnGridInOut.hasActiveGeologicalVolumeStack = true;
     columnGridInOut.cornerGeologicalColumnStacks.resize(columnGridInOut.cornerColumns.size());
     for (std::size_t slot = 0U; slot < columnGridInOut.cornerColumns.size(); ++slot) {
         const VolumetricTerrainColumnContext& corner = columnGridInOut.cornerColumns[slot];
-        if (!corner.hasGeologicalStackRecipe || !(corner.geologicalStackRecipeWeight > 1.0e-5f)) {
-            continue;
+        if (corner.hasGeologicalStackRecipe && corner.geologicalStackRecipeWeight > 1.0e-5f) {
+            columnGridInOut.cornerGeologicalColumnStacks[slot] =
+                prepareVolumetricGeologicalColumnStack(corner, stratigraphyState);
         }
-        columnGridInOut.cornerGeologicalColumnStacks[slot] =
-            terrainArchetypes::prepareGeologicalColumnStack(corner.archetypeWorldContext, stratigraphyState);
     }
 }
 
@@ -82,24 +83,24 @@ struct GeologicalStackVerticalExtent {
     const double threeDimensionalGate =
         terrainArchetypes::detail::evaluateThreeDimensionalFilterGate(horizontalFilterWidthMeters);
     const double softRecess = sanitize(recipe.softLayerRecessDepthMeters);
-    const double hardProtrusion = sanitize(recipe.hardLedgeProtrusionMeters);
+    const double rimstoneLip = sanitize(recipe.carbonateRimstoneLipOverhangMeters);
     const double mantleThickness =
         sanitize(recipe.talusDepositThicknessMeters) + sanitize(recipe.soilMantleCapThicknessMeters) +
-        sanitize(recipe.soilMantleLipOverhangMeters) + sanitize(recipe.snowAccumulationThicknessMeters);
+        sanitize(recipe.soilMantleLipOverhangMeters) + sanitize(recipe.snowAccumulationThicknessMeters) +
+        sanitize(recipe.cryosphereIceMantleThicknessMeters);
     const double envelopeCeilingMeters = std::max(sanitize(recipe.overhangEnvelopeVerticalMeters), 4.0);
-    const double archHeightMeters = sanitize(recipe.basalArchApertureHeightMeters);
     const double heightAboveArchSillMeters =
         solidBedElevationMeters - (baseMacroElevationMeters + sanitize(recipe.basalArchFloorClearanceMeters));
     const double archUndercutExtentMeters =
-        (archHeightMeters > 0.5 && heightAboveArchSillMeters > 10.0)
+        (sanitize(recipe.basalArchApertureHeightMeters) > 0.5 && heightAboveArchSillMeters > 10.0)
             ? std::clamp(heightAboveArchSillMeters + 2.0, 0.0, 44.0) * threeDimensionalGate
             : 0.0;
     const double inverseCosineSlope = 1.0 / std::max(cosineSlope, 0.25);
-    const double undercutSignedDistanceMeters = (1.68 * softRecess + 1.0) * threeDimensionalGate;
-    const double overhangSignedDistanceMeters = 1.25 * hardProtrusion * threeDimensionalGate + mantleThickness;
-    const double undercutCore =
-        std::min(undercutSignedDistanceMeters * inverseCosineSlope, envelopeCeilingMeters + 4.0);
-    return {0.50 + std::max(undercutCore, archUndercutExtentMeters),
+    const double undercutSignedDistanceMeters = (1.68 * softRecess + rimstoneLip + 1.0) * threeDimensionalGate;
+    const double overhangSignedDistanceMeters =
+        (1.25 * sanitize(recipe.hardLedgeProtrusionMeters) + rimstoneLip) * threeDimensionalGate + mantleThickness;
+    return {0.50 + std::max(std::min(undercutSignedDistanceMeters * inverseCosineSlope, envelopeCeilingMeters + 4.0),
+                            archUndercutExtentMeters),
             0.50 + std::min(overhangSignedDistanceMeters * inverseCosineSlope, envelopeCeilingMeters + 6.0)};
 }
 
@@ -191,9 +192,10 @@ inline void applyVolumetricGeologicalStackSurfaceMatter(
     const terrainArchetypes::GeologicalFieldSample fieldSample = terrainArchetypes::evaluateGeologicalVolumeStack3D(
         worldPosition, baseSignedDistance, baseWorldGradientUnit, preparedColumn, recipe, lodContext);
 
-    // Upside-down overhang ceilings expose bare carved bedrock rather than surficial snow/soil/talus cover.
     const bool overhangCeilingExposed =
-        outwardUnitNormal.y < -0.05 && fieldSample.surficialDepositKind != terrainArchetypes::surficialDepositKindNone;
+        outwardUnitNormal.y < -0.05 &&
+        fieldSample.surficialDepositKind != terrainArchetypes::surficialDepositKindNone &&
+        fieldSample.surficialDepositKind != terrainArchetypes::surficialDepositKindGlacialIce;
     terrainArchetypes::GeologicalFieldSample resolvedField = fieldSample;
     if (overhangCeilingExposed) {
         terrainArchetypes::GeologicalStackRecipe bareBedrockRecipe = recipe;
@@ -206,41 +208,34 @@ inline void applyVolumetricGeologicalStackSurfaceMatter(
     }
 
     const float weight = static_cast<float>(std::clamp(blendWeight, 0.0, 1.0));
-    const float stratigraphicHeightOffsetMeters =
-        static_cast<float>(resolvedField.stratigraphicHeightMeters - pointChartMeters.y);
+    const bool fullOverride = weight >= 0.999f;
     sampleInOut.signedDistanceMeters =
-        weight >= 0.999f ? resolvedField.signedDistanceMeters
-                         : std::lerp(sampleInOut.signedDistanceMeters, resolvedField.signedDistanceMeters, blendWeight);
-    sampleInOut.stratigraphicHeightOffsetMeters = stratigraphicHeightOffsetMeters * weight;
+        fullOverride ? resolvedField.signedDistanceMeters
+                     : std::lerp(sampleInOut.signedDistanceMeters, resolvedField.signedDistanceMeters, blendWeight);
+    sampleInOut.stratigraphicHeightOffsetMeters =
+        static_cast<float>(resolvedField.stratigraphicHeightMeters - pointChartMeters.y) * weight;
     sampleInOut.fractureProximity = resolvedField.fractureProximity * weight;
     sampleInOut.layerHardness = std::lerp(0.5f, resolvedField.layerHardness, weight);
     sampleInOut.mantleCoverWeight = resolvedField.mantleCoverWeight * weight;
     sampleInOut.dominantHorizonIndex = resolvedField.dominantHorizonIndex;
     sampleInOut.authoritativeMoltenPlate = false;
-
-    if (weight >= 0.999f) {
+    sampleInOut.mineralogyAlbedoRgb =
+        fullOverride ? resolvedField.linearAlbedoRgb
+                     : glm::mix(sampleInOut.mineralogyAlbedoRgb, resolvedField.linearAlbedoRgb, weight);
+    sampleInOut.roughness =
+        fullOverride ? resolvedField.roughness : std::lerp(sampleInOut.roughness, resolvedField.roughness, weight);
+    sampleInOut.wetness =
+        fullOverride ? resolvedField.wetness : std::lerp(sampleInOut.wetness, resolvedField.wetness, weight);
+    sampleInOut.stratigraphicBandPhase =
+        fullOverride ? resolvedField.stratigraphicBandPhase
+                     : std::lerp(sampleInOut.stratigraphicBandPhase, resolvedField.stratigraphicBandPhase, weight);
+    sampleInOut.surfaceTemperatureKelvin =
+        fullOverride ? resolvedField.temperatureKelvin
+                     : std::lerp(sampleInOut.surfaceTemperatureKelvin, resolvedField.temperatureKelvin, weight);
+    if (weight >= 0.5f) {
         sampleInOut.primaryMatterClass = resolvedField.primaryMatterClass;
         sampleInOut.secondaryMatterClass = resolvedField.secondaryMatterClass;
         sampleInOut.secondaryMatterBlend = resolvedField.secondaryMatterBlend;
-        sampleInOut.stratigraphicBandPhase = resolvedField.stratigraphicBandPhase;
-        sampleInOut.mineralogyAlbedoRgb = resolvedField.linearAlbedoRgb;
-        sampleInOut.roughness = resolvedField.roughness;
-        sampleInOut.wetness = resolvedField.wetness;
-        sampleInOut.surfaceTemperatureKelvin = resolvedField.temperatureKelvin;
-    } else {
-        sampleInOut.mineralogyAlbedoRgb =
-            glm::mix(sampleInOut.mineralogyAlbedoRgb, resolvedField.linearAlbedoRgb, weight);
-        sampleInOut.roughness = std::lerp(sampleInOut.roughness, resolvedField.roughness, weight);
-        sampleInOut.wetness = std::lerp(sampleInOut.wetness, resolvedField.wetness, weight);
-        sampleInOut.stratigraphicBandPhase =
-            std::lerp(sampleInOut.stratigraphicBandPhase, resolvedField.stratigraphicBandPhase, weight);
-        sampleInOut.surfaceTemperatureKelvin =
-            std::lerp(sampleInOut.surfaceTemperatureKelvin, resolvedField.temperatureKelvin, weight);
-        if (weight >= 0.5f) {
-            sampleInOut.primaryMatterClass = resolvedField.primaryMatterClass;
-            sampleInOut.secondaryMatterClass = resolvedField.secondaryMatterClass;
-            sampleInOut.secondaryMatterBlend = resolvedField.secondaryMatterBlend;
-        }
     }
 }
 

@@ -87,8 +87,32 @@ namespace derivean::engine::terrainArchetypes {
         rawFaultThrowMeters * tectonicThrowMultiplier * preparedColumn.signedConvergenceDirection;
     const double faultDamageZoneWidthMeters = hasFaults ? std::clamp(0.06 * faultSpacingMeters, 0.35, 3.0) : 1.0;
 
-    double warpedOffsetMeters = relativeElevationMeters * cosineTilt;
-    core::Vector3Double stratigraphicGradientWorld = core::scaleVector(preparedColumn.radialUpUnit, cosineTilt);
+    // 0. Structural uplift rim-bending (Melosh 1989 Ch. 5 & Ch. 8): deep strata bend upward into raised shock rims
+    //    and central uplifts proportionally to positive local relief above the regional plain datum.
+    const double radialUpliftGain = detail::sanitizeNonNegativeDouble(recipe.radialUpliftStrataBendingGain);
+    double radialUpliftShiftMeters = 0.0;
+    double radialUpliftHorizontalDipSlope = 0.0;
+    if (radialUpliftGain > 1.0e-6) {
+        const double referenceDatumOffsetMeters =
+            detail::sanitizeFiniteDouble(recipe.radialUpliftReferenceOffsetMeters, 0.0);
+        const double localUpliftMeters = std::max(
+            0.0, detail::sanitizeFiniteDouble(preparedColumn.localMacroReliefMeters, 0.0) - referenceDatumOffsetMeters);
+        if (localUpliftMeters > 1.0e-4) {
+            radialUpliftShiftMeters =
+                radialUpliftGain * (localUpliftMeters + 0.0022 * localUpliftMeters * localUpliftMeters);
+            const double upliftDerivative = radialUpliftGain * (1.0 + 0.0044 * localUpliftMeters);
+            const double effectiveSlope = std::clamp(std::max(preparedColumn.localSlopeGradient, 0.35), 0.0, 2.0);
+            radialUpliftHorizontalDipSlope =
+                upliftDerivative * effectiveSlope * detail::evaluateHermiteSmoothStep(0.0, 20.0, localUpliftMeters);
+        }
+    }
+
+    double warpedOffsetMeters = relativeElevationMeters * cosineTilt - radialUpliftShiftMeters;
+    core::Vector3Double stratigraphicGradientWorld =
+        radialUpliftHorizontalDipSlope > 1.0e-6
+            ? core::subtractVectors(core::scaleVector(preparedColumn.radialUpUnit, cosineTilt),
+                                    core::scaleVector(preparedColumn.dipAxisUnit, radialUpliftHorizontalDipSlope))
+            : core::scaleVector(preparedColumn.radialUpUnit, cosineTilt);
     double faultDisplacementMeters = 0.0;
     double faultPlaneProximity = 0.0;
     double weightedDipCoordinateMeters = 0.0;

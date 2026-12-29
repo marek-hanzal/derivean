@@ -9,6 +9,7 @@
 #include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalGeologicalColumnMacroCoupling.hpp"
 #include "terrain-archetypes/fn/ResolveArchetypeGeologicalStackRecipe.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 
@@ -69,40 +70,35 @@ inline void applyAuthoritativeArchetypeToVolumetricColumn(
     contextInOut.hasGeologicalStackRecipe = resolvedStackRecipe.active;
     contextInOut.geologicalStackRecipeWeight = resolvedStackRecipe.activeWeight;
     contextInOut.geologicalStackRecipe = resolvedStackRecipe.recipe;
+    contextInOut.geologicalColumnMacroCoupling = {};
 
     if (contextInOut.isArchetypeFallbackGrey) {
-        contextInOut.archetypeLinearAlbedoRgb = terrainArchetypes::fallbackLinearAlbedoRgb;
-        contextInOut.archetypeRoughness = terrainArchetypes::fallbackSurfaceRoughness;
+        contextInOut.archetypeLinearAlbedoRgb = contextInOut.matteAlbedoRgb =
+            terrainArchetypes::fallbackLinearAlbedoRgb;
+        contextInOut.archetypeRoughness = contextInOut.opticalProperties.roughness =
+            terrainArchetypes::fallbackSurfaceRoughness;
         contextInOut.archetypeTemperatureKelvin = contextInOut.surfaceTemperatureKelvin;
         contextInOut.archetypeMoltenCrustWeight = 0.0f;
-        contextInOut.archetypeWetnessFraction = 0.0f;
-        contextInOut.solidBedElevationMeters = archetypeContext.solidSeabedElevationMeters;
-        contextInOut.matteAlbedoRgb = terrainArchetypes::fallbackLinearAlbedoRgb;
-        contextInOut.opticalProperties.roughness = terrainArchetypes::fallbackSurfaceRoughness;
-        contextInOut.opticalProperties.wetness = 0.0f;
+        contextInOut.archetypeWetnessFraction = contextInOut.opticalProperties.wetness = 0.0f;
         contextInOut.opticalProperties.snowIceCover = 0.0f;
+        contextInOut.solidBedElevationMeters = archetypeContext.solidSeabedElevationMeters;
         return;
     }
 
     if (contextInOut.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::MoltenSilicateOcean) {
-        // Pack unaliased authoritative bulk magma temperature into archetypeTemperatureKelvin so Band A, Band B, and
-        // Band C fragment shaders evaluate UnifiedArchetypeMagmaShading with identical thermal inputs.
         const float bulkTemperatureKelvin = localFeature.fluid.hasFluid
                                                 ? localFeature.fluid.fluidTemperatureKelvin
                                                 : static_cast<float>(archetypeContext.surfaceTemperatureKelvin);
-        contextInOut.archetypeLinearAlbedoRgb = localFeature.volume.linearAlbedoRgb;
-        contextInOut.archetypeRoughness = localFeature.volume.roughness;
+        contextInOut.archetypeLinearAlbedoRgb = contextInOut.matteAlbedoRgb = localFeature.volume.linearAlbedoRgb;
+        contextInOut.archetypeRoughness = contextInOut.opticalProperties.roughness = localFeature.volume.roughness;
         contextInOut.archetypeTemperatureKelvin = bulkTemperatureKelvin;
+        contextInOut.surfaceTemperatureKelvin = localFeature.volume.temperatureKelvin;
         contextInOut.archetypeMoltenCrustWeight = localFeature.volume.moltenCrustWeight;
-        contextInOut.archetypeWetnessFraction = 0.0f;
+        contextInOut.archetypeWetnessFraction = contextInOut.opticalProperties.wetness = 0.0f;
         contextInOut.hasAuthoritativeMoltenSurface = true;
         contextInOut.moltenSuppressionWeight = 0.0;
         contextInOut.solidBedElevationMeters =
             archetypeContext.solidSeabedElevationMeters - localFeature.volume.signedDistanceMeters;
-        contextInOut.matteAlbedoRgb = localFeature.volume.linearAlbedoRgb;
-        contextInOut.surfaceTemperatureKelvin = localFeature.volume.temperatureKelvin;
-        contextInOut.opticalProperties.roughness = localFeature.volume.roughness;
-        contextInOut.opticalProperties.wetness = 0.0f;
         return;
     }
 
@@ -128,23 +124,35 @@ inline void applyAuthoritativeArchetypeToVolumetricColumn(
     // Regional land archetype branch: wavelength-Nyquist macro relief plus true 3D Dual Contouring amplitude envelope.
     contextInOut.solidBedElevationMeters =
         archetypeContext.solidSeabedElevationMeters - localFeature.volume.signedDistanceMeters;
-    contextInOut.archetypeLinearAlbedoRgb = localFeature.volume.linearAlbedoRgb;
-    contextInOut.archetypeRoughness = localFeature.volume.roughness;
-    contextInOut.archetypeTemperatureKelvin = localFeature.volume.temperatureKelvin;
+    contextInOut.geologicalColumnMacroCoupling.localMacroReliefMeters =
+        contextInOut.solidBedElevationMeters - archetypeContext.elevationMeters;
+    if (resolvedStackRecipe.active &&
+        (regionalWeights.primaryIdentifier == terrainArchetypes::ArchetypeIdentifier::BolideImpactField ||
+         regionalWeights.primaryIdentifier == terrainArchetypes::ArchetypeIdentifier::GlacialCryosphereTrough ||
+         regionalWeights.primaryIdentifier == terrainArchetypes::ArchetypeIdentifier::CarbonateCascadeTerrace ||
+         regionalWeights.primaryIdentifier == terrainArchetypes::ArchetypeIdentifier::HumusCanopyFloor)) {
+        terrainArchetypes::ArchetypeCachedPointSample anchorCachedPoint{};
+        (void)terrainArchetypes::evaluateArchetypeLandCornerElevationSample(
+            archetypeContext.unitDirection, archetypeContext, regionalWeights, 1.0, contextInOut.voxelFilterWidthMeters,
+            &anchorCachedPoint, nullptr, nullptr, false);
+        contextInOut.geologicalColumnMacroCoupling = terrainArchetypes::detail::extractGeologicalColumnMacroCoupling(
+            anchorCachedPoint, contextInOut.solidBedElevationMeters, archetypeContext.elevationMeters);
+    }
+    contextInOut.archetypeLinearAlbedoRgb = contextInOut.matteAlbedoRgb = localFeature.volume.linearAlbedoRgb;
+    contextInOut.archetypeRoughness = contextInOut.opticalProperties.roughness = localFeature.volume.roughness;
+    contextInOut.archetypeTemperatureKelvin = contextInOut.surfaceTemperatureKelvin =
+        localFeature.volume.temperatureKelvin;
     contextInOut.archetypeMoltenCrustWeight = 0.0f;
-    contextInOut.archetypeWetnessFraction = localFeature.volume.wetnessFraction;
-    contextInOut.archetypeSnowIceCoverFraction = localFeature.volume.snowIceCoverFraction;
+    contextInOut.archetypeWetnessFraction = contextInOut.opticalProperties.wetness =
+        localFeature.volume.wetnessFraction;
+    contextInOut.archetypeSnowIceCoverFraction = contextInOut.opticalProperties.snowIceCover =
+        localFeature.volume.snowIceCoverFraction;
     contextInOut.archetypePrimaryMatterClass = localFeature.volume.primaryMatterClass;
     contextInOut.archetypeSecondaryMatterClass = localFeature.volume.secondaryMatterClass;
     contextInOut.archetypeSecondaryMatterBlend = localFeature.volume.secondaryMatterBlend;
     contextInOut.archetypeStratigraphicBandPhase = localFeature.volume.stratigraphicBandPhase;
     contextInOut.archetypeThreeDimensionalDetailAmplitudeMeters =
         std::max(0.0f, localFeature.volume.threeDimensionalDetailAmplitudeMeters);
-    contextInOut.matteAlbedoRgb = localFeature.volume.linearAlbedoRgb;
-    contextInOut.surfaceTemperatureKelvin = localFeature.volume.temperatureKelvin;
-    contextInOut.opticalProperties.roughness = localFeature.volume.roughness;
-    contextInOut.opticalProperties.wetness = localFeature.volume.wetnessFraction;
-    contextInOut.opticalProperties.snowIceCover = localFeature.volume.snowIceCoverFraction;
 }
 
 inline void blendInterpolatedColumnArchetypeFields(const std::array<const VolumetricTerrainColumnContext*, 4U>& corners,
@@ -186,6 +194,10 @@ inline void blendInterpolatedColumnArchetypeFields(const std::array<const Volume
     outputInOut.hasGeologicalStackRecipe = dominant.hasGeologicalStackRecipe;
     outputInOut.geologicalStackRecipe = dominant.geologicalStackRecipe;
     outputInOut.geologicalStackRecipeWeight = blendFloat(&VolumetricTerrainColumnContext::geologicalStackRecipeWeight);
+    outputInOut.geologicalColumnMacroCoupling = terrainArchetypes::detail::blendGeologicalColumnMacroCouplings(
+        {corners[0U]->geologicalColumnMacroCoupling, corners[1U]->geologicalColumnMacroCoupling,
+         corners[2U]->geologicalColumnMacroCoupling, corners[3U]->geologicalColumnMacroCoupling},
+        weights);
 }
 
 inline void applyLandArchetypeSurfaceMatter(

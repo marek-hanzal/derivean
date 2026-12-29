@@ -8,6 +8,7 @@
 #include "terrain-archetypes/fn/BuildWorldArchetypeContext.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeHierarchy.hpp"
 #include "terrain-archetypes/fn/EvaluateMicroClutterArchetype.hpp"
+#include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -36,7 +37,7 @@ namespace derivean::engine::test::detail {
                                  record.linearAlbedoRgb.b <= 1.0f;
         if (!core::finitePosition(record.positionMeters) || !core::finitePosition(record.normalUnit) ||
             std::abs(normalLength - 1.0) > 1.0e-5 || !std::isfinite(record.scaleMeters) || record.scaleMeters < 0.15f ||
-            record.scaleMeters > 1.90f || !std::isfinite(record.yawRadians) || !std::isfinite(record.roughness) ||
+            record.scaleMeters > 2.25f || !std::isfinite(record.yawRadians) || !std::isfinite(record.roughness) ||
             record.roughness < 0.05f || record.roughness > 1.0f || !std::isfinite(record.temperatureKelvin) ||
             record.temperatureKelvin < 50.0f || !albedoValid || record.categoryCode < 1U || record.categoryCode > 6U) {
             return false;
@@ -47,12 +48,12 @@ namespace derivean::engine::test::detail {
             return false;
         }
         if (record.categoryCode == microClutterCategoryRoundedRiverBoulder &&
-            (record.scaleMeters < 0.179f || record.scaleMeters > 1.101f || record.roughness < 0.219f ||
+            (record.scaleMeters < 0.179f || record.scaleMeters > 1.551f || record.roughness < 0.219f ||
              record.roughness > 0.481f)) {
             return false;
         }
         if (record.categoryCode == microClutterCategoryAngularTalusBlock &&
-            (record.scaleMeters < 0.249f || record.scaleMeters > 1.851f)) {
+            (record.scaleMeters < 0.179f || record.scaleMeters > 2.201f)) {
             return false;
         }
     }

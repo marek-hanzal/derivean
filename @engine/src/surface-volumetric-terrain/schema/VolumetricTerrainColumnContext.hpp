@@ -7,6 +7,7 @@
 #include "surface-relief/schema/SurfaceProcessPointSample.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
+#include "terrain-archetypes/schema/GeologicalColumnMacroCoupling.hpp"
 #include "terrain-archetypes/schema/GeologicalStackRecipe.hpp"
 #include "terrain-archetypes/schema/RegionalArchetypeWeights.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
@@ -87,6 +88,7 @@ struct VolumetricTerrainColumnContext {
     bool hasGeologicalStackRecipe = false;
     float geologicalStackRecipeWeight = 0.0f;
     terrainArchetypes::GeologicalStackRecipe geologicalStackRecipe{};
+    terrainArchetypes::GeologicalColumnMacroCoupling geologicalColumnMacroCoupling{};
 };
 
 } // namespace derivean::engine::surfaceVolumetricTerrain

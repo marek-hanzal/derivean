@@ -8,6 +8,7 @@
 #include "terrain-archetypes/fn/InternalOrogenicFoldBeltField.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionField.hpp"
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
+#include "terrain-archetypes/schema/GeologicalColumnMacroCoupling.hpp"
 #include "terrain-archetypes/schema/GeologicalFieldSample.hpp"
 #include "terrain-archetypes/schema/GeologicalStackRecipe.hpp"
 
@@ -31,6 +32,7 @@ struct ArchetypeCachedPointSample {
     float geologicalStackWeight = 0.0f;
     double geologicalStackCachedUpwardCosine = 1.0;
     GeologicalStackRecipe geologicalStackRecipe{};
+    GeologicalColumnMacroCoupling geologicalColumnMacroCoupling{};
     GeologicalFieldSample geologicalFieldSample{};
 };
 

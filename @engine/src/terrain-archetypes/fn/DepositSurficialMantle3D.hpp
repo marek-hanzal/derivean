@@ -6,7 +6,7 @@
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/constant/GeologicalVolumeStackConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
-#include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
+#include "terrain-archetypes/fn/InternalSurficialMantleLayers3D.hpp"
 #include "terrain-archetypes/schema/ArchetypeLodContext.hpp"
 #include "terrain-archetypes/schema/GeologicalFieldSample.hpp"
 #include "terrain-archetypes/schema/GeologicalStackRecipe.hpp"
@@ -22,63 +22,17 @@
 #include <numbers>
 
 namespace derivean::engine::terrainArchetypes {
-namespace detail {
-
-inline void blendSurficialMantleLayer(double coverWeight, std::uint8_t layerDepositKind, std::uint8_t layerMatterClass,
-                                      const glm::vec3& layerAlbedoRgb, float layerRoughness,
-                                      GeologicalFieldSample& sampleInOut) noexcept {
-    if (!(coverWeight > 1.0e-4)) {
-        return;
-    }
-    const float clampedWeight = static_cast<float>(std::clamp(coverWeight, 0.0, 1.0));
-    sampleInOut.mantleCoverWeight = std::max(sampleInOut.mantleCoverWeight, clampedWeight);
-    if (coverWeight > 0.35) {
-        sampleInOut.surficialDepositKind = layerDepositKind;
-        sampleInOut.secondaryMatterClass = sampleInOut.primaryMatterClass;
-        sampleInOut.primaryMatterClass = layerMatterClass;
-        sampleInOut.secondaryMatterBlend = std::clamp(1.0f - clampedWeight, 0.0f, 1.0f);
-    }
-    sampleInOut.linearAlbedoRgb = glm::mix(sampleInOut.linearAlbedoRgb, layerAlbedoRgb, clampedWeight);
-    sampleInOut.roughness = std::lerp(sampleInOut.roughness, layerRoughness, clampedWeight);
-}
-
-[[nodiscard]] inline double applySurfaceMantleCapLayer(double rawThicknessMeters, double fullOpticalThicknessMeters,
-                                                       double outerBandMeters, std::uint8_t layerDepositKind,
-                                                       std::uint8_t layerMatterClass, const glm::vec3& layerAlbedoRgb,
-                                                       float layerRoughness, GeologicalFieldSample& sampleInOut,
-                                                       bool computeOptics) noexcept {
-    if (!(rawThicknessMeters > 1.0e-4)) {
-        return 0.0;
-    }
-    const double previousSignedDistanceMeters = sampleInOut.signedDistanceMeters;
-    const double surfaceBandGate =
-        1.0 - evaluateHermiteSmoothStep(rawThicknessMeters + 0.40, rawThicknessMeters + outerBandMeters,
-                                        std::abs(previousSignedDistanceMeters));
-    const double effectiveDeltaMeters = rawThicknessMeters * surfaceBandGate;
-    sampleInOut.signedDistanceMeters -= effectiveDeltaMeters;
-    if (!computeOptics) {
-        return 0.0;
-    }
-    const double opticalDepthMask =
-        evaluateHermiteSmoothStep(-(rawThicknessMeters + 0.35), -0.05, previousSignedDistanceMeters);
-    const double coverWeight =
-        evaluateHermiteSmoothStep(0.02, fullOpticalThicknessMeters, effectiveDeltaMeters) * opticalDepthMask;
-    blendSurficialMantleLayer(coverWeight, layerDepositKind, layerMatterClass, layerAlbedoRgb, layerRoughness,
-                              sampleInOut);
-    return coverWeight;
-}
-
-} // namespace detail
 
 // Pass 5: Deposits 3D surficial layers directly over carved, fractured bedrock: ~35 deg gravitational talus cones
 // (Carson & Kirkby 1972; Selby 1993), 3D soil/humus cap with overhanging turf lip (Roering et al. 1999), and
-// lapse-rate-gated leeward/ledge snow mantle (Wiscombe & Warren 1980; Jennings et al. 2018; docs/credits.md).
+// lapse-rate-gated snow or compacted glacial ice/firn mantle (Wiscombe & Warren 1980; Warren 1982; docs/credits.md).
 inline void depositSurficialMantle3D(const core::Vector3Double& worldPositionMeters, double bedrockSignedDistanceMeters,
                                      const core::Vector3Double& baseGradientUnit,
                                      const StratigraphicHorizonSample& horizonSample, float fractureProximity,
                                      const PreparedGeologicalColumnStack& preparedColumn,
                                      const GeologicalStackRecipe& recipe, const ArchetypeLodContext& lodContext,
-                                     GeologicalFieldSample& sampleInOut, bool computeOptics = true) noexcept {
+                                     GeologicalFieldSample& sampleInOut, bool computeOptics = true,
+                                     bool suppressCrevasseCarving = false) noexcept {
     constexpr double degreesToRadians = std::numbers::pi / 180.0;
     constexpr double environmentalLapseRateKelvinPerMeter = 0.0065;
     const core::Vector3Double safeGradientUnit = detail::sanitizeUnitDirectionVector(baseGradientUnit);
@@ -94,6 +48,8 @@ inline void depositSurficialMantle3D(const core::Vector3Double& worldPositionMet
         (radialLengthMeters - preparedColumn.planetRadiusMeters) - preparedColumn.baseMacroElevationMeters;
     const double localTemperatureKelvin = std::max(
         50.0, preparedColumn.surfaceTemperatureKelvin - environmentalLapseRateKelvinPerMeter * relativeElevationMeters);
+    const double localFluidMask = detail::sanitizeClampedUnitDouble(preparedColumn.localSurfaceFluidMask);
+    const double fluidExclusion = 1.0 - detail::evaluateHermiteSmoothStep(0.04, 0.28, localFluidMask);
 
     sampleInOut.signedDistanceMeters = detail::sanitizeFiniteDouble(bedrockSignedDistanceMeters, 0.0);
     sampleInOut.mantleCoverWeight = 0.0f;
@@ -115,20 +71,22 @@ inline void depositSurficialMantle3D(const core::Vector3Double& worldPositionMet
     const double cosineRepose = std::cos(reposeRadians);
     const double reposeSlopeTangent = sineRepose / std::max(cosineRepose, 1.0e-6);
 
-    if (talusBudget > 1.0e-4 && localMacroSlope > reposeSlopeTangent &&
+    if (talusBudget > 1.0e-4 && fluidExclusion > 1.0e-4 && localMacroSlope > reposeSlopeTangent &&
         horizontalNormalComponent > sineRepose + 1.0e-4) {
         const double steepnessGate =
             detail::evaluateHermiteSmoothStep(reposeSlopeTangent, 1.45 * reposeSlopeTangent, localMacroSlope);
         const double clastSupply =
-            0.85 + 0.30 * std::max(detail::sanitizeClampedUnitDouble(preparedColumn.effectiveBrittleDamage),
-                                   static_cast<double>(fractureProximity));
+            0.85 + 0.30 * std::max({detail::sanitizeClampedUnitDouble(preparedColumn.effectiveBrittleDamage),
+                                    static_cast<double>(fractureProximity),
+                                    detail::sanitizeClampedUnitDouble(preparedColumn.localSurfaceDebrisCoverFraction)});
         const double coneScale =
             0.88 + 0.12 * detail::evaluateSmoothLatticeNoiseSigned(worldPositionMeters, 26.0,
                                                                    preparedColumn.planetSeed ^ 0x54414C555335ULL);
         const double benchPeriod = detail::sanitizeNonNegativeDouble(recipe.talusBenchPeriodMeters);
         const double wallShedding =
             benchPeriod > 1.0 ? (1.0 - detail::evaluateHermiteSmoothStep(1.15, 1.85, localMacroSlope)) : 1.0;
-        const double talusMeters = talusBudget * steepnessGate * wallShedding * clastSupply * coneScale;
+        const double talusMeters =
+            talusBudget * steepnessGate * wallShedding * clastSupply * coneScale * fluidExclusion;
         if (talusMeters > 1.0e-4) {
             const double talusHeight =
                 benchPeriod > 1.0 ? std::clamp(relativeElevationMeters, -18.0, 18.0) : relativeElevationMeters;
@@ -156,84 +114,79 @@ inline void depositSurficialMantle3D(const core::Vector3Double& worldPositionMet
     }
 
     // 5b. 3D SurfaceMantleCap soil/humus blanket + root-bound overhanging turf lip on weathered moderate slopes.
-    const double soilRecipeCapMeters = detail::sanitizeNonNegativeDouble(recipe.soilMantleCapThicknessMeters);
-    if (soilRecipeCapMeters > 1.0e-4 && preparedColumn.soilThicknessMeters > 0.01 &&
-        localTemperatureKelvin >= geologicalStackSoilThermalLowerKelvin &&
-        localTemperatureKelvin <= geologicalStackSoilThermalUpperKelvin) {
-        const double soilSlopeRetention = 1.0 - detail::evaluateHermiteSmoothStep(0.35, 0.78, localMacroSlope);
-        const double soilMoistureSupply =
-            detail::evaluateHermiteSmoothStep(0.01, 0.24, preparedColumn.soilThicknessMeters) *
-            (0.55 + 0.45 * std::max(detail::sanitizeClampedUnitDouble(preparedColumn.poreMoistureFraction),
-                                    preparedColumn.vegetationCoverFactor));
-        const double baseSoilThicknessMeters =
-            std::min(soilRecipeCapMeters, preparedColumn.soilThicknessMeters) * soilSlopeRetention * soilMoistureSupply;
-        const double lipMarginGate = detail::evaluateHermiteSmoothStep(0.18, 0.42, localMacroSlope) *
-                                     (1.0 - detail::evaluateHermiteSmoothStep(0.58, 0.80, localMacroSlope));
-        const double lipVerticalWindow =
-            1.0 - detail::evaluateHermiteSmoothStep(0.05, std::max(0.35, baseSoilThicknessMeters + 0.25),
-                                                    std::abs(sampleInOut.signedDistanceMeters));
-        const double turfLipOverhangMeters =
-            detail::sanitizeNonNegativeDouble(recipe.soilMantleLipOverhangMeters) * lipMarginGate * lipVerticalWindow *
-            std::max(preparedColumn.vegetationCoverFactor, 0.50 * preparedColumn.poreMoistureFraction) *
-            detail::evaluateThreeDimensionalLodGate(lodContext);
-        const float floraWeight =
-            static_cast<float>(std::clamp(preparedColumn.vegetationCoverFactor *
-                                              detail::evaluateHermiteSmoothStep(271.8, 274.8, localTemperatureKelvin),
-                                          0.0, 1.0));
-        const std::uint8_t soilMatterClass = floraWeight > 0.35f
-                                                 ? surfaceVolumetricTerrain::volumetricMatterOrganicTurfMoss
-                                                 : surfaceVolumetricTerrain::volumetricMatterSoilClayLoam;
-        (void)detail::applySurfaceMantleCapLayer(
-            baseSoilThicknessMeters + turfLipOverhangMeters, 0.18, 2.5, surficialDepositKindSoilMantle, soilMatterClass,
-            glm::mix(surfaceExplorer::organicHumusSoilAlbedoRgb, surfaceExplorer::humidMeadowGrassAlbedoRgb,
-                     floraWeight),
-            std::lerp(surfaceExplorer::organicHumusSoilRoughness, surfaceExplorer::vegetationGroundcoverRoughness,
-                      floraWeight),
-            sampleInOut, computeOptics);
+    detail::depositSoilAndTurfMantleLayer3D(worldPositionMeters, localMacroSlope, localTemperatureKelvin,
+                                            fluidExclusion, preparedColumn, recipe, lodContext, sampleInOut,
+                                            computeOptics);
+
+    // 5c. Thermally gated 3D compacted glacial ice/firn mantle (with crevasse blue ice) OR leeward/ledge snow mantle.
+    double snowIceCoverWeight = 0.0;
+    if (detail::sanitizeNonNegativeDouble(recipe.cryosphereIceMantleThicknessMeters) > 1.0e-4) {
+        snowIceCoverWeight = detail::depositCryosphereIceMantleLayer3D(
+            worldPositionMeters, localMacroSlope, localTemperatureKelvin, fluidExclusion, preparedColumn, recipe,
+            lodContext, sampleInOut, computeOptics, suppressCrevasseCarving);
+    } else {
+        const double snowRecipeCapMeters = detail::sanitizeNonNegativeDouble(recipe.snowAccumulationThicknessMeters);
+        const double availableSnowMeters =
+            std::max(preparedColumn.snowThicknessMeters,
+                     detail::evaluateHermiteSmoothStep(15.0, 140.0, preparedColumn.glacialErosionDepthMeters) * 0.75);
+        if (snowRecipeCapMeters > 1.0e-4 && availableSnowMeters > 1.0e-4 && fluidExclusion > 1.0e-4 &&
+            localTemperatureKelvin < snowFreezingUpperTemperatureKelvin) {
+            const double thermalRetention =
+                1.0 - detail::evaluateHermiteSmoothStep(snowFreezingFullTemperatureKelvin,
+                                                        snowFreezingUpperTemperatureKelvin, localTemperatureKelvin);
+            const double slopeRetention =
+                1.0 - detail::evaluateHermiteSmoothStep(snowCapSheddingSlopeLowerGradient,
+                                                        snowCapSheddingSlopeUpperGradient, localMacroSlope);
+            const double hardLedgeShelter =
+                detail::evaluateHermiteSmoothStep(geologicalStackHardBedHardnessThreshold, 0.88,
+                                                  static_cast<double>(horizonSample.layerHardness)) *
+                detail::evaluateHermiteSmoothStep(0.35, 0.70, upwardNormalComponent);
+            const double windLeewardFactor =
+                1.0 + 0.35 * detail::sanitizeClampedUnitDouble(preparedColumn.windAnisotropyStrength) *
+                          std::clamp(core::computeDotProduct(safeGradientUnit, preparedColumn.prevailingWindAxisUnit),
+                                     -1.0, 1.0);
+            const double driftNoise = detail::evaluateSmoothLatticeNoiseSigned(
+                worldPositionMeters, 16.0, preparedColumn.planetSeed ^ 0x534E4F574452ULL);
+            const double rawSnowMeters = std::min(snowRecipeCapMeters, availableSnowMeters) * thermalRetention *
+                                         fluidExclusion *
+                                         std::clamp(std::max(slopeRetention, 0.45 * hardLedgeShelter) *
+                                                        (0.70 + 0.30 * driftNoise) * windLeewardFactor,
+                                                    0.0, 1.0);
+            snowIceCoverWeight = detail::applySurfaceMantleCapLayer(
+                rawSnowMeters, snowCapFullOpticalThicknessMeters, 2.8, surficialDepositKindSnowMantle,
+                surfaceVolumetricTerrain::volumetricMatterSnowFirn, snowCapLinearAlbedoRgb, snowCapSurfaceRoughness,
+                sampleInOut, computeOptics);
+        }
     }
 
-    // 5c. Leeward & sheltered-ledge snow mantle (strictly zero at or above snowFreezingUpperTemperatureKelvin).
-    double snowCoverWeight = 0.0;
-    const double snowRecipeCapMeters = detail::sanitizeNonNegativeDouble(recipe.snowAccumulationThicknessMeters);
-    const double availableSnowMeters =
-        std::max(preparedColumn.snowThicknessMeters,
-                 detail::evaluateHermiteSmoothStep(15.0, 140.0, preparedColumn.glacialErosionDepthMeters) * 0.75);
-    if (snowRecipeCapMeters > 1.0e-4 && availableSnowMeters > 1.0e-4 &&
-        localTemperatureKelvin < snowFreezingUpperTemperatureKelvin) {
-        const double thermalRetention =
-            1.0 - detail::evaluateHermiteSmoothStep(snowFreezingFullTemperatureKelvin,
-                                                    snowFreezingUpperTemperatureKelvin, localTemperatureKelvin);
-        const double slopeRetention =
-            1.0 - detail::evaluateHermiteSmoothStep(snowCapSheddingSlopeLowerGradient,
-                                                    snowCapSheddingSlopeUpperGradient, localMacroSlope);
-        const double hardLedgeShelter =
-            detail::evaluateHermiteSmoothStep(geologicalStackHardBedHardnessThreshold, 0.88,
-                                              static_cast<double>(horizonSample.layerHardness)) *
-            detail::evaluateHermiteSmoothStep(0.35, 0.70, upwardNormalComponent);
-        const double windLeewardFactor =
-            1.0 +
-            0.35 * detail::sanitizeClampedUnitDouble(preparedColumn.windAnisotropyStrength) *
-                std::clamp(core::computeDotProduct(safeGradientUnit, preparedColumn.prevailingWindAxisUnit), -1.0, 1.0);
-        const double driftNoise = detail::evaluateSmoothLatticeNoiseSigned(
-            worldPositionMeters, 16.0, preparedColumn.planetSeed ^ 0x534E4F574452ULL);
-        const double rawSnowMeters = std::min(snowRecipeCapMeters, availableSnowMeters) * thermalRetention *
-                                     std::clamp(std::max(slopeRetention, 0.45 * hardLedgeShelter) *
-                                                    (0.70 + 0.30 * driftNoise) * windLeewardFactor,
-                                                0.0, 1.0);
-        snowCoverWeight = detail::applySurfaceMantleCapLayer(
-            rawSnowMeters, snowCapFullOpticalThicknessMeters, 2.8, surficialDepositKindSnowMantle,
-            surfaceVolumetricTerrain::volumetricMatterSnowFirn, snowCapLinearAlbedoRgb, snowCapSurfaceRoughness,
-            sampleInOut, computeOptics);
-    }
     if (!computeOptics) {
         return;
     }
 
-    // Lekner & Dorf (1988) wet-surface darkening on unfrozen, snow-free surfaces.
+    // 5d. Transported angular moraine / breccia / cobble-bar surficial debris attribution over shallow slopes.
+    const double debrisCover =
+        detail::sanitizeClampedUnitDouble(preparedColumn.localSurfaceDebrisCoverFraction) * fluidExclusion;
+    if (debrisCover > 0.08) {
+        const double debrisWeight = detail::evaluateHermiteSmoothStep(0.08, 0.55, debrisCover);
+        const bool isWetCobbleBar = preparedColumn.localSurfaceFluidWetness > 0.42 &&
+                                    localTemperatureKelvin >= wetnessFreezingFloorTemperatureKelvin;
+        const glm::vec3 debrisRgb = isWetCobbleBar
+                                        ? glm::vec3{0.16f, 0.14f, 0.12f}
+                                        : glm::mix(horizonSample.linearAlbedoRgb * 0.72f,
+                                                   surfaceExplorer::darkFracturedGneissAlbedoRgb * 0.62f, 0.48f);
+        detail::blendSurficialMantleLayer(debrisWeight, surficialDepositKindTalus,
+                                          surfaceVolumetricTerrain::volumetricMatterTalusScree, debrisRgb,
+                                          isWetCobbleBar ? 0.34f : 0.90f, sampleInOut);
+        snowIceCoverWeight *= (1.0 - debrisWeight);
+    }
+
+    // 5e. Lekner & Dorf (1988) wet-surface darkening + submerged mineral-channel bed clarity on unfrozen surfaces.
     double effectiveWetness = 0.0;
     if (localTemperatureKelvin >= wetnessFreezingFloorTemperatureKelvin &&
         localTemperatureKelvin < liquidWaterSupercriticalCutoffKelvin) {
-        effectiveWetness = std::clamp(preparedColumn.liveWetnessFraction * (1.0 - snowCoverWeight), 0.0, 1.0);
+        const double combinedWetSource =
+            std::max(preparedColumn.liveWetnessFraction, preparedColumn.localSurfaceFluidWetness);
+        effectiveWetness = std::clamp(combinedWetSource * (1.0 - snowIceCoverWeight), 0.0, 1.0);
         if (effectiveWetness > 1.0e-4) {
             sampleInOut.linearAlbedoRgb =
                 surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(sampleInOut.linearAlbedoRgb, effectiveWetness);
@@ -241,9 +194,21 @@ inline void depositSurficialMantle3D(const core::Vector3Double& worldPositionMet
                 std::max(wetSurfaceMinimumRoughness,
                          sampleInOut.roughness - wetSurfaceRoughnessReduction * static_cast<float>(effectiveWetness));
         }
+        if (localFluidMask > 0.05) {
+            const float submergedBlend =
+                static_cast<float>(detail::evaluateHermiteSmoothStep(0.05, 0.75, localFluidMask));
+            const bool carbonateBed =
+                sampleInOut.primaryMatterClass == surfaceVolumetricTerrain::volumetricMatterCarbonateLimestone;
+            const glm::vec3 aquaticBedTintRgb =
+                carbonateBed ? glm::vec3{0.085f, 0.44f, 0.49f} : glm::vec3{0.075f, 0.145f, 0.118f};
+            sampleInOut.linearAlbedoRgb =
+                glm::mix(sampleInOut.linearAlbedoRgb, aquaticBedTintRgb, 0.78f * submergedBlend);
+            sampleInOut.roughness = std::lerp(sampleInOut.roughness, 0.08f, submergedBlend);
+            effectiveWetness = std::max(effectiveWetness, static_cast<double>(submergedBlend));
+        }
     }
     sampleInOut.linearAlbedoRgb = detail::sanitizeLinearAlbedoRgb(sampleInOut.linearAlbedoRgb);
-    sampleInOut.roughness = std::clamp(sampleInOut.roughness, 0.08f, 0.98f);
+    sampleInOut.roughness = std::clamp(sampleInOut.roughness, 0.06f, 0.98f);
     sampleInOut.wetness = static_cast<float>(effectiveWetness);
 }
 

@@ -19,7 +19,7 @@ double evaluateVolumetricTerrainSignedDistanceMeters(const VolumetricTerrainColu
     if (column.hasGeologicalStackRecipe && column.geologicalStackRecipeWeight > 1.0e-5f &&
         !column.overriddenByLiveSurfaceEdit && !column.hasAuthoritativeMoltenSurface) {
         const terrainArchetypes::PreparedGeologicalColumnStack preparedStack =
-            terrainArchetypes::prepareGeologicalColumnStack(column.archetypeWorldContext);
+            prepareVolumetricGeologicalColumnStack(column);
         const detail::PreparedVolumetricColumn prepared = detail::prepareVolumetricColumn(column, &preparedStack);
         const core::Vector3Double macroGradientUnit = detail::computeVolumetricMacroWorldGradientUnit(
             prepared.surfaceDirectionUnit, column.chartEastUnit, column.chartSouthUnit, prepared.macroGradientEast,
@@ -177,7 +177,7 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatter(const VolumetricTe
                                                               glm::dvec3 outwardUnitNormal) noexcept {
     if (column.hasGeologicalStackRecipe && column.geologicalStackRecipeWeight > 1.0e-5f) {
         const terrainArchetypes::PreparedGeologicalColumnStack preparedStack =
-            terrainArchetypes::prepareGeologicalColumnStack(column.archetypeWorldContext);
+            prepareVolumetricGeologicalColumnStack(column);
         const detail::PreparedVolumetricColumn prepared = detail::prepareVolumetricColumn(column, &preparedStack);
         return evaluateVolumetricTerrainMatterPrepared(column, prepared, pointChartMeters, outwardUnitNormal);
     }

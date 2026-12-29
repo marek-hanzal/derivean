@@ -57,8 +57,7 @@ struct VolumetricBrickHoistedSummary {
                 if (hasPrebuiltGeologicalStacks) {
                     geologicalStackPointer = &columnGrid.cornerGeologicalColumnStacks[slot];
                 } else {
-                    fallbackGeologicalStacksOut[slot] =
-                        terrainArchetypes::prepareGeologicalColumnStack(cornerColumn.archetypeWorldContext);
+                    fallbackGeologicalStacksOut[slot] = prepareVolumetricGeologicalColumnStack(cornerColumn);
                     geologicalStackPointer = &fallbackGeologicalStacksOut[slot];
                 }
             }

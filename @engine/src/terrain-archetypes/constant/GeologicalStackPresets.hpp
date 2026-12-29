@@ -1,5 +1,6 @@
 #pragma once
 
+#include "terrain-archetypes/constant/GeologicalStackExtendedPresets.hpp"
 #include "terrain-archetypes/schema/GeologicalStackRecipe.hpp"
 
 namespace derivean::engine::terrainArchetypes {
@@ -140,90 +141,6 @@ inline constexpr GeologicalStackRecipe jointedBlockyBedrockRecipe{
     .soilMantleCapThicknessMeters = 0.48,
     .soilMantleLipOverhangMeters = 0.14,
     .snowAccumulationThicknessMeters = 0.30,
-};
-
-// Shock-damaged high-fracture-density regime with upturned strata, steep fault throws, and coarse breccia talus.
-inline constexpr GeologicalStackRecipe impactFracturedBedrockRecipe{
-    .beddingTiltDegrees = 36.0,
-    .foldAmplitudeMeters = 9.0,
-    .foldWavelengthMeters = 68.0,
-    .foldAsymmetryFactor = 0.40,
-    .faultSpacingMeters = 32.0,
-    .faultDipDegrees = 58.0,
-    .faultThrowMeters = 11.0,
-    .tectonicStrainAmplification = 1.2,
-    .domainWarpMacroAmplitudeMeters = 9.0,
-    .domainWarpMacroWavelengthMeters = 110.0,
-    .domainWarpMesoAmplitudeMeters = 3.2,
-    .domainWarpMesoWavelengthMeters = 28.0,
-    .domainWarpMicroAmplitudeMeters = 1.0,
-    .domainWarpMicroWavelengthMeters = 7.5,
-    .domainWarpVerticalCoupling = 0.45,
-    .fabricAnisotropyStrengthScale = 0.50,
-    .windAnisotropyErosionScale = 0.35,
-    .fabricJointAlignmentStrength = 0.55,
-    .hardnessContrastScale = 1.05,
-    .subStrataScaleMeters = 5.0,
-    .subStrataThicknessVariance = 0.55,
-    .brittlenessContrastScale = 1.40,
-    .softLayerRecessDepthMeters = 1.8,
-    .hardLedgeProtrusionMeters = 1.4,
-    .overhangEnvelopeVerticalMeters = 12.0,
-    .gullyIncisionScaleMeters = 15.0,
-    .conjugateJointSetCount = 3U,
-    .primaryJointSpacingMeters = 4.4,
-    .secondaryJointSpacingMeters = 5.8,
-    .jointDipAngleDegrees = 66.0,
-    .fractureApertureMeters = 0.62,
-    .brittleBreakupThreshold = 0.32,
-    .sharpEdgeBevelMeters = 0.07,
-    .talusReposeAngleDegrees = 36.0,
-    .talusDepositThicknessMeters = 3.6,
-    .soilMantleCapThicknessMeters = 0.12,
-    .soilMantleLipOverhangMeters = 0.04,
-    .snowAccumulationThicknessMeters = 0.25,
-};
-
-// Weathered humid hillslope regime emphasizing 3D root-bound soil mantle cap and overhanging turf lips.
-inline constexpr GeologicalStackRecipe mantledHillslopeRecipe{
-    .beddingTiltDegrees = 8.0,
-    .foldAmplitudeMeters = 4.0,
-    .foldWavelengthMeters = 160.0,
-    .foldAsymmetryFactor = 0.18,
-    .faultSpacingMeters = 0.0,
-    .faultDipDegrees = 55.0,
-    .faultThrowMeters = 0.0,
-    .tectonicStrainAmplification = 0.5,
-    .domainWarpMacroAmplitudeMeters = 6.5,
-    .domainWarpMacroWavelengthMeters = 160.0,
-    .domainWarpMesoAmplitudeMeters = 1.9,
-    .domainWarpMesoWavelengthMeters = 38.0,
-    .domainWarpMicroAmplitudeMeters = 0.50,
-    .domainWarpMicroWavelengthMeters = 10.0,
-    .domainWarpVerticalCoupling = 0.25,
-    .fabricAnisotropyStrengthScale = 0.40,
-    .windAnisotropyErosionScale = 0.55,
-    .fabricJointAlignmentStrength = 0.35,
-    .hardnessContrastScale = 0.90,
-    .subStrataScaleMeters = 5.2,
-    .subStrataThicknessVariance = 0.44,
-    .brittlenessContrastScale = 0.85,
-    .softLayerRecessDepthMeters = 1.6,
-    .hardLedgeProtrusionMeters = 0.9,
-    .overhangEnvelopeVerticalMeters = 10.0,
-    .gullyIncisionScaleMeters = 20.0,
-    .conjugateJointSetCount = 1U,
-    .primaryJointSpacingMeters = 12.0,
-    .secondaryJointSpacingMeters = 16.0,
-    .jointDipAngleDegrees = 75.0,
-    .fractureApertureMeters = 0.28,
-    .brittleBreakupThreshold = 0.58,
-    .sharpEdgeBevelMeters = 0.10,
-    .talusReposeAngleDegrees = 35.0,
-    .talusDepositThicknessMeters = 1.4,
-    .soilMantleCapThicknessMeters = 0.95,
-    .soilMantleLipOverhangMeters = 0.28,
-    .snowAccumulationThicknessMeters = 0.55,
 };
 
 } // namespace derivean::engine::terrainArchetypes

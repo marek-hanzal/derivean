@@ -63,8 +63,13 @@ struct FractureBreakupSample {
                    0.0, 1.0);
     const double breakupThreshold =
         std::clamp(detail::sanitizeFiniteDouble(recipe.brittleBreakupThreshold, 0.45), 0.05, 0.95);
+    const double columnExposureGate =
+        detail::sanitizeClampedUnitDouble(preparedColumn.localDifferentialCarvingGate) *
+        (1.0 - detail::evaluateHermiteSmoothStep(
+                   0.04, 0.28, detail::sanitizeClampedUnitDouble(preparedColumn.localSurfaceFluidMask)));
     const double brittleGate = detail::evaluateHermiteSmoothStep(
-        breakupThreshold, std::min(1.0, breakupThreshold + 0.22), effectiveBrittleness);
+                                   breakupThreshold, std::min(1.0, breakupThreshold + 0.22), effectiveBrittleness) *
+                               columnExposureGate;
     if (!(brittleGate > 1.0e-6)) {
         return FractureBreakupSample{
             .fracturedSignedDistanceMeters = safeErodedSignedDistanceMeters,

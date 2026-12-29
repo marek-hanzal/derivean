@@ -29,4 +29,11 @@ namespace derivean::engine::terrainArchetypes {
     const PreparedGeologicalColumnStack& preparedColumn, const GeologicalStackRecipe& recipe,
     const ArchetypeLodContext& lodContext = {}) noexcept;
 
+// Fast scalar-only Band B outer surface projection signed-distance query (skips optical evaluation on halo/coarse
+// nodes).
+[[nodiscard]] double evaluateGeologicalSurfaceProjectionSignedDistanceMeters(
+    const core::Vector3Double& surfaceWorldPositionMeters, const core::Vector3Double& surfaceNormalUnit,
+    const PreparedGeologicalColumnStack& preparedColumn, const GeologicalStackRecipe& recipe,
+    const ArchetypeLodContext& lodContext = {}) noexcept;
+
 } // namespace derivean::engine::terrainArchetypes

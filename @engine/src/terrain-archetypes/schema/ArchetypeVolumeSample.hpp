@@ -24,6 +24,9 @@ struct ArchetypeVolumeSample {
     float snowIceCoverFraction = 0.0f;
     float bareBedrockExposure = 0.0f;
     float threeDimensionalDetailAmplitudeMeters = 0.0f;
+    float fractureProximity = 0.0f;
+    float mantleCoverWeight = 0.0f;
+    std::uint8_t surficialDepositKind = 0U;
     bool isFallbackGrey = true;
 
     bool operator==(const ArchetypeVolumeSample&) const = default;

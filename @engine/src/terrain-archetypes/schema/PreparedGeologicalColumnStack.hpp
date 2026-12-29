@@ -43,6 +43,14 @@ struct PreparedGeologicalColumnStack {
     double vegetationCoverFactor = 0.0;
     double surfaceTemperatureKelvin = defaultSurfaceTemperatureKelvin;
     double erosionExposureIntensity = 0.0;
+    double localMacroReliefMeters = 0.0;
+    double localSurfaceFluidMask = 0.0;
+    double localSurfaceFluidWetness = 0.0;
+    double localSurfaceDebrisCoverFraction = 0.0;
+    double localCryosphereIceMask = 1.0;
+    double localCryosphereCrevasseStrain = 0.0;
+    double localSoilMantleRetentionFactor = 1.0;
+    double localDifferentialCarvingGate = 1.0;
     std::uint64_t planetSeed = 0U;
     std::uint32_t columnIndex = 0U;
 
