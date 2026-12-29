@@ -8,7 +8,10 @@
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/EvaluateVolumetricTerrainMatter.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricArchetypeEvaluation.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
+#include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -57,18 +60,37 @@ namespace derivean::engine::surfaceExplorer::detail {
                                                                           chartPositionMeters, triangleHintInOut, 0.25,
                                                                           1.0, nullptr, nullptr, liveRelief, true);
     constexpr double halfStepMeters = 0.5;
-    const double eastPlusMeters = sampleSolidBedElevationForVolumetricSlopeMeters(
-        explorer, planetary, radiusMeters, {chartPositionMeters.x + halfStepMeters, chartPositionMeters.y},
-        triangleHintInOut, liveRelief);
-    const double eastMinusMeters = sampleSolidBedElevationForVolumetricSlopeMeters(
-        explorer, planetary, radiusMeters, {chartPositionMeters.x - halfStepMeters, chartPositionMeters.y},
-        triangleHintInOut, liveRelief);
-    const double southPlusMeters = sampleSolidBedElevationForVolumetricSlopeMeters(
-        explorer, planetary, radiusMeters, {chartPositionMeters.x, chartPositionMeters.y + halfStepMeters},
-        triangleHintInOut, liveRelief);
-    const double southMinusMeters = sampleSolidBedElevationForVolumetricSlopeMeters(
-        explorer, planetary, radiusMeters, {chartPositionMeters.x, chartPositionMeters.y - halfStepMeters},
-        triangleHintInOut, liveRelief);
+    const bool useLandArchetypeMacroSlope =
+        !column.isArchetypeFallbackGrey && !column.hasWater && !column.hasAuthoritativeMoltenSurface &&
+        surfaceVolumetricTerrain::detail::isLandArchetypeIdentifier(column.primaryArchetype) &&
+        !(liveRelief != nullptr && hasAnyActiveSurfaceReliefOverlay(*liveRelief));
+    const auto sampleSlopeNeighborElevationMeters = [&](glm::dvec2 offsetChartMeters) noexcept -> double {
+        if (!useLandArchetypeMacroSlope) {
+            return sampleSolidBedElevationForVolumetricSlopeMeters(explorer, planetary, radiusMeters, offsetChartMeters,
+                                                                   triangleHintInOut, liveRelief);
+        }
+        const glm::dvec2 angularOffset = offsetChartMeters / radiusMeters;
+        const glm::dvec3 directionUnit =
+            glm::normalize(surfaceDirectionToWorld(explorer, {angularOffset.x, 1.0, angularOffset.y}));
+        const core::Vector3Double directionCore{directionUnit.x, directionUnit.y, directionUnit.z};
+        const terrainArchetypes::WorldArchetypeContext neighborContext =
+            terrainArchetypes::sampleWorldArchetypeContextFromPlanetaryReliefDirect(
+                planetary, directionCore, radiusMeters, triangleHintInOut, nullptr, nullptr, liveRelief);
+        const terrainArchetypes::ArchetypeLandCornerElevationSample cornerSample =
+            terrainArchetypes::evaluateArchetypeLandCornerElevationSample(
+                neighborContext.unitDirection, neighborContext, column.archetypeRegionalWeights, 1.0, 0.25);
+        return (cornerSample.valid && std::isfinite(cornerSample.solidBedElevationMeters))
+                   ? cornerSample.solidBedElevationMeters
+                   : neighborContext.solidSeabedElevationMeters;
+    };
+    const double eastPlusMeters =
+        sampleSlopeNeighborElevationMeters({chartPositionMeters.x + halfStepMeters, chartPositionMeters.y});
+    const double eastMinusMeters =
+        sampleSlopeNeighborElevationMeters({chartPositionMeters.x - halfStepMeters, chartPositionMeters.y});
+    const double southPlusMeters =
+        sampleSlopeNeighborElevationMeters({chartPositionMeters.x, chartPositionMeters.y + halfStepMeters});
+    const double southMinusMeters =
+        sampleSlopeNeighborElevationMeters({chartPositionMeters.x, chartPositionMeters.y - halfStepMeters});
     column.macroGradientEast = eastPlusMeters - eastMinusMeters;
     column.macroGradientSouth = southPlusMeters - southMinusMeters;
     column.macroSlopeMagnitude =

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface-explorer/fn/EvaluateVolumetricSurfaceSupport.hpp"
 #include "surface-explorer/fn/ResolveVolumetricAimLanding.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -23,7 +24,7 @@ inline constexpr double nearFieldVolumetricMaximumRayDistanceMeters =
     surfaceVolumetricTerrain::volumetricTerrainCutoffRadiusMeters;
 inline constexpr double nearFieldVolumetricFineRangeMeters = 160.0;
 inline constexpr int nearFieldVolumetricMaximumRaySteps = 480;
-inline constexpr int nearFieldVolumetricBisectionIterations = 6;
+inline constexpr int nearFieldVolumetricBisectionIterations = 8;
 
 struct NearFieldVolumetricAimHit {
     glm::dvec3 hitDirectionUnit{0.0, 1.0, 0.0};
@@ -37,9 +38,13 @@ struct NearFieldVolumetricAimHit {
     const SurfaceExplorer& explorer, const SurfaceRelief& relief, double radiusMeters, glm::dvec3 eyeRadialUnit,
     glm::dvec3 lookWorldUnit, double eyeElevationMeters, double nearStartDistanceMeters, double nearEndDistanceMeters,
     bool* blockedWithoutValidLandingOut = nullptr,
-    double reliefCeilingElevationMeters = std::numeric_limits<double>::infinity()) noexcept {
+    double reliefCeilingElevationMeters = std::numeric_limits<double>::infinity(),
+    double* reachedDistanceMetersOut = nullptr) noexcept {
     if (blockedWithoutValidLandingOut != nullptr) {
         *blockedWithoutValidLandingOut = false;
+    }
+    if (reachedDistanceMetersOut != nullptr) {
+        *reachedDistanceMetersOut = nearStartDistanceMeters;
     }
     if (!surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(&relief) ||
         !(nearEndDistanceMeters >= nearStartDistanceMeters)) {
@@ -96,6 +101,9 @@ struct NearFieldVolumetricAimHit {
     for (int stepIndex = 0; stepIndex < nearFieldVolumetricMaximumRaySteps; ++stepIndex) {
         const NearFieldVolumetricRaySample sample = evaluateRayPoint(currentDistanceMeters);
         if (!sample.valid) {
+            if (reachedDistanceMetersOut != nullptr) {
+                *reachedDistanceMetersOut = previousDistanceMeters;
+            }
             return std::nullopt;
         }
         if (sample.signedDistanceMeters <= 0.0) {
@@ -122,12 +130,17 @@ struct NearFieldVolumetricAimHit {
             sample.signedDistanceMeters > 64.0) {
             break;
         }
-        const double maximumLongStepMeters = currentDistanceMeters <= nearFieldVolumetricFineRangeMeters ? 8.0 : 24.0;
+        const bool withinFineRange = currentDistanceMeters <= nearFieldVolumetricFineRangeMeters;
+        const double minimumCloseStepMeters = withinFineRange ? 0.25 : 0.75;
+        const double maximumLongStepMeters = withinFineRange ? 8.0 : 32.0;
         const double stepMeters = sample.signedDistanceMeters <= 12.0
-                                      ? std::clamp(0.35 * sample.signedDistanceMeters, 0.25, 2.0)
+                                      ? std::clamp(0.35 * sample.signedDistanceMeters, minimumCloseStepMeters, 2.0)
                                       : std::clamp(0.45 * sample.signedDistanceMeters, 2.0, maximumLongStepMeters);
         previousDistanceMeters = currentDistanceMeters;
         currentDistanceMeters = std::min(nearEndDistanceMeters, currentDistanceMeters + stepMeters);
+    }
+    if (reachedDistanceMetersOut != nullptr) {
+        *reachedDistanceMetersOut = currentDistanceMeters;
     }
     if (!leftInitialSolid) {
         if (blockedWithoutValidLandingOut != nullptr) {
@@ -155,16 +168,42 @@ struct NearFieldVolumetricAimHit {
         }
     }
 
+    if (explorer.flying) {
+        return NearFieldVolumetricAimHit{
+            .hitDirectionUnit = hitSample.unitDirection,
+            .walkTargetDirectionUnit = hitSample.unitDirection,
+            .hitSurfaceElevationMeters = hitSample.chartPointMeters.y,
+            .walkTargetFeetElevationMeters = hitSample.chartPointMeters.y + nearFieldVolumetricWalkClearanceMeters,
+            .rayHitDistanceMeters = highDistanceMeters,
+        };
+    }
+
     const double safeAirDistanceMeters =
         std::max({0.25, firstAirDistanceMeters, lowDistanceMeters - nearFieldVolumetricCliffBackoffMeters});
     const NearFieldVolumetricRaySample fallbackAirSample = evaluateRayPoint(safeAirDistanceMeters);
     const ResolvedVolumetricWalkLanding landing = resolveVolumetricAimWalkLanding(
         explorer, planetary, radiusMeters, lookWorldUnit, hitSample, fallbackAirSample, triangleHint, &relief);
     if (!landing.valid) {
-        if (blockedWithoutValidLandingOut != nullptr) {
-            *blockedWithoutValidLandingOut = true;
+        // Steep peaks, sharp ridge walls, or craggy ledges where exact capsule backoff fails still teleport safely
+        // onto open air directly above the hit surface rather than silently dropping a visible Shift+Click target.
+        const glm::dvec2 hitChartMeters{hitSample.chartPointMeters.x, hitSample.chartPointMeters.z};
+        double safeFeetElevationMeters = hitSample.chartPointMeters.y + nearFieldVolumetricWalkClearanceMeters;
+        if (const auto footprintTopMeters =
+                evaluateVolumetricFootprintMaximumElevationMeters(explorer, relief, radiusMeters, hitChartMeters)) {
+            safeFeetElevationMeters =
+                std::max(safeFeetElevationMeters, *footprintTopMeters + nearFieldVolumetricWalkClearanceMeters);
+        } else if (const auto columnTopMeters = evaluateVolumetricColumnTopSurfaceElevationMeters(
+                       explorer, relief, radiusMeters, hitChartMeters, triangleHint)) {
+            safeFeetElevationMeters =
+                std::max(safeFeetElevationMeters, *columnTopMeters + nearFieldVolumetricWalkClearanceMeters);
         }
-        return std::nullopt;
+        return NearFieldVolumetricAimHit{
+            .hitDirectionUnit = hitSample.unitDirection,
+            .walkTargetDirectionUnit = hitSample.unitDirection,
+            .hitSurfaceElevationMeters = hitSample.chartPointMeters.y,
+            .walkTargetFeetElevationMeters = safeFeetElevationMeters,
+            .rayHitDistanceMeters = highDistanceMeters,
+        };
     }
     return NearFieldVolumetricAimHit{
         .hitDirectionUnit = hitSample.unitDirection,

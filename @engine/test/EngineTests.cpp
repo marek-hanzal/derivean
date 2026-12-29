@@ -61,8 +61,9 @@ int main(int argumentCount, char** argumentValues) try {
     const bool dualContouring = !shouldRunSuite("dualContouring") || derivean::engine::test::checkDualContouring();
     const bool movement =
         !shouldRunSuite("movement") || derivean::engine::test::checkTwoRegimeMovementAndChartHysteresis();
-    const bool surfaceAimTeleport =
-        !shouldRunSuite("surfaceAimTeleport") || derivean::engine::test::checkSurfaceAimTeleport();
+    const bool runSurfaceAimTeleport =
+        shouldRunSuite("surface-aim-teleport") || selectedSuites.contains("surfaceAimTeleport");
+    const bool surfaceAimTeleport = !runSurfaceAimTeleport || derivean::engine::test::checkSurfaceAimTeleport();
     const bool causalAttribution =
         !shouldRunSuite("causalAttribution") || derivean::engine::test::checkCausalAttributionAndReliefSharing();
     const bool volumetricTerrain =

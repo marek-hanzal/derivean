@@ -3,6 +3,7 @@
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
+#include "surface-explorer/fn/EvaluateVolumetricSurfaceSupport.hpp"
 #include "surface-explorer/fn/InternalSurfaceSupportHelpers.hpp"
 #include "surface-explorer/fn/SurfaceExplorerFlightStep.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -71,14 +72,23 @@ SurfaceAimTeleportDestination finalizeSurfaceAimTeleportDestination(const Surfac
 
     const double groundMeters = readSurfaceExplorerGroundElevationMeters(destinationExplorer, radiusMeters, relief);
     double footprintMaximumMeters = groundMeters;
+    bool usedVolumetricFootprint = false;
     if (relief != nullptr) {
-        const double sampledFootprintMaximum =
-            detail::computeContinuousFootprintMaximumElevationMeters(destinationExplorer, radiusMeters, *relief);
-        if (std::isfinite(sampledFootprintMaximum)) {
-            footprintMaximumMeters = sampledFootprintMaximum;
+        if (const auto volumetricFootprintMaximum = detail::evaluateVolumetricFootprintMaximumElevationMeters(
+                destinationExplorer, *relief, radiusMeters, destinationExplorer.chartMeters)) {
+            footprintMaximumMeters = *volumetricFootprintMaximum;
+            usedVolumetricFootprint = true;
+        } else {
+            const double sampledFootprintMaximum =
+                detail::computeContinuousFootprintMaximumElevationMeters(destinationExplorer, radiusMeters, *relief);
+            if (std::isfinite(sampledFootprintMaximum)) {
+                footprintMaximumMeters = sampledFootprintMaximum;
+            }
         }
     }
-    const double hitSupportMeters = std::max({groundMeters, footprintMaximumMeters, sampledSupportMeters});
+    const double hitSupportMeters = usedVolumetricFootprint
+                                        ? std::max(groundMeters, footprintMaximumMeters)
+                                        : std::max({groundMeters, footprintMaximumMeters, sampledSupportMeters});
 
     const double clearanceAboveSupportMeters =
         explorer.flying ? computeFlightTeleportClearanceMeters(explorer) : walkLandingClearanceMeters;
