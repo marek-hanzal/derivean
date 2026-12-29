@@ -33,32 +33,44 @@ inline constexpr double moltenCrustSuperheatedMeltoutCompleteKelvin =
 inline constexpr double moltenMinimumFluidDepthMeters = 0.25;
 inline constexpr double moltenMaximumFluidDepthReferenceMeters = 500.0;
 inline constexpr double moltenMinimumCrustReferenceMeters = 50.0;
-inline constexpr double moltenCrustRaftPlateScaleMeters = 26.0;
-inline constexpr double moltenCrustSubFractureScaleMeters = 8.5;
+inline constexpr double moltenCrustRaftPlateScaleMeters = 22.0;
+inline constexpr double moltenCrustSubFractureScaleMeters = 7.5;
 inline constexpr double moltenCrustDomainWarpScaleMeters = 10.5;
 inline constexpr double moltenCrustSurfaceRoughnessScaleMeters = 4.2;
-inline constexpr double moltenCrustDomainWarpAmplitudeMeters = 2.6;
-inline constexpr double moltenCrustSubFractureWarpAmplitudeMeters = 0.85;
-inline constexpr double moltenCrustRaftElevationAmplitudeMeters = 1.15;
-inline constexpr double moltenCrustRimUpCurlElevationMeters = 0.18;
-inline constexpr double moltenCrustTopRoughnessAmplitudeMeters = 0.22;
-inline constexpr double moltenCrustPerSlabBuoyancyAmplitudeMeters = 0.14;
-inline constexpr double moltenCrustFractureRecessMeters = 0.55;
-inline constexpr double moltenCrustSolidifiedSeamRecessMeters = 0.22;
-inline constexpr double moltenCrustSlabWallWidthMeters = 1.35;
+inline constexpr double moltenCrustDomainWarpAmplitudeMeters = 0.85;
+inline constexpr double moltenCrustSubFractureWarpAmplitudeMeters = 0.30;
+inline constexpr double moltenCrustRaftElevationAmplitudeMeters = 0.95;
+inline constexpr double moltenCrustRimUpCurlElevationMeters = 0.14;
+inline constexpr double moltenCrustTopRoughnessAmplitudeMeters = 0.18;
+inline constexpr double moltenCrustPerSlabBuoyancyAmplitudeMeters = 0.12;
+inline constexpr double moltenCrustFractureRecessMeters = 0.45;
+inline constexpr double moltenCrustSolidifiedSeamRecessMeters = 0.18;
+inline constexpr double moltenCrustSlabWallWidthMeters = 1.15;
 inline constexpr double moltenCrustPrimaryRiftMaximumHalfWidthMeters = 2.25;
 inline constexpr double moltenCrustSecondaryRiftWidthRatio = 0.34;
-inline constexpr double moltenCrustMinimumChilledSkinKelvin = 480.0;
-inline constexpr double moltenCrustMaximumChilledSkinKelvin = 565.0;
-inline constexpr double moltenCrustRimEmberLowerKelvin = 850.0;
-inline constexpr double moltenCrustRimEmberUpperKelvin = 1'250.0;
+inline constexpr double moltenCrustOldSlabTemperatureRatio = 0.34;
+inline constexpr double moltenCrustOldSlabMinimumKelvin = 620.0;
+inline constexpr double moltenCrustOldSlabMaximumKelvin = 880.0;
+inline constexpr double moltenCrustMidSlabTemperatureRatio = 0.44;
+inline constexpr double moltenCrustMidSlabMinimumKelvin = 780.0;
+inline constexpr double moltenCrustMidSlabMaximumKelvin = 1'080.0;
+inline constexpr double moltenCrustYoungSlabTemperatureRatio = 0.54;
+inline constexpr double moltenCrustYoungSlabMinimumKelvin = 920.0;
+inline constexpr double moltenCrustYoungSlabMaximumKelvin = 1'260.0;
+inline constexpr double moltenCrustRimLowerLipTemperatureRatio = 0.72;
+inline constexpr double moltenCrustRimLowerLipMinimumKelvin = 1'250.0;
+inline constexpr double moltenCrustRimLowerLipMaximumKelvin = 1'680.0;
+inline constexpr double moltenCrustRimMidWallTemperatureRatio = 0.58;
+inline constexpr double moltenCrustRimMidWallMinimumKelvin = 1'020.0;
+inline constexpr double moltenCrustRimMidWallMaximumKelvin = 1'380.0;
+inline constexpr double moltenCrustMinimumChilledSkinKelvin = moltenCrustOldSlabMinimumKelvin;
 
-// Dark charcoal-black cooled vesicular crust slabs and dark glassy molten silicate reflectance anchors
+// Dark charcoal vesicular crust slabs and dark glassy molten silicate reflectance anchors
 // (Pollack, Toon & Khare 1973; Kokaly et al. 2017; docs/credits.md). Visible incandescence is purely Planck emission.
-inline constexpr glm::vec3 chilledSilicateCrustAlbedoRgb{0.028f, 0.027f, 0.029f};
-inline constexpr float chilledSilicateCrustRoughness = 0.80f;
-inline constexpr glm::vec3 incandescentFractureLinearAlbedoRgb{0.042f, 0.032f, 0.028f};
-inline constexpr float moltenFractureSurfaceRoughness = 0.30f;
+inline constexpr glm::vec3 chilledSilicateCrustAlbedoRgb{0.068f, 0.060f, 0.056f};
+inline constexpr float chilledSilicateCrustRoughness = 0.78f;
+inline constexpr glm::vec3 incandescentFractureLinearAlbedoRgb{0.055f, 0.042f, 0.036f};
+inline constexpr float moltenFractureSurfaceRoughness = 0.28f;
 inline constexpr glm::vec3 moltenSilicateOpticalAbsorptionRgb{12.0f, 18.0f, 28.0f};
 
 // Column-local liquid water ocean classification and seabed/fluid optical anchors (zero global sea level).

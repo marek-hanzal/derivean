@@ -35,8 +35,9 @@ namespace derivean::engine::test::detail {
     solidifiedContext.surfaceLiquidFraction = 0.0;
     const ArchetypeCompositeSample solidifiedSample = evaluateArchetypeHierarchy(moltenSurfaceQuery, solidifiedContext);
 
-    // Verify real 3D stepped thick dark charcoal basalt slabs (+1.15 m+) over recessed blazing molten rifts (-0.55 m),
-    // cool dark slab tops (480..580 K), fiery incandescent rifts (>= 1450 K), and continuous cooling rift closure.
+    // Verify real 3D stepped polygonal dark charcoal basalt slabs (+0.95 m+) over recessed blazing molten rifts
+    // (-0.45 m), per-slab age-scaled temperatures (620..920 K at 1650 K bulk), fiery incandescent rifts (>= 1420 K),
+    // and continuous cooling rift closure.
     core::Vector3Double eastTangent{};
     core::Vector3Double northTangent{};
     core::computeLocalEastNorthTangents(moltenContext.unitDirection, eastTangent, northTangent);
@@ -61,12 +62,12 @@ namespace derivean::engine::test::detail {
             maximumSlabReliefMeters = std::max(maximumSlabReliefMeters, reliefMeters);
             minimumSlabTemperatureKelvin = std::min(minimumSlabTemperatureKelvin, sample.volume.temperatureKelvin);
             maximumSlabTemperatureKelvin = std::max(maximumSlabTemperatureKelvin, sample.volume.temperatureKelvin);
-            if (reliefMeters > 0.85 && sample.volume.temperatureKelvin >= 470.0f &&
-                sample.volume.temperatureKelvin <= 585.0f && sample.volume.linearAlbedoRgb.r < 0.05f &&
-                sample.volume.roughness >= 0.68f) {
+            if (reliefMeters > 0.70 && sample.volume.temperatureKelvin >= 610.0f &&
+                sample.volume.temperatureKelvin <= 930.0f && sample.volume.linearAlbedoRgb.r >= 0.045f &&
+                sample.volume.linearAlbedoRgb.r <= 0.105f && sample.volume.roughness >= 0.64f) {
                 sawCoolDarkSlabTop = true;
             }
-            if (reliefMeters < -0.30 && sample.volume.temperatureKelvin >= 1'450.0f &&
+            if (reliefMeters < -0.25 && sample.volume.temperatureKelvin >= 1'420.0f &&
                 sample.volume.roughness <= 0.45f) {
                 sawHotRecessedRift = true;
             }
@@ -94,9 +95,9 @@ namespace derivean::engine::test::detail {
         !moltenHalfBudget.instances.empty() && moltenFullBudget.instances.size() >= moltenHalfBudget.instances.size() &&
         moltenFullBudget.instances.size() <= maximumInstancesPerArchetypeSample && !solidifiedSample.fluid.hasFluid &&
         solidifiedSample.regionalWeights.primaryIdentifier == ArchetypeIdentifier::Fallback && sawCoolDarkSlabTop &&
-        sawHotRecessedRift && (maximumSlabReliefMeters - minimumSlabReliefMeters) >= 1.50 &&
-        minimumSlabTemperatureKelvin <= 585.0f && maximumSlabTemperatureKelvin >= 1'450.0f &&
-        maximumCooledTemperatureKelvin <= 585.0f;
+        sawHotRecessedRift && (maximumSlabReliefMeters - minimumSlabReliefMeters) >= 1.25 &&
+        minimumSlabTemperatureKelvin <= 760.0f && maximumSlabTemperatureKelvin >= 1'420.0f &&
+        maximumCooledTemperatureKelvin <= 930.0f;
     if (!moltenValid) {
         std::fprintf(stderr,
                      "[FAIL] TerrainArchetypeTests: MoltenSilicateOcean or DetailBudget check failed "

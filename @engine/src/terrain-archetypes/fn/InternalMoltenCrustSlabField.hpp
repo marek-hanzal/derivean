@@ -22,9 +22,29 @@ struct MoltenCrustSlabFieldSample {
     float roughness = chilledSilicateCrustRoughness;
 };
 
-// Evaluates stepped 3D cooled silicate crust slabs (+1.15 m tops with craggy relief and buckled rim up-curl) over
-// recessed flat incandescent melt channels (-0.55 m), dark matte cool tops (480..565 K), glowing broken cliff faces
-// (850..1250 K), and continuous cooling closure as surfaceLiquidFraction approaches zero.
+// Evaluates stepped 3D polygonal cooled silicate crust slabs (+0.95 m tops with craggy relief and buckled rim up-curl)
+// over recessed incandescent melt channels (-0.45 m), per-slab age-scaled temperatures relative to bulkTemperatureKelvin
+// (older charcoal plates, mid ember-slate plates, younger warm crimson plates), glowing broken cliff bevels, and
+// continuous cooling closure as surfaceLiquidFraction approaches zero.
+[[nodiscard]] inline double evaluatePerSlabTopTemperatureKelvin(double slabAgeUnit,
+                                                                double bulkTemperatureKelvin) noexcept {
+    const double youngSlabKelvin = std::min(
+        bulkTemperatureKelvin,
+        std::clamp(bulkTemperatureKelvin * moltenCrustYoungSlabTemperatureRatio, moltenCrustYoungSlabMinimumKelvin,
+                   moltenCrustYoungSlabMaximumKelvin));
+    const double midSlabKelvin = std::min(
+        youngSlabKelvin,
+        std::clamp(bulkTemperatureKelvin * moltenCrustMidSlabTemperatureRatio, moltenCrustMidSlabMinimumKelvin,
+                   moltenCrustMidSlabMaximumKelvin));
+    const double oldSlabKelvin = std::min(
+        midSlabKelvin,
+        std::clamp(bulkTemperatureKelvin * moltenCrustOldSlabTemperatureRatio, moltenCrustOldSlabMinimumKelvin,
+                   moltenCrustOldSlabMaximumKelvin));
+    const double clampedAgeUnit = std::clamp(slabAgeUnit, 0.0, 1.0);
+    return clampedAgeUnit < 0.5 ? std::lerp(youngSlabKelvin, midSlabKelvin, clampedAgeUnit * 2.0)
+                                : std::lerp(midSlabKelvin, oldSlabKelvin, (clampedAgeUnit - 0.5) * 2.0);
+}
+
 [[nodiscard]] inline MoltenCrustSlabFieldSample evaluateMoltenCrustSlabFieldSample(
     const core::Vector3Double& queryPositionMeters, double planetRadiusMeters, std::uint64_t planetSeed,
     double bulkTemperatureKelvin, double liquidFraction, double clampedDetailBudget) noexcept {
@@ -101,34 +121,36 @@ struct MoltenCrustSlabFieldSample {
         std::lerp(recessFloorElevationMeters, slabTopElevationMeters, slabElevationFactor) * superheatSurvival *
         clampedDetailBudget;
 
-    const double chilledSlabTopKelvin = std::min(
-        bulkTemperatureKelvin,
-        std::lerp(moltenCrustMinimumChilledSkinKelvin, moltenCrustMaximumChilledSkinKelvin, slabAgeUnit));
+    const double chilledSlabTopKelvin = evaluatePerSlabTopTemperatureKelvin(slabAgeUnit, bulkTemperatureKelvin);
     const double convectiveFilament = 0.5 + 0.5 * surfaceRoughnessNoise.coordinateY;
-    const double activeMoltenRiftKelvin = bulkTemperatureKelvin * (0.93 + 0.07 * convectiveFilament);
+    const double activeMoltenRiftKelvin = bulkTemperatureKelvin * (0.86 + 0.14 * convectiveFilament);
     const double meltGlowScale = evaluateHermiteSmoothStep(0.0, 0.22, liquidFraction);
     const double resolvedRiftKelvin = std::lerp(chilledSlabTopKelvin, activeMoltenRiftKelvin, meltGlowScale);
 
-    const double rimEmberHighKelvin =
-        std::clamp(moltenCrustRimEmberUpperKelvin, chilledSlabTopKelvin, resolvedRiftKelvin);
-    const double rimEmberLowKelvin =
-        std::clamp(moltenCrustRimEmberLowerKelvin, chilledSlabTopKelvin, rimEmberHighKelvin);
+    const double rimLowerLipTargetKelvin = std::clamp(bulkTemperatureKelvin * moltenCrustRimLowerLipTemperatureRatio,
+                                                      moltenCrustRimLowerLipMinimumKelvin,
+                                                      moltenCrustRimLowerLipMaximumKelvin);
+    const double rimMidWallTargetKelvin = std::clamp(bulkTemperatureKelvin * moltenCrustRimMidWallTemperatureRatio,
+                                                     moltenCrustRimMidWallMinimumKelvin,
+                                                     moltenCrustRimMidWallMaximumKelvin);
+    const double rimLowerLipKelvin = std::clamp(rimLowerLipTargetKelvin, chilledSlabTopKelvin, resolvedRiftKelvin);
+    const double rimMidWallKelvin = std::clamp(rimMidWallTargetKelvin, chilledSlabTopKelvin, rimLowerLipKelvin);
     const double lowerWallBlend = evaluateHermiteSmoothStep(0.02, 0.28, slabElevationFactor);
     const double midWallBlend = evaluateHermiteSmoothStep(0.24, 0.64, slabElevationFactor);
     const double upperLipBlend = evaluateHermiteSmoothStep(0.58, 0.88, slabElevationFactor);
-    double wallAndTopKelvin = std::lerp(resolvedRiftKelvin, rimEmberHighKelvin, lowerWallBlend);
-    wallAndTopKelvin = std::lerp(wallAndTopKelvin, rimEmberLowKelvin, midWallBlend);
+    double wallAndTopKelvin = std::lerp(resolvedRiftKelvin, rimLowerLipKelvin, lowerWallBlend);
+    wallAndTopKelvin = std::lerp(wallAndTopKelvin, rimMidWallKelvin, midWallBlend);
     wallAndTopKelvin = std::lerp(wallAndTopKelvin, chilledSlabTopKelvin, upperLipBlend);
     const double effectiveTemperatureKelvin = std::lerp(resolvedRiftKelvin, wallAndTopKelvin, superheatSurvival);
 
     const float slabAlbedoModulation = static_cast<float>(
-        std::clamp(0.84 + 0.16 * slabAgeUnit + 0.20 * surfaceRoughnessNoise.coordinateY, 0.65, 1.35));
+        std::clamp(0.84 + 0.16 * slabAgeUnit + 0.18 * surfaceRoughnessNoise.coordinateY, 0.65, 1.32));
     const glm::vec3 slabAlbedoRgb = chilledSilicateCrustAlbedoRgb * slabAlbedoModulation;
     const glm::vec3 resolvedAlbedoRgb =
         glm::mix(incandescentFractureLinearAlbedoRgb, slabAlbedoRgb, static_cast<float>(solidCrustMask));
     const float slabRoughness = static_cast<float>(
-        std::clamp(static_cast<double>(chilledSilicateCrustRoughness) - 0.08 * surfaceRoughnessNoise.coordinateY, 0.70,
-                   0.90));
+        std::clamp(static_cast<double>(chilledSilicateCrustRoughness) - 0.08 * surfaceRoughnessNoise.coordinateY, 0.66,
+                   0.88));
     const float resolvedRoughness =
         std::lerp(moltenFractureSurfaceRoughness, slabRoughness, static_cast<float>(solidCrustMask));
 
