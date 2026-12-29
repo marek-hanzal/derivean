@@ -133,6 +133,7 @@ float4 finalizeSurfaceFragmentDisplayOutput(
         planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
         uniforms.localObserverAndSolarRadiusRadians.w, uniforms.atmosphericOptics, uniforms.localEclipseGeometry,
         uniforms.regionalGeometry.y != 0u, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
-        uniforms.chartSouthWorldAndReserved.xyz, pixelPosition, uniforms.cascadeAnchorSurfacePointAndReserved.w);
+        uniforms.chartSouthWorldAndReserved.xyz, pixelPosition, uniforms.cascadeAnchorSurfacePointAndReserved.w,
+        uniforms.surfaceWeatheringAndValleyHazeParameters);
     return resolveSurfaceDisplayOutput(surfaceRadiance, 1.0, uniforms.cameraExposureScale, uniforms.linearHdrOutput > 0.5);
 }

@@ -18,6 +18,7 @@
 #include "terrain-archetypes/schema/RegionalArchetypeWeights.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "terrain-tile-manager/constant/TerrainTileManagerConstants.hpp"
+#include "terrain-tile-manager/fn/ApplyFluidContactCapillaryBand.hpp"
 #include "terrain-tile-manager/schema/CdlodTerrainGpuVertex.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
@@ -213,8 +214,15 @@ inline void interpolateCdlodCoarseMorphTarget(std::uint32_t eastIndex, std::uint
         .snowIceCover = snowIceCover,
         .mineralGrainScale = 0.5f,
     };
-    const float packedMaterialWord = world::packVolumetricTerrainMaterialWord(
-        1.0f, primaryMatterClass, secondaryMatterClass, secondaryMatterBlend, stratigraphicBandPhase, wetness);
+    const float coastalWaterContactProximity =
+        (context.hasWater || context.hasNearbyWaterSurface)
+            ? computeWaterContactProximityChannel(static_cast<float>(fineElevation),
+                                                  static_cast<float>(context.waterSurfaceReferenceElevationMeters),
+                                                  temperatureKelvin, snowIceCover, authoritativeMoltenPlate)
+            : 0.0f;
+    const float packedMaterialWord =
+        world::packVolumetricTerrainMaterialWord(1.0f, primaryMatterClass, secondaryMatterClass, secondaryMatterBlend,
+                                                 stratigraphicBandPhase, coastalWaterContactProximity);
     const float packedTemperatureWord = world::packSurfaceTemperatureAndAttributesToSafeFloat(
         temperatureKelvin, opticalProperties, authoritativeMoltenPlate);
     const float packedAlbedoWord = world::packSurfaceMatteAlbedoToSafeFloat(linearAlbedoRgb, 0.0f, snowIceCover);

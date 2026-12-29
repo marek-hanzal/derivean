@@ -45,6 +45,10 @@ class SurfaceLightingClipmap {
         return uniforms_;
     }
 
+    [[nodiscard]] const std::array<SurfaceClipmapRingState, surfaceClipmapRingCount>& rings() const noexcept {
+        return rings_;
+    }
+
     [[nodiscard]] double lastUpdateMilliseconds() const noexcept {
         return lastUpdateMilliseconds_;
     }

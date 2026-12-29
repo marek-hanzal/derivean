@@ -59,7 +59,7 @@ glm::vec3 decodeOctahedralChartUnitNormal(glm::vec2 encodedNormal) noexcept {
 
 float packVolumetricTerrainMaterialWord(float bakedVolumetricOcclusion, std::uint8_t primaryMatterClass,
                                         std::uint8_t secondaryMatterClass, float secondaryMatterBlend,
-                                        float stratigraphicBandPhase, float wetness) noexcept {
+                                        float stratigraphicBandPhase, float waterContactProximity) noexcept {
     const std::uint32_t occlusionCode =
         quantizeNormalizedChannel(bakedVolumetricOcclusion, 255.0f, volumetricOcclusionBitMask);
     const std::uint32_t primaryCode =
@@ -70,10 +70,11 @@ float packVolumetricTerrainMaterialWord(float bakedVolumetricOcclusion, std::uin
         quantizeNormalizedChannel(secondaryMatterBlend, 15.0f, volumetricFourBitChannelMask);
     const std::uint32_t strataPhaseCode =
         quantizeNormalizedChannel(stratigraphicBandPhase, 15.0f, volumetricFourBitChannelMask);
-    const std::uint32_t wetnessCode = quantizeNormalizedChannel(wetness, 15.0f, volumetricFourBitChannelMask);
+    const std::uint32_t waterContactCode =
+        quantizeNormalizedChannel(waterContactProximity, 15.0f, volumetricFourBitChannelMask);
 
     const std::uint32_t packedBits =
-        volumetricMaterialSafeFloatExponentTagBits | (wetnessCode << volumetricWetnessBitShift) |
+        volumetricMaterialSafeFloatExponentTagBits | (waterContactCode << volumetricWaterContactProximityBitShift) |
         (strataPhaseCode << volumetricStratigraphicPhaseBitShift) | (blendCode << volumetricSecondaryBlendBitShift) |
         (secondaryCode << volumetricSecondaryMatterBitShift) | (primaryCode << volumetricPrimaryMatterBitShift) |
         occlusionCode;
@@ -103,7 +104,7 @@ VolumetricTerrainGpuVertex packVolumetricTerrainGpuVertex(
 
     const float packedMaterialWord = packVolumetricTerrainMaterialWord(
         sourceVertex.bakedVolumetricOcclusion, sourceVertex.primaryMatterClass, sourceVertex.secondaryMatterClass,
-        clampedSecondaryBlend, sourceVertex.stratigraphicBandPhase, sourceVertex.wetness);
+        clampedSecondaryBlend, sourceVertex.stratigraphicBandPhase, 0.0f);
     const glm::vec2 encodedNormal = encodeOctahedralChartUnitNormal(sourceVertex.unitNormal);
     const float packedTemperatureWord = packSurfaceTemperatureAndAttributesToSafeFloat(
         sourceVertex.surfaceTemperatureKelvin, opticalProperties, sourceVertex.authoritativeMoltenPlate);

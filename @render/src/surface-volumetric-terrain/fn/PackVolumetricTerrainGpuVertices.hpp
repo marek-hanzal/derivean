@@ -38,7 +38,8 @@ struct UnpackedVolumetricTerrainGpuVertex {
 
 [[nodiscard]] float packVolumetricTerrainMaterialWord(float bakedVolumetricOcclusion, std::uint8_t primaryMatterClass,
                                                       std::uint8_t secondaryMatterClass, float secondaryMatterBlend,
-                                                      float stratigraphicBandPhase, float wetness) noexcept;
+                                                      float stratigraphicBandPhase,
+                                                      float waterContactProximity = 0.0f) noexcept;
 
 [[nodiscard]] VolumetricTerrainGpuVertex packVolumetricTerrainGpuVertex(
     const engine::surfaceVolumetricTerrain::VolumetricTerrainVertex& sourceVertex) noexcept;

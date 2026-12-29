@@ -32,6 +32,8 @@ struct VolumetricTerrainVertexOutput {
     // x: authoritativeMoltenPlateFlag [0..1], y: moltenSilicateCrustWeight [0..1],
     // z: warped 3D stratigraphicHeightOffsetMeters (0.0 for legacy archetypes), w: fractureProximity [0..1].
     float4 moltenCrustParameters : TEXCOORD9;
+    // Linear capillary proximity [0..1] over 0..6 m above local liquid water surface (0 = dry / no nearby water).
+    float waterContactProximity : TEXCOORD10;
 };
 
 // Decodes a 3D chart-space unit normal from its float32 octahedral projection (Cigolle et al. 2014; docs/credits.md).
@@ -100,6 +102,7 @@ VolumetricTerrainVertexOutput buildVolumetricTerrainVertexOutput(
     const uint secondaryMatterClass = (materialBits >> 12u) & 15u;
     const float secondaryMatterBlend = float((materialBits >> 16u) & 15u) * (1.0 / 15.0);
     const float stratigraphicBandPhase = float((materialBits >> 20u) & 15u) * (1.0 / 15.0);
+    const float waterContactProximity = float((materialBits >> 24u) & 15u) * (1.0 / 15.0);
 
     const float surfaceTemperatureKelvin = unpackSurfaceTemperatureKelvin(packedTemperatureWord);
     const float authoritativeMoltenPlateFlag = unpackSurfaceMagmaMoltenPlateFlag(packedTemperatureWord);
@@ -146,5 +149,6 @@ VolumetricTerrainVertexOutput buildVolumetricTerrainVertexOutput(
         float4(opticalChannels.x, opticalChannels.y, stratigraphicBandPhase, surfaceTemperatureKelvin);
     output.moltenCrustParameters = float4(authoritativeMoltenPlateFlag, moltenCrustWeight,
                                           stratigraphicHeightOffsetMeters, saturate(fractureProximity));
+    output.waterContactProximity = waterContactProximity;
     return output;
 }

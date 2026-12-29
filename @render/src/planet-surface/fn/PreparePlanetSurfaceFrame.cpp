@@ -4,6 +4,7 @@
 #include "planet-surface/fn/BuildOceanWaveFieldFrameData.hpp"
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
 #include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"
+#include "planet-surface/fn/EvaluateSurfaceWeatheringUniforms.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "worker-pool/fn/WorkerPoolBudget.hpp"
 
@@ -76,6 +77,8 @@ bool preparePlanetSurfaceFrame(SDL_GPUCommandBuffer* commandBuffer,
         return false;
     }
     surfaceUniforms.surfaceClipmap = surfaceClipmap.uniforms();
+    surfaceUniforms.surfaceWeatheringAndValleyHazeParameters = evaluateSurfaceWeatheringAndValleyHazeParameters(
+        explorer, radiusMeters, relief, options.surfaceAtmosphericPressureScale, surfaceClipmap.rings());
 
     OceanWaveFieldFrameData oceanWaveFieldData =
         buildOceanWaveFieldFrameData(explorer, explorerView, radiusMeters, relief);

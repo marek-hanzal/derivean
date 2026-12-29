@@ -153,7 +153,8 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
         uniforms.localObserverAndSolarRadiusRadians.w, uniforms.atmosphericOptics, uniforms.localEclipseGeometry,
         uniforms.regionalGeometry.y != 0u, uniforms.chartEastWorldAndReserved.xyz,
         uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, input.clipPosition.xy,
-        airTransmittance, airInscatter, uniforms.cascadeAnchorSurfacePointAndReserved.w);
+        airTransmittance, airInscatter, uniforms.cascadeAnchorSurfacePointAndReserved.w,
+        uniforms.surfaceWeatheringAndValleyHazeParameters);
 
     const float3 cameraLookUnit = normalize(passUniforms.cameraLookChartAndReserved.xyz);
     const WaterRefractionResult refraction = evaluateWaterRefractionAndVolumeRadiance(

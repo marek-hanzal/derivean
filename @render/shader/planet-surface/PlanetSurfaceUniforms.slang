@@ -45,6 +45,9 @@ struct PlanetSurfaceUniforms {
     float4 chartUpWorldAndReserved;
     float4 chartSouthWorldAndReserved;
     OceanWaveFieldUniforms oceanWaveField;
+    // x: climaticMoisture [0..1], y: climaticAridity [0..1],
+    // z: local valley/basin floor reference elevation (m), w: valley haze vertical scale height (m; 0 disables haze).
+    float4 surfaceWeatheringAndValleyHazeParameters;
 };
 
 struct PlanetSurfaceVertexOutput {

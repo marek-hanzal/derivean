@@ -12,6 +12,7 @@
 #include "surface-volumetric-terrain/schema/VolumetricHorizontalFootprintPlan.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
 #include "terrain-tile-manager/constant/TerrainTileManagerConstants.hpp"
+#include "terrain-tile-manager/fn/ApplyFluidContactCapillaryBand.hpp"
 #include "terrain-tile-manager/fn/CompileCdlodHeightfieldTile.hpp"
 #include "terrain-tile-manager/fn/InternalNearFieldVolumetricProbe.hpp"
 
@@ -135,6 +136,10 @@ void compileNearFieldDualContouringTile(const TerrainTileBoundsKey& boundsKey,
             compiledOut.fluidTile.hasFluid &&
             compiledOut.fluidTile.passKind != archetypeFluid::ArchetypeFluidPassKind::Empty &&
             !compiledOut.fluidTile.vertices.empty();
+        if (compiledOut.hasFluidGeometry && compiledOut.hasSolidGeometry) {
+            detail::applyFluidContactCapillaryBandToVolumetricVertices(boundsKey, compiledOut.fluidTile,
+                                                                       compiledOut.volumetricSolidVertices);
+        }
     }
     if (compiledOut.hasSolidGeometry) {
         std::vector<archetypeInstances::VolumetricSupportSubDrawRange> supportRanges;

@@ -5,6 +5,7 @@
 #pragma once
 
 #include "planet-surface/SurfaceMicrostructureTable.slang"
+#include "planet-surface/SurfaceProceduralWeathering.slang"
 #include "planet-surface/SurfaceTriplanarMicrostructure.slang"
 #include "planet-surface/VolumetricTerrainCommon.slang"
 
@@ -21,8 +22,10 @@ struct VolumetricMatterShadingResult {
 
 VolumetricMatterShadingResult evaluateVolumetricMatterShading(
     VolumetricTerrainVertexOutput input, float3 surfaceNormalUnit, float3 radialUpUnit, float3 viewDirectionUnit,
-    float3 sunDirectionUnit, float3 materialDerivativeX, float3 materialDerivativeY,
-    float stratigraphicOffsetDerivativeX, float stratigraphicOffsetDerivativeY, uint4 surfaceGrid
+    float3 sunDirectionUnit, float eyeDistanceMeters, float screenSpaceOcclusion, float3 materialDerivativeX,
+    float3 materialDerivativeY, float3 worldPositionDerivativeX, float3 worldPositionDerivativeY,
+    float3 worldNormalDerivativeX, float3 worldNormalDerivativeY, float stratigraphicOffsetDerivativeX,
+    float stratigraphicOffsetDerivativeY, uint4 surfaceGrid, float4 weatheringAndHazeParameters
 ) {
     const float bedrockWeight = saturate(input.primarySurfaceWeights.x);
     const float snowFirnWeight = saturate(input.cryosphereAndSandWeights.x);
@@ -123,6 +126,22 @@ VolumetricMatterShadingResult evaluateVolumetricMatterShading(
         wetNormalFlattening = 1.0 - 0.68 * poolingFilm;
     }
 
+    // Geometry-driven curvature wear, crevice accumulation, vertical mineral varnish streaks, and wet contact band.
+    const float combinedStructuralOcclusion =
+        saturate(microstructure.cavityAmbientOcclusion * min(saturate(input.linearAlbedoAndBakedOcclusion.w), screenSpaceOcclusion));
+    const SurfaceProceduralWeatheringResult weathering = applyProceduralSurfaceWeathering(
+        shadedAlbedo, resolvedRoughness, effectiveFilmWetness, wetNormalFlattening, wetness, input.waterContactProximity,
+        vertexFractureProximity, microstructure.combinedMicroHeight, microstructure.cavityAmbientOcclusion,
+        combinedStructuralOcclusion, organicVelvetFraction, bedrockWeight, snowIceCover,
+        saturate(input.moltenCrustParameters.x), input.opticalStrataAndTemperature.w, input.materialCoordinatesMeters,
+        stratigraphicHeightMeters, surfaceGrid, surfaceNormalUnit, radialUpUnit, viewDirectionUnit, eyeDistanceMeters,
+        worldPositionDerivativeX, worldPositionDerivativeY, worldNormalDerivativeX, worldNormalDerivativeY,
+        horizontalFootprintMeters, verticalFootprintMeters, weatheringAndHazeParameters);
+    shadedAlbedo = weathering.albedoRgb;
+    resolvedRoughness = weathering.roughness;
+    effectiveFilmWetness = weathering.effectiveFilmWetness;
+    wetNormalFlattening = weathering.wetNormalFlattening;
+
     // Mikkelsen (2010, 2020) surface-gradient normal perturbation projected onto the curved tangent plane.
     const float3 worldHeightGradient =
         microstructure.chartSpaceHeightGradient.x * eastTangentUnit +
@@ -142,12 +161,19 @@ VolumetricMatterShadingResult evaluateVolumetricMatterShading(
         perturbedNormalUnit = normalize(perturbedNormalUnit + viewDirectionUnit * (0.04 - normalDotView));
     }
 
+    const float physicalMicroGlint = evaluatePhysicalSurfaceMicroGlint(
+        input.materialCoordinatesMeters, surfaceGrid, perturbedNormalUnit, eastTangentUnit, radialUpUnit,
+        southTangentUnit, viewDirectionUnit, sunDirectionUnit, eyeDistanceMeters, isotropicFootprintMeters,
+        snowIceCover, effectiveFilmWetness, organicVelvetFraction, input.opticalStrataAndTemperature.w,
+        saturate(input.moltenCrustParameters.x));
+
     VolumetricMatterShadingResult result;
     result.albedoRgb = min(shadedAlbedo, float3(0.98, 0.98, 0.98));
     result.perturbedNormalUnit = perturbedNormalUnit;
     result.resolvedOpticalChannels = float4(resolvedRoughness, effectiveFilmWetness, bedrockWeight, snowIceCover);
     result.unresolvedNormalVariance = microstructure.unresolvedNormalVariance * wetNormalFlattening;
-    result.snowCrystalSparkle = microstructure.snowCrystalSparkle;
+    result.snowCrystalSparkle = max(microstructure.snowCrystalSparkle * (1.0 - smoothstep(18.0, 60.0, eyeDistanceMeters)) * 0.45,
+                                    physicalMicroGlint);
     result.cavityAmbientOcclusion = microstructure.cavityAmbientOcclusion;
     result.directHeightMicroShadow = microstructure.directHeightMicroShadow;
     result.vegetationVelvetWeight = organicVelvetFraction;

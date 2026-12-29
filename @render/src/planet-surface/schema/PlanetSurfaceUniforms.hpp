@@ -46,8 +46,11 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::vec4 chartUpWorldAndReserved{0.0f, 1.0f, 0.0f, 0.0f};
     glm::vec4 chartSouthWorldAndReserved{0.0f, 0.0f, 1.0f, 0.0f};
     OceanWaveFieldUniforms oceanWaveField{};
+    // x: climaticMoisture [0..1], y: climaticAridity [0..1],
+    // z: local valley/basin floor reference elevation [m], w: valley haze vertical scale height [m] (0 disables haze).
+    glm::vec4 surfaceWeatheringAndValleyHazeParameters{0.0f, 0.0f, 0.0f, 0.0f};
 };
 
-static_assert(sizeof(PlanetSurfaceUniforms) == 800U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 816U);
 
 } // namespace derivean::render::world

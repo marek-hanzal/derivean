@@ -14,7 +14,7 @@ inline constexpr std::uint32_t volumetricPrimaryMatterBitShift = 8U;
 inline constexpr std::uint32_t volumetricSecondaryMatterBitShift = 12U;
 inline constexpr std::uint32_t volumetricSecondaryBlendBitShift = 16U;
 inline constexpr std::uint32_t volumetricStratigraphicPhaseBitShift = 20U;
-inline constexpr std::uint32_t volumetricWetnessBitShift = 24U;
+inline constexpr std::uint32_t volumetricWaterContactProximityBitShift = 24U;
 inline constexpr std::uint32_t volumetricFourBitChannelMask = 0x0FU;
 
 // Off-screen 360-degree legacy volumetric brick shadow caster cutoff clamped to 512 m to bound 16^3 brick builds.

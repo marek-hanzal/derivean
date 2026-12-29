@@ -134,17 +134,19 @@ float3 evaluateDielectricSolidSurfaceRadiance(
             directSpecularRadiance);
     }
 
-    // Subtle snow/ice crystalline forward-scatter micro-glint under direct sunlight (band-limited via snowCrystalSparkle).
-    if (snowIceCover > 0.01 && snowCrystalSparkle > 1.0e-4) {
+    // Physically-clamped microfacet sparkle glint on cold snow and glossy wet rock (wetness > 0.35) under direct sun.
+    if ((snowIceCover > 0.01 || wetness > 0.35) && snowCrystalSparkle > 1.0e-4) {
         const float sunGeometricGate = smoothstep(0.0, 0.08, dot(geometricNormalUnit, sunDirectionUnit));
         const float3 sunHalfVector = viewDirectionUnit + sunDirectionUnit;
         const float halfLengthSquared = dot(sunHalfVector, sunHalfVector);
         if (sunGeometricGate > 0.0 && halfLengthSquared > 1.0e-8) {
             const float normalDotHalf = saturate(dot(shadingNormalUnit, sunHalfVector * rsqrt(halfLengthSquared)));
-            const float glintEnvelope = pow(normalDotHalf, 20.0);
+            const float glintEnvelope = usePreResolvedRoughness ? 1.0 : pow(normalDotHalf, 20.0);
+            const float glintGain = usePreResolvedRoughness
+                ? min(0.68 * snowCrystalSparkle, 0.85)
+                : (0.32 * snowIceCover * snowCrystalSparkle * glintEnvelope);
             directSpecularRadiance +=
-                directSolarIrradianceOverPiRgb *
-                (0.32 * snowIceCover * snowCrystalSparkle * glintEnvelope * sunGeometricGate * clampedHeightMicroShadow);
+                directSolarIrradianceOverPiRgb * (glintGain * sunGeometricGate * clampedHeightMicroShadow);
         }
     }
 

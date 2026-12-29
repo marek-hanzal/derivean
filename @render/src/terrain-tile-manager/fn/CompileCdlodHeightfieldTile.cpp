@@ -236,7 +236,8 @@ void compileCdlodHeightfieldTile(const TerrainTileBoundsKey& boundsKey, const Ar
     if (anyFluidNode) {
         detail::finalizeCdlodCompanionFluidTile(boundsKey, planetRadiusMeters, fluidNodes, 0.0f, minimumFluidIceCover,
                                                 compiledOut.fluidTile, compiledOut.minimumCurvedMeters,
-                                                compiledOut.maximumCurvedMeters, compiledOut.hasCurvedBounds);
+                                                compiledOut.maximumCurvedMeters, compiledOut.hasCurvedBounds,
+                                                compiledOut.cdlodSolidVertices);
         compiledOut.hasFluidGeometry = compiledOut.fluidTile.hasFluid && !compiledOut.fluidTile.vertices.empty();
     }
     archetypeInstances::compileCdlodTileArchetypeInstances(

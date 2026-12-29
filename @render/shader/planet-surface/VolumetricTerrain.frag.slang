@@ -22,6 +22,10 @@ float4 fragmentMain(VolumetricTerrainVertexOutput input) : SV_Target {
     // Keep EVERY screen-space derivative strictly in uniform control flow before any lighting or shadow branch.
     const float3 materialDerivativeX = ddx(input.materialCoordinatesMeters);
     const float3 materialDerivativeY = ddy(input.materialCoordinatesMeters);
+    const float3 worldPositionDerivativeX = ddx(input.surfaceOffsetFromEyeMeters);
+    const float3 worldPositionDerivativeY = ddy(input.surfaceOffsetFromEyeMeters);
+    const float3 worldNormalDerivativeX = ddx(input.worldCurvedNormal);
+    const float3 worldNormalDerivativeY = ddy(input.worldCurvedNormal);
     const float stratigraphicOffsetDerivativeX = ddx(input.moltenCrustParameters.z);
     const float stratigraphicOffsetDerivativeY = ddy(input.moltenCrustParameters.z);
 
@@ -102,9 +106,13 @@ float4 fragmentMain(VolumetricTerrainVertexOutput input) : SV_Target {
         input.surfaceOffsetFromEyeMeters, uniforms.flashlightOriginOffsetAndRangeMeters,
         uniforms.flashlightDirectionAndPower, uniforms.flashlightConeAndReferenceDistance);
 
+    const float screenSpaceOcclusion = sampleScreenSpaceAmbientOcclusion(
+        screenSpaceAmbientOcclusionTexture, cascadeShadowUniforms, input.clipPosition.xy);
     const VolumetricMatterShadingResult matterShading = evaluateVolumetricMatterShading(
-        input, surfaceNormal, radialUp, viewDirectionUnit, sunDirection, materialDerivativeX, materialDerivativeY,
-        stratigraphicOffsetDerivativeX, stratigraphicOffsetDerivativeY, uniforms.surfaceGrid);
+        input, surfaceNormal, radialUp, viewDirectionUnit, sunDirection, eyeDistanceMeters, screenSpaceOcclusion,
+        materialDerivativeX, materialDerivativeY, worldPositionDerivativeX, worldPositionDerivativeY,
+        worldNormalDerivativeX, worldNormalDerivativeY, stratigraphicOffsetDerivativeX,
+        stratigraphicOffsetDerivativeY, uniforms.surfaceGrid, uniforms.surfaceWeatheringAndValleyHazeParameters);
 
     float3 resolvedAlbedoRgb = matterShading.albedoRgb;
     float3 resolvedShadingNormalUnit = matterShading.perturbedNormalUnit;
@@ -143,8 +151,6 @@ float4 fragmentMain(VolumetricTerrainVertexOutput input) : SV_Target {
     }
 
     const float bakedVolumetricOcclusion = saturate(input.linearAlbedoAndBakedOcclusion.w);
-    const float screenSpaceOcclusion = sampleScreenSpaceAmbientOcclusion(
-        screenSpaceAmbientOcclusionTexture, cascadeShadowUniforms, input.clipPosition.xy);
     const float combinedIndirectOcclusion =
         saturate(resolvedCavityAmbientOcclusion * min(bakedVolumetricOcclusion, screenSpaceOcclusion));
 

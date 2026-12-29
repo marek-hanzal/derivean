@@ -10,6 +10,7 @@
 #include "terrain-archetypes/schema/ArchetypeCachedPointSample.hpp"
 #include "terrain-archetypes/schema/RegionalArchetypeWeights.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
+#include "terrain-tile-manager/fn/ApplyFluidContactCapillaryBand.hpp"
 #include "terrain-tile-manager/schema/TerrainTileBoundsKey.hpp"
 #include "three-band-terrain/fn/InternalBandBReliefAnalysis.hpp"
 
@@ -69,7 +70,8 @@ inline void finalizeCdlodCompanionFluidTile(const TerrainTileBoundsKey& boundsKe
                                             float maximumMeltFraction, float minimumIceCover,
                                             archetypeFluid::CompiledArchetypeFluidTile& fluidTileOut,
                                             glm::vec3& minimumCurvedInOut, glm::vec3& maximumCurvedInOut,
-                                            bool& hasCurvedBoundsInOut) {
+                                            bool& hasCurvedBoundsInOut,
+                                            std::span<CdlodTerrainGpuVertex> solidVertices = {}) {
     using namespace archetypeFluid;
     const double edgeMeters = static_cast<double>(boundsKey.edgeMeters);
     const double nodeSpacingMeters = edgeMeters / static_cast<double>(archetypeFluidCellsPerSide);
@@ -106,6 +108,7 @@ inline void finalizeCdlodCompanionFluidTile(const TerrainTileBoundsKey& boundsKe
     fluidTileOut.maximumMeltFraction = maximumMeltFraction;
     fluidTileOut.minimumIceCoverFraction = minimumIceCover;
     fluidTileOut.hasFluid = true;
+    applyFluidContactCapillaryBandToCdlodVertices(boundsKey, fluidTileOut, solidVertices);
 
     if (std::isfinite(minimumFluidElevation) && std::isfinite(maximumFluidElevation)) {
         const double minimumEast = static_cast<double>(boundsKey.westMeters);

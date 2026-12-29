@@ -1,0 +1,92 @@
+// Closed-form exponential height-stratified local valley and canyon mist (Wenzel 2006 / SIGGRAPH 2006) modulated
+// continuously by authoritative climatic humidity/aridity and Henyey-Greenstein solar forward scattering.
+// Composed conservatively into terrain, clutter, and fluid aerial perspective without darkening skies or washing out
+// near foreground rock. References: Wenzel (2006); Henyey & Greenstein (1941) (docs/credits.md).
+#pragma once
+
+#include "world/AtmosphericOpticalUniforms.slang"
+#include "world/AtmosphericScatteringCommon.slang"
+
+void composeLocalValleyHeightHaze(
+    float3 surfacePointMeters, float3 surfaceOffsetFromEyeMeters, float3 localObserverPositionMeters,
+    float3 localSunDirectionUnit, float solarLuminosityScale, float planetRadiusMeters,
+    float atmospherePressureScale, AtmosphericOpticalUniforms optics, float4 valleyHazeParameters,
+    inout float3 airTransmittanceInOut, inout float3 airInscatterInOut
+) {
+    const float valleyHazeScaleHeightMeters = valleyHazeParameters.w;
+    if (atmospherePressureScale <= 0.0 || valleyHazeScaleHeightMeters <= 1.0) {
+        return;
+    }
+    const float viewDistanceMeters = length(surfaceOffsetFromEyeMeters);
+    if (viewDistanceMeters <= 35.0) {
+        return;
+    }
+
+    const float climaticMoisture = saturate(valleyHazeParameters.x);
+    const float climaticAridity = saturate(valleyHazeParameters.y);
+    const float valleyFloorElevationMeters = valleyHazeParameters.z;
+
+    const float observerRadiusMeters = max(length(localObserverPositionMeters), 1.0);
+    const float surfaceRadiusMeters = max(length(surfacePointMeters), 1.0);
+    const float observerElevationMeters = observerRadiusMeters - planetRadiusMeters;
+    const float surfaceElevationMeters = surfaceRadiusMeters - planetRadiusMeters;
+
+    const float eyeHeightAboveFloorMeters = max(observerElevationMeters - valleyFloorElevationMeters, 0.0);
+    const float surfaceHeightAboveFloorMeters = max(surfaceElevationMeters - valleyFloorElevationMeters, 0.0);
+    const float inverseScaleHeight = 1.0 / max(valleyHazeScaleHeightMeters, 1.0);
+    const float normalizedEyeHeight = min(eyeHeightAboveFloorMeters * inverseScaleHeight, 32.0);
+    const float normalizedSurfaceHeight = min(surfaceHeightAboveFloorMeters * inverseScaleHeight, 32.0);
+
+    // Overflow-safe symmetric analytical integral of exp(-h(s) / H) along the view segment with exact horizontal limit.
+    const float heightDifference = normalizedEyeHeight - normalizedSurfaceHeight;
+    float meanVerticalDensity = 0.0;
+    if (abs(heightDifference) > 1.0e-3) {
+        meanVerticalDensity = (exp(-normalizedSurfaceHeight) - exp(-normalizedEyeHeight)) / heightDifference;
+    } else {
+        meanVerticalDensity = exp(-0.5 * (normalizedEyeHeight + normalizedSurfaceHeight));
+    }
+    meanVerticalDensity = clamp(meanVerticalDensity, 0.0, 1.0);
+    if (meanVerticalDensity <= 1.0e-4) {
+        return;
+    }
+
+    const float atmosphericPresence = smoothstep(0.0, 0.35, atmospherePressureScale);
+    const float nearFieldFadeIn = smoothstep(35.0, 190.0, viewDistanceMeters);
+    const float climaticLoading = max(climaticMoisture, climaticAridity);
+    const float baseExtinctionPerMeter = lerp(1.55e-4, 2.55e-4, climaticLoading) * atmosphericPresence;
+    const float valleyOpticalDepth =
+        min(baseExtinctionPerMeter * viewDistanceMeters * meanVerticalDensity * nearFieldFadeIn, 0.50);
+    if (valleyOpticalDepth <= 1.0e-4) {
+        return;
+    }
+
+    const float3 localViewDirectionUnit = surfaceOffsetFromEyeMeters / viewDistanceMeters;
+    const float3 radialUpUnit = surfacePointMeters / surfaceRadiusMeters;
+    const float solarZenithCosine = clamp(dot(radialUpUnit, localSunDirectionUnit), -1.0, 1.0);
+    const float daylightWeight = smoothstep(-0.08, 0.24, solarZenithCosine);
+    const float cosineScatteringAngle = clamp(dot(localViewDirectionUnit, localSunDirectionUnit), -1.0, 1.0);
+    const float phaseAsymmetry = lerp(0.54, 0.68, climaticAridity);
+    const float forwardScatterPhase = evaluateHenyeyGreensteinPhase(cosineScatteringAngle, phaseAsymmetry);
+    const float forwardScatterGain = clamp(lerp(0.58, 2.05, saturate(forwardScatterPhase * 2.5)), 0.52, 2.05);
+
+    const float3 planetarySkyTintRgb = max(optics.multiScatterTintAndSurfaceSunTransmittance.xyz, float3(0.25, 0.30, 0.38));
+    const float3 humidMistRgb = lerp(float3(0.56, 0.72, 0.94), planetarySkyTintRgb, 0.35);
+    const float3 aridDustHazeRgb = lerp(float3(0.90, 0.72, 0.56), float3(1.00, 0.82, 0.62), saturate(cosineScatteringAngle * 0.5 + 0.5));
+    const float3 baseHazeChromaticityRgb = lerp(humidMistRgb, aridDustHazeRgb, climaticAridity);
+
+    const float twilightWarmthWeight = (1.0 - smoothstep(0.05, 0.36, solarZenithCosine)) * daylightWeight;
+    const float3 sunlightTintRgb = lerp(float3(1.00, 0.96, 0.90), float3(1.00, 0.74, 0.52), twilightWarmthWeight);
+    const float effectiveSolarScale = max(solarLuminosityScale, 0.0) * referenceSolarIrradianceOverPi;
+    const float3 sunlitScatterRadianceRgb =
+        baseHazeChromaticityRgb * sunlightTintRgb * (0.22 * effectiveSolarScale * daylightWeight * forwardScatterGain);
+    const float3 ambientSkyScatterRadianceRgb =
+        baseHazeChromaticityRgb * (0.075 * effectiveSolarScale * daylightWeight + 0.004 * atmosphericPresence);
+    const float3 hazeSourceRadianceRgb = sunlitScatterRadianceRgb + ambientSkyScatterRadianceRgb;
+
+    const float valleyTransmittance = exp(-valleyOpticalDepth);
+    const float3 valleyInscatterRgb = hazeSourceRadianceRgb * (1.0 - valleyTransmittance);
+
+    // Radiative order: terrain -> lower-boundary valley mist -> upper-troposphere aerial perspective -> observer.
+    airInscatterInOut = airInscatterInOut + airTransmittanceInOut * valleyInscatterRgb;
+    airTransmittanceInOut *= valleyTransmittance;
+}
