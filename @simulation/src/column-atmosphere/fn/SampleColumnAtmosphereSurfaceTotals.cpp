@@ -4,6 +4,7 @@
 #include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "column-climate/fn/EvaluateLateralClimateHeatTransport.hpp"
 #include "column-hydrosphere/fn/ComputeColumnSurfaceBondAlbedo.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyEvaporiteAndSoluteView.hpp"
 #include "column-thermal/fn/ColumnThermalEvolutionSteps.hpp"
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
 #include "math/fn/Smoothstep.hpp"
@@ -28,6 +29,9 @@ GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(const planetColumns::Pl
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
     planetColumns::DeterministicChunkBuffer<detail::SurfaceTotalsSample> chunkTotalsBuffer(chunkCount);
     detail::SurfaceTotalsSample* chunkTotals = chunkTotalsBuffer.data();
+    const auto evaporiteAndSoluteView =
+        columnStratigraphy::buildColumnStratigraphyEvaporiteAndSoluteTotalsView(columns.stratigraphy, cellCount);
+    const bool uniformInsolationControl = columns.parameters.uniformInsolationControl;
 
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue,
@@ -43,35 +47,26 @@ GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(const planetColumns::Pl
                 const double ironFraction = crustMass > 0.0 ? std::clamp(surfaceIronMass / crustMass, 0.0, 1.0) : 0.0;
                 const double basaltFraction = std::max(0.0, 1.0 - felsicFraction - ironFraction);
                 const double cellArea = std::max(grid.cellAreasSquareMeters[columnIndex], 0.0);
-                const std::uint32_t activeCount =
-                    std::min(static_cast<std::uint32_t>(columns.stratigraphy.activeUnitCount[columnIndex]),
-                             static_cast<std::uint32_t>(columns.stratigraphy.layers.size()));
                 double evaporitePerArea = 0.0;
                 double carbonateSolutePerArea = 0.0;
                 double silicaSolutePerArea = 0.0;
                 double haliteSolutePerArea = 0.0;
-                for (std::uint32_t unitIndex = 0U; unitIndex < activeCount; ++unitIndex) {
-                    const auto& layer = columns.stratigraphy.layers[unitIndex];
-                    evaporitePerArea += layer.evaporiteMassPerAreaKilogramsPerSquareMeter[columnIndex];
-                    carbonateSolutePerArea +=
-                        layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex];
-                    silicaSolutePerArea +=
-                        layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex];
-                    haliteSolutePerArea +=
-                        layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex];
-                }
+                columnStratigraphy::readColumnEvaporiteAndSolutePerArea(
+                    columns.stratigraphy, evaporiteAndSoluteView, columnIndex, evaporitePerArea, carbonateSolutePerArea,
+                    silicaSolutePerArea, haliteSolutePerArea);
                 const double waterDepthMeters =
                     cellArea > 0.0 ? (columns.waterMassKilograms[columnIndex] /
                                       (cellArea * planetColumns::referenceWaterDensityKilogramsPerCubicMeter))
                                    : 0.0;
                 const double vegetationCarbonMass = columns.vegetationCarbonMassKilograms[columnIndex];
-                const double vegetationCarbonDensity = cellArea > 0.0 ? (vegetationCarbonMass / cellArea) : 0.0;
+                const double vegetationCarbonDensity =
+                    (vegetationCarbonMass > 0.0 && cellArea > 0.0) ? (vegetationCarbonMass / cellArea) : 0.0;
                 const auto vegetationTraits = columnBiosphere::evaluateColumnVegetationTraits(vegetationCarbonDensity);
                 const double bareAlbedo = columnHydrosphere::computeColumnSurfaceBondAlbedo(
                     basaltFraction, felsicFraction, ironFraction, waterDepthMeters,
                     columns.surfaceIceFraction[columnIndex], columns.surfaceTemperatureKelvin[columnIndex], 0.0,
                     vegetationCarbonDensity);
-                const double insolationFactor = columns.parameters.uniformInsolationControl
+                const double insolationFactor = uniformInsolationControl
                                                     ? 1.0
                                                     : columnThermal::annualMeanLatitudeInsolationFactor(
                                                           grid.cellDirections[columnIndex].coordinateY);

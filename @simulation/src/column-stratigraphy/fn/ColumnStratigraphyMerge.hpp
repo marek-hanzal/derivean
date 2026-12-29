@@ -50,7 +50,6 @@ namespace derivean::simulation::columnStratigraphy {
     merged.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter =
         lowerUnit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter +
         upperUnit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
-    syncStratigraphicUnitSoluteFractionsFromMasses(merged);
 
     const double totalBulkThickness = lowerSummary.bulkThicknessMeters + upperSummary.bulkThicknessMeters;
     const double totalSolidVolume =
@@ -204,7 +203,6 @@ inline void mergeDeepestCompatibleHorizonPair(ColumnStratigraphyState& state, st
         std::max(0.0, source.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter * volatileScale);
     scaled.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter =
         std::max(0.0, source.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter * volatileScale);
-    syncStratigraphicUnitSoluteFractionsFromMasses(scaled);
     clampStratigraphicHorizonUnitInPlace(scaled);
     return scaled;
 }

@@ -1,8 +1,11 @@
 #include "planet-columns/ColumnStratigraphyTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
 #include "column-erosion/fn/EvolveColumnSedimentDiagenesis.hpp"
 #include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyAdvection.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphySummary.hpp"
 #include "planet-columns/fn/DepositSurficialStratigraphy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-columns/fn/SurfaceSoluteExchangeHelpers.hpp"
@@ -120,6 +123,75 @@ void runColumnPoreSoluteAuditChecks(int& failures) {
             !planetColumns::validatePlanetColumnsState(invalidDry).has_value(),
         "Data-driven pore solutes conserve all species across deposition, cementation precipitation, and compaction "
         "expulsion (< 1e-12) with 1T == 4T bitwise parity and strict validator bounds");
+
+    // Verify cached evaporiteAndSoluteTotals parity against direct layer sums, summarizeGlobalSurfaceColumns parity,
+    // and deferred refreshColumnStratigraphyExposedSurfaceRange parity against
+    // evaluateColumnStratigraphyDerivedSummary.
+    const auto surfaceSummary = columnAtmosphere::summarizeGlobalSurfaceColumns(singleColumns, nullptr);
+    double exactEvaporiteKilograms = 0.0;
+    double exactCarbonateSoluteKilograms = 0.0;
+    double exactSilicaSoluteKilograms = 0.0;
+    double exactHaliteSoluteKilograms = 0.0;
+    bool cachedTotalsExact = true;
+    for (std::uint32_t cellIndex = 0U; cellIndex < singleColumns.columnCount(); ++cellIndex) {
+        const double cellArea = std::max(singleColumns.grid->cellAreasSquareMeters[cellIndex], 0.0);
+        const std::uint32_t activeCount = singleColumns.stratigraphy.activeUnitCount[cellIndex];
+        double sumEvaporite = 0.0;
+        double sumCarbonate = 0.0;
+        double sumSilica = 0.0;
+        double sumHalite = 0.0;
+        for (std::uint32_t unitIndex = 0U; unitIndex < activeCount; ++unitIndex) {
+            const auto& layer = singleColumns.stratigraphy.layers[unitIndex];
+            sumEvaporite += layer.evaporiteMassPerAreaKilogramsPerSquareMeter[cellIndex];
+            sumCarbonate += layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter[cellIndex];
+            sumSilica += layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter[cellIndex];
+            sumHalite += layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter[cellIndex];
+        }
+        const auto& cached = singleColumns.stratigraphy.evaporiteAndSoluteTotals;
+        cachedTotalsExact =
+            cachedTotalsExact && cached.evaporiteMassPerAreaKilogramsPerSquareMeter[cellIndex] == sumEvaporite &&
+            cached.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter[cellIndex] == sumCarbonate &&
+            cached.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter[cellIndex] == sumSilica &&
+            cached.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter[cellIndex] == sumHalite;
+        exactEvaporiteKilograms += sumEvaporite * cellArea;
+        exactCarbonateSoluteKilograms += sumCarbonate * cellArea;
+        exactSilicaSoluteKilograms += sumSilica * cellArea;
+        exactHaliteSoluteKilograms += sumHalite * cellArea;
+    }
+
+    auto deferredExposedColumns = singleColumns;
+    columnStratigraphy::refreshColumnStratigraphyExposedSurfaceRange(deferredExposedColumns.stratigraphy, 0U,
+                                                                     deferredExposedColumns.columnCount());
+    bool exposedMatchesDerivedSummary = true;
+    for (std::uint32_t cellIndex = 0U; cellIndex < deferredExposedColumns.columnCount(); ++cellIndex) {
+        const auto derived = columnStratigraphy::evaluateColumnStratigraphyDerivedSummary(
+            deferredExposedColumns.stratigraphy, cellIndex, deferredExposedColumns.crustTemperatureKelvin[cellIndex]);
+        const auto& exposed = deferredExposedColumns.stratigraphy.exposedSurface;
+        exposedMatchesDerivedSummary =
+            exposedMatchesDerivedSummary &&
+            std::abs(exposed.exposedThicknessMeters[cellIndex] - derived.exposedThicknessMeters) <= 1.0e-5F &&
+            std::abs(exposed.exposedFineClasticFraction[cellIndex] - derived.exposedFineClasticFraction) <= 1.0e-6F &&
+            std::abs(exposed.exposedPorosityFraction[cellIndex] - derived.exposedPorosityFraction) <= 1.0e-6F &&
+            std::abs(exposed.exposedCementationFraction[cellIndex] - derived.exposedCementationFraction) <= 1.0e-6F &&
+            std::abs(exposed.exposedBrittleDamageFraction[cellIndex] - derived.exposedBrittleDamageFraction) <= 1.0e-6F;
+    }
+
+    requireSimulationCondition(
+        failures,
+        cachedTotalsExact && exposedMatchesDerivedSummary &&
+            computeRelativeClosureDrift(surfaceSummary.totalSpatialEvaporiteMassKilograms, exactEvaporiteKilograms) <
+                1.0e-14 &&
+            computeRelativeClosureDrift(surfaceSummary.totalCrustalPoreCarbonateSoluteMassKilograms,
+                                        exactCarbonateSoluteKilograms) < 1.0e-14 &&
+            computeRelativeClosureDrift(surfaceSummary.totalCrustalPoreSilicaSoluteMassKilograms,
+                                        exactSilicaSoluteKilograms) < 1.0e-14 &&
+            computeRelativeClosureDrift(surfaceSummary.totalCrustalPoreHaliteSoluteMassKilograms,
+                                        exactHaliteSoluteKilograms) < 1.0e-14 &&
+            computeRelativeClosureDrift(balanceAfter.spatialEvaporiteMassKilograms, exactEvaporiteKilograms) <
+                1.0e-14 &&
+            computeRelativeClosureDrift(balanceAfter.crustalPoreHaliteSoluteMassKilograms, exactHaliteSoluteKilograms) <
+                1.0e-14,
+        "Cached evaporiteAndSoluteTotals and deferred exposedSurface refresh match exact layer sums (< 1e-14)");
 }
 
 } // namespace derivean::simulation::test::columnStratigraphySuite

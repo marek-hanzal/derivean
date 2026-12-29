@@ -7,10 +7,11 @@
 #include <cstdint>
 
 namespace derivean::simulation::columnStratigraphy {
+namespace {
 
-ColumnStratigraphyDerivedSummary evaluateColumnStratigraphyDerivedSummary(const ColumnStratigraphyState& state,
-                                                                          std::size_t columnIndex,
-                                                                          double referenceTemperatureKelvin) noexcept {
+template <bool EvaluateExposedSurface>
+[[nodiscard]] ColumnStratigraphyDerivedSummary evaluateSingleColumnSummaryDirect(
+    const ColumnStratigraphyState& state, std::size_t columnIndex, double referenceTemperatureKelvin) noexcept {
     ColumnStratigraphyDerivedSummary summary{};
     if (columnIndex >= state.activeUnitCount.size()) {
         return summary;
@@ -27,44 +28,15 @@ ColumnStratigraphyDerivedSummary evaluateColumnStratigraphyDerivedSummary(const 
         if (detail::tryEvaluateSingleUnitPureCrystallineSummary(layerZero, columnIndex, summary)) {
             return summary;
         }
-        return detail::evaluateMultiUnitDerivedSummaryFromLayerPointers(&layerZero, 1U, columnIndex,
-                                                                        referenceTemperatureKelvin);
     }
-    std::array<detail::StratigraphicLayerReadPointers, maximumStratigraphicUnitsPerColumn> layerPointers{};
-    for (std::uint32_t unitIndex = 0U; unitIndex < activeCount; ++unitIndex) {
-        layerPointers[unitIndex] = detail::buildLayerReadPointers(state.layers[unitIndex]);
-    }
-    return detail::evaluateMultiUnitDerivedSummaryFromLayerPointers(layerPointers.data(), activeCount, columnIndex,
-                                                                    referenceTemperatureKelvin);
+    return detail::evaluateMultiUnitDerivedSummaryFromLayers<EvaluateExposedSurface>(
+        state.layers.data(), activeCount, columnIndex, referenceTemperatureKelvin);
 }
 
-void writeExposedSurfaceSummaryForColumn(ColumnStratigraphyState& state, std::size_t columnIndex,
-                                         const ColumnStratigraphyDerivedSummary& summary) noexcept {
-    if (columnIndex >= state.exposedSurface.exposedThicknessMeters.size()) {
-        return;
-    }
-    auto& exposed = state.exposedSurface;
-    exposed.exposedThicknessMeters[columnIndex] = summary.exposedThicknessMeters;
-    exposed.exposedCrystallineMaficFraction[columnIndex] = summary.exposedCrystallineMaficFraction;
-    exposed.exposedCrystallineFelsicFraction[columnIndex] = summary.exposedCrystallineFelsicFraction;
-    exposed.exposedCoarseClasticFraction[columnIndex] = summary.exposedCoarseClasticFraction;
-    exposed.exposedFineClasticFraction[columnIndex] = summary.exposedFineClasticFraction;
-    exposed.exposedCarbonateFraction[columnIndex] = summary.exposedCarbonateFraction;
-    exposed.exposedEvaporiteFraction[columnIndex] = summary.exposedEvaporiteFraction;
-    exposed.exposedPorosityFraction[columnIndex] = summary.exposedPorosityFraction;
-    exposed.exposedCementationFraction[columnIndex] = summary.exposedCementationFraction;
-    exposed.exposedBrittleDamageFraction[columnIndex] = summary.exposedBrittleDamageFraction;
-}
-
-void evaluateAndWriteColumnStratigraphyDerivedForColumn(
-    ColumnStratigraphyState& state, std::size_t columnIndex,
-    const ColumnStratigraphyDerivedOutputBuffers& outputs) noexcept {
-    if (columnIndex >= state.activeUnitCount.size() || outputs.cellAreasSquareMeters == nullptr) {
-        return;
-    }
-    const double referenceTemperatureKelvin =
-        outputs.crustTemperaturesKelvin != nullptr ? outputs.crustTemperaturesKelvin[columnIndex] : 300.0;
-    const auto summary = evaluateColumnStratigraphyDerivedSummary(state, columnIndex, referenceTemperatureKelvin);
+void writeDerivedSummaryOutputsForColumn(ColumnStratigraphyState& state, std::size_t columnIndex,
+                                         const ColumnStratigraphyDerivedSummary& summary,
+                                         const ColumnStratigraphyDerivedOutputBuffers& outputs,
+                                         bool updateExposedSurface) noexcept {
     const double cellArea = std::max(outputs.cellAreasSquareMeters[columnIndex], 1.0);
     const double maficSilicateMass = summary.maficMassPerAreaKilogramsPerSquareMeter * cellArea;
     const double felsicMass = summary.felsicMassPerAreaKilogramsPerSquareMeter * cellArea;
@@ -106,7 +78,128 @@ void evaluateAndWriteColumnStratigraphyDerivedForColumn(
         outputs.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] > carbonateMass) {
         outputs.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] = carbonateMass;
     }
-    writeExposedSurfaceSummaryForColumn(state, columnIndex, summary);
+    writeEvaporiteAndSoluteTotalsForColumn(state, columnIndex, summary);
+    if (updateExposedSurface) {
+        writeExposedSurfaceSummaryForColumn(state, columnIndex, summary);
+    }
+}
+
+} // namespace
+
+ColumnStratigraphyDerivedSummary evaluateColumnStratigraphyDerivedSummary(const ColumnStratigraphyState& state,
+                                                                          std::size_t columnIndex,
+                                                                          double referenceTemperatureKelvin) noexcept {
+    return evaluateSingleColumnSummaryDirect<true>(state, columnIndex, referenceTemperatureKelvin);
+}
+
+void writeExposedSurfaceSummaryForColumn(ColumnStratigraphyState& state, std::size_t columnIndex,
+                                         const ColumnStratigraphyDerivedSummary& summary) noexcept {
+    if (columnIndex >= state.exposedSurface.exposedThicknessMeters.size()) {
+        return;
+    }
+    auto& exposed = state.exposedSurface;
+    exposed.exposedThicknessMeters[columnIndex] = summary.exposedThicknessMeters;
+    exposed.exposedCrystallineMaficFraction[columnIndex] = summary.exposedCrystallineMaficFraction;
+    exposed.exposedCrystallineFelsicFraction[columnIndex] = summary.exposedCrystallineFelsicFraction;
+    exposed.exposedCoarseClasticFraction[columnIndex] = summary.exposedCoarseClasticFraction;
+    exposed.exposedFineClasticFraction[columnIndex] = summary.exposedFineClasticFraction;
+    exposed.exposedCarbonateFraction[columnIndex] = summary.exposedCarbonateFraction;
+    exposed.exposedEvaporiteFraction[columnIndex] = summary.exposedEvaporiteFraction;
+    exposed.exposedPorosityFraction[columnIndex] = summary.exposedPorosityFraction;
+    exposed.exposedCementationFraction[columnIndex] = summary.exposedCementationFraction;
+    exposed.exposedBrittleDamageFraction[columnIndex] = summary.exposedBrittleDamageFraction;
+}
+
+void writeEvaporiteAndSoluteTotalsForColumn(ColumnStratigraphyState& state, std::size_t columnIndex,
+                                            const ColumnStratigraphyDerivedSummary& summary) noexcept {
+    auto& totals = state.evaporiteAndSoluteTotals;
+    if (columnIndex >= totals.evaporiteMassPerAreaKilogramsPerSquareMeter.size()) {
+        return;
+    }
+    totals.evaporiteMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+        summary.evaporiteMassPerAreaKilogramsPerSquareMeter;
+    totals.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+        summary.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
+    totals.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+        summary.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
+    totals.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+        summary.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
+}
+
+void evaluateAndWriteColumnStratigraphyDerivedForColumn(
+    ColumnStratigraphyState& state, std::size_t columnIndex,
+    const ColumnStratigraphyDerivedOutputBuffers& outputs) noexcept {
+    if (columnIndex >= state.activeUnitCount.size() || outputs.cellAreasSquareMeters == nullptr) {
+        return;
+    }
+    const double referenceTemperatureKelvin =
+        outputs.crustTemperaturesKelvin != nullptr ? outputs.crustTemperaturesKelvin[columnIndex] : 300.0;
+    const bool updateExposedSurface = !state.deferExposedSurfaceRefresh;
+    const auto summary = updateExposedSurface
+                             ? evaluateSingleColumnSummaryDirect<true>(state, columnIndex, referenceTemperatureKelvin)
+                             : evaluateSingleColumnSummaryDirect<false>(state, columnIndex, referenceTemperatureKelvin);
+    writeDerivedSummaryOutputsForColumn(state, columnIndex, summary, outputs, updateExposedSurface);
+}
+
+void refreshColumnStratigraphyExposedSurfaceRange(ColumnStratigraphyState& state, std::size_t beginIndex,
+                                                  std::size_t endIndex) noexcept {
+    const std::size_t columnLimit =
+        std::min({endIndex, state.activeUnitCount.size(), state.exposedSurface.exposedThicknessMeters.size()});
+    if (beginIndex >= columnLimit) {
+        return;
+    }
+    const std::uint32_t allocatedLayerCount =
+        std::min(maximumStratigraphicUnitsPerColumn, static_cast<std::uint32_t>(state.layers.size()));
+    std::array<detail::StratigraphicLayerReadPointers, maximumStratigraphicUnitsPerColumn> layerPointers{};
+    for (std::uint32_t unitIndex = 0U; unitIndex < allocatedLayerCount; ++unitIndex) {
+        layerPointers[unitIndex] = detail::buildLayerReadPointers(state.layers[unitIndex]);
+    }
+    const std::uint8_t* activeUnitCount = state.activeUnitCount.data();
+    auto& exposed = state.exposedSurface;
+
+    for (std::size_t columnIndex = beginIndex; columnIndex < columnLimit; ++columnIndex) {
+        const std::uint32_t activeCount =
+            std::min(static_cast<std::uint32_t>(activeUnitCount[columnIndex]), allocatedLayerCount);
+        if (activeCount == 0U) {
+            detail::writeNormalizedExposedSurfaceToState(exposed, columnIndex,
+                                                         detail::NormalizedExposedSurfaceSample{});
+            continue;
+        }
+        detail::ExposedSurfaceMaskAccumulator mask{};
+        float topUnitThickness = 0.0F;
+        for (std::uint32_t reverseOffset = 0U; reverseOffset < activeCount; ++reverseOffset) {
+            const std::uint32_t unitIndex = (activeCount - 1U) - reverseOffset;
+            const auto& layer = layerPointers[unitIndex];
+            const double mafic = std::max(0.0, layer.maficMassPerArea[columnIndex]);
+            const double felsic = std::max(0.0, layer.felsicMassPerArea[columnIndex]);
+            const double silicate = mafic + felsic;
+            const double coarse = std::min(std::max(0.0, layer.coarseClasticMassPerArea[columnIndex]), silicate);
+            const double fine =
+                std::min(std::max(0.0, layer.fineClasticMassPerArea[columnIndex]), std::max(0.0, silicate - coarse));
+            const double carbonateCarbonDioxide = std::max(0.0, layer.carbonateCarbonDioxideMassPerArea[columnIndex]);
+            const double carbonateRock = carbonateCarbonDioxide * stoichiometricCarbonateMassPerCarbonDioxideMass;
+            const double evaporite = std::max(0.0, layer.evaporiteMassPerArea[columnIndex]);
+            const double iron = std::max(0.0, layer.surfaceIronMassPerArea[columnIndex]);
+            const double poreFluid = std::max(0.0, layer.poreFluidMassPerArea[columnIndex]);
+            const float rawPorosity = layer.porosityFraction[columnIndex];
+            const double porosity = std::clamp(static_cast<double>(rawPorosity), 0.0,
+                                               static_cast<double>(maximumStratigraphicPorosityFraction));
+            const double thickness = detail::evaluateHorizonBulkThicknessFromConstituents(
+                mafic, felsic, coarse, fine, carbonateCarbonDioxide, carbonateRock, evaporite, iron, poreFluid,
+                porosity);
+            if (reverseOffset == 0U) {
+                topUnitThickness = static_cast<float>(thickness);
+            }
+            mask.accumulateHorizon(thickness, mafic, felsic, coarse, fine, carbonateRock, evaporite, iron,
+                                   static_cast<double>(rawPorosity),
+                                   static_cast<double>(layer.cementationFraction[columnIndex]),
+                                   static_cast<double>(layer.brittleDamageFraction[columnIndex]));
+            if (!(mask.remainingMaskDepth > 0.0)) {
+                break;
+            }
+        }
+        detail::writeNormalizedExposedSurfaceToState(exposed, columnIndex, mask.finalizeSample(topUnitThickness, 0.0F));
+    }
 }
 
 } // namespace derivean::simulation::columnStratigraphy

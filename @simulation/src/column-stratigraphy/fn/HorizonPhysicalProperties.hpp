@@ -30,11 +30,17 @@ struct HorizonMassAndThicknessSummary {
     if (!(summary.totalBulkMassPerAreaKilogramsPerSquareMeter > 0.0)) {
         return summary;
     }
-    const double solidVolume = breakdown.maficMassPerArea / maficGrainDensityKilogramsPerCubicMeter +
-                               breakdown.felsicMassPerArea / felsicGrainDensityKilogramsPerCubicMeter +
-                               breakdown.carbonateRockMassPerArea / carbonateGrainDensityKilogramsPerCubicMeter +
-                               breakdown.evaporiteMassPerArea / evaporiteGrainDensityKilogramsPerCubicMeter +
-                               breakdown.surfaceIronMassPerArea / surfaceIronGrainDensityKilogramsPerCubicMeter;
+    constexpr double inverseMaficDensity = 1.0 / maficGrainDensityKilogramsPerCubicMeter;
+    constexpr double inverseFelsicDensity = 1.0 / felsicGrainDensityKilogramsPerCubicMeter;
+    constexpr double inverseCarbonateDensity = 1.0 / carbonateGrainDensityKilogramsPerCubicMeter;
+    constexpr double inverseEvaporiteDensity = 1.0 / evaporiteGrainDensityKilogramsPerCubicMeter;
+    constexpr double inverseIronDensity = 1.0 / surfaceIronGrainDensityKilogramsPerCubicMeter;
+    constexpr double inversePoreFluidDensity = 1.0 / poreFluidReferenceDensityKilogramsPerCubicMeter;
+    const double solidVolume = breakdown.maficMassPerArea * inverseMaficDensity +
+                               breakdown.felsicMassPerArea * inverseFelsicDensity +
+                               breakdown.carbonateRockMassPerArea * inverseCarbonateDensity +
+                               breakdown.evaporiteMassPerArea * inverseEvaporiteDensity +
+                               breakdown.surfaceIronMassPerArea * inverseIronDensity;
     summary.solidGrainVolumePerAreaMeters = solidVolume;
     const double porosity = std::clamp(static_cast<double>(unit.porosityFraction), 0.0,
                                        static_cast<double>(maximumStratigraphicPorosityFraction));
@@ -42,7 +48,7 @@ struct HorizonMassAndThicknessSummary {
     const double poreCapacity =
         std::max(0.0, baseBulkThickness - solidVolume) * poreFluidReferenceDensityKilogramsPerCubicMeter;
     const double excessFluidVolume =
-        std::max(0.0, breakdown.poreFluidMassPerArea - poreCapacity) / poreFluidReferenceDensityKilogramsPerCubicMeter;
+        std::max(0.0, breakdown.poreFluidMassPerArea - poreCapacity) * inversePoreFluidDensity;
     summary.bulkThicknessMeters = baseBulkThickness + excessFluidVolume;
     return summary;
 }
@@ -63,12 +69,16 @@ struct HorizonMassAndThicknessSummary {
         return properties;
     }
 
-    const double silicateVolume = breakdown.maficMassPerArea / maficGrainDensityKilogramsPerCubicMeter +
-                                  breakdown.felsicMassPerArea / felsicGrainDensityKilogramsPerCubicMeter;
-    const double crystallineMaficVolume =
-        breakdown.crystallineMaficMassPerArea / maficGrainDensityKilogramsPerCubicMeter;
-    const double crystallineFelsicVolume =
-        breakdown.crystallineFelsicMassPerArea / felsicGrainDensityKilogramsPerCubicMeter;
+    constexpr double inverseMaficDensity = 1.0 / maficGrainDensityKilogramsPerCubicMeter;
+    constexpr double inverseFelsicDensity = 1.0 / felsicGrainDensityKilogramsPerCubicMeter;
+    constexpr double inverseCarbonateDensity = 1.0 / carbonateGrainDensityKilogramsPerCubicMeter;
+    constexpr double inverseEvaporiteDensity = 1.0 / evaporiteGrainDensityKilogramsPerCubicMeter;
+    constexpr double inverseIronDensity = 1.0 / surfaceIronGrainDensityKilogramsPerCubicMeter;
+    constexpr double inversePoreFluidDensity = 1.0 / poreFluidReferenceDensityKilogramsPerCubicMeter;
+    const double silicateVolume =
+        breakdown.maficMassPerArea * inverseMaficDensity + breakdown.felsicMassPerArea * inverseFelsicDensity;
+    const double crystallineMaficVolume = breakdown.crystallineMaficMassPerArea * inverseMaficDensity;
+    const double crystallineFelsicVolume = breakdown.crystallineFelsicMassPerArea * inverseFelsicDensity;
     const double clasticSolidVolume =
         std::max(0.0, silicateVolume - (crystallineMaficVolume + crystallineFelsicVolume));
     const double clasticMass = breakdown.coarseClasticMassPerArea + breakdown.fineClasticMassPerArea;
@@ -76,9 +86,9 @@ struct HorizonMassAndThicknessSummary {
         clasticMass > 0.0 ? (clasticSolidVolume * (breakdown.coarseClasticMassPerArea / clasticMass)) : 0.0;
     const double fineVolume =
         clasticMass > 0.0 ? (clasticSolidVolume * (breakdown.fineClasticMassPerArea / clasticMass)) : 0.0;
-    const double carbonateVolume = breakdown.carbonateRockMassPerArea / carbonateGrainDensityKilogramsPerCubicMeter;
-    const double evaporiteVolume = breakdown.evaporiteMassPerArea / evaporiteGrainDensityKilogramsPerCubicMeter;
-    const double ironVolume = breakdown.surfaceIronMassPerArea / surfaceIronGrainDensityKilogramsPerCubicMeter;
+    const double carbonateVolume = breakdown.carbonateRockMassPerArea * inverseCarbonateDensity;
+    const double evaporiteVolume = breakdown.evaporiteMassPerArea * inverseEvaporiteDensity;
+    const double ironVolume = breakdown.surfaceIronMassPerArea * inverseIronDensity;
     const double solidVolume = silicateVolume + carbonateVolume + evaporiteVolume + ironVolume;
     properties.solidGrainVolumePerAreaMeters = solidVolume;
 
@@ -94,8 +104,8 @@ struct HorizonMassAndThicknessSummary {
                          0.0, 1.0)
             : (breakdown.poreFluidMassPerArea > 0.0 ? 1.0 : 0.0);
     const double excessFluidVolume =
-        std::max(0.0, breakdown.poreFluidMassPerArea - properties.poreFluidCapacityPerAreaKilogramsPerSquareMeter) /
-        poreFluidReferenceDensityKilogramsPerCubicMeter;
+        std::max(0.0, breakdown.poreFluidMassPerArea - properties.poreFluidCapacityPerAreaKilogramsPerSquareMeter) *
+        inversePoreFluidDensity;
     properties.bulkThicknessMeters = baseBulkThickness + excessFluidVolume;
     properties.compactedBulkDensityKilogramsPerCubicMeter =
         properties.bulkThicknessMeters > 0.0

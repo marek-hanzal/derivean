@@ -1,6 +1,7 @@
 #pragma once
 
 #include "column-stratigraphy/fn/ColumnStratigraphyDerivedTileStorage.hpp"
+#include "column-stratigraphy/fn/ExposedSurfaceMaskAccumulator.hpp"
 
 #include <algorithm>
 #include <array>
@@ -9,8 +10,9 @@
 
 namespace derivean::simulation::columnStratigraphy::detail {
 
-[[nodiscard]] inline ColumnStratigraphyDerivedSummary evaluateMultiUnitDerivedSummaryFromLayerPointers(
-    const StratigraphicLayerReadPointers* layers, std::uint32_t activeCount, std::size_t columnIndex,
+template <bool EvaluateExposedSurface>
+[[nodiscard]] inline ColumnStratigraphyDerivedSummary evaluateMultiUnitDerivedSummaryFromLayers(
+    const StratigraphicHorizonLayer* layers, std::uint32_t activeCount, std::size_t columnIndex,
     double referenceTemperatureKelvin) noexcept {
     ColumnStratigraphyDerivedSummary summary{};
     std::array<double, maximumStratigraphicUnitsPerColumn> unitThicknessMeters;
@@ -35,21 +37,27 @@ namespace derivean::simulation::columnStratigraphy::detail {
 
     for (std::uint32_t unitIndex = 0U; unitIndex < activeCount; ++unitIndex) {
         const auto& layer = layers[unitIndex];
-        const double mafic = std::max(0.0, layer.maficMassPerArea[columnIndex]);
-        const double felsic = std::max(0.0, layer.felsicMassPerArea[columnIndex]);
+        const double mafic = std::max(0.0, layer.maficSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex]);
+        const double felsic = std::max(0.0, layer.felsicSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex]);
         const double silicate = mafic + felsic;
-        const double coarse = std::min(std::max(0.0, layer.coarseClasticMassPerArea[columnIndex]), silicate);
-        const double fine =
-            std::min(std::max(0.0, layer.fineClasticMassPerArea[columnIndex]), std::max(0.0, silicate - coarse));
-        const double carbonateCarbonDioxide = std::max(0.0, layer.carbonateCarbonDioxideMassPerArea[columnIndex]);
-        const double evaporite = std::max(0.0, layer.evaporiteMassPerArea[columnIndex]);
-        const double iron = std::max(0.0, layer.surfaceIronMassPerArea[columnIndex]);
-        const double poreFluid = std::max(0.0, layer.poreFluidMassPerArea[columnIndex]);
-        const double dissolvedCarbonate = std::max(0.0, layer.dissolvedCarbonateSoluteMassPerArea[columnIndex]);
-        const double dissolvedSilica = std::max(0.0, layer.dissolvedSilicaAndIronSoluteMassPerArea[columnIndex]);
-        const double dissolvedHalite = std::max(0.0, layer.dissolvedHaliteSaltsSoluteMassPerArea[columnIndex]);
+        const double coarse =
+            std::min(std::max(0.0, layer.coarseClasticMassPerAreaKilogramsPerSquareMeter[columnIndex]), silicate);
+        const double fine = std::min(std::max(0.0, layer.fineClasticMassPerAreaKilogramsPerSquareMeter[columnIndex]),
+                                     std::max(0.0, silicate - coarse));
+        const double carbonateCarbonDioxide =
+            std::max(0.0, layer.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter[columnIndex]);
+        const double evaporite = std::max(0.0, layer.evaporiteMassPerAreaKilogramsPerSquareMeter[columnIndex]);
+        const double iron = std::max(0.0, layer.surfaceIronMassPerAreaKilogramsPerSquareMeter[columnIndex]);
+        const double poreFluid = std::max(0.0, layer.poreFluidMassPerAreaKilogramsPerSquareMeter[columnIndex]);
+        const double dissolvedCarbonate =
+            std::max(0.0, layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex]);
+        const double dissolvedSilica =
+            std::max(0.0, layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex]);
+        const double dissolvedHalite =
+            std::max(0.0, layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex]);
         const double dissolvedSolute = dissolvedCarbonate + dissolvedSilica + dissolvedHalite;
-        const double porosity = std::clamp(static_cast<double>(layer.porosityFraction[columnIndex]), 0.0,
+        const float rawPorosity = layer.porosityFraction[columnIndex];
+        const double porosity = std::clamp(static_cast<double>(rawPorosity), 0.0,
                                            static_cast<double>(maximumStratigraphicPorosityFraction));
 
         summary.maficMassPerAreaKilogramsPerSquareMeter += mafic;
@@ -88,17 +96,19 @@ namespace derivean::simulation::columnStratigraphy::detail {
             totalSedimentMass += unitSedimentMass;
             weightedCementationMass += unitSedimentMass * std::clamp(cementationValue, 0.0, 1.0);
         }
-        if (unitIndex + 1U == activeCount) {
-            topMafic = mafic;
-            topFelsic = felsic;
-            topCoarse = coarse;
-            topFine = fine;
-            topCarbonateRock = carbonateRock;
-            topEvaporite = evaporite;
-            topIron = iron;
-            topPorosity = static_cast<double>(layer.porosityFraction[columnIndex]);
-            topCementation = cementationValue;
-            topDamage = static_cast<double>(layer.brittleDamageFraction[columnIndex]);
+        if constexpr (EvaluateExposedSurface) {
+            if (unitIndex + 1U == activeCount) {
+                topMafic = mafic;
+                topFelsic = felsic;
+                topCoarse = coarse;
+                topFine = fine;
+                topCarbonateRock = carbonateRock;
+                topEvaporite = evaporite;
+                topIron = iron;
+                topPorosity = static_cast<double>(rawPorosity);
+                topCementation = cementationValue;
+                topDamage = static_cast<double>(layer.brittleDamageFraction[columnIndex]);
+            }
         }
     }
 
@@ -131,35 +141,38 @@ namespace derivean::simulation::columnStratigraphy::detail {
         }
         depthFromSurface += thickness;
 
-        if (reverseOffset == 0U) {
-            mask.accumulateHorizon(thickness, topMafic, topFelsic, topCoarse, topFine, topCarbonateRock, topEvaporite,
-                                   topIron, topPorosity, topCementation, topDamage);
-        } else {
-            mask.accumulateHorizonFromLayer(layers[unitIndex], columnIndex, thickness);
+        if constexpr (EvaluateExposedSurface) {
+            if (reverseOffset == 0U) {
+                mask.accumulateHorizon(thickness, topMafic, topFelsic, topCoarse, topFine, topCarbonateRock,
+                                       topEvaporite, topIron, topPorosity, topCementation, topDamage);
+            } else if (thickness > 0.0 && mask.remainingMaskDepth > 0.0) {
+                const auto& layer = layers[unitIndex];
+                const double mafic = std::max(0.0, layer.maficSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex]);
+                const double felsic =
+                    std::max(0.0, layer.felsicSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex]);
+                const double silicate = mafic + felsic;
+                const double coarseValue = std::min(
+                    std::max(0.0, layer.coarseClasticMassPerAreaKilogramsPerSquareMeter[columnIndex]), silicate);
+                const double fineValue =
+                    std::min(std::max(0.0, layer.fineClasticMassPerAreaKilogramsPerSquareMeter[columnIndex]),
+                             std::max(0.0, silicate - coarseValue));
+                const double carbonateRock =
+                    std::max(0.0, layer.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter[columnIndex]) *
+                    stoichiometricCarbonateMassPerCarbonDioxideMass;
+                mask.accumulateHorizon(thickness, mafic, felsic, coarseValue, fineValue, carbonateRock,
+                                       std::max(0.0, layer.evaporiteMassPerAreaKilogramsPerSquareMeter[columnIndex]),
+                                       std::max(0.0, layer.surfaceIronMassPerAreaKilogramsPerSquareMeter[columnIndex]),
+                                       static_cast<double>(layer.porosityFraction[columnIndex]),
+                                       static_cast<double>(layer.cementationFraction[columnIndex]),
+                                       static_cast<double>(layer.brittleDamageFraction[columnIndex]));
+            }
         }
     }
 
     summary.upperHalfThermalResistanceSquareMeterKelvinPerWatt = upperHalfResistance;
-    summary.exposedThicknessMeters = static_cast<float>(unitThicknessMeters[activeCount - 1U]);
-    if (mask.totalMass > 0.0) {
-        const double inverseMaskMass = 1.0 / mask.totalMass;
-        summary.exposedCrystallineMaficFraction =
-            static_cast<float>(std::clamp(mask.crystallineMafic * inverseMaskMass, 0.0, 1.0));
-        summary.exposedCrystallineFelsicFraction =
-            static_cast<float>(std::clamp(mask.crystallineFelsic * inverseMaskMass, 0.0, 1.0));
-        summary.exposedCoarseClasticFraction = static_cast<float>(std::clamp(mask.coarse * inverseMaskMass, 0.0, 1.0));
-        summary.exposedFineClasticFraction = static_cast<float>(std::clamp(mask.fine * inverseMaskMass, 0.0, 1.0));
-        summary.exposedCarbonateFraction = static_cast<float>(std::clamp(mask.carbonate * inverseMaskMass, 0.0, 1.0));
-        summary.exposedEvaporiteFraction = static_cast<float>(std::clamp(mask.evaporite * inverseMaskMass, 0.0, 1.0));
-    }
-    if (mask.accumulatedThickness > 0.0) {
-        const double inverseMaskThickness = 1.0 / mask.accumulatedThickness;
-        summary.exposedPorosityFraction =
-            static_cast<float>(std::clamp(mask.weightedPorosity * inverseMaskThickness, 0.0, 1.0));
-        summary.exposedCementationFraction =
-            static_cast<float>(std::clamp(mask.weightedCementation * inverseMaskThickness, 0.0, 1.0));
-        summary.exposedBrittleDamageFraction =
-            static_cast<float>(std::clamp(mask.weightedDamage * inverseMaskThickness, 0.0, 1.0));
+    if constexpr (EvaluateExposedSurface) {
+        writeNormalizedExposedSurfaceToSummary(
+            summary, mask.finalizeSample(static_cast<float>(unitThicknessMeters[activeCount - 1U]), 1.0F));
     }
     return summary;
 }

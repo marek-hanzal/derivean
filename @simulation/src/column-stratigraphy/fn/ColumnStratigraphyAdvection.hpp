@@ -9,6 +9,12 @@
 
 namespace derivean::simulation::columnStratigraphy {
 
+namespace detail {
+template <bool IsConst> struct StratigraphicLayerAdvectionPointers;
+using StratigraphicLayerAdvectionReadPointers = StratigraphicLayerAdvectionPointers<true>;
+using StratigraphicLayerAdvectionWritePointers = StratigraphicLayerAdvectionPointers<false>;
+} // namespace detail
+
 // Single conservative upwind neighbor contribution into a receiver column across one Voronoi edge.
 struct IncomingAdvectedStackContribution {
     std::uint32_t donorColumnIndex = 0U;
@@ -55,6 +61,13 @@ void copyUnmutatedColumnStratigraphyFromSnapshot(const ColumnStratigraphyState& 
                                                  ColumnStratigraphyState& destination,
                                                  std::size_t columnIndex) noexcept;
 
+// Chunk-hoisted pointer variant avoiding per-column layer vector indirection during advection commits.
+void copyUnmutatedColumnStratigraphyWithPointers(
+    const ColumnStratigraphyState& snapshot, const detail::StratigraphicLayerAdvectionReadPointers* snapshotLayers,
+    std::uint32_t snapshotLayerCount, ColumnStratigraphyState& destination,
+    const detail::StratigraphicLayerAdvectionWritePointers* destinationLayers, std::uint32_t destinationLayerCount,
+    std::size_t columnIndex) noexcept;
+
 // Prepares reusable snapshot storage capacity for active layers without shrinking existing layer buffers.
 void prepareActiveStratigraphySnapshotCapacity(const ColumnStratigraphyState& source,
                                                ColumnStratigraphyState& destination);
@@ -71,6 +84,14 @@ void copyActiveStratigraphySnapshot(const ColumnStratigraphyState& source, Colum
 [[nodiscard]] ColumnAdvectionStratigraphyOutput applyConservativeStratigraphyAdvectionForColumn(
     ColumnStratigraphyState& destination, const ColumnStratigraphyState& snapshot, std::size_t columnIndex,
     const SelfRetentionAdvectionFractions& selfRetention,
+    std::span<const IncomingAdvectedStackContribution> incomingContributions) noexcept;
+
+// Chunk-hoisted pointer variant eliminating per-column layer pointer table reconstruction inside advection loops.
+[[nodiscard]] ColumnAdvectionStratigraphyOutput applyConservativeStratigraphyAdvectionForColumnWithPointers(
+    ColumnStratigraphyState& destination, const detail::StratigraphicLayerAdvectionWritePointers* destinationLayers,
+    std::uint32_t destinationLayerCount, const ColumnStratigraphyState& snapshot,
+    const detail::StratigraphicLayerAdvectionReadPointers* snapshotLayers, std::uint32_t snapshotLayerCount,
+    std::size_t columnIndex, const SelfRetentionAdvectionFractions& selfRetention,
     std::span<const IncomingAdvectedStackContribution> incomingContributions) noexcept;
 
 // Imprints committed tectonic brittle damage and lithospheric fabric orientation across a column's horizons,

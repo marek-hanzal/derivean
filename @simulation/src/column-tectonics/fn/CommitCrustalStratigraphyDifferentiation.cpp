@@ -91,24 +91,29 @@ void applyCellDifferentiationStratigraphyMutations(planetColumns::PlanetColumns&
                                                    CellDifferentiationCommitResult& commitResult) noexcept {
     const float timeGigayears = commitInputs.emplacementTimeGigayears;
     constexpr double intraplateIntrusiveBasementFraction = 0.85;
+    bool stratigraphyMutated = false;
     if (commitInputs.ridgeEmplacedMassKilograms > 0.0) {
         columnStratigraphy::emplaceBasalCrustIntoColumnStratigraphy(
             columns.stratigraphy, selfCell, commitInputs.ridgeEmplacedMassKilograms * inverseArea, 0.0, timeGigayears,
             0U);
+        stratigraphyMutated = true;
     }
     if (commitInputs.decompressionMeltMassKilograms > 0.0) {
         emplaceMaficMagmaIntoStratigraphy(columns, selfCell, commitInputs.decompressionMeltMassKilograms * inverseArea,
                                           timeGigayears, intraplateIntrusiveBasementFraction);
+        stratigraphyMutated = true;
     }
     if (commitInputs.archeanCratonMeltedBasaltMassKilograms > 0.0) {
         columnStratigraphy::convertBasalMaficToFelsicInColumnStratigraphy(
             columns.stratigraphy, selfCell, commitInputs.archeanCratonMeltedBasaltMassKilograms * inverseArea,
             commitInputs.archeanCratonMassKilograms * inverseArea, timeGigayears);
+        stratigraphyMutated = true;
     }
     if (commitInputs.delaminatedBasaltMassKilograms > 0.0) {
         const auto delaminatedVolatiles = columnStratigraphy::removeBasalDelaminatedMaficFromColumnStratigraphy(
             columns.stratigraphy, selfCell, commitInputs.delaminatedBasaltMassKilograms * inverseArea);
         accumulateBasalRemovalVolatiles(delaminatedVolatiles, cellArea, commitResult);
+        stratigraphyMutated = true;
     }
     if (commitInputs.localRecycledBasaltMassKilograms > 0.0 || commitInputs.localRecycledFelsicMassKilograms > 0.0 ||
         commitInputs.localSubductedIronFraction > 0.0) {
@@ -129,17 +134,20 @@ void applyCellDifferentiationStratigraphyMutations(planetColumns::PlanetColumns&
             columns.stratigraphy, selfCell, maficRemovedFraction, felsicRemovedFraction,
             commitInputs.localSubductionVolatileRecycleFraction, commitInputs.localSubductedIronFraction);
         accumulateBasalRemovalVolatiles(subductedVolatiles, cellArea, commitResult);
+        stratigraphyMutated = true;
     }
     if (commitInputs.delaminatedSurfaceIronMassKilograms > 0.0) {
         const auto delaminatedIron = columnStratigraphy::removeBasalSurfaceIronFromColumnStratigraphy(
             columns.stratigraphy, selfCell, commitInputs.delaminatedSurfaceIronMassKilograms * inverseArea);
         accumulateBasalRemovalVolatiles(delaminatedIron, cellArea, commitResult);
+        stratigraphyMutated = true;
     }
     commitResult.segregatedCoreIronEnergyJoules = commitInputs.segregatedCoreIronEnergyJoules;
     if (commitInputs.localAnatecticFelsicMassKilograms > 0.0) {
         columnStratigraphy::emplaceBasalCrustIntoColumnStratigraphy(
             columns.stratigraphy, selfCell, 0.0, commitInputs.localAnatecticFelsicMassKilograms * inverseArea,
             timeGigayears, 0U);
+        stratigraphyMutated = true;
     }
     if (commitInputs.incomingArcFelsicMassKilograms > 0.0) {
         const double addedArcPerArea = commitInputs.incomingArcFelsicMassKilograms * inverseArea;
@@ -152,6 +160,7 @@ void applyCellDifferentiationStratigraphyMutations(planetColumns::PlanetColumns&
         if (extrusiveArcPerArea > 0.0) {
             depositExtrusiveCrystallineOntoColumn(columns, selfCell, 0.0, extrusiveArcPerArea, timeGigayears);
         }
+        stratigraphyMutated = true;
     }
 
     const double accountedBasaltDelta =
@@ -167,20 +176,24 @@ void applyCellDifferentiationStratigraphyMutations(planetColumns::PlanetColumns&
         columnStratigraphy::convertBasalMaficToFelsicInColumnStratigraphy(
             columns.stratigraphy, selfCell, (-residualBasaltDelta) * inverseArea, residualFelsicDelta * inverseArea,
             timeGigayears);
+        stratigraphyMutated = true;
     } else {
         if (residualBasaltDelta > 1.0e-6 || residualFelsicDelta > 1.0e-6) {
             columnStratigraphy::emplaceBasalCrustIntoColumnStratigraphy(
                 columns.stratigraphy, selfCell, std::max(0.0, residualBasaltDelta) * inverseArea,
                 std::max(0.0, residualFelsicDelta) * inverseArea, timeGigayears, 0U);
+            stratigraphyMutated = true;
         }
         if (residualBasaltDelta < -1.0e-6) {
             const auto removedVolatiles = columnStratigraphy::removeBasalDelaminatedMaficFromColumnStratigraphy(
                 columns.stratigraphy, selfCell, (-residualBasaltDelta) * inverseArea);
             accumulateBasalRemovalVolatiles(removedVolatiles, cellArea, commitResult);
+            stratigraphyMutated = true;
         }
         if (residualFelsicDelta < -1.0e-6) {
             columnStratigraphy::withdrawBasalFelsicFromColumnStratigraphy(columns.stratigraphy, selfCell,
                                                                           (-residualFelsicDelta) * inverseArea);
+            stratigraphyMutated = true;
         }
     }
     if (commitResult.recycledCarbonateCarbonDioxideKilograms > 0.0) {
@@ -192,7 +205,9 @@ void applyCellDifferentiationStratigraphyMutations(planetColumns::PlanetColumns&
         planetColumns::returnLiberatedPoreFluidToColumn(columns, selfCell, commitResult.recycledPoreFluidMassKilograms);
         commitResult.recycledPoreFluidMassKilograms = 0.0;
     }
-    planetColumns::refreshColumnDerivedAggregatesFromStratigraphy(columns, selfCell);
+    if (stratigraphyMutated) {
+        planetColumns::refreshColumnDerivedAggregatesFromStratigraphy(columns, selfCell);
+    }
 }
 
 void attenuateCellDifferentiationSurfaceOverlays(planetColumns::PlanetColumns& columns, std::uint32_t selfCell,

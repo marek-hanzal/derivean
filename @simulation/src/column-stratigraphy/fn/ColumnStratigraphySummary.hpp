@@ -3,9 +3,15 @@
 #include "column-stratigraphy/schema/ColumnStratigraphyDerivedSummary.hpp"
 #include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
 
+#include <bit>
 #include <cstddef>
+#include <cstdint>
 
 namespace derivean::simulation::columnStratigraphy {
+
+namespace detail {
+struct StratigraphicLayerReadPointers;
+} // namespace detail
 
 // Non-owning raw SoA output buffer spans for chunk-hoisted synchronization of derived 2D column aggregates directly
 // from authoritative ColumnStratigraphyState without cross-module coupling or per-column indirection overhead.
@@ -44,16 +50,52 @@ struct ColumnStratigraphyDerivedOutputBuffers {
 void writeExposedSurfaceSummaryForColumn(ColumnStratigraphyState& state, std::size_t columnIndex,
                                          const ColumnStratigraphyDerivedSummary& summary) noexcept;
 
-// Evaluates and writes derived 2D column aggregates and exposed-surface masks for a single column directly without
-// staging a multi-column cache tile (bitwise identical to the chunk-hoisted batch pass).
+// Writes the cached per-column evaporite and dissolved pore solute areal totals into state.evaporiteAndSoluteTotals.
+void writeEvaporiteAndSoluteTotalsForColumn(ColumnStratigraphyState& state, std::size_t columnIndex,
+                                            const ColumnStratigraphyDerivedSummary& summary) noexcept;
+
+// Evaluates and writes derived 2D column aggregates, cached solute/evaporite totals, and exposed-surface masks for a
+// single column directly without staging a multi-column cache tile (bitwise identical to the chunk-hoisted batch pass).
 void evaluateAndWriteColumnStratigraphyDerivedForColumn(ColumnStratigraphyState& state, std::size_t columnIndex,
                                                         const ColumnStratigraphyDerivedOutputBuffers& outputs) noexcept;
 
-// Chunk-hoisted batch pass evaluating and writing derived 2D column aggregates and exposed-surface masks for
-// columnIndex in [beginIndex, endIndex) with identical floating-point results to per-column evaluation (1T == NT).
+// Chunk-hoisted batch pass evaluating and writing derived 2D column aggregates, cached solute/evaporite totals, and
+// exposed-surface masks for columnIndex in [beginIndex, endIndex) with identical floating-point results to per-column
+// evaluation (1T == NT).
 void evaluateAndWriteColumnStratigraphyDerivedRange(ColumnStratigraphyState& state, std::size_t beginIndex,
                                                     std::size_t endIndex,
                                                     const ColumnStratigraphyDerivedOutputBuffers& outputs) noexcept;
+
+// Chunk-hoisted batch pass using caller-supplied layer read pointers for columnIndex in [beginIndex, endIndex).
+void evaluateAndWriteColumnStratigraphyDerivedRangeWithPointers(
+    ColumnStratigraphyState& state, const detail::StratigraphicLayerReadPointers* layerPointers,
+    std::uint32_t allocatedLayerCount, std::size_t beginIndex, std::size_t endIndex,
+    const ColumnStratigraphyDerivedOutputBuffers& outputs) noexcept;
+
+// Refreshes every column with a set bit in mutatedMask over [blockBegin, blockBegin + 64) using chunk-hoisted layer
+// read pointers, avoiding redundant per-run pointer-table builds during sparse block updates.
+inline void evaluateAndWriteColumnStratigraphyDerivedMaskWithPointers(
+    ColumnStratigraphyState& state, const detail::StratigraphicLayerReadPointers* layerPointers,
+    std::uint32_t allocatedLayerCount, std::size_t blockBegin, std::uint64_t mutatedMask,
+    const ColumnStratigraphyDerivedOutputBuffers& outputs) noexcept {
+    while (mutatedMask != 0ULL) {
+        const unsigned int runBeginOffset = static_cast<unsigned int>(std::countr_zero(mutatedMask));
+        const unsigned int runLength = static_cast<unsigned int>(std::countr_one(mutatedMask >> runBeginOffset));
+        evaluateAndWriteColumnStratigraphyDerivedRangeWithPointers(state, layerPointers, allocatedLayerCount,
+                                                                   blockBegin + runBeginOffset,
+                                                                   blockBegin + runBeginOffset + runLength, outputs);
+        const unsigned int runEndOffset = runBeginOffset + runLength;
+        if (runEndOffset >= 64U) {
+            break;
+        }
+        mutatedMask &= (~0ULL) << runEndOffset;
+    }
+}
+
+// Fast top-down refresh of state.exposedSurface for columns in [beginIndex, endIndex), stopping each column once
+// surfaceExposureMaskThicknessMeters (200 m) is covered without evaluating deep thermal conductivities.
+void refreshColumnStratigraphyExposedSurfaceRange(ColumnStratigraphyState& state, std::size_t beginIndex,
+                                                  std::size_t endIndex) noexcept;
 
 // Allocation-free variant for preallocated stratigraphy states (state.layers.size() >= 3) safe inside parallel chunks.
 void populatePreallocatedColumnStratigraphyFromBulkArealDensities(

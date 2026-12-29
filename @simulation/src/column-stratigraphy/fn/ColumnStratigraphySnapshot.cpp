@@ -149,6 +149,23 @@ void copyActiveStratigraphySnapshotRange(const ColumnStratigraphyState& source, 
     const std::size_t elementCount = clampedEnd - beginColumnIndex;
     copySliceRange(source.activeUnitCount, destination.activeUnitCount, beginColumnIndex, elementCount);
     copySliceRange(source.erosionHiatusPending, destination.erosionHiatusPending, beginColumnIndex, elementCount);
+    if (source.evaporiteAndSoluteTotals.evaporiteMassPerAreaKilogramsPerSquareMeter.size() >= clampedEnd &&
+        destination.evaporiteAndSoluteTotals.evaporiteMassPerAreaKilogramsPerSquareMeter.size() >= clampedEnd) {
+        copySliceRange(source.evaporiteAndSoluteTotals.evaporiteMassPerAreaKilogramsPerSquareMeter,
+                       destination.evaporiteAndSoluteTotals.evaporiteMassPerAreaKilogramsPerSquareMeter,
+                       beginColumnIndex, elementCount);
+        copySliceRange(source.evaporiteAndSoluteTotals.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter,
+                       destination.evaporiteAndSoluteTotals.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter,
+                       beginColumnIndex, elementCount);
+        copySliceRange(
+            source.evaporiteAndSoluteTotals.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter,
+            destination.evaporiteAndSoluteTotals.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter,
+            beginColumnIndex, elementCount);
+        copySliceRange(
+            source.evaporiteAndSoluteTotals.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter,
+            destination.evaporiteAndSoluteTotals.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter,
+            beginColumnIndex, elementCount);
+    }
 
     std::uint8_t chunkMaximumActive = 0U;
     const std::uint8_t* activePointer = source.activeUnitCount.data() + beginColumnIndex;

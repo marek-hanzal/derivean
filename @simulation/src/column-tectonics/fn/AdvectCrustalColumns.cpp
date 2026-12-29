@@ -1,5 +1,6 @@
 #include "column-tectonics/fn/AdvectCrustalColumns.hpp"
 
+#include "column-stratigraphy/fn/ColumnStratigraphySummary.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/CrustalAdvectionStages.hpp"
 #include "column-tectonics/fn/EvaluateMetallicDiapirSegregation.hpp"
@@ -92,38 +93,66 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(
                                          edgeConvergenceMetersPerSecond, edgeYieldFraction, substepDuration,
                                          edgeChunkSize, workspace, workQueue);
 
-    std::uint8_t candidateLithologyMask = 0xFFU;
-    for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
-        const detail::CrustalAdvectionSubstepFlags substepFlags = detail::computeCrustalAdvectionFluxesSubstep(
-            columns, *compactGeometry, edgeRiftOpeningFactor, substepDuration, gravity, felsicBuoyancyDensity,
-            felsicPotentialFactor, cellChunkSize, edgeChunkSize, workspace, workQueue, elapsedSeconds);
+    struct ScopedDeferExposedSurfaceRefresh {
+        columnStratigraphy::ColumnStratigraphyState& stratigraphy;
+        bool previousValue = false;
 
-        const std::uint8_t globalActiveLithologyMask = detail::computeCrustalAdvectionLimitersSubstep(
-            columns, substepFlags, cellChunkSize, workspace, workQueue, candidateLithologyMask);
+        explicit ScopedDeferExposedSurfaceRefresh(columnStratigraphy::ColumnStratigraphyState& target) noexcept
+            : stratigraphy(target), previousValue(target.deferExposedSurfaceRefresh) {
+            stratigraphy.deferExposedSurfaceRefresh = true;
+        }
 
-        detail::commitCrustalAdvectionSubstep(columns, substepFlags, globalActiveLithologyMask, substepDuration,
-                                              cellChunkSize, workspace, summary, workQueue, surfaceResurfacingOut,
-                                              elapsedSeconds);
+        ~ScopedDeferExposedSurfaceRefresh() noexcept {
+            stratigraphy.deferExposedSurfaceRefresh = previousValue;
+        }
+    };
 
-        // Sparse differentiation pass (extensional MORB ridge basalt, adiabatic decompression melt, Katz 2003 hydrous
-        // subduction arc melting driven by edge subduction flux, gravity-scaled eclogitic root delamination, and
-        // physical basalt-melting Archean TTG proto-cratons).
-        differentiateCrustalColumnsSubstep(
-            columns, ridgeRateFactor, subductionRateFactor, workspace.differentiationWorkspace, summary, workQueue,
-            compactGeometry.get(), archeanCratonRateFactor, decompressionMeltRateFactor, surfaceResurfacingOut,
-            workspace.cellEdgeSubductedBasaltMassKilograms, workspace.cellExtensionalDivergenceGate,
-            workspace.cellLateralDivergenceFraction, elapsedSeconds);
+    {
+        const ScopedDeferExposedSurfaceRefresh deferExposedGuard(columns.stratigraphy);
+        std::uint8_t candidateLithologyMask = 0xFFU;
+        for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
+            const detail::CrustalAdvectionSubstepFlags substepFlags = detail::computeCrustalAdvectionFluxesSubstep(
+                columns, *compactGeometry, edgeRiftOpeningFactor, substepDuration, gravity, felsicBuoyancyDensity,
+                felsicPotentialFactor, cellChunkSize, edgeChunkSize, workspace, workQueue, elapsedSeconds);
 
-        // Secular Rayleigh-Taylor / Stokes diapiric foundering of any excess dense metallic iron above crustal yield
-        // support (Monteux et al. 2009; Golabek et al. 2009; Rubie et al. 2003), exact semigroup invariant across
-        // substep duration.
-        const MetallicDiapirSegregationSummary diapirSummary =
-            evolveColumnMetallicDiapirSegregation(columns, substepDuration, workQueue);
-        summary.segregatedCoreIronMassKilograms += diapirSummary.segregatedCoreIronMassKilograms;
+            const std::uint8_t globalActiveLithologyMask = detail::computeCrustalAdvectionLimitersSubstep(
+                columns, substepFlags, cellChunkSize, workspace, workQueue, candidateLithologyMask);
 
-        // Subsequent substeps only re-scan lithology fields present on earlier substeps plus volcanic edifices
-        // (differentiation can emplace fresh mafic/felsic volcanic edifices, never soil/veg/evaporite/glacial).
-        candidateLithologyMask = static_cast<std::uint8_t>(globalActiveLithologyMask | lithologyEdificeBit);
+            detail::commitCrustalAdvectionSubstep(columns, substepFlags, globalActiveLithologyMask, substepDuration,
+                                                  cellChunkSize, workspace, summary, workQueue, surfaceResurfacingOut,
+                                                  elapsedSeconds);
+
+            // Sparse differentiation pass (extensional MORB ridge basalt, adiabatic decompression melt, Katz 2003
+            // hydrous subduction arc melting driven by edge subduction flux, gravity-scaled eclogitic root
+            // delamination, and physical basalt-melting Archean TTG proto-cratons).
+            differentiateCrustalColumnsSubstep(
+                columns, ridgeRateFactor, subductionRateFactor, workspace.differentiationWorkspace, summary, workQueue,
+                compactGeometry.get(), archeanCratonRateFactor, decompressionMeltRateFactor, surfaceResurfacingOut,
+                workspace.cellEdgeSubductedBasaltMassKilograms, workspace.cellExtensionalDivergenceGate,
+                workspace.cellLateralDivergenceFraction, elapsedSeconds);
+
+            // Secular Rayleigh-Taylor / Stokes diapiric foundering of any excess dense metallic iron above crustal
+            // yield support (Monteux et al. 2009; Golabek et al. 2009; Rubie et al. 2003), exact semigroup invariant
+            // across substep duration.
+            const MetallicDiapirSegregationSummary diapirSummary =
+                evolveColumnMetallicDiapirSegregation(columns, substepDuration, workQueue);
+            summary.segregatedCoreIronMassKilograms += diapirSummary.segregatedCoreIronMassKilograms;
+
+            // Subsequent substeps only re-scan lithology fields present on earlier substeps plus volcanic edifices
+            // (differentiation can emplace fresh mafic/felsic volcanic edifices, never soil/veg/evaporite/glacial).
+            candidateLithologyMask = static_cast<std::uint8_t>(globalActiveLithologyMask | lithologyEdificeBit);
+        }
+    }
+
+    // Recompute exposed-surface horizon masks once after all advection/differentiation substeps complete, reflecting
+    // the final committed strata and imprinted brittle damage with zero intermediate substep overhead.
+    if (!columns.stratigraphy.deferExposedSurfaceRefresh) {
+        planetColumns::dispatchDeterministicChunks(
+            cellCount, cellChunkSize, workQueue,
+            [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                columnStratigraphy::refreshColumnStratigraphyExposedSurfaceRange(columns.stratigraphy, beginIndex,
+                                                                                 endIndex);
+            });
     }
 }
 

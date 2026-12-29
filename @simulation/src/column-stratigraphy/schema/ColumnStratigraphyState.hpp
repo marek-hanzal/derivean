@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-stratigraphy/schema/ColumnStratigraphyEvaporiteAndSoluteTotals.hpp"
 #include "column-stratigraphy/schema/ExposedSurfaceHorizonSummary.hpp"
 #include "column-stratigraphy/schema/StratigraphicHorizonLayer.hpp"
 
@@ -19,6 +20,10 @@ struct ColumnStratigraphyState {
     std::vector<std::uint8_t> erosionHiatusPending;
     std::vector<StratigraphicHorizonLayer> layers;
     ExposedSurfaceHorizonSummary exposedSurface{};
+    ColumnStratigraphyEvaporiteAndSoluteTotals evaporiteAndSoluteTotals{};
+    // Transient flag set only inside multi-substep advection/differentiation loops to defer exposed-surface mask
+    // recomputation until one final pass after the loop completes; always false at committed boundaries.
+    bool deferExposedSurfaceRefresh = false;
 };
 
 } // namespace derivean::simulation::columnStratigraphy

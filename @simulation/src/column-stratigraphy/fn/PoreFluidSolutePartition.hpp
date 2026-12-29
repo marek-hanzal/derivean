@@ -3,6 +3,7 @@
 #include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
 #include "column-stratigraphy/fn/HorizonConstituentBreakdown.hpp"
 #include "column-stratigraphy/schema/PoreFluidSolutePartitionResult.hpp"
+#include "column-stratigraphy/schema/StratigraphicHorizonLayer.hpp"
 #include "column-stratigraphy/schema/StratigraphicHorizonUnit.hpp"
 
 #include <algorithm>
@@ -208,6 +209,38 @@ inline void enforceRetainedPoreSolutePhysicalCaps(PoreFluidSolutePartitionResult
     StratigraphicHorizonUnit& unit) noexcept {
     return partitionUnitPoreFluidAndSolutesByRetainedFluid(
         unit, std::max(0.0, unit.poreFluidMassPerAreaKilogramsPerSquareMeter));
+}
+
+[[nodiscard]] inline PoreFluidSolutePartitionResult partitionLayerPoreFluidAndSolutesByRemovalFraction(
+    StratigraphicHorizonLayer& layer, std::size_t columnIndex, double removalFraction) noexcept {
+    const double initialFluid = std::max(0.0, layer.poreFluidMassPerAreaKilogramsPerSquareMeter[columnIndex]);
+    const double clampedRemoval = std::clamp(removalFraction, 0.0, 1.0);
+    const double desiredRetainedFluid =
+        clampedRemoval <= 0.5 ? std::max(0.0, initialFluid - initialFluid * clampedRemoval)
+                              : std::min(initialFluid, initialFluid * std::max(0.0, 1.0 - clampedRemoval));
+    const PoreFluidSolutePartitionResult partition = partitionPoreFluidAndSolutesByRetainedFluid(
+        initialFluid, layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex],
+        layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex],
+        layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex], desiredRetainedFluid);
+    const double retainedFluid = partition.retainedPoreFluidMassPerAreaKilogramsPerSquareMeter;
+    const double retainedCarbonate = partition.retainedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
+    const double retainedSilica = partition.retainedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
+    const double retainedHalite = partition.retainedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
+    layer.poreFluidMassPerAreaKilogramsPerSquareMeter[columnIndex] = retainedFluid;
+    layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] = retainedCarbonate;
+    layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] = retainedSilica;
+    layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] = retainedHalite;
+    const double totalSolution = retainedFluid + retainedCarbonate + retainedSilica + retainedHalite;
+    if (retainedFluid > 0.0 && totalSolution > 0.0) {
+        layer.dissolvedCarbonateSoluteFraction[columnIndex] = static_cast<float>(retainedCarbonate / totalSolution);
+        layer.dissolvedSilicaAndIronSoluteFraction[columnIndex] = static_cast<float>(retainedSilica / totalSolution);
+        layer.dissolvedHaliteSaltsSoluteFraction[columnIndex] = static_cast<float>(retainedHalite / totalSolution);
+    } else {
+        layer.dissolvedCarbonateSoluteFraction[columnIndex] = 0.0F;
+        layer.dissolvedSilicaAndIronSoluteFraction[columnIndex] = 0.0F;
+        layer.dissolvedHaliteSaltsSoluteFraction[columnIndex] = 0.0F;
+    }
+    return partition;
 }
 
 } // namespace derivean::simulation::columnStratigraphy

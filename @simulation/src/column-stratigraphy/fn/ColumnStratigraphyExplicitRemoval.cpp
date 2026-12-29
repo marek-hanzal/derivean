@@ -37,6 +37,19 @@ ExplicitConstituentRemovalResult removeExplicitConstituentsTopDownFromColumnStra
                 break;
             }
             const std::uint32_t unitIndex = reverseSlot - 1U;
+            const auto& layer = state.layers[unitIndex];
+            const bool layerHasRequestedConstituent =
+                (remainingMafic > 0.0 && layer.maficSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0) ||
+                (remainingFelsic > 0.0 && layer.felsicSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0) ||
+                (remainingCoarse > 0.0 && layer.coarseClasticMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0) ||
+                (remainingFine > 0.0 && layer.fineClasticMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0) ||
+                (remainingCarbonate > 0.0 &&
+                 layer.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0) ||
+                (remainingEvaporite > 0.0 && layer.evaporiteMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0) ||
+                (remainingIron > 0.0 && layer.surfaceIronMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0);
+            if (!layerHasRequestedConstituent) {
+                continue;
+            }
             StratigraphicHorizonUnit unit = readStratigraphicHorizonUnit(state, columnIndex, unitIndex);
             const double beforeSolidMass = computeHorizonTotalSolidMassPerAreaKilogramsPerSquareMeter(unit);
             const double takeCoarse = std::min(unit.coarseClasticMassPerAreaKilogramsPerSquareMeter, remainingCoarse);
@@ -62,6 +75,10 @@ ExplicitConstituentRemovalResult removeExplicitConstituentsTopDownFromColumnStra
                 std::min(unit.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter, remainingCarbonate);
             const double takeEvaporite = std::min(unit.evaporiteMassPerAreaKilogramsPerSquareMeter, remainingEvaporite);
             const double takeIron = std::min(unit.surfaceIronMassPerAreaKilogramsPerSquareMeter, remainingIron);
+            if (!(takeMafic > 0.0) && !(takeFelsic > 0.0) && !(takeCoarse > 0.0) && !(takeFine > 0.0) &&
+                !(takeCarbonate > 0.0) && !(takeEvaporite > 0.0) && !(takeIron > 0.0)) {
+                continue;
+            }
 
             unit.maficSilicateMassPerAreaKilogramsPerSquareMeter -= takeMafic;
             unit.felsicSilicateMassPerAreaKilogramsPerSquareMeter -= takeFelsic;

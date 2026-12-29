@@ -1,6 +1,7 @@
 #pragma once
 
 #include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyAdvectionPointers.hpp"
 #include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
 #include "column-stratigraphy/schema/StratigraphicHorizonUnit.hpp"
 
@@ -53,6 +54,14 @@ inline void resizeExposedSurfaceHorizonSummary(ExposedSurfaceHorizonSummary& sum
     summary.exposedBrittleDamageFraction.assign(columnCount, 0.0F);
 }
 
+inline void resizeColumnStratigraphyEvaporiteAndSoluteTotals(ColumnStratigraphyEvaporiteAndSoluteTotals& totals,
+                                                             std::size_t columnCount) {
+    totals.evaporiteMassPerAreaKilogramsPerSquareMeter.assign(columnCount, 0.0);
+    totals.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter.assign(columnCount, 0.0);
+    totals.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter.assign(columnCount, 0.0);
+    totals.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter.assign(columnCount, 0.0);
+}
+
 inline void ensureStratigraphySlotCapacity(ColumnStratigraphyState& state, std::uint32_t requiredSlotCount) {
     const std::uint32_t clampedSlots = std::min(requiredSlotCount, maximumStratigraphicUnitsPerColumn);
     while (state.layers.size() < clampedSlots) {
@@ -69,6 +78,8 @@ inline void initializeColumnStratigraphyState(ColumnStratigraphyState& state, st
     state.erosionHiatusPending.assign(columnCount, 0U);
     state.layers.clear();
     resizeExposedSurfaceHorizonSummary(state.exposedSurface, columnCount);
+    resizeColumnStratigraphyEvaporiteAndSoluteTotals(state.evaporiteAndSoluteTotals, columnCount);
+    state.deferExposedSurfaceRefresh = false;
     ensureStratigraphySlotCapacity(state, std::max(1U, initialSlotCount));
 }
 
@@ -135,40 +146,8 @@ inline void reserveAdditionalStratigraphySlots(ColumnStratigraphyState& state,
 
 inline void writeStratigraphicHorizonUnit(ColumnStratigraphyState& state, std::size_t columnIndex,
                                           std::uint32_t unitIndex, const StratigraphicHorizonUnit& unit) noexcept {
-    auto& layer = state.layers[unitIndex];
-    layer.maficSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex] =
-        unit.maficSilicateMassPerAreaKilogramsPerSquareMeter;
-    layer.felsicSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex] =
-        unit.felsicSilicateMassPerAreaKilogramsPerSquareMeter;
-    layer.coarseClasticMassPerAreaKilogramsPerSquareMeter[columnIndex] =
-        unit.coarseClasticMassPerAreaKilogramsPerSquareMeter;
-    layer.fineClasticMassPerAreaKilogramsPerSquareMeter[columnIndex] =
-        unit.fineClasticMassPerAreaKilogramsPerSquareMeter;
-    layer.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter[columnIndex] =
-        unit.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter;
-    layer.evaporiteMassPerAreaKilogramsPerSquareMeter[columnIndex] = unit.evaporiteMassPerAreaKilogramsPerSquareMeter;
-    layer.surfaceIronMassPerAreaKilogramsPerSquareMeter[columnIndex] =
-        unit.surfaceIronMassPerAreaKilogramsPerSquareMeter;
-    layer.poreFluidMassPerAreaKilogramsPerSquareMeter[columnIndex] = unit.poreFluidMassPerAreaKilogramsPerSquareMeter;
-    layer.dissolvedCarbonateSoluteFraction[columnIndex] = unit.dissolvedCarbonateSoluteFraction;
-    layer.dissolvedSilicaAndIronSoluteFraction[columnIndex] = unit.dissolvedSilicaAndIronSoluteFraction;
-    layer.dissolvedHaliteSaltsSoluteFraction[columnIndex] = unit.dissolvedHaliteSaltsSoluteFraction;
-    layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] =
-        unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
-    layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] =
-        unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
-    layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] =
-        unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
-    layer.porosityFraction[columnIndex] = unit.porosityFraction;
-    layer.cementationFraction[columnIndex] = unit.cementationFraction;
-    layer.brittleDamageFraction[columnIndex] = unit.brittleDamageFraction;
-    layer.fabricCoherenceFraction[columnIndex] = unit.fabricCoherenceFraction;
-    layer.fabricStrikeRadians[columnIndex] = unit.fabricStrikeRadians;
-    layer.depositionLocalizationFraction[columnIndex] = unit.depositionLocalizationFraction;
-    layer.transportSourceAzimuthRadians[columnIndex] = unit.transportSourceAzimuthRadians;
-    layer.basalUnconformitySharpness[columnIndex] = unit.basalUnconformitySharpness;
-    layer.depositionTimeGigayears[columnIndex] = unit.depositionTimeGigayears;
-    layer.causalHistoryEventIdentifier[columnIndex] = unit.causalHistoryEventIdentifier;
+    detail::writeStratigraphicHorizonUnitViaPointers(
+        detail::buildSingleAdvectionLayerPointers<false>(state.layers[unitIndex]), columnIndex, unit);
 }
 
 inline void clearStratigraphicHorizonSlot(ColumnStratigraphyState& state, std::size_t columnIndex,

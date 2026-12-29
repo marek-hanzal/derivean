@@ -109,6 +109,7 @@ void populatePreallocatedColumnStratigraphyFromBulkArealDensities(
     state.activeUnitCount[columnIndex] = static_cast<std::uint8_t>(writeSlot);
     state.erosionHiatusPending[columnIndex] = 0U;
     const auto summary = evaluateColumnStratigraphyDerivedSummary(state, columnIndex, 300.0);
+    writeEvaporiteAndSoluteTotalsForColumn(state, columnIndex, summary);
     writeExposedSurfaceSummaryForColumn(state, columnIndex, summary);
 }
 

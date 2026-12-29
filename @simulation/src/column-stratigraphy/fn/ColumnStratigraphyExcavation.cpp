@@ -17,13 +17,20 @@ void compactEmptyStratigraphicHorizons(ColumnStratigraphyState& state, std::size
     const std::uint8_t activeCount = state.activeUnitCount[columnIndex];
     std::uint32_t writeIndex = 0U;
     for (std::uint32_t readIndex = 0U; readIndex < activeCount; ++readIndex) {
-        const StratigraphicHorizonUnit unit = readStratigraphicHorizonUnit(state, columnIndex, readIndex);
-        const double totalMass = computeHorizonTotalSolidMassPerAreaKilogramsPerSquareMeter(unit) +
-                                 std::max(0.0, unit.poreFluidMassPerAreaKilogramsPerSquareMeter) +
-                                 computeHorizonDissolvedSoluteMassPerAreaKilogramsPerSquareMeter(unit);
-        if (totalMass > 0.0) {
+        const auto& layer = state.layers[readIndex];
+        const bool hasMass = layer.maficSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0 ||
+                             layer.felsicSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0 ||
+                             layer.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0 ||
+                             layer.evaporiteMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0 ||
+                             layer.surfaceIronMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0 ||
+                             layer.poreFluidMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0 ||
+                             layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0 ||
+                             layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0 ||
+                             layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0;
+        if (hasMass) {
             if (writeIndex != readIndex) {
-                writeStratigraphicHorizonUnit(state, columnIndex, writeIndex, unit);
+                writeStratigraphicHorizonUnit(state, columnIndex, writeIndex,
+                                              readStratigraphicHorizonUnit(state, columnIndex, readIndex));
             }
             ++writeIndex;
         }

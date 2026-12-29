@@ -179,4 +179,24 @@ inline void evaluateHorizonThicknessAndResistanceFromConstituents(
         sedimentaryAttenuation, bulkThicknessOut, thermalResistanceOut);
 }
 
+[[nodiscard]] inline double evaluateHorizonBulkThicknessFromConstituents(double mafic, double felsic, double coarse,
+                                                                         double fine, double carbonateCarbonDioxide,
+                                                                         double carbonateRock, double evaporite,
+                                                                         double iron, double poreFluid,
+                                                                         double porosity) noexcept {
+    const bool pureCrystalline = !(porosity > 0.0) && !(coarse > 0.0) && !(fine > 0.0) &&
+                                 !(carbonateCarbonDioxide > 0.0) && !(evaporite > 0.0) && !(poreFluid > 0.0);
+    if (pureCrystalline) {
+        return mafic * inverseMaficDensity + felsic * inverseFelsicDensity + iron * inverseIronDensity;
+    }
+    const double solidVolume = mafic * inverseMaficDensity + felsic * inverseFelsicDensity +
+                               carbonateRock * inverseCarbonateDensity + evaporite * inverseEvaporiteDensity +
+                               iron * inverseIronDensity;
+    const double baseBulkThickness = solidVolume > 0.0 ? (solidVolume / std::max(1.0 - porosity, 0.05)) : 0.0;
+    const double poreCapacity =
+        std::max(0.0, baseBulkThickness - solidVolume) * poreFluidReferenceDensityKilogramsPerCubicMeter;
+    const double excessFluidVolume = std::max(0.0, poreFluid - poreCapacity) * inversePoreFluidDensity;
+    return baseBulkThickness + excessFluidVolume;
+}
+
 } // namespace derivean::simulation::columnStratigraphy::detail

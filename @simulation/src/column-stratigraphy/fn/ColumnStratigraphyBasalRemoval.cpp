@@ -11,12 +11,8 @@
 namespace derivean::simulation::columnStratigraphy {
 namespace {
 
-void removeProportionalPoreFluidAndSolutes(StratigraphicHorizonUnit& unit, double removalFraction,
+void accumulateReleasedPoreFluidAndSolutes(const PoreFluidSolutePartitionResult& fluidPartition,
                                            BasalRemovalVolatileOutput& output) noexcept {
-    if (!(removalFraction > 0.0) || !(unit.poreFluidMassPerAreaKilogramsPerSquareMeter > 0.0)) {
-        return;
-    }
-    const auto fluidPartition = partitionUnitPoreFluidAndSolutesByRemovalFraction(unit, removalFraction);
     output.removedPoreFluidMassPerAreaKilogramsPerSquareMeter +=
         fluidPartition.releasedPoreFluidMassPerAreaKilogramsPerSquareMeter;
     output.removedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter +=
@@ -25,6 +21,15 @@ void removeProportionalPoreFluidAndSolutes(StratigraphicHorizonUnit& unit, doubl
         fluidPartition.releasedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
     output.removedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter +=
         fluidPartition.releasedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
+}
+
+void removeProportionalPoreFluidAndSolutes(StratigraphicHorizonUnit& unit, double removalFraction,
+                                           BasalRemovalVolatileOutput& output) noexcept {
+    if (!(removalFraction > 0.0) || !(unit.poreFluidMassPerAreaKilogramsPerSquareMeter > 0.0)) {
+        return;
+    }
+    accumulateReleasedPoreFluidAndSolutes(partitionUnitPoreFluidAndSolutesByRemovalFraction(unit, removalFraction),
+                                          output);
 }
 
 } // namespace
@@ -37,14 +42,17 @@ double computeAvailableCrystallineFelsicMassPerAreaKilogramsPerSquareMeter(const
     double total = 0.0;
     const std::uint8_t activeCount = state.activeUnitCount[columnIndex];
     for (std::uint32_t unitIndex = 0U; unitIndex < activeCount; ++unitIndex) {
-        const StratigraphicHorizonUnit unit = readStratigraphicHorizonUnit(state, columnIndex, unitIndex);
-        const double silicate = unit.maficSilicateMassPerAreaKilogramsPerSquareMeter +
-                                unit.felsicSilicateMassPerAreaKilogramsPerSquareMeter;
-        const double clastic =
-            unit.coarseClasticMassPerAreaKilogramsPerSquareMeter + unit.fineClasticMassPerAreaKilogramsPerSquareMeter;
-        if (silicate > clastic && unit.felsicSilicateMassPerAreaKilogramsPerSquareMeter > 0.0) {
+        const auto& layer = state.layers[unitIndex];
+        const double felsic = layer.felsicSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex];
+        if (!(felsic > 0.0)) {
+            continue;
+        }
+        const double silicate = layer.maficSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex] + felsic;
+        const double clastic = layer.coarseClasticMassPerAreaKilogramsPerSquareMeter[columnIndex] +
+                               layer.fineClasticMassPerAreaKilogramsPerSquareMeter[columnIndex];
+        if (silicate > clastic) {
             const double crystallineFraction = std::clamp((silicate - clastic) / silicate, 0.0, 1.0);
-            total += unit.felsicSilicateMassPerAreaKilogramsPerSquareMeter * crystallineFraction;
+            total += felsic * crystallineFraction;
         }
     }
     return total;
@@ -174,37 +182,63 @@ BasalRemovalVolatileOutput recycleSubductedColumnStratigraphyFraction(
     const double volatileRemoval = std::clamp(volatileRemovedFraction, 0.0, 1.0);
     const double volatileRetention = 1.0 - volatileRemoval;
     const double surfaceIronRemoval = std::clamp(surfaceIronRemovedFraction, 0.0, 1.0);
-    const std::uint8_t activeCount = state.activeUnitCount[columnIndex];
-    for (std::uint32_t unitIndex = 0U; unitIndex < activeCount; ++unitIndex) {
-        StratigraphicHorizonUnit unit = readStratigraphicHorizonUnit(state, columnIndex, unitIndex);
-        unit.maficSilicateMassPerAreaKilogramsPerSquareMeter *= maficRetention;
-        unit.felsicSilicateMassPerAreaKilogramsPerSquareMeter *= felsicRetention;
-        unit.coarseClasticMassPerAreaKilogramsPerSquareMeter *= volatileRetention;
-        unit.fineClasticMassPerAreaKilogramsPerSquareMeter *= volatileRetention;
-        if (unit.evaporiteMassPerAreaKilogramsPerSquareMeter > 0.0 && volatileRemoval > 0.0) {
-            const double removedEvaporite = unit.evaporiteMassPerAreaKilogramsPerSquareMeter * volatileRemoval;
-            unit.evaporiteMassPerAreaKilogramsPerSquareMeter =
-                std::max(0.0, unit.evaporiteMassPerAreaKilogramsPerSquareMeter - removedEvaporite);
-            output.removedEvaporiteMassPerAreaKilogramsPerSquareMeter += removedEvaporite;
-        }
-        if (unit.surfaceIronMassPerAreaKilogramsPerSquareMeter > 0.0 && surfaceIronRemoval > 0.0) {
-            const double removedIron = unit.surfaceIronMassPerAreaKilogramsPerSquareMeter * surfaceIronRemoval;
-            unit.surfaceIronMassPerAreaKilogramsPerSquareMeter =
-                std::max(0.0, unit.surfaceIronMassPerAreaKilogramsPerSquareMeter - removedIron);
-            output.removedSurfaceIronMassPerAreaKilogramsPerSquareMeter += removedIron;
-        }
-        if (unit.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter > 0.0 && volatileRemoval > 0.0) {
-            const double removedCarbonate =
-                unit.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter * volatileRemoval;
-            unit.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter =
-                std::max(0.0, unit.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter - removedCarbonate);
-            output.removedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter += removedCarbonate;
-        }
-        removeProportionalPoreFluidAndSolutes(unit, volatileRemoval, output);
-        clampStratigraphicHorizonUnitInPlace(unit);
-        writeStratigraphicHorizonUnit(state, columnIndex, unitIndex, unit);
+    if (maficRetention == 1.0 && felsicRetention == 1.0 && volatileRemoval == 0.0 && surfaceIronRemoval == 0.0) {
+        return output;
     }
-    compactEmptyStratigraphicHorizons(state, columnIndex);
+    const auto removeConstituentFraction = [](double& massField, double fraction, double& removedOut) noexcept {
+        if (massField > 0.0) {
+            const double removedMass = massField * fraction;
+            massField = std::max(0.0, massField - removedMass);
+            removedOut += removedMass;
+        }
+    };
+    const std::uint8_t activeCount = state.activeUnitCount[columnIndex];
+    bool anyPotentiallyEmpty = false;
+    for (std::uint32_t unitIndex = 0U; unitIndex < activeCount; ++unitIndex) {
+        auto& layer = state.layers[unitIndex];
+        const double mafic =
+            std::max(0.0, layer.maficSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex] * maficRetention);
+        const double felsic =
+            std::max(0.0, layer.felsicSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex] * felsicRetention);
+        layer.maficSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex] = mafic;
+        layer.felsicSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex] = felsic;
+
+        double coarse =
+            std::max(0.0, layer.coarseClasticMassPerAreaKilogramsPerSquareMeter[columnIndex] * volatileRetention);
+        double fine =
+            std::max(0.0, layer.fineClasticMassPerAreaKilogramsPerSquareMeter[columnIndex] * volatileRetention);
+        const double totalSilicate = mafic + felsic;
+        const double totalClastic = coarse + fine;
+        if (totalClastic > totalSilicate) {
+            const double scale = totalSilicate > 0.0 ? (totalSilicate / totalClastic) : 0.0;
+            coarse = std::min(totalSilicate, coarse * scale);
+            fine = std::max(0.0, std::min(fine * scale, totalSilicate - coarse));
+        }
+        layer.coarseClasticMassPerAreaKilogramsPerSquareMeter[columnIndex] = coarse;
+        layer.fineClasticMassPerAreaKilogramsPerSquareMeter[columnIndex] = fine;
+
+        if (volatileRemoval > 0.0) {
+            removeConstituentFraction(layer.evaporiteMassPerAreaKilogramsPerSquareMeter[columnIndex], volatileRemoval,
+                                      output.removedEvaporiteMassPerAreaKilogramsPerSquareMeter);
+            removeConstituentFraction(layer.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter[columnIndex],
+                                      volatileRemoval,
+                                      output.removedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter);
+            if (layer.poreFluidMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0) {
+                accumulateReleasedPoreFluidAndSolutes(
+                    partitionLayerPoreFluidAndSolutesByRemovalFraction(layer, columnIndex, volatileRemoval), output);
+            }
+        }
+        if (surfaceIronRemoval > 0.0) {
+            removeConstituentFraction(layer.surfaceIronMassPerAreaKilogramsPerSquareMeter[columnIndex],
+                                      surfaceIronRemoval, output.removedSurfaceIronMassPerAreaKilogramsPerSquareMeter);
+        }
+        if (!(mafic > 0.0) && !(felsic > 0.0)) {
+            anyPotentiallyEmpty = true;
+        }
+    }
+    if (anyPotentiallyEmpty) {
+        compactEmptyStratigraphicHorizons(state, columnIndex);
+    }
     return output;
 }
 
