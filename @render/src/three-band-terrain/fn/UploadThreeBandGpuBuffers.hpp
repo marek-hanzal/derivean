@@ -101,7 +101,7 @@ struct GpuBufferUploadSlice {
         const SDL_GPUTransferBufferLocation sourceLocation{uploadTransferBufferInOut, sliceOffsets[index]};
         const SDL_GPUBufferRegion destinationRegion{*slice.gpuBufferInOut, 0U,
                                                     static_cast<std::uint32_t>(slice.payloadBytes.size())};
-        SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &destinationRegion, false);
+        SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &destinationRegion, true);
     }
     SDL_EndGPUCopyPass(copyPass);
     return true;

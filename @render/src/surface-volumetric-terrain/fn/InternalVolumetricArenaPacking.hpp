@@ -57,16 +57,17 @@ struct PackedVolumetricUploadBatch {
         includedKeys;
     includedKeys.reserve(activeMeshes.size() + arenaState.residentBricks.size());
     const bool enforceByteLimit = maximumUploadBytesPerFrame > 0U;
-    std::size_t packedBytes = 0U;
+    std::size_t stalePackedBytes = 0U;
 
     const auto tryAppendMesh = [&](const engine::surfaceVolumetricTerrain::VolumetricTerrainBrickMesh& mesh,
                                    std::uint64_t lastUsedFrame, bool isActiveMesh) {
         if (batch.payloads.size() >= volumetricGpuBrickMaximumResidentCount || !includedKeys.insert(mesh.key).second) {
             return;
         }
-        if (!batch.payloads.empty() &&
+        // Never discard active visible bricks mid-compaction due to progressive byte/time caps; only gate optional
+        // stale-grace carry-over bricks so compaction snapshots keep 100% of visible Band A terrain intact.
+        if (!isActiveMesh && !batch.payloads.empty() &&
             isVolumetricUploadPackingBudgetExhausted(uploadStarted, gpuUploadBudgetMilliseconds)) {
-            batch.deferredAnyActiveMesh = batch.deferredAnyActiveMesh || isActiveMesh;
             return;
         }
         PackedVolumetricBrickPayload payload{};
@@ -74,18 +75,21 @@ struct PackedVolumetricUploadBatch {
             return;
         }
         const std::size_t payloadBytes = computePackedVolumetricPayloadBytes(payload);
-        if (!batch.payloads.empty() && enforceByteLimit && packedBytes + payloadBytes > maximumUploadBytesPerFrame) {
-            batch.deferredAnyActiveMesh = batch.deferredAnyActiveMesh || isActiveMesh;
+        if (!isActiveMesh && !batch.payloads.empty() && enforceByteLimit &&
+            stalePackedBytes + payloadBytes > maximumUploadBytesPerFrame) {
             return;
         }
         const auto nextVertices = batch.totalVertices + static_cast<std::uint32_t>(payload.vertices.size());
         const auto nextIndices = batch.totalPaddedIndices + static_cast<std::uint32_t>(payload.paddedIndices.size());
         if (nextVertices > volumetricMaximumVertexArenaCount || nextIndices > volumetricMaximumIndexArenaCount) {
+            batch.deferredAnyActiveMesh = batch.deferredAnyActiveMesh || isActiveMesh;
             return;
         }
         batch.totalVertices = nextVertices;
         batch.totalPaddedIndices = nextIndices;
-        packedBytes += payloadBytes;
+        if (!isActiveMesh) {
+            stalePackedBytes += payloadBytes;
+        }
         batch.payloads.push_back(std::move(payload));
     };
 

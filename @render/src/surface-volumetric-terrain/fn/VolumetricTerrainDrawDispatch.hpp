@@ -12,6 +12,7 @@
 #include "planet-surface/schema/SurfaceChunkBoundsKey.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "surface-detail-textures/service/SurfaceDetailTextures.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricBrickFallback.hpp"
 #include "surface-volumetric-terrain/fn/PlanVisibleVolumetricChunks.hpp"
 #include "surface-volumetric-terrain/fn/VolumetricTerrainBrickCulling.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBatchUniforms.hpp"
@@ -23,63 +24,68 @@
 #include <SDL3/SDL_gpu.h>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 #include <span>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
 namespace derivean::render::world::detail {
 
-using CoveredChunkSet = std::unordered_set<SurfaceChunkBoundsKey, SurfaceChunkBoundsKeyHash>;
-
-// Atomically marks a static chunk covered only when 100% of its planned vertical bricks are resident in the CPU cache
-// and every non-empty brick is uploaded to the GPU arena, preventing holes or Pass-1 heightfield Z-fighting.
+// Atomically marks a static chunk covered only when 100% of its vertical bricks (or a resident same-bounds/child/
+// atomic-parent Band A fallback) are resident on CPU and GPU. Camera draws and coveredStaticChunkKeys strictly exclude
+// shadow-only chunks outside cameraOwnedKeys so Band A and Band B never Z-fight in the foreground.
 inline void collectAtomicCoveredVolumetricBricks(
     std::span<const PlannedVolumetricStaticChunk> plannedStaticChunks,
+    const VolumetricChunkPlanCacheMap& chunkPlanCache,
     const engine::surfaceVolumetricTerrain::VolumetricTerrainBrickCache& brickCache,
-    const VolumetricTerrainGpuArenaState& gpuArena, const PlanetSurfaceUniforms& surfaceUniforms,
-    CoveredChunkSet& coveredChunksOut, std::vector<VolumetricTerrainGpuBrickSlot>& coveredSlotsOut,
+    VolumetricTerrainGpuArenaState& gpuArena, const PlanetSurfaceUniforms& surfaceUniforms,
+    std::uint64_t currentFrameNumber, const CoveredChunkSet* cameraOwnedKeys,
+    const CoveredChunkSet* nonCameraBandOwnedKeys, CoveredChunkSet& coveredChunksOut,
+    std::vector<VolumetricTerrainGpuBrickSlot>& coveredSlotsOut,
     std::vector<VolumetricTerrainGpuBrickSlot>& cameraVisibleSlotsOut, std::size_t& visibleTriangleCountOut) {
     coveredChunksOut.clear();
     coveredSlotsOut.clear();
     cameraVisibleSlotsOut.clear();
     visibleTriangleCountOut = 0U;
 
-    std::unordered_set<engine::surfaceVolumetricTerrain::VolumetricTerrainBrickKey,
-                       engine::surfaceVolumetricTerrain::VolumetricTerrainBrickKeyHash>
-        emittedBrickKeys;
-    emittedBrickKeys.reserve(gpuArena.residentBricks.size());
-    coveredSlotsOut.reserve(plannedStaticChunks.size() * 2U);
+    using engine::surfaceVolumetricTerrain::VolumetricTerrainBrickKey;
+    using engine::surfaceVolumetricTerrain::VolumetricTerrainBrickKeyHash;
 
-    for (const PlannedVolumetricStaticChunk& chunk : plannedStaticChunks) {
+    struct ResolvedChunkSelection {
+        bool resident = false;
+        std::vector<VolumetricTerrainBrickKey> brickKeys;
+    };
+    std::vector<ResolvedChunkSelection> selections(plannedStaticChunks.size());
+    std::unordered_map<SurfaceChunkBoundsKey, std::vector<VolumetricTerrainBrickKey>, SurfaceChunkBoundsKeyHash>
+        heldParentFallbacks;
+
+    for (std::size_t index = 0U; index < plannedStaticChunks.size(); ++index) {
+        const PlannedVolumetricStaticChunk& chunk = plannedStaticChunks[index];
         if (chunk.brickKeys.empty()) {
             continue;
         }
-        bool chunkCompletelyResident = true;
-        for (const auto& brickKey : chunk.brickKeys) {
-            const auto brickMesh = brickCache.findResidentBrick(brickKey);
-            if (!brickMesh || !brickMesh->valid) {
-                chunkCompletelyResident = false;
-                break;
-            }
-            if (!brickMesh->empty && !gpuArena.residentBricks.contains(brickKey)) {
-                chunkCompletelyResident = false;
-                break;
-            }
-        }
-        if (!chunkCompletelyResident) {
+        if (resolveVolumetricChunkExactOrSameBoundsOrChildren(chunk, chunkPlanCache, brickCache, gpuArena,
+                                                              currentFrameNumber, selections[index].brickKeys)) {
+            selections[index].resident = true;
             continue;
         }
-        coveredChunksOut.insert(chunk.chunkBoundsKey);
-        for (const auto& brickKey : chunk.brickKeys) {
-            if (!emittedBrickKeys.insert(brickKey).second) {
-                continue;
-            }
-            if (const auto iterator = gpuArena.residentBricks.find(brickKey);
-                iterator != gpuArena.residentBricks.end() && iterator->second.indexCount >= 3U) {
-                coveredSlotsOut.push_back(iterator->second);
-            }
+        const bool isCameraOwned = cameraOwnedKeys == nullptr || cameraOwnedKeys->contains(chunk.chunkBoundsKey);
+        if (!isCameraOwned || cameraOwnedKeys == nullptr) {
+            continue;
+        }
+        const SurfaceChunkBoundsKey parentKey = makeVolumetricParentBoundsKey(chunk.chunkBoundsKey);
+        if (heldParentFallbacks.contains(parentKey)) {
+            continue;
+        }
+        SurfaceChunkBoundsKey resolvedParentKey{};
+        std::vector<VolumetricTerrainBrickKey> parentBrickKeys;
+        if (findResidentVolumetricParentFallback(chunk.chunkBoundsKey, nonCameraBandOwnedKeys, chunkPlanCache,
+                                                 brickCache, gpuArena, currentFrameNumber, resolvedParentKey,
+                                                 parentBrickKeys)) {
+            heldParentFallbacks.emplace(resolvedParentKey, std::move(parentBrickKeys));
         }
     }
 
@@ -87,13 +93,52 @@ inline void collectAtomicCoveredVolumetricBricks(
     const std::size_t cameraPlaneCount =
         extractVolumetricClipFrustumPlanes(surfaceUniforms.viewProjection, true, cameraPlanes);
     const glm::vec3 eyeMeters(surfaceUniforms.eyeMetersAndRadius);
-    cameraVisibleSlotsOut.reserve(coveredSlotsOut.size());
-    for (const VolumetricTerrainGpuBrickSlot& slot : coveredSlotsOut) {
-        if (isVolumetricCurvedBoxVisibleInFrustum(slot.minimumCurvedMeters, slot.maximumCurvedMeters, eyeMeters,
-                                                  cameraPlanes, cameraPlaneCount)) {
-            cameraVisibleSlotsOut.push_back(slot);
-            visibleTriangleCountOut += static_cast<std::size_t>(slot.indexCount / 3U);
+
+    std::unordered_set<VolumetricTerrainBrickKey, VolumetricTerrainBrickKeyHash> emittedShadowBrickKeys;
+    std::unordered_set<VolumetricTerrainBrickKey, VolumetricTerrainBrickKeyHash> emittedCameraBrickKeys;
+    emittedShadowBrickKeys.reserve(gpuArena.residentBricks.size());
+    emittedCameraBrickKeys.reserve(gpuArena.residentBricks.size());
+    coveredSlotsOut.reserve(plannedStaticChunks.size() * 2U);
+    cameraVisibleSlotsOut.reserve(plannedStaticChunks.size() * 2U);
+
+    const auto emitBrickKeys = [&](std::span<const VolumetricTerrainBrickKey> brickKeys, bool emitForCamera) {
+        for (const VolumetricTerrainBrickKey& brickKey : brickKeys) {
+            const auto iterator = gpuArena.residentBricks.find(brickKey);
+            if (iterator == gpuArena.residentBricks.end() || iterator->second.indexCount < 3U) {
+                continue;
+            }
+            const VolumetricTerrainGpuBrickSlot& slot = iterator->second;
+            if (emittedShadowBrickKeys.insert(brickKey).second) {
+                coveredSlotsOut.push_back(slot);
+            }
+            if (emitForCamera && emittedCameraBrickKeys.insert(brickKey).second &&
+                isVolumetricCurvedBoxVisibleInFrustum(slot.minimumCurvedMeters, slot.maximumCurvedMeters, eyeMeters,
+                                                      cameraPlanes, cameraPlaneCount)) {
+                cameraVisibleSlotsOut.push_back(slot);
+                visibleTriangleCountOut += static_cast<std::size_t>(slot.indexCount / 3U);
+            }
         }
+    };
+
+    for (std::size_t index = 0U; index < plannedStaticChunks.size(); ++index) {
+        const PlannedVolumetricStaticChunk& chunk = plannedStaticChunks[index];
+        const bool isCameraOwned = cameraOwnedKeys == nullptr || cameraOwnedKeys->contains(chunk.chunkBoundsKey);
+        if (isCameraOwned && !heldParentFallbacks.empty()) {
+            const SurfaceChunkBoundsKey parentKey = makeVolumetricParentBoundsKey(chunk.chunkBoundsKey);
+            if (const auto parentIterator = heldParentFallbacks.find(parentKey);
+                parentIterator != heldParentFallbacks.end()) {
+                coveredChunksOut.insert(chunk.chunkBoundsKey);
+                emitBrickKeys(parentIterator->second, true);
+                continue;
+            }
+        }
+        if (!selections[index].resident) {
+            continue;
+        }
+        if (isCameraOwned) {
+            coveredChunksOut.insert(chunk.chunkBoundsKey);
+        }
+        emitBrickKeys(selections[index].brickKeys, isCameraOwned);
     }
 }
 

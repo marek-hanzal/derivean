@@ -20,6 +20,19 @@ constexpr double chartTeleportResetThresholdMeters = 1024.0;
     return std::min(altitudeMeters, 0.5 * static_cast<double>(outerSurfaceChartExtentMeters));
 }
 
+[[nodiscard]] double computeNodeHorizontalChebyshevDistanceMeters(glm::dvec2 observerChartMeters, int westMeters,
+                                                                  int northMeters, int edgeMeters) noexcept {
+    const double minimumEastMeters = static_cast<double>(westMeters);
+    const double maximumEastMeters = static_cast<double>(westMeters + edgeMeters);
+    const double minimumNorthMeters = static_cast<double>(northMeters);
+    const double maximumNorthMeters = static_cast<double>(northMeters + edgeMeters);
+    const double deltaEastMeters =
+        std::max({minimumEastMeters - observerChartMeters.x, 0.0, observerChartMeters.x - maximumEastMeters});
+    const double deltaNorthMeters =
+        std::max({minimumNorthMeters - observerChartMeters.y, 0.0, observerChartMeters.y - maximumNorthMeters});
+    return std::max(deltaEastMeters, deltaNorthMeters);
+}
+
 [[nodiscard]] double computeNodeThreeDimensionalDistanceMeters(glm::dvec2 observerChartMeters,
                                                                double observerAltitudeMeters, int westMeters,
                                                                int northMeters, int edgeMeters) noexcept {
@@ -43,6 +56,20 @@ constexpr double chartTeleportResetThresholdMeters = 1024.0;
     }
     if (edgeMeters <= smallestSurfaceChunkMeters) {
         return false;
+    }
+    if (edgeMeters >= surfaceBandCPerimeterAlignmentEdgeMeters) {
+        const double horizontalChebyshevMeters =
+            computeNodeHorizontalChebyshevDistanceMeters(observerChartMeters, westMeters, northMeters, edgeMeters);
+        if (horizontalChebyshevMeters < surfaceBandCPerimeterAlignmentHalfExtentMeters) {
+            return true;
+        }
+        const double mergeHalfExtentMeters =
+            surfaceBandCPerimeterAlignmentHalfExtentMeters * surfaceChunkMergeHysteresisScale;
+        if (horizontalChebyshevMeters >= mergeHalfExtentMeters) {
+            return false;
+        }
+        const SurfaceChunkQuadtreeNodeKey nodeKey{westMeters, northMeters, edgeMeters};
+        return std::binary_search(sortedPreviousSplitKeys.begin(), sortedPreviousSplitKeys.end(), nodeKey);
     }
     const double splitRadiusMeters = computeSurfaceChunkSplitRadiusMeters(edgeMeters);
     const double distanceMeters = computeNodeThreeDimensionalDistanceMeters(observerChartMeters, observerAltitudeMeters,

@@ -111,17 +111,32 @@ inline void projectAndSealCoarseNeighborBoundaries(const VolumetricTerrainBrickK
         if (glm::dot(outwardDirection, outwardDirection) < 0.25f) {
             continue;
         }
+        const double outwardStepMeters = 0.02 * spacingMeters;
+        const glm::dvec3 horizontalOutward{static_cast<double>(outwardDirection.x) * outwardStepMeters, 0.0,
+                                           static_cast<double>(outwardDirection.y) * outwardStepMeters};
         if (key.brickEdgeMeters >= volumetricMaximumBrickEdgeMeters && !columnGrid.cornerColumns.empty()) {
-            const VolumetricBedPlaneTarget bedTarget = sampleColumnGridBedPlaneDistanceAndNormal(
-                columnGrid, sampledGrid.specification, weldedPositions[weldedIndex]);
+            const glm::dvec3 shiftedPosition = weldedPositions[weldedIndex] + horizontalOutward;
+            const VolumetricBedPlaneTarget bedTarget =
+                sampleColumnGridBedPlaneDistanceAndNormal(columnGrid, sampledGrid.specification, shiftedPosition);
             const double boundedOffset =
                 std::clamp(bedTarget.signedDistanceMeters, -0.55 * spacingMeters, 0.55 * spacingMeters);
-            weldedProjectionDisplacements[weldedIndex] = glm::vec3(-boundedOffset * bedTarget.unitNormal);
+            weldedProjectionDisplacements[weldedIndex] =
+                glm::vec3(horizontalOutward - boundedOffset * bedTarget.unitNormal);
         } else {
             const double targetDistance =
                 sampleCoarseSubgridSignedDistanceMeters(sampledGrid, weldedPositions[weldedIndex]);
             const double boundedOffset = std::clamp(targetDistance, -0.55 * spacingMeters, 0.55 * spacingMeters);
-            weldedProjectionDisplacements[weldedIndex] = glm::vec3(-boundedOffset * weldedUnitNormals[weldedIndex]);
+            const glm::dvec3& unitNormal = weldedUnitNormals[weldedIndex];
+            glm::dvec3 displacement = -boundedOffset * unitNormal;
+            if (std::abs(unitNormal.y) > 0.25) {
+                const double tangentElevationStep = std::clamp(
+                    -(unitNormal.x * horizontalOutward.x + unitNormal.z * horizontalOutward.z) / unitNormal.y,
+                    -2.0 * outwardStepMeters, 2.0 * outwardStepMeters);
+                displacement += glm::dvec3{horizontalOutward.x, tangentElevationStep, horizontalOutward.z};
+            } else {
+                displacement += horizontalOutward;
+            }
+            weldedProjectionDisplacements[weldedIndex] = glm::vec3(displacement);
         }
     }
     for (std::size_t vertexIndex = 0U; vertexIndex < originalVertexCount; ++vertexIndex) {
@@ -148,9 +163,9 @@ inline void projectAndSealCoarseNeighborBoundaries(const VolumetricTerrainBrickK
         }
     }
 
-    // Extrude a strictly vertical downward drop skirt along open coarse-neighbor boundary edges with zero horizontal
-    // overhang so T-junctions seal cleanly without protruding lap flaps or oblique curtain stripes.
-    const float skirtDropMeters = static_cast<float>(std::clamp(0.35 * spacingMeters, 0.08, 4.0));
+    // Extrude a strictly vertical downward drop skirt along open coarse-neighbor boundary edges after the subtle
+    // tangent-aligned outward overlap above so reversed-Z rasterization never opens 1px black slits on 2:1 seams.
+    const float skirtDropMeters = static_cast<float>(std::clamp(0.55 * spacingMeters, 0.15, 6.0));
     std::map<std::uint32_t, std::uint32_t> sourceToSkirtBottomIndex;
     const auto acquireVerticalSkirtBottomVertex = [&](std::uint32_t sourceVertexIndex) -> std::uint32_t {
         if (const auto iterator = sourceToSkirtBottomIndex.find(sourceVertexIndex);

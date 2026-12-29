@@ -32,18 +32,34 @@ inline constexpr int surfaceStreamAnchorStepMeters = 8;
 static_assert(surfaceStreamAnchorStepMeters % (2 * smallestSurfaceChunkMeters) == 0);
 // 4,194,304 m half-extent (~8,388 km tangent plane) covers the true curved horizon past 1,200 km altitude.
 inline constexpr int outerSurfaceChartExtentMeters = static_cast<int>(1U << 22U);
-// 4-chunk balanced ring per quadtree level maintains high angular detail all the way to the far horizon.
+// 4-chunk fine ring preserves full 4 m / 8 m near-field detail around the observer on the ground.
 inline constexpr int surfaceRefinementRangeInChunks = 4;
+// Compact 2-chunk ring on mid/far levels keeps Band B and total quadtree leaves tight without sacrificing crispness.
+inline constexpr int surfaceFarRefinementRangeInChunks = 2;
 // Keeps full fine surface resolution within a generous radius around the observer on the ground.
 inline constexpr int surfaceDetailClearanceMeters = 32;
 // 25% radial merge hysteresis prevents split/merge oscillation during hover and flight over terrain relief.
 inline constexpr double surfaceChunkMergeHysteresisScale = 1.25;
-// Capping outer chunks at 262,144 m (16.4 km/cell) keeps high-altitude curved horizons smooth without coarse facets.
-inline constexpr int maximumSurfaceChunkEdgeMeters = static_cast<int>(1U << 18U);
+// Stop refining quadtree nodes past 72 km because Band C owns the curved horizon beyond 60..65.5 km (+20% hysteresis).
+inline constexpr double surfaceQuadtreeMaximumRefinementDistanceMeters = 72'000.0;
+// Keep >= 32,768 m nodes overlapping Band C's aligned 65,536 m inner square (+16,384 m snap margin) split to 16,384 m
+// so zero quadtree leaf tiles straddle the Band B <-> Band C perimeter.
+inline constexpr int surfaceBandCPerimeterAlignmentEdgeMeters = 32'768;
+inline constexpr double surfaceBandCPerimeterAlignmentHalfExtentMeters = 81'920.0;
+// Band C owns the far curved horizon, so outer chunks beyond 72 km do not need forced 262 km subdivision.
+inline constexpr int maximumSurfaceChunkEdgeMeters = outerSurfaceChartExtentMeters;
 
 [[nodiscard]] constexpr double computeSurfaceChunkSplitRadiusMeters(int edgeMeters) noexcept {
-    return static_cast<double>(surfaceDetailClearanceMeters) +
-           static_cast<double>(surfaceRefinementRangeInChunks) * static_cast<double>(edgeMeters);
+    const int rangeInChunks = edgeMeters <= 2 * smallestSurfaceChunkMeters
+                                  ? surfaceRefinementRangeInChunks
+                                  : (edgeMeters <= 4 * smallestSurfaceChunkMeters
+                                         ? (surfaceRefinementRangeInChunks - 1)
+                                         : surfaceFarRefinementRangeInChunks);
+    const double rawRadiusMeters = static_cast<double>(surfaceDetailClearanceMeters) +
+                                   static_cast<double>(rangeInChunks) * static_cast<double>(edgeMeters);
+    return rawRadiusMeters < surfaceQuadtreeMaximumRefinementDistanceMeters
+               ? rawRadiusMeters
+               : surfaceQuadtreeMaximumRefinementDistanceMeters;
 }
 
 inline constexpr std::uint8_t westCoarseEdge = 1U;

@@ -46,13 +46,17 @@ struct ThreeBandFrameIdentity {
     double planetRadiusMeters = 0.0;
     bool initialized = false;
 
-    [[nodiscard]] bool matchesBasePlanetaryIdentity(const ThreeBandFrameIdentity& other) const noexcept {
+    [[nodiscard]] bool matchesSameChartFrame(const ThreeBandFrameIdentity& other) const noexcept {
         return initialized == other.initialized && planetSeed == other.planetSeed &&
-               sourceRunIdentity == other.sourceRunIdentity && sourceMatterRevision == other.sourceMatterRevision &&
-               sourceCrustalSurfaceRevision == other.sourceCrustalSurfaceRevision &&
-               reliefBaseRevision == other.reliefBaseRevision && landingGeneration == other.landingGeneration &&
+               sourceRunIdentity == other.sourceRunIdentity && landingGeneration == other.landingGeneration &&
                chartUp == other.chartUp && chartEast == other.chartEast && chartSouth == other.chartSouth &&
                surfaceGridOriginCells == other.surfaceGridOriginCells && planetRadiusMeters == other.planetRadiusMeters;
+    }
+
+    [[nodiscard]] bool matchesBasePlanetaryIdentity(const ThreeBandFrameIdentity& other) const noexcept {
+        return matchesSameChartFrame(other) && sourceMatterRevision == other.sourceMatterRevision &&
+               sourceCrustalSurfaceRevision == other.sourceCrustalSurfaceRevision &&
+               reliefBaseRevision == other.reliefBaseRevision;
     }
 
     [[nodiscard]] bool operator==(const ThreeBandFrameIdentity&) const noexcept = default;

@@ -52,19 +52,15 @@ void BreaklineMeshletRenderer::release() noexcept {
     missingKeys_.clear();
     activeKeySequence_.clear();
     activeTiles_.clear();
-    lastUploadedKeySequence_.clear();
-    pendingUploadedKeySequence_.clear();
-    coveredStaticChunkKeys_.clear();
-    committedDrawBatches_.clear();
-    pendingDrawBatches_.clear();
+    lastExcludedLowerBandIndex_.clear();
     stagedVertices_.clear();
     stagedIndices_.clear();
     stagedShellBlocks_.clear();
+    clearCommittedDrawState();
+    clearPendingDrawState();
     activeFrameIdentity_ = {};
-    hasPendingUpload_ = pendingBufferMutation_ = activeFrameDrawsCommitted_ = initialWarmupCompleted_ =
-        coveredKeysMatchLastUpload_ = deferredGpuUploadPending_ = false;
-    frameCounter_ = remainingUnbuiltTileCount_ = committedTriangleCount_ = committedShellBlockCount_ = 0U;
-    pendingTriangleCount_ = pendingShellBlockCount_ = lastUploadedGeometryBytes_ = 0U;
+    initialWarmupCompleted_ = deferredGpuUploadPending_ = gpuUploadDirty_ = awaitingFullSameChartRebuild_ = false;
+    frameCounter_ = remainingUnbuiltTileCount_ = lastUploadedGeometryBytes_ = 0U;
 }
 
 void BreaklineMeshletRenderer::synchronizeFrameIdentity(const engine::surfaceExplorer::SurfaceExplorer& explorer,
@@ -75,28 +71,29 @@ void BreaklineMeshletRenderer::synchronizeFrameIdentity(const engine::surfaceExp
     if (activeFrameIdentity_.initialized && nextIdentity == activeFrameIdentity_) {
         return;
     }
-    const bool onlyLiveOverlayChanged =
-        activeFrameIdentity_.initialized && activeFrameIdentity_.matchesBasePlanetaryIdentity(nextIdentity);
-    if (onlyLiveOverlayChanged) {
+    if (activeFrameIdentity_.initialized && activeFrameIdentity_.matchesBasePlanetaryIdentity(nextIdentity)) {
         const bool erasedAnyTile = detail::eraseBandBTilesOverlappingChangedLiveOverlay(
             tileCache_, activeFrameIdentity_, nextIdentity, explorer, relief, planetRadiusMeters);
         activeFrameIdentity_ = nextIdentity;
-        if (!erasedAnyTile) {
-            return;
+        if (erasedAnyTile) {
+            gpuUploadDirty_ = true;
+            coveredKeysMatchLastUpload_ = false;
         }
-    } else {
-        tileCache_.clear();
-        initialWarmupCompleted_ = false;
-        activeFrameIdentity_ = nextIdentity;
+        return;
     }
-    lastUploadedKeySequence_.clear();
-    pendingUploadedKeySequence_.clear();
-    committedDrawBatches_.clear();
-    pendingDrawBatches_.clear();
-    coveredStaticChunkKeys_.clear();
+    const bool sameChartFrame = activeFrameIdentity_.initialized && activeFrameIdentity_.matchesSameChartFrame(nextIdentity);
+    tileCache_.clear();
+    initialWarmupCompleted_ = false;
+    activeFrameIdentity_ = nextIdentity;
+    gpuUploadDirty_ = true;
     coveredKeysMatchLastUpload_ = false;
-    committedTriangleCount_ = committedShellBlockCount_ = pendingTriangleCount_ = pendingShellBlockCount_ = 0U;
-    activeFrameDrawsCommitted_ = false;
+    if (sameChartFrame) {
+        awaitingFullSameChartRebuild_ = true;
+        return;
+    }
+    awaitingFullSameChartRebuild_ = false;
+    clearPendingDrawState();
+    clearCommittedDrawState();
 }
 
 bool BreaklineMeshletRenderer::prepareAndUploadFrame(SDL_GPUCommandBuffer* commandBuffer,
@@ -109,14 +106,17 @@ bool BreaklineMeshletRenderer::prepareAndUploadFrame(SDL_GPUCommandBuffer* comma
                                                      bool allowProgressiveStreaming, std::uint64_t landingGeneration,
                                                      double gpuUploadBudgetMilliseconds,
                                                      double* recordedUploadMillisecondsOut) {
-    pendingDrawBatches_.clear();
-    pendingUploadedKeySequence_.clear();
-    remainingUnbuiltTileCount_ = pendingTriangleCount_ = pendingShellBlockCount_ = lastUploadedGeometryBytes_ = 0U;
-    hasPendingUpload_ = pendingBufferMutation_ = activeFrameDrawsCommitted_ = deferredGpuUploadPending_ = false;
-    if (device_ == nullptr || commandBuffer == nullptr || !isVolumetricTerrainEligible(relief) ||
-        candidateBandBChunks.empty()) {
+    clearPendingDrawState();
+    remainingUnbuiltTileCount_ = lastUploadedGeometryBytes_ = 0U;
+    activeFrameDrawsCommitted_ = deferredGpuUploadPending_ = false;
+    lastExcludedLowerBandIndex_.rebuild(excludedLowerBandKeys);
+    const auto clearActiveCoverage = [&]() noexcept {
         coveredStaticChunkKeys_.clear();
         coveredKeysMatchLastUpload_ = false;
+    };
+    if (device_ == nullptr || commandBuffer == nullptr || !isVolumetricTerrainEligible(relief) ||
+        candidateBandBChunks.empty()) {
+        clearActiveCoverage();
         return true;
     }
 
@@ -124,48 +124,56 @@ bool BreaklineMeshletRenderer::prepareAndUploadFrame(SDL_GPUCommandBuffer* comma
     synchronizeFrameIdentity(explorer, *relief, planetRadiusMeters, landingGeneration);
     planVisibleBandBMeshletChunks(candidateBandBChunks, excludedLowerBandKeys, excludedUpperBandKeys,
                                   explorer.chartMeters, plannedChunks_);
-
-    detail::collectActiveBandBTilesFromCache(plannedChunks_, tileCache_, frameCounter_, activeKeySequence_,
-                                             activeTiles_, &missingKeys_);
+    detail::collectActiveBandBTilesWithResidentFallback(plannedChunks_, tileCache_, lastExcludedLowerBandIndex_,
+                                                        excludedUpperBandKeys, frameCounter_, activeKeySequence_,
+                                                        activeTiles_, &missingKeys_);
     if (!missingKeys_.empty()) {
         detail::buildMissingBandBTileCacheEntries(missingKeys_, explorer, *relief, planetRadiusMeters, workQueue,
                                                   allowProgressiveStreaming, initialWarmupCompleted_, frameCounter_,
                                                   tileCache_, remainingUnbuiltTileCount_);
-        detail::collectActiveBandBTilesFromCache(plannedChunks_, tileCache_, frameCounter_, activeKeySequence_,
-                                                 activeTiles_, nullptr);
-    } else {
+        detail::collectActiveBandBTilesWithResidentFallback(plannedChunks_, tileCache_, lastExcludedLowerBandIndex_,
+                                                            excludedUpperBandKeys, frameCounter_, activeKeySequence_,
+                                                            activeTiles_, nullptr);
+    }
+    if (remainingUnbuiltTileCount_ == 0U) {
         initialWarmupCompleted_ = true;
+        awaitingFullSameChartRebuild_ = false;
     }
 
-    if (activeTiles_.empty()) {
-        coveredStaticChunkKeys_.clear();
-        coveredKeysMatchLastUpload_ = false;
-        return true;
-    }
     const bool hasCommittedGpuDraws = !committedDrawBatches_.empty() && vertexStorageBuffer_ != nullptr &&
                                       indexBuffer_ != nullptr && shellBlocksStorageBuffer_ != nullptr;
-    if (activeKeySequence_ == lastUploadedKeySequence_ && hasCommittedGpuDraws) {
+    const auto reuseCommittedDraws = [&]() {
+        detail::populateFilteredBandBCoveredStaticChunkKeys(lastUploadedKeySequence_, lastExcludedLowerBandIndex_,
+                                                            excludedUpperBandKeys, coveredStaticChunkKeys_);
+        activeFrameDrawsCommitted_ = true;
+        coveredKeysMatchLastUpload_ = false;
+    };
+    if (awaitingFullSameChartRebuild_ && remainingUnbuiltTileCount_ > 0U && allowProgressiveStreaming &&
+        hasCommittedGpuDraws) {
+        reuseCommittedDraws();
+        return true;
+    }
+    if (activeTiles_.empty()) {
+        clearActiveCoverage();
+        return true;
+    }
+    if (!gpuUploadDirty_ && activeKeySequence_ == lastUploadedKeySequence_ && hasCommittedGpuDraws) {
         if (!coveredKeysMatchLastUpload_) {
-            detail::populateBandBCoveredStaticChunkKeys(activeKeySequence_, coveredStaticChunkKeys_);
+            detail::populateFilteredBandBCoveredStaticChunkKeys(activeKeySequence_, lastExcludedLowerBandIndex_,
+                                                                excludedUpperBandKeys, coveredStaticChunkKeys_);
             coveredKeysMatchLastUpload_ = true;
         }
         activeFrameDrawsCommitted_ = true;
         return true;
     }
-
     if (allowProgressiveStreaming && gpuUploadBudgetMilliseconds >= 0.0 && gpuUploadBudgetMilliseconds <= 0.0) {
         deferredGpuUploadPending_ = true;
-        if (hasCommittedGpuDraws) {
-            detail::populateBandBCoveredStaticChunkKeys(lastUploadedKeySequence_, coveredStaticChunkKeys_);
-            activeFrameDrawsCommitted_ = coveredKeysMatchLastUpload_ = true;
-        } else {
-            coveredStaticChunkKeys_.clear();
-            coveredKeysMatchLastUpload_ = false;
-        }
+        hasCommittedGpuDraws ? reuseCommittedDraws() : clearActiveCoverage();
         return true;
     }
 
-    detail::populateBandBCoveredStaticChunkKeys(activeKeySequence_, coveredStaticChunkKeys_);
+    detail::populateFilteredBandBCoveredStaticChunkKeys(activeKeySequence_, lastExcludedLowerBandIndex_,
+                                                        excludedUpperBandKeys, coveredStaticChunkKeys_);
     coveredKeysMatchLastUpload_ = false;
     pendingBufferMutation_ = true;
     const auto uploadStarted = std::chrono::steady_clock::now();
@@ -190,17 +198,14 @@ void BreaklineMeshletRenderer::drawDepthOnly(SDL_GPURenderPass* renderPass, SDL_
                                              const PlanetSurfaceUniforms& passUniforms,
                                              SurfaceDepthPassMode depthPassMode) const noexcept {
     const auto batches = activeDrawBatches();
-    if (batches.empty() || vertexStorageBuffer_ == nullptr || indexBuffer_ == nullptr) {
-        return;
-    }
     SDL_GPUGraphicsPipeline* pipeline =
         depthPassMode == SurfaceDepthPassMode::ShadowCascade ? shadowDepthPipeline_ : prepassDepthPipeline_;
-    if (pipeline == nullptr) {
+    if (pipeline == nullptr || batches.empty() || vertexStorageBuffer_ == nullptr || indexBuffer_ == nullptr) {
         return;
     }
     SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
     detail::issueBreaklineMeshletIndexedDraws(renderPass, commandBuffer, vertexStorageBuffer_, indexBuffer_,
-                                              passUniforms, batches);
+                                              passUniforms, batches, &lastExcludedLowerBandIndex_);
 }
 
 void BreaklineMeshletRenderer::drawOpaque(
@@ -214,7 +219,8 @@ void BreaklineMeshletRenderer::drawOpaque(
     detail::issueBreaklineMeshletOpaqueDraw(
         renderPass, commandBuffer, pipeline, vertexStorageBuffer_, indexBuffer_, shellBlocksStorageBuffer_,
         activeDrawBatches(), surfaceUniforms, atmosphereLookupUniforms, magmaCrustUniforms, cascadeShadowUniforms,
-        surfaceClipmap, volumetricCloudNoise, atmosphereLookupTextures, cascadeShadowRenderer, screenSpaceOcclusion);
+        surfaceClipmap, volumetricCloudNoise, atmosphereLookupTextures, cascadeShadowRenderer, screenSpaceOcclusion,
+        &lastExcludedLowerBandIndex_);
 }
 
 void BreaklineMeshletRenderer::finishSubmission(bool wasSubmitted) noexcept {
@@ -225,18 +231,11 @@ void BreaklineMeshletRenderer::finishSubmission(bool wasSubmitted) noexcept {
         committedShellBlockCount_ = pendingShellBlockCount_;
         activeFrameDrawsCommitted_ = true;
         coveredKeysMatchLastUpload_ = true;
+        gpuUploadDirty_ = false;
     } else if (!wasSubmitted && pendingBufferMutation_) {
-        lastUploadedKeySequence_.clear();
-        committedDrawBatches_.clear();
-        coveredStaticChunkKeys_.clear();
-        coveredKeysMatchLastUpload_ = false;
-        committedTriangleCount_ = committedShellBlockCount_ = 0U;
-        activeFrameDrawsCommitted_ = false;
+        clearCommittedDrawState();
     }
-    pendingUploadedKeySequence_.clear();
-    pendingDrawBatches_.clear();
-    pendingTriangleCount_ = pendingShellBlockCount_ = 0U;
-    hasPendingUpload_ = pendingBufferMutation_ = false;
+    clearPendingDrawState();
 }
 
 } // namespace derivean::render::world

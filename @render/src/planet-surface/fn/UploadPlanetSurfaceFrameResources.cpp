@@ -71,11 +71,32 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
 
     double accumulatedGpuUploadMilliseconds = 0.0;
     const bool enforceProgressiveUploadBudget = inputs.allowProgressiveChunkStreaming;
-    const auto computeRemainingThreeBandBudgetMilliseconds = [&]() noexcept {
+    const auto computeBandAGpuUploadBudgetMilliseconds = [&]() noexcept {
         if (!enforceProgressiveUploadBudget) {
             return -1.0;
         }
-        return std::max(0.0, maximumProgressiveSurfaceGpuUploadMilliseconds - accumulatedGpuUploadMilliseconds);
+        const double remainingBeforeGuaranteedTail =
+            std::max(0.0, maximumProgressiveSurfaceGpuUploadMilliseconds -
+                              guaranteedProgressiveBandBGpuUploadMilliseconds -
+                              guaranteedProgressiveFluidGpuUploadMilliseconds - accumulatedGpuUploadMilliseconds);
+        return std::min(maximumProgressiveBandAGpuUploadMilliseconds, remainingBeforeGuaranteedTail);
+    };
+    const auto computeBandBGpuUploadBudgetMilliseconds = [&]() noexcept {
+        if (!enforceProgressiveUploadBudget) {
+            return -1.0;
+        }
+        const double remainingBeforeFluid =
+            std::max(0.0, maximumProgressiveSurfaceGpuUploadMilliseconds -
+                              guaranteedProgressiveFluidGpuUploadMilliseconds - accumulatedGpuUploadMilliseconds);
+        return std::max(guaranteedProgressiveBandBGpuUploadMilliseconds, remainingBeforeFluid);
+    };
+    const auto computeFluidGpuUploadBudgetMilliseconds = [&]() noexcept {
+        if (!enforceProgressiveUploadBudget) {
+            return -1.0;
+        }
+        const double remainingTotal =
+            std::max(0.0, maximumProgressiveSurfaceGpuUploadMilliseconds - accumulatedGpuUploadMilliseconds);
+        return std::max(guaranteedProgressiveFluidGpuUploadMilliseconds, remainingTotal);
     };
 
     // 1. Update Band C first so the single-owner partitioner aligns Band B cleanly to Band C's active inner perimeter.
@@ -83,7 +104,7 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
         !horizonEnvelopeRenderer->prepareAndUploadFrame(
             inputs.commandBuffer, geometryState.visibleChunks, *inputs.explorer, inputs.relief, inputs.radiusMeters,
             *inputs.surfaceUniforms, inputs.workQueue, inputs.allowProgressiveChunkStreaming, inputs.landingGeneration,
-            computeRemainingThreeBandBudgetMilliseconds(), &accumulatedGpuUploadMilliseconds)) {
+            computeBandAGpuUploadBudgetMilliseconds(), &accumulatedGpuUploadMilliseconds)) {
         return false;
     }
 
@@ -100,7 +121,8 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
                             horizonRingInnerHalfExtentMeters, horizonRingActive, chartIdentityHash,
                             geometryState.threeBandPartitionState, geometryState.threeBandPartition);
 
-    // 3. Upload Band A (volumetric 3D bricks) including near-field 360-degree shadow casters.
+    // 3. Upload Band A (volumetric 3D bricks) including near-field 360-degree shadow casters; restrict camera draws
+    // and coveredStaticChunkKeys strictly to bandAOwnedKeys so shadow-only chunks never Z-fight with Band B.
     geometryState.bandACandidateChunks = geometryState.threeBandPartition.bandAChunks;
     if (inputs.stream != nullptr) {
         collectBandANearFieldShadowChunks(*inputs.stream, *inputs.explorer, geometryState.bandACandidateChunks);
@@ -108,8 +130,8 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
     if (!volumetricTerrainRenderer.prepareAndUploadFrame(
             inputs.commandBuffer, geometryState.bandACandidateChunks, *inputs.explorer, inputs.relief,
             inputs.radiusMeters, *inputs.surfaceUniforms, inputs.workQueue, inputs.allowProgressiveChunkStreaming,
-            inputs.landingGeneration, computeRemainingThreeBandBudgetMilliseconds(),
-            &accumulatedGpuUploadMilliseconds)) {
+            inputs.landingGeneration, computeBandAGpuUploadBudgetMilliseconds(), &accumulatedGpuUploadMilliseconds,
+            &geometryState.threeBandPartition.bandAOwnedKeys, &geometryState.threeBandPartition.bandBOwnedKeys)) {
         if (horizonEnvelopeRenderer != nullptr) {
             horizonEnvelopeRenderer->finishSubmission(false);
         }
@@ -128,7 +150,7 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
             horizonEnvelopeRenderer != nullptr ? horizonEnvelopeRenderer->coveredStaticChunkKeys() : emptyCoveredSet,
             *inputs.explorer, inputs.relief, inputs.radiusMeters, inputs.workQueue,
             inputs.allowProgressiveChunkStreaming, inputs.landingGeneration,
-            computeRemainingThreeBandBudgetMilliseconds(), &accumulatedGpuUploadMilliseconds)) {
+            computeBandBGpuUploadBudgetMilliseconds(), &accumulatedGpuUploadMilliseconds)) {
         volumetricTerrainRenderer.finishSubmission(false);
         if (horizonEnvelopeRenderer != nullptr) {
             horizonEnvelopeRenderer->finishSubmission(false);
@@ -158,7 +180,7 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
         if (!tileFluidRenderer->prepareAndUploadFrame(
                 inputs.commandBuffer, geometryState.fluidCandidateChunks, *inputs.explorer, inputs.relief,
                 inputs.radiusMeters, inputs.workQueue, inputs.allowProgressiveChunkStreaming, inputs.landingGeneration,
-                computeRemainingThreeBandBudgetMilliseconds(), geometryState.bandAOpaqueFluidExcludedBounds)) {
+                computeFluidGpuUploadBudgetMilliseconds(), geometryState.bandAOpaqueFluidExcludedBounds)) {
             volumetricTerrainRenderer.finishSubmission(false);
             if (breaklineMeshletRenderer != nullptr) {
                 breaklineMeshletRenderer->finishSubmission(false);
@@ -212,17 +234,6 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
         uploadedGeometryBytesOut += tileFluidRenderer->lastUploadedGeometryBytes();
     }
     return true;
-}
-
-[[nodiscard]] engine::surfaceExplorer::SurfaceChunk decodePackedSurfaceChunk(const glm::vec4& encodedChunk) noexcept {
-    const unsigned encodedEdgeFlags = static_cast<unsigned>(std::lround(encodedChunk.w));
-    return engine::surfaceExplorer::SurfaceChunk{
-        .westMeters = static_cast<int>(std::lround(encodedChunk.x)),
-        .northMeters = static_cast<int>(std::lround(encodedChunk.y)),
-        .edgeMeters = static_cast<int>(std::lround(encodedChunk.z)),
-        .coarseEdges = static_cast<std::uint8_t>(encodedEdgeFlags & 0x0FU),
-        .fineEdges = static_cast<std::uint8_t>((encodedEdgeFlags >> 4U) & 0x0FU),
-    };
 }
 
 } // namespace derivean::render::world

@@ -63,7 +63,9 @@ class VolumetricTerrainRenderer {
                                              core::WorkQueue* workQueue, bool allowProgressiveStreaming,
                                              std::uint64_t landingGeneration,
                                              double gpuUploadBudgetMilliseconds = -1.0,
-                                             double* recordedUploadMillisecondsOut = nullptr);
+                                             double* recordedUploadMillisecondsOut = nullptr,
+                                             const CoveredVolumetricStaticChunkSet* cameraOwnedKeys = nullptr,
+                                             const CoveredVolumetricStaticChunkSet* nonCameraBandOwnedKeys = nullptr);
 
     void drawDepthOnly(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                        const PlanetSurfaceUniforms& passUniforms, SurfaceDepthPassMode depthPassMode) const noexcept;

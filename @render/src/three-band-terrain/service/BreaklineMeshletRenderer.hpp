@@ -123,6 +123,22 @@ class BreaklineMeshletRenderer {
         return {};
     }
 
+    void clearCommittedDrawState() noexcept {
+        lastUploadedKeySequence_.clear();
+        committedDrawBatches_.clear();
+        coveredStaticChunkKeys_.clear();
+        coveredKeysMatchLastUpload_ = false;
+        committedTriangleCount_ = committedShellBlockCount_ = 0U;
+        activeFrameDrawsCommitted_ = false;
+    }
+
+    void clearPendingDrawState() noexcept {
+        pendingUploadedKeySequence_.clear();
+        pendingDrawBatches_.clear();
+        pendingTriangleCount_ = pendingShellBlockCount_ = 0U;
+        hasPendingUpload_ = pendingBufferMutation_ = false;
+    }
+
     void synchronizeFrameIdentity(const engine::surfaceExplorer::SurfaceExplorer& explorer,
                                   const engine::surfaceExplorer::SurfaceRelief& relief, double planetRadiusMeters,
                                   std::uint64_t landingGeneration);
@@ -154,6 +170,8 @@ class BreaklineMeshletRenderer {
     bool initialWarmupCompleted_ = false;
     bool coveredKeysMatchLastUpload_ = false;
     bool deferredGpuUploadPending_ = false;
+    bool gpuUploadDirty_ = false;
+    bool awaitingFullSameChartRebuild_ = false;
     std::uint64_t frameCounter_ = 0U;
     std::size_t remainingUnbuiltTileCount_ = 0U;
     std::size_t committedTriangleCount_ = 0U;
@@ -162,6 +180,7 @@ class BreaklineMeshletRenderer {
     std::size_t pendingShellBlockCount_ = 0U;
     std::size_t lastUploadedGeometryBytes_ = 0U;
     CoveredThreeBandStaticChunkSet coveredStaticChunkKeys_;
+    detail::ExcludedBandBoundsIndex lastExcludedLowerBandIndex_{};
     std::vector<detail::BreaklineMeshletDrawBatch> committedDrawBatches_;
     std::vector<detail::BreaklineMeshletDrawBatch> pendingDrawBatches_;
     std::vector<BreaklineMeshletGpuVertex> stagedVertices_;

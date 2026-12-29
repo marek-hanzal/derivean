@@ -135,7 +135,8 @@ bool VolumetricTerrainRenderer::prepareAndUploadFrame(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief* relief,
     double planetRadiusMeters, const PlanetSurfaceUniforms& surfaceUniforms, core::WorkQueue* workQueue,
     bool allowProgressiveStreaming, std::uint64_t landingGeneration, double gpuUploadBudgetMilliseconds,
-    double* recordedUploadMillisecondsOut) {
+    double* recordedUploadMillisecondsOut, const CoveredVolumetricStaticChunkSet* cameraOwnedKeys,
+    const CoveredVolumetricStaticChunkSet* nonCameraBandOwnedKeys) {
     coveredStaticChunkKeys_.clear();
     activeCoveredBrickSlots_.clear();
     activeCameraDrawableBricks_.clear();
@@ -176,9 +177,11 @@ bool VolumetricTerrainRenderer::prepareAndUploadFrame(
         finishVolumetricTerrainGpuArenaSubmission(gpuArena_, false);
         return false;
     }
-    detail::collectAtomicCoveredVolumetricBricks(plannedStaticChunks_, brickCache_, gpuArena_, surfaceUniforms,
-                                                 coveredStaticChunkKeys_, activeCoveredBrickSlots_,
-                                                 activeCameraDrawableBricks_, activeUploadedTriangleCount_);
+    detail::collectAtomicCoveredVolumetricBricks(plannedStaticChunks_, chunkPlanCache_, brickCache_, gpuArena_,
+                                                 surfaceUniforms, frameCounter_, cameraOwnedKeys,
+                                                 nonCameraBandOwnedKeys, coveredStaticChunkKeys_,
+                                                 activeCoveredBrickSlots_, activeCameraDrawableBricks_,
+                                                 activeUploadedTriangleCount_);
     return true;
 }
 
