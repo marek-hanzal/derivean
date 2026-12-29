@@ -9,20 +9,30 @@ namespace derivean::render::archetypeFluid {
 inline constexpr std::uint32_t archetypeFluidGridPointsPerSide = 17U;
 inline constexpr std::uint32_t archetypeFluidCellsPerSide = archetypeFluidGridPointsPerSide - 1U;
 inline constexpr std::uint32_t archetypeFluidMacroCellsPerSide = archetypeFluidCellsPerSide / 2U;
-inline constexpr std::uint32_t archetypeFluidVertexCountPerTile =
+inline constexpr std::uint32_t archetypeFluidSurfaceVertexCountPerTile =
     archetypeFluidGridPointsPerSide * archetypeFluidGridPointsPerSide;
-inline constexpr std::uint32_t archetypeFluidMaximumTrianglesPerTile =
+inline constexpr std::uint32_t archetypeFluidPerimeterSkirtVertexCountPerTile = 4U * archetypeFluidCellsPerSide;
+inline constexpr std::uint32_t archetypeFluidVertexCountPerTile =
+    archetypeFluidSurfaceVertexCountPerTile + archetypeFluidPerimeterSkirtVertexCountPerTile;
+inline constexpr std::uint32_t archetypeFluidMaximumSurfaceTrianglesPerTile =
     archetypeFluidMacroCellsPerSide * archetypeFluidMacroCellsPerSide * 8U;
+inline constexpr std::uint32_t archetypeFluidMaximumSkirtTrianglesPerTile = 4U * archetypeFluidCellsPerSide * 2U;
+inline constexpr std::uint32_t archetypeFluidMaximumTrianglesPerTile =
+    archetypeFluidMaximumSurfaceTrianglesPerTile + archetypeFluidMaximumSkirtTrianglesPerTile;
 inline constexpr std::uint32_t archetypeFluidMaximumIndexCountPerTile = archetypeFluidMaximumTrianglesPerTile * 3U;
 inline constexpr std::uint32_t archetypeFluidCoarseEdgeVariantCount = 16U;
+
+inline constexpr double archetypeFluidSkirtDropEdgeFraction = 0.12;
+inline constexpr double archetypeFluidMinimumSkirtDropMeters = 1.5;
+inline constexpr double archetypeFluidMaximumSkirtDropMeters = 16.0;
 
 inline constexpr SDL_GPUTextureFormat archetypeFluidHdrColorFormat = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 inline constexpr SDL_GPUTextureFormat archetypeFluidDepthCopyFormat = SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT;
 
-inline constexpr std::size_t archetypeFluidMaximumCachedTiles = 4096U;
-inline constexpr std::size_t archetypeFluidMaximumResidentGpuSlots = 3072U;
-inline constexpr std::uint32_t archetypeFluidInitialVertexArenaCount = 65'536U;
-inline constexpr std::uint32_t archetypeFluidMaximumVertexArenaCount = 1'048'576U;
+inline constexpr std::size_t archetypeFluidMaximumCachedTiles = 6144U;
+inline constexpr std::size_t archetypeFluidMaximumResidentGpuSlots = 4096U;
+inline constexpr std::uint32_t archetypeFluidInitialVertexArenaCount = 524'288U;
+inline constexpr std::uint32_t archetypeFluidMaximumVertexArenaCount = 2'097'152U;
 
 inline constexpr std::size_t archetypeFluidWarmupBuildBudgetPerFrame = 96U;
 inline constexpr std::size_t archetypeFluidSteadyBuildBudgetPerFrame = 48U;
@@ -39,8 +49,13 @@ inline constexpr float archetypeFluidMinimumPresenceThreshold = 0.01f;
 
 static_assert(archetypeFluidGridPointsPerSide == 17U);
 static_assert(archetypeFluidCellsPerSide == 16U);
-static_assert(archetypeFluidVertexCountPerTile == 289U);
-static_assert(archetypeFluidMaximumIndexCountPerTile == 1536U);
+static_assert(archetypeFluidSurfaceVertexCountPerTile == 289U);
+static_assert(archetypeFluidPerimeterSkirtVertexCountPerTile == 64U);
+static_assert(archetypeFluidVertexCountPerTile == 353U);
+static_assert(archetypeFluidVertexCountPerTile < 65535U);
+static_assert(archetypeFluidMaximumIndexCountPerTile == 1920U);
 static_assert(archetypeFluidCoarseEdgeVariantCount == 16U);
+static_assert(archetypeFluidMaximumResidentGpuSlots * archetypeFluidVertexCountPerTile <=
+              archetypeFluidMaximumVertexArenaCount);
 
 } // namespace derivean::render::archetypeFluid

@@ -38,7 +38,7 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(const ArchetypeFluidTileKey& 
     const engine::terrainArchetypes::ArchetypeDetailBudget detailBudget{.detailBudget = 1.0};
     const engine::terrainArchetypes::LiveArchetypeEvents liveEvents{};
 
-    std::array<detail::SampledFluidNode, archetypeFluidVertexCountPerTile> nodes{};
+    std::array<detail::SampledFluidNode, archetypeFluidSurfaceVertexCountPerTile> nodes{};
     std::uint32_t triangleHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
     bool anyFluidNode = false;
     float maximumMeltFraction = 0.0f;
@@ -162,6 +162,18 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(const ArchetypeFluidTileKey& 
                                                     node.dominantWaveDirectionChartSouth},
             };
         }
+    }
+
+    // Append 64 clockwise downward perimeter skirt vertices copying top border attributes identically while dropping
+    // chart elevation by skirtDropMeters so curved gnomonic, 4:1 fallback, and 3D wave boundaries stay 100% watertight.
+    const float skirtDropMeters = static_cast<float>(std::clamp(
+        edgeMeters * archetypeFluidSkirtDropEdgeFraction, archetypeFluidMinimumSkirtDropMeters,
+        archetypeFluidMaximumSkirtDropMeters));
+    for (std::uint32_t skirtOffset = 0U; skirtOffset < archetypeFluidPerimeterSkirtVertexCountPerTile; ++skirtOffset) {
+        const std::size_t topSlot = detail::fluidPerimeterSkirtTopGridSlot(skirtOffset);
+        ArchetypeFluidGpuVertex skirtVertex = compiled.vertices[topSlot];
+        skirtVertex.chartPositionAndDepthMeters.y -= skirtDropMeters;
+        compiled.vertices[archetypeFluidSurfaceVertexCountPerTile + skirtOffset] = skirtVertex;
     }
 
     const bool isOpaqueFluidTile = (maximumMeltFraction > archetypeFluidOpaqueMeltThreshold) ||

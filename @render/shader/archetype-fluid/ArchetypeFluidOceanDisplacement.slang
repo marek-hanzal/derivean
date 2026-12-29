@@ -16,7 +16,7 @@ ArchetypeFluidVertexOutput buildDisplacedTranslucentFluidVertexOutput(
     Sampler2D oceanWaveSwellFieldTexture, Sampler2D oceanWaveChopFieldTexture,
     float4 chartPositionAndDepthMeters, float4 chartNormalAndTemperatureKelvin,
     float4 meltIcePresenceAndVelocity, float4 opticalAbsorptionAndCrustSkin,
-    float4 oceanWaveStateAndDirectionChart, PlanetSurfaceUniforms uniforms
+    float4 oceanWaveStateAndDirectionChart, PlanetSurfaceUniforms uniforms, float skirtDropMeters = 0.0
 ) {
     const float2 baseChartMeters = chartPositionAndDepthMeters.xz;
     const float stillWaterElevationMeters = chartPositionAndDepthMeters.y;
@@ -132,8 +132,9 @@ ArchetypeFluidVertexOutput buildDisplacedTranslucentFluidVertexOutput(
 
     const float2 displacedChartMeters = baseChartMeters + horizontalDisplacementChartMeters;
     const float displacedElevationMeters = stillWaterElevationMeters + verticalDisplacementMeters;
+    const float projectedElevationMeters = displacedElevationMeters - max(skirtDropMeters, 0.0);
     const ArchetypeFluidGnomonicProjection displacedProjection =
-        evaluateArchetypeFluidGnomonicProjection(displacedChartMeters, displacedElevationMeters, uniforms.eyeMetersAndRadius);
+        evaluateArchetypeFluidGnomonicProjection(displacedChartMeters, projectedElevationMeters, uniforms.eyeMetersAndRadius);
     const float3 curvedNormalUnit = normalize(
         chartUnitNormal.x * displacedProjection.eastTangentUnit +
         chartUnitNormal.y * displacedProjection.outwardUnit +

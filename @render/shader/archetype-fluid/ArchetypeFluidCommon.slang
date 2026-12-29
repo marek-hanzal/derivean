@@ -75,13 +75,35 @@ ArchetypeFluidGnomonicProjection evaluateArchetypeFluidGnomonicProjection(
     return result;
 }
 
+static const uint archetypeFluidGridPointsPerSide = 17u;
+static const uint archetypeFluidCellsPerSide = 16u;
+static const uint archetypeFluidSurfaceVertexCountPerTile = 289u;
+
+// Maps clockwise perimeter skirt vertex offset (0..63) back to its matching top border grid vertex (0..288)
+// so skirt bottom vertices evaluate bitwise-identical 3D wave displacement and surface elevation as the top edge.
+uint resolveFluidSkirtTopVertexIdentifier(uint skirtOffset) {
+    if (skirtOffset < archetypeFluidCellsPerSide) {
+        return skirtOffset;
+    }
+    if (skirtOffset < 2u * archetypeFluidCellsPerSide) {
+        return (skirtOffset - archetypeFluidCellsPerSide) * archetypeFluidGridPointsPerSide + archetypeFluidCellsPerSide;
+    }
+    if (skirtOffset < 3u * archetypeFluidCellsPerSide) {
+        return archetypeFluidCellsPerSide * archetypeFluidGridPointsPerSide +
+               (archetypeFluidCellsPerSide - (skirtOffset - 2u * archetypeFluidCellsPerSide));
+    }
+    return (archetypeFluidCellsPerSide - (skirtOffset - 3u * archetypeFluidCellsPerSide)) *
+           archetypeFluidGridPointsPerSide;
+}
+
 ArchetypeFluidVertexOutput buildArchetypeFluidVertexOutput(
     float4 chartPositionAndDepthMeters, float4 chartNormalAndTemperatureKelvin,
     float4 meltIcePresenceAndVelocity, float4 opticalAbsorptionAndCrustSkin,
-    float4 oceanWaveStateAndDirectionChart, PlanetSurfaceUniforms uniforms
+    float4 oceanWaveStateAndDirectionChart, PlanetSurfaceUniforms uniforms, float skirtDropMeters = 0.0
 ) {
     const float2 chartMeters = chartPositionAndDepthMeters.xz;
     const float fluidElevationMeters = chartPositionAndDepthMeters.y;
+    const float projectedElevationMeters = fluidElevationMeters - max(skirtDropMeters, 0.0);
     const float fluidDepthMeters = max(chartPositionAndDepthMeters.w, 0.0);
     const float3 chartNormalRaw = chartNormalAndTemperatureKelvin.xyz;
     const float chartNormalLength = length(chartNormalRaw);
@@ -90,7 +112,7 @@ ArchetypeFluidVertexOutput buildArchetypeFluidVertexOutput(
 
     const float planetRadiusMeters = max(uniforms.eyeMetersAndRadius.w, 1.0);
     const ArchetypeFluidGnomonicProjection projection =
-        evaluateArchetypeFluidGnomonicProjection(chartMeters, fluidElevationMeters, uniforms.eyeMetersAndRadius);
+        evaluateArchetypeFluidGnomonicProjection(chartMeters, projectedElevationMeters, uniforms.eyeMetersAndRadius);
     const float3 curvedNormalUnit = normalize(
         chartUnitNormal.x * projection.eastTangentUnit + chartUnitNormal.y * projection.outwardUnit +
         chartUnitNormal.z * projection.southTangentUnit);

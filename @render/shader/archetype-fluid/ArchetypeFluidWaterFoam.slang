@@ -160,7 +160,7 @@ float3 evaluateWaveCrestSubsurfaceRadiance(
     const float scatterMask = crestElevationWeight * depthSupport * (1.0 - iceCoverFraction);
     const float3 solarCrestGlow =
         directSolarIrradianceOverPiRgb * (0.24 * forwardScatterLobe + 0.09 * grazingCrestTransmission);
-    const float3 skyCrestGlow = diffuseSkyIrradianceRgb * (0.04 * grazingCrestTransmission);
+    const float3 skyCrestGlow = diffuseSkyIrradianceRgb * (0.11 * grazingCrestTransmission);
     return (solarCrestGlow + skyCrestGlow) * thinCrestSpectralTransmission * scatterMask;
 }
 

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "archetype-fluid/constant/ArchetypeFluidRenderConstants.hpp"
-#include "archetype-fluid/fn/BuildArchetypeFluidMeshTopology.hpp"
+#include "archetype-fluid/fn/BuildArchetypeFluidStitchedIndices.hpp"
 #include "archetype-fluid/schema/ArchetypeFluidGpuVertex.hpp"
 #include "archetype-fluid/schema/CompiledArchetypeFluidTile.hpp"
 #include "archetype-fluid/schema/TileFluidGpuArenaState.hpp"

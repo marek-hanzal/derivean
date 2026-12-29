@@ -57,25 +57,26 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
     const float3 surfacePointMeters = input.planetCenteredPosition * planetRadiusMeters;
     const float2 chartPositionMeters = input.materialCoordinatesMeters.xz;
     const float fluidElevationMeters = input.materialCoordinatesMeters.y;
+    const float verticalWaveDisplacementMeters = input.oceanWaveDisplacementAndState.x;
+    const float stillWaterElevationMeters = fluidElevationMeters - verticalWaveDisplacementMeters;
     const float eyeDistanceMeters = max(length(input.surfaceOffsetFromEyeMeters), 1.0e-5);
     const float3 viewDirectionUnit = -input.surfaceOffsetFromEyeMeters / eyeDistanceMeters;
     const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
     const float lunarIrradianceScale = uniforms.localMoonDirectionAndIrradianceScale.w;
 
-    // Sample JONSWAP wave normals at the undisplaced Lagrangian horizontal chart coordinate so fragment slopes and
-    // whitecap crests stay 100% phase-locked with the 3D displaced vertex geometry.
+    // Sample JONSWAP wave normals, clipmap horizon shadows, and upwind terrain sheltering at the undisplaced
+    // still-water equilibrium elevation so wave troughs never self-shadow or self-shelter against the static clipmap.
     const ArchetypeFluidGnomonicProjection waveSampleProjection =
-        evaluateArchetypeFluidGnomonicProjection(chartPositionMeters, fluidElevationMeters, uniforms.eyeMetersAndRadius);
+        evaluateArchetypeFluidGnomonicProjection(chartPositionMeters, stillWaterElevationMeters, uniforms.eyeMetersAndRadius);
     const float3 waveSamplePointChartMeters = waveSampleProjection.projectedPointMeters;
 
     const ArchetypeFluidIncidentLighting lighting = evaluateArchetypeFluidIncidentLighting(
         atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms, uniforms, input.planetCenteredPosition,
-        surfacePointMeters, chartPositionMeters, fluidElevationMeters, radialUpUnit, baseNormalUnit, planetRadiusMeters);
+        surfacePointMeters, chartPositionMeters, stillWaterElevationMeters, radialUpUnit, baseNormalUnit, planetRadiusMeters);
     const SurfaceFlashlightLightSample flashlightSample = evaluateSurfaceFlashlightLightSample(
         input.surfaceOffsetFromEyeMeters, uniforms.flashlightOriginOffsetAndRangeMeters,
         uniforms.flashlightDirectionAndPower, uniforms.flashlightConeAndReferenceDistance);
 
-    const float verticalWaveDisplacementMeters = input.oceanWaveDisplacementAndState.x;
     const float vertexWaveExposure = saturate(input.oceanWaveDisplacementAndState.y);
     const float effectiveWaveHeightMeters = max(input.oceanWaveDisplacementAndState.z, 0.0);
     const float waveSteepnessSignal = max(input.oceanWaveDisplacementAndState.w, 0.0);
@@ -84,7 +85,7 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
                                     smoothstep(0.01, 0.15, effectiveWaveHeightMeters));
     float2 dominantWindChartUnit = float2(1.0, 0.0);
     const float localWaveExposure = resolveArchetypeFluidShelteredWaveExposure(
-        uniforms, chartPositionMeters, fluidElevationMeters, baseLocalWaveExposure,
+        uniforms, chartPositionMeters, stillWaterElevationMeters, baseLocalWaveExposure,
         input.dominantWaveDirectionChart, dominantWindChartUnit);
 
     // Clear the legacy local-flow SWE suppression disk so GPU JONSWAP swell, chop, and capillary waves run seamlessly

@@ -1,8 +1,7 @@
 #pragma once
 
 #include "archetype-fluid/constant/ArchetypeFluidRenderConstants.hpp"
-#include "archetype-fluid/schema/TileFluidGpuArenaState.hpp"
-#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "archetype-fluid/fn/BuildArchetypeFluidStitchedIndices.hpp"
 
 #include <algorithm>
 #include <array>
@@ -10,7 +9,6 @@
 #include <cstdint>
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
-#include <vector>
 
 namespace derivean::render::archetypeFluid::detail {
 
@@ -35,20 +33,10 @@ struct SampledFluidNode {
     bool hasNearbyWaterSurface = false;
 };
 
-struct StaticFluidStitchedIndexTable {
-    std::vector<std::uint16_t> paddedIndices;
-    std::array<FluidStitchedIndexRange, archetypeFluidCoarseEdgeVariantCount> variantRanges{};
-};
-
-[[nodiscard]] constexpr std::size_t fluidGridSlotIndex(std::uint32_t eastIndex, std::uint32_t southIndex) noexcept {
-    return static_cast<std::size_t>(southIndex) * static_cast<std::size_t>(archetypeFluidGridPointsPerSide) +
-           static_cast<std::size_t>(eastIndex);
-}
-
 inline void resolveDryShorelineBorderNodes(
-    std::array<SampledFluidNode, archetypeFluidVertexCountPerTile>& nodes) noexcept {
+    std::array<SampledFluidNode, archetypeFluidSurfaceVertexCountPerTile>& nodes) noexcept {
     constexpr std::uint32_t gridSide = archetypeFluidGridPointsPerSide;
-    std::array<SampledFluidNode, archetypeFluidVertexCountPerTile> resolvedNodes = nodes;
+    std::array<SampledFluidNode, archetypeFluidSurfaceVertexCountPerTile> resolvedNodes = nodes;
 
     for (std::uint32_t southIndex = 0U; southIndex < gridSide; ++southIndex) {
         for (std::uint32_t eastIndex = 0U; eastIndex < gridSide; ++eastIndex) {
@@ -124,7 +112,7 @@ inline void resolveDryShorelineBorderNodes(
 }
 
 [[nodiscard]] inline glm::vec3 computeFluidChartNormal(
-    const std::array<SampledFluidNode, archetypeFluidVertexCountPerTile>& nodes, std::uint32_t eastIndex,
+    const std::array<SampledFluidNode, archetypeFluidSurfaceVertexCountPerTile>& nodes, std::uint32_t eastIndex,
     std::uint32_t southIndex, double nodeSpacingMeters) noexcept {
     constexpr std::uint32_t lastIndex = archetypeFluidGridPointsPerSide - 1U;
     const std::uint32_t westNeighbor = eastIndex > 0U ? eastIndex - 1U : eastIndex;
@@ -145,81 +133,6 @@ inline void resolveDryShorelineBorderNodes(
         spanSouthMeters;
     const glm::dvec3 normal = glm::normalize(glm::dvec3{-derivativeEast, 1.0, -derivativeSouth});
     return glm::vec3{static_cast<float>(normal.x), static_cast<float>(normal.y), static_cast<float>(normal.z)};
-}
-
-// Emits crack-free 2x2 macro-cell fan triangulation for one coarseEdgesMask variant (zero T-junctions on 2:1 seams).
-inline void appendStitchedFluidVariantIndices(std::uint8_t coarseEdgesMask, std::vector<std::uint16_t>& indicesOut) {
-    const auto appendTriangle = [&](std::uint32_t vertexZero, std::uint32_t vertexOne, std::uint32_t vertexTwo) {
-        indicesOut.push_back(static_cast<std::uint16_t>(vertexZero));
-        indicesOut.push_back(static_cast<std::uint16_t>(vertexOne));
-        indicesOut.push_back(static_cast<std::uint16_t>(vertexTwo));
-    };
-
-    const bool stitchWest = (coarseEdgesMask & engine::surfaceExplorer::westCoarseEdge) != 0U;
-    const bool stitchEast = (coarseEdgesMask & engine::surfaceExplorer::eastCoarseEdge) != 0U;
-    const bool stitchNorth = (coarseEdgesMask & engine::surfaceExplorer::northCoarseEdge) != 0U;
-    const bool stitchSouth = (coarseEdgesMask & engine::surfaceExplorer::southCoarseEdge) != 0U;
-
-    for (std::uint32_t macroSouth = 0U; macroSouth < archetypeFluidMacroCellsPerSide; ++macroSouth) {
-        const std::uint32_t southZero = macroSouth * 2U;
-        const std::uint32_t southMiddle = southZero + 1U;
-        const std::uint32_t southTwo = southZero + 2U;
-        for (std::uint32_t macroEast = 0U; macroEast < archetypeFluidMacroCellsPerSide; ++macroEast) {
-            const std::uint32_t eastZero = macroEast * 2U;
-            const std::uint32_t eastMiddle = eastZero + 1U;
-            const std::uint32_t eastTwo = eastZero + 2U;
-
-            const auto center = static_cast<std::uint32_t>(fluidGridSlotIndex(eastMiddle, southMiddle));
-            const auto northWest = static_cast<std::uint32_t>(fluidGridSlotIndex(eastZero, southZero));
-            const auto northMiddle = static_cast<std::uint32_t>(fluidGridSlotIndex(eastMiddle, southZero));
-            const auto northEast = static_cast<std::uint32_t>(fluidGridSlotIndex(eastTwo, southZero));
-            const auto eastBorderMiddle = static_cast<std::uint32_t>(fluidGridSlotIndex(eastTwo, southMiddle));
-            const auto southEast = static_cast<std::uint32_t>(fluidGridSlotIndex(eastTwo, southTwo));
-            const auto southBorderMiddle = static_cast<std::uint32_t>(fluidGridSlotIndex(eastMiddle, southTwo));
-            const auto southWest = static_cast<std::uint32_t>(fluidGridSlotIndex(eastZero, southTwo));
-            const auto westBorderMiddle = static_cast<std::uint32_t>(fluidGridSlotIndex(eastZero, southMiddle));
-
-            if (macroSouth == 0U && stitchNorth) {
-                appendTriangle(northWest, center, northEast);
-            } else {
-                appendTriangle(northWest, center, northMiddle);
-                appendTriangle(northMiddle, center, northEast);
-            }
-            if (macroEast + 1U == archetypeFluidMacroCellsPerSide && stitchEast) {
-                appendTriangle(northEast, center, southEast);
-            } else {
-                appendTriangle(northEast, center, eastBorderMiddle);
-                appendTriangle(eastBorderMiddle, center, southEast);
-            }
-            if (macroSouth + 1U == archetypeFluidMacroCellsPerSide && stitchSouth) {
-                appendTriangle(southEast, center, southWest);
-            } else {
-                appendTriangle(southEast, center, southBorderMiddle);
-                appendTriangle(southBorderMiddle, center, southWest);
-            }
-            if (macroEast == 0U && stitchWest) {
-                appendTriangle(southWest, center, northWest);
-            } else {
-                appendTriangle(southWest, center, westBorderMiddle);
-                appendTriangle(westBorderMiddle, center, northWest);
-            }
-        }
-    }
-}
-
-[[nodiscard]] inline StaticFluidStitchedIndexTable buildStaticFluidStitchedIndexTable() {
-    StaticFluidStitchedIndexTable table{};
-    table.paddedIndices.reserve(archetypeFluidCoarseEdgeVariantCount * archetypeFluidMaximumIndexCountPerTile);
-    for (std::uint32_t variantMask = 0U; variantMask < archetypeFluidCoarseEdgeVariantCount; ++variantMask) {
-        const auto firstIndex = static_cast<std::uint32_t>(table.paddedIndices.size());
-        appendStitchedFluidVariantIndices(static_cast<std::uint8_t>(variantMask), table.paddedIndices);
-        const auto indexCount = static_cast<std::uint32_t>(table.paddedIndices.size()) - firstIndex;
-        table.variantRanges[variantMask] = FluidStitchedIndexRange{firstIndex, indexCount};
-        if ((table.paddedIndices.size() & 1U) != 0U) {
-            table.paddedIndices.push_back(0U);
-        }
-    }
-    return table;
 }
 
 } // namespace derivean::render::archetypeFluid::detail

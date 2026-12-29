@@ -46,9 +46,9 @@ inline constexpr std::uint32_t meshletSolidMaximumShellBlockCapacity = 4'096U;
 inline constexpr std::size_t meshletSolidMaximumResidentTiles = 2'048U;
 inline constexpr std::uint32_t meshletInvalidShellBlockIndex = 0xFFFFFFFFU;
 
-inline constexpr std::uint32_t fluidInitialVertexCapacity = 65'536U;
-inline constexpr std::uint32_t fluidMaximumVertexCapacity = 1'048'576U;
-inline constexpr std::size_t fluidMaximumResidentTiles = 3'072U;
+inline constexpr std::uint32_t fluidInitialVertexCapacity = 524'288U;
+inline constexpr std::uint32_t fluidMaximumVertexCapacity = 2'097'152U;
+inline constexpr std::size_t fluidMaximumResidentTiles = 4'096U;
 
 inline constexpr double defaultTerrainTileUploadBudgetMilliseconds =
     world::maximumProgressiveSurfaceGpuUploadMilliseconds;

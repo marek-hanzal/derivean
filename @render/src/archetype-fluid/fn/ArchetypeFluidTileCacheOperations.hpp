@@ -173,17 +173,19 @@ inline void planAndBuildVisibleArchetypeFluidTiles(
         }
     }
 
+    const auto isTileKeyCloserToCamera = [&](const ArchetypeFluidTileKey& left,
+                                             const ArchetypeFluidTileKey& right) noexcept {
+        const double leftDistance = computeFluidTileHorizontalDistanceMeters(explorer.chartMeters, left);
+        const double rightDistance = computeFluidTileHorizontalDistanceMeters(explorer.chartMeters, right);
+        if (leftDistance != rightDistance) {
+            return leftDistance < rightDistance;
+        }
+        return std::tie(left.edgeMeters, left.northMeters, left.westMeters) <
+               std::tie(right.edgeMeters, right.northMeters, right.westMeters);
+    };
+
     if (!missingKeysScratch.empty()) {
-        std::sort(missingKeysScratch.begin(), missingKeysScratch.end(),
-                  [&](const ArchetypeFluidTileKey& left, const ArchetypeFluidTileKey& right) noexcept {
-                      const double leftDistance = computeFluidTileHorizontalDistanceMeters(explorer.chartMeters, left);
-                      const double rightDistance = computeFluidTileHorizontalDistanceMeters(explorer.chartMeters, right);
-                      if (leftDistance != rightDistance) {
-                          return leftDistance < rightDistance;
-                      }
-                      return std::tie(left.edgeMeters, left.northMeters, left.westMeters) <
-                             std::tie(right.edgeMeters, right.northMeters, right.westMeters);
-                  });
+        std::sort(missingKeysScratch.begin(), missingKeysScratch.end(), isTileKeyCloserToCamera);
         const std::size_t frameBuildBudget =
             allowProgressiveStreaming
                 ? (initialWarmupCompletedInOut ? archetypeFluidSteadyBuildBudgetPerFrame
@@ -234,6 +236,14 @@ inline void planAndBuildVisibleArchetypeFluidTiles(
             activeTranslucentTilesOut.push_back(iterator->second.tile);
         }
     }
+
+    const auto isCompiledTileCloserToCamera =
+        [&](const std::shared_ptr<const CompiledArchetypeFluidTile>& left,
+            const std::shared_ptr<const CompiledArchetypeFluidTile>& right) noexcept {
+            return isTileKeyCloserToCamera(left->key, right->key);
+        };
+    std::sort(activeOpaqueTilesOut.begin(), activeOpaqueTilesOut.end(), isCompiledTileCloserToCamera);
+    std::sort(activeTranslucentTilesOut.begin(), activeTranslucentTilesOut.end(), isCompiledTileCloserToCamera);
 }
 
 } // namespace derivean::render::archetypeFluid::detail

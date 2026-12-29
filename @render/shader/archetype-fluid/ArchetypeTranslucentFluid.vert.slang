@@ -28,15 +28,31 @@ float4 loadTranslucentFluidVertexWord(uint wordIndex) {
 // displacement evaluated strictly from planet-fixed stereographic coordinates and shared column wave state.
 [shader("vertex")]
 ArchetypeFluidVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
-    const uint vertexIndex = passUniforms.viewportSizeAndOffsets.x + vertexIdentifier;
-    const uint wordBase = 5u * vertexIndex;
+    const uint baseVertexOffset = passUniforms.viewportSizeAndOffsets.x;
+    uint resolvedVertexIdentifier = vertexIdentifier;
+    float skirtDropMeters = 0.0;
+    float4 chartPositionAndDepthMeters;
+    if (vertexIdentifier >= archetypeFluidSurfaceVertexCountPerTile) {
+        const float skirtBottomElevationMeters =
+            loadTranslucentFluidVertexWord(5u * (baseVertexOffset + vertexIdentifier)).y;
+        resolvedVertexIdentifier =
+            resolveFluidSkirtTopVertexIdentifier(vertexIdentifier - archetypeFluidSurfaceVertexCountPerTile);
+        chartPositionAndDepthMeters =
+            loadTranslucentFluidVertexWord(5u * (baseVertexOffset + resolvedVertexIdentifier));
+        skirtDropMeters = max(chartPositionAndDepthMeters.y - skirtBottomElevationMeters, 0.0);
+    } else {
+        chartPositionAndDepthMeters =
+            loadTranslucentFluidVertexWord(5u * (baseVertexOffset + resolvedVertexIdentifier));
+    }
+    const uint wordBase = 5u * (baseVertexOffset + resolvedVertexIdentifier);
     return buildDisplacedTranslucentFluidVertexOutput(
         oceanWaveSwellFieldTexture,
         oceanWaveChopFieldTexture,
-        loadTranslucentFluidVertexWord(wordBase),
+        chartPositionAndDepthMeters,
         loadTranslucentFluidVertexWord(wordBase + 1u),
         loadTranslucentFluidVertexWord(wordBase + 2u),
         loadTranslucentFluidVertexWord(wordBase + 3u),
         loadTranslucentFluidVertexWord(wordBase + 4u),
-        uniforms);
+        uniforms,
+        skirtDropMeters);
 }

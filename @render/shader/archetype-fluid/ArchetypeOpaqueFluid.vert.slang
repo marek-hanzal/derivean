@@ -22,13 +22,28 @@ float4 loadOpaqueFluidVertexWord(uint wordIndex) {
 // Indexed vertex-pull shader for per-tile opaque archetype fluids (molten silicate crust and consolidated sea ice).
 [shader("vertex")]
 ArchetypeFluidVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
-    const uint vertexIndex = batchUniforms.baseVertexOffset + vertexIdentifier;
-    const uint wordBase = 5u * vertexIndex;
+    uint resolvedVertexIdentifier = vertexIdentifier;
+    float skirtDropMeters = 0.0;
+    float4 chartPositionAndDepthMeters;
+    if (vertexIdentifier >= archetypeFluidSurfaceVertexCountPerTile) {
+        const float skirtBottomElevationMeters =
+            loadOpaqueFluidVertexWord(5u * (batchUniforms.baseVertexOffset + vertexIdentifier)).y;
+        resolvedVertexIdentifier =
+            resolveFluidSkirtTopVertexIdentifier(vertexIdentifier - archetypeFluidSurfaceVertexCountPerTile);
+        chartPositionAndDepthMeters =
+            loadOpaqueFluidVertexWord(5u * (batchUniforms.baseVertexOffset + resolvedVertexIdentifier));
+        skirtDropMeters = max(chartPositionAndDepthMeters.y - skirtBottomElevationMeters, 0.0);
+    } else {
+        chartPositionAndDepthMeters =
+            loadOpaqueFluidVertexWord(5u * (batchUniforms.baseVertexOffset + resolvedVertexIdentifier));
+    }
+    const uint wordBase = 5u * (batchUniforms.baseVertexOffset + resolvedVertexIdentifier);
     return buildArchetypeFluidVertexOutput(
-        loadOpaqueFluidVertexWord(wordBase),
+        chartPositionAndDepthMeters,
         loadOpaqueFluidVertexWord(wordBase + 1u),
         loadOpaqueFluidVertexWord(wordBase + 2u),
         loadOpaqueFluidVertexWord(wordBase + 3u),
         loadOpaqueFluidVertexWord(wordBase + 4u),
-        uniforms);
+        uniforms,
+        skirtDropMeters);
 }

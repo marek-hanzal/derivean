@@ -23,9 +23,10 @@ struct BudgetedTileUploadSelection {
 [[nodiscard]] BudgetedTileUploadSelection selectBudgetedTiles(
     TileFluidGpuArenaState& arenaState,
     std::span<const std::shared_ptr<const CompiledArchetypeFluidTile>> activeTiles, std::uint64_t currentFrameNumber,
-    bool skipAlreadyResident, std::size_t maximumUploadBytesPerFrame, double uploadBudgetMilliseconds,
-    std::chrono::steady_clock::time_point uploadStarted) {
+    bool skipAlreadyResident, bool enforceIncrementalBudget, std::size_t maximumUploadBytesPerFrame,
+    double uploadBudgetMilliseconds, std::chrono::steady_clock::time_point uploadStarted) {
     BudgetedTileUploadSelection selection{};
+    selection.selectedTiles.reserve(std::min(activeTiles.size(), archetypeFluidMaximumResidentGpuSlots));
     std::size_t accumulatedBytes = 0U;
     for (const auto& tile : activeTiles) {
         if (!tile || !tile->hasFluid || tile->vertices.empty()) {
@@ -38,25 +39,27 @@ struct BudgetedTileUploadSelection {
                 continue;
             }
         }
-        if (uploadBudgetMilliseconds >= 0.0 && uploadBudgetMilliseconds <= 0.0) {
+        if (enforceIncrementalBudget && uploadBudgetMilliseconds >= 0.0 && uploadBudgetMilliseconds <= 0.0) {
             selection.deferredAnyTile = true;
             continue;
         }
+        const auto tileVertexCount = static_cast<std::uint32_t>(tile->vertices.size());
+        const bool hardCapacityExceeded =
+            selection.selectedTiles.size() >= archetypeFluidMaximumResidentGpuSlots ||
+            static_cast<std::uint64_t>(selection.totalVertices) + tileVertexCount > archetypeFluidMaximumVertexArenaCount;
         const std::size_t tileBytes = tile->vertices.size() * sizeof(ArchetypeFluidGpuVertex);
-        const bool byteBudgetExceeded =
-            maximumUploadBytesPerFrame > 0U && !selection.selectedTiles.empty() &&
-            accumulatedBytes + tileBytes > maximumUploadBytesPerFrame;
-        const bool timeBudgetExceeded =
-            uploadBudgetMilliseconds > 0.0 && !selection.selectedTiles.empty() &&
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - uploadStarted).count() >=
-                uploadBudgetMilliseconds;
-        if (byteBudgetExceeded || timeBudgetExceeded ||
-            selection.selectedTiles.size() >= archetypeFluidMaximumResidentGpuSlots) {
+        const bool incrementalBudgetExceeded =
+            enforceIncrementalBudget && !selection.selectedTiles.empty() &&
+            ((maximumUploadBytesPerFrame > 0U && accumulatedBytes + tileBytes > maximumUploadBytesPerFrame) ||
+             (uploadBudgetMilliseconds > 0.0 &&
+              std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - uploadStarted).count() >=
+                  uploadBudgetMilliseconds));
+        if (hardCapacityExceeded || incrementalBudgetExceeded) {
             selection.deferredAnyTile = true;
             continue;
         }
         selection.selectedTiles.push_back(tile);
-        selection.totalVertices += static_cast<std::uint32_t>(tile->vertices.size());
+        selection.totalVertices += tileVertexCount;
         accumulatedBytes += tileBytes;
     }
     return selection;
@@ -65,35 +68,29 @@ struct BudgetedTileUploadSelection {
 [[nodiscard]] bool rebuildCompactedArenaSnapshot(
     SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer, TileFluidGpuArenaState& arenaState,
     std::span<const std::shared_ptr<const CompiledArchetypeFluidTile>> activeTiles, std::uint64_t currentFrameNumber,
-    std::size_t maximumUploadBytesPerFrame, double uploadBudgetMilliseconds, bool* hasDeferredUploadOut,
-    double* recordedUploadMillisecondsOut) {
+    double uploadBudgetMilliseconds, bool* hasDeferredUploadOut, double* recordedUploadMillisecondsOut) {
     const auto uploadStarted = std::chrono::steady_clock::now();
-    if (uploadBudgetMilliseconds >= 0.0 && uploadBudgetMilliseconds <= 0.0) {
-        if (hasDeferredUploadOut != nullptr) {
-            *hasDeferredUploadOut = true;
-        }
+    if (arenaState.vertexStorageBuffer != nullptr && !arenaState.requiresFullRebuild &&
+        uploadBudgetMilliseconds >= 0.0 && uploadBudgetMilliseconds <= 0.0) {
+        if (hasDeferredUploadOut != nullptr) { *hasDeferredUploadOut = true; }
         return true;
     }
 
-    const BudgetedTileUploadSelection selection = selectBudgetedTiles(
-        arenaState, activeTiles, currentFrameNumber, false, maximumUploadBytesPerFrame, uploadBudgetMilliseconds,
-        uploadStarted);
+    // Pack all active visible tiles (prioritized nearest-to-camera first) up to the hard GPU arena limits rather than
+    // the 1 MB incremental cap so arena growth never wipes resident ocean tiles down to a single progressive slice.
+    const BudgetedTileUploadSelection selection =
+        selectBudgetedTiles(arenaState, activeTiles, currentFrameNumber, false, false, 0U, -1.0, uploadStarted);
     arenaState.residentSlots.clear();
     arenaState.pendingAppendedKeys.clear();
     arenaState.vertexHighWaterCount = 0U;
-    if (hasDeferredUploadOut != nullptr) {
-        *hasDeferredUploadOut = selection.deferredAnyTile;
-    }
+    if (hasDeferredUploadOut != nullptr) { *hasDeferredUploadOut = selection.deferredAnyTile; }
     if (selection.selectedTiles.empty()) {
         arenaState.requiresFullRebuild = false;
         return true;
     }
-    if (!detail::ensureFluidArenaVertexBuffer(device, arenaState, selection.totalVertices)) {
-        arenaState.requiresFullRebuild = true;
-        return false;
-    }
     std::size_t uploadedBytes = 0U;
-    if (!detail::uploadContiguousFluidTilePayloads(device, commandBuffer, arenaState, selection.selectedTiles, 0U, true,
+    if (!detail::ensureFluidArenaVertexBuffer(device, arenaState, selection.totalVertices) ||
+        !detail::uploadContiguousFluidTilePayloads(device, commandBuffer, arenaState, selection.selectedTiles, 0U, true,
                                                    uploadedBytes)) {
         arenaState.requiresFullRebuild = true;
         return false;
@@ -150,13 +147,13 @@ bool uploadArchetypeFluidTilesToArena(
                                      arenaState.hasPendingIncrementalUpload || arenaState.hasPendingFullRebuild;
     if (mustRebuildSnapshot) {
         return rebuildCompactedArenaSnapshot(device, commandBuffer, arenaState, activeTiles, currentFrameNumber,
-                                             maximumUploadBytesPerFrame, uploadBudgetMilliseconds, hasDeferredUploadOut,
+                                             uploadBudgetMilliseconds, hasDeferredUploadOut,
                                              recordedUploadMillisecondsOut);
     }
 
     const auto uploadStarted = std::chrono::steady_clock::now();
     const BudgetedTileUploadSelection selection = selectBudgetedTiles(
-        arenaState, activeTiles, currentFrameNumber, true, maximumUploadBytesPerFrame, uploadBudgetMilliseconds,
+        arenaState, activeTiles, currentFrameNumber, true, true, maximumUploadBytesPerFrame, uploadBudgetMilliseconds,
         uploadStarted);
     if (hasDeferredUploadOut != nullptr) {
         *hasDeferredUploadOut = selection.deferredAnyTile;
@@ -171,7 +168,7 @@ bool uploadArchetypeFluidTilesToArena(
         arenaState.residentSlots.size() + selection.selectedTiles.size() > archetypeFluidMaximumResidentGpuSlots;
     if (exceedsCapacity) {
         return rebuildCompactedArenaSnapshot(device, commandBuffer, arenaState, activeTiles, currentFrameNumber,
-                                             maximumUploadBytesPerFrame, uploadBudgetMilliseconds, hasDeferredUploadOut,
+                                             uploadBudgetMilliseconds, hasDeferredUploadOut,
                                              recordedUploadMillisecondsOut);
     }
 
