@@ -244,6 +244,7 @@
             <div id="choices">
                 <button id="play" class="single primary">Play</button>
                 <button id="customPlanet" class="single">Custom planet</button>
+                <button id="sandbox" class="single">Sandbox</button>
                 <div id="homeDivider"></div>
                 <button id="help" class="single quiet">Help</button>
                 <button id="quit" class="single quiet">Quit</button>

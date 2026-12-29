@@ -9,6 +9,7 @@
 #include "planet-view/CausalAttributionAndReliefSharingTests.hpp"
 #include "planetary-autopsy/PlanetaryAutopsyTests.hpp"
 #include "regional-landscape/RegionalLandscapeTests.hpp"
+#include "sandbox-planet/SandboxPlanetTests.hpp"
 #include "stratified-continuum/StratifiedContinuumTests.hpp"
 #include "stratified-daytime-coupling/StratifiedDaytimeCouplingTests.hpp"
 #include "stratigraphic-subgrid/StratigraphicSubgridTests.hpp"
@@ -85,13 +86,15 @@ int main(int argumentCount, char** argumentValues) try {
     const bool runTerrainArchetypes =
         shouldRunSuite("terrain-archetypes") || selectedSuites.contains("terrainArchetypes");
     const bool terrainArchetypes = !runTerrainArchetypes || derivean::engine::test::checkTerrainArchetypes();
+    const bool runSandboxPlanet = shouldRunSuite("sandbox-planet") || selectedSuites.contains("sandboxPlanet");
+    const bool sandboxPlanet = !runSandboxPlanet || derivean::engine::test::checkSandboxPlanet();
     const bool planetaryAutopsy =
         !selectedSuites.contains("planetaryAutopsy") || derivean::engine::test::checkPlanetaryAutopsy();
     std::printf("Engine tests | camera=%s jolt=%s queue=%s planet=%s unifiedRelief=%s shorelineSwash=%s poi=%s "
                 "dualContouring=%s movement=%s surfaceAimTeleport=%s causalAttribution=%s volumetricTerrain=%s "
                 "regionalLandscape=%s stratifiedContinuum=%s stratifiedDaytimeCoupling=%s surfaceSession=%s "
                 "brittleDiscontinuity=%s mesoscaleIncision=%s stratigraphicSubgrid=%s threeBandTerrain=%s "
-                "terrainArchetypes=%s planetaryAutopsy=%s\n",
+                "terrainArchetypes=%s sandboxPlanet=%s planetaryAutopsy=%s\n",
                 camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
                 planetEngine ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL", shorelineSwash ? "PASS" : "FAIL",
                 pointsOfInterest ? "PASS" : "FAIL", dualContouring ? "PASS" : "FAIL", movement ? "PASS" : "FAIL",
@@ -101,12 +104,12 @@ int main(int argumentCount, char** argumentValues) try {
                 surfaceSession ? "PASS" : "FAIL", brittleDiscontinuity ? "PASS" : "FAIL",
                 mesoscaleIncision ? "PASS" : "FAIL", stratigraphicSubgrid ? "PASS" : "FAIL",
                 threeBandTerrain ? "PASS" : "FAIL", terrainArchetypes ? "PASS" : "FAIL",
-                planetaryAutopsy ? "PASS" : "FAIL");
+                sandboxPlanet ? "PASS" : "FAIL", planetaryAutopsy ? "PASS" : "FAIL");
     return (camera && registration && queue && planetEngine && unifiedRelief && shorelineSwash && pointsOfInterest &&
             dualContouring && movement && surfaceAimTeleport && causalAttribution && volumetricTerrain &&
             regionalLandscape && stratifiedContinuum && stratifiedDaytimeCoupling && surfaceSession &&
             brittleDiscontinuity && mesoscaleIncision && stratigraphicSubgrid && threeBandTerrain &&
-            terrainArchetypes && planetaryAutopsy)
+            terrainArchetypes && sandboxPlanet && planetaryAutopsy)
                ? 0
                : 1;
 } catch (...) {

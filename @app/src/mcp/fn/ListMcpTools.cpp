@@ -78,6 +78,7 @@ json definitions() {
                       false);
     start["inputSchema"]["properties"]["mixingAmplitude"] = {
         {"type", "number"}, {"minimum", 0}, {"maximum", 1}, {"default", 0.05}};
+    start["inputSchema"]["properties"]["sandbox"] = {{"type", "boolean"}, {"default", false}};
 
     add("game_advance", "Advance Deep Time by a positive step count from the observed revision.",
         {{"steps", integer}, {"runIdentity", integer}, {"revision", integer}});

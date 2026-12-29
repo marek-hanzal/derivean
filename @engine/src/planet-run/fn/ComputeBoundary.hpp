@@ -48,6 +48,21 @@ BoundaryResult<State> verifyPublication(BoundaryResult<State> result, std::uint6
     return result;
 }
 
+[[nodiscard]] inline simulation::time::SampleTime resolveInitialSampleTimeForConfiguration(
+    const Configuration& configuration) noexcept {
+    namespace time = simulation::time;
+    const bool isSandbox = configuration.initializationMode == PlanetInitializationMode::SandboxShowcase;
+    const std::uint64_t initialStep = isSandbox ? configuration.stepCount : 0U;
+    time::SampleTime initialTime = time::deepTimeBoundary(initialStep, configuration.stepCount).value();
+    if (isSandbox) {
+        // Offset +91.5 solar days from 20 Dec 00:00 UTC -> vernal equinox noon (12:00 UTC) so every showcase island
+        // across [-72 deg, +72 deg] longitude opens in crisp natural daylight across both hemispheres.
+        constexpr std::int64_t vernalEquinoxNoonOffsetSeconds = 91LL * 86'400LL + 43'200LL;
+        initialTime.elapsedSeconds = initialTime.elapsedSeconds + time::ExactSeconds{vernalEquinoxNoonOffsetSeconds};
+    }
+    return initialTime;
+}
+
 // Only the worker runs this function. The caller must still check run identity before publication.
 template <class State>
 BoundaryResult<State> computeBoundary(auto& model, core::WorkQueue& queue, const RunStatus<State>& base,
@@ -61,7 +76,7 @@ BoundaryResult<State> computeBoundary(auto& model, core::WorkQueue& queue, const
     if (!previous) {
         return verifyPublication<State>(model.initialize(base.configuration, base.runIdentity, cancellation, queue),
                                         base.runIdentity, 1,
-                                        time::deepTimeBoundary(0, base.configuration.stepCount).value());
+                                        resolveInitialSampleTimeForConfiguration(base.configuration));
     }
 
     const auto& sample = *previous->sample;

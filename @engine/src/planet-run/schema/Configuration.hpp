@@ -1,5 +1,7 @@
 #pragma once
 
+#include "planet-run/schema/PlanetInitializationMode.hpp"
+
 #include <cstdint>
 
 namespace derivean::engine::planetRun {
@@ -17,6 +19,7 @@ struct Configuration {
     double potentialTemperatureKelvin = 2400.0;
     bool enableAtmosphere = true;
     bool enableBiosphere = true;
+    PlanetInitializationMode initializationMode = PlanetInitializationMode::DeepTimeFormation;
 
     bool operator==(const Configuration&) const = default;
 };

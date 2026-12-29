@@ -6,9 +6,11 @@
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "planet-interval/fn/RecordCommittedInterval.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
+#include "planet-run/fn/ComputeBoundary.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet-run/schema/PlanetRunHistory.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
+#include "sandbox-planet/fn/BuildSandboxPlanetColumns.hpp"
 
 #include <format>
 #include <optional>
@@ -40,12 +42,17 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
     if (auto valid = checkConfiguration(configuration); !valid) {
         return std::unexpected(std::move(valid.error()));
     }
-    const auto boundary = simulation::time::deepTimeBoundary(0U, configuration.stepCount);
+    const bool isSandboxShowcase = configuration.initializationMode == PlanetInitializationMode::SandboxShowcase;
+    const std::uint64_t initialStep = isSandboxShowcase ? configuration.stepCount : 0U;
+    const auto boundary = simulation::time::deepTimeBoundary(initialStep, configuration.stepCount);
     if (!boundary) {
         return std::unexpected("Invalid Deep Time boundary");
     }
+    const auto initialTime = resolveInitialSampleTimeForConfiguration(configuration);
     auto initialized =
-        simulation::planetEvolution::initializePlanetColumns(toPlanetParameters(configuration), cancellation);
+        isSandboxShowcase
+            ? sandboxPlanet::buildSandboxPlanetColumns(toPlanetParameters(configuration), &queue, cancellation)
+            : simulation::planetEvolution::initializePlanetColumns(toPlanetParameters(configuration), cancellation);
     if (!initialized) {
         return std::unexpected(std::move(initialized.error()));
     }
@@ -53,7 +60,7 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
     const auto balance = simulation::planetColumns::computePlanetColumnBalance(*initialized, &queue);
     const auto reference = simulation::planetColumns::computeSurfaceReference(*initialized, &queue);
     auto sharedColumns = std::make_shared<const simulation::planetColumns::PlanetColumns>(std::move(*initialized));
-    auto sample = std::make_shared<const PlanetSample>(PlanetSample{std::move(sharedColumns), *boundary});
+    auto sample = std::make_shared<const PlanetSample>(PlanetSample{std::move(sharedColumns), initialTime});
     return publishSnapshot(Snapshot{runIdentity, std::move(sample), balance, reference,
                                     simulation::planetColumns::planetColumnsInitializationVersion, std::nullopt,
                                     configuration.seed});

@@ -36,6 +36,7 @@ class PlanetControl final {
 
     [[nodiscard]] Result start(engine::planetRun::Configuration configuration);
     [[nodiscard]] Result play();
+    [[nodiscard]] Result playSandbox();
     [[nodiscard]] Result advance(engine::planetRun::StepInput steps, std::optional<std::uint64_t> runIdentity = {},
                                  std::optional<std::uint64_t> revision = {});
     [[nodiscard]] Result runTo(engine::planetRun::StepInput targetStep);
