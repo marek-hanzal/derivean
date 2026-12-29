@@ -86,9 +86,11 @@ inline constexpr double planetaryHydrationSupercriticalUpperTemperatureKelvin =
 inline constexpr double planetaryHydrationSupercriticalLowerTemperatureKelvin =
     planetaryHydrationSupercriticalUpperTemperatureKelvin - planetaryHydrationSupercriticalTransitionWidthKelvin;
 
-// Cratonic keel compositional density deficit reconciled with Schutt & Lesher (2006) & Jordan (1978) in
-// docs/credits.md (~30 kg/m^3, within 14..38 kg/m^3 Fe-depletion range).
-inline constexpr double cratonicKeelDensityDeficitKilogramsPerCubicMeter = 30.0;
+// Depleted Archean/Proterozoic cratonic harzburgite keel compositional density deficit (Jordan 1978 Nature
+// 274:544-548; Jordan 1988 J. Petrol. Special Vol. 11-37: ~1.3-2.0% / 43-66 kg/m^3, canonical ~1.8% = 60 kg/m^3;
+// Lee 2003 JGR 108(B9):2441; Lee, Luffi & Chin 2011 Annu. Rev. Earth Planet. Sci. 39:59-90): matches cold sub-Moho
+// conductive mantle thermal excess (~51-59 kg/m^3) for genuine Jordan isopycnic neutrality across 0..200 km roots.
+inline constexpr double cratonicKeelDensityDeficitKilogramsPerCubicMeter = 60.0;
 
 // Cratonic keel dehydration and viscosity stiffening characteristic scale (Lenardic, Moresi & Muhlhaus 2003, JGR 108,
 // 2303; Burov & Diament 1995): shared by plate-tectonic craton stiffening and continental elastic-core flexure.

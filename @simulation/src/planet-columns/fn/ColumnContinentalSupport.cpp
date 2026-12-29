@@ -131,8 +131,13 @@ double computeContinentalLithosphereSupportForThicknesses(const PlanetColumns& c
                                                           double basaltThickness, double felsicThickness,
                                                           double elapsedSeconds,
                                                           double planetaryHydrationFraction) noexcept {
+    // Kohlstedt, Evans & Mackwell (1995) / Burov & Diament (1995) / Afonso & Ranalli (2004): wet sub-continental
+    // olivine retains significant yield strength up to ~650 C (923 K) while melt-depleted dry Archean cratonic
+    // harzburgite keels (>= 60 km) retain strength up to ~700 C (973 K; Hirth & Kohlstedt 1996; Peslier et al. 2010),
+    // keeping normal 33-40 km passive continental margins stable while allowing hot > 50 km orogens (T_Moho > 1100 K)
+    // to collapse gravitationally.
     constexpr double dryOlivineBrittleDuctileTransitionKelvin = 973.0;
-    constexpr double hydratedOlivineBrittleDuctileTransitionKelvin = 773.0;
+    constexpr double hydratedOlivineBrittleDuctileTransitionKelvin = 923.0;
     constexpr double mantlePeierlsYieldLimitPascals = 300.0e6;
     constexpr double normalFaultStressFactor = 0.6794; // 2*sin(atan(0.6)) / (1 + sin(atan(0.6)))
 
@@ -171,8 +176,8 @@ double computeContinentalLithosphereSupportForThicknesses(const PlanetColumns& c
         computeColumnMohoTemperatureKelvin(surfaceTemperature, mantleTemperature, felsicThickness, mohoDepthMeters,
                                            thermalLidMeters, elapsedSeconds, crustalThermalResistance, basaltThickness);
 
-    // Non-cratonic sub-arc / young passive-margin mantle lithosphere on hydrated ocean planets yields at the ~773 K
-    // wet olivine transition (Kohlstedt, Evans & Mackwell 1995; Chen & Molnar 1983; Burov & Diament 1995), whereas
+    // Non-cratonic sub-arc / passive-margin mantle lithosphere on hydrated ocean planets yields at the ~923 K
+    // wet olivine transition (Kohlstedt, Evans & Mackwell 1995; Burov & Diament 1995; Afonso & Ranalli 2004), whereas
     // melt-depleted Archean cratonic harzburgite keels (>= 60 km) and dry planets retain the 973 K dry transition
     // (Hirth & Kohlstedt 1996; Peslier et al. 2010).
     const double effectiveHydrationFraction =

@@ -1,10 +1,11 @@
 // Cohesive Pass-1 MUSCL tectonic edge flux, one-sided edge subduction sink, and Pass-2 lower-crustal Poiseuille flux
-// assembly sharing one edge geometry pass for exact pairwise conservation (303 lines).
+// assembly sharing one edge geometry pass for exact pairwise conservation (325 lines).
 #include "column-tectonics/fn/CrustalAdvectionStages.hpp"
 
 #include "column-tectonics/fn/EvaluateEdgeSubductionSink.hpp"
 #include "column-tectonics/fn/MusclCrustalReconstruction.hpp"
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
+#include "math/fn/Smoothstep.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnHydration.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
@@ -232,19 +233,40 @@ CrustalAdvectionSubstepFlags computeCrustalAdvectionFluxesSubstep(
                     const auto& downwindScalars = packedScalarsPointer[downwind];
                     const auto& upwindGradients = packedGradientsPointer[upwind];
                     const double riftRetention = prepared.riftRetention;
+                    // Exact upwind material-velocity kinematic separation across diverging continent-ocean margins:
+                    // face velocity v_normal = 0.5*(v_1 - v_2) exceeds the upwind plate's outward speed v_upwind =
+                    // |v_normal| - 0.5*v_div by 0.5*v_div on diverging faces, which otherwise vacuum-sucks continental
+                    // felsic crust and cratonic keel into retreating ocean basins. Exact 1.0 under rigid Killing motion
+                    // (v_div == 0), convergent margins (v_div == 0), and uniform plate interiors (df == 0).
+                    const double edgeDivergence = std::max(0.0, -prepared.convergenceVelocityMetersPerSecond);
+                    const double absoluteNormalVelocity = std::abs(prepared.rawNormalVelocityMetersPerSecond);
+                    const double kinematicSuctionFraction =
+                        (edgeDivergence > 0.0 && absoluteNormalVelocity > 1.0e-15)
+                            ? std::clamp((0.5 * edgeDivergence) / absoluteNormalVelocity, 0.0, 1.0)
+                            : 0.0;
+                    const double continentalMarginContrast =
+                        (upwindScalars.felsicThicknessMeters > downwindScalars.felsicThicknessMeters + 1.0)
+                            ? math::evaluateSmoothStep(0.0, 4'000.0,
+                                                       upwindScalars.felsicThicknessMeters -
+                                                           downwindScalars.felsicThicknessMeters)
+                            : 0.0;
+                    const double continentalKinematicRetention =
+                        riftRetention * (1.0 - continentalMarginContrast * kinematicSuctionFraction);
                     const double faceBasalt = CrustalScalarGradients::evaluatePrecomputedTvdFaceValue(
                         upwindScalars.basaltThicknessMeters, downwindScalars.basaltThicknessMeters,
                         upwindGradients.basaltGradientPerMeter, prepared.scaledUpwindTangent, false);
                     const double faceFelsic =
-                        riftRetention * CrustalScalarGradients::evaluatePrecomputedTvdFaceValue(
-                                            upwindScalars.felsicThicknessMeters,
-                                            riftRetention * downwindScalars.felsicThicknessMeters,
-                                            upwindGradients.felsicGradientPerMeter, prepared.scaledUpwindTangent, true);
+                        continentalKinematicRetention *
+                        CrustalScalarGradients::evaluatePrecomputedTvdFaceValue(
+                            upwindScalars.felsicThicknessMeters,
+                            continentalKinematicRetention * downwindScalars.felsicThicknessMeters,
+                            upwindGradients.felsicGradientPerMeter, prepared.scaledUpwindTangent, true);
                     const double faceKeel =
-                        riftRetention * CrustalScalarGradients::evaluatePrecomputedTvdFaceValue(
-                                            upwindScalars.cratonicKeelThicknessMeters,
-                                            riftRetention * downwindScalars.cratonicKeelThicknessMeters,
-                                            upwindGradients.keelGradientPerMeter, prepared.scaledUpwindTangent, true);
+                        continentalKinematicRetention *
+                        CrustalScalarGradients::evaluatePrecomputedTvdFaceValue(
+                            upwindScalars.cratonicKeelThicknessMeters,
+                            continentalKinematicRetention * downwindScalars.cratonicKeelThicknessMeters,
+                            upwindGradients.keelGradientPerMeter, prepared.scaledUpwindTangent, true);
                     faceFabric = CrustalScalarGradients::evaluatePrecomputedSignedTvdFaceValue(
                         upwindScalars.lithosphereFabric, downwindScalars.lithosphereFabric,
                         upwindGradients.fabricGradientPerMeter, prepared.scaledUpwindTangent, false);

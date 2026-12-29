@@ -169,10 +169,9 @@ void evaluateCommittedSecularPlateKinematics(const planetColumns::PlanetColumns&
                 const double edgeDivergence = std::max(0.0, -kinematics.edgeConvergenceMetersPerSecond);
                 const double divergenceRatio =
                     edgeDivergence / (edgeDivergence + activeCollisionVelocityScaleMetersPerSecond);
-                edgeRiftOpeningData[edgeIndex] =
-                    (edgeDivergence > 0.0 && effectiveYield > 0.1)
-                        ? std::clamp((effectiveYield * effectiveYield) * divergenceRatio, 0.0, 1.0)
-                        : 0.0;
+                edgeRiftOpeningData[edgeIndex] = (edgeDivergence > 0.0 && effectiveYield > 0.1)
+                                                     ? std::clamp(effectiveYield * divergenceRatio, 0.0, 1.0)
+                                                     : 0.0;
             }
         });
 

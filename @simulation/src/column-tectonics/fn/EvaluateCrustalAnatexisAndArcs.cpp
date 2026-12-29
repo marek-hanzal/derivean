@@ -1,11 +1,12 @@
 // Cohesive overriding-plate arc emplacement at physical Syracuse & Abers (2006) geodesic trench-to-arc distance,
-// lower-crustal anatexis, and joint magmatic total-crust ceiling evaluation (343 lines).
+// lower-crustal anatexis, and joint magmatic total-crust ceiling evaluation (350 lines).
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/ColumnDecompressionMelting.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -53,16 +54,12 @@ struct OverridingArcCandidate {
     constexpr double ironBuoyancyFactor =
         (mantleDensity - planetColumns::referenceIronDensityKilogramsPerCubicMeter) / mantleDensity;
     const auto lithosphereGeometry = planetColumns::computeColumnLithosphereGeometry(columns, index);
+    const auto thermalProfile = planetColumns::computeColumnSubMohoThermalProfile(
+        columns, index, lithosphereGeometry.totalCrustThicknessMeters);
     const double ironThickness = planetColumns::computeColumnSurfaceIronThicknessMeters(columns, index);
-    const double thermalSubsidence =
-        0.5 * planetColumns::mantleThermalExpansionCoefficientPerKelvin *
-        std::max(0.0, columns.mantleTemperatureKelvin[index] - columns.surfaceTemperatureKelvin[index]) *
-        lithosphereGeometry.thermalLithosphereThicknessMeters;
-    const double keelLift = (planetColumns::cratonicKeelDensityDeficitKilogramsPerCubicMeter / mantleDensity) *
-                            lithosphereGeometry.effectiveSubMohoKeelThicknessMeters;
     return basaltBuoyancyFactor * columns.basaltThicknessMeters[index] +
            felsicBuoyancyFactor * columns.felsicThicknessMeters[index] + ironBuoyancyFactor * ironThickness -
-           std::max(0.0, thermalSubsidence - keelLift);
+           thermalProfile.netTotalThermalSubsidenceMeters;
 }
 
 // Syracuse & Abers (2006) global trench-to-volcanic-arc distance kernel (~100-250 km, peak 175 km): suppresses
@@ -274,8 +271,18 @@ void routeCellSubductionArcMagma(const planetColumns::PlanetColumns& columns,
     auto& targetCells = workspace.cellArcTargetCells[cellIndex];
     auto& rawShares = workspace.cellArcRawShares[cellIndex];
     for (std::size_t slot = 0U; slot < selectedCount; ++slot) {
-        targetCells[slot] = candidates[slot].cellIndex;
-        rawShares[slot] = delta.arcFelsicMassKilograms * (candidates[slot].weight / selectedWeightSum);
+        const std::uint32_t targetCell = candidates[slot].cellIndex;
+        // Hildreth & Moorbath (1988) MASH zone & Jagoutz & Kelemen (2015): intra-oceanic island arcs yield ~25% net
+        // buoyant felsic crust (75% mafic lower-arc cumulate stays in the mantle), whereas continental-margin
+        // Cordilleran arcs (>= 12 km felsic) differentiate and assimilate 100% into buoyant granitoid crust.
+        const double mashFelsicEfficiency =
+            intraOceanicArcFelsicFraction + (1.0 - intraOceanicArcFelsicFraction) *
+                                                math::evaluateSmoothStep(continentalMashArcOnsetFelsicThicknessMeters,
+                                                                         continentalMashArcFullFelsicThicknessMeters,
+                                                                         columns.felsicThicknessMeters[targetCell]);
+        targetCells[slot] = targetCell;
+        rawShares[slot] =
+            delta.arcFelsicMassKilograms * (candidates[slot].weight / selectedWeightSum) * mashFelsicEfficiency;
     }
     workspace.cellArcTargetCount[cellIndex] = static_cast<std::uint8_t>(selectedCount);
     workspace.cellHasOverridingArc[cellIndex] = 1U;

@@ -10,6 +10,8 @@ struct EdgeSubductionSinkPacket {
     double rawSubductedBasaltMassKilograms = 0.0;
     double rawSubductedVeneerFelsicMassKilograms = 0.0;
     double rawOffscrapedVeneerFelsicMassKilograms = 0.0;
+    double rawSubductedKeelVolumeCubicMeters = 0.0;
+    double rawOffscrapedKeelVolumeCubicMeters = 0.0;
     double rawSubductedSurfaceIronMassKilograms = 0.0;
     double subductedAreaSquareMeters = 0.0;
     double effectiveLateralSweptAreaSquareMeters = 0.0;

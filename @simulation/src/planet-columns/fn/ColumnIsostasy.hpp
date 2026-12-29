@@ -60,6 +60,82 @@ inline void invokeBedrockElevationRefresh(PlanetColumns& columns, core::WorkQueu
     return transitionScale * std::log1p(std::exp(scaled));
 }
 
+// Shared Jordan (1975, 1978, 1988) & Lee, Luffi & Chin (2011) exact linear-geotherm partition of conductive thermal
+// lid subsidence across the crustal layer [0, H_crust] and sub-Moho mantle lithosphere [H_crust, H_L]:
+//   - totalThermalSubsidence = 0.5 * alpha_m * (T_m - T_s) * H_L
+//   - subMohoThermalSubsidence = 0.5 * alpha_m * (T_m - T_Moho) * H_sub = 0.5 * alpha_m * (T_m - T_s) * H_sub^2 / H_L
+//   - crustalThermalSubsidence = totalThermalSubsidence - subMohoThermalSubsidence
+// Because crustal + sub-Moho thermal integrals sum identically to 0.5 * alpha_m * (T_m - T_s) * H_L whenever H_keel ==
+// 0, every Airy/Pratt/flexure/oceanic identity holds to machine precision, while a chemically depleted sub-Moho
+// harzburgite keel (H_keel > 0) neutralizes strictly the sub-Moho mantle contraction without sinking or artificially
+// levitating thick cratons.
+struct ColumnSubMohoThermalProfile {
+    double totalCrustThicknessMeters = 0.0;
+    double thermalLithosphereThicknessMeters = 0.0;
+    double subMohoMantleLidThicknessMeters = 0.0;
+    double effectiveSubMohoKeelThicknessMeters = 0.0;
+    double coolingContrastKelvin = 0.0;
+    double totalThermalSubsidenceMeters = 0.0;
+    double crustalThermalSubsidenceMeters = 0.0;
+    double subMohoThermalSubsidenceMeters = 0.0;
+    double rawKeelUpliftMeters = 0.0;
+    double netSubMohoThermalSubsidenceMeters = 0.0;
+    double netTotalThermalSubsidenceMeters = 0.0;
+};
+
+[[nodiscard]] inline ColumnSubMohoThermalProfile computeColumnSubMohoThermalProfileForDimensions(
+    double surfaceTemperatureKelvin, double mantleTemperatureKelvin, double totalCrustThicknessMeters,
+    double thermalLithosphereThicknessMeters, double effectiveSubMohoKeelThicknessMeters) noexcept {
+    const double clampedCrustMeters = std::max(0.0, totalCrustThicknessMeters);
+    const double clampedLithosphereMeters =
+        std::clamp(thermalLithosphereThicknessMeters, 0.0, maximumLithosphereThicknessMeters);
+    const double subMohoLidMeters = std::max(0.0, clampedLithosphereMeters - clampedCrustMeters);
+    const double effectiveKeelMeters = std::clamp(effectiveSubMohoKeelThicknessMeters, 0.0, subMohoLidMeters);
+    const double coolingContrastKelvin = std::max(0.0, mantleTemperatureKelvin - surfaceTemperatureKelvin);
+
+    const double totalThermalSubsidenceMeters =
+        0.5 * mantleThermalExpansionCoefficientPerKelvin * coolingContrastKelvin * clampedLithosphereMeters;
+    const double subMohoThermalSubsidenceMeters =
+        (clampedLithosphereMeters > 0.0 && subMohoLidMeters > 0.0)
+            ? (0.5 * mantleThermalExpansionCoefficientPerKelvin * coolingContrastKelvin *
+               ((subMohoLidMeters * subMohoLidMeters) / clampedLithosphereMeters))
+            : 0.0;
+    const double crustalThermalSubsidenceMeters =
+        std::max(0.0, totalThermalSubsidenceMeters - subMohoThermalSubsidenceMeters);
+    const double rawKeelUpliftMeters =
+        (cratonicKeelDensityDeficitKilogramsPerCubicMeter / referenceMantleDensityKilogramsPerCubicMeter) *
+        effectiveKeelMeters;
+    const double netSubMohoThermalSubsidenceMeters =
+        (subMohoThermalSubsidenceMeters > 0.0 && rawKeelUpliftMeters > 0.0)
+            ? smoothExcessAboveThreshold(subMohoThermalSubsidenceMeters, rawKeelUpliftMeters,
+                                         0.05 * subMohoThermalSubsidenceMeters)
+            : subMohoThermalSubsidenceMeters;
+
+    return ColumnSubMohoThermalProfile{
+        .totalCrustThicknessMeters = clampedCrustMeters,
+        .thermalLithosphereThicknessMeters = clampedLithosphereMeters,
+        .subMohoMantleLidThicknessMeters = subMohoLidMeters,
+        .effectiveSubMohoKeelThicknessMeters = effectiveKeelMeters,
+        .coolingContrastKelvin = coolingContrastKelvin,
+        .totalThermalSubsidenceMeters = totalThermalSubsidenceMeters,
+        .crustalThermalSubsidenceMeters = crustalThermalSubsidenceMeters,
+        .subMohoThermalSubsidenceMeters = subMohoThermalSubsidenceMeters,
+        .rawKeelUpliftMeters = rawKeelUpliftMeters,
+        .netSubMohoThermalSubsidenceMeters = netSubMohoThermalSubsidenceMeters,
+        .netTotalThermalSubsidenceMeters = crustalThermalSubsidenceMeters + netSubMohoThermalSubsidenceMeters,
+    };
+}
+
+[[nodiscard]] inline ColumnSubMohoThermalProfile computeColumnSubMohoThermalProfile(
+    const PlanetColumns& columns, std::uint32_t columnIndex, double totalCrustThicknessMeters) noexcept {
+    const auto lithosphereGeometry =
+        computeColumnLithosphereGeometryForCrustThickness(columns, columnIndex, totalCrustThicknessMeters);
+    return computeColumnSubMohoThermalProfileForDimensions(
+        columns.surfaceTemperatureKelvin[columnIndex], columns.mantleTemperatureKelvin[columnIndex],
+        lithosphereGeometry.totalCrustThicknessMeters, lithosphereGeometry.thermalLithosphereThicknessMeters,
+        lithosphereGeometry.effectiveSubMohoKeelThicknessMeters);
+}
+
 // Coupled continental conductive + radiogenic brittle upper-crust lid thickness [m] and Anderson (1905) / Byerlee
 // (1978) / Molnar & Lyon-Caen (1988) integrated normal-faulting lithospheric support force F_support [N/m] down to the
 // quartz brittle-ductile transition (623 K; Kohlstedt, Evans & Mackwell 1995; Jaupart & Mareschal 2003).

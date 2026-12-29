@@ -102,12 +102,11 @@ double evaluateFinalPicardEdgeChunk(std::size_t beginEdge, std::size_t endEdge,
             if (edgeDivergence > 0.0) {
                 localMaximumTensileStress = std::max(localMaximumTensileStress, actualStressPascals);
             }
-            const double boundaryWeakness = effectiveYieldPointer[edgeIndex];
+            const double boundaryWeakness = std::max(effectiveYieldPointer[edgeIndex], staticEdge.seedDamage);
             if (edgeDivergence > 0.0 && boundaryWeakness > 0.1) {
                 const double divergenceRatio =
                     edgeDivergence / (edgeDivergence + activeCollisionVelocityScaleMetersPerSecond);
-                workspace.edgeRiftOpeningFactor[edgeIndex] =
-                    std::clamp((boundaryWeakness * boundaryWeakness) * divergenceRatio, 0.0, 1.0);
+                workspace.edgeRiftOpeningFactor[edgeIndex] = std::clamp(boundaryWeakness * divergenceRatio, 0.0, 1.0);
             } else {
                 workspace.edgeRiftOpeningFactor[edgeIndex] = 0.0;
             }

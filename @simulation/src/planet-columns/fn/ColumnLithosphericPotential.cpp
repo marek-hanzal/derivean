@@ -15,9 +15,11 @@ struct ConductiveLidBalance {
     double realizedKeelNeutralizationNewtonsPerMeter = 0.0;
 };
 
-// Jordan (1978) isopycnic sub-Moho keel neutralization of the conductive thermal lid deficit: places the chemically
-// depleted harzburgite keel strictly below the Moho inside [H_crust, H_L] with exact depth-integrated buoyancy moment,
-// remaining strictly bounded without reversing sign. Shared identically by lithospheric GPE and Kaus GPE stiffness.
+// Jordan (1975, 1978, 1988) isopycnic sub-Moho keel neutralization of the conductive thermal lid deficit: places the
+// chemically depleted harzburgite keel (60 kg/m^3; Lee, Luffi & Chin 2011) strictly below the Moho inside [H_crust,
+// H_L] with exact depth-integrated buoyancy moment, neutralizing conductive lid deficit smoothly without reversing sign
+// (craton U_GPE varies by < 0.2% across 80..200 km keel growth while preserving full Kaus GPE stiffness). Shared
+// identically by lithospheric GPE and Kaus GPE stiffness.
 [[nodiscard]] ConductiveLidBalance computeConductiveLidBalanceForStratifiedCrust(
     const PlanetColumns& columns, std::uint32_t columnIndex, double totalCrustThicknessMeters,
     double totalCrustMassPerAreaKilogramsPerSquareMeter) noexcept {

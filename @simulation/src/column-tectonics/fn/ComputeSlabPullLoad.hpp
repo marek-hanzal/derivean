@@ -5,6 +5,7 @@
 #include "math/fn/Smoothstep.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnDecompressionEquilibrium.hpp"
+#include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
@@ -90,14 +91,15 @@ namespace derivean::simulation::columnTectonics {
         0.0, 1.0);
 }
 
-// Pure Archimedes negative buoyancy load of a lithospheric column relative to underlying asthenosphere [kg/m^2]
-// (Hacker, Abers & Peacock 2003; Cloos 1993; Ito & Kennedy 1971; Turcotte & Schubert 2014 Ch. 6 Eq. 6.378):
-//   B_slab = max(0, 0.5*rho_m*alpha_V*(T_m - T_s)*H_L + (rho_ecl - rho_m)*H_b_ecl
-//                   - (rho_m - rho_b)*H_b_buoyant - (rho_m - rho_f)*H_f - dRho_k*H_k)
+// Pure Archimedes negative buoyancy load of a lithospheric column relative to hot underlying asthenosphere
+// rho_a = rho_m * [1 - alpha_m * (T_m - T_s)] [kg/m^2] (Hacker, Abers & Peacock 2003; Cloos 1993; Ito & Kennedy 1971;
+// Lachenbruch & Morgan 1990; Jordan 1978, 1988; Turcotte & Schubert 2014 Ch. 6 Eq. 6.378):
+//   B_slab = max(0, rho_m * alpha_m * (T_m - T_s) * H_c + 0.5 * rho_m * alpha_m * (T_m - T_Moho) * H_sub
+//                   + (rho_ecl - rho_m) * H_b_ecl - (rho_m - rho_b) * H_b_buoyant
+//                   - (rho_m - rho_f) * H_f + (rho_Fe - rho_m) * H_Fe - dRho_k * H_k)
 [[nodiscard]] inline double computeColumnNegativeBuoyancyKilogramsPerSquareMeter(
     const planetColumns::PlanetColumns& columns, std::uint32_t columnIndex) noexcept {
     constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
-    constexpr double thermalExpansionCoefficient = planetColumns::mantleThermalExpansionCoefficientPerKelvin;
     const double basaltThickness = std::max(0.0, columns.basaltThicknessMeters[columnIndex]);
     const double felsicThickness = std::max(0.0, columns.felsicThicknessMeters[columnIndex]);
     const double ironThickness = planetColumns::computeColumnSurfaceIronThicknessMeters(columns, columnIndex);
@@ -105,13 +107,10 @@ namespace derivean::simulation::columnTectonics {
                                                 columnIndex < columns.crustalTotalThicknessMeters.size()
                                                     ? columns.crustalTotalThicknessMeters[columnIndex]
                                                     : 0.0);
-    const auto lithosphereGeometry =
-        planetColumns::computeColumnLithosphereGeometryForCrustThickness(columns, columnIndex, totalCrustThickness);
-    const double lithosphereThickness = lithosphereGeometry.thermalLithosphereThicknessMeters;
-    const double coolingContrast =
-        std::max(0.0, columns.mantleTemperatureKelvin[columnIndex] - columns.surfaceTemperatureKelvin[columnIndex]);
-    const double thermalExcessLoad =
-        0.5 * mantleDensity * thermalExpansionCoefficient * coolingContrast * lithosphereThickness;
+    const auto thermalProfile =
+        planetColumns::computeColumnSubMohoThermalProfile(columns, columnIndex, totalCrustThickness);
+    const double lithosphereThickness = thermalProfile.thermalLithosphereThicknessMeters;
+    const double thermalExcessLoad = mantleDensity * thermalProfile.totalThermalSubsidenceMeters;
     const double eclogitizedFraction =
         computeMaficEclogitizationFraction(basaltThickness, felsicThickness, totalCrustThickness, lithosphereThickness,
                                            columns.parameters.surfaceGravityMetersPerSecondSquared);
@@ -127,7 +126,7 @@ namespace derivean::simulation::columnTectonics {
     const double ironExcessLoad =
         std::max(0.0, planetColumns::referenceIronDensityKilogramsPerCubicMeter - mantleDensity) * ironThickness;
     const double keelBuoyancy = planetColumns::cratonicKeelDensityDeficitKilogramsPerCubicMeter *
-                                lithosphereGeometry.effectiveSubMohoKeelThicknessMeters;
+                                thermalProfile.effectiveSubMohoKeelThicknessMeters;
     return std::max(0.0, thermalExcessLoad + eclogiteExcessLoad + ironExcessLoad - basaltBuoyancy - felsicBuoyancy -
                              keelBuoyancy);
 }

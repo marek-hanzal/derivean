@@ -57,17 +57,21 @@ inline constexpr double eclogiteTransitionOnsetPressurePascals = 1.30e9;
 inline constexpr double eclogiteTransitionFullPressurePascals =
     thermodynamics::basaltEquationOfState.metamorphicTransitionPressurePascals;
 inline constexpr double matureSlabDescentReferenceDepthMeters = 62'000.0;
-inline constexpr double slabDescentFelsicBuoyancyScaleMeters = 4'000.0;
+// Cloos (1993, GSA Bull. 105:715-737, Table 1 & Fig. 12): thinned/stretched continental margins and oceanic micro-arcs
+// carrying <= 8 km buoyant felsic crust (~15 km total crust over 7 km MORB) remain subductable once mafic crust
+// eclogitizes during slab descent (offscraping buoyant felsic onto the overriding plate), whereas >= 12 km continents
+// remain positively buoyant and arrest subduction.
+inline constexpr double slabDescentFelsicBuoyancyScaleMeters = 8'000.0;
 inline constexpr double oceanicBathymetryContrastScaleMeters = 250.0;
 inline constexpr double mantleConvergenceSymmetryVelocityMetersPerSecond = 0.02 / chronology::secondsPerJulianYear;
 // Stern (2004, EPSL 226:275-292), Cloetingh, Wortel & Vlaar (1989, PAGEOPH 129:7-25), and Mueller & Phillips (1991,
 // JGR 96:651-665) subduction-initiation activation barrier: intact Atlantic-style passive continental margins resist
 // spontaneous 360-degree ring subduction until induced plate convergence ruptures a through-going localized megathrust.
 inline constexpr double slabPullConvergenceReferenceVelocityMetersPerSecond = 0.006 / chronology::secondsPerJulianYear;
-inline constexpr double slabPullDamageInitiationThreshold = 0.20;
-inline constexpr double slabPullDamageFullLocalizationThreshold = 0.55;
+inline constexpr double slabPullDamageInitiationThreshold = 0.08;
+inline constexpr double slabPullDamageFullLocalizationThreshold = 0.42;
 inline constexpr double slabPullYieldInitiationCouplingWeight = 0.75;
-inline constexpr double slabPullMantleConvergenceNucleationWeight = 0.06;
+inline constexpr double slabPullMantleConvergenceNucleationWeight = 0.15;
 inline constexpr double subductionSinkDamageOnsetThreshold = 0.10;
 inline constexpr double subductionSinkDamageFullThreshold = 0.35;
 
@@ -80,11 +84,12 @@ inline constexpr double plateBoundaryPhaseFieldWidthMeters = planetColumns::plat
 // McKenzie et al. 2000; Molnar & Lyon-Caen 1988; Rey, Vanderhaeghe & Teyssier 2001; Gleason & Tullis 1995; Burgmann &
 // Dresen 2008; Christensen & Mooney 1995): channel flow activates strictly where layered crustal GPE exceeds full
 // integrated continental lithospheric support (brittle upper crust + sub-Moho olivine lid) and confines flow within
-// mature continental crust (>= 4-8 km), leaving normal 30-42 km continents, cold collisional sutures, and jagged
-// passive coastlines sharp. Subaerial denudation and shelf clastic progradation belong strictly to directional fluvial,
-// glacial, and coastal transport in @simulation/src/column-erosion (continentalDenudationDiffusivity == 0.0).
-inline constexpr double lowerCrustContinentalMarginOnsetThicknessMeters = 4'000.0;
-inline constexpr double lowerCrustContinentalMarginTransitionWidthMeters = 4'000.0;
+// mature continental interiors above the quartz brittle-ductile transition (>= 10-16 km felsic), leaving normal
+// 35-42 km continents, cold collisional sutures, and passive coastlines sharp without smearing felsic into ocean
+// basins. Subaerial denudation and shelf clastic progradation belong strictly to directional fluvial, glacial, and
+// coastal transport in @simulation/src/column-erosion (continentalDenudationDiffusivity == 0.0).
+inline constexpr double lowerCrustContinentalMarginOnsetThicknessMeters = 10'000.0;
+inline constexpr double lowerCrustContinentalMarginTransitionWidthMeters = 6'000.0;
 inline constexpr double lowerCrustContinentalConfinementScaleMeters = 5'000.0;
 inline constexpr double extendedPlatformTotalCrustBaseMeters = 28'000.0;
 inline constexpr double continentalPlatformBaseThicknessMeters = 27'000.0;
@@ -103,15 +108,16 @@ inline constexpr double lowerCrustActivationEnergyJoulesPerMole =
 inline constexpr double minimumLowerCrustViscosityPascalSeconds = 1.0e19;
 inline constexpr double maximumLowerCrustViscosityPascalSeconds = 1.0e25;
 
-// Depleted cratonic mantle keel formation beneath hot Archean high-degree melting terranes (Jordan 1978 Isopycnic
-// Hypothesis; Schutt & Lesher 2006; Lee, Luffi & Chin 2011): ~4x felsic crust thickness (up to 200 km depleted
-// sub-Moho harzburgite root inside the 250 km unified thermal lithosphere) gated smoothly across mantle potential
-// temperature [1720 K, 1850 K] so modern cool Phanerozoic subduction arcs (~1600 K) stay thin and deformable while hot
-// Archean differentiation builds genuine cratonic roots.
-inline constexpr double cratonicKeelPerFelsicThicknessRatio = 4.0;
+// Depleted cratonic mantle keel formation beneath hot Archean-to-Paleoproterozoic high-degree melting terranes
+// (Jordan 1978, 1988 Isopycnic Hypothesis; Schutt & Lesher 2006; Lee 2003; Lee, Luffi & Chin 2011; Griffin et al.
+// 2009; Herzberg, Condie & Korenaga 2010): ~5.5x felsic crust thickness (up to 200 km depleted sub-Moho harzburgite
+// root inside the 250 km unified thermal lithosphere) gated smoothly across mantle potential temperature [1620 K,
+// 1760 K] so cool modern Phanerozoic subduction arcs (<= 1600 K) grow zero cratonic keel while Archean and
+// Proterozoic cratons stabilize 100-200 km roots.
+inline constexpr double cratonicKeelPerFelsicThicknessRatio = 5.5;
 inline constexpr double maximumCratonicKeelThicknessMeters = 200'000.0;
-inline constexpr double cratonicKeelFormationMinimumMantleTemperatureKelvin = 1720.0;
-inline constexpr double cratonicKeelFormationFullMantleTemperatureKelvin = 1850.0;
+inline constexpr double cratonicKeelFormationMinimumMantleTemperatureKelvin = 1620.0;
+inline constexpr double cratonicKeelFormationFullMantleTemperatureKelvin = 1760.0;
 
 // Smooth cratonic block stiffening (Lenardic, Moresi & Muhlhaus 2003, JGR 108, 2303: cold dry cratonic blocks are
 // ~11x more viscous than ambient oceanic lithosphere, preventing viscous spiral coffee-swirling so mature continents

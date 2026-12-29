@@ -75,11 +75,14 @@ namespace derivean::simulation::columnTectonics::detail {
     const std::uint32_t subductingCell = firstSubducts ? first : second;
     const std::uint32_t overridingCell = firstSubducts ? second : first;
     const double subductingFelsicMeters = columns.felsicThicknessMeters[subductingCell];
-    const double oceanicGuard =
+    const double pelagicSubductionGuard =
         1.0 - math::evaluateSmoothStep(subductableOceanicVeneerThicknessLimitMeters -
                                            subductableOceanicVeneerTransitionWidthMeters,
                                        subductableOceanicVeneerThicknessLimitMeters, subductingFelsicMeters);
-    if (!(oceanicGuard > 0.0)) {
+    const double terraneSubductabilityGuard =
+        1.0 - math::evaluateSmoothStep(accretableStretchedCrustThicknessOnsetMeters,
+                                       accretableStretchedCrustThicknessLimitMeters, subductingFelsicMeters);
+    if (!(terraneSubductabilityGuard > 0.0)) {
         return packet;
     }
 
@@ -87,7 +90,7 @@ namespace derivean::simulation::columnTectonics::detail {
         1.0 - rheology::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[subductingCell]);
     const double solidGate = math::evaluateSmoothStep(0.05, 0.25, solidFraction);
     const double subductionEfficiency =
-        std::clamp(polarityMagnitude * boundaryGate * oceanicGuard * solidGate, 0.0, 1.0);
+        std::clamp(polarityMagnitude * boundaryGate * terraneSubductabilityGuard * solidGate, 0.0, 1.0);
     if (!(subductionEfficiency > 0.0)) {
         return packet;
     }
@@ -108,13 +111,13 @@ namespace derivean::simulation::columnTectonics::detail {
 
     packet.rawSubductedBasaltMassKilograms =
         subductedArea * columns.basaltThicknessMeters[subductingCell] * basaltDensity;
-    // Partition incoming buoyant felsic trench veneer between deep horst-and-graben subduction-channel burial into the
-    // mantle and mechanical offscraping into an overriding continental accretionary prism (Hilde 1983; von Huene &
-    // Scholl 1991; Clift & Vannucchi 2004): intra-oceanic trenches without a continental backstop (overriding felsic
-    // <= 2.5 km, e.g. Mariana/Tonga) are non-accretionary so abyssal seafloor remains mafic basalt, whereas thick
-    // trench fill arriving at continental/arc margins (overriding felsic > 2.5..10 km) offscrapes onto the margin.
-    const double baseSubductableVeneerFelsicMass =
-        subductedArea * subductingFelsicMeters * felsicDensity * oceanicGuard;
+    // Partition incoming buoyant felsic trench crust between deep subduction-channel burial (strictly pelagic veneer
+    // < 2.5 km; Hilde 1983; von Huene & Scholl 1991; Clift & Vannucchi 2004) and conservative mechanical offscraping
+    // onto the overriding plate (including stretched 2.5-12 km transitional margin/arc terranes and imbricated
+    // depleted harzburgite keel; Cloos 1993; Cawood et al. 2009; Helmstaedt & Schulze 1989).
+    const double totalSweptFelsicMass = subductedArea * subductingFelsicMeters * felsicDensity;
+    const double baseSubductableVeneerFelsicMass = totalSweptFelsicMass * pelagicSubductionGuard;
+    const double buoyantTerraneFelsicMass = totalSweptFelsicMass * (1.0 - pelagicSubductionGuard);
     const double overridingFelsicMeters = columns.felsicThicknessMeters[overridingCell];
     const double overridingStratifiedNonMaficMeters =
         overridingCell < columns.crustalTotalThicknessMeters.size()
@@ -131,8 +134,13 @@ namespace derivean::simulation::columnTectonics::detail {
                                                  (subductingFelsicMeters + subductionChannelSedimentCapacityMeters))
                                               : 1.0;
     const double offscrapeFraction = overridingBackstopWeight * (1.0 - channelSubductionShare);
+    const double terraneAccretionWeight = overridingBackstopWeight;
     packet.rawSubductedVeneerFelsicMassKilograms = baseSubductableVeneerFelsicMass * (1.0 - offscrapeFraction);
-    packet.rawOffscrapedVeneerFelsicMassKilograms = baseSubductableVeneerFelsicMass * offscrapeFraction;
+    packet.rawOffscrapedVeneerFelsicMassKilograms =
+        baseSubductableVeneerFelsicMass * offscrapeFraction + buoyantTerraneFelsicMass * terraneAccretionWeight;
+    const double totalSweptKeelVolume = subductedArea * columns.cratonicKeelThicknessMeters[subductingCell];
+    packet.rawOffscrapedKeelVolumeCubicMeters = totalSweptKeelVolume * terraneAccretionWeight;
+    packet.rawSubductedKeelVolumeCubicMeters = totalSweptKeelVolume * (1.0 - terraneAccretionWeight);
     const double subductingCellArea = std::max(grid.cellAreasSquareMeters[subductingCell], 1.0);
     packet.rawSubductedSurfaceIronMassKilograms =
         columns.surfaceIronMassKilograms[subductingCell] > 0.0

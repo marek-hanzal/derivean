@@ -68,34 +68,18 @@ namespace derivean::simulation::columnTectonics::detail {
                                                                       std::uint32_t columnIndex,
                                                                       double totalCrustThickness,
                                                                       double delaminatedLidMeters) noexcept {
-    constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
-    constexpr double keelBuoyancyFactor =
-        planetColumns::cratonicKeelDensityDeficitKilogramsPerCubicMeter / mantleDensity;
-    const double coolingContrastKelvin =
-        std::max(0.0, columns.mantleTemperatureKelvin[columnIndex] - columns.surfaceTemperatureKelvin[columnIndex]);
-    const double thermalSubsidenceSlope =
-        0.5 * planetColumns::mantleThermalExpansionCoefficientPerKelvin * coolingContrastKelvin;
-    const auto evaluateNetThermalSubsidence = [&](double thermalLidMeters, double effectiveKeelMeters) noexcept {
-        const double thermalSubsidence = thermalSubsidenceSlope * thermalLidMeters;
-        const double keelUplift = keelBuoyancyFactor * effectiveKeelMeters;
-        return (thermalSubsidence > 0.0 && keelUplift > 0.0)
-                   ? planetColumns::smoothExcessAboveThreshold(thermalSubsidence, keelUplift, 0.05 * thermalSubsidence)
-                   : thermalSubsidence;
-    };
-
-    const auto beforeGeometry =
-        planetColumns::computeColumnLithosphereGeometryForCrustThickness(columns, columnIndex, totalCrustThickness);
-    const double netSubsidenceBefore = evaluateNetThermalSubsidence(beforeGeometry.thermalLithosphereThicknessMeters,
-                                                                    beforeGeometry.effectiveSubMohoKeelThicknessMeters);
-
+    const auto beforeProfile =
+        planetColumns::computeColumnSubMohoThermalProfile(columns, columnIndex, totalCrustThickness);
     const double updatedLithosphereMeters =
         std::max(planetColumns::minimumLithosphereThicknessMeters,
                  columns.lithosphereThicknessMeters[columnIndex] - delaminatedLidMeters);
     const double afterThermalLidMeters = std::max(updatedLithosphereMeters, totalCrustThickness);
-    const double afterEffectiveKeelMeters = std::min(beforeGeometry.effectiveSubMohoKeelThicknessMeters,
+    const double afterEffectiveKeelMeters = std::min(beforeProfile.effectiveSubMohoKeelThicknessMeters,
                                                      std::max(0.0, afterThermalLidMeters - totalCrustThickness));
-    const double netSubsidenceAfter = evaluateNetThermalSubsidence(afterThermalLidMeters, afterEffectiveKeelMeters);
-    return std::max(0.0, netSubsidenceBefore - netSubsidenceAfter);
+    const auto afterProfile = planetColumns::computeColumnSubMohoThermalProfileForDimensions(
+        columns.surfaceTemperatureKelvin[columnIndex], columns.mantleTemperatureKelvin[columnIndex],
+        totalCrustThickness, afterThermalLidMeters, afterEffectiveKeelMeters);
+    return std::max(0.0, beforeProfile.netTotalThermalSubsidenceMeters - afterProfile.netTotalThermalSubsidenceMeters);
 }
 
 struct EclogiteDelaminationEvaluation {

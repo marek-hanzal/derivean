@@ -119,6 +119,8 @@ void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns
 
                     const double rawCratonFactor = computeCratonViscosityFactor(meanKeel, meanFelsic);
                     const double cratonFactor = 1.0 + cratonStiffeningRetention * (rawCratonFactor - 1.0);
+                    const double interiorKeel = std::min(firstGeometry.effectiveSubMohoKeelThicknessMeters,
+                                                         secondGeometry.effectiveSubMohoKeelThicknessMeters);
                     const double edgeFaultRatio = computeEdgeFaultViscosityRatio(edgeMetrics.centerDistanceMeters);
                     const double seedDamage = planetColumns::evaluatePairEdgeDamage(columns.brittleDamage[first],
                                                                                     columns.brittleDamage[second]);
@@ -148,9 +150,12 @@ void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns
                              (meanOverburdenPascals /
                               (meanOverburdenPascals + tectonicEffectiveYieldOverburdenScalePascals))) *
                         fractalStrengthFactor * dryYieldStiffeningMultiplier;
-                    const double interiorKeel = std::min(firstGeometry.effectiveSubMohoKeelThicknessMeters,
-                                                         secondGeometry.effectiveSubMohoKeelThicknessMeters);
-                    const double keelFraction = interiorKeel / (interiorKeel + cratonicSutureKeelScaleMeters);
+                    // Preserve full craton-interior stiffening while lending partial dry-keel yield protection to
+                    // craton margins (Lenardic, Moresi & Muhlhaus 2003); active plumes and back-arcs still weaken via
+                    // cratonStiffeningRetention so continental rifting and marginal trenches initiate cleanly.
+                    const double effectiveYieldKeel = 0.75 * interiorKeel + 0.25 * meanKeel;
+                    const double keelFraction =
+                        effectiveYieldKeel / (effectiveYieldKeel + cratonicSutureKeelScaleMeters);
                     const double cratonYieldMultiplier = 1.0 + cratonStiffeningRetention *
                                                                    cratonicYieldStiffeningFactor *
                                                                    (keelFraction * keelFraction) * intactFraction;

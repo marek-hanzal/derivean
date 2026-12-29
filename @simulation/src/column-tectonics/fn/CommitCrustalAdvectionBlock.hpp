@@ -153,10 +153,20 @@ inline void finalizeCrustalAdvectionCommitTileScalars(planetColumns::PlanetColum
             const double convergentThickeningFactor = std::exp(std::min(-0.5 * netAreaDivergence, 0.25));
             updatedLithosphere *= convergentThickeningFactor;
         }
+        // Preserve an intact advected chemically depleted harzburgite cratonic keel (which already underwent
+        // conservative finite-volume divergence/convergence) inside the unified thermal lid so diffusive first-order
+        // upwind H_L^2 advection lag never artificially shaves surviving cratonic roots down to zero (Jordan 1978,
+        // 1988; Lee, Luffi & Chin 2011).
+        const double totalCrustThickness = columns.crustalTotalThicknessMeters[columnIndex];
+        const double advectedKeelThickness = columns.cratonicKeelThicknessMeters[columnIndex];
+        if (advectedKeelThickness > 0.0) {
+            updatedLithosphere = std::min(planetColumns::maximumLithosphereThicknessMeters,
+                                          std::max(updatedLithosphere, totalCrustThickness + advectedKeelThickness));
+        }
         columns.lithosphereThicknessMeters[columnIndex] = updatedLithosphere;
         planetColumns::enforceColumnLithosphereKeelInvariant(columns.lithosphereThicknessMeters[columnIndex],
                                                              columns.cratonicKeelThicknessMeters[columnIndex],
-                                                             columns.crustalTotalThicknessMeters[columnIndex]);
+                                                             totalCrustThickness);
 
         const double lateralNetAreaDivergence =
             (totals.netOutflowAreaSquareMeters - totals.edgeSubductedAreaSquareMeters) * inverseArea;

@@ -2505,16 +2505,20 @@ void runUnifiedKeelIsostasyAndGeothermAuditChecks(int& failures, core::WorkQueue
         planetColumns::seedColumnStratigraphyFromBulkScalars(*freeboardColumns, 5U);
         planetColumns::computeColumnIsostasy(*freeboardColumns);
 
+        // Cell 0 is a mature 95 km abyssal ocean (-4,750 m on Earth; here placed at -4,000 m reference datum), so a
+        // Jordan-isopycnic 37 km cratonic shield (125 km depleted harzburgite keel) stands ~1.7-2.2 km above that
+        // abyssal-anchored datum (equivalent to ~+0.9-1.4 km above a 65 km mean-ocean datum), while thinned 25 km
+        // shelves sit near/below sea level and 67 km collisional orogens reach Himalayan elevations (~5.5-6.2 km).
         const double seaLevelMeters = freeboardColumns->elevationMeters[0U] + 4'000.0;
         const double shieldFreeboardMeters = freeboardColumns->elevationMeters[1U] - seaLevelMeters;
         const double shelfFreeboardMeters = freeboardColumns->elevationMeters[2U] - seaLevelMeters;
         const double orogenFreeboardMeters = freeboardColumns->elevationMeters[3U] - seaLevelMeters;
         requireSimulationCondition(
             failures,
-            shieldFreeboardMeters > 600.0 && shieldFreeboardMeters < 1'300.0 && shelfFreeboardMeters > -700.0 &&
+            shieldFreeboardMeters > 1'500.0 && shieldFreeboardMeters < 2'300.0 && shelfFreeboardMeters > -700.0 &&
                 shelfFreeboardMeters < 250.0 && orogenFreeboardMeters > 4'500.0 && orogenFreeboardMeters < 6'500.0,
-            "Bulk 2,830 kg/m^3 continental density gives Earth-like shield freeboard, near-sea-level shelves, and "
-            "Himalayan-scale orogens");
+            "Bulk 2,830 kg/m^3 continental density with isopycnic Jordan keel gives Earth-like shield relief, "
+            "near-sea-level shelves, and Himalayan-scale orogens");
 
         const auto noIronGeometry = planetColumns::computeColumnLithosphereGeometry(*freeboardColumns, 4U);
         const auto withIronGeometry = planetColumns::computeColumnLithosphereGeometry(*freeboardColumns, 5U);
@@ -2522,12 +2526,17 @@ void runUnifiedKeelIsostasyAndGeothermAuditChecks(int& failures, core::WorkQueue
                               noIronGeometry.effectiveSubMohoKeelThicknessMeters -
                                   withIronGeometry.effectiveSubMohoKeelThicknessMeters,
                               10'000.0, 1.0e-6, "m");
+        const auto noIronThermalProfile = planetColumns::computeColumnSubMohoThermalProfile(
+            *freeboardColumns, 4U, noIronGeometry.totalCrustThicknessMeters);
+        const auto withIronThermalProfile = planetColumns::computeColumnSubMohoThermalProfile(
+            *freeboardColumns, 5U, withIronGeometry.totalCrustThicknessMeters);
         const double expectedIronElevationDropMeters =
             10'000.0 *
-            ((planetColumns::referenceIronDensityKilogramsPerCubicMeter -
-              planetColumns::referenceMantleDensityKilogramsPerCubicMeter) +
-             planetColumns::cratonicKeelDensityDeficitKilogramsPerCubicMeter) /
-            planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+                (planetColumns::referenceIronDensityKilogramsPerCubicMeter -
+                 planetColumns::referenceMantleDensityKilogramsPerCubicMeter) /
+                planetColumns::referenceMantleDensityKilogramsPerCubicMeter +
+            (withIronThermalProfile.netTotalThermalSubsidenceMeters -
+             noIronThermalProfile.netTotalThermalSubsidenceMeters);
         requireSimulationNear(failures,
                               "ColumnIsostasy includes surface iron in both Airy buoyancy and sub-Moho keel ceiling",
                               freeboardColumns->elevationMeters[4U] - freeboardColumns->elevationMeters[5U],

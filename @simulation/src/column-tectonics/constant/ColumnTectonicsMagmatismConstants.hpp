@@ -37,6 +37,12 @@ inline constexpr double subductionRecyclingBasaltThresholdMeters = 9'000.0;
 inline constexpr double lowerCrustEclogiteAnatexisBasaltThresholdMeters = 11'000.0;
 inline constexpr double subductableOceanicVeneerThicknessLimitMeters = 2'500.0;
 inline constexpr double subductableOceanicVeneerTransitionWidthMeters = 1'000.0;
+// Accretionary terrane offscraping ceiling for stretched rifted continental margins and immature oceanic micro-arcs
+// riding on negatively buoyant oceanic slabs (Cloos 1993; Oxburgh 1972; Cawood et al. 2009): dense mafic slab
+// subducts beneath overriding plates while buoyant > 2.5 km felsic crust and depleted keel offscrape conservatively
+// onto the overriding margin (zero deep-mantle felsic burial above 2.5 km; full collision block above 12 km).
+inline constexpr double accretableStretchedCrustThicknessOnsetMeters = 8'000.0;
+inline constexpr double accretableStretchedCrustThicknessLimitMeters = 12'000.0;
 // Downgoing oceanic horst-and-graben subduction-channel sediment capacity (~500 m; Hilde 1983; von Huene & Scholl
 // 1991; Clift & Vannucchi 2004): thin pelagic ooze (<= 500 m) is predominantly carried into the mantle, whereas thick
 // (> 1 km) trench turbidite aprons and immature island arcs are predominantly offscraped onto an overriding
@@ -48,27 +54,35 @@ inline constexpr double fullContinentalBackstopOffscrapeFelsicThicknessMeters = 
 // eclogite boundary (~1.80-1.95 GPa, ~60-65 km crustal depth on Earth, matching docs/credits.md 1.85 GPa at 1,000 K)
 // and requires Moho temperatures above the cold cratonic shield floor (> 673-773 K) for Rayleigh-Taylor convective
 // instability on geological timescales, keeping 35-53 km Archean cratons stable.
-inline constexpr double eclogiteDelaminationPressureThresholdPascals = 1.80e9;
+inline constexpr double eclogiteDelaminationPressureThresholdPascals = 1.85e9;
 inline constexpr double eclogiteDelaminationPressureRampPascals = 0.15e9;
 inline constexpr double eclogiteDelaminationMinimumMohoTemperatureKelvin = 673.15;
 inline constexpr double eclogiteDelaminationFullMohoTemperatureKelvin = 773.15;
 inline constexpr double eclogiteDelaminationNonlinearExcessScaleMeters = 15'000.0;
 inline constexpr double minimumDelaminatedSubMohoLidMeters = 5'000.0;
 inline constexpr double subductionRecyclingTimescaleSeconds = 4.0e6 * chronology::secondsPerJulianYear;
-inline constexpr double primaryArcMeltToFelsicEfficiency = 0.75;
-inline constexpr double maximumSubductionArcFelsicConversionFraction = 0.12;
+// Reymer & Schubert (1984, Tectonics 3:63-77) and Stern (2002): global magmatic arc crustal addition (~2.5-3.5 km^3/yr)
+// represents ~12-18% of subducted oceanic basalt flux (~21 km^3/yr) at mature Cordilleran MASH margins.
+inline constexpr double primaryArcMeltToFelsicEfficiency = 0.95;
+inline constexpr double maximumSubductionArcFelsicConversionFraction = 0.20;
+// Hildreth & Moorbath (1988) MASH zone & Jagoutz & Kelemen (2015): intra-oceanic island arcs retain ~35% net buoyant
+// felsic-to-intermediate differentiate while continental-margin Cordilleran arcs (>= 8 km felsic) reach 100% yield.
+inline constexpr double intraOceanicArcFelsicFraction = 0.35;
+inline constexpr double continentalMashArcOnsetFelsicThicknessMeters = 1'500.0;
+inline constexpr double continentalMashArcFullFelsicThicknessMeters = 8'000.0;
 inline constexpr double subductionWedgeMeltingPressurePascals = 2.5e9;
 inline constexpr double referenceSubductionWedgeWaterWeightPercent = 0.80;
 inline constexpr double trenchToArcMinimumDistanceMeters = 100'000.0;
 inline constexpr double trenchToArcPreferredDistanceMeters = 175'000.0;
 inline constexpr double trenchToArcDistanceSpreadMeters = 60'000.0;
 inline constexpr double trenchToArcMaximumDistanceMeters = 300'000.0;
-// Total-crust hydrostatic magmatic neutral-buoyancy ceilings (Christensen & Mooney 1995, JGR 100(B6):9761-9788;
-// Stern 2002 Sec. 6; Profeta et al. 2015 Fig. 1; Ryan 1987): transitions smoothly from 25.5 km total crust (~18.5 km
-// felsic over 7 km MORB) for unconfined intra-oceanic arcs to 33.5 km total crust (~26.5 km felsic over 7 km mafic
-// lower crust) for mature continental-margin arcs, preventing 44-46 km continental plateaus (+2.2..+3.2 km ASL).
-inline constexpr double unconfinedMagmaticTotalCrustCeilingMeters = 25'500.0;
-inline constexpr double confinedMagmaticTotalCrustCeilingMeters = 33'500.0;
+// Total-crust hydrostatic magmatic neutral-buoyancy ceilings (Christensen & Mooney 1995, JGR 100(B6):9761-9788:
+// 39.2 km global continental mean, 41.5 km shields; Stern 2002 Sec. 6; Profeta et al. 2015 Fig. 1; Ryan 1987):
+// transitions smoothly from 27.5 km total crust (~20.5 km felsic over 7 km MORB) for unconfined intra-oceanic arcs to
+// 39.5 km total crust (~32.5 km felsic over 7 km mafic lower crust) for mature continental-margin arcs while keeping
+// deep eclogitic orogen roots bounded by Moho delamination (~55-65 km).
+inline constexpr double unconfinedMagmaticTotalCrustCeilingMeters = 27'500.0;
+inline constexpr double confinedMagmaticTotalCrustCeilingMeters = 39'500.0;
 inline constexpr double unconfinedMagmaticFelsicCeilingMeters =
     unconfinedMagmaticTotalCrustCeilingMeters - equilibriumRidgeBasaltThicknessMeters;
 inline constexpr double confinedMagmaticFelsicCeilingMeters =
@@ -93,7 +107,9 @@ inline constexpr double decompressionMeltExtrusiveEdificeFraction = 0.35;
 inline constexpr double subductionArcExtrusiveEdificeFraction = 0.15;
 inline constexpr double decompressionMeltLithosphereThinningFloorMeters = 25'000.0;
 inline constexpr double decompressionMeltLithosphereRejuvenationScaleMeters = 20'000.0;
-inline constexpr double decompressionMeltKeelRejuvenationScaleMeters = 45'000.0;
+// Refractory dry Archean harzburgite cratonic keels resist small magma additions and erode significantly only under
+// sustained mantle plume head / LIP melting (Lee, Luffi & Chin 2011; Foley 2008).
+inline constexpr double decompressionMeltKeelRejuvenationScaleMeters = 150'000.0;
 inline constexpr double decompressionAmbientReferenceFelsicScaleMeters = 5'000.0;
 inline constexpr double decompressionMeltAmbientScatterBandKelvin = 25.0;
 
@@ -101,14 +117,13 @@ inline constexpr double decompressionMeltAmbientScatterBandKelvin = 25.0;
 // basaltic oceanic plateaus / volcanic roots (Moyen & Martin 2012, Lithos 148:312-336; Rapp & Watson 1995, J. Petrol.
 // 36:891-931; Bedard 2006, GCA 70(5):1188-1214; Dhuime et al. 2012, Science 335:1334-1336; Herzberg, Condie & Korenaga
 // 2010): draws mass strictly from thickened basalt (30% TTG felsic + 70% dense garnet-amphibolite/eclogitic restite
-// returning to mantle), localized to genuinely hot early-Archean mantle plume cores (T_m in [1885, 1920] K and
-// +36..58 K above mean; Farnetani 1997; Dalton et al. 2014) or deep garnet-stable mafic sagduction roots (1.05-1.35
-// GPa, ~36-46 km thickened plateau basalt; Rapp & Watson 1995), so TTG shuts off naturally as the Archean mantle cools
-// below ~1885 K and hands off to Proterozoic/Phanerozoic subduction-arc crust growth while keeping Hadean seafloor
-// mafic.
+// returning to mantle), localized to genuine hot Archean mantle plume cores (T_m in [1885, 1920] K and +65..90 K above
+// ambient mantle; Farnetani 1997; Dalton et al. 2014; Herzberg et al. 2010) or deep garnet-stable mafic sagduction
+// roots (1.05-1.35 GPa, ~36-46 km thickened plateau basalt; Rapp & Watson 1995), keeping ambient Archean oceanic
+// seafloor cleanly mafic while nucleating discrete thick Archean proto-cratons.
 inline constexpr double archeanTtgMinimumMantleTemperatureKelvin = 1885.0;
 inline constexpr double archeanTtgTemperatureRampKelvin = 35.0;
-inline constexpr double archeanTtgPlumeExcessThresholdKelvin = 36.0;
+inline constexpr double archeanTtgPlumeExcessThresholdKelvin = 52.0;
 inline constexpr double archeanTtgPlumeExcessRampKelvin = 22.0;
 inline constexpr double archeanTtgMinimumBasaltThicknessMeters = 12'000.0;
 inline constexpr double archeanTtgFullBasaltThicknessMeters = 18'000.0;
@@ -116,8 +131,8 @@ inline constexpr double archeanTtgMinimumMohoPressurePascals = 0.45e9;
 inline constexpr double archeanTtgFullMohoPressurePascals = 0.90e9;
 inline constexpr double archeanTtgDeepRootMinimumPressurePascals = 1.05e9;
 inline constexpr double archeanTtgDeepRootFullPressurePascals = 1.35e9;
-inline constexpr double archeanTtgTargetThicknessMeters = 22'000.0;
-inline constexpr double archeanTtgDifferentiationTimescaleSeconds = 120.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double archeanTtgTargetThicknessMeters = 34'000.0;
+inline constexpr double archeanTtgDifferentiationTimescaleSeconds = 75.0e6 * chronology::secondsPerJulianYear;
 
 // Hydrous/thermal overriding back-arc weakening belt (~150-350 km behind active subduction trenches; Hyndman, Currie &
 // Mazzotti 2005; Currie & Hyndman 2006): propagates softening across continent-continent edges behind trenches so

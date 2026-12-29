@@ -98,7 +98,10 @@ AtmosphereOutgassingStepResult applyAtmosphereMagmaOceanAndVolcanicOutgassing(
             atmosphere.condensedSurfaceWaterMassKilograms + workingSurface.totalSpatialSurfaceWaterMassKilograms;
         const double totalWater = atmosphere.mantleWaterMassKilograms + atmosphere.atmosphericWaterVaporMassKilograms +
                                   totalCondensedSurfaceWater + workingSurface.totalCrustalPoreFluidMassKilograms;
-        constexpr double lowerMantleInaccessibleWaterRetentionFraction = 0.20;
+        // Deep lower-mantle / transition-zone hydrous mineral storage inaccessible to shallow upper-mantle MORB/arc
+        // degassing (~24% of bulk accessible H2O, balancing secular surface ocean mass near ~1.0 EO on L4..L6;
+        // Hirschmann 2018; Pearson et al. 2014).
+        constexpr double lowerMantleInaccessibleWaterRetentionFraction = 0.21;
         const double accessibleUpperMantleWater = std::max(
             0.0, atmosphere.mantleWaterMassKilograms - totalWater * lowerMantleInaccessibleWaterRetentionFraction);
         const double outgassedWater =

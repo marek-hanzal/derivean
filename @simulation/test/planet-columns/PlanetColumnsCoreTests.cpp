@@ -772,9 +772,12 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
         failures, coldCratonViscosity > 1.0e23 && hotOrogenViscosity < 1.0e20,
         "Moho Arrhenius rheology keeps cold cratonic margins sharp while relaxing hot thickened orogens");
 
-    // 4. Jordan (1978) isopycnic cratonic keel compensation: a mature 35 km felsic + 140 km sub-Moho keel craton
-    //    (unified thermal lid H_L = 175 km) compensates thermal subsidence by ~1.27 km relative to a keel-free 175 km
-    //    lid and stands realistically above mature 7 km oceanic crust (H_L = 95 km) at bulk density 2,830 kg/m^3.
+    // 4. Jordan (1975, 1978, 1988) isopycnic cratonic keel compensation & neutrality:
+    //    (a) A mature 35 km felsic + 140 km sub-Moho depleted harzburgite keel (unified lid H_L = 175 km) neutralizes
+    //        sub-Moho thermal contraction (~2.3 km uplift vs a keel-free 175 km lid) and stands ~4.5-5.2 km above dry
+    //        95 km mature oceanic crust (matching Earth's unloaded ocean-to-craton Airy relief).
+    //    (b) Thickening a depleted cratonic keel from 80 -> 140 -> 200 km (H_L = 115 -> 175 -> 235 km) remains
+    //        genuinely isopycnic (< 250 m elevation drift across +120 km of keel instead of anti-isopycnic sinking).
     auto isopycnicTest = planetEvolution::initializePlanetColumns(parameters);
     if (isopycnicTest) {
         constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
@@ -794,16 +797,83 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
         planetColumns::seedPlanetStratigraphyFromBulkScalars(*isopycnicTest);
         planetColumns::computeColumnIsostasy(*isopycnicTest);
         const double keelFreeStepMeters = isopycnicTest->elevationMeters[0U] - isopycnicTest->elevationMeters[1U];
-        isopycnicTest->cratonicKeelThicknessMeters[0U] =
-            columnTectonics::cratonicKeelPerFelsicThicknessRatio * 35'000.0;
+        isopycnicTest->cratonicKeelThicknessMeters[0U] = 140'000.0;
         planetColumns::computeColumnIsostasy(*isopycnicTest);
         const double shelfStepMeters = isopycnicTest->elevationMeters[0U] - isopycnicTest->elevationMeters[1U];
         const double keelCompensationMeters = shelfStepMeters - keelFreeStepMeters;
+
+        // Verify Jordan isopycnic neutrality as a cratonic keel grows from 80 -> 140 -> 200 km at fixed 35 km crust.
+        isopycnicTest->lithosphereThicknessMeters[0U] = 115'000.0;
+        isopycnicTest->cratonicKeelThicknessMeters[0U] = 80'000.0;
+        planetColumns::computeColumnIsostasy(*isopycnicTest);
+        const double eightyKilometerKeelStepMeters =
+            isopycnicTest->elevationMeters[0U] - isopycnicTest->elevationMeters[1U];
+        isopycnicTest->lithosphereThicknessMeters[0U] = 235'000.0;
+        isopycnicTest->cratonicKeelThicknessMeters[0U] = 200'000.0;
+        planetColumns::computeColumnIsostasy(*isopycnicTest);
+        const double twoHundredKilometerKeelStepMeters =
+            isopycnicTest->elevationMeters[0U] - isopycnicTest->elevationMeters[1U];
+        const double isopycnicDriftAcrossKeelGrowthMeters =
+            std::abs(twoHundredKilometerKeelStepMeters - eightyKilometerKeelStepMeters);
+        // Restore 175 km / 140 km state for the thermal blanketing check immediately below.
+        isopycnicTest->lithosphereThicknessMeters[0U] = 175'000.0;
+        isopycnicTest->cratonicKeelThicknessMeters[0U] = 140'000.0;
+        planetColumns::computeColumnIsostasy(*isopycnicTest);
         requireSimulationCondition(failures,
-                                   shelfStepMeters > 3500.0 && shelfStepMeters < 4500.0 &&
-                                       keelCompensationMeters > 1200.0 && keelCompensationMeters < 1350.0,
-                                   "Jordan (1978) cratonic keel lifts 175 km craton by ~1.27 km and produces realistic "
-                                   "3.5-4.5 km dry ocean-to-continent step");
+                                   shelfStepMeters > 4400.0 && shelfStepMeters < 5200.0 &&
+                                       keelCompensationMeters > 2100.0 && keelCompensationMeters < 2500.0 &&
+                                       isopycnicDriftAcrossKeelGrowthMeters < 250.0,
+                                   "Jordan (1978, 1988) cratonic keel neutralizes sub-Moho thermal subsidence "
+                                   "(~2.3 km), stays isopycnic (< 250 m drift over 80->200 km), and gives Earth-like "
+                                   "4.4-5.2 km dry ocean-to-craton relief");
+
+        // 4b. Advective cratonic keel durability: plate drift with mild divergence preserves the depleted harzburgite
+        //     keel inside H_L >= H_crust + H_keel rather than truncating it to zero via upwind H_L^2 advection lag.
+        auto keelDurabilityColumns = *isopycnicTest;
+        const std::uint32_t durabilityCount = keelDurabilityColumns.columnCount();
+        for (std::uint32_t cell = 0U; cell < durabilityCount; ++cell) {
+            const auto& direction = keelDurabilityColumns.grid->cellDirections[cell];
+            const bool isCraton = direction.coordinateX > 0.35;
+            const double cellArea = keelDurabilityColumns.grid->cellAreasSquareMeters[cell];
+            keelDurabilityColumns.basaltMassKilograms[cell] = 7'000.0 * basaltDensity * cellArea;
+            keelDurabilityColumns.felsicMassKilograms[cell] =
+                isCraton ? (30'000.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * cellArea) : 0.0;
+            keelDurabilityColumns.cratonicKeelThicknessMeters[cell] = isCraton ? 140'000.0 : 0.0;
+            keelDurabilityColumns.lithosphereThicknessMeters[cell] = isCraton ? 177'000.0 : 80'000.0;
+        }
+        planetColumns::seedPlanetStratigraphyFromBulkScalars(keelDurabilityColumns);
+        planetColumns::computeColumnIsostasy(keelDurabilityColumns);
+        const std::size_t edgeCount = keelDurabilityColumns.edgeCount();
+        std::vector<double> driftEdgeVelocity(edgeCount, 0.0);
+        const double driftSpeedMetersPerSecond = 0.04 / chronology::secondsPerJulianYear;
+        for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+            const auto& edge = keelDurabilityColumns.grid->edges[edgeIndex];
+            const auto& direction = keelDurabilityColumns.grid->cellDirections[edge.firstCellIndex];
+            const core::Vector3Double solidRotationVelocity{-direction.coordinateY * driftSpeedMetersPerSecond,
+                                                            direction.coordinateX * driftSpeedMetersPerSecond, 0.0};
+            driftEdgeVelocity[edgeIndex] = core::computeDotProduct(solidRotationVelocity, edge.outwardTangentFromFirst);
+        }
+        double initialKeelVolume = 0.0;
+        for (std::uint32_t cell = 0U; cell < durabilityCount; ++cell) {
+            initialKeelVolume += keelDurabilityColumns.cratonicKeelThicknessMeters[cell] *
+                                 keelDurabilityColumns.grid->cellAreasSquareMeters[cell];
+        }
+        columnTectonics::ColumnTectonicsStepSummary driftSummary{};
+        columnTectonics::advectAndDifferentiateCrustalColumns(keelDurabilityColumns, driftEdgeVelocity,
+                                                              20.0e6 * chronology::secondsPerJulianYear, 8U,
+                                                              driftSummary, nullptr);
+        double finalKeelVolume = 0.0;
+        double maximumFinalKeelMeters = 0.0;
+        for (std::uint32_t cell = 0U; cell < durabilityCount; ++cell) {
+            finalKeelVolume += keelDurabilityColumns.cratonicKeelThicknessMeters[cell] *
+                               keelDurabilityColumns.grid->cellAreasSquareMeters[cell];
+            maximumFinalKeelMeters =
+                std::max(maximumFinalKeelMeters, keelDurabilityColumns.cratonicKeelThicknessMeters[cell]);
+        }
+        requireSimulationCondition(
+            failures, finalKeelVolume > 0.99 * initialKeelVolume && maximumFinalKeelMeters > 120'000.0,
+            "Solid-body cratonic drift preserves depleted harzburgite keel volume and > 120 km root depth without "
+            "artificial upwind H_L^2 truncation");
 
         // 5. Gurnis (1988) / Coltice et al. (2007) continental thermal blanketing: placing a 35 km felsic continent
         // over uniform mantle warms its underlying upper mantle while strictly conserving global mantle energy.

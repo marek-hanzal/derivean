@@ -40,8 +40,6 @@ void computeColumnIsostasyInternal(PlanetColumns& columns, core::WorkQueue* work
 
     constexpr double inverseWaterDensity = 1.0 / referenceWaterDensityKilogramsPerCubicMeter;
     constexpr double inverseMantleDensity = 1.0 / referenceMantleDensityKilogramsPerCubicMeter;
-    const double keelBuoyancyFactor =
-        cratonicKeelDensityDeficitKilogramsPerCubicMeter / referenceMantleDensityKilogramsPerCubicMeter;
     const double waterLoadFactor =
         referenceWaterDensityKilogramsPerCubicMeter / referenceMantleDensityKilogramsPerCubicMeter;
 
@@ -119,32 +117,22 @@ void computeColumnIsostasyInternal(PlanetColumns& columns, core::WorkQueue* work
                 // Vertical Pratt buoyancy integrates down to the upper-asthenosphere compensation depth Z_c = 250 km
                 // (capturing +/-0.5-1.5 km dynamic plume swells; Hager 1984; Hoggard et al. 2016), whereas horizontal
                 // plate membrane GPE in ColumnLithosphericPotential integrates strictly over the load-bearing
-                // lithosphere [0, H_L]. Under Jordan's (1978) Isopycnic Hypothesis, depleted sub-Moho cratonic keels
-                // neutralize negative conductive-lid thermal subsidence without artificially levitating continents.
+                // lithosphere [0, H_L]. Under Lachenbruch & Morgan (1990) and Jordan's (1978, 1988) Isopycnic
+                // Hypothesis, in-situ crustal densities reference hot asthenosphere rho_a = rho_m*(1 - alpha*dT) and
+                // depleted sub-Moho cratonic keels neutralize sub-Moho mantle thermal contraction without sinking or
+                // artificially levitating cratons.
                 const double mantleTemperature = columns.mantleTemperatureKelvin[columnIndex];
                 const double crustThickness = columns.crustalTotalThicknessMeters[columnIndex];
-                const auto lithosphereGeometry = computeColumnLithosphereGeometryForCrustThickness(
+                const auto thermalProfile = computeColumnSubMohoThermalProfile(
                     columns, static_cast<std::uint32_t>(columnIndex), crustThickness);
-                const double lithosphereThickness = lithosphereGeometry.thermalLithosphereThicknessMeters;
-                const double coolingContrastKelvin =
-                    std::max(0.0, mantleTemperature - columns.surfaceTemperatureKelvin[columnIndex]);
                 const double plumeThermalElevationMeters = mantleThermalExpansionCoefficientPerKelvin *
                                                            isostaticCompensationDepthMeters *
                                                            (mantleTemperature - referenceMantleTemperatureKelvin);
-                const double thermalLidSubsidenceMeters =
-                    0.5 * mantleThermalExpansionCoefficientPerKelvin * coolingContrastKelvin * lithosphereThickness;
-                const double effectiveKeelDepthMeters = lithosphereGeometry.effectiveSubMohoKeelThicknessMeters;
-                const double rawKeelUpliftMeters = keelBuoyancyFactor * effectiveKeelDepthMeters;
-                const double netThermalLidSubsidenceMeters =
-                    (thermalLidSubsidenceMeters > 0.0 && rawKeelUpliftMeters > 0.0)
-                        ? smoothExcessAboveThreshold(thermalLidSubsidenceMeters, rawKeelUpliftMeters,
-                                                     0.05 * thermalLidSubsidenceMeters)
-                        : thermalLidSubsidenceMeters;
 
-                const double rawElevationMeters = columns.crustalAiryElevationMeters[columnIndex] +
-                                                  plumeThermalElevationMeters - netThermalLidSubsidenceMeters -
-                                                  waterLoadFactor * effectiveWaterThickness -
-                                                  continentalIceDepressionMeters;
+                const double rawElevationMeters =
+                    columns.crustalAiryElevationMeters[columnIndex] + plumeThermalElevationMeters -
+                    thermalProfile.netTotalThermalSubsidenceMeters - waterLoadFactor * effectiveWaterThickness -
+                    continentalIceDepressionMeters;
                 columns.elevationMeters[columnIndex] = rawElevationMeters;
 
                 world::accumulate(localWeightedElevation,
