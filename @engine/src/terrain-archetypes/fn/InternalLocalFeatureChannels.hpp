@@ -6,6 +6,8 @@
 #include "terrain-archetypes/fn/InternalMoltenCrustSlabField.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicFoldBeltField.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicSurfaceMatter.hpp"
+#include "terrain-archetypes/fn/InternalStratifiedIncisionField.hpp"
+#include "terrain-archetypes/fn/InternalStratifiedIncisionMatter.hpp"
 #include "terrain-archetypes/schema/LocalFeatureArchetypeResult.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/schema/Vector3Double.hpp"
@@ -179,6 +181,44 @@ namespace derivean::engine::terrainArchetypes::detail {
         .snowIceCoverFraction = surfaceMatter.snowIceCoverFraction,
         .bareBedrockExposure = surfaceMatter.bareBedrockExposure,
         .threeDimensionalDetailAmplitudeMeters = static_cast<float>(4.2 * threeDimensionalNyquist * clampedDetailBudget),
+        .isFallbackGrey = false,
+    };
+    return result;
+}
+
+[[nodiscard]] inline LocalFeatureArchetypeResult evaluateStratifiedFluvialIncisionArchetype(
+    const core::Vector3Double& queryPositionMeters, double queryElevationMeters,
+    const WorldArchetypeContext& worldContext, double clampedDetailBudget,
+    double horizontalFilterWidthMeters = 0.25) noexcept {
+    const double baseElevationMeters = sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
+    const StratifiedIncisionMacroSample macroSample =
+        evaluateStratifiedIncisionMacroSample(queryPositionMeters, worldContext, horizontalFilterWidthMeters);
+    const double sculptedElevationMeters = baseElevationMeters + macroSample.reliefMeters * clampedDetailBudget;
+    const StratifiedIncisionMatterResult surfaceMatter = evaluateStratifiedIncisionSurfaceMatter(
+        queryPositionMeters, sculptedElevationMeters, macroSample.macroUpwardNormalCosine,
+        macroSample.caprockElevationOffsetMeters * clampedDetailBudget, macroSample.trunkNormalizedCoordinate,
+        worldContext);
+    const double threeDimensionalNyquist =
+        evaluateWavelengthNyquistWeight(14.0, sanitizeNonNegativeDouble(horizontalFilterWidthMeters));
+
+    LocalFeatureArchetypeResult result{};
+    result.volume = ArchetypeVolumeSample{
+        .signedDistanceMeters = queryElevationMeters - sculptedElevationMeters,
+        .linearAlbedoRgb = surfaceMatter.linearAlbedoRgb,
+        .roughness = surfaceMatter.roughness,
+        .temperatureKelvin = surfaceMatter.temperatureKelvin,
+        .moltenCrustWeight = 0.0f,
+        .wetnessFraction = surfaceMatter.wetnessFraction,
+        .snowCapThicknessMeters = 0.0f,
+        .biogenicCarbonateFraction =
+            static_cast<float>(sanitizeClampedUnitDouble(worldContext.biogenicCarbonateFraction)),
+        .primaryMatterClass = surfaceMatter.primaryMatterClass,
+        .secondaryMatterClass = surfaceMatter.secondaryMatterClass,
+        .secondaryMatterBlend = surfaceMatter.secondaryMatterBlend,
+        .stratigraphicBandPhase = surfaceMatter.stratigraphicBandPhase,
+        .snowIceCoverFraction = 0.0f,
+        .bareBedrockExposure = surfaceMatter.bareBedrockExposure,
+        .threeDimensionalDetailAmplitudeMeters = static_cast<float>(3.0 * threeDimensionalNyquist * clampedDetailBudget),
         .isFallbackGrey = false,
     };
     return result;

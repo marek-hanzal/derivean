@@ -3,6 +3,8 @@
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicFoldBeltField.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicSurfaceMatter.hpp"
+#include "terrain-archetypes/fn/InternalStratifiedIncisionField.hpp"
+#include "terrain-archetypes/fn/InternalStratifiedIncisionMatter.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <cmath>
@@ -29,6 +31,14 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDelta(const core::Vector3D
             regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::OrogenicFoldBelt)]);
         return orogenicWeight *
                detail::evaluateOrogenicThreeDimensionalSignedDistanceDelta(
+                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters, worldContext,
+                   horizontalFilterWidthMeters);
+    }
+    case ArchetypeIdentifier::StratifiedFluvialIncision: {
+        const double stratifiedWeight = static_cast<double>(
+            regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::StratifiedFluvialIncision)]);
+        return stratifiedWeight *
+               detail::evaluateStratifiedIncisionThreeDimensionalSignedDistanceDelta(
                    queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters, worldContext,
                    horizontalFilterWidthMeters);
     }
@@ -80,6 +90,29 @@ ArchetypeThreeDimensionalDetailSample evaluateArchetypeThreeDimensionalSurfaceMa
         sample.roughness = matter.roughness;
         sample.wetnessFraction = 0.0f;
         sample.snowIceCoverFraction = matter.snowIceCoverFraction;
+        sample.stratigraphicBandPhase = matter.stratigraphicBandPhase;
+        sample.primaryMatterClass = matter.primaryMatterClass;
+        sample.secondaryMatterClass = matter.secondaryMatterClass;
+        sample.secondaryMatterBlend = matter.secondaryMatterBlend;
+        return sample;
+    }
+    case ArchetypeIdentifier::StratifiedFluvialIncision: {
+        const core::Vector3Double unitDirection = detail::sanitizeUnitDirectionVector(
+            core::finitePosition(queryWorldPositionMeters) && core::computeVectorLength(queryWorldPositionMeters) > 1.0
+                ? queryWorldPositionMeters
+                : worldContext.unitDirection);
+        const auto basis = detail::buildGlobalSeededRotationBasis(worldContext.planetSeed ^ 0x5354524154494631ULL);
+        const auto frames = detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x5354524154494632ULL);
+        const detail::StratifiedIncisionPointSample pointSample = detail::evaluateStratifiedIncisionPoint(
+            unitDirection, worldContext, horizontalFilterWidthMeters, basis, frames);
+        const detail::StratifiedIncisionMatterResult matter = detail::evaluateStratifiedIncisionSurfaceMatter(
+            queryWorldPositionMeters, queryElevationMeters, upwardNormalCosine,
+            pointSample.caprockElevationOffsetMeters, pointSample.trunkNormalizedCoordinate, worldContext);
+        sample.hasMaterialOverride = true;
+        sample.linearAlbedoRgb = matter.linearAlbedoRgb;
+        sample.roughness = matter.roughness;
+        sample.wetnessFraction = matter.wetnessFraction;
+        sample.snowIceCoverFraction = 0.0f;
         sample.stratigraphicBandPhase = matter.stratigraphicBandPhase;
         sample.primaryMatterClass = matter.primaryMatterClass;
         sample.secondaryMatterClass = matter.secondaryMatterClass;

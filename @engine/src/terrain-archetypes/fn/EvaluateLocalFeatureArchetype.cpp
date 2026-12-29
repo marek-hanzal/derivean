@@ -48,6 +48,8 @@ LocalFeatureArchetypeResult evaluateLocalFeatureArchetype(const core::Vector3Dou
     const float waterWeight = regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::LiquidWaterOcean)];
     const float orogenicWeight =
         regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::OrogenicFoldBelt)];
+    const float stratifiedIncisionWeight =
+        regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::StratifiedFluvialIncision)];
 
     const LocalFeatureArchetypeResult moltenResult =
         moltenWeight > 0.0f
@@ -64,45 +66,68 @@ LocalFeatureArchetypeResult evaluateLocalFeatureArchetype(const core::Vector3Dou
             ? detail::evaluateOrogenicFoldBeltArchetype(queryPositionMeters, queryElevationMeters, worldContext,
                                                         clampedDetailBudget, horizontalFilterWidthMeters)
             : LocalFeatureArchetypeResult{};
+    const LocalFeatureArchetypeResult stratifiedIncisionResult =
+        stratifiedIncisionWeight > 0.0f
+            ? detail::evaluateStratifiedFluvialIncisionArchetype(queryPositionMeters, queryElevationMeters,
+                                                                 worldContext, clampedDetailBudget,
+                                                                 horizontalFilterWidthMeters)
+            : LocalFeatureArchetypeResult{};
 
     if (!debugSettings.enableVolumeChannel) {
         output.volume = ArchetypeVolumeSample{
             .signedDistanceMeters = fallbackVolume.signedDistanceMeters,
             .isFallbackGrey = regionalWeights.isFallback,
         };
-    } else if (moltenWeight > 0.0f || waterWeight > 0.0f || orogenicWeight > 0.0f) {
+    } else if (moltenWeight > 0.0f || waterWeight > 0.0f || orogenicWeight > 0.0f ||
+               stratifiedIncisionWeight > 0.0f) {
         output.volume.signedDistanceMeters =
             static_cast<double>(fallbackWeight) * fallbackVolume.signedDistanceMeters +
             static_cast<double>(moltenWeight) * moltenResult.volume.signedDistanceMeters +
             static_cast<double>(waterWeight) * waterResult.volume.signedDistanceMeters +
-            static_cast<double>(orogenicWeight) * orogenicResult.volume.signedDistanceMeters;
+            static_cast<double>(orogenicWeight) * orogenicResult.volume.signedDistanceMeters +
+            static_cast<double>(stratifiedIncisionWeight) * stratifiedIncisionResult.volume.signedDistanceMeters;
         output.volume.linearAlbedoRgb = detail::sanitizeLinearAlbedoRgb(
             fallbackVolume.linearAlbedoRgb * fallbackWeight + moltenResult.volume.linearAlbedoRgb * moltenWeight +
-            waterResult.volume.linearAlbedoRgb * waterWeight + orogenicResult.volume.linearAlbedoRgb * orogenicWeight);
+            waterResult.volume.linearAlbedoRgb * waterWeight + orogenicResult.volume.linearAlbedoRgb * orogenicWeight +
+            stratifiedIncisionResult.volume.linearAlbedoRgb * stratifiedIncisionWeight);
         output.volume.roughness = fallbackVolume.roughness * fallbackWeight +
                                   moltenResult.volume.roughness * moltenWeight +
                                   waterResult.volume.roughness * waterWeight +
-                                  orogenicResult.volume.roughness * orogenicWeight;
-        output.volume.temperatureKelvin = fallbackVolume.temperatureKelvin * fallbackWeight +
-                                          moltenResult.volume.temperatureKelvin * moltenWeight +
-                                          waterResult.volume.temperatureKelvin * waterWeight +
-                                          orogenicResult.volume.temperatureKelvin * orogenicWeight;
+                                  orogenicResult.volume.roughness * orogenicWeight +
+                                  stratifiedIncisionResult.volume.roughness * stratifiedIncisionWeight;
+        output.volume.temperatureKelvin =
+            fallbackVolume.temperatureKelvin * fallbackWeight +
+            moltenResult.volume.temperatureKelvin * moltenWeight +
+            waterResult.volume.temperatureKelvin * waterWeight +
+            orogenicResult.volume.temperatureKelvin * orogenicWeight +
+            stratifiedIncisionResult.volume.temperatureKelvin * stratifiedIncisionWeight;
         output.volume.moltenCrustWeight = moltenResult.volume.moltenCrustWeight * moltenWeight;
-        output.volume.wetnessFraction = waterResult.volume.wetnessFraction * waterWeight;
+        output.volume.wetnessFraction = waterResult.volume.wetnessFraction * waterWeight +
+                                        stratifiedIncisionResult.volume.wetnessFraction * stratifiedIncisionWeight;
         output.volume.biogenicCarbonateFraction =
             fallbackVolume.biogenicCarbonateFraction * fallbackWeight +
             waterResult.volume.biogenicCarbonateFraction * waterWeight +
-            orogenicResult.volume.biogenicCarbonateFraction * orogenicWeight;
+            orogenicResult.volume.biogenicCarbonateFraction * orogenicWeight +
+            stratifiedIncisionResult.volume.biogenicCarbonateFraction * stratifiedIncisionWeight;
         output.volume.snowIceCoverFraction = orogenicResult.volume.snowIceCoverFraction * orogenicWeight;
-        output.volume.bareBedrockExposure = orogenicResult.volume.bareBedrockExposure * orogenicWeight;
+        output.volume.bareBedrockExposure =
+            orogenicResult.volume.bareBedrockExposure * orogenicWeight +
+            stratifiedIncisionResult.volume.bareBedrockExposure * stratifiedIncisionWeight;
+        const float nonStratifiedWeight = std::max(0.0f, 1.0f - orogenicWeight - stratifiedIncisionWeight);
         output.volume.stratigraphicBandPhase =
-            0.5f * (1.0f - orogenicWeight) + orogenicResult.volume.stratigraphicBandPhase * orogenicWeight;
+            0.5f * nonStratifiedWeight + orogenicResult.volume.stratigraphicBandPhase * orogenicWeight +
+            stratifiedIncisionResult.volume.stratigraphicBandPhase * stratifiedIncisionWeight;
         output.volume.threeDimensionalDetailAmplitudeMeters =
-            orogenicResult.volume.threeDimensionalDetailAmplitudeMeters * orogenicWeight;
+            orogenicResult.volume.threeDimensionalDetailAmplitudeMeters * orogenicWeight +
+            stratifiedIncisionResult.volume.threeDimensionalDetailAmplitudeMeters * stratifiedIncisionWeight;
         if (regionalWeights.primaryIdentifier == ArchetypeIdentifier::OrogenicFoldBelt) {
             output.volume.primaryMatterClass = orogenicResult.volume.primaryMatterClass;
             output.volume.secondaryMatterClass = orogenicResult.volume.secondaryMatterClass;
             output.volume.secondaryMatterBlend = orogenicResult.volume.secondaryMatterBlend;
+        } else if (regionalWeights.primaryIdentifier == ArchetypeIdentifier::StratifiedFluvialIncision) {
+            output.volume.primaryMatterClass = stratifiedIncisionResult.volume.primaryMatterClass;
+            output.volume.secondaryMatterClass = stratifiedIncisionResult.volume.secondaryMatterClass;
+            output.volume.secondaryMatterBlend = stratifiedIncisionResult.volume.secondaryMatterBlend;
         }
         output.volume.isFallbackGrey = regionalWeights.isFallback;
     }
@@ -112,6 +137,8 @@ LocalFeatureArchetypeResult evaluateLocalFeatureArchetype(const core::Vector3Dou
             output.fluid = moltenResult.fluid;
         } else if (waterWeight > 0.0f && waterResult.fluid.hasFluid) {
             output.fluid = waterResult.fluid;
+        } else if (stratifiedIncisionWeight > 0.0f && stratifiedIncisionResult.fluid.hasFluid) {
+            output.fluid = stratifiedIncisionResult.fluid;
         } else {
             output.fluid = ArchetypeFluidSample{.isFallback = regionalWeights.isFallback};
         }

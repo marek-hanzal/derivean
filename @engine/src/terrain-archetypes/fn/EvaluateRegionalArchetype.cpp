@@ -88,7 +88,7 @@ RegionalArchetypeWeights evaluateRegionalArchetype(const WorldArchetypeContext& 
                                                    const ArchetypeDebugSettings& debugSettings) noexcept {
     RegionalArchetypeWeights result{};
     result.revisionSignature = computeArchetypeTileRevisionSignature(worldContext);
-    result.weights = {1.0f, 0.0f, 0.0f, 0.0f};
+    result.weights = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     result.primaryIdentifier = ArchetypeIdentifier::Fallback;
     result.isFallback = true;
 
@@ -131,28 +131,59 @@ RegionalArchetypeWeights evaluateRegionalArchetype(const WorldArchetypeContext& 
         waterAffinity = std::clamp(depthSignal * subcriticalGate * (1.0 - moltenAffinity), 0.0, 1.0);
     }
 
+    const double sedimentThicknessMeters =
+        detail::sanitizeNonNegativeDouble(worldContext.coarseSiliciclasticThicknessMeters) +
+        detail::sanitizeNonNegativeDouble(worldContext.fineSiliciclasticThicknessMeters) +
+        detail::sanitizeNonNegativeDouble(worldContext.carbonateThicknessMeters);
+    const double lithificationFraction =
+        detail::sanitizeClampedUnitDouble(worldContext.sedimentLithificationFraction);
+
     double orogenicAffinity = 0.0;
     if (isArchetypeEnabledInDebugSettings(debugSettings, ArchetypeIdentifier::OrogenicFoldBelt) &&
         waterDepthMeters < liquidWaterMinimumDepthMeters) {
         const double elevationSignal = detail::evaluateHermiteSmoothStep(550.0, 1'400.0, elevationMeters);
         const double highSummitSignal = detail::evaluateHermiteSmoothStep(1'250.0, 2'200.0, elevationMeters);
         const double crustThicknessSignal =
-            detail::evaluateHermiteSmoothStep(32'000.0, 44'000.0, crustalTotalThicknessMeters);
+            detail::evaluateHermiteSmoothStep(36'500.0, 45'000.0, crustalTotalThicknessMeters);
         const double deformationSignal = std::max(detail::evaluateHermiteSmoothStep(0.08, 0.35, brittleDamage),
-                                                  detail::evaluateHermiteSmoothStep(0.008, 0.035, localSlopeGradient));
+                                                  detail::evaluateHermiteSmoothStep(0.015, 0.045, localSlopeGradient));
         orogenicAffinity =
             std::clamp(std::max(highSummitSignal, elevationSignal * std::max(crustThicknessSignal, deformationSignal)) *
                            (1.0 - moltenAffinity) * (1.0 - waterAffinity),
                        0.0, 1.0);
     }
 
-    const double coveredWeight = std::clamp(moltenAffinity + waterAffinity + orogenicAffinity, 0.0, 1.0);
+    double stratifiedIncisionAffinity = 0.0;
+    if (isArchetypeEnabledInDebugSettings(debugSettings, ArchetypeIdentifier::StratifiedFluvialIncision) &&
+        waterDepthMeters < liquidWaterMinimumDepthMeters && sedimentThicknessMeters > 18.0 &&
+        lithificationFraction > 0.35 && elevationMeters > 100.0 && temperatureKelvin > 268.0) {
+        const double sedimentSignal = detail::evaluateHermiteSmoothStep(18.0, 95.0, sedimentThicknessMeters);
+        const double lithificationSignal = detail::evaluateHermiteSmoothStep(0.35, 0.68, lithificationFraction);
+        const double plateauElevationSignal = detail::evaluateHermiteSmoothStep(100.0, 420.0, elevationMeters);
+        const double highOrogenSuppression =
+            1.0 - 0.85 * detail::evaluateHermiteSmoothStep(1'500.0, 2'300.0, elevationMeters);
+        const double warmSurfaceGate = detail::evaluateHermiteSmoothStep(268.0, 278.0, temperatureKelvin);
+        stratifiedIncisionAffinity =
+            std::clamp(sedimentSignal * lithificationSignal * plateauElevationSignal * highOrogenSuppression *
+                           warmSurfaceGate * (1.0 - moltenAffinity) * (1.0 - waterAffinity) *
+                           (1.0 - 0.85 * orogenicAffinity),
+                       0.0, 1.0);
+        // Suppress residual low-deformation orogenic overlap on flat lithified sedimentary plateaus below 1,500 m.
+        const double gentlePlateauShield =
+            (1.0 - detail::evaluateHermiteSmoothStep(0.10, 0.24, brittleDamage)) *
+            (1.0 - detail::evaluateHermiteSmoothStep(1'350.0, 1'750.0, elevationMeters));
+        orogenicAffinity *= (1.0 - stratifiedIncisionAffinity * gentlePlateauShield);
+    }
+
+    const double coveredWeight =
+        std::clamp(moltenAffinity + waterAffinity + orogenicAffinity + stratifiedIncisionAffinity, 0.0, 1.0);
     double fallbackAffinity = 1.0 - coveredWeight;
     if (!isArchetypeEnabledInDebugSettings(debugSettings, ArchetypeIdentifier::Fallback) && coveredWeight > 1.0e-6) {
         fallbackAffinity = 0.0;
     }
 
-    const double totalAffinity = fallbackAffinity + moltenAffinity + waterAffinity + orogenicAffinity;
+    const double totalAffinity =
+        fallbackAffinity + moltenAffinity + waterAffinity + orogenicAffinity + stratifiedIncisionAffinity;
     if (!(totalAffinity > 1.0e-6)) {
         return result;
     }
@@ -166,6 +197,8 @@ RegionalArchetypeWeights evaluateRegionalArchetype(const WorldArchetypeContext& 
         static_cast<float>(waterAffinity * inverseTotal);
     result.weights[archetypeIdentifierIndex(ArchetypeIdentifier::OrogenicFoldBelt)] =
         static_cast<float>(orogenicAffinity * inverseTotal);
+    result.weights[archetypeIdentifierIndex(ArchetypeIdentifier::StratifiedFluvialIncision)] =
+        static_cast<float>(stratifiedIncisionAffinity * inverseTotal);
 
     ArchetypeIdentifier bestIdentifier = ArchetypeIdentifier::Fallback;
     float bestWeight = result.weights[archetypeIdentifierIndex(ArchetypeIdentifier::Fallback)];

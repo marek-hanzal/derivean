@@ -2,6 +2,7 @@
 
 #include "ThreeBandTerrainTestFixtures.hpp"
 #include "TerrainArchetypeShowcasePresets.hpp"
+#include "TerrainArchetypeShowcaseStratifiedPreset.hpp"
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
@@ -165,18 +166,23 @@ struct ShowcaseArchetypeFixture {
     fields.surfaceWind.windEastMetersPerSecond.assign(cellCount, 6.0f);
     fields.surfaceWind.windNorthMetersPerSecond.assign(cellCount, 0.0f);
 
-    if (archetypeName == "orogenic") {
+    if (archetypeName == "orogenic" || archetypeName == "canyon") {
         SurfaceRelief relief{};
         relief.planetaryCells = planetary;
         relief.sourceRunIdentity = 901U;
         relief.sourceMatterRevision = 1U;
         relief.baseRevision = 1U;
         relief.revision = 1U;
-        std::vector<ShowcaseCameraPose> orogenicPoses;
-        populateOrogenicShowcasePreset(*columns, *planetary, explorer, planetRadiusMeters, relief, orogenicPoses);
+        std::vector<ShowcaseCameraPose> archetypePoses;
+        if (archetypeName == "orogenic") {
+            populateOrogenicShowcasePreset(*columns, *planetary, explorer, planetRadiusMeters, relief, archetypePoses);
+        } else {
+            populateStratifiedCanyonShowcasePreset(*columns, *planetary, explorer, planetRadiusMeters, relief,
+                                                   archetypePoses);
+        }
         return ShowcaseArchetypeFixture{
             .relief = std::move(relief),
-            .poses = std::move(orogenicPoses),
+            .poses = std::move(archetypePoses),
             .planetRadiusMeters = planetRadiusMeters,
         };
     }

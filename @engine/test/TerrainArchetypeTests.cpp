@@ -6,6 +6,7 @@
 #include "terrain-archetypes/TerrainArchetypeDirectSamplerChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeEpochChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeOrogenicChecks.hpp"
+#include "terrain-archetypes/TerrainArchetypeStratifiedIncisionChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
 #include "terrain-archetypes/fn/BuildWorldArchetypeContext.hpp"
@@ -198,7 +199,8 @@ namespace {
     }
 
     if (!detail::verifyDirectRawScvtContextSampler(**snapshot) ||
-        !detail::verifyOrogenicFoldBeltArchetype(stepZeroColumns, fourThreadQueue)) {
+        !detail::verifyOrogenicFoldBeltArchetype(stepZeroColumns, fourThreadQueue) ||
+        !detail::verifyStratifiedFluvialIncisionArchetype(stepZeroColumns, fourThreadQueue)) {
         return false;
     }
 

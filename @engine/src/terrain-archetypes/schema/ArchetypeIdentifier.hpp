@@ -14,15 +14,17 @@ enum class ArchetypeIdentifier : std::uint8_t {
     MoltenSilicateOcean = 1U,
     LiquidWaterOcean = 2U,
     OrogenicFoldBelt = 3U,
+    StratifiedFluvialIncision = 4U,
 };
 
-inline constexpr std::size_t archetypeIdentifierCount = 4U;
+inline constexpr std::size_t archetypeIdentifierCount = 5U;
 
 inline constexpr std::array<ArchetypeIdentifier, archetypeIdentifierCount> orderedArchetypeIdentifiers{{
     ArchetypeIdentifier::Fallback,
     ArchetypeIdentifier::MoltenSilicateOcean,
     ArchetypeIdentifier::LiquidWaterOcean,
     ArchetypeIdentifier::OrogenicFoldBelt,
+    ArchetypeIdentifier::StratifiedFluvialIncision,
 }};
 
 [[nodiscard]] constexpr std::size_t archetypeIdentifierIndex(ArchetypeIdentifier identifier) noexcept {
@@ -37,7 +39,8 @@ inline constexpr std::uint32_t allArchetypesEnabledBitmask =
     archetypeIdentifierBitmaskBit(ArchetypeIdentifier::Fallback) |
     archetypeIdentifierBitmaskBit(ArchetypeIdentifier::MoltenSilicateOcean) |
     archetypeIdentifierBitmaskBit(ArchetypeIdentifier::LiquidWaterOcean) |
-    archetypeIdentifierBitmaskBit(ArchetypeIdentifier::OrogenicFoldBelt);
+    archetypeIdentifierBitmaskBit(ArchetypeIdentifier::OrogenicFoldBelt) |
+    archetypeIdentifierBitmaskBit(ArchetypeIdentifier::StratifiedFluvialIncision);
 
 [[nodiscard]] constexpr std::string_view archetypeIdentifierStableKey(ArchetypeIdentifier identifier) noexcept {
     switch (identifier) {
@@ -49,6 +52,8 @@ inline constexpr std::uint32_t allArchetypesEnabledBitmask =
         return "liquid-water-ocean";
     case ArchetypeIdentifier::OrogenicFoldBelt:
         return "orogenic-fold-belt";
+    case ArchetypeIdentifier::StratifiedFluvialIncision:
+        return "stratified-fluvial-incision";
     }
     return "fallback";
 }
@@ -63,6 +68,8 @@ inline constexpr std::uint32_t allArchetypesEnabledBitmask =
         return "Liquid Water Ocean";
     case ArchetypeIdentifier::OrogenicFoldBelt:
         return "Alpine Mountain Range";
+    case ArchetypeIdentifier::StratifiedFluvialIncision:
+        return "Stratified Canyon";
     }
     return "Fallback";
 }

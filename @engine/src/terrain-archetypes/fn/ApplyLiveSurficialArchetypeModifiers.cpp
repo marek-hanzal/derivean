@@ -66,7 +66,9 @@ void applyLiveSurficialArchetypeModifiers(const WorldArchetypeContext& worldCont
     const float waterWeight = regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::LiquidWaterOcean)];
     const float orogenicWeight =
         regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::OrogenicFoldBelt)];
-    if (moltenWeight < 0.5f && waterWeight < 0.5f && orogenicWeight < 0.5f &&
+    const float stratifiedIncisionWeight =
+        regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::StratifiedFluvialIncision)];
+    if (moltenWeight < 0.5f && waterWeight < 0.5f && orogenicWeight < 0.5f && stratifiedIncisionWeight < 0.5f &&
         temperatureKelvin <= snowFreezingUpperTemperatureKelvin) {
         const double snowThicknessFromMassMeters =
             detail::sanitizeNonNegativeDouble(worldContext.snowMassKilogramsPerSquareMeter) /

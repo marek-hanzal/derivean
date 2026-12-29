@@ -56,6 +56,27 @@ struct ScoredArchetypeCandidate {
                0.75 * std::clamp(detail::sanitizeNonNegativeDouble(worldContext.crustalTotalThicknessMeters) / 50'000.0,
                                  0.0, 1.5) +
                0.65 * detail::sanitizeClampedUnitDouble(worldContext.brittleDamage);
+    case ArchetypeIdentifier::StratifiedFluvialIncision: {
+        const double sedimentThicknessMeters =
+            detail::sanitizeNonNegativeDouble(worldContext.coarseSiliciclasticThicknessMeters) +
+            detail::sanitizeNonNegativeDouble(worldContext.fineSiliciclasticThicknessMeters) +
+            detail::sanitizeNonNegativeDouble(worldContext.carbonateThicknessMeters);
+        const double elevationScore =
+            detail::evaluateHermiteSmoothStep(150.0, 1'100.0,
+                                              detail::sanitizeFiniteDouble(worldContext.elevationMeters, 0.0)) *
+            (1.0 - 0.35 * detail::evaluateHermiteSmoothStep(1'400.0, 2'000.0,
+                                                            detail::sanitizeFiniteDouble(worldContext.elevationMeters,
+                                                                                         0.0)));
+        const double aridityRunoffScore =
+            0.55 * std::clamp(detail::sanitizeNonNegativeDouble(worldContext.budykoAridityIndex) / 2.5, 0.0, 1.2) +
+            0.45 * std::clamp(std::log1p(detail::sanitizeNonNegativeDouble(
+                                  worldContext.runoffDischargeCubicMetersPerSecond)) /
+                                  5.0,
+                              0.0, 1.2);
+        return 2.0 * primaryWeight + 1.45 * std::clamp(sedimentThicknessMeters / 220.0, 0.0, 1.8) +
+               0.95 * detail::sanitizeClampedUnitDouble(worldContext.sedimentLithificationFraction) +
+               0.85 * elevationScore + 0.65 * aridityRunoffScore;
+    }
     case ArchetypeIdentifier::Fallback:
         return 2.0 * primaryWeight +
                std::min(std::abs(detail::sanitizeFiniteDouble(worldContext.elevationMeters, 0.0)) / 4'000.0, 1.0) +

@@ -31,6 +31,8 @@ inline constexpr double minimumArchetypePinHemisphereDotProduct = 0.08;
         return "archetypeDotLiquidWaterOcean";
     case engine::terrainArchetypes::ArchetypeIdentifier::OrogenicFoldBelt:
         return "archetypeDotOrogenicFoldBelt";
+    case engine::terrainArchetypes::ArchetypeIdentifier::StratifiedFluvialIncision:
+        return "archetypeDotStratifiedFluvialIncision";
     }
     return "archetypeDotCustom";
 }
@@ -46,6 +48,8 @@ inline constexpr double minimumArchetypePinHemisphereDotProduct = 0.08;
         return "archetypePinLiquidWaterOcean";
     case engine::terrainArchetypes::ArchetypeIdentifier::OrogenicFoldBelt:
         return "archetypePinOrogenicFoldBelt";
+    case engine::terrainArchetypes::ArchetypeIdentifier::StratifiedFluvialIncision:
+        return "archetypePinStratifiedFluvialIncision";
     }
     return "archetypePinCustom";
 }
@@ -61,6 +65,8 @@ inline constexpr double minimumArchetypePinHemisphereDotProduct = 0.08;
         return "W";
     case engine::terrainArchetypes::ArchetypeIdentifier::OrogenicFoldBelt:
         return "A";
+    case engine::terrainArchetypes::ArchetypeIdentifier::StratifiedFluvialIncision:
+        return "C";
     }
     return "A";
 }
