@@ -3,6 +3,7 @@
 #include "math/fn/Smoothstep.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricColumnPrepare.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricGeologicalStack.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricPlanetBasis.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedCoupling.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricTerrainNoise.hpp"
@@ -47,16 +48,21 @@ struct HoistedColumnVerticalProjection {
     double talusPhaseTwoSine = 0.0;
     double talusPhaseTwoCosine = 1.0;
     double constantSurfaceShiftMeters = 0.0;
+    core::Vector3Double macroWorldGradientUnit{0.0, 1.0, 0.0};
 };
 
 [[nodiscard]] inline HoistedColumnVerticalProjection buildHoistedColumnVerticalProjection(
-    const PreparedVolumetricColumn& prepared) noexcept {
+    const PreparedVolumetricColumn& prepared, const glm::dvec3& chartEastUnit = {1.0, 0.0, 0.0},
+    const glm::dvec3& chartSouthUnit = {0.0, 0.0, 1.0}) noexcept {
     const double glacierShiftMeters =
         prepared.glacierEffectiveThicknessMeters > 0.02
             ? (prepared.glacierEffectiveThicknessMeters * std::max(0.25, prepared.cosineSlope))
             : 0.0;
     HoistedColumnVerticalProjection projection{
         .constantSurfaceShiftMeters = -glacierShiftMeters,
+        .macroWorldGradientUnit = computeVolumetricMacroWorldGradientUnit(
+            prepared.surfaceDirectionUnit, chartEastUnit, chartSouthUnit, prepared.macroGradientEast,
+            prepared.macroGradientSouth, prepared.cosineSlope),
     };
     if (prepared.sculptingWeight <= 1.0e-6) {
         return projection;
@@ -156,6 +162,15 @@ struct HoistedColumnVerticalProjection {
     const double slopedDistance = elevationOffset * prepared.cosineSlope;
     if (elevationMeters < minimumActiveY || elevationMeters > maximumActiveY) {
         return slopedDistance;
+    }
+    if (prepared.geologicalColumnStack != nullptr && prepared.geologicalStackRecipe != nullptr &&
+        prepared.geologicalStackWeight > 1.0e-5) {
+        const glm::dvec3 queryWorld =
+            prepared.planetFixedSurfaceMeters + prepared.surfaceDirectionUnit * elevationMeters;
+        return evaluateVolumetricGeologicalStackSignedDistanceMeters(
+            core::Vector3Double{queryWorld.x, queryWorld.y, queryWorld.z}, slopedDistance,
+            projection.macroWorldGradientUnit, *prepared.geologicalColumnStack, *prepared.geologicalStackRecipe,
+            prepared.geologicalStackWeight, prepared.archetypeHorizontalFilterWidthMeters);
     }
     if (activeLandThreeDimensionalDetail) {
         const double windowWeight = 1.0 - simulation::math::evaluateSmoothStep(archetypeCache.surfaceWindowInnerMeters,

@@ -9,6 +9,7 @@
 #include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/ResolveArchetypeGeologicalStackRecipe.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 
 #include <algorithm>
@@ -62,6 +63,12 @@ inline void applyAuthoritativeArchetypeToVolumetricColumn(
     contextInOut.archetypeSecondaryMatterBlend = 0.0f;
     contextInOut.archetypeStratigraphicBandPhase = 0.5f;
     contextInOut.archetypeThreeDimensionalDetailAmplitudeMeters = 0.0f;
+    const terrainArchetypes::ResolvedGeologicalStackRecipe resolvedStackRecipe =
+        terrainArchetypes::resolveArchetypeGeologicalStackRecipe(regionalWeights.primaryIdentifier, archetypeContext,
+                                                                 regionalWeights);
+    contextInOut.hasGeologicalStackRecipe = resolvedStackRecipe.active;
+    contextInOut.geologicalStackRecipeWeight = resolvedStackRecipe.activeWeight;
+    contextInOut.geologicalStackRecipe = resolvedStackRecipe.recipe;
 
     if (contextInOut.isArchetypeFallbackGrey) {
         contextInOut.archetypeLinearAlbedoRgb = terrainArchetypes::fallbackLinearAlbedoRgb;
@@ -176,6 +183,9 @@ inline void blendInterpolatedColumnArchetypeFields(const std::array<const Volume
                   corners[1U]->archetypeThreeDimensionalDetailAmplitudeMeters,
                   corners[2U]->archetypeThreeDimensionalDetailAmplitudeMeters,
                   corners[3U]->archetypeThreeDimensionalDetailAmplitudeMeters});
+    outputInOut.hasGeologicalStackRecipe = dominant.hasGeologicalStackRecipe;
+    outputInOut.geologicalStackRecipe = dominant.geologicalStackRecipe;
+    outputInOut.geologicalStackRecipeWeight = blendFloat(&VolumetricTerrainColumnContext::geologicalStackRecipeWeight);
 }
 
 inline void applyLandArchetypeSurfaceMatter(

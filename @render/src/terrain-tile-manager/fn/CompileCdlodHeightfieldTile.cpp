@@ -69,6 +69,9 @@ void compileCdlodHeightfieldTile(const TerrainTileBoundsKey& boundsKey, const Ar
 
     const bool hasValidPlanetary =
         relief.planetaryCells && engine::surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief.planetaryCells);
+    const auto* stratigraphyState = (hasValidPlanetary && relief.planetaryCells->processFields.sourceColumns)
+                                        ? &relief.planetaryCells->processFields.sourceColumns->stratigraphy
+                                        : nullptr;
     std::uint32_t triangleHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
     auto& regionalCraters = engine::surfaceExplorer::acquireThreadLocalRegionalImpactCraterSet();
     engine::surfaceExplorer::SingleDelaunayTriangleRegion singleTriangle{};
@@ -129,7 +132,7 @@ void compileCdlodHeightfieldTile(const TerrainTileBoundsKey& boundsKey, const Ar
             bool isSculptedLand = false;
             const double fineElevation = detail::evaluateFastCdlodNodeElevationMeters(
                 context, weights, vertexSpacingMeters, isSculptedLand,
-                isInterior ? &interiorCachedPoints[interiorSlot] : nullptr, activeBolideCraters);
+                isInterior ? &interiorCachedPoints[interiorSlot] : nullptr, activeBolideCraters, stratigraphyState);
             haloFineElevations[static_cast<std::size_t>(haloSouth) * haloGridSide + haloEast] = fineElevation;
             if (!isInterior) {
                 continue;
@@ -145,13 +148,15 @@ void compileCdlodHeightfieldTile(const TerrainTileBoundsKey& boundsKey, const Ar
                 const float primaryWeight = weights.weights[archetypeIdentifierIndex(weights.primaryIdentifier)];
                 const bool pureLandInvariant =
                     isSculptedLand && primaryWeight > 0.995f &&
+                    !interiorCachedPoints[interiorSlot].hasGeologicalFieldSample &&
                     coarseSpacingMeters <= archetypeMinimumNyquistFadeStartMeters(weights.primaryIdentifier);
                 if (coarseFilterDiffers && !pureLandInvariant &&
                     (isSculptedLand || (weights.primaryIdentifier == ArchetypeIdentifier::MoltenSilicateOcean &&
                                         vertexSpacingMeters < moltenCrustReliefFilterFadeEndMeters))) {
                     bool unusedLand = false;
-                    coarseElevation = detail::evaluateFastCdlodNodeElevationMeters(
-                        context, weights, coarseSpacingMeters, unusedLand, nullptr, activeBolideCraters);
+                    coarseElevation =
+                        detail::evaluateFastCdlodNodeElevationMeters(context, weights, coarseSpacingMeters, unusedLand,
+                                                                     nullptr, activeBolideCraters, stratigraphyState);
                 }
                 coarseHaloElevations[static_cast<std::size_t>((southIndex / 2U) + 1U) * detail::cdlodCoarseHaloSide +
                                      ((eastIndex / 2U) + 1U)] = coarseElevation;
@@ -176,9 +181,9 @@ void compileCdlodHeightfieldTile(const TerrainTileBoundsKey& boundsKey, const Ar
             ensureBolidePrepared(context, weights);
             bool unusedLand = false;
             coarseHaloElevations[static_cast<std::size_t>(coarseSouth) * detail::cdlodCoarseHaloSide + coarseEast] =
-                detail::evaluateFastCdlodNodeElevationMeters(context, weights, coarseSpacingMeters, unusedLand, nullptr,
-                                                             preparedBolideCraters.valid ? &preparedBolideCraters
-                                                                                         : nullptr);
+                detail::evaluateFastCdlodNodeElevationMeters(
+                    context, weights, coarseSpacingMeters, unusedLand, nullptr,
+                    preparedBolideCraters.valid ? &preparedBolideCraters : nullptr, stratigraphyState);
         }
     }
 
@@ -189,6 +194,7 @@ void compileCdlodHeightfieldTile(const TerrainTileBoundsKey& boundsKey, const Ar
         fluidNodes{};
     bool anyFluidNode = false;
     float minimumFluidIceCover = 1.0f;
+    const auto* activePackBolideList = preparedBolideCraters.valid ? &preparedBolideCraters : nullptr;
     compiledOut.cdlodSolidVertices.resize(cdlodTileVertexCount);
     for (std::uint32_t southIndex = 0U; southIndex < cdlodTileGridPointsPerSide; ++southIndex) {
         const double southMeters = originSouthMeters + static_cast<double>(southIndex) * vertexSpacingMeters;
@@ -208,7 +214,7 @@ void compileCdlodHeightfieldTile(const TerrainTileBoundsKey& boundsKey, const Ar
             compiledOut.cdlodSolidVertices[slot] = detail::packCdlodHeightfieldVertex(
                 eastMeters, southMeters, fineElevation, coarseElevation, fineNormal, coarseNormal,
                 interiorContexts[slot], interiorWeights[slot], lodContext, planetRadiusMeters, vertexSpacingMeters,
-                &interiorCachedPoints[slot], preparedBolideCraters.valid ? &preparedBolideCraters : nullptr);
+                &interiorCachedPoints[slot], activePackBolideList, stratigraphyState);
             if ((eastIndex & 1U) == 0U && (southIndex & 1U) == 0U) {
                 detail::populateCdlodCompanionFluidNode(interiorContexts[slot], interiorWeights[slot], fineElevation,
                                                         boundsKey.edgeMeters, explorer, eastMeters, southMeters,

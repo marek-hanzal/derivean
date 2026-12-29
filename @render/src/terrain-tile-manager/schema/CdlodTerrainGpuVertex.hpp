@@ -8,7 +8,7 @@ namespace derivean::render::terrainTileManager {
 // - positionAndCoarseElevation: .xz = chart (east, south) meters, .y = fine elevation, .w = coarse LOD L+1 elevation.
 // - fineAndCoarseOctahedralNormals: .xy = fine Cigolle et al. (2014) octahedral normal, .zw = coarse LOD L+1 normal.
 // - packedMatterThermalAndAlbedo: .x = packed 13-class matter + AO word, .y = temperature/optics/molten flag,
-//   .z = linear matte albedo + snow, .w = reserved.
+//   .z = linear matte albedo + snow, .w = warped 3D stratigraphicHeightOffsetMeters (0.0 for legacy archetypes).
 struct alignas(16) CdlodTerrainGpuVertex {
     glm::vec4 positionAndCoarseElevation{0.0f, 0.0f, 0.0f, 0.0f};
     glm::vec4 fineAndCoarseOctahedralNormals{0.0f, 0.0f, 0.0f, 0.0f};

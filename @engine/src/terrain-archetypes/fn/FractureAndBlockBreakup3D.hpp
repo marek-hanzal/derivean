@@ -34,10 +34,8 @@ struct FractureBreakupSample {
     const core::Vector3Double& worldPositionMeters, double erodedSignedDistanceMeters,
     const StratigraphicWarpSample& warpSample, const StratigraphicHorizonSample& horizonSample,
     const PreparedGeologicalColumnStack& preparedColumn, const GeologicalStackRecipe& recipe,
-    const ArchetypeLodContext& lodContext) noexcept {
+    const ArchetypeLodContext& lodContext, bool suppressSignedDistanceCarving = false) noexcept {
     constexpr double degreesToRadians = std::numbers::pi / 180.0;
-    constexpr double cosineThirtyDegrees = 0.8660254037844386;
-    constexpr double sineThirtyDegrees = 0.5;
     constexpr double creviceWallSlope = 0.14;
 
     const double safeErodedSignedDistanceMeters = detail::sanitizeFiniteDouble(erodedSignedDistanceMeters, 0.0);
@@ -79,12 +77,22 @@ struct FractureBreakupSample {
     const double sineDip = std::sin(jointDipRadians);
     const double cosineDip = std::cos(jointDipRadians);
 
+    // Fabric-aligned conjugate joint azimuths tighten toward lithosphereFabric strike as tectonic fabric strength
+    // increases, while applying the precomputed 3D domain warp prevents straight Cartesian grid-line joints.
+    const double fabricAlignmentFactor =
+        std::clamp(detail::sanitizeClampedUnitDouble(preparedColumn.fabricAnisotropyStrength) *
+                       std::clamp(detail::sanitizeNonNegativeDouble(recipe.fabricJointAlignmentStrength), 0.0, 1.5),
+                   0.0, 1.0);
+    const double conjugateAzimuthRadians = (30.0 - 12.0 * fabricAlignmentFactor) * degreesToRadians;
+    const double cosineConjugateAzimuth = std::cos(conjugateAzimuthRadians);
+    const double sineConjugateAzimuth = std::sin(conjugateAzimuthRadians);
+
     const core::Vector3Double horizontalConjugatePositive =
-        core::addVectors(core::scaleVector(preparedColumn.dipAxisUnit, cosineThirtyDegrees),
-                         core::scaleVector(preparedColumn.strikeAxisUnit, sineThirtyDegrees));
+        core::addVectors(core::scaleVector(preparedColumn.fabricCrossAxisUnit, cosineConjugateAzimuth),
+                         core::scaleVector(preparedColumn.fabricAnisotropyAxisUnit, sineConjugateAzimuth));
     const core::Vector3Double horizontalConjugateNegative =
-        core::subtractVectors(core::scaleVector(preparedColumn.dipAxisUnit, cosineThirtyDegrees),
-                              core::scaleVector(preparedColumn.strikeAxisUnit, sineThirtyDegrees));
+        core::subtractVectors(core::scaleVector(preparedColumn.fabricCrossAxisUnit, cosineConjugateAzimuth),
+                              core::scaleVector(preparedColumn.fabricAnisotropyAxisUnit, sineConjugateAzimuth));
 
     const std::array<core::Vector3Double, 3U> jointSetNormals{
         detail::sanitizeUnitDirectionVector(
@@ -94,9 +102,11 @@ struct FractureBreakupSample {
             core::subtractVectors(core::scaleVector(horizontalConjugateNegative, sineDip),
                                   core::scaleVector(preparedColumn.radialUpUnit, cosineDip))),
         detail::sanitizeUnitDirectionVector(
-            core::addVectors(core::scaleVector(preparedColumn.strikeAxisUnit, sineDip),
+            core::addVectors(core::scaleVector(preparedColumn.fabricAnisotropyAxisUnit, sineDip),
                              core::scaleVector(preparedColumn.radialUpUnit, cosineDip))),
     };
+    const core::Vector3Double warpedFractureWorldPosition =
+        core::addVectors(worldPositionMeters, core::scaleVector(warpSample.domainWarpWorldOffsetMeters, 0.55));
 
     // Ladeira & Price (1981): harder competent beds space joints wider while brittle damage densifies fracture spacing.
     const double competenceSpacingScale =
@@ -146,14 +156,18 @@ struct FractureBreakupSample {
                      jointPhaseOffset);
 
         const double planeCoordinateMeters =
-            core::computeDotProduct(worldPositionMeters, jointSetNormals[jointSetIndex]) + subtlePlaneUndulationMeters;
+            core::computeDotProduct(warpedFractureWorldPosition, jointSetNormals[jointSetIndex]) +
+            subtlePlaneUndulationMeters;
         const double planeCycles = planeCoordinateMeters / spacingMeters;
         const double distanceToNearestPlaneMeters = std::abs(planeCycles - std::round(planeCycles)) * spacingMeters;
 
-        const double slotSignedDistanceMeters =
-            (effectiveHalfApertureMeters - creviceWallSlope * depthInsideSolidMeters) - distanceToNearestPlaneMeters;
-        currentSignedDistanceMeters =
-            detail::evaluatePolynomialSmoothMaximum(currentSignedDistanceMeters, slotSignedDistanceMeters, bevelMeters);
+        if (!suppressSignedDistanceCarving) {
+            const double slotSignedDistanceMeters =
+                (effectiveHalfApertureMeters - creviceWallSlope * depthInsideSolidMeters) -
+                distanceToNearestPlaneMeters;
+            currentSignedDistanceMeters = detail::evaluatePolynomialSmoothMaximum(
+                currentSignedDistanceMeters, slotSignedDistanceMeters, bevelMeters);
+        }
 
         const double depthRelevance =
             1.0 - detail::evaluateHermiteSmoothStep(1.2 * maximumCreviceDepthMeters, 2.6 * maximumCreviceDepthMeters,

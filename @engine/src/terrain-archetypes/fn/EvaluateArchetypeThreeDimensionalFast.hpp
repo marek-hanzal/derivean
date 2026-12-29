@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
 #include "terrain-archetypes/schema/ArchetypeCachedPointSample.hpp"
 #include "terrain-archetypes/schema/ArchetypeThreeDimensionalColumnCache.hpp"
 #include "terrain-archetypes/schema/ArchetypeThreeDimensionalDetailSample.hpp"
@@ -66,6 +67,7 @@ void prepareBolideTileCraterList(const core::Vector3Double& tileCenterUnit, doub
     const core::Vector3Double& surfaceDirectionUnit, const WorldArchetypeContext& worldContext,
     const RegionalArchetypeWeights& regionalWeights, double clampedDetailBudget, double horizontalFilterWidthMeters,
     ArchetypeCachedPointSample* cachedPointOut = nullptr,
-    const PreparedBolideTileCraterList* preparedBolideCraters = nullptr) noexcept;
+    const PreparedBolideTileCraterList* preparedBolideCraters = nullptr,
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState = nullptr) noexcept;
 
 } // namespace derivean::engine::terrainArchetypes

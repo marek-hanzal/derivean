@@ -23,7 +23,8 @@ namespace derivean::engine::terrainArchetypes {
     const core::Vector3Double& worldPositionMeters, double baseSignedDistanceMeters,
     const core::Vector3Double& baseGradientUnit, const StratigraphicWarpSample& warpSample,
     const StratigraphicHorizonSample& horizonSample, const PreparedGeologicalColumnStack& preparedColumn,
-    const GeologicalStackRecipe& recipe, const ArchetypeLodContext& lodContext) noexcept {
+    const GeologicalStackRecipe& recipe, const ArchetypeLodContext& lodContext,
+    bool suppressOverhangUndercut = false) noexcept {
     const double safeBaseSignedDistanceMeters = detail::sanitizeFiniteDouble(baseSignedDistanceMeters, 0.0);
     const double softRecessDepthMeters = detail::sanitizeNonNegativeDouble(recipe.softLayerRecessDepthMeters);
     const double hardProtrusionMeters = detail::sanitizeNonNegativeDouble(recipe.hardLedgeProtrusionMeters);
@@ -66,16 +67,48 @@ namespace derivean::engine::terrainArchetypes {
         return safeBaseSignedDistanceMeters;
     }
 
-    // Organic 3D alcove / buttress modulation along the cliff face at recipe.gullyIncisionScaleMeters.
+    // Organic 3D alcove / buttress and wind-scoured flute modulation following hoisted fabric and prevailing wind axes.
     const double gullyScaleMeters = std::max(detail::sanitizeNonNegativeDouble(recipe.gullyIncisionScaleMeters), 1.0);
+    const core::Vector3Double warpedErosionPosition =
+        core::addVectors(worldPositionMeters, core::scaleVector(warpSample.domainWarpWorldOffsetMeters, 0.65));
+    const double effectiveWindAnisotropy =
+        std::clamp(detail::sanitizeClampedUnitDouble(preparedColumn.windAnisotropyStrength) *
+                       std::clamp(detail::sanitizeNonNegativeDouble(recipe.windAnisotropyErosionScale), 0.0, 2.0),
+                   0.0, 1.5);
+    const double effectiveFabricAnisotropy =
+        std::clamp(detail::sanitizeClampedUnitDouble(preparedColumn.fabricAnisotropyStrength) *
+                       std::clamp(detail::sanitizeNonNegativeDouble(recipe.fabricAnisotropyStrengthScale), 0.0, 2.0),
+                   0.0, 1.5);
+    core::Vector3Double anisotropicErosionPosition = warpedErosionPosition;
+    if (effectiveWindAnisotropy > 1.0e-5) {
+        const double alongWindMeters =
+            core::computeDotProduct(warpedErosionPosition, preparedColumn.prevailingWindAxisUnit);
+        const double crossWindMeters = core::computeDotProduct(warpedErosionPosition, preparedColumn.windCrossAxisUnit);
+        anisotropicErosionPosition = core::addVectors(
+            anisotropicErosionPosition,
+            core::addVectors(core::scaleVector(preparedColumn.prevailingWindAxisUnit,
+                                               alongWindMeters * (1.0 / (1.0 + 1.15 * effectiveWindAnisotropy) - 1.0)),
+                             core::scaleVector(preparedColumn.windCrossAxisUnit,
+                                               crossWindMeters * (0.45 * effectiveWindAnisotropy))));
+    } else if (effectiveFabricAnisotropy > 1.0e-5) {
+        const double alongFabricMeters =
+            core::computeDotProduct(warpedErosionPosition, preparedColumn.fabricAnisotropyAxisUnit);
+        anisotropicErosionPosition = core::addVectors(
+            anisotropicErosionPosition,
+            core::scaleVector(preparedColumn.fabricAnisotropyAxisUnit,
+                              alongFabricMeters * (1.0 / (1.0 + 0.70 * effectiveFabricAnisotropy) - 1.0)));
+    }
     const double alcoveModulation =
-        0.5 + 0.5 * detail::evaluateSmoothLatticeNoiseSigned(worldPositionMeters, gullyScaleMeters,
+        0.5 + 0.5 * detail::evaluateSmoothLatticeNoiseSigned(anisotropicErosionPosition, gullyScaleMeters,
                                                              preparedColumn.planetSeed ^ 0x414C434F564533ULL);
+    const double windwardFacing =
+        std::clamp(-core::computeDotProduct(safeGradientUnit, preparedColumn.prevailingWindAxisUnit), -1.0, 1.0);
+    const double windScourMultiplier = 1.0 + 0.24 * effectiveWindAnisotropy * windwardFacing;
 
     const double hardness = detail::sanitizeClampedUnitDouble(static_cast<double>(horizonSample.layerHardness));
     const double softnessFactor =
         (1.0 - detail::evaluateHermiteSmoothStep(0.15, geologicalStackSoftBedHardnessThreshold, hardness)) *
-        (0.75 + 0.25 * alcoveModulation);
+        (0.75 + 0.25 * alcoveModulation) * windScourMultiplier;
     const double resistanceFactor =
         detail::evaluateHermiteSmoothStep(geologicalStackHardBedHardnessThreshold, 0.90, hardness) *
         (0.78 + 0.22 * (1.0 - alcoveModulation));
@@ -84,9 +117,12 @@ namespace derivean::engine::terrainArchetypes {
     const double exposureAmplifier =
         1.0 + 0.20 * detail::sanitizeClampedUnitDouble(preparedColumn.erosionExposureIntensity);
 
-    const double differentialOffsetMeters =
+    double differentialOffsetMeters =
         (softnessFactor * softRecessDepthMeters + faultGougeRecessMeters - resistanceFactor * hardProtrusionMeters) *
         exposureAmplifier * cliffExposureGate * surfaceEnvelopeGate * nyquistCarvingGate;
+    if (suppressOverhangUndercut) {
+        differentialOffsetMeters = std::min(0.0, differentialOffsetMeters);
+    }
 
     return safeBaseSignedDistanceMeters + differentialOffsetMeters;
 }

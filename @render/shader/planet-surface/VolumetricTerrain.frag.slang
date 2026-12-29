@@ -22,6 +22,8 @@ float4 fragmentMain(VolumetricTerrainVertexOutput input) : SV_Target {
     // Keep EVERY screen-space derivative strictly in uniform control flow before any lighting or shadow branch.
     const float3 materialDerivativeX = ddx(input.materialCoordinatesMeters);
     const float3 materialDerivativeY = ddy(input.materialCoordinatesMeters);
+    const float stratigraphicOffsetDerivativeX = ddx(input.moltenCrustParameters.z);
+    const float stratigraphicOffsetDerivativeY = ddy(input.moltenCrustParameters.z);
 
     const float3 radialUp = normalize(input.planetCenteredPosition);
     const float3 surfaceNormal = normalize(input.worldCurvedNormal);
@@ -102,7 +104,7 @@ float4 fragmentMain(VolumetricTerrainVertexOutput input) : SV_Target {
 
     const VolumetricMatterShadingResult matterShading = evaluateVolumetricMatterShading(
         input, surfaceNormal, radialUp, viewDirectionUnit, sunDirection, materialDerivativeX, materialDerivativeY,
-        uniforms.surfaceGrid);
+        stratigraphicOffsetDerivativeX, stratigraphicOffsetDerivativeY, uniforms.surfaceGrid);
 
     float3 resolvedAlbedoRgb = matterShading.albedoRgb;
     float3 resolvedShadingNormalUnit = matterShading.perturbedNormalUnit;

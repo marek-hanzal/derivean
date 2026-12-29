@@ -61,8 +61,9 @@ void resolveDominantBiplanarAxes(float3 absoluteNormal, out int majorAxisOut, ou
 SurfaceTriplanarMicrostructureSample evaluateSurfaceTriplanarMicrostructure(
     SurfaceMicrostructureParameters parameters, float3 materialCoordinatesMeters, uint4 surfaceGrid,
     float3 surfaceNormalChartUnit, float3 sunDirectionChartUnit, float3 viewDirectionChartUnit,
-    float stratigraphicBandPhase, float horizontalFootprintMeters, float verticalFootprintMeters,
-    float isotropicFootprintMeters
+    float stratigraphicBandPhase, float stratigraphicHeightMeters, float3 stratigraphicGradientDirectionChart,
+    float stratigraphicDipExposure, float vertexFractureProximity, float horizontalFootprintMeters,
+    float stratigraphicFootprintMeters, float isotropicFootprintMeters
 ) {
     const float cellsPerMeter = float(max(surfaceGrid.z, 1u));
     const float3 voxelCoordinates = materialCoordinatesMeters * cellsPerMeter;
@@ -178,17 +179,19 @@ SurfaceTriplanarMicrostructureSample evaluateSurfaceTriplanarMicrostructure(
         }
     }
 
-    // 3. Horizontal sedimentary strata ledges (strictly sedimentary/carbonate rows) & anisotropic wind drifts.
+    // 3. Warped 3D sedimentary strata ledges (seamless Band A <-> Band B) & anisotropic wind drifts.
     float beddingAlbedoSignal = 0.0;
     float beddingCavitySignal = 0.0;
     accumulateStratigraphicBeddingField(
-        parameters.beddingAnisotropy, steepWallShare, materialCoordinatesMeters.y, stratigraphicBandPhase, macroField,
-        macroBandWeight, mediumFieldPrimary, mediumBandWeight, verticalFootprintMeters, heightAccumulated,
-        gradientAccumulated, beddingAlbedoSignal, beddingCavitySignal);
+        parameters.beddingAnisotropy, max(steepWallShare, stratigraphicDipExposure * 0.85), stratigraphicHeightMeters,
+        stratigraphicGradientDirectionChart, stratigraphicBandPhase, macroField, macroBandWeight, mediumFieldPrimary,
+        mediumBandWeight, stratigraphicFootprintMeters, heightAccumulated, gradientAccumulated, beddingAlbedoSignal,
+        beddingCavitySignal);
     accumulateAnisotropicWindDriftField(
         parameters.directionalRippleWeight, horizontalPlaneShare, materialCoordinatesMeters, macroField,
         macroBandWeight, horizontalFootprintMeters, heightAccumulated, gradientAccumulated, clastCavitySignal);
 
+    fractureCavitySignal = max(fractureCavitySignal, vertexFractureProximity * 0.72);
     const float3 scaledChartGradient = gradientAccumulated * parameters.normalReliefAmplitude;
 
     // 4. Toksvig (2005) sub-pixel normal slope variance folding for zero distant moire or shimmering.

@@ -67,6 +67,8 @@ namespace derivean::engine::terrainArchetypes::detail {
     corner.principalStrikeEast = principalStrikeEast;
     corner.principalStrikeNorth = principalStrikeNorth;
     corner.principalStrikeCoherence = principalStrikeCoherence;
+    corner.surfaceWindEastMetersPerSecond = readFloat(processFields.surfaceWind.windEastMetersPerSecond, 0.0f);
+    corner.surfaceWindNorthMetersPerSecond = readFloat(processFields.surfaceWind.windNorthMetersPerSecond, 0.0f);
 
     if (hasDirection) {
         const core::Vector3Double& rawDirection = planetary.grid->cellDirections[cellIndex];

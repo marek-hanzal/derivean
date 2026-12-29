@@ -3,9 +3,12 @@
 #include "math/fn/Smoothstep.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricArchetypeEvaluation.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricGeologicalStack.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricRegionalCoupling.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedCoupling.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnContext.hpp"
+#include "terrain-archetypes/schema/GeologicalStackRecipe.hpp"
+#include "terrain-archetypes/schema/PreparedGeologicalColumnStack.hpp"
 #include "terrain-archetypes/schema/RegionalArchetypeWeights.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 
@@ -45,6 +48,9 @@ struct PreparedVolumetricColumn {
     bool hasThreeDimensionalLandArchetype = false;
     double archetypeHorizontalFilterWidthMeters = 0.25;
     double archetypeThreeDimensionalDetailAmplitudeMeters = 0.0;
+    const terrainArchetypes::GeologicalStackRecipe* geologicalStackRecipe = nullptr;
+    const terrainArchetypes::PreparedGeologicalColumnStack* geologicalColumnStack = nullptr;
+    double geologicalStackWeight = 0.0;
     terrainArchetypes::WorldArchetypeContext archetypeWorldContext{};
     terrainArchetypes::RegionalArchetypeWeights archetypeRegionalWeights{};
     StratifiedTilePointerArray stratifiedContinuumTiles{};
@@ -53,7 +59,8 @@ struct PreparedVolumetricColumn {
 };
 
 [[nodiscard]] inline PreparedVolumetricColumn prepareVolumetricColumn(
-    const VolumetricTerrainColumnContext& column) noexcept {
+    const VolumetricTerrainColumnContext& column,
+    const terrainArchetypes::PreparedGeologicalColumnStack* preparedGeologicalStack = nullptr) noexcept {
     PreparedVolumetricColumn prepared{};
     prepared.planetFixedSurfaceMeters = column.planetFixedSurfaceMeters;
     prepared.surfaceDirectionUnit = column.surfaceDirectionUnit;
@@ -81,6 +88,26 @@ struct PreparedVolumetricColumn {
     prepared.cosineSlope = 1.0 / std::sqrt(1.0 + horizontalSlope * horizontalSlope);
     prepared.sineSlope = horizontalSlope * prepared.cosineSlope;
     prepared.planetSeed = column.planetSeed != 0U ? column.planetSeed : volumetricDefaultPlanetSeed;
+
+    if (column.hasGeologicalStackRecipe && column.geologicalStackRecipeWeight > 1.0e-5f &&
+        preparedGeologicalStack != nullptr && !column.overriddenByLiveSurfaceEdit &&
+        !column.hasAuthoritativeMoltenSurface) {
+        prepared.sculptingWeight = 0.0;
+        prepared.geologicalStackRecipe = &column.geologicalStackRecipe;
+        prepared.geologicalColumnStack = preparedGeologicalStack;
+        prepared.geologicalStackWeight = std::clamp(static_cast<double>(column.geologicalStackRecipeWeight), 0.0, 1.0);
+        prepared.archetypeWorldContext = column.archetypeWorldContext;
+        prepared.archetypeRegionalWeights = column.archetypeRegionalWeights;
+        prepared.archetypeHorizontalFilterWidthMeters = std::max(column.voxelFilterWidthMeters, 0.25);
+        const GeologicalStackVerticalExtent stackExtent = computeGeologicalVolumeStackVerticalExtentMeters(
+            column.geologicalStackRecipe, prepared.archetypeHorizontalFilterWidthMeters, prepared.cosineSlope);
+        prepared.activeUndercutExtentMeters = stackExtent.undercutMeters;
+        prepared.activeOverhangExtentMeters = stackExtent.overhangMeters;
+        expandColumnExtentsForStratifiedTiles(prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount,
+                                              prepared.solidBedElevationMeters, prepared.activeUndercutExtentMeters,
+                                              prepared.activeOverhangExtentMeters);
+        return prepared;
+    }
 
     if (prepared.hasThreeDimensionalLandArchetype) {
         prepared.sculptingWeight = 0.0;
@@ -191,6 +218,7 @@ struct PreparedVolumetricColumn {
         mixScalar(first.archetypeHorizontalFilterWidthMeters, second.archetypeHorizontalFilterWidthMeters);
     output.archetypeThreeDimensionalDetailAmplitudeMeters = std::max(
         first.archetypeThreeDimensionalDetailAmplitudeMeters, second.archetypeThreeDimensionalDetailAmplitudeMeters);
+    output.geologicalStackWeight = mixScalar(first.geologicalStackWeight, second.geologicalStackWeight);
     output.activeUndercutExtentMeters = std::max(first.activeUndercutExtentMeters, second.activeUndercutExtentMeters);
     output.activeOverhangExtentMeters = std::max(first.activeOverhangExtentMeters, second.activeOverhangExtentMeters);
     mergeStratifiedTilePointers(output.stratifiedContinuumTiles, output.stratifiedContinuumTileCount,

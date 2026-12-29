@@ -61,14 +61,12 @@ struct VolumetricFrameMetrics {
 [[nodiscard]] inline bool verifyVolumetricVertexPackingRoundTrip() {
     using namespace engine::surfaceVolumetricTerrain;
     using namespace render::world;
-    static_assert(sizeof(VolumetricTerrainGpuVertex) == 32U);
-    const std::array<glm::vec3, 5U> testNormals{{
-        {0.0f, 1.0f, 0.0f},
-        glm::normalize(glm::vec3{0.82f, 0.41f, -0.39f}),
-        glm::normalize(glm::vec3{0.99f, 0.02f, -0.14f}),
-        glm::normalize(glm::vec3{-0.55f, -0.78f, 0.29f}),
-        {0.0f, -1.0f, 0.0f},
-    }};
+    static_assert(sizeof(VolumetricTerrainGpuVertex) == 48U);
+    const std::array<glm::vec3, 5U> testNormals{{{0.0f, 1.0f, 0.0f},
+                                                 glm::normalize(glm::vec3{0.82f, 0.41f, -0.39f}),
+                                                 glm::normalize(glm::vec3{0.99f, 0.02f, -0.14f}),
+                                                 glm::normalize(glm::vec3{-0.55f, -0.78f, 0.29f}),
+                                                 {0.0f, -1.0f, 0.0f}}};
     for (std::size_t sampleIndex = 0U; sampleIndex < testNormals.size(); ++sampleIndex) {
         const float factor = static_cast<float>(sampleIndex);
         const VolumetricTerrainVertex source{
@@ -80,31 +78,42 @@ struct VolumetricFrameMetrics {
             .roughness = 0.20f + 0.18f * factor,
             .wetness = sampleIndex == 4U ? 0.0f : (0.20f * factor),
             .stratigraphicBandPhase = 0.20f * factor,
+            .secondaryMatterBlend = 0.15f * factor,
+            .stratigraphicHeightOffsetMeters = -12.5f + 6.25f * factor,
+            .fractureProximity = 0.18f * factor,
+            .layerHardness = 0.25f + 0.15f * factor,
+            .mantleCoverWeight = 0.12f * factor,
             .primaryMatterClass = static_cast<std::uint8_t>((sampleIndex * 3U) % 13U),
             .secondaryMatterClass = static_cast<std::uint8_t>((sampleIndex * 5U + 2U) % 13U),
-            .secondaryMatterBlend = 0.15f * factor,
             .authoritativeMoltenPlate = (sampleIndex == 4U),
         };
         const auto unpacked = unpackVolumetricTerrainGpuVertex(packVolumetricTerrainGpuVertex(source));
         const float temperatureTolerance = source.surfaceTemperatureKelvin < 4096.0f ? 0.30f : 1.5f;
+        const auto within = [](float left, float right, float tolerance) noexcept {
+            return std::abs(left - right) <= tolerance;
+        };
         if (glm::length(source.positionChartMeters - unpacked.positionChartMeters) > 1.0e-5f ||
             glm::dot(glm::normalize(source.unitNormal), glm::normalize(unpacked.unitNormal)) < 0.99999f ||
             glm::length(source.linearAlbedoRgb - unpacked.linearAlbedoRgb) > 0.015f ||
-            std::abs(source.surfaceTemperatureKelvin - unpacked.surfaceTemperatureKelvin) > temperatureTolerance ||
-            std::abs(source.bakedVolumetricOcclusion - unpacked.bakedVolumetricOcclusion) > 0.005f ||
-            std::abs(source.roughness - unpacked.roughness) > 0.04f ||
-            std::abs(source.wetness - unpacked.wetness) > 0.04f ||
-            std::abs(source.stratigraphicBandPhase - unpacked.stratigraphicBandPhase) > 0.04f ||
+            !within(source.surfaceTemperatureKelvin, unpacked.surfaceTemperatureKelvin, temperatureTolerance) ||
+            !within(source.bakedVolumetricOcclusion, unpacked.bakedVolumetricOcclusion, 0.005f) ||
+            !within(source.roughness, unpacked.roughness, 0.04f) || !within(source.wetness, unpacked.wetness, 0.04f) ||
+            !within(source.stratigraphicBandPhase, unpacked.stratigraphicBandPhase, 0.04f) ||
+            !within(source.stratigraphicHeightOffsetMeters, unpacked.stratigraphicHeightOffsetMeters, 1.0e-5f) ||
+            !within(source.fractureProximity, unpacked.fractureProximity, 1.0e-5f) ||
+            !within(source.layerHardness, unpacked.layerHardness, 1.0e-5f) ||
+            !within(source.mantleCoverWeight, unpacked.mantleCoverWeight, 1.0e-5f) ||
+            !within(source.secondaryMatterBlend, unpacked.secondaryMatterBlend, 0.04f) ||
             source.primaryMatterClass != unpacked.primaryMatterClass ||
             source.secondaryMatterClass != unpacked.secondaryMatterClass ||
-            std::abs(source.secondaryMatterBlend - unpacked.secondaryMatterBlend) > 0.04f ||
             source.authoritativeMoltenPlate != unpacked.authoritativeMoltenPlate) {
             return false;
         }
     }
-    VolumetricTerrainBrickMesh probeMesh{.empty = false, .valid = true};
-    probeMesh.vertices.resize(3U);
-    probeMesh.triangleIndices = {0U, 1U, 2U};
+    VolumetricTerrainBrickMesh probeMesh{.vertices = std::vector<VolumetricTerrainVertex>(3U),
+                                         .triangleIndices = {0U, 1U, 2U},
+                                         .empty = false,
+                                         .valid = true};
     std::vector<VolumetricTerrainGpuVertex> packedVertices;
     std::vector<std::uint16_t> packedIndices;
     std::uint32_t triangleIndexCount = 0U;
@@ -206,9 +215,7 @@ struct VolumetricFrameMetrics {
     const glm::dvec3 north = std::abs(explorer.up.y) < 0.99 ? glm::dvec3{0.0, 1.0, 0.0} : glm::dvec3{0.0, 0.0, 1.0};
     explorer.east = glm::normalize(glm::cross(north, explorer.up));
     explorer.south = glm::normalize(glm::cross(explorer.east, explorer.up));
-    explorer.yawRadians = yawRadians;
-    explorer.pitchRadians = pitchRadians;
-    explorer.altitudeMeters = altitudeMeters;
+    explorer.yawRadians = yawRadians, explorer.pitchRadians = pitchRadians, explorer.altitudeMeters = altitudeMeters;
     return explorer;
 }
 
@@ -217,15 +224,13 @@ struct VolumetricFrameMetrics {
     bool allowProgressiveStreaming) noexcept {
     const double surfacePressurePascals =
         snapshot.columns() ? snapshot.columns()->atmosphere.surfacePressurePascals : 0.0;
-    return {
-        .allowProgressiveChunkStreaming = allowProgressiveStreaming,
-        .surfaceAtmosphericPressureScale =
-            surfacePressurePascals > 100.0 ? static_cast<float>(surfacePressurePascals / 101'325.0) : 0.0f,
-        .atmosphericScaleHeightMeters = 8400.0f,
-        .exposureAdaptationDeltaSeconds = 0.0f,
-        .depthTargetWidthPixels = widthPixels,
-        .depthTargetHeightPixels = heightPixels,
-    };
+    return {.allowProgressiveChunkStreaming = allowProgressiveStreaming,
+            .surfaceAtmosphericPressureScale =
+                surfacePressurePascals > 100.0 ? static_cast<float>(surfacePressurePascals / 101'325.0) : 0.0f,
+            .atmosphericScaleHeightMeters = 8400.0f,
+            .exposureAdaptationDeltaSeconds = 0.0f,
+            .depthTargetWidthPixels = widthPixels,
+            .depthTargetHeightPixels = heightPixels};
 }
 
 inline void saveVolumetricAuditPng(const PresentedFrame::Surface& surface, const std::filesystem::path& directory,

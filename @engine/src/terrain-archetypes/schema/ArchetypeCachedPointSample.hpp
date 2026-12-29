@@ -8,6 +8,8 @@
 #include "terrain-archetypes/fn/InternalOrogenicFoldBeltField.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionField.hpp"
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
+#include "terrain-archetypes/schema/GeologicalFieldSample.hpp"
+#include "terrain-archetypes/schema/GeologicalStackRecipe.hpp"
 
 #include <variant>
 
@@ -25,6 +27,11 @@ struct ArchetypeCachedPointSample {
     double horizontalFilterWidthMeters = 0.0;
     bool valid = false;
     PayloadVariant payload{};
+    bool hasGeologicalFieldSample = false;
+    float geologicalStackWeight = 0.0f;
+    double geologicalStackCachedUpwardCosine = 1.0;
+    GeologicalStackRecipe geologicalStackRecipe{};
+    GeologicalFieldSample geologicalFieldSample{};
 };
 
 } // namespace derivean::engine::terrainArchetypes

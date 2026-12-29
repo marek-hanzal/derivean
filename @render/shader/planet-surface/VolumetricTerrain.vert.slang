@@ -18,16 +18,18 @@ float4 loadVolumetricVertexWord(uint wordIndex) {
 #endif
 }
 
-// Indexed vertex-pull shader for compact 32-byte (2 x float4) 3D Dual Contouring volumetric terrain bricks.
+// Indexed vertex-pull shader for compact 48-byte (3 x float4) 3D Dual Contouring volumetric terrain bricks.
 [shader("vertex")]
 VolumetricTerrainVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
     const uint vertexIndex = batchUniforms.baseVertexOffset + vertexIdentifier;
-    const uint wordBase = 2u * vertexIndex;
+    const uint wordBase = 3u * vertexIndex;
     const float4 positionAndPackedMaterial = loadVolumetricVertexWord(wordBase);
     const float4 octahedralNormalAndThermalAlbedo = loadVolumetricVertexWord(wordBase + 1u);
+    const float4 stratigraphicAndFractureAttributes = loadVolumetricVertexWord(wordBase + 2u);
 
     const float3 unitNormalChart = decodeOctahedralChartUnitNormal(octahedralNormalAndThermalAlbedo.xy);
     return buildVolumetricTerrainVertexOutput(
         uniforms, positionAndPackedMaterial.xz, positionAndPackedMaterial.y, unitNormalChart,
-        asuint(positionAndPackedMaterial.w), octahedralNormalAndThermalAlbedo.z, octahedralNormalAndThermalAlbedo.w);
+        asuint(positionAndPackedMaterial.w), octahedralNormalAndThermalAlbedo.z, octahedralNormalAndThermalAlbedo.w,
+        stratigraphicAndFractureAttributes.x, stratigraphicAndFractureAttributes.y);
 }

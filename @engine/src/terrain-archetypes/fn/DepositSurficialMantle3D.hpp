@@ -45,8 +45,8 @@ inline void blendSurficialMantleLayer(double coverWeight, std::uint8_t layerDepo
 [[nodiscard]] inline double applySurfaceMantleCapLayer(double rawThicknessMeters, double fullOpticalThicknessMeters,
                                                        double outerBandMeters, std::uint8_t layerDepositKind,
                                                        std::uint8_t layerMatterClass, const glm::vec3& layerAlbedoRgb,
-                                                       float layerRoughness,
-                                                       GeologicalFieldSample& sampleInOut) noexcept {
+                                                       float layerRoughness, GeologicalFieldSample& sampleInOut,
+                                                       bool computeOptics) noexcept {
     if (!(rawThicknessMeters > 1.0e-4)) {
         return 0.0;
     }
@@ -54,10 +54,13 @@ inline void blendSurficialMantleLayer(double coverWeight, std::uint8_t layerDepo
     const double surfaceBandGate =
         1.0 - evaluateHermiteSmoothStep(rawThicknessMeters + 0.40, rawThicknessMeters + outerBandMeters,
                                         std::abs(previousSignedDistanceMeters));
-    const double opticalDepthMask =
-        evaluateHermiteSmoothStep(-(rawThicknessMeters + 0.35), -0.05, previousSignedDistanceMeters);
     const double effectiveDeltaMeters = rawThicknessMeters * surfaceBandGate;
     sampleInOut.signedDistanceMeters -= effectiveDeltaMeters;
+    if (!computeOptics) {
+        return 0.0;
+    }
+    const double opticalDepthMask =
+        evaluateHermiteSmoothStep(-(rawThicknessMeters + 0.35), -0.05, previousSignedDistanceMeters);
     const double coverWeight =
         evaluateHermiteSmoothStep(0.02, fullOpticalThicknessMeters, effectiveDeltaMeters) * opticalDepthMask;
     blendSurficialMantleLayer(coverWeight, layerDepositKind, layerMatterClass, layerAlbedoRgb, layerRoughness,
@@ -76,7 +79,7 @@ inline void depositSurficialMantle3D(const core::Vector3Double& worldPositionMet
                                      const StratigraphicHorizonSample& horizonSample, float fractureProximity,
                                      const PreparedGeologicalColumnStack& preparedColumn,
                                      const GeologicalStackRecipe& recipe, const ArchetypeLodContext& lodContext,
-                                     GeologicalFieldSample& sampleInOut) noexcept {
+                                     GeologicalFieldSample& sampleInOut, bool computeOptics = true) noexcept {
     constexpr double degreesToRadians = std::numbers::pi / 180.0;
 
     const core::Vector3Double safeGradientUnit = detail::sanitizeUnitDirectionVector(baseGradientUnit);
@@ -142,14 +145,16 @@ inline void depositSurficialMantle3D(const core::Vector3Double& worldPositionMet
             const double talusAdditionMeters =
                 std::max(0.0, sampleInOut.signedDistanceMeters - unionSignedDistanceMeters);
             if (talusAdditionMeters > 1.0e-4) {
-                const double talusWeight = detail::evaluateHermiteSmoothStep(
-                    0.02, std::max(0.25, 0.45 * effectiveTalusThicknessMeters), talusAdditionMeters);
                 sampleInOut.signedDistanceMeters = unionSignedDistanceMeters;
-                detail::blendSurficialMantleLayer(talusWeight, surficialDepositKindTalus,
-                                                  surfaceVolumetricTerrain::volumetricMatterTalusScree,
-                                                  glm::mix(horizonSample.linearAlbedoRgb * 0.86f,
-                                                           surfaceExplorer::weatheredMaficRegolithAlbedoRgb, 0.25f),
-                                                  0.90f, sampleInOut);
+                if (computeOptics) {
+                    const double talusWeight = detail::evaluateHermiteSmoothStep(
+                        0.02, std::max(0.25, 0.45 * effectiveTalusThicknessMeters), talusAdditionMeters);
+                    detail::blendSurficialMantleLayer(talusWeight, surficialDepositKindTalus,
+                                                      surfaceVolumetricTerrain::volumetricMatterTalusScree,
+                                                      glm::mix(horizonSample.linearAlbedoRgb * 0.86f,
+                                                               surfaceExplorer::weatheredMaficRegolithAlbedoRgb, 0.25f),
+                                                      0.90f, sampleInOut);
+                }
             }
         }
     }
@@ -185,7 +190,7 @@ inline void depositSurficialMantle3D(const core::Vector3Double& worldPositionMet
                      floraWeight),
             std::lerp(surfaceExplorer::organicHumusSoilRoughness, surfaceExplorer::vegetationGroundcoverRoughness,
                       floraWeight),
-            sampleInOut);
+            sampleInOut, computeOptics);
     }
 
     // 5c. Leeward & sheltered-ledge snow mantle (strictly zero at or above snowFreezingUpperTemperatureKelvin).
@@ -203,16 +208,24 @@ inline void depositSurficialMantle3D(const core::Vector3Double& worldPositionMet
             detail::evaluateHermiteSmoothStep(geologicalStackHardBedHardnessThreshold, 0.88,
                                               static_cast<double>(horizonSample.layerHardness)) *
             detail::evaluateHermiteSmoothStep(0.35, 0.70, upwardNormalComponent);
-        const double leewardDrift =
-            0.70 + 0.30 * detail::evaluateSmoothLatticeNoiseSigned(worldPositionMeters, 16.0,
-                                                                   preparedColumn.planetSeed ^ 0x534E4F574452ULL);
-        const double rawSnowMeters =
-            std::min(snowRecipeCapMeters, preparedColumn.snowThicknessMeters) * thermalRetention *
-            std::clamp(std::max(slopeRetention, 0.45 * hardLedgeShelter) * leewardDrift, 0.0, 1.0);
+        const double windLeewardFactor =
+            1.0 +
+            0.35 * detail::sanitizeClampedUnitDouble(preparedColumn.windAnisotropyStrength) *
+                std::clamp(core::computeDotProduct(safeGradientUnit, preparedColumn.prevailingWindAxisUnit), -1.0, 1.0);
+        const double driftNoise = detail::evaluateSmoothLatticeNoiseSigned(
+            worldPositionMeters, 16.0, preparedColumn.planetSeed ^ 0x534E4F574452ULL);
+        const double rawSnowMeters = std::min(snowRecipeCapMeters, preparedColumn.snowThicknessMeters) *
+                                     thermalRetention *
+                                     std::clamp(std::max(slopeRetention, 0.45 * hardLedgeShelter) *
+                                                    (0.70 + 0.30 * driftNoise) * windLeewardFactor,
+                                                0.0, 1.0);
         snowCoverWeight = detail::applySurfaceMantleCapLayer(
             rawSnowMeters, snowCapFullOpticalThicknessMeters, 2.8, surficialDepositKindSnowMantle,
             surfaceVolumetricTerrain::volumetricMatterSnowFirn, snowCapLinearAlbedoRgb, snowCapSurfaceRoughness,
-            sampleInOut);
+            sampleInOut, computeOptics);
+    }
+    if (!computeOptics) {
+        return;
     }
 
     // Lekner & Dorf (1988) wet-surface darkening on unfrozen, snow-free surfaces.

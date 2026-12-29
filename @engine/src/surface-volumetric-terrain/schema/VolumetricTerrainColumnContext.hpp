@@ -7,6 +7,7 @@
 #include "surface-relief/schema/SurfaceProcessPointSample.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
+#include "terrain-archetypes/schema/GeologicalStackRecipe.hpp"
 #include "terrain-archetypes/schema/RegionalArchetypeWeights.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 
@@ -83,6 +84,9 @@ struct VolumetricTerrainColumnContext {
     float archetypeSecondaryMatterBlend = 0.0f;
     float archetypeStratigraphicBandPhase = 0.5f;
     float archetypeThreeDimensionalDetailAmplitudeMeters = 0.0f;
+    bool hasGeologicalStackRecipe = false;
+    float geologicalStackRecipeWeight = 0.0f;
+    terrainArchetypes::GeologicalStackRecipe geologicalStackRecipe{};
 };
 
 } // namespace derivean::engine::surfaceVolumetricTerrain

@@ -5,6 +5,7 @@
 #include "math/fn/Smoothstep.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricAnalyticalNormals.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricGeologicalStack.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricSignedDistanceFast.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
@@ -131,41 +132,38 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
                 sampleFastAtElevation(baseColumn, fallbackProjection, crossingMetersInOut.y - normalStepMeters),
             sampleHorizontal(0.0, normalStepMeters) - sampleHorizontal(0.0, -normalStepMeters),
         };
+    } else if (baseColumn.geologicalColumnStack != nullptr && baseColumn.geologicalStackRecipe != nullptr &&
+               baseColumn.geologicalStackWeight > 1.0e-5) {
+        gradient = evaluateVolumetricGeologicalStackChartGradient(
+            baseColumn.planetFixedSurfaceMeters, baseColumn.surfaceDirectionUnit, columnGrid.chartEastUnit,
+            columnGrid.chartSouthUnit, crossingMetersInOut.y, baseColumn.solidBedElevationMeters,
+            baseColumn.macroGradientEast, baseColumn.macroGradientSouth, baseColumn.cosineSlope,
+            *baseColumn.geologicalColumnStack, *baseColumn.geologicalStackRecipe, baseColumn.geologicalStackWeight,
+            baseColumn.archetypeHorizontalFilterWidthMeters, normalStepMeters);
     } else if (baseColumn.hasThreeDimensionalLandArchetype &&
                baseColumn.archetypeThreeDimensionalDetailAmplitudeMeters > 1.0e-5) {
-        if (archetypeColumnCache != nullptr && archetypeColumnCache->initialized) {
-            const core::Vector3Double chartGradient =
-                terrainArchetypes::evaluateArchetypeThreeDimensionalChartGradientCached(
-                    {baseColumn.planetFixedSurfaceMeters.x, baseColumn.planetFixedSurfaceMeters.y,
-                     baseColumn.planetFixedSurfaceMeters.z},
-                    crossingMetersInOut.y, baseColumn.solidBedElevationMeters, baseColumn.macroGradientEast,
-                    baseColumn.macroGradientSouth, baseColumn.cosineSlope,
-                    {columnGrid.chartEastUnit.x, columnGrid.chartEastUnit.y, columnGrid.chartEastUnit.z},
-                    {baseColumn.surfaceDirectionUnit.x, baseColumn.surfaceDirectionUnit.y,
-                     baseColumn.surfaceDirectionUnit.z},
-                    {columnGrid.chartSouthUnit.x, columnGrid.chartSouthUnit.y, columnGrid.chartSouthUnit.z},
-                    normalStepMeters, *archetypeColumnCache);
-            gradient = {chartGradient.coordinateX, chartGradient.coordinateY, chartGradient.coordinateZ};
-        } else {
-            const terrainArchetypes::ArchetypeThreeDimensionalColumnCache localCache =
-                terrainArchetypes::prepareArchetypeThreeDimensionalColumnCache(
-                    {baseColumn.surfaceDirectionUnit.x, baseColumn.surfaceDirectionUnit.y,
-                     baseColumn.surfaceDirectionUnit.z},
-                    baseColumn.solidBedElevationMeters, baseColumn.archetypeWorldContext,
-                    baseColumn.archetypeRegionalWeights, baseColumn.archetypeHorizontalFilterWidthMeters, false);
-            const core::Vector3Double chartGradient =
-                terrainArchetypes::evaluateArchetypeThreeDimensionalChartGradientCached(
-                    {baseColumn.planetFixedSurfaceMeters.x, baseColumn.planetFixedSurfaceMeters.y,
-                     baseColumn.planetFixedSurfaceMeters.z},
-                    crossingMetersInOut.y, baseColumn.solidBedElevationMeters, baseColumn.macroGradientEast,
-                    baseColumn.macroGradientSouth, baseColumn.cosineSlope,
-                    {columnGrid.chartEastUnit.x, columnGrid.chartEastUnit.y, columnGrid.chartEastUnit.z},
-                    {baseColumn.surfaceDirectionUnit.x, baseColumn.surfaceDirectionUnit.y,
-                     baseColumn.surfaceDirectionUnit.z},
-                    {columnGrid.chartSouthUnit.x, columnGrid.chartSouthUnit.y, columnGrid.chartSouthUnit.z},
-                    normalStepMeters, localCache);
-            gradient = {chartGradient.coordinateX, chartGradient.coordinateY, chartGradient.coordinateZ};
+        terrainArchetypes::ArchetypeThreeDimensionalColumnCache localCache{};
+        const bool hasExternalCache = archetypeColumnCache != nullptr && archetypeColumnCache->initialized;
+        if (!hasExternalCache) {
+            localCache = terrainArchetypes::prepareArchetypeThreeDimensionalColumnCache(
+                {baseColumn.surfaceDirectionUnit.x, baseColumn.surfaceDirectionUnit.y,
+                 baseColumn.surfaceDirectionUnit.z},
+                baseColumn.solidBedElevationMeters, baseColumn.archetypeWorldContext,
+                baseColumn.archetypeRegionalWeights, baseColumn.archetypeHorizontalFilterWidthMeters, false);
         }
+        const auto& activeCache = hasExternalCache ? *archetypeColumnCache : localCache;
+        const core::Vector3Double chartGradient =
+            terrainArchetypes::evaluateArchetypeThreeDimensionalChartGradientCached(
+                {baseColumn.planetFixedSurfaceMeters.x, baseColumn.planetFixedSurfaceMeters.y,
+                 baseColumn.planetFixedSurfaceMeters.z},
+                crossingMetersInOut.y, baseColumn.solidBedElevationMeters, baseColumn.macroGradientEast,
+                baseColumn.macroGradientSouth, baseColumn.cosineSlope,
+                {columnGrid.chartEastUnit.x, columnGrid.chartEastUnit.y, columnGrid.chartEastUnit.z},
+                {baseColumn.surfaceDirectionUnit.x, baseColumn.surfaceDirectionUnit.y,
+                 baseColumn.surfaceDirectionUnit.z},
+                {columnGrid.chartSouthUnit.x, columnGrid.chartSouthUnit.y, columnGrid.chartSouthUnit.z},
+                normalStepMeters, activeCache);
+        gradient = {chartGradient.coordinateX, chartGradient.coordinateY, chartGradient.coordinateZ};
     } else {
         gradient = evaluatePreparedVolumetricAnalyticalGradient(baseColumn, crossingMetersInOut.y,
                                                                 columnGrid.chartEastUnit, columnGrid.chartSouthUnit);

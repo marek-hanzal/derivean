@@ -200,9 +200,14 @@ VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const VolumetricTerra
             .roughness = matter.roughness,
             .wetness = matter.wetness,
             .stratigraphicBandPhase = matter.stratigraphicBandPhase,
+            .secondaryMatterBlend = matter.secondaryMatterBlend,
+            .stratigraphicHeightOffsetMeters = matter.stratigraphicHeightOffsetMeters,
+            .fractureProximity = matter.fractureProximity,
+            .layerHardness = matter.layerHardness,
+            .mantleCoverWeight = matter.mantleCoverWeight,
             .primaryMatterClass = matter.primaryMatterClass,
             .secondaryMatterClass = matter.secondaryMatterClass,
-            .secondaryMatterBlend = matter.secondaryMatterBlend,
+            .dominantHorizonIndex = matter.dominantHorizonIndex,
             .authoritativeMoltenPlate = matter.authoritativeMoltenPlate,
         });
         minimumElevation = std::min(minimumElevation, rawVertex.positionMeters.y);

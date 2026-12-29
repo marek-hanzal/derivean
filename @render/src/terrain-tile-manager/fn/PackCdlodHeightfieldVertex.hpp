@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
 #include "planet-surface/fn/PackSurfaceAlbedo.hpp"
 #include "planet-surface/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
@@ -10,6 +11,7 @@
 #include "terrain-archetypes/fn/ApplyLiveSurficialArchetypeModifiers.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalGeologicalBandBProjection.hpp"
 #include "terrain-archetypes/schema/ArchetypeCachedPointSample.hpp"
 #include "terrain-archetypes/schema/ArchetypeLodContext.hpp"
 #include "terrain-archetypes/schema/PreparedBolideTileCraterList.hpp"
@@ -85,7 +87,8 @@ inline void interpolateCdlodCoarseMorphTarget(std::uint32_t eastIndex, std::uint
     const engine::terrainArchetypes::RegionalArchetypeWeights& weights,
     const engine::terrainArchetypes::ArchetypeLodContext& lodContext, double planetRadiusMeters,
     double vertexSpacingMeters, const engine::terrainArchetypes::ArchetypeCachedPointSample* cachedPoint = nullptr,
-    const engine::terrainArchetypes::PreparedBolideTileCraterList* preparedBolideCraters = nullptr) noexcept {
+    const engine::terrainArchetypes::PreparedBolideTileCraterList* preparedBolideCraters = nullptr,
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState = nullptr) noexcept {
     using namespace engine::terrainArchetypes;
     static_cast<void>(lodContext);
     const ArchetypeIdentifier primary = weights.primaryIdentifier;
@@ -97,6 +100,7 @@ inline void interpolateCdlodCoarseMorphTarget(std::uint32_t eastIndex, std::uint
     float snowIceCover = 0.0f;
     float temperatureKelvin = static_cast<float>(context.surfaceTemperatureKelvin);
     float stratigraphicBandPhase = 0.5f;
+    float stratigraphicHeightOffsetMeters = 0.0f;
     std::uint8_t primaryMatterClass = engine::surfaceVolumetricTerrain::volumetricMatterIgneousGranite;
     std::uint8_t secondaryMatterClass = engine::surfaceVolumetricTerrain::volumetricMatterIgneousGranite;
     float secondaryMatterBlend = 0.0f;
@@ -189,6 +193,18 @@ inline void interpolateCdlodCoarseMorphTarget(std::uint32_t eastIndex, std::uint
         secondaryMatterBlend = blendedVolume.secondaryMatterBlend;
     }
 
+    if (!authoritativeMoltenPlate) {
+        const core::Vector3Double worldPosition =
+            core::scaleVector(context.unitDirection, planetRadiusMeters + fineElevation);
+        const auto geologicalOverlay = engine::terrainArchetypes::detail::applyBandBGeologicalSurfaceMatterToVertex(
+            worldPosition, fineElevation, fineNormal, context, weights, vertexSpacingMeters, cachedPoint,
+            stratigraphyState, linearAlbedoRgb, roughness, wetness, snowIceCover, temperatureKelvin,
+            stratigraphicBandPhase, primaryMatterClass, secondaryMatterClass, secondaryMatterBlend);
+        if (geologicalOverlay.active) {
+            stratigraphicHeightOffsetMeters = geologicalOverlay.stratigraphicHeightOffsetMeters;
+        }
+    }
+
     const engine::surfaceExplorer::SurfaceOpticalProperties opticalProperties{
         .roughness = roughness,
         .wetness = wetness,
@@ -210,7 +226,8 @@ inline void interpolateCdlodCoarseMorphTarget(std::uint32_t eastIndex, std::uint
                                        static_cast<float>(southMeters), static_cast<float>(coarseElevation)},
         .fineAndCoarseOctahedralNormals = {fineOctahedralNormal.x, fineOctahedralNormal.y, coarseOctahedralNormal.x,
                                            coarseOctahedralNormal.y},
-        .packedMatterThermalAndAlbedo = {packedMaterialWord, packedTemperatureWord, packedAlbedoWord, 0.0f},
+        .packedMatterThermalAndAlbedo = {packedMaterialWord, packedTemperatureWord, packedAlbedoWord,
+                                         stratigraphicHeightOffsetMeters},
     };
 }
 

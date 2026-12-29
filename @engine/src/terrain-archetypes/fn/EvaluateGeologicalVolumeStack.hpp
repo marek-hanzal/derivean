@@ -15,8 +15,15 @@ namespace derivean::engine::terrainArchetypes {
     const core::Vector3Double& baseGradientUnit, const PreparedGeologicalColumnStack& preparedColumn,
     const GeologicalStackRecipe& recipe, const ArchetypeLodContext& lodContext = {}) noexcept;
 
-// Fast 2.5D-compatible surface projection for Band B CDLOD tiles sharing identical stratigraphicHeightMeters and
-// horizon optics while automatically Nyquist-attenuating sub-grid 3D overhangs and joint crevices.
+// Scalar signed-distance evaluator bitwise-identical to evaluateGeologicalVolumeStack3D(...).signedDistanceMeters for
+// hot 19^3 Dual Contouring corner sweeps and 6-tap Hermite edge-normal evaluations.
+[[nodiscard]] double evaluateGeologicalVolumeStackSignedDistanceMeters(
+    const core::Vector3Double& worldPositionMeters, double baseSignedDistanceMeters,
+    const core::Vector3Double& baseGradientUnit, const PreparedGeologicalColumnStack& preparedColumn,
+    const GeologicalStackRecipe& recipe, const ArchetypeLodContext& lodContext = {}) noexcept;
+
+// Fast 2.5D-compatible surface projection for Band B CDLOD tiles sharing identical Pass 1 stratigraphicHeightMeters,
+// Pass 2 horizon optics, and Pass 5 mantle while suppressing multi-valued overhang undercuts and sub-grid crack carves.
 [[nodiscard]] GeologicalFieldSample evaluateGeologicalSurfaceProjection(
     const core::Vector3Double& surfaceWorldPositionMeters, const core::Vector3Double& surfaceNormalUnit,
     const PreparedGeologicalColumnStack& preparedColumn, const GeologicalStackRecipe& recipe,

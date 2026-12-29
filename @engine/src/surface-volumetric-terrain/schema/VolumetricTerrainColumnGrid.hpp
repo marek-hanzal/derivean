@@ -2,6 +2,7 @@
 
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnContext.hpp"
+#include "terrain-archetypes/schema/PreparedGeologicalColumnStack.hpp"
 
 #include <cstdint>
 #include <glm/vec2.hpp>
@@ -28,6 +29,8 @@ struct VolumetricTerrainColumnGrid {
     glm::dvec3 chartSouthUnit{0.0, 0.0, 1.0};
     std::vector<VolumetricTerrainColumnContext> anchorColumns;
     std::vector<VolumetricTerrainColumnContext> cornerColumns;
+    std::vector<terrainArchetypes::PreparedGeologicalColumnStack> cornerGeologicalColumnStacks;
+    bool hasActiveGeologicalVolumeStack = false;
     double minimumSolidBedElevationMeters = std::numeric_limits<double>::infinity();
     double maximumSolidBedElevationMeters = -std::numeric_limits<double>::infinity();
     double minimumEnvelopeElevationMeters = std::numeric_limits<double>::infinity();

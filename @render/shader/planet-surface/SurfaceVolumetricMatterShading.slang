@@ -21,7 +21,8 @@ struct VolumetricMatterShadingResult {
 
 VolumetricMatterShadingResult evaluateVolumetricMatterShading(
     VolumetricTerrainVertexOutput input, float3 surfaceNormalUnit, float3 radialUpUnit, float3 viewDirectionUnit,
-    float3 sunDirectionUnit, float3 materialDerivativeX, float3 materialDerivativeY, uint4 surfaceGrid
+    float3 sunDirectionUnit, float3 materialDerivativeX, float3 materialDerivativeY,
+    float stratigraphicOffsetDerivativeX, float stratigraphicOffsetDerivativeY, uint4 surfaceGrid
 ) {
     const float bedrockWeight = saturate(input.primarySurfaceWeights.x);
     const float snowFirnWeight = saturate(input.cryosphereAndSandWeights.x);
@@ -47,12 +48,43 @@ VolumetricMatterShadingResult evaluateVolumetricMatterShading(
     const float verticalFootprintMeters = max(max(abs(materialDerivativeX.y), abs(materialDerivativeY.y)), 1.0e-3);
     const float isotropicFootprintMeters = max(max(length(materialDerivativeX), length(materialDerivativeY)), 1.0e-3);
 
+    // Seamless 3D warped stratigraphic coordinate across Band A and Band B (0.0 offset preserves legacy parity).
+    const float stratigraphicHeightOffsetMeters = input.moltenCrustParameters.z;
+    const float vertexFractureProximity = saturate(input.moltenCrustParameters.w);
+    const bool hasCustomStratigraphicCoordinate =
+        abs(stratigraphicHeightOffsetMeters) > 1.0e-4 || abs(stratigraphicOffsetDerivativeX) > 1.0e-4 ||
+        abs(stratigraphicOffsetDerivativeY) > 1.0e-4;
+    const float stratigraphicHeightMeters = input.materialCoordinatesMeters.y + stratigraphicHeightOffsetMeters;
+    float stratigraphicFootprintMeters = verticalFootprintMeters;
+    float3 stratigraphicGradientDirectionChart = float3(0.0, 1.0, 0.0);
+    float stratigraphicDipExposure = 0.0;
+    if (hasCustomStratigraphicCoordinate) {
+        const float stratigraphicDerivativeX = materialDerivativeX.y + stratigraphicOffsetDerivativeX;
+        const float stratigraphicDerivativeY = materialDerivativeY.y + stratigraphicOffsetDerivativeY;
+        stratigraphicFootprintMeters =
+            max(max(abs(stratigraphicDerivativeX), abs(stratigraphicDerivativeY)), 1.0e-3);
+        const float3 crossY = cross(surfaceNormalChartUnit, materialDerivativeY);
+        const float3 crossX = cross(materialDerivativeX, surfaceNormalChartUnit);
+        const float determinant = dot(materialDerivativeX, crossY);
+        if (abs(determinant) > 1.0e-6) {
+            const float3 rawTangentGradient =
+                (stratigraphicDerivativeX * crossY + stratigraphicDerivativeY * crossX) / determinant;
+            const float gradientMagnitude = length(rawTangentGradient);
+            const float clampedMagnitude = min(gradientMagnitude, 1.25);
+            if (gradientMagnitude > 1.0e-5) {
+                stratigraphicGradientDirectionChart = rawTangentGradient * (clampedMagnitude / gradientMagnitude);
+                stratigraphicDipExposure = saturate(clampedMagnitude);
+            }
+        }
+    }
+
     const SurfaceMicrostructureParameters microstructureParameters = resolveBlendedSurfaceMicrostructure(
         input.primarySurfaceWeights, input.cryosphereAndSandWeights, input.bedrockLithologyWeights);
     const SurfaceTriplanarMicrostructureSample microstructure = evaluateSurfaceTriplanarMicrostructure(
         microstructureParameters, input.materialCoordinatesMeters, surfaceGrid, surfaceNormalChartUnit,
         sunDirectionChartUnit, viewDirectionChartUnit, saturate(input.opticalStrataAndTemperature.z),
-        horizontalFootprintMeters, verticalFootprintMeters, isotropicFootprintMeters);
+        stratigraphicHeightMeters, stratigraphicGradientDirectionChart, stratigraphicDipExposure,
+        vertexFractureProximity, horizontalFootprintMeters, stratigraphicFootprintMeters, isotropicFootprintMeters);
 
     // Preserve authoritative CPU mineralogy hue: strictly apply subtle multiplicative luminance/mineral breakup.
     const float albedoModulation =

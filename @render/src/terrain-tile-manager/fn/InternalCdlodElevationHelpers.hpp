@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
@@ -59,28 +60,33 @@ inline void prepareCdlodTileBolideCraterList(
     const engine::terrainArchetypes::WorldArchetypeContext& context,
     const engine::terrainArchetypes::RegionalArchetypeWeights& weights, double filterWidthMeters,
     bool& isSculptedLandOut, engine::terrainArchetypes::ArchetypeCachedPointSample* cachedPointOut = nullptr,
-    const engine::terrainArchetypes::PreparedBolideTileCraterList* preparedBolideCraters = nullptr) noexcept {
+    const engine::terrainArchetypes::PreparedBolideTileCraterList* preparedBolideCraters = nullptr,
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState = nullptr) noexcept {
     using namespace engine::terrainArchetypes;
     if (cachedPointOut != nullptr) {
         cachedPointOut->valid = false;
         cachedPointOut->cachedIdentifier = ArchetypeIdentifier::Fallback;
+        cachedPointOut->hasGeologicalFieldSample = false;
+        cachedPointOut->geologicalStackWeight = 0.0f;
     }
     const ArchetypeIdentifier primary = weights.primaryIdentifier;
-    isSculptedLandOut = !weights.isFallback && isCdlodSculptedLandArchetype(primary);
-    if (weights.isFallback || primary == ArchetypeIdentifier::Fallback) {
+    isSculptedLandOut =
+        (!weights.isFallback && isCdlodSculptedLandArchetype(primary)) || context.hasGeologicalStackRecipeOverride;
+    if ((weights.isFallback || primary == ArchetypeIdentifier::Fallback) && !context.hasGeologicalStackRecipeOverride) {
         return context.solidSeabedElevationMeters;
     }
-    if (primary == ArchetypeIdentifier::LiquidWaterOcean) {
+    if (!context.hasGeologicalStackRecipeOverride && primary == ArchetypeIdentifier::LiquidWaterOcean) {
         return context.hasWater ? engine::surfaceVolumetricTerrain::clampVolumetricSubmergedBedElevationMeters(
                                       context.solidSeabedElevationMeters, context.waterSurfaceReferenceElevationMeters)
                                 : context.solidSeabedElevationMeters;
     }
-    if (primary == ArchetypeIdentifier::MoltenSilicateOcean &&
+    if (!context.hasGeologicalStackRecipeOverride && primary == ArchetypeIdentifier::MoltenSilicateOcean &&
         filterWidthMeters >= moltenCrustReliefFilterFadeEndMeters) {
         return context.solidSeabedElevationMeters;
     }
-    const ArchetypeLandCornerElevationSample sample = evaluateArchetypeLandCornerElevationSample(
-        context.unitDirection, context, weights, 1.0, filterWidthMeters, cachedPointOut, preparedBolideCraters);
+    const ArchetypeLandCornerElevationSample sample =
+        evaluateArchetypeLandCornerElevationSample(context.unitDirection, context, weights, 1.0, filterWidthMeters,
+                                                   cachedPointOut, preparedBolideCraters, stratigraphyState);
     return sample.valid ? sample.solidBedElevationMeters : context.solidSeabedElevationMeters;
 }
 

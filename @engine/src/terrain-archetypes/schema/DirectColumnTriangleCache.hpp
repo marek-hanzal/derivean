@@ -46,6 +46,8 @@ struct DirectColumnTriangleCache {
         float principalStrikeEast = 0.0f;
         float principalStrikeNorth = 0.0f;
         float principalStrikeCoherence = 0.0f;
+        float surfaceWindEastMetersPerSecond = 0.0f;
+        float surfaceWindNorthMetersPerSecond = 0.0f;
         float crustalThicknessMeters = 7'000.0f;
         float soilThicknessMeters = 0.0f;
         float deviatoricShearRatePerSecond = 0.0f;

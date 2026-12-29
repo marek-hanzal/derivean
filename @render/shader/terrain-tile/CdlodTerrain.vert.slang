@@ -82,5 +82,5 @@ VolumetricTerrainVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
 
     return buildVolumetricTerrainVertexOutput(
         uniforms, chartMeters, elevationMeters, unitNormalChart, asuint(packedMatterThermalAndAlbedo.x),
-        packedMatterThermalAndAlbedo.y, packedMatterThermalAndAlbedo.z);
+        packedMatterThermalAndAlbedo.y, packedMatterThermalAndAlbedo.z, packedMatterThermalAndAlbedo.w, 0.0);
 }

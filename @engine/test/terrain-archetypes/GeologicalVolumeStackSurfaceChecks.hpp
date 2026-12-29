@@ -159,6 +159,8 @@ namespace derivean::engine::test::detail {
         overhangProbe, 0.85, diagonalNormal, overhangColumn, nyquistRecipe, coarseLevelOfDetail);
     const GeologicalFieldSample bandBProjection = evaluateGeologicalSurfaceProjection(
         overhangProbe, diagonalNormal, overhangColumn, nyquistRecipe, coarseLevelOfDetail);
+    const GeologicalFieldSample bandBMatchingFine = evaluateGeologicalSurfaceProjection(
+        overhangProbe, diagonalNormal, overhangColumn, nyquistRecipe, ArchetypeLodContext{});
 
     const bool valid =
         talusKindOne == surficialDepositKindTalus && talusKindTwo == surficialDepositKindTalus &&
@@ -171,8 +173,10 @@ namespace derivean::engine::test::detail {
         isGeologicalFieldSampleFiniteAndBounded(coarseLevelOfDetailSample) &&
         std::abs(coarseLevelOfDetailSample.signedDistanceMeters - 0.85) < 1.0e-9 &&
         coarseLevelOfDetailSample.fractureProximity == 0.0f &&
-        coarseLevelOfDetailSample.stratigraphicHeightMeters == fineOverhangSample.stratigraphicHeightMeters &&
-        bandBProjection.stratigraphicHeightMeters == fineOverhangSample.stratigraphicHeightMeters;
+        bandBProjection.stratigraphicHeightMeters == coarseLevelOfDetailSample.stratigraphicHeightMeters &&
+        bandBMatchingFine.stratigraphicHeightMeters == fineOverhangSample.stratigraphicHeightMeters &&
+        std::abs(coarseLevelOfDetailSample.stratigraphicHeightMeters - fineOverhangSample.stratigraphicHeightMeters) <
+            12.0;
     if (!valid) {
         std::fprintf(stderr,
                      "[FAIL] GeologicalVolumeStack: Pass 5 / LOD check failed "

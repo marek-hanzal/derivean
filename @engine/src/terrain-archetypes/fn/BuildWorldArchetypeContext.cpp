@@ -194,8 +194,10 @@ WorldArchetypeContext buildWorldArchetypeContextFromPlanetColumn(
         std::abs(detail::readColumnScalarOrDefault(columns.strainRatePerSecond, columnIndex, 0.0));
     context.signedConvergencePerSecond =
         detail::computeColumnSignedConvergencePerSecond(columns, columnIndex, resolvedRadiusMeters);
-    context.tectonicStrikeWorldUnit = detail::computeTectonicStrikeWorldUnitFromFabric(
-        context.unitDirection, detail::readColumnScalarOrDefault(columns.lithosphereFabric, columnIndex, 0.0));
+    const double rawLithosphereFabric = detail::readColumnScalarOrDefault(columns.lithosphereFabric, columnIndex, 0.0);
+    context.tectonicStrikeWorldUnit =
+        detail::computeTectonicStrikeWorldUnitFromFabric(context.unitDirection, rawLithosphereFabric);
+    context.lithosphereFabricStrength = std::clamp(std::abs(rawLithosphereFabric), 0.0, 1.0);
     context.localSlopeGradient =
         computeColumnLocalSlopeGradient(grid, columns.elevationMeters, columnIndex, resolvedRadiusMeters);
     context.liveThermalFluxWattsPerSquareMeter = detail::sanitizeNonNegativeDouble(

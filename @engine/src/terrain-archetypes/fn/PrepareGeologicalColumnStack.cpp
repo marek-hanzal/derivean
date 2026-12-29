@@ -126,6 +126,30 @@ PreparedGeologicalColumnStack prepareGeologicalColumnStack(
         detail::orthonormalizeTangentUnitVector(prepared.radialUpUnit, worldContext.tectonicStrikeWorldUnit);
     prepared.dipAxisUnit =
         detail::sanitizeUnitDirectionVector(core::computeCrossProduct(prepared.radialUpUnit, prepared.strikeAxisUnit));
+    prepared.fabricAnisotropyAxisUnit = prepared.strikeAxisUnit;
+    prepared.fabricCrossAxisUnit = prepared.dipAxisUnit;
+
+    const core::Vector3Double rawWindVector = worldContext.prevailingWindWorldVectorMetersPerSecond;
+    const core::Vector3Double tangentWindVector =
+        core::finitePosition(rawWindVector)
+            ? core::subtractVectors(rawWindVector,
+                                    core::scaleVector(prepared.radialUpUnit,
+                                                      core::computeDotProduct(rawWindVector, prepared.radialUpUnit)))
+            : core::Vector3Double{0.0, 0.0, 0.0};
+    const double tangentWindSpeedMetersPerSecond = core::computeVectorLength(tangentWindVector);
+    if (std::isfinite(tangentWindSpeedMetersPerSecond) && tangentWindSpeedMetersPerSecond > 1.0e-4) {
+        prepared.prevailingWindSpeedMetersPerSecond = std::min(tangentWindSpeedMetersPerSecond, 120.0);
+        prepared.prevailingWindAxisUnit = core::scaleVector(tangentWindVector, 1.0 / tangentWindSpeedMetersPerSecond);
+        prepared.windAnisotropyStrength =
+            detail::evaluateHermiteSmoothStep(1.5, 14.0, prepared.prevailingWindSpeedMetersPerSecond);
+    } else {
+        prepared.prevailingWindSpeedMetersPerSecond = 0.0;
+        prepared.prevailingWindAxisUnit = prepared.strikeAxisUnit;
+        prepared.windAnisotropyStrength = 0.0;
+    }
+    prepared.windCrossAxisUnit = detail::sanitizeUnitDirectionVector(
+        core::computeCrossProduct(prepared.radialUpUnit, prepared.prevailingWindAxisUnit));
+
     prepared.planetRadiusMeters =
         worldContext.planetRadiusMeters > 1.0 ? worldContext.planetRadiusMeters : defaultPlanetRadiusMeters;
     prepared.baseMacroElevationMeters = detail::sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
@@ -135,6 +159,11 @@ PreparedGeologicalColumnStack prepareGeologicalColumnStack(
     prepared.signedConvergenceDirection =
         detail::sanitizeFiniteDouble(worldContext.signedConvergencePerSecond, 0.0) < -1.0e-18 ? -1.0 : 1.0;
     prepared.effectiveBrittleDamage = detail::sanitizeClampedUnitDouble(worldContext.brittleDamage);
+    const double explicitFabricStrength = detail::sanitizeClampedUnitDouble(worldContext.lithosphereFabricStrength);
+    const double strainDrivenFabricStrength =
+        detail::evaluateHermiteSmoothStep(0.15, 1.5, prepared.effectiveStrainIntensity) * 0.65;
+    prepared.fabricAnisotropyStrength =
+        std::clamp(std::max(explicitFabricStrength, strainDrivenFabricStrength), 0.0, 1.0);
     prepared.localSlopeGradient = detail::sanitizeNonNegativeDouble(worldContext.localSlopeGradient);
     prepared.soilThicknessMeters = detail::sanitizeNonNegativeDouble(worldContext.soilThicknessMeters);
     prepared.poreMoistureFraction = detail::sanitizeClampedUnitDouble(worldContext.poreMoistureFraction);

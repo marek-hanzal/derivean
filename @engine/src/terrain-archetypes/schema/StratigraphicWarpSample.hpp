@@ -13,6 +13,7 @@ struct StratigraphicWarpSample {
     double faultDisplacementMeters = 0.0;
     double faultPlaneProximity = 0.0;
     core::Vector3Double stratigraphicGradientWorld{0.0, 1.0, 0.0};
+    core::Vector3Double domainWarpWorldOffsetMeters{0.0, 0.0, 0.0};
 
     bool operator==(const StratigraphicWarpSample&) const = default;
 };

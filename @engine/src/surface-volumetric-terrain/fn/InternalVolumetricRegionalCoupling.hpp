@@ -2,6 +2,7 @@
 
 #include "math/fn/Smoothstep.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricGeologicalStack.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnContext.hpp"
 
 #include <algorithm>
@@ -146,6 +147,18 @@ struct VolumetricColumnVerticalExtents {
 
 [[nodiscard]] inline VolumetricColumnVerticalExtents computeVolumetricColumnVerticalExtentsMeters(
     const VolumetricTerrainColumnContext& column) noexcept {
+    if (column.hasGeologicalStackRecipe && column.geologicalStackRecipeWeight > 1.0e-5f &&
+        !column.overriddenByLiveSurfaceEdit && !column.hasAuthoritativeMoltenSurface) {
+        const double horizontalSlope = std::hypot(column.macroGradientEast, column.macroGradientSouth);
+        const double slopeMagnitude = std::max(horizontalSlope, column.macroSlopeMagnitude);
+        const double cosineSlope = 1.0 / std::sqrt(1.0 + slopeMagnitude * slopeMagnitude);
+        const GeologicalStackVerticalExtent stackExtent = computeGeologicalVolumeStackVerticalExtentMeters(
+            column.geologicalStackRecipe, column.voxelFilterWidthMeters, cosineSlope);
+        return VolumetricColumnVerticalExtents{
+            .undercutMeters = stackExtent.undercutMeters,
+            .overhangAndCryosphereMeters = stackExtent.overhangMeters,
+        };
+    }
     if (!column.overriddenByLiveSurfaceEdit && !column.isArchetypeFallbackGrey &&
         column.primaryArchetype != terrainArchetypes::ArchetypeIdentifier::Fallback &&
         column.primaryArchetype != terrainArchetypes::ArchetypeIdentifier::MoltenSilicateOcean &&

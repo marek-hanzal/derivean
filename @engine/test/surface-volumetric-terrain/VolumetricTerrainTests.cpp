@@ -3,6 +3,7 @@
 #include "surface-volumetric-terrain/DayTimeCacheContinuityTests.hpp"
 #include "surface-volumetric-terrain/SubmergedLiveOverlayParityTests.hpp"
 #include "surface-volumetric-terrain/VolumetricCoastalFlowOverlayParityTests.hpp"
+#include "surface-volumetric-terrain/VolumetricGeologicalStackBrickTests.hpp"
 #include "surface-volumetric-terrain/VolumetricLiveOverlayAndParityTests.hpp"
 #include "surface-volumetric-terrain/VolumetricRendererPhaseOneChecks.hpp"
 #include "surface-volumetric-terrain/VolumetricSeaIceLiveOverlayParityTests.hpp"
@@ -208,6 +209,7 @@ bool checkSurfaceVolumetricTerrain() {
     allPassed = volumetricCoastalFlowParity::checkCoastalFlowOverlayAndDrawdownParity() && allPassed;
     allPassed = dayTimeContinuity::checkDayTimeCacheContinuityAndLocalizedInvalidation() && allPassed;
     allPassed = volumetricRendererPhaseOne::checkRendererPhaseOneVolumetricContracts() && allPassed;
+    allPassed = volumetricGeologicalStackTests::checkVolumeStackBandADualContouringAndJolt() && allPassed;
     return allPassed;
 }
 

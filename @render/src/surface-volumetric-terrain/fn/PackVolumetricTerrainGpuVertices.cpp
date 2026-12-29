@@ -109,10 +109,22 @@ VolumetricTerrainGpuVertex packVolumetricTerrainGpuVertex(
         sourceVertex.surfaceTemperatureKelvin, opticalProperties, sourceVertex.authoritativeMoltenPlate);
     const float packedAlbedoWord = packSurfaceMatteAlbedoToSafeFloat(sourceVertex.linearAlbedoRgb, 0.0f, snowCover);
 
+    const float stratigraphicHeightOffsetMeters = std::isfinite(sourceVertex.stratigraphicHeightOffsetMeters)
+                                                      ? sourceVertex.stratigraphicHeightOffsetMeters
+                                                      : 0.0f;
+    const float fractureProximity =
+        std::isfinite(sourceVertex.fractureProximity) ? std::clamp(sourceVertex.fractureProximity, 0.0f, 1.0f) : 0.0f;
+    const float layerHardness =
+        std::isfinite(sourceVertex.layerHardness) ? std::clamp(sourceVertex.layerHardness, 0.0f, 1.0f) : 0.5f;
+    const float mantleCoverWeight =
+        std::isfinite(sourceVertex.mantleCoverWeight) ? std::clamp(sourceVertex.mantleCoverWeight, 0.0f, 1.0f) : 0.0f;
+
     return VolumetricTerrainGpuVertex{
         .positionChartAndPackedMaterial = {sourceVertex.positionChartMeters.x, sourceVertex.positionChartMeters.y,
                                            sourceVertex.positionChartMeters.z, packedMaterialWord},
         .octahedralNormalAndThermalAlbedo = {encodedNormal.x, encodedNormal.y, packedTemperatureWord, packedAlbedoWord},
+        .stratigraphicAndFractureAttributes = {stratigraphicHeightOffsetMeters, fractureProximity, layerHardness,
+                                               mantleCoverWeight},
     };
 }
 
@@ -138,6 +150,10 @@ UnpackedVolumetricTerrainGpuVertex unpackVolumetricTerrainGpuVertex(
         .stratigraphicBandPhase =
             static_cast<float>((materialBits >> volumetricStratigraphicPhaseBitShift) & volumetricFourBitChannelMask) *
             (1.0f / 15.0f),
+        .stratigraphicHeightOffsetMeters = packedVertex.stratigraphicAndFractureAttributes.x,
+        .fractureProximity = packedVertex.stratigraphicAndFractureAttributes.y,
+        .layerHardness = packedVertex.stratigraphicAndFractureAttributes.z,
+        .mantleCoverWeight = packedVertex.stratigraphicAndFractureAttributes.w,
         .primaryMatterClass =
             static_cast<std::uint8_t>((materialBits >> volumetricPrimaryMatterBitShift) & volumetricFourBitChannelMask),
         .secondaryMatterClass = static_cast<std::uint8_t>((materialBits >> volumetricSecondaryMatterBitShift) &

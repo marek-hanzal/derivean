@@ -1,5 +1,6 @@
 #pragma once
 
+#include "terrain-archetypes/schema/GeologicalStackRecipe.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
 #include <cstdint>
@@ -51,6 +52,10 @@ struct WorldArchetypeContext {
     double budykoAridityIndex = 1.0;
     double runoffDischargeCubicMetersPerSecond = 0.0;
     core::Vector3Double tectonicStrikeWorldUnit{1.0, 0.0, 0.0};
+    double lithosphereFabricStrength = 0.0;
+    core::Vector3Double prevailingWindWorldVectorMetersPerSecond{0.0, 0.0, 0.0};
+    bool hasGeologicalStackRecipeOverride = false;
+    GeologicalStackRecipe geologicalStackRecipeOverride{};
     double livePrecipitationRateMetersPerSecond = 0.0;
     double liveDepositedThicknessMeters = 0.0;
     double liveThermalFluxWattsPerSquareMeter = 0.0;

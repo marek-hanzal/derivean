@@ -130,10 +130,11 @@ void accumulateVoronoiAxisProjection(
 }
 
 void accumulateStratigraphicBeddingField(
-    float beddingAnisotropy, float steepWallShare, float elevationMeters, float stratigraphicBandPhase,
-    float4 macroField, float macroBandWeight, float4 mediumFieldPrimary, float mediumBandWeight,
-    float verticalFootprintMeters, inout float heightAccumulated, inout float3 gradientAccumulated,
-    out float beddingAlbedoSignalOut, out float beddingCavitySignalOut
+    float beddingAnisotropy, float beddingExposureShare, float stratigraphicHeightMeters,
+    float3 stratigraphicGradientDirectionChart, float stratigraphicBandPhase, float4 macroField, float macroBandWeight,
+    float4 mediumFieldPrimary, float mediumBandWeight, float stratigraphicFootprintMeters,
+    inout float heightAccumulated, inout float3 gradientAccumulated, out float beddingAlbedoSignalOut,
+    out float beddingCavitySignalOut
 ) {
     beddingAlbedoSignalOut = 0.0;
     beddingCavitySignalOut = 0.0;
@@ -144,12 +145,13 @@ void accumulateStratigraphicBeddingField(
         2.8 * macroField.x * macroBandWeight + 0.45 * mediumFieldPrimary.x * mediumBandWeight;
     const float3 strataWarpGradient =
         2.8 * macroField.yzw * macroBandWeight + 0.45 * mediumFieldPrimary.yzw * mediumBandWeight;
-    const float warpedElevationMeters = elevationMeters + strataWarpMeters + (stratigraphicBandPhase - 0.5) * 6.0;
-    const float wallBeddingStrength = beddingAnisotropy * (0.30 + 0.70 * steepWallShare);
+    const float warpedElevationMeters =
+        stratigraphicHeightMeters + strataWarpMeters + (stratigraphicBandPhase - 0.5) * 6.0;
+    const float wallBeddingStrength = beddingAnisotropy * (0.30 + 0.70 * beddingExposureShare);
 
-    const float macroStrataNyquist = evaluateNyquistAttenuationWeight(9.5, verticalFootprintMeters);
-    const float mesoStrataNyquist = evaluateNyquistAttenuationWeight(2.4, verticalFootprintMeters);
-    const float fineStrataNyquist = evaluateNyquistAttenuationWeight(0.52, verticalFootprintMeters);
+    const float macroStrataNyquist = evaluateNyquistAttenuationWeight(9.5, stratigraphicFootprintMeters);
+    const float mesoStrataNyquist = evaluateNyquistAttenuationWeight(2.4, stratigraphicFootprintMeters);
+    const float fineStrataNyquist = evaluateNyquistAttenuationWeight(0.52, stratigraphicFootprintMeters);
 
     float strataValue = 0.0;
     float strataVerticalSlope = 0.0;
@@ -169,7 +171,7 @@ void accumulateStratigraphicBeddingField(
         strataVerticalSlope += fineBed.y * 0.20 * fineStrataNyquist;
     }
 
-    const float3 bedGradient = (float3(0.0, 1.0, 0.0) + strataWarpGradient * 0.35) * strataVerticalSlope;
+    const float3 bedGradient = (stratigraphicGradientDirectionChart + strataWarpGradient * 0.35) * strataVerticalSlope;
     heightAccumulated += strataValue * (0.32 * wallBeddingStrength);
     gradientAccumulated += bedGradient * wallBeddingStrength;
     beddingAlbedoSignalOut = strataValue * beddingAnisotropy;

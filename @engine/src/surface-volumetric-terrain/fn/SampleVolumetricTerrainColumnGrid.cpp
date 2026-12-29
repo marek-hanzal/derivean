@@ -6,6 +6,7 @@
 #include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricArchetypeCorners.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricGeologicalStack.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlays.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedCoupling.hpp"
 
@@ -85,13 +86,9 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
             detail::applyUniformAmbientCoolingToAnchorColumn(liveRelief, columnGrid.anchorColumns[slot]);
         }
     }
-    bool hasPlanetaryConsolidatedSeaIce = false;
-    for (const VolumetricTerrainColumnContext& anchor : columnGrid.anchorColumns) {
-        if (anchor.consolidatedSeaIce) {
-            hasPlanetaryConsolidatedSeaIce = true;
-            break;
-        }
-    }
+    const bool hasPlanetaryConsolidatedSeaIce = std::ranges::any_of(columnGrid.anchorColumns, [](const auto& anchor) {
+        return anchor.consolidatedSeaIce;
+    });
     columnGrid.hasPlanetaryConsolidatedSeaIce = hasPlanetaryConsolidatedSeaIce;
     const detail::VolumetricLiveOverlayFootprintOverlap liveOverlayOverlap =
         detail::detectVolumetricLiveOverlayFootprintOverlap(liveRelief, explorer, radiusMeters,
@@ -176,18 +173,17 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
                 if (haloZ > 0U && haloZ <= count && haloX > 0U && haloX <= count) {
                     continue;
                 }
-                const int offsetX = static_cast<int>(haloX) - 1;
-                const int offsetZ = static_cast<int>(haloZ) - 1;
-                const double chartEastMeters = static_cast<double>(originEastMeters) -
-                                               horizontalCornerOriginOffsetMeters +
-                                               static_cast<double>(offsetX) * columnGrid.voxelSpacingMeters;
-                const double chartSouthMeters = static_cast<double>(originSouthMeters) -
-                                                horizontalCornerOriginOffsetMeters +
-                                                static_cast<double>(offsetZ) * columnGrid.voxelSpacingMeters;
+                const double chartEastMeters =
+                    static_cast<double>(originEastMeters) - horizontalCornerOriginOffsetMeters +
+                    static_cast<double>(static_cast<int>(haloX) - 1) * columnGrid.voxelSpacingMeters;
+                const double chartSouthMeters =
+                    static_cast<double>(originSouthMeters) - horizontalCornerOriginOffsetMeters +
+                    static_cast<double>(static_cast<int>(haloZ) - 1) * columnGrid.voxelSpacingMeters;
                 VolumetricTerrainColumnContext haloColumn =
                     interpolateVolumetricTerrainColumn(columnGrid, {chartEastMeters, chartSouthMeters});
                 bool haloCornerModified = false;
-                applyLiveOverlaysAtCornerOffset(offsetX, offsetZ, haloColumn, haloCornerModified);
+                applyLiveOverlaysAtCornerOffset(static_cast<int>(haloX) - 1, static_cast<int>(haloZ) - 1, haloColumn,
+                                                haloCornerModified);
                 const std::size_t haloSlot = static_cast<std::size_t>(haloZ) * haloCount + haloX;
                 haloSolidBedElevationMeters[haloSlot] = haloColumn.solidBedElevationMeters;
                 haloModifiedByLiveOverlay[haloSlot] = haloCornerModified ? 1U : 0U;
@@ -197,10 +193,12 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
         for (std::uint32_t cornerZ = 0U; cornerZ < count; ++cornerZ) {
             for (std::uint32_t cornerX = 0U; cornerX < count; ++cornerX) {
                 const std::size_t centerHalo = static_cast<std::size_t>(cornerZ + 1U) * haloCount + (cornerX + 1U);
-                if (haloModifiedByLiveOverlay[centerHalo] == 0U && haloModifiedByLiveOverlay[centerHalo - 1U] == 0U &&
-                    haloModifiedByLiveOverlay[centerHalo + 1U] == 0U &&
-                    haloModifiedByLiveOverlay[centerHalo - haloCount] == 0U &&
-                    haloModifiedByLiveOverlay[centerHalo + haloCount] == 0U) {
+                const bool neighborModified = haloModifiedByLiveOverlay[centerHalo] != 0U ||
+                                              haloModifiedByLiveOverlay[centerHalo - 1U] != 0U ||
+                                              haloModifiedByLiveOverlay[centerHalo + 1U] != 0U ||
+                                              haloModifiedByLiveOverlay[centerHalo - haloCount] != 0U ||
+                                              haloModifiedByLiveOverlay[centerHalo + haloCount] != 0U;
+                if (!neighborModified) {
                     continue;
                 }
                 VolumetricTerrainColumnContext& corner =
@@ -217,6 +215,9 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
         }
     }
 
+    prepareVolumetricColumnGridGeologicalStacks(columnGrid, planetary.processFields.sourceColumns
+                                                                ? &planetary.processFields.sourceColumns->stratigraphy
+                                                                : nullptr);
     detail::updateVolumetricColumnGridActiveEnvelope(columnGrid);
     return columnGrid;
 }
@@ -235,7 +236,7 @@ VolumetricTerrainElevationRange computeActiveVolumetricBrickElevationRange(
     const auto maximumSlab =
         static_cast<std::int64_t>(std::floor(columnGrid.maximumEnvelopeElevationMeters / edgeDouble));
     const auto activeCount = static_cast<std::uint32_t>(std::max<std::int64_t>(0, maximumSlab - minimumSlab + 1));
-    return VolumetricTerrainElevationRange{
+    return {
         .minimumBrickOriginElevationMeters = static_cast<std::int32_t>(minimumSlab * edgeSigned),
         .maximumBrickOriginElevationMeters = static_cast<std::int32_t>(maximumSlab * edgeSigned),
         .minimumEnvelopeElevationMeters = columnGrid.minimumEnvelopeElevationMeters,

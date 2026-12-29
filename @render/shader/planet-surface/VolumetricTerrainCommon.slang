@@ -29,7 +29,8 @@ struct VolumetricTerrainVertexOutput {
     float4 bedrockLithologyWeights : TEXCOORD7;
     // x: roughness [0.08..0.98], y: wetness [0..1], z: stratigraphicBandPhase [0..1], w: surfaceTemperatureKelvin.
     float4 opticalStrataAndTemperature : TEXCOORD8;
-    // x: authoritativeMoltenPlateFlag [0..1], y: moltenSilicateCrustWeight [0..1], zw: reserved.
+    // x: authoritativeMoltenPlateFlag [0..1], y: moltenSilicateCrustWeight [0..1],
+    // z: warped 3D stratigraphicHeightOffsetMeters (0.0 for legacy archetypes), w: fractureProximity [0..1].
     float4 moltenCrustParameters : TEXCOORD9;
 };
 
@@ -92,7 +93,8 @@ void accumulateVolumetricMatterClassWeights(uint matterClass, float weight, inou
 // CdlodTerrain.vert.slang so both representations preserve identical Early-Z invariance and fragment shading.
 VolumetricTerrainVertexOutput buildVolumetricTerrainVertexOutput(
     PlanetSurfaceUniforms uniforms, float2 chartMeters, float elevationMeters, float3 unitNormalChart,
-    uint materialBits, float packedTemperatureWord, float packedAlbedoWord) {
+    uint materialBits, float packedTemperatureWord, float packedAlbedoWord, float stratigraphicHeightOffsetMeters,
+    float fractureProximity) {
     const float bakedVolumetricOcclusion = float(materialBits & 255u) * (1.0 / 255.0);
     const uint primaryMatterClass = (materialBits >> 8u) & 15u;
     const uint secondaryMatterClass = (materialBits >> 12u) & 15u;
@@ -142,6 +144,7 @@ VolumetricTerrainVertexOutput buildVolumetricTerrainVertexOutput(
     output.bedrockLithologyWeights = bedrockLithologyWeights;
     output.opticalStrataAndTemperature =
         float4(opticalChannels.x, opticalChannels.y, stratigraphicBandPhase, surfaceTemperatureKelvin);
-    output.moltenCrustParameters = float4(authoritativeMoltenPlateFlag, moltenCrustWeight, 0.0, 0.0);
+    output.moltenCrustParameters = float4(authoritativeMoltenPlateFlag, moltenCrustWeight,
+                                          stratigraphicHeightOffsetMeters, saturate(fractureProximity));
     return output;
 }

@@ -18,6 +18,13 @@ struct PreparedGeologicalColumnStack {
     core::Vector3Double strikeAxisUnit{1.0, 0.0, 0.0};
     core::Vector3Double dipAxisUnit{0.0, 0.0, 1.0};
     core::Vector3Double radialUpUnit{0.0, 1.0, 0.0};
+    core::Vector3Double fabricAnisotropyAxisUnit{1.0, 0.0, 0.0};
+    core::Vector3Double fabricCrossAxisUnit{0.0, 0.0, 1.0};
+    double fabricAnisotropyStrength = 0.0;
+    core::Vector3Double prevailingWindAxisUnit{1.0, 0.0, 0.0};
+    core::Vector3Double windCrossAxisUnit{0.0, 0.0, 1.0};
+    double prevailingWindSpeedMetersPerSecond = 0.0;
+    double windAnisotropyStrength = 0.0;
     double planetRadiusMeters = defaultPlanetRadiusMeters;
     double baseMacroElevationMeters = 0.0;
     double effectiveStrainIntensity = 0.0;

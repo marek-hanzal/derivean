@@ -2,8 +2,10 @@
 
 #include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "terrain-archetypes/GeologicalVolumeStackSeamChecks.hpp"
 #include "terrain-archetypes/GeologicalVolumeStackSurfaceChecks.hpp"
 #include "terrain-archetypes/GeologicalVolumeStackTestHelpers.hpp"
+#include "terrain-archetypes/GeologicalVolumeStackWiringChecks.hpp"
 #include "terrain-archetypes/constant/GeologicalStackPresets.hpp"
 #include "terrain-archetypes/fn/EvaluateGeologicalVolumeStack.hpp"
 #include "terrain-archetypes/fn/PrepareGeologicalColumnStack.hpp"
@@ -210,7 +212,9 @@ namespace derivean::engine::test::detail {
                                                       core::WorkQueue& fourThreadQueue) {
     return verifyVolumeStackParallelDeterminismAndBrickTiming(planetColumns, fourThreadQueue) &&
            verifyVolumeStackTrueThreeDimensionalOverhang() && verifyVolumeStackFaultThrowAndFolding() &&
-           verifyVolumeStackBrittleConjugateFractures() && verifyVolumeStackSurficialMantleAndNyquistLod();
+           verifyVolumeStackBrittleConjugateFractures() && verifyVolumeStackSurficialMantleAndNyquistLod() &&
+           verifyMultiScaleDomainWarpAndAnisotropy(fourThreadQueue) &&
+           verifyVolumeStackBandABSeamParity(fourThreadQueue);
 }
 
 } // namespace derivean::engine::test::detail

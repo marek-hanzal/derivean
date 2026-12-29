@@ -126,6 +126,7 @@ inline void populateDirectColumnScalarsFromCachedEntry(const DirectColumnTriangl
 
         double resolvedStrikeEast = 1.0;
         double resolvedStrikeNorth = 0.0;
+        double resolvedStrikeCoherence = 0.0;
         if (!entry.allCornersZeroStrikeCoherence) {
             std::array<glm::dvec2, 3U> resolvedCornerStrikes{};
             const glm::dvec3 targetDirectionUnit{contextInOut.unitDirection.coordinateX,
@@ -156,6 +157,7 @@ inline void populateDirectColumnScalarsFromCachedEntry(const DirectColumnTriangl
                                                                        cornerCoherences);
             resolvedStrikeEast = static_cast<double>(static_cast<float>(resolvedStrike.strikeEastNorth.x));
             resolvedStrikeNorth = static_cast<double>(static_cast<float>(resolvedStrike.strikeEastNorth.y));
+            resolvedStrikeCoherence = sanitizeClampedUnitDouble(resolvedStrike.coherence);
         }
 
         const double strikeLength = std::hypot(resolvedStrikeEast, resolvedStrikeNorth);
@@ -163,10 +165,19 @@ inline void populateDirectColumnScalarsFromCachedEntry(const DirectColumnTriangl
             contextInOut.tectonicStrikeWorldUnit =
                 computeTectonicStrikeWorldUnitFromEastNorth(contextInOut.unitDirection, resolvedStrikeEast,
                                                             resolvedStrikeNorth, core::Vector3Double{0.0, 0.0, 0.0});
+            contextInOut.lithosphereFabricStrength =
+                std::max(resolvedStrikeCoherence, std::clamp(std::abs(fabricSum), 0.0, 1.0));
         } else {
             contextInOut.tectonicStrikeWorldUnit =
                 computeTectonicStrikeWorldUnitFromFabric(contextInOut.unitDirection, fabricSum);
+            contextInOut.lithosphereFabricStrength = std::clamp(std::abs(fabricSum), 0.0, 1.0);
         }
+        const double windEast = static_cast<double>(
+            blendFloat(&DirectColumnTriangleCache::ProcessCornerScalars::surfaceWindEastMetersPerSecond));
+        const double windNorth = static_cast<double>(
+            blendFloat(&DirectColumnTriangleCache::ProcessCornerScalars::surfaceWindNorthMetersPerSecond));
+        contextInOut.prevailingWindWorldVectorMetersPerSecond =
+            computeTangentWorldVectorFromEastNorth(contextInOut.unitDirection, windEast, windNorth);
 
         if (!entry.hasSourceColumns) {
             contextInOut.crustalTotalThicknessMeters = sanitizeNonNegativeDouble(static_cast<double>(
@@ -220,6 +231,7 @@ inline void populateDirectColumnScalarsFromCachedEntry(const DirectColumnTriangl
     } else {
         contextInOut.tectonicStrikeWorldUnit =
             computeTectonicStrikeWorldUnitFromFabric(contextInOut.unitDirection, fabricSum);
+        contextInOut.lithosphereFabricStrength = std::clamp(std::abs(fabricSum), 0.0, 1.0);
     }
 }
 

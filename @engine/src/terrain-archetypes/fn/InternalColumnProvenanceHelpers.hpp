@@ -133,6 +133,20 @@ struct ColumnLithologyProvenance {
     return eastUnit;
 }
 
+[[nodiscard]] inline core::Vector3Double computeTangentWorldVectorFromEastNorth(
+    const core::Vector3Double& unitDirection, double eastComponent, double northComponent) noexcept {
+    const double safeEast = sanitizeFiniteDouble(eastComponent, 0.0);
+    const double safeNorth = sanitizeFiniteDouble(northComponent, 0.0);
+    if (!(std::hypot(safeEast, safeNorth) > 1.0e-9)) {
+        return core::Vector3Double{0.0, 0.0, 0.0};
+    }
+    const core::Vector3Double safeNormal = sanitizeUnitDirectionVector(unitDirection);
+    core::Vector3Double eastUnit{};
+    core::Vector3Double northUnit{};
+    core::computeLocalEastNorthTangents(safeNormal, eastUnit, northUnit);
+    return core::addVectors(core::scaleVector(eastUnit, safeEast), core::scaleVector(northUnit, safeNorth));
+}
+
 [[nodiscard]] inline core::Vector3Double computeTectonicStrikeWorldUnitFromEastNorth(
     const core::Vector3Double& unitDirection, double strikeEast, double strikeNorth,
     const core::Vector3Double& fallbackStrikeUnit) noexcept {

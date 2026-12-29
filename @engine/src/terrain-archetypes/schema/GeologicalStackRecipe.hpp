@@ -16,6 +16,21 @@ struct GeologicalStackRecipe {
     double faultThrowMeters = 0.0;
     double tectonicStrainAmplification = 1.0;
 
+    // Pass 1b: Multi-scale nested 3D domain warping (macro -> meso -> micro, Nyquist-gated by horizontal filter width)
+    // breaking sinusoidal fold and straight joint regularity into organic three-dimensional geological deformation.
+    double domainWarpMacroAmplitudeMeters = 0.0;
+    double domainWarpMacroWavelengthMeters = 140.0;
+    double domainWarpMesoAmplitudeMeters = 0.0;
+    double domainWarpMesoWavelengthMeters = 36.0;
+    double domainWarpMicroAmplitudeMeters = 0.0;
+    double domainWarpMicroWavelengthMeters = 9.5;
+    double domainWarpVerticalCoupling = 0.35;
+
+    // Physical anisotropy couplings driven by column lithosphereFabric and prevailing wind vector.
+    double fabricAnisotropyStrengthScale = 0.65;
+    double windAnisotropyErosionScale = 0.45;
+    double fabricJointAlignmentStrength = 0.55;
+
     // Pass 2: Stratigraphic horizons and deterministic uneven physical sub-strata.
     double hardnessContrastScale = 1.0;
     double subStrataScaleMeters = 4.5;

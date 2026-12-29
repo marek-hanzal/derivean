@@ -1,6 +1,8 @@
 #pragma once
 
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalGeologicalDomainWarp3D.hpp"
+#include "terrain-archetypes/schema/ArchetypeLodContext.hpp"
 #include "terrain-archetypes/schema/GeologicalStackRecipe.hpp"
 #include "terrain-archetypes/schema/PreparedGeologicalColumnStack.hpp"
 #include "terrain-archetypes/schema/StratigraphicWarpSample.hpp"
@@ -18,16 +20,21 @@ namespace derivean::engine::terrainArchetypes {
 // with the analytical world-space stratigraphic gradient (Ramsay & Huber 1987; docs/credits.md).
 [[nodiscard]] inline StratigraphicWarpSample warpStratigraphicSpace3D(
     const core::Vector3Double& worldPositionMeters, const PreparedGeologicalColumnStack& preparedColumn,
-    const GeologicalStackRecipe& recipe) noexcept {
+    const GeologicalStackRecipe& recipe, const ArchetypeLodContext& lodContext = {}) noexcept {
     constexpr double degreesToRadians = std::numbers::pi / 180.0;
     constexpr double twoPi = 2.0 * std::numbers::pi;
 
+    const detail::GeologicalDomainWarpSample domainWarp =
+        detail::evaluateGeologicalDomainWarp3D(worldPositionMeters, preparedColumn, recipe, lodContext);
     const double radialLengthMeters =
         core::finitePosition(worldPositionMeters) ? core::computeVectorLength(worldPositionMeters) : 0.0;
     const double radialElevationMeters = radialLengthMeters - preparedColumn.planetRadiusMeters;
-    const double relativeElevationMeters = radialElevationMeters - preparedColumn.baseMacroElevationMeters;
-    const double strikeCoordinateMeters = core::computeDotProduct(worldPositionMeters, preparedColumn.strikeAxisUnit);
-    const double dipCoordinateMeters = core::computeDotProduct(worldPositionMeters, preparedColumn.dipAxisUnit);
+    const double relativeElevationMeters =
+        (radialElevationMeters - preparedColumn.baseMacroElevationMeters) + domainWarp.verticalOffsetMeters;
+    const double strikeCoordinateMeters =
+        core::computeDotProduct(worldPositionMeters, preparedColumn.strikeAxisUnit) + domainWarp.strikeOffsetMeters;
+    const double dipCoordinateMeters =
+        core::computeDotProduct(worldPositionMeters, preparedColumn.dipAxisUnit) + domainWarp.dipOffsetMeters;
 
     const double strainAmplifier = 1.0 + detail::sanitizeNonNegativeDouble(recipe.tectonicStrainAmplification) *
                                              detail::sanitizeNonNegativeDouble(preparedColumn.effectiveStrainIntensity);
@@ -136,6 +143,7 @@ namespace derivean::engine::terrainArchetypes {
         .faultDisplacementMeters = faultDisplacementMeters,
         .faultPlaneProximity = faultPlaneProximity,
         .stratigraphicGradientWorld = stratigraphicGradientWorld,
+        .domainWarpWorldOffsetMeters = domainWarp.worldDisplacementMeters,
     };
 }
 

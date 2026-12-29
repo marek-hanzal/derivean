@@ -1,20 +1,41 @@
 #include "surface-volumetric-terrain/fn/EvaluateVolumetricTerrainMatter.hpp"
 
 #include "math/fn/Smoothstep.hpp"
-#include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricArchetypeEvaluation.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricGeologicalStack.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricLegacySurfaceMatter.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricMineralogyAlbedo.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStrataSculpting.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedCoupling.hpp"
+#include "terrain-archetypes/fn/PrepareGeologicalColumnStack.hpp"
 
 #include <algorithm>
-#include <glm/common.hpp>
 
 namespace derivean::engine::surfaceVolumetricTerrain {
 
 double evaluateVolumetricTerrainSignedDistanceMeters(const VolumetricTerrainColumnContext& column,
                                                      glm::dvec3 pointChartMeters) noexcept {
+    if (column.hasGeologicalStackRecipe && column.geologicalStackRecipeWeight > 1.0e-5f &&
+        !column.overriddenByLiveSurfaceEdit && !column.hasAuthoritativeMoltenSurface) {
+        const terrainArchetypes::PreparedGeologicalColumnStack preparedStack =
+            terrainArchetypes::prepareGeologicalColumnStack(column.archetypeWorldContext);
+        const detail::PreparedVolumetricColumn prepared = detail::prepareVolumetricColumn(column, &preparedStack);
+        const core::Vector3Double macroGradientUnit = detail::computeVolumetricMacroWorldGradientUnit(
+            prepared.surfaceDirectionUnit, column.chartEastUnit, column.chartSouthUnit, prepared.macroGradientEast,
+            prepared.macroGradientSouth, prepared.cosineSlope);
+        const double baseSignedDistance =
+            (pointChartMeters.y - prepared.solidBedElevationMeters) * prepared.cosineSlope;
+        const glm::dvec3 queryWorld =
+            prepared.planetFixedSurfaceMeters + prepared.surfaceDirectionUnit * pointChartMeters.y;
+        const double stackDistance = detail::evaluateVolumetricGeologicalStackSignedDistanceMeters(
+            core::Vector3Double{queryWorld.x, queryWorld.y, queryWorld.z}, baseSignedDistance, macroGradientUnit,
+            preparedStack, column.geologicalStackRecipe, prepared.geologicalStackWeight,
+            prepared.archetypeHorizontalFilterWidthMeters);
+        return detail::blendSignedDistanceWithStratifiedTiles(
+            prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount, prepared.surfaceDirectionUnit,
+            pointChartMeters.y, stackDistance);
+    }
     return detail::evaluateVolumetricTerrainLayers(column, pointChartMeters).signedDistanceMeters;
 }
 
@@ -23,9 +44,28 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
     glm::dvec3 pointChartMeters, glm::dvec3 outwardUnitNormal,
     const terrainArchetypes::ArchetypeThreeDimensionalColumnCache* archetypeColumnCache,
     bool evaluateSignedDistance) noexcept {
-    using namespace surfaceExplorer;
-
     VolumetricTerrainMatterSample sample{};
+    if (!column.overriddenByLiveSurfaceEdit && !column.hasAuthoritativeMoltenSurface &&
+        column.moltenSuppressionWeight >= 0.5 && prepared.geologicalColumnStack != nullptr &&
+        prepared.geologicalStackRecipe != nullptr && prepared.geologicalStackWeight > 1.0e-5) {
+        if (prepared.geologicalStackWeight < 0.999 && detail::isLandArchetypeIdentifier(column.primaryArchetype) &&
+            !column.isArchetypeFallbackGrey) {
+            detail::applyLandArchetypeSurfaceMatter(column, prepared.planetFixedSurfaceMeters,
+                                                    prepared.surfaceDirectionUnit, prepared.solidBedElevationMeters,
+                                                    pointChartMeters, outwardUnitNormal, sample, archetypeColumnCache);
+        }
+        detail::applyVolumetricGeologicalStackSurfaceMatter(
+            column, prepared.planetFixedSurfaceMeters, prepared.surfaceDirectionUnit, prepared.solidBedElevationMeters,
+            prepared.macroGradientEast, prepared.macroGradientSouth, prepared.cosineSlope, pointChartMeters,
+            outwardUnitNormal, *prepared.geologicalColumnStack, *prepared.geologicalStackRecipe,
+            prepared.geologicalStackWeight, sample);
+        if (prepared.stratifiedContinuumTileCount > 0U && (!column.hasWater || column.consolidatedSeaIce)) {
+            detail::applyStratifiedTileMaterialAttribution(prepared.stratifiedContinuumTiles,
+                                                           prepared.stratifiedContinuumTileCount,
+                                                           prepared.surfaceDirectionUnit, pointChartMeters.y, sample);
+        }
+        return sample;
+    }
     if (!evaluateSignedDistance && !column.overriddenByLiveSurfaceEdit &&
         detail::isLandArchetypeIdentifier(column.primaryArchetype) && !column.isArchetypeFallbackGrey &&
         !column.hasAuthoritativeMoltenSurface && column.moltenSuppressionWeight >= 0.5) {
@@ -127,121 +167,20 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
         return sample;
     }
 
-    const double upwardNormal = std::clamp(outwardUnitNormal.y, -1.0, 1.0);
-    const bool aboveSnowRepose = upwardNormal >= volumetricSnowReposeMinimumUpwardNormal;
-    const bool inGlacierVolume =
-        column.consolidatedSeaIce ||
-        (layers.glacierThicknessMeters > 0.05 && pointChartMeters.y >= prepared.solidBedElevationMeters - 0.15) ||
-        (column.glacialBlueIceThicknessMeters > 0.05 && column.layerStack.glacialBlueIceFraction > 0.45f &&
-         pointChartMeters.y >= prepared.solidBedElevationMeters - 0.15);
-    if (inGlacierVolume) {
-        const bool snowCappedGlacierTop =
-            aboveSnowRepose &&
-            (layers.snowLayerThicknessMeters > 0.03 || column.layerStack.snowBlanketFraction > 0.48f) &&
-            column.layerStack.glacialBlueIceFraction < 0.55f;
-        if (snowCappedGlacierTop) {
-            const float blueIceSurfaceTint = static_cast<float>(simulation::math::evaluateSmoothStep(
-                0.34, 0.56, static_cast<double>(column.layerStack.glacialBlueIceFraction)));
-            sample.primaryMatterClass = volumetricMatterSnowFirn;
-            sample.secondaryMatterClass = volumetricMatterGlacialBlueIce;
-            sample.secondaryMatterBlend = std::clamp(blueIceSurfaceTint * 0.65f, 0.0f, 0.65f);
-            sample.mineralogyAlbedoRgb =
-                glm::mix(alpineFineSnowpackAlbedoRgb, compactedGlacialBlueIceAlbedoRgb, blueIceSurfaceTint * 0.45f);
-            sample.roughness = alpineFineSnowpackRoughness;
-        } else {
-            sample.primaryMatterClass = volumetricMatterGlacialBlueIce;
-            sample.secondaryMatterClass = volumetricMatterSnowFirn;
-            sample.secondaryMatterBlend = 0.25f;
-            sample.mineralogyAlbedoRgb = compactedGlacialBlueIceAlbedoRgb;
-            sample.roughness = compactedGlacialBlueIceRoughness;
-        }
-        sample.wetness = 0.0f;
-        return sample;
-    }
-    const bool hasSnowBlanketMaterial =
-        (layers.snowLayerThicknessMeters > 0.025 &&
-         layers.depthBelowSnowTopMeters <= layers.snowLayerThicknessMeters + 0.14) ||
-        (column.snowBlanketThicknessMeters > 0.025 && column.layerStack.snowBlanketFraction > 0.46f &&
-         pointChartMeters.y >= prepared.solidBedElevationMeters - 0.20);
-    if (hasSnowBlanketMaterial && aboveSnowRepose) {
-        sample.primaryMatterClass = volumetricMatterSnowFirn;
-        sample.secondaryMatterClass = bedrockClass;
-        const float edgeTaper = static_cast<float>(simulation::math::evaluateSmoothStep(
-            volumetricSnowReposeMinimumUpwardNormal, volumetricSnowSheddingUpperUpwardNormal, upwardNormal));
-        sample.secondaryMatterBlend = std::clamp(1.0f - edgeTaper, 0.0f, 0.45f);
-        sample.mineralogyAlbedoRgb = glm::mix(bedrockAlbedo, alpineFineSnowpackAlbedoRgb, 0.65f + 0.35f * edgeTaper);
-        sample.roughness = alpineFineSnowpackRoughness;
-        sample.wetness = 0.0f;
-        return sample;
-    }
-
-    const double exposedBedrockShare = std::clamp<double>(column.opticalProperties.exposedBedrockStrata, 0.0, 1.0);
-    const double vegetationSlopeRetention = 1.0 - simulation::math::evaluateSmoothStep(0.48, 0.72, horizontalSlope);
-    const double vegetationDrive = std::clamp(static_cast<double>(column.layerStack.vegetationCoverFraction) *
-                                                  (1.0 - 0.75 * exposedBedrockShare) * vegetationSlopeRetention,
-                                              0.0, 1.0);
-    if (column.layerStack.vegetationRegime != surfaceVegetationRegimeNone && vegetationDrive > 0.42 &&
-        upwardNormal > 0.52 && pointChartMeters.y >= prepared.solidBedElevationMeters - 0.45) {
-        const float edgeBlend = static_cast<float>(simulation::math::evaluateSmoothStep(0.42, 0.62, vegetationDrive));
-        const glm::vec3 turfAlbedo = detail::resolveSoilMantleAlbedoRgb(column, volumetricMatterOrganicTurfMoss, 0.0);
-        sample.primaryMatterClass = volumetricMatterOrganicTurfMoss;
-        sample.secondaryMatterClass = bedrockClass;
-        sample.secondaryMatterBlend = std::clamp(1.0f - edgeBlend, 0.0f, 0.48f);
-        sample.mineralogyAlbedoRgb = glm::mix(bedrockAlbedo, turfAlbedo, 0.55f + 0.45f * edgeBlend);
-        sample.roughness = vegetationGroundcoverRoughness;
-        return sample;
-    }
-
-    const double soilSlopeRetention = 1.0 - simulation::math::evaluateSmoothStep(0.55, 0.85, horizontalSlope);
-    const double soilCoverDrive = std::clamp(static_cast<double>(column.layerStack.soilCoverFraction) *
-                                                 (1.0 - 0.65 * exposedBedrockShare) * soilSlopeRetention,
-                                             0.0, 1.0);
-    const bool hasDeepSimulationSoil =
-        column.layerStack.soilRegime != surfaceSoilRegimeNone && layers.effectiveSoilThicknessMeters > 0.18;
-    const bool hasSurficialSoilCover = column.layerStack.soilRegime != surfaceSoilRegimeNone &&
-                                       (soilCoverDrive > 0.42 || (hasDeepSimulationSoil && soilCoverDrive > 0.25));
-    if (hasSurficialSoilCover) {
-        const double denominatorThickness = std::max(layers.effectiveSoilThicknessMeters, 0.35);
-        const double relativeDepth = layers.depthBelowSoilTopMeters / denominatorThickness;
-        const bool exposedBedrockFloor = relativeDepth >= 0.80 || upwardNormal < 0.45;
-        if (!exposedBedrockFloor) {
-            std::uint8_t soilClass = volumetricMatterSoilClayLoam;
-            if (column.layerStack.soilRegime == surfaceSoilRegimeAeolianBeachSand ||
-                column.processPoint.sandAccumulationPotential > 0.55f) {
-                soilClass = volumetricMatterSandAeolian;
-            }
-            const glm::vec3 mantleAlbedo = detail::resolveSoilMantleAlbedoRgb(column, soilClass, 0.0);
-            const float horizontalEdgeBlend =
-                hasDeepSimulationSoil
-                    ? 1.0f
-                    : static_cast<float>(simulation::math::evaluateSmoothStep(0.42, 0.62, soilCoverDrive));
-            const glm::vec3 blendedMantleAlbedo =
-                glm::mix(bedrockAlbedo, mantleAlbedo, 0.35f + 0.65f * horizontalEdgeBlend);
-            sample.primaryMatterClass = soilClass;
-            sample.secondaryMatterClass = bedrockClass;
-            sample.secondaryMatterBlend =
-                std::clamp(std::max(static_cast<float>(relativeDepth * 0.55), 1.0f - horizontalEdgeBlend), 0.0f, 0.65f);
-            sample.mineralogyAlbedoRgb = blendedMantleAlbedo;
-            sample.roughness = organicHumusSoilRoughness;
-            return sample;
-        }
-    }
-
-    if (layers.talusWeight > 0.42 && upwardNormal > 0.32) {
-        sample.primaryMatterClass = volumetricMatterTalusScree;
-        sample.secondaryMatterClass = bedrockClass;
-        sample.secondaryMatterBlend = static_cast<float>(std::clamp(1.0 - layers.talusWeight, 0.15, 0.65));
-        sample.mineralogyAlbedoRgb = glm::mix(bedrockAlbedo * 0.86f, weatheredMaficRegolithAlbedoRgb, 0.25f);
-        sample.roughness = 0.89f;
-        return sample;
-    }
-
+    detail::applyLegacyVolumetricSurficialMatter(column, prepared, layers, pointChartMeters, outwardUnitNormal,
+                                                 bedrockClass, bedrockAlbedo, horizontalSlope, sample);
     return sample;
 }
 
 VolumetricTerrainMatterSample evaluateVolumetricTerrainMatter(const VolumetricTerrainColumnContext& column,
                                                               glm::dvec3 pointChartMeters,
                                                               glm::dvec3 outwardUnitNormal) noexcept {
+    if (column.hasGeologicalStackRecipe && column.geologicalStackRecipeWeight > 1.0e-5f) {
+        const terrainArchetypes::PreparedGeologicalColumnStack preparedStack =
+            terrainArchetypes::prepareGeologicalColumnStack(column.archetypeWorldContext);
+        const detail::PreparedVolumetricColumn prepared = detail::prepareVolumetricColumn(column, &preparedStack);
+        return evaluateVolumetricTerrainMatterPrepared(column, prepared, pointChartMeters, outwardUnitNormal);
+    }
     const detail::PreparedVolumetricColumn prepared = detail::prepareVolumetricColumn(column);
     return evaluateVolumetricTerrainMatterPrepared(column, prepared, pointChartMeters, outwardUnitNormal);
 }

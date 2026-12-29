@@ -45,7 +45,7 @@ struct UnevenSubBedProperty {
 // strictly monotonic, uneven physical sub-bedding laminations (variable bed thickness, C1 smooth across partings).
 [[nodiscard]] inline StratigraphicHorizonSample evaluateStratigraphicHorizons3D(
     const StratigraphicWarpSample& warpSample, const PreparedGeologicalColumnStack& preparedColumn,
-    const GeologicalStackRecipe& recipe) noexcept {
+    const GeologicalStackRecipe& recipe, bool computeOptics = true) noexcept {
     constexpr double twoPi = 2.0 * std::numbers::pi;
     constexpr double inverseGoldenRatio = 0.6180339887498949;
     constexpr double squareRootOfTwo = 1.4142135623730951;
@@ -173,6 +173,19 @@ struct UnevenSubBedProperty {
     const double contrastedBaseBrittleness = 0.5 + (baseBrittleness - 0.5) * brittlenessContrast;
     const double finalBrittleness =
         std::clamp(contrastedBaseBrittleness + subBedBrittlenessAmplitude * smoothedHardnessDelta, 0.0, 1.0);
+    if (!computeOptics) {
+        return StratigraphicHorizonSample{
+            .layerHardness = static_cast<float>(finalHardness),
+            .layerBrittleness = static_cast<float>(finalBrittleness),
+            .dominantHorizonIndex = activeHorizon.sourceHorizonIndex,
+            .primaryMatterClass = activeHorizon.matterClass,
+            .secondaryMatterClass = secondaryMatterClass,
+            .secondaryMatterBlend = secondaryMatterBlend,
+            .linearAlbedoRgb = baseAlbedoRgb,
+            .roughness = baseRoughness,
+            .stratigraphicBandPhase = static_cast<float>(bedPhase),
+        };
+    }
 
     // Subtle mineralogical sub-bed shading and bedding-plane parting darkening within physical USGS gamut.
     const double distanceToParting = std::min(bedPhase, 1.0 - bedPhase);

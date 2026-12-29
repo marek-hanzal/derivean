@@ -21,6 +21,10 @@ struct UnpackedVolumetricTerrainGpuVertex {
     float roughness = 0.86f;
     float wetness = 0.0f;
     float stratigraphicBandPhase = 0.5f;
+    float stratigraphicHeightOffsetMeters = 0.0f;
+    float fractureProximity = 0.0f;
+    float layerHardness = 0.5f;
+    float mantleCoverWeight = 0.0f;
     std::uint8_t primaryMatterClass = 0U;
     std::uint8_t secondaryMatterClass = 0U;
     float secondaryMatterBlend = 0.0f;
