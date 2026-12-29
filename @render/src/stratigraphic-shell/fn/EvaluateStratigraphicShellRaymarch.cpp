@@ -59,7 +59,7 @@ using engine::breaklineMeshlets::stratigraphicShellBlockFlagShadingOnlyCleavageN
                 const glm::vec3 beddingUp = safeUnitVector(glm::vec3{shellBlock.referenceOriginAndDipGradients.z, 1.0f,
                                                                      shellBlock.referenceOriginAndDipGradients.w},
                                                            glm::vec3{0.0f, 1.0f, 0.0f});
-                const float partingSign = bottomGapMeters <= topGapMeters ? 1.0f : -1.0f;
+                const float partingSign = bottomGapMeters <= topGapMeters ? -1.0f : 1.0f;
                 surfaceGradient += beddingUp * (partingSign * 0.35f * partingSharpness * notchFactor * fadeWeight);
             }
         }

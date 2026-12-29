@@ -140,30 +140,52 @@ namespace derivean::render::world::detail {
     const float partingNotchMeters = authoritativeBudgetMeters > 1.0e-3f ? (0.15f * authoritativeBudgetMeters) : 0.0f;
     const float maximumHorizonRecessionMeters = std::max(0.0f, authoritativeBudgetMeters - partingNotchMeters);
     const double meanBedThicknessMeters = totalActiveThicknessMeters / static_cast<double>(candidateCount);
-    const JointCleavageTensor cleavageTensor = evaluateJointCleavageTensor(
-        meanBedThicknessMeters, 0.5 * (minimumCompetence + maximumCompetence), meanDamageFraction,
-        activeCandidates[0U].fabricCoherenceFraction, beddingNormalWorld, authoritativeStack.strikeWorldUnit,
-        authoritativeStack.signedHorizontalConvergencePerSecond, 0.0);
+    const JointCleavageTensor cleavageTensor =
+        authoritativeStack.columnCleavageAnchor.valid
+            ? authoritativeStack.columnCleavageAnchor.cleavageTensor
+            : evaluateJointCleavageTensor(meanBedThicknessMeters, 0.5 * (minimumCompetence + maximumCompetence),
+                                          meanDamageFraction, activeCandidates[0U].fabricCoherenceFraction,
+                                          beddingNormalWorld, authoritativeStack.strikeWorldUnit,
+                                          authoritativeStack.signedHorizontalConvergencePerSecond, 0.0);
+    const glm::dvec3 anchorColumnDirectionUnit = authoritativeStack.columnCleavageAnchor.valid
+                                                     ? authoritativeStack.columnCleavageAnchor.columnDirectionUnit
+                                                     : centerDirectionUnit;
+    // Cancellation-free tangential chord displacement relative to the planet-fixed Voronoi column center eliminates
+    // radial dot cancellation (dot(R*u, n) == 0 on horizontal strata) across shifted quadtree tile centers.
+    const glm::dvec3 anchorDisplacementMeters = (centerDirectionUnit - anchorColumnDirectionUnit) * planetRadiusMeters;
+    const auto projectColumnJointToLocalChart = [&](const glm::dvec3& worldNormalUnit, double physicalSpacingMeters,
+                                                    float& phaseOffsetOut) noexcept -> glm::vec4 {
+        const double safeSpacingMeters = std::max(physicalSpacingMeters, 1.0);
+        const double rawCycles = glm::dot(anchorDisplacementMeters, worldNormalUnit) / safeSpacingMeters;
+        const double fractionalPhase = rawCycles - std::floor(rawCycles);
+        const float phaseFloat = static_cast<float>(fractionalPhase);
+        phaseOffsetOut = (std::isfinite(phaseFloat) && phaseFloat >= 0.0f && phaseFloat < 1.0f) ? phaseFloat : 0.0f;
+        const glm::dvec3 rawProjected{glm::dot(worldNormalUnit, localEast),
+                                      glm::dot(worldNormalUnit, anchorColumnDirectionUnit),
+                                      glm::dot(worldNormalUnit, localSouth)};
+        const double projectedLength = glm::length(rawProjected);
+        if (!(projectedLength > 1.0e-8)) {
+            return glm::vec4{0.0f, 1.0f, 0.0f, static_cast<float>(safeSpacingMeters)};
+        }
+        const glm::dvec3 unitProjected = rawProjected / projectedLength;
+        const double effectiveSpacingMeters = std::max(safeSpacingMeters / projectedLength, 1.0e-3);
+        return glm::vec4{static_cast<float>(unitProjected.x), static_cast<float>(unitProjected.y),
+                         static_cast<float>(unitProjected.z), static_cast<float>(effectiveSpacingMeters)};
+    };
     const auto projectWorldNormalToLocalChart = [&](const glm::dvec3& worldUnit) noexcept -> glm::vec3 {
         const glm::dvec3 projected{glm::dot(worldUnit, localEast), glm::dot(worldUnit, localOutward),
                                    glm::dot(worldUnit, localSouth)};
         const double lengthValue = glm::length(projected);
         return lengthValue > 1.0e-8 ? glm::vec3(projected / lengthValue) : glm::vec3{0.0f, 1.0f, 0.0f};
     };
-    const glm::dvec3 referenceWorldPositionMeters = centerDirectionUnit * planetRadiusMeters;
-    const auto computePlanetFixedAnchorPhase = [&](const glm::dvec3& worldNormalUnit,
-                                                   double spacingMeters) noexcept -> float {
-        const double safeSpacingMeters = std::max(spacingMeters, 1.0);
-        const double rawCycles = glm::dot(referenceWorldPositionMeters, worldNormalUnit) / safeSpacingMeters;
-        const double fractionalPhase = rawCycles - std::floor(rawCycles);
-        const float phaseFloat = static_cast<float>(fractionalPhase);
-        return (std::isfinite(phaseFloat) && phaseFloat >= 0.0f && phaseFloat < 1.0f) ? phaseFloat : 0.0f;
-    };
 
-    const double primarySpacingMeters = std::max(cleavageTensor.primaryJointSpacingMeters, 1.0);
-    const double secondarySpacingMeters = std::max(cleavageTensor.secondaryJointSpacingMeters, 1.0);
-    const glm::vec3 primaryJointChart = projectWorldNormalToLocalChart(cleavageTensor.primaryJointNormalUnit);
-    const glm::vec3 secondaryJointChart = projectWorldNormalToLocalChart(cleavageTensor.secondaryJointNormalUnit);
+    float primaryAnchorPhaseOffset = 0.0f;
+    float secondaryAnchorPhaseOffset = 0.0f;
+    const glm::vec4 primaryJointChartAndSpacing = projectColumnJointToLocalChart(
+        cleavageTensor.primaryJointNormalUnit, cleavageTensor.primaryJointSpacingMeters, primaryAnchorPhaseOffset);
+    const glm::vec4 secondaryJointChartAndSpacing =
+        projectColumnJointToLocalChart(cleavageTensor.secondaryJointNormalUnit,
+                                       cleavageTensor.secondaryJointSpacingMeters, secondaryAnchorPhaseOffset);
     const glm::vec3 beddingChart = projectWorldNormalToLocalChart(cleavageTensor.beddingPlaneNormalUnit);
     const float jointShadingAmplitudeMeters =
         static_cast<float>(std::clamp(0.08 + 0.32 * meanDamageFraction, 0.06, 0.45));
@@ -181,15 +203,11 @@ namespace derivean::render::world::detail {
         static_cast<float>(activeCandidates[candidateCount - 1U].topElevationMeters), 0.0f};
     shellBlock.horizonCount = candidateCount;
     shellBlock.blockFlags = stratigraphicShellBlockFlagShadingOnlyCleavageNormals;
-    shellBlock.primaryJointAnchorPhaseOffset =
-        computePlanetFixedAnchorPhase(cleavageTensor.primaryJointNormalUnit, primarySpacingMeters);
-    shellBlock.secondaryJointAnchorPhaseOffset =
-        computePlanetFixedAnchorPhase(cleavageTensor.secondaryJointNormalUnit, secondarySpacingMeters);
+    shellBlock.primaryJointAnchorPhaseOffset = primaryAnchorPhaseOffset;
+    shellBlock.secondaryJointAnchorPhaseOffset = secondaryAnchorPhaseOffset;
     shellBlock.cleavageFrame = JointCleavageFrame{
-        .primaryJointNormalAndSpacingMeters = {primaryJointChart.x, primaryJointChart.y, primaryJointChart.z,
-                                               static_cast<float>(primarySpacingMeters)},
-        .secondaryJointNormalAndSpacingMeters = {secondaryJointChart.x, secondaryJointChart.y, secondaryJointChart.z,
-                                                 static_cast<float>(secondarySpacingMeters)},
+        .primaryJointNormalAndSpacingMeters = primaryJointChartAndSpacing,
+        .secondaryJointNormalAndSpacingMeters = secondaryJointChartAndSpacing,
         .beddingPlaneNormalAndSpacingMeters = {beddingChart.x, beddingChart.y, beddingChart.z,
                                                static_cast<float>(
                                                    std::max(cleavageTensor.beddingPartingSpacingMeters, 1.0))},

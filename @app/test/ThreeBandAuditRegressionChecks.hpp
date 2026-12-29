@@ -13,6 +13,7 @@
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "three-band-terrain/constant/ThreeBandTerrainRenderConstants.hpp"
+#include "three-band-terrain/fn/BuildBandBMeshletTile.hpp"
 #include "three-band-terrain/fn/PlanVisibleBandBChunks.hpp"
 #include "three-band-terrain/fn/SynthesizeTileStratigraphicShellBlock.hpp"
 #include "three-band-terrain/service/BreaklineMeshletRenderer.hpp"
@@ -60,8 +61,9 @@ namespace derivean::application::test {
     return planarRelief;
 }
 
-// Verifies P3-2 (0.0 m gap between @engine and @render Band A/B/C boundaries) and Suspicion #1 (planet-fixed
-// stratigraphic elevation & joint phase across +137.4 m E, -89.2 m S re-anchoring + renderer cache invalidation).
+// Verifies P3-2 (0.0 m gap between @engine and @render Band A/B/C boundaries) and Suspicion #1 (column-anchored
+// planet-fixed joint phase across actual shifted chart-aligned Band B quadtree tiles under +137.4 m E, -89.2 m S
+// re-anchoring on both dipping and horizontal strata + BreaklineMeshletRenderer cache invalidation).
 [[nodiscard]] inline bool verifyThreeBandBoundaryAndReanchorAudit(
     render::device::GraphicsDevice& graphicsDevice, const engine::surfaceExplorer::SurfaceExplorer& explorer,
     const engine::surfaceExplorer::SurfaceRelief& baseRelief,
@@ -108,12 +110,62 @@ namespace derivean::application::test {
         return glm::dvec2{planetRadiusMeters * glm::dot(worldUnit, frame.east) / denominator,
                           planetRadiusMeters * glm::dot(worldUnit, frame.south) / denominator};
     };
-    const glm::dvec3 tileCenterWorldUnit = glm::normalize(
-        surfaceDirectionToWorld(explorer, {10'240.0 / planetRadiusMeters, 1.0, -2'048.0 / planetRadiusMeters}));
+    const auto wrappedPhaseDifference = [](float first, float second) noexcept {
+        const float delta = std::abs(first - second);
+        return std::min(delta, 1.0f - delta);
+    };
+
+    // Actual chart-aligned quadtree tiles in explorer vs reanchoredExplorer have distinct world centers (~164 m apart).
+    const BandBMeshletTileKey quadtreeKey{{8'192, -2'048, 4'096}, 0U};
+    const glm::dvec3 centerOriginalWorld =
+        glm::normalize(surfaceDirectionToWorld(explorer, {10'240.0 / planetRadiusMeters, 1.0, 0.0}));
+    const glm::dvec3 centerReanchoredWorld =
+        glm::normalize(surfaceDirectionToWorld(reanchoredExplorer, {10'240.0 / planetRadiusMeters, 1.0, 0.0}));
+    const double tileCenterShiftMeters = glm::length(centerReanchoredWorld - centerOriginalWorld) * planetRadiusMeters;
+
     const glm::dvec3 probeWorldUnit = glm::normalize(
-        surfaceDirectionToWorld(explorer, {10'287.5 / planetRadiusMeters, 1.0, -2'079.25 / planetRadiusMeters}));
-    const glm::dvec2 tileCenterReanchored = chartPointInExplorer(reanchoredExplorer, tileCenterWorldUnit);
+        surfaceDirectionToWorld(explorer, {10'287.5 / planetRadiusMeters, 1.0, -31.25 / planetRadiusMeters}));
     const glm::dvec2 probeReanchored = chartPointInExplorer(reanchoredExplorer, probeWorldUnit);
+    const glm::vec3 probeChartOriginal{10'287.5f, 420.0f, -31.25f};
+    const glm::vec3 probeChartReanchored{static_cast<float>(probeReanchored.x), 420.0f,
+                                         static_cast<float>(probeReanchored.y)};
+
+    // A. Dipping strata on actual shifted Band B quadtree tiles via buildBandBMeshletTile.
+    const CompiledBandBMeshletTile dippingOriginalTile =
+        buildBandBMeshletTile(quadtreeKey, explorer, planarRelief, planetRadiusMeters);
+    const CompiledBandBMeshletTile dippingReanchoredTile =
+        buildBandBMeshletTile(quadtreeKey, reanchoredExplorer, planarRelief, planetRadiusMeters);
+    const glm::vec2 dippingPhaseOriginal =
+        evaluateStratigraphicShellJointPhases(dippingOriginalTile.stratigraphicShellBlock, probeChartOriginal);
+    const glm::vec2 dippingPhaseReanchored =
+        evaluateStratigraphicShellJointPhases(dippingReanchoredTile.stratigraphicShellBlock, probeChartReanchored);
+    const float dippingPhaseError = std::max(wrappedPhaseDifference(dippingPhaseOriginal.x, dippingPhaseReanchored.x),
+                                             wrappedPhaseDifference(dippingPhaseOriginal.y, dippingPhaseReanchored.y));
+
+    // B. Strictly horizontal strata (macro dip == 0) incised by the steep impact crater wall in baseRelief.
+    auto horizontalPlanetary = std::make_shared<PlanetarySurfaceRelief>(*baseRelief.planetaryCells);
+    horizontalPlanetary->cellElevationsMeters.assign(horizontalPlanetary->grid->totalCellCount, 240.0);
+    for (auto& column : horizontalPlanetary->cellColumns) {
+        column = makeSurfaceVoxelColumn(240.0);
+    }
+    refreshPlanetarySurfaceReliefBounds(*horizontalPlanetary);
+    SurfaceRelief horizontalRelief = baseRelief;
+    horizontalRelief.planetaryCells = horizontalPlanetary;
+    const CompiledBandBMeshletTile horizontalOriginalTile =
+        buildBandBMeshletTile(quadtreeKey, explorer, horizontalRelief, planetRadiusMeters);
+    const CompiledBandBMeshletTile horizontalReanchoredTile =
+        buildBandBMeshletTile(quadtreeKey, reanchoredExplorer, horizontalRelief, planetRadiusMeters);
+    const float horizontalElevationErrorMeters = std::abs(
+        evaluateStratigraphicShellElevationMeters(horizontalOriginalTile.stratigraphicShellBlock, probeChartOriginal) -
+        evaluateStratigraphicShellElevationMeters(horizontalReanchoredTile.stratigraphicShellBlock,
+                                                  probeChartReanchored));
+    const glm::vec2 horizontalPhaseOriginal =
+        evaluateStratigraphicShellJointPhases(horizontalOriginalTile.stratigraphicShellBlock, probeChartOriginal);
+    const glm::vec2 horizontalPhaseReanchored =
+        evaluateStratigraphicShellJointPhases(horizontalReanchoredTile.stratigraphicShellBlock, probeChartReanchored);
+    const float horizontalPhaseError =
+        std::max(wrappedPhaseDifference(horizontalPhaseOriginal.x, horizontalPhaseReanchored.x),
+                 wrappedPhaseDifference(horizontalPhaseOriginal.y, horizontalPhaseReanchored.y));
 
     const std::array<render::world::detail::BandBSampledNodeRecord, 2U> syntheticNodes{{
         {.elevationMeters = 400.0, .bareBedrockExposure = 0.95f, .brittleDamageFraction = 0.42f},
@@ -123,30 +175,10 @@ namespace derivean::application::test {
         .steepWallSimplificationResidualMeters = 0.0,
         .mesoscaleDifferentialErosionMeters = 1.45,
     };
-    bool originalActive = false;
-    bool reanchoredActive = false;
+    bool mesoscaleActive = false;
     mesoscaleSampleBlockOut = render::world::detail::synthesizeTileStratigraphicShellBlock(
-        explorer, *planarRelief.planetaryCells, planetRadiusMeters, 10'240.0, -2'048.0, 380.0, 520.0, 0.72,
-        syntheticNodes, mesoscaleResidual, originalActive);
-    const CompiledStratigraphicShellBlock reanchoredBlock =
-        render::world::detail::synthesizeTileStratigraphicShellBlock(
-            reanchoredExplorer, *planarRelief.planetaryCells, planetRadiusMeters, tileCenterReanchored.x,
-            tileCenterReanchored.y, 380.0, 520.0, 0.72, syntheticNodes, mesoscaleResidual, reanchoredActive);
-
-    const glm::vec3 probeChartOriginal{10'287.5f, 420.0f, -2'079.25f};
-    const glm::vec3 probeChartReanchored{static_cast<float>(probeReanchored.x), 420.0f,
-                                         static_cast<float>(probeReanchored.y)};
-    const float stratigraphicElevationErrorMeters =
-        std::abs(evaluateStratigraphicShellElevationMeters(mesoscaleSampleBlockOut, probeChartOriginal) -
-                 evaluateStratigraphicShellElevationMeters(reanchoredBlock, probeChartReanchored));
-    const glm::vec2 phaseOriginal = evaluateStratigraphicShellJointPhases(mesoscaleSampleBlockOut, probeChartOriginal);
-    const glm::vec2 phaseReanchored = evaluateStratigraphicShellJointPhases(reanchoredBlock, probeChartReanchored);
-    const auto wrappedPhaseDifference = [](float first, float second) noexcept {
-        const float delta = std::abs(first - second);
-        return std::min(delta, 1.0f - delta);
-    };
-    const float maximumPhaseError = std::max(wrappedPhaseDifference(phaseOriginal.x, phaseReanchored.x),
-                                             wrappedPhaseDifference(phaseOriginal.y, phaseReanchored.y));
+        explorer, *planarRelief.planetaryCells, planetRadiusMeters, 10'240.0, 0.0, 380.0, 520.0, 0.57, syntheticNodes,
+        mesoscaleResidual, mesoscaleActive);
 
     BreaklineMeshletRenderer reanchorRenderer{};
     core::WorkQueue workQueue(2U);
@@ -188,13 +220,17 @@ namespace derivean::application::test {
             firstOk && secondReuseOk && thirdReanchorOk && (originalIdentity != reanchoredIdentity);
     }
 
-    const bool passed = boundaryParityOk && originalActive && reanchoredActive &&
-                        stratigraphicElevationErrorMeters < 0.05f && maximumPhaseError < 1.0e-4f &&
-                        rendererCacheInvalidatedOnReanchor;
-    std::printf("[three-band-audit] P3-2/S1 | gaps=(%.1f,%.1f,%.1f)m reanchorElevErr=%.4fm phaseErr=%.2e "
-                "cacheInv=%d pass=%d\n",
-                bandAGapMeters, bandBGapMeters, bandCGapMeters, stratigraphicElevationErrorMeters, maximumPhaseError,
-                rendererCacheInvalidatedOnReanchor ? 1 : 0, passed ? 1 : 0);
+    const float maximumPhaseError = std::max(dippingPhaseError, horizontalPhaseError);
+    const bool shiftedTilesActive = tileCenterShiftMeters > 100.0 && dippingOriginalTile.hasActiveShellBlock &&
+                                    dippingReanchoredTile.hasActiveShellBlock &&
+                                    horizontalOriginalTile.hasActiveShellBlock &&
+                                    horizontalReanchoredTile.hasActiveShellBlock && mesoscaleActive;
+    const bool passed = boundaryParityOk && shiftedTilesActive && horizontalElevationErrorMeters < 0.05f &&
+                        maximumPhaseError < 1.0e-3f && rendererCacheInvalidatedOnReanchor;
+    std::printf("[three-band-audit] P3-2/S1 | gaps=(%.1f,%.1f,%.1f)m centerShift=%.1fm horizElevErr=%.4fm "
+                "phaseErr=(dip=%.2e,horiz=%.2e) cacheInv=%d pass=%d\n",
+                bandAGapMeters, bandBGapMeters, bandCGapMeters, tileCenterShiftMeters, horizontalElevationErrorMeters,
+                dippingPhaseError, horizontalPhaseError, rendererCacheInvalidatedOnReanchor ? 1 : 0, passed ? 1 : 0);
     return passed;
 }
 

@@ -52,7 +52,8 @@ namespace derivean::render::stratigraphicShell::detail {
     const float spacingMeters = std::max(jointAxisAndSpacing.w, 1.0e-3f);
     const float cycles =
         anchorPhaseOffset + glm::dot(localPositionMeters, glm::vec3{jointAxisAndSpacing}) / spacingMeters;
-    return cycles - std::floor(cycles);
+    const float wrapped = cycles - std::floor(cycles);
+    return wrapped >= 1.0f ? 0.99999994f : (wrapped < 0.0f ? 0.0f : wrapped);
 }
 
 [[nodiscard]] inline float evaluateJointRecessionContribution(glm::vec3 localPositionMeters,

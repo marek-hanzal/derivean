@@ -34,7 +34,7 @@ float3 evaluateCleavageAndPartingShadingNormal(CompiledStratigraphicShellBlock s
             const float notchFactor = 1.0 - smoothstep(0.0, partingWidthMeters, min(bottomGapMeters, topGapMeters));
             if (notchFactor > 1.0e-5) {
                 const float3 beddingUpUnit = computeBeddingUpUnitNormal(shellBlock);
-                const float partingSign = bottomGapMeters <= topGapMeters ? 1.0 : -1.0;
+                const float partingSign = bottomGapMeters <= topGapMeters ? -1.0 : 1.0;
                 surfaceGradient += beddingUpUnit * (partingSign * 0.35 * partingSharpness * notchFactor * fadeWeight);
             }
         }

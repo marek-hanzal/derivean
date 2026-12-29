@@ -233,7 +233,7 @@ bool verifyStratigraphicShellParityGpu(const render::device::GraphicsDevice& gra
         gpuResults[17].surfaceNormalAndShadowVisibility.w == 1.0f &&
         std::abs(gpuResults[17].surfaceNormalAndShadowVisibility.z) > 0.05f && gpuResults[18].hitValid == 1U &&
         gpuResults[18].hitPositionAndDisplacedDepthMeters.w == 0.0f &&
-        std::abs(gpuResults[18].surfaceNormalAndShadowVisibility.y) > 0.05f;
+        gpuResults[18].surfaceNormalAndShadowVisibility.y < -0.05f;
 
     const bool passed = exactDiscreteGpuParity && maximumCpuGpuDifference < 1.0e-6f && horizontalHitsValid &&
                         maximumBandParityErrorMeters < 0.05 && overhangErrorMeters < 0.05 && overhangDownward &&
