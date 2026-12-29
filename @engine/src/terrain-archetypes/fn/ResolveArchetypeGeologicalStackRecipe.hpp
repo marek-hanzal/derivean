@@ -1,5 +1,8 @@
 #pragma once
 
+#include "terrain-archetypes/constant/GeologicalStackPresets.hpp"
+#include "terrain-archetypes/fn/InternalJointedAreniteProfile.hpp"
+#include "terrain-archetypes/fn/InternalStratifiedIncisionProfile.hpp"
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
 #include "terrain-archetypes/schema/RegionalArchetypeWeights.hpp"
 #include "terrain-archetypes/schema/ResolvedGeologicalStackRecipe.hpp"
@@ -11,8 +14,8 @@
 namespace derivean::engine::terrainArchetypes {
 
 // Data-driven resolver mapping an archetype identifier and world column state to its active 3D Geological VolumeStack
-// recipe. Unmigrated archetypes remain inactive by default until their dedicated recipe migration flips them on; an
-// explicit recipe override on WorldArchetypeContext enables deterministic opt-in evaluation across Band A and Band B.
+// recipe. Migrated flagship archetypes activate their dedicated physical mechanism recipes across Band A and Band B;
+// explicit recipe overrides on WorldArchetypeContext remain honored for targeted verification.
 [[nodiscard]] inline ResolvedGeologicalStackRecipe resolveArchetypeGeologicalStackRecipe(
     ArchetypeIdentifier primaryIdentifier, const WorldArchetypeContext& worldContext,
     const RegionalArchetypeWeights& regionalWeights) noexcept {
@@ -40,12 +43,41 @@ namespace derivean::engine::terrainArchetypes {
         return ResolvedGeologicalStackRecipe{};
     }
 
-    // Progressive per-archetype recipe activation table (populated by downstream archetype migrations #602/#603).
     switch (primaryIdentifier) {
-    case ArchetypeIdentifier::OrogenicFoldBelt:
-    case ArchetypeIdentifier::StratifiedFluvialIncision:
+    case ArchetypeIdentifier::OrogenicFoldBelt: {
+        GeologicalStackRecipe recipe = foldedThrustBedrockRecipe;
+        recipe.stratigraphicReferenceTopOffsetMeters = 720.0;
+        return ResolvedGeologicalStackRecipe{
+            .recipe = recipe,
+            .activeWeight = primaryWeight,
+            .active = true,
+        };
+    }
+    case ArchetypeIdentifier::StratifiedFluvialIncision: {
+        GeologicalStackRecipe recipe = stratifiedEscarpmentRecipe;
+        const double incisionVigor = detail::computeStratifiedIncisionVigor(worldContext);
+        recipe.stratigraphicReferenceTopOffsetMeters = 535.0 * incisionVigor;
+        return ResolvedGeologicalStackRecipe{
+            .recipe = recipe,
+            .activeWeight = primaryWeight,
+            .active = true,
+        };
+    }
+    case ArchetypeIdentifier::JointedArenitePillarField: {
+        GeologicalStackRecipe recipe = jointedBlockyBedrockRecipe;
+        const double pillarVigor = detail::computeJointedAreniteVigor(worldContext);
+        recipe.stratigraphicReferenceTopOffsetMeters = 80.0 * pillarVigor;
+        recipe.basalArchApertureHeightMeters = 24.0;
+        recipe.basalArchSpanWidthMeters = 18.0;
+        recipe.basalArchCellSpacingMeters = 58.0;
+        recipe.basalArchFloorClearanceMeters = 12.0;
+        return ResolvedGeologicalStackRecipe{
+            .recipe = recipe,
+            .activeWeight = primaryWeight,
+            .active = true,
+        };
+    }
     case ArchetypeIdentifier::GlacialCryosphereTrough:
-    case ArchetypeIdentifier::JointedArenitePillarField:
     case ArchetypeIdentifier::CarbonateCascadeTerrace:
     case ArchetypeIdentifier::HumusCanopyFloor:
     case ArchetypeIdentifier::BolideImpactField:

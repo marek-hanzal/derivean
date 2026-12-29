@@ -18,6 +18,10 @@ struct PreparedGeologicalColumnStack {
     core::Vector3Double strikeAxisUnit{1.0, 0.0, 0.0};
     core::Vector3Double dipAxisUnit{0.0, 0.0, 1.0};
     core::Vector3Double radialUpUnit{0.0, 1.0, 0.0};
+    std::array<core::Vector3Double, 3U> constantDipAxes{{{0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}}};
+    std::array<core::Vector3Double, 3U> constantStrikeAxes{{{1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}}};
+    std::array<double, 3U> constantDipAxisWeights{{1.0, 0.0, 0.0}};
+    std::uint8_t constantDipAxisCount = 0U;
     core::Vector3Double fabricAnisotropyAxisUnit{1.0, 0.0, 0.0};
     core::Vector3Double fabricCrossAxisUnit{0.0, 0.0, 1.0};
     double fabricAnisotropyStrength = 0.0;
@@ -35,6 +39,7 @@ struct PreparedGeologicalColumnStack {
     double poreMoistureFraction = 0.0;
     double liveWetnessFraction = 0.0;
     double snowThicknessMeters = 0.0;
+    double glacialErosionDepthMeters = 0.0;
     double vegetationCoverFactor = 0.0;
     double surfaceTemperatureKelvin = defaultSurfaceTemperatureKelvin;
     double erosionExposureIntensity = 0.0;

@@ -174,28 +174,39 @@ struct VolumeStackBrickAuditMetrics {
     const VolumeStackBrickAuditMetrics foldedMetrics = buildAndAuditVolumeStackBricks(
         terrainArchetypes::foldedThrustBedrockRecipe, 112.0, 1.05, 16U, fourThreadQueue, foldedDeterministic);
 
+    bool pillarDeterministic = false;
+    const VolumeStackBrickAuditMetrics pillarMetrics = buildAndAuditVolumeStackBricks(
+        terrainArchetypes::jointedBlockyBedrockRecipe, 112.0, 1.05, 16U, fourThreadQueue, pillarDeterministic);
+
     const float foldedStrataSpanMeters =
         foldedMetrics.maximumStratigraphicOffsetMeters - foldedMetrics.minimumStratigraphicOffsetMeters;
     const bool escarpmentPassed = escarpmentDeterministic && escarpmentMetrics.totalTriangles >= 100U &&
                                   escarpmentMetrics.overhangTriangleCount >= 4U &&
-                                  escarpmentMetrics.minimumNormalY < -0.15f && escarpmentMetrics.allNormalsFiniteUnit &&
-                                  escarpmentMetrics.validJoltShapeBuilt;
+                                  escarpmentMetrics.minimumNormalY < -0.20f && escarpmentMetrics.allNormalsFiniteUnit &&
+                                  escarpmentMetrics.validJoltShapeBuilt &&
+                                  escarpmentMetrics.averageMillisecondsPerBrick <= 3.5;
+    const bool pillarPassed = pillarDeterministic && pillarMetrics.totalTriangles >= 100U &&
+                              pillarMetrics.overhangTriangleCount >= 4U && pillarMetrics.minimumNormalY < -0.20f &&
+                              pillarMetrics.allNormalsFiniteUnit && pillarMetrics.validJoltShapeBuilt &&
+                              pillarMetrics.averageMillisecondsPerBrick <= 3.5;
     const bool foldedPassed = foldedDeterministic && foldedMetrics.totalTriangles >= 100U &&
                               foldedMetrics.allNormalsFiniteUnit && foldedMetrics.validJoltShapeBuilt &&
-                              foldedStrataSpanMeters > 2.0f;
+                              foldedStrataSpanMeters > 8.0f && foldedMetrics.averageMillisecondsPerBrick <= 3.5;
 
     std::printf("[volumetric-terrain] VolumeStack escarpment tris=%zu overhangTris=%zu minNormalY=%.3f jolt=%d "
-                "avg=%.3f ms/brick | folded tris=%zu overhangTris=%zu minNormalY=%.3f strataSpan=%.2f m jolt=%d "
-                "avg=%.3f ms/brick\n",
+                "avg=%.3f ms/brick | pillars tris=%zu overhangTris=%zu minNormalY=%.3f jolt=%d avg=%.3f ms/brick | "
+                "folded tris=%zu strataSpan=%.2f m jolt=%d avg=%.3f ms/brick\n",
                 escarpmentMetrics.totalTriangles, escarpmentMetrics.overhangTriangleCount,
                 escarpmentMetrics.minimumNormalY, escarpmentMetrics.validJoltShapeBuilt ? 1 : 0,
-                escarpmentMetrics.averageMillisecondsPerBrick, foldedMetrics.totalTriangles,
-                foldedMetrics.overhangTriangleCount, foldedMetrics.minimumNormalY, foldedStrataSpanMeters,
-                foldedMetrics.validJoltShapeBuilt ? 1 : 0, foldedMetrics.averageMillisecondsPerBrick);
+                escarpmentMetrics.averageMillisecondsPerBrick, pillarMetrics.totalTriangles,
+                pillarMetrics.overhangTriangleCount, pillarMetrics.minimumNormalY,
+                pillarMetrics.validJoltShapeBuilt ? 1 : 0, pillarMetrics.averageMillisecondsPerBrick,
+                foldedMetrics.totalTriangles, foldedStrataSpanMeters, foldedMetrics.validJoltShapeBuilt ? 1 : 0,
+                foldedMetrics.averageMillisecondsPerBrick);
 
-    if (!escarpmentPassed || !foldedPassed) {
-        std::fprintf(stderr, "[FAIL] VolumetricGeologicalStackBrickTests failed (escarpment=%d folded=%d)\n",
-                     escarpmentPassed ? 1 : 0, foldedPassed ? 1 : 0);
+    if (!escarpmentPassed || !pillarPassed || !foldedPassed) {
+        std::fprintf(stderr, "[FAIL] VolumetricGeologicalStackBrickTests failed (escarpment=%d pillars=%d folded=%d)\n",
+                     escarpmentPassed ? 1 : 0, pillarPassed ? 1 : 0, foldedPassed ? 1 : 0);
         return false;
     }
     return true;

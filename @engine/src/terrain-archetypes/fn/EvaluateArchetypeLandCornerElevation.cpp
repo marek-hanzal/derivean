@@ -190,7 +190,8 @@ ArchetypeLandCornerElevationSample evaluateArchetypeLandCornerElevationSample(
     const core::Vector3Double& surfaceDirectionUnit, const WorldArchetypeContext& worldContext,
     const RegionalArchetypeWeights& regionalWeights, double clampedDetailBudget, double horizontalFilterWidthMeters,
     ArchetypeCachedPointSample* cachedPointOut, const PreparedBolideTileCraterList* preparedBolideCraters,
-    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState) noexcept {
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState,
+    bool applyBandBGeologicalProjection) noexcept {
     if (cachedPointOut != nullptr) {
         cachedPointOut->valid = false;
         cachedPointOut->cachedIdentifier = ArchetypeIdentifier::Fallback;
@@ -226,9 +227,11 @@ ArchetypeLandCornerElevationSample evaluateArchetypeLandCornerElevationSample(
     const double depositedMeters = detail::sanitizeNonNegativeDouble(worldContext.liveDepositedThicknessMeters);
     double solidBedElevationMeters = baseElevation + reliefSum + depositedMeters;
     float threeDimensionalDetailAmplitudeMeters = std::max(0.0f, amplitudeSum);
-    detail::applyBandBGeologicalSurfaceProjectionToCornerSample(unitDirection, worldContext, regionalWeights,
-                                                                safeFilter, stratigraphyState, solidBedElevationMeters,
-                                                                threeDimensionalDetailAmplitudeMeters, cachedPointOut);
+    if (applyBandBGeologicalProjection) {
+        detail::applyBandBGeologicalSurfaceProjectionToCornerSample(
+            unitDirection, worldContext, regionalWeights, safeFilter, stratigraphyState, solidBedElevationMeters,
+            threeDimensionalDetailAmplitudeMeters, cachedPointOut);
+    }
     return ArchetypeLandCornerElevationSample{
         .solidBedElevationMeters = solidBedElevationMeters,
         .threeDimensionalDetailAmplitudeMeters = std::max(0.0f, threeDimensionalDetailAmplitudeMeters),

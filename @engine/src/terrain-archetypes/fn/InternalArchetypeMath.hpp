@@ -201,23 +201,25 @@ namespace derivean::engine::terrainArchetypes::detail {
     const std::int64_t baseX = static_cast<std::int64_t>(floorX);
     const std::int64_t baseY = static_cast<std::int64_t>(floorY);
     const std::int64_t baseZ = static_cast<std::int64_t>(floorZ);
-    const double smoothX = evaluateHermiteSmoothStep(0.0, 1.0, scaledX - floorX);
-    const double smoothY = evaluateHermiteSmoothStep(0.0, 1.0, scaledY - floorY);
-    const double smoothZ = evaluateHermiteSmoothStep(0.0, 1.0, scaledZ - floorZ);
-
+    const double fractionX = std::clamp(scaledX - floorX, 0.0, 1.0);
+    const double fractionY = std::clamp(scaledY - floorY, 0.0, 1.0);
+    const double fractionZ = std::clamp(scaledZ - floorZ, 0.0, 1.0);
+    const double smoothX = fractionX * fractionX * (3.0 - 2.0 * fractionX);
+    const double smoothY = fractionY * fractionY * (3.0 - 2.0 * fractionY);
+    const double smoothZ = fractionZ * fractionZ * (3.0 - 2.0 * fractionZ);
     const auto cornerValue = [&](std::int64_t offsetX, std::int64_t offsetY, std::int64_t offsetZ) noexcept -> double {
-        const std::uint64_t cornerHash =
-            hashLatticeCoordinates(baseX + offsetX, baseY + offsetY, baseZ + offsetZ, planetSeed);
-        return 2.0 * convertBitsToUnitDouble(cornerHash) - 1.0;
+        return 2.0 * convertBitsToUnitDouble(
+                         hashLatticeCoordinates(baseX + offsetX, baseY + offsetY, baseZ + offsetZ, planetSeed)) -
+               1.0;
     };
-
-    const double blendX00 = std::lerp(cornerValue(0, 0, 0), cornerValue(1, 0, 0), smoothX);
-    const double blendX10 = std::lerp(cornerValue(0, 1, 0), cornerValue(1, 1, 0), smoothX);
-    const double blendX01 = std::lerp(cornerValue(0, 0, 1), cornerValue(1, 0, 1), smoothX);
-    const double blendX11 = std::lerp(cornerValue(0, 1, 1), cornerValue(1, 1, 1), smoothX);
-    const double blendY0 = std::lerp(blendX00, blendX10, smoothY);
-    const double blendY1 = std::lerp(blendX01, blendX11, smoothY);
-    return std::lerp(blendY0, blendY1, smoothZ);
+    const auto mixScalar = [](double first, double second, double weight) noexcept {
+        return first + weight * (second - first);
+    };
+    const double blendX00 = mixScalar(cornerValue(0, 0, 0), cornerValue(1, 0, 0), smoothX);
+    const double blendX10 = mixScalar(cornerValue(0, 1, 0), cornerValue(1, 1, 0), smoothX);
+    const double blendX01 = mixScalar(cornerValue(0, 0, 1), cornerValue(1, 0, 1), smoothX);
+    const double blendX11 = mixScalar(cornerValue(0, 1, 1), cornerValue(1, 1, 1), smoothX);
+    return mixScalar(mixScalar(blendX00, blendX10, smoothY), mixScalar(blendX01, blendX11, smoothY), smoothZ);
 }
 
 // Data-driven mineral linear albedo mixture from conserved column lithology fractions.

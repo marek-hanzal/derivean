@@ -17,6 +17,38 @@ template <bool ComputeOptics, bool SurfaceProjectionMode>
     const core::Vector3Double& worldPositionMeters, double baseSignedDistanceMeters,
     const core::Vector3Double& baseGradientUnit, const PreparedGeologicalColumnStack& preparedColumn,
     const GeologicalStackRecipe& recipe, const ArchetypeLodContext& lodContext) noexcept {
+    // Fast scalar-only envelope skip: outside the combined carving, fracture, arch, and mantle bounds, Pass 3-5
+    // leave signedDistanceMeters identically unchanged (exact across all zero crossings and AO stencil probes).
+    if constexpr (!ComputeOptics && !SurfaceProjectionMode) {
+        const double safeDistanceMeters = detail::sanitizeFiniteDouble(baseSignedDistanceMeters, 0.0);
+        const double archHeightMeters = detail::sanitizeNonNegativeDouble(recipe.basalArchApertureHeightMeters);
+        const double maximumAddMeters = 1.25 * detail::sanitizeNonNegativeDouble(recipe.hardLedgeProtrusionMeters) +
+                                        1.35 * detail::sanitizeNonNegativeDouble(recipe.talusDepositThicknessMeters) +
+                                        detail::sanitizeNonNegativeDouble(recipe.soilMantleCapThicknessMeters) +
+                                        detail::sanitizeNonNegativeDouble(recipe.soilMantleLipOverhangMeters) +
+                                        detail::sanitizeNonNegativeDouble(recipe.snowAccumulationThicknessMeters) +
+                                        0.60;
+        const double maximumCarveMeters = 1.75 * detail::sanitizeNonNegativeDouble(recipe.softLayerRecessDepthMeters) +
+                                          5.2 * detail::sanitizeNonNegativeDouble(recipe.fractureApertureMeters) + 0.60;
+        if (safeDistanceMeters > maximumAddMeters) {
+            return GeologicalFieldSample{.signedDistanceMeters = safeDistanceMeters};
+        }
+        if (safeDistanceMeters < -maximumCarveMeters) {
+            if (!(archHeightMeters > 0.5)) {
+                return GeologicalFieldSample{.signedDistanceMeters = safeDistanceMeters};
+            }
+            const double radialLengthMeters =
+                core::finitePosition(worldPositionMeters) ? core::computeVectorLength(worldPositionMeters) : 0.0;
+            const double relativeElevationMeters =
+                (radialLengthMeters - preparedColumn.planetRadiusMeters) - preparedColumn.baseMacroElevationMeters;
+            const double verticalAboveSillMeters =
+                relativeElevationMeters - detail::sanitizeNonNegativeDouble(recipe.basalArchFloorClearanceMeters);
+            if (verticalAboveSillMeters < -3.5 || verticalAboveSillMeters > archHeightMeters + 4.5) {
+                return GeologicalFieldSample{.signedDistanceMeters = safeDistanceMeters};
+            }
+        }
+    }
+
     // Pass 1: 3D multi-scale domain warp + stratigraphic deformation (tilt, asymmetric folds, dipping fault planes).
     const StratigraphicWarpSample warpSample =
         warpStratigraphicSpace3D(worldPositionMeters, preparedColumn, recipe, lodContext);

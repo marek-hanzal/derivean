@@ -2,6 +2,7 @@
 
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalFlagshipHeroLandmarks.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionFlutes.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionProfile.hpp"
@@ -149,8 +150,11 @@ struct StratifiedIncisionMacroSample {
     const double nyquistRiverbed = evaluateWavelengthNyquistWeight(64.0, horizontalFilterWidthMeters);
     const double riverbedTroughMeters =
         thalwegDepthMeters * nyquistRiverbed * (1.0 - evaluateHermiteSmoothStep(0.008, 0.043, trunkWall));
-    const double reliefMeters = caprockTopOffsetMeters + subtleCuestaBenchMeters + slabMicroReliefMeters -
-                                incisionDepthMeters + wallSculpt.talusFanDepositMeters - riverbedTroughMeters;
+    const double heroMesaReliefMeters = evaluateStratifiedHeroMesaReliefMeters(
+        sphereSurfaceMeters, flutedWallCoordinate, trunkWall, vigor, horizontalFilterWidthMeters, seed);
+    const double reliefMeters = caprockTopOffsetMeters + subtleCuestaBenchMeters + slabMicroReliefMeters +
+                                heroMesaReliefMeters - incisionDepthMeters + wallSculpt.talusFanDepositMeters -
+                                riverbedTroughMeters;
 
     const double waterSurfaceOffsetMeters = caprockUndulationMeters + 0.35;
     const double rawFluidDepthMeters = waterSurfaceOffsetMeters - reliefMeters;

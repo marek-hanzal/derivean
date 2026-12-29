@@ -101,7 +101,8 @@ inline void refineCoarseLandArchetypeCornerGrid(const surfaceExplorer::SurfaceEx
             const terrainArchetypes::ArchetypeLandCornerElevationSample sample =
                 terrainArchetypes::evaluateArchetypeLandCornerElevationSample(
                     blendedContext.unitDirection, blendedContext, blendedWeights,
-                    columnGrid.sculptingLevelOfDetailWeight, filterWidthMeters, nullptr, activeBolideCraters);
+                    columnGrid.sculptingLevelOfDetailWeight, filterWidthMeters, nullptr, activeBolideCraters, nullptr,
+                    false);
             if (!sample.valid) {
                 continue;
             }

@@ -71,12 +71,16 @@ inline void applyBandBGeologicalSurfaceProjectionToCornerSample(
     solidBedElevationInOut += outerElevationDeltaMeters * weight;
 
     const double threeDimensionalGate = evaluateThreeDimensionalFilterGate(safeFilterWidthMeters);
-    const double stackOverhangAmplitudeMeters =
-        (sanitizeNonNegativeDouble(resolved.recipe.hardLedgeProtrusionMeters) +
-         sanitizeNonNegativeDouble(resolved.recipe.softLayerRecessDepthMeters)) *
-        threeDimensionalGate * weight;
-    detailAmplitudeInOut =
-        std::max(detailAmplitudeInOut, static_cast<float>(std::max(0.0, stackOverhangAmplitudeMeters)));
+    const bool hasActiveCliffOrOverride =
+        worldContext.hasGeologicalStackRecipeOverride || detailAmplitudeInOut > 0.05f || macroSlope > 0.35;
+    if (hasActiveCliffOrOverride) {
+        const double stackOverhangAmplitudeMeters =
+            (sanitizeNonNegativeDouble(resolved.recipe.hardLedgeProtrusionMeters) +
+             sanitizeNonNegativeDouble(resolved.recipe.softLayerRecessDepthMeters)) *
+            threeDimensionalGate * weight;
+        detailAmplitudeInOut =
+            std::max(detailAmplitudeInOut, static_cast<float>(std::max(0.0, stackOverhangAmplitudeMeters)));
+    }
 
     if (cachedPointOut != nullptr) {
         cachedPointOut->hasGeologicalFieldSample = true;

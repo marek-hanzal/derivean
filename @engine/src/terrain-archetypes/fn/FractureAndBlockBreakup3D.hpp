@@ -1,6 +1,7 @@
 #pragma once
 
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalGeologicalPlanetaryFrame.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
 #include "terrain-archetypes/schema/ArchetypeLodContext.hpp"
 #include "terrain-archetypes/schema/GeologicalStackRecipe.hpp"
@@ -27,9 +28,9 @@ struct FractureBreakupSample {
     bool operator==(const FractureBreakupSample&) const = default;
 };
 
-// Pass 4: Evaluates 2-3 oblique 3D conjugate joint/cleavage plane sets aligned to the column's tectonic strike/dip
-// frame (Ladeira & Price 1981; Peytavie et al. 2009; docs/credits.md) and carves QEF-friendly planar V-slot crevices
-// into brittle strata while leaving ductile beds intact.
+// Pass 4: Evaluates 2-3 oblique 3D conjugate joint/cleavage plane sets aligned to the column's tectonic fabric via
+// constant planet-fixed axes (Ladeira & Price 1981; Peytavie et al. 2009; docs/credits.md) and carves QEF-friendly
+// planar V-slot crevices into brittle strata while leaving ductile beds intact.
 [[nodiscard]] inline FractureBreakupSample fractureAndBlockBreakup3D(
     const core::Vector3Double& worldPositionMeters, double erodedSignedDistanceMeters,
     const StratigraphicWarpSample& warpSample, const StratigraphicHorizonSample& horizonSample,
@@ -77,8 +78,6 @@ struct FractureBreakupSample {
     const double sineDip = std::sin(jointDipRadians);
     const double cosineDip = std::cos(jointDipRadians);
 
-    // Fabric-aligned conjugate joint azimuths tighten toward lithosphereFabric strike as tectonic fabric strength
-    // increases, while applying the precomputed 3D domain warp prevents straight Cartesian grid-line joints.
     const double fabricAlignmentFactor =
         std::clamp(detail::sanitizeClampedUnitDouble(preparedColumn.fabricAnisotropyStrength) *
                        std::clamp(detail::sanitizeNonNegativeDouble(recipe.fabricJointAlignmentStrength), 0.0, 1.5),
@@ -87,26 +86,37 @@ struct FractureBreakupSample {
     const double cosineConjugateAzimuth = std::cos(conjugateAzimuthRadians);
     const double sineConjugateAzimuth = std::sin(conjugateAzimuthRadians);
 
-    const core::Vector3Double horizontalConjugatePositive =
-        core::addVectors(core::scaleVector(preparedColumn.fabricCrossAxisUnit, cosineConjugateAzimuth),
-                         core::scaleVector(preparedColumn.fabricAnisotropyAxisUnit, sineConjugateAzimuth));
-    const core::Vector3Double horizontalConjugateNegative =
-        core::subtractVectors(core::scaleVector(preparedColumn.fabricCrossAxisUnit, cosineConjugateAzimuth),
-                              core::scaleVector(preparedColumn.fabricAnisotropyAxisUnit, sineConjugateAzimuth));
-
-    const std::array<core::Vector3Double, 3U> jointSetNormals{
-        detail::sanitizeUnitDirectionVector(
-            core::addVectors(core::scaleVector(horizontalConjugatePositive, sineDip),
-                             core::scaleVector(preparedColumn.radialUpUnit, cosineDip))),
-        detail::sanitizeUnitDirectionVector(
-            core::subtractVectors(core::scaleVector(horizontalConjugateNegative, sineDip),
-                                  core::scaleVector(preparedColumn.radialUpUnit, cosineDip))),
-        detail::sanitizeUnitDirectionVector(
-            core::addVectors(core::scaleVector(preparedColumn.fabricAnisotropyAxisUnit, sineDip),
-                             core::scaleVector(preparedColumn.radialUpUnit, cosineDip))),
-    };
-    const core::Vector3Double warpedFractureWorldPosition =
+    const std::array<double, 3U> verticalDipSigns{1.0, -1.0, 1.0};
+    const core::Vector3Double warpedWorldPosition =
         core::addVectors(worldPositionMeters, core::scaleVector(warpSample.domainWarpWorldOffsetMeters, 0.55));
+    const double radialLengthMeters =
+        core::finitePosition(warpedWorldPosition) ? core::computeVectorLength(warpedWorldPosition) : 0.0;
+    const double relativeElevationMeters =
+        (radialLengthMeters - preparedColumn.planetRadiusMeters) - preparedColumn.baseMacroElevationMeters;
+    const core::Vector3Double warpedSpherePosition =
+        radialLengthMeters > 1.0
+            ? core::scaleVector(warpedWorldPosition, preparedColumn.planetRadiusMeters / radialLengthMeters)
+            : core::Vector3Double{0.0, 0.0, 0.0};
+
+    // Pre-project warped sphere coordinates onto the hoisted column-constant dip/strike basis (zero per-voxel 13-axis
+    // search; exact planar conjugate spacing across Band A, Band B, and unit tests).
+    const std::size_t hoistedAxisCount =
+        preparedColumn.constantDipAxisCount > 0U ? std::min<std::size_t>(preparedColumn.constantDipAxisCount, 3U) : 1U;
+    std::array<double, 3U> hoistedDipMeters{};
+    std::array<double, 3U> hoistedStrikeMeters{};
+    std::array<double, 3U> hoistedWeights{1.0, 0.0, 0.0};
+    for (std::size_t bindingIndex = 0U; bindingIndex < hoistedAxisCount; ++bindingIndex) {
+        const core::Vector3Double& dipAxis = preparedColumn.constantDipAxisCount > 0U
+                                                 ? preparedColumn.constantDipAxes[bindingIndex]
+                                                 : preparedColumn.dipAxisUnit;
+        const core::Vector3Double& strikeAxis = preparedColumn.constantDipAxisCount > 0U
+                                                    ? preparedColumn.constantStrikeAxes[bindingIndex]
+                                                    : preparedColumn.strikeAxisUnit;
+        hoistedDipMeters[bindingIndex] = core::computeDotProduct(warpedSpherePosition, dipAxis);
+        hoistedStrikeMeters[bindingIndex] = core::computeDotProduct(warpedSpherePosition, strikeAxis);
+        hoistedWeights[bindingIndex] =
+            preparedColumn.constantDipAxisCount > 0U ? preparedColumn.constantDipAxisWeights[bindingIndex] : 1.0;
+    }
 
     // Ladeira & Price (1981): harder competent beds space joints wider while brittle damage densifies fracture spacing.
     const double competenceSpacingScale =
@@ -149,33 +159,54 @@ struct FractureBreakupSample {
             preparedColumn.planetSeed ^ (0x4A4F494E5431ULL + static_cast<std::uint64_t>(jointSetIndex) * 0x9E3779B9ULL);
         const double jointPhaseOffset =
             2.0 * std::numbers::pi * detail::convertBitsToUnitDouble(detail::mixSplitMix64Bits(jointWarpSeed));
+        const double domainWarpUndulationMeters =
+            0.42 * core::computeDotProduct(warpSample.domainWarpWorldOffsetMeters, jointSetIndex == 2U
+                                                                                       ? preparedColumn.dipAxisUnit
+                                                                                       : preparedColumn.strikeAxisUnit);
         const double subtlePlaneUndulationMeters =
-            0.04 * spacingMeters *
-            std::sin((warpSample.strikeCoordinateMeters * 0.37 + warpSample.stratigraphicHeightMeters * 0.29) /
-                         std::max(spacingMeters, 1.0) +
-                     jointPhaseOffset);
-
-        const double planeCoordinateMeters =
-            core::computeDotProduct(warpedFractureWorldPosition, jointSetNormals[jointSetIndex]) +
-            subtlePlaneUndulationMeters;
-        const double planeCycles = planeCoordinateMeters / spacingMeters;
-        const double distanceToNearestPlaneMeters = std::abs(planeCycles - std::round(planeCycles)) * spacingMeters;
-
-        if (!suppressSignedDistanceCarving) {
-            const double slotSignedDistanceMeters =
-                (effectiveHalfApertureMeters - creviceWallSlope * depthInsideSolidMeters) -
-                distanceToNearestPlaneMeters;
-            currentSignedDistanceMeters = detail::evaluatePolynomialSmoothMaximum(
-                currentSignedDistanceMeters, slotSignedDistanceMeters, bevelMeters);
-        }
+            domainWarpUndulationMeters +
+            0.08 * spacingMeters *
+                std::sin((warpSample.strikeCoordinateMeters * 0.37 + warpSample.stratigraphicHeightMeters * 0.29) /
+                             std::max(spacingMeters, 1.0) +
+                         jointPhaseOffset);
 
         const double depthRelevance =
             1.0 - detail::evaluateHermiteSmoothStep(1.2 * maximumCreviceDepthMeters, 2.6 * maximumCreviceDepthMeters,
                                                     depthInsideSolidMeters);
         const double proximityBandMeters = std::max(2.4 * effectiveHalfApertureMeters, 0.35);
-        const double setProximity =
-            (1.0 - detail::evaluateHermiteSmoothStep(0.0, proximityBandMeters, distanceToNearestPlaneMeters)) *
-            depthRelevance * brittleGate * jointNyquistGate;
+
+        double accumulatedSlotDistance = 0.0;
+        double weightedProximity = 0.0;
+        for (std::size_t bindingIndex = 0U; bindingIndex < hoistedAxisCount; ++bindingIndex) {
+            const double axisWeight = hoistedWeights[bindingIndex];
+            if (!(axisWeight > 1.0e-6)) {
+                continue;
+            }
+            const double dipCoordinateMeters = hoistedDipMeters[bindingIndex];
+            const double strikeCoordinateMeters = hoistedStrikeMeters[bindingIndex];
+            const double horizontalMeters =
+                jointSetIndex == 0U
+                    ? (dipCoordinateMeters * cosineConjugateAzimuth + strikeCoordinateMeters * sineConjugateAzimuth)
+                    : (jointSetIndex == 1U ? (dipCoordinateMeters * cosineConjugateAzimuth -
+                                              strikeCoordinateMeters * sineConjugateAzimuth)
+                                           : strikeCoordinateMeters);
+            const double planeCoordinateMeters = horizontalMeters * sineDip +
+                                                 verticalDipSigns[jointSetIndex] * relativeElevationMeters * cosineDip +
+                                                 subtlePlaneUndulationMeters;
+            const double planeCycles = planeCoordinateMeters / spacingMeters;
+            const double distanceToNearestPlaneMeters = std::abs(planeCycles - std::round(planeCycles)) * spacingMeters;
+            accumulatedSlotDistance +=
+                axisWeight * ((effectiveHalfApertureMeters - creviceWallSlope * depthInsideSolidMeters) -
+                              distanceToNearestPlaneMeters);
+            weightedProximity += axisWeight * (1.0 - detail::evaluateHermiteSmoothStep(0.0, proximityBandMeters,
+                                                                                       distanceToNearestPlaneMeters));
+        }
+
+        if (!suppressSignedDistanceCarving) {
+            currentSignedDistanceMeters = detail::evaluatePolynomialSmoothMaximum(currentSignedDistanceMeters,
+                                                                                  accumulatedSlotDistance, bevelMeters);
+        }
+        const double setProximity = weightedProximity * depthRelevance * brittleGate * jointNyquistGate;
         maximumFractureProximity = std::max(maximumFractureProximity, setProximity);
     }
 

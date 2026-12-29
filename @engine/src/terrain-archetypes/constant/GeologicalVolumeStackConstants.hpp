@@ -122,7 +122,7 @@ inline constexpr double geologicalStackHardBedHardnessThreshold = 0.60;
 inline constexpr double geologicalStackDefaultTalusReposeDegrees = 35.0;
 inline constexpr double geologicalStackSoilThermalLowerKelvin = 255.0;
 inline constexpr double geologicalStackSoilThermalUpperKelvin = 360.0;
-inline constexpr double geologicalStackVegetationFullCarbonKilogramsPerSquareMeter = 4.0;
+inline constexpr double geologicalStackVegetationFullCarbonKilogramsPerSquareMeter = 1.15;
 inline constexpr double geologicalStackMinimumHorizonThicknessMeters = 0.10;
 inline constexpr double geologicalStackDefaultBasementThicknessMeters = 2'000.0;
 

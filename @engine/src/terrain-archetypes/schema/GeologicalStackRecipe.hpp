@@ -8,6 +8,7 @@ namespace derivean::engine::terrainArchetypes {
 struct GeologicalStackRecipe {
     // Pass 1: 3D stratigraphic deformation (tilt, asymmetric folds, discontinuous dipping fault planes).
     double beddingTiltDegrees = 0.0;
+    double macroDipLimbWavelengthMeters = 0.0;
     double foldAmplitudeMeters = 0.0;
     double foldWavelengthMeters = 120.0;
     double foldAsymmetryFactor = 0.0;
@@ -32,16 +33,22 @@ struct GeologicalStackRecipe {
     double fabricJointAlignmentStrength = 0.55;
 
     // Pass 2: Stratigraphic horizons and deterministic uneven physical sub-strata.
+    double stratigraphicReferenceTopOffsetMeters = 0.0;
     double hardnessContrastScale = 1.0;
     double subStrataScaleMeters = 4.5;
     double subStrataThicknessVariance = 0.45;
     double brittlenessContrastScale = 1.0;
 
-    // Pass 3: Differential 3D erosion carving (soft-bed undercuts and hard-ledge overhangs).
+    // Pass 3: Differential 3D erosion carving (soft-bed undercuts, hard-ledge overhangs, and stress-locked basal arch
+    // apertures carved strictly inside Band A beneath competent caprock lintels).
     double softLayerRecessDepthMeters = 2.4;
     double hardLedgeProtrusionMeters = 1.6;
     double overhangEnvelopeVerticalMeters = 14.0;
     double gullyIncisionScaleMeters = 18.0;
+    double basalArchApertureHeightMeters = 0.0;
+    double basalArchSpanWidthMeters = 0.0;
+    double basalArchCellSpacingMeters = 0.0;
+    double basalArchFloorClearanceMeters = 0.0;
 
     // Pass 4: Conjugate 3D brittle fracture planes and block separation.
     std::uint32_t conjugateJointSetCount = 2U;
@@ -55,6 +62,7 @@ struct GeologicalStackRecipe {
     // Pass 5: 3D surficial mantle deposition (repose-bounded talus, root-bound soil cap, leeward/ledge snow).
     double talusReposeAngleDegrees = 35.0;
     double talusDepositThicknessMeters = 2.2;
+    double talusBenchPeriodMeters = 0.0;
     double soilMantleCapThicknessMeters = 0.55;
     double soilMantleLipOverhangMeters = 0.18;
     double snowAccumulationThicknessMeters = 0.60;

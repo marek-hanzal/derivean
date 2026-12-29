@@ -45,11 +45,17 @@ struct GeologicalDomainWarpSample {
     const LatticeAxisDecomposition axisY = decomposeAxis(positionMeters.coordinateY);
     const LatticeAxisDecomposition axisZ = decomposeAxis(positionMeters.coordinateZ);
 
-    const auto cornerVector = [&](std::int64_t offsetX, std::int64_t offsetY,
-                                  std::int64_t offsetZ) noexcept -> core::Vector3Double {
+    const std::uint64_t mixedX0 = static_cast<std::uint64_t>(axisX.cellOrigin) * 0x9E3779B97F4A7C15ULL;
+    const std::uint64_t mixedX1 = static_cast<std::uint64_t>(axisX.cellOrigin + 1) * 0x9E3779B97F4A7C15ULL;
+    const std::uint64_t mixedY0 = (static_cast<std::uint64_t>(axisY.cellOrigin) * 0xBF58476D1CE4E5B9ULL) << 1U;
+    const std::uint64_t mixedY1 = (static_cast<std::uint64_t>(axisY.cellOrigin + 1) * 0xBF58476D1CE4E5B9ULL) << 1U;
+    const std::uint64_t mixedZ0 = (static_cast<std::uint64_t>(axisZ.cellOrigin) * 0x94D049BB133111EBULL) << 2U;
+    const std::uint64_t mixedZ1 = (static_cast<std::uint64_t>(axisZ.cellOrigin + 1) * 0x94D049BB133111EBULL) << 2U;
+
+    const auto cornerVector = [&](std::uint64_t keyX, std::uint64_t keyY,
+                                  std::uint64_t keyZ) noexcept -> core::Vector3Double {
         constexpr double inverseTwentyOneBitSignedScale = 2.0 / 2'097'151.0;
-        const std::uint64_t cornerHash = hashLatticeCoordinates(axisX.cellOrigin + offsetX, axisY.cellOrigin + offsetY,
-                                                                axisZ.cellOrigin + offsetZ, seedState);
+        const std::uint64_t cornerHash = mixSplitMix64Bits(seedState ^ keyX ^ keyY ^ keyZ);
         return core::Vector3Double{
             static_cast<double>(cornerHash & 0x1FFFFFULL) * inverseTwentyOneBitSignedScale - 1.0,
             static_cast<double>((cornerHash >> 21U) & 0x1FFFFFULL) * inverseTwentyOneBitSignedScale - 1.0,
@@ -60,16 +66,20 @@ struct GeologicalDomainWarpSample {
     const auto mixVector = [](const core::Vector3Double& first, const core::Vector3Double& second,
                               double weight) noexcept -> core::Vector3Double {
         return core::Vector3Double{
-            std::lerp(first.coordinateX, second.coordinateX, weight),
-            std::lerp(first.coordinateY, second.coordinateY, weight),
-            std::lerp(first.coordinateZ, second.coordinateZ, weight),
+            first.coordinateX + weight * (second.coordinateX - first.coordinateX),
+            first.coordinateY + weight * (second.coordinateY - first.coordinateY),
+            first.coordinateZ + weight * (second.coordinateZ - first.coordinateZ),
         };
     };
 
-    const core::Vector3Double blendX00 = mixVector(cornerVector(0, 0, 0), cornerVector(1, 0, 0), axisX.quinticWeight);
-    const core::Vector3Double blendX10 = mixVector(cornerVector(0, 1, 0), cornerVector(1, 1, 0), axisX.quinticWeight);
-    const core::Vector3Double blendX01 = mixVector(cornerVector(0, 0, 1), cornerVector(1, 0, 1), axisX.quinticWeight);
-    const core::Vector3Double blendX11 = mixVector(cornerVector(0, 1, 1), cornerVector(1, 1, 1), axisX.quinticWeight);
+    const core::Vector3Double blendX00 = mixVector(cornerVector(mixedX0, mixedY0, mixedZ0),
+                                                   cornerVector(mixedX1, mixedY0, mixedZ0), axisX.quinticWeight);
+    const core::Vector3Double blendX10 = mixVector(cornerVector(mixedX0, mixedY1, mixedZ0),
+                                                   cornerVector(mixedX1, mixedY1, mixedZ0), axisX.quinticWeight);
+    const core::Vector3Double blendX01 = mixVector(cornerVector(mixedX0, mixedY0, mixedZ1),
+                                                   cornerVector(mixedX1, mixedY0, mixedZ1), axisX.quinticWeight);
+    const core::Vector3Double blendX11 = mixVector(cornerVector(mixedX0, mixedY1, mixedZ1),
+                                                   cornerVector(mixedX1, mixedY1, mixedZ1), axisX.quinticWeight);
     const core::Vector3Double blendY0 = mixVector(blendX00, blendX10, axisY.quinticWeight);
     const core::Vector3Double blendY1 = mixVector(blendX01, blendX11, axisY.quinticWeight);
     return mixVector(blendY0, blendY1, axisZ.quinticWeight);

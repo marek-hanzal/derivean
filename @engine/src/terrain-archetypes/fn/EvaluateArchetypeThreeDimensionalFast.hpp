@@ -68,6 +68,7 @@ void prepareBolideTileCraterList(const core::Vector3Double& tileCenterUnit, doub
     const RegionalArchetypeWeights& regionalWeights, double clampedDetailBudget, double horizontalFilterWidthMeters,
     ArchetypeCachedPointSample* cachedPointOut = nullptr,
     const PreparedBolideTileCraterList* preparedBolideCraters = nullptr,
-    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState = nullptr) noexcept;
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState = nullptr,
+    bool applyBandBGeologicalProjection = true) noexcept;
 
 } // namespace derivean::engine::terrainArchetypes

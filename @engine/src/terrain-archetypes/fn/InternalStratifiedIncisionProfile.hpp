@@ -154,17 +154,29 @@ struct StratifiedFaceIncisionSample {
     double combinedWall = evaluatePolynomialSmoothMinimum(trunkWallCoordinate, tributaryOneWall, 0.11);
     combinedWall = evaluatePolynomialSmoothMinimum(combinedWall, tributaryTwoWall, 0.11);
 
-    // Secondary crisp re-entrant alcove gullies scalloping the upper/middle cliffs (Nyquist-gated cleanly).
-    const double nyquistAlcove = evaluateWavelengthNyquistWeight(380.0, horizontalFilterWidthMeters);
+    // Secondary crisp re-entrant dendritic side gorges scalloping the upper rim plateau into jagged promontories and
+    // amphitheaters instead of straight parallel walls (Nyquist-gated cleanly).
+    const double nyquistAlcove = evaluateWavelengthNyquistWeight(340.0, horizontalFilterWidthMeters);
     if (nyquistAlcove > 1.0e-4) {
-        const double alcoveCoordinateMeters =
-            0.78 * axisOneMeters - 0.625 * axisTwoMeters + 150.0 * warpMediumTwo + 70.0 * warpFineTwo;
-        const double alcoveDistanceMeters =
-            std::abs(computeWrappedPeriodicOffsetMeters(alcoveCoordinateMeters, secondaryAlcoveSpacingMeters));
-        const double alcoveHeadwardLift =
-            0.29 + 0.84 * evaluateHermiteSmoothStep(580.0, 2'100.0, rawTrunkDistanceMeters);
-        const double alcoveWall = std::hypot(alcoveDistanceMeters / 220.0, alcoveHeadwardLift);
-        const double notchedWall = evaluatePolynomialSmoothMinimum(combinedWall, alcoveWall, 0.08);
+        const double primarySideGorgeCoordinateMeters =
+            0.78 * axisOneMeters - 0.625 * axisTwoMeters + 165.0 * warpMediumTwo + 80.0 * warpFineTwo;
+        const double primarySideGorgeDistanceMeters = std::abs(
+            computeWrappedPeriodicOffsetMeters(primarySideGorgeCoordinateMeters, secondaryAlcoveSpacingMeters));
+        const double primarySideGorgeLift =
+            0.22 + 0.86 * evaluateHermiteSmoothStep(480.0, 2'350.0, rawTrunkDistanceMeters);
+        const double primarySideGorgeWall = std::hypot(primarySideGorgeDistanceMeters / 240.0, primarySideGorgeLift);
+
+        constexpr double tertiarySideGorgeSpacingMeters = 680.0;
+        const double crossSideGorgeCoordinateMeters =
+            -0.36 * axisOneMeters + 0.933 * axisTwoMeters + 125.0 * warpMediumOne + 65.0 * warpFineOne;
+        const double crossSideGorgeDistanceMeters = std::abs(
+            computeWrappedPeriodicOffsetMeters(crossSideGorgeCoordinateMeters, tertiarySideGorgeSpacingMeters));
+        const double crossSideGorgeLift =
+            0.34 + 0.78 * evaluateHermiteSmoothStep(520.0, 2'050.0, rawTrunkDistanceMeters);
+        const double crossSideGorgeWall = std::hypot(crossSideGorgeDistanceMeters / 175.0, crossSideGorgeLift);
+
+        double notchedWall = evaluatePolynomialSmoothMinimum(combinedWall, primarySideGorgeWall, 0.085);
+        notchedWall = evaluatePolynomialSmoothMinimum(notchedWall, crossSideGorgeWall, 0.075);
         combinedWall = std::lerp(combinedWall, notchedWall, nyquistAlcove);
     }
 

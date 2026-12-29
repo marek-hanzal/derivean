@@ -2,6 +2,7 @@
 
 #include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "terrain-archetypes/FlagshipVolumeStackArchetypeChecks.hpp"
 #include "terrain-archetypes/GeologicalVolumeStackSeamChecks.hpp"
 #include "terrain-archetypes/GeologicalVolumeStackSurfaceChecks.hpp"
 #include "terrain-archetypes/GeologicalVolumeStackTestHelpers.hpp"
@@ -214,7 +215,8 @@ namespace derivean::engine::test::detail {
            verifyVolumeStackTrueThreeDimensionalOverhang() && verifyVolumeStackFaultThrowAndFolding() &&
            verifyVolumeStackBrittleConjugateFractures() && verifyVolumeStackSurficialMantleAndNyquistLod() &&
            verifyMultiScaleDomainWarpAndAnisotropy(fourThreadQueue) &&
-           verifyVolumeStackBandABSeamParity(fourThreadQueue);
+           verifyVolumeStackBandABSeamParity(fourThreadQueue) &&
+           verifyFlagshipArchetypeVolumeStackMigration(fourThreadQueue);
 }
 
 } // namespace derivean::engine::test::detail

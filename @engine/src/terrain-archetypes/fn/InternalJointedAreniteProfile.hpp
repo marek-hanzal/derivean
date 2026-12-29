@@ -55,17 +55,20 @@ struct JointedAreniteFaceSample {
     const double offsetSecondarySigned = convertBitsToUnitDouble(offsetSecondaryHash) - 0.5;
     const double toneSeed = convertBitsToUnitDouble(toneHash);
 
-    // 58% broad flat-crowned cathedral monoliths, 22% proud blocky obelisk spires, 10% boulder terraces, 10% plazas.
+    // 90/10 Hero Landmark rule: 10% towering monolithic spires, 48% broad cathedral monoliths, 22% proud obelisk
+    // blocks, 10% boulder terraces, and 10% open chasm plazas.
     if (categoryRoll < 0.58) {
+        const bool isHeroSpire = categoryRoll < 0.10;
         return JointedBlockArchetypeProperties{
-            .peakHeightMeters = 56.0 + 24.0 * heightRoll,
-            .halfExtentPrimaryMeters = 18.6 + 2.2 * sizeRoll,
-            .halfExtentSecondaryMeters = 16.2 + 2.0 * sizeRoll,
-            .cornerRadiusMeters = 3.2 + 1.0 * (1.0 - sizeRoll),
+            .peakHeightMeters = (isHeroSpire ? 88.0 : 56.0) + (isHeroSpire ? 30.0 : 24.0) * heightRoll,
+            .halfExtentPrimaryMeters = (isHeroSpire ? 15.8 : 18.6) + 2.4 * sizeRoll,
+            .halfExtentSecondaryMeters = (isHeroSpire ? 13.8 : 16.2) + 2.2 * sizeRoll,
+            .cornerRadiusMeters = (isHeroSpire ? 2.8 : 3.2) + 1.0 * (1.0 - sizeRoll),
             .centerOffsetPrimaryMeters = offsetPrimarySigned * 2.2,
             .centerOffsetSecondaryMeters = offsetSecondarySigned * 1.8,
             .toneSeed = toneSeed,
             .isCathedralTower = true,
+            .isSpireNeedle = isHeroSpire,
         };
     }
     if (categoryRoll < 0.80) {

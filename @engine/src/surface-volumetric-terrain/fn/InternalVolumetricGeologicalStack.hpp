@@ -65,17 +65,9 @@ namespace detail {
 
 [[nodiscard]] inline terrainArchetypes::ArchetypeLodContext makeVolumetricGeologicalLodContext(
     double horizontalFilterWidthMeters) noexcept {
-    const double safeFilterWidthMeters = std::max(horizontalFilterWidthMeters, 0.25);
-    const std::uint32_t level = safeFilterWidthMeters <= 0.5
-                                    ? 0U
-                                    : (safeFilterWidthMeters <= 1.0 ? 1U : (safeFilterWidthMeters <= 2.0 ? 2U : 3U));
-    return terrainArchetypes::ArchetypeLodContext{
-        .lodLevel = level,
-        .tileEdgeMeters = safeFilterWidthMeters * 64.0,
-        .distanceToObserverMeters = 0.0,
-        .horizontalFilterWidthMeters = safeFilterWidthMeters,
-        .metersPerPixel = 0.05,
-    };
+    const double safeFilter = std::max(horizontalFilterWidthMeters, 0.25);
+    const std::uint32_t level = safeFilter <= 0.5 ? 0U : (safeFilter <= 1.0 ? 1U : (safeFilter <= 2.0 ? 2U : 3U));
+    return {level, safeFilter * 64.0, 0.0, safeFilter, 0.05};
 }
 
 struct GeologicalStackVerticalExtent {
@@ -84,35 +76,41 @@ struct GeologicalStackVerticalExtent {
 };
 
 [[nodiscard]] inline GeologicalStackVerticalExtent computeGeologicalVolumeStackVerticalExtentMeters(
-    const terrainArchetypes::GeologicalStackRecipe& recipe, double horizontalFilterWidthMeters,
-    double cosineSlope) noexcept {
+    const terrainArchetypes::GeologicalStackRecipe& recipe, double horizontalFilterWidthMeters, double cosineSlope,
+    double solidBedElevationMeters = 0.0, double baseMacroElevationMeters = 0.0) noexcept {
+    const auto& sanitize = terrainArchetypes::detail::sanitizeNonNegativeDouble;
     const double threeDimensionalGate =
         terrainArchetypes::detail::evaluateThreeDimensionalFilterGate(horizontalFilterWidthMeters);
-    const double softRecess = terrainArchetypes::detail::sanitizeNonNegativeDouble(recipe.softLayerRecessDepthMeters);
-    const double hardProtrusion =
-        terrainArchetypes::detail::sanitizeNonNegativeDouble(recipe.hardLedgeProtrusionMeters);
+    const double softRecess = sanitize(recipe.softLayerRecessDepthMeters);
+    const double hardProtrusion = sanitize(recipe.hardLedgeProtrusionMeters);
     const double mantleThickness =
-        terrainArchetypes::detail::sanitizeNonNegativeDouble(recipe.talusDepositThicknessMeters) +
-        terrainArchetypes::detail::sanitizeNonNegativeDouble(recipe.soilMantleCapThicknessMeters) +
-        terrainArchetypes::detail::sanitizeNonNegativeDouble(recipe.soilMantleLipOverhangMeters) +
-        terrainArchetypes::detail::sanitizeNonNegativeDouble(recipe.snowAccumulationThicknessMeters);
-    const double envelopeCeilingMeters =
-        std::max(terrainArchetypes::detail::sanitizeNonNegativeDouble(recipe.overhangEnvelopeVerticalMeters), 4.0);
+        sanitize(recipe.talusDepositThicknessMeters) + sanitize(recipe.soilMantleCapThicknessMeters) +
+        sanitize(recipe.soilMantleLipOverhangMeters) + sanitize(recipe.snowAccumulationThicknessMeters);
+    const double envelopeCeilingMeters = std::max(sanitize(recipe.overhangEnvelopeVerticalMeters), 4.0);
+    const double archHeightMeters = sanitize(recipe.basalArchApertureHeightMeters);
+    const double heightAboveArchSillMeters =
+        solidBedElevationMeters - (baseMacroElevationMeters + sanitize(recipe.basalArchFloorClearanceMeters));
+    const double archUndercutExtentMeters =
+        (archHeightMeters > 0.5 && heightAboveArchSillMeters > 10.0)
+            ? std::clamp(heightAboveArchSillMeters + 2.0, 0.0, 44.0) * threeDimensionalGate
+            : 0.0;
     const double inverseCosineSlope = 1.0 / std::max(cosineSlope, 0.25);
-    const double undercutSdfMeters = (1.68 * softRecess + 1.0) * threeDimensionalGate;
-    const double overhangSdfMeters = 1.25 * hardProtrusion * threeDimensionalGate + mantleThickness;
-    return GeologicalStackVerticalExtent{
-        .undercutMeters = 0.50 + std::min(undercutSdfMeters * inverseCosineSlope, envelopeCeilingMeters + 4.0),
-        .overhangMeters = 0.50 + std::min(overhangSdfMeters * inverseCosineSlope, envelopeCeilingMeters + 6.0),
-    };
+    const double undercutSignedDistanceMeters = (1.68 * softRecess + 1.0) * threeDimensionalGate;
+    const double overhangSignedDistanceMeters = 1.25 * hardProtrusion * threeDimensionalGate + mantleThickness;
+    const double undercutCore =
+        std::min(undercutSignedDistanceMeters * inverseCosineSlope, envelopeCeilingMeters + 4.0);
+    return {0.50 + std::max(undercutCore, archUndercutExtentMeters),
+            0.50 + std::min(overhangSignedDistanceMeters * inverseCosineSlope, envelopeCeilingMeters + 6.0)};
 }
 
 [[nodiscard]] inline core::Vector3Double computeVolumetricMacroWorldGradientUnit(
     const glm::dvec3& surfaceDirectionUnit, const glm::dvec3& chartEastUnit, const glm::dvec3& chartSouthUnit,
-    double macroGradientEast, double macroGradientSouth, double cosineSlope) noexcept {
-    const glm::dvec3 rawWorldGradient = (-macroGradientEast * cosineSlope) * chartEastUnit +
-                                        cosineSlope * surfaceDirectionUnit +
-                                        (-macroGradientSouth * cosineSlope) * chartSouthUnit;
+    double macroGradientEast, double macroGradientSouth, double /*cosineSlope*/) noexcept {
+    // Project chart slope strictly orthogonal to surfaceDirectionUnit so distant chart rebases never leak radial tilt.
+    const glm::dvec3 rawSlopeWorld = macroGradientEast * chartEastUnit + macroGradientSouth * chartSouthUnit;
+    const glm::dvec3 tangentSlopeWorld =
+        rawSlopeWorld - glm::dot(rawSlopeWorld, surfaceDirectionUnit) * surfaceDirectionUnit;
+    const glm::dvec3 rawWorldGradient = surfaceDirectionUnit - tangentSlopeWorld;
     const double length = glm::length(rawWorldGradient);
     if (std::isfinite(length) && length > 1.0e-9) {
         const glm::dvec3 unit = rawWorldGradient / length;
@@ -162,10 +160,15 @@ struct GeologicalStackVerticalExtent {
                                     : std::lerp(baseSignedDistance, stackSignedDistance, blendWeight);
     };
 
+    // Exact 4-tap tetrahedral central difference (O(h^2) accuracy with 33% fewer VolumeStack evaluations than 6-tap).
+    const double distanceZero = sampleTotalSignedDistance(normalStepMeters, -normalStepMeters, -normalStepMeters);
+    const double distanceOne = sampleTotalSignedDistance(-normalStepMeters, -normalStepMeters, normalStepMeters);
+    const double distanceTwo = sampleTotalSignedDistance(-normalStepMeters, normalStepMeters, -normalStepMeters);
+    const double distanceThree = sampleTotalSignedDistance(normalStepMeters, normalStepMeters, normalStepMeters);
     return glm::dvec3{
-        sampleTotalSignedDistance(normalStepMeters, 0.0, 0.0) - sampleTotalSignedDistance(-normalStepMeters, 0.0, 0.0),
-        sampleTotalSignedDistance(0.0, normalStepMeters, 0.0) - sampleTotalSignedDistance(0.0, -normalStepMeters, 0.0),
-        sampleTotalSignedDistance(0.0, 0.0, normalStepMeters) - sampleTotalSignedDistance(0.0, 0.0, -normalStepMeters),
+        distanceZero - distanceOne - distanceTwo + distanceThree,
+        -distanceZero - distanceOne + distanceTwo + distanceThree,
+        -distanceZero + distanceOne - distanceTwo + distanceThree,
     };
 }
 

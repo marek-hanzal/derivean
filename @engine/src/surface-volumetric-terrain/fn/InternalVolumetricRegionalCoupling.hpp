@@ -153,7 +153,8 @@ struct VolumetricColumnVerticalExtents {
         const double slopeMagnitude = std::max(horizontalSlope, column.macroSlopeMagnitude);
         const double cosineSlope = 1.0 / std::sqrt(1.0 + slopeMagnitude * slopeMagnitude);
         const GeologicalStackVerticalExtent stackExtent = computeGeologicalVolumeStackVerticalExtentMeters(
-            column.geologicalStackRecipe, column.voxelFilterWidthMeters, cosineSlope);
+            column.geologicalStackRecipe, column.voxelFilterWidthMeters, cosineSlope, column.solidBedElevationMeters,
+            column.archetypeWorldContext.elevationMeters);
         return VolumetricColumnVerticalExtents{
             .undercutMeters = stackExtent.undercutMeters,
             .overhangAndCryosphereMeters = stackExtent.overhangMeters,

@@ -9,6 +9,8 @@
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalColumnProvenanceHelpers.hpp"
 #include "terrain-archetypes/fn/InternalGeologicalConstituentMixture.hpp"
+#include "terrain-archetypes/fn/InternalGeologicalCyclicityHorizons.hpp"
+#include "terrain-archetypes/fn/InternalGeologicalPlanetaryFrame.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -17,14 +19,6 @@
 
 namespace derivean::engine::terrainArchetypes {
 namespace {
-
-void appendPreparedHorizon(PreparedGeologicalColumnStack& stackOut, const PreparedGeologicalHorizon& horizon) noexcept {
-    if (stackOut.horizonCount >= maximumPreparedGeologicalHorizons) {
-        return;
-    }
-    stackOut.horizons[stackOut.horizonCount] = horizon;
-    ++stackOut.horizonCount;
-}
 
 void populateHorizonsFromStratigraphyState(
     const simulation::columnStratigraphy::ColumnStratigraphyState& stratigraphyState, std::uint32_t columnIndex,
@@ -52,7 +46,7 @@ void populateHorizonsFromStratigraphyState(
             breakdown.carbonateRockMassPerArea,    breakdown.evaporiteMassPerArea,
             breakdown.surfaceIronMassPerArea,
         };
-        appendPreparedHorizon(
+        detail::appendPreparedHorizonBounded(
             stackOut,
             detail::evaluateHorizonFromConstituentMasses(
                 masses, currentDepthMeters, massSummary.bulkThicknessMeters, static_cast<double>(unit.porosityFraction),
@@ -60,59 +54,6 @@ void populateHorizonsFromStratigraphyState(
                 static_cast<std::uint8_t>(unitIndexFromMoho), unit.basalUnconformitySharpness));
         currentDepthMeters += massSummary.bulkThicknessMeters;
     }
-}
-
-void populateFallbackHorizonsFromContext(const WorldArchetypeContext& worldContext,
-                                         PreparedGeologicalColumnStack& stackOut) noexcept {
-    const double lithification = detail::sanitizeClampedUnitDouble(worldContext.sedimentLithificationFraction);
-    const double damage = detail::sanitizeClampedUnitDouble(worldContext.brittleDamage);
-    double currentDepthMeters = 0.0;
-    std::uint8_t syntheticIndex = 0U;
-
-    const auto appendSingleConstituentLayer = [&](std::size_t constituentIndex, double thicknessMeters,
-                                                  double porosityFraction, double cementationFraction) noexcept {
-        if (!(thicknessMeters >= geologicalStackMinimumHorizonThicknessMeters) ||
-            stackOut.horizonCount >= maximumPreparedGeologicalHorizons) {
-            return;
-        }
-        detail::GeologicalConstituentMassArray masses{};
-        masses[constituentIndex] =
-            thicknessMeters * geologicalConstituentPropertyTable[constituentIndex].grainDensityKilogramsPerCubicMeter;
-        appendPreparedHorizon(stackOut, detail::evaluateHorizonFromConstituentMasses(
-                                            masses, currentDepthMeters, thicknessMeters, porosityFraction,
-                                            cementationFraction, damage, syntheticIndex, 0.25f));
-        currentDepthMeters += thicknessMeters;
-        ++syntheticIndex;
-    };
-
-    appendSingleConstituentLayer(geologicalConstituentIndexEvaporite,
-                                 detail::sanitizeNonNegativeDouble(worldContext.evaporiteThicknessMeters), 0.05,
-                                 std::max(0.5, lithification));
-    appendSingleConstituentLayer(geologicalConstituentIndexCarbonate,
-                                 detail::sanitizeNonNegativeDouble(worldContext.carbonateThicknessMeters),
-                                 0.30 * (1.0 - 0.65 * lithification), lithification);
-    appendSingleConstituentLayer(geologicalConstituentIndexCoarseClastic,
-                                 detail::sanitizeNonNegativeDouble(worldContext.coarseSiliciclasticThicknessMeters),
-                                 0.32 * (1.0 - 0.65 * lithification), lithification);
-    appendSingleConstituentLayer(geologicalConstituentIndexFineClastic,
-                                 detail::sanitizeNonNegativeDouble(worldContext.fineSiliciclasticThicknessMeters),
-                                 0.40 * (1.0 - 0.65 * lithification), lithification);
-
-    const double maficShare = detail::sanitizeClampedUnitDouble(worldContext.basaltFraction);
-    const double felsicShare = detail::sanitizeClampedUnitDouble(worldContext.felsicFraction);
-    const double basementWeightSum = maficShare + felsicShare;
-    const double normalizedMafic = basementWeightSum > 1.0e-6 ? (maficShare / basementWeightSum) : 0.60;
-    const double normalizedFelsic = basementWeightSum > 1.0e-6 ? (felsicShare / basementWeightSum) : 0.40;
-    const double basementThicknessMeters =
-        std::max(geologicalStackDefaultBasementThicknessMeters,
-                 detail::sanitizeNonNegativeDouble(worldContext.crustalTotalThicknessMeters) +
-                     detail::sanitizeNonNegativeDouble(worldContext.volcanicEdificeThicknessMeters));
-    detail::GeologicalConstituentMassArray basementMasses{};
-    basementMasses[geologicalConstituentIndexCrystallineMafic] = normalizedMafic * basementThicknessMeters;
-    basementMasses[geologicalConstituentIndexCrystallineFelsic] = normalizedFelsic * basementThicknessMeters;
-    appendPreparedHorizon(stackOut, detail::evaluateHorizonFromConstituentMasses(basementMasses, currentDepthMeters,
-                                                                                 basementThicknessMeters, 0.02, 1.0,
-                                                                                 damage, syntheticIndex, 0.80f));
 }
 
 } // namespace
@@ -126,6 +67,22 @@ PreparedGeologicalColumnStack prepareGeologicalColumnStack(
         detail::orthonormalizeTangentUnitVector(prepared.radialUpUnit, worldContext.tectonicStrikeWorldUnit);
     prepared.dipAxisUnit =
         detail::sanitizeUnitDirectionVector(core::computeCrossProduct(prepared.radialUpUnit, prepared.strikeAxisUnit));
+    const detail::ConstantPlanetaryAxisSelection dipSelection =
+        detail::selectConstantPlanetaryAxes(prepared.dipAxisUnit);
+    prepared.constantDipAxisCount = static_cast<std::uint8_t>(std::min<std::size_t>(dipSelection.count, 3U));
+    double dipWeightSum = 0.0;
+    for (std::uint8_t slot = 0U; slot < prepared.constantDipAxisCount; ++slot) {
+        prepared.constantDipAxes[slot] = dipSelection.bindings[slot].axisUnit;
+        prepared.constantStrikeAxes[slot] =
+            detail::selectOrthogonalConstantAxis(dipSelection.bindings[slot].axisUnit, prepared.strikeAxisUnit);
+        prepared.constantDipAxisWeights[slot] = dipSelection.bindings[slot].weight;
+        dipWeightSum += dipSelection.bindings[slot].weight;
+    }
+    if (dipWeightSum > 1.0e-12) {
+        for (std::uint8_t slot = 0U; slot < prepared.constantDipAxisCount; ++slot) {
+            prepared.constantDipAxisWeights[slot] /= dipWeightSum;
+        }
+    }
     prepared.fabricAnisotropyAxisUnit = prepared.strikeAxisUnit;
     prepared.fabricCrossAxisUnit = prepared.dipAxisUnit;
 
@@ -182,6 +139,7 @@ PreparedGeologicalColumnStack prepareGeologicalColumnStack(
             : 0.0;
     prepared.snowThicknessMeters =
         std::clamp(std::max(snowFromMassMeters, terrestrialIceMeters), 0.0, maximumSnowCapThicknessMeters);
+    prepared.glacialErosionDepthMeters = detail::sanitizeNonNegativeDouble(worldContext.glacialErosionDepthMeters);
 
     prepared.vegetationCoverFactor = detail::evaluateHermiteSmoothStep(
         0.05, geologicalStackVegetationFullCarbonKilogramsPerSquareMeter,
@@ -194,8 +152,7 @@ PreparedGeologicalColumnStack prepareGeologicalColumnStack(
     const double slopeExposure = detail::evaluateHermiteSmoothStep(0.15, 0.85, prepared.localSlopeGradient);
     const double fluvialExposure = detail::evaluateHermiteSmoothStep(
         1.0, 120.0, detail::sanitizeNonNegativeDouble(worldContext.runoffDischargeCubicMetersPerSecond));
-    const double glacialExposure = detail::evaluateHermiteSmoothStep(
-        0.5, 40.0, detail::sanitizeNonNegativeDouble(worldContext.glacialErosionDepthMeters));
+    const double glacialExposure = detail::evaluateHermiteSmoothStep(0.5, 40.0, prepared.glacialErosionDepthMeters);
     prepared.erosionExposureIntensity = std::clamp(
         std::max({slopeExposure, fluvialExposure, glacialExposure, 0.60 * prepared.effectiveBrittleDamage}), 0.0, 1.0);
     prepared.planetSeed = worldContext.planetSeed;
@@ -205,7 +162,7 @@ PreparedGeologicalColumnStack prepareGeologicalColumnStack(
         populateHorizonsFromStratigraphyState(*stratigraphyState, worldContext.columnIndex, prepared);
     }
     if (prepared.horizonCount == 0U) {
-        populateFallbackHorizonsFromContext(worldContext, prepared);
+        detail::populateConservedCyclicFallbackHorizons(worldContext, prepared);
     }
     return prepared;
 }

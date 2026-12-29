@@ -1,6 +1,7 @@
 #pragma once
 
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalFlagshipHeroLandmarks.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicErosionGullies.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicRidgePrimitives.hpp"
@@ -123,6 +124,8 @@ struct OrogenicMacroEvaluationSample {
 
     // Dramatic alpine relief (-620 m deep incised valleys to +1,520 m towering Matterhorn horns -> 45-68 deg rock
     // walls).
+    const double heroSpireReliefMeters = evaluateOrogenicHeroThrustSpireMeters(
+        warpedSurfaceMeters, massifSkeleton, vigor, horizontalFilterWidthMeters, frames, seed);
     const double rawBedrockReliefMeters =
         regionalEnvelopeMeters +
         vigor * (-640.0 + 960.0 * nyquistPrimary * foldSpineFraction + 840.0 * nyquistRidgeOne * ridgeOne +
@@ -131,7 +134,7 @@ struct OrogenicMacroEvaluationSample {
                  94.0 * nyquistRidgeFour * hierarchyThree * (ridgeFour - 0.30) +
                  42.0 * nyquistRidgeFive * hierarchyThree * (ridgeFive - 0.34) +
                  15.0 * nyquistRidgeSix * hierarchyThree * (ridgeSix - 0.36)) +
-        cirqueExcavationMeters;
+        cirqueExcavationMeters + heroSpireReliefMeters;
 
     // 4. Narrow winding glacial valley trough rounding, fall-line dendritic gullies/buttresses & scree fans.
     const double narrowValleyTroughMeters = regionalEnvelopeMeters - 520.0 * vigor;

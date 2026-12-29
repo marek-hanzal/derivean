@@ -68,8 +68,10 @@ struct UnevenSubBedProperty {
         };
     }
 
-    const double stratigraphicDepthMeters =
-        preparedColumn.baseMacroElevationMeters - warpSample.stratigraphicHeightMeters;
+    const double stratigraphicReferenceDatumMeters =
+        preparedColumn.baseMacroElevationMeters +
+        detail::sanitizeFiniteDouble(recipe.stratigraphicReferenceTopOffsetMeters, 0.0);
+    const double stratigraphicDepthMeters = stratigraphicReferenceDatumMeters - warpSample.stratigraphicHeightMeters;
     const double clampedLookupDepthMeters = std::max(0.0, stratigraphicDepthMeters);
 
     std::size_t activeSlotIndex = horizonCount - 1U;
