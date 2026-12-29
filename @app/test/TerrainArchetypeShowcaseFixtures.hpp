@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TerrainArchetypeShowcaseCascadePreset.hpp"
+#include "TerrainArchetypeShowcaseCraterPreset.hpp"
 #include "TerrainArchetypeShowcaseForestPreset.hpp"
 #include "TerrainArchetypeShowcaseGlacialPreset.hpp"
 #include "TerrainArchetypeShowcasePillarPreset.hpp"
@@ -60,30 +61,22 @@ struct ShowcaseArchetypeFixture {
     columns->parameters.seed = 202604U;
     columns->parameters.referenceRadiusMeters = planetRadiusMeters;
     columns->parameters.surfaceGravityMetersPerSecondSquared = 9.81;
-    columns->elevationMeters.assign(cellCount, 0.0);
+    const auto assignAll = [cellCount](auto value, auto&... targets) {
+        (targets.assign(cellCount, value), ...);
+    };
+    assignAll(0.0, columns->elevationMeters, columns->surfaceLiquidFraction, columns->basaltMassKilograms,
+              columns->felsicMassKilograms, columns->coarseSiliciclasticMassKilograms,
+              columns->fineSiliciclasticMassKilograms, columns->crustCarbonateCarbonDioxideMassKilograms,
+              columns->biogenicCarbonateCarbonDioxideMassKilograms, columns->evaporiteThicknessMeters,
+              columns->maficVolcanicEdificeThicknessMeters, columns->felsicVolcanicEdificeThicknessMeters,
+              columns->glacialErosionDepthMeters, columns->soilRegolithMassKilograms,
+              columns->vegetationCarbonMassKilograms, columns->waterMassKilograms, columns->surfaceIceMassKilograms,
+              columns->surfaceIceFraction, columns->crustalPoreFluidMassKilograms, columns->strainRatePerSecond);
     columns->surfaceTemperatureKelvin.assign(cellCount, 290.0);
-    columns->surfaceLiquidFraction.assign(cellCount, 0.0);
     columns->lithosphereThicknessMeters.assign(cellCount, 75'000.0);
     columns->crustalTotalThicknessMeters.assign(cellCount, 35'000.0);
-    columns->basaltMassKilograms.assign(cellCount, 0.0);
-    columns->felsicMassKilograms.assign(cellCount, 0.0);
-    columns->coarseSiliciclasticMassKilograms.assign(cellCount, 0.0);
-    columns->fineSiliciclasticMassKilograms.assign(cellCount, 0.0);
-    columns->crustCarbonateCarbonDioxideMassKilograms.assign(cellCount, 0.0);
-    columns->biogenicCarbonateCarbonDioxideMassKilograms.assign(cellCount, 0.0);
-    columns->evaporiteThicknessMeters.assign(cellCount, 0.0);
     columns->sedimentLithificationFraction.assign(cellCount, 0.85);
-    columns->maficVolcanicEdificeThicknessMeters.assign(cellCount, 0.0);
-    columns->felsicVolcanicEdificeThicknessMeters.assign(cellCount, 0.0);
-    columns->glacialErosionDepthMeters.assign(cellCount, 0.0);
-    columns->soilRegolithMassKilograms.assign(cellCount, 0.0);
-    columns->vegetationCarbonMassKilograms.assign(cellCount, 0.0);
-    columns->waterMassKilograms.assign(cellCount, 0.0);
-    columns->surfaceIceMassKilograms.assign(cellCount, 0.0);
-    columns->surfaceIceFraction.assign(cellCount, 0.0);
-    columns->crustalPoreFluidMassKilograms.assign(cellCount, 0.0);
     columns->brittleDamage.assign(cellCount, 0.25);
-    columns->strainRatePerSecond.assign(cellCount, 0.0);
     columns->lithosphereFabric.assign(cellCount, 0.25);
     columns->surfaceHeatFluxWattsPerSquareMeter.assign(cellCount, 0.065);
 
@@ -171,7 +164,8 @@ struct ShowcaseArchetypeFixture {
     fields.surfaceWind.windNorthMetersPerSecond.assign(cellCount, 0.0f);
 
     if (archetypeName == "orogenic" || archetypeName == "canyon" || archetypeName == "glacier" ||
-        archetypeName == "pillars" || archetypeName == "cascades" || archetypeName == "forest") {
+        archetypeName == "pillars" || archetypeName == "cascades" || archetypeName == "forest" ||
+        archetypeName == "crater") {
         SurfaceRelief relief{.planetaryCells = planetary,
                              .sourceRunIdentity = 901U,
                              .sourceMatterRevision = 1U,
@@ -192,11 +186,14 @@ struct ShowcaseArchetypeFixture {
         } else if (archetypeName == "cascades") {
             populateCarbonateCascadeShowcasePreset(*columns, *planetary, explorer, planetRadiusMeters, relief,
                                                    archetypePoses);
+        } else if (archetypeName == "crater") {
+            populateBolideImpactShowcasePreset(*columns, *planetary, explorer, planetRadiusMeters, relief,
+                                               archetypePoses);
         } else {
             populateForestFloorShowcasePreset(*columns, *planetary, explorer, planetRadiusMeters, relief,
                                               archetypePoses);
         }
-        return ShowcaseArchetypeFixture{
+        return {
             .relief = std::move(relief), .poses = std::move(archetypePoses), .planetRadiusMeters = planetRadiusMeters};
     }
 
@@ -234,13 +231,12 @@ struct ShowcaseArchetypeFixture {
     }
 
     refreshPlanetarySurfaceReliefBounds(*planetary);
-    SurfaceRelief relief{.planetaryCells = std::move(planetary),
-                         .sourceRunIdentity = 901U,
-                         .sourceMatterRevision = 1U,
-                         .baseRevision = 1U,
-                         .revision = 1U};
     return ShowcaseArchetypeFixture{
-        .relief = std::move(relief),
+        .relief = SurfaceRelief{.planetaryCells = std::move(planetary),
+                                .sourceRunIdentity = 901U,
+                                .sourceMatterRevision = 1U,
+                                .baseRevision = 1U,
+                                .revision = 1U},
         .poses = {ShowcaseCameraPose{.suffix = "coast_overview",
                                      .altitudeMeters = 620.0,
                                      .yawRadians = 0.5 * std::numbers::pi,

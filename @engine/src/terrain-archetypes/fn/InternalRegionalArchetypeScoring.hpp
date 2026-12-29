@@ -182,10 +182,36 @@ namespace derivean::engine::terrainArchetypes::detail {
             0.0, 1.0);
     }
 
-    const double coveredWeight =
-        std::clamp(moltenAffinity + waterAffinity + orogenicAffinity + stratifiedIncisionAffinity + glacialAffinity +
-                       jointedAreniteAffinity + carbonateCascadeAffinity + humusCanopyFloorAffinity,
-                   0.0, 1.0);
+    // Dry heavily brittle-damaged impact-scarred crust with weak fluvial/glacial/vegetative resurfacing.
+    double bolideImpactAffinity = 0.0;
+    const double surfaceIceFraction = sanitizeClampedUnitDouble(worldContext.surfaceIceFraction);
+    const double glacialErosionDepthMeters = sanitizeNonNegativeDouble(worldContext.glacialErosionDepthMeters);
+    if (isArchetypeEnabledInDebugSettings(debugSettings, ArchetypeIdentifier::BolideImpactField) &&
+        waterDepthMeters < liquidWaterMinimumDepthMeters && brittleDamage >= 0.24 && vegetationCarbon < 0.20 &&
+        poreMoistureFraction < 0.16 && sedimentThicknessMeters < 24.0 && glacialErosionDepthMeters < 35.0 &&
+        surfaceIceFraction < 0.22 && elevationMeters >= -2'000.0 && elevationMeters <= 1'600.0) {
+        const double damageSignal = evaluateHermiteSmoothStep(0.24, 0.50, brittleDamage);
+        const double barrenSignal = 1.0 - evaluateHermiteSmoothStep(0.05, 0.20, vegetationCarbon);
+        const double drynessSignal = 1.0 - evaluateHermiteSmoothStep(0.04, 0.16, poreMoistureFraction);
+        const double lowSedimentSignal = 1.0 - evaluateHermiteSmoothStep(8.0, 24.0, sedimentThicknessMeters);
+        const double unglaciatedSignal = (1.0 - evaluateHermiteSmoothStep(8.0, 35.0, glacialErosionDepthMeters)) *
+                                         (1.0 - evaluateHermiteSmoothStep(0.08, 0.22, surfaceIceFraction));
+        const double highlandOrogenShield =
+            (1.0 - evaluateHermiteSmoothStep(950.0, 1'450.0, elevationMeters)) *
+            (1.0 - evaluateHermiteSmoothStep(35'000.0, 42'000.0, crustalTotalThicknessMeters));
+        bolideImpactAffinity = std::clamp(
+            damageSignal * barrenSignal * drynessSignal * lowSedimentSignal * unglaciatedSignal *
+                (1.0 - moltenAffinity) * (1.0 - waterAffinity) * (1.0 - glacialAffinity) *
+                (1.0 - stratifiedIncisionAffinity) * (1.0 - jointedAreniteAffinity) * (1.0 - carbonateCascadeAffinity) *
+                (1.0 - humusCanopyFloorAffinity) * (1.0 - 0.85 * orogenicAffinity * (1.0 - highlandOrogenShield)),
+            0.0, 1.0);
+        orogenicAffinity *= (1.0 - bolideImpactAffinity * highlandOrogenShield);
+    }
+
+    const double coveredWeight = std::clamp(
+        moltenAffinity + waterAffinity + orogenicAffinity + stratifiedIncisionAffinity + glacialAffinity +
+            jointedAreniteAffinity + carbonateCascadeAffinity + humusCanopyFloorAffinity + bolideImpactAffinity,
+        0.0, 1.0);
     double fallbackAffinity = 1.0 - coveredWeight;
     if (!isArchetypeEnabledInDebugSettings(debugSettings, ArchetypeIdentifier::Fallback) && coveredWeight > 1.0e-6) {
         fallbackAffinity = 0.0;
@@ -201,6 +227,7 @@ namespace derivean::engine::terrainArchetypes::detail {
     affinities[archetypeIdentifierIndex(ArchetypeIdentifier::JointedArenitePillarField)] = jointedAreniteAffinity;
     affinities[archetypeIdentifierIndex(ArchetypeIdentifier::CarbonateCascadeTerrace)] = carbonateCascadeAffinity;
     affinities[archetypeIdentifierIndex(ArchetypeIdentifier::HumusCanopyFloor)] = humusCanopyFloorAffinity;
+    affinities[archetypeIdentifierIndex(ArchetypeIdentifier::BolideImpactField)] = bolideImpactAffinity;
     return affinities;
 }
 

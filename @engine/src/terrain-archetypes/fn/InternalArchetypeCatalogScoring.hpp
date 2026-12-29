@@ -107,6 +107,16 @@ namespace derivean::engine::terrainArchetypes::detail {
                0.85 * (1.0 - evaluateHermiteSmoothStep(0.55, 1.75, budykoAridityIndex)) + 0.65 * runoffScore +
                0.55 * rollingSlopeScore + 0.35 * lowlandFoothillScore;
     }
+    case ArchetypeIdentifier::BolideImpactField: {
+        const double brittleDamage = sanitizeClampedUnitDouble(worldContext.brittleDamage);
+        const double poreMoisture = sanitizeClampedUnitDouble(worldContext.poreMoistureFraction);
+        const double vegetationCarbon = sanitizeNonNegativeDouble(worldContext.vegetationCarbonKilogramsPerSquareMeter);
+        const double elevationMeters = sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
+        const double highlandScore = evaluateHermiteSmoothStep(80.0, 460.0, elevationMeters) *
+                                     (1.0 - 0.35 * evaluateHermiteSmoothStep(1'050.0, 1'550.0, elevationMeters));
+        return 2.0 * primaryWeight + 1.75 * brittleDamage + 0.70 * (1.0 - poreMoisture) +
+               0.50 * (1.0 - evaluateHermiteSmoothStep(0.0, 0.20, vegetationCarbon)) + 0.60 * highlandScore;
+    }
     case ArchetypeIdentifier::Fallback:
         return 2.0 * primaryWeight +
                std::min(std::abs(sanitizeFiniteDouble(worldContext.elevationMeters, 0.0)) / 4'000.0, 1.0) +

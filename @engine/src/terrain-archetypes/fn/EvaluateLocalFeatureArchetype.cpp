@@ -19,7 +19,7 @@ namespace {
            identifier == ArchetypeIdentifier::GlacialCryosphereTrough ||
            identifier == ArchetypeIdentifier::JointedArenitePillarField ||
            identifier == ArchetypeIdentifier::CarbonateCascadeTerrace ||
-           identifier == ArchetypeIdentifier::HumusCanopyFloor;
+           identifier == ArchetypeIdentifier::HumusCanopyFloor || identifier == ArchetypeIdentifier::BolideImpactField;
 }
 
 [[nodiscard]] LocalFeatureArchetypeResult evaluateArchetypeChannelResult(
@@ -55,6 +55,9 @@ namespace {
     case ArchetypeIdentifier::HumusCanopyFloor:
         return detail::evaluateHumusCanopyFloorArchetype(queryPositionMeters, queryElevationMeters, worldContext,
                                                          threeDimensionalGate, horizontalFilterWidthMeters);
+    case ArchetypeIdentifier::BolideImpactField:
+        return detail::evaluateBolideImpactFieldArchetype(queryPositionMeters, queryElevationMeters, worldContext,
+                                                          threeDimensionalGate, horizontalFilterWidthMeters);
     }
     return LocalFeatureArchetypeResult{};
 }

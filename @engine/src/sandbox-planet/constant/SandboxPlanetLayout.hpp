@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sandbox-planet/constant/SandboxBolideIslandPreset.hpp"
 #include "sandbox-planet/constant/SandboxColumnPresets.hpp"
 #include "sandbox-planet/constant/SandboxNorthernIslandPresets.hpp"
 #include "sandbox-planet/constant/SandboxSouthernIslandPresets.hpp"
@@ -33,8 +34,8 @@ inline constexpr SandboxIslandDescriptor equatorialTransitionShowcaseIsland{
     .coastalShelfTemplate = biogenicCoralShelfColumnTemplate,
 };
 
-// Data-driven table of 8 standalone archetype showcase islands/shoal + 1 equatorial multi-zone Transition Island.
-inline constexpr std::size_t sandboxIslandDescriptorCount = 9U;
+// Data-driven table of 9 standalone archetype showcase islands/shoal + 1 equatorial multi-zone Transition Island.
+inline constexpr std::size_t sandboxIslandDescriptorCount = 10U;
 
 inline constexpr std::array<SandboxIslandDescriptor, sandboxIslandDescriptorCount> sandboxIslandDescriptors{{
     moltenSilicateShowcaseIsland,
@@ -46,6 +47,7 @@ inline constexpr std::array<SandboxIslandDescriptor, sandboxIslandDescriptorCoun
     humusCanopyFloorShowcaseIsland,
     coralShoalShowcasePatch,
     equatorialTransitionShowcaseIsland,
+    bolideImpactShowcaseIsland,
 }};
 
 } // namespace derivean::engine::sandboxPlanet

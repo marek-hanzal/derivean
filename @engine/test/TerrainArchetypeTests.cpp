@@ -9,6 +9,7 @@
 #include "terrain-archetypes/TerrainArchetypeErosionAndTransitionChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeForestFloorChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeGlacialChecks.hpp"
+#include "terrain-archetypes/TerrainArchetypeImpactFieldChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeLodContextChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeOrogenicChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypePillarFieldChecks.hpp"
@@ -210,7 +211,8 @@ namespace {
         !detail::verifyJointedArenitePillarFieldArchetype(stepZeroColumns, fourThreadQueue) ||
         !detail::verifyCarbonateCascadeTerraceArchetype(stepZeroColumns, fourThreadQueue) ||
         !detail::verifyHumusCanopyFloorArchetype(stepZeroColumns, fourThreadQueue) ||
-        !detail::verifyErodedReliefAndSharpGeologicalTransitions()) {
+        !detail::verifyErodedReliefAndSharpGeologicalTransitions() ||
+        !detail::verifyBolideImpactFieldArchetype(stepZeroColumns, fourThreadQueue)) {
         return false;
     }
 

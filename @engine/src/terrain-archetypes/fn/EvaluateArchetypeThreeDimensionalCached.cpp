@@ -3,6 +3,7 @@
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeNoiseGradient.hpp"
+#include "terrain-archetypes/fn/InternalBolideImpactDetail.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeDetail.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereDetail.hpp"
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorDetail.hpp"
@@ -143,6 +144,18 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDeltaCached(
         }
         return columnCache.primaryWeight * std::clamp(cutBankDelta + moundDelta, -1.25, 1.25) *
                columnCache.primaryNyquistWeight * surfaceWindow * columnCache.gateThree;
+    }
+    case ArchetypeIdentifier::BolideImpactField: {
+        const double surfaceWindow = 1.0 - detail::evaluateHermiteSmoothStep(
+                                               2.5, 8.5, std::abs(queryElevationMeters - macroSurfaceElevationMeters));
+        if (!(surfaceWindow > 1.0e-4)) {
+            return 0.0;
+        }
+        const double waveMeters =
+            detail::evaluateBolideImpactShockScarpWave(queryElevationMeters - columnCache.referenceElevationOneMeters,
+                                                       queryWorldPositionMeters, columnCache.planetSeed);
+        return columnCache.primaryWeight * std::clamp(-1.75 * waveMeters, -1.85, 1.85) *
+               columnCache.primaryNyquistWeight * surfaceWindow * columnCache.gateOne;
     }
     default:
         return 0.0;

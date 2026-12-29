@@ -2,6 +2,7 @@
 
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalBolideImpactField.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeField.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereField.hpp"
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorField.hpp"
@@ -169,6 +170,26 @@ ArchetypeThreeDimensionalColumnCache prepareArchetypeThreeDimensionalColumnCache
         cache.surfaceWindowOuterMeters = 8.5;
         cache.hasActiveThreeDimensionalDetail =
             cache.gateThree > 1.0e-4 && (cache.gateOne > 1.0e-4 || cache.gateTwo > 1.0e-4);
+        return cache;
+    }
+    case ArchetypeIdentifier::BolideImpactField: {
+        cache.primaryNyquistWeight = detail::evaluateWavelengthNyquistWeight(14.5, cache.horizontalFilterWidthMeters);
+        if (!(cache.primaryNyquistWeight > 1.0e-4)) {
+            return cache;
+        }
+        const auto& frames =
+            detail::buildGlobalIcosahedralAxisFrames(cache.planetSeed ^ detail::bolideImpactFrameSeedSalt);
+        const auto point = detail::evaluateBolideImpactPoint(cache.unitDirection, worldContext,
+                                                             cache.horizontalFilterWidthMeters, frames);
+        cache.gateOne = std::max({detail::evaluateHermiteSmoothStep(0.24, 0.72, point.rimScarpMask),
+                                  detail::evaluateHermiteSmoothStep(0.22, 0.68, point.centralUpliftMask),
+                                  0.65 * detail::evaluateHermiteSmoothStep(0.45, 0.85, point.radialRidgeCrestMask)}) *
+                        (1.0 - 0.85 * point.craterFloorMask);
+        cache.referenceElevationOneMeters = cache.baseElevationMeters + point.rimReferenceElevationOffsetMeters;
+        cache.maximumDeltaBoundMeters = 1.85 * cache.primaryWeight * cache.primaryNyquistWeight * cache.gateOne;
+        cache.surfaceWindowInnerMeters = 2.5;
+        cache.surfaceWindowOuterMeters = 8.5;
+        cache.hasActiveThreeDimensionalDetail = cache.gateOne > 1.0e-4;
         return cache;
     }
     default:

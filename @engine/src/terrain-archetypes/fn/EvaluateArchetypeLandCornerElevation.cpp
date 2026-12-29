@@ -2,6 +2,7 @@
 
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalBolideImpactField.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeField.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereField.hpp"
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorField.hpp"
@@ -131,6 +132,21 @@ namespace {
                                        detail::evaluateHermiteSmoothStep(0.12, 0.56, point.moundSlumpMask));
         detailAmplitudeOut =
             static_cast<float>(1.55 * detail::evaluateWavelengthNyquistWeight(12.5, safeFilterWidthMeters) * bankGate *
+                               threeDimensionalGate);
+        return point.reliefMeters;
+    }
+    case ArchetypeIdentifier::BolideImpactField: {
+        const auto& frames =
+            detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ detail::bolideImpactFrameSeedSalt);
+        const auto point =
+            detail::evaluateBolideImpactPoint(unitDirection, worldContext, safeFilterWidthMeters, frames);
+        const double scarpGate =
+            std::max({detail::evaluateHermiteSmoothStep(0.24, 0.72, point.rimScarpMask),
+                      detail::evaluateHermiteSmoothStep(0.22, 0.68, point.centralUpliftMask),
+                      0.65 * detail::evaluateHermiteSmoothStep(0.45, 0.85, point.radialRidgeCrestMask)}) *
+            (1.0 - 0.85 * point.craterFloorMask);
+        detailAmplitudeOut =
+            static_cast<float>(1.85 * detail::evaluateWavelengthNyquistWeight(14.5, safeFilterWidthMeters) * scarpGate *
                                threeDimensionalGate);
         return point.reliefMeters;
     }

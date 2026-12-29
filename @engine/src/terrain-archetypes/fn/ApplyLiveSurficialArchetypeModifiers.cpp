@@ -53,9 +53,12 @@ void applyLiveSurficialArchetypeModifiers(const WorldArchetypeContext& worldCont
         regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::CarbonateCascadeTerrace)];
     const float humusCanopyFloorWeight =
         regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::HumusCanopyFloor)];
+    const float bolideImpactFieldWeight =
+        regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::BolideImpactField)];
     const bool hasSelfManagedLandArchetypeOptics = orogenicWeight >= 0.5f || stratifiedIncisionWeight >= 0.5f ||
                                                    glacialCryosphereWeight >= 0.5f || jointedAreniteWeight >= 0.5f ||
-                                                   carbonateCascadeWeight >= 0.5f || humusCanopyFloorWeight >= 0.5f;
+                                                   carbonateCascadeWeight >= 0.5f || humusCanopyFloorWeight >= 0.5f ||
+                                                   bolideImpactFieldWeight >= 0.5f;
     const double precipitationWetness = detail::evaluateHermiteSmoothStep(
         0.0, livePrecipitationFullWetnessRateMetersPerSecond,
         detail::sanitizeNonNegativeDouble(worldContext.livePrecipitationRateMetersPerSecond));

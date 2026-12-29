@@ -19,9 +19,10 @@ enum class ArchetypeIdentifier : std::uint8_t {
     JointedArenitePillarField = 6U,
     CarbonateCascadeTerrace = 7U,
     HumusCanopyFloor = 8U,
+    BolideImpactField = 9U,
 };
 
-inline constexpr std::size_t archetypeIdentifierCount = 9U;
+inline constexpr std::size_t archetypeIdentifierCount = 10U;
 
 inline constexpr std::array<ArchetypeIdentifier, archetypeIdentifierCount> orderedArchetypeIdentifiers{{
     ArchetypeIdentifier::Fallback,
@@ -33,6 +34,7 @@ inline constexpr std::array<ArchetypeIdentifier, archetypeIdentifierCount> order
     ArchetypeIdentifier::JointedArenitePillarField,
     ArchetypeIdentifier::CarbonateCascadeTerrace,
     ArchetypeIdentifier::HumusCanopyFloor,
+    ArchetypeIdentifier::BolideImpactField,
 }};
 
 [[nodiscard]] constexpr std::size_t archetypeIdentifierIndex(ArchetypeIdentifier identifier) noexcept {
@@ -52,7 +54,8 @@ inline constexpr std::uint32_t allArchetypesEnabledBitmask =
     archetypeIdentifierBitmaskBit(ArchetypeIdentifier::GlacialCryosphereTrough) |
     archetypeIdentifierBitmaskBit(ArchetypeIdentifier::JointedArenitePillarField) |
     archetypeIdentifierBitmaskBit(ArchetypeIdentifier::CarbonateCascadeTerrace) |
-    archetypeIdentifierBitmaskBit(ArchetypeIdentifier::HumusCanopyFloor);
+    archetypeIdentifierBitmaskBit(ArchetypeIdentifier::HumusCanopyFloor) |
+    archetypeIdentifierBitmaskBit(ArchetypeIdentifier::BolideImpactField);
 
 [[nodiscard]] constexpr std::string_view archetypeIdentifierStableKey(ArchetypeIdentifier identifier) noexcept {
     switch (identifier) {
@@ -74,6 +77,8 @@ inline constexpr std::uint32_t allArchetypesEnabledBitmask =
         return "carbonate-cascade-terrace";
     case ArchetypeIdentifier::HumusCanopyFloor:
         return "humus-canopy-floor";
+    case ArchetypeIdentifier::BolideImpactField:
+        return "bolide-impact-field";
     }
     return "fallback";
 }
@@ -98,6 +103,8 @@ inline constexpr std::uint32_t allArchetypesEnabledBitmask =
         return "Cascade Terraces";
     case ArchetypeIdentifier::HumusCanopyFloor:
         return "Forest Floor";
+    case ArchetypeIdentifier::BolideImpactField:
+        return "Bolide Impact Field";
     }
     return "Fallback";
 }

@@ -137,6 +137,8 @@ struct VolumetricColumnVerticalExtents {
         return 9.0;
     case terrainArchetypes::ArchetypeIdentifier::HumusCanopyFloor:
         return 8.0;
+    case terrainArchetypes::ArchetypeIdentifier::BolideImpactField:
+        return 8.5;
     default:
         return 16.0;
     }

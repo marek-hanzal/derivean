@@ -1,6 +1,9 @@
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalBolideImpactDetail.hpp"
+#include "terrain-archetypes/fn/InternalBolideImpactField.hpp"
+#include "terrain-archetypes/fn/InternalBolideImpactMatter.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeDetail.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeField.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeMatter.hpp"
@@ -98,6 +101,10 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDelta(const core::Vector3D
         return primaryWeight * detail::evaluateHumusCanopyFloorThreeDimensionalSignedDistanceDelta(
                                    queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters,
                                    worldContext, horizontalFilterWidthMeters);
+    case ArchetypeIdentifier::BolideImpactField:
+        return primaryWeight * detail::evaluateBolideImpactThreeDimensionalSignedDistanceDelta(
+                                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters,
+                                   worldContext, horizontalFilterWidthMeters);
     }
     return 0.0;
 }
@@ -190,6 +197,15 @@ ArchetypeThreeDimensionalDetailSample evaluateArchetypeThreeDimensionalSurfaceMa
         const detail::HumusCanopyFloorMatterResult matter = detail::evaluateHumusCanopyFloorSurfaceMatter(
             queryWorldPositionMeters, queryElevationMeters, upwardNormalCosine, pointSample, worldContext);
         return populateThreeDimensionalDetailSample(matter, matter.wetnessFraction, 0.0f);
+    }
+    case ArchetypeIdentifier::BolideImpactField: {
+        const auto& frames =
+            detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ detail::bolideImpactFrameSeedSalt);
+        const detail::BolideImpactPointSample pointSample =
+            detail::evaluateBolideImpactPoint(unitDirection, worldContext, horizontalFilterWidthMeters, frames);
+        const detail::BolideImpactMatterResult matter = detail::evaluateBolideImpactSurfaceMatter(
+            queryWorldPositionMeters, queryElevationMeters, upwardNormalCosine, pointSample, worldContext);
+        return populateThreeDimensionalDetailSample(matter, 0.0f, matter.snowIceCoverFraction);
     }
     }
     return ArchetypeThreeDimensionalDetailSample{};

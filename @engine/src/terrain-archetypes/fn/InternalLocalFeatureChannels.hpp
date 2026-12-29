@@ -3,6 +3,7 @@
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalBolideImpactChannel.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeMatter.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereMatter.hpp"
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorChannel.hpp"
