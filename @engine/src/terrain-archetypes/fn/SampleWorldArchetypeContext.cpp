@@ -4,15 +4,16 @@
 #include "surface-relief/fn/ApplyRawHydrosphereSurfaceOverlay.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
-#include "surface-relief/fn/LocateSurfaceReliefTriangle.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 #include "surface-relief/schema/OceanAndSeaIceSurfaceDecomposition.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/BuildWorldArchetypeContext.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalDirectColumnAttributeInterpolation.hpp"
+#include "terrain-archetypes/fn/InternalDirectColumnTriangleCacheHelpers.hpp"
 #include "terrain-archetypes/fn/InternalDirectLiveReliefDeltas.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
+#include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
 #include <array>
@@ -21,13 +22,56 @@
 #include <glm/vec3.hpp>
 
 namespace derivean::engine::terrainArchetypes {
+namespace {
+
+struct DirectDelaunayLocationResult {
+    std::uint32_t nearestCellIndex = 0U;
+    std::array<std::uint32_t, 3U> vertexCellIndices{};
+    std::array<double, 3U> barycentricWeights{};
+};
+
+[[nodiscard]] DirectDelaunayLocationResult locateDirectDelaunayBarycentric(
+    const surfaceExplorer::PlanetarySurfaceRelief& planetary, const core::Vector3Double& unitDirection,
+    std::uint32_t& delaunayTriangleHintInOut,
+    const surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion) noexcept {
+    if (singleTriangleRegion != nullptr && singleTriangleRegion->valid) {
+        const double signedVolumeZero = core::computeDotProduct(unitDirection, singleTriangleRegion->edgeNormalZero);
+        const double signedVolumeOne = core::computeDotProduct(unitDirection, singleTriangleRegion->edgeNormalOne);
+        const double signedVolumeTwo = core::computeDotProduct(unitDirection, singleTriangleRegion->edgeNormalTwo);
+        if (signedVolumeZero >= -1.0e-13 && signedVolumeOne >= -1.0e-13 && signedVolumeTwo >= -1.0e-13) {
+            const double clampedWeightZero = std::max(0.0, signedVolumeOne);
+            const double clampedWeightOne = std::max(0.0, signedVolumeTwo);
+            const double clampedWeightTwo = std::max(0.0, signedVolumeZero);
+            const double weightSum = clampedWeightZero + clampedWeightOne + clampedWeightTwo;
+            const double inverseWeightSum = (weightSum > 1.0e-18) ? (1.0 / weightSum) : 1.0;
+            delaunayTriangleHintInOut = singleTriangleRegion->triangleIndex;
+            return DirectDelaunayLocationResult{
+                .nearestCellIndex = singleTriangleRegion->nearestCellIndex,
+                .vertexCellIndices = singleTriangleRegion->vertexCellIndices,
+                .barycentricWeights = {clampedWeightZero * inverseWeightSum, clampedWeightOne * inverseWeightSum,
+                                       clampedWeightTwo * inverseWeightSum},
+            };
+        }
+    }
+
+    const auto located = world::voronoiSphere::locateDelaunayBarycentricWithHint(*planetary.grid, unitDirection,
+                                                                                 delaunayTriangleHintInOut);
+    return DirectDelaunayLocationResult{
+        .nearestCellIndex = located.nearestCellIndex,
+        .vertexCellIndices = located.vertexCellIndices,
+        .barycentricWeights = located.barycentricWeights,
+    };
+}
+
+} // namespace
 
 WorldArchetypeContext sampleWorldArchetypeContextFromPlanetaryReliefDirect(
     const surfaceExplorer::PlanetarySurfaceRelief& planetary, const core::Vector3Double& surfaceDirectionUnit,
     double planetRadiusMeters, std::uint32_t& delaunayTriangleHintInOut,
     const surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters,
-    const surfaceExplorer::SurfaceRelief* liveRelief, const LiveArchetypeEvents& liveEvents) noexcept {
+    const surfaceExplorer::SurfaceRelief* liveRelief, const LiveArchetypeEvents& liveEvents,
+    DirectColumnTriangleCache* triangleCache) noexcept {
     WorldArchetypeContext context{};
     const core::Vector3Double unitDirection = detail::sanitizeUnitDirectionVector(surfaceDirectionUnit);
     const double resolvedRadiusMeters =
@@ -47,10 +91,8 @@ WorldArchetypeContext sampleWorldArchetypeContextFromPlanetaryReliefDirect(
         return applyLiveArchetypeEvents(context, liveEvents);
     }
 
-    const glm::dvec3 glmDirectionUnit{unitDirection.coordinateX, unitDirection.coordinateY, unitDirection.coordinateZ};
-    const surfaceExplorer::LocatedPlanetaryDelaunayTriangle located =
-        surfaceExplorer::locatePlanetaryDelaunayTriangleWithHint(planetary, glmDirectionUnit, delaunayTriangleHintInOut,
-                                                                 false, singleTriangleRegion);
+    const DirectDelaunayLocationResult located =
+        locateDirectDelaunayBarycentric(planetary, unitDirection, delaunayTriangleHintInOut, singleTriangleRegion);
 
     const std::array<std::uint32_t, 3U> vertexCellIndices =
         planetary.interpolateDelaunay
@@ -59,53 +101,68 @@ WorldArchetypeContext sampleWorldArchetypeContextFromPlanetaryReliefDirect(
                                             located.nearestCellIndex};
     const std::array<double, 3U> barycentricWeights =
         planetary.interpolateDelaunay ? located.barycentricWeights : std::array<double, 3U>{1.0, 0.0, 0.0};
-
     context.columnIndex = located.nearestCellIndex;
 
+    DirectColumnTriangleCache::CachedTriangleEntry transientEntry{};
+    const DirectColumnTriangleCache::CachedTriangleEntry& triangleEntry =
+        triangleCache != nullptr
+            ? detail::acquireDirectColumnTriangleEntry(*triangleCache, planetary, vertexCellIndices,
+                                                       resolvedRadiusMeters)
+            : (transientEntry =
+                   detail::buildDirectColumnTriangleEntry(planetary, vertexCellIndices, resolvedRadiusMeters));
+
+    const double firstWeight = barycentricWeights[0U];
+    const double secondWeight = barycentricWeights[1U];
+    const double thirdWeight = barycentricWeights[2U];
+
     double solidElevationMeters = planetary.interpolateDelaunay
-                                      ? (barycentricWeights[0U] * located.vertexElevations[0U] +
-                                         barycentricWeights[1U] * located.vertexElevations[1U] +
-                                         barycentricWeights[2U] * located.vertexElevations[2U])
-                                      : planetary.cellElevationsMeters[located.nearestCellIndex];
+                                      ? (firstWeight * triangleEntry.vertexElevationsMeters[0U] +
+                                         secondWeight * triangleEntry.vertexElevationsMeters[1U] +
+                                         thirdWeight * triangleEntry.vertexElevationsMeters[2U])
+                                      : triangleEntry.vertexElevationsMeters[0U];
     solidElevationMeters = detail::sanitizeFiniteDouble(solidElevationMeters, 0.0);
 
     const double rawTemperatureKelvin =
-        planetary.interpolateDelaunay
-            ? static_cast<double>(located.surfaceTemperatureKelvin)
-            : (located.nearestCellIndex < planetary.cellSurfaceTemperaturesKelvin.size()
-                   ? static_cast<double>(planetary.cellSurfaceTemperaturesKelvin[located.nearestCellIndex])
-                   : 0.0);
+        triangleEntry.hasTemperatures
+            ? (planetary.interpolateDelaunay
+                   ? static_cast<double>(static_cast<float>(firstWeight * triangleEntry.vertexTemperaturesKelvin[0U] +
+                                                            secondWeight * triangleEntry.vertexTemperaturesKelvin[1U] +
+                                                            thirdWeight * triangleEntry.vertexTemperaturesKelvin[2U]))
+                   : triangleEntry.vertexTemperaturesKelvin[0U])
+            : 0.0;
     context.surfaceTemperatureKelvin = (std::isfinite(rawTemperatureKelvin) && rawTemperatureKelvin > 0.0)
                                            ? rawTemperatureKelvin
                                            : defaultSurfaceTemperatureKelvin;
 
     const double rawLiquidFraction =
-        planetary.interpolateDelaunay
-            ? static_cast<double>(located.liquidMassFraction)
-            : (located.nearestCellIndex < planetary.cellLiquidMassFractions.size()
-                   ? static_cast<double>(planetary.cellLiquidMassFractions[located.nearestCellIndex])
-                   : 0.0);
+        triangleEntry.hasLiquidFractions
+            ? (planetary.interpolateDelaunay ? static_cast<double>(static_cast<float>(std::clamp(
+                                                   firstWeight * triangleEntry.vertexLiquidFractions[0U] +
+                                                       secondWeight * triangleEntry.vertexLiquidFractions[1U] +
+                                                       thirdWeight * triangleEntry.vertexLiquidFractions[2U],
+                                                   0.0, 1.0)))
+                                             : triangleEntry.vertexLiquidFractions[0U])
+            : 0.0;
     context.surfaceLiquidFraction = detail::sanitizeClampedUnitDouble(rawLiquidFraction);
 
-    if (planetary.hasPlasticDamage) {
+    if (triangleEntry.hasDamages) {
         const double interpolatedDamage =
-            planetary.interpolateDelaunay ? (barycentricWeights[0U] * located.vertexDamages[0U] +
-                                             barycentricWeights[1U] * located.vertexDamages[1U] +
-                                             barycentricWeights[2U] * located.vertexDamages[2U])
-                                          : static_cast<double>(planetary.cellPlasticDamages[located.nearestCellIndex]);
+            planetary.interpolateDelaunay
+                ? (firstWeight * triangleEntry.vertexDamages[0U] + secondWeight * triangleEntry.vertexDamages[1U] +
+                   thirdWeight * triangleEntry.vertexDamages[2U])
+                : triangleEntry.vertexDamages[0U];
         context.brittleDamage = detail::sanitizeClampedUnitDouble(interpolatedDamage);
     }
-    if (planetary.cellSlopeMagnitudes.size() == planetary.cellElevationsMeters.size()) {
+    if (triangleEntry.hasSlopes) {
         const double interpolatedSlope =
             planetary.interpolateDelaunay
-                ? (barycentricWeights[0U] * located.vertexSlopes[0U] +
-                   barycentricWeights[1U] * located.vertexSlopes[1U] +
-                   barycentricWeights[2U] * located.vertexSlopes[2U])
-                : static_cast<double>(planetary.cellSlopeMagnitudes[located.nearestCellIndex]);
+                ? (firstWeight * triangleEntry.vertexSlopes[0U] + secondWeight * triangleEntry.vertexSlopes[1U] +
+                   thirdWeight * triangleEntry.vertexSlopes[2U])
+                : triangleEntry.vertexSlopes[0U];
         context.localSlopeGradient = detail::sanitizeNonNegativeDouble(interpolatedSlope);
     }
 
-    detail::populateInterpolatedDirectColumnScalars(planetary, vertexCellIndices, barycentricWeights, context);
+    detail::populateDirectColumnScalarsFromCachedEntry(triangleEntry, barycentricWeights, context);
 
     // Authoritative @simulation macro/mesoscale impact crater elevation deltas (zero procedural optics).
     if (planetary.hasImpactCraters && planetary.grid && planetary.impactCatalog && planetary.impactSpatialIndex) {
@@ -116,7 +173,7 @@ WorldArchetypeContext sampleWorldArchetypeContextFromPlanetaryReliefDirect(
     }
 
     // Pure raw SCVT hydrosphere: equipotential wet basin, water depth, JONSWAP wave fields, Archimedes freeboard.
-    if (planetary.hasAuthoritativeSurfaceWater) {
+    if (triangleEntry.hasAnyWetCorner) {
         double surfaceElevationWithWaterMeters = solidElevationMeters;
         surfaceExplorer::OceanAndSeaIceSurfaceDecomposition oceanDecomposition{};
         surfaceExplorer::applyRawHydrosphereSurfaceOverlay(
@@ -152,6 +209,8 @@ WorldArchetypeContext sampleWorldArchetypeContextFromPlanetaryReliefDirect(
 
     // Clean DayTime live deltas: SWE water/magma patch, live bolide craters, and live seismic edits.
     if (liveRelief != nullptr) {
+        const glm::dvec3 glmDirectionUnit{unitDirection.coordinateX, unitDirection.coordinateY,
+                                          unitDirection.coordinateZ};
         if (liveRelief->localFlow && surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*liveRelief->localFlow)) {
             detail::applyDirectLocalSurfaceFlowDeltas(*liveRelief->localFlow, glmDirectionUnit, solidElevationMeters,
                                                       context);
@@ -169,11 +228,12 @@ WorldArchetypeContext sampleWorldArchetypeContextDirect(const surfaceExplorer::S
                                                         const core::Vector3Double& surfaceDirectionUnit,
                                                         double planetRadiusMeters,
                                                         std::uint32_t& delaunayTriangleHintInOut,
-                                                        const LiveArchetypeEvents& liveEvents) noexcept {
+                                                        const LiveArchetypeEvents& liveEvents,
+                                                        DirectColumnTriangleCache* triangleCache) noexcept {
     if (relief.planetaryCells && surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief.planetaryCells)) {
-        return sampleWorldArchetypeContextFromPlanetaryReliefDirect(*relief.planetaryCells, surfaceDirectionUnit,
-                                                                    planetRadiusMeters, delaunayTriangleHintInOut,
-                                                                    nullptr, nullptr, &relief, liveEvents);
+        return sampleWorldArchetypeContextFromPlanetaryReliefDirect(
+            *relief.planetaryCells, surfaceDirectionUnit, planetRadiusMeters, delaunayTriangleHintInOut, nullptr,
+            nullptr, &relief, liveEvents, triangleCache);
     }
 
     WorldArchetypeContext context = buildWorldArchetypeContextFromSurfaceVoxelColumn(

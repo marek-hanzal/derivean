@@ -2,6 +2,7 @@
 
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalBolideCraterCellHelpers.hpp"
 #include "terrain-archetypes/fn/InternalBolideImpactCatalog.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
@@ -66,110 +67,34 @@ inline void evaluateBolideCraterTier(std::size_t tierIndex, const core::Vector3D
     const std::uint64_t tierSeed = planetSeed ^ tier.seedSalt;
     const double maximumShellBandMeters = 0.54 * cellScaleMeters;
 
-    constexpr std::size_t maximumOverlaps = 4U;
-    std::array<OverlappingBolideCraterRecord, maximumOverlaps> overlaps{};
+    std::array<OverlappingBolideCraterRecord, maximumBolideOverlapsPerTier> overlaps{};
+    std::array<std::size_t, maximumBolideOverlapsPerTier> overlapSourceIndices{};
     std::size_t overlapCount = 0U;
 
     for (std::int64_t offsetZ = -1; offsetZ <= 1; ++offsetZ) {
         for (std::int64_t offsetY = -1; offsetY <= 1; ++offsetY) {
             for (std::int64_t offsetX = -1; offsetX <= 1; ++offsetX) {
-                const std::uint64_t hashZero =
-                    hashLatticeCoordinates(baseX + offsetX, baseY + offsetY, baseZ + offsetZ, tierSeed);
-                const std::uint64_t hashOne = mixSplitMix64Bits(hashZero ^ 0x517CC1B727220A95ULL);
-                const std::uint64_t hashTwo = mixSplitMix64Bits(hashOne ^ 0x2545F4914F6CDD1DULL);
-                const core::Vector3Double rawPointMeters{
-                    (static_cast<double>(baseX + offsetX) + 0.14 + 0.72 * convertBitsToUnitDouble(hashZero)) *
-                        cellScaleMeters,
-                    (static_cast<double>(baseY + offsetY) + 0.14 + 0.72 * convertBitsToUnitDouble(hashOne)) *
-                        cellScaleMeters,
-                    (static_cast<double>(baseZ + offsetZ) + 0.14 + 0.72 * convertBitsToUnitDouble(hashTwo)) *
-                        cellScaleMeters,
-                };
-                const double rawRadiusMeters = core::computeVectorLength(rawPointMeters);
-                if (std::abs(rawRadiusMeters - planetRadiusMeters) > maximumShellBandMeters) {
+                const SampledBolideCraterCell sampledCell =
+                    trySampleBolideCraterCell(baseX + offsetX, baseY + offsetY, baseZ + offsetZ, tierIndex, tier,
+                                              planetRadiusMeters, planetSeed, tierSeed, maximumShellBandMeters);
+                if (!sampledCell.valid) {
                     continue;
                 }
-
-                // Cell-invariant secondary clustering evaluated strictly at rawPointMeters (zero boundary pops).
-                double cellOccupancy = tier.occupancyProbability;
-                if (tierIndex >= 3U) {
-                    const double clusterSignal = evaluateHermiteSmoothStep(
-                        -0.12, 0.55,
-                        evaluateSmoothLatticeNoiseSigned(rawPointMeters, cellScaleMeters * 4.5,
-                                                         planetSeed ^ 0x434C55535431ULL));
-                    cellOccupancy = std::clamp(tier.occupancyProbability * (0.40 + 1.35 * clusterSignal), 0.10, 0.75);
-                }
-                const std::uint64_t hashProperty = mixSplitMix64Bits(hashTwo ^ 0x9E3779B97F4A7C15ULL);
-                if (convertBitsToUnitDouble(hashProperty) > cellOccupancy) {
-                    continue;
-                }
-
-                const std::uint64_t hashRadius = mixSplitMix64Bits(hashProperty ^ 0xBF58476D1CE4E5B9ULL);
-                const std::uint64_t hashAge = mixSplitMix64Bits(hashRadius ^ 0x94D049BB133111EBULL);
-                const std::uint64_t hashCone = mixSplitMix64Bits(hashAge ^ 0x369DEA0F31A53F85ULL);
-                const double nominalRimRadiusMeters =
-                    std::lerp(tier.minimumRimRadiusMeters, tier.maximumRimRadiusMeters,
-                              std::pow(convertBitsToUnitDouble(hashRadius), tier.radiusPowerExponent));
-                const core::Vector3Double centerUnit = core::scaleVector(rawPointMeters, 1.0 / rawRadiusMeters);
-
                 // Full 53-bit precision chord distance ||u - c|| * R (avoids 1 - cos(theta) cancellation).
-                const core::Vector3Double chordVector = core::subtractVectors(unitDirection, centerUnit);
+                const core::Vector3Double chordVector = core::subtractVectors(unitDirection, sampledCell.centerUnit);
                 const double radialDistanceMeters = planetRadiusMeters * core::computeVectorLength(chordVector);
-                if (radialDistanceMeters >= nominalRimRadiusMeters * tier.influenceMultiplier) {
+                if (radialDistanceMeters >= sampledCell.nominalRimRadiusMeters * tier.influenceMultiplier) {
                     continue;
                 }
-
-                const double cosineAngle = core::computeDotProduct(unitDirection, centerUnit);
-                const core::Vector3Double tangentDelta =
-                    core::subtractVectors(unitDirection, core::scaleVector(centerUnit, cosineAngle));
-                const double tangentLength = core::computeVectorLength(tangentDelta);
-                const core::Vector3Double radialTangentUnit =
-                    tangentLength > 1.0e-12 ? core::scaleVector(tangentDelta, 1.0 / tangentLength)
-                                            : sanitizeUnitDirectionVector(core::computeCrossProduct(
-                                                  centerUnit, std::abs(centerUnit.coordinateY) < 0.85
-                                                                  ? core::Vector3Double{0.0, 1.0, 0.0}
-                                                                  : core::Vector3Double{1.0, 0.0, 0.0}));
-
-                const OverlappingBolideCraterRecord candidate{
-                    .centerUnit = centerUnit,
-                    .radialTangentUnit = radialTangentUnit,
-                    .radialDistanceMeters = radialDistanceMeters,
-                    .nominalRimRadiusMeters = nominalRimRadiusMeters,
-                    .craterAgeFraction = convertBitsToUnitDouble(hashAge),
-                    .coneFlankStrength = tier.maximumConeFlankStrength *
-                                         evaluateHermiteSmoothStep(0.36, 0.90, convertBitsToUnitDouble(hashCone)),
-                    .craterSeed = hashProperty,
-                };
-                if (overlapCount < maximumOverlaps) {
-                    overlaps[overlapCount++] = candidate;
-                } else {
-                    std::size_t farthestSlot = 0U;
-                    double farthestRatio = overlaps[0U].radialDistanceMeters / overlaps[0U].nominalRimRadiusMeters;
-                    for (std::size_t slot = 1U; slot < maximumOverlaps; ++slot) {
-                        const double ratio =
-                            overlaps[slot].radialDistanceMeters / overlaps[slot].nominalRimRadiusMeters;
-                        if (ratio > farthestRatio) {
-                            farthestRatio = ratio;
-                            farthestSlot = slot;
-                        }
-                    }
-                    if (candidate.radialDistanceMeters / candidate.nominalRimRadiusMeters < farthestRatio) {
-                        overlaps[farthestSlot] = candidate;
-                    }
-                }
+                const OverlappingBolideCraterRecord candidate = buildOverlappingBolideCraterRecord(
+                    unitDirection, sampledCell.centerUnit, radialDistanceMeters, sampledCell.nominalRimRadiusMeters,
+                    sampledCell.craterAgeFraction, sampledCell.coneFlankStrength, sampledCell.craterSeed);
+                insertOverlappingBolideCrater(candidate, 0U, overlaps, overlapSourceIndices, overlapCount);
             }
         }
     }
 
-    for (std::size_t overlapIndex = 1U; overlapIndex < overlapCount; ++overlapIndex) {
-        const OverlappingBolideCraterRecord key = overlaps[overlapIndex];
-        std::size_t insertIndex = overlapIndex;
-        while (insertIndex > 0U && overlaps[insertIndex - 1U].craterAgeFraction < key.craterAgeFraction) {
-            overlaps[insertIndex] = overlaps[insertIndex - 1U];
-            --insertIndex;
-        }
-        overlaps[insertIndex] = key;
-    }
+    sortOverlappingBolideCratersByAgeDescending(overlaps, overlapSourceIndices, overlapCount);
     for (std::size_t overlapIndex = 0U; overlapIndex < overlapCount; ++overlapIndex) {
         const OverlappingBolideCraterRecord& record = overlaps[overlapIndex];
         double localCenterBaseMeters = stateInOut.reliefMeters;
@@ -226,7 +151,8 @@ inline void evaluateBolideCraterTier(std::size_t tierIndex, const core::Vector3D
     const BolideImpactPointSample center =
         evaluateBolideImpactPoint(unitDirection, worldContext, horizontalFilterWidthMeters, frames);
 
-    core::Vector3Double eastTangent{}, northTangent{};
+    core::Vector3Double eastTangent{};
+    core::Vector3Double northTangent{};
     core::computeLocalEastNorthTangents(unitDirection, eastTangent, northTangent);
     const double probeStepMeters = std::clamp(0.45 * horizontalFilterWidthMeters, 1.5, 24.0);
     const double angularStepRadians = probeStepMeters / planetRadiusMeters;

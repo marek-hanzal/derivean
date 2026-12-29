@@ -29,7 +29,8 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     double radiusMeters, glm::dvec2 chartPositionMeters, std::uint32_t& triangleHintInOut, double filterWidthMeters,
     double sculptingLevelOfDetailWeight, const surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters,
-    const surfaceExplorer::SurfaceRelief* liveRelief, bool includeDepositedVoxels) noexcept {
+    const surfaceExplorer::SurfaceRelief* liveRelief, bool includeDepositedVoxels,
+    terrainArchetypes::DirectColumnTriangleCache* triangleCache) noexcept {
     VolumetricTerrainColumnContext context{};
     context.chartPositionMeters = chartPositionMeters;
     context.planetSeed = planetary.planetSeed != 0U ? planetary.planetSeed : volumetricDefaultPlanetSeed;
@@ -54,7 +55,7 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     terrainArchetypes::WorldArchetypeContext archetypeContext =
         terrainArchetypes::sampleWorldArchetypeContextFromPlanetaryReliefDirect(
             planetary, directionUnitCore, radiusMeters, triangleHintInOut, singleTriangleRegion, regionalImpactCraters,
-            nullptr);
+            nullptr, {}, triangleCache);
     bool appliedDirectNonWaterFlowToArchetype = false;
     if (liveRelief != nullptr && liveRelief->localFlow &&
         surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*liveRelief->localFlow) && !archetypeContext.hasWater &&

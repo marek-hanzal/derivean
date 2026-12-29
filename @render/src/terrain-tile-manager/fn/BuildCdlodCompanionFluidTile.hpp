@@ -7,6 +7,7 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeFluidFast.hpp"
+#include "terrain-archetypes/schema/ArchetypeCachedPointSample.hpp"
 #include "terrain-archetypes/schema/RegionalArchetypeWeights.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "terrain-tile-manager/schema/TerrainTileBoundsKey.hpp"
@@ -31,7 +32,8 @@ inline void populateCdlodCompanionFluidNode(
     double southMeters, std::uint32_t fluidEastIndex, std::uint32_t fluidSouthIndex,
     std::array<archetypeFluid::detail::SampledFluidNode, archetypeFluid::archetypeFluidSurfaceVertexCountPerTile>&
         fluidNodesInOut,
-    bool& anyFluidNodeInOut, float& minimumFluidIceCoverInOut) noexcept {
+    bool& anyFluidNodeInOut, float& minimumFluidIceCoverInOut,
+    const engine::terrainArchetypes::ArchetypeCachedPointSample* cachedPoint = nullptr) noexcept {
     using namespace engine::terrainArchetypes;
     const std::size_t fluidSlot = archetypeFluid::detail::fluidGridSlotIndex(fluidEastIndex, fluidSouthIndex);
     archetypeFluid::detail::SampledFluidNode& fluidNode = fluidNodesInOut[fluidSlot];
@@ -50,9 +52,9 @@ inline void populateCdlodCompanionFluidNode(
             .isFallback = false,
         };
     } else if (!context.hasWater && regionalWeightsMayCarryTerrestrialChannelFluid(regionalWeights)) {
-        fluidSample = evaluateTerrestrialArchetypeFluidFast(context.worldPositionMeters, context, regionalWeights,
-                                                            archetypeFluid::archetypeFluidCanonicalFilterWidthMeters,
-                                                            tileEdgeMeters);
+        fluidSample = evaluateTerrestrialArchetypeFluidFromCachedPoint(
+            context.worldPositionMeters, context, regionalWeights,
+            archetypeFluid::archetypeFluidCanonicalFilterWidthMeters, tileEdgeMeters, cachedPoint);
     }
     float unusedMaximumMeltFraction = 0.0f;
     archetypeFluid::detail::populateSampledFluidNode(

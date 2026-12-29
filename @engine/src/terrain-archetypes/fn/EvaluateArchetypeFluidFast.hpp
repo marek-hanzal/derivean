@@ -7,12 +7,15 @@
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorFluid.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionField.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionFluid.hpp"
+#include "terrain-archetypes/schema/ArchetypeCachedPointSample.hpp"
 #include "terrain-archetypes/schema/ArchetypeFluidSample.hpp"
 #include "terrain-archetypes/schema/RegionalArchetypeWeights.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
+#include <cmath>
 #include <cstdint>
+#include <variant>
 
 namespace derivean::engine::terrainArchetypes {
 
@@ -60,8 +63,8 @@ namespace derivean::engine::terrainArchetypes {
     const float cascadeWeight =
         regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::CarbonateCascadeTerrace)];
     if (cascadeWeight > 0.0f && tileEdgeMeters <= 512) {
-        const auto basis = detail::buildGlobalSeededRotationBasis(worldContext.planetSeed ^ 0x4341534341444531ULL);
-        const auto frames = detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x4341534341444532ULL);
+        const auto& basis = detail::buildGlobalSeededRotationBasis(worldContext.planetSeed ^ 0x4341534341444531ULL);
+        const auto& frames = detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x4341534341444532ULL);
         const auto pointSample =
             detail::evaluateCarbonateCascadePoint(unitDirection, worldContext, safeFilterWidthMeters, basis, frames);
         considerCandidate(cascadeWeight, detail::buildCarbonateCascadeFluidSample(pointSample, worldContext));
@@ -70,8 +73,8 @@ namespace derivean::engine::terrainArchetypes {
     const float stratifiedWeight =
         regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::StratifiedFluvialIncision)];
     if (stratifiedWeight > 0.0f && tileEdgeMeters <= 1'024) {
-        const auto basis = detail::buildGlobalSeededRotationBasis(worldContext.planetSeed ^ 0x5354524154494631ULL);
-        const auto frames = detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x5354524154494632ULL);
+        const auto& basis = detail::buildGlobalSeededRotationBasis(worldContext.planetSeed ^ 0x5354524154494631ULL);
+        const auto& frames = detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x5354524154494632ULL);
         const auto pointSample =
             detail::evaluateStratifiedIncisionPoint(unitDirection, worldContext, safeFilterWidthMeters, basis, frames);
         considerCandidate(stratifiedWeight, detail::buildStratifiedIncisionFluidSample(pointSample, worldContext));
@@ -79,9 +82,9 @@ namespace derivean::engine::terrainArchetypes {
 
     const float humusWeight = regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::HumusCanopyFloor)];
     if (humusWeight > 0.0f && tileEdgeMeters <= 512) {
-        const auto basis =
+        const auto& basis =
             detail::buildGlobalSeededRotationBasis(worldContext.planetSeed ^ detail::humusCanopyFloorBasisSeedSalt);
-        const auto frames =
+        const auto& frames =
             detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ detail::humusCanopyFloorFrameSeedSalt);
         const auto pointSample =
             detail::evaluateHumusCanopyFloorPoint(unitDirection, worldContext, safeFilterWidthMeters, basis, frames);
@@ -89,6 +92,66 @@ namespace derivean::engine::terrainArchetypes {
     }
 
     return bestSample;
+}
+
+// Reuses a Pass-1 cached PointSample whenever canonical fluid evaluation is mathematically invariant to the Pass-1
+// filter width (or guaranteed dry outside the channel corridor), avoiding duplicate fluid point evaluation.
+[[nodiscard]] inline ArchetypeFluidSample evaluateTerrestrialArchetypeFluidFromCachedPoint(
+    const core::Vector3Double& queryPositionMeters, const WorldArchetypeContext& worldContext,
+    const RegionalArchetypeWeights& regionalWeights, double canonicalFilterWidthMeters, std::int32_t tileEdgeMeters,
+    const ArchetypeCachedPointSample* cachedPoint) noexcept {
+    if (!regionalWeightsMayCarryTerrestrialChannelFluid(regionalWeights)) {
+        return ArchetypeFluidSample{.isFallback = regionalWeights.isFallback};
+    }
+
+    const ArchetypeIdentifier primary = regionalWeights.primaryIdentifier;
+    const float primaryWeight = regionalWeights.weights[archetypeIdentifierIndex(primary)];
+    if (cachedPoint != nullptr && cachedPoint->valid && cachedPoint->cachedIdentifier == primary &&
+        primaryWeight > 0.995f) {
+        switch (primary) {
+        case ArchetypeIdentifier::CarbonateCascadeTerrace:
+            if (tileEdgeMeters > 512) {
+                return ArchetypeFluidSample{.isFallback = regionalWeights.isFallback};
+            }
+            if (cachedPoint->horizontalFilterWidthMeters <= 8.64) {
+                if (const auto* pointSample = std::get_if<detail::CarbonateCascadePointSample>(&cachedPoint->payload)) {
+                    return detail::buildCarbonateCascadeFluidSample(*pointSample, worldContext);
+                }
+            }
+            break;
+        case ArchetypeIdentifier::StratifiedFluvialIncision:
+            if (tileEdgeMeters > 1'024) {
+                return ArchetypeFluidSample{.isFallback = regionalWeights.isFallback};
+            }
+            if (const auto* pointSample = std::get_if<detail::StratifiedIncisionPointSample>(&cachedPoint->payload)) {
+                if (pointSample->trunkNormalizedCoordinate >= 0.085) {
+                    return ArchetypeFluidSample{.isFallback = regionalWeights.isFallback};
+                }
+                if (cachedPoint->horizontalFilterWidthMeters <= 3.96) {
+                    return detail::buildStratifiedIncisionFluidSample(*pointSample, worldContext);
+                }
+            }
+            break;
+        case ArchetypeIdentifier::HumusCanopyFloor:
+            if (tileEdgeMeters > 512) {
+                return ArchetypeFluidSample{.isFallback = regionalWeights.isFallback};
+            }
+            if (const auto* pointSample = std::get_if<detail::HumusCanopyFloorPointSample>(&cachedPoint->payload)) {
+                if (pointSample->lateralDistanceFromChannelMeters > 30.0) {
+                    return ArchetypeFluidSample{.isFallback = regionalWeights.isFallback};
+                }
+                if (std::abs(cachedPoint->horizontalFilterWidthMeters - canonicalFilterWidthMeters) <= 1.0e-6) {
+                    return detail::buildHumusCanopyFloorFluidSample(*pointSample, worldContext);
+                }
+            }
+            break;
+        default:
+            break;
+        }
+    }
+
+    return evaluateTerrestrialArchetypeFluidFast(queryPositionMeters, worldContext, regionalWeights,
+                                                 canonicalFilterWidthMeters, tileEdgeMeters);
 }
 
 } // namespace derivean::engine::terrainArchetypes

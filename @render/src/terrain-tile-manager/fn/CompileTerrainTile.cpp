@@ -4,32 +4,20 @@
 #include "archetype-fluid/fn/BuildArchetypeFluidTile.hpp"
 #include "archetype-fluid/schema/ArchetypeFluidTileKey.hpp"
 #include "archetype-instances/fn/CompileTileArchetypeInstances.hpp"
-#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
-#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-volumetric-terrain/fn/BuildVolumetricTerrainBrick.hpp"
-#include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlayFootprints.hpp"
 #include "surface-volumetric-terrain/fn/PackVolumetricTerrainGpuVertices.hpp"
 #include "surface-volumetric-terrain/fn/PlanVolumetricTerrainBricks.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 #include "surface-volumetric-terrain/fn/VolumetricTerrainBrickCulling.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricHorizontalFootprintPlan.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
-#include "terrain-archetypes/fn/EvaluateArchetypeFluidFast.hpp"
-#include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
-#include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
-#include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
 #include "terrain-tile-manager/constant/TerrainTileManagerConstants.hpp"
 #include "terrain-tile-manager/fn/CompileCdlodHeightfieldTile.hpp"
-#include "three-band-terrain/fn/InternalBandBReliefAnalysis.hpp"
-#include "vector/schema/Vector3Double.hpp"
+#include "terrain-tile-manager/fn/InternalNearFieldVolumetricProbe.hpp"
 
 #include <algorithm>
-#include <array>
-#include <cmath>
 #include <cstdint>
 #include <glm/common.hpp>
-#include <glm/geometric.hpp>
-#include <limits>
 #include <vector>
 
 namespace derivean::render::terrainTileManager {
@@ -45,69 +33,6 @@ void expandCurvedBounds(glm::vec3& minimumCurvedInOut, glm::vec3& maximumCurvedI
     }
     minimumCurvedInOut = glm::min(minimumCurvedInOut, candidateMinimum);
     maximumCurvedInOut = glm::max(maximumCurvedInOut, candidateMaximum);
-}
-
-[[nodiscard]] bool tileRequiresNearFieldDualContouring(const TerrainTileBoundsKey& boundsKey,
-                                                       const engine::terrainArchetypes::ArchetypeLodContext& lodContext,
-                                                       const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                                       const engine::surfaceExplorer::SurfaceRelief& relief,
-                                                       double planetRadiusMeters, bool& sawAnyWaterProbeOut) noexcept {
-    sawAnyWaterProbeOut = false;
-    if (lodContext.lodLevel > cdlodMaximumVolumetricHybridLodLevel ||
-        boundsKey.edgeMeters > cdlodMaximumVolumetricHybridEdgeMeters) {
-        return false;
-    }
-    const double minimumEast = static_cast<double>(boundsKey.westMeters);
-    const double minimumSouth = static_cast<double>(boundsKey.northMeters);
-    const double edgeDouble = static_cast<double>(boundsKey.edgeMeters);
-    const auto liveOverlap = engine::surfaceVolumetricTerrain::detail::detectVolumetricLiveOverlayFootprintOverlap(
-        &relief, explorer, planetRadiusMeters, {minimumEast, minimumSouth},
-        {minimumEast + edgeDouble, minimumSouth + edgeDouble}, false);
-    if (liveOverlap.touchesLiveBolideCraters || liveOverlap.touchesLiveSeismicEdits ||
-        liveOverlap.touchesStratifiedContinuum) {
-        sawAnyWaterProbeOut = true;
-        return true;
-    }
-
-    constexpr engine::terrainArchetypes::ArchetypeDebugSettings probeDebugSettings{
-        .enableMicroLayer = false,
-        .enableInstanceChannel = false,
-    };
-    const engine::terrainArchetypes::LiveArchetypeEvents liveEvents{};
-    std::uint32_t triangleHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
-    bool requiresThreeDimensional = false;
-    constexpr std::array<double, 5U> fractions{{-0.125, 0.1875, 0.5, 0.8125, 1.125}};
-    for (const double southFraction : fractions) {
-        const double southMeters = minimumSouth + southFraction * edgeDouble;
-        for (const double eastFraction : fractions) {
-            const double eastMeters = minimumEast + eastFraction * edgeDouble;
-            const glm::dvec3 direction = glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(
-                explorer, {eastMeters / planetRadiusMeters, 1.0, southMeters / planetRadiusMeters}));
-            const auto worldContext = engine::terrainArchetypes::sampleWorldArchetypeContextDirect(
-                relief, core::Vector3Double{direction.x, direction.y, direction.z}, planetRadiusMeters, triangleHint,
-                liveEvents);
-            sawAnyWaterProbeOut = sawAnyWaterProbeOut || worldContext.hasWater;
-            if (requiresThreeDimensional && sawAnyWaterProbeOut) {
-                continue;
-            }
-            const auto regionalWeights =
-                engine::terrainArchetypes::evaluateRegionalArchetype(worldContext, probeDebugSettings);
-            if (engine::terrainArchetypes::regionalWeightsMayCarryTerrestrialChannelFluid(regionalWeights)) {
-                sawAnyWaterProbeOut = true;
-            }
-            if (requiresThreeDimensional) {
-                continue;
-            }
-            const auto localFeature = engine::terrainArchetypes::evaluateLocalFeatureArchetype(
-                worldContext.worldPositionMeters, worldContext, regionalWeights, lodContext, probeDebugSettings);
-            sawAnyWaterProbeOut = sawAnyWaterProbeOut || localFeature.fluid.hasFluid;
-            if (localFeature.volume.threeDimensionalDetailAmplitudeMeters >
-                cdlodVolumetricOverhangAmplitudeThresholdMeters) {
-                requiresThreeDimensional = true;
-            }
-        }
-    }
-    return requiresThreeDimensional;
 }
 
 void compileNearFieldDualContouringTile(const TerrainTileBoundsKey& boundsKey,
@@ -244,8 +169,8 @@ CompiledTerrainTile compileTerrainTile(const TerrainTileBoundsKey& boundsKey,
     }
 
     bool sawAnyWaterProbe = false;
-    if (tileRequiresNearFieldDualContouring(boundsKey, lodContext, explorer, relief, planetRadiusMeters,
-                                            sawAnyWaterProbe)) {
+    if (detail::tileRequiresNearFieldDualContouring(boundsKey, lodContext, explorer, relief, planetRadiusMeters,
+                                                    sawAnyWaterProbe)) {
         compileNearFieldDualContouringTile(boundsKey, contentRevision, explorer, relief, planetRadiusMeters,
                                            sawAnyWaterProbe, compiled);
     } else {

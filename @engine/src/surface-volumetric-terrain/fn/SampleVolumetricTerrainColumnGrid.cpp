@@ -69,6 +69,8 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
     };
     const surfaceExplorer::SurfaceRelief* const anchorReliefPointer =
         hasAmbientOnlyCooling ? &anchorAmbientRelief : nullptr;
+    thread_local terrainArchetypes::DirectColumnTriangleCache triangleCache{};
+    ++triangleCache.generation;
     for (std::uint32_t anchorZ = 0U; anchorZ < columnGrid.anchorCountPerSide; ++anchorZ) {
         const double chartSouthMeters =
             columnGrid.anchorOriginChartMeters.y + static_cast<double>(anchorZ) * columnGrid.anchorSpacingMeters;
@@ -76,10 +78,10 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
             const double chartEastMeters =
                 columnGrid.anchorOriginChartMeters.x + static_cast<double>(anchorX) * columnGrid.anchorSpacingMeters;
             const std::size_t slot = static_cast<std::size_t>(anchorZ) * columnGrid.anchorCountPerSide + anchorX;
-            columnGrid.anchorColumns[slot] =
-                sampleVolumetricTerrainColumn(explorer, planetary, radiusMeters, {chartEastMeters, chartSouthMeters},
-                                              triangleHint, columnGrid.voxelSpacingMeters, sculptingLevelOfDetailWeight,
-                                              singleTrianglePointer, regionalCratersPointer, anchorReliefPointer);
+            columnGrid.anchorColumns[slot] = sampleVolumetricTerrainColumn(
+                explorer, planetary, radiusMeters, {chartEastMeters, chartSouthMeters}, triangleHint,
+                columnGrid.voxelSpacingMeters, sculptingLevelOfDetailWeight, singleTrianglePointer,
+                regionalCratersPointer, anchorReliefPointer, true, &triangleCache);
             detail::applyUniformAmbientCoolingToAnchorColumn(liveRelief, columnGrid.anchorColumns[slot]);
         }
     }

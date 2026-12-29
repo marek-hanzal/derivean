@@ -35,7 +35,8 @@ inline bool sampleVolumetricBrickHermiteGridInto(
     std::array<PreparedVolumetricColumn, volumetricHorizontalCornerTotal>& preparedColumnsOut,
     std::array<float, volumetricTotalSampledCorners>& cornerDistancesFloatOut,
     std::array<terrainArchetypes::ArchetypeThreeDimensionalColumnCache, volumetricHorizontalCornerTotal>&
-        columnArchetypeCachesOut) {
+        columnArchetypeCachesOut,
+    const terrainArchetypes::PreparedBolideTileCraterList* preparedBolideCraters = nullptr) {
     using namespace dualContouring;
 
     const double spacingMeters = columnGrid.voxelSpacingMeters;
@@ -135,7 +136,7 @@ inline bool sampleVolumetricBrickHermiteGridInto(
                 archetypeCache = terrainArchetypes::prepareArchetypeThreeDimensionalColumnCache(
                     {prepared.surfaceDirectionUnit.x, prepared.surfaceDirectionUnit.y, prepared.surfaceDirectionUnit.z},
                     prepared.solidBedElevationMeters, prepared.archetypeWorldContext, prepared.archetypeRegionalWeights,
-                    prepared.archetypeHorizontalFilterWidthMeters, false);
+                    prepared.archetypeHorizontalFilterWidthMeters, false, preparedBolideCraters);
             }
             const bool activeLandThreeDimensionalDetail =
                 hasLandThreeDimensionalDetail && archetypeCache.hasActiveThreeDimensionalDetail;

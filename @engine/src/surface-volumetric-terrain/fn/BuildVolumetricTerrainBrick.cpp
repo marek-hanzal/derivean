@@ -8,6 +8,7 @@
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/schema/ArchetypeThreeDimensionalColumnCache.hpp"
+#include "terrain-archetypes/schema/PreparedBolideTileCraterList.hpp"
 
 #include <algorithm>
 #include <array>
@@ -47,9 +48,35 @@ VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const VolumetricTerra
     thread_local std::array<float, totalCorners> scratchCornerDistancesFloat{};
     thread_local std::array<terrainArchetypes::ArchetypeThreeDimensionalColumnCache, horizontalCornerTotal>
         scratchArchetypeColumnCaches{};
+    thread_local terrainArchetypes::PreparedBolideTileCraterList scratchBrickBolideCraters{};
+    scratchBrickBolideCraters.valid = false;
+    const std::size_t centerCornerSlot = static_cast<std::size_t>(cornerCount / 2U) * cornerCount + (cornerCount / 2U);
+    if (centerCornerSlot < columnGrid.cornerColumns.size()) {
+        const auto& centerColumn = columnGrid.cornerColumns[centerCornerSlot];
+        bool anyBolideCorner =
+            centerColumn.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::BolideImpactField &&
+            !centerColumn.isArchetypeFallbackGrey;
+        for (std::size_t slot = 0U; !anyBolideCorner && slot < columnGrid.cornerColumns.size(); ++slot) {
+            anyBolideCorner = columnGrid.cornerColumns[slot].primaryArchetype ==
+                                  terrainArchetypes::ArchetypeIdentifier::BolideImpactField &&
+                              !columnGrid.cornerColumns[slot].isArchetypeFallbackGrey;
+        }
+        if (anyBolideCorner) {
+            const double halfDiagonalMeters =
+                0.75 * static_cast<double>(columnGrid.brickEdgeMeters) + 4.0 * columnGrid.voxelSpacingMeters + 2.0;
+            terrainArchetypes::prepareBolideTileCraterList(
+                {centerColumn.surfaceDirectionUnit.x, centerColumn.surfaceDirectionUnit.y,
+                 centerColumn.surfaceDirectionUnit.z},
+                halfDiagonalMeters, centerColumn.archetypeWorldContext.planetRadiusMeters,
+                columnGrid.voxelSpacingMeters, centerColumn.archetypeWorldContext.planetSeed,
+                scratchBrickBolideCraters);
+        }
+    }
+    const auto* activeBolideCraters = scratchBrickBolideCraters.valid ? &scratchBrickBolideCraters : nullptr;
 
     if (!detail::sampleVolumetricBrickHermiteGridInto(columnGrid, key, scratchHermiteGrid, scratchPreparedColumns,
-                                                      scratchCornerDistancesFloat, scratchArchetypeColumnCaches)) {
+                                                      scratchCornerDistancesFloat, scratchArchetypeColumnCaches,
+                                                      activeBolideCraters)) {
         return brickMesh;
     }
 
@@ -150,10 +177,16 @@ VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const VolumetricTerra
                  nearestCornerColumn.surfaceDirectionUnit.z},
                 nearestCornerColumn.solidBedElevationMeters, nearestCornerColumn.archetypeWorldContext,
                 nearestCornerColumn.archetypeRegionalWeights, nearestCornerColumn.voxelFilterWidthMeters, true);
+        } else if (activeBolideCraters != nullptr &&
+                   nearestCornerColumn.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::BolideImpactField &&
+                   !nearestCornerColumn.isArchetypeFallbackGrey) {
+            nearestArchetypeCache.preparedBolideCraters = activeBolideCraters;
         }
-        const VolumetricTerrainMatterSample matter = evaluateVolumetricTerrainMatterPrepared(
-            nearestCornerColumn, prepared, positionMeters, unitNormal,
-            nearestArchetypeCache.hasCachedMatterParameters ? &nearestArchetypeCache : nullptr, false);
+        const bool passArchetypeCache =
+            nearestArchetypeCache.hasCachedMatterParameters || nearestArchetypeCache.preparedBolideCraters != nullptr;
+        const VolumetricTerrainMatterSample matter =
+            evaluateVolumetricTerrainMatterPrepared(nearestCornerColumn, prepared, positionMeters, unitNormal,
+                                                    passArchetypeCache ? &nearestArchetypeCache : nullptr, false);
         const float bakedOcclusion = detail::evaluateBakedVolumetricAmbientOcclusionFast(
             scratchCornerDistancesFloat.data(), scratchHermiteGrid.specification, rawVertex.positionMeters,
             rawVertex.unitNormal);

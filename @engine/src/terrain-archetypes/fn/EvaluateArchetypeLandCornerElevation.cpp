@@ -3,6 +3,7 @@
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalBolideImpactField.hpp"
+#include "terrain-archetypes/fn/InternalBolideTileCraterCache.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeField.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereField.hpp"
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorField.hpp"
@@ -18,11 +19,22 @@
 namespace derivean::engine::terrainArchetypes {
 namespace {
 
-[[nodiscard]] double evaluateSingleArchetypeMacroReliefMeters(ArchetypeIdentifier identifier,
-                                                              const core::Vector3Double& unitDirection,
-                                                              const WorldArchetypeContext& worldContext,
-                                                              double clampedDetailBudget, double safeFilterWidthMeters,
-                                                              float& detailAmplitudeOut) noexcept {
+template <typename PointSample>
+void storeCachedPointSample(ArchetypeCachedPointSample* cachedPointOut, ArchetypeIdentifier identifier,
+                            double safeFilterWidthMeters, const PointSample& pointSample) noexcept {
+    if (cachedPointOut == nullptr) {
+        return;
+    }
+    cachedPointOut->cachedIdentifier = identifier;
+    cachedPointOut->horizontalFilterWidthMeters = safeFilterWidthMeters;
+    cachedPointOut->valid = true;
+    cachedPointOut->payload = pointSample;
+}
+
+[[nodiscard]] double evaluateSingleArchetypeMacroReliefMeters(
+    ArchetypeIdentifier identifier, const core::Vector3Double& unitDirection, const WorldArchetypeContext& worldContext,
+    double clampedDetailBudget, double safeFilterWidthMeters, float& detailAmplitudeOut,
+    ArchetypeCachedPointSample* cachedPointOut, const PreparedBolideTileCraterList* preparedBolideCraters) noexcept {
     detailAmplitudeOut = 0.0f;
     const double planetRadiusMeters =
         (std::isfinite(worldContext.planetRadiusMeters) && worldContext.planetRadiusMeters > 0.0)
@@ -59,21 +71,22 @@ namespace {
         const auto& frames = detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed);
         const auto axisWeights =
             detail::computeOrogenicAxisWeights(unitDirection, worldContext.tectonicStrikeWorldUnit, frames);
-        const double relief =
-            detail::evaluateOrogenicReliefPoint(unitDirection, worldContext, safeFilterWidthMeters, frames, axisWeights)
-                .reliefMeters;
+        const auto point = detail::evaluateOrogenicReliefPoint(unitDirection, worldContext, safeFilterWidthMeters,
+                                                               frames, axisWeights);
+        storeCachedPointSample(cachedPointOut, identifier, safeFilterWidthMeters, point);
         const double nyquist = 1.0 - detail::evaluateHermiteSmoothStep(1.2, 5.5, safeFilterWidthMeters);
         const double baseElevation = detail::sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
-        const double cliffGate =
-            detail::evaluateHermiteSmoothStep(baseElevation - 56.0, baseElevation + 220.0, baseElevation + relief);
+        const double cliffGate = detail::evaluateHermiteSmoothStep(baseElevation - 56.0, baseElevation + 220.0,
+                                                                   baseElevation + point.reliefMeters);
         detailAmplitudeOut = static_cast<float>(3.6 * nyquist * cliffGate * threeDimensionalGate);
-        return relief;
+        return point.reliefMeters;
     }
     case ArchetypeIdentifier::StratifiedFluvialIncision: {
         const auto& basis = detail::buildGlobalSeededRotationBasis(worldContext.planetSeed ^ 0x5354524154494631ULL);
         const auto& frames = detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x5354524154494632ULL);
         const auto point =
             detail::evaluateStratifiedIncisionPoint(unitDirection, worldContext, safeFilterWidthMeters, basis, frames);
+        storeCachedPointSample(cachedPointOut, identifier, safeFilterWidthMeters, point);
         const double canyonDepth = std::max(0.0, point.caprockElevationOffsetMeters - point.reliefMeters);
         const double cliffGate = detail::evaluateHermiteSmoothStep(8.0, 22.0, canyonDepth) *
                                  (1.0 - detail::evaluateHermiteSmoothStep(530.0, 560.0, canyonDepth));
@@ -87,6 +100,7 @@ namespace {
         const auto& frames = detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x474C414349414C32ULL);
         const auto point =
             detail::evaluateGlacialCryospherePoint(unitDirection, worldContext, safeFilterWidthMeters, basis, frames);
+        storeCachedPointSample(cachedPointOut, identifier, safeFilterWidthMeters, point);
         const double featureGate = std::max(detail::evaluateHermiteSmoothStep(0.10, 0.42, point.crevasseDepthFraction),
                                             detail::evaluateHermiteSmoothStep(0.28, 0.68, point.nunatakExposure));
         detailAmplitudeOut =
@@ -99,6 +113,7 @@ namespace {
         const auto& frames = detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x4152454E49544532ULL);
         const auto point =
             detail::evaluateJointedArenitePoint(unitDirection, worldContext, safeFilterWidthMeters, basis, frames);
+        storeCachedPointSample(cachedPointOut, identifier, safeFilterWidthMeters, point);
         const double shaftGate = detail::evaluateHermiteSmoothStep(9.0, 18.0, point.heightAboveChasmFloorMeters) *
                                  (1.0 - 0.90 * point.pillarSummitMask);
         detailAmplitudeOut =
@@ -111,6 +126,7 @@ namespace {
         const auto& frames = detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x4341534341444532ULL);
         const auto point =
             detail::evaluateCarbonateCascadePoint(unitDirection, worldContext, safeFilterWidthMeters, basis, frames);
+        storeCachedPointSample(cachedPointOut, identifier, safeFilterWidthMeters, point);
         const double curtainGate = detail::evaluateHermiteSmoothStep(0.18, 0.72, point.damCurtainWallMask) *
                                    point.corridorInteriorMask *
                                    (1.0 - detail::evaluateHermiteSmoothStep(0.05, 0.30, point.poolWaterMask));
@@ -126,6 +142,7 @@ namespace {
             detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ detail::humusCanopyFloorFrameSeedSalt);
         const auto point =
             detail::evaluateHumusCanopyFloorPoint(unitDirection, worldContext, safeFilterWidthMeters, basis, frames);
+        storeCachedPointSample(cachedPointOut, identifier, safeFilterWidthMeters, point);
         const double streamExclusion = 1.0 - detail::evaluateHermiteSmoothStep(0.02, 0.25, point.streamWaterMask);
         const double bankGate =
             streamExclusion * std::max(detail::evaluateHermiteSmoothStep(0.14, 0.56, point.cutBankWallMask),
@@ -139,7 +156,11 @@ namespace {
         const auto& frames =
             detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ detail::bolideImpactFrameSeedSalt);
         const auto point =
-            detail::evaluateBolideImpactPoint(unitDirection, worldContext, safeFilterWidthMeters, frames);
+            (preparedBolideCraters != nullptr && preparedBolideCraters->valid)
+                ? detail::evaluateBolideImpactPointPrepared(unitDirection, worldContext, safeFilterWidthMeters, frames,
+                                                            *preparedBolideCraters)
+                : detail::evaluateBolideImpactPoint(unitDirection, worldContext, safeFilterWidthMeters, frames);
+        storeCachedPointSample(cachedPointOut, identifier, safeFilterWidthMeters, point);
         const double scarpGate =
             std::max({detail::evaluateHermiteSmoothStep(0.24, 0.72, point.rimScarpMask),
                       detail::evaluateHermiteSmoothStep(0.22, 0.68, point.centralUpliftMask),
@@ -156,10 +177,22 @@ namespace {
 
 } // namespace
 
+void prepareBolideTileCraterList(const core::Vector3Double& tileCenterUnit, double tileBoundingRadiusMeters,
+                                 double planetRadiusMeters, double minimumFilterWidthMeters, std::uint64_t planetSeed,
+                                 PreparedBolideTileCraterList& listOut) noexcept {
+    const auto& frames = detail::buildGlobalIcosahedralAxisFrames(planetSeed ^ detail::bolideImpactFrameSeedSalt);
+    detail::prepareBolideTileCraterListInternal(tileCenterUnit, tileBoundingRadiusMeters, planetRadiusMeters,
+                                                minimumFilterWidthMeters, planetSeed, frames, listOut);
+}
+
 ArchetypeLandCornerElevationSample evaluateArchetypeLandCornerElevationSample(
     const core::Vector3Double& surfaceDirectionUnit, const WorldArchetypeContext& worldContext,
-    const RegionalArchetypeWeights& regionalWeights, double clampedDetailBudget,
-    double horizontalFilterWidthMeters) noexcept {
+    const RegionalArchetypeWeights& regionalWeights, double clampedDetailBudget, double horizontalFilterWidthMeters,
+    ArchetypeCachedPointSample* cachedPointOut, const PreparedBolideTileCraterList* preparedBolideCraters) noexcept {
+    if (cachedPointOut != nullptr) {
+        cachedPointOut->valid = false;
+        cachedPointOut->cachedIdentifier = ArchetypeIdentifier::Fallback;
+    }
     if (regionalWeights.isFallback) {
         return {};
     }
@@ -178,8 +211,11 @@ ArchetypeLandCornerElevationSample evaluateArchetypeLandCornerElevationSample(
             continue;
         }
         float channelAmplitude = 0.0f;
-        const double channelRelief = evaluateSingleArchetypeMacroReliefMeters(identifier, unitDirection, worldContext,
-                                                                              safeBudget, safeFilter, channelAmplitude);
+        ArchetypeCachedPointSample* channelCache =
+            (cachedPointOut != nullptr && identifier == regionalWeights.primaryIdentifier) ? cachedPointOut : nullptr;
+        const double channelRelief =
+            evaluateSingleArchetypeMacroReliefMeters(identifier, unitDirection, worldContext, safeBudget, safeFilter,
+                                                     channelAmplitude, channelCache, preparedBolideCraters);
         reliefSum += static_cast<double>(weight) * channelRelief;
         amplitudeSum += weight * channelAmplitude;
     }

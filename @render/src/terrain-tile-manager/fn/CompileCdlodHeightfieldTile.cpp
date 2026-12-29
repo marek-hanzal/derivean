@@ -1,13 +1,18 @@
 #include "terrain-tile-manager/fn/CompileCdlodHeightfieldTile.hpp"
 
 #include "archetype-instances/fn/CompileTileArchetypeInstances.hpp"
-#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
+#include "terrain-archetypes/schema/ArchetypeCachedPointSample.hpp"
+#include "terrain-archetypes/schema/DirectColumnTriangleCache.hpp"
+#include "terrain-archetypes/schema/PreparedBolideTileCraterList.hpp"
 #include "terrain-tile-manager/constant/TerrainTileManagerConstants.hpp"
 #include "terrain-tile-manager/fn/BuildCdlodCompanionFluidTile.hpp"
+#include "terrain-tile-manager/fn/InternalCdlodElevationHelpers.hpp"
 #include "terrain-tile-manager/fn/PackCdlodHeightfieldVertex.hpp"
 #include "three-band-terrain/fn/InternalBandBReliefAnalysis.hpp"
 #include "vector/schema/Vector3Double.hpp"
@@ -17,7 +22,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
 #include <limits>
 #include <vector>
@@ -31,36 +35,6 @@ constexpr std::uint32_t haloGridSide = cdlodTileGridPointsPerSide + 2U;
 constexpr std::size_t haloGridNodeCount = static_cast<std::size_t>(haloGridSide) * haloGridSide;
 constexpr std::size_t coarseHaloNodeCount =
     static_cast<std::size_t>(detail::cdlodCoarseHaloSide) * detail::cdlodCoarseHaloSide;
-
-[[nodiscard]] double evaluateFastNodeElevationMeters(const WorldArchetypeContext& context,
-                                                     const RegionalArchetypeWeights& weights, double filterWidthMeters,
-                                                     bool& isSculptedLandOut) noexcept {
-    const ArchetypeIdentifier primary = weights.primaryIdentifier;
-    isSculptedLandOut = !weights.isFallback && detail::isCdlodSculptedLandArchetype(primary);
-    if (weights.isFallback || primary == ArchetypeIdentifier::Fallback) {
-        return context.solidSeabedElevationMeters;
-    }
-    if (primary == ArchetypeIdentifier::LiquidWaterOcean) {
-        return context.hasWater ? engine::surfaceVolumetricTerrain::clampVolumetricSubmergedBedElevationMeters(
-                                      context.solidSeabedElevationMeters, context.waterSurfaceReferenceElevationMeters)
-                                : context.solidSeabedElevationMeters;
-    }
-    if (primary == ArchetypeIdentifier::MoltenSilicateOcean &&
-        filterWidthMeters >= moltenCrustReliefFilterFadeEndMeters) {
-        return context.solidSeabedElevationMeters;
-    }
-    const ArchetypeLandCornerElevationSample sample =
-        evaluateArchetypeLandCornerElevationSample(context.unitDirection, context, weights, 1.0, filterWidthMeters);
-    return sample.valid ? sample.solidBedElevationMeters : context.solidSeabedElevationMeters;
-}
-
-[[nodiscard]] glm::vec3 computeCentralDifferenceNormal(double westElevation, double eastElevation,
-                                                       double northElevation, double southElevation,
-                                                       double doubleSpacingMeters) noexcept {
-    const double gradientEast = (eastElevation - westElevation) / doubleSpacingMeters;
-    const double gradientSouth = (southElevation - northElevation) / doubleSpacingMeters;
-    return glm::normalize(glm::vec3{static_cast<float>(-gradientEast), 1.0f, static_cast<float>(-gradientSouth)});
-}
 
 } // namespace
 
@@ -78,21 +52,58 @@ void compileCdlodHeightfieldTile(const TerrainTileBoundsKey& boundsKey, const Ar
 
     thread_local std::vector<WorldArchetypeContext> interiorContexts;
     thread_local std::vector<RegionalArchetypeWeights> interiorWeights;
+    thread_local std::vector<ArchetypeCachedPointSample> interiorCachedPoints;
     thread_local std::vector<double> haloFineElevations;
     thread_local std::vector<double> coarseHaloElevations;
     thread_local std::vector<glm::vec3> coarseEvenNormals;
+    thread_local PreparedBolideTileCraterList preparedBolideCraters;
     interiorContexts.resize(cdlodTileVertexCount);
     interiorWeights.resize(cdlodTileVertexCount);
+    interiorCachedPoints.resize(cdlodTileVertexCount);
     haloFineElevations.assign(haloGridNodeCount, 0.0);
     coarseHaloElevations.assign(coarseHaloNodeCount, 0.0);
     coarseEvenNormals.assign(static_cast<std::size_t>(detail::cdlodCoarseEvenSide) * detail::cdlodCoarseEvenSide,
                              glm::vec3{0.0f, 1.0f, 0.0f});
+    preparedBolideCraters.valid = false;
+    bool preparedBolideAttempted = false;
 
-    std::uint32_t triangleHint = 0U;
-    const auto sampleDirectionAt = [&](double eastMeters, double southMeters) noexcept -> core::Vector3Double {
-        const glm::dvec3 direction = glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(
-            explorer, {eastMeters / planetRadiusMeters, 1.0, southMeters / planetRadiusMeters}));
-        return {direction.x, direction.y, direction.z};
+    const bool hasValidPlanetary =
+        relief.planetaryCells && engine::surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief.planetaryCells);
+    std::uint32_t triangleHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+    auto& regionalCraters = engine::surfaceExplorer::acquireThreadLocalRegionalImpactCraterSet();
+    engine::surfaceExplorer::SingleDelaunayTriangleRegion singleTriangle{};
+    if (hasValidPlanetary) {
+        engine::surfaceExplorer::prepareChartRegionImpactCraters(
+            *relief.planetaryCells, explorer, planetRadiusMeters,
+            {originEastMeters - coarseSpacingMeters, originSouthMeters - coarseSpacingMeters},
+            {originEastMeters + edgeMeters + coarseSpacingMeters, originSouthMeters + edgeMeters + coarseSpacingMeters},
+            regionalCraters, &triangleHint, &singleTriangle);
+    }
+    const auto* singleTrianglePointer = singleTriangle.valid ? &singleTriangle : nullptr;
+    const auto* regionalCratersPointer = regionalCraters.valid ? &regionalCraters : nullptr;
+    thread_local DirectColumnTriangleCache triangleCache{};
+    ++triangleCache.generation;
+
+    const auto sampleDirectContext = [&](double eastMeters, double southMeters) noexcept -> WorldArchetypeContext {
+        const core::Vector3Double unitDirection =
+            detail::sampleCdlodChartUnitDirection(explorer, planetRadiusMeters, eastMeters, southMeters);
+        if (hasValidPlanetary) {
+            return sampleWorldArchetypeContextFromPlanetaryReliefDirect(
+                *relief.planetaryCells, unitDirection, planetRadiusMeters, triangleHint, singleTrianglePointer,
+                regionalCratersPointer, &relief, liveEvents, &triangleCache);
+        }
+        return sampleWorldArchetypeContextDirect(relief, unitDirection, planetRadiusMeters, triangleHint, liveEvents,
+                                                 &triangleCache);
+    };
+    const auto ensureBolidePrepared = [&](const WorldArchetypeContext& context,
+                                          const RegionalArchetypeWeights& weights) noexcept {
+        if (!preparedBolideAttempted &&
+            weights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::BolideImpactField)] > 0.0f) {
+            preparedBolideAttempted = true;
+            detail::prepareCdlodTileBolideCraterList(explorer, planetRadiusMeters, originEastMeters, originSouthMeters,
+                                                     edgeMeters, coarseSpacingMeters, vertexSpacingMeters,
+                                                     context.planetSeed, preparedBolideCraters);
+        }
     };
 
     const bool coarseFilterDiffers = vertexSpacingMeters >= 0.5;
@@ -104,31 +115,43 @@ void compileCdlodHeightfieldTile(const TerrainTileBoundsKey& boundsKey, const Ar
         for (std::uint32_t haloEast = 0U; haloEast < haloGridSide; ++haloEast) {
             const double eastMeters =
                 originEastMeters + static_cast<double>(static_cast<int>(haloEast) - 1) * vertexSpacingMeters;
-            const WorldArchetypeContext context = sampleWorldArchetypeContextDirect(
-                relief, sampleDirectionAt(eastMeters, southMeters), planetRadiusMeters, triangleHint, liveEvents);
-            const RegionalArchetypeWeights weights = evaluateRegionalArchetype(context, solidDebugSettings);
+            const WorldArchetypeContext context = sampleDirectContext(eastMeters, southMeters);
+            const RegionalArchetypeWeights weights = evaluateRegionalArchetype(context, solidDebugSettings, false);
+            ensureBolidePrepared(context, weights);
+
+            const bool isInterior = haloSouth >= 1U && haloSouth <= cdlodTileGridPointsPerSide && haloEast >= 1U &&
+                                    haloEast <= cdlodTileGridPointsPerSide;
+            const std::size_t interiorSlot =
+                isInterior ? (static_cast<std::size_t>(haloSouth - 1U) * cdlodTileGridPointsPerSide + (haloEast - 1U))
+                           : 0U;
+            const PreparedBolideTileCraterList* activeBolideCraters =
+                preparedBolideCraters.valid ? &preparedBolideCraters : nullptr;
             bool isSculptedLand = false;
-            const double fineElevation =
-                evaluateFastNodeElevationMeters(context, weights, vertexSpacingMeters, isSculptedLand);
+            const double fineElevation = detail::evaluateFastCdlodNodeElevationMeters(
+                context, weights, vertexSpacingMeters, isSculptedLand,
+                isInterior ? &interiorCachedPoints[interiorSlot] : nullptr, activeBolideCraters);
             haloFineElevations[static_cast<std::size_t>(haloSouth) * haloGridSide + haloEast] = fineElevation;
-            if (haloSouth < 1U || haloSouth > cdlodTileGridPointsPerSide || haloEast < 1U ||
-                haloEast > cdlodTileGridPointsPerSide) {
+            if (!isInterior) {
                 continue;
             }
             const std::uint32_t eastIndex = haloEast - 1U;
             const std::uint32_t southIndex = haloSouth - 1U;
-            const std::size_t slot = static_cast<std::size_t>(southIndex) * cdlodTileGridPointsPerSide + eastIndex;
-            interiorContexts[slot] = context;
-            interiorWeights[slot] = weights;
+            interiorContexts[interiorSlot] = context;
+            interiorWeights[interiorSlot] = weights;
             minimumElevationMeters = std::min(minimumElevationMeters, fineElevation);
             maximumElevationMeters = std::max(maximumElevationMeters, fineElevation);
             if ((eastIndex & 1U) == 0U && (southIndex & 1U) == 0U) {
                 double coarseElevation = fineElevation;
-                if (coarseFilterDiffers &&
-                    (isSculptedLand || vertexSpacingMeters < moltenCrustReliefFilterFadeEndMeters)) {
+                const float primaryWeight = weights.weights[archetypeIdentifierIndex(weights.primaryIdentifier)];
+                const bool pureLandInvariant =
+                    isSculptedLand && primaryWeight > 0.995f &&
+                    coarseSpacingMeters <= archetypeMinimumNyquistFadeStartMeters(weights.primaryIdentifier);
+                if (coarseFilterDiffers && !pureLandInvariant &&
+                    (isSculptedLand || (weights.primaryIdentifier == ArchetypeIdentifier::MoltenSilicateOcean &&
+                                        vertexSpacingMeters < moltenCrustReliefFilterFadeEndMeters))) {
                     bool unusedLand = false;
-                    coarseElevation =
-                        evaluateFastNodeElevationMeters(context, weights, coarseSpacingMeters, unusedLand);
+                    coarseElevation = detail::evaluateFastCdlodNodeElevationMeters(
+                        context, weights, coarseSpacingMeters, unusedLand, nullptr, activeBolideCraters);
                 }
                 coarseHaloElevations[static_cast<std::size_t>((southIndex / 2U) + 1U) * detail::cdlodCoarseHaloSide +
                                      ((eastIndex / 2U) + 1U)] = coarseElevation;
@@ -148,26 +171,18 @@ void compileCdlodHeightfieldTile(const TerrainTileBoundsKey& boundsKey, const Ar
                 originEastMeters + static_cast<double>(static_cast<int>(coarseEast) - 1) * coarseSpacingMeters;
             const double southMeters =
                 originSouthMeters + static_cast<double>(static_cast<int>(coarseSouth) - 1) * coarseSpacingMeters;
-            const WorldArchetypeContext context = sampleWorldArchetypeContextDirect(
-                relief, sampleDirectionAt(eastMeters, southMeters), planetRadiusMeters, triangleHint, liveEvents);
-            const RegionalArchetypeWeights weights = evaluateRegionalArchetype(context, solidDebugSettings);
+            const WorldArchetypeContext context = sampleDirectContext(eastMeters, southMeters);
+            const RegionalArchetypeWeights weights = evaluateRegionalArchetype(context, solidDebugSettings, false);
+            ensureBolidePrepared(context, weights);
             bool unusedLand = false;
             coarseHaloElevations[static_cast<std::size_t>(coarseSouth) * detail::cdlodCoarseHaloSide + coarseEast] =
-                evaluateFastNodeElevationMeters(context, weights, coarseSpacingMeters, unusedLand);
+                detail::evaluateFastCdlodNodeElevationMeters(context, weights, coarseSpacingMeters, unusedLand, nullptr,
+                                                             preparedBolideCraters.valid ? &preparedBolideCraters
+                                                                                         : nullptr);
         }
     }
 
-    for (std::uint32_t southEven = 0U; southEven < detail::cdlodCoarseEvenSide; ++southEven) {
-        for (std::uint32_t eastEven = 0U; eastEven < detail::cdlodCoarseEvenSide; ++eastEven) {
-            const std::size_t center =
-                static_cast<std::size_t>(southEven + 1U) * detail::cdlodCoarseHaloSide + (eastEven + 1U);
-            coarseEvenNormals[static_cast<std::size_t>(southEven) * detail::cdlodCoarseEvenSide + eastEven] =
-                computeCentralDifferenceNormal(coarseHaloElevations[center - 1U], coarseHaloElevations[center + 1U],
-                                               coarseHaloElevations[center - detail::cdlodCoarseHaloSide],
-                                               coarseHaloElevations[center + detail::cdlodCoarseHaloSide],
-                                               2.0 * coarseSpacingMeters);
-        }
-    }
+    detail::computeCdlodCoarseEvenNormals(coarseHaloElevations, coarseSpacingMeters, coarseEvenNormals);
 
     thread_local std::array<archetypeFluid::detail::SampledFluidNode,
                             archetypeFluid::archetypeFluidSurfaceVertexCountPerTile>
@@ -182,7 +197,7 @@ void compileCdlodHeightfieldTile(const TerrainTileBoundsKey& boundsKey, const Ar
             const std::size_t slot = static_cast<std::size_t>(southIndex) * cdlodTileGridPointsPerSide + eastIndex;
             const std::size_t haloCenter = static_cast<std::size_t>(southIndex + 1U) * haloGridSide + (eastIndex + 1U);
             const double fineElevation = haloFineElevations[haloCenter];
-            const glm::vec3 fineNormal = computeCentralDifferenceNormal(
+            const glm::vec3 fineNormal = detail::computeCdlodCentralDifferenceNormal(
                 haloFineElevations[haloCenter - 1U], haloFineElevations[haloCenter + 1U],
                 haloFineElevations[haloCenter - haloGridSide], haloFineElevations[haloCenter + haloGridSide],
                 2.0 * vertexSpacingMeters);
@@ -192,12 +207,13 @@ void compileCdlodHeightfieldTile(const TerrainTileBoundsKey& boundsKey, const Ar
                                                       coarseElevation, coarseNormal);
             compiledOut.cdlodSolidVertices[slot] = detail::packCdlodHeightfieldVertex(
                 eastMeters, southMeters, fineElevation, coarseElevation, fineNormal, coarseNormal,
-                interiorContexts[slot], interiorWeights[slot], lodContext, planetRadiusMeters, vertexSpacingMeters);
+                interiorContexts[slot], interiorWeights[slot], lodContext, planetRadiusMeters, vertexSpacingMeters,
+                &interiorCachedPoints[slot], preparedBolideCraters.valid ? &preparedBolideCraters : nullptr);
             if ((eastIndex & 1U) == 0U && (southIndex & 1U) == 0U) {
                 detail::populateCdlodCompanionFluidNode(interiorContexts[slot], interiorWeights[slot], fineElevation,
                                                         boundsKey.edgeMeters, explorer, eastMeters, southMeters,
                                                         eastIndex / 2U, southIndex / 2U, fluidNodes, anyFluidNode,
-                                                        minimumFluidIceCover);
+                                                        minimumFluidIceCover, &interiorCachedPoints[slot]);
             }
         }
     }

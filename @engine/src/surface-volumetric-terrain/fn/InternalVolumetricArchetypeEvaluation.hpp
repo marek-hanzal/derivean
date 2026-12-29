@@ -45,7 +45,7 @@ inline void applyAuthoritativeArchetypeToVolumetricColumn(
         .metersPerPixel = 0.05,
     };
     const terrainArchetypes::RegionalArchetypeWeights regionalWeights =
-        terrainArchetypes::evaluateRegionalArchetype(archetypeContext, volumeOnlyDebugSettings);
+        terrainArchetypes::evaluateRegionalArchetype(archetypeContext, volumeOnlyDebugSettings, false);
     const terrainArchetypes::LocalFeatureArchetypeResult localFeature =
         terrainArchetypes::evaluateLocalFeatureArchetype(archetypeContext.worldPositionMeters, archetypeContext,
                                                          regionalWeights, volumetricLodContext,

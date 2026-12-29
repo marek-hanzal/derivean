@@ -3,7 +3,9 @@
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeNoiseGradient.hpp"
+#include "terrain-archetypes/fn/InternalArchetypeSurfaceMatterDispatch.hpp"
 #include "terrain-archetypes/fn/InternalBolideImpactDetail.hpp"
+#include "terrain-archetypes/fn/InternalBolideTileCraterCache.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeDetail.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereDetail.hpp"
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorDetail.hpp"
@@ -207,32 +209,30 @@ ArchetypeThreeDimensionalDetailSample evaluateArchetypeThreeDimensionalSurfaceMa
     if (columnCache != nullptr && columnCache->hasCachedMatterParameters &&
         regionalWeights.primaryIdentifier == ArchetypeIdentifier::OrogenicFoldBelt &&
         columnCache->primaryIdentifier == ArchetypeIdentifier::OrogenicFoldBelt) {
-        const double localFoliation = std::clamp(
-            0.78 * columnCache->matterFieldThree +
-                0.22 * (0.5 + 0.5 * detail::evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 34.0,
-                                                                             worldContext.planetSeed ^ 0x464F4C39ULL)),
-            0.0, 1.0);
-        const detail::OrogenicGeomorphologyFactors geomorphology{
+        const detail::OrogenicReliefPointSample cachedSample{
             .talusApronWeight = columnCache->matterFieldOne,
             .cirqueBowlWeight = columnCache->matterFieldTwo,
-            .foliationPhase = localFoliation,
+            .foliationPhase = columnCache->matterFieldThree,
             .couloirConcavity = columnCache->matterFieldFour,
             .buttressExposure = columnCache->matterFieldFive,
             .structuralBenchMask = columnCache->matterFieldSix,
         };
-        const detail::OrogenicSurfaceMatterResult matter = detail::evaluateOrogenicSurfaceMatter(
-            queryWorldPositionMeters, queryElevationMeters, upwardNormalCosine, geomorphology, worldContext);
-        return ArchetypeThreeDimensionalDetailSample{
-            .hasMaterialOverride = true,
-            .linearAlbedoRgb = matter.linearAlbedoRgb,
-            .roughness = matter.roughness,
-            .wetnessFraction = 0.0f,
-            .snowIceCoverFraction = matter.snowIceCoverFraction,
-            .stratigraphicBandPhase = matter.stratigraphicBandPhase,
-            .primaryMatterClass = matter.primaryMatterClass,
-            .secondaryMatterClass = matter.secondaryMatterClass,
-            .secondaryMatterBlend = matter.secondaryMatterBlend,
-        };
+        return detail::evaluateArchetypeSurfaceMatterFromPointSample(queryWorldPositionMeters, queryElevationMeters,
+                                                                     upwardNormalCosine, worldContext, cachedSample);
+    }
+    if (columnCache != nullptr && columnCache->preparedBolideCraters != nullptr &&
+        columnCache->preparedBolideCraters->valid &&
+        regionalWeights.primaryIdentifier == ArchetypeIdentifier::BolideImpactField) {
+        const core::Vector3Double unitDirection = detail::sanitizeUnitDirectionVector(
+            core::finitePosition(queryWorldPositionMeters) && core::computeVectorLength(queryWorldPositionMeters) > 1.0
+                ? queryWorldPositionMeters
+                : worldContext.unitDirection);
+        const auto& frames =
+            detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ detail::bolideImpactFrameSeedSalt);
+        const auto pointSample = detail::evaluateBolideImpactPointPrepared(
+            unitDirection, worldContext, horizontalFilterWidthMeters, frames, *columnCache->preparedBolideCraters);
+        return detail::evaluateArchetypeSurfaceMatterFromPointSample(queryWorldPositionMeters, queryElevationMeters,
+                                                                     upwardNormalCosine, worldContext, pointSample);
     }
     return evaluateArchetypeThreeDimensionalSurfaceMatter(
         queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters, outwardUnitNormalWorld,

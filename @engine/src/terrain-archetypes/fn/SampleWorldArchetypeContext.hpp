@@ -4,6 +4,7 @@
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 #include "surface-relief/schema/SingleDelaunayTriangleRegion.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
+#include "terrain-archetypes/schema/DirectColumnTriangleCache.hpp"
 #include "terrain-archetypes/schema/LiveArchetypeEvents.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/schema/Vector3Double.hpp"
@@ -19,16 +20,18 @@ namespace derivean::engine::terrainArchetypes {
 // Invokes zero legacy v5 procedural relief or optics generators.
 [[nodiscard]] WorldArchetypeContext sampleWorldArchetypeContextDirect(
     const surfaceExplorer::SurfaceRelief& relief, const core::Vector3Double& surfaceDirectionUnit,
-    double planetRadiusMeters, std::uint32_t& delaunayTriangleHintInOut,
-    const LiveArchetypeEvents& liveEvents = {}) noexcept;
+    double planetRadiusMeters, std::uint32_t& delaunayTriangleHintInOut, const LiveArchetypeEvents& liveEvents = {},
+    DirectColumnTriangleCache* triangleCache = nullptr) noexcept;
 
 // Direct raw SCVT sampler accepting a pre-extracted PlanetarySurfaceRelief plus optional cached single-triangle
-// region, hoisted regional impact crater set, and optional live DayTime SurfaceRelief overlays.
+// region, hoisted regional impact crater set, optional live DayTime SurfaceRelief overlays, and optional per-triangle
+// corner cache.
 [[nodiscard]] WorldArchetypeContext sampleWorldArchetypeContextFromPlanetaryReliefDirect(
     const surfaceExplorer::PlanetarySurfaceRelief& planetary, const core::Vector3Double& surfaceDirectionUnit,
     double planetRadiusMeters, std::uint32_t& delaunayTriangleHintInOut,
     const surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion = nullptr,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters = nullptr,
-    const surfaceExplorer::SurfaceRelief* liveRelief = nullptr, const LiveArchetypeEvents& liveEvents = {}) noexcept;
+    const surfaceExplorer::SurfaceRelief* liveRelief = nullptr, const LiveArchetypeEvents& liveEvents = {},
+    DirectColumnTriangleCache* triangleCache = nullptr) noexcept;
 
 } // namespace derivean::engine::terrainArchetypes

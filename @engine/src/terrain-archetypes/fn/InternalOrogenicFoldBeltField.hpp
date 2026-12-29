@@ -196,7 +196,7 @@ struct OrogenicMacroEvaluationSample {
         (std::isfinite(worldContext.planetRadiusMeters) && worldContext.planetRadiusMeters > 0.0)
             ? worldContext.planetRadiusMeters
             : defaultPlanetRadiusMeters;
-    const auto frames = buildGlobalIcosahedralAxisFrames(worldContext.planetSeed);
+    const auto& frames = buildGlobalIcosahedralAxisFrames(worldContext.planetSeed);
     const auto axisWeights = computeOrogenicAxisWeights(unitDirection, worldContext.tectonicStrikeWorldUnit, frames);
     const OrogenicReliefPointSample center =
         evaluateOrogenicReliefPoint(unitDirection, worldContext, horizontalFilterWidthMeters, frames, axisWeights);

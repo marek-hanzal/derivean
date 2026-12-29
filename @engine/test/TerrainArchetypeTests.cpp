@@ -18,6 +18,7 @@
 #include "terrain-archetypes/TerrainArchetypeStratifiedIncisionChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeTerrestrialFluidChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
+#include "terrain-archetypes/TerrainArchetypeTileCacheChecks.hpp"
 #include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
 #include "terrain-archetypes/fn/BuildWorldArchetypeContext.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeHierarchy.hpp"
@@ -218,7 +219,8 @@ namespace {
         !detail::verifyBolideImpactFieldArchetype(stepZeroColumns, fourThreadQueue) ||
         !detail::verifyTerrainArchetypeMicroClutter(fourThreadQueue) ||
         !detail::verifyTerrestrialChannelFluidArchetypes() ||
-        !detail::verifyGeologicalVolumeStack(stepZeroColumns, fourThreadQueue)) {
+        !detail::verifyGeologicalVolumeStack(stepZeroColumns, fourThreadQueue) ||
+        !detail::verifyTerrainArchetypeTileCaches(**snapshot)) {
         return false;
     }
 

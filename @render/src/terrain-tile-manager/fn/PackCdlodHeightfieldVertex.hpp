@@ -2,14 +2,17 @@
 
 #include "planet-surface/fn/PackSurfaceAlbedo.hpp"
 #include "planet-surface/fn/PackSurfaceTemperatureAndAttributes.hpp"
+#include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/schema/SurfaceOpticalProperties.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/PackVolumetricTerrainGpuVertices.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/ApplyLiveSurficialArchetypeModifiers.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
-#include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
+#include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/schema/ArchetypeCachedPointSample.hpp"
 #include "terrain-archetypes/schema/ArchetypeLodContext.hpp"
+#include "terrain-archetypes/schema/PreparedBolideTileCraterList.hpp"
 #include "terrain-archetypes/schema/RegionalArchetypeWeights.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "terrain-tile-manager/constant/TerrainTileManagerConstants.hpp"
@@ -81,9 +84,10 @@ inline void interpolateCdlodCoarseMorphTarget(std::uint32_t eastIndex, std::uint
     const glm::vec3& coarseNormal, const engine::terrainArchetypes::WorldArchetypeContext& context,
     const engine::terrainArchetypes::RegionalArchetypeWeights& weights,
     const engine::terrainArchetypes::ArchetypeLodContext& lodContext, double planetRadiusMeters,
-    double vertexSpacingMeters) noexcept {
+    double vertexSpacingMeters, const engine::terrainArchetypes::ArchetypeCachedPointSample* cachedPoint = nullptr,
+    const engine::terrainArchetypes::PreparedBolideTileCraterList* preparedBolideCraters = nullptr) noexcept {
     using namespace engine::terrainArchetypes;
-    constexpr ArchetypeDebugSettings solidDebugSettings{.enableMicroLayer = false, .enableInstanceChannel = false};
+    static_cast<void>(lodContext);
     const ArchetypeIdentifier primary = weights.primaryIdentifier;
     const float primaryWeight = weights.weights[archetypeIdentifierIndex(primary)];
 
@@ -104,12 +108,46 @@ inline void interpolateCdlodCoarseMorphTarget(std::uint32_t eastIndex, std::uint
         authoritativeMoltenPlate = true;
         primaryMatterClass = engine::surfaceVolumetricTerrain::volumetricMatterMoltenSilicateCrust;
         secondaryMatterClass = engine::surfaceVolumetricTerrain::volumetricMatterMaficCrystalline;
+    } else if (!weights.isFallback && primary == ArchetypeIdentifier::LiquidWaterOcean && primaryWeight > 0.995f) {
+        const glm::vec3 drySeabedAlbedoRgb = engine::terrainArchetypes::detail::evaluateDataDrivenLithologyAlbedoRgb(
+            context.basaltFraction, context.felsicFraction, context.carbonateFraction,
+            context.biogenicCarbonateFraction);
+        const glm::vec3 submergedSeabedAlbedoRgb = engine::terrainArchetypes::detail::sanitizeLinearAlbedoRgb(
+            engine::surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(drySeabedAlbedoRgb, 1.0));
+        ArchetypeVolumeSample volumeSample{
+            .linearAlbedoRgb = submergedSeabedAlbedoRgb,
+            .roughness = submergedSeabedRoughness,
+            .temperatureKelvin = static_cast<float>(engine::terrainArchetypes::detail::sanitizeFiniteDouble(
+                context.surfaceTemperatureKelvin, defaultSurfaceTemperatureKelvin)),
+            .wetnessFraction = 1.0f,
+            .biogenicCarbonateFraction = static_cast<float>(
+                engine::terrainArchetypes::detail::sanitizeClampedUnitDouble(context.biogenicCarbonateFraction)),
+            .isFallbackGrey = false,
+        };
+        const ArchetypeFluidSample oceanFluidMarker{
+            .hasFluid = engine::terrainArchetypes::detail::sanitizeNonNegativeDouble(context.waterDepthMeters) >=
+                        liquidWaterMinimumDepthMeters,
+            .isFallback = false,
+        };
+        applyLiveSurficialArchetypeModifiers(context, weights, oceanFluidMarker, volumeSample);
+        linearAlbedoRgb = volumeSample.linearAlbedoRgb;
+        roughness = volumeSample.roughness;
+        wetness = volumeSample.wetnessFraction;
+        snowIceCover = volumeSample.snowIceCoverFraction;
+        temperatureKelvin = volumeSample.temperatureKelvin;
+        stratigraphicBandPhase = volumeSample.stratigraphicBandPhase;
     } else if (!weights.isFallback && isCdlodSculptedLandArchetype(primary) && primaryWeight > 0.995f) {
         const core::Vector3Double worldPosition =
             core::scaleVector(context.unitDirection, planetRadiusMeters + fineElevation);
-        const ArchetypeThreeDimensionalDetailSample matter = evaluateArchetypeThreeDimensionalSurfaceMatter(
-            worldPosition, fineElevation, fineElevation, context.unitDirection,
-            std::clamp(static_cast<double>(fineNormal.y), -1.0, 1.0), context, weights, vertexSpacingMeters);
+        const double upwardCosine = std::clamp(static_cast<double>(fineNormal.y), -1.0, 1.0);
+        const ArchetypeThreeDimensionalDetailSample matter =
+            (cachedPoint != nullptr && cachedPoint->valid)
+                ? evaluateArchetypeThreeDimensionalSurfaceMatterFromCachedPoint(
+                      worldPosition, fineElevation, fineElevation, context.unitDirection, upwardCosine, context,
+                      weights, vertexSpacingMeters, *cachedPoint)
+                : evaluateArchetypeThreeDimensionalSurfaceMatter(worldPosition, fineElevation, fineElevation,
+                                                                 context.unitDirection, upwardCosine, context, weights,
+                                                                 vertexSpacingMeters);
         ArchetypeVolumeSample volumeSample{
             .linearAlbedoRgb = matter.linearAlbedoRgb,
             .roughness = matter.roughness,
@@ -134,17 +172,21 @@ inline void interpolateCdlodCoarseMorphTarget(std::uint32_t eastIndex, std::uint
         secondaryMatterClass = volumeSample.secondaryMatterClass;
         secondaryMatterBlend = volumeSample.secondaryMatterBlend;
     } else if (!weights.isFallback) {
-        const LocalFeatureArchetypeResult local = evaluateLocalFeatureArchetype(
-            context.worldPositionMeters, context, weights, lodContext, solidDebugSettings);
-        linearAlbedoRgb = local.volume.linearAlbedoRgb;
-        roughness = local.volume.roughness;
-        wetness = local.volume.wetnessFraction;
-        snowIceCover = local.volume.snowIceCoverFraction;
-        temperatureKelvin = local.volume.temperatureKelvin;
-        stratigraphicBandPhase = local.volume.stratigraphicBandPhase;
-        primaryMatterClass = local.volume.primaryMatterClass;
-        secondaryMatterClass = local.volume.secondaryMatterClass;
-        secondaryMatterBlend = local.volume.secondaryMatterBlend;
+        const core::Vector3Double worldPosition =
+            core::scaleVector(context.unitDirection, planetRadiusMeters + fineElevation);
+        const double upwardCosine = std::clamp(static_cast<double>(fineNormal.y), -1.0, 1.0);
+        const ArchetypeVolumeSample blendedVolume = evaluateBlendedArchetypeSurfaceMatterFromHeightfield(
+            worldPosition, fineElevation, upwardCosine, context, weights, vertexSpacingMeters, cachedPoint,
+            preparedBolideCraters);
+        linearAlbedoRgb = blendedVolume.linearAlbedoRgb;
+        roughness = blendedVolume.roughness;
+        wetness = blendedVolume.wetnessFraction;
+        snowIceCover = blendedVolume.snowIceCoverFraction;
+        temperatureKelvin = blendedVolume.temperatureKelvin;
+        stratigraphicBandPhase = blendedVolume.stratigraphicBandPhase;
+        primaryMatterClass = blendedVolume.primaryMatterClass;
+        secondaryMatterClass = blendedVolume.secondaryMatterClass;
+        secondaryMatterBlend = blendedVolume.secondaryMatterBlend;
     }
 
     const engine::surfaceExplorer::SurfaceOpticalProperties opticalProperties{

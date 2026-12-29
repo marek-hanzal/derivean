@@ -8,6 +8,7 @@
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnContext.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnGrid.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainElevationRange.hpp"
+#include "terrain-archetypes/schema/DirectColumnTriangleCache.hpp"
 
 #include <cstdint>
 #include <glm/vec2.hpp>
@@ -23,7 +24,8 @@ namespace derivean::engine::surfaceVolumetricTerrain {
     double filterWidthMeters = 0.25, double sculptingLevelOfDetailWeight = 1.0,
     const surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion = nullptr,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters = nullptr,
-    const surfaceExplorer::SurfaceRelief* liveRelief = nullptr, bool includeDepositedVoxels = true) noexcept;
+    const surfaceExplorer::SurfaceRelief* liveRelief = nullptr, bool includeDepositedVoxels = true,
+    terrainArchetypes::DirectColumnTriangleCache* triangleCache = nullptr) noexcept;
 
 // Hoists the 7x7 authoritative planetary anchor grid and populates the 19x19 corner column grid + tight vertical
 // elevation envelope once per horizontal (originEastMeters, originSouthMeters, brickEdgeMeters) brick footprint.

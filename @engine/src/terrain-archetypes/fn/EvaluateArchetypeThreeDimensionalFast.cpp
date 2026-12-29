@@ -3,6 +3,7 @@
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalBolideImpactField.hpp"
+#include "terrain-archetypes/fn/InternalBolideTileCraterCache.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeField.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereField.hpp"
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorField.hpp"
@@ -21,7 +22,8 @@ namespace derivean::engine::terrainArchetypes {
 ArchetypeThreeDimensionalColumnCache prepareArchetypeThreeDimensionalColumnCache(
     const core::Vector3Double& surfaceDirectionUnit, double macroSurfaceElevationMeters,
     const WorldArchetypeContext& worldContext, const RegionalArchetypeWeights& regionalWeights,
-    double horizontalFilterWidthMeters, bool populateMatterParameters) noexcept {
+    double horizontalFilterWidthMeters, bool populateMatterParameters,
+    const PreparedBolideTileCraterList* preparedBolideCraters) noexcept {
     ArchetypeThreeDimensionalColumnCache cache{
         .primaryIdentifier = regionalWeights.primaryIdentifier,
         .initialized = true,
@@ -29,6 +31,7 @@ ArchetypeThreeDimensionalColumnCache prepareArchetypeThreeDimensionalColumnCache
         .horizontalFilterWidthMeters = detail::sanitizeNonNegativeDouble(horizontalFilterWidthMeters),
         .unitDirection = detail::sanitizeUnitDirectionVector(surfaceDirectionUnit),
         .planetSeed = worldContext.planetSeed,
+        .preparedBolideCraters = preparedBolideCraters,
     };
     if (regionalWeights.isFallback) {
         return cache;
@@ -179,8 +182,12 @@ ArchetypeThreeDimensionalColumnCache prepareArchetypeThreeDimensionalColumnCache
         }
         const auto& frames =
             detail::buildGlobalIcosahedralAxisFrames(cache.planetSeed ^ detail::bolideImpactFrameSeedSalt);
-        const auto point = detail::evaluateBolideImpactPoint(cache.unitDirection, worldContext,
-                                                             cache.horizontalFilterWidthMeters, frames);
+        const auto point = (preparedBolideCraters != nullptr && preparedBolideCraters->valid)
+                               ? detail::evaluateBolideImpactPointPrepared(cache.unitDirection, worldContext,
+                                                                           cache.horizontalFilterWidthMeters, frames,
+                                                                           *preparedBolideCraters)
+                               : detail::evaluateBolideImpactPoint(cache.unitDirection, worldContext,
+                                                                   cache.horizontalFilterWidthMeters, frames);
         cache.gateOne = std::max({detail::evaluateHermiteSmoothStep(0.24, 0.72, point.rimScarpMask),
                                   detail::evaluateHermiteSmoothStep(0.22, 0.68, point.centralUpliftMask),
                                   0.65 * detail::evaluateHermiteSmoothStep(0.45, 0.85, point.radialRidgeCrestMask)}) *

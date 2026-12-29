@@ -7,6 +7,7 @@
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnGrid.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
+#include "terrain-archetypes/schema/PreparedBolideTileCraterList.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
@@ -129,24 +130,49 @@ inline void refineCoarseLandArchetypeCornerGrid(const surfaceExplorer::SurfaceEx
         return;
     }
     bool hasAnyLandArchetype = false;
+    bool hasAnyBolideArchetype = false;
+    std::uint64_t bolidePlanetSeed = 0U;
     for (const VolumetricTerrainColumnContext& anchor : columnGrid.anchorColumns) {
         if (!anchor.isArchetypeFallbackGrey && !anchor.hasWater && isLandArchetypeIdentifier(anchor.primaryArchetype)) {
             hasAnyLandArchetype = true;
-            break;
+            if (anchor.archetypeRegionalWeights.weights[terrainArchetypes::archetypeIdentifierIndex(
+                    terrainArchetypes::ArchetypeIdentifier::BolideImpactField)] > 0.0f) {
+                hasAnyBolideArchetype = true;
+                bolidePlanetSeed = anchor.archetypeWorldContext.planetSeed;
+            }
         }
     }
     if (!hasAnyLandArchetype) {
         return;
     }
 
+    const double horizontalCornerOriginOffsetMeters =
+        computeVolumetricHorizontalCornerOriginOffsetMeters(columnGrid.voxelSpacingMeters);
+    const double filterWidthMeters = std::max(columnGrid.voxelSpacingMeters, 0.25);
+    thread_local terrainArchetypes::PreparedBolideTileCraterList cornerBolideCraters{};
+    cornerBolideCraters.valid = false;
+    if (hasAnyBolideArchetype) {
+        const double halfSpanMeters = 0.5 * static_cast<double>(columnGrid.brickEdgeMeters);
+        const double centerEast = static_cast<double>(columnGrid.originEastMeters) + halfSpanMeters;
+        const double centerSouth = static_cast<double>(columnGrid.originSouthMeters) + halfSpanMeters;
+        const glm::dvec3 centerUnit = glm::normalize(surfaceExplorer::surfaceDirectionToWorld(
+            explorer, {centerEast / radiusMeters, 1.0, centerSouth / radiusMeters}));
+        const double boundingRadiusMeters =
+            std::hypot(halfSpanMeters + horizontalCornerOriginOffsetMeters + columnGrid.voxelSpacingMeters,
+                       halfSpanMeters + horizontalCornerOriginOffsetMeters + columnGrid.voxelSpacingMeters) *
+                1.05 +
+            2.0;
+        terrainArchetypes::prepareBolideTileCraterList({centerUnit.x, centerUnit.y, centerUnit.z}, boundingRadiusMeters,
+                                                       radiusMeters, filterWidthMeters, bolidePlanetSeed,
+                                                       cornerBolideCraters);
+    }
+    const auto* activeBolideCraters = cornerBolideCraters.valid ? &cornerBolideCraters : nullptr;
+
     constexpr std::uint32_t cornerCount = volumetricBrickSampledCornersPerSide;
     constexpr std::uint32_t haloCount = volumetricBrickSampledCornersPerSide + 2U;
     constexpr std::size_t haloTotal = static_cast<std::size_t>(haloCount) * static_cast<std::size_t>(haloCount);
     std::array<double, haloTotal> haloBedElevationMeters{};
     std::array<std::uint8_t, haloTotal> haloRefinedFlags{};
-    const double horizontalCornerOriginOffsetMeters =
-        computeVolumetricHorizontalCornerOriginOffsetMeters(columnGrid.voxelSpacingMeters);
-    const double filterWidthMeters = std::max(columnGrid.voxelSpacingMeters, 0.25);
 
     for (std::uint32_t haloZ = 0U; haloZ < haloCount; ++haloZ) {
         const double chartSouthMeters =
@@ -175,7 +201,7 @@ inline void refineCoarseLandArchetypeCornerGrid(const surfaceExplorer::SurfaceEx
             const terrainArchetypes::ArchetypeLandCornerElevationSample sample =
                 terrainArchetypes::evaluateArchetypeLandCornerElevationSample(
                     blendedContext.unitDirection, blendedContext, blendedWeights,
-                    columnGrid.sculptingLevelOfDetailWeight, filterWidthMeters);
+                    columnGrid.sculptingLevelOfDetailWeight, filterWidthMeters, nullptr, activeBolideCraters);
             if (!sample.valid) {
                 continue;
             }

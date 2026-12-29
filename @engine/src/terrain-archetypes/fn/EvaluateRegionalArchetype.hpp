@@ -13,8 +13,9 @@ namespace derivean::engine::terrainArchetypes {
     const WorldArchetypeContext& worldContext) noexcept;
 
 // Layer 2 (Region): classifies authoritative physical column state into normalized multi-vector Era-1 archetype
-// weights.
-[[nodiscard]] RegionalArchetypeWeights evaluateRegionalArchetype(
-    const WorldArchetypeContext& worldContext, const ArchetypeDebugSettings& debugSettings = {}) noexcept;
+// weights. Pass includeRevisionSignature = false in per-vertex tile compilation loops that do not read the hash.
+[[nodiscard]] RegionalArchetypeWeights evaluateRegionalArchetype(const WorldArchetypeContext& worldContext,
+                                                                 const ArchetypeDebugSettings& debugSettings = {},
+                                                                 bool includeRevisionSignature = true) noexcept;
 
 } // namespace derivean::engine::terrainArchetypes

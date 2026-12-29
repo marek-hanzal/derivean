@@ -4,9 +4,17 @@
 #include "archetype-fluid/fn/BuildArchetypeFluidMeshTopology.hpp"
 #include "archetype-fluid/fn/PopulateArchetypeFluidNode.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
-#include "terrain-archetypes/fn/EvaluateArchetypeHierarchy.hpp"
+#include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
+#include "terrain-archetypes/constant/ArchetypeConstants.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeFluidFast.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
+#include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
+#include "terrain-archetypes/fn/InternalLocalFeatureChannels.hpp"
 #include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
+#include "terrain-archetypes/schema/ArchetypeCachedPointSample.hpp"
+#include "terrain-archetypes/schema/DirectColumnTriangleCache.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
 #include <algorithm>
@@ -18,6 +26,95 @@
 #include <glm/vec3.hpp>
 
 namespace derivean::render::archetypeFluid {
+namespace {
+
+void evaluateFastArchetypeFluidNodeInputs(const engine::terrainArchetypes::WorldArchetypeContext& worldContext,
+                                          const engine::terrainArchetypes::RegionalArchetypeWeights& regionalWeights,
+                                          std::int32_t tileEdgeMeters,
+                                          const engine::terrainArchetypes::ArchetypeDebugSettings& debugSettings,
+                                          engine::terrainArchetypes::ArchetypeFluidSample& fluidSampleOut,
+                                          double& sculptedElevationMetersOut) noexcept {
+    using namespace engine::terrainArchetypes;
+    fluidSampleOut = ArchetypeFluidSample{.isFallback = regionalWeights.isFallback};
+    sculptedElevationMetersOut = worldContext.solidSeabedElevationMeters;
+
+    if (debugSettings.forceFallbackMode || !debugSettings.enableLocalLayer) {
+        fluidSampleOut.isFallback = true;
+        return;
+    }
+
+    const std::size_t moltenSlot = archetypeIdentifierIndex(ArchetypeIdentifier::MoltenSilicateOcean);
+    const std::size_t waterSlot = archetypeIdentifierIndex(ArchetypeIdentifier::LiquidWaterOcean);
+    const float moltenWeight = regionalWeights.weights[moltenSlot];
+    const float waterWeight = regionalWeights.weights[waterSlot];
+
+    if (moltenWeight > 0.995f) {
+        const LocalFeatureArchetypeResult moltenResult =
+            engine::terrainArchetypes::detail::evaluateMoltenSilicateArchetype(
+                worldContext.worldPositionMeters, worldContext.elevationMeters, worldContext,
+                archetypeFluidCanonicalFilterWidthMeters);
+        if (!worldContext.hasWater && debugSettings.enableVolumeChannel) {
+            const double depositedMeters =
+                engine::terrainArchetypes::detail::sanitizeNonNegativeDouble(worldContext.liveDepositedThicknessMeters);
+            sculptedElevationMetersOut =
+                worldContext.elevationMeters - moltenResult.volume.signedDistanceMeters + depositedMeters;
+        }
+        if (debugSettings.enableFluidChannel && moltenResult.fluid.hasFluid) {
+            fluidSampleOut = moltenResult.fluid;
+        }
+        return;
+    }
+
+    ArchetypeCachedPointSample cachedPoint{};
+    if (!worldContext.hasWater && !regionalWeights.isFallback && debugSettings.enableVolumeChannel) {
+        const ArchetypeLandCornerElevationSample elevationSample =
+            evaluateArchetypeLandCornerElevationSample(worldContext.unitDirection, worldContext, regionalWeights, 1.0,
+                                                       archetypeFluidCanonicalFilterWidthMeters, &cachedPoint);
+        if (elevationSample.valid) {
+            sculptedElevationMetersOut = elevationSample.solidBedElevationMeters;
+        }
+    }
+
+    if (!debugSettings.enableFluidChannel) {
+        return;
+    }
+
+    if (moltenWeight > 0.0f && moltenWeight >= waterWeight) {
+        const LocalFeatureArchetypeResult moltenResult =
+            engine::terrainArchetypes::detail::evaluateMoltenSilicateArchetype(
+                worldContext.worldPositionMeters, worldContext.elevationMeters, worldContext,
+                archetypeFluidCanonicalFilterWidthMeters);
+        if (moltenResult.fluid.hasFluid) {
+            fluidSampleOut = moltenResult.fluid;
+            return;
+        }
+    }
+
+    if (waterWeight > 0.0f && worldContext.hasWater && worldContext.waterDepthMeters >= liquidWaterMinimumDepthMeters) {
+        fluidSampleOut = ArchetypeFluidSample{
+            .hasFluid = true,
+            .fluidSurfaceElevationMeters = worldContext.waterSurfaceReferenceElevationMeters,
+            .fluidDepthMeters = std::max(0.0, worldContext.waterDepthMeters),
+            .fluidTemperatureKelvin = static_cast<float>(worldContext.surfaceTemperatureKelvin),
+            .fluidMeltFraction = 0.0f,
+            .coolingCrustSkinFraction = 0.0f,
+            .surfaceIceCoverFraction = static_cast<float>(std::clamp(worldContext.surfaceIceFraction, 0.0, 1.0)),
+            .flowVelocityMetersPerSecond =
+                static_cast<float>(std::max(0.0, worldContext.liveFlowVelocityMetersPerSecond)),
+            .opticalAbsorptionRgb = pureLiquidWaterOpticalAbsorptionRgb,
+            .isFallback = false,
+        };
+        return;
+    }
+
+    if (!worldContext.hasWater && regionalWeightsMayCarryTerrestrialChannelFluid(regionalWeights)) {
+        fluidSampleOut = evaluateTerrestrialArchetypeFluidFromCachedPoint(
+            worldContext.worldPositionMeters, worldContext, regionalWeights, archetypeFluidCanonicalFilterWidthMeters,
+            tileEdgeMeters, cachedPoint.valid ? &cachedPoint : nullptr);
+    }
+}
+
+} // namespace
 
 CompiledArchetypeFluidTile buildArchetypeFluidTile(
     const ArchetypeFluidTileKey& tileKey, const engine::surfaceExplorer::SurfaceExplorer& explorer,
@@ -33,22 +130,27 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(
     const double originSouthMeters = static_cast<double>(tileKey.northMeters);
     const double edgeMeters = static_cast<double>(tileKey.edgeMeters);
     const double nodeSpacingMeters = edgeMeters / static_cast<double>(archetypeFluidCellsPerSide);
-    // Use LOD-independent canonical ArchetypeLodContext for FluidChannel queries so shared border vertices between
-    // adjacent fine and coarse tiles evaluate bitwise-identical still-water elevation, depth, and wave state.
-    const engine::terrainArchetypes::ArchetypeLodContext lodContext{
-        .lodLevel = 0U,
-        .tileEdgeMeters = edgeMeters,
-        .distanceToObserverMeters = 0.0,
-        .horizontalFilterWidthMeters = archetypeFluidCanonicalFilterWidthMeters,
-        .metersPerPixel = 0.05,
-    };
     const engine::terrainArchetypes::LiveArchetypeEvents liveEvents{};
     engine::terrainArchetypes::ArchetypeDebugSettings fluidOnlyDebugSettings = debugSettings;
     fluidOnlyDebugSettings.enableMicroLayer = false;
     fluidOnlyDebugSettings.enableInstanceChannel = false;
 
-    thread_local std::array<detail::SampledFluidNode, archetypeFluidSurfaceVertexCountPerTile> nodes{};
+    const bool hasValidPlanetary = engine::surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief.planetaryCells);
     std::uint32_t triangleHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+    auto& regionalCraters = engine::surfaceExplorer::acquireThreadLocalRegionalImpactCraterSet();
+    engine::surfaceExplorer::SingleDelaunayTriangleRegion singleTriangle{};
+    if (hasValidPlanetary) {
+        engine::surfaceExplorer::prepareChartRegionImpactCraters(
+            *relief.planetaryCells, explorer, planetRadiusMeters, {originEastMeters, originSouthMeters},
+            {originEastMeters + edgeMeters, originSouthMeters + edgeMeters}, regionalCraters, &triangleHint,
+            &singleTriangle);
+    }
+    const auto* singleTrianglePointer = singleTriangle.valid ? &singleTriangle : nullptr;
+    const auto* regionalCratersPointer = regionalCraters.valid ? &regionalCraters : nullptr;
+    thread_local engine::terrainArchetypes::DirectColumnTriangleCache triangleCache{};
+    ++triangleCache.generation;
+
+    thread_local std::array<detail::SampledFluidNode, archetypeFluidSurfaceVertexCountPerTile> nodes{};
     bool anyFluidNode = false;
     float maximumMeltFraction = 0.0f;
     float minimumFluidIceCover = 1.0f;
@@ -63,20 +165,24 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(
                                                     surfaceDirectionUnit.z};
 
             const engine::terrainArchetypes::WorldArchetypeContext worldContext =
-                engine::terrainArchetypes::sampleWorldArchetypeContextDirect(relief, unitDirection, planetRadiusMeters,
-                                                                             triangleHint, liveEvents);
+                hasValidPlanetary
+                    ? engine::terrainArchetypes::sampleWorldArchetypeContextFromPlanetaryReliefDirect(
+                          *relief.planetaryCells, unitDirection, planetRadiusMeters, triangleHint,
+                          singleTrianglePointer, regionalCratersPointer, &relief, liveEvents, &triangleCache)
+                    : engine::terrainArchetypes::sampleWorldArchetypeContextDirect(
+                          relief, unitDirection, planetRadiusMeters, triangleHint, liveEvents, &triangleCache);
 
-            const engine::terrainArchetypes::ArchetypeCompositeSample compositeSample =
-                engine::terrainArchetypes::evaluateArchetypeHierarchy(worldContext.worldPositionMeters, worldContext,
-                                                                      liveEvents, lodContext, fluidOnlyDebugSettings);
-            const double sculptedElevationMeters =
-                (!worldContext.hasWater && !compositeSample.volume.isFallbackGrey)
-                    ? (worldContext.elevationMeters - compositeSample.volume.signedDistanceMeters)
-                    : worldContext.solidSeabedElevationMeters;
+            const engine::terrainArchetypes::RegionalArchetypeWeights regionalWeights =
+                engine::terrainArchetypes::evaluateRegionalArchetype(worldContext, fluidOnlyDebugSettings, false);
+
+            engine::terrainArchetypes::ArchetypeFluidSample fluidSample{};
+            double sculptedElevationMeters = worldContext.solidSeabedElevationMeters;
+            evaluateFastArchetypeFluidNodeInputs(worldContext, regionalWeights, tileKey.edgeMeters,
+                                                 fluidOnlyDebugSettings, fluidSample, sculptedElevationMeters);
 
             detail::SampledFluidNode& node = nodes[detail::fluidGridSlotIndex(eastIndex, southIndex)];
-            detail::populateSampledFluidNode(worldContext, compositeSample.fluid, sculptedElevationMeters, explorer,
-                                             eastMeters, southMeters, node, anyFluidNode, maximumMeltFraction,
+            detail::populateSampledFluidNode(worldContext, fluidSample, sculptedElevationMeters, explorer, eastMeters,
+                                             southMeters, node, anyFluidNode, maximumMeltFraction,
                                              minimumFluidIceCover);
         }
     }

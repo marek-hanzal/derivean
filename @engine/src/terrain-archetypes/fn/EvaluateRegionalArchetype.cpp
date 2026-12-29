@@ -85,9 +85,12 @@ ArchetypeTileRevisionSignature computeArchetypeTileRevisionSignature(
 }
 
 RegionalArchetypeWeights evaluateRegionalArchetype(const WorldArchetypeContext& worldContext,
-                                                   const ArchetypeDebugSettings& debugSettings) noexcept {
+                                                   const ArchetypeDebugSettings& debugSettings,
+                                                   bool includeRevisionSignature) noexcept {
     RegionalArchetypeWeights result{};
-    result.revisionSignature = computeArchetypeTileRevisionSignature(worldContext);
+    if (includeRevisionSignature) {
+        result.revisionSignature = computeArchetypeTileRevisionSignature(worldContext);
+    }
     result.weights.fill(0.0f);
     result.weights[archetypeIdentifierIndex(ArchetypeIdentifier::Fallback)] = 1.0f;
     result.primaryIdentifier = ArchetypeIdentifier::Fallback;
