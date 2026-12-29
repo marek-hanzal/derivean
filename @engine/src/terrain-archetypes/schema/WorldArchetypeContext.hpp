@@ -1,0 +1,47 @@
+#pragma once
+
+#include "vector/schema/Vector3Double.hpp"
+
+#include <cstdint>
+#include <glm/vec3.hpp>
+
+namespace derivean::engine::terrainArchetypes {
+
+// World layer (Layer 1): read-only snapshot of authoritative simulation column state plus live DayTime surficial
+// state for a single coordinate or planetary column.
+struct WorldArchetypeContext {
+    core::Vector3Double unitDirection{0.0, 1.0, 0.0};
+    core::Vector3Double worldPositionMeters{0.0, 6'371'000.0, 0.0};
+    double planetRadiusMeters = 6'371'000.0;
+    double elevationMeters = 0.0;
+    double surfaceTemperatureKelvin = 288.15;
+    double surfaceLiquidFraction = 0.0;
+    double waterDepthMeters = 0.0;
+    double surfaceIceFraction = 0.0;
+    double snowMassKilogramsPerSquareMeter = 0.0;
+    double soilThicknessMeters = 0.0;
+    double poreMoistureFraction = 0.0;
+    double lithosphereThicknessMeters = 0.0;
+    double crustalTotalThicknessMeters = 0.0;
+    double basaltFraction = 0.0;
+    double felsicFraction = 0.0;
+    double carbonateFraction = 0.0;
+    double biogenicCarbonateFraction = 0.0;
+    double brittleDamage = 0.0;
+    double strainRatePerSecond = 0.0;
+    double localSlopeGradient = 0.0;
+    double livePrecipitationRateMetersPerSecond = 0.0;
+    double liveDepositedThicknessMeters = 0.0;
+    double liveThermalFluxWattsPerSquareMeter = 0.0;
+    double liveFlowVelocityMetersPerSecond = 0.0;
+    bool hasLiveDepositedMaterialOverride = false;
+    glm::vec3 liveDepositedLinearAlbedoRgb{0.0f, 0.0f, 0.0f};
+    float liveDepositedRoughness = 0.85f;
+    std::uint64_t planetSeed = 0U;
+    std::uint64_t sourceRevision = 0U;
+    std::uint32_t columnIndex = 0U;
+
+    bool operator==(const WorldArchetypeContext&) const = default;
+};
+
+} // namespace derivean::engine::terrainArchetypes
