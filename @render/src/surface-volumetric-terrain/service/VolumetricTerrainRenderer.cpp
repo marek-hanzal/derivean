@@ -153,7 +153,7 @@ bool VolumetricTerrainRenderer::prepareAndUploadFrame(
     synchronizeFrameIdentity(explorer, *relief, planetRadiusMeters, landingGeneration);
     planVisibleVolumetricTerrainBricks(candidateBandAChunks, explorer, *relief, planetRadiusMeters,
                                        explorer.chartMeters, chunkPlanCache_, plannedStaticChunks_,
-                                       requestedBrickKeys_);
+                                       requestedBrickKeys_, cameraOwnedKeys, workQueue);
     if (requestedBrickKeys_.empty()) {
         return true;
     }

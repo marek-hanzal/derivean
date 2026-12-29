@@ -166,6 +166,10 @@ namespace derivean::engine::terrainArchetypes::detail {
         macroSample.cirqueBowlWeight, macroSample.foliationPhase, worldContext);
     const double threeDimensionalNyquist =
         1.0 - evaluateHermiteSmoothStep(1.2, 5.5, sanitizeNonNegativeDouble(horizontalFilterWidthMeters));
+    // Match evaluateOrogenicThreeDimensionalSignedDistanceDelta's cliff gate with a 16 m conservative margin so
+    // lower alpine valley floors never pad empty vertical slabs above/below flat meadow beds.
+    const double cliffAmplitudeGate =
+        evaluateHermiteSmoothStep(baseElevationMeters - 56.0, baseElevationMeters + 220.0, sculptedElevationMeters);
 
     LocalFeatureArchetypeResult result{};
     result.volume = ArchetypeVolumeSample{
@@ -184,7 +188,8 @@ namespace derivean::engine::terrainArchetypes::detail {
         .stratigraphicBandPhase = surfaceMatter.stratigraphicBandPhase,
         .snowIceCoverFraction = surfaceMatter.snowIceCoverFraction,
         .bareBedrockExposure = surfaceMatter.bareBedrockExposure,
-        .threeDimensionalDetailAmplitudeMeters = static_cast<float>(4.2 * threeDimensionalNyquist * clampedDetailBudget),
+        .threeDimensionalDetailAmplitudeMeters =
+            static_cast<float>(3.6 * threeDimensionalNyquist * cliffAmplitudeGate * clampedDetailBudget),
         .isFallbackGrey = false,
     };
     return result;

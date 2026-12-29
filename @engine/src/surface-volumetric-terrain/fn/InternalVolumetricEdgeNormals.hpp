@@ -8,6 +8,8 @@
 #include "surface-volumetric-terrain/fn/InternalVolumetricSignedDistanceFast.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
+#include "terrain-archetypes/schema/ArchetypeThreeDimensionalColumnCache.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
 #include <algorithm>
@@ -47,7 +49,8 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
 [[nodiscard]] inline glm::dvec3 evaluateVolumetricEdgeCrossingNormal(
     const VolumetricTerrainColumnGrid& columnGrid, const PreparedVolumetricColumn& baseColumn,
     glm::dvec3& crossingMetersInOut, glm::dvec3 startMeters, glm::dvec3 endMeters, double startDistance,
-    double normalStepMeters, const HoistedColumnVerticalProjection* precomputedProjection = nullptr) noexcept {
+    double normalStepMeters, const HoistedColumnVerticalProjection* precomputedProjection = nullptr,
+    const terrainArchetypes::ArchetypeThreeDimensionalColumnCache* archetypeColumnCache = nullptr) noexcept {
     glm::dvec3 analyticalNormal{};
     if (tryResolveAnalyticalStratifiedEdgeCrossing(columnGrid, baseColumn, startMeters, endMeters, startDistance,
                                                    crossingMetersInOut, analyticalNormal)) {
@@ -130,28 +133,39 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
         };
     } else if (baseColumn.hasThreeDimensionalLandArchetype &&
                baseColumn.archetypeThreeDimensionalDetailAmplitudeMeters > 1.0e-5) {
-        const auto sampleLandDistance = [&](double offsetEast, double offsetSouth, double elevationY) noexcept {
-            const glm::dvec3 shiftedWorld =
-                baseColumn.planetFixedSurfaceMeters + offsetEast * columnGrid.chartEastUnit +
-                offsetSouth * columnGrid.chartSouthUnit + baseColumn.surfaceDirectionUnit * elevationY;
-            const double shiftedBedMeters = baseColumn.solidBedElevationMeters +
-                                            offsetEast * baseColumn.macroGradientEast +
-                                            offsetSouth * baseColumn.macroGradientSouth;
-            const double baseDistance = (elevationY - shiftedBedMeters) * baseColumn.cosineSlope;
-            return baseDistance + terrainArchetypes::evaluateArchetypeThreeDimensionalSignedDistanceDelta(
-                                      core::Vector3Double{shiftedWorld.x, shiftedWorld.y, shiftedWorld.z}, elevationY,
-                                      shiftedBedMeters, baseColumn.archetypeWorldContext,
-                                      baseColumn.archetypeRegionalWeights,
-                                      baseColumn.archetypeHorizontalFilterWidthMeters);
-        };
-        gradient = glm::dvec3{
-            sampleLandDistance(normalStepMeters, 0.0, crossingMetersInOut.y) -
-                sampleLandDistance(-normalStepMeters, 0.0, crossingMetersInOut.y),
-            sampleLandDistance(0.0, 0.0, crossingMetersInOut.y + normalStepMeters) -
-                sampleLandDistance(0.0, 0.0, crossingMetersInOut.y - normalStepMeters),
-            sampleLandDistance(0.0, normalStepMeters, crossingMetersInOut.y) -
-                sampleLandDistance(0.0, -normalStepMeters, crossingMetersInOut.y),
-        };
+        if (archetypeColumnCache != nullptr && archetypeColumnCache->initialized) {
+            const core::Vector3Double chartGradient =
+                terrainArchetypes::evaluateArchetypeThreeDimensionalChartGradientCached(
+                    {baseColumn.planetFixedSurfaceMeters.x, baseColumn.planetFixedSurfaceMeters.y,
+                     baseColumn.planetFixedSurfaceMeters.z},
+                    crossingMetersInOut.y, baseColumn.solidBedElevationMeters, baseColumn.macroGradientEast,
+                    baseColumn.macroGradientSouth, baseColumn.cosineSlope,
+                    {columnGrid.chartEastUnit.x, columnGrid.chartEastUnit.y, columnGrid.chartEastUnit.z},
+                    {baseColumn.surfaceDirectionUnit.x, baseColumn.surfaceDirectionUnit.y,
+                     baseColumn.surfaceDirectionUnit.z},
+                    {columnGrid.chartSouthUnit.x, columnGrid.chartSouthUnit.y, columnGrid.chartSouthUnit.z},
+                    normalStepMeters, *archetypeColumnCache);
+            gradient = {chartGradient.coordinateX, chartGradient.coordinateY, chartGradient.coordinateZ};
+        } else {
+            const terrainArchetypes::ArchetypeThreeDimensionalColumnCache localCache =
+                terrainArchetypes::prepareArchetypeThreeDimensionalColumnCache(
+                    {baseColumn.surfaceDirectionUnit.x, baseColumn.surfaceDirectionUnit.y,
+                     baseColumn.surfaceDirectionUnit.z},
+                    baseColumn.solidBedElevationMeters, baseColumn.archetypeWorldContext,
+                    baseColumn.archetypeRegionalWeights, baseColumn.archetypeHorizontalFilterWidthMeters, false);
+            const core::Vector3Double chartGradient =
+                terrainArchetypes::evaluateArchetypeThreeDimensionalChartGradientCached(
+                    {baseColumn.planetFixedSurfaceMeters.x, baseColumn.planetFixedSurfaceMeters.y,
+                     baseColumn.planetFixedSurfaceMeters.z},
+                    crossingMetersInOut.y, baseColumn.solidBedElevationMeters, baseColumn.macroGradientEast,
+                    baseColumn.macroGradientSouth, baseColumn.cosineSlope,
+                    {columnGrid.chartEastUnit.x, columnGrid.chartEastUnit.y, columnGrid.chartEastUnit.z},
+                    {baseColumn.surfaceDirectionUnit.x, baseColumn.surfaceDirectionUnit.y,
+                     baseColumn.surfaceDirectionUnit.z},
+                    {columnGrid.chartSouthUnit.x, columnGrid.chartSouthUnit.y, columnGrid.chartSouthUnit.z},
+                    normalStepMeters, localCache);
+            gradient = {chartGradient.coordinateX, chartGradient.coordinateY, chartGradient.coordinateZ};
+        }
     } else {
         gradient = evaluatePreparedVolumetricAnalyticalGradient(baseColumn, crossingMetersInOut.y,
                                                                 columnGrid.chartEastUnit, columnGrid.chartSouthUnit);

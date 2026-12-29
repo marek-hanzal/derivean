@@ -23,7 +23,7 @@ struct OrogenicSurfaceMatterResult {
     float roughness = defaultSolidCrustRoughness;
     float temperatureKelvin = static_cast<float>(defaultSurfaceTemperatureKelvin);
     float snowIceCoverFraction = 0.0f;
-    float bareBedrockExposure = 1.0f;
+    float bareBedrockExposure = 0.0f;
     float stratigraphicBandPhase = 0.5f;
     std::uint8_t primaryMatterClass = surfaceVolumetricTerrain::volumetricMatterIgneousGranite;
     std::uint8_t secondaryMatterClass = surfaceVolumetricTerrain::volumetricMatterIgneousGranite;
@@ -53,7 +53,7 @@ struct OrogenicSurfaceMatterResult {
     if (!(cliffElevationGate > 1.0e-4)) {
         return 0.0;
     }
-    const auto rotationBasis = buildGlobalSeededRotationBasis(worldContext.planetSeed);
+    const auto& rotationBasis = buildGlobalSeededRotationBasis(worldContext.planetSeed);
     const double coordinateAlongX = core::computeDotProduct(queryWorldPositionMeters, rotationBasis[0U]);
     const double coordinateAlongY = core::computeDotProduct(queryWorldPositionMeters, rotationBasis[1U]);
     const double coordinateAlongZ = core::computeDotProduct(queryWorldPositionMeters, rotationBasis[2U]);
@@ -221,14 +221,13 @@ struct OrogenicSurfaceMatterResult {
         }
     }
 
-    const double bareBedrock =
-        std::clamp((1.0 - snowCover) * (1.0 - meadowCover) * (1.0 - 0.65 * talusCover), 0.0, 1.0);
     return OrogenicSurfaceMatterResult{
         .linearAlbedoRgb = sanitizeLinearAlbedoRgb(surfaceAlbedoRgb),
         .roughness = std::clamp(surfaceRoughness, 0.14f, 0.96f),
         .temperatureKelvin = static_cast<float>(std::max(localTemperatureKelvin, 50.0)),
         .snowIceCoverFraction = static_cast<float>(snowCover),
-        .bareBedrockExposure = static_cast<float>(bareBedrock),
+        // Keep 0.0 so Band B renders this archetype's exact alpine optics rather than the legacy column-base shell.
+        .bareBedrockExposure = 0.0f,
         .stratigraphicBandPhase = bandFloat,
         .primaryMatterClass = primaryClass,
         .secondaryMatterClass = secondaryClass,

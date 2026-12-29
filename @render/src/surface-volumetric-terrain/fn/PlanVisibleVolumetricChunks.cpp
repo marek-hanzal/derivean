@@ -51,7 +51,8 @@ void planVisibleVolumetricTerrainBricks(
     std::span<const glm::vec4> candidateBandAChunks, const engine::surfaceExplorer::SurfaceExplorer& explorer,
     const engine::surfaceExplorer::SurfaceRelief& relief, double planetRadiusMeters, glm::dvec2 observerChartMeters,
     VolumetricChunkPlanCacheMap& chunkPlanCacheInOut, std::vector<PlannedVolumetricStaticChunk>& plannedChunksOut,
-    std::vector<engine::surfaceVolumetricTerrain::VolumetricTerrainBrickKey>& orderedRequestedBricksOut) {
+    std::vector<engine::surfaceVolumetricTerrain::VolumetricTerrainBrickKey>& orderedRequestedBricksOut,
+    const CoveredVolumetricStaticChunkSet* cameraOwnedKeys, core::WorkQueue* workQueue) {
     using namespace engine::surfaceVolumetricTerrain;
     plannedChunksOut.clear();
     orderedRequestedBricksOut.clear();
@@ -72,10 +73,15 @@ void planVisibleVolumetricTerrainBricks(
         std::uint8_t coarseEdgesMask = 0U;
     };
 
-    std::vector<AcceptedChunkPlan> acceptedChunks;
-    acceptedChunks.reserve(candidateBandAChunks.size());
-    std::unordered_set<SurfaceChunkBoundsKey, SurfaceChunkBoundsKeyHash> acceptedBoundsSet;
-    acceptedBoundsSet.reserve(candidateBandAChunks.size() * 2U);
+    struct FilteredCandidateChunk {
+        SurfaceChunkBoundsKey boundsKey{};
+        double distanceFromObserverMeters = 0.0;
+        std::uint8_t coarseEdgesMask = 0U;
+    };
+
+    std::vector<FilteredCandidateChunk> filteredCandidates;
+    filteredCandidates.reserve(candidateBandAChunks.size());
+    std::vector<SurfaceChunkBoundsKey> missingCacheKeys;
     std::unordered_set<SurfaceChunkBoundsKey, SurfaceChunkBoundsKeyHash> visitedBoundsKeys;
     visitedBoundsKeys.reserve(candidateBandAChunks.size() * 2U);
 
@@ -97,27 +103,51 @@ void planVisibleVolumetricTerrainBricks(
         }
 
         const SurfaceChunkBoundsKey boundsKey{westMeters, northMeters, edgeMeters};
-        visitedBoundsKeys.insert(boundsKey);
-        auto [iterator, inserted] = chunkPlanCacheInOut.try_emplace(boundsKey);
-        if (inserted) {
-            iterator->second =
-                evaluateStaticChunkPlanEntry(explorer, planetary, relief, planetRadiusMeters, boundsKey, triangleHint);
+        if (visitedBoundsKeys.insert(boundsKey).second && !chunkPlanCacheInOut.contains(boundsKey)) {
+            missingCacheKeys.push_back(boundsKey);
         }
-        const VolumetricTerrainChunkPlanEntry& entry = iterator->second;
-        if (!entry.valid) {
-            continue;
-        }
-
         const auto coarseEdgesMask =
             static_cast<std::uint8_t>(static_cast<unsigned>(std::lround(chunkHeader.w)) & 0x0FU);
+        filteredCandidates.push_back({boundsKey, radialDistanceMeters, coarseEdgesMask});
+    }
+
+    if (!missingCacheKeys.empty()) {
+        std::vector<VolumetricTerrainChunkPlanEntry> computedEntries(missingCacheKeys.size());
+        if (workQueue != nullptr && missingCacheKeys.size() >= 4U) {
+            workQueue->runBatch(missingCacheKeys.size(), [&](std::size_t index) noexcept {
+                std::uint32_t workerHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+                computedEntries[index] = evaluateStaticChunkPlanEntry(
+                    explorer, planetary, relief, planetRadiusMeters, missingCacheKeys[index], workerHint);
+            });
+        } else {
+            for (std::size_t index = 0U; index < missingCacheKeys.size(); ++index) {
+                computedEntries[index] = evaluateStaticChunkPlanEntry(
+                    explorer, planetary, relief, planetRadiusMeters, missingCacheKeys[index], triangleHint);
+            }
+        }
+        for (std::size_t index = 0U; index < missingCacheKeys.size(); ++index) {
+            chunkPlanCacheInOut.emplace(missingCacheKeys[index], computedEntries[index]);
+        }
+    }
+
+    std::vector<AcceptedChunkPlan> acceptedChunks;
+    acceptedChunks.reserve(filteredCandidates.size());
+    std::unordered_set<SurfaceChunkBoundsKey, SurfaceChunkBoundsKeyHash> acceptedBoundsSet;
+    acceptedBoundsSet.reserve(filteredCandidates.size() * 2U);
+    for (const FilteredCandidateChunk& candidate : filteredCandidates) {
+        const auto cacheIterator = chunkPlanCacheInOut.find(candidate.boundsKey);
+        if (cacheIterator == chunkPlanCacheInOut.end() || !cacheIterator->second.valid) {
+            continue;
+        }
+        const VolumetricTerrainChunkPlanEntry& entry = cacheIterator->second;
         acceptedChunks.push_back(AcceptedChunkPlan{
-            .boundsKey = boundsKey,
-            .distanceFromObserverMeters = radialDistanceMeters,
+            .boundsKey = candidate.boundsKey,
+            .distanceFromObserverMeters = candidate.distanceFromObserverMeters,
             .minimumSlabIndex = entry.minimumSlabIndex,
             .maximumSlabIndex = entry.maximumSlabIndex,
-            .coarseEdgesMask = coarseEdgesMask,
+            .coarseEdgesMask = candidate.coarseEdgesMask,
         });
-        acceptedBoundsSet.insert(boundsKey);
+        acceptedBoundsSet.insert(candidate.boundsKey);
     }
 
     if (chunkPlanCacheInOut.size() > volumetricChunkPlanCacheMaximumEntries) {
@@ -174,16 +204,26 @@ void planVisibleVolumetricTerrainBricks(
         plannedChunksOut.push_back(std::move(plannedChunk));
     }
 
-    // Prioritize forward-hemisphere chunks before behind-camera shadow rings without affecting camera-independent keys.
+    // Prioritize frustum-visible camera chunks (center-weighted by view ray) ahead of immediate behind-camera
+    // collision/shadow chunks and distant off-screen shadow rings without affecting camera-independent brick keys.
     const double yaw = engine::surfaceExplorer::surfaceChartYawRadians(explorer);
     const glm::dvec2 forwardChart{std::sin(yaw), -std::cos(yaw)};
     const auto streamSortKey = [&](const PlannedVolumetricStaticChunk& chunk) noexcept {
         const double half = 0.5 * static_cast<double>(chunk.chunkBoundsKey.edgeMeters);
         const double deltaEast = static_cast<double>(chunk.chunkBoundsKey.westMeters) + half - observerChartMeters.x;
         const double deltaSouth = static_cast<double>(chunk.chunkBoundsKey.northMeters) + half - observerChartMeters.y;
-        const bool forward =
-            chunk.distanceFromObserverMeters <= 48.0 ||
-            deltaEast * forwardChart.x + deltaSouth * forwardChart.y >= -0.25 * std::hypot(deltaEast, deltaSouth);
+        const double horizontalLength = std::hypot(deltaEast, deltaSouth);
+        const double forwardAlignment =
+            horizontalLength > 1.0e-6 ? ((deltaEast * forwardChart.x + deltaSouth * forwardChart.y) / horizontalLength)
+                                      : 1.0;
+        if (cameraOwnedKeys != nullptr) {
+            if (cameraOwnedKeys->contains(chunk.chunkBoundsKey)) {
+                return chunk.distanceFromObserverMeters * (1.0 + 0.15 * (1.0 - forwardAlignment));
+            }
+            const double offScreenPenalty = chunk.distanceFromObserverMeters <= 32.0 ? 5'000.0 : 10'000.0;
+            return chunk.distanceFromObserverMeters + offScreenPenalty;
+        }
+        const bool forward = chunk.distanceFromObserverMeters <= 48.0 || forwardAlignment >= -0.25;
         return chunk.distanceFromObserverMeters + (forward ? 0.0 : 10'000.0);
     };
     std::ranges::stable_sort(plannedChunksOut, [&](const PlannedVolumetricStaticChunk& first,

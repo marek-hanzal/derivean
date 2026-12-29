@@ -38,18 +38,29 @@ void applyLiveSurficialArchetypeModifiers(const WorldArchetypeContext& worldCont
     }
 
     // 2. Live pore moisture and rainfall wetting via Lekner & Dorf (1988) diffuse internal reflection.
-    // CarbonateCascadeTerrace and HumusCanopyFloor govern their own wet channels, damp gravel margins, and matte
-    // terrestrial surfaces identically across Band A and Band B/C, so baseline pore moisture never darkens dry moss or
-    // travertine lips or introduces Band A/B specular mismatch.
+    // All six regional land archetypes govern their own wet channels, damp margins, and dry crystalline/matte surfaces
+    // identically across Band A and Band B/C, so baseline column pore moisture never darkens or glossifies dry alpine
+    // rock, canyon strata, glacial rock, sandstone pillars, travertine lips, or forest moss across band boundaries.
+    const float orogenicWeight =
+        regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::OrogenicFoldBelt)];
+    const float stratifiedIncisionWeight =
+        regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::StratifiedFluvialIncision)];
+    const float glacialCryosphereWeight =
+        regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::GlacialCryosphereTrough)];
+    const float jointedAreniteWeight =
+        regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::JointedArenitePillarField)];
     const float carbonateCascadeWeight =
         regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::CarbonateCascadeTerrace)];
     const float humusCanopyFloorWeight =
         regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::HumusCanopyFloor)];
+    const bool hasSelfManagedLandArchetypeOptics =
+        orogenicWeight >= 0.5f || stratifiedIncisionWeight >= 0.5f || glacialCryosphereWeight >= 0.5f ||
+        jointedAreniteWeight >= 0.5f || carbonateCascadeWeight >= 0.5f || humusCanopyFloorWeight >= 0.5f;
     const double precipitationWetness = detail::evaluateHermiteSmoothStep(
         0.0, livePrecipitationFullWetnessRateMetersPerSecond,
         detail::sanitizeNonNegativeDouble(worldContext.livePrecipitationRateMetersPerSecond));
     const double rawMoistureWetness =
-        (carbonateCascadeWeight >= 0.5f || humusCanopyFloorWeight >= 0.5f)
+        hasSelfManagedLandArchetypeOptics
             ? precipitationWetness
             : std::max(detail::sanitizeClampedUnitDouble(worldContext.poreMoistureFraction), precipitationWetness);
     const double effectiveSurfaceTemperatureKelvin =
@@ -74,17 +85,8 @@ void applyLiveSurficialArchetypeModifiers(const WorldArchetypeContext& worldCont
     const float moltenWeight =
         regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::MoltenSilicateOcean)];
     const float waterWeight = regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::LiquidWaterOcean)];
-    const float orogenicWeight =
-        regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::OrogenicFoldBelt)];
-    const float stratifiedIncisionWeight =
-        regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::StratifiedFluvialIncision)];
-    const float glacialCryosphereWeight =
-        regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::GlacialCryosphereTrough)];
-    const float jointedAreniteWeight =
-        regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::JointedArenitePillarField)];
-    if (moltenWeight < 0.5f && waterWeight < 0.5f && orogenicWeight < 0.5f && stratifiedIncisionWeight < 0.5f &&
-        glacialCryosphereWeight < 0.5f && jointedAreniteWeight < 0.5f && carbonateCascadeWeight < 0.5f &&
-        humusCanopyFloorWeight < 0.5f && temperatureKelvin <= snowFreezingUpperTemperatureKelvin) {
+    if (moltenWeight < 0.5f && waterWeight < 0.5f && !hasSelfManagedLandArchetypeOptics &&
+        temperatureKelvin <= snowFreezingUpperTemperatureKelvin) {
         const double snowThicknessFromMassMeters =
             detail::sanitizeNonNegativeDouble(worldContext.snowMassKilogramsPerSquareMeter) /
             snowPackBulkDensityKilogramsPerCubicMeter;

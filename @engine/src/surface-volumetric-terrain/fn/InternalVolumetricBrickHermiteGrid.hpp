@@ -8,6 +8,8 @@
 #include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedHoist.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnGrid.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
+#include "terrain-archetypes/schema/ArchetypeThreeDimensionalColumnCache.hpp"
 
 #include <algorithm>
 #include <array>
@@ -15,20 +17,25 @@
 #include <cstddef>
 #include <cstdint>
 #include <glm/vec3.hpp>
+#include <limits>
 
 namespace derivean::engine::surfaceVolumetricTerrain::detail {
+
+inline constexpr std::size_t volumetricHorizontalCornerTotal =
+    static_cast<std::size_t>(volumetricBrickSampledCornersPerSide) *
+    static_cast<std::size_t>(volumetricBrickSampledCornersPerSide);
+inline constexpr std::size_t volumetricTotalSampledCorners =
+    volumetricHorizontalCornerTotal * static_cast<std::size_t>(volumetricBrickSampledCornersPerSide);
 
 // Column-hoisted 18x18x18 Hermite scalar-field sampler populating a reusable scratch HermiteSampledGrid, a 19x19
 // prepared column array, and a float AO lookup copy for sub-0.5 ms brick bakes with 0.0 m seam precision.
 inline bool sampleVolumetricBrickHermiteGridInto(
     const VolumetricTerrainColumnGrid& columnGrid, const VolumetricTerrainBrickKey& key,
     dualContouring::HermiteSampledGrid& sampledGridInOut,
-    std::array<PreparedVolumetricColumn, static_cast<std::size_t>(volumetricBrickSampledCornersPerSide) *
-                                             static_cast<std::size_t>(volumetricBrickSampledCornersPerSide)>&
-        preparedColumnsOut,
-    std::array<float, static_cast<std::size_t>(volumetricBrickSampledCornersPerSide) *
-                          static_cast<std::size_t>(volumetricBrickSampledCornersPerSide) *
-                          static_cast<std::size_t>(volumetricBrickSampledCornersPerSide)>& cornerDistancesFloatOut) {
+    std::array<PreparedVolumetricColumn, volumetricHorizontalCornerTotal>& preparedColumnsOut,
+    std::array<float, volumetricTotalSampledCorners>& cornerDistancesFloatOut,
+    std::array<terrainArchetypes::ArchetypeThreeDimensionalColumnCache, volumetricHorizontalCornerTotal>&
+        columnArchetypeCachesOut) {
     using namespace dualContouring;
 
     const double spacingMeters = columnGrid.voxelSpacingMeters;
@@ -61,11 +68,20 @@ inline bool sampleVolumetricBrickHermiteGridInto(
     thread_local std::array<HoistedColumnVerticalProjection, horizontalCornerTotal> columnProjections;
     thread_local std::array<HoistedStratifiedColumnBlend, horizontalCornerTotal> hoistedStratifiedColumns;
     bool anyColumnNeedsMacroField = false;
+    bool anyStratifiedTile = false;
+    double minimumBrickSurfaceY = std::numeric_limits<double>::infinity();
+    double maximumBrickSurfaceY = -std::numeric_limits<double>::infinity();
     for (std::uint32_t cornerZ = 0U; cornerZ < cornerCount; ++cornerZ) {
         for (std::uint32_t cornerX = 0U; cornerX < cornerCount; ++cornerX) {
             const std::size_t slot = static_cast<std::size_t>(cornerZ) * cornerCount + cornerX;
             const PreparedVolumetricColumn prepared = prepareVolumetricColumn(columnGrid.cornerColumns[slot]);
             preparedColumnsOut[slot] = prepared;
+            columnArchetypeCachesOut[slot] = {};
+            minimumBrickSurfaceY =
+                std::min(minimumBrickSurfaceY, prepared.solidBedElevationMeters - prepared.activeUndercutExtentMeters);
+            maximumBrickSurfaceY =
+                std::max(maximumBrickSurfaceY, prepared.solidBedElevationMeters + prepared.activeOverhangExtentMeters);
+            anyStratifiedTile = anyStratifiedTile || prepared.stratifiedContinuumTileCount > 0U;
             hoistedStratifiedColumns[slot] =
                 prepared.stratifiedContinuumTileCount > 0U
                     ? buildHoistedStratifiedColumnBlend(prepared.stratifiedContinuumTiles,
@@ -77,6 +93,14 @@ inline bool sampleVolumetricBrickHermiteGridInto(
                 columnProjections[slot] = buildHoistedColumnVerticalProjection(prepared);
             }
         }
+    }
+
+    const double brickMinimumCornerY = specification.originMeters.y;
+    const double brickMaximumCornerY = specification.originMeters.y + static_cast<double>(cornerCount - 1U) * spacingMeters;
+    if (!anyStratifiedTile &&
+        (brickMaximumCornerY < minimumBrickSurfaceY - spacingMeters ||
+         brickMinimumCornerY > maximumBrickSurfaceY + spacingMeters)) {
+        return false;
     }
 
     std::array<HoistedElevationAngleBasis, cornerCount> elevationLevels{};
@@ -103,42 +127,39 @@ inline bool sampleVolumetricBrickHermiteGridInto(
             const HoistedStratifiedColumnBlend& hoistedStratified = hoistedStratifiedColumns[slot];
             const bool hasLandThreeDimensionalDetail = prepared.hasThreeDimensionalLandArchetype &&
                                                        prepared.archetypeThreeDimensionalDetailAmplitudeMeters > 1.0e-5;
-            const bool flatBypass = prepared.sculptingWeight <= 1.0e-6 && !hasLandThreeDimensionalDetail &&
-                                    prepared.stratifiedContinuumTileCount == 0U;
             const double minimumActiveY =
                 prepared.solidBedElevationMeters - prepared.activeUndercutExtentMeters - extraShellPadMeters;
             const double maximumActiveY =
                 prepared.solidBedElevationMeters + prepared.activeOverhangExtentMeters + extraShellPadMeters;
+            terrainArchetypes::ArchetypeThreeDimensionalColumnCache& archetypeCache = columnArchetypeCachesOut[slot];
+            if (hasLandThreeDimensionalDetail && !hoistedStratified.fullyStratified &&
+                brickMaximumCornerY >= minimumActiveY && brickMinimumCornerY <= maximumActiveY) {
+                archetypeCache = terrainArchetypes::prepareArchetypeThreeDimensionalColumnCache(
+                    {prepared.surfaceDirectionUnit.x, prepared.surfaceDirectionUnit.y, prepared.surfaceDirectionUnit.z},
+                    prepared.solidBedElevationMeters, prepared.archetypeWorldContext, prepared.archetypeRegionalWeights,
+                    prepared.archetypeHorizontalFilterWidthMeters, false);
+            }
+            const bool activeLandThreeDimensionalDetail =
+                hasLandThreeDimensionalDetail && archetypeCache.hasActiveThreeDimensionalDetail;
+            const bool flatBypass = prepared.sculptingWeight <= 1.0e-6 && !activeLandThreeDimensionalDetail &&
+                                    prepared.stratifiedContinuumTileCount == 0U;
 
+            const double envelopePaddingMeters = 3.0 * spacingMeters;
             for (std::uint32_t cornerY = 0U; cornerY < cornerCount; ++cornerY) {
                 const HoistedElevationAngleBasis& level = elevationLevels[cornerY];
-                const double elevationMeters = level.elevationMeters;
                 double signedDistanceMeters = 0.0;
                 if (hoistedStratified.fullyStratified) {
-                    signedDistanceMeters = hoistedStratified.evaluateBlendedTileDistanceMeters(elevationMeters);
-                } else if (hoistedStratified.activeTileCount > 0U) {
-                    const double macroDistanceMeters =
-                        (prepared.sculptingWeight <= 1.0e-6 && !hasLandThreeDimensionalDetail)
-                            ? (prepared.hasThreeDimensionalLandArchetype
-                                   ? ((elevationMeters - prepared.solidBedElevationMeters) * prepared.cosineSlope)
-                                   : (elevationMeters - prepared.solidBedElevationMeters))
-                            : ((elevationMeters < minimumActiveY || elevationMeters > maximumActiveY)
-                                   ? ((elevationMeters - prepared.solidBedElevationMeters) * prepared.cosineSlope)
-                                   : evaluatePreparedVolumetricMacroSignedDistanceFast(prepared, projection, level));
-                    const double tileDistanceMeters =
-                        hoistedStratified.evaluateBlendedTileDistanceMeters(elevationMeters);
-                    signedDistanceMeters = (1.0 - hoistedStratified.macroBlend) * macroDistanceMeters +
-                                           hoistedStratified.macroBlend * tileDistanceMeters;
-                } else if (flatBypass) {
-                    signedDistanceMeters =
-                        prepared.hasThreeDimensionalLandArchetype
-                            ? ((elevationMeters - prepared.solidBedElevationMeters) * prepared.cosineSlope)
-                            : (elevationMeters - prepared.solidBedElevationMeters);
-                } else if (elevationMeters < minimumActiveY || elevationMeters > maximumActiveY) {
-                    signedDistanceMeters = (elevationMeters - prepared.solidBedElevationMeters) * prepared.cosineSlope;
+                    signedDistanceMeters = hoistedStratified.evaluateBlendedTileDistanceMeters(level.elevationMeters);
                 } else {
+                    const double macroDistanceMeters = evaluateHoistedVolumetricColumnMacroDistanceFast(
+                        prepared, projection, level, archetypeCache, activeLandThreeDimensionalDetail, flatBypass,
+                        minimumActiveY, maximumActiveY, envelopePaddingMeters);
                     signedDistanceMeters =
-                        evaluatePreparedVolumetricMacroSignedDistanceFast(prepared, projection, level);
+                        hoistedStratified.activeTileCount > 0U
+                            ? ((1.0 - hoistedStratified.macroBlend) * macroDistanceMeters +
+                               hoistedStratified.macroBlend *
+                                   hoistedStratified.evaluateBlendedTileDistanceMeters(level.elevationMeters))
+                            : macroDistanceMeters;
                 }
                 const std::size_t linearIndex = sliceOffset + static_cast<std::size_t>(cornerY) * strideY + cornerX;
                 cornerDistanceData[linearIndex] = signedDistanceMeters;
@@ -177,16 +198,20 @@ inline bool sampleVolumetricBrickHermiteGridInto(
         const PreparedVolumetricColumn* baseColumnPointer = &startPrepared;
         const HoistedColumnVerticalProjection* precomputedProjection =
             hoistedStratifiedColumns[startSlot].fullyStratified ? nullptr : &columnProjections[startSlot];
+        const terrainArchetypes::ArchetypeThreeDimensionalColumnCache* archetypeCachePointer =
+            columnArchetypeCachesOut[startSlot].initialized ? &columnArchetypeCachesOut[startSlot] : nullptr;
         if (startX != endX || startZ != endZ) {
-            mixedColumnStorage = mixPreparedVolumetricColumns(
-                startPrepared, preparedColumnsOut[static_cast<std::size_t>(endZ) * cornerCount + endX],
-                crossingFraction);
+            const std::size_t endSlot = static_cast<std::size_t>(endZ) * cornerCount + endX;
+            mixedColumnStorage = mixPreparedVolumetricColumns(startPrepared, preparedColumnsOut[endSlot], crossingFraction);
             baseColumnPointer = &mixedColumnStorage;
             precomputedProjection = nullptr;
+            const std::size_t dominantSlot = crossingFraction < 0.5 ? startSlot : endSlot;
+            archetypeCachePointer =
+                columnArchetypeCachesOut[dominantSlot].initialized ? &columnArchetypeCachesOut[dominantSlot] : nullptr;
         }
-        const glm::dvec3 unitNormal =
-            evaluateVolumetricEdgeCrossingNormal(columnGrid, *baseColumnPointer, crossingMeters, startMeters, endMeters,
-                                                 startDistance, normalStepMeters, precomputedProjection);
+        const glm::dvec3 unitNormal = evaluateVolumetricEdgeCrossingNormal(
+            columnGrid, *baseColumnPointer, crossingMeters, startMeters, endMeters, startDistance, normalStepMeters,
+            precomputedProjection, archetypeCachePointer);
         return HermiteEdgeCrossing{.positionMeters = crossingMeters, .unitNormal = unitNormal, .valid = true};
     };
 

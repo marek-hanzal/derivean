@@ -7,15 +7,19 @@
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/fn/InvalidateVolumetricChunkPlanCache.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <glm/vec2.hpp>
 #include <glm/vec4.hpp>
 #include <span>
+#include <unordered_set>
 #include <vector>
 
 namespace derivean::render::world {
+
+using CoveredVolumetricStaticChunkSet = std::unordered_set<SurfaceChunkBoundsKey, SurfaceChunkBoundsKeyHash>;
 
 // Associates one eligible static surface chunk with the vertical 3D volumetric bricks required to cover it atomically.
 struct PlannedVolumetricStaticChunk {
@@ -40,11 +44,13 @@ struct PlannedVolumetricStaticChunk {
 [[nodiscard]] bool isVolumetricTerrainEligible(const engine::surfaceExplorer::SurfaceRelief* relief) noexcept;
 
 // Plans vertical 3D volumetric brick keys for Band A tiles assigned by ThreeBandTilePartitioner (including +/-20%
-// hysteresis), with zero molten/water/sea-ice skip gates.
+// hysteresis), with zero molten/water/sea-ice skip gates. Prioritizes frustum-visible camera chunks before off-screen
+// near-field shadow chunks and parallelizes cold footprint cache misses on workQueue when available.
 void planVisibleVolumetricTerrainBricks(
     std::span<const glm::vec4> candidateBandAChunks, const engine::surfaceExplorer::SurfaceExplorer& explorer,
     const engine::surfaceExplorer::SurfaceRelief& relief, double planetRadiusMeters, glm::dvec2 observerChartMeters,
     VolumetricChunkPlanCacheMap& chunkPlanCacheInOut, std::vector<PlannedVolumetricStaticChunk>& plannedChunksOut,
-    std::vector<engine::surfaceVolumetricTerrain::VolumetricTerrainBrickKey>& orderedRequestedBricksOut);
+    std::vector<engine::surfaceVolumetricTerrain::VolumetricTerrainBrickKey>& orderedRequestedBricksOut,
+    const CoveredVolumetricStaticChunkSet* cameraOwnedKeys = nullptr, core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::render::world

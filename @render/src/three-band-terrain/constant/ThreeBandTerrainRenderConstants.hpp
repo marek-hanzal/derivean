@@ -31,8 +31,8 @@ inline constexpr std::uint32_t bandBGridPointsPerSide = 17U;
 // Allow Band B to cover down to 4 m tiles so progressive Band A handoff has zero black holes while bricks bake.
 inline constexpr std::uint32_t bandBMinimumChunkEdgeMeters = 4U;
 inline constexpr std::uint32_t bandBMaximumChunkEdgeMeters = 65'536U;
-inline constexpr std::uint32_t bandBWarmupBuildBudgetPerFrame = 48U;
-inline constexpr std::uint32_t bandBSteadyBuildBudgetPerFrame = 32U;
+inline constexpr std::uint32_t bandBWarmupBuildBudgetPerFrame = 96U;
+inline constexpr std::uint32_t bandBSteadyBuildBudgetPerFrame = 64U;
 inline constexpr std::size_t bandBMaximumCachedTiles = 1'536U;
 inline constexpr std::uint32_t bandBMaximumShellBlocks = 1'024U;
 inline constexpr std::uint32_t bandBInvalidShellBlockIndex = 0xFFFFFFFFU;

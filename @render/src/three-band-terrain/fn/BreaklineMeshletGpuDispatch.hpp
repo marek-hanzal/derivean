@@ -27,6 +27,7 @@
 #include <memory>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -93,6 +94,32 @@ inline void buildMissingBandBTileCacheEntries(std::span<const BandBMeshletTileKe
         };
     }
     evictStaleBandBTileCacheEntries(tileCache);
+}
+
+// Returns true when activeKeySequence is an exact draw-time subset of lastUploadedKeySequence after excluding Band A
+// covered tiles (avoiding full multi-megabyte Band B GPU re-uploads every frame while Band A streams in).
+[[nodiscard]] inline bool canReuseCommittedBandBUploadWithLowerBandMask(
+    std::span<const BandBMeshletTileKey> activeKeySequence,
+    std::span<const BandBMeshletTileKey> lastUploadedKeySequence,
+    const ExcludedBandBoundsIndex& excludedLowerBandIndex) noexcept {
+    if (activeKeySequence.empty() || activeKeySequence.size() >= lastUploadedKeySequence.size() ||
+        activeKeySequence.size() * 2U < lastUploadedKeySequence.size()) {
+        return false;
+    }
+    std::unordered_set<BandBMeshletTileKey, BandBMeshletTileKeyHash> activeKeySet;
+    activeKeySet.reserve(activeKeySequence.size() * 2U);
+    for (const BandBMeshletTileKey& activeKey : activeKeySequence) {
+        activeKeySet.insert(activeKey);
+    }
+    std::size_t matchedActiveCount = 0U;
+    for (const BandBMeshletTileKey& uploadedKey : lastUploadedKeySequence) {
+        if (activeKeySet.contains(uploadedKey)) {
+            ++matchedActiveCount;
+        } else if (!excludedLowerBandIndex.overlaps(uploadedKey.boundsKey)) {
+            return false;
+        }
+    }
+    return matchedActiveCount == activeKeySet.size();
 }
 
 struct BreaklineMeshletDrawBatch {

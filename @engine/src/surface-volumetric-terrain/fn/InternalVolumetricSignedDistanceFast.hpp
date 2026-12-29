@@ -7,6 +7,8 @@
 #include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedCoupling.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricTerrainNoise.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
+#include "terrain-archetypes/schema/ArchetypeThreeDimensionalColumnCache.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
 #include <algorithm>
@@ -136,6 +138,40 @@ struct HoistedColumnVerticalProjection {
     return blendSignedDistanceWithStratifiedTiles(prepared.stratifiedContinuumTiles,
                                                   prepared.stratifiedContinuumTileCount, prepared.surfaceDirectionUnit,
                                                   level.elevationMeters, macroSignedDistance);
+}
+
+// Fast scalar-only column macro distance using precomputed 2D archetype caches and exact zero-crossing + AO stencil
+// envelope skipping (outside |base| > maxDelta + 3*h, sign and adjacent AO probes are guaranteed unaffected).
+[[nodiscard]] inline double evaluateHoistedVolumetricColumnMacroDistanceFast(
+    const PreparedVolumetricColumn& prepared, const HoistedColumnVerticalProjection& projection,
+    const HoistedElevationAngleBasis& level, const terrainArchetypes::ArchetypeThreeDimensionalColumnCache& archetypeCache,
+    bool activeLandThreeDimensionalDetail, bool flatBypass, double minimumActiveY, double maximumActiveY,
+    double envelopePaddingMeters) noexcept {
+    const double elevationMeters = level.elevationMeters;
+    const double elevationOffset = elevationMeters - prepared.solidBedElevationMeters;
+    if (flatBypass) {
+        return prepared.hasThreeDimensionalLandArchetype ? (elevationOffset * prepared.cosineSlope) : elevationOffset;
+    }
+    const double slopedDistance = elevationOffset * prepared.cosineSlope;
+    if (elevationMeters < minimumActiveY || elevationMeters > maximumActiveY) {
+        return slopedDistance;
+    }
+    if (activeLandThreeDimensionalDetail) {
+        const double windowWeight =
+            1.0 - simulation::math::evaluateSmoothStep(archetypeCache.surfaceWindowInnerMeters,
+                                                       archetypeCache.surfaceWindowOuterMeters,
+                                                       std::abs(elevationOffset));
+        if (std::abs(slopedDistance) > archetypeCache.maximumDeltaBoundMeters * windowWeight + envelopePaddingMeters) {
+            return slopedDistance;
+        }
+        const glm::dvec3 queryWorld = prepared.planetFixedSurfaceMeters + prepared.surfaceDirectionUnit * elevationMeters;
+        return slopedDistance + terrainArchetypes::evaluateArchetypeThreeDimensionalSignedDistanceDeltaCached(
+                                    {queryWorld.x, queryWorld.y, queryWorld.z}, elevationMeters,
+                                    prepared.solidBedElevationMeters, archetypeCache);
+    }
+    return prepared.hasThreeDimensionalLandArchetype
+               ? slopedDistance
+               : evaluatePreparedVolumetricMacroSignedDistanceFast(prepared, projection, level);
 }
 
 } // namespace derivean::engine::surfaceVolumetricTerrain::detail

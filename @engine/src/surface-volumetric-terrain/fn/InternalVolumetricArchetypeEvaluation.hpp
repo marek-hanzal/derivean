@@ -5,6 +5,7 @@
 #include "surface-volumetric-terrain/schema/VolumetricTerrainMatterSample.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
@@ -173,11 +174,11 @@ inline void blendInterpolatedColumnArchetypeFields(const std::array<const Volume
                   corners[3U]->archetypeThreeDimensionalDetailAmplitudeMeters});
 }
 
-inline void applyLandArchetypeSurfaceMatter(const VolumetricTerrainColumnContext& column,
-                                            const glm::dvec3& planetFixedSurfaceMeters,
-                                            const glm::dvec3& surfaceDirectionUnit, double macroSurfaceElevationMeters,
-                                            glm::dvec3 pointChartMeters, glm::dvec3 outwardUnitNormal,
-                                            VolumetricTerrainMatterSample& sampleInOut) noexcept {
+inline void applyLandArchetypeSurfaceMatter(
+    const VolumetricTerrainColumnContext& column, const glm::dvec3& planetFixedSurfaceMeters,
+    const glm::dvec3& surfaceDirectionUnit, double macroSurfaceElevationMeters, glm::dvec3 pointChartMeters,
+    glm::dvec3 outwardUnitNormal, VolumetricTerrainMatterSample& sampleInOut,
+    const terrainArchetypes::ArchetypeThreeDimensionalColumnCache* archetypeColumnCache = nullptr) noexcept {
     const glm::dvec3 queryWorld = planetFixedSurfaceMeters + surfaceDirectionUnit * pointChartMeters.y;
     const glm::dvec3 worldNormalCandidate = outwardUnitNormal.x * column.chartEastUnit +
                                             outwardUnitNormal.y * surfaceDirectionUnit +
@@ -188,11 +189,11 @@ inline void applyLandArchetypeSurfaceMatter(const VolumetricTerrainColumnContext
                                            : surfaceDirectionUnit;
     const double upwardNormalCosine = std::clamp(outwardUnitNormal.y, -1.0, 1.0);
     const terrainArchetypes::ArchetypeThreeDimensionalDetailSample detailSample =
-        terrainArchetypes::evaluateArchetypeThreeDimensionalSurfaceMatter(
+        terrainArchetypes::evaluateArchetypeThreeDimensionalSurfaceMatterCached(
             core::Vector3Double{queryWorld.x, queryWorld.y, queryWorld.z}, pointChartMeters.y,
             macroSurfaceElevationMeters, core::Vector3Double{worldNormalUnit.x, worldNormalUnit.y, worldNormalUnit.z},
             upwardNormalCosine, column.archetypeWorldContext, column.archetypeRegionalWeights,
-            column.voxelFilterWidthMeters);
+            column.voxelFilterWidthMeters, archetypeColumnCache);
 
     sampleInOut.surfaceTemperatureKelvin = column.archetypeTemperatureKelvin;
     sampleInOut.authoritativeMoltenPlate = false;

@@ -157,11 +157,15 @@ bool BreaklineMeshletRenderer::prepareAndUploadFrame(SDL_GPUCommandBuffer* comma
         clearActiveCoverage();
         return true;
     }
-    if (!gpuUploadDirty_ && activeKeySequence_ == lastUploadedKeySequence_ && hasCommittedGpuDraws) {
-        if (!coveredKeysMatchLastUpload_) {
+    if (!gpuUploadDirty_ && hasCommittedGpuDraws &&
+        (activeKeySequence_ == lastUploadedKeySequence_ ||
+         detail::canReuseCommittedBandBUploadWithLowerBandMask(activeKeySequence_, lastUploadedKeySequence_,
+                                                               lastExcludedLowerBandIndex_))) {
+        const bool exactMatch = activeKeySequence_ == lastUploadedKeySequence_;
+        if (!exactMatch || !coveredKeysMatchLastUpload_) {
             detail::populateFilteredBandBCoveredStaticChunkKeys(activeKeySequence_, lastExcludedLowerBandIndex_,
                                                                 excludedUpperBandKeys, coveredStaticChunkKeys_);
-            coveredKeysMatchLastUpload_ = true;
+            coveredKeysMatchLastUpload_ = exactMatch;
         }
         activeFrameDrawsCommitted_ = true;
         return true;

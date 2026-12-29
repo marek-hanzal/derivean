@@ -58,10 +58,16 @@ struct EvaluatedThreeBandArchetypeNode {
             ? (1.0 - simulation::math::evaluateSmoothStep(bandBMinimumDistanceMeters, bandBMaximumHalfExtentMeters,
                                                           horizontalDistanceMeters))
             : 1.0;
+    const double distanceRampFilterWidthMeters =
+        std::clamp(16.0 + 0.011 * std::max(horizontalDistanceMeters - bandAMaximumDistanceMeters, 0.0), 16.0, 240.0);
+    // Match Band A's exact voxel filter width (edge / 16) for zero-hole near-field handoff tiles inside Band A's
+    // radius, joining the outer 16..240 m distance ramp continuously at bandAMaximumDistanceMeters.
     const double continuousFilterWidthMeters =
         isEraOneArchetype
             ? std::max(horizontalFilterWidthMeters, 0.25)
-            : std::clamp(16.0 + 0.011 * std::max(horizontalDistanceMeters - bandAMaximumDistanceMeters, 0.0), 16.0, 240.0);
+            : (horizontalDistanceMeters < bandAMaximumDistanceMeters
+                   ? std::clamp(horizontalFilterWidthMeters, 0.25, 16.0)
+                   : distanceRampFilterWidthMeters);
     const engine::terrainArchetypes::LocalFeatureArchetypeResult localFeature =
         engine::terrainArchetypes::evaluateLocalFeatureArchetype(
             archetypeContext.worldPositionMeters, archetypeContext, regionalWeights,

@@ -47,8 +47,18 @@ struct OrogenicPlanetaryAxisFrame {
 }
 
 // Globally constant planet-fixed orthonormal triad rotated deterministically from planetSeed (zero spatial derivative).
-[[nodiscard]] inline std::array<core::Vector3Double, 3U> buildGlobalSeededRotationBasis(
+[[nodiscard]] inline const std::array<core::Vector3Double, 3U>& buildGlobalSeededRotationBasis(
     std::uint64_t planetSeed) noexcept {
+    struct CachedRotationBasisEntry {
+        std::uint64_t seed = 0U;
+        bool initialized = false;
+        std::array<core::Vector3Double, 3U> basis{};
+    };
+    thread_local std::array<CachedRotationBasisEntry, 16U> cache{};
+    CachedRotationBasisEntry& slot = cache[mixSplitMix64Bits(planetSeed) & 15U];
+    if (slot.initialized && slot.seed == planetSeed) {
+        return slot.basis;
+    }
     const std::uint64_t hashOne = mixSplitMix64Bits(planetSeed ^ 0x4F524F47454E4931ULL);
     const std::uint64_t hashTwo = mixSplitMix64Bits(hashOne ^ 0x4F524F47454E4932ULL);
     const std::uint64_t hashThree = mixSplitMix64Bits(hashTwo ^ 0x4F524F47454E4933ULL);
@@ -56,14 +66,9 @@ struct OrogenicPlanetaryAxisFrame {
     const double pitchCosine = 2.0 * convertBitsToUnitDouble(hashTwo) - 1.0;
     const double pitchSine = std::sqrt(std::max(0.0, 1.0 - pitchCosine * pitchCosine));
     const double rollRadians = 2.0 * std::numbers::pi * convertBitsToUnitDouble(hashThree);
-    const core::Vector3Double axisZero{
-        pitchSine * std::cos(yawRadians),
-        pitchCosine,
-        pitchSine * std::sin(yawRadians),
-    };
-    const core::Vector3Double referenceAxis = std::abs(axisZero.coordinateY) < 0.85
-                                                  ? core::Vector3Double{0.0, 1.0, 0.0}
-                                                  : core::Vector3Double{1.0, 0.0, 0.0};
+    const core::Vector3Double axisZero{pitchSine * std::cos(yawRadians), pitchCosine, pitchSine * std::sin(yawRadians)};
+    const core::Vector3Double referenceAxis =
+        std::abs(axisZero.coordinateY) < 0.85 ? core::Vector3Double{0.0, 1.0, 0.0} : core::Vector3Double{1.0, 0.0, 0.0};
     const core::Vector3Double tangentZero =
         sanitizeUnitDirectionVector(core::computeCrossProduct(referenceAxis, axisZero));
     const core::Vector3Double tangentOne =
@@ -71,12 +76,25 @@ struct OrogenicPlanetaryAxisFrame {
     const core::Vector3Double axisOne = core::addVectors(core::scaleVector(tangentZero, std::cos(rollRadians)),
                                                          core::scaleVector(tangentOne, std::sin(rollRadians)));
     const core::Vector3Double axisTwo = sanitizeUnitDirectionVector(core::computeCrossProduct(axisZero, axisOne));
-    return {axisZero, sanitizeUnitDirectionVector(axisOne), axisTwo};
+    slot.seed = planetSeed;
+    slot.initialized = true;
+    slot.basis = {axisZero, sanitizeUnitDirectionVector(axisOne), axisTwo};
+    return slot.basis;
 }
 
 // Six antipodal icosahedral axes rotated globally by planetSeed: max angle to any tangent vector <= 37.38 deg.
-[[nodiscard]] inline std::array<OrogenicPlanetaryAxisFrame, 6U> buildGlobalIcosahedralAxisFrames(
+[[nodiscard]] inline const std::array<OrogenicPlanetaryAxisFrame, 6U>& buildGlobalIcosahedralAxisFrames(
     std::uint64_t planetSeed) noexcept {
+    struct CachedAxisFrameEntry {
+        std::uint64_t seed = 0U;
+        bool initialized = false;
+        std::array<OrogenicPlanetaryAxisFrame, 6U> frames{};
+    };
+    thread_local std::array<CachedAxisFrameEntry, 16U> cache{};
+    CachedAxisFrameEntry& slot = cache[mixSplitMix64Bits(planetSeed) & 15U];
+    if (slot.initialized && slot.seed == planetSeed) {
+        return slot.frames;
+    }
     constexpr double goldenRatio = 1.6180339887498948482;
     const double inverseNorm = 1.0 / std::sqrt(1.0 + goldenRatio * goldenRatio);
     const std::array<core::Vector3Double, 6U> canonicalAxes{{
@@ -87,7 +105,7 @@ struct OrogenicPlanetaryAxisFrame {
         {goldenRatio * inverseNorm, 0.0, inverseNorm},
         {-goldenRatio * inverseNorm, 0.0, inverseNorm},
     }};
-    const auto rotationBasis = buildGlobalSeededRotationBasis(planetSeed);
+    const auto& rotationBasis = buildGlobalSeededRotationBasis(planetSeed);
     std::array<OrogenicPlanetaryAxisFrame, 6U> frames{};
     for (std::size_t frameIndex = 0U; frameIndex < 6U; ++frameIndex) {
         const core::Vector3Double& local = canonicalAxes[frameIndex];
@@ -95,13 +113,11 @@ struct OrogenicPlanetaryAxisFrame {
             core::addVectors(core::scaleVector(rotationBasis[0U], local.coordinateX),
                              core::scaleVector(rotationBasis[1U], local.coordinateY)),
             core::scaleVector(rotationBasis[2U], local.coordinateZ)));
-        const core::Vector3Double helper = std::abs(rotatedAxis.coordinateY) < 0.85
-                                               ? core::Vector3Double{0.0, 1.0, 0.0}
-                                               : core::Vector3Double{1.0, 0.0, 0.0};
-        const core::Vector3Double alongOne =
-            sanitizeUnitDirectionVector(core::computeCrossProduct(helper, rotatedAxis));
-        const core::Vector3Double alongTwo =
-            sanitizeUnitDirectionVector(core::computeCrossProduct(rotatedAxis, alongOne));
+        const core::Vector3Double helper =
+            std::abs(rotatedAxis.coordinateY) < 0.85 ? core::Vector3Double{0.0, 1.0, 0.0}
+                                                     : core::Vector3Double{1.0, 0.0, 0.0};
+        const core::Vector3Double alongOne = sanitizeUnitDirectionVector(core::computeCrossProduct(helper, rotatedAxis));
+        const core::Vector3Double alongTwo = sanitizeUnitDirectionVector(core::computeCrossProduct(rotatedAxis, alongOne));
         const std::uint64_t phaseSeed =
             mixSplitMix64Bits(planetSeed ^ (static_cast<std::uint64_t>(frameIndex + 1U) * 0x9E3779B97F4A7C15ULL));
         frames[frameIndex] = OrogenicPlanetaryAxisFrame{
@@ -112,7 +128,10 @@ struct OrogenicPlanetaryAxisFrame {
             .phaseOffsetOne = 2.0 * std::numbers::pi * convertBitsToUnitDouble(mixSplitMix64Bits(phaseSeed)),
         };
     }
-    return frames;
+    slot.seed = planetSeed;
+    slot.initialized = true;
+    slot.frames = frames;
+    return slot.frames;
 }
 
 [[nodiscard]] inline std::array<double, 6U> computeOrogenicAxisWeights(

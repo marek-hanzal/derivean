@@ -81,7 +81,15 @@ float4 fragmentMain(BreaklineMeshletVertexOutput input) : SV_Target {
             const StratigraphicShellRaymarchResult shellResult = evaluateStratigraphicShellRaymarch(
                 shellBlock, input.materialCoordinatesMeters, normalize(input.chartUnitNormal), chartViewRayUnit,
                 chartLightUnit, eyeDistanceMeters, 6u, 5u, 6u);
-            const float effectiveWeight = steepShellWeight * shellResult.shellFadeWeight;
+            const float pixelFootprintMeters =
+                max(max(length(materialDerivativeX), length(materialDerivativeY)), 1.0e-3);
+            const float minimumJointSpacingMeters = max(
+                min(shellBlock.cleavageFrame.primaryJointNormalAndSpacingMeters.w,
+                    shellBlock.cleavageFrame.secondaryJointNormalAndSpacingMeters.w),
+                1.0e-2);
+            const float nyquistFade =
+                1.0 - smoothstep(0.28 * minimumJointSpacingMeters, 0.72 * minimumJointSpacingMeters, pixelFootprintMeters);
+            const float effectiveWeight = steepShellWeight * shellResult.shellFadeWeight * nyquistFade;
             if (shellResult.hitValid != 0u && effectiveWeight > 1.0e-4) {
                 const float3 shellNormalChart = normalize(shellResult.surfaceNormalAndShadowVisibility.xyz);
                 const float3 shellNormalCurved = normalize(

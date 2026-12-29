@@ -6,6 +6,8 @@
 #include "surface-volumetric-terrain/fn/InternalVolumetricBrickHermiteGrid.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricBrickPostProcess.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
+#include "terrain-archetypes/schema/ArchetypeThreeDimensionalColumnCache.hpp"
 
 #include <algorithm>
 #include <array>
@@ -43,9 +45,11 @@ VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const VolumetricTerra
     thread_local dualContouring::HermiteSampledGrid scratchHermiteGrid{};
     thread_local std::array<detail::PreparedVolumetricColumn, horizontalCornerTotal> scratchPreparedColumns{};
     thread_local std::array<float, totalCorners> scratchCornerDistancesFloat{};
+    thread_local std::array<terrainArchetypes::ArchetypeThreeDimensionalColumnCache, horizontalCornerTotal>
+        scratchArchetypeColumnCaches{};
 
     if (!detail::sampleVolumetricBrickHermiteGridInto(columnGrid, key, scratchHermiteGrid, scratchPreparedColumns,
-                                                      scratchCornerDistancesFloat)) {
+                                                      scratchCornerDistancesFloat, scratchArchetypeColumnCaches)) {
         return brickMesh;
     }
 
@@ -136,8 +140,20 @@ VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const VolumetricTerra
                                           weightZeroOne * preparedZeroOne.tectonicFoldWarpMeters +
                                           weightOneOne * preparedOneOne.tectonicFoldWarpMeters;
 
+        const VolumetricTerrainColumnContext& nearestCornerColumn = columnGrid.cornerColumns[nearestSlot];
+        terrainArchetypes::ArchetypeThreeDimensionalColumnCache& nearestArchetypeCache =
+            scratchArchetypeColumnCaches[nearestSlot];
+        if (nearestCornerColumn.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::OrogenicFoldBelt &&
+            !nearestCornerColumn.isArchetypeFallbackGrey && !nearestArchetypeCache.hasCachedMatterParameters) {
+            nearestArchetypeCache = terrainArchetypes::prepareArchetypeThreeDimensionalColumnCache(
+                {nearestCornerColumn.surfaceDirectionUnit.x, nearestCornerColumn.surfaceDirectionUnit.y,
+                 nearestCornerColumn.surfaceDirectionUnit.z},
+                nearestCornerColumn.solidBedElevationMeters, nearestCornerColumn.archetypeWorldContext,
+                nearestCornerColumn.archetypeRegionalWeights, nearestCornerColumn.voxelFilterWidthMeters, true);
+        }
         const VolumetricTerrainMatterSample matter = evaluateVolumetricTerrainMatterPrepared(
-            columnGrid.cornerColumns[nearestSlot], prepared, positionMeters, unitNormal);
+            nearestCornerColumn, prepared, positionMeters, unitNormal,
+            nearestArchetypeCache.hasCachedMatterParameters ? &nearestArchetypeCache : nullptr, false);
         const float bakedOcclusion = detail::evaluateBakedVolumetricAmbientOcclusionFast(
             scratchCornerDistancesFloat.data(), scratchHermiteGrid.specification, rawVertex.positionMeters,
             rawVertex.unitNormal);

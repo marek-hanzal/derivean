@@ -8,6 +8,7 @@
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricArchetypeCorners.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlays.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricRegionalCoupling.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedCoupling.hpp"
@@ -113,27 +114,25 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
     std::array<double, haloTotal> haloSolidBedElevationMeters{};
     std::array<std::uint8_t, haloTotal> haloModifiedByLiveOverlay{};
     const double apronOffsetMeters = static_cast<double>(volumetricBrickApronCells) * columnGrid.voxelSpacingMeters;
-    const auto evaluateLiveOverlayCornerAtOffset = [&](int offsetX, int offsetZ, bool& modifiedOut) noexcept {
+    const auto applyLiveOverlaysAtCornerOffset = [&](int offsetX, int offsetZ, VolumetricTerrainColumnContext& column,
+                                                     bool& modifiedOut) noexcept {
         const double chartEastMeters = static_cast<double>(originEastMeters) - apronOffsetMeters +
                                        static_cast<double>(offsetX) * columnGrid.voxelSpacingMeters;
         const double chartSouthMeters = static_cast<double>(originSouthMeters) - apronOffsetMeters +
                                         static_cast<double>(offsetZ) * columnGrid.voxelSpacingMeters;
-        VolumetricTerrainColumnContext interpolated =
-            interpolateVolumetricTerrainColumn(columnGrid, {chartEastMeters, chartSouthMeters});
         const glm::dvec3 exactDirectionUnit = glm::normalize(surfaceExplorer::surfaceDirectionToWorld(
             explorer, {chartEastMeters / radiusMeters, 1.0, chartSouthMeters / radiusMeters}));
-        interpolated.surfaceDirectionUnit = exactDirectionUnit;
-        interpolated.planetFixedSurfaceMeters = exactDirectionUnit * radiusMeters;
+        column.surfaceDirectionUnit = exactDirectionUnit;
+        column.planetFixedSurfaceMeters = exactDirectionUnit * radiusMeters;
         modifiedOut = applyNonStratifiedLiveOverlays
                           ? detail::applyVolumetricLiveReliefOverlaysToColumn(
                                 liveRelief, exactDirectionUnit, columnGrid.voxelSpacingMeters, includeDepositedVoxels,
-                                interpolated, &interpolated.dryBedAlbedoRgb, applyLiveWaterFlowOverlay, true)
+                                column, &column.dryBedAlbedoRgb, applyLiveWaterFlowOverlay, true)
                           : false;
         if (!overlappingStratifiedTiles.empty()) {
-            interpolated.stratifiedContinuumTiles =
+            column.stratifiedContinuumTiles =
                 detail::resolveCoveringStratifiedTilesForDirection(overlappingStratifiedTiles, exactDirectionUnit);
         }
-        return interpolated;
     };
 
     for (std::uint32_t cornerZ = 0U; cornerZ < count; ++cornerZ) {
@@ -142,34 +141,42 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
         for (std::uint32_t cornerX = 0U; cornerX < count; ++cornerX) {
             const double chartEastMeters = static_cast<double>(originEastMeters) - apronOffsetMeters +
                                            static_cast<double>(cornerX) * columnGrid.voxelSpacingMeters;
-            const std::size_t slot = static_cast<std::size_t>(cornerZ) * count + cornerX;
-            if (!applyPerCornerLiveOverlays) {
-                columnGrid.cornerColumns[slot] =
-                    interpolateVolumetricTerrainColumn(columnGrid, {chartEastMeters, chartSouthMeters});
-                continue;
-            }
-            bool cornerModified = false;
-            columnGrid.cornerColumns[slot] =
-                evaluateLiveOverlayCornerAtOffset(static_cast<int>(cornerX), static_cast<int>(cornerZ), cornerModified);
-            if (applyNonStratifiedLiveOverlays) {
-                const std::size_t haloSlot = static_cast<std::size_t>(cornerZ + 1U) * haloCount + (cornerX + 1U);
-                haloSolidBedElevationMeters[haloSlot] = columnGrid.cornerColumns[slot].solidBedElevationMeters;
-                haloModifiedByLiveOverlay[haloSlot] = cornerModified ? 1U : 0U;
+            columnGrid.cornerColumns[static_cast<std::size_t>(cornerZ) * count + cornerX] =
+                interpolateVolumetricTerrainColumn(columnGrid, {chartEastMeters, chartSouthMeters});
+        }
+    }
+    detail::refineCoarseLandArchetypeCornerGrid(explorer, radiusMeters, columnGrid);
+    if (applyPerCornerLiveOverlays) {
+        for (std::uint32_t cornerZ = 0U; cornerZ < count; ++cornerZ) {
+            for (std::uint32_t cornerX = 0U; cornerX < count; ++cornerX) {
+                const std::size_t slot = static_cast<std::size_t>(cornerZ) * count + cornerX;
+                bool cornerModified = false;
+                applyLiveOverlaysAtCornerOffset(static_cast<int>(cornerX), static_cast<int>(cornerZ),
+                                                columnGrid.cornerColumns[slot], cornerModified);
+                if (applyNonStratifiedLiveOverlays) {
+                    const std::size_t haloSlot = static_cast<std::size_t>(cornerZ + 1U) * haloCount + (cornerX + 1U);
+                    haloSolidBedElevationMeters[haloSlot] = columnGrid.cornerColumns[slot].solidBedElevationMeters;
+                    haloModifiedByLiveOverlay[haloSlot] = cornerModified ? 1U : 0U;
+                }
             }
         }
     }
 
     if (applyNonStratifiedLiveOverlays) {
-        // Populate the 1-corner outer halo [-1, count] so every ghost-apron corner in [0, count - 1] evaluates the
-        // exact same symmetric 2*spacing central-difference stencil across neighboring bricks (zero brick-seam gap).
+        // Populate 1-corner outer halo [-1, count] for identical symmetric central-difference slopes across neighbors.
         for (std::uint32_t haloZ = 0U; haloZ < haloCount; ++haloZ) {
             for (std::uint32_t haloX = 0U; haloX < haloCount; ++haloX) {
-                if (haloZ > 0U && haloZ <= count && haloX > 0U && haloX <= count) {
-                    continue;
-                }
+                if (haloZ > 0U && haloZ <= count && haloX > 0U && haloX <= count) { continue; }
+                const int offsetX = static_cast<int>(haloX) - 1;
+                const int offsetZ = static_cast<int>(haloZ) - 1;
+                const double chartEastMeters = static_cast<double>(originEastMeters) - apronOffsetMeters +
+                                               static_cast<double>(offsetX) * columnGrid.voxelSpacingMeters;
+                const double chartSouthMeters = static_cast<double>(originSouthMeters) - apronOffsetMeters +
+                                                static_cast<double>(offsetZ) * columnGrid.voxelSpacingMeters;
+                VolumetricTerrainColumnContext haloColumn =
+                    interpolateVolumetricTerrainColumn(columnGrid, {chartEastMeters, chartSouthMeters});
                 bool haloCornerModified = false;
-                const VolumetricTerrainColumnContext haloColumn = evaluateLiveOverlayCornerAtOffset(
-                    static_cast<int>(haloX) - 1, static_cast<int>(haloZ) - 1, haloCornerModified);
+                applyLiveOverlaysAtCornerOffset(offsetX, offsetZ, haloColumn, haloCornerModified);
                 const std::size_t haloSlot = static_cast<std::size_t>(haloZ) * haloCount + haloX;
                 haloSolidBedElevationMeters[haloSlot] = haloColumn.solidBedElevationMeters;
                 haloModifiedByLiveOverlay[haloSlot] = haloCornerModified ? 1U : 0U;
@@ -177,27 +184,20 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
         }
         const double symmetricSpanMeters = 2.0 * columnGrid.voxelSpacingMeters;
         for (std::uint32_t cornerZ = 0U; cornerZ < count; ++cornerZ) {
-            const std::uint32_t haloZ = cornerZ + 1U;
             for (std::uint32_t cornerX = 0U; cornerX < count; ++cornerX) {
-                const std::uint32_t haloX = cornerX + 1U;
-                const std::size_t centerHalo = static_cast<std::size_t>(haloZ) * haloCount + haloX;
-                const std::size_t westHalo = centerHalo - 1U;
-                const std::size_t eastHalo = centerHalo + 1U;
-                const std::size_t northHalo = centerHalo - haloCount;
-                const std::size_t southHalo = centerHalo + haloCount;
-                if (haloModifiedByLiveOverlay[centerHalo] == 0U && haloModifiedByLiveOverlay[westHalo] == 0U &&
-                    haloModifiedByLiveOverlay[eastHalo] == 0U && haloModifiedByLiveOverlay[northHalo] == 0U &&
-                    haloModifiedByLiveOverlay[southHalo] == 0U) {
+                const std::size_t centerHalo = static_cast<std::size_t>(cornerZ + 1U) * haloCount + (cornerX + 1U);
+                if (haloModifiedByLiveOverlay[centerHalo] == 0U && haloModifiedByLiveOverlay[centerHalo - 1U] == 0U &&
+                    haloModifiedByLiveOverlay[centerHalo + 1U] == 0U &&
+                    haloModifiedByLiveOverlay[centerHalo - haloCount] == 0U &&
+                    haloModifiedByLiveOverlay[centerHalo + haloCount] == 0U) {
                     continue;
                 }
                 VolumetricTerrainColumnContext& corner =
                     columnGrid.cornerColumns[static_cast<std::size_t>(cornerZ) * count + cornerX];
-                corner.macroGradientEast =
-                    (haloSolidBedElevationMeters[eastHalo] - haloSolidBedElevationMeters[westHalo]) /
-                    symmetricSpanMeters;
-                corner.macroGradientSouth =
-                    (haloSolidBedElevationMeters[southHalo] - haloSolidBedElevationMeters[northHalo]) /
-                    symmetricSpanMeters;
+                corner.macroGradientEast = (haloSolidBedElevationMeters[centerHalo + 1U] -
+                                            haloSolidBedElevationMeters[centerHalo - 1U]) / symmetricSpanMeters;
+                corner.macroGradientSouth = (haloSolidBedElevationMeters[centerHalo + haloCount] -
+                                             haloSolidBedElevationMeters[centerHalo - haloCount]) / symmetricSpanMeters;
                 corner.macroSlopeMagnitude = std::max(corner.macroSlopeMagnitude,
                                                       std::hypot(corner.macroGradientEast, corner.macroGradientSouth));
             }

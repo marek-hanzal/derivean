@@ -3,6 +3,7 @@
 #include "surface-volumetric-terrain/fn/InternalVolumetricStrataSculpting.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnContext.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainMatterSample.hpp"
+#include "terrain-archetypes/schema/ArchetypeThreeDimensionalColumnCache.hpp"
 
 #include <glm/vec3.hpp>
 
@@ -16,7 +17,9 @@ namespace derivean::engine::surfaceVolumetricTerrain {
 // Fast per-vertex matter classifier reusing an already-prepared column context.
 [[nodiscard]] VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
     const VolumetricTerrainColumnContext& column, const detail::PreparedVolumetricColumn& prepared,
-    glm::dvec3 pointChartMeters, glm::dvec3 outwardUnitNormal) noexcept;
+    glm::dvec3 pointChartMeters, glm::dvec3 outwardUnitNormal,
+    const terrainArchetypes::ArchetypeThreeDimensionalColumnCache* archetypeColumnCache = nullptr,
+    bool evaluateSignedDistance = true) noexcept;
 
 // Evaluates the full 3D volumetric matter classification, iron-oxide stratigraphic band phase, linear mineralogy
 // albedo, roughness, wetness, and molten plate state at an extracted surface point with known outward unit normal.

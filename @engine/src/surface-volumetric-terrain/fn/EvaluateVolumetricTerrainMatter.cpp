@@ -18,11 +18,28 @@ double evaluateVolumetricTerrainSignedDistanceMeters(const VolumetricTerrainColu
     return detail::evaluateVolumetricTerrainLayers(column, pointChartMeters).signedDistanceMeters;
 }
 
-VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(const VolumetricTerrainColumnContext& column,
-                                                                      const detail::PreparedVolumetricColumn& prepared,
-                                                                      glm::dvec3 pointChartMeters,
-                                                                      glm::dvec3 outwardUnitNormal) noexcept {
+VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
+    const VolumetricTerrainColumnContext& column, const detail::PreparedVolumetricColumn& prepared,
+    glm::dvec3 pointChartMeters, glm::dvec3 outwardUnitNormal,
+    const terrainArchetypes::ArchetypeThreeDimensionalColumnCache* archetypeColumnCache,
+    bool evaluateSignedDistance) noexcept {
     using namespace surfaceExplorer;
+
+    VolumetricTerrainMatterSample sample{};
+    if (!evaluateSignedDistance && !column.overriddenByLiveSurfaceEdit &&
+        detail::isLandArchetypeIdentifier(column.primaryArchetype) && !column.isArchetypeFallbackGrey &&
+        !column.hasAuthoritativeMoltenSurface && column.moltenSuppressionWeight >= 0.5) {
+        detail::applyLandArchetypeSurfaceMatter(column, prepared.planetFixedSurfaceMeters,
+                                                prepared.surfaceDirectionUnit, prepared.solidBedElevationMeters,
+                                                pointChartMeters, outwardUnitNormal, sample, archetypeColumnCache);
+        if (prepared.stratifiedContinuumTileCount > 0U && (!column.hasWater || column.consolidatedSeaIce)) {
+            detail::applyStratifiedTileMaterialAttribution(prepared.stratifiedContinuumTiles,
+                                                           prepared.stratifiedContinuumTileCount,
+                                                           prepared.surfaceDirectionUnit, pointChartMeters.y, sample);
+        }
+        return sample;
+    }
+
     const detail::VolumetricTerrainLayerBreakdown layers =
         detail::evaluatePreparedVolumetricLayers(prepared, pointChartMeters, true);
     const double horizontalSlope = std::hypot(column.macroGradientEast, column.macroGradientSouth);
@@ -30,7 +47,6 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(const Volu
     const glm::vec3 bedrockAlbedo = detail::computeStratifiedBedrockAlbedoRgb(
         column, bedrockClass, layers.bedResistance, layers.stratigraphicBandPhase, horizontalSlope);
 
-    VolumetricTerrainMatterSample sample{};
     sample.signedDistanceMeters = layers.signedDistanceMeters;
     sample.stratigraphicBandPhase = static_cast<float>(layers.stratigraphicBandPhase);
     sample.surfaceTemperatureKelvin = column.surfaceTemperatureKelvin;
@@ -57,19 +73,15 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(const Volu
         sample.authoritativeMoltenPlate = false;
         return sample;
     }
-
     if (column.isArchetypeFallbackGrey || column.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::Fallback) {
-        sample.primaryMatterClass = volumetricMatterIgneousGranite;
-        sample.secondaryMatterClass = volumetricMatterIgneousGranite;
-        sample.secondaryMatterBlend = 0.0f;
+        sample.primaryMatterClass = sample.secondaryMatterClass = volumetricMatterIgneousGranite;
+        sample.secondaryMatterBlend = sample.wetness = 0.0f;
         sample.mineralogyAlbedoRgb = terrainArchetypes::fallbackLinearAlbedoRgb;
         sample.roughness = terrainArchetypes::fallbackSurfaceRoughness;
-        sample.wetness = 0.0f;
         sample.surfaceTemperatureKelvin = column.archetypeTemperatureKelvin;
         sample.authoritativeMoltenPlate = false;
         return sample;
     }
-
     if (column.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::MoltenSilicateOcean ||
         column.hasAuthoritativeMoltenSurface || column.moltenSuppressionWeight < 0.5) {
         sample.primaryMatterClass = volumetricMatterMoltenSilicateCrust;
@@ -82,7 +94,6 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(const Volu
         sample.authoritativeMoltenPlate = true;
         return sample;
     }
-
     if (column.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::LiquidWaterOcean) {
         sample.primaryMatterClass = volumetricMatterMaficCrystalline;
         sample.secondaryMatterClass = volumetricMatterCarbonateLimestone;
@@ -94,11 +105,10 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(const Volu
         sample.authoritativeMoltenPlate = false;
         return sample;
     }
-
     if (detail::isLandArchetypeIdentifier(column.primaryArchetype)) {
         detail::applyLandArchetypeSurfaceMatter(column, prepared.planetFixedSurfaceMeters,
                                                 prepared.surfaceDirectionUnit, prepared.solidBedElevationMeters,
-                                                pointChartMeters, outwardUnitNormal, sample);
+                                                pointChartMeters, outwardUnitNormal, sample, archetypeColumnCache);
         if (prepared.stratifiedContinuumTileCount > 0U && (!column.hasWater || column.consolidatedSeaIce)) {
             detail::applyStratifiedTileMaterialAttribution(prepared.stratifiedContinuumTiles,
                                                            prepared.stratifiedContinuumTileCount,
@@ -106,7 +116,6 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(const Volu
         }
         return sample;
     }
-
     if (prepared.stratifiedContinuumTileCount > 0U && !column.overriddenByLiveSurfaceEdit &&
         !column.hasAuthoritativeMoltenSurface && (!column.hasWater || column.consolidatedSeaIce)) {
         detail::applyStratifiedTileMaterialAttribution(prepared.stratifiedContinuumTiles,
@@ -114,14 +123,12 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(const Volu
                                                        prepared.surfaceDirectionUnit, pointChartMeters.y, sample);
         return sample;
     }
-
     if (column.hasWater && !column.consolidatedSeaIce) {
         return sample;
     }
 
     const double upwardNormal = std::clamp(outwardUnitNormal.y, -1.0, 1.0);
     const bool aboveSnowRepose = upwardNormal >= volumetricSnowReposeMinimumUpwardNormal;
-
     const bool inGlacierVolume =
         column.consolidatedSeaIce ||
         (layers.glacierThicknessMeters > 0.05 && pointChartMeters.y >= prepared.solidBedElevationMeters - 0.15) ||
@@ -151,7 +158,6 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(const Volu
         sample.wetness = 0.0f;
         return sample;
     }
-
     const bool hasSnowBlanketMaterial =
         (layers.snowLayerThicknessMeters > 0.025 &&
          layers.depthBelowSnowTopMeters <= layers.snowLayerThicknessMeters + 0.14) ||
