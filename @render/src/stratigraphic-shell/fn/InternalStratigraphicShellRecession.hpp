@@ -31,26 +31,52 @@ namespace derivean::render::stratigraphicShell::detail {
     return (std::isfinite(lengthMeters) && lengthMeters > 1.0e-6f) ? (vector / lengthMeters) : fallbackUnit;
 }
 
-[[nodiscard]] inline float evaluateJointRecessionContribution(glm::vec3 positionMeters, glm::vec4 jointAxisAndSpacing,
+[[nodiscard]] inline glm::vec3 computeShellLocalPositionMeters(
+    const engine::breaklineMeshlets::CompiledStratigraphicShellBlock& shellBlock,
+    glm::vec3 chartPositionMeters) noexcept {
+    return glm::vec3{chartPositionMeters.x - shellBlock.referenceOriginAndDipGradients.x, chartPositionMeters.y,
+                     chartPositionMeters.z - shellBlock.referenceOriginAndDipGradients.y};
+}
+
+[[nodiscard]] inline float evaluateStratigraphicElevationMeters(
+    const engine::breaklineMeshlets::CompiledStratigraphicShellBlock& shellBlock,
+    glm::vec3 chartPositionMeters) noexcept {
+    const glm::vec3 localPositionMeters = computeShellLocalPositionMeters(shellBlock, chartPositionMeters);
+    return localPositionMeters.y + shellBlock.referenceOriginAndDipGradients.z * localPositionMeters.x +
+           shellBlock.referenceOriginAndDipGradients.w * localPositionMeters.z;
+}
+
+[[nodiscard]] inline float evaluateSingleJointSetPhaseFraction(glm::vec3 localPositionMeters,
+                                                               glm::vec4 jointAxisAndSpacing,
+                                                               float anchorPhaseOffset) noexcept {
+    const float spacingMeters = std::max(jointAxisAndSpacing.w, 1.0e-3f);
+    const float cycles =
+        anchorPhaseOffset + glm::dot(localPositionMeters, glm::vec3{jointAxisAndSpacing}) / spacingMeters;
+    return cycles - std::floor(cycles);
+}
+
+[[nodiscard]] inline float evaluateJointRecessionContribution(glm::vec3 localPositionMeters,
+                                                              glm::vec4 jointAxisAndSpacing, float anchorPhaseOffset,
                                                               float amplitudeMeters, float strengthFraction) noexcept {
     if (amplitudeMeters <= 1.0e-5f || strengthFraction <= 1.0e-5f) {
         return 0.0f;
     }
-    const float spacing = std::max(jointAxisAndSpacing.w, 1.0e-3f);
-    const float cycles = glm::dot(positionMeters, glm::vec3{jointAxisAndSpacing}) / spacing;
-    const float phase = cycles - std::floor(cycles);
+    const float phase =
+        evaluateSingleJointSetPhaseFraction(localPositionMeters, jointAxisAndSpacing, anchorPhaseOffset);
     return amplitudeMeters * strengthFraction * std::abs(2.0f * phase - 1.0f);
 }
 
-[[nodiscard]] inline glm::vec3 evaluateJointGradientContribution(glm::vec3 positionMeters,
-                                                                 glm::vec4 jointAxisAndSpacing, float amplitudeMeters,
+[[nodiscard]] inline glm::vec3 evaluateJointGradientContribution(glm::vec3 localPositionMeters,
+                                                                 glm::vec4 jointAxisAndSpacing, float anchorPhaseOffset,
+                                                                 float amplitudeMeters,
                                                                  float strengthFraction) noexcept {
     if (amplitudeMeters <= 1.0e-5f || strengthFraction <= 1.0e-5f) {
         return glm::vec3{0.0f, 0.0f, 0.0f};
     }
     const float spacing = std::max(jointAxisAndSpacing.w, 1.0e-3f);
-    const float cycles = glm::dot(positionMeters, glm::vec3{jointAxisAndSpacing}) / spacing;
-    const float centeredPhase = 2.0f * (cycles - std::floor(cycles)) - 1.0f;
+    const float phase =
+        evaluateSingleJointSetPhaseFraction(localPositionMeters, jointAxisAndSpacing, anchorPhaseOffset);
+    const float centeredPhase = 2.0f * phase - 1.0f;
     if (std::abs(centeredPhase) <= 1.0e-5f) {
         return glm::vec3{0.0f, 0.0f, 0.0f};
     }
@@ -63,11 +89,10 @@ namespace derivean::render::stratigraphicShell::detail {
     const engine::breaklineMeshlets::CompiledStratigraphicShellBlock& shellBlock, glm::vec3 positionMeters) noexcept {
     using engine::breaklineMeshlets::maximumStratigraphicShellHorizons;
     using engine::breaklineMeshlets::StratigraphicHorizonRecord;
+    using engine::breaklineMeshlets::stratigraphicShellBlockFlagShadingOnlyCleavageNormals;
 
-    const float stratigraphicElevation =
-        positionMeters.y +
-        shellBlock.referenceOriginAndDipGradients.z * (positionMeters.x - shellBlock.referenceOriginAndDipGradients.x) +
-        shellBlock.referenceOriginAndDipGradients.w * (positionMeters.z - shellBlock.referenceOriginAndDipGradients.y);
+    const glm::vec3 localPositionMeters = computeShellLocalPositionMeters(shellBlock, positionMeters);
+    const float stratigraphicElevation = evaluateStratigraphicElevationMeters(shellBlock, positionMeters);
 
     const std::uint32_t horizonCount = std::min(shellBlock.horizonCount, maximumStratigraphicShellHorizons);
     std::uint32_t activeIndex = 0U;
@@ -83,13 +108,17 @@ namespace derivean::render::stratigraphicShell::detail {
 
     const StratigraphicHorizonRecord& record = shellBlock.horizons[activeIndex];
     float depthMeters = std::max(0.0f, record.elevationRecessionAndCementation.z);
-    const float cleavageAmplitude = std::max(0.0f, shellBlock.cleavageFrame.cleavageModulationParameters.x);
-    depthMeters += evaluateJointRecessionContribution(
-        positionMeters, shellBlock.cleavageFrame.primaryJointNormalAndSpacingMeters, cleavageAmplitude,
-        clampUnit(shellBlock.cleavageFrame.cleavageModulationParameters.z));
-    depthMeters += evaluateJointRecessionContribution(
-        positionMeters, shellBlock.cleavageFrame.secondaryJointNormalAndSpacingMeters, cleavageAmplitude,
-        clampUnit(shellBlock.cleavageFrame.cleavageModulationParameters.w));
+    if ((shellBlock.blockFlags & stratigraphicShellBlockFlagShadingOnlyCleavageNormals) == 0U) {
+        const float cleavageAmplitude = std::max(0.0f, shellBlock.cleavageFrame.cleavageModulationParameters.x);
+        depthMeters += evaluateJointRecessionContribution(
+            localPositionMeters, shellBlock.cleavageFrame.primaryJointNormalAndSpacingMeters,
+            shellBlock.primaryJointAnchorPhaseOffset, cleavageAmplitude,
+            clampUnit(shellBlock.cleavageFrame.cleavageModulationParameters.z));
+        depthMeters += evaluateJointRecessionContribution(
+            localPositionMeters, shellBlock.cleavageFrame.secondaryJointNormalAndSpacingMeters,
+            shellBlock.secondaryJointAnchorPhaseOffset, cleavageAmplitude,
+            clampUnit(shellBlock.cleavageFrame.cleavageModulationParameters.w));
+    }
 
     const float notchDepth = std::max(0.0f, shellBlock.cleavageFrame.cleavageModulationParameters.y);
     const float sharpness = clampUnit(record.wetnessDamageAndSharpness.w);

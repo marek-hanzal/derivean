@@ -6,7 +6,7 @@
 
 namespace derivean::engine::horizonEnvelopePyramid {
 
-// Watertight Band C curved spherical horizon ring mesh spanning from the 60 km Band B boundary to 220+ km.
+// Watertight Band C curved spherical horizon ring mesh spanning from 65,536 m (Band B boundary) to 262,144 m.
 struct CurvedHorizonRingMesh {
     std::vector<glm::vec3> vertexPositionsMeters;
     std::vector<glm::vec3> vertexNormalsUnit;

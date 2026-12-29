@@ -30,6 +30,8 @@ using namespace derivean::render::stratigraphicShell;
 static_assert(sizeof(StratigraphicHorizonRecord) == 48U);
 static_assert(sizeof(JointCleavageFrame) == 64U);
 static_assert(sizeof(CompiledStratigraphicShellBlock) == 896U);
+static_assert(offsetof(CompiledStratigraphicShellBlock, primaryJointAnchorPhaseOffset) == 56U);
+static_assert(offsetof(CompiledStratigraphicShellBlock, secondaryJointAnchorPhaseOffset) == 60U);
 static_assert(offsetof(CompiledStratigraphicShellBlock, cleavageFrame) == 64U);
 static_assert(offsetof(CompiledStratigraphicShellBlock, horizons) == 128U);
 static_assert(sizeof(StratigraphicShellRaymarchGpuQuery) == 80U);
@@ -37,8 +39,9 @@ static_assert(sizeof(StratigraphicShellRaymarchResult) == 64U);
 
 [[nodiscard]] CompiledStratigraphicShellBlock buildParityStratigraphicShellBlock() noexcept {
     CompiledStratigraphicShellBlock rawBlock{};
-    rawBlock.shellDepthAndTransitionMeters = glm::vec4{6.0f, 3000.0f, 3300.0f, 54000.0f};
-    rawBlock.farTransitionAndElevationBoundsMeters = glm::vec4{60000.0f, 0.0f, 40.0f, 0.0f};
+    rawBlock.shellDepthAndTransitionMeters.x = 6.0f;
+    rawBlock.farTransitionAndElevationBoundsMeters.y = 0.0f;
+    rawBlock.farTransitionAndElevationBoundsMeters.z = 40.0f;
     rawBlock.horizonCount = 4U;
     rawBlock.horizons[0] = {{0.0f, 10.0f, 0.0f, 0.88f}, {0.50f, 0.44f, 0.36f, 0.78f}, {0.55f, 0.05f, 0.08f, 0.60f}};
     rawBlock.horizons[1] = {{10.0f, 18.0f, 2.0f, 0.72f}, {0.46f, 0.38f, 0.30f, 0.82f}, {0.55f, 0.10f, 0.15f, 0.65f}};
@@ -78,18 +81,16 @@ static_assert(sizeof(StratigraphicShellRaymarchResult) == 64U);
 
 [[nodiscard]] float computeMaximumResultDifference(const StratigraphicShellRaymarchResult& gpuResult,
                                                    const StratigraphicShellRaymarchResult& cpuResult) noexcept {
-    const auto vectorMaximumDifference = [](glm::vec4 first, glm::vec4 second) noexcept {
+    const auto componentDelta = [](glm::vec4 first, glm::vec4 second) noexcept {
         const glm::vec4 delta = glm::abs(first - second);
         return std::max({delta.x, delta.y, delta.z, delta.w});
     };
-    return std::max({
-        vectorMaximumDifference(gpuResult.hitPositionAndDisplacedDepthMeters,
-                                cpuResult.hitPositionAndDisplacedDepthMeters),
-        vectorMaximumDifference(gpuResult.surfaceNormalAndShadowVisibility, cpuResult.surfaceNormalAndShadowVisibility),
-        vectorMaximumDifference(gpuResult.effectiveAlbedoAndRoughness, cpuResult.effectiveAlbedoAndRoughness),
-        std::abs(gpuResult.cementationFraction - cpuResult.cementationFraction),
-        std::abs(gpuResult.shellFadeWeight - cpuResult.shellFadeWeight),
-    });
+    return std::max(
+        {componentDelta(gpuResult.hitPositionAndDisplacedDepthMeters, cpuResult.hitPositionAndDisplacedDepthMeters),
+         componentDelta(gpuResult.surfaceNormalAndShadowVisibility, cpuResult.surfaceNormalAndShadowVisibility),
+         componentDelta(gpuResult.effectiveAlbedoAndRoughness, cpuResult.effectiveAlbedoAndRoughness),
+         std::abs(gpuResult.cementationFraction - cpuResult.cementationFraction),
+         std::abs(gpuResult.shellFadeWeight - cpuResult.shellFadeWeight)});
 }
 
 } // namespace
@@ -117,14 +118,28 @@ bool verifyStratigraphicShellParityGpu(const render::device::GraphicsDevice& gra
     vanishingCleavageBlock.cleavageFrame.cleavageModulationParameters = glm::vec4{1.0e-3f, 0.0f, 0.90f, 0.0f};
     vanishingCleavageBlock = sanitizeCompiledStratigraphicShellBlock(vanishingCleavageBlock);
 
-    const std::array<CompiledStratigraphicShellBlock, 4U> shellBlocks{
-        baseBlock,
-        dualCleavageBlock,
-        partingNotchOnlyBlock,
-        vanishingCleavageBlock,
+    CompiledStratigraphicShellBlock phaseAnchoredBlock = dualCleavageBlock;
+    phaseAnchoredBlock.referenceOriginAndDipGradients = glm::vec4{10'240.0f, -2'048.0f, -0.04f, 0.02f};
+    phaseAnchoredBlock.primaryJointAnchorPhaseOffset = 0.37f;
+    phaseAnchoredBlock.secondaryJointAnchorPhaseOffset = 0.71f;
+    phaseAnchoredBlock = sanitizeCompiledStratigraphicShellBlock(phaseAnchoredBlock);
+
+    CompiledStratigraphicShellBlock shadingOnlyZeroDepthBlock = dualCleavageBlock;
+    for (StratigraphicHorizonRecord& horizon : shadingOnlyZeroDepthBlock.horizons) {
+        horizon.elevationRecessionAndCementation.z = 0.0f;
+    }
+    shadingOnlyZeroDepthBlock.shellDepthAndTransitionMeters.x = 0.0f;
+    shadingOnlyZeroDepthBlock.blockFlags = stratigraphicShellBlockFlagShadingOnlyCleavageNormals;
+    shadingOnlyZeroDepthBlock.cleavageFrame.beddingPlaneNormalAndSpacingMeters = glm::vec4{0.0f, 1.0f, 0.0f, 2.0f};
+    shadingOnlyZeroDepthBlock.cleavageFrame.cleavageModulationParameters = glm::vec4{0.35f, 0.0f, 0.85f, 0.50f};
+    shadingOnlyZeroDepthBlock = sanitizeCompiledStratigraphicShellBlock(shadingOnlyZeroDepthBlock);
+
+    const std::array<CompiledStratigraphicShellBlock, 6U> shellBlocks{
+        baseBlock,          dualCleavageBlock,         partingNotchOnlyBlock, vanishingCleavageBlock,
+        phaseAnchoredBlock, shadingOnlyZeroDepthBlock,
     };
 
-    const std::array<StratigraphicShellRaymarchGpuQuery, 16U> queries{
+    const std::array<StratigraphicShellRaymarchGpuQuery, 19U> queries{
         makeGpuQuery(0U, {0.0f, 5.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, 4500.0f),
         makeGpuQuery(0U, {0.0f, 14.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, 4500.0f),
         makeGpuQuery(0U, {0.0f, 23.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, 4500.0f),
@@ -139,8 +154,11 @@ bool verifyStratigraphicShellParityGpu(const render::device::GraphicsDevice& gra
         makeGpuQuery(1U, {0.0f, 22.5f, 3.0f}, {-1.0f, 0.0f, 0.0f}, 4500.0f),
         makeGpuQuery(3U, {0.0f, 23.0f, 1.0f}, {-1.0f, 0.0f, 0.0f}, 4500.0f),
         makeGpuQuery(2U, {0.0f, 10.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, 4500.0f),
-        makeGpuQuery(0U, {0.0f, 23.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, 3000.0f),
-        makeGpuQuery(0U, {0.0f, 23.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, 60000.0f),
+        makeGpuQuery(0U, {0.0f, 23.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, defaultBandAMaximumDistanceMeters),
+        makeGpuQuery(0U, {0.0f, 23.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, defaultBandBMaximumDistanceMeters),
+        makeGpuQuery(4U, {10'240.0f, 22.5f, -2'047.0f}, {-1.0f, 0.0f, 0.0f}, 4500.0f),
+        makeGpuQuery(5U, {0.0f, 22.5f, 1.0f}, {-1.0f, 0.0f, 0.0f}, 4500.0f),
+        makeGpuQuery(5U, {0.0f, 10.05f, 0.0f}, {-1.0f, 0.0f, 0.0f}, 4500.0f),
     };
 
     std::vector<StratigraphicShellRaymarchResult> gpuResults;
@@ -207,13 +225,20 @@ bool verifyStratigraphicShellParityGpu(const render::device::GraphicsDevice& gra
     const bool zeroPopHandoff =
         gpuResults[14].shellFadeWeight == 0.0f && gpuResults[14].hitPositionAndDisplacedDepthMeters.w == 0.0f &&
         gpuResults[15].shellFadeWeight == 0.0f && gpuResults[15].hitPositionAndDisplacedDepthMeters.w == 0.0f &&
-        evaluateStratigraphicShellDistanceFadeWeight(baseBlock, 3150.0f) > 0.45f &&
-        evaluateStratigraphicShellDistanceFadeWeight(baseBlock, 3300.0f) == 1.0f;
+        evaluateStratigraphicShellDistanceFadeWeight(baseBlock, 3472.0f) > 0.45f &&
+        evaluateStratigraphicShellDistanceFadeWeight(baseBlock, defaultBandBNearTransitionEndMeters) == 1.0f;
+    const bool shadingOnlyZeroDepthOk =
+        shadingOnlyZeroDepthBlock.shellDepthAndTransitionMeters.x == 0.0f && gpuResults[16].hitValid == 1U &&
+        gpuResults[17].hitValid == 1U && gpuResults[17].hitPositionAndDisplacedDepthMeters.w == 0.0f &&
+        gpuResults[17].surfaceNormalAndShadowVisibility.w == 1.0f &&
+        std::abs(gpuResults[17].surfaceNormalAndShadowVisibility.z) > 0.05f && gpuResults[18].hitValid == 1U &&
+        gpuResults[18].hitPositionAndDisplacedDepthMeters.w == 0.0f &&
+        std::abs(gpuResults[18].surfaceNormalAndShadowVisibility.y) > 0.05f;
 
-    const bool passed = exactDiscreteGpuParity && maximumCpuGpuDifference < 1.0e-4f && horizontalHitsValid &&
+    const bool passed = exactDiscreteGpuParity && maximumCpuGpuDifference < 1.0e-6f && horizontalHitsValid &&
                         maximumBandParityErrorMeters < 0.05 && overhangErrorMeters < 0.05 && overhangDownward &&
                         benchErrorMeters < 0.05 && benchUpward && shadowAndWetValid && grazingAndBackfaceSafe &&
-                        cleavageFlanksOpposite && partingNotchPreserved && zeroPopHandoff;
+                        cleavageFlanksOpposite && partingNotchPreserved && zeroPopHandoff && shadingOnlyZeroDepthOk;
     std::printf("[stratigraphic-shell] Metal GPU parity | cpuGpuMaxDiff=%.2e wallErr=%.4f m overhangErr=%.4f m "
                 "benchErr=%.4f m grazingSafe=%s cleavageOpposites=%s notchDepth=%.3f m zeroPop=%s\n",
                 maximumCpuGpuDifference, maximumBandParityErrorMeters, overhangErrorMeters, benchErrorMeters,

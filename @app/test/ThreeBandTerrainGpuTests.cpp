@@ -2,6 +2,7 @@
 #include "OffscreenGpuReadbackTarget.hpp"
 #include "SurfaceLightingFixtures.hpp"
 #include "ThreeBandLiveOverlayAndSolarChecks.hpp"
+#include "ThreeBandShellReliefAuditChecks.hpp"
 #include "ThreeBandStratigraphyParityChecks.hpp"
 #include "ThreeBandTerrainTestFixtures.hpp"
 
@@ -144,11 +145,14 @@ bool verifyThreeBandTerrainGpu(render::device::GraphicsDevice& graphicsDevice) {
         verifyAuthoritativeBandBStratigraphyAndSkirts(explorer, relief, threeBandTestPlanetRadiusMeters);
     const bool pass3LiveAndSolarOk =
         verifyLiveOverlaysAndDynamicBandCRefresh(graphicsDevice, explorer, relief, threeBandTestPlanetRadiusMeters);
+    const bool auditRegressionsOk =
+        verifyThreeBandAuditRegressions(graphicsDevice, explorer, relief, threeBandTestPlanetRadiusMeters);
     const bool passed = bandABricks > 0U && bandATriangles > 0U && bandBMeshlets > 0U && bandBTriangles > 0U &&
                         bandBShellBlocks > 0U && bandCTriangles > 0U && bandCMaximumElevation > 2'500.0 &&
                         bandsDisjoint && steadyUploadedBytes == 0U && nearBandLuminance > 8.0 &&
                         midBandLuminance > 8.0 && horizonBandLuminance > 8.0 &&
-                        std::abs(nearBandLuminance - skyLuminance) > 2.0 && pass3StratigraphyOk && pass3LiveAndSolarOk;
+                        std::abs(nearBandLuminance - skyLuminance) > 2.0 && pass3StratigraphyOk &&
+                        pass3LiveAndSolarOk && auditRegressionsOk;
 
     std::printf("[three-band-gpu] bandA=(bricks=%zu,tris=%zu) bandB=(meshlets=%zu,tris=%zu,shells=%zu) "
                 "bandC=(tris=%zu,maxElev=%.0fm) disjoint=%d steadyUpload=%zuB gpuVram=%.2fMB "

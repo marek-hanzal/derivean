@@ -11,6 +11,7 @@ namespace derivean::render::world::detail {
 
 struct BandBSampledNodeRecord {
     double elevationMeters = 0.0;
+    double mesoscaleElevationDeltaMeters = 0.0;
     glm::vec3 linearAlbedo{0.18f, 0.16f, 0.14f};
     glm::vec3 bedrockSubstrateAlbedo{0.20f, 0.18f, 0.16f};
     engine::surfaceExplorer::SurfaceOpticalProperties opticalProperties{};
@@ -20,7 +21,14 @@ struct BandBSampledNodeRecord {
     float snowIceCoverFraction = 0.0f;
     float brittleDamageFraction = 0.0f;
     float seepageWetnessFraction = 0.0f;
+    bool mesoscaleApplied = false;
     bool authoritativeMoltenPlate = false;
+};
+
+// Measured authoritative sub-tile differential erosion and QEM simplification relief envelope for one Band B tile.
+struct AuthoritativeBandBReliefResidual {
+    double steepWallSimplificationResidualMeters = 0.0;
+    double mesoscaleDifferentialErosionMeters = 0.0;
 };
 
 [[nodiscard]] inline BandBSampledNodeRecord interpolateBandBNodeAttributes(

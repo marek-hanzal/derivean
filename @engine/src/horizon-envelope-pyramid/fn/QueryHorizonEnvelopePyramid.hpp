@@ -14,7 +14,7 @@ namespace derivean::engine::horizonEnvelopePyramid {
 [[nodiscard]] HorizonEnvelopeCell sampleHorizonEnvelopeCell(const HorizonEnvelopePyramid& pyramid, double eastMeters,
                                                             double southMeters, std::uint32_t levelIndex) noexcept;
 
-// Evaluate ridge-and-breakline-preserving elevation at distanceFromObserverMeters (60..220+ km), selecting the
+// Evaluate ridge-and-breakline-preserving elevation at distanceFromObserverMeters (65,536..262,144 m), selecting the
 // distance-appropriate pyramid level while retaining sharp peak silhouettes instead of box-averaging them to zero.
 [[nodiscard]] double sampleRidgePreservingElevationMeters(const HorizonEnvelopePyramid& pyramid, double eastMeters,
                                                           double southMeters,

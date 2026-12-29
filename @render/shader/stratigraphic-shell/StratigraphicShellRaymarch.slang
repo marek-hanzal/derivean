@@ -1,9 +1,47 @@
-// Band B (3..60 km) 4-8 step linear + binary-refinement stratigraphic shell raymarching with exact analytical
-// bedding/cleavage-gradient normals, overhanging-ledge local self-shadowing, and smooth zero-pop handoff at the 3 km
-// Band A boundary (Policarpo, Oliveira, and Comba 2005, ACM SIGGRAPH I3D 2005, pp. 155-162; docs/credits.md).
+// Band B (3,072..65,536 m) 4-8 step linear + binary-refinement stratigraphic shell raymarching with exact analytical
+// bedding/cleavage-gradient normals, overhanging-ledge local self-shadowing, and smooth zero-pop handoff at the
+// 3,072 m Band A and 65,536 m Band C boundaries (Policarpo, Oliveira, and Comba 2005, ACM SIGGRAPH I3D 2005,
+// pp. 155-162; docs/credits.md).
 #pragma once
 
 #include "stratigraphic-shell/StratigraphicShellRecession.slang"
+
+float3 evaluateCleavageAndPartingShadingNormal(CompiledStratigraphicShellBlock shellBlock, float3 hitPositionMeters,
+                                               float3 wallNormalUnit, uint hitHorizonIndex, float fadeWeight) {
+    const float3 localPositionMeters = computeShellLocalPositionMeters(shellBlock, hitPositionMeters);
+    const float cleavageAmplitudeMeters = max(0.0, shellBlock.cleavageFrame.cleavageModulationParameters.x);
+    float3 surfaceGradient =
+        (evaluateSingleJointSetGradient(localPositionMeters,
+                                        shellBlock.cleavageFrame.primaryJointNormalAndSpacingMeters,
+                                        shellBlock.primaryJointAnchorPhaseOffset, cleavageAmplitudeMeters,
+                                        saturate(shellBlock.cleavageFrame.cleavageModulationParameters.z)) +
+         evaluateSingleJointSetGradient(localPositionMeters,
+                                        shellBlock.cleavageFrame.secondaryJointNormalAndSpacingMeters,
+                                        shellBlock.secondaryJointAnchorPhaseOffset, cleavageAmplitudeMeters,
+                                        saturate(shellBlock.cleavageFrame.cleavageModulationParameters.w))) *
+        fadeWeight;
+    if ((shellBlock.blockFlags & stratigraphicShellBlockFlagShadingOnlyCleavageNormals) != 0u && fadeWeight > 1.0e-5) {
+        const StratigraphicHorizonRecord hitHorizon = shellBlock.horizons[hitHorizonIndex];
+        const float partingSharpness = saturate(hitHorizon.wetnessDamageAndSharpness.w);
+        if (partingSharpness > 1.0e-5) {
+            const float stratigraphicElevationMeters =
+                evaluateStratigraphicElevationMeters(shellBlock, hitPositionMeters);
+            const float bottomGapMeters =
+                abs(stratigraphicElevationMeters - hitHorizon.elevationRecessionAndCementation.x);
+            const float topGapMeters = abs(hitHorizon.elevationRecessionAndCementation.y - stratigraphicElevationMeters);
+            const float partingWidthMeters =
+                max(0.05, 0.25 * shellBlock.cleavageFrame.beddingPlaneNormalAndSpacingMeters.w);
+            const float notchFactor = 1.0 - smoothstep(0.0, partingWidthMeters, min(bottomGapMeters, topGapMeters));
+            if (notchFactor > 1.0e-5) {
+                const float3 beddingUpUnit = computeBeddingUpUnitNormal(shellBlock);
+                const float partingSign = bottomGapMeters <= topGapMeters ? 1.0 : -1.0;
+                surfaceGradient += beddingUpUnit * (partingSign * 0.35 * partingSharpness * notchFactor * fadeWeight);
+            }
+        }
+    }
+    const float3 tangentGradient = surfaceGradient - wallNormalUnit * dot(surfaceGradient, wallNormalUnit);
+    return normalize(wallNormalUnit + tangentGradient);
+}
 
 float evaluateOverhangSelfShadowVisibility(CompiledStratigraphicShellBlock shellBlock, float3 hitPositionMeters,
                                            float hitRayDepthMeters, float3 macroWallUnitNormal,
@@ -75,6 +113,8 @@ StratigraphicShellRaymarchResult evaluateStratigraphicShellRaymarch(
         result.hitValid = 0u;
     } else if (effectiveShellDepthMeters <= 1.0e-4 || entryRecessionMeters <= 1.0e-4) {
         result.hitValid = 1u;
+        surfaceNormalUnit = evaluateCleavageAndPartingShadingNormal(shellBlock, hitPositionMeters, wallNormalUnit,
+                                                                    entryHorizonIndex, fadeWeight);
     } else {
         const uint clampedLinearSteps = clamp(linearStepCount, 4u, 8u);
         const uint clampedBinarySteps = clamp(binaryRefinementStepCount, 4u, 8u);
@@ -132,19 +172,9 @@ StratigraphicShellRaymarchResult evaluateStratigraphicShellRaymarch(
                 const float3 analyticalNormalUnit = dot(viewUnit, beddingUpUnit) < 0.0 ? beddingUpUnit : -beddingUpUnit;
                 surfaceNormalUnit = normalize(lerp(wallNormalUnit, analyticalNormalUnit, fadeWeight));
             } else {
-                const float cleavageAmplitudeMeters = max(0.0, shellBlock.cleavageFrame.cleavageModulationParameters.x);
-                const float3 cleavageGradient =
-                    (evaluateSingleJointSetGradient(hitPositionMeters,
-                                                    shellBlock.cleavageFrame.primaryJointNormalAndSpacingMeters,
-                                                    cleavageAmplitudeMeters,
-                                                    saturate(shellBlock.cleavageFrame.cleavageModulationParameters.z)) +
-                     evaluateSingleJointSetGradient(hitPositionMeters,
-                                                    shellBlock.cleavageFrame.secondaryJointNormalAndSpacingMeters,
-                                                    cleavageAmplitudeMeters,
-                                                    saturate(shellBlock.cleavageFrame.cleavageModulationParameters.w))) *
-                    fadeWeight;
-                const float3 tangentGradient = cleavageGradient - wallNormalUnit * dot(cleavageGradient, wallNormalUnit);
-                surfaceNormalUnit = normalize(wallNormalUnit + tangentGradient);
+                surfaceNormalUnit = evaluateCleavageAndPartingShadingNormal(shellBlock, hitPositionMeters,
+                                                                            wallNormalUnit, upperHorizonIndex,
+                                                                            fadeWeight);
             }
         }
     }

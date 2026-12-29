@@ -4,6 +4,9 @@
 #pragma once
 
 static const uint maximumStratigraphicShellHorizons = 16u;
+static const uint stratigraphicShellBlockFlagShadingOnlyCleavageNormals = 1u;
+static const float canonicalBandAMaximumDistanceMeters = 3072.0;
+static const float canonicalBandBMaximumDistanceMeters = 65536.0;
 
 struct StratigraphicHorizonRecord {
     // x: bottomElevationMeters, y: topElevationMeters, z: recessionOffsetMeters, w: cementationFraction [0..1].
@@ -31,15 +34,16 @@ struct CompiledStratigraphicShellBlock {
     // x: referenceOriginEastMeters, y: referenceOriginSouthMeters,
     // z: beddingDipGradientEast, w: beddingDipGradientSouth.
     float4 referenceOriginAndDipGradients;
-    // x: maximumShellRecessionMeters, y: nearTransitionStartMeters (3000 m),
-    // z: nearTransitionEndMeters, w: farTransitionStartMeters.
+    // x: maximumShellRecessionMeters, y: nearTransitionStartMeters (3,072 m),
+    // z: nearTransitionEndMeters (3,872 m), w: farTransitionStartMeters (59,536 m).
     float4 shellDepthAndTransitionMeters;
-    // x: farTransitionEndMeters (60000 m), y: minimumElevationMeters, z: maximumElevationMeters, w: reservedZero.
+    // x: farTransitionEndMeters (65,536 m), y: minimumElevationMeters, z: maximumElevationMeters, w: reservedZero.
     float4 farTransitionAndElevationBoundsMeters;
     uint horizonCount;
     uint blockFlags;
-    uint reservedPaddingZero;
-    uint reservedPaddingOne;
+    // Planet-fixed fractional joint phase offsets [0..1) evaluated at referenceOriginAndDipGradients.xy.
+    float primaryJointAnchorPhaseOffset;
+    float secondaryJointAnchorPhaseOffset;
     JointCleavageFrame cleavageFrame;
     StratigraphicHorizonRecord horizons[maximumStratigraphicShellHorizons];
 };

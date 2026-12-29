@@ -5,6 +5,7 @@
 #include "stratigraphic-shell/fn/InternalStratigraphicShellRecession.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <glm/geometric.hpp>
 
@@ -12,13 +13,60 @@ namespace derivean::render::stratigraphicShell {
 namespace {
 
 using detail::clampUnit;
+using detail::computeShellLocalPositionMeters;
 using detail::evaluateJointGradientContribution;
+using detail::evaluateSingleJointSetPhaseFraction;
+using detail::evaluateStratigraphicElevationMeters;
 using detail::hermiteRamp;
 using detail::safeUnitVector;
 using detail::sampleRecessionDepthAndHorizon;
 using engine::breaklineMeshlets::CompiledStratigraphicShellBlock;
 using engine::breaklineMeshlets::maximumStratigraphicShellHorizons;
 using engine::breaklineMeshlets::StratigraphicHorizonRecord;
+using engine::breaklineMeshlets::stratigraphicShellBlockFlagShadingOnlyCleavageNormals;
+
+[[nodiscard]] glm::vec3 evaluateCleavageAndPartingShadingNormal(const CompiledStratigraphicShellBlock& shellBlock,
+                                                                glm::vec3 hitPositionMeters, glm::vec3 wallNormal,
+                                                                std::uint32_t hitHorizonIndex,
+                                                                float fadeWeight) noexcept {
+    const glm::vec3 localPositionMeters = computeShellLocalPositionMeters(shellBlock, hitPositionMeters);
+    const float cleavageAmplitude = std::max(0.0f, shellBlock.cleavageFrame.cleavageModulationParameters.x);
+    glm::vec3 surfaceGradient =
+        (evaluateJointGradientContribution(localPositionMeters,
+                                           shellBlock.cleavageFrame.primaryJointNormalAndSpacingMeters,
+                                           shellBlock.primaryJointAnchorPhaseOffset, cleavageAmplitude,
+                                           clampUnit(shellBlock.cleavageFrame.cleavageModulationParameters.z)) +
+         evaluateJointGradientContribution(localPositionMeters,
+                                           shellBlock.cleavageFrame.secondaryJointNormalAndSpacingMeters,
+                                           shellBlock.secondaryJointAnchorPhaseOffset, cleavageAmplitude,
+                                           clampUnit(shellBlock.cleavageFrame.cleavageModulationParameters.w))) *
+        fadeWeight;
+    if ((shellBlock.blockFlags & stratigraphicShellBlockFlagShadingOnlyCleavageNormals) != 0U && fadeWeight > 1.0e-5f) {
+        const StratigraphicHorizonRecord& hitHorizon = shellBlock.horizons[hitHorizonIndex];
+        const float partingSharpness = clampUnit(hitHorizon.wetnessDamageAndSharpness.w);
+        if (partingSharpness > 1.0e-5f) {
+            const float stratigraphicElevationMeters =
+                evaluateStratigraphicElevationMeters(shellBlock, hitPositionMeters);
+            const float bottomGapMeters =
+                std::abs(stratigraphicElevationMeters - hitHorizon.elevationRecessionAndCementation.x);
+            const float topGapMeters =
+                std::abs(hitHorizon.elevationRecessionAndCementation.y - stratigraphicElevationMeters);
+            const float partingWidthMeters =
+                std::max(0.05f, 0.25f * shellBlock.cleavageFrame.beddingPlaneNormalAndSpacingMeters.w);
+            const float notchFactor =
+                1.0f - hermiteRamp(0.0f, partingWidthMeters, std::min(bottomGapMeters, topGapMeters));
+            if (notchFactor > 1.0e-5f) {
+                const glm::vec3 beddingUp = safeUnitVector(glm::vec3{shellBlock.referenceOriginAndDipGradients.z, 1.0f,
+                                                                     shellBlock.referenceOriginAndDipGradients.w},
+                                                           glm::vec3{0.0f, 1.0f, 0.0f});
+                const float partingSign = bottomGapMeters <= topGapMeters ? 1.0f : -1.0f;
+                surfaceGradient += beddingUp * (partingSign * 0.35f * partingSharpness * notchFactor * fadeWeight);
+            }
+        }
+    }
+    const glm::vec3 tangentGradient = surfaceGradient - wallNormal * glm::dot(surfaceGradient, wallNormal);
+    return safeUnitVector(wallNormal + tangentGradient, wallNormal);
+}
 
 [[nodiscard]] float traceLocalOverhangShadow(const CompiledStratigraphicShellBlock& shellBlock,
                                              glm::vec3 hitPositionMeters, float hitDepthMeters, glm::vec3 wallNormal,
@@ -60,6 +108,22 @@ float evaluateStratigraphicShellDistanceFadeWeight(const CompiledStratigraphicSh
     return clampUnit(nearWeight * farWeight);
 }
 
+float evaluateStratigraphicShellElevationMeters(const CompiledStratigraphicShellBlock& shellBlock,
+                                                glm::vec3 chartPositionMeters) noexcept {
+    return evaluateStratigraphicElevationMeters(shellBlock, chartPositionMeters);
+}
+
+glm::vec2 evaluateStratigraphicShellJointPhases(const CompiledStratigraphicShellBlock& shellBlock,
+                                                glm::vec3 chartPositionMeters) noexcept {
+    const glm::vec3 localPositionMeters = computeShellLocalPositionMeters(shellBlock, chartPositionMeters);
+    return glm::vec2{evaluateSingleJointSetPhaseFraction(localPositionMeters,
+                                                         shellBlock.cleavageFrame.primaryJointNormalAndSpacingMeters,
+                                                         shellBlock.primaryJointAnchorPhaseOffset),
+                     evaluateSingleJointSetPhaseFraction(localPositionMeters,
+                                                         shellBlock.cleavageFrame.secondaryJointNormalAndSpacingMeters,
+                                                         shellBlock.secondaryJointAnchorPhaseOffset)};
+}
+
 StratigraphicShellRaymarchResult evaluateStratigraphicShellRaymarchReference(
     const CompiledStratigraphicShellBlock& shellBlock, const StratigraphicShellRaymarchInput& queryInput) noexcept {
     const glm::vec3 wallNormal = safeUnitVector(queryInput.macroWallUnitNormal, glm::vec3{1.0f, 0.0f, 0.0f});
@@ -96,6 +160,8 @@ StratigraphicShellRaymarchResult evaluateStratigraphicShellRaymarchReference(
         result.hitValid = 0U;
     } else if (effectiveDepthMeters <= 1.0e-4f || rawEntryRecession * fadeWeight <= 1.0e-4f) {
         result.hitValid = 1U;
+        resolvedNormal = evaluateCleavageAndPartingShadingNormal(shellBlock, hitPositionMeters, wallNormal,
+                                                                 entryHorizon, fadeWeight);
     } else {
         const std::uint32_t linearSteps =
             std::clamp(queryInput.linearStepCount, minimumShellRaymarchSteps, maximumShellRaymarchSteps);
@@ -151,18 +217,8 @@ StratigraphicShellRaymarchResult evaluateStratigraphicShellRaymarchReference(
                 const glm::vec3 beddingNormal = glm::dot(viewUnit, beddingUp) < 0.0f ? beddingUp : -beddingUp;
                 resolvedNormal = safeUnitVector(wallNormal + fadeWeight * (beddingNormal - wallNormal), wallNormal);
             } else {
-                const float cleavageAmplitude = std::max(0.0f, shellBlock.cleavageFrame.cleavageModulationParameters.x);
-                const glm::vec3 cleavageGradient =
-                    (evaluateJointGradientContribution(
-                         hitPositionMeters, shellBlock.cleavageFrame.primaryJointNormalAndSpacingMeters,
-                         cleavageAmplitude, clampUnit(shellBlock.cleavageFrame.cleavageModulationParameters.z)) +
-                     evaluateJointGradientContribution(
-                         hitPositionMeters, shellBlock.cleavageFrame.secondaryJointNormalAndSpacingMeters,
-                         cleavageAmplitude, clampUnit(shellBlock.cleavageFrame.cleavageModulationParameters.w))) *
-                    fadeWeight;
-                const glm::vec3 tangentGradient =
-                    cleavageGradient - wallNormal * glm::dot(cleavageGradient, wallNormal);
-                resolvedNormal = safeUnitVector(wallNormal + tangentGradient, wallNormal);
+                resolvedNormal = evaluateCleavageAndPartingShadingNormal(shellBlock, hitPositionMeters, wallNormal,
+                                                                         upperHorizon, fadeWeight);
             }
         }
     }

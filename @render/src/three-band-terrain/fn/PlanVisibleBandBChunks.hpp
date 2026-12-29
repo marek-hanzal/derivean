@@ -42,6 +42,8 @@ struct ThreeBandFrameIdentity {
     std::uint64_t landingGeneration = 0U;
     glm::dvec3 chartUp{0.0};
     glm::dvec3 chartEast{0.0};
+    glm::dvec3 chartSouth{0.0};
+    glm::uvec2 surfaceGridOriginCells{0U, 0U};
     double planetRadiusMeters = 0.0;
     bool initialized = false;
 
@@ -50,8 +52,8 @@ struct ThreeBandFrameIdentity {
                sourceRunIdentity == other.sourceRunIdentity && sourceMatterRevision == other.sourceMatterRevision &&
                sourceCrustalSurfaceRevision == other.sourceCrustalSurfaceRevision &&
                reliefBaseRevision == other.reliefBaseRevision && landingGeneration == other.landingGeneration &&
-               chartUp == other.chartUp && chartEast == other.chartEast &&
-               planetRadiusMeters == other.planetRadiusMeters;
+               chartUp == other.chartUp && chartEast == other.chartEast && chartSouth == other.chartSouth &&
+               surfaceGridOriginCells == other.surfaceGridOriginCells && planetRadiusMeters == other.planetRadiusMeters;
     }
 
     [[nodiscard]] bool operator==(const ThreeBandFrameIdentity&) const noexcept = default;
@@ -70,6 +72,8 @@ struct ThreeBandFrameIdentity {
         .landingGeneration = landingGeneration,
         .chartUp = explorer.up,
         .chartEast = explorer.east,
+        .chartSouth = explorer.south,
+        .surfaceGridOriginCells = explorer.surfaceGridOriginCells,
         .planetRadiusMeters = planetRadiusMeters,
         .initialized = true,
     };

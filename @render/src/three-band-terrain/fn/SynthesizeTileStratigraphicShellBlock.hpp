@@ -22,14 +22,16 @@
 namespace derivean::render::world::detail {
 
 // Compiles a planet-anchored CompiledStratigraphicShellBlock directly from authoritative #572/#573 horizons and
-// Ladeira & Price (1981) JointCleavageTensor (zero tile-local contour slicing, zero alternating synthetic bands, and
-// horizonCount = 0 on unstratified massive crystalline or overburden-covered terrain).
+// Ladeira & Price (1981) JointCleavageTensor (zero tile-local contour slicing, zero alternating synthetic bands,
+// planet-fixed joint phase offsets, geometric recession strictly bounded by authoritative differential erosion / QEM
+// simplification relief with 0.0 m on un-incised planar slopes, and horizonCount = 0 on unstratified crystalline rock).
 [[nodiscard]] inline engine::breaklineMeshlets::CompiledStratigraphicShellBlock synthesizeTileStratigraphicShellBlock(
     const engine::surfaceExplorer::SurfaceExplorer& explorer,
     const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary, double planetRadiusMeters,
     double referenceEastMeters, double referenceSouthMeters, double minimumElevationMeters,
     double maximumElevationMeters, double maximumTileSlopeMagnitude,
-    std::span<const BandBSampledNodeRecord> sampledNodes, bool& hasActiveShellBlockOut) {
+    std::span<const BandBSampledNodeRecord> sampledNodes,
+    const AuthoritativeBandBReliefResidual& authoritativeReliefResidual, bool& hasActiveShellBlockOut) {
     using namespace engine::breaklineMeshlets;
     using namespace engine::brittleDiscontinuity;
     using namespace engine::mesoscaleIncision;
@@ -65,11 +67,13 @@ namespace derivean::render::world::detail {
         return shellBlock;
     }
 
-    const glm::dvec3 beddingNormalChart = glm::normalize(
-        glm::dvec3{-authoritativeStack.beddingDipGradientChart.x, 1.0, -authoritativeStack.beddingDipGradientChart.y});
-    const glm::dvec3 beddingNormalWorld =
-        glm::normalize(beddingNormalChart.x * explorer.east + beddingNormalChart.y * explorer.up +
-                       beddingNormalChart.z * explorer.south);
+    const glm::dvec3 centerDirectionUnit = glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(
+        explorer, {referenceEastMeters / planetRadiusMeters, 1.0, referenceSouthMeters / planetRadiusMeters}));
+    const glm::dvec3 localOutward = centerDirectionUnit;
+    const glm::dvec3 rawLocalEast = explorer.east - localOutward * glm::dot(explorer.east, localOutward);
+    const glm::dvec3 localEast = glm::length(rawLocalEast) > 1.0e-8 ? glm::normalize(rawLocalEast) : explorer.east;
+    const glm::dvec3 localSouth = glm::normalize(glm::cross(localEast, localOutward));
+    const glm::dvec3 beddingNormalWorld = authoritativeStack.beddingNormalWorldUnit;
 
     struct ActiveHorizonCandidate {
         double bottomElevationMeters = 0.0;
@@ -127,50 +131,69 @@ namespace derivean::render::world::detail {
         return shellBlock;
     }
 
-    const float maximumRecessionMeters =
-        static_cast<float>(std::clamp(3.5 * std::clamp(competenceRange * 2.5, 0.25, 1.0), 0.35, 3.5));
+    const double authoritativeReliefEnvelopeMeters =
+        std::max(authoritativeReliefResidual.steepWallSimplificationResidualMeters,
+                 authoritativeReliefResidual.mesoscaleDifferentialErosionMeters);
+    const float authoritativeBudgetMeters = authoritativeReliefEnvelopeMeters > 1.0e-3
+                                                ? static_cast<float>(std::min(authoritativeReliefEnvelopeMeters, 3.5))
+                                                : 0.0f;
+    const float partingNotchMeters = authoritativeBudgetMeters > 1.0e-3f ? (0.15f * authoritativeBudgetMeters) : 0.0f;
+    const float maximumHorizonRecessionMeters = std::max(0.0f, authoritativeBudgetMeters - partingNotchMeters);
     const double meanBedThicknessMeters = totalActiveThicknessMeters / static_cast<double>(candidateCount);
     const JointCleavageTensor cleavageTensor = evaluateJointCleavageTensor(
         meanBedThicknessMeters, 0.5 * (minimumCompetence + maximumCompetence), meanDamageFraction,
         activeCandidates[0U].fabricCoherenceFraction, beddingNormalWorld, authoritativeStack.strikeWorldUnit,
         authoritativeStack.signedHorizontalConvergencePerSecond, 0.0);
-    const auto projectWorldNormalToChart = [&](const glm::dvec3& worldUnit) noexcept -> glm::vec3 {
-        const glm::dvec3 projected{glm::dot(worldUnit, explorer.east), glm::dot(worldUnit, explorer.up),
-                                   glm::dot(worldUnit, explorer.south)};
+    const auto projectWorldNormalToLocalChart = [&](const glm::dvec3& worldUnit) noexcept -> glm::vec3 {
+        const glm::dvec3 projected{glm::dot(worldUnit, localEast), glm::dot(worldUnit, localOutward),
+                                   glm::dot(worldUnit, localSouth)};
         const double lengthValue = glm::length(projected);
         return lengthValue > 1.0e-8 ? glm::vec3(projected / lengthValue) : glm::vec3{0.0f, 1.0f, 0.0f};
     };
+    const glm::dvec3 referenceWorldPositionMeters = centerDirectionUnit * planetRadiusMeters;
+    const auto computePlanetFixedAnchorPhase = [&](const glm::dvec3& worldNormalUnit,
+                                                   double spacingMeters) noexcept -> float {
+        const double safeSpacingMeters = std::max(spacingMeters, 1.0);
+        const double rawCycles = glm::dot(referenceWorldPositionMeters, worldNormalUnit) / safeSpacingMeters;
+        const double fractionalPhase = rawCycles - std::floor(rawCycles);
+        const float phaseFloat = static_cast<float>(fractionalPhase);
+        return (std::isfinite(phaseFloat) && phaseFloat >= 0.0f && phaseFloat < 1.0f) ? phaseFloat : 0.0f;
+    };
 
-    const glm::vec3 primaryJointChart = projectWorldNormalToChart(cleavageTensor.primaryJointNormalUnit);
-    const glm::vec3 secondaryJointChart = projectWorldNormalToChart(cleavageTensor.secondaryJointNormalUnit);
-    const glm::vec3 beddingChart = projectWorldNormalToChart(cleavageTensor.beddingPlaneNormalUnit);
-    const float jointAmplitudeMeters = static_cast<float>(std::clamp(0.08 + 0.32 * meanDamageFraction, 0.06, 0.45));
-    const float partingNotchMeters = static_cast<float>(std::clamp(0.18 * maximumRecessionMeters, 0.05, 0.55));
+    const double primarySpacingMeters = std::max(cleavageTensor.primaryJointSpacingMeters, 1.0);
+    const double secondarySpacingMeters = std::max(cleavageTensor.secondaryJointSpacingMeters, 1.0);
+    const glm::vec3 primaryJointChart = projectWorldNormalToLocalChart(cleavageTensor.primaryJointNormalUnit);
+    const glm::vec3 secondaryJointChart = projectWorldNormalToLocalChart(cleavageTensor.secondaryJointNormalUnit);
+    const glm::vec3 beddingChart = projectWorldNormalToLocalChart(cleavageTensor.beddingPlaneNormalUnit);
+    const float jointShadingAmplitudeMeters =
+        static_cast<float>(std::clamp(0.08 + 0.32 * meanDamageFraction, 0.06, 0.45));
     // StratigraphicShellRecession evaluates y_strat = y + dipZ*(x - x_ref) + dipW*(z - z_ref) and bedding normal
     // normalize(dipZ, 1, dipW), so dipZ/dipW store the negative horizon elevation slopes (-dh/dx, -dh/dz).
     shellBlock.referenceOriginAndDipGradients = {static_cast<float>(referenceEastMeters),
                                                  static_cast<float>(referenceSouthMeters),
                                                  static_cast<float>(-authoritativeStack.beddingDipGradientChart.x),
                                                  static_cast<float>(-authoritativeStack.beddingDipGradientChart.y)};
-    shellBlock.shellDepthAndTransitionMeters = {maximumRecessionMeters, static_cast<float>(bandBMinimumDistanceMeters),
-                                                static_cast<float>(bandBMinimumDistanceMeters + 800.0),
-                                                static_cast<float>(bandBMaximumHalfExtentMeters - 6'000.0)};
+    shellBlock.shellDepthAndTransitionMeters = {0.0f, defaultBandAMaximumDistanceMeters,
+                                                defaultBandBNearTransitionEndMeters,
+                                                defaultBandBFarTransitionStartMeters};
     shellBlock.farTransitionAndElevationBoundsMeters = {
-        static_cast<float>(bandBMaximumHalfExtentMeters),
-        static_cast<float>(activeCandidates[0U].bottomElevationMeters),
+        defaultBandBMaximumDistanceMeters, static_cast<float>(activeCandidates[0U].bottomElevationMeters),
         static_cast<float>(activeCandidates[candidateCount - 1U].topElevationMeters), 0.0f};
     shellBlock.horizonCount = candidateCount;
+    shellBlock.blockFlags = stratigraphicShellBlockFlagShadingOnlyCleavageNormals;
+    shellBlock.primaryJointAnchorPhaseOffset =
+        computePlanetFixedAnchorPhase(cleavageTensor.primaryJointNormalUnit, primarySpacingMeters);
+    shellBlock.secondaryJointAnchorPhaseOffset =
+        computePlanetFixedAnchorPhase(cleavageTensor.secondaryJointNormalUnit, secondarySpacingMeters);
     shellBlock.cleavageFrame = JointCleavageFrame{
         .primaryJointNormalAndSpacingMeters = {primaryJointChart.x, primaryJointChart.y, primaryJointChart.z,
-                                               static_cast<float>(
-                                                   std::max(cleavageTensor.primaryJointSpacingMeters, 1.0))},
+                                               static_cast<float>(primarySpacingMeters)},
         .secondaryJointNormalAndSpacingMeters = {secondaryJointChart.x, secondaryJointChart.y, secondaryJointChart.z,
-                                                 static_cast<float>(
-                                                     std::max(cleavageTensor.secondaryJointSpacingMeters, 1.0))},
+                                                 static_cast<float>(secondarySpacingMeters)},
         .beddingPlaneNormalAndSpacingMeters = {beddingChart.x, beddingChart.y, beddingChart.z,
                                                static_cast<float>(
                                                    std::max(cleavageTensor.beddingPartingSpacingMeters, 1.0))},
-        .cleavageModulationParameters = {jointAmplitudeMeters, partingNotchMeters,
+        .cleavageModulationParameters = {jointShadingAmplitudeMeters, partingNotchMeters,
                                          static_cast<float>(std::clamp(0.25 + 0.65 * meanDamageFraction, 0.2, 0.9)),
                                          static_cast<float>(std::clamp(0.15 + 0.45 * meanDamageFraction, 0.1, 0.6))},
     };
@@ -184,7 +207,7 @@ namespace derivean::render::world::detail {
         shellBlock.horizons[horizonIndex] = StratigraphicHorizonRecord{
             .elevationRecessionAndCementation = {static_cast<float>(candidate.bottomElevationMeters),
                                                  static_cast<float>(candidate.topElevationMeters),
-                                                 maximumRecessionMeters * recessionRatio,
+                                                 maximumHorizonRecessionMeters * recessionRatio,
                                                  static_cast<float>(candidate.cementationFraction)},
             .dryReflectanceAndRoughness = {candidate.dryAlbedo.x, candidate.dryAlbedo.y, candidate.dryAlbedo.z,
                                            candidate.roughness},
@@ -196,7 +219,7 @@ namespace derivean::render::world::detail {
     }
 
     shellBlock = sanitizeCompiledStratigraphicShellBlock(shellBlock);
-    hasActiveShellBlockOut = shellBlock.horizonCount >= 2U && shellBlock.shellDepthAndTransitionMeters.x > 1.0e-4f;
+    hasActiveShellBlockOut = shellBlock.horizonCount >= 2U;
     return shellBlock;
 }
 

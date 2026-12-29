@@ -5,11 +5,15 @@
 
 #include "stratigraphic-shell/StratigraphicShellBlock.slang"
 
+float3 computeShellLocalPositionMeters(CompiledStratigraphicShellBlock shellBlock, float3 chartPositionMeters) {
+    return float3(chartPositionMeters.x - shellBlock.referenceOriginAndDipGradients.x, chartPositionMeters.y,
+                  chartPositionMeters.z - shellBlock.referenceOriginAndDipGradients.y);
+}
+
 float evaluateStratigraphicElevationMeters(CompiledStratigraphicShellBlock shellBlock, float3 chartPositionMeters) {
-    const float offsetEastMeters = chartPositionMeters.x - shellBlock.referenceOriginAndDipGradients.x;
-    const float offsetSouthMeters = chartPositionMeters.z - shellBlock.referenceOriginAndDipGradients.y;
-    return chartPositionMeters.y + shellBlock.referenceOriginAndDipGradients.z * offsetEastMeters +
-           shellBlock.referenceOriginAndDipGradients.w * offsetSouthMeters;
+    const float3 localPositionMeters = computeShellLocalPositionMeters(shellBlock, chartPositionMeters);
+    return localPositionMeters.y + shellBlock.referenceOriginAndDipGradients.z * localPositionMeters.x +
+           shellBlock.referenceOriginAndDipGradients.w * localPositionMeters.z;
 }
 
 float3 computeBeddingUpUnitNormal(CompiledStratigraphicShellBlock shellBlock) {
@@ -30,23 +34,31 @@ uint locateStratigraphicHorizonIndex(CompiledStratigraphicShellBlock shellBlock,
     return clampedCount - 1u;
 }
 
-float evaluateSingleJointSetRecessionMeters(float3 chartPositionMeters, float4 jointNormalAndSpacing,
-                                            float cleavageAmplitudeMeters, float jointStrength) {
+float evaluateSingleJointSetPhaseFraction(float3 localPositionMeters, float4 jointNormalAndSpacing,
+                                          float anchorPhaseOffset) {
+    const float spacingMeters = max(jointNormalAndSpacing.w, 1.0e-3);
+    return frac(anchorPhaseOffset + dot(localPositionMeters, jointNormalAndSpacing.xyz) / spacingMeters);
+}
+
+float evaluateSingleJointSetRecessionMeters(float3 localPositionMeters, float4 jointNormalAndSpacing,
+                                            float anchorPhaseOffset, float cleavageAmplitudeMeters,
+                                            float jointStrength) {
     if (cleavageAmplitudeMeters <= 1.0e-5 || jointStrength <= 1.0e-5) {
         return 0.0;
     }
-    const float spacingMeters = max(jointNormalAndSpacing.w, 1.0e-3);
-    const float phaseFraction = frac(dot(chartPositionMeters, jointNormalAndSpacing.xyz) / spacingMeters);
+    const float phaseFraction =
+        evaluateSingleJointSetPhaseFraction(localPositionMeters, jointNormalAndSpacing, anchorPhaseOffset);
     return cleavageAmplitudeMeters * jointStrength * abs(2.0 * phaseFraction - 1.0);
 }
 
-float3 evaluateSingleJointSetGradient(float3 chartPositionMeters, float4 jointNormalAndSpacing,
+float3 evaluateSingleJointSetGradient(float3 localPositionMeters, float4 jointNormalAndSpacing, float anchorPhaseOffset,
                                       float cleavageAmplitudeMeters, float jointStrength) {
     if (cleavageAmplitudeMeters <= 1.0e-5 || jointStrength <= 1.0e-5) {
         return float3(0.0, 0.0, 0.0);
     }
     const float spacingMeters = max(jointNormalAndSpacing.w, 1.0e-3);
-    const float phaseFraction = frac(dot(chartPositionMeters, jointNormalAndSpacing.xyz) / spacingMeters);
+    const float phaseFraction =
+        evaluateSingleJointSetPhaseFraction(localPositionMeters, jointNormalAndSpacing, anchorPhaseOffset);
     const float centeredPhase = 2.0 * phaseFraction - 1.0;
     if (abs(centeredPhase) <= 1.0e-5) {
         return float3(0.0, 0.0, 0.0);
@@ -58,18 +70,23 @@ float3 evaluateSingleJointSetGradient(float3 chartPositionMeters, float4 jointNo
 
 float evaluateStratigraphicShellRecessionMeters(CompiledStratigraphicShellBlock shellBlock, float3 chartPositionMeters,
                                                 out uint resolvedHorizonIndex) {
+    const float3 localPositionMeters = computeShellLocalPositionMeters(shellBlock, chartPositionMeters);
     const float stratigraphicElevationMeters = evaluateStratigraphicElevationMeters(shellBlock, chartPositionMeters);
     resolvedHorizonIndex = locateStratigraphicHorizonIndex(shellBlock, stratigraphicElevationMeters);
     const StratigraphicHorizonRecord activeHorizon = shellBlock.horizons[resolvedHorizonIndex];
     float recessionMeters = max(0.0, activeHorizon.elevationRecessionAndCementation.z);
 
-    const float cleavageAmplitudeMeters = max(0.0, shellBlock.cleavageFrame.cleavageModulationParameters.x);
-    recessionMeters += evaluateSingleJointSetRecessionMeters(
-        chartPositionMeters, shellBlock.cleavageFrame.primaryJointNormalAndSpacingMeters, cleavageAmplitudeMeters,
-        saturate(shellBlock.cleavageFrame.cleavageModulationParameters.z));
-    recessionMeters += evaluateSingleJointSetRecessionMeters(
-        chartPositionMeters, shellBlock.cleavageFrame.secondaryJointNormalAndSpacingMeters, cleavageAmplitudeMeters,
-        saturate(shellBlock.cleavageFrame.cleavageModulationParameters.w));
+    if ((shellBlock.blockFlags & stratigraphicShellBlockFlagShadingOnlyCleavageNormals) == 0u) {
+        const float cleavageAmplitudeMeters = max(0.0, shellBlock.cleavageFrame.cleavageModulationParameters.x);
+        recessionMeters += evaluateSingleJointSetRecessionMeters(
+            localPositionMeters, shellBlock.cleavageFrame.primaryJointNormalAndSpacingMeters,
+            shellBlock.primaryJointAnchorPhaseOffset, cleavageAmplitudeMeters,
+            saturate(shellBlock.cleavageFrame.cleavageModulationParameters.z));
+        recessionMeters += evaluateSingleJointSetRecessionMeters(
+            localPositionMeters, shellBlock.cleavageFrame.secondaryJointNormalAndSpacingMeters,
+            shellBlock.secondaryJointAnchorPhaseOffset, cleavageAmplitudeMeters,
+            saturate(shellBlock.cleavageFrame.cleavageModulationParameters.w));
+    }
 
     const float notchDepthMeters = max(0.0, shellBlock.cleavageFrame.cleavageModulationParameters.y);
     const float partingSharpness = saturate(activeHorizon.wetnessDamageAndSharpness.w);

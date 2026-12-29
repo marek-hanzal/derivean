@@ -37,9 +37,9 @@ class ScreenSpaceAmbientOcclusion;
 class SurfaceLightingClipmap;
 class VolumetricCloudNoiseTextures;
 
-// Owns Band B (3..65.5 km) Garland & Heckbert QEM breakline-aligned adaptive meshlet compilation on core::WorkQueue,
-// GPU storage/index + CompiledStratigraphicShellBlock uploads, atomic static-heightfield roof suppression, depth-only
-// passes, and Policarpo et al. (2005) Slang stratigraphic shell raymarching opaque draws.
+// Owns Band B (3,072..65,536 m) Garland & Heckbert QEM breakline-aligned adaptive meshlet compilation on
+// core::WorkQueue, GPU storage/index + CompiledStratigraphicShellBlock uploads, atomic static-heightfield roof
+// suppression, depth-only passes, and Policarpo et al. (2005) Slang stratigraphic shell raymarching opaque draws.
 class BreaklineMeshletRenderer {
   public:
     BreaklineMeshletRenderer() = default;

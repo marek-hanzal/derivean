@@ -1,5 +1,6 @@
 #include "planetary-autopsy/PlanetaryArtifactDetectors.hpp"
 
+#include "breakline-meshlets/constant/ThreeBandTerrainBoundaryConstants.hpp"
 #include "breakline-meshlets/fn/CompileBreaklineMeshlet.hpp"
 #include "horizon-envelope-pyramid/fn/BuildCurvedHorizonRingMesh.hpp"
 #include "horizon-envelope-pyramid/fn/BuildHorizonEnvelopePyramid.hpp"
@@ -108,8 +109,8 @@ void populateBandABAndBandBCSeamMetrics(const simulation::planetColumns::PlanetC
     }
 
     // 2. Watertight 65,536 m Band B <-> Band C gnomonic seam check & 150+ km peak retention on the real evolved planet.
-    constexpr double innerHalfExtentMeters = 65'536.0;
-    constexpr double outerHalfExtentMeters = 262'144.0;
+    constexpr double innerHalfExtentMeters = threeBandTerrain::canonicalBandCInnerHalfExtentMeters;
+    constexpr double outerHalfExtentMeters = threeBandTerrain::canonicalBandCOuterHalfExtentMeters;
     constexpr std::uint32_t pyramidSide = 128U;
     constexpr std::uint32_t innerSubdivisions = 128U;
     const double cellSpacing = (2.0 * outerHalfExtentMeters) / static_cast<double>(pyramidSide);

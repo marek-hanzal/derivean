@@ -24,6 +24,7 @@ namespace derivean::render::world::detail {
 struct AuthoritativeColumnHorizonStack {
     engine::mesoscaleIncision::StratifiedHorizonProfile profile{};
     glm::dvec2 beddingDipGradientChart{0.0, 0.0};
+    glm::dvec3 beddingNormalWorldUnit{0.0, 1.0, 0.0};
     glm::dvec3 strikeWorldUnit{1.0, 0.0, 0.0};
     double signedHorizontalConvergencePerSecond = 0.0;
     double macroReferenceElevationMeters = 0.0;
@@ -121,21 +122,37 @@ inline void evaluateUniformConstituentOpticalProperties(
     const double strikeLength = std::hypot(rawStrikeEast, rawStrikeNorth);
     stack.strikeWorldUnit = (std::isfinite(strikeLength) && strikeLength > 1.0e-8)
                                 ? ((rawStrikeEast * sphereEast + rawStrikeNorth * sphereNorth) / strikeLength)
-                                : explorer.east;
+                                : sphereEast;
     stack.signedHorizontalConvergencePerSecond = static_cast<double>(processPoint.signedConvergencePerSecond);
 
+    // Probe the macro elevation gradient strictly along planet-fixed spherical east/north axes with an isotropic
+    // gradient ceiling so beddingNormalWorldUnit and derived joint normals are invariant under explorer re-anchoring.
     constexpr double dipProbeSpanMeters = 250.0;
-    const double elevationWest = readInterpolatedMacroElevationMeters(
-        planetary, directionAtChart(referenceEastMeters - dipProbeSpanMeters, referenceSouthMeters), triangleHint);
-    const double elevationEast = readInterpolatedMacroElevationMeters(
-        planetary, directionAtChart(referenceEastMeters + dipProbeSpanMeters, referenceSouthMeters), triangleHint);
-    const double elevationNorth = readInterpolatedMacroElevationMeters(
-        planetary, directionAtChart(referenceEastMeters, referenceSouthMeters - dipProbeSpanMeters), triangleHint);
-    const double elevationSouth = readInterpolatedMacroElevationMeters(
-        planetary, directionAtChart(referenceEastMeters, referenceSouthMeters + dipProbeSpanMeters), triangleHint);
-    const double rawDipEast = (elevationEast - elevationWest) / (2.0 * dipProbeSpanMeters);
-    const double rawDipSouth = (elevationSouth - elevationNorth) / (2.0 * dipProbeSpanMeters);
-    stack.beddingDipGradientChart = {std::clamp(rawDipEast, -0.45, 0.45), std::clamp(rawDipSouth, -0.45, 0.45)};
+    const double probeAngularSpan = dipProbeSpanMeters / planetRadiusMeters;
+    const double elevationSphereWest = readInterpolatedMacroElevationMeters(
+        planetary, glm::normalize(centerDirectionUnit - probeAngularSpan * sphereEast), triangleHint);
+    const double elevationSphereEast = readInterpolatedMacroElevationMeters(
+        planetary, glm::normalize(centerDirectionUnit + probeAngularSpan * sphereEast), triangleHint);
+    const double elevationSphereSouth = readInterpolatedMacroElevationMeters(
+        planetary, glm::normalize(centerDirectionUnit - probeAngularSpan * sphereNorth), triangleHint);
+    const double elevationSphereNorth = readInterpolatedMacroElevationMeters(
+        planetary, glm::normalize(centerDirectionUnit + probeAngularSpan * sphereNorth), triangleHint);
+    double dipSphereEast = (elevationSphereEast - elevationSphereWest) / (2.0 * dipProbeSpanMeters);
+    double dipSphereNorth = (elevationSphereNorth - elevationSphereSouth) / (2.0 * dipProbeSpanMeters);
+    const double rawDipMagnitude = std::hypot(dipSphereEast, dipSphereNorth);
+    constexpr double maximumBeddingDipGradient = 0.45;
+    if (rawDipMagnitude > maximumBeddingDipGradient) {
+        const double dipScale = maximumBeddingDipGradient / rawDipMagnitude;
+        dipSphereEast *= dipScale;
+        dipSphereNorth *= dipScale;
+    }
+    const glm::dvec3 dipGradientWorld = dipSphereEast * sphereEast + dipSphereNorth * sphereNorth;
+    stack.beddingNormalWorldUnit = glm::normalize(centerDirectionUnit - dipGradientWorld);
+
+    const glm::dvec3 rawLocalEast = explorer.east - centerDirectionUnit * glm::dot(explorer.east, centerDirectionUnit);
+    const glm::dvec3 localEast = glm::length(rawLocalEast) > 1.0e-8 ? glm::normalize(rawLocalEast) : sphereEast;
+    const glm::dvec3 localSouth = glm::normalize(glm::cross(localEast, centerDirectionUnit));
+    stack.beddingDipGradientChart = {glm::dot(dipGradientWorld, localEast), glm::dot(dipGradientWorld, localSouth)};
     stack.macroReferenceElevationMeters =
         readInterpolatedMacroElevationMeters(planetary, centerDirectionUnit, triangleHint);
 

@@ -2,7 +2,7 @@
 
 #include "horizon-envelope-pyramid/fn/EvaluateSphericalCurvature.hpp"
 #include "math/fn/Smoothstep.hpp"
-#include "three-band-terrain/fn/SynthesizeTileStratigraphicShellBlock.hpp"
+#include "three-band-terrain/fn/BandBSampledNodeRecord.hpp"
 #include "three-band-terrain/schema/BreaklineMeshletGpuVertex.hpp"
 
 #include <algorithm>

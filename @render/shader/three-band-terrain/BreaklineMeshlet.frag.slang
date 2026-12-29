@@ -33,8 +33,8 @@ CompiledStratigraphicShellBlock loadStratigraphicShellBlock(uint blockIndex) {
 }
 #endif
 
-// Band B (3..65.5 km) breakline-aligned meshlet shading with Policarpo et al. (2005) 4-8 step Stratigraphic Shell
-// Raymarching strictly on steep bare bedrock faces and smooth zero-pop handoff at 3 km and 65.5 km.
+// Band B (3,072..65,536 m) breakline-aligned meshlet shading with Policarpo et al. (2005) 4-8 step Stratigraphic Shell
+// Raymarching strictly on steep bare bedrock faces and smooth zero-pop handoff at 3,072 m and 65,536 m.
 [shader("fragment")]
 float4 fragmentMain(BreaklineMeshletVertexOutput input) : SV_Target {
     const float3 radialUp = normalize(input.planetCenteredPosition);
@@ -57,10 +57,11 @@ float4 fragmentMain(BreaklineMeshletVertexOutput input) : SV_Target {
     float overhangSelfShadowVisibility = 1.0;
 
     const float steepShellWeight = saturate(input.linearAlbedoAndSteepShellWeight.w);
-    if (input.shellBlockIndex != 0xFFFFFFFFu && steepShellWeight > 0.01 && eyeDistanceMeters > 3000.0 &&
-        eyeDistanceMeters < 65536.0) {
+    if (input.shellBlockIndex != 0xFFFFFFFFu && steepShellWeight > 0.01 &&
+        eyeDistanceMeters > canonicalBandAMaximumDistanceMeters &&
+        eyeDistanceMeters < canonicalBandBMaximumDistanceMeters) {
         const CompiledStratigraphicShellBlock shellBlock = loadStratigraphicShellBlock(input.shellBlockIndex);
-        if (shellBlock.horizonCount > 0u && shellBlock.shellDepthAndTransitionMeters.x > 1.0e-4) {
+        if (shellBlock.horizonCount > 0u) {
             const float3 eastTangentUnit = normalize(input.tangentEastUnit);
             const float3 southTangentUnit = normalize(input.tangentSouthUnit);
             const float3 inwardViewWorld = -viewDirectionUnit;

@@ -31,8 +31,8 @@ namespace derivean::engine::horizonEnvelopePyramid {
     return {centerEastMeters - halfExtentMeters, centerSouthMeters - signedOffsetMeters};
 }
 
-// Build a watertight Band C curved spherical horizon ring mesh from innerSquareHalfExtentMeters (e.g. 60 km) to
-// outerSquareHalfExtentMeters (e.g. 220+ km). When innerBoundaryElevationsMeters or outerBoundaryElevationsMeters
+// Build a watertight Band C curved spherical horizon ring mesh from innerSquareHalfExtentMeters (e.g. 65,536 m) to
+// outerSquareHalfExtentMeters (e.g. 262,144 m). When innerBoundaryElevationsMeters or outerBoundaryElevationsMeters
 // supplies 4 * innerEdgeSubdivisions elevations ordered North, East, South, West around the perimeter, those seam
 // vertices pin identically to Band B and far static heightfield rings.
 [[nodiscard]] CurvedHorizonRingMesh buildCurvedHorizonRingMesh(

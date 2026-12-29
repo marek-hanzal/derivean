@@ -9,7 +9,7 @@
 
 namespace derivean::engine::horizonEnvelopePyramid {
 
-// Resident wide-region Band C (60..220+ km) ridge-and-breakline-preserving spherical terrain envelope pyramid and
+// Resident wide-region Band C (65,536..262,144 m) ridge-and-breakline-preserving spherical terrain envelope pyramid and
 // precomputed directional horizon elevation-angle cones.
 struct HorizonEnvelopePyramid {
     HorizonEnvelopePyramidSpecification specification{};

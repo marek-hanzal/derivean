@@ -12,6 +12,7 @@
 #include "surface-volumetric-terrain/fn/PackVolumetricTerrainGpuVertices.hpp"
 #include "three-band-terrain/constant/ThreeBandTerrainRenderConstants.hpp"
 #include "three-band-terrain/fn/InternalBandBReliefAnalysis.hpp"
+#include "three-band-terrain/fn/MeasureAuthoritativeBandBReliefResidual.hpp"
 #include "three-band-terrain/fn/SynthesizeTileStratigraphicShellBlock.hpp"
 
 #include <algorithm>
@@ -126,6 +127,7 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
             const auto& mesoscale = sample.landformEvaluation.mesoscaleStratified;
             sampledNodes[slot] = BandBSampledNodeRecord{
                 .elevationMeters = continuousElevationMeters,
+                .mesoscaleElevationDeltaMeters = mesoscale.applied ? mesoscale.elevationDeltaMeters : 0.0,
                 .linearAlbedo = sample.matteAlbedoRgb,
                 .bedrockSubstrateAlbedo = sample.layerStack.mineralSubstrateAlbedoRgb,
                 .opticalProperties = sample.opticalProperties,
@@ -138,6 +140,7 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
                                              ? mesoscale.exposedHorizonBrittleDamageFraction
                                              : readProcessChannel(planetary.cellPlasticDamages, columnIndex),
                 .seepageWetnessFraction = mesoscale.applied ? mesoscale.seepageFaceWetnessWeight : 0.0f,
+                .mesoscaleApplied = mesoscale.applied,
                 .authoritativeMoltenPlate = sample.hasNearbyMoltenFluid && sample.liquidMassFraction > 0.05f,
             };
         }
@@ -153,10 +156,6 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
 
     detail::evaluateBandBGridSlopesAndBedrockExposure(tileInput.surfaceElevationMeters, sampledNodes, gridSide,
                                                       nodeSpacingMeters, maximumTileSlopeMagnitude);
-    tileInput.stratigraphicShellBlock = detail::synthesizeTileStratigraphicShellBlock(
-        explorer, planetary, planetRadiusMeters, originEastMeters + 0.5 * edgeMeters,
-        originSouthMeters + 0.5 * edgeMeters, minimumElevationMeters, maximumElevationMeters, maximumTileSlopeMagnitude,
-        sampledNodes, result.hasActiveShellBlock);
 
     BreaklineMeshletCompileOptions compileOptions{};
     compileOptions.boundaryStitch = MeshletBoundaryStitchSpecification{
@@ -175,6 +174,15 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
         result.eligibleForBandB = false;
         return result;
     }
+
+    const detail::AuthoritativeBandBReliefResidual authoritativeResidual =
+        detail::measureAuthoritativeBandBReliefResidual(tileInput.surfaceElevationMeters, sampledNodes, gridSide,
+                                                        originEastMeters, originSouthMeters, nodeSpacingMeters,
+                                                        compiledMeshlet);
+    result.stratigraphicShellBlock = detail::synthesizeTileStratigraphicShellBlock(
+        explorer, planetary, planetRadiusMeters, originEastMeters + 0.5 * edgeMeters,
+        originSouthMeters + 0.5 * edgeMeters, minimumElevationMeters, maximumElevationMeters, maximumTileSlopeMagnitude,
+        sampledNodes, authoritativeResidual, result.hasActiveShellBlock);
 
     result.vertices.reserve(compiledMeshlet.vertices.size() + 64U);
     thread_local std::vector<std::uint8_t> boundaryEdgeMasks;
@@ -214,7 +222,6 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
     result.triangleIndexCount = static_cast<std::uint32_t>(rawIndexCount);
     detail::appendBandBPerimeterSkirts(result.vertices, result.paddedIndices, result.triangleIndexCount,
                                        boundaryEdgeMasks, edgeMeters);
-    result.stratigraphicShellBlock = compiledMeshlet.stratigraphicShellBlock;
     detail::expandBandBTileCurvedBounds(originEastMeters, originEastMeters + edgeMeters, originSouthMeters,
                                         originSouthMeters + edgeMeters, minimumElevationMeters - 4.0,
                                         maximumElevationMeters + 4.0, planetRadiusMeters, result.minimumCurvedMeters,

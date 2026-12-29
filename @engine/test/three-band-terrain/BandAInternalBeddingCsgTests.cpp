@@ -23,8 +23,9 @@ using namespace derivean::engine::dualContouring;
 
 [[nodiscard]] CompiledStratigraphicShellBlock buildStackedWallBlock() noexcept {
     CompiledStratigraphicShellBlock rawBlock{};
-    rawBlock.shellDepthAndTransitionMeters = glm::vec4{6.0f, 3000.0f, 3300.0f, 54000.0f};
-    rawBlock.farTransitionAndElevationBoundsMeters = glm::vec4{60000.0f, 0.0f, 40.0f, 0.0f};
+    rawBlock.shellDepthAndTransitionMeters.x = 6.0f;
+    rawBlock.farTransitionAndElevationBoundsMeters.y = 0.0f;
+    rawBlock.farTransitionAndElevationBoundsMeters.z = 40.0f;
     rawBlock.horizonCount = 4U;
     rawBlock.horizons[0].elevationRecessionAndCementation = {0.0f, 10.0f, 0.0f, 0.88f};
     rawBlock.horizons[1].elevationRecessionAndCementation = {10.0f, 18.0f, 2.0f, 0.72f};

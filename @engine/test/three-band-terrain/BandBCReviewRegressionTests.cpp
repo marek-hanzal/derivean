@@ -1,10 +1,14 @@
 #include "three-band-terrain/ThreeBandTerrainTests.hpp"
 
+#include "analytical-contouring/constant/AnalyticalContouringConstants.hpp"
+#include "breakline-meshlets/constant/BreaklineMeshletConstants.hpp"
+#include "breakline-meshlets/constant/ThreeBandTerrainBoundaryConstants.hpp"
 #include "breakline-meshlets/fn/CompileBreaklineMeshlet.hpp"
 #include "horizon-envelope-pyramid/constant/HorizonEnvelopeConstants.hpp"
 #include "horizon-envelope-pyramid/fn/BuildCurvedHorizonRingMesh.hpp"
 #include "horizon-envelope-pyramid/fn/BuildHorizonEnvelopePyramid.hpp"
 #include "horizon-envelope-pyramid/fn/EvaluateSphericalCurvature.hpp"
+#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -85,8 +89,8 @@ using namespace derivean::engine::horizonEnvelopePyramid;
 [[nodiscard]] bool verifyNonFlatRidgeBandBCSeamPinning(double& maximumInnerSeamErrorMetersOut,
                                                        double& maximumOuterSeamErrorMetersOut) {
     constexpr double planetRadiusMeters = defaultPlanetaryReferenceRadiusMeters;
-    constexpr double innerHalfExtentMeters = 65'536.0;
-    constexpr double outerHalfExtentMeters = 262'144.0;
+    constexpr double innerHalfExtentMeters = defaultHorizonInnerRadiusMeters;
+    constexpr double outerHalfExtentMeters = defaultHorizonOuterRadiusMeters;
     constexpr std::uint32_t innerSubdivisions = 128U;
     constexpr std::uint32_t radialRings = 24U;
     constexpr std::uint32_t gridSide = 128U;
@@ -184,6 +188,30 @@ using namespace derivean::engine::horizonEnvelopePyramid;
            maximumOuterSeamErrorMetersOut < 1.0e-2;
 }
 
+[[nodiscard]] bool verifyCanonicalThreeBandBoundaryDefaults() noexcept {
+    using namespace derivean::engine::analyticalContouring;
+    using namespace derivean::engine::surfaceVolumetricTerrain;
+    using namespace derivean::engine::threeBandTerrain;
+    const CompiledStratigraphicShellBlock defaultShell{};
+    const HorizonEnvelopePyramidSpecification defaultPyramid{};
+    const bool bandAMatches =
+        defaultBandAMaximumReachMeters == volumetricTerrainCutoffRadiusMeters &&
+        defaultBandAMaximumReachMeters == canonicalBandAMaximumDistanceMeters &&
+        static_cast<double>(defaultBandAMaximumDistanceMeters) == canonicalBandAMaximumDistanceMeters &&
+        defaultShell.shellDepthAndTransitionMeters.y == defaultBandAMaximumDistanceMeters;
+    const bool bandBMatches =
+        static_cast<double>(defaultBandBNearTransitionEndMeters) == canonicalBandBNearTransitionEndMeters &&
+        static_cast<double>(defaultBandBFarTransitionStartMeters) == canonicalBandBFarTransitionStartMeters &&
+        static_cast<double>(defaultBandBMaximumDistanceMeters) == canonicalBandBMaximumDistanceMeters &&
+        defaultShell.shellDepthAndTransitionMeters.z == defaultBandBNearTransitionEndMeters &&
+        defaultShell.shellDepthAndTransitionMeters.w == defaultBandBFarTransitionStartMeters &&
+        defaultShell.farTransitionAndElevationBoundsMeters.x == defaultBandBMaximumDistanceMeters;
+    const bool bandCMatches = defaultHorizonInnerRadiusMeters == canonicalBandBMaximumDistanceMeters &&
+                              defaultHorizonOuterRadiusMeters == canonicalBandCOuterHalfExtentMeters &&
+                              defaultPyramid.maximumShadowConeRangeMeters == canonicalBandCOuterHalfExtentMeters;
+    return bandAMatches && bandBMatches && bandCMatches;
+}
+
 } // namespace
 
 bool checkBandBCReviewRegressions() {
@@ -196,12 +224,14 @@ bool checkBandBCReviewRegressions() {
     double innerSeamErrorMeters = 0.0;
     double outerSeamErrorMeters = 0.0;
     const bool seamPinningOk = verifyNonFlatRidgeBandBCSeamPinning(innerSeamErrorMeters, outerSeamErrorMeters);
-    const bool passed =
-        earthWindingOk && moonWindingOk && (earthTiltedTriangles + moonTiltedTriangles > 0U) && seamPinningOk;
+    const bool boundaryDefaultsOk = verifyCanonicalThreeBandBoundaryDefaults();
+    const bool passed = earthWindingOk && moonWindingOk && (earthTiltedTriangles + moonTiltedTriangles > 0U) &&
+                        seamPinningOk && boundaryDefaultsOk;
     std::printf("[three-band-terrain] Band B/C review | earthWinding=%s moonWinding=%s tiltedCliffTris=%zu "
-                "ridgeSeamErr=(inner=%.4fm,outer=%.4fm)\n",
+                "ridgeSeamErr=(inner=%.4fm,outer=%.4fm) canonicalBounds=%s\n",
                 earthWindingOk ? "PASS" : "FAIL", moonWindingOk ? "PASS" : "FAIL",
-                earthTiltedTriangles + moonTiltedTriangles, innerSeamErrorMeters, outerSeamErrorMeters);
+                earthTiltedTriangles + moonTiltedTriangles, innerSeamErrorMeters, outerSeamErrorMeters,
+                boundaryDefaultsOk ? "PASS" : "FAIL");
     return passed;
 }
 
