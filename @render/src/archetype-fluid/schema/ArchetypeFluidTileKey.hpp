@@ -2,21 +2,21 @@
 
 #include "surface-chunk-stream/schema/SurfaceChunk.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-relief/schema/SurfaceFlowFluidKind.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <glm/vec3.hpp>
 
 namespace derivean::render::archetypeFluid {
 
-// Per-tile revision key pairing quadtree tile bounds and 2:1 seam mask with authoritative matter and overlay revisions.
+// Per-tile revision key decoupled from coarseEdgesMask: all 17x17 tile vertices depend strictly on chart bounds and
+// authoritative planetary/overlay revisions, while 2:1 seam stitching is selected zero-cost from static index variants.
 struct ArchetypeFluidTileKey {
     std::int32_t westMeters = 0;
     std::int32_t northMeters = 0;
     std::int32_t edgeMeters = 0;
-    std::uint8_t coarseEdgesMask = 0U;
     std::uint64_t sourceMatterRevision = 0U;
     std::uint64_t liveOverlayRevision = 0U;
 
@@ -32,9 +32,30 @@ struct ArchetypeFluidTileKeyHash {
         mixWord(static_cast<std::uint64_t>(static_cast<std::uint32_t>(key.westMeters)));
         mixWord(static_cast<std::uint64_t>(static_cast<std::uint32_t>(key.northMeters)));
         mixWord(static_cast<std::uint64_t>(static_cast<std::uint32_t>(key.edgeMeters)));
-        mixWord(static_cast<std::uint64_t>(key.coarseEdgesMask));
         mixWord(key.sourceMatterRevision);
         mixWord(key.liveOverlayRevision);
+        return static_cast<std::size_t>(hash);
+    }
+};
+
+// Lightweight spatial bounds key for O(1) neighbor lookups during zero-hole coverage resolution and seam stitching.
+struct ArchetypeFluidBoundsKey {
+    std::int32_t westMeters = 0;
+    std::int32_t northMeters = 0;
+    std::int32_t edgeMeters = 0;
+
+    [[nodiscard]] bool operator==(const ArchetypeFluidBoundsKey&) const noexcept = default;
+};
+
+struct ArchetypeFluidBoundsKeyHash {
+    [[nodiscard]] std::size_t operator()(const ArchetypeFluidBoundsKey& key) const noexcept {
+        std::uint64_t hash = 0x9E3779B97F4A7C15ULL;
+        const auto mixWord = [&](std::uint64_t value) noexcept {
+            hash ^= value + 0x9E3779B97F4A7C15ULL + (hash << 6U) + (hash >> 2U);
+        };
+        mixWord(static_cast<std::uint64_t>(static_cast<std::uint32_t>(key.westMeters)));
+        mixWord(static_cast<std::uint64_t>(static_cast<std::uint32_t>(key.northMeters)));
+        mixWord(static_cast<std::uint64_t>(static_cast<std::uint32_t>(key.edgeMeters)));
         return static_cast<std::size_t>(hash);
     }
 };
@@ -56,13 +77,14 @@ struct ArchetypeFluidFrameIdentity {
 
 [[nodiscard]] inline std::uint64_t computeLiveOverlayRevision(
     const engine::surfaceExplorer::SurfaceRelief& relief) noexcept {
-    // Key off baseRevision + active overlay revisions rather than ambient DayTime relief.revision so ambient ticks
-    // never cause wave-rebuilds of unchanged fluid tiles.
+    // Key off baseRevision + active crust-mutating overlays; exclude ticking Water SWE patchRevision so live GPU
+    // JONSWAP waves animate continuously without invalidating the entire cached ocean tile pyramid every tick.
     std::uint64_t revisionHash = relief.baseRevision;
     const auto mixWord = [&](std::uint64_t value) noexcept {
         revisionHash ^= value + 0x9E3779B97F4A7C15ULL + (revisionHash << 6U) + (revisionHash >> 2U);
     };
-    if (relief.localFlow) {
+    if (relief.localFlow && !relief.localFlow->ambientOnly &&
+        relief.localFlow->fluidKind != engine::surfaceExplorer::SurfaceFlowFluidKind::Water) {
         mixWord(relief.localFlow->patchRevision);
     }
     if (relief.liveBolideCraters) {
@@ -99,7 +121,6 @@ struct ArchetypeFluidFrameIdentity {
         .westMeters = static_cast<std::int32_t>(chunk.westMeters),
         .northMeters = static_cast<std::int32_t>(chunk.northMeters),
         .edgeMeters = static_cast<std::int32_t>(chunk.edgeMeters),
-        .coarseEdgesMask = chunk.coarseEdges,
         .sourceMatterRevision = sourceMatterRevision,
         .liveOverlayRevision = liveOverlayRevision,
     };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "archetype-fluid/constant/ArchetypeFluidRenderConstants.hpp"
+#include "archetype-fluid/schema/TileFluidGpuArenaState.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 
 #include <algorithm>
@@ -18,14 +19,25 @@ struct SampledFluidNode {
     double southMeters = 0.0;
     double terrainElevationMeters = 0.0;
     double fluidSurfaceElevationMeters = 0.0;
+    double waterSurfaceReferenceElevationMeters = 0.0;
     double fluidDepthMeters = 0.0;
     float fluidTemperatureKelvin = 288.15f;
     float fluidMeltFraction = 0.0f;
     float coolingCrustSkinFraction = 0.0f;
     float surfaceIceCoverFraction = 0.0f;
     float flowVelocityMetersPerSecond = 0.0f;
+    float oceanSignificantWaveHeightMeters = 0.0f;
+    float oceanPeakWavePeriodSeconds = 0.0f;
+    float dominantWaveDirectionChartEast = 1.0f;
+    float dominantWaveDirectionChartSouth = 0.0f;
     glm::vec3 opticalAbsorptionRgb{0.0f, 0.0f, 0.0f};
     bool hasFluid = false;
+    bool hasNearbyWaterSurface = false;
+};
+
+struct StaticFluidStitchedIndexTable {
+    std::vector<std::uint16_t> paddedIndices;
+    std::array<FluidStitchedIndexRange, archetypeFluidCoarseEdgeVariantCount> variantRanges{};
 };
 
 [[nodiscard]] constexpr std::size_t fluidGridSlotIndex(std::uint32_t eastIndex, std::uint32_t southIndex) noexcept {
@@ -81,12 +93,22 @@ inline void resolveDryShorelineBorderNodes(
                 }
             }
 
+            SampledFluidNode& target = resolvedNodes[slot];
+            if (target.hasNearbyWaterSurface) {
+                // Use the exact equipotential local water reference elevation so shared dry shoreline vertices across
+                // adjacent independent tiles agree bit-for-bit without inspecting neighboring tiles.
+                target.fluidSurfaceElevationMeters =
+                    std::min(target.waterSurfaceReferenceElevationMeters, target.terrainElevationMeters);
+                target.fluidDepthMeters = 0.0;
+                target.oceanSignificantWaveHeightMeters = 0.0f;
+            }
             if (wetNeighborCount > 0) {
                 const double inverseCount = 1.0 / static_cast<double>(wetNeighborCount);
                 const float inverseCountFloat = static_cast<float>(inverseCount);
-                SampledFluidNode& target = resolvedNodes[slot];
-                const double neighborFluidElevation = elevationSum * inverseCount;
-                target.fluidSurfaceElevationMeters = std::min(neighborFluidElevation, target.terrainElevationMeters);
+                if (!target.hasNearbyWaterSurface) {
+                    target.fluidSurfaceElevationMeters =
+                        std::min(elevationSum * inverseCount, target.terrainElevationMeters);
+                }
                 target.fluidDepthMeters = 0.0;
                 target.fluidTemperatureKelvin = temperatureSum * inverseCountFloat;
                 target.fluidMeltFraction = meltSum * inverseCountFloat;
@@ -94,6 +116,7 @@ inline void resolveDryShorelineBorderNodes(
                 target.surfaceIceCoverFraction = iceSum * inverseCountFloat;
                 target.flowVelocityMetersPerSecond = velocitySum * inverseCountFloat;
                 target.opticalAbsorptionRgb = absorptionSum * inverseCountFloat;
+                target.oceanSignificantWaveHeightMeters = 0.0f;
             }
         }
     }
@@ -124,17 +147,9 @@ inline void resolveDryShorelineBorderNodes(
     return glm::vec3{static_cast<float>(normal.x), static_cast<float>(normal.y), static_cast<float>(normal.z)};
 }
 
-// Emits crack-free 2x2 macro-cell fan triangulation honoring coarseEdgesMask (zero T-junctions on 2:1 LOD seams).
-inline void emitStitchedFluidIndices(const std::array<SampledFluidNode, archetypeFluidVertexCountPerTile>& nodes,
-                                     std::uint8_t coarseEdgesMask, std::vector<std::uint16_t>& indicesOut) {
-    indicesOut.clear();
-    indicesOut.reserve(archetypeFluidMaximumIndexCountPerTile);
-
-    const auto appendTriangleIfWet = [&](std::uint32_t vertexZero, std::uint32_t vertexOne,
-                                         std::uint32_t vertexTwo) {
-        if (!nodes[vertexZero].hasFluid && !nodes[vertexOne].hasFluid && !nodes[vertexTwo].hasFluid) {
-            return;
-        }
+// Emits crack-free 2x2 macro-cell fan triangulation for one coarseEdgesMask variant (zero T-junctions on 2:1 seams).
+inline void appendStitchedFluidVariantIndices(std::uint8_t coarseEdgesMask, std::vector<std::uint16_t>& indicesOut) {
+    const auto appendTriangle = [&](std::uint32_t vertexZero, std::uint32_t vertexOne, std::uint32_t vertexTwo) {
         indicesOut.push_back(static_cast<std::uint16_t>(vertexZero));
         indicesOut.push_back(static_cast<std::uint16_t>(vertexOne));
         indicesOut.push_back(static_cast<std::uint16_t>(vertexTwo));
@@ -165,31 +180,46 @@ inline void emitStitchedFluidIndices(const std::array<SampledFluidNode, archetyp
             const auto westBorderMiddle = static_cast<std::uint32_t>(fluidGridSlotIndex(eastZero, southMiddle));
 
             if (macroSouth == 0U && stitchNorth) {
-                appendTriangleIfWet(northWest, center, northEast);
+                appendTriangle(northWest, center, northEast);
             } else {
-                appendTriangleIfWet(northWest, center, northMiddle);
-                appendTriangleIfWet(northMiddle, center, northEast);
+                appendTriangle(northWest, center, northMiddle);
+                appendTriangle(northMiddle, center, northEast);
             }
             if (macroEast + 1U == archetypeFluidMacroCellsPerSide && stitchEast) {
-                appendTriangleIfWet(northEast, center, southEast);
+                appendTriangle(northEast, center, southEast);
             } else {
-                appendTriangleIfWet(northEast, center, eastBorderMiddle);
-                appendTriangleIfWet(eastBorderMiddle, center, southEast);
+                appendTriangle(northEast, center, eastBorderMiddle);
+                appendTriangle(eastBorderMiddle, center, southEast);
             }
             if (macroSouth + 1U == archetypeFluidMacroCellsPerSide && stitchSouth) {
-                appendTriangleIfWet(southEast, center, southWest);
+                appendTriangle(southEast, center, southWest);
             } else {
-                appendTriangleIfWet(southEast, center, southBorderMiddle);
-                appendTriangleIfWet(southBorderMiddle, center, southWest);
+                appendTriangle(southEast, center, southBorderMiddle);
+                appendTriangle(southBorderMiddle, center, southWest);
             }
             if (macroEast == 0U && stitchWest) {
-                appendTriangleIfWet(southWest, center, northWest);
+                appendTriangle(southWest, center, northWest);
             } else {
-                appendTriangleIfWet(southWest, center, westBorderMiddle);
-                appendTriangleIfWet(westBorderMiddle, center, northWest);
+                appendTriangle(southWest, center, westBorderMiddle);
+                appendTriangle(westBorderMiddle, center, northWest);
             }
         }
     }
+}
+
+[[nodiscard]] inline StaticFluidStitchedIndexTable buildStaticFluidStitchedIndexTable() {
+    StaticFluidStitchedIndexTable table{};
+    table.paddedIndices.reserve(archetypeFluidCoarseEdgeVariantCount * archetypeFluidMaximumIndexCountPerTile);
+    for (std::uint32_t variantMask = 0U; variantMask < archetypeFluidCoarseEdgeVariantCount; ++variantMask) {
+        const auto firstIndex = static_cast<std::uint32_t>(table.paddedIndices.size());
+        appendStitchedFluidVariantIndices(static_cast<std::uint8_t>(variantMask), table.paddedIndices);
+        const auto indexCount = static_cast<std::uint32_t>(table.paddedIndices.size()) - firstIndex;
+        table.variantRanges[variantMask] = FluidStitchedIndexRange{firstIndex, indexCount};
+        if ((table.paddedIndices.size() & 1U) != 0U) {
+            table.paddedIndices.push_back(0U);
+        }
+    }
+    return table;
 }
 
 } // namespace derivean::render::archetypeFluid::detail

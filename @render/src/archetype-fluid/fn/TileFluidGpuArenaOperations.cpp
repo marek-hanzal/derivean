@@ -3,7 +3,9 @@
 #include "archetype-fluid/constant/ArchetypeFluidRenderConstants.hpp"
 #include "archetype-fluid/fn/TileFluidGpuArenaTransfer.hpp"
 #include "archetype-fluid/schema/ArchetypeFluidGpuVertex.hpp"
+#include "planet-surface/constant/SurfaceUploadBudgetConstants.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -15,7 +17,6 @@ namespace {
 struct BudgetedTileUploadSelection {
     std::vector<std::shared_ptr<const CompiledArchetypeFluidTile>> selectedTiles;
     std::uint32_t totalVertices = 0U;
-    std::uint32_t totalPaddedIndices = 0U;
     bool deferredAnyTile = false;
 };
 
@@ -27,7 +28,7 @@ struct BudgetedTileUploadSelection {
     BudgetedTileUploadSelection selection{};
     std::size_t accumulatedBytes = 0U;
     for (const auto& tile : activeTiles) {
-        if (!tile || !tile->hasFluid || tile->vertices.empty() || tile->paddedIndices.empty()) {
+        if (!tile || !tile->hasFluid || tile->vertices.empty()) {
             continue;
         }
         if (skipAlreadyResident) {
@@ -41,8 +42,7 @@ struct BudgetedTileUploadSelection {
             selection.deferredAnyTile = true;
             continue;
         }
-        const std::size_t tileBytes =
-            tile->vertices.size() * sizeof(ArchetypeFluidGpuVertex) + tile->paddedIndices.size() * sizeof(std::uint16_t);
+        const std::size_t tileBytes = tile->vertices.size() * sizeof(ArchetypeFluidGpuVertex);
         const bool byteBudgetExceeded =
             maximumUploadBytesPerFrame > 0U && !selection.selectedTiles.empty() &&
             accumulatedBytes + tileBytes > maximumUploadBytesPerFrame;
@@ -57,7 +57,6 @@ struct BudgetedTileUploadSelection {
         }
         selection.selectedTiles.push_back(tile);
         selection.totalVertices += static_cast<std::uint32_t>(tile->vertices.size());
-        selection.totalPaddedIndices += static_cast<std::uint32_t>(tile->paddedIndices.size());
         accumulatedBytes += tileBytes;
     }
     return selection;
@@ -81,7 +80,7 @@ struct BudgetedTileUploadSelection {
         uploadStarted);
     arenaState.residentSlots.clear();
     arenaState.pendingAppendedKeys.clear();
-    arenaState.vertexHighWaterCount = arenaState.indexHighWaterCount = 0U;
+    arenaState.vertexHighWaterCount = 0U;
     if (hasDeferredUploadOut != nullptr) {
         *hasDeferredUploadOut = selection.deferredAnyTile;
     }
@@ -89,18 +88,18 @@ struct BudgetedTileUploadSelection {
         arenaState.requiresFullRebuild = false;
         return true;
     }
-    if (!detail::ensureFluidArenaBuffers(device, arenaState, selection.totalVertices, selection.totalPaddedIndices)) {
+    if (!detail::ensureFluidArenaVertexBuffer(device, arenaState, selection.totalVertices)) {
         arenaState.requiresFullRebuild = true;
         return false;
     }
     std::size_t uploadedBytes = 0U;
-    if (!detail::uploadContiguousFluidTilePayloads(device, commandBuffer, arenaState, selection.selectedTiles, 0U, 0U,
-                                                   true, uploadedBytes)) {
+    if (!detail::uploadContiguousFluidTilePayloads(device, commandBuffer, arenaState, selection.selectedTiles, 0U, true,
+                                                   uploadedBytes)) {
         arenaState.requiresFullRebuild = true;
         return false;
     }
     detail::recordUploadedFluidTileSlots(arenaState, selection.selectedTiles, currentFrameNumber,
-                                         arenaState.vertexHighWaterCount, arenaState.indexHighWaterCount, false);
+                                         arenaState.vertexHighWaterCount, false);
     arenaState.hasPendingFullRebuild = true;
     arenaState.hasPendingIncrementalUpload = arenaState.requiresFullRebuild = false;
     arenaState.lastUploadedBytes = uploadedBytes;
@@ -118,9 +117,6 @@ void releaseTileFluidGpuArena(SDL_GPUDevice* device, TileFluidGpuArenaState& are
         if (arenaState.transferBuffer != nullptr) {
             SDL_ReleaseGPUTransferBuffer(device, arenaState.transferBuffer);
         }
-        if (arenaState.indexBuffer != nullptr) {
-            SDL_ReleaseGPUBuffer(device, arenaState.indexBuffer);
-        }
         if (arenaState.vertexStorageBuffer != nullptr) {
             SDL_ReleaseGPUBuffer(device, arenaState.vertexStorageBuffer);
         }
@@ -131,7 +127,7 @@ void releaseTileFluidGpuArena(SDL_GPUDevice* device, TileFluidGpuArenaState& are
 void invalidateTileFluidGpuArena(TileFluidGpuArenaState& arenaState) noexcept {
     arenaState.residentSlots.clear();
     arenaState.pendingAppendedKeys.clear();
-    arenaState.vertexHighWaterCount = arenaState.indexHighWaterCount = 0U;
+    arenaState.vertexHighWaterCount = 0U;
     arenaState.hasPendingIncrementalUpload = arenaState.hasPendingFullRebuild = false;
     arenaState.requiresFullRebuild = true;
     arenaState.lastUploadedBytes = 0U;
@@ -150,9 +146,8 @@ bool uploadArchetypeFluidTilesToArena(
         return true;
     }
 
-    const bool mustRebuildSnapshot = arenaState.vertexStorageBuffer == nullptr || arenaState.indexBuffer == nullptr ||
-                                     arenaState.requiresFullRebuild || arenaState.hasPendingIncrementalUpload ||
-                                     arenaState.hasPendingFullRebuild;
+    const bool mustRebuildSnapshot = arenaState.vertexStorageBuffer == nullptr || arenaState.requiresFullRebuild ||
+                                     arenaState.hasPendingIncrementalUpload || arenaState.hasPendingFullRebuild;
     if (mustRebuildSnapshot) {
         return rebuildCompactedArenaSnapshot(device, commandBuffer, arenaState, activeTiles, currentFrameNumber,
                                              maximumUploadBytesPerFrame, uploadBudgetMilliseconds, hasDeferredUploadOut,
@@ -173,8 +168,6 @@ bool uploadArchetypeFluidTilesToArena(
     const bool exceedsCapacity =
         static_cast<std::uint64_t>(arenaState.vertexHighWaterCount) + selection.totalVertices >
             arenaState.vertexCapacityCount ||
-        static_cast<std::uint64_t>(arenaState.indexHighWaterCount) + selection.totalPaddedIndices >
-            arenaState.indexCapacityCount ||
         arenaState.residentSlots.size() + selection.selectedTiles.size() > archetypeFluidMaximumResidentGpuSlots;
     if (exceedsCapacity) {
         return rebuildCompactedArenaSnapshot(device, commandBuffer, arenaState, activeTiles, currentFrameNumber,
@@ -183,16 +176,14 @@ bool uploadArchetypeFluidTilesToArena(
     }
 
     arenaState.previousVertexHighWaterCount = arenaState.vertexHighWaterCount;
-    arenaState.previousIndexHighWaterCount = arenaState.indexHighWaterCount;
     arenaState.pendingAppendedKeys.clear();
     std::size_t uploadedBytes = 0U;
     if (!detail::uploadContiguousFluidTilePayloads(device, commandBuffer, arenaState, selection.selectedTiles,
-                                                   arenaState.vertexHighWaterCount, arenaState.indexHighWaterCount,
-                                                   false, uploadedBytes)) {
+                                                   arenaState.vertexHighWaterCount, false, uploadedBytes)) {
         return false;
     }
     detail::recordUploadedFluidTileSlots(arenaState, selection.selectedTiles, currentFrameNumber,
-                                         arenaState.vertexHighWaterCount, arenaState.indexHighWaterCount, true);
+                                         arenaState.vertexHighWaterCount, true);
     arenaState.hasPendingIncrementalUpload = true;
     arenaState.lastUploadedBytes = uploadedBytes;
     if (recordedUploadMillisecondsOut != nullptr) {
@@ -202,49 +193,56 @@ bool uploadArchetypeFluidTilesToArena(
     return true;
 }
 
-void collectDrawableTileFluidBatches(
-    const TileFluidGpuArenaState& arenaState,
-    std::span<const std::shared_ptr<const CompiledArchetypeFluidTile>> activeTiles,
-    std::vector<TileFluidDrawBatch>& drawBatchesOut) {
-    drawBatchesOut.clear();
-    if (arenaState.vertexStorageBuffer == nullptr || arenaState.indexBuffer == nullptr || activeTiles.empty()) {
-        return;
+bool uploadFluidPassArenas(
+    SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer, TileFluidGpuArenaState& opaqueArena,
+    std::span<const std::shared_ptr<const CompiledArchetypeFluidTile>> activeOpaqueTiles,
+    TileFluidGpuArenaState& translucentArena,
+    std::span<const std::shared_ptr<const CompiledArchetypeFluidTile>> activeTranslucentTiles,
+    std::uint64_t currentFrameNumber, bool allowProgressiveStreaming, double uploadBudgetMilliseconds,
+    bool& deferredGpuUploadPendingOut, std::size_t& lastUploadedGeometryBytesOut) {
+    const double resolvedBudgetMilliseconds =
+        allowProgressiveStreaming
+            ? (uploadBudgetMilliseconds >= 0.0
+                   ? std::min(uploadBudgetMilliseconds, world::maximumProgressiveSurfaceGpuUploadMilliseconds)
+                   : world::maximumProgressiveSurfaceGpuUploadMilliseconds)
+            : -1.0;
+    const std::size_t byteBudget =
+        allowProgressiveStreaming ? archetypeFluidMaximumProgressiveUploadBytesPerFrame : 0U;
+    double elapsedUploadMilliseconds = 0.0;
+    bool opaqueDeferred = false;
+    bool translucentDeferred = false;
+    if (!uploadArchetypeFluidTilesToArena(device, commandBuffer, opaqueArena, activeOpaqueTiles, currentFrameNumber,
+                                          byteBudget, resolvedBudgetMilliseconds, &opaqueDeferred,
+                                          &elapsedUploadMilliseconds)) {
+        return false;
     }
-    drawBatchesOut.reserve(activeTiles.size());
-    for (const auto& tile : activeTiles) {
-        if (!tile || !tile->hasFluid) {
-            continue;
-        }
-        if (const auto iterator = arenaState.residentSlots.find(tile->key); iterator != arenaState.residentSlots.end()) {
-            const TileFluidGpuSlot& slot = iterator->second;
-            if (slot.indexCount >= 3U) {
-                drawBatchesOut.push_back(TileFluidDrawBatch{
-                    .firstVertex = slot.firstVertex,
-                    .firstIndex = slot.firstIndex,
-                    .indexCount = slot.indexCount,
-                });
-            }
-        }
+    const double remainingBudgetMilliseconds =
+        resolvedBudgetMilliseconds >= 0.0 ? std::max(0.0, resolvedBudgetMilliseconds - elapsedUploadMilliseconds) : -1.0;
+    const std::size_t remainingByteBudget =
+        byteBudget > 0U ? (byteBudget > opaqueArena.lastUploadedBytes ? (byteBudget - opaqueArena.lastUploadedBytes) : 1U) : 0U;
+    if (!uploadArchetypeFluidTilesToArena(device, commandBuffer, translucentArena, activeTranslucentTiles,
+                                          currentFrameNumber, remainingByteBudget, remainingBudgetMilliseconds,
+                                          &translucentDeferred, &elapsedUploadMilliseconds)) {
+        return false;
     }
+    deferredGpuUploadPendingOut = opaqueDeferred || translucentDeferred;
+    lastUploadedGeometryBytesOut = opaqueArena.lastUploadedBytes + translucentArena.lastUploadedBytes;
+    return true;
 }
 
 void finishTileFluidGpuArenaSubmission(TileFluidGpuArenaState& arenaState, bool wasSubmitted) noexcept {
-    if (!wasSubmitted) {
-        if (arenaState.hasPendingFullRebuild) {
-            invalidateTileFluidGpuArena(arenaState);
-            return;
+    if (!wasSubmitted && arenaState.hasPendingFullRebuild) {
+        invalidateTileFluidGpuArena(arenaState);
+        return;
+    }
+    if (!wasSubmitted && arenaState.hasPendingIncrementalUpload) {
+        for (const ArchetypeFluidTileKey& appendedKey : arenaState.pendingAppendedKeys) {
+            arenaState.residentSlots.erase(appendedKey);
         }
-        if (arenaState.hasPendingIncrementalUpload) {
-            for (const ArchetypeFluidTileKey& appendedKey : arenaState.pendingAppendedKeys) {
-                arenaState.residentSlots.erase(appendedKey);
-            }
-            arenaState.vertexHighWaterCount = arenaState.previousVertexHighWaterCount;
-            arenaState.indexHighWaterCount = arenaState.previousIndexHighWaterCount;
-        }
+        arenaState.vertexHighWaterCount = arenaState.previousVertexHighWaterCount;
     }
     arenaState.pendingAppendedKeys.clear();
-    arenaState.hasPendingIncrementalUpload = false;
-    arenaState.hasPendingFullRebuild = false;
+    arenaState.hasPendingIncrementalUpload = arenaState.hasPendingFullRebuild = false;
 }
 
 } // namespace derivean::render::archetypeFluid

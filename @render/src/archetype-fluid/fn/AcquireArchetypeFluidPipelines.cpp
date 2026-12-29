@@ -70,6 +70,7 @@ SDL_GPUGraphicsPipeline* acquireTranslucentFluidPipeline(const device::GraphicsD
     constexpr device::ShaderLoadSpecification vertexSpecification{
         .resourcePath = "shader/archetype-fluid/ArchetypeTranslucentFluid.vert",
         .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
+        .samplerCount = 2U,
         .storageBufferCount = 1U,
         .uniformBufferCount = 2U,
     };

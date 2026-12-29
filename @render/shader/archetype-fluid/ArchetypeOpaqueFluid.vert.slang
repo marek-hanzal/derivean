@@ -23,11 +23,12 @@ float4 loadOpaqueFluidVertexWord(uint wordIndex) {
 [shader("vertex")]
 ArchetypeFluidVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
     const uint vertexIndex = batchUniforms.baseVertexOffset + vertexIdentifier;
-    const uint wordBase = 4u * vertexIndex;
+    const uint wordBase = 5u * vertexIndex;
     return buildArchetypeFluidVertexOutput(
         loadOpaqueFluidVertexWord(wordBase),
         loadOpaqueFluidVertexWord(wordBase + 1u),
         loadOpaqueFluidVertexWord(wordBase + 2u),
         loadOpaqueFluidVertexWord(wordBase + 3u),
+        loadOpaqueFluidVertexWord(wordBase + 4u),
         uniforms);
 }

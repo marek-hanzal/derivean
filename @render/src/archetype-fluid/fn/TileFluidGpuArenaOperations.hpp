@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <memory>
 #include <span>
-#include <vector>
 
 namespace derivean::render::archetypeFluid {
 
@@ -16,7 +15,7 @@ void releaseTileFluidGpuArena(SDL_GPUDevice* device, TileFluidGpuArenaState& are
 
 void invalidateTileFluidGpuArena(TileFluidGpuArenaState& arenaState) noexcept;
 
-// Uploads missing compiled tiles into the persistent LRU GPU vertex/index arena via incremental partial copies
+// Uploads missing compiled tiles into the persistent LRU GPU vertex storage arena via incremental partial copies
 // (0 bytes uploaded on steady-state frames) with strict wall-clock and byte budgets and automatic compaction rebuild.
 [[nodiscard]] bool uploadArchetypeFluidTilesToArena(
     SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer, TileFluidGpuArenaState& arenaState,
@@ -24,11 +23,14 @@ void invalidateTileFluidGpuArena(TileFluidGpuArenaState& arenaState) noexcept;
     std::size_t maximumUploadBytesPerFrame, double uploadBudgetMilliseconds, bool* hasDeferredUploadOut = nullptr,
     double* recordedUploadMillisecondsOut = nullptr);
 
-// Collects GPU draw batches for all active tiles currently resident in arenaState.
-void collectDrawableTileFluidBatches(
-    const TileFluidGpuArenaState& arenaState,
-    std::span<const std::shared_ptr<const CompiledArchetypeFluidTile>> activeTiles,
-    std::vector<TileFluidDrawBatch>& drawBatchesOut);
+// Uploads both opaque and translucent active fluid tile lists within a shared progressive frame byte and time budget.
+[[nodiscard]] bool uploadFluidPassArenas(
+    SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer, TileFluidGpuArenaState& opaqueArena,
+    std::span<const std::shared_ptr<const CompiledArchetypeFluidTile>> activeOpaqueTiles,
+    TileFluidGpuArenaState& translucentArena,
+    std::span<const std::shared_ptr<const CompiledArchetypeFluidTile>> activeTranslucentTiles,
+    std::uint64_t currentFrameNumber, bool allowProgressiveStreaming, double uploadBudgetMilliseconds,
+    bool& deferredGpuUploadPendingOut, std::size_t& lastUploadedGeometryBytesOut);
 
 // Commits or transactionally rolls back pending GPU arena mutations after SDL command buffer submission.
 void finishTileFluidGpuArenaSubmission(TileFluidGpuArenaState& arenaState, bool wasSubmitted) noexcept;

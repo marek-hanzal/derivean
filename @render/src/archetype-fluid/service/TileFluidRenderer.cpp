@@ -4,9 +4,12 @@
 #include "archetype-fluid/fn/AcquireArchetypeFluidPipelines.hpp"
 #include "archetype-fluid/fn/ArchetypeFluidDrawDispatch.hpp"
 #include "archetype-fluid/fn/ArchetypeFluidResourceHelpers.hpp"
+#include "archetype-fluid/fn/ResolveArchetypeFluidTileCoverage.hpp"
 #include "archetype-fluid/fn/TileFluidGpuArenaOperations.hpp"
+#include "archetype-fluid/fn/TileFluidGpuArenaTransfer.hpp"
 #include "device/service/GraphicsDevice.hpp"
-#include "planet-surface/constant/SurfaceUploadBudgetConstants.hpp"
+#include "planet-surface/fn/BuildOceanWaveFieldFrameData.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 
 #include <algorithm>
 
@@ -43,10 +46,12 @@ bool TileFluidRenderer::initialize(const device::GraphicsDevice& graphicsDevice)
     fallbackTexture3d_ = createFallbackFluidTexture3d(device_, archetypeFluidHdrColorFormat);
     fallbackTexturesInitialized_ = hasPendingFallbackInitialization_ = false;
 
-    if (opaqueHdrPipeline_ == nullptr || opaqueSdrPipeline_ == nullptr || translucentHdrPipeline_ == nullptr ||
-        translucentSdrPipeline_ == nullptr || downsampleHdrPipeline_ == nullptr || nearestClampSampler_ == nullptr ||
-        fallbackColorTexture2d_ == nullptr || fallbackDepthTexture2d_ == nullptr ||
-        fallbackTexture2dArray_ == nullptr || fallbackTexture3d_ == nullptr) {
+    const bool allResourcesValid =
+        opaqueHdrPipeline_ != nullptr && opaqueSdrPipeline_ != nullptr && translucentHdrPipeline_ != nullptr &&
+        translucentSdrPipeline_ != nullptr && downsampleHdrPipeline_ != nullptr && nearestClampSampler_ != nullptr &&
+        fallbackColorTexture2d_ != nullptr && fallbackDepthTexture2d_ != nullptr &&
+        fallbackTexture2dArray_ != nullptr && fallbackTexture3d_ != nullptr && vertexWaveTextures_.initialize(device_);
+    if (!allResourcesValid) {
         release();
         return false;
     }
@@ -62,6 +67,8 @@ void TileFluidRenderer::releaseOpaqueSceneCopyTextures() noexcept {
 
 void TileFluidRenderer::release() noexcept {
     releaseOpaqueSceneCopyTextures();
+    vertexWaveTextures_.release();
+    detail::releaseStaticFluidStitchedIndexBuffer(device_, staticIndexState_);
     releaseTileFluidGpuArena(device_, opaqueArena_);
     releaseTileFluidGpuArena(device_, translucentArena_);
     releaseFluidTextureIfValid(device_, fallbackColorTexture2d_);
@@ -80,7 +87,7 @@ void TileFluidRenderer::release() noexcept {
     fallbackTexturesInitialized_ = hasPendingFallbackInitialization_ = false;
     activeFrameIdentity_ = {};
     tileCache_.clear();
-    requestedKeys_.clear();
+    requestedChunks_.clear();
     missingKeys_.clear();
     activeOpaqueTiles_.clear();
     activeTranslucentTiles_.clear();
@@ -110,7 +117,8 @@ bool TileFluidRenderer::prepareAndUploadFrame(
         fallbackDepthTexture2d_, fallbackTexture2dArray_, fallbackTexture3d_,
     };
     if (!detail::initializeFluidFallbackTexturesOnce(commandBuffer, fallbacks, fallbackTexturesInitialized_,
-                                                     hasPendingFallbackInitialization_)) {
+                                                     hasPendingFallbackInitialization_) ||
+        !detail::ensureStaticFluidStitchedIndexBufferInitialized(device_, commandBuffer, staticIndexState_)) {
         return false;
     }
 
@@ -119,53 +127,30 @@ bool TileFluidRenderer::prepareAndUploadFrame(
                                           tileCache_, opaqueArena_, translucentArena_, initialWarmupCompleted_);
     detail::planAndBuildVisibleArchetypeFluidTiles(
         visibleChunks, activeFrameIdentity_, explorer, *relief, radiusMeters, workQueue, allowProgressiveStreaming,
-        frameCounter_, initialWarmupCompleted_, tileCache_, requestedKeys_, missingKeys_, activeOpaqueTiles_,
+        frameCounter_, initialWarmupCompleted_, tileCache_, requestedChunks_, missingKeys_, activeOpaqueTiles_,
         activeTranslucentTiles_, remainingUnbuiltTileCount_);
-
     if (!excludedOpaqueTileBounds.empty() && !activeOpaqueTiles_.empty()) {
         std::erase_if(activeOpaqueTiles_, [&](const std::shared_ptr<const CompiledArchetypeFluidTile>& tile) noexcept {
-            if (!tile) {
-                return true;
-            }
-            const glm::ivec3 bounds{tile->key.westMeters, tile->key.northMeters, tile->key.edgeMeters};
-            return std::find(excludedOpaqueTileBounds.begin(), excludedOpaqueTileBounds.end(), bounds) !=
-                   excludedOpaqueTileBounds.end();
+            return !tile || detail::isOpaqueTileExcluded(tile->key, excludedOpaqueTileBounds);
         });
     }
-
-    const double resolvedBudgetMilliseconds =
-        allowProgressiveStreaming
-            ? (uploadBudgetMilliseconds >= 0.0
-                   ? std::min(uploadBudgetMilliseconds, world::maximumProgressiveSurfaceGpuUploadMilliseconds)
-                   : world::maximumProgressiveSurfaceGpuUploadMilliseconds)
-            : -1.0;
-    const std::size_t byteBudget =
-        allowProgressiveStreaming ? archetypeFluidMaximumProgressiveUploadBytesPerFrame : 0U;
-
-    double elapsedUploadMilliseconds = 0.0;
-    bool opaqueDeferred = false;
-    if (!uploadArchetypeFluidTilesToArena(device_, commandBuffer, opaqueArena_, activeOpaqueTiles_, frameCounter_,
-                                          byteBudget, resolvedBudgetMilliseconds, &opaqueDeferred,
-                                          &elapsedUploadMilliseconds)) {
-        return false;
-    }
-    const double remainingBudgetMilliseconds =
-        resolvedBudgetMilliseconds >= 0.0 ? std::max(0.0, resolvedBudgetMilliseconds - elapsedUploadMilliseconds) : -1.0;
-    const std::size_t remainingByteBudget =
-        byteBudget > 0U
-            ? (byteBudget > opaqueArena_.lastUploadedBytes ? (byteBudget - opaqueArena_.lastUploadedBytes) : 1U)
-            : 0U;
-    bool translucentDeferred = false;
-    if (!uploadArchetypeFluidTilesToArena(device_, commandBuffer, translucentArena_, activeTranslucentTiles_,
-                                          frameCounter_, remainingByteBudget, remainingBudgetMilliseconds,
-                                          &translucentDeferred, &elapsedUploadMilliseconds)) {
-        return false;
+    if (!activeTranslucentTiles_.empty()) {
+        const auto explorerView = engine::surfaceExplorer::readSurfaceExplorerView(explorer, radiusMeters, relief);
+        const world::OceanWaveFieldFrameData waveFieldData =
+            world::buildOceanWaveFieldFrameData(explorer, explorerView, radiusMeters, relief);
+        if (!vertexWaveTextures_.ensureInitializedAndUpdated(commandBuffer, waveFieldData.snapshot)) {
+            return false;
+        }
     }
 
-    deferredGpuUploadPending_ = opaqueDeferred || translucentDeferred;
-    lastUploadedGeometryBytes_ = opaqueArena_.lastUploadedBytes + translucentArena_.lastUploadedBytes;
-    collectDrawableTileFluidBatches(opaqueArena_, activeOpaqueTiles_, activeOpaqueDrawBatches_);
-    collectDrawableTileFluidBatches(translucentArena_, activeTranslucentTiles_, activeTranslucentDrawBatches_);
+    if (!uploadFluidPassArenas(device_, commandBuffer, opaqueArena_, activeOpaqueTiles_, translucentArena_,
+                               activeTranslucentTiles_, frameCounter_, allowProgressiveStreaming,
+                               uploadBudgetMilliseconds, deferredGpuUploadPending_, lastUploadedGeometryBytes_)) {
+        return false;
+    }
+    detail::resolveZeroHoleFluidDrawBatches(requestedChunks_, tileCache_, opaqueArena_, translucentArena_,
+                                            excludedOpaqueTileBounds, frameCounter_, staticIndexState_.variantRanges,
+                                            activeOpaqueDrawBatches_, activeTranslucentDrawBatches_);
     return true;
 }
 
@@ -186,9 +171,9 @@ void TileFluidRenderer::drawOpaque(
     };
     detail::recordOpaqueFluidDrawPass(
         renderPass, commandBuffer, useLinearHdrPipeline ? opaqueHdrPipeline_ : opaqueSdrPipeline_, opaqueArena_,
-        activeOpaqueDrawBatches_, fallbacks, surfaceUniforms, atmosphereLookupUniforms, magmaCrustUniforms,
-        cascadeShadowUniforms, surfaceClipmap, volumetricCloudNoise, atmosphereLookupTextures, cascadeShadowRenderer,
-        screenSpaceOcclusion);
+        staticIndexState_.indexBuffer, activeOpaqueDrawBatches_, fallbacks, surfaceUniforms, atmosphereLookupUniforms,
+        magmaCrustUniforms, cascadeShadowUniforms, surfaceClipmap, volumetricCloudNoise, atmosphereLookupTextures,
+        cascadeShadowRenderer, screenSpaceOcclusion);
 }
 
 bool TileFluidRenderer::drawTranslucentPass(
@@ -208,7 +193,6 @@ bool TileFluidRenderer::drawTranslucentPass(
         depthTarget == nullptr || linearClampSampler_ == nullptr || nearestClampSampler_ == nullptr) {
         return false;
     }
-
     const SDL_GPUTextureFormat resolvedColorFormat =
         colorTargetFormat != SDL_GPU_TEXTUREFORMAT_INVALID
             ? colorTargetFormat
@@ -222,7 +206,6 @@ bool TileFluidRenderer::drawTranslucentPass(
     if (pipeline == nullptr) {
         return false;
     }
-
     const std::uint32_t halfWidthPixels = std::max(1U, (depthWidthPixels + 1U) / 2U);
     const std::uint32_t halfHeightPixels = std::max(1U, (depthHeightPixels + 1U) / 2U);
     SDL_GPUGraphicsPipeline* downsamplePipeline =
@@ -240,25 +223,26 @@ bool TileFluidRenderer::drawTranslucentPass(
                                                   linearClampSampler_, nearestClampSampler_)) {
         return false;
     }
-
     const detail::FluidFallbackSamplersAndTextures fallbacks{
         linearClampSampler_,     nearestClampSampler_,   fallbackColorTexture2d_,
         fallbackDepthTexture2d_, fallbackTexture2dArray_, fallbackTexture3d_,
     };
     return detail::recordTranslucentFluidDrawPass(
-        commandBuffer, colorTarget, depthTarget, pipeline, translucentArena_, activeTranslucentDrawBatches_, fallbacks,
-        opaqueSceneCopyTexture_, opaqueDepthCopyTexture_, copyOpaqueScene, depthWidthPixels, depthHeightPixels,
-        surfaceClipmap, volumetricCloudNoise, oceanWaveFieldTextures, atmosphereLookupTextures, surfaceUniforms,
-        explorerView, nearPlaneMeters, farPlaneMeters, useLinearHdrPipeline, viewport);
+        commandBuffer, colorTarget, depthTarget, pipeline, translucentArena_, staticIndexState_.indexBuffer,
+        vertexWaveTextures_, activeTranslucentDrawBatches_, fallbacks, opaqueSceneCopyTexture_, opaqueDepthCopyTexture_,
+        copyOpaqueScene, depthWidthPixels, depthHeightPixels, surfaceClipmap, volumetricCloudNoise,
+        oceanWaveFieldTextures, atmosphereLookupTextures, surfaceUniforms, explorerView, nearPlaneMeters,
+        farPlaneMeters, useLinearHdrPipeline, viewport);
 }
 
 void TileFluidRenderer::finishSubmission(bool wasSubmitted) noexcept {
     finishTileFluidGpuArenaSubmission(opaqueArena_, wasSubmitted);
     finishTileFluidGpuArenaSubmission(translucentArena_, wasSubmitted);
-    if (wasSubmitted && hasPendingFallbackInitialization_) {
-        fallbackTexturesInitialized_ = true;
-    }
+    vertexWaveTextures_.finishSubmission(wasSubmitted);
+    fallbackTexturesInitialized_ = fallbackTexturesInitialized_ || (wasSubmitted && hasPendingFallbackInitialization_);
     hasPendingFallbackInitialization_ = false;
+    staticIndexState_.initialized = staticIndexState_.initialized || (wasSubmitted && staticIndexState_.pendingInitialization);
+    staticIndexState_.pendingInitialization = false;
 }
 
 } // namespace derivean::render::archetypeFluid

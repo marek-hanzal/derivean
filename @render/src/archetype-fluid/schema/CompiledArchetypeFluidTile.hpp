@@ -14,13 +14,12 @@ enum class ArchetypeFluidPassKind : std::uint8_t {
     Translucent = 2U,
 };
 
-// CPU-built per-tile 17x17 FluidChannel meshlet ready for GPU arena upload (zero geometry when passKind == Empty).
+// CPU-built per-tile 17x17 FluidChannel vertex meshlet independent of neighbor coarseEdgesMask (zero geometry when
+// passKind == Empty; 2:1 seam stitching selects directly from the 16-variant static shared GPU index table).
 struct CompiledArchetypeFluidTile {
     ArchetypeFluidTileKey key{};
     ArchetypeFluidPassKind passKind = ArchetypeFluidPassKind::Empty;
     std::vector<ArchetypeFluidGpuVertex> vertices;
-    std::vector<std::uint16_t> paddedIndices;
-    std::uint32_t triangleIndexCount = 0U;
     float maximumMeltFraction = 0.0f;
     float minimumIceCoverFraction = 0.0f;
     bool hasFluid = false;

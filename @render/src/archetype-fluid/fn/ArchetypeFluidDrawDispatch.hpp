@@ -4,6 +4,7 @@
 #include "archetype-fluid/fn/ArchetypeFluidResourceHelpers.hpp"
 #include "archetype-fluid/schema/ArchetypeFluidPassUniforms.hpp"
 #include "archetype-fluid/schema/TileFluidGpuArenaState.hpp"
+#include "archetype-fluid/service/ArchetypeFluidVertexWaveTextures.hpp"
 #include "cascade-shadows/schema/CascadeShadowShaderUniforms.hpp"
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 #include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
@@ -85,8 +86,9 @@ struct FluidFallbackSamplersAndTextures {
 
 inline void recordOpaqueFluidDrawPass(
     SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer, SDL_GPUGraphicsPipeline* pipeline,
-    const TileFluidGpuArenaState& opaqueArena, std::span<const TileFluidDrawBatch> drawBatches,
-    const FluidFallbackSamplersAndTextures& fallbacks, const world::PlanetSurfaceUniforms& surfaceUniforms,
+    const TileFluidGpuArenaState& opaqueArena, SDL_GPUBuffer* staticStitchedIndexBuffer,
+    std::span<const TileFluidDrawBatch> drawBatches, const FluidFallbackSamplersAndTextures& fallbacks,
+    const world::PlanetSurfaceUniforms& surfaceUniforms,
     const world::AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
     const world::MagmaCrustShaderUniforms& magmaCrustUniforms,
     const world::CascadeShadowShaderUniforms& cascadeShadowUniforms,
@@ -96,7 +98,7 @@ inline void recordOpaqueFluidDrawPass(
     const world::CascadeShadowRenderer* cascadeShadowRenderer,
     const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion) noexcept {
     if (renderPass == nullptr || commandBuffer == nullptr || pipeline == nullptr || drawBatches.empty() ||
-        opaqueArena.vertexStorageBuffer == nullptr || opaqueArena.indexBuffer == nullptr) {
+        opaqueArena.vertexStorageBuffer == nullptr || staticStitchedIndexBuffer == nullptr) {
         return;
     }
 
@@ -155,7 +157,7 @@ inline void recordOpaqueFluidDrawPass(
 
     SDL_GPUBuffer* vertexStorageBuffer = opaqueArena.vertexStorageBuffer;
     SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &vertexStorageBuffer, 1U);
-    const SDL_GPUBufferBinding indexBinding{opaqueArena.indexBuffer, 0U};
+    const SDL_GPUBufferBinding indexBinding{staticStitchedIndexBuffer, 0U};
     SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
 
     for (const TileFluidDrawBatch& batch : drawBatches) {
@@ -168,6 +170,7 @@ inline void recordOpaqueFluidDrawPass(
 [[nodiscard]] inline bool recordTranslucentFluidDrawPass(
     SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget, SDL_GPUTexture* depthTarget,
     SDL_GPUGraphicsPipeline* pipeline, const TileFluidGpuArenaState& translucentArena,
+    SDL_GPUBuffer* staticStitchedIndexBuffer, const ArchetypeFluidVertexWaveTextures& vertexWaveTextures,
     std::span<const TileFluidDrawBatch> drawBatches, const FluidFallbackSamplersAndTextures& fallbacks,
     SDL_GPUTexture* opaqueSceneCopyTexture, SDL_GPUTexture* opaqueDepthCopyTexture, bool hasOpaqueSceneCopies,
     std::uint32_t depthWidthPixels, std::uint32_t depthHeightPixels,
@@ -190,6 +193,7 @@ inline void recordOpaqueFluidDrawPass(
     applyFluidPassViewport(renderPass, viewport);
     SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
 
+    vertexWaveTextures.bindVertexSamplers(renderPass, 0U);
     surfaceClipmap.bind(renderPass);
     volumetricCloudNoise.bind(renderPass, 3U);
     oceanWaveFieldTextures.bind(renderPass, 5U);
@@ -213,7 +217,7 @@ inline void recordOpaqueFluidDrawPass(
 
     SDL_GPUBuffer* vertexStorageBuffer = translucentArena.vertexStorageBuffer;
     SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &vertexStorageBuffer, 1U);
-    const SDL_GPUBufferBinding indexBinding{translucentArena.indexBuffer, 0U};
+    const SDL_GPUBufferBinding indexBinding{staticStitchedIndexBuffer, 0U};
     SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
 
     for (const TileFluidDrawBatch& batch : drawBatches) {

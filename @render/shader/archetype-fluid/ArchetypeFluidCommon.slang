@@ -1,5 +1,5 @@
-// Shared GPU vertex payload, batch/pass uniforms, and cancellation-free gnomonic projection for per-tile
-// archetype FluidChannel opaque (molten silicate & consolidated sea ice) and translucent (liquid water) passes.
+// Shared GPU vertex payload (80 bytes = 5 float4 words), batch/pass uniforms, and cancellation-free gnomonic
+// projection for per-tile archetype FluidChannel opaque and translucent passes.
 #pragma once
 
 #include "planet-surface/PlanetSurfaceUniforms.slang"
@@ -32,8 +32,12 @@ struct ArchetypeFluidVertexOutput {
     float4 fluidStateChannels : TEXCOORD4;
     // xyz: opticalAbsorptionRgb [1/m], w: fluidPresenceWeight in [0, 1].
     float4 opticalAbsorptionAndPresence : TEXCOORD5;
-    // x: coolingCrustSkinFraction, y: flowVelocityMetersPerSecond, z: bedElevationMeters, w: reserved.
+    // x: coolingCrustSkinFraction, y: flowVelocityMetersPerSecond, z: bedElevationMeters, w: peakWavePeriodSeconds.
     float4 crustVelocityAndBedElevation : TEXCOORD6;
+    // x: verticalWaveDisplacementMeters, y: localWaveExposure, z: effectiveWaveHeightMeters, w: waveSteepnessSignal.
+    float4 oceanWaveDisplacementAndState : TEXCOORD7;
+    // xy: dominant wave propagation unit vector in local chart axes (east, south).
+    float2 dominantWaveDirectionChart : TEXCOORD8;
 };
 
 struct ArchetypeFluidGnomonicProjection {
@@ -73,7 +77,8 @@ ArchetypeFluidGnomonicProjection evaluateArchetypeFluidGnomonicProjection(
 
 ArchetypeFluidVertexOutput buildArchetypeFluidVertexOutput(
     float4 chartPositionAndDepthMeters, float4 chartNormalAndTemperatureKelvin,
-    float4 meltIcePresenceAndVelocity, float4 opticalAbsorptionAndCrustSkin, PlanetSurfaceUniforms uniforms
+    float4 meltIcePresenceAndVelocity, float4 opticalAbsorptionAndCrustSkin,
+    float4 oceanWaveStateAndDirectionChart, PlanetSurfaceUniforms uniforms
 ) {
     const float2 chartMeters = chartPositionAndDepthMeters.xz;
     const float fluidElevationMeters = chartPositionAndDepthMeters.y;
@@ -103,6 +108,8 @@ ArchetypeFluidVertexOutput buildArchetypeFluidVertexOutput(
         max(opticalAbsorptionAndCrustSkin.xyz, float3(0.0, 0.0, 0.0)), saturate(meltIcePresenceAndVelocity.z));
     output.crustVelocityAndBedElevation = float4(
         saturate(opticalAbsorptionAndCrustSkin.w), max(meltIcePresenceAndVelocity.w, 0.0),
-        fluidElevationMeters - fluidDepthMeters, 0.0);
+        fluidElevationMeters - fluidDepthMeters, max(oceanWaveStateAndDirectionChart.y, 0.0));
+    output.oceanWaveDisplacementAndState = float4(0.0, 0.0, max(oceanWaveStateAndDirectionChart.x, 0.0), 0.0);
+    output.dominantWaveDirectionChart = oceanWaveStateAndDirectionChart.zw;
     return output;
 }

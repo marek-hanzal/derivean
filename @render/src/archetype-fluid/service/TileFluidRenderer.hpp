@@ -4,6 +4,7 @@
 #include "archetype-fluid/schema/ArchetypeFluidTileKey.hpp"
 #include "archetype-fluid/schema/CompiledArchetypeFluidTile.hpp"
 #include "archetype-fluid/schema/TileFluidGpuArenaState.hpp"
+#include "archetype-fluid/service/ArchetypeFluidVertexWaveTextures.hpp"
 #include "cascade-shadows/schema/CascadeShadowShaderUniforms.hpp"
 #include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
 #include "planet-surface/schema/MagmaCrustShaderUniforms.hpp"
@@ -58,12 +59,12 @@ class TileFluidRenderer final {
 
     [[nodiscard]] bool hasDrawableOpaqueFluidTiles() const noexcept {
         return !activeOpaqueDrawBatches_.empty() && opaqueArena_.vertexStorageBuffer != nullptr &&
-               opaqueArena_.indexBuffer != nullptr;
+               staticIndexState_.indexBuffer != nullptr;
     }
 
     [[nodiscard]] bool hasDrawableTranslucentFluidTiles() const noexcept {
         return !activeTranslucentDrawBatches_.empty() && translucentArena_.vertexStorageBuffer != nullptr &&
-               translucentArena_.indexBuffer != nullptr;
+               staticIndexState_.indexBuffer != nullptr;
     }
 
     void drawOpaque(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
@@ -128,11 +129,13 @@ class TileFluidRenderer final {
     std::uint32_t copyWidthPixels_ = 0U;
     std::uint32_t copyHeightPixels_ = 0U;
 
+    ArchetypeFluidVertexWaveTextures vertexWaveTextures_{};
+    TileFluidStaticIndexState staticIndexState_{};
     ArchetypeFluidFrameIdentity activeFrameIdentity_{};
     detail::ArchetypeFluidTileCacheMap tileCache_;
     TileFluidGpuArenaState opaqueArena_{};
     TileFluidGpuArenaState translucentArena_{};
-    std::vector<ArchetypeFluidTileKey> requestedKeys_;
+    std::vector<detail::RequestedFluidChunkEntry> requestedChunks_;
     std::vector<ArchetypeFluidTileKey> missingKeys_;
     std::vector<std::shared_ptr<const CompiledArchetypeFluidTile>> activeOpaqueTiles_;
     std::vector<std::shared_ptr<const CompiledArchetypeFluidTile>> activeTranslucentTiles_;

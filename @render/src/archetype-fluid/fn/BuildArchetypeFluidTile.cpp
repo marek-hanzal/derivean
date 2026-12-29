@@ -33,10 +33,10 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(const ArchetypeFluidTileKey& 
     const double originSouthMeters = static_cast<double>(tileKey.northMeters);
     const double edgeMeters = static_cast<double>(tileKey.edgeMeters);
     const double nodeSpacingMeters = edgeMeters / static_cast<double>(archetypeFluidCellsPerSide);
-    const double filterWidthMeters = std::max(0.25, nodeSpacingMeters);
-    const engine::terrainArchetypes::ArchetypeDetailBudget detailBudget{
-        .detailBudget = std::clamp(8.0 / std::max(nodeSpacingMeters, 1.0), 0.0, 1.0),
-    };
+    // Use LOD-independent canonical filter width and detail budget for FluidChannel queries so shared border vertices
+    // between adjacent fine and coarse tiles evaluate bitwise-identical still-water elevation, depth, and wave state.
+    const double filterWidthMeters = archetypeFluidCanonicalFilterWidthMeters;
+    const engine::terrainArchetypes::ArchetypeDetailBudget detailBudget{.detailBudget = 1.0};
     const engine::terrainArchetypes::LiveArchetypeEvents liveEvents{};
 
     std::array<detail::SampledFluidNode, archetypeFluidVertexCountPerTile> nodes{};
@@ -81,18 +81,33 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(const ArchetypeFluidTileKey& 
             detail::SampledFluidNode& node = nodes[detail::fluidGridSlotIndex(eastIndex, southIndex)];
             node.eastMeters = eastMeters;
             node.southMeters = southMeters;
-            const double bedElevationMeters =
-                std::isfinite(continuousElevationMeters) ? continuousElevationMeters : worldContext.elevationMeters;
-            node.terrainElevationMeters = bedElevationMeters;
-            const bool isOpaqueMeltFluid = fluidSample.fluidMeltFraction > archetypeFluidOpaqueMeltThreshold;
             const auto& ocean = materialSample.oceanSurfaceDecomposition;
+            const double bedElevationMeters =
+                ocean.hasWater && std::isfinite(ocean.solidBedElevationMeters)
+                    ? ocean.solidBedElevationMeters
+                    : (std::isfinite(continuousElevationMeters) ? continuousElevationMeters : worldContext.elevationMeters);
+            node.terrainElevationMeters = bedElevationMeters;
+            node.hasNearbyWaterSurface = ocean.hasNearbyWaterSurface && std::isfinite(ocean.waterSurfaceReferenceElevationMeters);
+            node.waterSurfaceReferenceElevationMeters =
+                node.hasNearbyWaterSurface ? ocean.waterSurfaceReferenceElevationMeters : bedElevationMeters;
+
+            const bool isOpaqueMeltFluid = fluidSample.fluidMeltFraction > archetypeFluidOpaqueMeltThreshold;
             const bool hasConsolidatedSeaIce =
                 !isOpaqueMeltFluid && ocean.hasWater &&
                 fluidSample.surfaceIceCoverFraction >= archetypeFluidOpaqueConsolidatedIceThreshold;
+            // Anchor liquid ocean surfaces on the wave-free equilibrium reference elevation so adjacent tiles cached
+            // at different times share bitwise-identical base elevations while the vertex shader applies live 3D JONSWAP waves.
             const double resolvedFluidElevationMeters =
-                hasConsolidatedSeaIce
-                    ? (ocean.waterSurfaceReferenceElevationMeters + std::max(0.0, ocean.seaIceFreeboardDeltaMeters))
+                (!isOpaqueMeltFluid && ocean.hasWater && std::isfinite(ocean.waterSurfaceReferenceElevationMeters))
+                    ? (hasConsolidatedSeaIce
+                           ? (ocean.waterSurfaceReferenceElevationMeters + std::max(0.0, ocean.seaIceFreeboardDeltaMeters))
+                           : ocean.waterSurfaceReferenceElevationMeters)
                     : fluidSample.fluidSurfaceElevationMeters;
+            const double resolvedFluidDepthMeters =
+                (!isOpaqueMeltFluid && ocean.hasWater && ocean.planetaryWaterDepthMeters > 0.0)
+                    ? ocean.planetaryWaterDepthMeters
+                    : std::max(0.0, fluidSample.fluidDepthMeters);
+
             // Skip coplanar opaque melt sheets where VolumeChannel already owns the solid/molten crust surface so
             // Band A/B and TileFluidRenderer never z-fight; emit fluid whenever a true fluid surface sits above bed.
             const bool emitFluidSurfaceNode =
@@ -101,13 +116,26 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(const ArchetypeFluidTileKey& 
                 anyFluidNode = true;
                 node.hasFluid = true;
                 node.fluidSurfaceElevationMeters = resolvedFluidElevationMeters;
-                node.fluidDepthMeters = std::max(0.0, fluidSample.fluidDepthMeters);
+                node.fluidDepthMeters = resolvedFluidDepthMeters;
                 node.fluidTemperatureKelvin = fluidSample.fluidTemperatureKelvin;
                 node.fluidMeltFraction = std::clamp(fluidSample.fluidMeltFraction, 0.0f, 1.0f);
                 node.coolingCrustSkinFraction = std::clamp(fluidSample.coolingCrustSkinFraction, 0.0f, 1.0f);
-                node.surfaceIceCoverFraction = std::clamp(fluidSample.surfaceIceCoverFraction, 0.0f, 1.0f);
+                node.surfaceIceCoverFraction = std::clamp(
+                    std::max(fluidSample.surfaceIceCoverFraction, ocean.seaIceConcentrationFraction), 0.0f, 1.0f);
                 node.flowVelocityMetersPerSecond = std::max(0.0f, fluidSample.flowVelocityMetersPerSecond);
                 node.opticalAbsorptionRgb = fluidSample.opticalAbsorptionRgb;
+                if (!isOpaqueMeltFluid && ocean.hasWater) {
+                    node.oceanSignificantWaveHeightMeters = std::max(0.0f, ocean.oceanSignificantWaveHeightMeters);
+                    node.oceanPeakWavePeriodSeconds = std::max(0.0f, ocean.oceanPeakWavePeriodSeconds);
+                    const glm::dvec3 worldWaveDirection{ocean.oceanDominantWaveDirectionUnit};
+                    const double projectedEast = glm::dot(worldWaveDirection, explorer.east);
+                    const double projectedSouth = glm::dot(worldWaveDirection, explorer.south);
+                    const double projectedLength = std::hypot(projectedEast, projectedSouth);
+                    if (projectedLength > 1.0e-6) {
+                        node.dominantWaveDirectionChartEast = static_cast<float>(projectedEast / projectedLength);
+                        node.dominantWaveDirectionChartSouth = static_cast<float>(projectedSouth / projectedLength);
+                    }
+                }
                 maximumMeltFraction = std::max(maximumMeltFraction, node.fluidMeltFraction);
                 minimumFluidIceCover = std::min(minimumFluidIceCover, node.surfaceIceCoverFraction);
             } else {
@@ -121,16 +149,6 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(const ArchetypeFluidTileKey& 
     }
 
     detail::resolveDryShorelineBorderNodes(nodes);
-    detail::emitStitchedFluidIndices(nodes, tileKey.coarseEdgesMask, compiled.paddedIndices);
-    if (compiled.paddedIndices.size() < 3U) {
-        compiled.paddedIndices.clear();
-        return compiled;
-    }
-
-    compiled.triangleIndexCount = static_cast<std::uint32_t>(compiled.paddedIndices.size());
-    if ((compiled.paddedIndices.size() & 1U) != 0U) {
-        compiled.paddedIndices.push_back(0U);
-    }
 
     compiled.vertices.resize(archetypeFluidVertexCountPerTile);
     for (std::uint32_t southIndex = 0U; southIndex < archetypeFluidGridPointsPerSide; ++southIndex) {
@@ -150,6 +168,10 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(const ArchetypeFluidTileKey& 
                                                node.hasFluid ? 1.0f : 0.0f, node.flowVelocityMetersPerSecond},
                 .opticalAbsorptionAndCrustSkin = {node.opticalAbsorptionRgb.r, node.opticalAbsorptionRgb.g,
                                                   node.opticalAbsorptionRgb.b, node.coolingCrustSkinFraction},
+                .oceanWaveStateAndDirectionChart = {node.oceanSignificantWaveHeightMeters,
+                                                    node.oceanPeakWavePeriodSeconds,
+                                                    node.dominantWaveDirectionChartEast,
+                                                    node.dominantWaveDirectionChartSouth},
             };
         }
     }
