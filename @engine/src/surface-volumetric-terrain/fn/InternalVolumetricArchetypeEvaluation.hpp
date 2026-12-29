@@ -7,6 +7,7 @@
 #include "terrain-archetypes/fn/BuildWorldArchetypeContext.hpp"
 #include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
+#include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 
 #include <algorithm>
 #include <glm/vec3.hpp>
@@ -31,8 +32,12 @@ inline void applyAuthoritativeArchetypeToVolumetricColumn(const surfaceExplorer:
         .enableMicroLayer = false,
         .enableInstanceChannel = false,
     };
+    // Nyquist-attenuate Band A geometric crust-slab vertical relief cleanly across voxelFilterWidthMeters [1.25..6.0 m]
+    // so foreground bricks (LOD 0..3) carve full 1.7..2.0 m 3D slabs while distant bricks meet Band B smoothly at 1 km.
+    const double nyquistReliefWeight =
+        1.0 - terrainArchetypes::detail::evaluateHermiteSmoothStep(1.25, 6.0, contextInOut.voxelFilterWidthMeters);
     const terrainArchetypes::ArchetypeDetailBudget bandADetailBudget{
-        .detailBudget = std::clamp(sculptingLevelOfDetailWeight, 0.0, 1.0),
+        .detailBudget = std::clamp(sculptingLevelOfDetailWeight * nyquistReliefWeight, 0.0, 1.0),
         .distanceMeters = 0.0,
         .bandIndex = 0U,
     };
@@ -60,9 +65,14 @@ inline void applyAuthoritativeArchetypeToVolumetricColumn(const surfaceExplorer:
     }
 
     if (contextInOut.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::MoltenSilicateOcean) {
+        // Pack unaliased authoritative bulk magma temperature into archetypeTemperatureKelvin so Band A, Band B, and
+        // Band C fragment shaders evaluate UnifiedArchetypeMagmaShading with identical thermal inputs.
+        const float bulkTemperatureKelvin =
+            localFeature.fluid.hasFluid ? localFeature.fluid.fluidTemperatureKelvin
+                                        : static_cast<float>(archetypeContext.surfaceTemperatureKelvin);
         contextInOut.archetypeLinearAlbedoRgb = localFeature.volume.linearAlbedoRgb;
         contextInOut.archetypeRoughness = localFeature.volume.roughness;
-        contextInOut.archetypeTemperatureKelvin = localFeature.volume.temperatureKelvin;
+        contextInOut.archetypeTemperatureKelvin = bulkTemperatureKelvin;
         contextInOut.archetypeMoltenCrustWeight = localFeature.volume.moltenCrustWeight;
         contextInOut.archetypeWetnessFraction = 0.0f;
         contextInOut.hasAuthoritativeMoltenSurface = true;

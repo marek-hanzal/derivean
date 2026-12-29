@@ -1,11 +1,11 @@
 #include "planet-surface/AtmosphereLookupUniforms.slang"
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "planet-surface/SurfaceCascadeShadowSampling.slang"
-#include "planet-surface/SurfaceMagmaCrustField.slang"
 #include "planet-surface/SurfaceMagmaCrustUniforms.slang"
 #include "stratigraphic-shell/StratigraphicShellRaymarch.slang"
 #include "three-band-terrain/BreaklineMeshletCommon.slang"
 #include "three-band-terrain/ThreeBandSurfaceShading.slang"
+#include "three-band-terrain/UnifiedArchetypeMagmaShading.slang"
 
 [[vk::binding(3, 2)]] Sampler3D volumetricCloudShapeTexture : register(t3, space2) : register(s3, space2);
 [[vk::binding(4, 2)]] Sampler3D volumetricCloudDetailTexture : register(t4, space2) : register(s4, space2);
@@ -127,35 +127,21 @@ float4 fragmentMain(BreaklineMeshletVertexOutput input) : SV_Target {
     float resolvedTemperatureKelvin = input.opticalChannelsAndTemperature.w;
     const float moltenPlateWeight = saturate(input.moltenPlateFlag);
     if (magmaCrustUniforms.stateParameters.x > 0.5 && moltenPlateWeight > 1.0e-3) {
-        const float magmaRadiusMeters = max(magmaCrustUniforms.anchorSurfaceChartAndRadius.w, 10000.0);
-        const float2 scaledChart = chartPositionMeters / magmaRadiusMeters;
-        const float squaredOffset = dot(scaledChart, scaledChart);
-        const float lengthFactor = sqrt(1.0 + squaredOffset);
-        const float inverseLengthFactor = 1.0 / lengthFactor;
-        const float3 fragmentSurfaceChart = float3(
-            chartPositionMeters.x * inverseLengthFactor,
-            -magmaRadiusMeters * squaredOffset * inverseLengthFactor / (1.0 + lengthFactor),
-            chartPositionMeters.y * inverseLengthFactor);
-        const float3 deltaSurfaceChart = fragmentSurfaceChart - magmaCrustUniforms.anchorSurfaceChartAndRadius.xyz;
-        const float3 deltaWorldMeters =
-            deltaSurfaceChart.x * uniforms.chartEastWorldAndReserved.xyz +
-            deltaSurfaceChart.y * uniforms.chartUpWorldAndReserved.xyz +
-            deltaSurfaceChart.z * uniforms.chartSouthWorldAndReserved.xyz;
         const float horizontalFootprintMeters =
             max(max(length(materialDerivativeX.xz), length(materialDerivativeY.xz)), 1.0e-3);
-        const float visibilityFootprintMeters = clamp(horizontalFootprintMeters, 0.05, 512.0);
-        const GpuMagmaCrustFieldSample magmaField = evaluateGpuMagmaCrustField(
-            magmaCrustUniforms, deltaWorldMeters, uniforms.chartEastWorldAndReserved.xyz,
-            uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, materialDerivativeX,
-            materialDerivativeY, max(resolvedTemperatureKelvin, magmaCrustUniforms.stateParameters.z + 50.0),
-            visibilityFootprintMeters, eyeDistanceMeters);
-        const float liquidExposure = max(magmaField.combinedRiftFactor, magmaField.combinedFounderingFraction);
-        const float solidCrustMask = (1.0 - smoothstep(0.16, 0.68, liquidExposure)) * (1.0 - magmaField.meltoutFraction);
-        resolvedAlbedo = lerp(resolvedAlbedo, lerp(float3(0.05, 0.04, 0.035), float3(0.025, 0.024, 0.024), solidCrustMask),
-                              moltenPlateWeight);
-        resolvedRoughness = lerp(resolvedRoughness, lerp(0.32, 0.58, solidCrustMask), moltenPlateWeight);
-        resolvedTemperatureKelvin =
-            lerp(resolvedTemperatureKelvin, magmaField.surfaceTemperatureKelvin, moltenPlateWeight);
+        const UnifiedArchetypeMagmaSurfaceResult magmaSurface = evaluateUnifiedArchetypeMagmaShading(
+            magmaCrustUniforms, moltenPlateWeight, resolvedTemperatureKelvin, chartPositionMeters,
+            uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
+            uniforms.chartSouthWorldAndReserved.xyz, shadingNormal, radialUp, viewDirectionUnit,
+            horizontalFootprintMeters);
+        if (magmaSurface.activeBlendWeight > 1.0e-3) {
+            resolvedAlbedo = lerp(resolvedAlbedo, magmaSurface.linearAlbedoRgb, magmaSurface.activeBlendWeight);
+            resolvedRoughness = lerp(resolvedRoughness, magmaSurface.roughness, magmaSurface.activeBlendWeight);
+            shadingNormal =
+                normalize(lerp(shadingNormal, magmaSurface.shadingNormalUnit, magmaSurface.activeBlendWeight));
+            resolvedTemperatureKelvin = lerp(
+                resolvedTemperatureKelvin, magmaSurface.emissionTemperatureKelvin, magmaSurface.activeBlendWeight);
+        }
     }
 
     const float screenSpaceOcclusion = sampleScreenSpaceAmbientOcclusion(

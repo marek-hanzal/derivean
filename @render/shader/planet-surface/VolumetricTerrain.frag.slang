@@ -2,8 +2,8 @@
 #include "planet-surface/SurfaceFlashlight.slang"
 #include "planet-surface/SurfaceFragmentLightingCommon.slang"
 #include "planet-surface/SurfaceFragmentUniformBindings.slang"
-#include "planet-surface/SurfaceMagmaCrustShading.slang"
 #include "planet-surface/SurfaceVolumetricMatterShading.slang"
+#include "three-band-terrain/UnifiedArchetypeMagmaShading.slang"
 
 [[vk::binding(3, 2)]] Sampler3D volumetricCloudShapeTexture : register(t3, space2) : register(s3, space2);
 [[vk::binding(4, 2)]] Sampler3D volumetricCloudDetailTexture : register(t4, space2) : register(s4, space2);
@@ -104,6 +104,34 @@ float4 fragmentMain(VolumetricTerrainVertexOutput input) : SV_Target {
     const VolumetricMatterShadingResult matterShading =
         evaluateVolumetricMatterShading(input, surfaceNormal, radialUp, viewDirectionUnit);
 
+    float3 resolvedAlbedoRgb = matterShading.albedoRgb;
+    float3 resolvedShadingNormalUnit = matterShading.perturbedNormalUnit;
+    float4 resolvedOpticalChannels = matterShading.resolvedOpticalChannels;
+    float resolvedEmissionTemperatureKelvin = input.opticalStrataAndTemperature.w;
+    float3 riftRimBounceRadianceRgb = float3(0.0, 0.0, 0.0);
+
+    const float moltenPlateWeight = saturate(input.moltenCrustParameters.x);
+    if (magmaCrustUniforms.stateParameters.x > 0.5 && moltenPlateWeight > 1.0e-3) {
+        const float horizontalFootprintMeters =
+            max(max(length(materialDerivativeX.xz), length(materialDerivativeY.xz)), 1.0e-3);
+        const UnifiedArchetypeMagmaSurfaceResult magmaSurface = evaluateUnifiedArchetypeMagmaShading(
+            magmaCrustUniforms, moltenPlateWeight, input.opticalStrataAndTemperature.w, chartPositionMeters,
+            uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
+            uniforms.chartSouthWorldAndReserved.xyz, surfaceNormal, radialUp, viewDirectionUnit,
+            horizontalFootprintMeters);
+        if (magmaSurface.activeBlendWeight > 1.0e-3) {
+            resolvedAlbedoRgb = lerp(resolvedAlbedoRgb, magmaSurface.linearAlbedoRgb, magmaSurface.activeBlendWeight);
+            resolvedOpticalChannels.x =
+                lerp(resolvedOpticalChannels.x, magmaSurface.roughness, magmaSurface.activeBlendWeight);
+            resolvedOpticalChannels.y = lerp(resolvedOpticalChannels.y, 0.0, magmaSurface.activeBlendWeight);
+            resolvedShadingNormalUnit = normalize(
+                lerp(resolvedShadingNormalUnit, magmaSurface.shadingNormalUnit, magmaSurface.activeBlendWeight));
+            resolvedEmissionTemperatureKelvin = lerp(
+                resolvedEmissionTemperatureKelvin, magmaSurface.emissionTemperatureKelvin, magmaSurface.activeBlendWeight);
+            riftRimBounceRadianceRgb = magmaSurface.riftRimBounceRadianceRgb * magmaSurface.activeBlendWeight;
+        }
+    }
+
     const float bakedVolumetricOcclusion = saturate(input.linearAlbedoAndBakedOcclusion.w);
     const float screenSpaceOcclusion = sampleScreenSpaceAmbientOcclusion(
         screenSpaceAmbientOcclusionTexture, cascadeShadowUniforms, input.clipPosition.xy);
@@ -111,35 +139,12 @@ float4 fragmentMain(VolumetricTerrainVertexOutput input) : SV_Target {
         saturate(matterShading.cavityAmbientOcclusion * min(bakedVolumetricOcclusion, screenSpaceOcclusion));
 
     float3 reflectedRadiance = evaluateDielectricSolidSurfaceRadiance(
-        matterShading.albedoRgb, matterShading.perturbedNormalUnit, surfaceNormal, viewDirectionUnit,
-        matterShading.resolvedOpticalChannels, matterShading.unresolvedNormalVariance, matterShading.snowCrystalSparkle,
+        resolvedAlbedoRgb, resolvedShadingNormalUnit, surfaceNormal, viewDirectionUnit,
+        resolvedOpticalChannels, matterShading.unresolvedNormalVariance, matterShading.snowCrystalSparkle,
         diffuseSkyAndBounceIrradiance, sunDirection, directSolarIrradianceOverPi, moonDirectionUnit,
         directMoonIrradianceOverPi, flashlightSample, matterShading.cavityAmbientOcclusion, combinedIndirectOcclusion,
         matterShading.directHeightMicroShadow, true, matterShading.vegetationVelvetWeight);
-
-    float resolvedEmissionTemperatureKelvin = input.opticalStrataAndTemperature.w;
-    if (magmaCrustUniforms.stateParameters.x > 0.5) {
-        const float moltenCrustPlateWeight =
-            saturate(max(input.moltenCrustParameters.x, input.moltenCrustParameters.y));
-        if (moltenCrustPlateWeight > 1.0e-3) {
-            const float4 volumetricThermalAndCrust = float4(
-                moltenCrustPlateWeight, input.opticalStrataAndTemperature.w, 0.0, input.opticalStrataAndTemperature.w);
-            const float horizontalFootprintMeters =
-                max(max(length(materialDerivativeX.xz), length(materialDerivativeY.xz)), 1.0e-4);
-            const MagmaCrustShadingResult magmaShading = evaluateMagmaCrustSurfaceShading(
-                magmaCrustUniforms, surfaceDetailNormalHeightCavityArray, surfaceDetailMaterialArray,
-                volumetricThermalAndCrust, max(input.linearAlbedoAndBakedOcclusion.xyz, float3(0.0, 0.0, 0.0)),
-                chartPositionMeters, input.materialCoordinatesMeters * float(uniforms.surfaceGrid.z),
-                uniforms.surfaceGrid.xy, uniforms.surfaceGrid.z, materialDerivativeX, materialDerivativeY,
-                surfaceNormal, radialUp, viewDirectionUnit, sunDirection, directSolarIrradianceOverPi,
-                moonDirectionUnit, directMoonIrradianceOverPi, diffuseSkyAndBounceIrradiance, flashlightSample,
-                uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
-                uniforms.chartSouthWorldAndReserved.xyz, horizontalFootprintMeters, eyeDistanceMeters,
-                1.0 - bakedVolumetricOcclusion, screenSpaceOcclusion);
-            resolvedEmissionTemperatureKelvin = magmaShading.resolvedTemperatureKelvin;
-            reflectedRadiance = lerp(reflectedRadiance, magmaShading.reflectedRadianceRgb, magmaShading.blendWeight);
-        }
-    }
+    reflectedRadiance += riftRimBounceRadianceRgb * combinedIndirectOcclusion;
 
     return finalizeSurfaceFragmentDisplayOutput(
         volumetricCloudShapeTexture, volumetricCloudDetailTexture, aerialPerspectiveInscatterTexture,

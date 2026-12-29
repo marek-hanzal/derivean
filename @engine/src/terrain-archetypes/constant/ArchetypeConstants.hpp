@@ -33,17 +33,32 @@ inline constexpr double moltenCrustSuperheatedMeltoutCompleteKelvin =
 inline constexpr double moltenMinimumFluidDepthMeters = 0.25;
 inline constexpr double moltenMaximumFluidDepthReferenceMeters = 500.0;
 inline constexpr double moltenMinimumCrustReferenceMeters = 50.0;
-inline constexpr double moltenCrustRaftPlateScaleMeters = 18.0;
-inline constexpr double moltenCrustSubFractureScaleMeters = 5.5;
-inline constexpr double moltenCrustRaftElevationAmplitudeMeters = 0.28;
-inline constexpr double moltenCrustFractureRecessMeters = 0.14;
-inline constexpr double moltenCrustMinimumChilledSkinKelvin = 650.0;
+inline constexpr double moltenCrustRaftPlateScaleMeters = 26.0;
+inline constexpr double moltenCrustSubFractureScaleMeters = 8.5;
+inline constexpr double moltenCrustDomainWarpScaleMeters = 10.5;
+inline constexpr double moltenCrustSurfaceRoughnessScaleMeters = 4.2;
+inline constexpr double moltenCrustDomainWarpAmplitudeMeters = 2.6;
+inline constexpr double moltenCrustSubFractureWarpAmplitudeMeters = 0.85;
+inline constexpr double moltenCrustRaftElevationAmplitudeMeters = 1.15;
+inline constexpr double moltenCrustRimUpCurlElevationMeters = 0.18;
+inline constexpr double moltenCrustTopRoughnessAmplitudeMeters = 0.22;
+inline constexpr double moltenCrustPerSlabBuoyancyAmplitudeMeters = 0.14;
+inline constexpr double moltenCrustFractureRecessMeters = 0.55;
+inline constexpr double moltenCrustSolidifiedSeamRecessMeters = 0.22;
+inline constexpr double moltenCrustSlabWallWidthMeters = 1.35;
+inline constexpr double moltenCrustPrimaryRiftMaximumHalfWidthMeters = 2.25;
+inline constexpr double moltenCrustSecondaryRiftWidthRatio = 0.34;
+inline constexpr double moltenCrustMinimumChilledSkinKelvin = 480.0;
+inline constexpr double moltenCrustMaximumChilledSkinKelvin = 565.0;
+inline constexpr double moltenCrustRimEmberLowerKelvin = 850.0;
+inline constexpr double moltenCrustRimEmberUpperKelvin = 1'250.0;
 
-// Chilled basaltic crust and thermal fracture linear reflectance anchors (Kokaly et al. 2017; docs/credits.md).
-inline constexpr glm::vec3 chilledSilicateCrustAlbedoRgb = surfaceExplorer::freshMaficBasaltAlbedoRgb;
-inline constexpr float chilledSilicateCrustRoughness = surfaceExplorer::freshMaficBasaltRoughness;
-inline constexpr glm::vec3 incandescentFractureLinearAlbedoRgb{0.92f, 0.28f, 0.04f};
-inline constexpr float moltenFractureSurfaceRoughness = 0.32f;
+// Dark charcoal-black cooled vesicular crust slabs and dark glassy molten silicate reflectance anchors
+// (Pollack, Toon & Khare 1973; Kokaly et al. 2017; docs/credits.md). Visible incandescence is purely Planck emission.
+inline constexpr glm::vec3 chilledSilicateCrustAlbedoRgb{0.028f, 0.027f, 0.029f};
+inline constexpr float chilledSilicateCrustRoughness = 0.80f;
+inline constexpr glm::vec3 incandescentFractureLinearAlbedoRgb{0.042f, 0.032f, 0.028f};
+inline constexpr float moltenFractureSurfaceRoughness = 0.30f;
 inline constexpr glm::vec3 moltenSilicateOpticalAbsorptionRgb{12.0f, 18.0f, 28.0f};
 
 // Column-local liquid water ocean classification and seabed/fluid optical anchors (zero global sea level).

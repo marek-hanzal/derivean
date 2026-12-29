@@ -3,6 +3,7 @@
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalMoltenCrustSlabField.hpp"
 #include "terrain-archetypes/schema/LocalFeatureArchetypeResult.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/schema/Vector3Double.hpp"
@@ -40,48 +41,17 @@ namespace derivean::engine::terrainArchetypes::detail {
         sanitizeFiniteDouble(worldContext.surfaceTemperatureKelvin, silicateSolidusTemperatureKelvin);
     const double liquidFraction = sanitizeClampedUnitDouble(worldContext.surfaceLiquidFraction);
 
-    const double superheatSurvival =
-        1.0 - evaluateHermiteSmoothStep(moltenCrustSuperheatedMeltoutStartKelvin,
-                                        moltenCrustSuperheatedMeltoutCompleteKelvin, temperatureKelvin);
-    const double coolingCrustSkinFraction =
-        std::clamp(superheatSurvival * (0.35 + 0.65 * (1.0 - liquidFraction)), 0.0, 1.0);
-
-    const double primaryFractureDistance = evaluateCellularFractureEdgeDistance(
-        queryPositionMeters, moltenCrustRaftPlateScaleMeters, worldContext.planetSeed ^ 0x4D4F4C54454E31ULL);
-    const double secondaryFractureDistance =
-        clampedDetailBudget > 0.1
-            ? evaluateCellularFractureEdgeDistance(queryPositionMeters, moltenCrustSubFractureScaleMeters,
-                                                   worldContext.planetSeed ^ 0x4D4F4C54454E32ULL)
-            : 1.0;
-    const double combinedFractureDistance =
-        std::min(primaryFractureDistance, std::lerp(1.0, secondaryFractureDistance, 0.45 * clampedDetailBudget));
-
-    const double fractureWidth = std::clamp(0.45 * (1.0 - 0.65 * coolingCrustSkinFraction), 0.06, 0.45);
-    const double fractureBandMask = 1.0 - evaluateHermiteSmoothStep(0.0, fractureWidth, combinedFractureDistance);
-    const double raftPlateMask = std::clamp(coolingCrustSkinFraction * (1.0 - fractureBandMask), 0.0, 1.0);
-
-    const double raftReliefMeters =
-        (moltenCrustRaftElevationAmplitudeMeters * raftPlateMask - moltenCrustFractureRecessMeters * fractureBandMask) *
-        clampedDetailBudget;
-
-    const double meltGlowScale = evaluateHermiteSmoothStep(0.0, 0.25, liquidFraction);
-    const float fractureGlowWeight = static_cast<float>(std::clamp(fractureBandMask * meltGlowScale, 0.0, 1.0));
-    const glm::vec3 chilledAndGlowingAlbedoRgb =
-        glm::mix(chilledSilicateCrustAlbedoRgb, incandescentFractureLinearAlbedoRgb, fractureGlowWeight);
-    const float surfaceRoughness =
-        std::lerp(chilledSilicateCrustRoughness, moltenFractureSurfaceRoughness, fractureGlowWeight);
-    const double chilledPlateTemperatureKelvin =
-        std::max(moltenCrustMinimumChilledSkinKelvin, 0.55 * temperatureKelvin);
-    const double effectiveTemperatureKelvin =
-        std::lerp(temperatureKelvin, chilledPlateTemperatureKelvin, raftPlateMask * 0.65);
+    const MoltenCrustSlabFieldSample slabSample = evaluateMoltenCrustSlabFieldSample(
+        queryPositionMeters, worldContext.planetRadiusMeters, worldContext.planetSeed, temperatureKelvin,
+        liquidFraction, clampedDetailBudget);
 
     LocalFeatureArchetypeResult result{};
     result.volume = ArchetypeVolumeSample{
-        .signedDistanceMeters = queryElevationMeters - (surfaceElevationMeters + raftReliefMeters),
-        .linearAlbedoRgb = sanitizeLinearAlbedoRgb(chilledAndGlowingAlbedoRgb),
-        .roughness = surfaceRoughness,
-        .temperatureKelvin = static_cast<float>(effectiveTemperatureKelvin),
-        .moltenCrustWeight = static_cast<float>(raftPlateMask),
+        .signedDistanceMeters = queryElevationMeters - (surfaceElevationMeters + slabSample.reliefMeters),
+        .linearAlbedoRgb = slabSample.linearAlbedoRgb,
+        .roughness = slabSample.roughness,
+        .temperatureKelvin = static_cast<float>(slabSample.surfaceTemperatureKelvin),
+        .moltenCrustWeight = static_cast<float>(slabSample.solidCrustMask),
         .wetnessFraction = 0.0f,
         .snowCapThicknessMeters = 0.0f,
         .biogenicCarbonateFraction = 0.0f,
@@ -102,7 +72,7 @@ namespace derivean::engine::terrainArchetypes::detail {
                 std::max(moltenMinimumFluidDepthMeters, effectiveMeltFraction * referenceCrustDepthMeters),
             .fluidTemperatureKelvin = static_cast<float>(temperatureKelvin),
             .fluidMeltFraction = static_cast<float>(std::clamp(effectiveMeltFraction, 0.0, 1.0)),
-            .coolingCrustSkinFraction = static_cast<float>(coolingCrustSkinFraction),
+            .coolingCrustSkinFraction = static_cast<float>(slabSample.coolingCrustSkinFraction),
             .surfaceIceCoverFraction = 0.0f,
             .flowVelocityMetersPerSecond =
                 static_cast<float>(sanitizeNonNegativeDouble(worldContext.liveFlowVelocityMetersPerSecond)),

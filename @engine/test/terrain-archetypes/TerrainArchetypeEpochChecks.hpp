@@ -1,6 +1,9 @@
 #pragma once
 
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
+#include "vector/fn/SphericalGeometry.hpp"
+
+#include <algorithm>
 
 namespace derivean::engine::test::detail {
 
@@ -32,6 +35,57 @@ namespace derivean::engine::test::detail {
     solidifiedContext.surfaceLiquidFraction = 0.0;
     const ArchetypeCompositeSample solidifiedSample = evaluateArchetypeHierarchy(moltenSurfaceQuery, solidifiedContext);
 
+    // Verify real 3D stepped thick dark charcoal basalt slabs (+1.15 m+) over recessed blazing molten rifts (-0.55 m),
+    // cool dark slab tops (480..580 K), fiery incandescent rifts (>= 1450 K), and continuous cooling rift closure.
+    core::Vector3Double eastTangent{};
+    core::Vector3Double northTangent{};
+    core::computeLocalEastNorthTangents(moltenContext.unitDirection, eastTangent, northTangent);
+    double minimumSlabReliefMeters = 1.0e9;
+    double maximumSlabReliefMeters = -1.0e9;
+    float minimumSlabTemperatureKelvin = 1.0e9f;
+    float maximumSlabTemperatureKelvin = 0.0f;
+    bool sawCoolDarkSlabTop = false;
+    bool sawHotRecessedRift = false;
+    for (int offsetEast = -24; offsetEast <= 24; offsetEast += 2) {
+        for (int offsetNorth = -24; offsetNorth <= 24; offsetNorth += 2) {
+            const core::Vector3Double shiftedDirection = core::normalizeVector(core::addVectors(
+                moltenContext.unitDirection,
+                core::addVectors(core::scaleVector(eastTangent, static_cast<double>(offsetEast) / moltenContext.planetRadiusMeters),
+                                 core::scaleVector(northTangent, static_cast<double>(offsetNorth) / moltenContext.planetRadiusMeters))));
+            const core::Vector3Double queryPoint = core::scaleVector(
+                shiftedDirection, moltenContext.planetRadiusMeters + moltenContext.elevationMeters);
+            const ArchetypeCompositeSample sample = evaluateArchetypeHierarchy(
+                queryPoint, moltenContext, LiveArchetypeEvents{}, ArchetypeDetailBudget{.detailBudget = 1.0});
+            const double reliefMeters = -sample.volume.signedDistanceMeters;
+            minimumSlabReliefMeters = std::min(minimumSlabReliefMeters, reliefMeters);
+            maximumSlabReliefMeters = std::max(maximumSlabReliefMeters, reliefMeters);
+            minimumSlabTemperatureKelvin = std::min(minimumSlabTemperatureKelvin, sample.volume.temperatureKelvin);
+            maximumSlabTemperatureKelvin = std::max(maximumSlabTemperatureKelvin, sample.volume.temperatureKelvin);
+            if (reliefMeters > 0.85 && sample.volume.temperatureKelvin >= 470.0f &&
+                sample.volume.temperatureKelvin <= 585.0f && sample.volume.linearAlbedoRgb.r < 0.05f &&
+                sample.volume.roughness >= 0.68f) {
+                sawCoolDarkSlabTop = true;
+            }
+            if (reliefMeters < -0.30 && sample.volume.temperatureKelvin >= 1'450.0f &&
+                sample.volume.roughness <= 0.45f) {
+                sawHotRecessedRift = true;
+            }
+        }
+    }
+    WorldArchetypeContext coolingCrustContext = moltenContext;
+    coolingCrustContext.surfaceLiquidFraction = 0.0;
+    float maximumCooledTemperatureKelvin = 0.0f;
+    for (int offsetEast = -16; offsetEast <= 16; offsetEast += 4) {
+        const core::Vector3Double shiftedDirection = core::normalizeVector(core::addVectors(
+            coolingCrustContext.unitDirection,
+            core::scaleVector(eastTangent, static_cast<double>(offsetEast) / coolingCrustContext.planetRadiusMeters)));
+        const core::Vector3Double queryPoint = core::scaleVector(
+            shiftedDirection, coolingCrustContext.planetRadiusMeters + coolingCrustContext.elevationMeters);
+        const ArchetypeCompositeSample cooledSample = evaluateArchetypeHierarchy(
+            queryPoint, coolingCrustContext, LiveArchetypeEvents{}, ArchetypeDetailBudget{.detailBudget = 1.0});
+        maximumCooledTemperatureKelvin = std::max(maximumCooledTemperatureKelvin, cooledSample.volume.temperatureKelvin);
+    }
+
     const bool moltenValid =
         moltenFullBudget.regionalWeights.primaryIdentifier == ArchetypeIdentifier::MoltenSilicateOcean &&
         !moltenFullBudget.regionalWeights.isFallback && !moltenFullBudget.volume.isFallbackGrey &&
@@ -39,9 +93,17 @@ namespace derivean::engine::test::detail {
         moltenFullBudget.fluid.coolingCrustSkinFraction > 0.40f && moltenZeroBudget.instances.empty() &&
         !moltenHalfBudget.instances.empty() && moltenFullBudget.instances.size() >= moltenHalfBudget.instances.size() &&
         moltenFullBudget.instances.size() <= maximumInstancesPerArchetypeSample && !solidifiedSample.fluid.hasFluid &&
-        solidifiedSample.regionalWeights.primaryIdentifier == ArchetypeIdentifier::Fallback;
+        solidifiedSample.regionalWeights.primaryIdentifier == ArchetypeIdentifier::Fallback && sawCoolDarkSlabTop &&
+        sawHotRecessedRift && (maximumSlabReliefMeters - minimumSlabReliefMeters) >= 1.50 &&
+        minimumSlabTemperatureKelvin <= 585.0f && maximumSlabTemperatureKelvin >= 1'450.0f &&
+        maximumCooledTemperatureKelvin <= 585.0f;
     if (!moltenValid) {
-        std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: MoltenSilicateOcean or DetailBudget check failed\n");
+        std::fprintf(stderr,
+                     "[FAIL] TerrainArchetypeTests: MoltenSilicateOcean or DetailBudget check failed "
+                     "(relief=[%.2f, %.2f] m, temp=[%.1f, %.1f] K, cooledMax=%.1f K, darkTop=%d, hotRift=%d)\n",
+                     minimumSlabReliefMeters, maximumSlabReliefMeters, minimumSlabTemperatureKelvin,
+                     maximumSlabTemperatureKelvin, maximumCooledTemperatureKelvin, sawCoolDarkSlabTop ? 1 : 0,
+                     sawHotRecessedRift ? 1 : 0);
         return false;
     }
 

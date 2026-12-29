@@ -1,19 +1,26 @@
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <glm/geometric.hpp>
 
 namespace derivean::engine::surfaceExplorer {
 
+// Legacy magma-crust elevation and temperature overwrite is retired in favor of terrain-archetypes
+// (MoltenSilicateOcean). Preserve elevationMetersInOut, temperatureKelvinInOut, and matteAlbedoRgbInOut untouched while
+// still reporting moltenPlateWeightOut from the physical solidus/depth/percolation gate for active local flow patches.
 bool applyMagmaOceanCrustToFlowOverlay(const LocalSurfaceFlowSnapshot& patch, glm::dvec3 surfaceDirectionUnit,
-                                       double filterWidthMeters, double bulkTemperatureKelvin, double mobileDepthMeters,
-                                       double liquidMassFraction, double& elevationMetersInOut,
-                                       float& temperatureKelvinInOut, glm::vec3& matteAlbedoRgbInOut,
-                                       bool hasNearbyMoltenFluid, bool photometricAreaAverageOnly,
-                                       double solidusTemperatureOverrideKelvin,
+                                       double /*filterWidthMeters*/, double bulkTemperatureKelvin,
+                                       double mobileDepthMeters, double liquidMassFraction,
+                                       double& /*elevationMetersInOut*/, float& /*temperatureKelvinInOut*/,
+                                       glm::vec3& /*matteAlbedoRgbInOut*/, bool hasNearbyMoltenFluid,
+                                       bool /*photometricAreaAverageOnly*/, double solidusTemperatureOverrideKelvin,
                                        double liquidusTemperatureOverrideKelvin, double meltPercolationOverride,
-                                       float* crustActivityWeightOut, glm::vec3* unblendedCrustAlbedoRgbOut,
+                                       float* crustActivityWeightOut, glm::vec3* /*unblendedCrustAlbedoRgbOut*/,
                                        float* moltenPlateWeightOut) noexcept {
+    if (crustActivityWeightOut != nullptr) {
+        *crustActivityWeightOut = 0.0f;
+    }
     if (moltenPlateWeightOut != nullptr) {
         *moltenPlateWeightOut = 0.0f;
     }
@@ -42,41 +49,19 @@ bool applyMagmaOceanCrustToFlowOverlay(const LocalSurfaceFlowSnapshot& patch, gl
     if (!std::isfinite(directionLength) || !(directionLength > 0.5)) {
         return false;
     }
-    const MagmaOceanCrustQuery crustQuery{
-        .surfaceDirectionUnit = surfaceDirectionUnit / directionLength,
-        .planetRadiusMeters = patch.planetRadiusMeters,
-        .bulkTemperatureKelvin = bulkTemperatureKelvin,
-        .solidusTemperatureKelvin = resolvedSolidusKelvin,
-        .liquidusTemperatureKelvin = resolvedLiquidusKelvin,
-        .mobileDepthMeters = mobileDepthMeters,
-        .liquidMassFraction = liquidMassFraction,
-        .meltPercolationThreshold = resolvedPercolation,
-        .elapsedSeconds = patch.sessionElapsedSeconds,
-        .filterWidthMeters = filterWidthMeters,
-        .worldCrustSeed = patch.worldCrustSeed,
-        .hasNearbyMoltenFluid = hasNearbyMoltenFluid,
-        .photometricAreaAverageOnly = photometricAreaAverageOnly,
-    };
-    if (crustActivityWeightOut != nullptr) {
-        *crustActivityWeightOut = 0.0f;
+    if (moltenPlateWeightOut != nullptr &&
+        canEvaluateMagmaOceanCrust(bulkTemperatureKelvin, resolvedSolidusKelvin, resolvedLiquidusKelvin,
+                                   mobileDepthMeters, hasNearbyMoltenFluid)) {
+        const double temperatureWeight = magmaCrustSmoothRamp(
+            bulkTemperatureKelvin, resolvedSolidusKelvin, resolvedSolidusKelvin + magmaCrustTemperatureGateSpanKelvin);
+        const double depthWeight =
+            magmaCrustSmoothRamp(mobileDepthMeters, magmaCrustMinimumDepthMeters, magmaCrustFullDepthMeters);
+        const double percolationWeight =
+            magmaCrustSmoothRamp(liquidMassFraction, std::max(0.0, resolvedPercolation - 0.02),
+                                 std::min(1.0, resolvedPercolation + 0.08));
+        *moltenPlateWeightOut = static_cast<float>(std::clamp(temperatureWeight * depthWeight * percolationWeight, 0.0, 1.0));
     }
-    const MagmaOceanCrustSample crust = evaluateMagmaOceanCrust(crustQuery, matteAlbedoRgbInOut);
-    if (!(crust.crustActivityWeight > 1.0e-5f)) {
-        return false;
-    }
-    elevationMetersInOut += crust.elevationDeltaMeters;
-    temperatureKelvinInOut = crust.surfaceTemperatureKelvin;
-    matteAlbedoRgbInOut = crust.matteAlbedoRgb;
-    if (crustActivityWeightOut != nullptr) {
-        *crustActivityWeightOut = crust.crustActivityWeight;
-    }
-    if (unblendedCrustAlbedoRgbOut != nullptr) {
-        *unblendedCrustAlbedoRgbOut = crust.unblendedCrustAlbedoRgb;
-    }
-    if (moltenPlateWeightOut != nullptr) {
-        *moltenPlateWeightOut = crust.moltenPlateWeight;
-    }
-    return true;
+    return false;
 }
 
 } // namespace derivean::engine::surfaceExplorer

@@ -76,10 +76,13 @@ struct EvaluatedThreeBandArchetypeNode {
 
     output.isFallbackGrey = false;
     if (primaryArchetype == engine::terrainArchetypes::ArchetypeIdentifier::MoltenSilicateOcean) {
-        output.elevationMeters = continuousElevationMeters - localFeature.volume.signedDistanceMeters;
-        output.linearAlbedoRgb = localFeature.volume.linearAlbedoRgb;
-        output.opticalProperties.roughness = localFeature.volume.roughness;
-        output.surfaceTemperatureKelvin = localFeature.volume.temperatureKelvin;
+        const float bulkTemperatureKelvin =
+            localFeature.fluid.hasFluid ? localFeature.fluid.fluidTemperatureKelvin
+                                        : static_cast<float>(archetypeContext.surfaceTemperatureKelvin);
+        output.elevationMeters = continuousElevationMeters;
+        output.linearAlbedoRgb = engine::terrainArchetypes::chilledSilicateCrustAlbedoRgb;
+        output.opticalProperties.roughness = engine::terrainArchetypes::chilledSilicateCrustRoughness;
+        output.surfaceTemperatureKelvin = bulkTemperatureKelvin;
         output.authoritativeMoltenPlate = true;
         return output;
     }
@@ -131,11 +134,13 @@ struct EvaluatedThreeBandArchetypeNode {
 
     output.isFallbackGrey = false;
     if (primaryArchetype == engine::terrainArchetypes::ArchetypeIdentifier::MoltenSilicateOcean) {
-        output.elevationMeters =
-            localFeature.fluid.hasFluid ? localFeature.fluid.fluidSurfaceElevationMeters : continuousElevationMeters;
-        output.linearAlbedoRgb = localFeature.volume.linearAlbedoRgb;
-        output.opticalProperties.roughness = localFeature.volume.roughness;
-        output.surfaceTemperatureKelvin = localFeature.volume.temperatureKelvin;
+        const float bulkTemperatureKelvin =
+            localFeature.fluid.hasFluid ? localFeature.fluid.fluidTemperatureKelvin
+                                        : static_cast<float>(archetypeContext.surfaceTemperatureKelvin);
+        output.elevationMeters = continuousElevationMeters;
+        output.linearAlbedoRgb = engine::terrainArchetypes::chilledSilicateCrustAlbedoRgb;
+        output.opticalProperties.roughness = engine::terrainArchetypes::chilledSilicateCrustRoughness;
+        output.surfaceTemperatureKelvin = bulkTemperatureKelvin;
         output.authoritativeMoltenPlate = true;
         return output;
     }
