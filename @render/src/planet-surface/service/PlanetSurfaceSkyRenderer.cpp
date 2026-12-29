@@ -154,28 +154,23 @@ bool PlanetSurfaceSkyRenderer::prepareAtmosphereLayer(SDL_GPUCommandBuffer* comm
         targetWidth = std::max(1U, (targetWidth + 1U) / 2U);
         targetHeight = std::max(1U, (targetHeight + 1U) / 2U);
     }
-    const bool texturesAlreadyResident = inscatterTexture_ != nullptr && transmittanceTexture_ != nullptr &&
-                                         layerWidthPixels_ == targetWidth && layerHeightPixels_ == targetHeight;
     if (!ensureAtmosphereTextures(targetWidth, targetHeight)) {
         return false;
     }
     const std::uint32_t horizonScissorHeight =
         computeSkyAtmosphereHorizonScissorHeightPixels(skyUniforms, targetHeight, hasOpaquePlanetSurface);
-    if (horizonScissorHeight == 0U && texturesAlreadyResident) {
-        return true;
-    }
 
-    const bool clearAtmosphereTargets =
-        (horizonScissorHeight == 0U) || (!texturesAlreadyResident && horizonScissorHeight < targetHeight);
-    const SDL_GPULoadOp targetLoadOperation = clearAtmosphereTargets ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_DONT_CARE;
+    // Always clear both half-resolution atmosphere targets with LOADOP_CLEAR: on Apple Silicon TBDR,
+    // LOADOP_DONT_CARE combined with a partial horizon scissor leaves rows below horizonScissorHeight in undefined
+    // tile memory, causing spontaneous flickering strips along the horizon.
     const std::array<SDL_GPUColorTargetInfo, 2U> colorTargets{{
         {.texture = inscatterTexture_,
          .clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 1.0f},
-         .load_op = targetLoadOperation,
+         .load_op = SDL_GPU_LOADOP_CLEAR,
          .store_op = SDL_GPU_STOREOP_STORE},
         {.texture = transmittanceTexture_,
          .clear_color = SDL_FColor{32.0f, 32.0f, 32.0f, 1.0f},
-         .load_op = targetLoadOperation,
+         .load_op = SDL_GPU_LOADOP_CLEAR,
          .store_op = SDL_GPU_STOREOP_STORE},
     }};
     SDL_GPURenderPass* atmospherePass = SDL_BeginGPURenderPass(

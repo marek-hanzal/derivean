@@ -37,7 +37,8 @@ using namespace derivean::engine::test::volumetricFixtures;
                                                                            .brittleDamage = 0.55f,
                                                                        });
     auto stratifiedCache = std::make_shared<stratifiedContinuum::StratifiedMatterVolumeTileCache>();
-    stratifiedCache->registerMutableTile(volumetricCoreChecks::buildOverhangTestStratifiedTile(explorer, 118.0, 120.2, 123.0));
+    stratifiedCache->registerMutableTile(
+        volumetricCoreChecks::buildOverhangTestStratifiedTile(explorer, 118.0, 120.2, 123.0));
     const surfaceExplorer::SurfaceRelief overhangRelief{
         .planetaryCells = canyonPlanet,
         .stratifiedContinuumCache = stratifiedCache,
@@ -69,17 +70,20 @@ using namespace derivean::engine::test::volumetricFixtures;
         VolumetricTerrainBrickKey maskedKey = baseKey;
         maskedKey.coarseEdgesMask = coarseMask;
         const VolumetricTerrainBrickMesh masked = buildVolumetricTerrainBrickMesh(grid, maskedKey);
-        if (masked.vertices.size() < unmasked.vertices.size()) {
+        if (unmasked.surfaceVertexCount == 0U || masked.surfaceVertexCount != unmasked.surfaceVertexCount ||
+            unmasked.vertices.size() <= unmasked.surfaceVertexCount ||
+            masked.vertices.size() <= masked.surfaceVertexCount) {
             return false;
         }
         ++testedBricks;
 
         // Group pre-projection crease-split copies by quantized geometric coordinates.
+        const std::size_t surfaceVertexCount = unmasked.surfaceVertexCount;
         std::map<std::tuple<std::int64_t, std::int64_t, std::int64_t>, std::vector<std::uint32_t>> groups;
-        std::vector<std::uint32_t> weldedIdentifiers(unmasked.vertices.size(), 0U);
+        std::vector<std::uint32_t> weldedIdentifiers(surfaceVertexCount, 0U);
         std::vector<glm::dvec3> weldedPositions;
         std::map<std::tuple<std::int64_t, std::int64_t, std::int64_t>, std::uint32_t> keyToWelded;
-        for (std::size_t index = 0U; index < unmasked.vertices.size(); ++index) {
+        for (std::size_t index = 0U; index < surfaceVertexCount; ++index) {
             const auto key = quantizeKey(unmasked.vertices[index].positionChartMeters);
             groups[key].push_back(static_cast<std::uint32_t>(index));
             const auto [iterator, inserted] =
@@ -104,9 +108,9 @@ using namespace derivean::engine::test::volumetricFixtures;
             }
         }
 
-        // (b) Count true welded open boundary edges touching masked east/south edges; interior creases get 0 skirts.
+        // (b) Count true welded open boundary edges across all 4 horizontal perimeter faces; interior creases get 0.
         std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> directedWeldedEdges;
-        for (std::size_t offset = 0U; offset + 2U < unmasked.triangleIndices.size(); offset += 3U) {
+        for (std::size_t offset = 0U; offset + 2U < unmasked.surfaceTriangleIndexCount; offset += 3U) {
             const std::array<std::uint32_t, 3U> corners{
                 weldedIdentifiers[unmasked.triangleIndices[offset]],
                 weldedIdentifiers[unmasked.triangleIndices[offset + 1U]],
@@ -118,53 +122,61 @@ using namespace derivean::engine::test::volumetricFixtures;
                 }
             }
         }
+        const double lowSideBandMeters = 0.05 * grid.voxelSpacingMeters;
         const double highSideBandMeters = 1.05 * grid.voxelSpacingMeters;
-        const double maximumEast =
-            static_cast<double>(baseKey.originEastMeters + static_cast<std::int32_t>(baseKey.brickEdgeMeters));
-        const double maximumSouth =
-            static_cast<double>(baseKey.originSouthMeters + static_cast<std::int32_t>(baseKey.brickEdgeMeters));
-        const auto isMaskedBoundary = [&](std::uint32_t weldedIdentifier) noexcept {
+        const double minimumEast = static_cast<double>(baseKey.originEastMeters);
+        const double minimumSouth = static_cast<double>(baseKey.originSouthMeters);
+        const double maximumEast = minimumEast + static_cast<double>(baseKey.brickEdgeMeters);
+        const double maximumSouth = minimumSouth + static_cast<double>(baseKey.brickEdgeMeters);
+        const auto isPerimeterBoundary = [&](std::uint32_t weldedIdentifier) noexcept {
             const glm::dvec3 point = weldedPositions[weldedIdentifier];
-            return (maximumEast - point.x <= highSideBandMeters) || (maximumSouth - point.z <= highSideBandMeters);
+            return (point.x - minimumEast <= lowSideBandMeters) || (maximumEast - point.x <= highSideBandMeters) ||
+                   (point.z - minimumSouth <= lowSideBandMeters) || (maximumSouth - point.z <= highSideBandMeters);
         };
         std::size_t expectedOpenBoundaryEdges = 0U;
         for (const auto& [edge, count] : directedWeldedEdges) {
             if (count == 1U && !directedWeldedEdges.contains({edge.second, edge.first}) &&
-                isMaskedBoundary(edge.first) && isMaskedBoundary(edge.second)) {
+                isPerimeterBoundary(edge.first) && isPerimeterBoundary(edge.second)) {
                 ++expectedOpenBoundaryEdges;
             }
         }
-        const std::size_t appendedSkirtVertices = masked.vertices.size() - unmasked.vertices.size();
-        bool skirtStrictlyVertical = true;
-        for (std::size_t skirtIndex = unmasked.vertices.size(); skirtIndex < masked.vertices.size(); ++skirtIndex) {
-            const glm::vec3 skirtPosition = masked.vertices[skirtIndex].positionChartMeters;
-            bool matchedVerticalTopVertex = false;
-            for (std::size_t topIndex = 0U; topIndex < unmasked.vertices.size(); ++topIndex) {
-                const glm::vec3 topPosition = masked.vertices[topIndex].positionChartMeters;
-                if (std::abs(skirtPosition.x - topPosition.x) < 1.0e-5f &&
-                    std::abs(skirtPosition.z - topPosition.z) < 1.0e-5f &&
-                    skirtPosition.y < topPosition.y - 0.05f) {
-                    matchedVerticalTopVertex = true;
+        const auto verifyMeshSkirts = [&](const VolumetricTerrainBrickMesh& candidateMesh) noexcept {
+            const std::size_t appendedSkirtVertices = candidateMesh.vertices.size() - candidateMesh.surfaceVertexCount;
+            bool skirtStrictlyVertical = true;
+            for (std::size_t skirtIndex = candidateMesh.surfaceVertexCount; skirtIndex < candidateMesh.vertices.size();
+                 ++skirtIndex) {
+                const glm::vec3 skirtPosition = candidateMesh.vertices[skirtIndex].positionChartMeters;
+                bool matchedVerticalTopVertex = false;
+                for (std::size_t topIndex = 0U; topIndex < candidateMesh.surfaceVertexCount; ++topIndex) {
+                    const glm::vec3 topPosition = candidateMesh.vertices[topIndex].positionChartMeters;
+                    if (std::abs(skirtPosition.x - topPosition.x) < 1.0e-5f &&
+                        std::abs(skirtPosition.z - topPosition.z) < 1.0e-5f &&
+                        skirtPosition.y < topPosition.y - 2.35f) {
+                        matchedVerticalTopVertex = true;
+                        break;
+                    }
+                }
+                if (!matchedVerticalTopVertex) {
+                    skirtStrictlyVertical = false;
                     break;
                 }
             }
-            if (!matchedVerticalTopVertex) {
-                skirtStrictlyVertical = false;
-                break;
-            }
-        }
-        if ((expectedOpenBoundaryEdges > 0U &&
-             (appendedSkirtVertices == 0U || appendedSkirtVertices > expectedOpenBoundaryEdges * 2U)) ||
-            !skirtStrictlyVertical) {
+            return !(expectedOpenBoundaryEdges > 0U &&
+                     (appendedSkirtVertices == 0U || appendedSkirtVertices > expectedOpenBoundaryEdges * 2U)) &&
+                   skirtStrictlyVertical;
+        };
+        if (!verifyMeshSkirts(unmasked) || !verifyMeshSkirts(masked)) {
             exactSkirtVertexCountMatched = false;
         }
 
         // (c) Post-skirt elevation bounds must enclose every vertex (including projected & skirt vertices).
-        for (const VolumetricTerrainVertex& vertex : masked.vertices) {
-            if (vertex.positionChartMeters.y < masked.minimumElevationMeters - 1.0e-5f ||
-                vertex.positionChartMeters.y > masked.maximumElevationMeters + 1.0e-5f) {
-                boundsEnclosedAllVertices = false;
-                break;
+        for (const VolumetricTerrainBrickMesh* candidateMesh : {&unmasked, &masked}) {
+            for (const VolumetricTerrainVertex& vertex : candidateMesh->vertices) {
+                if (vertex.positionChartMeters.y < candidateMesh->minimumElevationMeters - 1.0e-5f ||
+                    vertex.positionChartMeters.y > candidateMesh->maximumElevationMeters + 1.0e-5f) {
+                    boundsEnclosedAllVertices = false;
+                    break;
+                }
             }
         }
     }
@@ -227,15 +239,15 @@ using namespace derivean::engine::test::volumetricFixtures;
     const VolumetricTerrainBrickMesh upperRightMesh = buildVolumetricTerrainBrickMesh(
         explorer, *canyonPlanet, testEarthRadiusMeters, {4, upperElevationOrigin, 0, 4U, 0U});
 
-    const auto lowerLeftBoundary = collectBrickOpenBoundaryVertices(lowerLeftMesh);
-    const auto middleLeftBoundary = collectBrickOpenBoundaryVertices(middleLeftMesh);
+    const auto lowerLeftBoundary = collectBrickOpenBoundaryVertices(lowerLeftMesh, true);
+    const auto middleLeftBoundary = collectBrickOpenBoundaryVertices(middleLeftMesh, true);
     auto leftBoundary = lowerLeftBoundary;
     leftBoundary.insert(leftBoundary.end(), middleLeftBoundary.begin(), middleLeftBoundary.end());
-    const auto lowerRightBoundary = collectBrickOpenBoundaryVertices(lowerRightMesh);
-    const auto middleRightBoundary = collectBrickOpenBoundaryVertices(middleRightMesh);
+    const auto lowerRightBoundary = collectBrickOpenBoundaryVertices(lowerRightMesh, true);
+    const auto middleRightBoundary = collectBrickOpenBoundaryVertices(middleRightMesh, true);
     auto rightBoundary = lowerRightBoundary;
     rightBoundary.insert(rightBoundary.end(), middleRightBoundary.begin(), middleRightBoundary.end());
-    const auto upperRightBoundary = collectBrickOpenBoundaryVertices(upperRightMesh);
+    const auto upperRightBoundary = collectBrickOpenBoundaryVertices(upperRightMesh, true);
 
     const double seamLowerY = static_cast<double>(lowerElevationOrigin);
     const double seamMiddleY = static_cast<double>(middleElevationOrigin);

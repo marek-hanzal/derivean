@@ -19,7 +19,7 @@ inline constexpr device::ShaderLoadSpecification volumetricTerrainVertexSpecific
 inline constexpr device::ShaderLoadSpecification volumetricTerrainFragmentSpecification{
     .resourcePath = "shader/planet-surface/VolumetricTerrain.frag",
     .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-    .samplerCount = 12U,
+    .samplerCount = 10U,
     .uniformBufferCount = 4U,
 };
 

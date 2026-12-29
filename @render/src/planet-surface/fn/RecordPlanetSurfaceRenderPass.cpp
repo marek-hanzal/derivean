@@ -17,7 +17,6 @@
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
-#include "surface-detail-textures/service/SurfaceDetailTextures.hpp"
 #include "surface-volumetric-terrain/service/VolumetricTerrainRenderer.hpp"
 #include "three-band-terrain/service/BreaklineMeshletRenderer.hpp"
 #include "three-band-terrain/service/HorizonEnvelopeRenderer.hpp"
@@ -74,7 +73,8 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         inputs.horizonEnvelopeRenderer != nullptr && inputs.horizonEnvelopeRenderer->hasDrawableRing();
     const bool hasOpaqueFluid =
         inputs.tileFluidRenderer != nullptr && inputs.tileFluidRenderer->hasDrawableOpaqueFluidTiles();
-    const bool hasTranslucentFluid = inputs.tileFluidRenderer != nullptr && inputs.atmosphereLookupTextures != nullptr &&
+    const bool hasTranslucentFluid = inputs.tileFluidRenderer != nullptr &&
+                                     inputs.atmosphereLookupTextures != nullptr &&
                                      inputs.tileFluidRenderer->hasDrawableTranslucentFluidTiles();
     const bool hasAnyTerrainGeometry =
         hasVolumetricTerrain || hasBreaklineMeshlets || hasHorizonEnvelope || hasOpaqueFluid || hasTranslucentFluid;
@@ -146,8 +146,8 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         inputs.volumetricTerrainRenderer->drawOpaque(
             renderPass, inputs.commandBuffer, surfaceUniformsWithAmbientMoltenSkin, sharedAtmosphereLookupPointer,
             preparedFrame.magmaCrustUniforms, cascadeShadowUniforms, inputs.surfaceClipmap, inputs.volumetricCloudNoise,
-            inputs.atmosphereLookupTextures, inputs.surfaceDetailTextures, inputs.cascadeShadowRenderer,
-            inputs.screenSpaceOcclusion, useLinearHdrPipeline);
+            inputs.atmosphereLookupTextures, inputs.cascadeShadowRenderer, inputs.screenSpaceOcclusion,
+            useLinearHdrPipeline);
     }
     if (hasBreaklineMeshlets) {
         inputs.breaklineMeshletRenderer->drawOpaque(
@@ -163,11 +163,11 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             inputs.atmosphereLookupTextures, useLinearHdrPipeline);
     }
     if (hasOpaqueFluid) {
-        inputs.tileFluidRenderer->drawOpaque(
-            renderPass, inputs.commandBuffer, surfaceUniformsWithAmbientMoltenSkin, sharedAtmosphereLookupPointer,
-            preparedFrame.magmaCrustUniforms, cascadeShadowUniforms, inputs.surfaceClipmap, inputs.volumetricCloudNoise,
-            inputs.atmosphereLookupTextures, inputs.cascadeShadowRenderer, inputs.screenSpaceOcclusion,
-            useLinearHdrPipeline);
+        inputs.tileFluidRenderer->drawOpaque(renderPass, inputs.commandBuffer, surfaceUniformsWithAmbientMoltenSkin,
+                                             sharedAtmosphereLookupPointer, preparedFrame.magmaCrustUniforms,
+                                             cascadeShadowUniforms, inputs.surfaceClipmap, inputs.volumetricCloudNoise,
+                                             inputs.atmosphereLookupTextures, inputs.cascadeShadowRenderer,
+                                             inputs.screenSpaceOcclusion, useLinearHdrPipeline);
     }
     if (hasDynamicVoxels) {
         inputs.dynamicVoxelRenderer->draw(renderPass, inputs.commandBuffer, surfaceUniforms, cascadeShadowUniforms,

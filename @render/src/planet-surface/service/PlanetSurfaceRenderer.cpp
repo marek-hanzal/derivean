@@ -16,8 +16,7 @@ PlanetSurfaceRenderer::~PlanetSurfaceRenderer() {
     release();
 }
 
-void PlanetSurfaceRenderer::release() noexcept {
-    surfaceDetailTextures_.release();
+void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
     atmosphereLookupTextures_.release();
     skyRenderer_.release();
     oceanWaveFieldTextures_.release();
@@ -30,8 +29,13 @@ void PlanetSurfaceRenderer::release() noexcept {
     volumetricTerrainRenderer_.release();
     screenSpaceOcclusion_.release();
     cascadeShadowRenderer_.release();
-    hdrBloom_.release();
     surfaceClipmap_.release();
+    surfaceResourcesInitialized_ = false;
+}
+
+void PlanetSurfaceRenderer::release() noexcept {
+    releaseSurfaceResources();
+    hdrBloom_.release();
     graphicsDevice_ = nullptr;
     device_ = nullptr;
     cullingCache_ = {};
@@ -52,22 +56,39 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
         graphicsDevice_ = nullptr;
         return SDL_SetError("PlanetSurfaceRenderer requires an initialized graphics device");
     }
+    // Initialize only orbital/shared HDR bloom upfront so clicking Play into orbital globe never stalls on 3D surface
+    // PSO compilation or 3D volumetric cloud noise synthesis; 3D surface sub-renderers initialize lazily on landing.
+    if (!hdrBloom_.initialize(graphicsDevice)) {
+        release();
+        return false;
+    }
+    return true;
+}
+
+bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
+    if (surfaceResourcesInitialized_) {
+        return true;
+    }
+    if (graphicsDevice_ == nullptr || device_ == nullptr) {
+        return SDL_SetError("PlanetSurfaceRenderer surface initialization requires an initialized graphics device");
+    }
     if (!sharedWorkQueue_ && !workQueue_) {
         workQueue_ = createPlanetSurfaceWorkQueue();
     }
     core::WorkQueue* const activeWorkQueue = sharedWorkQueue_ ? sharedWorkQueue_.get() : workQueue_.get();
+    const device::GraphicsDevice& graphicsDevice = *graphicsDevice_;
     if (!skyRenderer_.initialize(graphicsDevice) || !surfaceClipmap_.initialize(graphicsDevice) ||
-        !hdrBloom_.initialize(graphicsDevice) || !cascadeShadowRenderer_.initialize(graphicsDevice) ||
-        !screenSpaceOcclusion_.initialize(graphicsDevice) || !volumetricTerrainRenderer_.initialize(graphicsDevice) ||
+        !cascadeShadowRenderer_.initialize(graphicsDevice) || !screenSpaceOcclusion_.initialize(graphicsDevice) ||
+        !volumetricTerrainRenderer_.initialize(graphicsDevice) ||
         !breaklineMeshletRenderer_.initialize(graphicsDevice) || !horizonEnvelopeRenderer_.initialize(graphicsDevice) ||
         !tileFluidRenderer_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice) ||
         !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
         !volumetricCloudNoise_.initialize(device_, activeWorkQueue) || !oceanWaveFieldTextures_.initialize(device_) ||
-        !atmosphereLookupTextures_.initialize(graphicsDevice) ||
-        !surfaceDetailTextures_.initialize(device_, activeWorkQueue)) {
-        release();
+        !atmosphereLookupTextures_.initialize(graphicsDevice)) {
+        releaseSurfaceResources();
         return false;
     }
+    surfaceResourcesInitialized_ = true;
     return true;
 }
 
@@ -77,6 +98,9 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
                                  float aspectRatio, const SpaceSkyLayout& skyLayout, const SurfaceRelief* relief,
                                  const PlanetSurfaceDrawOptions& options) {
     if (device_ == nullptr || colorTarget == nullptr || depthTarget == nullptr) {
+        return false;
+    }
+    if (!ensureSurfaceResourcesInitialized()) {
         return false;
     }
     core::WorkQueue* const activeWorkQueue = sharedWorkQueue_ ? sharedWorkQueue_.get() : workQueue_.get();
@@ -132,7 +156,6 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .volumetricCloudNoise = &volumetricCloudNoise_,
         .oceanWaveFieldTextures = &oceanWaveFieldTextures_,
         .atmosphereLookupTextures = &atmosphereLookupTextures_,
-        .surfaceDetailTextures = &surfaceDetailTextures_,
         .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
         .volumetricTerrainRenderer = &volumetricTerrainRenderer_,
         .breaklineMeshletRenderer = &breaklineMeshletRenderer_,
@@ -164,6 +187,9 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
         clockAndExposure_.hasCommittedLandingGeneration = true;
     }
     clockAndExposure_.hasPendingLandingGeneration = false;
+    if (!surfaceResourcesInitialized_) {
+        return;
+    }
     volumetricTerrainRenderer_.finishSubmission(wasSubmitted);
     breaklineMeshletRenderer_.finishSubmission(wasSubmitted);
     horizonEnvelopeRenderer_.finishSubmission(wasSubmitted);

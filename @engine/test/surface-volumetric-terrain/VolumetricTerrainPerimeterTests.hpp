@@ -47,10 +47,10 @@ struct PerimeterBedResidualSummary {
         VolumetricTerrainBrickKey maskedKey = baseKey;
         maskedKey.coarseEdgesMask = coarseMask;
         const VolumetricTerrainBrickMesh masked = buildVolumetricTerrainBrickMesh(columnGrid, maskedKey);
-        if (masked.vertices.size() < unmasked.vertices.size()) {
+        if (masked.surfaceVertexCount != unmasked.surfaceVertexCount) {
             return PerimeterBedResidualSummary{};
         }
-        for (std::size_t vertexIndex = 0U; vertexIndex < unmasked.vertices.size(); ++vertexIndex) {
+        for (std::size_t vertexIndex = 0U; vertexIndex < unmasked.surfaceVertexCount; ++vertexIndex) {
             const glm::dvec3 beforePosition(unmasked.vertices[vertexIndex].positionChartMeters);
             const bool onMaskedPerimeter = (maximumEast - beforePosition.x <= 1.05 * spacingMeters) ||
                                            (maximumSouth - beforePosition.z <= 1.05 * spacingMeters);

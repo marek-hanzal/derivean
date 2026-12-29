@@ -2,16 +2,15 @@
 
 #include "cascade-shadows/schema/CascadeShadowShaderUniforms.hpp"
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
+#include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
 #include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
 #include "planet-surface/schema/MagmaCrustShaderUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
+#include "planet-surface/schema/SurfaceChunkBoundsKey.hpp"
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
-#include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
-#include "planet-surface/schema/SurfaceChunkBoundsKey.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
-#include "surface-detail-textures/service/SurfaceDetailTextures.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricBrickFallback.hpp"
 #include "surface-volumetric-terrain/fn/PlanVisibleVolumetricChunks.hpp"
 #include "surface-volumetric-terrain/fn/VolumetricTerrainBrickCulling.hpp"
@@ -58,6 +57,7 @@ inline void collectAtomicCoveredVolumetricBricks(
         bool resident = false;
         std::vector<VolumetricTerrainBrickKey> brickKeys;
     };
+
     std::vector<ResolvedChunkSelection> selections(plannedStaticChunks.size());
     std::unordered_map<SurfaceChunkBoundsKey, std::vector<VolumetricTerrainBrickKey>, SurfaceChunkBoundsKeyHash>
         heldParentFallbacks;
@@ -181,8 +181,7 @@ inline void issueVolumetricTerrainOpaqueDraw(
     const PlanetSurfaceUniforms& surfaceUniforms, const AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
     const MagmaCrustShaderUniforms& magmaCrustUniforms, const CascadeShadowShaderUniforms& cascadeShadowUniforms,
     const SurfaceLightingClipmap* surfaceClipmap, const VolumetricCloudNoiseTextures* volumetricCloudNoise,
-    const AtmosphereLookupTextures* atmosphereLookupTextures, const SurfaceDetailTextures* surfaceDetailTextures,
-    const CascadeShadowRenderer* cascadeShadowRenderer,
+    const AtmosphereLookupTextures* atmosphereLookupTextures, const CascadeShadowRenderer* cascadeShadowRenderer,
     const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion) noexcept {
     if (pipeline == nullptr || drawableBricks.empty()) {
         return;
@@ -197,14 +196,11 @@ inline void issueVolumetricTerrainOpaqueDraw(
     if (atmosphereLookupTextures != nullptr) {
         atmosphereLookupTextures->bind(renderPass, 5U);
     }
-    if (surfaceDetailTextures != nullptr) {
-        surfaceDetailTextures->bind(renderPass, 8U);
-    }
     if (cascadeShadowRenderer != nullptr) {
-        cascadeShadowRenderer->bindShadowMap(renderPass, 10U);
+        cascadeShadowRenderer->bindShadowMap(renderPass, 8U);
     }
     if (screenSpaceOcclusion != nullptr) {
-        screenSpaceOcclusion->bind(renderPass, 11U);
+        screenSpaceOcclusion->bind(renderPass, 9U);
     }
     const AtmosphereLookupSamplingUniforms resolvedLookupUniforms =
         atmosphereLookupUniforms != nullptr ? *atmosphereLookupUniforms : AtmosphereLookupSamplingUniforms{};

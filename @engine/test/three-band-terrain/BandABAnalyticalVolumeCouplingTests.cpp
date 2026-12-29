@@ -85,7 +85,8 @@ bool checkBandABAnalyticalVolumeCoupling() {
     double maximumSmoothHillResidualMeters = 0.0;
     for (const VolumetricTerrainBrickKey& key : planVolumetricTerrainBricksFromColumnGrid(hillGrid)) {
         const VolumetricTerrainBrickMesh mesh = buildVolumetricTerrainBrickMesh(hillGrid, key);
-        for (const VolumetricTerrainVertex& vertex : mesh.vertices) {
+        for (std::size_t vertexIndex = 0U; vertexIndex < mesh.surfaceVertexCount; ++vertexIndex) {
+            const VolumetricTerrainVertex& vertex = mesh.vertices[vertexIndex];
             const VolumetricTerrainColumnContext column =
                 interpolateVolumetricTerrainColumn(hillGrid, {static_cast<double>(vertex.positionChartMeters.x),
                                                               static_cast<double>(vertex.positionChartMeters.z)});

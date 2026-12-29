@@ -2,7 +2,6 @@
 
 #include "dual-contouring/schema/HermiteSampledGrid.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricBoundaryTargets.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickMesh.hpp"
@@ -11,203 +10,209 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <limits>
-#include <map>
-#include <utility>
 #include <vector>
 
 namespace derivean::engine::surfaceVolumetricTerrain::detail {
 
-struct QuantizedWeldedPositionKey {
-    std::int64_t quantizedEast = 0;
-    std::int64_t quantizedElevation = 0;
-    std::int64_t quantizedSouth = 0;
-
-    [[nodiscard]] friend bool operator==(const QuantizedWeldedPositionKey&,
-                                         const QuantizedWeldedPositionKey&) noexcept = default;
-    [[nodiscard]] friend auto operator<=>(const QuantizedWeldedPositionKey&,
-                                          const QuantizedWeldedPositionKey&) noexcept = default;
-};
-
-struct WeldedDirectedEdgeRecord {
-    std::uint32_t count = 0U;
-    std::uint32_t firstSourceVertexIndex = 0U;
-    std::uint32_t secondSourceVertexIndex = 0U;
-};
-
-// Welds crease-split vertices by canonical 1e-4 m quantization, projects all copies of each boundary vertex by one
-// shared averaged normal displacement so >= 48-degree creases never tear open, extrudes skirts strictly along true
-// topological open boundary edges (never interior crease edges), and refreshes post-skirt vertical elevation bounds.
+// Welds crease-split perimeter vertices by canonical 1e-4 m quantization, projects coarse-neighbor boundary vertices
+// (strictly on key.coarseEdgesMask faces) by one shared averaged normal displacement so >= 48-degree creases never
+// tear open, extrudes vertical downward skirts along all open horizontal perimeter edges of every Band A brick so
+// stepped magma slabs and steep 3D cliffs never open 1px black slits, and refreshes post-skirt vertical bounds.
 inline void projectAndSealCoarseNeighborBoundaries(const VolumetricTerrainBrickKey& key,
                                                    const dualContouring::HermiteSampledGrid& sampledGrid,
                                                    const VolumetricTerrainColumnGrid& columnGrid,
                                                    VolumetricTerrainBrickMesh& brickMesh) {
-    if (key.coarseEdgesMask == 0U || brickMesh.vertices.empty() || brickMesh.triangleIndices.size() < 3U) {
+    if (brickMesh.vertices.empty() || brickMesh.triangleIndices.size() < 3U) {
         return;
     }
     const double spacingMeters = sampledGrid.specification.cellSpacingMeters;
-    const double minimumEast = static_cast<double>(key.originEastMeters);
-    const double maximumEast = minimumEast + static_cast<double>(key.brickEdgeMeters);
-    const double minimumSouth = static_cast<double>(key.originSouthMeters);
-    const double maximumSouth = minimumSouth + static_cast<double>(key.brickEdgeMeters);
-    const auto computeOutwardBoundaryDirection = [&](const glm::dvec3& positionChart) noexcept -> glm::vec2 {
-        const auto edgeFlag = [&](std::uint8_t bit, bool matched) noexcept {
-            return ((key.coarseEdgesMask & bit) != 0U && matched) ? 1.0f : 0.0f;
-        };
-        return {edgeFlag(surfaceExplorer::eastCoarseEdge, maximumEast - positionChart.x <= 1.05 * spacingMeters) -
-                    edgeFlag(surfaceExplorer::westCoarseEdge, positionChart.x - minimumEast <= 0.05 * spacingMeters),
-                edgeFlag(surfaceExplorer::southCoarseEdge, maximumSouth - positionChart.z <= 1.05 * spacingMeters) -
-                    edgeFlag(surfaceExplorer::northCoarseEdge, positionChart.z - minimumSouth <= 0.05 * spacingMeters)};
+    const double minimumEastMeters = static_cast<double>(key.originEastMeters);
+    const double maximumEastMeters = minimumEastMeters + static_cast<double>(key.brickEdgeMeters);
+    const double minimumSouthMeters = static_cast<double>(key.originSouthMeters);
+    const double maximumSouthMeters = minimumSouthMeters + static_cast<double>(key.brickEdgeMeters);
+    const auto computePerimeterFaceMask = [&](const glm::dvec3& positionChart) noexcept -> std::uint8_t {
+        std::uint8_t faceMask = 0U;
+        if (positionChart.x - minimumEastMeters <= 0.05 * spacingMeters) {
+            faceMask |= surfaceExplorer::westCoarseEdge;
+        }
+        if (maximumEastMeters - positionChart.x <= 1.05 * spacingMeters) {
+            faceMask |= surfaceExplorer::eastCoarseEdge;
+        }
+        if (positionChart.z - minimumSouthMeters <= 0.05 * spacingMeters) {
+            faceMask |= surfaceExplorer::northCoarseEdge;
+        }
+        if (maximumSouthMeters - positionChart.z <= 1.05 * spacingMeters) {
+            faceMask |= surfaceExplorer::southCoarseEdge;
+        }
+        return faceMask;
     };
 
+    constexpr std::uint32_t invalidVertexIndex = std::numeric_limits<std::uint32_t>::max();
     constexpr double quantizationScalePerMeter = 10'000.0;
     const auto quantizeCoordinate = [](float value) noexcept -> std::int64_t {
         return static_cast<std::int64_t>(std::llround(static_cast<double>(value) * quantizationScalePerMeter));
     };
+
     const std::size_t originalVertexCount = brickMesh.vertices.size();
-    std::map<QuantizedWeldedPositionKey, std::uint32_t> positionToWeldedIdentifier;
-    std::vector<std::uint32_t> weldedVertexIdentifiers(originalVertexCount, 0U);
-    std::vector<glm::dvec3> weldedPositions, weldedNormalSums;
-    std::vector<std::uint32_t> weldedRepresentativeSourceIndices;
-    weldedPositions.reserve(originalVertexCount);
-    weldedNormalSums.reserve(originalVertexCount);
-    weldedRepresentativeSourceIndices.reserve(originalVertexCount);
+    thread_local std::vector<std::uint8_t> sourcePerimeterMasks;
+    thread_local std::vector<std::uint32_t> sourceToWeldedIdentifier;
+    thread_local std::vector<PerimeterVertexSortEntry> perimeterSortEntries;
+    sourcePerimeterMasks.assign(originalVertexCount, 0U);
+    sourceToWeldedIdentifier.assign(originalVertexCount, invalidVertexIndex);
+    perimeterSortEntries.clear();
 
     for (std::size_t vertexIndex = 0U; vertexIndex < originalVertexCount; ++vertexIndex) {
-        const VolumetricTerrainVertex& vertex = brickMesh.vertices[vertexIndex];
-        const QuantizedWeldedPositionKey quantizedKey{quantizeCoordinate(vertex.positionChartMeters.x),
-                                                      quantizeCoordinate(vertex.positionChartMeters.y),
-                                                      quantizeCoordinate(vertex.positionChartMeters.z)};
-        const auto [iterator, inserted] =
-            positionToWeldedIdentifier.emplace(quantizedKey, static_cast<std::uint32_t>(weldedPositions.size()));
-        if (inserted) {
-            weldedPositions.emplace_back(vertex.positionChartMeters);
-            weldedNormalSums.emplace_back(vertex.unitNormal);
-            weldedRepresentativeSourceIndices.push_back(static_cast<std::uint32_t>(vertexIndex));
-        } else {
-            weldedNormalSums[iterator->second] += glm::dvec3(vertex.unitNormal);
-        }
-        weldedVertexIdentifiers[vertexIndex] = iterator->second;
-    }
-
-    const std::size_t weldedVertexCount = weldedPositions.size();
-    std::vector<glm::dvec3> weldedUnitNormals(weldedVertexCount, glm::dvec3{0.0, 1.0, 0.0});
-    std::vector<glm::vec2> weldedOutwardDirections(weldedVertexCount, glm::vec2{0.0f, 0.0f});
-    std::vector<glm::vec3> weldedProjectionDisplacements(weldedVertexCount, glm::vec3{0.0f, 0.0f, 0.0f});
-    for (std::size_t weldedIndex = 0U; weldedIndex < weldedVertexCount; ++weldedIndex) {
-        const double normalLength = glm::length(weldedNormalSums[weldedIndex]);
-        weldedUnitNormals[weldedIndex] =
-            normalLength > 1.0e-8
-                ? (weldedNormalSums[weldedIndex] / normalLength)
-                : glm::dvec3(brickMesh.vertices[weldedRepresentativeSourceIndices[weldedIndex]].unitNormal);
-        const glm::vec2 outwardDirection = computeOutwardBoundaryDirection(weldedPositions[weldedIndex]);
-        weldedOutwardDirections[weldedIndex] = outwardDirection;
-        if (glm::dot(outwardDirection, outwardDirection) < 0.25f) {
+        const glm::vec3 position = brickMesh.vertices[vertexIndex].positionChartMeters;
+        const std::uint8_t faceMask = computePerimeterFaceMask(glm::dvec3(position));
+        if (faceMask == 0U) {
             continue;
         }
-        const double outwardStepMeters = 0.02 * spacingMeters;
-        const glm::dvec3 horizontalOutward{static_cast<double>(outwardDirection.x) * outwardStepMeters, 0.0,
-                                           static_cast<double>(outwardDirection.y) * outwardStepMeters};
-        if (key.brickEdgeMeters >= volumetricMaximumBrickEdgeMeters && !columnGrid.cornerColumns.empty()) {
-            const glm::dvec3 shiftedPosition = weldedPositions[weldedIndex] + horizontalOutward;
-            const VolumetricBedPlaneTarget bedTarget =
-                sampleColumnGridBedPlaneDistanceAndNormal(columnGrid, sampledGrid.specification, shiftedPosition);
-            const double boundedOffset =
-                std::clamp(bedTarget.signedDistanceMeters, -0.55 * spacingMeters, 0.55 * spacingMeters);
-            weldedProjectionDisplacements[weldedIndex] =
-                glm::vec3(horizontalOutward - boundedOffset * bedTarget.unitNormal);
-        } else {
-            const double targetDistance =
-                sampleCoarseSubgridSignedDistanceMeters(sampledGrid, weldedPositions[weldedIndex]);
-            const double boundedOffset = std::clamp(targetDistance, -0.55 * spacingMeters, 0.55 * spacingMeters);
-            const glm::dvec3& unitNormal = weldedUnitNormals[weldedIndex];
-            glm::dvec3 displacement = -boundedOffset * unitNormal;
-            if (std::abs(unitNormal.y) > 0.25) {
-                const double tangentElevationStep = std::clamp(
-                    -(unitNormal.x * horizontalOutward.x + unitNormal.z * horizontalOutward.z) / unitNormal.y,
-                    -2.0 * outwardStepMeters, 2.0 * outwardStepMeters);
-                displacement += glm::dvec3{horizontalOutward.x, tangentElevationStep, horizontalOutward.z};
-            } else {
-                displacement += horizontalOutward;
-            }
-            weldedProjectionDisplacements[weldedIndex] = glm::vec3(displacement);
-        }
+        sourcePerimeterMasks[vertexIndex] = faceMask;
+        perimeterSortEntries.push_back(
+            {{quantizeCoordinate(position.x), quantizeCoordinate(position.y), quantizeCoordinate(position.z)},
+             static_cast<std::uint32_t>(vertexIndex)});
     }
-    for (std::size_t vertexIndex = 0U; vertexIndex < originalVertexCount; ++vertexIndex) {
-        brickMesh.vertices[vertexIndex].positionChartMeters +=
-            weldedProjectionDisplacements[weldedVertexIdentifiers[vertexIndex]];
+    if (perimeterSortEntries.empty()) {
+        return;
     }
 
-    std::map<std::pair<std::uint32_t, std::uint32_t>, WeldedDirectedEdgeRecord> directedWeldedEdgeCounts;
-    for (std::size_t offset = 0U; offset + 2U < brickMesh.triangleIndices.size(); offset += 3U) {
+    std::ranges::sort(perimeterSortEntries);
+    thread_local std::vector<glm::dvec3> weldedPositions;
+    thread_local std::vector<glm::dvec3> weldedUnitNormals;
+    thread_local std::vector<std::uint8_t> weldedPerimeterMasks;
+    weldedPositions.clear();
+    weldedUnitNormals.clear();
+    weldedPerimeterMasks.clear();
+
+    for (std::size_t runStart = 0U; runStart < perimeterSortEntries.size();) {
+        std::size_t runEnd = runStart + 1U;
+        while (runEnd < perimeterSortEntries.size() &&
+               perimeterSortEntries[runEnd].quantizedKey == perimeterSortEntries[runStart].quantizedKey) {
+            ++runEnd;
+        }
+        const std::uint32_t representativeSource = perimeterSortEntries[runStart].sourceVertexIndex;
+        const auto weldedIdentifier = static_cast<std::uint32_t>(weldedPositions.size());
+        glm::dvec3 normalSum{0.0, 0.0, 0.0};
+        std::uint8_t combinedMask = 0U;
+        for (std::size_t entryIndex = runStart; entryIndex < runEnd; ++entryIndex) {
+            const std::uint32_t sourceIndex = perimeterSortEntries[entryIndex].sourceVertexIndex;
+            sourceToWeldedIdentifier[sourceIndex] = weldedIdentifier;
+            normalSum += glm::dvec3(brickMesh.vertices[sourceIndex].unitNormal);
+            combinedMask |= sourcePerimeterMasks[sourceIndex];
+        }
+        const double normalLength = glm::length(normalSum);
+        weldedPositions.emplace_back(brickMesh.vertices[representativeSource].positionChartMeters);
+        weldedUnitNormals.push_back(normalLength > 1.0e-8
+                                        ? (normalSum / normalLength)
+                                        : glm::dvec3(brickMesh.vertices[representativeSource].unitNormal));
+        weldedPerimeterMasks.push_back(combinedMask);
+        runStart = runEnd;
+    }
+
+    if (key.coarseEdgesMask != 0U) {
+        thread_local std::vector<glm::vec3> weldedProjectionDisplacements;
+        weldedProjectionDisplacements.assign(weldedPositions.size(), glm::vec3{0.0f, 0.0f, 0.0f});
+        for (std::size_t weldedIndex = 0U; weldedIndex < weldedPositions.size(); ++weldedIndex) {
+            const auto coarseMask = static_cast<std::uint8_t>(weldedPerimeterMasks[weldedIndex] & key.coarseEdgesMask);
+            const glm::vec2 outwardDirection = computeOutwardDirectionFromPerimeterMask(coarseMask);
+            if (glm::dot(outwardDirection, outwardDirection) >= 0.25f) {
+                weldedProjectionDisplacements[weldedIndex] = computeCoarseBoundaryProjectionDisplacement(
+                    key.brickEdgeMeters, sampledGrid, columnGrid, weldedPositions[weldedIndex],
+                    weldedUnitNormals[weldedIndex], outwardDirection);
+            }
+        }
+        for (const PerimeterVertexSortEntry& entry : perimeterSortEntries) {
+            brickMesh.vertices[entry.sourceVertexIndex].positionChartMeters +=
+                weldedProjectionDisplacements[sourceToWeldedIdentifier[entry.sourceVertexIndex]];
+        }
+    }
+
+    thread_local std::vector<PerimeterDirectedEdgeEntry> perimeterDirectedEdges;
+    perimeterDirectedEdges.clear();
+    const std::size_t surfaceIndexCount = brickMesh.triangleIndices.size();
+    for (std::size_t offset = 0U; offset + 2U < surfaceIndexCount; offset += 3U) {
         const std::array<std::uint32_t, 3U> sourceCorners{brickMesh.triangleIndices[offset],
                                                           brickMesh.triangleIndices[offset + 1U],
                                                           brickMesh.triangleIndices[offset + 2U]};
         for (std::size_t slot = 0U; slot < 3U; ++slot) {
             const std::uint32_t firstSource = sourceCorners[slot];
             const std::uint32_t secondSource = sourceCorners[(slot + 1U) % 3U];
-            const std::uint32_t firstWelded = weldedVertexIdentifiers[firstSource];
-            const std::uint32_t secondWelded = weldedVertexIdentifiers[secondSource];
-            if (firstWelded != secondWelded) {
-                WeldedDirectedEdgeRecord& record = directedWeldedEdgeCounts[{firstWelded, secondWelded}];
-                ++record.count;
-                record.firstSourceVertexIndex = firstSource;
-                record.secondSourceVertexIndex = secondSource;
+            const std::uint32_t firstWelded = sourceToWeldedIdentifier[firstSource];
+            const std::uint32_t secondWelded = sourceToWeldedIdentifier[secondSource];
+            if (firstWelded != invalidVertexIndex && secondWelded != invalidVertexIndex &&
+                firstWelded != secondWelded) {
+                perimeterDirectedEdges.push_back({std::min(firstWelded, secondWelded),
+                                                  std::max(firstWelded, secondWelded), firstWelded, secondWelded,
+                                                  firstSource, secondSource});
             }
         }
     }
+    std::ranges::sort(perimeterDirectedEdges);
 
-    // Extrude a strictly vertical downward drop skirt along open coarse-neighbor boundary edges after the subtle
-    // tangent-aligned outward overlap above so reversed-Z rasterization never opens 1px black slits on 2:1 seams.
-    const float skirtDropMeters = static_cast<float>(std::clamp(0.55 * spacingMeters, 0.15, 6.0));
-    std::map<std::uint32_t, std::uint32_t> sourceToSkirtBottomIndex;
+    // Extrude vertical downward skirts along all open horizontal perimeter edges so stepped magma slabs (1.7 m) and
+    // steep 3D cliffs never open 1px black slits across same-size or 2:1 Band A brick boundaries.
+    const float skirtDropMeters = static_cast<float>(std::clamp(std::max(0.85 * spacingMeters, 2.4), 0.35, 8.0));
+    thread_local std::vector<std::uint32_t> sourceToSkirtBottomIndex;
+    sourceToSkirtBottomIndex.assign(originalVertexCount, invalidVertexIndex);
     const auto acquireVerticalSkirtBottomVertex = [&](std::uint32_t sourceVertexIndex) -> std::uint32_t {
-        if (const auto iterator = sourceToSkirtBottomIndex.find(sourceVertexIndex);
-            iterator != sourceToSkirtBottomIndex.end()) {
-            return iterator->second;
+        if (sourceToSkirtBottomIndex[sourceVertexIndex] != invalidVertexIndex) {
+            return sourceToSkirtBottomIndex[sourceVertexIndex];
         }
         VolumetricTerrainVertex dropVertex = brickMesh.vertices[sourceVertexIndex];
         dropVertex.positionChartMeters.y -= skirtDropMeters;
         const auto bottomIndex = static_cast<std::uint32_t>(brickMesh.vertices.size());
         brickMesh.vertices.push_back(dropVertex);
-        sourceToSkirtBottomIndex.emplace(sourceVertexIndex, bottomIndex);
+        sourceToSkirtBottomIndex[sourceVertexIndex] = bottomIndex;
         return bottomIndex;
     };
 
-    for (const auto& [weldedEdge, record] : directedWeldedEdgeCounts) {
-        if (record.count != 1U || directedWeldedEdgeCounts.contains({weldedEdge.second, weldedEdge.first})) {
+    for (std::size_t runStart = 0U; runStart < perimeterDirectedEdges.size();) {
+        std::size_t runEnd = runStart + 1U;
+        while (runEnd < perimeterDirectedEdges.size() &&
+               perimeterDirectedEdges[runEnd].minimumWeldedIdentifier ==
+                   perimeterDirectedEdges[runStart].minimumWeldedIdentifier &&
+               perimeterDirectedEdges[runEnd].maximumWeldedIdentifier ==
+                   perimeterDirectedEdges[runStart].maximumWeldedIdentifier) {
+            ++runEnd;
+        }
+        const PerimeterDirectedEdgeEntry& edge = perimeterDirectedEdges[runStart];
+        const bool isTrueOpenBoundary = (runEnd - runStart) == 1U;
+        runStart = runEnd;
+        if (!isTrueOpenBoundary || (weldedUnitNormals[edge.firstWeldedIdentifier].y < -0.35 &&
+                                    weldedUnitNormals[edge.secondWeldedIdentifier].y < -0.35)) {
             continue;
         }
-        const glm::vec2 firstOutward = weldedOutwardDirections[weldedEdge.first];
-        const glm::vec2 secondOutward = weldedOutwardDirections[weldedEdge.second];
-        if (glm::dot(firstOutward, firstOutward) < 0.25f || glm::dot(secondOutward, secondOutward) < 0.25f) {
+        const glm::vec2 averageOutward =
+            computeOutwardDirectionFromPerimeterMask(weldedPerimeterMasks[edge.firstWeldedIdentifier]) +
+            computeOutwardDirectionFromPerimeterMask(weldedPerimeterMasks[edge.secondWeldedIdentifier]);
+        const glm::dvec3 positionFirst(brickMesh.vertices[edge.firstSourceVertexIndex].positionChartMeters);
+        const glm::dvec3 positionSecond(brickMesh.vertices[edge.secondSourceVertexIndex].positionChartMeters);
+        const double deltaEast = positionSecond.x - positionFirst.x;
+        const double deltaSouth = positionSecond.z - positionFirst.z;
+        if (glm::dot(averageOutward, averageOutward) < 0.25f ||
+            deltaEast * deltaEast + deltaSouth * deltaSouth < 1.0e-8) {
             continue;
         }
-        const std::uint32_t firstTop = record.firstSourceVertexIndex;
-        const std::uint32_t secondTop = record.secondSourceVertexIndex;
-        const std::uint32_t firstBottom = acquireVerticalSkirtBottomVertex(firstTop);
-        const std::uint32_t secondBottom = acquireVerticalSkirtBottomVertex(secondTop);
-
-        const glm::dvec3 positionFirst(brickMesh.vertices[firstTop].positionChartMeters);
-        const glm::dvec3 positionSecond(brickMesh.vertices[secondTop].positionChartMeters);
-        const glm::dvec3 positionFirstDrop{positionFirst.x, positionFirst.y - static_cast<double>(skirtDropMeters),
-                                           positionFirst.z};
-        const glm::dvec3 candidateNormal = glm::cross(positionFirstDrop - positionFirst, positionSecond - positionFirst);
-        const glm::vec2 averageOutward = firstOutward + secondOutward;
+        const std::uint32_t firstBottom = acquireVerticalSkirtBottomVertex(edge.firstSourceVertexIndex);
+        const std::uint32_t secondBottom = acquireVerticalSkirtBottomVertex(edge.secondSourceVertexIndex);
+        const glm::dvec3 candidateNormal =
+            glm::cross(glm::dvec3{0.0, -static_cast<double>(skirtDropMeters), 0.0}, positionSecond - positionFirst);
         const glm::dvec3 desiredOutward{static_cast<double>(averageOutward.x), 0.0,
                                         static_cast<double>(averageOutward.y)};
         if (glm::dot(candidateNormal, desiredOutward) >= 0.0) {
             brickMesh.triangleIndices.insert(brickMesh.triangleIndices.end(),
-                                             {firstTop, firstBottom, secondTop, secondTop, firstBottom, secondBottom});
+                                             {edge.firstSourceVertexIndex, firstBottom, edge.secondSourceVertexIndex,
+                                              edge.secondSourceVertexIndex, firstBottom, secondBottom});
         } else {
             brickMesh.triangleIndices.insert(brickMesh.triangleIndices.end(),
-                                             {firstTop, secondTop, firstBottom, secondTop, secondBottom, firstBottom});
+                                             {edge.firstSourceVertexIndex, edge.secondSourceVertexIndex, firstBottom,
+                                              edge.secondSourceVertexIndex, secondBottom, firstBottom});
         }
     }
 

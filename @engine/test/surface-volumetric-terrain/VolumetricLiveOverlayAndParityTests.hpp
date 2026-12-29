@@ -621,10 +621,15 @@ namespace derivean::engine::test::volumetricParity {
     const auto appendBrickMesh = [](VolumetricTerrainBrickMesh& combinedInOut,
                                     const VolumetricTerrainBrickMesh& brickMesh) {
         const auto baseVertexIndex = static_cast<std::uint32_t>(combinedInOut.vertices.size());
+        const std::size_t surfaceVertices =
+            brickMesh.surfaceVertexCount > 0U ? brickMesh.surfaceVertexCount : brickMesh.vertices.size();
+        const std::size_t surfaceIndices = brickMesh.surfaceTriangleIndexCount > 0U
+                                               ? brickMesh.surfaceTriangleIndexCount
+                                               : brickMesh.triangleIndices.size();
         combinedInOut.vertices.insert(combinedInOut.vertices.end(), brickMesh.vertices.begin(),
-                                      brickMesh.vertices.end());
-        for (const std::uint32_t index : brickMesh.triangleIndices) {
-            combinedInOut.triangleIndices.push_back(baseVertexIndex + index);
+                                      brickMesh.vertices.begin() + static_cast<std::ptrdiff_t>(surfaceVertices));
+        for (std::size_t indexOffset = 0U; indexOffset < surfaceIndices; ++indexOffset) {
+            combinedInOut.triangleIndices.push_back(baseVertexIndex + brickMesh.triangleIndices[indexOffset]);
         }
     };
 

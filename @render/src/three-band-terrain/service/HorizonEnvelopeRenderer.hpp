@@ -75,8 +75,7 @@ class HorizonEnvelopeRenderer {
     }
 
     [[nodiscard]] bool hasPendingBuild() const noexcept {
-        return deferredGpuUploadPending_ ||
-               (pendingAsyncBuild_ != nullptr && !pendingAsyncBuild_->completed.load(std::memory_order_acquire));
+        return deferredGpuUploadPending_ || pendingAsyncBuild_ != nullptr;
     }
 
     [[nodiscard]] glm::dvec2 activeRingCenterMeters() const noexcept {

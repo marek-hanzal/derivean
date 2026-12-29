@@ -149,17 +149,25 @@ struct SyntheticVolumetricPlanetConfiguration {
 }
 
 [[nodiscard]] inline std::vector<glm::dvec3> collectBrickOpenBoundaryVertices(
-    const surfaceVolumetricTerrain::VolumetricTerrainBrickMesh& brickMesh) {
+    const surfaceVolumetricTerrain::VolumetricTerrainBrickMesh& brickMesh, bool surfaceOnly = false) {
     const auto encodePosition = [](glm::vec3 point) noexcept {
         const auto bits = [](float value) noexcept {
             return value == 0.0f ? 0U : std::bit_cast<std::uint32_t>(value);
         };
         return std::tuple{bits(point.x), bits(point.y), bits(point.z)};
     };
+    const std::size_t activeVertexCount =
+        surfaceOnly && brickMesh.surfaceVertexCount > 0U
+            ? std::min<std::size_t>(brickMesh.surfaceVertexCount, brickMesh.vertices.size())
+            : brickMesh.vertices.size();
+    const std::size_t activeIndexCount =
+        surfaceOnly && brickMesh.surfaceTriangleIndexCount > 0U
+            ? std::min<std::size_t>(brickMesh.surfaceTriangleIndexCount, brickMesh.triangleIndices.size())
+            : brickMesh.triangleIndices.size();
     std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, std::uint32_t> positionToUnique;
     std::vector<glm::dvec3> uniquePositions;
-    std::vector<std::uint32_t> vertexToUnique(brickMesh.vertices.size(), 0U);
-    for (std::size_t index = 0U; index < brickMesh.vertices.size(); ++index) {
+    std::vector<std::uint32_t> vertexToUnique(activeVertexCount, 0U);
+    for (std::size_t index = 0U; index < activeVertexCount; ++index) {
         const auto [iterator, inserted] =
             positionToUnique.emplace(encodePosition(brickMesh.vertices[index].positionChartMeters),
                                      static_cast<std::uint32_t>(uniquePositions.size()));
@@ -169,7 +177,7 @@ struct SyntheticVolumetricPlanetConfiguration {
         vertexToUnique[index] = iterator->second;
     }
     std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> directedEdges;
-    for (std::size_t offset = 0U; offset + 2U < brickMesh.triangleIndices.size(); offset += 3U) {
+    for (std::size_t offset = 0U; offset + 2U < activeIndexCount; offset += 3U) {
         const std::array<std::uint32_t, 3U> corners{
             vertexToUnique[brickMesh.triangleIndices[offset]],
             vertexToUnique[brickMesh.triangleIndices[offset + 1U]],

@@ -2,10 +2,10 @@
 
 #include "cascade-shadows/schema/CascadeShadowShaderUniforms.hpp"
 #include "cascade-shadows/schema/SurfaceDepthPassMode.hpp"
+#include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
 #include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
 #include "planet-surface/schema/MagmaCrustShaderUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
-#include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
 #include "planet-surface/schema/SurfaceChunkBoundsKey.hpp"
 #include "planet-surface/schema/SurfaceChunkCacheKey.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
@@ -36,7 +36,6 @@ namespace world {
 class AtmosphereLookupTextures;
 class CascadeShadowRenderer;
 class ScreenSpaceAmbientOcclusion;
-class SurfaceDetailTextures;
 class SurfaceLightingClipmap;
 class VolumetricCloudNoiseTextures;
 
@@ -61,8 +60,7 @@ class VolumetricTerrainRenderer {
                                              const engine::surfaceExplorer::SurfaceRelief* relief,
                                              double planetRadiusMeters, const PlanetSurfaceUniforms& surfaceUniforms,
                                              core::WorkQueue* workQueue, bool allowProgressiveStreaming,
-                                             std::uint64_t landingGeneration,
-                                             double gpuUploadBudgetMilliseconds = -1.0,
+                                             std::uint64_t landingGeneration, double gpuUploadBudgetMilliseconds = -1.0,
                                              double* recordedUploadMillisecondsOut = nullptr,
                                              const CoveredVolumetricStaticChunkSet* cameraOwnedKeys = nullptr,
                                              const CoveredVolumetricStaticChunkSet* nonCameraBandOwnedKeys = nullptr);
@@ -75,9 +73,8 @@ class VolumetricTerrainRenderer {
         const PlanetSurfaceUniforms& surfaceUniforms, const AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
         const MagmaCrustShaderUniforms& magmaCrustUniforms, const CascadeShadowShaderUniforms& cascadeShadowUniforms,
         const SurfaceLightingClipmap* surfaceClipmap, const VolumetricCloudNoiseTextures* volumetricCloudNoise,
-        const AtmosphereLookupTextures* atmosphereLookupTextures, const SurfaceDetailTextures* surfaceDetailTextures,
-        const CascadeShadowRenderer* cascadeShadowRenderer, const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
-        bool useLinearHdrPipeline) const noexcept;
+        const AtmosphereLookupTextures* atmosphereLookupTextures, const CascadeShadowRenderer* cascadeShadowRenderer,
+        const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion, bool useLinearHdrPipeline) const noexcept;
 
     void finishSubmission(bool wasSubmitted) noexcept;
 

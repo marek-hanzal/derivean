@@ -2,14 +2,17 @@
 
 #include "dual-contouring/schema/DualContouringGridSpecification.hpp"
 #include "dual-contouring/schema/HermiteSampledGrid.hpp"
+#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnGrid.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <glm/common.hpp>
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
 namespace derivean::engine::surfaceVolumetricTerrain::detail {
@@ -98,6 +101,75 @@ struct VolumetricBedPlaneTarget {
         .signedDistanceMeters = signedBedDistanceMeters,
         .unitNormal = bedNormal,
     };
+}
+
+// Evaluates the bounded coarse-neighbor boundary projection displacement (plus subtle outward tangent overlap) for one
+// welded boundary vertex on a coarse-neighbor brick face.
+[[nodiscard]] inline glm::vec3 computeCoarseBoundaryProjectionDisplacement(
+    std::uint32_t brickEdgeMeters, const dualContouring::HermiteSampledGrid& sampledGrid,
+    const VolumetricTerrainColumnGrid& columnGrid, const glm::dvec3& weldedPosition, const glm::dvec3& weldedUnitNormal,
+    glm::vec2 outwardDirection) noexcept {
+    const double spacingMeters = sampledGrid.specification.cellSpacingMeters;
+    const double outwardStepMeters = 0.02 * spacingMeters;
+    const glm::dvec3 horizontalOutward{static_cast<double>(outwardDirection.x) * outwardStepMeters, 0.0,
+                                       static_cast<double>(outwardDirection.y) * outwardStepMeters};
+    if (brickEdgeMeters >= volumetricMaximumBrickEdgeMeters && !columnGrid.cornerColumns.empty()) {
+        const VolumetricBedPlaneTarget bedTarget = sampleColumnGridBedPlaneDistanceAndNormal(
+            columnGrid, sampledGrid.specification, weldedPosition + horizontalOutward);
+        const double boundedOffset =
+            std::clamp(bedTarget.signedDistanceMeters, -0.55 * spacingMeters, 0.55 * spacingMeters);
+        return glm::vec3(horizontalOutward - boundedOffset * bedTarget.unitNormal);
+    }
+    const double targetDistance = sampleCoarseSubgridSignedDistanceMeters(sampledGrid, weldedPosition);
+    const double boundedOffset = std::clamp(targetDistance, -0.55 * spacingMeters, 0.55 * spacingMeters);
+    glm::dvec3 displacement = -boundedOffset * weldedUnitNormal;
+    if (std::abs(weldedUnitNormal.y) > 0.25) {
+        const double tangentElevationStep = std::clamp(
+            -(weldedUnitNormal.x * horizontalOutward.x + weldedUnitNormal.z * horizontalOutward.z) / weldedUnitNormal.y,
+            -2.0 * outwardStepMeters, 2.0 * outwardStepMeters);
+        displacement += glm::dvec3{horizontalOutward.x, tangentElevationStep, horizontalOutward.z};
+    } else {
+        displacement += horizontalOutward;
+    }
+    return glm::vec3(displacement);
+}
+
+struct QuantizedWeldedPositionKey {
+    std::int64_t quantizedEast = 0;
+    std::int64_t quantizedElevation = 0;
+    std::int64_t quantizedSouth = 0;
+
+    [[nodiscard]] friend bool operator==(const QuantizedWeldedPositionKey&,
+                                         const QuantizedWeldedPositionKey&) noexcept = default;
+    [[nodiscard]] friend auto operator<=>(const QuantizedWeldedPositionKey&,
+                                          const QuantizedWeldedPositionKey&) noexcept = default;
+};
+
+struct PerimeterVertexSortEntry {
+    QuantizedWeldedPositionKey quantizedKey{};
+    std::uint32_t sourceVertexIndex = 0U;
+
+    [[nodiscard]] friend auto operator<=>(const PerimeterVertexSortEntry&,
+                                          const PerimeterVertexSortEntry&) noexcept = default;
+};
+
+struct PerimeterDirectedEdgeEntry {
+    std::uint32_t minimumWeldedIdentifier = 0U;
+    std::uint32_t maximumWeldedIdentifier = 0U;
+    std::uint32_t firstWeldedIdentifier = 0U;
+    std::uint32_t secondWeldedIdentifier = 0U;
+    std::uint32_t firstSourceVertexIndex = 0U;
+    std::uint32_t secondSourceVertexIndex = 0U;
+
+    [[nodiscard]] friend auto operator<=>(const PerimeterDirectedEdgeEntry&,
+                                          const PerimeterDirectedEdgeEntry&) noexcept = default;
+};
+
+[[nodiscard]] inline glm::vec2 computeOutwardDirectionFromPerimeterMask(std::uint8_t faceMask) noexcept {
+    return {((faceMask & surfaceExplorer::eastCoarseEdge) != 0U ? 1.0f : 0.0f) -
+                ((faceMask & surfaceExplorer::westCoarseEdge) != 0U ? 1.0f : 0.0f),
+            ((faceMask & surfaceExplorer::southCoarseEdge) != 0U ? 1.0f : 0.0f) -
+                ((faceMask & surfaceExplorer::northCoarseEdge) != 0U ? 1.0f : 0.0f)};
 }
 
 } // namespace derivean::engine::surfaceVolumetricTerrain::detail

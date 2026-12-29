@@ -160,9 +160,11 @@ VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const VolumetricTerra
         maximumElevation = std::max(maximumElevation, rawVertex.positionMeters.y);
     }
 
+    brickMesh.surfaceVertexCount = static_cast<std::uint32_t>(brickMesh.vertices.size());
+    brickMesh.surfaceTriangleIndexCount = static_cast<std::uint32_t>(brickMesh.triangleIndices.size());
     brickMesh.minimumElevationMeters = std::isfinite(minimumElevation) ? minimumElevation : 0.0f;
     brickMesh.maximumElevationMeters = std::isfinite(maximumElevation) ? maximumElevation : 0.0f;
-    if (key.coarseEdgesMask != 0U) {
+    if (!geometryOnlyForCollision) {
         detail::projectAndSealCoarseNeighborBoundaries(key, scratchHermiteGrid, columnGrid, brickMesh);
     }
     brickMesh.empty = brickMesh.triangleIndices.empty();

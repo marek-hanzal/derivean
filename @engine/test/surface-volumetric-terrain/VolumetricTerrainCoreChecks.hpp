@@ -97,7 +97,8 @@ using namespace derivean::engine::test::volumetricFixtures;
                 explorer, *clayPlanet, testEarthRadiusMeters, originEast, originSouth, 4U);
             for (const VolumetricTerrainBrickKey& key : planVolumetricTerrainBricksFromColumnGrid(grid)) {
                 const VolumetricTerrainBrickMesh mesh = buildVolumetricTerrainBrickMesh(grid, key);
-                for (const VolumetricTerrainVertex& vertex : mesh.vertices) {
+                for (std::size_t vertexIndex = 0U; vertexIndex < mesh.surfaceVertexCount; ++vertexIndex) {
+                    const VolumetricTerrainVertex& vertex = mesh.vertices[vertexIndex];
                     ++totalVertices;
                     const VolumetricTerrainColumnContext column = interpolateVolumetricTerrainColumn(
                         grid, {vertex.positionChartMeters.x, vertex.positionChartMeters.z});
@@ -126,8 +127,8 @@ using namespace derivean::engine::test::volumetricFixtures;
     const float averageSmoothLuminance = smoothClayCount > 0U ? smoothClayLuminanceSum / smoothClayCount : 0.0f;
     static_cast<void>(minimumCrackOcclusion);
     static_cast<void>(crackWallLuminanceSum);
-    const bool passed =
-        smoothClayShare > 0.90f && averageSmoothOcclusion > 0.90f && deepCrackCount == 0U && averageSmoothLuminance > 0.0f;
+    const bool passed = smoothClayShare > 0.90f && averageSmoothOcclusion > 0.90f && deepCrackCount == 0U &&
+                        averageSmoothLuminance > 0.0f;
     std::printf("[volumetric-terrain] clay-hill-smooth smoothShare=%.2f smoothAO=%.3f spuriousCrackVerts=%u "
                 "smoothLuma=%.3f\n",
                 smoothClayShare, averageSmoothOcclusion, deepCrackCount, averageSmoothLuminance);
@@ -159,9 +160,11 @@ using namespace derivean::engine::test::volumetricFixtures;
     const VolumetricTerrainColumnGrid flatGrid =
         sampleVolumetricTerrainColumnGrid(explorer, *flatSnowPlanet, testEarthRadiusMeters, 0, 0, 4U);
     for (const VolumetricTerrainBrickKey& key : planVolumetricTerrainBricksFromColumnGrid(flatGrid)) {
-        for (const VolumetricTerrainVertex& vertex : buildVolumetricTerrainBrickMesh(flatGrid, key).vertices) {
-            const VolumetricTerrainColumnContext column =
-                interpolateVolumetricTerrainColumn(flatGrid, {vertex.positionChartMeters.x, vertex.positionChartMeters.z});
+        const VolumetricTerrainBrickMesh mesh = buildVolumetricTerrainBrickMesh(flatGrid, key);
+        for (std::size_t vertexIndex = 0U; vertexIndex < mesh.surfaceVertexCount; ++vertexIndex) {
+            const VolumetricTerrainVertex& vertex = mesh.vertices[vertexIndex];
+            const VolumetricTerrainColumnContext column = interpolateVolumetricTerrainColumn(
+                flatGrid, {vertex.positionChartMeters.x, vertex.positionChartMeters.z});
             maximumFlatBedResidualMeters = std::max(
                 maximumFlatBedResidualMeters, std::abs(column.solidBedElevationMeters - vertex.positionChartMeters.y));
             if (glm::length(vertex.linearAlbedoRgb - terrainArchetypes::fallbackLinearAlbedoRgb) < 1.0e-3f) {

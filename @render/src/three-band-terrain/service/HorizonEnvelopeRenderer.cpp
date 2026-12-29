@@ -179,7 +179,7 @@ bool HorizonEnvelopeRenderer::prepareAndUploadFrame(
     if (centerDriftExceeded) {
         const auto incandescentFlags = detail::detectBandCAnnulusIncandescentLiveOverlays(
             explorer, *relief, planetRadiusMeters, targetCenterMeters);
-        const bool needsImmediateColdBuild = !allowProgressiveStreaming || activeState_.indexCount < 3U;
+        const bool needsImmediateColdBuild = !allowProgressiveStreaming;
         if (needsImmediateColdBuild) {
             cancelPendingAsyncBuild();
             residentPayload_ = buildBandCHorizonRingGeometry(

@@ -9,7 +9,6 @@
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
 #include "stratified-continuum/fn/EnsureNearFieldStratifiedTiles.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
-#include "surface-detail-textures/service/SurfaceDetailTextures.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainRenderConstants.hpp"
 #include "surface-volumetric-terrain/fn/AcquireVolumetricTerrainPipelines.hpp"
@@ -168,8 +167,7 @@ bool VolumetricTerrainRenderer::prepareAndUploadFrame(
     if (remainingUnbuiltBrickCount_ == 0U) {
         initialWarmupCompleted_ = true;
     }
-    const std::size_t uploadByteCap =
-        allowProgressiveStreaming ? maximumProgressiveVolumetricUploadBytesPerFrame : 0U;
+    const std::size_t uploadByteCap = allowProgressiveStreaming ? maximumProgressiveVolumetricUploadBytesPerFrame : 0U;
     if (!uploadVolumetricTerrainBricksToArena(device_, commandBuffer, gpuArena_, visibleMeshes, brickCache_,
                                               planetRadiusMeters, frameCounter_, uploadByteCap,
                                               allowProgressiveStreaming ? gpuUploadBudgetMilliseconds : -1.0,
@@ -177,11 +175,10 @@ bool VolumetricTerrainRenderer::prepareAndUploadFrame(
         finishVolumetricTerrainGpuArenaSubmission(gpuArena_, false);
         return false;
     }
-    detail::collectAtomicCoveredVolumetricBricks(plannedStaticChunks_, chunkPlanCache_, brickCache_, gpuArena_,
-                                                 surfaceUniforms, frameCounter_, cameraOwnedKeys,
-                                                 nonCameraBandOwnedKeys, coveredStaticChunkKeys_,
-                                                 activeCoveredBrickSlots_, activeCameraDrawableBricks_,
-                                                 activeUploadedTriangleCount_);
+    detail::collectAtomicCoveredVolumetricBricks(
+        plannedStaticChunks_, chunkPlanCache_, brickCache_, gpuArena_, surfaceUniforms, frameCounter_, cameraOwnedKeys,
+        nonCameraBandOwnedKeys, coveredStaticChunkKeys_, activeCoveredBrickSlots_, activeCameraDrawableBricks_,
+        activeUploadedTriangleCount_);
     return true;
 }
 
@@ -209,15 +206,13 @@ void VolumetricTerrainRenderer::drawOpaque(
     const AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
     const MagmaCrustShaderUniforms& magmaCrustUniforms, const CascadeShadowShaderUniforms& cascadeShadowUniforms,
     const SurfaceLightingClipmap* surfaceClipmap, const VolumetricCloudNoiseTextures* volumetricCloudNoise,
-    const AtmosphereLookupTextures* atmosphereLookupTextures, const SurfaceDetailTextures* surfaceDetailTextures,
-    const CascadeShadowRenderer* cascadeShadowRenderer, const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
-    bool useLinearHdrPipeline) const noexcept {
+    const AtmosphereLookupTextures* atmosphereLookupTextures, const CascadeShadowRenderer* cascadeShadowRenderer,
+    const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion, bool useLinearHdrPipeline) const noexcept {
     SDL_GPUGraphicsPipeline* pipeline = useLinearHdrPipeline ? hdrDepthWritePipeline_ : sdrDepthWritePipeline_;
-    detail::issueVolumetricTerrainOpaqueDraw(renderPass, commandBuffer, pipeline, gpuArena_,
-                                             activeCameraDrawableBricks_, surfaceUniforms, atmosphereLookupUniforms,
-                                             magmaCrustUniforms, cascadeShadowUniforms, surfaceClipmap,
-                                             volumetricCloudNoise, atmosphereLookupTextures, surfaceDetailTextures,
-                                             cascadeShadowRenderer, screenSpaceOcclusion);
+    detail::issueVolumetricTerrainOpaqueDraw(
+        renderPass, commandBuffer, pipeline, gpuArena_, activeCameraDrawableBricks_, surfaceUniforms,
+        atmosphereLookupUniforms, magmaCrustUniforms, cascadeShadowUniforms, surfaceClipmap, volumetricCloudNoise,
+        atmosphereLookupTextures, cascadeShadowRenderer, screenSpaceOcclusion);
 }
 
 void VolumetricTerrainRenderer::finishSubmission(bool wasSubmitted) noexcept {

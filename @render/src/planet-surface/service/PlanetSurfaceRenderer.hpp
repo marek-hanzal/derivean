@@ -17,7 +17,6 @@
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
-#include "surface-detail-textures/service/SurfaceDetailTextures.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/service/VolumetricTerrainRenderer.hpp"
@@ -166,15 +165,21 @@ class PlanetSurfaceRenderer {
     }
 
     [[nodiscard]] bool hasPendingProgressiveChunks() const noexcept {
-        return surfaceClipmap_.hasPendingStaggeredReset() || volumetricTerrainRenderer_.hasPendingProgressiveBricks() ||
-               breaklineMeshletRenderer_.hasPendingProgressiveTiles() || horizonEnvelopeRenderer_.hasPendingBuild() ||
-               tileFluidRenderer_.hasPendingProgressiveTiles();
+        return surfaceResourcesInitialized_ &&
+               (surfaceClipmap_.hasPendingStaggeredReset() ||
+                volumetricTerrainRenderer_.hasPendingProgressiveBricks() ||
+                breaklineMeshletRenderer_.hasPendingProgressiveTiles() || horizonEnvelopeRenderer_.hasPendingBuild() ||
+                tileFluidRenderer_.hasPendingProgressiveTiles());
     }
 
   private:
+    [[nodiscard]] bool ensureSurfaceResourcesInitialized();
+    void releaseSurfaceResources() noexcept;
+
     const device::GraphicsDevice* graphicsDevice_ = nullptr;
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUTextureFormat swapchainFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
+    bool surfaceResourcesInitialized_ = false;
     PlanetSurfaceSkyRenderer skyRenderer_{};
     HdrBloomPostProcess hdrBloom_{};
     CascadeShadowRenderer cascadeShadowRenderer_{};
@@ -188,7 +193,6 @@ class PlanetSurfaceRenderer {
     VolumetricCloudNoiseTextures volumetricCloudNoise_{};
     OceanWaveFieldTextures oceanWaveFieldTextures_{};
     AtmosphereLookupTextures atmosphereLookupTextures_{};
-    SurfaceDetailTextures surfaceDetailTextures_{};
     std::shared_ptr<core::WorkQueue> sharedWorkQueue_;
     std::unique_ptr<core::WorkQueue> workQueue_;
     SurfaceChunkCullingCache cullingCache_{};

@@ -10,10 +10,8 @@
 [[vk::binding(5, 2)]] Sampler3D aerialPerspectiveInscatterTexture : register(t5, space2) : register(s5, space2);
 [[vk::binding(6, 2)]] Sampler3D aerialPerspectiveOpticalDepthTexture : register(t6, space2) : register(s6, space2);
 [[vk::binding(7, 2)]] Sampler2D atmosphereDirectTransmittanceTexture : register(t7, space2) : register(s7, space2);
-[[vk::binding(8, 2)]] Sampler2DArray surfaceDetailNormalHeightCavityArray : register(t8, space2) : register(s8, space2);
-[[vk::binding(9, 2)]] Sampler2DArray surfaceDetailMaterialArray : register(t9, space2) : register(s9, space2);
-[[vk::binding(10, 2)]] Sampler2DArray cascadeShadowDepthArray : register(t10, space2) : register(s10, space2);
-[[vk::binding(11, 2)]] Sampler2D screenSpaceAmbientOcclusionTexture : register(t11, space2) : register(s11, space2);
+[[vk::binding(8, 2)]] Sampler2DArray cascadeShadowDepthArray : register(t8, space2) : register(s8, space2);
+[[vk::binding(9, 2)]] Sampler2D screenSpaceAmbientOcclusionTexture : register(t9, space2) : register(s9, space2);
 
 // True 3D volumetric terrain dielectric shading: combines 3-cascade directional shadows with far-field clipmap horizon
 // shadows, baked 3D volumetric hemisphere AO + half-res compute GTAO + micro-cavity Jimenez multi-bounce GI, Sun/Moon/
