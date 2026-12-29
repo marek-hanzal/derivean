@@ -91,7 +91,7 @@ void evaluateSurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
     AtmosphericOpticalUniforms optics, EclipseGeometry localEclipseGeometry, bool enableLunarEclipse,
     float3 chartEastWorld, float3 chartUpWorld, float3 chartSouthWorld, float2 clipPositionPixels,
     out float3 airTransmittanceOut, out float3 airInscatterOut, float lunarEclipseUmbraDepth = 0.0,
-    float4 valleyHazeParameters = float4(0.0, 0.0, 0.0, 0.0)
+    float4 valleyHazeParameters = float4(0.0, 0.0, 0.0, 0.0), float precomputedNormalizedEyeHeight = -1.0
 ) {
     airTransmittanceOut = float3(1.0, 1.0, 1.0);
     airInscatterOut = float3(0.0, 0.0, 0.0);
@@ -103,16 +103,12 @@ void evaluateSurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
         return;
     }
     const float3 localViewDirectionUnit = surfaceOffsetFromEyeMeters / viewDistanceMeters;
-    bool mayIntersectCumulus = false;
-    bool mayIntersectCirrus = false;
-    checkSurfaceForegroundCloudIntersection(
-        localObserverPositionMeters, surfacePointMeters, planetRadiusMeters, optics,
-        mayIntersectCumulus, mayIntersectCirrus
-    );
-    // The 64x36x32 aerial perspective froxel volume integrates both 6-band spectral air and 3D cumulus clouds
-    // continuously up to maximumAerialDistanceMeters; keep exact per-pixel fallback for lunar eclipse umbra edges,
-    // high-altitude cirrus crossings, and far-horizon terrain beyond the froxel frustum.
-    if (!enableLunarEclipse && !mayIntersectCirrus && lookupUniforms.aerialRangeAndLookupFlags.z > 0.5 &&
+    const float precomputedObserverDensity =
+        lookupUniforms.aerialRangeAndLookupFlags.z > 0.5 ? lookupUniforms.normalizedAfterglowAndReserved.w : -1.0;
+    // The 64x36x32 aerial perspective froxel volume integrates 6-band spectral air, 3D cumulus clouds, and high-altitude
+    // ice cirrus continuously up to maximumAerialDistanceMeters (up to 256 km); keep exact per-pixel fallback strictly
+    // for solar-eclipse penumbra edges and ultra-far horizon terrain beyond the froxel frustum.
+    if (!enableLunarEclipse && lookupUniforms.aerialRangeAndLookupFlags.z > 0.5 &&
         viewDistanceMeters <= lookupUniforms.aerialRangeAndLookupFlags.x) {
         sampleAerialPerspectiveFroxelVolume(
             aerialInscatterVolume, aerialOpticalDepthVolume, lookupUniforms, clipPositionPixels, viewDistanceMeters,
@@ -121,10 +117,17 @@ void evaluateSurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
         composeLocalValleyHeightHaze(
             surfacePointMeters, surfaceOffsetFromEyeMeters, localObserverPositionMeters, localSunDirectionUnit,
             solarLuminosityScale, planetRadiusMeters, atmospherePressureScale, optics, valleyHazeParameters,
-            airTransmittanceOut, airInscatterOut
+            airTransmittanceOut, airInscatterOut, viewDistanceMeters, -1.0, float3(0.0, 0.0, 0.0),
+            precomputedNormalizedEyeHeight, precomputedObserverDensity
         );
         return;
     }
+    bool mayIntersectCumulus = false;
+    bool mayIntersectCirrus = false;
+    checkSurfaceForegroundCloudIntersection(
+        localObserverPositionMeters, surfacePointMeters, planetRadiusMeters, optics,
+        mayIntersectCumulus, mayIntersectCirrus
+    );
 
     AtmosphericDualCrossingCloudInputs cloudLayers = makeEmptyDualCrossingCloudInputs();
     float3 atmosphereViewDirectionUnit = localViewDirectionUnit;
@@ -188,7 +191,8 @@ void evaluateSurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
     composeLocalValleyHeightHaze(
         surfacePointMeters, surfaceOffsetFromEyeMeters, localObserverPositionMeters, localSunDirectionUnit,
         solarLuminosityScale, planetRadiusMeters, atmospherePressureScale, optics, valleyHazeParameters,
-        airTransmittanceOut, airInscatterOut
+        airTransmittanceOut, airInscatterOut, viewDistanceMeters, -1.0, float3(0.0, 0.0, 0.0),
+        precomputedNormalizedEyeHeight, precomputedObserverDensity
     );
 }
 
@@ -201,7 +205,7 @@ float3 applySurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
     float solarAngularRadiusRadians, AtmosphericOpticalUniforms optics, EclipseGeometry localEclipseGeometry,
     bool enableLunarEclipse, float3 chartEastWorld, float3 chartUpWorld, float3 chartSouthWorld,
     float2 clipPositionPixels, float lunarEclipseUmbraDepth = 0.0,
-    float4 valleyHazeParameters = float4(0.0, 0.0, 0.0, 0.0)
+    float4 valleyHazeParameters = float4(0.0, 0.0, 0.0, 0.0), float precomputedNormalizedEyeHeight = -1.0
 ) {
     float3 airTransmittance = float3(1.0, 1.0, 1.0);
     float3 airInscatter = float3(0.0, 0.0, 0.0);
@@ -211,7 +215,7 @@ float3 applySurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
         solarLuminosityScale, localMoonDirectionUnit, lunarIrradianceScale, planetRadiusMeters,
         densityScaleHeightMeters, atmospherePressureScale, solarAngularRadiusRadians, optics, localEclipseGeometry,
         enableLunarEclipse, chartEastWorld, chartUpWorld, chartSouthWorld, clipPositionPixels,
-        airTransmittance, airInscatter, lunarEclipseUmbraDepth, valleyHazeParameters
+        airTransmittance, airInscatter, lunarEclipseUmbraDepth, valleyHazeParameters, precomputedNormalizedEyeHeight
     );
     return surfaceRadiance * airTransmittance + airInscatter;
 }

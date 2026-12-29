@@ -34,14 +34,15 @@ float4 fragmentMain(ArchetypeInstanceVertexOutput input, bool isFrontFace : SV_I
     const float objectFootprintMeters = max(length(localDerivativeX), length(localDerivativeY));
 
     const bool isVegetationTuft = input.categoryCode == 6u;
-    const float3 radialUp = normalize(input.planetCenteredPosition);
+    const float planetRadiusMeters = max(uniforms.eyeMetersAndRadius.w, 1.0);
+    const float3 surfacePointMeters = input.surfaceOffsetFromEyeMeters + uniforms.localObserverAndSolarRadiusRadians.xyz;
+    const float3 radialUp = normalize(surfacePointMeters);
+    const float3 planetCenteredPosition = surfacePointMeters / planetRadiusMeters;
     float3 surfaceNormal = normalize(input.worldCurvedNormal);
     if (isVegetationTuft && !isFrontFace) {
         surfaceNormal = -surfaceNormal;
     }
 
-    const float planetRadiusMeters = max(uniforms.eyeMetersAndRadius.w, 1.0);
-    const float3 surfacePointMeters = input.planetCenteredPosition * planetRadiusMeters;
     const float2 chartPositionMeters = input.chartPositionMeters;
     const float surfaceElevationMeters = input.thermalHeightAndOcclusion.w;
     const float eyeDistanceMeters = length(input.surfaceOffsetFromEyeMeters);
@@ -53,7 +54,7 @@ float4 fragmentMain(ArchetypeInstanceVertexOutput input, bool isFrontFace : SV_I
     const float horizonShadowStartDistanceMeters = cascadeShadowUniforms.activeAndBlendParameters.x > 0.5 ? 24.0 : 0.0;
 
     const SurfaceSolarEclipseContext solarContext =
-        evaluateSurfaceSolarEclipseContext(uniforms, input.planetCenteredPosition, radialUp);
+        evaluateSurfaceSolarEclipseContext(uniforms, planetCenteredPosition, radialUp);
     const float3 sunDirection = solarContext.sunDirectionUnit;
     const float horizonFraction = solarContext.horizonFraction;
     const float solarEclipseVisibility = solarContext.solarEclipseVisibility;

@@ -19,6 +19,7 @@ float4 loadVolumetricVertexWord(uint wordIndex) {
 }
 
 // Indexed vertex-pull shader for compact 48-byte (3 x float4) 3D Dual Contouring volumetric terrain bricks.
+// Evaluates identical molten-crust convective heave as CdlodTerrain.vert so Band A <-> Band B borders stay watertight.
 [shader("vertex")]
 VolumetricTerrainVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
     const uint vertexIndex = batchUniforms.baseVertexOffset + vertexIdentifier;
@@ -27,9 +28,22 @@ VolumetricTerrainVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
     const float4 octahedralNormalAndThermalAlbedo = loadVolumetricVertexWord(wordBase + 1u);
     const float4 stratigraphicAndFractureAttributes = loadVolumetricVertexWord(wordBase + 2u);
 
-    const float3 unitNormalChart = decodeOctahedralChartUnitNormal(octahedralNormalAndThermalAlbedo.xy);
+    const float2 chartMeters = positionAndPackedMaterial.xz;
+    float elevationMeters = positionAndPackedMaterial.y;
+    float3 unitNormalChart = decodeOctahedralChartUnitNormal(octahedralNormalAndThermalAlbedo.xy);
+    if (uniforms.solarIrradianceAndLightingOptions.y > 0.0) {
+        const float2 observerChartMeters =
+            float2(uniforms.chartEastWorldAndReserved.w, uniforms.chartSouthWorldAndReserved.w);
+        const float observerAltitudeMeters = max(uniforms.chartUpWorldAndReserved.w, 0.0);
+        const float2 horizontalDeltaMeters = chartMeters - observerChartMeters;
+        const float observerDistanceMeters =
+            sqrt(dot(horizontalDeltaMeters, horizontalDeltaMeters) + observerAltitudeMeters * observerAltitudeMeters);
+        applyMoltenCrustVerticalHeave(uniforms, chartMeters, observerDistanceMeters,
+                                      octahedralNormalAndThermalAlbedo.z, elevationMeters, unitNormalChart);
+    }
+
     return buildVolumetricTerrainVertexOutput(
-        uniforms, positionAndPackedMaterial.xz, positionAndPackedMaterial.y, unitNormalChart,
-        asuint(positionAndPackedMaterial.w), octahedralNormalAndThermalAlbedo.z, octahedralNormalAndThermalAlbedo.w,
+        uniforms, chartMeters, elevationMeters, unitNormalChart, asuint(positionAndPackedMaterial.w),
+        octahedralNormalAndThermalAlbedo.z, octahedralNormalAndThermalAlbedo.w,
         stratigraphicAndFractureAttributes.x, stratigraphicAndFractureAttributes.y);
 }

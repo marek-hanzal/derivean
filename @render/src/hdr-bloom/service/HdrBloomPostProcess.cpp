@@ -1,3 +1,5 @@
+// Cohesion note (~268 lines): owns the single HDR bloom post-process service lifecycle (HDR render target, mip chain,
+// downsample/upsample compute passes, and cached composite pipeline).
 #include "hdr-bloom/service/HdrBloomPostProcess.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -36,6 +38,8 @@ void HdrBloomPostProcess::release() noexcept {
     linearClampSampler_ = nullptr;
     downsamplePipeline_ = nullptr;
     upsamplePipeline_ = nullptr;
+    cachedCompositePipeline_ = nullptr;
+    cachedCompositeFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
 }
 
 bool HdrBloomPostProcess::initialize(const device::GraphicsDevice& graphicsDevice) {
@@ -79,10 +83,18 @@ SDL_GPUGraphicsPipeline* HdrBloomPostProcess::acquireCompositePipeline(SDL_GPUTe
     if (graphicsDevice_ == nullptr) {
         return nullptr;
     }
-    return graphicsDevice_->acquireCachedGraphicsPipeline(
+    if (cachedCompositePipeline_ != nullptr && cachedCompositeFormat_ == destinationFormat) {
+        return cachedCompositePipeline_;
+    }
+    SDL_GPUGraphicsPipeline* pipeline = graphicsDevice_->acquireCachedGraphicsPipeline(
         "hdr-bloom-composite", destinationFormat, [this, destinationFormat](SDL_GPUDevice* gpuDevice) {
             return buildHdrBloomCompositePipeline(*graphicsDevice_, gpuDevice, destinationFormat);
         });
+    if (pipeline != nullptr) {
+        cachedCompositePipeline_ = pipeline;
+        cachedCompositeFormat_ = destinationFormat;
+    }
+    return pipeline;
 }
 
 SDL_GPUTexture* HdrBloomPostProcess::prepareSceneTarget(std::uint32_t widthPixels, std::uint32_t heightPixels) {
@@ -130,14 +142,30 @@ bool HdrBloomPostProcess::applyBloomAndResolve(SDL_GPUCommandBuffer* commands, S
     }
 
     // 1. Progressive 6-mip 13-tap Jimenez (2014) compute downsample pyramid with gentle Karis firefly suppression.
+    const bool clampToOriginViewport =
+        viewport && viewport->x == 0 && viewport->y == 0 && viewport->w > 0 && viewport->h > 0;
+    const std::uint32_t activeSceneWidthPixels =
+        clampToOriginViewport ? std::min(sceneWidthPixels_, static_cast<std::uint32_t>(viewport->w))
+                              : sceneWidthPixels_;
+    const std::uint32_t activeSceneHeightPixels =
+        clampToOriginViewport ? std::min(sceneHeightPixels_, static_cast<std::uint32_t>(viewport->h))
+                              : sceneHeightPixels_;
     SDL_GPUTexture* sourceTexture = hdrSceneTexture_;
     for (std::size_t mipIndex = 0U; mipIndex < hdrBloomMipCount; ++mipIndex) {
         const BloomMipTarget& destinationMip = bloomMips_[mipIndex];
-        const SDL_GPUStorageTextureReadWriteBinding outputBinding{destinationMip.texture, 0U, 0U, false, 0U, 0U, 0U};
+        const SDL_GPUStorageTextureReadWriteBinding outputBinding{destinationMip.texture, 0U, 0U, true, 0U, 0U, 0U};
         SDL_GPUComputePass* computePass = SDL_BeginGPUComputePass(commands, &outputBinding, 1U, nullptr, 0U);
         if (computePass == nullptr) {
             return false;
         }
+        const std::uint32_t dispatchWidthPixels =
+            clampToOriginViewport
+                ? std::min(destinationMip.widthPixels, std::max(1U, (activeSceneWidthPixels >> (mipIndex + 1U)) + 4U))
+                : destinationMip.widthPixels;
+        const std::uint32_t dispatchHeightPixels =
+            clampToOriginViewport
+                ? std::min(destinationMip.heightPixels, std::max(1U, (activeSceneHeightPixels >> (mipIndex + 1U)) + 4U))
+                : destinationMip.heightPixels;
         const HdrBloomDownsampleUniforms downsampleUniforms{
             .inverseDestinationAndFlags =
                 {
@@ -153,14 +181,14 @@ bool HdrBloomPostProcess::applyBloomAndResolve(SDL_GPUCommandBuffer* commands, S
                     2.0f * hdrBloomSoftKneeRadiance,
                     0.25f / hdrBloomSoftKneeRadiance,
                 },
-            .destinationDimensions = {destinationMip.widthPixels, destinationMip.heightPixels, 0U, 0U},
+            .destinationDimensions = {dispatchWidthPixels, dispatchHeightPixels, 0U, 0U},
         };
         const SDL_GPUTextureSamplerBinding sourceBinding{sourceTexture, linearClampSampler_};
         SDL_BindGPUComputePipeline(computePass, downsamplePipeline_);
         SDL_BindGPUComputeSamplers(computePass, 0U, &sourceBinding, 1U);
         SDL_PushGPUComputeUniformData(commands, 0U, &downsampleUniforms, sizeof(downsampleUniforms));
-        SDL_DispatchGPUCompute(computePass, computeHdrBloomDispatchGroupCount(destinationMip.widthPixels),
-                               computeHdrBloomDispatchGroupCount(destinationMip.heightPixels), 1U);
+        SDL_DispatchGPUCompute(computePass, computeHdrBloomDispatchGroupCount(dispatchWidthPixels),
+                               computeHdrBloomDispatchGroupCount(dispatchHeightPixels), 1U);
         SDL_EndGPUComputePass(computePass);
 
         sourceTexture = destinationMip.texture;
@@ -175,6 +203,14 @@ bool HdrBloomPostProcess::applyBloomAndResolve(SDL_GPUCommandBuffer* commands, S
         if (computePass == nullptr) {
             return false;
         }
+        const std::uint32_t dispatchWidthPixels =
+            clampToOriginViewport
+                ? std::min(fineMip.widthPixels, std::max(1U, (activeSceneWidthPixels >> mipIndex) + 4U))
+                : fineMip.widthPixels;
+        const std::uint32_t dispatchHeightPixels =
+            clampToOriginViewport
+                ? std::min(fineMip.heightPixels, std::max(1U, (activeSceneHeightPixels >> mipIndex) + 4U))
+                : fineMip.heightPixels;
         const HdrBloomUpsampleUniforms upsampleUniforms{
             .inverseDestinationAndScatterWeight =
                 {
@@ -183,14 +219,14 @@ bool HdrBloomPostProcess::applyBloomAndResolve(SDL_GPUCommandBuffer* commands, S
                     hdrBloomUpsampleScatterWeight,
                     0.0f,
                 },
-            .destinationDimensions = {fineMip.widthPixels, fineMip.heightPixels, 0U, 0U},
+            .destinationDimensions = {dispatchWidthPixels, dispatchHeightPixels, 0U, 0U},
         };
         const SDL_GPUTextureSamplerBinding coarseBinding{coarseMip.texture, linearClampSampler_};
         SDL_BindGPUComputePipeline(computePass, upsamplePipeline_);
         SDL_BindGPUComputeSamplers(computePass, 0U, &coarseBinding, 1U);
         SDL_PushGPUComputeUniformData(commands, 0U, &upsampleUniforms, sizeof(upsampleUniforms));
-        SDL_DispatchGPUCompute(computePass, computeHdrBloomDispatchGroupCount(fineMip.widthPixels),
-                               computeHdrBloomDispatchGroupCount(fineMip.heightPixels), 1U);
+        SDL_DispatchGPUCompute(computePass, computeHdrBloomDispatchGroupCount(dispatchWidthPixels),
+                               computeHdrBloomDispatchGroupCount(dispatchHeightPixels), 1U);
         SDL_EndGPUComputePass(computePass);
     }
 

@@ -21,8 +21,7 @@ float evaluateFluidAdvectedCellularFoamSample(
     const uint2 finalCell = (globalVoxelCell >> voxelScaleShift) - asuint(int2(shiftFloor)) +
                             asuint(int2(fractionFloor)) + seedSalt.xz;
     const float2 finalFraction = shiftedFraction - fractionFloor;
-    return evaluateScalarValueNoiseThreeDimensional(
-        uint3(finalCell.x, seedSalt.y, finalCell.y), float3(finalFraction.x, 0.25, finalFraction.y));
+    return evaluateScalarValueNoiseTwoDimensional(finalCell, finalFraction, seedSalt.y);
 }
 
 void evaluateFluidFoamClusterSample(
@@ -175,6 +174,10 @@ float evaluateMarginalSeaIceFloeCoverage(
         return 1.0;
     }
     const float detailWeight = 1.0 - smoothstep(180.0, 900.0, eyeDistanceMeters);
+    const float coarseCoverage = smoothstep(0.02, 0.92, iceCoverFraction);
+    if (detailWeight <= 1.0e-3) {
+        return coarseCoverage;
+    }
     const float2 localVoxelCoordinates = surfaceChartMeters * max(float(surfaceGrid.z), 1.0);
     const float2 localVoxelFloor = floor(localVoxelCoordinates);
     const float2 localVoxelFraction = localVoxelCoordinates - localVoxelFloor;
@@ -186,5 +189,5 @@ float evaluateMarginalSeaIceFloeCoverage(
     const float floeSignal = saturate(0.50 + 0.58 * floeBroad + 0.22 * floeBrash);
     const float floeThreshold = 1.0 - iceCoverFraction;
     const float crispFloeMask = smoothstep(floeThreshold - 0.14, floeThreshold + 0.14, floeSignal);
-    return lerp(smoothstep(0.02, 0.92, iceCoverFraction), crispFloeMask, detailWeight);
+    return lerp(coarseCoverage, crispFloeMask, detailWeight);
 }

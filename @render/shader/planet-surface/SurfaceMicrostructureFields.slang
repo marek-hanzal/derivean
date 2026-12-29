@@ -28,12 +28,15 @@ float4 sampleMetricOctaveThreeDimensional(uint3 biasedVoxelCell, float3 voxelFra
 }
 
 // Evaluates exact Euclidean Voronoi border distance, bevel gradient, per-cell random cleavage facet tilt, and
-// per-cell mineral tone on a 2D rebase-invariant plane (3x3 neighborhood = 9 integer hashes).
+// per-cell mineral tone on a 2D rebase-invariant plane (3x3 neighborhood = 9 cached integer hashes, single pass).
 VoronoiRockFacetSample evaluateVoronoiPlaneFacets(int2 baseCell, float2 localFraction, uint planeSalt) {
+    float2 neighborDeltas[9];
     float closestDistanceSquared = 1.0e6;
+    int closestFlatIndex = 0;
     float2 closestDelta = float2(0.0, 0.0);
     uint3 closestCellIdentifier = uint3(0u, 0u, 0u);
 
+    int flatIndex = 0;
     [unroll]
     for (int offsetY = -1; offsetY <= 1; ++offsetY) {
         [unroll]
@@ -43,38 +46,34 @@ VoronoiRockFacetSample evaluateVoronoiPlaneFacets(int2 baseCell, float2 localFra
             const uint bits = surfaceGrainHashBits(hashKey);
             const float2 jitter = float2(float(bits & 0xFFFu), float((bits >> 12u) & 0xFFFu)) * (0.82 / 4095.0) + 0.09;
             const float2 candidateDelta = float2(float(offsetX), float(offsetY)) + jitter - localFraction;
+            neighborDeltas[flatIndex] = candidateDelta;
             const float distanceSquared = dot(candidateDelta, candidateDelta);
             if (distanceSquared < closestDistanceSquared) {
                 closestDistanceSquared = distanceSquared;
+                closestFlatIndex = flatIndex;
                 closestDelta = candidateDelta;
                 closestCellIdentifier = hashKey;
             }
+            ++flatIndex;
         }
     }
 
     float minimumEdgeDistance = 1.0e6;
     float2 edgeBevelDirection = float2(0.0, 0.0);
     [unroll]
-    for (int offsetY = -1; offsetY <= 1; ++offsetY) {
-        [unroll]
-        for (int offsetX = -1; offsetX <= 1; ++offsetX) {
-            const int2 neighborCell = baseCell + int2(offsetX, offsetY);
-            const uint3 hashKey = uint3(asuint(neighborCell.x), asuint(neighborCell.y), planeSalt);
-            if (hashKey.x == closestCellIdentifier.x && hashKey.y == closestCellIdentifier.y) {
-                continue;
-            }
-            const uint bits = surfaceGrainHashBits(hashKey);
-            const float2 jitter = float2(float(bits & 0xFFFu), float((bits >> 12u) & 0xFFFu)) * (0.82 / 4095.0) + 0.09;
-            const float2 neighborDelta = float2(float(offsetX), float(offsetY)) + jitter - localFraction;
-            const float2 separation = neighborDelta - closestDelta;
-            const float separationLength = length(separation);
-            if (separationLength > 1.0e-5) {
-                const float2 separationUnit = separation / separationLength;
-                const float borderDistance = dot(0.5 * (closestDelta + neighborDelta), separationUnit);
-                if (borderDistance < minimumEdgeDistance) {
-                    minimumEdgeDistance = borderDistance;
-                    edgeBevelDirection = separationUnit;
-                }
+    for (int neighborIndex = 0; neighborIndex < 9; ++neighborIndex) {
+        if (neighborIndex == closestFlatIndex) {
+            continue;
+        }
+        const float2 neighborDelta = neighborDeltas[neighborIndex];
+        const float2 separation = neighborDelta - closestDelta;
+        const float separationSquared = dot(separation, separation);
+        if (separationSquared > 1.0e-10) {
+            const float2 separationUnit = separation * rsqrt(separationSquared);
+            const float borderDistance = dot(0.5 * (closestDelta + neighborDelta), separationUnit);
+            if (borderDistance < minimumEdgeDistance) {
+                minimumEdgeDistance = borderDistance;
+                edgeBevelDirection = separationUnit;
             }
         }
     }
@@ -175,7 +174,7 @@ void accumulateStratigraphicBeddingField(
     heightAccumulated += strataValue * (0.32 * wallBeddingStrength);
     gradientAccumulated += bedGradient * wallBeddingStrength;
     beddingAlbedoSignalOut = strataValue * beddingAnisotropy;
-    beddingCavitySignalOut = smoothstep(0.12, -0.58, strataValue) * wallBeddingStrength;
+    beddingCavitySignalOut = (1.0 - smoothstep(-0.58, 0.12, strataValue)) * wallBeddingStrength;
 }
 
 // Organic wind-sculpted sastrugi and sand drift relief using non-periodic wind-stretched 3D gradient noise
@@ -205,7 +204,7 @@ void accumulateAnisotropicWindDriftField(
         const float2 planeSlope = windAlongAxis * (driftSample.y * 0.065) + windAcrossAxis * (driftSample.w * 0.24);
         heightAccumulated += driftSample.x * (0.16 * driftStrength * sastrugiNyquist);
         gradientAccumulated += float3(planeSlope.x, 0.0, planeSlope.y) * (1.25 * driftStrength * sastrugiNyquist);
-        clastCavitySignal += smoothstep(0.15, -0.55, driftSample.x) * driftStrength * sastrugiNyquist * 0.24;
+        clastCavitySignal += (1.0 - smoothstep(-0.55, 0.15, driftSample.x)) * driftStrength * sastrugiNyquist * 0.24;
     }
     const float fineRippleNyquist = evaluateNyquistAttenuationWeight(0.45, horizontalFootprintMeters);
     if (fineRippleNyquist > 1.0e-3) {

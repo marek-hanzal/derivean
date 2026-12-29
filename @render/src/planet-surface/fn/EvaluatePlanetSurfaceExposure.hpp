@@ -1,10 +1,12 @@
 #pragma once
 
-#include "planet-surface/service/PlanetSurfaceRenderer.hpp"
+#include "planet-surface/fn/CachePlanetSurfaceExposureMetering.hpp"
+#include "planet-surface/schema/PlanetSurfaceDrawOptions.hpp"
 #include "space-sky/schema/SpaceSkyLayout.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-explorer/schema/SurfaceExplorerView.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
+#include "world/schema/CameraExposureAdaptationState.hpp"
 
 #include <glm/vec3.hpp>
 
@@ -24,10 +26,11 @@ namespace derivean::render::world {
 
 // Evaluates continuous target exposure and advances base-2 logarithmic temporal eye adaptation.
 [[nodiscard]] float resolveAdaptedPlanetSurfaceCameraExposure(
-    CameraExposureAdaptationState& adaptationState, const engine::surfaceExplorer::SurfaceExplorer& explorer,
-    const engine::surfaceExplorer::SurfaceExplorerView& view, const glm::dvec3& viewUp, double planetRadiusMeters,
-    float tangentHalfFieldOfView, float aspectRatio, const SpaceSkyLayout& skyLayout,
-    const engine::surfaceExplorer::SurfaceRelief* relief, const PlanetSurfaceDrawOptions& options,
-    double frameDeltaSeconds, float& targetExposureScaleOut, core::WorkQueue* workQueue = nullptr) noexcept;
+    CameraExposureAdaptationState& adaptationState, detail::CachedSurfaceExposureMetering& cachedMetering,
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
+    const glm::dvec3& viewUp, double planetRadiusMeters, float tangentHalfFieldOfView, float aspectRatio,
+    const SpaceSkyLayout& skyLayout, const engine::surfaceExplorer::SurfaceRelief* relief,
+    const PlanetSurfaceDrawOptions& options, double frameDeltaSeconds, float& targetExposureScaleOut,
+    core::WorkQueue* workQueue = nullptr) noexcept;
 
 } // namespace derivean::render::world

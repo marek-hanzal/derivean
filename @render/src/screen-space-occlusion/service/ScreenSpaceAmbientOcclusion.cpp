@@ -98,8 +98,15 @@ bool ScreenSpaceAmbientOcclusion::ensureHalfResolutionTextures(std::uint32_t hal
         return true;
     }
     releaseHalfResolutionTextures();
-    rawOcclusionAndDepthTexture_ = createScreenSpaceOcclusionTexture2d(device_, halfWidthPixels, halfHeightPixels,
-                                                                       SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT);
+    constexpr SDL_GPUTextureUsageFlags rawOcclusionUsage =
+        SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+    const SDL_GPUTextureFormat rawOcclusionFormat =
+        SDL_GPUTextureSupportsFormat(device_, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, SDL_GPU_TEXTURETYPE_2D,
+                                     rawOcclusionUsage)
+            ? SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT
+            : SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT;
+    rawOcclusionAndDepthTexture_ =
+        createScreenSpaceOcclusionTexture2d(device_, halfWidthPixels, halfHeightPixels, rawOcclusionFormat);
     filteredOcclusionTexture_ =
         createScreenSpaceOcclusionTexture2d(device_, halfWidthPixels, halfHeightPixels, filteredFormat_);
     if (rawOcclusionAndDepthTexture_ == nullptr || filteredOcclusionTexture_ == nullptr) {
@@ -128,9 +135,20 @@ bool ScreenSpaceAmbientOcclusion::computeOcclusion(SDL_GPUCommandBuffer* command
         return false;
     }
 
+    const bool clampToViewportBounds =
+        viewport && viewport->x >= 0 && viewport->y >= 0 && viewport->w > 0 && viewport->h > 0;
+    const std::uint32_t activeHalfWidthPixels =
+        clampToViewportBounds
+            ? std::min(halfWidthPixels, std::max(1U, (static_cast<std::uint32_t>(viewport->x + viewport->w) + 1U) / 2U))
+            : halfWidthPixels;
+    const std::uint32_t activeHalfHeightPixels =
+        clampToViewportBounds
+            ? std::min(halfHeightPixels,
+                       std::max(1U, (static_cast<std::uint32_t>(viewport->y + viewport->h) + 1U) / 2U))
+            : halfHeightPixels;
     const ScreenSpaceOcclusionComputeUniforms computeUniforms = buildScreenSpaceOcclusionComputeUniforms(
-        depthWidthPixels, depthHeightPixels, halfWidthPixels, halfHeightPixels, viewport, verticalFieldOfViewRadians,
-        aspectRatio, nearPlaneMeters, farPlaneMeters);
+        depthWidthPixels, depthHeightPixels, activeHalfWidthPixels, activeHalfHeightPixels, viewport,
+        verticalFieldOfViewRadians, aspectRatio, nearPlaneMeters, farPlaneMeters);
     const ScreenSpaceOcclusionFilterUniforms filterUniforms{
         .inverseHalfSizeAndFadeEnd =
             {
@@ -139,10 +157,10 @@ bool ScreenSpaceAmbientOcclusion::computeOcclusion(SDL_GPUCommandBuffer* command
                 screenSpaceOcclusionFadeEndMeters,
                 0.0f,
             },
-        .halfResolutionDimensions = {halfWidthPixels, halfHeightPixels, 0U, 0U},
+        .halfResolutionDimensions = {activeHalfWidthPixels, activeHalfHeightPixels, 0U, 0U},
     };
-    const std::uint32_t groupCountX = computeScreenSpaceOcclusionGroupCount(halfWidthPixels);
-    const std::uint32_t groupCountY = computeScreenSpaceOcclusionGroupCount(halfHeightPixels);
+    const std::uint32_t groupCountX = computeScreenSpaceOcclusionGroupCount(activeHalfWidthPixels);
+    const std::uint32_t groupCountY = computeScreenSpaceOcclusionGroupCount(activeHalfHeightPixels);
     if (!dispatchSingleSamplerOcclusionComputePass(commandBuffer, computeOcclusionPipeline_, depthTarget,
                                                    nearestClampSampler_, rawOcclusionAndDepthTexture_, &computeUniforms,
                                                    sizeof(computeUniforms), groupCountX, groupCountY) ||

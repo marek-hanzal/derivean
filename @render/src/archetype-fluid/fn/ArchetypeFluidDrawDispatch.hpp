@@ -32,6 +32,16 @@ struct FluidFallbackSamplersAndTextures {
     SDL_GPUTexture* fallbackDepthTexture2d = nullptr;
     SDL_GPUTexture* fallbackTexture2dArray = nullptr;
     SDL_GPUTexture* fallbackTexture3d = nullptr;
+    SDL_GPUGraphicsPipeline* cdlodHdrDepthEqualPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* cdlodSdrDepthEqualPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* cdlodHdrDepthEqualFastFroxelPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* cdlodSdrDepthEqualFastFroxelPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* cdlodHdrDepthWriteFastFroxelPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* cdlodSdrDepthWriteFastFroxelPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* volumetricHdrDepthEqualFastFroxelPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* volumetricSdrDepthEqualFastFroxelPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* volumetricHdrDepthWriteFastFroxelPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* volumetricSdrDepthWriteFastFroxelPipeline = nullptr;
 };
 
 [[nodiscard]] inline bool initializeFluidFallbackTexturesOnce(SDL_GPUCommandBuffer* commandBuffer,
@@ -182,10 +192,13 @@ inline void recordOpaqueFluidDrawPass(SDL_GPURenderPass* renderPass, SDL_GPUComm
     const world::PlanetSurfaceUniforms& surfaceUniforms,
     const engine::surfaceExplorer::SurfaceExplorerView& explorerView, float nearPlaneMeters, float farPlaneMeters,
     bool useLinearHdrPipeline, const SDL_Rect* viewport) noexcept {
+    const bool storeDepthAfterPass = surfaceUniforms.regionalGeometry.z != 0U;
     const SDL_GPUColorTargetInfo colorTargetInformation{
         .texture = colorTarget, .load_op = SDL_GPU_LOADOP_LOAD, .store_op = SDL_GPU_STOREOP_STORE};
     const SDL_GPUDepthStencilTargetInfo depthTargetInformation{
-        .texture = depthTarget, .load_op = SDL_GPU_LOADOP_LOAD, .store_op = SDL_GPU_STOREOP_STORE};
+        .texture = depthTarget,
+        .load_op = SDL_GPU_LOADOP_LOAD,
+        .store_op = storeDepthAfterPass ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE};
     SDL_GPURenderPass* renderPass =
         SDL_BeginGPURenderPass(commandBuffer, &colorTargetInformation, 1U, &depthTargetInformation);
     if (renderPass == nullptr) {
@@ -194,7 +207,8 @@ inline void recordOpaqueFluidDrawPass(SDL_GPURenderPass* renderPass, SDL_GPUComm
     applyFluidPassViewport(renderPass, viewport);
     SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
 
-    vertexWaveTextures.bindVertexSamplers(renderPass, 0U);
+    static_cast<void>(vertexWaveTextures);
+    oceanWaveFieldTextures.bindVertex(renderPass, 0U);
     surfaceClipmap.bind(renderPass);
     volumetricCloudNoise.bind(renderPass, 3U);
     oceanWaveFieldTextures.bind(renderPass, 5U);

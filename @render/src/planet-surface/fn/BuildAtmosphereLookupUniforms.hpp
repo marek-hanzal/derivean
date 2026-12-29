@@ -11,8 +11,8 @@
 
 namespace derivean::render::world {
 
-inline constexpr float minimumAerialFroxelDistanceMeters = 32768.0f;
-inline constexpr float maximumAerialFroxelDistanceMeters = 128000.0f;
+inline constexpr float minimumAerialFroxelDistanceMeters = 65536.0f;
+inline constexpr float maximumAerialFroxelDistanceMeters = 262144.0f;
 inline constexpr float horizonMarginDistanceMeters = 16000.0f;
 
 // Computes the normalized 6-band CIE 1931 Rayleigh sunset afterglow chromaticity (airmass 26.0, matching
@@ -57,8 +57,11 @@ inline constexpr float horizonMarginDistanceMeters = 16000.0f;
     const float observerAltitudeMeters = std::max(0.0f, glm::length(observerFromCenter) - planetRadiusMeters);
     const float geometricHorizonMeters = std::sqrt(std::max(0.0f, 2.0f * planetRadiusMeters * observerAltitudeMeters +
                                                                       observerAltitudeMeters * observerAltitudeMeters));
-    return std::clamp(geometricHorizonMeters + horizonMarginDistanceMeters, minimumAerialFroxelDistanceMeters,
-                      maximumAerialFroxelDistanceMeters);
+    const float maximumReliefMeters = std::clamp(surfaceUniforms.maximumPlanetaryReliefMeters, 0.0f, 32000.0f);
+    const float reliefHorizonMeters = std::sqrt(
+        std::max(0.0f, 2.0f * planetRadiusMeters * maximumReliefMeters + maximumReliefMeters * maximumReliefMeters));
+    return std::clamp(geometricHorizonMeters + reliefHorizonMeters + horizonMarginDistanceMeters,
+                      minimumAerialFroxelDistanceMeters, maximumAerialFroxelDistanceMeters);
 }
 
 [[nodiscard]] inline AerialPerspectiveFroxelBakeUniforms buildAerialPerspectiveFroxelBakeUniforms(

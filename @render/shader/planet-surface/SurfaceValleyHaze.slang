@@ -11,13 +11,17 @@ void composeLocalValleyHeightHaze(
     float3 surfacePointMeters, float3 surfaceOffsetFromEyeMeters, float3 localObserverPositionMeters,
     float3 localSunDirectionUnit, float solarLuminosityScale, float planetRadiusMeters,
     float atmospherePressureScale, AtmosphericOpticalUniforms optics, float4 valleyHazeParameters,
-    inout float3 airTransmittanceInOut, inout float3 airInscatterInOut
+    inout float3 airTransmittanceInOut, inout float3 airInscatterInOut,
+    float precomputedViewDistanceMeters = -1.0, float precomputedSurfaceRadiusMeters = -1.0,
+    float3 precomputedRadialUpUnit = float3(0.0, 0.0, 0.0), float precomputedNormalizedEyeHeight = -1.0,
+    float precomputedObserverDensity = -1.0
 ) {
     const float valleyHazeScaleHeightMeters = valleyHazeParameters.w;
     if (atmospherePressureScale <= 0.0 || valleyHazeScaleHeightMeters <= 1.0) {
         return;
     }
-    const float viewDistanceMeters = length(surfaceOffsetFromEyeMeters);
+    const float viewDistanceMeters =
+        precomputedViewDistanceMeters > 0.0 ? precomputedViewDistanceMeters : length(surfaceOffsetFromEyeMeters);
     if (viewDistanceMeters <= 35.0) {
         return;
     }
@@ -26,22 +30,30 @@ void composeLocalValleyHeightHaze(
     const float climaticAridity = saturate(valleyHazeParameters.y);
     const float valleyFloorElevationMeters = valleyHazeParameters.z;
 
-    const float observerRadiusMeters = max(length(localObserverPositionMeters), 1.0);
-    const float surfaceRadiusMeters = max(length(surfacePointMeters), 1.0);
-    const float observerElevationMeters = observerRadiusMeters - planetRadiusMeters;
+    const float surfaceRadiusMeters =
+        precomputedSurfaceRadiusMeters > 0.0 ? precomputedSurfaceRadiusMeters : max(length(surfacePointMeters), 1.0);
     const float surfaceElevationMeters = surfaceRadiusMeters - planetRadiusMeters;
-
-    const float eyeHeightAboveFloorMeters = max(observerElevationMeters - valleyFloorElevationMeters, 0.0);
     const float surfaceHeightAboveFloorMeters = max(surfaceElevationMeters - valleyFloorElevationMeters, 0.0);
     const float inverseScaleHeight = 1.0 / max(valleyHazeScaleHeightMeters, 1.0);
-    const float normalizedEyeHeight = min(eyeHeightAboveFloorMeters * inverseScaleHeight, 32.0);
     const float normalizedSurfaceHeight = min(surfaceHeightAboveFloorMeters * inverseScaleHeight, 32.0);
+
+    float normalizedEyeHeight = precomputedNormalizedEyeHeight;
+    float observerVerticalDensity = precomputedObserverDensity;
+    if (normalizedEyeHeight < 0.0) {
+        const float observerRadiusMeters = max(length(localObserverPositionMeters), 1.0);
+        const float eyeHeightAboveFloorMeters =
+            max((observerRadiusMeters - planetRadiusMeters) - valleyFloorElevationMeters, 0.0);
+        normalizedEyeHeight = min(eyeHeightAboveFloorMeters * inverseScaleHeight, 32.0);
+        observerVerticalDensity = exp(-normalizedEyeHeight);
+    } else if (observerVerticalDensity < 0.0) {
+        observerVerticalDensity = exp(-normalizedEyeHeight);
+    }
 
     // Overflow-safe symmetric analytical integral of exp(-h(s) / H) along the view segment with exact horizontal limit.
     const float heightDifference = normalizedEyeHeight - normalizedSurfaceHeight;
     float meanVerticalDensity = 0.0;
     if (abs(heightDifference) > 1.0e-3) {
-        meanVerticalDensity = (exp(-normalizedSurfaceHeight) - exp(-normalizedEyeHeight)) / heightDifference;
+        meanVerticalDensity = (exp(-normalizedSurfaceHeight) - observerVerticalDensity) / heightDifference;
     } else {
         meanVerticalDensity = exp(-0.5 * (normalizedEyeHeight + normalizedSurfaceHeight));
     }
@@ -61,7 +73,8 @@ void composeLocalValleyHeightHaze(
     }
 
     const float3 localViewDirectionUnit = surfaceOffsetFromEyeMeters / viewDistanceMeters;
-    const float3 radialUpUnit = surfacePointMeters / surfaceRadiusMeters;
+    const float3 radialUpUnit =
+        precomputedSurfaceRadiusMeters > 0.0 ? precomputedRadialUpUnit : (surfacePointMeters / surfaceRadiusMeters);
     const float solarZenithCosine = clamp(dot(radialUpUnit, localSunDirectionUnit), -1.0, 1.0);
     const float daylightWeight = smoothstep(-0.08, 0.24, solarZenithCosine);
     const float cosineScatteringAngle = clamp(dot(localViewDirectionUnit, localSunDirectionUnit), -1.0, 1.0);

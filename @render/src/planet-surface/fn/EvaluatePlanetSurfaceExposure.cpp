@@ -175,11 +175,12 @@ float evaluatePlanetSurfaceCameraExposure(
 }
 
 float resolveAdaptedPlanetSurfaceCameraExposure(
-    CameraExposureAdaptationState& adaptationState, const engine::surfaceExplorer::SurfaceExplorer& explorer,
-    const engine::surfaceExplorer::SurfaceExplorerView& view, const glm::dvec3& viewUp, double planetRadiusMeters,
-    float tangentHalfFieldOfView, float aspectRatio, const SpaceSkyLayout& skyLayout,
-    const engine::surfaceExplorer::SurfaceRelief* relief, const PlanetSurfaceDrawOptions& options,
-    double frameDeltaSeconds, float& targetExposureScaleOut, core::WorkQueue* workQueue) noexcept {
+    CameraExposureAdaptationState& adaptationState, detail::CachedSurfaceExposureMetering& cachedMetering,
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
+    const glm::dvec3& viewUp, double planetRadiusMeters, float tangentHalfFieldOfView, float aspectRatio,
+    const SpaceSkyLayout& skyLayout, const engine::surfaceExplorer::SurfaceRelief* relief,
+    const PlanetSurfaceDrawOptions& options, double frameDeltaSeconds, float& targetExposureScaleOut,
+    core::WorkQueue* workQueue) noexcept {
     const glm::dvec3 observerFromCenter = view.eyeMeters + glm::dvec3{0.0, planetRadiusMeters, 0.0};
     const double observerRadiusMeters = glm::length(observerFromCenter);
     const glm::dvec3 observerWorldPositionMeters =
@@ -188,7 +189,6 @@ float resolveAdaptedPlanetSurfaceCameraExposure(
                   observerRadiusMeters
             : glm::dvec3{0.0, 0.0, 0.0};
 
-    thread_local detail::CachedSurfaceExposureMetering cachedMetering{};
     const detail::CachedSurfaceExposureMetering currentKey = detail::captureExposureMeteringKey(
         adaptationState, explorer, view, viewUp, observerWorldPositionMeters, planetRadiusMeters,
         tangentHalfFieldOfView, aspectRatio, skyLayout, relief, options);

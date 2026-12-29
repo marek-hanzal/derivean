@@ -8,12 +8,11 @@ struct DynamicSurfaceVoxelBatchUniforms {
 };
 
 struct DynamicSurfaceVoxelVertexOutput {
-    float4 clipPosition : SV_Position;
+    precise float4 clipPosition : SV_Position;
     float3 surfaceNormal : TEXCOORD0;
     float3 surfaceOffsetFromEyeMeters : TEXCOORD1;
-    float3 planetCenteredPosition : TEXCOORD2;
-    float3 matteAlbedo : TEXCOORD3;
-    float4 emissionRadianceAndTemperature : TEXCOORD4;
-    float3 localObjectPositionMeters : TEXCOORD5;
-    nointerpolation uint materialSeed : TEXCOORD6;
+    float3 matteAlbedo : TEXCOORD2;
+    float4 emissionRadianceAndTemperature : TEXCOORD3;
+    float3 localObjectPositionMeters : TEXCOORD4;
+    nointerpolation uint materialSeed : TEXCOORD5;
 };

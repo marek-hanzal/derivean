@@ -6,8 +6,12 @@
 #include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"
 #include "planet-surface/fn/EvaluateSurfaceWeatheringUniforms.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/constant/SurfaceVoxelHeight.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 #include "worker-pool/fn/WorkerPoolBudget.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
@@ -22,6 +26,40 @@ std::unique_ptr<core::WorkQueue> createPlanetSurfaceWorkQueue() {
                                              core::threading::ThreadQualityOfService::PerformanceCore);
 }
 
+namespace {
+
+[[nodiscard]] float resolveAuthoritativeMaximumPlanetaryReliefMeters(
+    const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
+    if (relief == nullptr) {
+        return 32000.0f;
+    }
+    double lowestElevationMeters = engine::surfaceExplorer::surfaceVoxelColumnElevationMeters(relief->reference);
+    double highestElevationMeters = lowestElevationMeters;
+    if (engine::surfaceExplorer::hasSurfaceGap(relief->reference)) {
+        lowestElevationMeters = std::min(lowestElevationMeters, relief->reference.floorLayer *
+                                                                    engine::surfaceExplorer::surfaceVoxelHeightMeters);
+    }
+    if (relief->planetaryCells && engine::surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
+        const auto& planetary = *relief->planetaryCells;
+        const bool hasRegionalMargins = planetary.hasImpactCraters;
+        const bool hasActiveLandforms =
+            planetary.processFields.valid && planetary.processFields.hasActiveMultiscaleLandforms;
+        const double lowerMarginMeters =
+            (hasRegionalMargins ? 4'000.0 : 0.0) + (hasActiveLandforms ? 1'250.0 : 0.0) +
+            ((!hasRegionalMargins && !hasActiveLandforms && planetary.hasSolidifiedBasaltCrust) ? 12.0 : 0.0);
+        const double upperMarginMeters = (hasRegionalMargins ? 2'500.0 : 0.0) + (hasActiveLandforms ? 1'800.0 : 0.0);
+        lowestElevationMeters =
+            std::min(lowestElevationMeters,
+                     planetary.minimumTopLayer * engine::surfaceExplorer::surfaceVoxelHeightMeters - lowerMarginMeters);
+        highestElevationMeters =
+            std::max(highestElevationMeters,
+                     planetary.maximumTopLayer * engine::surfaceExplorer::surfaceVoxelHeightMeters + upperMarginMeters);
+    }
+    return std::clamp(static_cast<float>(highestElevationMeters - lowestElevationMeters + 250.0), 1500.0f, 32000.0f);
+}
+
+} // namespace
+
 bool preparePlanetSurfaceFrame(SDL_GPUCommandBuffer* commandBuffer,
                                const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                                float aspectRatio, const SpaceSkyLayout& skyLayout,
@@ -29,6 +67,7 @@ bool preparePlanetSurfaceFrame(SDL_GPUCommandBuffer* commandBuffer,
                                const PlanetSurfaceDrawOptions& options, core::WorkQueue* workQueue,
                                SurfaceLightingClipmap& surfaceClipmap, OceanWaveFieldTextures& oceanWaveFieldTextures,
                                CameraExposureAdaptationState& exposureAdaptationState,
+                               detail::CachedSurfaceExposureMetering& cachedExposureMetering,
                                std::chrono::steady_clock::time_point& displayClockOrigin, bool& hasDisplayClockOrigin,
                                std::chrono::steady_clock::time_point& lastExposureFrameTimestamp,
                                bool& hasExposureFrameTimestamp, float& lastTargetCameraExposureScaleOut,
@@ -55,12 +94,13 @@ bool preparePlanetSurfaceFrame(SDL_GPUCommandBuffer* commandBuffer,
     lastExposureFrameTimestamp = frameTimestamp;
     hasExposureFrameTimestamp = true;
     lastCameraExposureScaleOut = resolveAdaptedPlanetSurfaceCameraExposure(
-        exposureAdaptationState, explorer, explorerView, viewUp, radiusMeters, tangentHalfAngle, aspectRatio, skyLayout,
-        relief, options, exposureDeltaSeconds, lastTargetCameraExposureScaleOut, workQueue);
+        exposureAdaptationState, cachedExposureMetering, explorer, explorerView, viewUp, radiusMeters, tangentHalfAngle,
+        aspectRatio, skyLayout, relief, options, exposureDeltaSeconds, lastTargetCameraExposureScaleOut, workQueue);
 
     PlanetSurfaceUniforms surfaceUniforms =
         buildPlanetSurfaceUniforms(explorer, explorerView, viewUp, radiusMeters, aspectRatio, verticalFieldOfView,
                                    skyLayout, options, lastCameraExposureScaleOut);
+    surfaceUniforms.maximumPlanetaryReliefMeters = resolveAuthoritativeMaximumPlanetaryReliefMeters(relief);
     const glm::vec4 clipmapSun{glm::vec3(surfaceUniforms.localSunAndCellsPerSide),
                                surfaceUniforms.solarIrradianceAndLightingOptions.x};
     const glm::vec4 clipmapMoon{glm::vec3(surfaceUniforms.localMoonDirectionAndIrradianceScale),
@@ -79,6 +119,19 @@ bool preparePlanetSurfaceFrame(SDL_GPUCommandBuffer* commandBuffer,
     surfaceUniforms.surfaceClipmap = surfaceClipmap.uniforms();
     surfaceUniforms.surfaceWeatheringAndValleyHazeParameters = evaluateSurfaceWeatheringAndValleyHazeParameters(
         explorer, radiusMeters, relief, options.surfaceAtmosphericPressureScale, surfaceClipmap.rings());
+    const float valleyHazeScaleHeightMeters = surfaceUniforms.surfaceWeatheringAndValleyHazeParameters.w;
+    if (valleyHazeScaleHeightMeters > 1.0f) {
+        const float planetRadiusSingle = std::max(surfaceUniforms.eyeMetersAndRadius.w, 1.0f);
+        const float observerRadiusMeters =
+            std::max(glm::length(glm::vec3(surfaceUniforms.localObserverAndSolarRadiusRadians)), 1.0f);
+        const float eyeHeightAboveFloorMeters = std::max((observerRadiusMeters - planetRadiusSingle) -
+                                                             surfaceUniforms.surfaceWeatheringAndValleyHazeParameters.z,
+                                                         0.0f);
+        surfaceUniforms.flashlightConeAndReferenceDistance.w =
+            std::min(eyeHeightAboveFloorMeters / valleyHazeScaleHeightMeters, 32.0f);
+    } else {
+        surfaceUniforms.flashlightConeAndReferenceDistance.w = 0.0f;
+    }
 
     OceanWaveFieldFrameData oceanWaveFieldData =
         buildOceanWaveFieldFrameData(explorer, explorerView, radiusMeters, relief);

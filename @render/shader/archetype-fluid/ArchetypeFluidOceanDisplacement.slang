@@ -145,7 +145,6 @@ ArchetypeFluidVertexOutput buildDisplacedTranslucentFluidVertexOutput(
     output.worldCurvedNormal = curvedNormalUnit;
     output.materialCoordinatesMeters = float3(baseChartMeters.x, displacedElevationMeters, baseChartMeters.y);
     output.surfaceOffsetFromEyeMeters = displacedProjection.eyeRelativePointMeters;
-    output.planetCenteredPosition = displacedProjection.projectedPointMeters / planetRadiusMeters + float3(0.0, 1.0, 0.0);
     output.fluidStateChannels = float4(
         fluidDepthMeters, chartNormalAndTemperatureKelvin.w,
         saturate(meltIcePresenceAndVelocity.x), iceCoverFraction);

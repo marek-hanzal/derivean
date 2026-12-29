@@ -2,6 +2,7 @@
 
 #include "cascade-shadows/schema/CascadeShadowShaderUniforms.hpp"
 #include "cascade-shadows/schema/SurfaceDepthPassMode.hpp"
+#include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
 #include "planet-surface/schema/DynamicBoulderArchetypeRange.hpp"
 #include "planet-surface/schema/DynamicBoulderInstanceBucket.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
@@ -21,8 +22,10 @@ class GraphicsDevice;
 
 namespace world {
 
+class AtmosphereLookupTextures;
 class CascadeShadowRenderer;
 class ScreenSpaceAmbientOcclusion;
+class VolumetricCloudNoiseTextures;
 
 // Instanced 3D dual-contoured faceted rock boulder pass drawing incoming bolide clusters and ballistic ejecta
 // directly into the planetary surface reversed-Z depth buffer and HDR radiance target.
@@ -44,9 +47,13 @@ class DynamicSurfaceVoxelRenderer {
     void drawDepthOnly(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands,
                        const PlanetSurfaceUniforms& uniforms, SurfaceDepthPassMode depthPassMode) const noexcept;
     void draw(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands, const PlanetSurfaceUniforms& uniforms,
+              const AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
               const CascadeShadowShaderUniforms& cascadeShadowUniforms,
               const CascadeShadowRenderer* cascadeShadowRenderer,
-              const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion, bool useLinearHdrPipeline) const noexcept;
+              const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
+              const VolumetricCloudNoiseTextures* volumetricCloudNoise,
+              const AtmosphereLookupTextures* atmosphereLookupTextures, bool useLinearHdrPipeline,
+              bool reusePrepassDepth) const noexcept;
     void finishSubmission(bool wasSubmitted) noexcept;
 
     [[nodiscard]] std::uint32_t uploadedInstanceCount() const noexcept {
@@ -60,8 +67,10 @@ class DynamicSurfaceVoxelRenderer {
                               const PlanetSurfaceUniforms& uniforms) const noexcept;
 
     SDL_GPUDevice* device_ = nullptr;
-    SDL_GPUGraphicsPipeline* hdrPipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* sdrPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* hdrDepthEqualPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* sdrDepthEqualPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* hdrDepthWritePipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* sdrDepthWritePipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* shadowDepthPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* prepassDepthPipeline_ = nullptr;
     SDL_GPUBuffer* storageBuffer_ = nullptr;

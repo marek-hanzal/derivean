@@ -45,7 +45,8 @@ float evaluateArchetypeFluidClipmapShadow(
 ) {
     float shadowVisibility = evaluateSurfaceHorizonShadow(
         surfaceUniforms.surfaceClipmap, chartPositionMeters, elevationMeters, radialUpUnit, lightDirectionUnit,
-        planetRadiusMeters, lightAngularRadiusRadians, clipmapOuterFadeWeight, baseClipmapRingIndex, 12, 0.0);
+        planetRadiusMeters, lightAngularRadiusRadians, clipmapOuterFadeWeight, baseClipmapRingIndex, 12, 0.0,
+        surfaceUniforms.maximumPlanetaryReliefMeters);
     if (atmospherePressureScale > 0.0) {
         shadowVisibility *= evaluateSurfaceChartCloudShadow(
             radialUpUnit, lightDirectionUnit, surfaceUniforms.chartEastWorldAndReserved.xyz,

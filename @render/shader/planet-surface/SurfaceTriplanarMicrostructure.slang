@@ -36,7 +36,7 @@ void accumulateFractalClastOctave(
 
     heightAccumulated += lerp(combinedValue, clastValue, granularClastWeight) * (heightScale * reliefScale);
     gradientAccumulated += lerp(combinedGradient, clastGradient, granularClastWeight) * (metricHeightMeters * reliefScale);
-    clastCavitySignal += smoothstep(0.15, -0.62, combinedValue) * (0.45 + 0.55 * granularClastWeight) *
+    clastCavitySignal += (1.0 - smoothstep(-0.62, 0.15, combinedValue)) * (0.45 + 0.55 * granularClastWeight) *
                          bandWeight * cavityScale;
 }
 
@@ -63,7 +63,7 @@ SurfaceTriplanarMicrostructureSample evaluateSurfaceTriplanarMicrostructure(
     float3 surfaceNormalChartUnit, float3 sunDirectionChartUnit, float3 viewDirectionChartUnit,
     float stratigraphicBandPhase, float stratigraphicHeightMeters, float3 stratigraphicGradientDirectionChart,
     float stratigraphicDipExposure, float vertexFractureProximity, float horizontalFootprintMeters,
-    float stratigraphicFootprintMeters, float isotropicFootprintMeters
+    float stratigraphicFootprintMeters, float isotropicFootprintMeters, float eyeDistanceMeters, float snowIceCover
 ) {
     const float cellsPerMeter = float(max(surfaceGrid.z, 1u));
     const float3 voxelCoordinates = materialCoordinatesMeters * cellsPerMeter;
@@ -240,8 +240,9 @@ SurfaceTriplanarMicrostructureSample evaluateSurfaceTriplanarMicrostructure(
     sample.albedoGrainSignal = albedoGrainSignal;
     sample.roughnessDelta = roughnessDelta;
     sample.unresolvedNormalVariance = unresolvedNormalVariance;
-    sample.snowCrystalSparkle = evaluateSnowCrystalSparkleSignal(
-        parameters.crystalSparkleStrength, materialCoordinatesMeters, surfaceGrid, viewDirectionChartUnit,
-        horizontalFootprintMeters);
+    sample.snowCrystalSparkle = (eyeDistanceMeters < 60.0 && snowIceCover <= 0.14)
+        ? evaluateSnowCrystalSparkleSignal(parameters.crystalSparkleStrength, materialCoordinatesMeters, surfaceGrid,
+                                           viewDirectionChartUnit, horizontalFootprintMeters)
+        : 0.0;
     return sample;
 }

@@ -52,33 +52,8 @@ VolumetricTerrainVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
     const float3 coarseUnitNormalChart = decodeOctahedralChartUnitNormal(fineAndCoarseOctahedralNormals.zw);
     float3 unitNormalChart = normalize(lerp(fineUnitNormalChart, coarseUnitNormalChart, morphWeight));
 
-    // Deterministic convective vertical heave and rocking on molten silicate crust tiles, evaluated identically in
-    // shadow cascades, reversed-Z camera depth prepass, and Pass-1 COMPAREOP_EQUAL shading (zero Early-Z acne).
-    const float liveElapsedSeconds = max(uniforms.solarIrradianceAndLightingOptions.y, 0.0);
-    const float moltenPlateFlag = unpackSurfaceMagmaMoltenPlateFlag(packedMatterThermalAndAlbedo.y);
-    if (moltenPlateFlag > 0.5 && liveElapsedSeconds > 0.0) {
-        const float heaveDistanceFade = 1.0 - smoothstep(260.0, 1400.0, morphDistanceMeters);
-        if (heaveDistanceFade > 1.0e-3) {
-            const float2 phaseOriginMeters =
-                chartMeters + float2(uniforms.surfaceGrid.xy) / max(float(uniforms.surfaceGrid.z), 1.0);
-            const float wavePhaseA =
-                phaseOriginMeters.x * 0.048 + phaseOriginMeters.y * 0.031 - liveElapsedSeconds * 0.42;
-            const float wavePhaseB =
-                phaseOriginMeters.x * -0.029 + phaseOriginMeters.y * 0.056 + liveElapsedSeconds * 0.31;
-            const float wavePhaseC =
-                phaseOriginMeters.x * 0.115 + phaseOriginMeters.y * -0.088 - liveElapsedSeconds * 0.68;
-            const float heaveMeters =
-                (0.24 * sin(wavePhaseA) + 0.18 * sin(wavePhaseB) + 0.09 * sin(wavePhaseC)) * heaveDistanceFade;
-            const float slopeEast =
-                (0.24 * 0.048 * cos(wavePhaseA) - 0.18 * 0.029 * cos(wavePhaseB) + 0.09 * 0.115 * cos(wavePhaseC)) *
-                heaveDistanceFade;
-            const float slopeSouth =
-                (0.24 * 0.031 * cos(wavePhaseA) + 0.18 * 0.056 * cos(wavePhaseB) - 0.09 * 0.088 * cos(wavePhaseC)) *
-                heaveDistanceFade;
-            elevationMeters += heaveMeters;
-            unitNormalChart = normalize(unitNormalChart + float3(-slopeEast, 0.0, -slopeSouth));
-        }
-    }
+    applyMoltenCrustVerticalHeave(uniforms, chartMeters, morphDistanceMeters, packedMatterThermalAndAlbedo.y,
+                                  elevationMeters, unitNormalChart);
 
     return buildVolumetricTerrainVertexOutput(
         uniforms, chartMeters, elevationMeters, unitNormalChart, asuint(packedMatterThermalAndAlbedo.x),

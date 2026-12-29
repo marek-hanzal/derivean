@@ -101,10 +101,11 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     PlanetSurfacePreparedFrame preparedFrame{};
     if (!preparePlanetSurfaceFrame(
             commands, explorer, radiusMeters, aspectRatio, skyLayout, relief, options, activeWorkQueue, surfaceClipmap_,
-            oceanWaveFieldTextures_, clockAndExposure_.exposureAdaptation, clockAndExposure_.displayClockOrigin,
-            clockAndExposure_.hasDisplayClockOrigin, clockAndExposure_.lastExposureFrameTimestamp,
-            clockAndExposure_.hasExposureFrameTimestamp, clockAndExposure_.lastTargetCameraExposureScale,
-            clockAndExposure_.lastCameraExposureScale, preparedFrame)) {
+            oceanWaveFieldTextures_, clockAndExposure_.exposureAdaptation, clockAndExposure_.cachedExposureMetering,
+            clockAndExposure_.displayClockOrigin, clockAndExposure_.hasDisplayClockOrigin,
+            clockAndExposure_.lastExposureFrameTimestamp, clockAndExposure_.hasExposureFrameTimestamp,
+            clockAndExposure_.lastTargetCameraExposureScale, clockAndExposure_.lastCameraExposureScale,
+            preparedFrame)) {
         return false;
     }
 

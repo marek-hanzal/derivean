@@ -1,3 +1,5 @@
+// Cohesion note (~259 lines): owns the dual-cascade JONSWAP spectrum texture lifecycle, CPU-to-GPU upload, and vertex
+// plus fragment sampler bindings shared by translucent ocean and fluid passes.
 #include "planet-surface/service/OceanWaveFieldTextures.hpp"
 
 #include <algorithm>
@@ -214,6 +216,18 @@ void OceanWaveFieldTextures::bind(SDL_GPURenderPass* renderPass, std::uint32_t f
         {chopFieldTexture_, waveFieldSampler_},
     }};
     SDL_BindGPUFragmentSamplers(renderPass, firstSlot, bindings.data(), static_cast<Uint32>(bindings.size()));
+}
+
+void OceanWaveFieldTextures::bindVertex(SDL_GPURenderPass* renderPass, std::uint32_t firstSlot) const noexcept {
+    if (renderPass == nullptr || swellFieldTexture_ == nullptr || chopFieldTexture_ == nullptr ||
+        waveFieldSampler_ == nullptr) {
+        return;
+    }
+    const std::array<SDL_GPUTextureSamplerBinding, 2U> bindings{{
+        {swellFieldTexture_, waveFieldSampler_},
+        {chopFieldTexture_, waveFieldSampler_},
+    }};
+    SDL_BindGPUVertexSamplers(renderPass, firstSlot, bindings.data(), static_cast<Uint32>(bindings.size()));
 }
 
 void OceanWaveFieldTextures::release() noexcept {

@@ -101,7 +101,7 @@ namespace derivean::render::world {
     SDL_GPUCommandBuffer* commandBuffer, SDL_GPUComputePipeline* pipeline, SDL_GPUTexture* sourceTexture,
     SDL_GPUSampler* sourceSampler, SDL_GPUTexture* outputTexture, const void* uniformData,
     std::uint32_t uniformByteCount, std::uint32_t groupCountX, std::uint32_t groupCountY) noexcept {
-    const SDL_GPUStorageTextureReadWriteBinding outputBinding{outputTexture, 0U, 0U, false, 0U, 0U, 0U};
+    const SDL_GPUStorageTextureReadWriteBinding outputBinding{outputTexture, 0U, 0U, true, 0U, 0U, 0U};
     SDL_GPUComputePass* computePass = SDL_BeginGPUComputePass(commandBuffer, &outputBinding, 1U, nullptr, 0U);
     if (computePass == nullptr) {
         return false;

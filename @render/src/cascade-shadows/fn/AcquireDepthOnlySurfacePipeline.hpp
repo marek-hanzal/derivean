@@ -45,7 +45,7 @@ namespace derivean::render::world {
             pipelineDescription.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
             pipelineDescription.rasterizer_state.cull_mode = cullMode;
             pipelineDescription.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
-            pipelineDescription.rasterizer_state.enable_depth_clip = false;
+            pipelineDescription.rasterizer_state.enable_depth_clip = !isShadowCascade;
             pipelineDescription.target_info.color_target_descriptions = nullptr;
             pipelineDescription.target_info.num_color_targets = 0U;
             pipelineDescription.target_info.has_depth_stencil_target = true;

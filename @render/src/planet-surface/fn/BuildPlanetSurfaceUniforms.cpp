@@ -74,7 +74,7 @@ PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::
         0.0f,
     };
     surface.cameraExposureScale = cameraExposureScale;
-    surface.enableHeightfieldGeomorphing = 1.0f;
+    surface.maximumPlanetaryReliefMeters = 32000.0f;
     const LocalLunarIlluminationState lunarIllumination =
         evaluateLocalLunarIllumination(skyLayout, explorer, options.surfaceAtmosphericPressureScale);
     surface.localMoonDirectionAndIrradianceScale = lunarIllumination.directionAndIrradianceScale;

@@ -24,6 +24,7 @@ class OceanWaveFieldTextures {
         const simulation::columnHydrosphere::OceanWaveGpuFieldSnapshot& snapshot) const noexcept;
     void finishSubmission(bool wasSubmitted) noexcept;
     void bind(SDL_GPURenderPass* renderPass, std::uint32_t firstSlot = 5U) const noexcept;
+    void bindVertex(SDL_GPURenderPass* renderPass, std::uint32_t firstSlot = 0U) const noexcept;
 
     [[nodiscard]] std::uint64_t uploadCount() const noexcept {
         return uploadCount_;

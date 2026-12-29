@@ -18,15 +18,19 @@
 
 [shader("fragment")]
 float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
+    // Evaluate screen-space derivatives strictly in uniform control flow BEFORE conditional discard.
+    const float3 materialDerivativeX = ddx(input.materialCoordinatesMeters);
+    const float3 materialDerivativeY = ddy(input.materialCoordinatesMeters);
     const float fluidPresence = saturate(input.opticalAbsorptionAndPresence.w);
     if (fluidPresence < 0.01) {
         discard;
     }
 
-    const float3 radialUp = normalize(input.planetCenteredPosition);
-    const float3 macroNormal = normalize(input.worldCurvedNormal);
     const float planetRadiusMeters = max(uniforms.eyeMetersAndRadius.w, 1.0);
-    const float3 surfacePointMeters = input.planetCenteredPosition * planetRadiusMeters;
+    const float3 surfacePointMeters = input.surfaceOffsetFromEyeMeters + uniforms.localObserverAndSolarRadiusRadians.xyz;
+    const float3 radialUp = normalize(surfacePointMeters);
+    const float3 planetCenteredPosition = surfacePointMeters / planetRadiusMeters;
+    const float3 macroNormal = normalize(input.worldCurvedNormal);
     const float2 chartPositionMeters = input.materialCoordinatesMeters.xz;
     const float surfaceElevationMeters = input.materialCoordinatesMeters.y;
     const float eyeDistanceMeters = max(length(input.surfaceOffsetFromEyeMeters), 1.0e-5);
@@ -40,7 +44,7 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
     const float iceWeight = iceCoverFraction * (1.0 - meltWeight);
 
     const SurfaceSolarEclipseContext solarContext =
-        evaluateSurfaceSolarEclipseContext(uniforms, input.planetCenteredPosition, radialUp);
+        evaluateSurfaceSolarEclipseContext(uniforms, planetCenteredPosition, radialUp);
     const float3 sunDirection = solarContext.sunDirectionUnit;
     const float clipmapOuterFadeWeight = computeClipmapOuterFadeWeight(uniforms.surfaceClipmap, chartPositionMeters);
     const int baseClipmapRingIndex =
@@ -131,8 +135,6 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
         saturate(microRelief.cavityOcclusion * screenSpaceOcclusion), 1.0, true, 0.0);
     float resolvedEmissionTemperatureKelvin = bulkTemperatureKelvin * meltWeight;
 
-    const float3 materialDerivativeX = ddx(input.materialCoordinatesMeters);
-    const float3 materialDerivativeY = ddy(input.materialCoordinatesMeters);
     const OpaqueFluidMoltenCrustResult moltenCrust = evaluateOpaqueFluidMoltenCrustShading(
         magmaCrustUniforms, meltWeight, bulkTemperatureKelvin, chilledSilicateAlbedo, input.materialCoordinatesMeters,
         materialDerivativeX, materialDerivativeY, macroNormal, radialUp, viewDirectionUnit, sunDirection,

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-surface/fn/CachePlanetSurfaceExposureMetering.hpp"
 #include "world/schema/CameraExposureAdaptationState.hpp"
 
 #include <chrono>
@@ -19,6 +20,7 @@ struct PlanetSurfaceClockAndExposureState {
     double lastGpuUploadMilliseconds = 0.0;
     double lastGpuEncodeMilliseconds = 0.0;
     CameraExposureAdaptationState exposureAdaptation{};
+    detail::CachedSurfaceExposureMetering cachedExposureMetering{};
     std::chrono::steady_clock::time_point displayClockOrigin{};
     bool hasDisplayClockOrigin = false;
     std::chrono::steady_clock::time_point lastExposureFrameTimestamp{};

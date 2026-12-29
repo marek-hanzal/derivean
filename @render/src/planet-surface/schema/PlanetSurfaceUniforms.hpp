@@ -17,17 +17,18 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::vec4 localSunAndCellsPerSide;
     glm::vec4 solarIrradianceAndLightingOptions;
     glm::vec4 localObserverAndSolarRadiusRadians;
-    glm::uvec4 surfaceGrid;        // xy: origin in cells, z: cells per meter, w: terrain pass.
-    glm::uvec4 regionalGeometry{}; // x: gap offset, y: solar shadow possible, z: heightfield offset, w:
-                                   // uniform/transition roofs.
+    glm::uvec4 surfaceGrid;        // xy: origin in cells, z: cells per meter, w: reserved.
+    glm::uvec4 regionalGeometry{}; // x: reserved, y: solar eclipse shadow possible,
+                                   // z: store depth after translucent fluid pass, w: reserved.
     EclipseGeometry localEclipseGeometry{};
     glm::vec4 flashlightOriginOffsetAndRangeMeters{};
     glm::vec4 flashlightDirectionAndPower{};
+    // xyz: innerCosine, outerCosine, referenceDistanceMeters, w: frame-constant valley haze observer normalized height.
     glm::vec4 flashlightConeAndReferenceDistance{};
     float cameraExposureScale = 0.94f;
     float linearHdrOutput = 0.0f; // > 0.5 selects linear HDR radiance output.
-    float enableHeightfieldGeomorphing =
-        0.0f;                       // > 0.5 enables radial 3D CDLOD vertex geomorphing using chart*.w observer.
+    float maximumPlanetaryReliefMeters =
+        32000.0f; // Authoritative maximum planet topographic relief (m) for horizon march & froxel bounds.
     float isShadowDepthPass = 0.0f; // > 0.5 suppresses underwater closing skirts during directional shadow cascades.
     // x: reference initial skin/bulk temperature (kelvin), y: quiescent ambient skin temperature (kelvin),
     // z: skin cooling gate start (kelvin), w: skin cooling gate end (kelvin).

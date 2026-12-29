@@ -53,16 +53,32 @@ float sampleSingleCascadeVisibility(Sampler2DArray cascadeShadowDepthArray,
     }
     insideBoundsOut = true;
 
+    // Pre-baked 8-tap Vogel spiral offsets (sqrt((i + 0.5) / 8) * (cos(i * goldenAngle), sin(i * goldenAngle)))
+    // rotated per pixel by a single sincos pair instead of 16 trig + 8 sqrt calls per cascade sample.
+    static const float2 vogelDiskOffsets[8] = {
+        float2(0.25000000, 0.00000000),
+        float2(-0.31936647, 0.29241248),
+        float2(0.04877796, -0.55688483),
+        float2(0.42209876, 0.50924713),
+        float2(-0.71869195, -0.21443393),
+        float2(0.73308879, -0.38740266),
+        float2(-0.37121941, 0.82139890),
+        float2(-0.27386299, -0.92870828),
+    };
     const float rotationAngleRadians = evaluateCascadeShadowGradientNoise(screenPixelPosition) * 6.2831853;
+    float rotationSine;
+    float rotationCosine;
+    sincos(rotationAngleRadians, rotationSine, rotationCosine);
     const float cascadeDistanceFraction = float(cascadeIndex) * (1.0 / 3.0);
     const float filterRadiusTextureSpace = lerp(1.65, 2.05, cascadeDistanceFraction) * inverseResolution;
+    const float2 rotatedAxisX = float2(rotationCosine, rotationSine) * filterRadiusTextureSpace;
+    const float2 rotatedAxisY = float2(-rotationSine, rotationCosine) * filterRadiusTextureSpace;
     const float cascadeLayer = float(cascadeIndex);
     float visibleTapSum = 0.0;
     [unroll]
     for (int tapIndex = 0; tapIndex < 8; ++tapIndex) {
-        const float tapRadius = sqrt((float(tapIndex) + 0.5) * 0.125);
-        const float tapAngle = float(tapIndex) * 2.39996323 + rotationAngleRadians;
-        const float2 tapOffset = float2(cos(tapAngle), sin(tapAngle)) * (tapRadius * filterRadiusTextureSpace);
+        const float2 baseOffset = vogelDiskOffsets[tapIndex];
+        const float2 tapOffset = rotatedAxisX * baseOffset.x + rotatedAxisY * baseOffset.y;
         const float blockerDepth =
             cascadeShadowDepthArray.SampleLevel(float3(shadowTextureCoordinate + tapOffset, cascadeLayer), 0.0).r;
         visibleTapSum += (receiverDepth <= blockerDepth) ? 1.0 : 0.0;

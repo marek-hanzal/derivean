@@ -54,14 +54,11 @@ DynamicSurfaceVoxelVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, 
     const float3 rotatedNormalUnit =
         normalize(rotateByUnitQuaternion(orientationQuaternion, localUnitNormalAndTextureCoordinateV.xyz));
     const float3 eyeRelativePositionMeters = centerAndDiameterMeters.xyz + rotatedVertexMeters;
-    const float3 chartPointMeters = eyeRelativePositionMeters + uniforms.eyeMetersAndRadius.xyz;
-    const float planetRadiusMeters = max(uniforms.eyeMetersAndRadius.w, 1.0);
 
     DynamicSurfaceVoxelVertexOutput output;
     output.clipPosition = mul(uniforms.viewProjection, float4(eyeRelativePositionMeters, 1.0));
     output.surfaceNormal = rotatedNormalUnit;
     output.surfaceOffsetFromEyeMeters = eyeRelativePositionMeters;
-    output.planetCenteredPosition = chartPointMeters / planetRadiusMeters + float3(0.0, 1.0, 0.0);
     output.matteAlbedo = max(albedoAndTemperature.xyz, float3(0.0, 0.0, 0.0));
     output.emissionRadianceAndTemperature = float4(
         computePhysicalBlackbodyLinearColor(albedoAndTemperature.w) * referenceSilicateThermalEmissivity,

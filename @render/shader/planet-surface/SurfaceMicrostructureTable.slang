@@ -106,7 +106,9 @@ SurfaceMicrostructureParameters resolveBlendedSurfaceMicrostructure(
     const float inverseTotalWeight = 1.0 / totalWeight;
     [unroll]
     for (uint rowIndex = 0u; rowIndex < 11u; ++rowIndex) {
-        accumulateMicrostructureRow(rowIndex, rawWeights[rowIndex] * inverseTotalWeight, blended);
+        if (rawWeights[rowIndex] > 0.0) {
+            accumulateMicrostructureRow(rowIndex, rawWeights[rowIndex] * inverseTotalWeight, blended);
+        }
     }
     return blended;
 }

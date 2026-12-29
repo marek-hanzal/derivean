@@ -53,11 +53,11 @@ namespace derivean::render::world {
 }
 
 [[nodiscard]] inline SDL_GPUTexture* createHdrBloomTexture(SDL_GPUDevice* gpuDevice, std::uint32_t widthPixels,
-                                                           std::uint32_t heightPixels,
+                                                           std::uint32_t heightPixels, SDL_GPUTextureFormat format,
                                                            SDL_GPUTextureUsageFlags usageFlags) {
     const SDL_GPUTextureCreateInfo textureInformation{
         .type = SDL_GPU_TEXTURETYPE_2D,
-        .format = hdrSceneTextureFormat,
+        .format = format,
         .usage = usageFlags,
         .width = widthPixels,
         .height = heightPixels,
@@ -71,15 +71,20 @@ namespace derivean::render::world {
 
 [[nodiscard]] inline SDL_GPUTexture* createHdrSceneColorTexture(SDL_GPUDevice* gpuDevice, std::uint32_t widthPixels,
                                                                 std::uint32_t heightPixels) {
-    return createHdrBloomTexture(gpuDevice, widthPixels, heightPixels,
+    return createHdrBloomTexture(gpuDevice, widthPixels, heightPixels, hdrSceneTextureFormat,
                                  SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
 }
 
 [[nodiscard]] inline SDL_GPUTexture* createHdrBloomMipTexture(SDL_GPUDevice* gpuDevice, std::uint32_t widthPixels,
                                                               std::uint32_t heightPixels) {
-    return createHdrBloomTexture(gpuDevice, widthPixels, heightPixels,
-                                 SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE |
-                                     SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE);
+    constexpr SDL_GPUTextureUsageFlags mipUsageFlags = SDL_GPU_TEXTUREUSAGE_SAMPLER |
+                                                       SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE |
+                                                       SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE;
+    const SDL_GPUTextureFormat mipFormat =
+        SDL_GPUTextureSupportsFormat(gpuDevice, hdrSceneTextureFormat, SDL_GPU_TEXTURETYPE_2D, mipUsageFlags)
+            ? hdrSceneTextureFormat
+            : SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    return createHdrBloomTexture(gpuDevice, widthPixels, heightPixels, mipFormat, mipUsageFlags);
 }
 
 } // namespace derivean::render::world

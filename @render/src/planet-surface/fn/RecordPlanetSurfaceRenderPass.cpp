@@ -67,7 +67,9 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     const bool hasTranslucentFluid = inputs.terrainTileManager != nullptr &&
                                      inputs.atmosphereLookupTextures != nullptr &&
                                      inputs.terrainTileManager->hasDrawableTranslucentFluidTiles();
-    const bool hasAnyTerrainGeometry = hasOpaqueTerrain || hasTranslucentFluid;
+    const bool hasDynamicVoxels =
+        inputs.dynamicVoxelRenderer != nullptr && inputs.dynamicVoxelRenderer->uploadedInstanceCount() != 0U;
+    const bool hasAnyTerrainGeometry = hasOpaqueTerrain || hasTranslucentFluid || hasDynamicVoxels;
     if (inputs.skyRenderer != nullptr && skyUniforms.atmosphericShellParameters.x > 0.0f &&
         !inputs.skyRenderer->prepareAtmosphereLayer(inputs.commandBuffer, skyUniforms, *inputs.volumetricCloudNoise,
                                                     skyViewportWidthPixels, skyViewportHeightPixels,
@@ -81,8 +83,6 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         return false;
     }
 
-    const bool hasDynamicVoxels =
-        inputs.dynamicVoxelRenderer != nullptr && inputs.dynamicVoxelRenderer->uploadedInstanceCount() != 0U;
     const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
     CascadeShadowShaderUniforms cascadeShadowUniforms{};
     bool depthPrepassExecuted = false;
@@ -139,9 +139,10 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                                               inputs.screenSpaceOcclusion, useLinearHdrPipeline, depthPrepassExecuted);
     }
     if (hasDynamicVoxels) {
-        inputs.dynamicVoxelRenderer->draw(renderPass, inputs.commandBuffer, surfaceUniforms, cascadeShadowUniforms,
-                                          inputs.cascadeShadowRenderer, inputs.screenSpaceOcclusion,
-                                          useLinearHdrPipeline);
+        inputs.dynamicVoxelRenderer->draw(
+            renderPass, inputs.commandBuffer, surfaceUniforms, sharedAtmosphereLookupPointer, cascadeShadowUniforms,
+            inputs.cascadeShadowRenderer, inputs.screenSpaceOcclusion, inputs.volumetricCloudNoise,
+            inputs.atmosphereLookupTextures, useLinearHdrPipeline, depthPrepassExecuted);
     }
     if (inputs.skyRenderer != nullptr) {
         inputs.skyRenderer->drawComposite(renderPass, inputs.commandBuffer, skyUniforms, *inputs.skyTextures,
@@ -149,6 +150,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     }
     SDL_EndGPURenderPass(renderPass);
 
+    surfaceUniforms.regionalGeometry.z = hasVolumetricPlumes ? 1U : 0U;
     if (hasTranslucentFluid &&
         !inputs.terrainTileManager->drawTranslucentFluidPass(terrainTileManager::TerrainTileTranslucentPassInputs{
             .commandBuffer = inputs.commandBuffer,

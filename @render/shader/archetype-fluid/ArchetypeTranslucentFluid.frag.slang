@@ -1,7 +1,7 @@
-// Per-tile Pass 2 translucent FluidChannel fragment shader combining full-range dual-cascade JONSWAP wave normals,
-// sub-voxel micro-capillary sun-glint wavelets, Toksvig roughness, Fresnel atmospheric/cloud sky reflection,
-// depth-safe 3D Snell refraction with Beer-Lambert Pope & Fry absorption, backlit wave-crest subsurface scattering,
-// Koepke (1984) breaking whitecap & shoreline swash foam, and marginal pancake/brash sea-ice floe blending.
+// Cohesion note (~256 lines): per-tile Pass 2 translucent FluidChannel fragment shader combining full-range dual-cascade
+// JONSWAP wave normals, sub-voxel micro-capillary sun-glint wavelets, Toksvig roughness, Fresnel atmospheric/cloud sky
+// reflection, depth-safe 3D Snell refraction with Beer-Lambert Pope & Fry absorption, backlit wave-crest subsurface
+// scattering, Koepke (1984) breaking whitecap & shoreline swash foam, and marginal pancake/brash sea-ice floe blending.
 // References: Pope & Fry (1997); Hasselmann et al. (1973); Cox & Munk (1954); Koepke (1984);
 // Morel & Prieur (1977); Toksvig (2005); Perovich (1996); Hillaire (2020) (docs/credits.md).
 #include "archetype-fluid/ArchetypeFluidCommon.slang"
@@ -52,10 +52,11 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
         (vertexAbsorptionRgb.x + vertexAbsorptionRgb.y + vertexAbsorptionRgb.z) > 1.0e-5 ? 1.0 : 0.0;
     const float3 absorptionCoefficientPerMeter = lerp(popeFryAbsorptionPerMeter, vertexAbsorptionRgb, hasVertexAbsorption);
 
-    const float3 radialUpUnit = normalize(input.planetCenteredPosition);
-    const float3 baseNormalUnit = normalize(input.worldCurvedNormal);
     const float planetRadiusMeters = max(uniforms.eyeMetersAndRadius.w, 1.0);
-    const float3 surfacePointMeters = input.planetCenteredPosition * planetRadiusMeters;
+    const float3 surfacePointMeters = input.surfaceOffsetFromEyeMeters + uniforms.localObserverAndSolarRadiusRadians.xyz;
+    const float3 radialUpUnit = normalize(surfacePointMeters);
+    const float3 planetCenteredPosition = surfacePointMeters / planetRadiusMeters;
+    const float3 baseNormalUnit = normalize(input.worldCurvedNormal);
     const float2 chartPositionMeters = input.materialCoordinatesMeters.xz;
     const float fluidElevationMeters = input.materialCoordinatesMeters.y;
     const float verticalWaveDisplacementMeters = input.oceanWaveDisplacementAndState.x;
@@ -65,14 +66,12 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
     const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
     const float lunarIrradianceScale = uniforms.localMoonDirectionAndIrradianceScale.w;
 
-    // Sample JONSWAP wave normals, clipmap horizon shadows, and upwind terrain sheltering at the undisplaced
-    // still-water equilibrium elevation so wave troughs never self-shadow or self-shelter against the static clipmap.
-    const ArchetypeFluidGnomonicProjection waveSampleProjection =
-        evaluateArchetypeFluidGnomonicProjection(chartPositionMeters, stillWaterElevationMeters, uniforms.eyeMetersAndRadius);
-    const float3 waveSamplePointChartMeters = waveSampleProjection.projectedPointMeters;
+    // Derive undisplaced still-water chart point directly along radialUpUnit without repeating gnomonic projection.
+    const float3 waveSamplePointChartMeters =
+        (surfacePointMeters - radialUpUnit * verticalWaveDisplacementMeters) - float3(0.0, planetRadiusMeters, 0.0);
 
     const ArchetypeFluidIncidentLighting lighting = evaluateArchetypeFluidIncidentLighting(
-        atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms, uniforms, input.planetCenteredPosition,
+        atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms, uniforms, planetCenteredPosition,
         surfacePointMeters, chartPositionMeters, stillWaterElevationMeters, radialUpUnit, baseNormalUnit, planetRadiusMeters);
     const SurfaceFlashlightLightSample flashlightSample = evaluateSurfaceFlashlightLightSample(
         input.surfaceOffsetFromEyeMeters, uniforms.flashlightOriginOffsetAndRangeMeters,
@@ -154,7 +153,7 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
         uniforms.regionalGeometry.y != 0u, uniforms.chartEastWorldAndReserved.xyz,
         uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, input.clipPosition.xy,
         airTransmittance, airInscatter, uniforms.cascadeAnchorSurfacePointAndReserved.w,
-        uniforms.surfaceWeatheringAndValleyHazeParameters);
+        uniforms.surfaceWeatheringAndValleyHazeParameters, uniforms.flashlightConeAndReferenceDistance.w);
 
     const float3 cameraLookUnit = normalize(passUniforms.cameraLookChartAndReserved.xyz);
     const WaterRefractionResult refraction = evaluateWaterRefractionAndVolumeRadiance(
@@ -189,18 +188,6 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
         (1.0 - fresnelView) * (underwaterRadianceRgb + waveCrestSubsurfaceRadiance) +
         fresnelView * skyReflectionRadiance + columnLighting.directSpecularRadianceRgb;
 
-    const float resolvedNormalTilt = sqrt(max(1.0 - saturate(dot(fluidNormalUnit, baseNormalUnit)) * saturate(dot(fluidNormalUnit, baseNormalUnit)), 0.0));
-    const float breakingWhitecapFraction = evaluateFluidBreakingWhitecapFraction(
-        verticalWaveDisplacementMeters, waveSteepnessSignal, resolvedNormalTilt, effectiveWaveHeightMeters,
-        resolvedDepthMeters, localWaveExposure, iceCoverFraction, elapsedWaveSeconds, chartPositionMeters,
-        dominantWindChartUnit);
-    const float2 foamAdvectionVelocity =
-        length(flowVelocityChartMetersPerSecond) > 0.08
-            ? flowVelocityChartMetersPerSecond
-            : (dominantWindChartUnit * clamp(0.28 * effectiveWaveHeightMeters, 0.0, 0.90));
-    const float totalFoamCoverage = evaluateArchetypeFluidCellularFoamCoverage(
-        breakingWhitecapFraction, uniforms.surfaceGrid.xyz, chartPositionMeters, metersPerVoxelCell,
-        eyeDistanceMeters, elapsedWaveSeconds, foamAdvectionVelocity);
     if (isTerrestrialChannelFlow) {
         const TerrestrialWhitewaterSample whitewater = evaluateTerrestrialCascadeWhitewater(
             fluidPresence, baseSurfaceSlopeCosine, flowSpeedMetersPerSecond, terrestrialAerationHint,
@@ -213,12 +200,31 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
                 whitewater.foamAlbedoRgb * columnLighting.airIncidentIrradianceRgb * foamDirectionalModulation,
                 whitewater.foamCoverage);
         }
-    } else if (totalFoamCoverage > 1.0e-4) {
-        const float waveNormalDirectionalModulation = 0.72 + 0.28 * saturate(dot(fluidNormalUnit, lighting.sunDirectionUnit));
-        preFogRadiance = lerp(
-            preFogRadiance,
-            fluidKoepkeWhitecapFoamAlbedoRgb * columnLighting.airIncidentIrradianceRgb * waveNormalDirectionalModulation,
-            totalFoamCoverage);
+    } else {
+        const float normalCosine = saturate(dot(fluidNormalUnit, baseNormalUnit));
+        const float resolvedNormalTilt = sqrt(max(1.0 - normalCosine * normalCosine, 0.0));
+        const float breakingWhitecapFraction = evaluateFluidBreakingWhitecapFraction(
+            verticalWaveDisplacementMeters, waveSteepnessSignal, resolvedNormalTilt, effectiveWaveHeightMeters,
+            resolvedDepthMeters, localWaveExposure, iceCoverFraction, elapsedWaveSeconds, chartPositionMeters,
+            dominantWindChartUnit);
+        if (breakingWhitecapFraction > 1.0e-4) {
+            const float2 foamAdvectionVelocity =
+                length(flowVelocityChartMetersPerSecond) > 0.08
+                    ? flowVelocityChartMetersPerSecond
+                    : (dominantWindChartUnit * clamp(0.28 * effectiveWaveHeightMeters, 0.0, 0.90));
+            const float totalFoamCoverage = evaluateArchetypeFluidCellularFoamCoverage(
+                breakingWhitecapFraction, uniforms.surfaceGrid.xyz, chartPositionMeters, metersPerVoxelCell,
+                eyeDistanceMeters, elapsedWaveSeconds, foamAdvectionVelocity);
+            if (totalFoamCoverage > 1.0e-4) {
+                const float waveNormalDirectionalModulation =
+                    0.72 + 0.28 * saturate(dot(fluidNormalUnit, lighting.sunDirectionUnit));
+                preFogRadiance = lerp(
+                    preFogRadiance,
+                    fluidKoepkeWhitecapFoamAlbedoRgb * columnLighting.airIncidentIrradianceRgb *
+                        waveNormalDirectionalModulation,
+                    totalFoamCoverage);
+            }
+        }
     }
 
     const float pancakeIceCoverage =

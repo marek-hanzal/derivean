@@ -103,6 +103,20 @@ float evaluateScalarValueNoiseThreeDimensional(uint3 baseCell, float3 cellOffset
     return lerp(sliceFront, sliceBack, fade.z) * 2.0 - 1.0;
 }
 
+// Fast C1-continuous signed [-1, 1] scalar 2D value noise (4 corner hashes vs 8 for 3D).
+float evaluateScalarValueNoiseTwoDimensional(uint2 baseCell, float2 cellOffset, uint planeSalt) {
+    const float2 offsetFloor = floor(cellOffset);
+    const uint2 origin = baseCell + asuint(int2(offsetFloor));
+    const float2 localFraction = cellOffset - offsetFloor;
+    const float2 fade = localFraction * localFraction * (3.0 - 2.0 * localFraction);
+
+    const float value00 = surfaceGrainHash(uint3(origin.x, planeSalt, origin.y));
+    const float value10 = surfaceGrainHash(uint3(origin.x + 1u, planeSalt, origin.y));
+    const float value01 = surfaceGrainHash(uint3(origin.x, planeSalt, origin.y + 1u));
+    const float value11 = surfaceGrainHash(uint3(origin.x + 1u, planeSalt, origin.y + 1u));
+    return lerp(lerp(value00, value10, fade.x), lerp(value01, value11, fade.x), fade.y) * 2.0 - 1.0;
+}
+
 // Exact dyadic rational coordinate split preserves bit-identical noise phase across uint32 chart origin rebases.
 float4 evaluateRebaseInvariantOctaveThreeDimensional(uint3 biasedVoxelCell, float3 voxelFraction, uint numerator,
                                                      uint shiftBits, uint3 seedSalt) {
@@ -115,6 +129,20 @@ float4 evaluateRebaseInvariantOctaveThreeDimensional(uint3 biasedVoxelCell, floa
     const float3 offset = float3(scaledRemainder & remainderMask) * inverseDenominator +
                           voxelFraction * (float(numerator) * inverseDenominator);
     return evaluateQuinticGradientNoiseThreeDimensional(baseCell, offset);
+}
+
+// Value-only rebase-invariant 3D octave (zero analytical gradient or derivative computation).
+float evaluateRebaseInvariantScalarOctaveThreeDimensional(uint3 biasedVoxelCell, float3 voxelFraction, uint numerator,
+                                                          uint shiftBits, uint3 seedSalt) {
+    const uint remainderMask = (1u << shiftBits) - 1u;
+    const float inverseDenominator = 1.0 / float(1u << shiftBits);
+    const uint3 quotient = biasedVoxelCell >> shiftBits;
+    const uint3 remainder = biasedVoxelCell & remainderMask;
+    const uint3 scaledRemainder = remainder * numerator;
+    const uint3 baseCell = quotient * numerator + (scaledRemainder >> shiftBits) + seedSalt;
+    const float3 offset = float3(scaledRemainder & remainderMask) * inverseDenominator +
+                          voxelFraction * (float(numerator) * inverseDenominator);
+    return evaluateScalarValueNoiseThreeDimensional(baseCell, offset);
 }
 
 // Non-periodic C2-continuous 1D quintic stratigraphic bed value (x) and vertical ledge slope derivative (y).

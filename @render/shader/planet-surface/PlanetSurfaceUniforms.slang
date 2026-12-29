@@ -19,15 +19,16 @@ struct PlanetSurfaceUniforms {
     float4 solarIrradianceAndLightingOptions;
     // xyz: observer position relative to planet center in chart axes (m), w: solar angular radius (rad).
     float4 localObserverAndSolarRadiusRadians;
-    uint4 surfaceGrid; // xy: origin in cells, z: cells per meter, w: terrain pass.
-    uint4 regionalGeometry; // x: gap offset, y: solar shadow possible, z: heightfield offset, w: uniform/transition roofs.
+    uint4 surfaceGrid; // xy: origin in cells, z: cells per meter, w: reserved.
+    uint4 regionalGeometry; // x: reserved, y: solar eclipse shadow possible, z: store depth after translucent fluid pass, w: reserved.
     EclipseGeometry localEclipseGeometry;
     float4 flashlightOriginOffsetAndRangeMeters;
     float4 flashlightDirectionAndPower;
+    // xyz: innerCosine, outerCosine, referenceDistanceMeters, w: frame-constant valley haze observer normalized height.
     float4 flashlightConeAndReferenceDistance;
     float cameraExposureScale;
     float linearHdrOutput; // > 0.5 selects linear HDR radiance output.
-    float enableHeightfieldGeomorphing; // > 0.5 enables radial 3D CDLOD vertex geomorphing using chart*.w observer.
+    float maximumPlanetaryReliefMeters; // Authoritative maximum planet topographic relief (m) for horizon march & froxel bounds.
     float isShadowDepthPass; // > 0.5 suppresses underwater closing skirts during directional shadow cascades.
     // x: reference initial skin/bulk temperature (K), y: quiescent ambient skin temperature (K),
     // z: skin cooling gate start (K), w: skin cooling gate end (K).
@@ -48,23 +49,6 @@ struct PlanetSurfaceUniforms {
     // x: climaticMoisture [0..1], y: climaticAridity [0..1],
     // z: local valley/basin floor reference elevation (m), w: valley haze vertical scale height (m; 0 disables haze).
     float4 surfaceWeatheringAndValleyHazeParameters;
-};
-
-struct PlanetSurfaceVertexOutput {
-    float4 clipPosition : SV_Position;
-    float3 radialNormal : TEXCOORD0;
-    float3 materialCoordinatesMeters : TEXCOORD1;
-    float4 matteAlbedoAndOcclusion : TEXCOORD2;
-    float2 liquidWaterAndGrainScale : TEXCOORD3;
-    // x: authoritative per-vertex molten-plate weight, y: bilinear corner bulk temperature (K),
-    // z: bilinear per-vertex glacial blue-ice share, w: skin T (K).
-    float4 surfaceThermalAndMeltCrust : TEXCOORD4;
-    float3 surfaceOffsetFromEyeMeters : TEXCOORD5;
-    float3 planetCenteredPosition : TEXCOORD6;
-    float4 surfaceOpticalChannels : TEXCOORD7;
-    nointerpolation float4 geologicalStructure : TEXCOORD8;
-    float4 surfaceLayerCoverAndCurvature : TEXCOORD9;
-    nointerpolation float4 chunkLayerRegimesAndIce : TEXCOORD10;
 };
 
 struct PlanetSurfaceSkyUniforms {

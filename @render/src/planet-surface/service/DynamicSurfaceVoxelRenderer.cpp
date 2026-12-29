@@ -1,3 +1,5 @@
+// Cohesion note (~271 lines): owns the dynamic surface voxel GPU buffer lifecycle, uploads, depth prepass, and Pass 1
+// draw binding for falling boulders and displaced debris.
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
@@ -7,6 +9,8 @@
 #include "planet-surface/fn/AcquireDynamicSurfaceVoxelPipeline.hpp"
 #include "planet-surface/fn/BuildDynamicBoulderAtlas.hpp"
 #include "planet-surface/fn/PackDynamicBoulderInstances.hpp"
+#include "planet-surface/service/AtmosphereLookupTextures.hpp"
+#include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
 
 #include <algorithm>
@@ -28,13 +32,16 @@ bool DynamicSurfaceVoxelRenderer::initialize(const device::GraphicsDevice& graph
     if (device_ == nullptr) {
         return false;
     }
-    hdrPipeline_ = acquireDynamicSurfaceVoxelPipeline(graphicsDevice, hdrSceneTextureFormat);
-    sdrPipeline_ = acquireDynamicSurfaceVoxelPipeline(graphicsDevice, graphicsDevice.swapchainFormat());
+    hdrDepthEqualPipeline_ = acquireDynamicSurfaceVoxelPipeline(graphicsDevice, hdrSceneTextureFormat, true);
+    sdrDepthEqualPipeline_ = acquireDynamicSurfaceVoxelPipeline(graphicsDevice, graphicsDevice.swapchainFormat(), true);
+    hdrDepthWritePipeline_ = acquireDynamicSurfaceVoxelPipeline(graphicsDevice, hdrSceneTextureFormat, false);
+    sdrDepthWritePipeline_ =
+        acquireDynamicSurfaceVoxelPipeline(graphicsDevice, graphicsDevice.swapchainFormat(), false);
     shadowDepthPipeline_ = acquireDynamicSurfaceVoxelDepthPipeline(graphicsDevice, SurfaceDepthPassMode::ShadowCascade);
     prepassDepthPipeline_ =
         acquireDynamicSurfaceVoxelDepthPipeline(graphicsDevice, SurfaceDepthPassMode::CameraDepthPrepass);
-    if (hdrPipeline_ == nullptr || sdrPipeline_ == nullptr || shadowDepthPipeline_ == nullptr ||
-        prepassDepthPipeline_ == nullptr) {
+    if (hdrDepthEqualPipeline_ == nullptr || sdrDepthEqualPipeline_ == nullptr || hdrDepthWritePipeline_ == nullptr ||
+        sdrDepthWritePipeline_ == nullptr || shadowDepthPipeline_ == nullptr || prepassDepthPipeline_ == nullptr) {
         release();
         return false;
     }
@@ -57,7 +64,8 @@ void DynamicSurfaceVoxelRenderer::release() noexcept {
         }
     }
     device_ = nullptr;
-    hdrPipeline_ = sdrPipeline_ = shadowDepthPipeline_ = prepassDepthPipeline_ = nullptr;
+    hdrDepthEqualPipeline_ = sdrDepthEqualPipeline_ = hdrDepthWritePipeline_ = sdrDepthWritePipeline_ =
+        shadowDepthPipeline_ = prepassDepthPipeline_ = nullptr;
     storageBuffer_ = boulderVertexBuffer_ = boulderIndexBuffer_ = nullptr;
     transferBuffer_ = nullptr;
     archetypeRanges_ = {};
@@ -203,15 +211,20 @@ void DynamicSurfaceVoxelRenderer::drawDepthOnly(SDL_GPURenderPass* renderPass, S
 
 void DynamicSurfaceVoxelRenderer::draw(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands,
                                        const PlanetSurfaceUniforms& uniforms,
+                                       const AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
                                        const CascadeShadowShaderUniforms& cascadeShadowUniforms,
                                        const CascadeShadowRenderer* cascadeShadowRenderer,
                                        const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
-                                       bool useLinearHdrPipeline) const noexcept {
+                                       const VolumetricCloudNoiseTextures* volumetricCloudNoise,
+                                       const AtmosphereLookupTextures* atmosphereLookupTextures,
+                                       bool useLinearHdrPipeline, bool reusePrepassDepth) const noexcept {
     if (uploadedInstanceCount_ == 0U || storageBuffer_ == nullptr || boulderVertexBuffer_ == nullptr ||
         boulderIndexBuffer_ == nullptr) {
         return;
     }
-    SDL_GPUGraphicsPipeline* pipeline = useLinearHdrPipeline ? hdrPipeline_ : sdrPipeline_;
+    SDL_GPUGraphicsPipeline* pipeline = reusePrepassDepth
+                                            ? (useLinearHdrPipeline ? hdrDepthEqualPipeline_ : sdrDepthEqualPipeline_)
+                                            : (useLinearHdrPipeline ? hdrDepthWritePipeline_ : sdrDepthWritePipeline_);
     if (pipeline == nullptr) {
         return;
     }
@@ -222,8 +235,17 @@ void DynamicSurfaceVoxelRenderer::draw(SDL_GPURenderPass* renderPass, SDL_GPUCom
     if (screenSpaceOcclusion != nullptr) {
         screenSpaceOcclusion->bind(renderPass, 1U);
     }
+    if (volumetricCloudNoise != nullptr) {
+        volumetricCloudNoise->bind(renderPass, 2U);
+    }
+    if (atmosphereLookupTextures != nullptr) {
+        atmosphereLookupTextures->bind(renderPass, 4U);
+    }
+    const AtmosphereLookupSamplingUniforms resolvedLookup =
+        atmosphereLookupUniforms != nullptr ? *atmosphereLookupUniforms : AtmosphereLookupSamplingUniforms{};
     SDL_PushGPUFragmentUniformData(commands, 0U, &uniforms, sizeof(uniforms));
     SDL_PushGPUFragmentUniformData(commands, 1U, &cascadeShadowUniforms, sizeof(cascadeShadowUniforms));
+    SDL_PushGPUFragmentUniformData(commands, 2U, &resolvedLookup, sizeof(resolvedLookup));
     drawArchetypeBatches(renderPass, commands, uniforms);
 }
 

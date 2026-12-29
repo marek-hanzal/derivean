@@ -100,16 +100,16 @@ float evaluateVerticalMineralRunoffStreaks(
     float mesoStreakNoise = 0.0;
     float fineStreakNoise = 0.0;
     if (macroBandWeight > 1.0e-3) {
-        macroStreakNoise = evaluateRebaseInvariantOctaveThreeDimensional(
-            stretchedCell, stretchedFraction, 1u, 6u, uint3(823u, 149u, 1997u)).x;
+        macroStreakNoise = evaluateRebaseInvariantScalarOctaveThreeDimensional(
+            stretchedCell, stretchedFraction, 1u, 6u, uint3(823u, 149u, 1997u));
     }
     if (mesoBandWeight > 1.0e-3) {
-        mesoStreakNoise = evaluateRebaseInvariantOctaveThreeDimensional(
-            stretchedCell, stretchedFraction, 3u, 6u, uint3(1367u, 509u, 2741u)).x;
+        mesoStreakNoise = evaluateRebaseInvariantScalarOctaveThreeDimensional(
+            stretchedCell, stretchedFraction, 3u, 6u, uint3(1367u, 509u, 2741u));
     }
     if (fineBandWeight > 1.0e-3) {
-        fineStreakNoise = evaluateRebaseInvariantOctaveThreeDimensional(
-            stretchedCell, stretchedFraction, 5u, 5u, uint3(2131u, 911u, 3517u)).x;
+        fineStreakNoise = evaluateRebaseInvariantScalarOctaveThreeDimensional(
+            stretchedCell, stretchedFraction, 5u, 5u, uint3(2131u, 911u, 3517u));
     }
 
     const float combinedColumnSignal =
@@ -117,8 +117,9 @@ float evaluateVerticalMineralRunoffStreaks(
         fineStreakNoise * (0.28 * fineBandWeight);
     const float columnRibbonMask = smoothstep(0.03, 0.42, combinedColumnSignal);
     // Pinched vertical seepage filaments accentuate dark manganese/iron-oxide desert varnish tapestries on steep walls.
-    const float mesoFilament = pow(saturate(1.0 - abs(mesoStreakNoise) * 2.8), 2.2) * mesoBandWeight *
-                               smoothstep(-0.18, 0.25, macroStreakNoise * macroBandWeight);
+    const float rawMesoFilament = saturate(1.0 - abs(mesoStreakNoise) * 2.8);
+    const float mesoFilament =
+        (rawMesoFilament * rawMesoFilament) * mesoBandWeight * smoothstep(-0.18, 0.25, macroStreakNoise * macroBandWeight);
     const float fineDripMask =
         smoothstep(0.10, 0.46, mesoStreakNoise * mesoBandWeight * 0.72 + fineStreakNoise * fineBandWeight * 0.54);
 
@@ -188,7 +189,9 @@ float evaluatePhysicalSurfaceMicroGlint(
         float2(float((facetBits >> 10u) & 0x3FFu), float((facetBits >> 20u) & 0x3FFu)) * (2.0 / 1023.0) - 1.0;
     const float spreadRadians = lerp(0.24, 0.42, coldSnowEligibility);
     const float3 tangentAxisFirst = normalize(
-        abs(shadingNormalUnit.y) < 0.92 ? cross(radialUpUnit, shadingNormalUnit) : cross(eastTangentUnit, shadingNormalUnit));
+        abs(dot(shadingNormalUnit, radialUpUnit)) < 0.92
+            ? cross(radialUpUnit, shadingNormalUnit)
+            : cross(eastTangentUnit, shadingNormalUnit));
     const float3 tangentAxisSecond = cross(shadingNormalUnit, tangentAxisFirst);
     const float3 microfacetNormalUnit = normalize(
         shadingNormalUnit + (tangentAxisFirst * rawSlopeOffset.x + tangentAxisSecond * rawSlopeOffset.y) * spreadRadians);

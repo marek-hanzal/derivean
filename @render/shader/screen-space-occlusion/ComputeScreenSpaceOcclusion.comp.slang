@@ -79,9 +79,18 @@ float3 reconstructEdgePreservingViewNormal(float2 centerPixel, float centerLinea
     return normalUnit;
 }
 
-float evaluateSliceHorizonArcIntegral(float horizonAngleRadians, float normalAngleRadians) {
-    return 0.25 * (-cos(2.0 * horizonAngleRadians - normalAngleRadians) + cos(normalAngleRadians) +
-                   2.0 * horizonAngleRadians * sin(normalAngleRadians));
+// Fast polynomial acos approximation from Jimenez et al. (2016) / Eberly (2014) (max error ~0.0005 rad).
+float evaluateFastInverseCosineRadians(float cosineValue) {
+    const float absoluteCosine = abs(clamp(cosineValue, -1.0, 1.0));
+    float angleRadians = -0.1565827 * absoluteCosine + 1.57079633;
+    angleRadians *= sqrt(max(1.0 - absoluteCosine, 0.0));
+    return cosineValue >= 0.0 ? angleRadians : (3.14159265 - angleRadians);
+}
+
+float evaluateSliceHorizonArcIntegral(float horizonAngleRadians, float normalAngleRadians,
+                                      float sineNormalAngle, float cosineNormalAngle) {
+    return 0.25 * (-cos(2.0 * horizonAngleRadians - normalAngleRadians) + cosineNormalAngle +
+                   2.0 * horizonAngleRadians * sineNormalAngle);
 }
 
 void accumulateHorizonSample(float2 samplePixelCoordinate, float3 biasedOriginViewPosition,
@@ -127,7 +136,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float fadeStartMeters = uniforms.distanceFadeBoundsAndReserved.x;
     const float fadeEndMeters = uniforms.distanceFadeBoundsAndReserved.y;
     if (centerLinearDepthMeters >= fadeEndMeters) {
-        rawOcclusionAndDepthOutput.Store(threadIdentifier.xy, float2(1.0, centerLinearDepthMeters));
+        rawOcclusionAndDepthOutput.Store(threadIdentifier.xy, float2(1.0, min(centerLinearDepthMeters, 65000.0)));
         return;
     }
 
@@ -153,13 +162,17 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float sliceNoise = evaluateScreenOcclusionGradientNoise(float2(threadIdentifier.xy));
     const float stepJitter = evaluateScreenOcclusionGradientNoise(float2(threadIdentifier.xy) + float2(17.0, 31.0));
     const float halfPi = 1.57079633;
+    float baseSliceSine;
+    float baseSliceCosine;
+    sincos(halfPi * sliceNoise, baseSliceSine, baseSliceCosine);
 
     float visibilityAccumulator = 0.0;
     float weightAccumulator = 0.0;
     [unroll]
     for (int sliceIndex = 0; sliceIndex < 2; ++sliceIndex) {
-        const float sliceAngleRadians = halfPi * (float(sliceIndex) + sliceNoise);
-        const float2 screenSliceDirection = float2(cos(sliceAngleRadians), sin(sliceAngleRadians));
+        const float2 screenSliceDirection = sliceIndex == 0
+            ? float2(baseSliceCosine, baseSliceSine)
+            : float2(-baseSliceSine, baseSliceCosine);
         const float3 viewSliceDirection = float3(screenSliceDirection.x, -screenSliceDirection.y, 0.0);
         const float3 orthogonalSliceDirection =
             viewSliceDirection - viewDirectionToCamera * dot(viewSliceDirection, viewDirectionToCamera);
@@ -172,14 +185,14 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         const float cosineProjectedNormal =
             clamp(dot(projectedNormal, viewDirectionToCamera) / projectedNormalLength, -1.0, 1.0);
         const float signProjectedNormal = dot(projectedNormal, orthogonalSliceDirection) >= 0.0 ? 1.0 : -1.0;
-        const float normalAngleRadians = signProjectedNormal * acos(cosineProjectedNormal);
+        const float normalAngleRadians = signProjectedNormal * evaluateFastInverseCosineRadians(cosineProjectedNormal);
 
         float maximumCosinePositive = -1.0;
         float maximumCosineNegative = -1.0;
         [unroll]
         for (int stepIndex = 0; stepIndex < 4; ++stepIndex) {
             const float stepFraction = (float(stepIndex) + 0.25 + 0.70 * stepJitter) * 0.25;
-            const float stepOffsetPixels = max(1.5, pow(stepFraction, 1.35) * screenRadiusPixels);
+            const float stepOffsetPixels = max(1.5, (stepFraction * sqrt(stepFraction)) * screenRadiusPixels);
             const float2 pixelOffset = screenSliceDirection * stepOffsetPixels;
             accumulateHorizonSample(centerPixel + pixelOffset, biasedOriginViewPosition, viewDirectionToCamera,
                                     falloffStartMeters, falloffInverseWidth, maximumCosinePositive);
@@ -188,14 +201,18 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         }
 
         const float horizonAngleNegative =
-            normalAngleRadians + max(-acos(clamp(maximumCosineNegative, -1.0, 1.0)) - normalAngleRadians, -halfPi);
+            normalAngleRadians +
+            max(-evaluateFastInverseCosineRadians(maximumCosineNegative) - normalAngleRadians, -halfPi);
         const float horizonAnglePositive =
-            normalAngleRadians + min(acos(clamp(maximumCosinePositive, -1.0, 1.0)) - normalAngleRadians, halfPi);
+            normalAngleRadians +
+            min(evaluateFastInverseCosineRadians(maximumCosinePositive) - normalAngleRadians, halfPi);
+        float sineNormalAngle;
+        float cosineNormalAngle;
+        sincos(normalAngleRadians, sineNormalAngle, cosineNormalAngle);
         const float sliceVisibility =
-            evaluateSliceHorizonArcIntegral(horizonAngleNegative, normalAngleRadians) +
-            evaluateSliceHorizonArcIntegral(horizonAnglePositive, normalAngleRadians);
-        const float unoccludedSliceIntegral =
-            max(cos(normalAngleRadians) + normalAngleRadians * sin(normalAngleRadians), 1.0e-4);
+            evaluateSliceHorizonArcIntegral(horizonAngleNegative, normalAngleRadians, sineNormalAngle, cosineNormalAngle) +
+            evaluateSliceHorizonArcIntegral(horizonAnglePositive, normalAngleRadians, sineNormalAngle, cosineNormalAngle);
+        const float unoccludedSliceIntegral = max(cosineNormalAngle + normalAngleRadians * sineNormalAngle, 1.0e-4);
         visibilityAccumulator += projectedNormalLength * sliceVisibility;
         weightAccumulator += projectedNormalLength * unoccludedSliceIntegral;
     }
@@ -203,5 +220,5 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float rawVisibility = weightAccumulator > 1.0e-4 ? saturate(visibilityAccumulator / weightAccumulator) : 1.0;
     const float distanceFadeWeight = 1.0 - smoothstep(fadeStartMeters, fadeEndMeters, centerLinearDepthMeters);
     const float resolvedOcclusion = lerp(1.0, rawVisibility, distanceFadeWeight);
-    rawOcclusionAndDepthOutput.Store(threadIdentifier.xy, float2(resolvedOcclusion, centerLinearDepthMeters));
+    rawOcclusionAndDepthOutput.Store(threadIdentifier.xy, float2(resolvedOcclusion, min(centerLinearDepthMeters, 65000.0)));
 }

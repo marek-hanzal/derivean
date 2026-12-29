@@ -44,15 +44,28 @@ target("derivean-render")
         local entries = {}
         local shaderFiles = os.files(path.join(shaderIncludeDirectory, "**.slang"))
         table.sort(shaderFiles)
-        local latestHeaderMtime = 0
         local compilationRecipeMtime = os.mtime(path.join(renderDirectory, "xmake.lua"))
-        for _, candidatePath in ipairs(shaderFiles) do
-            local candidateName = path.filename(candidatePath)
-            if not candidateName:endswith(".vert.slang") and
-               not candidateName:endswith(".frag.slang") and
-               not candidateName:endswith(".comp.slang") then
-                latestHeaderMtime = math.max(latestHeaderMtime, os.mtime(candidatePath))
+        local resolvedMaxMtimeCache = {}
+        local function computeTransitiveShaderMtime(filePath, visiting)
+            local normalizedPath = path.unix(path.absolute(filePath))
+            if resolvedMaxMtimeCache[normalizedPath] then
+                return resolvedMaxMtimeCache[normalizedPath]
             end
+            if visiting[normalizedPath] then
+                return os.mtime(filePath)
+            end
+            visiting[normalizedPath] = true
+            local maxMtime = os.mtime(filePath)
+            local content = os.isfile(filePath) and io.readfile(filePath) or ""
+            for includeRelative in content:gmatch('#include%s+"([^"]+)"') do
+                local includePath = path.join(shaderIncludeDirectory, includeRelative)
+                if os.isfile(includePath) then
+                    maxMtime = math.max(maxMtime, computeTransitiveShaderMtime(includePath, visiting))
+                end
+            end
+            visiting[normalizedPath] = nil
+            resolvedMaxMtimeCache[normalizedPath] = maxMtime
+            return maxMtime
         end
         for _, sourcePath in ipairs(shaderFiles) do
             local fileName = path.filename(sourcePath)
@@ -73,9 +86,8 @@ target("derivean-render")
                 local needsCompile = not os.isfile(outputPath)
                 if not needsCompile then
                     local outputMtime = os.mtime(outputPath)
-                    if os.mtime(sourcePath) > outputMtime or compilationRecipeMtime > outputMtime then
-                        needsCompile = true
-                    elseif latestHeaderMtime > outputMtime and io.readfile(sourcePath):find("#include", 1, true) then
+                    local transitiveSourceMtime = computeTransitiveShaderMtime(sourcePath, {})
+                    if transitiveSourceMtime > outputMtime or compilationRecipeMtime > outputMtime then
                         needsCompile = true
                     end
                 end

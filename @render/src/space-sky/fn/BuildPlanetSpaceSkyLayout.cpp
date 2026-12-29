@@ -106,8 +106,33 @@ SpaceSkyLayout buildPlanetSpaceSkyLayout(
     const double inversePlanetRadius = 1.0 / planetRadiusMeters;
     const auto& sunPosition = sky.earthCenteredSunPositionMeters;
     const auto& moonPosition = sky.moon.earthCenteredPositionMeters;
-    // At opposition the bodies are on opposite sides of the rendered surface.
-    const bool planetShadowPossible = computeDotProduct(sunPosition, moonPosition) > 0.0;
+    // Exact solar-eclipse penumbra cone vs. planet+atmosphere sphere intersection bound (< 0.1% of lunar orbit):
+    // external tangent cone from Sun sphere (R_s) past Moon sphere (R_m) intersects sphere(O, R_bound) iff
+    // perpendicular distance h_O * cos(alpha) <= axis projection t_O * sin(alpha) + R_m + R_bound.
+    const double sunDistanceMeters = computeVectorLength(sunPosition);
+    const double moonDistanceMeters = computeVectorLength(moonPosition);
+    const Vector3Double sunToMoonMeters = subtractVectors(moonPosition, sunPosition);
+    const double sunToMoonDistanceMeters = computeVectorLength(sunToMoonMeters);
+    const double combinedLimbRadiusMeters = nominalSolarRadiusMeters + lunarMeanRadiusMeters;
+    bool planetShadowPossible = false;
+    if (computeDotProduct(sunPosition, moonPosition) > 0.0 && sunDistanceMeters > nominalSolarRadiusMeters &&
+        moonDistanceMeters > lunarMeanRadiusMeters && sunToMoonDistanceMeters > combinedLimbRadiusMeters &&
+        moonDistanceMeters < sunDistanceMeters) {
+        const double inverseSunToMoonDistance = 1.0 / sunToMoonDistanceMeters;
+        const double coneAxisProjectionMeters =
+            computeDotProduct(scaleVector(moonPosition, -1.0), sunToMoonMeters) * inverseSunToMoonDistance;
+        const double planetAtmosphereBoundingRadiusMeters = planetRadiusMeters * 1.05 + 300'000.0;
+        if (coneAxisProjectionMeters > -(planetAtmosphereBoundingRadiusMeters + lunarMeanRadiusMeters)) {
+            const Vector3Double sunCrossMoon = computeCrossProduct(sunPosition, moonPosition);
+            const double axisPerpendicularDistanceMeters = computeVectorLength(sunCrossMoon) * inverseSunToMoonDistance;
+            const double penumbraHalfAngleSine = combinedLimbRadiusMeters * inverseSunToMoonDistance;
+            const double penumbraHalfAngleCosine =
+                std::sqrt(std::max(0.0, 1.0 - penumbraHalfAngleSine * penumbraHalfAngleSine));
+            planetShadowPossible = axisPerpendicularDistanceMeters * penumbraHalfAngleCosine <=
+                                   coneAxisProjectionMeters * penumbraHalfAngleSine + lunarMeanRadiusMeters +
+                                       planetAtmosphereBoundingRadiusMeters;
+        }
+    }
     const SolarLunarDisplayRadii displayRadii =
         computeSolarLunarDisplayRadii(solar.solarAngularRadiusRadians, moon.angularRadiusRadians);
     const bool displayedTotalOccultation = isDisplayedSolarDiscTotallyOcculted(

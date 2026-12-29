@@ -145,15 +145,18 @@ bool AtmosphereLookupTextures::prepareFrame(SDL_GPUCommandBuffer* commandBuffer,
 
     const PlanetSurfaceUniforms& surfaceUniforms = preparedFrame.surfaceUniforms;
     const bool atmosphereActive = surfaceUniforms.solarIrradianceAndLightingOptions.z > 0.0f;
-    const bool lunarEclipseActive = surfaceUniforms.regionalGeometry.y != 0U;
+    const bool solarEclipseShadowPossible = surfaceUniforms.regionalGeometry.y != 0U;
     const bool hasValidViewport = viewportWidthPixels > 0U && viewportHeightPixels > 0U;
     const bool froxelLookupActive =
-        surfaceGeometryVisible && atmosphereActive && !lunarEclipseActive && hasValidViewport;
+        surfaceGeometryVisible && atmosphereActive && !solarEclipseShadowPossible && hasValidViewport;
     const bool directTransmittanceActive = surfaceGeometryVisible && atmosphereActive;
 
     const float maximumDistanceMeters = resolveMaximumAerialFroxelDistanceMeters(surfaceUniforms);
     const glm::vec3 normalizedAfterglowRgb =
         evaluateNormalizedSunsetAfterglowRgb(surfaceUniforms.atmosphericOptics.rayleighOpticalDepthAndMieAsymmetry.y);
+    const float valleyHazeObserverNormalizedHeight =
+        std::clamp(surfaceUniforms.flashlightConeAndReferenceDistance.w, 0.0f, 32.0f);
+    const float valleyHazeObserverDensity = std::exp(-valleyHazeObserverNormalizedHeight);
     samplingUniforms_.viewportOriginAndInverseSize = {
         viewportOriginX,
         viewportOriginY,
@@ -166,7 +169,7 @@ bool AtmosphereLookupTextures::prepareFrame(SDL_GPUCommandBuffer* commandBuffer,
         froxelLookupActive ? 1.0f : 0.0f,
         directTransmittanceActive ? 1.0f : 0.0f,
     };
-    samplingUniforms_.normalizedAfterglowAndReserved = {normalizedAfterglowRgb, 0.0f};
+    samplingUniforms_.normalizedAfterglowAndReserved = {normalizedAfterglowRgb, valleyHazeObserverDensity};
 
     // 1. Re-bake the 256x64 direct Beer-Lambert transmittance lookup texture strictly on atmospheric parameter changes.
     const AtmosphereTransmittanceBakeUniforms transmittanceUniforms =

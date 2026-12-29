@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-surface/fn/CachePlanetSurfaceExposureMetering.hpp"
 #include "planet-surface/schema/PlanetSurfacePreparedFrame.hpp"
 #include "planet-surface/service/OceanWaveFieldTextures.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
@@ -26,6 +27,7 @@ namespace derivean::render::world {
     float aspectRatio, const SpaceSkyLayout& skyLayout, const engine::surfaceExplorer::SurfaceRelief* relief,
     const PlanetSurfaceDrawOptions& options, core::WorkQueue* workQueue, SurfaceLightingClipmap& surfaceClipmap,
     OceanWaveFieldTextures& oceanWaveFieldTextures, CameraExposureAdaptationState& exposureAdaptationState,
+    detail::CachedSurfaceExposureMetering& cachedExposureMetering,
     std::chrono::steady_clock::time_point& displayClockOrigin, bool& hasDisplayClockOrigin,
     std::chrono::steady_clock::time_point& lastExposureFrameTimestamp, bool& hasExposureFrameTimestamp,
     float& lastTargetCameraExposureScaleOut, float& lastCameraExposureScaleOut,

@@ -96,7 +96,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         if (maximumTransmittance >= 1.0e-7) {
             float sliceCloudTransmittance = 1.0;
             float3 sliceCloudRadiance = float3(0.0, 0.0, 0.0);
-            if (cloudRayState.active) {
+            if (cloudRayState.active || cloudRayState.cirrusSample.nearCrossing.hitCloudDeck ||
+                cloudRayState.cirrusSample.farCrossing.hitCloudDeck) {
                 evaluateFroxelSliceClouds(
                     volumetricCloudShapeTexture, volumetricCloudDetailTexture, cloudRayState, constants.unpacked,
                     sliceStartMeters, sliceEndMeters, maximumTransmittance, sliceCloudTransmittance, sliceCloudRadiance

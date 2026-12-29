@@ -1,22 +1,31 @@
+#include "planet-surface/AtmosphereLookupUniforms.slang"
 #include "planet-surface/DynamicSurfaceVoxelCommon.slang"
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "planet-surface/SurfaceCascadeShadowSampling.slang"
+#include "planet-surface/SurfaceCloudAerialPerspective.slang"
 #include "planet-surface/SurfaceFlashlight.slang"
 #include "planet-surface/SurfaceNoisePrimitives.slang"
 #include "planet-surface/SurfaceShadingEpilogue.slang"
+#include "world/CloudShadows.slang"
 #include "world/DielectricMicrofacetOptics.slang"
-#include "world/VolumetricCloudShell.slang"
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
 ConstantBuffer<CascadeShadowShaderUniforms> cascadeShadowUniforms : register(b1, space3);
+ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms : register(b2, space3);
 #else
 ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 ConstantBuffer<CascadeShadowShaderUniforms> cascadeShadowUniforms;
+ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
 #endif
 
 [[vk::binding(0, 2)]] Sampler2DArray cascadeShadowDepthArray : register(t0, space2) : register(s0, space2);
 [[vk::binding(1, 2)]] Sampler2D screenSpaceAmbientOcclusionTexture : register(t1, space2) : register(s1, space2);
+[[vk::binding(2, 2)]] Sampler3D volumetricCloudShapeTexture : register(t2, space2) : register(s2, space2);
+[[vk::binding(3, 2)]] Sampler3D volumetricCloudDetailTexture : register(t3, space2) : register(s3, space2);
+[[vk::binding(4, 2)]] Sampler3D aerialPerspectiveInscatterTexture : register(t4, space2) : register(s4, space2);
+[[vk::binding(5, 2)]] Sampler3D aerialPerspectiveOpticalDepthTexture : register(t5, space2) : register(s5, space2);
+[[vk::binding(6, 2)]] Sampler2D atmosphereDirectTransmittanceTexture : register(t6, space2) : register(s6, space2);
 
 void accumulateBoulderDirectLight(
     float3 surfaceNormal, float3 viewDirectionUnit, float3 lightDirectionUnit, float3 incidentIrradianceOverPi,
@@ -40,14 +49,17 @@ void accumulateBoulderDirectLight(
 // energy-conserving rough dielectric rock Fresnel/GGX highlight, and authoritative Planck blackbody thermal emission.
 [shader("fragment")]
 float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
-    const float3 radialUp = normalize(input.planetCenteredPosition);
-    const float3 surfaceNormal = normalize(input.surfaceNormal);
     const float planetRadiusMeters = max(uniforms.eyeMetersAndRadius.w, 1.0);
+    const float3 boulderWorldMeters = input.surfaceOffsetFromEyeMeters + uniforms.localObserverAndSolarRadiusRadians.xyz;
+    const float boulderRadiusMeters = max(length(boulderWorldMeters), 1.0);
+    const float3 radialUp = boulderWorldMeters / boulderRadiusMeters;
+    const float3 planetCenteredPosition = boulderWorldMeters / planetRadiusMeters;
+    const float3 surfaceNormal = normalize(input.surfaceNormal);
     const float eyeDistanceMeters = length(input.surfaceOffsetFromEyeMeters);
     const float3 viewDirectionUnit = -input.surfaceOffsetFromEyeMeters / max(eyeDistanceMeters, 1.0e-5);
 
     const bool hasSolarDisc = uniforms.localEclipseGeometry.sunCenterAndRadius.w > 0.0;
-    const float3 toSun = uniforms.localEclipseGeometry.sunCenterAndRadius.xyz - input.planetCenteredPosition;
+    const float3 toSun = uniforms.localEclipseGeometry.sunCenterAndRadius.xyz - planetCenteredPosition;
     const float3 sunDirection = hasSolarDisc ? normalize(toSun) : normalize(uniforms.localSunAndCellsPerSide.xyz);
 
     const float horizonFraction = hasSolarDisc
@@ -55,19 +67,18 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
         : (dot(radialUp, sunDirection) > 0.0 ? 1.0 : 0.0);
     const float solarEclipseVisibility =
         (horizonFraction > 0.0 && uniforms.regionalGeometry.y != 0u)
-            ? evaluatePlanetSolarVisibility(input.planetCenteredPosition, radialUp, uniforms.localEclipseGeometry)
+            ? evaluatePlanetSolarVisibility(planetCenteredPosition, radialUp, uniforms.localEclipseGeometry)
             : 1.0;
     const float sunFacing = saturate(dot(surfaceNormal, sunDirection));
     float directSolarVisibility = horizonFraction * solarEclipseVisibility;
 
-    const float3 boulderWorldMeters = input.planetCenteredPosition * planetRadiusMeters;
     const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
     if (directSolarVisibility > 0.0 && sunFacing > 0.0) {
         directSolarVisibility *= evaluateCascadeShadowVisibility(
             cascadeShadowDepthArray, cascadeShadowUniforms, 1.0, input.surfaceOffsetFromEyeMeters,
             surfaceNormal, sunDirection, input.clipPosition.xy);
-        if (atmospherePressureScale > 0.0) {
-            const float boulderAltitudeMeters = length(boulderWorldMeters) - planetRadiusMeters;
+        if (directSolarVisibility > 1.0e-4 && atmospherePressureScale > 0.0) {
+            const float boulderAltitudeMeters = boulderRadiusMeters - planetRadiusMeters;
             directSolarVisibility *= evaluateSurfaceChartCloudShadow(
                 radialUp, sunDirection, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
                 uniforms.chartSouthWorldAndReserved.xyz, planetRadiusMeters, boulderAltitudeMeters,
@@ -90,10 +101,12 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
             }
             const float3 directLunarLightTint = evaluateSurfaceLunarLightTintRgb(
                 uniforms.cascadeAnchorSurfacePointAndReserved.w, atmospherePressureScale);
-            directMoonIrradianceOverPi = evaluateSurfaceDirectMoonIrradianceOverPi(
-                boulderWorldMeters, moonDirectionUnit, planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w,
-                atmospherePressureScale, uniforms.atmosphericOptics, directLunarLightTint, moonVisibility,
-                lunarIrradianceScale);
+            float3 unusedMoonTransmittance = float3(-1.0, -1.0, -1.0);
+            directMoonIrradianceOverPi = evaluateSurfaceDirectMoonIrradianceOverPiWithLookup(
+                atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms, boulderWorldMeters, moonDirectionUnit,
+                planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
+                uniforms.atmosphericOptics, directLunarLightTint, moonVisibility, lunarIrradianceScale,
+                unusedMoonTransmittance);
         }
     }
 
@@ -106,9 +119,9 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
         0.024 * (1.0 - atmosphericPresence) * horizonFraction * uniforms.solarIrradianceAndLightingOptions.x;
     float3 directSunTransmittance = float3(1.0, 1.0, 1.0);
     float3 atmosphericSkyDomeBoost = float3(0.0, 0.0, 0.0);
-    evaluateSurfaceAtmosphericDirectAndSkyIrradiance(
-        boulderWorldMeters, surfaceNormal, sunDirection, planetRadiusMeters,
-        uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
+    evaluateSurfaceAtmosphericDirectAndSkyIrradianceWithLookup(
+        atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms, boulderWorldMeters, surfaceNormal,
+        sunDirection, planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
         uniforms.localObserverAndSolarRadiusRadians.w, uniforms.solarIrradianceAndLightingOptions.x,
         solarElevationFactor, 1.0, 1.0, uniforms.atmosphericOptics, directSunTransmittance,
         atmosphericSkyDomeBoost);
@@ -149,7 +162,7 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
     const float rockPerceptualRoughness = clamp(0.76 - 0.14 * combinedMineralGrain, 0.58, 0.90);
     const float rockMicrofacetAlpha = rockPerceptualRoughness * rockPerceptualRoughness;
     const float rockNormalReflectance = 0.032;
-    const float rockSpecularCoherence = smoothstep(0.92, 0.45, rockPerceptualRoughness) * 0.45;
+    const float rockSpecularCoherence = (1.0 - smoothstep(0.45, 0.92, rockPerceptualRoughness)) * 0.45;
 
     float3 directDiffuseIrradiance = float3(0.0, 0.0, 0.0);
     float3 directSpecularRadiance = float3(0.0, 0.0, 0.0);
@@ -180,12 +193,18 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
         (1.0 - skySheenWeight) * rockAlbedo * (occludedSkyDomeIrradiance + directDiffuseIrradiance) +
         directSpecularRadiance + skySheenWeight * occludedSkyDomeIrradiance;
 
-    const float3 boulderRadiance = applySurfaceAtmosphericAerialPerspective(
+    const float3 boulderRadiance = applySurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
+        volumetricCloudShapeTexture, volumetricCloudDetailTexture, aerialPerspectiveInscatterTexture,
+        aerialPerspectiveOpticalDepthTexture, atmosphereLookupUniforms,
         reflectedRadiance + input.emissionRadianceAndTemperature.xyz, boulderWorldMeters,
-        uniforms.localObserverAndSolarRadiusRadians.xyz, uniforms.localSunAndCellsPerSide.xyz,
-        uniforms.solarIrradianceAndLightingOptions.x, planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w,
-        atmospherePressureScale, uniforms.localObserverAndSolarRadiusRadians.w, uniforms.atmosphericOptics,
-        uniforms.localEclipseGeometry, uniforms.regionalGeometry.y != 0u);
+        input.surfaceOffsetFromEyeMeters, uniforms.localObserverAndSolarRadiusRadians.xyz,
+        uniforms.localSunAndCellsPerSide.xyz, uniforms.solarIrradianceAndLightingOptions.x,
+        uniforms.localMoonDirectionAndIrradianceScale.xyz, uniforms.localMoonDirectionAndIrradianceScale.w,
+        planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
+        uniforms.localObserverAndSolarRadiusRadians.w, uniforms.atmosphericOptics, uniforms.localEclipseGeometry,
+        uniforms.regionalGeometry.y != 0u, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
+        uniforms.chartSouthWorldAndReserved.xyz, input.clipPosition.xy, uniforms.cascadeAnchorSurfacePointAndReserved.w,
+        uniforms.surfaceWeatheringAndValleyHazeParameters, uniforms.flashlightConeAndReferenceDistance.w);
 
     return resolveSurfaceDisplayOutput(
         boulderRadiance, 1.0, uniforms.cameraExposureScale, uniforms.linearHdrOutput > 0.5);

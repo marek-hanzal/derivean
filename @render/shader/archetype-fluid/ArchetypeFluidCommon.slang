@@ -23,21 +23,20 @@ struct ArchetypeTranslucentFluidPassUniforms {
 };
 
 struct ArchetypeFluidVertexOutput {
-    float4 clipPosition : SV_Position;
+    precise float4 clipPosition : SV_Position;
     float3 worldCurvedNormal : TEXCOORD0;
     float3 materialCoordinatesMeters : TEXCOORD1;
     float3 surfaceOffsetFromEyeMeters : TEXCOORD2;
-    float3 planetCenteredPosition : TEXCOORD3;
     // x: fluidDepthMeters, y: fluidTemperatureKelvin, z: fluidMeltFraction, w: surfaceIceCoverFraction.
-    float4 fluidStateChannels : TEXCOORD4;
+    float4 fluidStateChannels : TEXCOORD3;
     // xyz: opticalAbsorptionRgb [1/m], w: fluidPresenceWeight in [0, 1].
-    float4 opticalAbsorptionAndPresence : TEXCOORD5;
+    float4 opticalAbsorptionAndPresence : TEXCOORD4;
     // x: coolingCrustSkinFraction, y: flowVelocityMetersPerSecond, z: bedElevationMeters, w: peakWavePeriodSeconds.
-    float4 crustVelocityAndBedElevation : TEXCOORD6;
+    float4 crustVelocityAndBedElevation : TEXCOORD5;
     // x: verticalWaveDisplacementMeters, y: localWaveExposure, z: effectiveWaveHeightMeters, w: waveSteepnessSignal.
-    float4 oceanWaveDisplacementAndState : TEXCOORD7;
+    float4 oceanWaveDisplacementAndState : TEXCOORD6;
     // xy: dominant wave propagation unit vector in local chart axes (east, south).
-    float2 dominantWaveDirectionChart : TEXCOORD8;
+    float2 dominantWaveDirectionChart : TEXCOORD7;
 };
 
 struct ArchetypeFluidGnomonicProjection {
@@ -122,7 +121,6 @@ ArchetypeFluidVertexOutput buildArchetypeFluidVertexOutput(
     output.worldCurvedNormal = curvedNormalUnit;
     output.materialCoordinatesMeters = float3(chartMeters.x, fluidElevationMeters, chartMeters.y);
     output.surfaceOffsetFromEyeMeters = projection.eyeRelativePointMeters;
-    output.planetCenteredPosition = projection.projectedPointMeters / planetRadiusMeters + float3(0.0, 1.0, 0.0);
     output.fluidStateChannels = float4(
         fluidDepthMeters, chartNormalAndTemperatureKelvin.w,
         saturate(meltIcePresenceAndVelocity.x), saturate(meltIcePresenceAndVelocity.y));

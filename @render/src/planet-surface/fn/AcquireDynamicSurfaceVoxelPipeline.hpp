@@ -26,16 +26,18 @@ inline constexpr device::ShaderLoadSpecification dynamicSurfaceVoxelVertexSpecif
 };
 
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireDynamicSurfaceVoxelPipeline(
-    const device::GraphicsDevice& graphicsDevice, SDL_GPUTextureFormat requestedColorFormat) {
+    const device::GraphicsDevice& graphicsDevice, SDL_GPUTextureFormat requestedColorFormat, bool reusePrepassDepth) {
     const device::ShaderLoadSpecification fragmentShaderSpecification{
         .resourcePath = "shader/planet-surface/DynamicSurfaceVoxel.frag",
         .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-        .samplerCount = 2U,
-        .uniformBufferCount = 2U,
+        .samplerCount = 7U,
+        .uniformBufferCount = 3U,
     };
-    return acquireSurfaceDepthGraphicsPipeline(graphicsDevice, "planet-surface-dynamic-voxels", requestedColorFormat,
-                                               dynamicSurfaceVoxelVertexSpecification, fragmentShaderSpecification,
-                                               true, SDL_GPU_COMPAREOP_GREATER_OR_EQUAL, SDL_GPU_CULLMODE_BACK);
+    return acquireSurfaceDepthGraphicsPipeline(
+        graphicsDevice,
+        reusePrepassDepth ? "planet-surface-dynamic-voxels-depth-equal" : "planet-surface-dynamic-voxels-depth-write",
+        requestedColorFormat, dynamicSurfaceVoxelVertexSpecification, fragmentShaderSpecification, !reusePrepassDepth,
+        reusePrepassDepth ? SDL_GPU_COMPAREOP_EQUAL : SDL_GPU_COMPAREOP_GREATER, SDL_GPU_CULLMODE_BACK);
 }
 
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireDynamicSurfaceVoxelDepthPipeline(

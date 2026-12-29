@@ -60,14 +60,19 @@ float evaluateSurfaceDirectionalShadowVisibility(
         resolvedHorizonStartDistanceMeters = lerp(cascadeInteriorHorizonStartMeters, 0.0, horizonHandoffWeight);
     }
 
-    float terrainShadow = evaluateSurfaceHorizonShadow(
+    // Evaluate 4-cascade directional depth shadows FIRST so shadowed fragments inside 4.8 km immediately skip both
+    // the 18-step clipmap horizon raymarch and cloud shadow evaluation.
+    float terrainShadow = evaluateCascadeShadowVisibility(
+        cascadeShadowDepthArray, cascadeShadowUniforms, casterIdentifier, surfaceOffsetFromEyeMeters,
+        shadingNormalUnit, lightDirectionUnit, pixelPosition);
+    if (terrainShadow <= 1.0e-4) {
+        return 0.0;
+    }
+    terrainShadow = min(terrainShadow, evaluateSurfaceHorizonShadow(
         uniforms.surfaceClipmap, chartPositionMeters, shadowOriginElevationMeters, radialUpUnit, lightDirectionUnit,
         planetRadiusMeters, lightAngularRadiusRadians, clipmapOuterFadeWeight, baseClipmapRingIndex, 18,
-        resolvedHorizonStartDistanceMeters);
-    terrainShadow = min(terrainShadow, evaluateCascadeShadowVisibility(
-        cascadeShadowDepthArray, cascadeShadowUniforms, casterIdentifier, surfaceOffsetFromEyeMeters,
-        shadingNormalUnit, lightDirectionUnit, pixelPosition));
-    if (atmospherePressureScale > 0.0) {
+        resolvedHorizonStartDistanceMeters, uniforms.maximumPlanetaryReliefMeters));
+    if (terrainShadow > 1.0e-4 && atmospherePressureScale > 0.0) {
         terrainShadow *= evaluateSurfaceChartCloudShadow(
             radialUpUnit, lightDirectionUnit, uniforms.chartEastWorldAndReserved.xyz,
             uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, planetRadiusMeters,
@@ -134,6 +139,6 @@ float4 finalizeSurfaceFragmentDisplayOutput(
         uniforms.localObserverAndSolarRadiusRadians.w, uniforms.atmosphericOptics, uniforms.localEclipseGeometry,
         uniforms.regionalGeometry.y != 0u, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
         uniforms.chartSouthWorldAndReserved.xyz, pixelPosition, uniforms.cascadeAnchorSurfacePointAndReserved.w,
-        uniforms.surfaceWeatheringAndValleyHazeParameters);
+        uniforms.surfaceWeatheringAndValleyHazeParameters, uniforms.flashlightConeAndReferenceDistance.w);
     return resolveSurfaceDisplayOutput(surfaceRadiance, 1.0, uniforms.cameraExposureScale, uniforms.linearHdrOutput > 0.5);
 }

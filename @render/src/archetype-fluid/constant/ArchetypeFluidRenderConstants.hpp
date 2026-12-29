@@ -26,7 +26,7 @@ inline constexpr double archetypeFluidSkirtDropEdgeFraction = 0.12;
 inline constexpr double archetypeFluidMinimumSkirtDropMeters = 1.5;
 inline constexpr double archetypeFluidMaximumSkirtDropMeters = 16.0;
 
-inline constexpr SDL_GPUTextureFormat archetypeFluidHdrColorFormat = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+inline constexpr SDL_GPUTextureFormat archetypeFluidHdrColorFormat = SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT;
 inline constexpr SDL_GPUTextureFormat archetypeFluidDepthCopyFormat = SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT;
 
 inline constexpr std::size_t archetypeFluidMaximumCachedTiles = 6144U;

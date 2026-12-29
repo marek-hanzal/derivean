@@ -1,3 +1,5 @@
+// Cohesion note (~267 lines): cohesive multi-ring clipmap sampling, algebraic horizon shadow raymarching, and coastal
+// wave shelter evaluation shared by terrain, fluid, and instance fragment shaders.
 #pragma once
 
 #include "planet-surface/SurfaceClipmapSampling.slang"
@@ -13,30 +15,41 @@
 [[vk::binding(2, 2)]] Sampler2DArray surfaceLightingDirectionClipmap : register(t2, space2) : register(s2, space2);
 
 // Long-range heightfield horizon shadow march (Max 1988) across concentric clipmap rings with
-// spherical planet drop (-distance^2 / (2 * radius)), early occlusion exit, and angular-disc soft penumbra.
+// spherical planet drop (-distance^2 / (2 * radius)), early occlusion exit, and algebraic angular-disc penumbra.
 float evaluateSurfaceHorizonShadow(SurfaceClipmapUniforms clipmap, float2 chartMeters, float surfaceElevationMeters,
                                    float3 radialUp, float3 lightDirection, float planetRadiusMeters,
                                    float lightAngularRadiusRadians, float outerFadeWeight, int baseRingIndex,
-                                   int maximumHorizonSteps = 18, float minimumStartDistanceMeters = 0.0) {
+                                   int maximumHorizonSteps = 18, float minimumStartDistanceMeters = 0.0,
+                                   float maximumPlanetaryReliefMeters = 32000.0) {
     if (outerFadeWeight <= 0.0 || baseRingIndex >= 4 || maximumHorizonSteps <= 0) {
         return 1.0;
     }
     const float lightSineElevation = clamp(dot(radialUp, lightDirection), -1.0, 1.0);
-    const float lightElevationRadians = asin(lightSineElevation);
     const float3 tangentRaw = lightDirection - radialUp * lightSineElevation;
-    const float tangentLength = length(tangentRaw);
-    if (tangentLength < 1.0e-5 || lightElevationRadians >= 1.55) {
+    const float tangentLengthSquared = dot(tangentRaw, tangentRaw);
+    if (tangentLengthSquared < 1.0e-10 || lightSineElevation >= 0.99978) {
         return 1.0;
     }
+    const float inverseTangentLength = rsqrt(tangentLengthSquared);
+    const float lightCosineElevation = tangentLengthSquared * inverseTangentLength;
     const float effectiveAngularRadiusRadians =
-        lightAngularRadiusRadians > 1.0e-4 ? lightAngularRadiusRadians : 0.00465;
+        clamp(lightAngularRadiusRadians > 1.0e-4 ? lightAngularRadiusRadians : 0.00465, 1.0e-4, 0.25);
     const float inversePlanetRadius = 1.0 / planetRadiusMeters;
-    // Conservative planetary relief ceiling (~32 km): any step where even a 32 km vertical rise plus spherical drop
-    // sits strictly below the lower solar/lunar limb cannot cast a shadow, allowing an exact march early-out.
-    static const float maximumPlanetaryReliefMeters = 32000.0;
-    const float minimumShadowElevationRadians = lightElevationRadians - effectiveAngularRadiusRadians;
-    const float minimumShadowTangent =
-        minimumShadowElevationRadians > 0.0 ? tan(min(minimumShadowElevationRadians, 1.55)) : 0.0;
+    const float clampedReliefCeilingMeters = clamp(maximumPlanetaryReliefMeters, 1000.0, 32000.0);
+
+    // Exact algebraic tangent bounds tan(theta +- delta) from (sin theta, cos theta) and small-angle (sin delta, cos delta)
+    // eliminating asin(), 2x tan(), and atan() per fragment.
+    const float deltaSquared = effectiveAngularRadiusRadians * effectiveAngularRadiusRadians;
+    const float deltaSine = effectiveAngularRadiusRadians * (1.0 - deltaSquared * (1.0 / 6.0));
+    const float deltaCosine = 1.0 - 0.5 * deltaSquared;
+    const float lowerLimbSine = lightSineElevation * deltaCosine - lightCosineElevation * deltaSine;
+    const float lowerLimbCosine = max(lightCosineElevation * deltaCosine + lightSineElevation * deltaSine, 1.0e-4);
+    const float lowerLimbTangent = lowerLimbSine / lowerLimbCosine;
+    const float minimumShadowTangent = max(lowerLimbTangent, 0.0);
+    const float upperLimbSine = lightSineElevation * deltaCosine + lightCosineElevation * deltaSine;
+    const float upperLimbCosine = lightCosineElevation * deltaCosine - lightSineElevation * deltaSine;
+    const float fullOcclusionCutoffTangent =
+        upperLimbCosine > 0.02 ? (upperLimbSine / upperLimbCosine) : 48.0;
 
     // Promote pixels outside the inscribed circle (crossFadeWeight >= 1.0) into the coarser ring so square ring
     // boundaries never appear on terrain, and glide starting step distance continuously across the circular fade band
@@ -57,17 +70,17 @@ float evaluateSurfaceHorizonShadow(SurfaceClipmapUniforms clipmap, float2 chartM
     stepDistanceMeters = max(stepDistanceMeters, minimumStartDistanceMeters);
     if (minimumShadowTangent > 0.0 &&
         stepDistanceMeters * minimumShadowTangent +
-            0.5 * stepDistanceMeters * stepDistanceMeters * inversePlanetRadius >= maximumPlanetaryReliefMeters) {
+            0.5 * stepDistanceMeters * stepDistanceMeters * inversePlanetRadius >= clampedReliefCeilingMeters) {
         return 1.0;
     }
 
-    const float3 lightAzimuthTangent = tangentRaw / tangentLength;
+    const float3 lightAzimuthTangent = tangentRaw * inverseTangentLength;
     const float safeRadialUpY = max(radialUp.y, 0.05);
     const float2 lightChartStepPerMeter =
         (lightAzimuthTangent.xz - (chartMeters * inversePlanetRadius) * lightAzimuthTangent.y) / safeRadialUpY;
-    const float fullOcclusionCutoffTangent = tan(min(lightElevationRadians + effectiveAngularRadiusRadians, 1.55));
     const float ringZeroMaximumDistanceMeters =
         effectiveBaseRingIndex == 0 ? lerp(90.0, 23.0, ringCrossFadeWeight) : 23.0;
+    const float penumbraUpperTangent = max(fullOcclusionCutoffTangent, lowerLimbTangent + 1.0e-4);
 
     float maximumHorizonTangent = -1.0e5;
     float nearRockLightVisibility = 1.0;
@@ -77,9 +90,9 @@ float evaluateSurfaceHorizonShadow(SurfaceClipmapUniforms clipmap, float2 chartM
         const float4 nearSample = sampleHeightAndEmissionClipmap(surfaceLightingClipmap, clipmap, chartMeters + lightChartStepPerMeter * 3.0, 0, nearValid, nearSpacingMeters);
         if (nearValid) {
             const float nearTangent = (nearSample.r - surfaceElevationMeters - 1.65) * (1.0 / 3.0);
-            const float rawNearVisibility = (minimumShadowTangent > 0.0 && nearTangent <= minimumShadowTangent)
+            const float rawNearVisibility = nearTangent <= lowerLimbTangent
                 ? 1.0
-                : smoothstep(atan(nearTangent) - effectiveAngularRadiusRadians, atan(nearTangent) + effectiveAngularRadiusRadians, lightElevationRadians);
+                : (1.0 - smoothstep(lowerLimbTangent, penumbraUpperTangent, nearTangent));
             nearRockLightVisibility = lerp(1.0, rawNearVisibility, nearRockShadowWeight);
             if (nearRockLightVisibility <= 1.0e-4) return 1.0 - outerFadeWeight;
         }
@@ -90,7 +103,7 @@ float evaluateSurfaceHorizonShadow(SurfaceClipmapUniforms clipmap, float2 chartM
         }
         const float sphericalDropMeters = 0.5 * stepDistanceMeters * stepDistanceMeters * inversePlanetRadius;
         if (minimumShadowTangent > 0.0 &&
-            stepDistanceMeters * minimumShadowTangent + sphericalDropMeters >= maximumPlanetaryReliefMeters) {
+            stepDistanceMeters * minimumShadowTangent + sphericalDropMeters >= clampedReliefCeilingMeters) {
             break;
         }
         const int stepMinimumRing =
@@ -114,9 +127,9 @@ float evaluateSurfaceHorizonShadow(SurfaceClipmapUniforms clipmap, float2 chartM
         stepDistanceMeters *= 1.5874011;
     }
 
-    const float farLightVisibility = (maximumHorizonTangent <= -1.0e4 || (minimumShadowTangent > 0.0 && maximumHorizonTangent <= minimumShadowTangent))
+    const float farLightVisibility = maximumHorizonTangent <= lowerLimbTangent
         ? 1.0
-        : smoothstep(atan(maximumHorizonTangent) - effectiveAngularRadiusRadians, atan(maximumHorizonTangent) + effectiveAngularRadiusRadians, lightElevationRadians);
+        : (1.0 - smoothstep(lowerLimbTangent, penumbraUpperTangent, maximumHorizonTangent));
     return lerp(1.0, min(nearRockLightVisibility, farLightVisibility), outerFadeWeight);
 }
 void evaluateClipmapRingOcclusionAndBounce(float2 chartMeters, float selectedLayer, float4 selectedMetrics,
@@ -204,15 +217,19 @@ float evaluateSingleClipmapWaveShelterRay(SurfaceClipmapUniforms clipmap, float2
                                           float obstacleThresholdElevationMeters, float2 rayDirectionUnit) {
     static const float stepDistancesMeters[6] = { 12.0, 26.0, 55.0, 115.0, 240.0, 480.0 };
     float rayExposure = 1.0;
+    [unroll]
     for (int stepIndex = 0; stepIndex < 6; ++stepIndex) {
         const float stepDistanceMeters = stepDistancesMeters[stepIndex];
+        const int minimumRingIndex = stepDistanceMeters < 90.0 ? 0 : (stepDistanceMeters < 380.0 ? 1 : 2);
         bool sampleValid = false;
-        const float sampledElevationMeters = sampleRadiallyBlendedClipmapElevation(
-            surfaceLightingClipmap, clipmap, chartMeters + rayDirectionUnit * stepDistanceMeters, 0, sampleValid);
+        float unusedSpacingMeters = 0.0;
+        const float4 sampledCell = sampleHeightAndEmissionClipmap(
+            surfaceLightingClipmap, clipmap, chartMeters + rayDirectionUnit * stepDistanceMeters, minimumRingIndex,
+            sampleValid, unusedSpacingMeters);
         if (!sampleValid) {
             break;
         }
-        const float obstacleHeightMeters = sampledElevationMeters - obstacleThresholdElevationMeters;
+        const float obstacleHeightMeters = sampledCell.r - obstacleThresholdElevationMeters;
         if (obstacleHeightMeters > 0.0) {
             rayExposure = min(rayExposure, 1.0 - smoothstep(0.0, 0.65, obstacleHeightMeters));
             if (rayExposure <= 1.0e-3) {

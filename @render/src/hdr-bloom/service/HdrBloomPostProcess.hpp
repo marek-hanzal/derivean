@@ -55,6 +55,8 @@ class HdrBloomPostProcess final {
     SDL_GPUSampler* linearClampSampler_ = nullptr;
     SDL_GPUComputePipeline* downsamplePipeline_ = nullptr;
     SDL_GPUComputePipeline* upsamplePipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* cachedCompositePipeline_ = nullptr;
+    SDL_GPUTextureFormat cachedCompositeFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     SDL_GPUTexture* hdrSceneTexture_ = nullptr;
     std::uint32_t sceneWidthPixels_ = 0U;
     std::uint32_t sceneHeightPixels_ = 0U;

@@ -154,7 +154,9 @@ float3 evaluateDielectricSolidSurfaceRadiance(
     const float3 multiBounceAmbientOcclusion =
         evaluateMultiBounceAmbientOcclusion(ambientOcclusionVisibility, surfaceAlbedoRgb);
     const float specularOcclusion =
-        evaluateSpecularAmbientOcclusion(normalDotView, ambientOcclusionVisibility, perceptualRoughness);
+        (ambientOcclusionVisibility < 0.999 && (specularCoherence > 1.0e-4 || vegetationVelvetWeight > 1.0e-4))
+            ? evaluateSpecularAmbientOcclusion(normalDotView, ambientOcclusionVisibility, perceptualRoughness)
+            : 1.0;
     const float roughFresnelView =
         evaluateDielectricRoughFresnel(normalDotView, perceptualRoughness, dielectricNormalReflectance);
     const float smoothnessSquared = (1.0 - perceptualRoughness) * (1.0 - perceptualRoughness);

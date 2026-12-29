@@ -66,6 +66,11 @@ ArchetypeInstanceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, ui
     const float fadeEndMeters = max(temperatureSeedAndFadeParameters.w, fadeStartMeters + 1.0);
     const float distanceFadeFactor = 1.0 - smoothstep(fadeStartMeters, fadeEndMeters, observerDistanceMeters);
     const float effectiveScaleMeters = baseScaleMeters * distanceFadeFactor;
+    if (effectiveScaleMeters <= 1.0e-5) {
+        ArchetypeInstanceVertexOutput culledOutput = (ArchetypeInstanceVertexOutput)0;
+        culledOutput.clipPosition = float4(2.0, 2.0, 2.0, 1.0);
+        return culledOutput;
+    }
 
     // Match deterministic molten-crust convective vertical heave in CdlodTerrain.vert.slang on category 1U blocks.
     const float liveElapsedSeconds = max(uniforms.solarIrradianceAndLightingOptions.y, 0.0);
@@ -149,7 +154,6 @@ ArchetypeInstanceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, ui
         scaledLocalPositionMeters.z * instanceForward +
         windDisplacementMeters;
     const float3 eyeRelativeVertexMeters = anchorEyeRelativeMeters + curvedVertexOffsetMeters;
-    const float3 projectedPointMeters = eyeRelativeVertexMeters + uniforms.eyeMetersAndRadius.xyz;
 
     const float3 inverseAnisotropicNormal = localNormalAndOcclusion.xyz / anisotropicFactor;
     const float3 curvedVertexNormal = normalize(
@@ -162,7 +166,6 @@ ArchetypeInstanceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, ui
     output.worldCurvedNormal = curvedVertexNormal;
     output.localObjectPositionMeters = scaledLocalPositionMeters;
     output.surfaceOffsetFromEyeMeters = eyeRelativeVertexMeters;
-    output.planetCenteredPosition = projectedPointMeters / planetRadiusMeters + float3(0.0, 1.0, 0.0);
     output.linearAlbedoAndRoughness = linearAlbedoAndRoughness;
     output.thermalHeightAndOcclusion = float4(
         temperatureSeedAndFadeParameters.x,

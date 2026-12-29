@@ -16,18 +16,17 @@ struct ArchetypeInstanceBatchUniforms {
 };
 
 struct ArchetypeInstanceVertexOutput {
-    float4 clipPosition : SV_Position;
+    precise float4 clipPosition : SV_Position;
     float3 worldCurvedNormal : TEXCOORD0;
     float3 localObjectPositionMeters : TEXCOORD1;
     float3 surfaceOffsetFromEyeMeters : TEXCOORD2;
-    float3 planetCenteredPosition : TEXCOORD3;
-    // xyz: authoritative linear RGB albedo, w: roughness.
-    float4 linearAlbedoAndRoughness : TEXCOORD4;
+    // xyz: authoritative linear RGB albedo, w: roughness (constant per instance).
+    nointerpolation float4 linearAlbedoAndRoughness : TEXCOORD3;
     // x: temperatureKelvin, y: vertexHeightFraction [0..1], z: localAmbientOcclusion [0..1], w: anchorElevationMeters.
-    float4 thermalHeightAndOcclusion : TEXCOORD5;
-    float2 chartPositionMeters : TEXCOORD6;
-    nointerpolation uint categoryCode : TEXCOORD7;
-    nointerpolation uint deterministicSeed : TEXCOORD8;
+    float4 thermalHeightAndOcclusion : TEXCOORD4;
+    nointerpolation float2 chartPositionMeters : TEXCOORD5;
+    nointerpolation uint categoryCode : TEXCOORD6;
+    nointerpolation uint deterministicSeed : TEXCOORD7;
 };
 
 float evaluateInstanceHashUnitFloat(uint seedBits, uint saltBits) {

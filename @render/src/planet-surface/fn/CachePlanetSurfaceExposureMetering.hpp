@@ -1,12 +1,13 @@
 #pragma once
 
-#include "planet-surface/service/PlanetSurfaceRenderer.hpp"
+#include "planet-surface/schema/PlanetSurfaceDrawOptions.hpp"
 #include "space-sky/schema/SpaceSkyLayout.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-explorer/schema/SurfaceExplorerView.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "world/fn/PhysicalCameraExposure.hpp"
+#include "world/schema/CameraExposureAdaptationState.hpp"
 
 #include <cmath>
 #include <cstdint>

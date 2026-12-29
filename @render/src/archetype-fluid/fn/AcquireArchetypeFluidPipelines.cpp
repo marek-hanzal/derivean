@@ -1,6 +1,7 @@
 #include "archetype-fluid/fn/AcquireArchetypeFluidPipelines.hpp"
 
 #include "archetype-fluid/constant/ArchetypeFluidRenderConstants.hpp"
+#include "cascade-shadows/fn/AcquireDepthOnlySurfacePipeline.hpp"
 
 #include <array>
 #include <memory>
@@ -34,6 +35,7 @@ namespace {
             pipelineDescription.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
             pipelineDescription.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
             pipelineDescription.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+            pipelineDescription.rasterizer_state.enable_depth_clip = true;
             pipelineDescription.target_info.color_target_descriptions = &colorTargetDescription;
             pipelineDescription.target_info.num_color_targets = 1U;
             pipelineDescription.target_info.has_depth_stencil_target = true;
@@ -65,6 +67,19 @@ SDL_GPUGraphicsPipeline* acquireOpaqueFluidPipeline(const device::GraphicsDevice
                                            vertexSpecification, fragmentSpecification);
 }
 
+SDL_GPUGraphicsPipeline* acquireOpaqueFluidDepthPipeline(const device::GraphicsDevice& graphicsDevice,
+                                                         world::SurfaceDepthPassMode depthPassMode) {
+    constexpr device::ShaderLoadSpecification vertexSpecification{
+        .resourcePath = "shader/archetype-fluid/ArchetypeOpaqueFluidDepthOnly.vert",
+        .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
+        .storageBufferCount = 1U,
+        .uniformBufferCount = 2U,
+    };
+    return world::acquireDepthOnlySurfacePipeline(graphicsDevice, "archetype-fluid-opaque", vertexSpecification,
+                                                  depthPassMode, SDL_GPU_CULLMODE_BACK,
+                                                  "shader/archetype-fluid/ArchetypeOpaqueFluidDepthOnly.frag");
+}
+
 SDL_GPUGraphicsPipeline* acquireTranslucentFluidPipeline(const device::GraphicsDevice& graphicsDevice,
                                                          SDL_GPUTextureFormat requestedColorFormat) {
     constexpr device::ShaderLoadSpecification vertexSpecification{
@@ -94,7 +109,7 @@ SDL_GPUGraphicsPipeline* acquireOpaqueSceneDownsamplePipeline(const device::Grap
                 SDL_ReleaseGPUShader(deviceHandle, shaderHandle);
             };
             constexpr device::ShaderLoadSpecification vertexSpecification{
-                .resourcePath = "shader/planet-surface/CopyOpaqueDepth.vert",
+                .resourcePath = "shader/hdr-bloom/HdrBloomFullscreen.vert",
                 .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
             };
             constexpr device::ShaderLoadSpecification fragmentSpecification{

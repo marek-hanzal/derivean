@@ -50,6 +50,19 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupIdenti
         return;
     }
 
+    // Precomputed exp(-r^2 * 0.2743484) spatial weights indexed by squared integer offset r^2 in {0, 1, 2, 4, 5, 8},
+    // eliminating 25 exp() evaluations per half-resolution pixel.
+    static const float spatialGaussianWeightsBySquaredRadius[9] = {
+        1.0000000, // r^2 = 0
+        0.7600672, // r^2 = 1
+        0.5777022, // r^2 = 2
+        0.0000000, // unused
+        0.3337398, // r^2 = 4
+        0.2536647, // r^2 = 5
+        0.0000000, // unused
+        0.0000000, // unused
+        0.1113823, // r^2 = 8
+    };
     const float inverseDepthScale = 1.0 / max(0.08 * centerDepthMeters, 0.15);
     float weightedOcclusionSum = 0.0;
     float totalWeight = 0.0;
@@ -62,10 +75,11 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupIdenti
             if (neighborSample.g <= 1.0e-5) {
                 continue;
             }
-            const float spatialDistanceSquared = float(offsetRow * offsetRow + offsetColumn * offsetColumn);
-            const float spatialWeight = exp(-spatialDistanceSquared * 0.2743484);
+            const int spatialRadiusSquared = offsetRow * offsetRow + offsetColumn * offsetColumn;
+            const float spatialWeight = spatialGaussianWeightsBySquaredRadius[spatialRadiusSquared];
             const float relativeDepthDifference = abs(neighborSample.g - centerDepthMeters) * inverseDepthScale;
-            const float depthWeight = exp(-relativeDepthDifference * relativeDepthDifference * 4.0);
+            // exp(-4.0 * d^2) == exp2(-4.0 * log2(e) * d^2) = exp2(-5.77078016 * d^2).
+            const float depthWeight = exp2(-relativeDepthDifference * relativeDepthDifference * 5.77078016);
             const float combinedWeight = spatialWeight * depthWeight;
             weightedOcclusionSum += neighborSample.r * combinedWeight;
             totalWeight += combinedWeight;
