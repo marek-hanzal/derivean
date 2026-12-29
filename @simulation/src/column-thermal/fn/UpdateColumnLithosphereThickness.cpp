@@ -118,10 +118,13 @@ ColumnLithosphereThermalUpdate advanceColumnLithosphereAndKeelSmooth(
         double evolutionRatePerSecond = 0.0;
     };
 
+    const double oceanicEquilibriumMeters = computeEquilibriumLithosphereThicknessMeters(mantleTemperatureKelvin);
     const auto evaluateInstantaneousLaw = [&](double trialLithosphereMeters,
                                               double trialKeelMeters) noexcept -> InstantaneousLithosphereLaw {
-        const double equilibriumLithosphereMeters = computeColumnEquilibriumLithosphereThicknessMeters(
-            mantleTemperatureKelvin, clampedCrustMeters, trialKeelMeters);
+        const double tectosphereTargetMeters = clampedCrustMeters + std::max(0.0, trialKeelMeters);
+        const double equilibriumLithosphereMeters =
+            std::clamp(std::max(oceanicEquilibriumMeters, tectosphereTargetMeters),
+                       minimumEquilibriumLithosphereThicknessMeters, maximumLithosphereMeters);
         const double crustCapMeters = std::min(clampedCrustMeters, equilibriumLithosphereMeters);
         const double subMohoShieldWeight =
             (1.0 - mantleErosionMobility) *

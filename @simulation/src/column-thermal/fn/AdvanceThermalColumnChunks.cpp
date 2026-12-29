@@ -134,6 +134,9 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
             ? (globalDepletedMantleRadiogenicJoules / context.totalMantleMassKilograms)
             : 0.0;
 
+    const double surfaceInfraredTransmission =
+        context.atmosphereActive ? std::exp(-std::min(std::max(substepInfraredOpticalDepth, 0.0), 80.0)) : 1.0;
+
     planetColumns::dispatchDeterministicChunks(
         count, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
@@ -157,9 +160,11 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
                 const ColumnThermalTotals columnTotals = evolveSingleThermalColumnSubstep(
                     columns, static_cast<std::uint32_t>(columnIndex), context.totalSolidAngle,
                     context.coreAreaSquareMeters, context.coreBoundaryLayerThicknessMeters, context.mantleDepthMeters,
-                    coreTemperatureSubstepStart, rawLatitudeFactor, localGreenhouse, substepInfraredOpticalDepth,
-                    substepAtmosphericShortwaveAlbedo, context.meanBareBondAlbedo, substepGlobalEffectiveBondAlbedo,
-                    lateralHeatFlux, snowCover, context.atmosphereActive, balancedSubstep);
+                    context.lowerMantleAdiabatMultiplier, context.basaltTurbulentConvectiveBasePrefactor,
+                    context.mantleTurbulentConvectiveBasePrefactor, coreTemperatureSubstepStart, rawLatitudeFactor,
+                    localGreenhouse, surfaceInfraredTransmission, substepAtmosphericShortwaveAlbedo,
+                    context.meanBareBondAlbedo, substepGlobalEffectiveBondAlbedo, lateralHeatFlux, snowCover,
+                    context.atmosphereActive, balancedSubstep);
                 world::accumulate(radiatedSum, columnTotals.radiatedEnergyJoules);
                 world::accumulate(solarSum, columnTotals.solarInputEnergyJoules);
                 world::accumulate(radiogenicSum, columnTotals.radiogenicHeatJoules);

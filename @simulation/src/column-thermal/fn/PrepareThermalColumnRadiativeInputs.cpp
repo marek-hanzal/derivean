@@ -4,6 +4,7 @@
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "column-climate/constant/ColumnClimateConstants.hpp"
 #include "column-thermal/fn/ColumnThermalSolver.hpp"
+#include "column-thermal/fn/ColumnThermalSolverInternal.hpp"
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
 #include "column-thermal/fn/RadiogenicHeat.hpp"
 #include "column-thermal/fn/ResetThermalEvolutionContext.hpp"
@@ -182,6 +183,25 @@ void prepareThermalColumnRadiativeInputsInto(const planetColumns::PlanetColumns&
     context.coreBoundaryLayerThicknessMeters =
         std::min(referenceCoreMantleBoundaryLayerThicknessMeters, std::max(1000.0, 0.5 * columns.core.radiusMeters));
     context.mantleDepthMeters = std::max(1000.0, columns.parameters.referenceRadiusMeters - columns.core.radiusMeters);
+    const double adiabatExponent =
+        std::clamp(planetColumns::mantleAdiabatCompressionReductionFactor *
+                       planetColumns::mantleThermalExpansionCoefficientPerKelvin *
+                       std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.0) *
+                       context.mantleDepthMeters / planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin,
+                   0.0, 2.5);
+    context.lowerMantleAdiabatMultiplier = std::exp(adiabatExponent);
+    const auto& mantlePhase = planetColumns::upperMantlePhaseProperties();
+    context.basaltTurbulentConvectiveBasePrefactor = computeTurbulentMagmaConvectiveBasePrefactor(
+        thermodynamics::basaltEquationOfState.thermalConductivityWattsPerMeterKelvin,
+        planetColumns::referenceBasaltDensityKilogramsPerCubicMeter,
+        planetColumns::basaltSpecificHeatCapacityJoulesPerKilogramKelvin,
+        planetColumns::mantleThermalExpansionCoefficientPerKelvin,
+        columns.parameters.surfaceGravityMetersPerSecondSquared);
+    context.mantleTurbulentConvectiveBasePrefactor = computeTurbulentMagmaConvectiveBasePrefactor(
+        planetColumns::mantleThermalConductivityWattsPerMeterKelvin,
+        planetColumns::referenceMantleDensityKilogramsPerCubicMeter, mantlePhase.specificHeatJoulesPerKilogramKelvin,
+        planetColumns::mantleThermalExpansionCoefficientPerKelvin,
+        columns.parameters.surfaceGravityMetersPerSecondSquared);
     context.coreHeatCapacityJoulesPerKelvin =
         columns.core.massKilograms * columns.core.specificHeatCapacityJoulesPerKilogramKelvin;
     if (climateCirculationEligible) {

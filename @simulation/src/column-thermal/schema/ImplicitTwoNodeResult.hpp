@@ -16,6 +16,7 @@ struct ImplicitTwoNodeResult {
     double mantleToCrustEnergyJoules = 0.0;
     double endMeltMobility = 0.0;
     double endMantleLiquidFraction = 0.0;
+    double endMantleMobility = 0.0;
 };
 
 } // namespace derivean::simulation::columnThermal

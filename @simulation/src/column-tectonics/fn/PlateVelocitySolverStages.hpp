@@ -12,6 +12,7 @@
 #include "column-tectonics/schema/StaticPlateEdgeRheology.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
+#include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -70,11 +71,33 @@ inline constexpr double activeCollisionVelocityScaleMetersPerSecond = 0.005 / ch
     };
 }
 
+// Pairwise antisymmetric Molnar & Lyon-Caen (1988) lithospheric topographic support: subtracts the higher-potential
+// side's integrated brittle+olivine support from |Delta U_GPE| smoothly so intact passive margins do not slump while
+// unsupported crustal relief drives exact action-reaction gravity-current forcing.
+[[nodiscard]] inline double computeEffectiveCrustAndLidPotentialDeltaNewtonsPerMeter(
+    double firstPotentialNewtonsPerMeter, double secondPotentialNewtonsPerMeter, double firstSupportNewtonsPerMeter,
+    double secondSupportNewtonsPerMeter) noexcept {
+    const double crustAndLidDelta = firstPotentialNewtonsPerMeter - secondPotentialNewtonsPerMeter;
+    if (crustAndLidDelta == 0.0) {
+        return 0.0;
+    }
+    const double higherSupport = crustAndLidDelta > 0.0 ? firstSupportNewtonsPerMeter : secondSupportNewtonsPerMeter;
+    if (!(higherSupport > 0.0)) {
+        return crustAndLidDelta;
+    }
+    const double absoluteDelta = std::abs(crustAndLidDelta);
+    const double excessMagnitude =
+        planetColumns::smoothExcessAboveThreshold(absoluteDelta, higherSupport, 0.10 * higherSupport);
+    const double boundedExcess = std::min(excessMagnitude, absoluteDelta);
+    return crustAndLidDelta > 0.0 ? boundedExcess : -boundedExcess;
+}
+
 // L-stable backward-Euler Kaus, Muhlhaus & May (2010) theta = 1.0 free-surface GPE stabilization weighted by the
 // normal-strain fraction (zero artificial dt-dependent shear viscosity on pure strike-slip transform faults),
-// convergence-gated so ruptured divergent continental rifts drop smoothly to intactFraction^2 (zero rift glue) while
-// convergent thickening retains an attenuated fault floor (0.20 + 0.80 * intactFraction^2), trench-gated so
-// continental stiffness never leaks onto oceanic subduction trenches, and capped at <= 2 * eta_intact * H_L.
+// convergence-gated so ruptured divergent uniform continental rifts drop smoothly to intactFraction^2 (zero rift glue)
+// while convergent thickening retains an attenuated fault floor (0.20 + 0.80 * intactFraction^2), unsupported steep
+// crustal GPE gradients restore full theta = 1.0 L-stability, trench-gated so continental stiffness never leaks onto
+// oceanic subduction trenches, and capped at <= 2 * eta_intact * H_L.
 [[nodiscard]] inline double computeEdgeGravitationalPotentialEnergyStabilizationViscosityMeters(
     const StaticPlateEdgeRheology& staticEdge, const PicardPlateEdgeState& edgeState, double effectiveYieldFraction,
     double stabilizationDurationSeconds) noexcept {
@@ -89,9 +112,12 @@ inline constexpr double activeCollisionVelocityScaleMetersPerSecond = 0.005 / ch
     const double convergentThickenedWeight = edgeState.convergentThickeningWeight * effectiveThickenedWeight *
                                              (convergentThickenedFaultStabilizationFloor +
                                               (1.0 - convergentThickenedFaultStabilizationFloor) * intactWeight);
-    const double stabilizationGate = std::max(intactWeight, convergentThickenedWeight);
+    const double normalWeightedGate = std::max(intactWeight, convergentThickenedWeight) * edgeState.normalStrainWeight;
+    const double unsupportedCollapseWeight =
+        effectiveThickenedWeight * staticEdge.unsupportedGravitationalPotentialEnergyCollapseWeight;
+    const double effectiveStabilizationGate = std::max(normalWeightedGate, unsupportedCollapseWeight);
     const double rawStabilizationViscosityMeters = stabilizationDurationSeconds * staticEdge.meanSolid *
-                                                   stabilizationGate * edgeState.normalStrainWeight *
+                                                   effectiveStabilizationGate *
                                                    effectiveGravitationalPotentialEnergyStiffness;
     return std::min(rawStabilizationViscosityMeters, staticEdge.maximumStabilizationViscosityMeters);
 }

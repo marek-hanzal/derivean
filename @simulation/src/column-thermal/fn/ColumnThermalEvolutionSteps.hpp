@@ -69,10 +69,11 @@ void prepareThermalColumnRadiativeInputsInto(const planetColumns::PlanetColumns&
 [[nodiscard]] ColumnThermalTotals evolveSingleThermalColumnSubstep(
     planetColumns::PlanetColumns& columns, std::uint32_t columnIndex, double totalSolidAngle,
     double coreAreaSquareMeters, double coreBoundaryLayerThicknessMeters, double mantleDepthMeters,
-    double coreTemperatureKelvin, double rawLatitudeFactor, double localGreenhouseBlanketingFactor,
-    double atmosphericInfraredOpticalDepth, double atmosphericShortwaveAlbedo, double meanBareBondAlbedo,
-    double globalEffectiveBondAlbedo, double lateralHeatFluxWattsPerSquareMeter, double terrestrialSnowCoverFraction,
-    bool atmosphereActive, const ThermalSubstepForcing& substep) noexcept;
+    double lowerMantleAdiabatMultiplier, double basaltTurbulentConvectiveBasePrefactor,
+    double mantleTurbulentConvectiveBasePrefactor, double coreTemperatureKelvin, double rawLatitudeFactor,
+    double localGreenhouseBlanketingFactor, double surfaceInfraredTransmission, double atmosphericShortwaveAlbedo,
+    double meanBareBondAlbedo, double globalEffectiveBondAlbedo, double lateralHeatFluxWattsPerSquareMeter,
+    double terrestrialSnowCoverFraction, bool atmosphereActive, const ThermalSubstepForcing& substep) noexcept;
 
 [[nodiscard]] std::expected<double, std::string> advanceThermalColumnSubstep(
     planetColumns::PlanetColumns& columns, ThermalEvolutionContext& context, const ThermalSubstepForcing& substep,

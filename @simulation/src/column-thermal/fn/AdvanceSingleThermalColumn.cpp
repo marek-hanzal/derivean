@@ -19,10 +19,11 @@ namespace derivean::simulation::columnThermal::detail {
 ColumnThermalTotals evolveSingleThermalColumnSubstep(
     planetColumns::PlanetColumns& columns, std::uint32_t columnIndex, double totalSolidAngle,
     double coreAreaSquareMeters, double coreBoundaryLayerThicknessMeters, double mantleDepthMeters,
-    double coreTemperatureKelvin, double rawLatitudeFactor, double localGreenhouseBlanketingFactor,
-    double atmosphericInfraredOpticalDepth, double atmosphericShortwaveAlbedo, double meanBareBondAlbedo,
-    double globalEffectiveBondAlbedo, double lateralHeatFluxWattsPerSquareMeter, double terrestrialSnowCoverFraction,
-    bool atmosphereActive, const ThermalSubstepForcing& substep) noexcept {
+    double lowerMantleAdiabatMultiplier, double basaltTurbulentConvectiveBasePrefactor,
+    double mantleTurbulentConvectiveBasePrefactor, double coreTemperatureKelvin, double rawLatitudeFactor,
+    double localGreenhouseBlanketingFactor, double surfaceInfraredTransmission, double atmosphericShortwaveAlbedo,
+    double meanBareBondAlbedo, double globalEffectiveBondAlbedo, double lateralHeatFluxWattsPerSquareMeter,
+    double terrestrialSnowCoverFraction, bool atmosphereActive, const ThermalSubstepForcing& substep) noexcept {
     const auto& grid = *columns.grid;
     const double areaSquareMeters = grid.cellAreasSquareMeters[columnIndex];
     const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
@@ -54,8 +55,8 @@ ColumnThermalTotals evolveSingleThermalColumnSubstep(
     const double bareBondAlbedo = columnHydrosphere::computeColumnSurfaceBondAlbedo(
         basaltFraction, felsicFraction, ironFraction, waterDepthMeters, columns.surfaceIceFraction[columnIndex],
         columns.surfaceTemperatureKelvin[columnIndex], terrestrialSnowCoverFraction, vegetationCarbonDensity);
-    const double effectiveRadiativeEmissivity = computeColumnEffectiveRadiativeEmissivity(
-        emissivity, atmosphericInfraredOpticalDepth, localGreenhouseBlanketingFactor, atmosphereActive);
+    const double effectiveRadiativeEmissivity = computeColumnEffectiveRadiativeEmissivityFromTransmission(
+        emissivity, surfaceInfraredTransmission, localGreenhouseBlanketingFactor, atmosphereActive);
     const double absorbedSolarFlux = computeColumnAbsorbedSolarFluxWattsPerSquareMeter(
         substep.solarConstantWattsPerSquareMeter, rawLatitudeFactor, bareBondAlbedo, atmosphericShortwaveAlbedo,
         meanBareBondAlbedo, globalEffectiveBondAlbedo, atmosphereActive);
@@ -111,6 +112,10 @@ ColumnThermalTotals evolveSingleThermalColumnSubstep(
         .mantleDepthMeters = mantleDepthMeters,
         .mantleRadiogenicEnergyJoules = radiogenicMantle,
         .crustRadiogenicEnergyJoules = radiogenicCrust,
+        .precomputedLowerMantleAdiabatMultiplier = lowerMantleAdiabatMultiplier,
+        .initialSkinTemperatureGuessKelvin = columns.surfaceTemperatureKelvin[columnIndex],
+        .precomputedBasaltTurbulentBasePrefactor = basaltTurbulentConvectiveBasePrefactor,
+        .precomputedMantleTurbulentBasePrefactor = mantleTurbulentConvectiveBasePrefactor,
     };
     const ImplicitTwoNodeResult solved = solveImplicitTwoNodeThermalStep(
         columns.mantleInternalEnergyJoules[columnIndex], columns.crustInternalEnergyJoules[columnIndex],
@@ -137,18 +142,27 @@ ColumnThermalTotals evolveSingleThermalColumnSubstep(
 
     // Exact phi_1 exponential integrator for dA/dt = (1 - m) - (m / tau) * A so crust age stays strictly dt-invariant
     // across partial-melt mobility regimes while collapsing smoothly to A += dt (solid) and A *= exp(-dt/tau) (molten).
-    const double erosionRatePerSecond = crustMeltMobility / moltenLithosphereErosionTimescaleSeconds;
-    const double erosionOpticalDepth = erosionRatePerSecond * substep.durationSeconds;
-    const double ageRetention = erosionOpticalDepth > 0.0 ? std::exp(-erosionOpticalDepth) : 1.0;
-    const double ageIncrement =
-        erosionOpticalDepth <= 1.0e-8
-            ? ((1.0 - crustMeltMobility) * substep.durationSeconds * (1.0 - 0.5 * erosionOpticalDepth))
-            : ((1.0 - crustMeltMobility) * ((1.0 - ageRetention) / erosionRatePerSecond));
-    columns.crustAgeSeconds[columnIndex] = columns.crustAgeSeconds[columnIndex] * ageRetention + ageIncrement;
+    const double currentCrustAgeSeconds = columns.crustAgeSeconds[columnIndex];
+    if (currentCrustAgeSeconds == 0.0 && crustMeltMobility >= 1.0) {
+        columns.crustAgeSeconds[columnIndex] = 0.0;
+    } else {
+        const double erosionRatePerSecond = crustMeltMobility / moltenLithosphereErosionTimescaleSeconds;
+        const double erosionOpticalDepth = erosionRatePerSecond * substep.durationSeconds;
+        const double ageRetention = erosionOpticalDepth > 0.0 ? std::exp(-erosionOpticalDepth) : 1.0;
+        const double ageIncrement =
+            erosionOpticalDepth <= 1.0e-8
+                ? ((1.0 - crustMeltMobility) * substep.durationSeconds * (1.0 - 0.5 * erosionOpticalDepth))
+                : ((1.0 - crustMeltMobility) * ((1.0 - ageRetention) / erosionRatePerSecond));
+        columns.crustAgeSeconds[columnIndex] = currentCrustAgeSeconds * ageRetention + ageIncrement;
+    }
 
-    const double postSubstepBareBondAlbedo = columnHydrosphere::computeColumnSurfaceBondAlbedo(
-        basaltFraction, felsicFraction, ironFraction, waterDepthMeters, columns.surfaceIceFraction[columnIndex],
-        solved.skinTemperatureKelvin, terrestrialSnowCoverFraction, vegetationCarbonDensity);
+    const double surfaceIceFraction = columns.surfaceIceFraction[columnIndex];
+    const double postSubstepBareBondAlbedo =
+        (waterDepthMeters > 0.0 && surfaceIceFraction > 0.0)
+            ? columnHydrosphere::computeColumnSurfaceBondAlbedo(
+                  basaltFraction, felsicFraction, ironFraction, waterDepthMeters, surfaceIceFraction,
+                  solved.skinTemperatureKelvin, terrestrialSnowCoverFraction, vegetationCarbonDensity)
+            : bareBondAlbedo;
 
     return ColumnThermalTotals{
         .radiatedEnergyJoules = solved.radiatedEnergyJoules,

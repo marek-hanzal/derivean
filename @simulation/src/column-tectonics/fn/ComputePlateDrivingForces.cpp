@@ -211,20 +211,9 @@ PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(const planetC
                         0.5 * (selfPlumeSensitivity + plumeSensitivityPointer[neighborIndex]);
                     const double plumeDelta =
                         edgePlumeSensitivity * (selfMantleTemperature - mantleTemperaturePointer[neighborIndex]);
-                    const double crustAndLidDelta =
-                        selfCrustAndLidPotential - crustAndLidPotentialPointer[neighborIndex];
-                    double effectiveCrustAndLidDelta = crustAndLidDelta;
-                    if (crustAndLidDelta != 0.0) {
-                        const double higherContinentalSupport =
-                            crustAndLidDelta > 0.0 ? selfContinentalSupport : continentalSupportPointer[neighborIndex];
-                        if (higherContinentalSupport > 0.0) {
-                            const double absoluteDelta = std::abs(crustAndLidDelta);
-                            const double excessMagnitude = planetColumns::smoothExcessAboveThreshold(
-                                absoluteDelta, higherContinentalSupport, 0.10 * higherContinentalSupport);
-                            const double boundedExcess = std::min(excessMagnitude, absoluteDelta);
-                            effectiveCrustAndLidDelta = crustAndLidDelta > 0.0 ? boundedExcess : -boundedExcess;
-                        }
-                    }
+                    const double effectiveCrustAndLidDelta = computeEffectiveCrustAndLidPotentialDeltaNewtonsPerMeter(
+                        selfCrustAndLidPotential, crustAndLidPotentialPointer[neighborIndex], selfContinentalSupport,
+                        continentalSupportPointer[neighborIndex]);
                     const double potentialPushFactor = edgeSolidWeight * (plumeDelta + effectiveCrustAndLidDelta);
                     force = core::addVectors(
                         force, core::scaleVector(halfLengthTangents[baseSlot + slot], potentialPushFactor));

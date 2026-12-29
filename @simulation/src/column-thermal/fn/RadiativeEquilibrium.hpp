@@ -28,6 +28,19 @@ inline constexpr double minimumRadiativeSkinTemperatureKelvin = 1.0e-6;
     return std::max(0.05, 1.0 + secondLegendreCoefficient * secondLegendrePolynomial);
 }
 
+// Effective outgoing longwave emissivity from precomputed atmospheric infrared surface transmission exp(-tau_IR).
+[[nodiscard]] inline double computeColumnEffectiveRadiativeEmissivityFromTransmission(
+    double bareEmissivity, double surfaceInfraredTransmission, double localGreenhouseBlanketingFactor,
+    bool atmosphereActive) noexcept {
+    if (!atmosphereActive) {
+        return bareEmissivity;
+    }
+    const double radiatingEmissivity =
+        bareEmissivity * surfaceInfraredTransmission +
+        columnAtmosphere::atmosphericPhotosphereReferenceEmissivity * (1.0 - surfaceInfraredTransmission);
+    return std::max(1.0e-5, radiatingEmissivity / std::max(localGreenhouseBlanketingFactor, 1.0));
+}
+
 // Effective outgoing longwave emissivity after photosphere optical-depth blending and local greenhouse blanketing.
 [[nodiscard]] inline double computeColumnEffectiveRadiativeEmissivity(double bareEmissivity,
                                                                       double atmosphericInfraredOpticalDepth,
@@ -38,10 +51,8 @@ inline constexpr double minimumRadiativeSkinTemperatureKelvin = 1.0e-6;
     }
     const double surfaceInfraredTransmission =
         std::exp(-std::min(std::max(atmosphericInfraredOpticalDepth, 0.0), 80.0));
-    const double radiatingEmissivity =
-        bareEmissivity * surfaceInfraredTransmission +
-        columnAtmosphere::atmosphericPhotosphereReferenceEmissivity * (1.0 - surfaceInfraredTransmission);
-    return std::max(1.0e-5, radiatingEmissivity / std::max(localGreenhouseBlanketingFactor, 1.0));
+    return computeColumnEffectiveRadiativeEmissivityFromTransmission(bareEmissivity, surfaceInfraredTransmission,
+                                                                     localGreenhouseBlanketingFactor, true);
 }
 
 // Local absorbed solar flux [W/m^2] preserving exact global absorbed solar power even when the global albedo cap binds.
@@ -65,11 +76,13 @@ inline constexpr double minimumRadiativeSkinTemperatureKelvin = 1.0e-6;
 // Exact positive root of surface radiative-conductive balance:
 //   emissivity * sigma * T^4 + conductance * T = signedDownwellingFlux + conductance * interiorTemperature
 // Preserves negative lateral export fluxes (downwellingFlux = solar + lateral + space) before combining with crust
-// conduction; strictly monotonic in T > 0 and converges to < 1e-13 relative accuracy in <= 16 Newton iterations.
+// conduction; strictly monotonic and convex in T > 0, converging to < 1e-13 relative accuracy in <= 16 Newton
+// iterations (1-2 iterations when warm-started from a prior outer Newton iterate).
 [[nodiscard]] inline double solveSurfaceSkinTemperatureKelvin(double interiorTemperatureKelvin,
                                                               double thermalConductanceWattsPerSquareMeterKelvin,
                                                               double signedDownwellingFluxWattsPerSquareMeter,
-                                                              double emissivity) noexcept {
+                                                              double emissivity,
+                                                              double initialTemperatureGuessKelvin = 0.0) noexcept {
     constexpr double sigma = material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth;
     const double radiationFactor = std::max(emissivity, 1.0e-6) * sigma;
     const double conductance = std::max(thermalConductanceWattsPerSquareMeterKelvin, 0.0);
@@ -79,10 +92,18 @@ inline constexpr double minimumRadiativeSkinTemperatureKelvin = 1.0e-6;
         return minimumRadiativeSkinTemperatureKelvin;
     }
 
-    const double radiativeUpperBound = std::sqrt(std::sqrt(rightHandSide / radiationFactor));
-    double temperatureKelvin =
-        conductance > 0.0 ? std::min(radiativeUpperBound, rightHandSide / conductance) : radiativeUpperBound;
-    temperatureKelvin = std::max(temperatureKelvin, minimumRadiativeSkinTemperatureKelvin);
+    double temperatureKelvin = 0.0;
+    bool usedWarmStart = false;
+    if (initialTemperatureGuessKelvin > minimumRadiativeSkinTemperatureKelvin &&
+        initialTemperatureGuessKelvin <= 1.0e5) {
+        temperatureKelvin = initialTemperatureGuessKelvin;
+        usedWarmStart = true;
+    } else {
+        const double radiativeUpperBound = std::sqrt(std::sqrt(rightHandSide / radiationFactor));
+        temperatureKelvin =
+            conductance > 0.0 ? std::min(radiativeUpperBound, rightHandSide / conductance) : radiativeUpperBound;
+        temperatureKelvin = std::max(temperatureKelvin, minimumRadiativeSkinTemperatureKelvin);
+    }
 
     for (int iteration = 0; iteration < 16; ++iteration) {
         const double temperatureSquared = temperatureKelvin * temperatureKelvin;
@@ -94,9 +115,15 @@ inline constexpr double minimumRadiativeSkinTemperatureKelvin = 1.0e-6;
             break;
         }
         const double step = functionValue / derivativeValue;
-        const double nextTemperature =
+        double nextTemperature =
             std::max({minimumRadiativeSkinTemperatureKelvin, 0.5 * temperatureKelvin, temperatureKelvin - step});
-        if (std::abs(nextTemperature - temperatureKelvin) <= 1.0e-13 * std::max(1.0, nextTemperature)) {
+        if (usedWarmStart && iteration == 0 && nextTemperature > 2.0 * temperatureKelvin) {
+            const double radiativeUpperBound = std::sqrt(std::sqrt(rightHandSide / radiationFactor));
+            nextTemperature =
+                conductance > 0.0 ? std::min(radiativeUpperBound, rightHandSide / conductance) : radiativeUpperBound;
+            nextTemperature = std::max(nextTemperature, minimumRadiativeSkinTemperatureKelvin);
+        }
+        if (std::abs(nextTemperature - temperatureKelvin) <= 1.0e-12 * std::max(1.0, nextTemperature)) {
             return nextTemperature;
         }
         temperatureKelvin = nextTemperature;

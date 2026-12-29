@@ -31,6 +31,12 @@ struct ImplicitTwoNodeParameters {
     double mantleDepthMeters = 2.89e6;
     double mantleRadiogenicEnergyJoules = 0.0;
     double crustRadiogenicEnergyJoules = 0.0;
+    // Optional precomputed lower-mantle adiabat multiplier exp(adiabatExponent); zero evaluates it directly.
+    double precomputedLowerMantleAdiabatMultiplier = 0.0;
+    // Optional warm-start surface skin temperature [K] and planet-wide turbulent magma base prefactors (0 = compute).
+    double initialSkinTemperatureGuessKelvin = 0.0;
+    double precomputedBasaltTurbulentBasePrefactor = 0.0;
+    double precomputedMantleTurbulentBasePrefactor = 0.0;
 };
 
 } // namespace derivean::simulation::columnThermal

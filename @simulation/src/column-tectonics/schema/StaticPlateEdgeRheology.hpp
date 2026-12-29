@@ -22,6 +22,7 @@ struct StaticPlateEdgeRheology {
     double deltaThickenedCrustWeight = 0.0;
     double meanGravitationalPotentialEnergyStiffness = 0.0;
     double deltaGravitationalPotentialEnergyStiffness = 0.0;
+    double unsupportedGravitationalPotentialEnergyCollapseWeight = 0.0;
     double subductionTrenchContrast = 0.0;
     double geometryFactor = 0.0;
 };

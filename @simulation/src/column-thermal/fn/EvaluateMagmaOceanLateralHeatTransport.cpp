@@ -1,5 +1,3 @@
-// Cohesive degree-2 atmospheric and magma-ocean lateral solar-heat redistribution evaluator (254 lines): owns
-// baroclinic atmospheric diffusivity, surface-accessible magma-ocean horizontal diffusivity, and zero-sum flux closure.
 #include "column-thermal/fn/EvaluateMagmaOceanLateralHeatTransport.hpp"
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
@@ -114,11 +112,9 @@ double computeMagmaOceanHorizontalDiffusivityWattsPerKelvin(
         (magmaDensityKilogramsPerCubicMeter * convectiveVelocityMetersPerSecond * mixingLengthMeters) /
         std::max(liquidViscosityPascalSeconds, 1.0e-6);
     const double turbulentRegimeFactor = reynoldsNumber / (reynoldsNumber + turbulentMagmaEddyCriticalReynoldsNumber);
-    const double eddyDiffusivitySquareMetersPerSecond = turbulentMagmaMixingLengthEddyCoefficient *
-                                                        convectiveVelocityMetersPerSecond * mixingLengthMeters *
-                                                        turbulentRegimeFactor;
     return magmaVolumetricHeatCapacityJoulesPerCubicMeterKelvin * effectiveMagmaDepthMeters *
-           eddyDiffusivitySquareMetersPerSecond;
+           turbulentMagmaMixingLengthEddyCoefficient * convectiveVelocityMetersPerSecond * mixingLengthMeters *
+           turbulentRegimeFactor;
 }
 
 double computeMagmaOceanDegreeTwoRedistributionEfficiency(
@@ -168,6 +164,8 @@ void evaluateMagmaOceanLateralHeatFlux(const planetColumns::PlanetColumns& colum
     planetColumns::DeterministicChunkBuffer<std::uint32_t> chunkParticipatingCounts(chunkCount, 0U);
     constexpr double stefanBoltzmannConstant = material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth;
     const double surfaceGravityMetersPerSecondSquared = columns.parameters.surfaceGravityMetersPerSecondSquared;
+    const double surfaceInfraredTransmission =
+        atmosphereActive ? std::exp(-std::min(std::max(atmosphericInfraredOpticalDepth, 0.0), 80.0)) : 1.0;
 
     planetColumns::dispatchDeterministicChunks(
         count, chunkSize, workQueue,
@@ -183,8 +181,8 @@ void evaluateMagmaOceanLateralHeatFlux(const planetColumns::PlanetColumns& colum
                     basaltFraction * thermodynamics::basaltEquationOfState.surfaceThermalEmissivity +
                     bulk.felsicMassFraction * thermodynamics::felsicEquationOfState.surfaceThermalEmissivity +
                     bulk.ironMassFraction * thermodynamics::ironEquationOfState.surfaceThermalEmissivity;
-                const double effectiveRadiativeEmissivity = computeColumnEffectiveRadiativeEmissivity(
-                    bareEmissivity, atmosphericInfraredOpticalDepth, greenhouseBlanketingFactor, atmosphereActive);
+                const double effectiveRadiativeEmissivity = computeColumnEffectiveRadiativeEmissivityFromTransmission(
+                    bareEmissivity, surfaceInfraredTransmission, greenhouseBlanketingFactor, atmosphereActive);
                 const double snowCover = snowCoverData != nullptr ? snowCoverData[columnIndex] : 0.0;
                 const double bareBondAlbedo =
                     columnHydrosphere::computeColumnSurfaceBondAlbedoAtIndex(columns, columnIndex, snowCover);
@@ -198,9 +196,8 @@ void evaluateMagmaOceanLateralHeatFlux(const planetColumns::PlanetColumns& colum
                 const double radiativeLinearizedConductance = 4.0 * effectiveRadiativeEmissivity *
                                                               stefanBoltzmannConstant * surfaceTemperatureKelvin *
                                                               surfaceTemperatureKelvin * surfaceTemperatureKelvin;
-                // Parallel degree-2 pathways add diffusivities directly: G_tot = 6 * (D_atm + D_magma) / R^2.
-                // Gate magma-ocean horizontal heat transport strictly on surface-accessible crustal melt so deep
-                // lower-crustal partial melt beneath a cool thick solid lid never flattens bare surface insolation.
+                // Parallel degree-2 pathways add diffusivities (G_tot = 6 * (D_atm + D_magma) / R^2); gate magma
+                // lateral heat strictly on surface-accessible melt beneath the cool solid lid.
                 const double surfaceAccessibleLiquidFraction = planetColumns::computeSurfaceAccessibleCrustMeltFraction(
                     surfaceTemperatureKelvin, columns.surfaceLiquidFraction[columnIndex],
                     columns.lithosphereThicknessMeters[columnIndex]);
@@ -236,9 +233,8 @@ void evaluateMagmaOceanLateralHeatFlux(const planetColumns::PlanetColumns& colum
     if (totalParticipatingCount <= 1U || !(totalRedistributionWeight > 0.0)) {
         return;
     }
-    const double totalWeightedSolarFlux = planetColumns::sumDeterministicChunkTotals(chunkWeightedSolarTotals.span());
-    const double weightedMeanSolarFluxWattsPerSquareMeter = totalWeightedSolarFlux / totalRedistributionWeight;
-
+    const double weightedMeanSolarFluxWattsPerSquareMeter =
+        planetColumns::sumDeterministicChunkTotals(chunkWeightedSolarTotals.span()) / totalRedistributionWeight;
     planetColumns::dispatchDeterministicChunks(
         count, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {

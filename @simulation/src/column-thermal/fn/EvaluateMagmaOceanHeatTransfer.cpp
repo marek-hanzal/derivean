@@ -32,128 +32,136 @@ double computeLiquidSilicateViscosityPascalSeconds(double temperatureKelvin) noe
                     (clampedTemperature - liquidSilicateViscosityOffsetTemperatureKelvin));
 }
 
+namespace {
+
+[[nodiscard]] double evaluateTurbulentMagmaConvectivePrefactorFromBase(double basePrefactor,
+                                                                       double temperatureKelvin) noexcept {
+    constexpr double minusActivationOverThreeKelvin = -liquidSilicateViscosityActivationTemperatureKelvin / 3.0;
+    const double clampedTemperature = std::max(temperatureKelvin, minimumLiquidSilicateViscosityTemperatureKelvin);
+    return basePrefactor * std::exp(minusActivationOverThreeKelvin /
+                                    (clampedTemperature - liquidSilicateViscosityOffsetTemperatureKelvin));
+}
+
+// Solves R*(T_int - u^3)^4 - F_down - P_turb*u^4 = 0 directly in u = (T_int - T_skin)^(1/3) >= 0 so every Newton
+// iteration is purely algebraic (zero std::cbrt calls inside the loop) and uses the exact analytic upper bound
+// u_upper = ((R*T_int^4 - F_down) / P_turb)^(1/4) for 2-4 iteration convergence.
+[[nodiscard]] double solveTurbulentMagmaBoundaryCubeRootDrop(double interiorTemperatureKelvin,
+                                                             double turbulentConvectivePrefactor,
+                                                             double effectiveEmissivity,
+                                                             double downwellingFluxWattsPerSquareMeter) noexcept {
+    constexpr double stefanBoltzmann = material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth;
+    const double clampedInterior = std::max(interiorTemperatureKelvin, cosmicMicrowaveBackgroundTemperatureKelvin);
+    const double radiationFactor = std::max(effectiveEmissivity, 1.0e-6) * stefanBoltzmann;
+    const double interiorSquared = clampedInterior * clampedInterior;
+    const double excessInteriorRadiativeFlux =
+        radiationFactor * (interiorSquared * interiorSquared) - downwellingFluxWattsPerSquareMeter;
+    if (!(excessInteriorRadiativeFlux > 0.0) || !(turbulentConvectivePrefactor > 0.0)) {
+        return 0.0;
+    }
+
+    const double maximumTemperatureDrop = std::max(0.0, clampedInterior - cosmicMicrowaveBackgroundTemperatureKelvin);
+    const double analyticUpperCubeRoot =
+        std::sqrt(std::sqrt(excessInteriorRadiativeFlux / turbulentConvectivePrefactor));
+    double highCubeRoot = analyticUpperCubeRoot;
+    if (analyticUpperCubeRoot * analyticUpperCubeRoot * analyticUpperCubeRoot >= maximumTemperatureDrop) {
+        highCubeRoot = std::cbrt(maximumTemperatureDrop);
+    }
+    double lowCubeRoot = 0.0;
+    double cubeRootDrop = highCubeRoot;
+    for (int iteration = 0; iteration < 32; ++iteration) {
+        const double cubeRootSquared = cubeRootDrop * cubeRootDrop;
+        const double temperatureDrop = cubeRootSquared * cubeRootDrop;
+        const double skinTemperature = clampedInterior - temperatureDrop;
+        const double skinSquared = skinTemperature * skinTemperature;
+        const double skinThirdPower = skinSquared * skinTemperature;
+        const double residual = radiationFactor * (skinThirdPower * skinTemperature) -
+                                downwellingFluxWattsPerSquareMeter -
+                                turbulentConvectivePrefactor * (cubeRootSquared * cubeRootSquared);
+        if (residual > 0.0) {
+            lowCubeRoot = cubeRootDrop;
+        } else {
+            highCubeRoot = cubeRootDrop;
+        }
+        const double negativeDerivative =
+            4.0 * cubeRootSquared *
+            (3.0 * radiationFactor * skinThirdPower + turbulentConvectivePrefactor * cubeRootDrop);
+        const double step = residual / std::max(negativeDerivative, 1.0e-30);
+        const double scale = std::max(1.0, cubeRootDrop);
+        if (std::abs(step) <= 1.0e-13 * scale || (highCubeRoot - lowCubeRoot) <= 1.0e-13 * scale) {
+            break;
+        }
+        double candidate = cubeRootDrop + step;
+        if (!(candidate > lowCubeRoot && candidate < highCubeRoot)) {
+            candidate = 0.5 * (lowCubeRoot + highCubeRoot);
+        }
+        cubeRootDrop = candidate;
+    }
+    return cubeRootDrop;
+}
+
+[[nodiscard]] double blendSolidAndMoltenConductanceLogarithmically(double solidConductance, double moltenConductance,
+                                                                   double activeMobility) noexcept {
+    if (!(moltenConductance > solidConductance) || !(activeMobility > 0.0)) {
+        return solidConductance;
+    }
+    if (activeMobility >= 1.0) {
+        return moltenConductance;
+    }
+    return solidConductance * std::exp(activeMobility * std::log(moltenConductance / solidConductance));
+}
+
+} // namespace
+
 double computeTurbulentMagmaConvectivePrefactor(double thermalConductivityWattsPerMeterKelvin,
                                                 double densityKilogramsPerCubicMeter,
                                                 double specificHeatCapacityJoulesPerKilogramKelvin,
                                                 double thermalExpansionCoefficientPerKelvin,
                                                 double surfaceGravityMetersPerSecondSquared,
                                                 double temperatureKelvin) noexcept {
-    const double conductivity = std::max(thermalConductivityWattsPerMeterKelvin, 0.1);
-    const double density = std::max(densityKilogramsPerCubicMeter, 100.0);
-    const double specificHeat = std::max(specificHeatCapacityJoulesPerKilogramKelvin, 100.0);
-    const double gravity = std::max(surfaceGravityMetersPerSecondSquared, 0.05);
-    const double thermalDiffusivity = conductivity / (density * specificHeat);
-    const double viscosity = computeLiquidSilicateViscosityPascalSeconds(temperatureKelvin);
-    const double rayleighFactorPerKelvin =
-        (density * gravity * std::max(thermalExpansionCoefficientPerKelvin, 1.0e-6)) /
-        std::max(thermalDiffusivity * viscosity, 1.0e-30);
-    return turbulentMagmaConvectionNusseltPrefactor * conductivity * std::cbrt(rayleighFactorPerKelvin);
+    const double basePrefactor = detail::computeTurbulentMagmaConvectiveBasePrefactor(
+        thermalConductivityWattsPerMeterKelvin, densityKilogramsPerCubicMeter,
+        specificHeatCapacityJoulesPerKilogramKelvin, thermalExpansionCoefficientPerKelvin,
+        surfaceGravityMetersPerSecondSquared);
+    return evaluateTurbulentMagmaConvectivePrefactorFromBase(basePrefactor, temperatureKelvin);
 }
 
 double solveTurbulentMagmaBoundaryTemperatureDropKelvin(double interiorTemperatureKelvin,
                                                         double turbulentConvectivePrefactor, double effectiveEmissivity,
                                                         double downwellingFluxWattsPerSquareMeter) noexcept {
-    constexpr double stefanBoltzmann = material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth;
-    const double clampedInterior = std::max(interiorTemperatureKelvin, cosmicMicrowaveBackgroundTemperatureKelvin);
-    const double radiationFactor = std::max(effectiveEmissivity, 1.0e-6) * stefanBoltzmann;
-    const double interiorFourthPower = clampedInterior * clampedInterior * clampedInterior * clampedInterior;
-    if (radiationFactor * interiorFourthPower <= downwellingFluxWattsPerSquareMeter ||
-        !(turbulentConvectivePrefactor > 0.0)) {
-        return minimumTurbulentBoundaryTemperatureDropKelvin;
-    }
-
-    double lowSkinTemperature = cosmicMicrowaveBackgroundTemperatureKelvin;
-    double highSkinTemperature = clampedInterior;
-    double skinTemperature = 0.85 * clampedInterior;
-    for (int iteration = 0; iteration < 32; ++iteration) {
-        const double temperatureDrop = std::max(clampedInterior - skinTemperature, 1.0e-12);
-        const double cubeRootDrop = std::cbrt(temperatureDrop);
-        const double convectiveFlux = turbulentConvectivePrefactor * temperatureDrop * cubeRootDrop;
-        const double skinThirdPower = skinTemperature * skinTemperature * skinTemperature;
-        const double radiativeNetFlux =
-            radiationFactor * skinThirdPower * skinTemperature - downwellingFluxWattsPerSquareMeter;
-        const double residual = radiativeNetFlux - convectiveFlux;
-        if (residual > 0.0) {
-            highSkinTemperature = skinTemperature;
-        } else {
-            lowSkinTemperature = skinTemperature;
-        }
-        const double derivative =
-            4.0 * radiationFactor * skinThirdPower + (4.0 / 3.0) * turbulentConvectivePrefactor * cubeRootDrop;
-        const double step = residual / std::max(derivative, 1.0e-30);
-        if (std::abs(step) <= 1.0e-13 * std::max(1.0, clampedInterior) ||
-            (highSkinTemperature - lowSkinTemperature) <= 1.0e-13 * std::max(1.0, clampedInterior)) {
-            break;
-        }
-        double candidate = skinTemperature - step;
-        if (!(candidate > lowSkinTemperature && candidate < highSkinTemperature)) {
-            candidate = 0.5 * (lowSkinTemperature + highSkinTemperature);
-        }
-        skinTemperature = candidate;
-    }
-    return std::max(minimumTurbulentBoundaryTemperatureDropKelvin, clampedInterior - skinTemperature);
+    const double cubeRootDrop =
+        solveTurbulentMagmaBoundaryCubeRootDrop(interiorTemperatureKelvin, turbulentConvectivePrefactor,
+                                                effectiveEmissivity, downwellingFluxWattsPerSquareMeter);
+    return std::max(minimumTurbulentBoundaryTemperatureDropKelvin, cubeRootDrop * cubeRootDrop * cubeRootDrop);
 }
 
 namespace detail {
 
-CoupledColumnConductances evaluateCoupledColumnThermalConductances(
-    const ImplicitTwoNodeParameters& parameters, double crustMeltMobility, double mantleMeltMobility,
-    double referenceCrustTemperatureKelvin, double referenceMantleTemperatureKelvin,
-    double crustSpecificHeatCapacityJoulesPerKilogramKelvin, double mantleSpecificHeatCapacityJoulesPerKilogramKelvin,
-    double effectiveEmissivity, double totalDownwellingFluxWattsPerSquareMeter) noexcept {
-    // Exact layered series thermal resistance (upper half-crust R_upper, lower half-crust R_lower + mantle lid k_m),
-    // smoothly log-blended toward Solomatov (2000) / Lebrun et al. (2013) turbulent high-Rayleigh magma-ocean
-    // convective boundary-layer conductance when molten. Reduces identically to crystalline h_half / k_c when porous
-    // sedimentary cover is absent, while capturing sedimentary thermal blanketing R_th = sum_u h_u / k_u(phi, S_f, T).
-    const double crustHalfDepth =
-        std::max(1.0, 0.5 * std::min(parameters.crustThicknessMeters, parameters.lithosphereThicknessMeters));
-    const double lowerCrustLidDepth = std::max(
-        0.0, std::min(parameters.crustThicknessMeters, parameters.lithosphereThicknessMeters) - crustHalfDepth);
-    const double subCrustMantleLidDepth =
-        std::max(0.0, parameters.lithosphereThicknessMeters - parameters.crustThicknessMeters);
-    const double fallbackSurfaceResistance = crustHalfDepth / parameters.crustConductivityWattsPerMeterKelvin;
-    const double fallbackLowerCrustResistance = lowerCrustLidDepth / parameters.crustConductivityWattsPerMeterKelvin;
-    const double lidCrustFraction =
-        parameters.crustThicknessMeters > 0.0
-            ? std::clamp(parameters.lithosphereThicknessMeters / parameters.crustThicknessMeters, 0.0, 1.0)
-            : 0.0;
-    const bool useLayeredThermalResistance = parameters.crustalThermalResistanceSquareMeterKelvinPerWatt > 0.0 &&
-                                             parameters.crustalUpperHalfThermalResistanceSquareMeterKelvinPerWatt > 0.0;
-    const double solidSurfaceResistance =
-        useLayeredThermalResistance
-            ? std::max(1.0 / std::max(parameters.crustConductivityWattsPerMeterKelvin, 0.1),
-                       parameters.crustalUpperHalfThermalResistanceSquareMeterKelvinPerWatt * lidCrustFraction)
-            : fallbackSurfaceResistance;
-    const double lowerCrustResistance =
-        useLayeredThermalResistance
-            ? std::max(0.0, (parameters.crustalThermalResistanceSquareMeterKelvinPerWatt -
-                             parameters.crustalUpperHalfThermalResistanceSquareMeterKelvinPerWatt) *
-                                lidCrustFraction)
-            : fallbackLowerCrustResistance;
-    const double solidMantleCrustResistance = std::max(
-        solidSurfaceResistance,
-        lowerCrustResistance + (subCrustMantleLidDepth / planetColumns::mantleThermalConductivityWattsPerMeterKelvin));
-    const double solidSurfaceConductance = 1.0 / solidSurfaceResistance;
-    const double solidMantleCrustConductance = 1.0 / solidMantleCrustResistance;
-
-    double surfaceConductance = solidSurfaceConductance;
-    double mantleCrustConductancePerArea = solidMantleCrustConductance;
+CoupledColumnConductances evaluateCoupledColumnThermalConductancesPrepared(
+    const ImplicitTwoNodeParameters& parameters, PreparedImplicitTwoNodeContext& contextInOut, double crustMeltMobility,
+    double mantleMeltMobility, double referenceCrustTemperatureKelvin, double referenceMantleTemperatureKelvin,
+    double totalDownwellingFluxWattsPerSquareMeter) noexcept {
+    double surfaceConductance = contextInOut.solidSurfaceConductanceWattsPerSquareMeterKelvin;
+    double mantleCrustConductancePerArea = contextInOut.solidMantleCrustConductanceWattsPerSquareMeterKelvin;
     if (crustMeltMobility > minimumTurbulentMagmaConvectionMobility) {
+        ensureTurbulentConvectiveBasePrefactors(parameters, contextInOut);
         const double activeCrustMobility = std::clamp((crustMeltMobility - minimumTurbulentMagmaConvectionMobility) /
                                                           (1.0 - minimumTurbulentMagmaConvectionMobility),
                                                       0.0, 1.0);
-        const double surfaceTurbulentPrefactor = computeTurbulentMagmaConvectivePrefactor(
-            parameters.crustConductivityWattsPerMeterKelvin,
-            planetColumns::referenceBasaltDensityKilogramsPerCubicMeter,
-            crustSpecificHeatCapacityJoulesPerKilogramKelvin, planetColumns::mantleThermalExpansionCoefficientPerKelvin,
-            parameters.surfaceGravityMetersPerSecondSquared, referenceCrustTemperatureKelvin);
-        const double surfaceTurbulentDropKelvin = solveTurbulentMagmaBoundaryTemperatureDropKelvin(
-            referenceCrustTemperatureKelvin, surfaceTurbulentPrefactor, effectiveEmissivity,
+        const double surfaceTurbulentPrefactor = evaluateTurbulentMagmaConvectivePrefactorFromBase(
+            contextInOut.crustTurbulentConvectiveBasePrefactor, referenceCrustTemperatureKelvin);
+        const double rawSurfaceCubeRootDrop = solveTurbulentMagmaBoundaryCubeRootDrop(
+            referenceCrustTemperatureKelvin, surfaceTurbulentPrefactor, contextInOut.effectiveEmissivity,
             totalDownwellingFluxWattsPerSquareMeter);
-        const double moltenSurfaceConductance = surfaceTurbulentPrefactor * std::cbrt(surfaceTurbulentDropKelvin);
+        const double rawSurfaceDropKelvin = rawSurfaceCubeRootDrop * rawSurfaceCubeRootDrop * rawSurfaceCubeRootDrop;
+        const bool clampedToMinimumDrop = rawSurfaceDropKelvin < minimumTurbulentBoundaryTemperatureDropKelvin;
+        const double surfaceTurbulentDropKelvin =
+            clampedToMinimumDrop ? minimumTurbulentBoundaryTemperatureDropKelvin : rawSurfaceDropKelvin;
+        static const double minimumBoundaryCubeRootDrop = std::cbrt(minimumTurbulentBoundaryTemperatureDropKelvin);
+        const double surfaceCubeRootDrop = clampedToMinimumDrop ? minimumBoundaryCubeRootDrop : rawSurfaceCubeRootDrop;
+        const double moltenSurfaceConductance = surfaceTurbulentPrefactor * surfaceCubeRootDrop;
         surfaceConductance =
-            solidSurfaceConductance *
-            std::pow(std::max(1.0, moltenSurfaceConductance / solidSurfaceConductance), activeCrustMobility);
+            blendSolidAndMoltenConductanceLogarithmically(contextInOut.solidSurfaceConductanceWattsPerSquareMeterKelvin,
+                                                          moltenSurfaceConductance, activeCrustMobility);
 
         const double activeMantleCrustMobility = activeCrustMobility * mantleMeltMobility;
         if (activeMantleCrustMobility > minimumTurbulentMagmaConvectionMobility) {
@@ -161,22 +169,21 @@ CoupledColumnConductances evaluateCoupledColumnThermalConductances(
                 std::clamp((activeMantleCrustMobility - minimumTurbulentMagmaConvectionMobility) /
                                (1.0 - minimumTurbulentMagmaConvectionMobility),
                            0.0, 1.0);
-            const double mantleTurbulentPrefactor = computeTurbulentMagmaConvectivePrefactor(
-                planetColumns::mantleThermalConductivityWattsPerMeterKelvin,
-                planetColumns::referenceMantleDensityKilogramsPerCubicMeter,
-                mantleSpecificHeatCapacityJoulesPerKilogramKelvin,
-                planetColumns::mantleThermalExpansionCoefficientPerKelvin,
-                parameters.surfaceGravityMetersPerSecondSquared, referenceMantleTemperatureKelvin);
-            const double mantleCrustTemperatureDropKelvin =
-                std::max({minimumMantleCrustTurbulentTemperatureDropKelvin,
-                          std::abs(referenceMantleTemperatureKelvin - referenceCrustTemperatureKelvin),
-                          surfaceTurbulentDropKelvin});
-            const double moltenMantleCrustConductance =
-                mantleTurbulentPrefactor * std::cbrt(mantleCrustTemperatureDropKelvin);
-            mantleCrustConductancePerArea =
-                solidMantleCrustConductance *
-                std::pow(std::max(1.0, moltenMantleCrustConductance / solidMantleCrustConductance),
-                         adjustedMantleCrustMobility);
+            const double mantleTurbulentPrefactor = evaluateTurbulentMagmaConvectivePrefactorFromBase(
+                contextInOut.mantleTurbulentConvectiveBasePrefactor, referenceMantleTemperatureKelvin);
+            const double temperatureDifferenceKelvin =
+                std::abs(referenceMantleTemperatureKelvin - referenceCrustTemperatureKelvin);
+            double mantleCrustCubeRootDrop = surfaceCubeRootDrop;
+            if (temperatureDifferenceKelvin > surfaceTurbulentDropKelvin ||
+                minimumMantleCrustTurbulentTemperatureDropKelvin > surfaceTurbulentDropKelvin) {
+                const double mantleCrustTemperatureDropKelvin =
+                    std::max(minimumMantleCrustTurbulentTemperatureDropKelvin, temperatureDifferenceKelvin);
+                mantleCrustCubeRootDrop = std::cbrt(mantleCrustTemperatureDropKelvin);
+            }
+            const double moltenMantleCrustConductance = mantleTurbulentPrefactor * mantleCrustCubeRootDrop;
+            mantleCrustConductancePerArea = blendSolidAndMoltenConductanceLogarithmically(
+                contextInOut.solidMantleCrustConductanceWattsPerSquareMeterKelvin, moltenMantleCrustConductance,
+                adjustedMantleCrustMobility);
         }
     }
 
@@ -184,6 +191,31 @@ CoupledColumnConductances evaluateCoupledColumnThermalConductances(
         .surfaceConductanceWattsPerSquareMeterKelvin = surfaceConductance,
         .mantleCrustConductanceWattsPerSquareMeterKelvin = mantleCrustConductancePerArea,
     };
+}
+
+CoupledColumnConductances evaluateCoupledColumnThermalConductances(
+    const ImplicitTwoNodeParameters& parameters, double crustMeltMobility, double mantleMeltMobility,
+    double referenceCrustTemperatureKelvin, double referenceMantleTemperatureKelvin,
+    double crustSpecificHeatCapacityJoulesPerKilogramKelvin, double mantleSpecificHeatCapacityJoulesPerKilogramKelvin,
+    double effectiveEmissivity, double totalDownwellingFluxWattsPerSquareMeter) noexcept {
+    PreparedImplicitTwoNodeContext context = prepareImplicitTwoNodeContext(parameters, false);
+    context.effectiveEmissivity = effectiveEmissivity;
+    if (crustMeltMobility > minimumTurbulentMagmaConvectionMobility) {
+        context.crustTurbulentConvectiveBasePrefactor = computeTurbulentMagmaConvectiveBasePrefactor(
+            parameters.crustConductivityWattsPerMeterKelvin,
+            planetColumns::referenceBasaltDensityKilogramsPerCubicMeter,
+            crustSpecificHeatCapacityJoulesPerKilogramKelvin, planetColumns::mantleThermalExpansionCoefficientPerKelvin,
+            parameters.surfaceGravityMetersPerSecondSquared);
+        context.mantleTurbulentConvectiveBasePrefactor = computeTurbulentMagmaConvectiveBasePrefactor(
+            planetColumns::mantleThermalConductivityWattsPerMeterKelvin,
+            planetColumns::referenceMantleDensityKilogramsPerCubicMeter,
+            mantleSpecificHeatCapacityJoulesPerKilogramKelvin,
+            planetColumns::mantleThermalExpansionCoefficientPerKelvin, parameters.surfaceGravityMetersPerSecondSquared);
+        context.hasTurbulentPrefactors = true;
+    }
+    return evaluateCoupledColumnThermalConductancesPrepared(
+        parameters, context, crustMeltMobility, mantleMeltMobility, referenceCrustTemperatureKelvin,
+        referenceMantleTemperatureKelvin, totalDownwellingFluxWattsPerSquareMeter);
 }
 
 } // namespace detail

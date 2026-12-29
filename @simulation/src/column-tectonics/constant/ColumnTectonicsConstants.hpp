@@ -183,6 +183,10 @@ inline constexpr double gpeStabilizationExcessCrustHalfScaleMeters = 2'000.0;
 inline constexpr double maximumKausStabilizationDurationSeconds = 2.0e6 * chronology::secondsPerJulianYear;
 inline constexpr double convergentThickenedFaultStabilizationFloor = 0.20;
 inline constexpr double convergentThickeningVelocityRampMetersPerSecond = 1.0e-13;
+// Dimensionless unsupported crustal GPE contrast |Delta U_eff| / S_GPE over which ruptured thickened-crust edges ramp
+// to full backward-Euler Kaus, Muhlhaus & May (2010) theta = 1.0 stabilization while uniform rifts stay unglued.
+inline constexpr double unsupportedGravitationalPotentialEnergyCollapseStartRatio = 0.015;
+inline constexpr double unsupportedGravitationalPotentialEnergyCollapseFullRatio = 0.08;
 // Sub-geological quasi-static secular plate-flow horizon (10 yr << ~210 kyr lithospheric Maxwell time eta_plate/mu,
 // Turcotte & Schubert 2014 Ch. 7; Watts 2001): covers Day-Time / sub-decadal steps (seconds to years) where committed
 // secular velocities, strain rates, and active slab-pull tractions remain physically constant over dt and integrate

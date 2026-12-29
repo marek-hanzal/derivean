@@ -38,8 +38,15 @@ void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns
     auto* staticEdgePointer = workspace.staticEdgeRheology.data();
     const double* solidFractionPointer = workspace.cellSolidFraction.data();
     const double* brittleThicknessPointer = workspace.cellBrittleThickness.data();
+    const std::uint32_t cellCount = columns.columnCount();
     const double* columnGravitationalPotentialEnergyStiffnessPointer =
         workspace.columnGravitationalPotentialEnergyStiffness.data();
+    const bool hasCrustalPotentialData = workspace.columnCrustAndLidGravitationalPotentialEnergy.size() == cellCount &&
+                                         workspace.columnContinentalSupport.size() == cellCount;
+    const double* crustAndLidPotentialPointer =
+        hasCrustalPotentialData ? workspace.columnCrustAndLidGravitationalPotentialEnergy.data() : nullptr;
+    const double* continentalSupportPointer =
+        hasCrustalPotentialData ? workspace.columnContinentalSupport.data() : nullptr;
 
     planetColumns::dispatchDeterministicChunks(
         edgeCount, adaptiveEdgeChunkSize, workQueue,
@@ -175,6 +182,20 @@ void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns
                     const double minimumGravitationalPotentialEnergyStiffness =
                         std::min(columnGravitationalPotentialEnergyStiffnessPointer[first],
                                  columnGravitationalPotentialEnergyStiffnessPointer[second]);
+                    const double effectiveCrustAndLidDelta =
+                        hasCrustalPotentialData
+                            ? computeEffectiveCrustAndLidPotentialDeltaNewtonsPerMeter(
+                                  crustAndLidPotentialPointer[first], crustAndLidPotentialPointer[second],
+                                  continentalSupportPointer[first], continentalSupportPointer[second])
+                            : 0.0;
+                    const double unsupportedGravitationalPotentialEnergyContrastRatio =
+                        meanGravitationalPotentialEnergyStiffness > 1.0
+                            ? (std::abs(effectiveCrustAndLidDelta) / meanGravitationalPotentialEnergyStiffness)
+                            : 0.0;
+                    const double unsupportedGravitationalPotentialEnergyCollapseWeight =
+                        math::evaluateSmoothStep(unsupportedGravitationalPotentialEnergyCollapseStartRatio,
+                                                 unsupportedGravitationalPotentialEnergyCollapseFullRatio,
+                                                 unsupportedGravitationalPotentialEnergyContrastRatio);
 
                     staticEdgePointer[edgeIndex] = StaticPlateEdgeRheology{
                         .meanSolid = meanSolid,
@@ -195,6 +216,8 @@ void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns
                         .meanGravitationalPotentialEnergyStiffness = meanGravitationalPotentialEnergyStiffness,
                         .deltaGravitationalPotentialEnergyStiffness =
                             minimumGravitationalPotentialEnergyStiffness - meanGravitationalPotentialEnergyStiffness,
+                        .unsupportedGravitationalPotentialEnergyCollapseWeight =
+                            unsupportedGravitationalPotentialEnergyCollapseWeight,
                         .subductionTrenchContrast = subductionTrenchContrast,
                         .geometryFactor = edgeMetrics.edgeLengthOverCenterDistance,
                     };

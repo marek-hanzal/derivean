@@ -32,6 +32,9 @@ struct ThermalEvolutionContext {
     double coreAreaSquareMeters = 0.0;
     double coreBoundaryLayerThicknessMeters = 0.0;
     double mantleDepthMeters = 0.0;
+    double lowerMantleAdiabatMultiplier = 1.0;
+    double basaltTurbulentConvectiveBasePrefactor = 0.0;
+    double mantleTurbulentConvectiveBasePrefactor = 0.0;
     double coreHeatCapacityJoulesPerKelvin = 0.0;
     columnClimate::TwoDimensionalSurfaceWindField surfaceWindField{};
     columnClimate::PlanetaryOceanCirculationField oceanCirculationField{};
