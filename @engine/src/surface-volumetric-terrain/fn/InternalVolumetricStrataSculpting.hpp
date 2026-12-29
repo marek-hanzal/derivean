@@ -5,6 +5,8 @@
 #include "surface-volumetric-terrain/fn/InternalVolumetricColumnPrepare.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricPlanetBasis.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedCoupling.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
+#include "vector/schema/Vector3Double.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -44,6 +46,21 @@ struct VolumetricTerrainLayerBreakdown {
     if (computeMetadata) {
         layers.stratigraphicCoordinateMeters =
             elevationMeters + prepared.beddingDipOffsetMeters + prepared.tectonicFoldWarpMeters;
+    }
+    if (prepared.hasThreeDimensionalLandArchetype) {
+        double signedDistance = elevationOffsetMeters * prepared.cosineSlope;
+        if (prepared.archetypeThreeDimensionalDetailAmplitudeMeters > 1.0e-5) {
+            const glm::dvec3 queryWorld =
+                prepared.planetFixedSurfaceMeters + prepared.surfaceDirectionUnit * elevationMeters;
+            signedDistance += terrainArchetypes::evaluateArchetypeThreeDimensionalSignedDistanceDelta(
+                core::Vector3Double{queryWorld.x, queryWorld.y, queryWorld.z}, elevationMeters,
+                prepared.solidBedElevationMeters, prepared.archetypeWorldContext, prepared.archetypeRegionalWeights,
+                prepared.archetypeHorizontalFilterWidthMeters);
+        }
+        layers.signedDistanceMeters = blendSignedDistanceWithStratifiedTiles(
+            prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount, prepared.surfaceDirectionUnit,
+            elevationMeters, signedDistance);
+        return layers;
     }
     if (prepared.sculptingWeight <= 1.0e-6) {
         layers.signedDistanceMeters = blendSignedDistanceWithStratifiedTiles(

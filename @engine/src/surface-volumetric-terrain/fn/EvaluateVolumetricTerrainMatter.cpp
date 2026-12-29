@@ -3,6 +3,7 @@
 #include "math/fn/Smoothstep.hpp"
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricArchetypeEvaluation.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricMineralogyAlbedo.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStrataSculpting.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedCoupling.hpp"
@@ -57,8 +58,7 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(const Volu
         return sample;
     }
 
-    if (column.isArchetypeFallbackGrey ||
-        column.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::Fallback) {
+    if (column.isArchetypeFallbackGrey || column.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::Fallback) {
         sample.primaryMatterClass = volumetricMatterIgneousGranite;
         sample.secondaryMatterClass = volumetricMatterIgneousGranite;
         sample.secondaryMatterBlend = 0.0f;
@@ -92,6 +92,18 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(const Volu
         sample.wetness = column.archetypeWetnessFraction;
         sample.surfaceTemperatureKelvin = column.archetypeTemperatureKelvin;
         sample.authoritativeMoltenPlate = false;
+        return sample;
+    }
+
+    if (detail::isLandArchetypeIdentifier(column.primaryArchetype)) {
+        detail::applyLandArchetypeSurfaceMatter(column, prepared.planetFixedSurfaceMeters,
+                                                prepared.surfaceDirectionUnit, prepared.solidBedElevationMeters,
+                                                pointChartMeters, outwardUnitNormal, sample);
+        if (prepared.stratifiedContinuumTileCount > 0U && (!column.hasWater || column.consolidatedSeaIce)) {
+            detail::applyStratifiedTileMaterialAttribution(prepared.stratifiedContinuumTiles,
+                                                           prepared.stratifiedContinuumTileCount,
+                                                           prepared.surfaceDirectionUnit, pointChartMeters.y, sample);
+        }
         return sample;
     }
 

@@ -7,6 +7,8 @@
 #include "surface-relief/schema/SurfaceProcessPointSample.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
+#include "terrain-archetypes/schema/RegionalArchetypeWeights.hpp"
+#include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 
 #include <cstdint>
 #include <glm/vec2.hpp>
@@ -20,6 +22,8 @@ namespace derivean::engine::surfaceVolumetricTerrain {
 struct VolumetricTerrainColumnContext {
     glm::dvec2 chartPositionMeters{0.0, 0.0};
     glm::dvec3 surfaceDirectionUnit{0.0, 1.0, 0.0};
+    glm::dvec3 chartEastUnit{1.0, 0.0, 0.0};
+    glm::dvec3 chartSouthUnit{0.0, 0.0, 1.0};
     glm::dvec3 planetFixedSurfaceMeters{0.0, 0.0, 0.0};
     double solidBedElevationMeters = 0.0;
     double macroGradientEast = 0.0;
@@ -66,11 +70,19 @@ struct VolumetricTerrainColumnContext {
     std::uint64_t planetSeed = 0U;
     terrainArchetypes::ArchetypeIdentifier primaryArchetype = terrainArchetypes::ArchetypeIdentifier::Fallback;
     bool isArchetypeFallbackGrey = true;
+    terrainArchetypes::WorldArchetypeContext archetypeWorldContext{};
+    terrainArchetypes::RegionalArchetypeWeights archetypeRegionalWeights{};
     glm::vec3 archetypeLinearAlbedoRgb = terrainArchetypes::fallbackLinearAlbedoRgb;
     float archetypeRoughness = terrainArchetypes::fallbackSurfaceRoughness;
     float archetypeTemperatureKelvin = 288.15f;
     float archetypeMoltenCrustWeight = 0.0f;
     float archetypeWetnessFraction = 0.0f;
+    float archetypeSnowIceCoverFraction = 0.0f;
+    std::uint8_t archetypePrimaryMatterClass = 0U;
+    std::uint8_t archetypeSecondaryMatterClass = 0U;
+    float archetypeSecondaryMatterBlend = 0.0f;
+    float archetypeStratigraphicBandPhase = 0.5f;
+    float archetypeThreeDimensionalDetailAmplitudeMeters = 0.0f;
 };
 
 } // namespace derivean::engine::surfaceVolumetricTerrain

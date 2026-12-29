@@ -39,6 +39,18 @@ struct WorldArchetypeContext {
     double brittleDamage = 0.0;
     double strainRatePerSecond = 0.0;
     double localSlopeGradient = 0.0;
+    double coarseSiliciclasticThicknessMeters = 0.0;
+    double fineSiliciclasticThicknessMeters = 0.0;
+    double carbonateThicknessMeters = 0.0;
+    double evaporiteThicknessMeters = 0.0;
+    double sedimentLithificationFraction = 0.0;
+    double glacialErosionDepthMeters = 0.0;
+    double vegetationCarbonKilogramsPerSquareMeter = 0.0;
+    double volcanicEdificeThicknessMeters = 0.0;
+    double signedConvergencePerSecond = 0.0;
+    double budykoAridityIndex = 1.0;
+    double runoffDischargeCubicMetersPerSecond = 0.0;
+    core::Vector3Double tectonicStrikeWorldUnit{1.0, 0.0, 0.0};
     double livePrecipitationRateMetersPerSecond = 0.0;
     double liveDepositedThicknessMeters = 0.0;
     double liveThermalFluxWattsPerSquareMeter = 0.0;

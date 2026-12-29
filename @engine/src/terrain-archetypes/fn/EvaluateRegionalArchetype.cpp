@@ -32,6 +32,26 @@ ArchetypeTileRevisionSignature computeArchetypeTileRevisionSignature(
     structuralHash = detail::combineSignatureHashDouble(structuralHash, worldContext.brittleDamage);
     structuralHash = detail::combineSignatureHashDouble(structuralHash, worldContext.strainRatePerSecond);
     structuralHash = detail::combineSignatureHashDouble(structuralHash, worldContext.localSlopeGradient);
+    structuralHash =
+        detail::combineSignatureHashDouble(structuralHash, worldContext.coarseSiliciclasticThicknessMeters);
+    structuralHash = detail::combineSignatureHashDouble(structuralHash, worldContext.fineSiliciclasticThicknessMeters);
+    structuralHash = detail::combineSignatureHashDouble(structuralHash, worldContext.carbonateThicknessMeters);
+    structuralHash = detail::combineSignatureHashDouble(structuralHash, worldContext.evaporiteThicknessMeters);
+    structuralHash = detail::combineSignatureHashDouble(structuralHash, worldContext.sedimentLithificationFraction);
+    structuralHash = detail::combineSignatureHashDouble(structuralHash, worldContext.glacialErosionDepthMeters);
+    structuralHash =
+        detail::combineSignatureHashDouble(structuralHash, worldContext.vegetationCarbonKilogramsPerSquareMeter);
+    structuralHash = detail::combineSignatureHashDouble(structuralHash, worldContext.volcanicEdificeThicknessMeters);
+    structuralHash = detail::combineSignatureHashDouble(structuralHash, worldContext.signedConvergencePerSecond);
+    structuralHash = detail::combineSignatureHashDouble(structuralHash, worldContext.budykoAridityIndex);
+    structuralHash =
+        detail::combineSignatureHashDouble(structuralHash, worldContext.runoffDischargeCubicMetersPerSecond);
+    structuralHash =
+        detail::combineSignatureHashDouble(structuralHash, worldContext.tectonicStrikeWorldUnit.coordinateX);
+    structuralHash =
+        detail::combineSignatureHashDouble(structuralHash, worldContext.tectonicStrikeWorldUnit.coordinateY);
+    structuralHash =
+        detail::combineSignatureHashDouble(structuralHash, worldContext.tectonicStrikeWorldUnit.coordinateZ);
 
     std::uint64_t surficialHash =
         detail::combineSignatureHashDouble(surficialDomainSeed, worldContext.surfaceTemperatureKelvin);

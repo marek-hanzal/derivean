@@ -39,11 +39,12 @@ namespace derivean::engine::surfaceExplorer::detail {
     const surfaceVolumetricTerrain::detail::PreparedVolumetricColumn prepared =
         surfaceVolumetricTerrain::detail::prepareVolumetricColumn(column);
     double topSolidElevationMeters = column.solidBedElevationMeters;
-    const bool hasActiveSculpting =
-        prepared.stratifiedContinuumTileCount > 0U ||
-        (prepared.sculptingWeight > 1.0e-6 &&
-         (prepared.talusWeight > 1.0e-5 || prepared.glacierThicknessMeters > 1.0e-5 ||
-          prepared.snowThicknessScaleMeters > 1.0e-5));
+    const bool hasActiveSculpting = prepared.stratifiedContinuumTileCount > 0U ||
+                                    (prepared.hasThreeDimensionalLandArchetype &&
+                                     prepared.archetypeThreeDimensionalDetailAmplitudeMeters > 1.0e-5) ||
+                                    (prepared.sculptingWeight > 1.0e-6 &&
+                                     (prepared.talusWeight > 1.0e-5 || prepared.glacierThicknessMeters > 1.0e-5 ||
+                                      prepared.snowThicknessScaleMeters > 1.0e-5));
     if (hasActiveSculpting) {
         const auto samplePreparedDistanceMeters = [&](double elevationMeters) noexcept -> double {
             return surfaceVolumetricTerrain::detail::evaluatePreparedVolumetricLayers(

@@ -75,13 +75,10 @@ void refreshBandCHorizonSolarShadows(BuiltBandCHorizonRingPayload& payload, glm:
     }
 }
 
-BuiltBandCHorizonRingPayload buildBandCHorizonRingGeometry(const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                                           const engine::surfaceExplorer::SurfaceRelief& relief,
-                                                           double planetRadiusMeters,
-                                                           glm::dvec2 centerOriginChartMeters,
-                                                           glm::dvec3 solarDirectionChartUnit,
-                                                           core::WorkQueue* workQueue, double innerHalfExtentMeters,
-                                                           double outerHalfExtentMeters) {
+BuiltBandCHorizonRingPayload buildBandCHorizonRingGeometry(
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief& relief,
+    double planetRadiusMeters, glm::dvec2 centerOriginChartMeters, glm::dvec3 solarDirectionChartUnit,
+    core::WorkQueue* workQueue, double innerHalfExtentMeters, double outerHalfExtentMeters) {
     using namespace engine::horizonEnvelopePyramid;
     using namespace engine::surfaceExplorer;
 
@@ -117,8 +114,8 @@ BuiltBandCHorizonRingPayload buildBandCHorizonRingGeometry(const engine::surface
             const double eastMeters = originEastMeters + (static_cast<double>(eastIndex) + 0.5) * cellSpacingMeters;
             const glm::dvec3 directionUnit = glm::normalize(surfaceDirectionToWorld(
                 explorer, {eastMeters / planetRadiusMeters, 1.0, southMeters / planetRadiusMeters}));
-            const detail::EvaluatedThreeBandArchetypeNode evaluatedNode =
-                detail::evaluateBandCArchetypeNode(relief, directionUnit, planetRadiusMeters, triangleHint);
+            const detail::EvaluatedThreeBandArchetypeNode evaluatedNode = detail::evaluateBandCArchetypeNode(
+                relief, directionUnit, planetRadiusMeters, triangleHint, cellSpacingMeters);
             const std::size_t slot = rowIndex * static_cast<std::size_t>(gridSide) + eastIndex;
             baseElevationsMeters[slot] = evaluatedNode.elevationMeters;
             opticalCells[slot] = detail::HorizonOpticalCellRecord{

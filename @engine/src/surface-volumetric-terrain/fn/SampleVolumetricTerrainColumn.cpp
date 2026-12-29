@@ -40,6 +40,8 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     const glm::dvec3 directionUnit =
         glm::normalize(surfaceExplorer::surfaceDirectionToWorld(explorer, {angularOffset.x, 1.0, angularOffset.y}));
     context.surfaceDirectionUnit = directionUnit;
+    context.chartEastUnit = explorer.east;
+    context.chartSouthUnit = explorer.south;
     context.planetFixedSurfaceMeters = directionUnit * radiusMeters;
 
     // Sample raw SCVT WorldArchetypeContext directly (VoronoiSphereGrid walk + barycentric PlanetColumns scalars +
@@ -107,9 +109,9 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     const double moltenTemperatureGate = simulation::math::evaluateSmoothStep(
         volumetricMoltenTemperatureLowerKelvin, volumetricMoltenTemperatureUpperKelvin,
         archetypeContext.surfaceTemperatureKelvin);
-    const double moltenLiquidGate = simulation::math::evaluateSmoothStep(
-        volumetricMoltenLiquidLowerFraction, volumetricMoltenLiquidUpperFraction,
-        archetypeContext.surfaceLiquidFraction);
+    const double moltenLiquidGate =
+        simulation::math::evaluateSmoothStep(volumetricMoltenLiquidLowerFraction, volumetricMoltenLiquidUpperFraction,
+                                             archetypeContext.surfaceLiquidFraction);
     const double moltenActivity = std::max(moltenTemperatureGate, moltenLiquidGate);
     context.moltenSuppressionWeight = (planetary.hasAuthoritativeMoltenSurface || moltenActivity > 0.0)
                                           ? (1.0 - simulation::math::evaluateSmoothStep(0.0, 0.45, moltenActivity))
@@ -118,8 +120,8 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
         (planetary.hasAuthoritativeMoltenSurface && moltenActivity > 0.05) || context.moltenSuppressionWeight < 0.5;
 
     context.brittleDamage = std::clamp(archetypeContext.brittleDamage, 0.0, 1.0);
-    context.macroSlopeMagnitude =
-        std::max({0.0, archetypeContext.localSlopeGradient, static_cast<double>(context.processPoint.macroSlopeMagnitude)});
+    context.macroSlopeMagnitude = std::max(
+        {0.0, archetypeContext.localSlopeGradient, static_cast<double>(context.processPoint.macroSlopeMagnitude)});
 
     context.stratigraphyContext =
         surfaceExplorer::detail::stratigraphy::buildSedimentaryStratigraphyContext(context.processPoint);
@@ -134,21 +136,21 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
             0.25 * context.stratigraphyContext.shaleShare,
         0.15, 0.95);
 
-    context.soilThicknessMeters = (context.hasWater || context.hasAuthoritativeMoltenSurface)
-                                      ? 0.0
-                                      : std::clamp(archetypeContext.soilThicknessMeters, 0.0,
-                                                   volumetricMaximumClaySoilThicknessMeters);
+    context.soilThicknessMeters =
+        (context.hasWater || context.hasAuthoritativeMoltenSurface)
+            ? 0.0
+            : std::clamp(archetypeContext.soilThicknessMeters, 0.0, volumetricMaximumClaySoilThicknessMeters);
 
     const bool cryosphereThermallyAllowed =
         !context.hasWater && !context.hasAuthoritativeMoltenSurface &&
         archetypeContext.surfaceTemperatureKelvin <= volumetricCryosphereWarmCutoffKelvin;
     if (cryosphereThermallyAllowed) {
-        const double snowFraction = std::clamp(
-            std::max<double>(archetypeContext.snowMassKilogramsPerSquareMeter /
-                                 (terrainArchetypes::snowCapFullOpticalThicknessMeters *
-                                  terrainArchetypes::snowPackBulkDensityKilogramsPerCubicMeter),
-                             context.processPoint.equilibriumSnowIceFraction),
-            0.0, 1.0);
+        const double snowFraction =
+            std::clamp(std::max<double>(archetypeContext.snowMassKilogramsPerSquareMeter /
+                                            (terrainArchetypes::snowCapFullOpticalThicknessMeters *
+                                             terrainArchetypes::snowPackBulkDensityKilogramsPerCubicMeter),
+                                        context.processPoint.equilibriumSnowIceFraction),
+                       0.0, 1.0);
         if (snowFraction > 0.04) {
             context.snowBlanketThicknessMeters =
                 volumetricSnowMinimumThicknessMeters +

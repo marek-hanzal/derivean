@@ -8,6 +8,7 @@
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "three-band-terrain/fn/BilinearGridStencil.hpp"
+#include "three-band-terrain/fn/EvaluateThreeBandArchetypeNode.hpp"
 #include "three-band-terrain/schema/HorizonRingGpuVertex.hpp"
 
 #include <cmath>
@@ -80,16 +81,9 @@ struct HorizonOpticalCellRecord {
                                                 boundaryHalfExtentMeters, perimeterIndex, edgeSubdivisions);
         const glm::dvec3 directionUnit = glm::normalize(surfaceDirectionToWorld(
             explorer, {seamPoint.x / planetRadiusMeters, 1.0, seamPoint.y / planetRadiusMeters}));
-        double seamElevationMeters = 0.0;
-        const SurfaceMaterialSample seamSample = sampleSurfaceReliefWithHint(
-            relief, directionUnit, seamHint, &seamElevationMeters, nullptr, nullptr, true, nullptr, filterWidthMeters);
-        const auto& ocean = seamSample.oceanSurfaceDecomposition;
-        const bool seamHasSeaIce = ocean.seaIceConcentrationFraction > 0.05f || ocean.seaIceThicknessMeters > 0.01f;
-        elevationsMeters[perimeterIndex] =
-            (ocean.hasWater && !seamHasSeaIce && std::isfinite(ocean.waterSurfaceReferenceElevationMeters) &&
-             ocean.waterSurfaceReferenceElevationMeters > seamElevationMeters)
-                ? ocean.waterSurfaceReferenceElevationMeters
-                : seamElevationMeters;
+        const EvaluatedThreeBandArchetypeNode evaluatedSeam =
+            evaluateBandCArchetypeNode(relief, directionUnit, planetRadiusMeters, seamHint, filterWidthMeters);
+        elevationsMeters[perimeterIndex] = evaluatedSeam.elevationMeters;
     }
     return elevationsMeters;
 }

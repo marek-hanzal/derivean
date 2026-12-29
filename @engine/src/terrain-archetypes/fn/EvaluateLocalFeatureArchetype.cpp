@@ -24,6 +24,8 @@ LocalFeatureArchetypeResult evaluateLocalFeatureArchetype(const core::Vector3Dou
         core::finitePosition(queryPositionMeters) ? core::computeVectorLength(queryPositionMeters) : planetRadiusMeters;
     const double queryElevationMeters = queryRadialMeters - planetRadiusMeters;
     const double clampedDetailBudget = detail::sanitizeClampedUnitDouble(detailBudget.detailBudget);
+    const double horizontalFilterWidthMeters =
+        detail::sanitizeNonNegativeDouble(detailBudget.horizontalFilterWidthMeters);
 
     const ArchetypeVolumeSample fallbackVolume =
         detail::buildRawFallbackVolumeSample(queryElevationMeters, worldContext);
@@ -46,13 +48,15 @@ LocalFeatureArchetypeResult evaluateLocalFeatureArchetype(const core::Vector3Dou
     const float waterWeight = regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::LiquidWaterOcean)];
 
     const LocalFeatureArchetypeResult moltenResult =
-        moltenWeight > 0.0f ? detail::evaluateMoltenSilicateArchetype(queryPositionMeters, queryElevationMeters,
-                                                                      worldContext, clampedDetailBudget)
-                            : LocalFeatureArchetypeResult{};
+        moltenWeight > 0.0f
+            ? detail::evaluateMoltenSilicateArchetype(queryPositionMeters, queryElevationMeters, worldContext,
+                                                      clampedDetailBudget, horizontalFilterWidthMeters)
+            : LocalFeatureArchetypeResult{};
     const LocalFeatureArchetypeResult waterResult =
-        waterWeight > 0.0f ? detail::evaluateLiquidWaterOceanArchetype(queryPositionMeters, queryElevationMeters,
-                                                                       worldContext, clampedDetailBudget)
-                           : LocalFeatureArchetypeResult{};
+        waterWeight > 0.0f
+            ? detail::evaluateLiquidWaterOceanArchetype(queryPositionMeters, queryElevationMeters, worldContext,
+                                                        clampedDetailBudget, horizontalFilterWidthMeters)
+            : LocalFeatureArchetypeResult{};
 
     if (!debugSettings.enableVolumeChannel) {
         output.volume = ArchetypeVolumeSample{

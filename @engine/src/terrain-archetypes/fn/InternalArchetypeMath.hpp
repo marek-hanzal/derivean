@@ -56,6 +56,15 @@ namespace derivean::engine::terrainArchetypes::detail {
     return normalized * normalized * (3.0 - 2.0 * normalized);
 }
 
+[[nodiscard]] inline double evaluateWavelengthNyquistWeight(double featureWavelengthMeters,
+                                                            double horizontalFilterWidthMeters) noexcept {
+    if (!(featureWavelengthMeters > 1.0e-6)) {
+        return 0.0;
+    }
+    const double safeFilter = sanitizeNonNegativeDouble(horizontalFilterWidthMeters);
+    return 1.0 - evaluateHermiteSmoothStep(0.18 * featureWavelengthMeters, 0.45 * featureWavelengthMeters, safeFilter);
+}
+
 // Deterministic SplitMix64 mixing step (Steele, Lea & Flood 2014, OOPSLA '14, section 4; docs/credits.md).
 [[nodiscard]] inline std::uint64_t mixSplitMix64Bits(std::uint64_t seedState) noexcept {
     std::uint64_t mixedBits = seedState + 0x9E3779B97F4A7C15ULL;

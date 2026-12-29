@@ -25,7 +25,8 @@ int main(int argumentCount, char** argumentValues) {
 
     const bool largeAuditResolutionMode = onlySuite && (std::strcmp(onlySuite, "terrain-visual-audit") == 0 ||
                                                         std::strcmp(onlySuite, "terrain-foundation-audit") == 0 ||
-                                                        std::strcmp(onlySuite, "magma-ocean-crust") == 0);
+                                                        std::strcmp(onlySuite, "magma-ocean-crust") == 0 ||
+                                                        std::strcmp(onlySuite, "archetype-showcase") == 0);
     const int hiddenWidth = largeAuditResolutionMode ? 1280 : 640;
     const int hiddenHeight = largeAuditResolutionMode ? 720 : 360;
     SDL_Window* hiddenWindow =

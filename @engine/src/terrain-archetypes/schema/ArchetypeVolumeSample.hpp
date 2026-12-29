@@ -2,6 +2,7 @@
 
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 
+#include <cstdint>
 #include <glm/vec3.hpp>
 
 namespace derivean::engine::terrainArchetypes {
@@ -16,6 +17,13 @@ struct ArchetypeVolumeSample {
     float wetnessFraction = 0.0f;
     float snowCapThicknessMeters = 0.0f;
     float biogenicCarbonateFraction = 0.0f;
+    std::uint8_t primaryMatterClass = 0U;
+    std::uint8_t secondaryMatterClass = 0U;
+    float secondaryMatterBlend = 0.0f;
+    float stratigraphicBandPhase = 0.5f;
+    float snowIceCoverFraction = 0.0f;
+    float bareBedrockExposure = 0.0f;
+    float threeDimensionalDetailAmplitudeMeters = 0.0f;
     bool isFallbackGrey = true;
 
     bool operator==(const ArchetypeVolumeSample&) const = default;

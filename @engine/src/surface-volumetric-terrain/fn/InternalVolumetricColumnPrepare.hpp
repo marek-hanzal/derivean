@@ -2,9 +2,12 @@
 
 #include "math/fn/Smoothstep.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricArchetypeEvaluation.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricRegionalCoupling.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedCoupling.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnContext.hpp"
+#include "terrain-archetypes/schema/RegionalArchetypeWeights.hpp"
+#include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -39,6 +42,11 @@ struct PreparedVolumetricColumn {
     double activeOverhangExtentMeters = 0.5;
     double sculptingWeight = 1.0;
     bool isArchetypeFallbackGrey = false;
+    bool hasThreeDimensionalLandArchetype = false;
+    double archetypeHorizontalFilterWidthMeters = 0.25;
+    double archetypeThreeDimensionalDetailAmplitudeMeters = 0.0;
+    terrainArchetypes::WorldArchetypeContext archetypeWorldContext{};
+    terrainArchetypes::RegionalArchetypeWeights archetypeRegionalWeights{};
     StratifiedTilePointerArray stratifiedContinuumTiles{};
     std::uint8_t stratifiedContinuumTileCount = 0U;
     std::uint64_t planetSeed = volumetricDefaultPlanetSeed;
@@ -66,6 +74,32 @@ struct PreparedVolumetricColumn {
             : 1.0;
     const double liveEditSculptSuppression = column.overriddenByLiveSurfaceEdit ? 0.0 : 1.0;
     prepared.isArchetypeFallbackGrey = column.isArchetypeFallbackGrey;
+    prepared.hasThreeDimensionalLandArchetype = !column.overriddenByLiveSurfaceEdit &&
+                                                !column.isArchetypeFallbackGrey &&
+                                                isLandArchetypeIdentifier(column.primaryArchetype);
+    const double horizontalSlope = std::hypot(column.macroGradientEast, column.macroGradientSouth);
+    prepared.cosineSlope = 1.0 / std::sqrt(1.0 + horizontalSlope * horizontalSlope);
+    prepared.sineSlope = horizontalSlope * prepared.cosineSlope;
+    prepared.planetSeed = column.planetSeed != 0U ? column.planetSeed : volumetricDefaultPlanetSeed;
+
+    if (prepared.hasThreeDimensionalLandArchetype) {
+        prepared.sculptingWeight = 0.0;
+        prepared.archetypeWorldContext = column.archetypeWorldContext;
+        prepared.archetypeRegionalWeights = column.archetypeRegionalWeights;
+        prepared.archetypeHorizontalFilterWidthMeters = std::max(column.voxelFilterWidthMeters, 0.25);
+        prepared.archetypeThreeDimensionalDetailAmplitudeMeters =
+            std::max(0.0, static_cast<double>(column.archetypeThreeDimensionalDetailAmplitudeMeters));
+        const double inverseCosineSlope = 1.0 / std::max(prepared.cosineSlope, 0.25);
+        const double detailExtentMeters =
+            std::min(prepared.archetypeThreeDimensionalDetailAmplitudeMeters * inverseCosineSlope, 64.0);
+        prepared.activeUndercutExtentMeters = 0.50 + detailExtentMeters;
+        prepared.activeOverhangExtentMeters = 0.50 + detailExtentMeters;
+        expandColumnExtentsForStratifiedTiles(prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount,
+                                              prepared.solidBedElevationMeters, prepared.activeUndercutExtentMeters,
+                                              prepared.activeOverhangExtentMeters);
+        return prepared;
+    }
+
     // Raw grey Fallback and Era-1 ocean archetypes emit pure VolumeChannel SDF without procedural rock/talus/snow.
     const double archetypeSculptingSuppression =
         (column.isArchetypeFallbackGrey ||
@@ -73,14 +107,10 @@ struct PreparedVolumetricColumn {
          column.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::LiquidWaterOcean)
             ? 0.0
             : 1.0;
-    prepared.sculptingWeight = std::clamp(column.sculptingLevelOfDetailWeight * column.moltenSuppressionWeight *
-                                              abyssalSculptSuppression * liveEditSculptSuppression *
-                                              archetypeSculptingSuppression,
-                                          0.0, 1.0);
-    const double horizontalSlope = std::hypot(column.macroGradientEast, column.macroGradientSouth);
-    prepared.cosineSlope = 1.0 / std::sqrt(1.0 + horizontalSlope * horizontalSlope);
-    prepared.sineSlope = horizontalSlope * prepared.cosineSlope;
-    prepared.planetSeed = column.planetSeed != 0U ? column.planetSeed : volumetricDefaultPlanetSeed;
+    prepared.sculptingWeight =
+        std::clamp(column.sculptingLevelOfDetailWeight * column.moltenSuppressionWeight * abyssalSculptSuppression *
+                       liveEditSculptSuppression * archetypeSculptingSuppression,
+                   0.0, 1.0);
 
     // Keep material soil thickness independent of LOD sculpting weight so soil/vegetation shading stays seamless
     // across the 64 m -> 128 m LOD boundary and 1,536 m heightfield handoff.
@@ -156,6 +186,12 @@ struct PreparedVolumetricColumn {
         mixScalar(first.glacierEffectiveThicknessMeters, second.glacierEffectiveThicknessMeters);
     output.snowThicknessScaleMeters = mixScalar(first.snowThicknessScaleMeters, second.snowThicknessScaleMeters);
     output.sculptingWeight = mixScalar(first.sculptingWeight, second.sculptingWeight);
+    output.archetypeHorizontalFilterWidthMeters =
+        mixScalar(first.archetypeHorizontalFilterWidthMeters, second.archetypeHorizontalFilterWidthMeters);
+    output.archetypeThreeDimensionalDetailAmplitudeMeters = std::max(
+        first.archetypeThreeDimensionalDetailAmplitudeMeters, second.archetypeThreeDimensionalDetailAmplitudeMeters);
+    output.activeUndercutExtentMeters = std::max(first.activeUndercutExtentMeters, second.activeUndercutExtentMeters);
+    output.activeOverhangExtentMeters = std::max(first.activeOverhangExtentMeters, second.activeOverhangExtentMeters);
     mergeStratifiedTilePointers(output.stratifiedContinuumTiles, output.stratifiedContinuumTileCount,
                                 first.stratifiedContinuumTiles, first.stratifiedContinuumTileCount);
     mergeStratifiedTilePointers(output.stratifiedContinuumTiles, output.stratifiedContinuumTileCount,

@@ -7,6 +7,8 @@
 #include "surface-volumetric-terrain/fn/InternalVolumetricAnalyticalNormals.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricSignedDistanceFast.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
+#include "vector/schema/Vector3Double.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -125,6 +127,30 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
             sampleFastAtElevation(baseColumn, fallbackProjection, crossingMetersInOut.y + normalStepMeters) -
                 sampleFastAtElevation(baseColumn, fallbackProjection, crossingMetersInOut.y - normalStepMeters),
             sampleHorizontal(0.0, normalStepMeters) - sampleHorizontal(0.0, -normalStepMeters),
+        };
+    } else if (baseColumn.hasThreeDimensionalLandArchetype &&
+               baseColumn.archetypeThreeDimensionalDetailAmplitudeMeters > 1.0e-5) {
+        const auto sampleLandDistance = [&](double offsetEast, double offsetSouth, double elevationY) noexcept {
+            const glm::dvec3 shiftedWorld =
+                baseColumn.planetFixedSurfaceMeters + offsetEast * columnGrid.chartEastUnit +
+                offsetSouth * columnGrid.chartSouthUnit + baseColumn.surfaceDirectionUnit * elevationY;
+            const double shiftedBedMeters = baseColumn.solidBedElevationMeters +
+                                            offsetEast * baseColumn.macroGradientEast +
+                                            offsetSouth * baseColumn.macroGradientSouth;
+            const double baseDistance = (elevationY - shiftedBedMeters) * baseColumn.cosineSlope;
+            return baseDistance + terrainArchetypes::evaluateArchetypeThreeDimensionalSignedDistanceDelta(
+                                      core::Vector3Double{shiftedWorld.x, shiftedWorld.y, shiftedWorld.z}, elevationY,
+                                      shiftedBedMeters, baseColumn.archetypeWorldContext,
+                                      baseColumn.archetypeRegionalWeights,
+                                      baseColumn.archetypeHorizontalFilterWidthMeters);
+        };
+        gradient = glm::dvec3{
+            sampleLandDistance(normalStepMeters, 0.0, crossingMetersInOut.y) -
+                sampleLandDistance(-normalStepMeters, 0.0, crossingMetersInOut.y),
+            sampleLandDistance(0.0, 0.0, crossingMetersInOut.y + normalStepMeters) -
+                sampleLandDistance(0.0, 0.0, crossingMetersInOut.y - normalStepMeters),
+            sampleLandDistance(0.0, normalStepMeters, crossingMetersInOut.y) -
+                sampleLandDistance(0.0, -normalStepMeters, crossingMetersInOut.y),
         };
     } else {
         gradient = evaluatePreparedVolumetricAnalyticalGradient(baseColumn, crossingMetersInOut.y,

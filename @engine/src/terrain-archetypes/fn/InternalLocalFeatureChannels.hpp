@@ -35,15 +35,19 @@ namespace derivean::engine::terrainArchetypes::detail {
 
 [[nodiscard]] inline LocalFeatureArchetypeResult evaluateMoltenSilicateArchetype(
     const core::Vector3Double& queryPositionMeters, double queryElevationMeters,
-    const WorldArchetypeContext& worldContext, double clampedDetailBudget) noexcept {
+    const WorldArchetypeContext& worldContext, double clampedDetailBudget,
+    double horizontalFilterWidthMeters = 0.25) noexcept {
     const double surfaceElevationMeters = sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
     const double temperatureKelvin =
         sanitizeFiniteDouble(worldContext.surfaceTemperatureKelvin, silicateSolidusTemperatureKelvin);
     const double liquidFraction = sanitizeClampedUnitDouble(worldContext.surfaceLiquidFraction);
+    const double nyquistReliefWeight =
+        1.0 - evaluateHermiteSmoothStep(1.25, 6.0, sanitizeNonNegativeDouble(horizontalFilterWidthMeters));
+    const double effectiveSlabDetailBudget = std::clamp(clampedDetailBudget * nyquistReliefWeight, 0.0, 1.0);
 
     const MoltenCrustSlabFieldSample slabSample = evaluateMoltenCrustSlabFieldSample(
         queryPositionMeters, worldContext.planetRadiusMeters, worldContext.planetSeed, temperatureKelvin,
-        liquidFraction, clampedDetailBudget);
+        liquidFraction, effectiveSlabDetailBudget);
 
     LocalFeatureArchetypeResult result{};
     result.volume = ArchetypeVolumeSample{
@@ -85,19 +89,23 @@ namespace derivean::engine::terrainArchetypes::detail {
 
 [[nodiscard]] inline LocalFeatureArchetypeResult evaluateLiquidWaterOceanArchetype(
     const core::Vector3Double& queryPositionMeters, double queryElevationMeters,
-    const WorldArchetypeContext& worldContext, double clampedDetailBudget) noexcept {
+    const WorldArchetypeContext& worldContext, double clampedDetailBudget,
+    double horizontalFilterWidthMeters = 0.25) noexcept {
     const double seabedElevationMeters = sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
     const double waterDepthMeters = sanitizeNonNegativeDouble(worldContext.waterDepthMeters);
     const double temperatureKelvin =
         sanitizeFiniteDouble(worldContext.surfaceTemperatureKelvin, defaultSurfaceTemperatureKelvin);
     const double seaIceCoverFraction = sanitizeClampedUnitDouble(worldContext.surfaceIceFraction);
+    const double nyquistReliefWeight =
+        1.0 - evaluateHermiteSmoothStep(1.25, 6.0, sanitizeNonNegativeDouble(horizontalFilterWidthMeters));
+    const double effectiveSeabedDetailBudget = std::clamp(clampedDetailBudget * nyquistReliefWeight, 0.0, 1.0);
 
     const double shallowReliefFade =
         1.0 - evaluateHermiteSmoothStep(5.0, seabedMicroReliefFadeDepthMeters, waterDepthMeters);
     const double seabedNoise = evaluateSmoothLatticeNoiseSigned(queryPositionMeters, seabedMicroReliefScaleMeters,
                                                                 worldContext.planetSeed ^ 0x53454142454431ULL);
     const double seabedReliefMeters =
-        seabedMicroReliefAmplitudeMeters * seabedNoise * shallowReliefFade * clampedDetailBudget;
+        seabedMicroReliefAmplitudeMeters * seabedNoise * shallowReliefFade * effectiveSeabedDetailBudget;
 
     const glm::vec3 drySeabedAlbedoRgb =
         evaluateDataDrivenLithologyAlbedoRgb(worldContext.basaltFraction, worldContext.felsicFraction,

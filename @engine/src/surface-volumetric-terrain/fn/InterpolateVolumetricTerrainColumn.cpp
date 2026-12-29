@@ -1,6 +1,7 @@
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 
 #include "surface-volumetric-terrain/fn/InternalVolumetricAnchorWaterBlend.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricArchetypeEvaluation.hpp"
 
 #include <algorithm>
 #include <array>
@@ -217,27 +218,9 @@ VolumetricTerrainColumnContext interpolateVolumetricTerrainColumn(const Volumetr
         corner00.hasAuthoritativeMesoscaleStratigraphy || corner10.hasAuthoritativeMesoscaleStratigraphy ||
         corner01.hasAuthoritativeMesoscaleStratigraphy || corner11.hasAuthoritativeMesoscaleStratigraphy;
     output.sculptingLevelOfDetailWeight = columnGrid.sculptingLevelOfDetailWeight;
-    output.primaryArchetype = dominant.primaryArchetype;
-    output.isArchetypeFallbackGrey = dominant.isArchetypeFallbackGrey;
-    output.archetypeLinearAlbedoRgb =
-        output.isArchetypeFallbackGrey
-            ? terrainArchetypes::fallbackLinearAlbedoRgb
-            : stencil.blendColor(corner00.archetypeLinearAlbedoRgb, corner10.archetypeLinearAlbedoRgb,
-                                 corner01.archetypeLinearAlbedoRgb, corner11.archetypeLinearAlbedoRgb);
-    output.archetypeRoughness =
-        output.isArchetypeFallbackGrey
-            ? terrainArchetypes::fallbackSurfaceRoughness
-            : stencil.blendFloat(corner00.archetypeRoughness, corner10.archetypeRoughness, corner01.archetypeRoughness,
-                                 corner11.archetypeRoughness);
-    output.archetypeTemperatureKelvin =
-        stencil.blendFloat(corner00.archetypeTemperatureKelvin, corner10.archetypeTemperatureKelvin,
-                           corner01.archetypeTemperatureKelvin, corner11.archetypeTemperatureKelvin);
-    output.archetypeMoltenCrustWeight =
-        stencil.blendFloat(corner00.archetypeMoltenCrustWeight, corner10.archetypeMoltenCrustWeight,
-                           corner01.archetypeMoltenCrustWeight, corner11.archetypeMoltenCrustWeight);
-    output.archetypeWetnessFraction =
-        stencil.blendFloat(corner00.archetypeWetnessFraction, corner10.archetypeWetnessFraction,
-                           corner01.archetypeWetnessFraction, corner11.archetypeWetnessFraction);
+    detail::blendInterpolatedColumnArchetypeFields(
+        {&corner00, &corner10, &corner01, &corner11},
+        {stencil.weight00, stencil.weight10, stencil.weight01, stencil.weight11}, dominant, output);
     return output;
 }
 

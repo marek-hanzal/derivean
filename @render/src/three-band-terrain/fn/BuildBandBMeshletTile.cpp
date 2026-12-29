@@ -76,8 +76,9 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
                 explorer, {eastMeters / planetRadiusMeters, 1.0, southMeters / planetRadiusMeters}));
             const double horizontalDistanceMeters =
                 std::hypot(eastMeters - explorer.chartMeters.x, southMeters - explorer.chartMeters.y);
-            const detail::EvaluatedThreeBandArchetypeNode evaluatedNode = detail::evaluateBandBArchetypeNode(
-                relief, surfaceDirectionUnit, planetRadiusMeters, triangleHint, horizontalDistanceMeters);
+            const detail::EvaluatedThreeBandArchetypeNode evaluatedNode =
+                detail::evaluateBandBArchetypeNode(relief, surfaceDirectionUnit, planetRadiusMeters, triangleHint,
+                                                   horizontalDistanceMeters, nodeSpacingMeters);
             const bool isFallback = evaluatedNode.isFallbackGrey;
             tileHasAnyFallbackNode = tileHasAnyFallbackNode || isFallback;
             tileHasAnyNonFallbackNode = tileHasAnyNonFallbackNode || !isFallback;
@@ -97,8 +98,8 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
                 .bedrockSubstrateAlbedo = evaluatedNode.linearAlbedoRgb,
                 .opticalProperties = evaluatedNode.opticalProperties,
                 .surfaceTemperatureKelvin = evaluatedNode.surfaceTemperatureKelvin,
-                .bareBedrockExposure = 0.0f,
-                .overburdenCoverFraction = 1.0f,
+                .bareBedrockExposure = evaluatedNode.bareBedrockExposure,
+                .overburdenCoverFraction = std::clamp(1.0f - evaluatedNode.bareBedrockExposure, 0.0f, 1.0f),
                 .snowIceCoverFraction = evaluatedNode.snowIceCoverFraction,
                 .brittleDamageFraction = isFallback ? 0.0f : evaluatedNode.brittleDamageFraction,
                 .seepageWetnessFraction = 0.0f,

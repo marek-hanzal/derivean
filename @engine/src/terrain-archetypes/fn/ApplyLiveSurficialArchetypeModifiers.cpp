@@ -91,6 +91,7 @@ void applyLiveSurficialArchetypeModifiers(const WorldArchetypeContext& worldCont
                 volumeInOut.linearAlbedoRgb =
                     glm::mix(volumeInOut.linearAlbedoRgb, mantleCapAlbedoRgb, snowCoverWeight);
                 volumeInOut.roughness = std::lerp(volumeInOut.roughness, mantleCapRoughness, snowCoverWeight);
+                volumeInOut.snowIceCoverFraction = std::max(volumeInOut.snowIceCoverFraction, snowCoverWeight);
                 volumeInOut.wetnessFraction *= (1.0f - snowCoverWeight);
             }
         }

@@ -6,6 +6,8 @@
 #include "surface-volumetric-terrain/fn/InternalVolumetricPlanetBasis.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedCoupling.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricTerrainNoise.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
+#include "vector/schema/Vector3Double.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -77,6 +79,18 @@ struct HoistedColumnVerticalProjection {
     const PreparedVolumetricColumn& prepared, const HoistedColumnVerticalProjection& projection,
     const HoistedElevationAngleBasis& level) noexcept {
     const double elevationOffsetMeters = level.elevationMeters - prepared.solidBedElevationMeters;
+    if (prepared.hasThreeDimensionalLandArchetype) {
+        double signedDistance = elevationOffsetMeters * prepared.cosineSlope;
+        if (prepared.archetypeThreeDimensionalDetailAmplitudeMeters > 1.0e-5) {
+            const glm::dvec3 queryWorld =
+                prepared.planetFixedSurfaceMeters + prepared.surfaceDirectionUnit * level.elevationMeters;
+            signedDistance += terrainArchetypes::evaluateArchetypeThreeDimensionalSignedDistanceDelta(
+                core::Vector3Double{queryWorld.x, queryWorld.y, queryWorld.z}, level.elevationMeters,
+                prepared.solidBedElevationMeters, prepared.archetypeWorldContext, prepared.archetypeRegionalWeights,
+                prepared.archetypeHorizontalFilterWidthMeters);
+        }
+        return signedDistance;
+    }
     if (prepared.sculptingWeight <= 1.0e-6) {
         return elevationOffsetMeters;
     }

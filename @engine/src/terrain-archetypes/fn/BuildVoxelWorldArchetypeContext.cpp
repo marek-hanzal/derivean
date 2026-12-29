@@ -4,6 +4,7 @@
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalColumnProvenanceHelpers.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -21,6 +22,10 @@ WorldArchetypeContext buildWorldArchetypeContextFromSurfaceVoxelColumn(
                                             : defaultPlanetRadiusMeters;
     context.planetRadiusMeters = resolvedRadiusMeters;
     context.unitDirection = detail::sanitizeUnitDirectionVector(unitDirection);
+    context.tectonicStrikeWorldUnit =
+        baseColumnContext != nullptr
+            ? detail::orthonormalizeTangentUnitVector(context.unitDirection, baseColumnContext->tectonicStrikeWorldUnit)
+            : detail::computeTectonicStrikeWorldUnitFromFabric(context.unitDirection, 0.0);
     context.elevationMeters = surfaceExplorer::surfaceVoxelColumnElevationMeters(voxelColumn);
     context.solidSeabedElevationMeters = context.elevationMeters;
     context.worldPositionMeters =

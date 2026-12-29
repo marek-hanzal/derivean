@@ -26,5 +26,6 @@ bool verifyStratigraphicShellParityGpu(const render::device::GraphicsDevice& gra
 bool verifyThreeBandTerrainGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainVisualAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainFoundationAuditGpu(render::device::GraphicsDevice& graphicsDevice);
+bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevice);
 
 } // namespace derivean::application::test

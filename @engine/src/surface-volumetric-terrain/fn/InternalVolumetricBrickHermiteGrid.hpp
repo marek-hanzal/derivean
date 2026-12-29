@@ -101,7 +101,10 @@ inline bool sampleVolumetricBrickHermiteGridInto(
             const PreparedVolumetricColumn& prepared = preparedColumnsOut[slot];
             const HoistedColumnVerticalProjection& projection = columnProjections[slot];
             const HoistedStratifiedColumnBlend& hoistedStratified = hoistedStratifiedColumns[slot];
-            const bool flatBypass = prepared.sculptingWeight <= 1.0e-6 && prepared.stratifiedContinuumTileCount == 0U;
+            const bool hasLandThreeDimensionalDetail = prepared.hasThreeDimensionalLandArchetype &&
+                                                       prepared.archetypeThreeDimensionalDetailAmplitudeMeters > 1.0e-5;
+            const bool flatBypass = prepared.sculptingWeight <= 1.0e-6 && !hasLandThreeDimensionalDetail &&
+                                    prepared.stratifiedContinuumTileCount == 0U;
             const double minimumActiveY =
                 prepared.solidBedElevationMeters - prepared.activeUndercutExtentMeters - extraShellPadMeters;
             const double maximumActiveY =
@@ -115,8 +118,10 @@ inline bool sampleVolumetricBrickHermiteGridInto(
                     signedDistanceMeters = hoistedStratified.evaluateBlendedTileDistanceMeters(elevationMeters);
                 } else if (hoistedStratified.activeTileCount > 0U) {
                     const double macroDistanceMeters =
-                        (prepared.sculptingWeight <= 1.0e-6)
-                            ? (elevationMeters - prepared.solidBedElevationMeters)
+                        (prepared.sculptingWeight <= 1.0e-6 && !hasLandThreeDimensionalDetail)
+                            ? (prepared.hasThreeDimensionalLandArchetype
+                                   ? ((elevationMeters - prepared.solidBedElevationMeters) * prepared.cosineSlope)
+                                   : (elevationMeters - prepared.solidBedElevationMeters))
                             : ((elevationMeters < minimumActiveY || elevationMeters > maximumActiveY)
                                    ? ((elevationMeters - prepared.solidBedElevationMeters) * prepared.cosineSlope)
                                    : evaluatePreparedVolumetricMacroSignedDistanceFast(prepared, projection, level));
@@ -125,7 +130,10 @@ inline bool sampleVolumetricBrickHermiteGridInto(
                     signedDistanceMeters = (1.0 - hoistedStratified.macroBlend) * macroDistanceMeters +
                                            hoistedStratified.macroBlend * tileDistanceMeters;
                 } else if (flatBypass) {
-                    signedDistanceMeters = elevationMeters - prepared.solidBedElevationMeters;
+                    signedDistanceMeters =
+                        prepared.hasThreeDimensionalLandArchetype
+                            ? ((elevationMeters - prepared.solidBedElevationMeters) * prepared.cosineSlope)
+                            : (elevationMeters - prepared.solidBedElevationMeters);
                 } else if (elevationMeters < minimumActiveY || elevationMeters > maximumActiveY) {
                     signedDistanceMeters = (elevationMeters - prepared.solidBedElevationMeters) * prepared.cosineSlope;
                 } else {

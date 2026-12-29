@@ -5,6 +5,7 @@
 #include "surface-relief/fn/SurfaceAccessibleMeltFraction.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalColumnProvenanceHelpers.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
@@ -15,14 +16,6 @@
 
 namespace derivean::engine::terrainArchetypes {
 namespace {
-
-[[nodiscard]] double readColumnDoubleOrDefault(std::span<const double> values, std::uint32_t columnIndex,
-                                               double fallbackValue) noexcept {
-    if (columnIndex >= values.size()) {
-        return fallbackValue;
-    }
-    return detail::sanitizeFiniteDouble(values[columnIndex], fallbackValue);
-}
 
 [[nodiscard]] double computeColumnLocalSlopeGradient(const world::voronoiSphere::VoronoiSphereGrid& grid,
                                                      std::span<const double> elevationsMeters,
@@ -53,56 +46,23 @@ namespace {
     return detail::sanitizeNonNegativeDouble(maximumGradient);
 }
 
-void populateColumnLithologyFractions(const simulation::planetColumns::PlanetColumns& columns,
-                                      std::uint32_t columnIndex, double inverseCellArea,
-                                      WorldArchetypeContext& contextOut) noexcept {
-    const double basaltMass =
-        detail::sanitizeNonNegativeDouble(readColumnDoubleOrDefault(columns.basaltMassKilograms, columnIndex, 0.0));
-    const double felsicMass =
-        detail::sanitizeNonNegativeDouble(readColumnDoubleOrDefault(columns.felsicMassKilograms, columnIndex, 0.0));
-    const double carbonateMass =
-        simulation::planetColumns::computeStoichiometricCarbonateMassKilograms(detail::sanitizeNonNegativeDouble(
-            readColumnDoubleOrDefault(columns.crustCarbonateCarbonDioxideMassKilograms, columnIndex, 0.0)));
-    const double biogenicCarbonateMass =
-        simulation::planetColumns::computeStoichiometricCarbonateMassKilograms(detail::sanitizeNonNegativeDouble(
-            readColumnDoubleOrDefault(columns.biogenicCarbonateCarbonDioxideMassKilograms, columnIndex, 0.0)));
-
-    const double biogenicShareOfCarbonate =
-        carbonateMass > 1.0e-12 ? std::clamp(biogenicCarbonateMass / carbonateMass, 0.0, 1.0) : 0.0;
-
-    const auto& exposedSurface = columns.stratigraphy.exposedSurface;
-    if (columnIndex < exposedSurface.exposedCrystallineMaficFraction.size() &&
-        columnIndex < exposedSurface.exposedCrystallineFelsicFraction.size() &&
-        columnIndex < exposedSurface.exposedCarbonateFraction.size()) {
-        const double exposedMafic = detail::sanitizeClampedUnitDouble(
-            static_cast<double>(exposedSurface.exposedCrystallineMaficFraction[columnIndex]));
-        const double exposedFelsic = detail::sanitizeClampedUnitDouble(
-            static_cast<double>(exposedSurface.exposedCrystallineFelsicFraction[columnIndex]));
-        const double exposedCarbonate = detail::sanitizeClampedUnitDouble(
-            static_cast<double>(exposedSurface.exposedCarbonateFraction[columnIndex]));
-        const double exposedSum = exposedMafic + exposedFelsic + exposedCarbonate;
-        if (exposedSum > 1.0e-6) {
-            contextOut.basaltFraction = exposedMafic / exposedSum;
-            contextOut.felsicFraction = exposedFelsic / exposedSum;
-            contextOut.carbonateFraction = exposedCarbonate / exposedSum;
-            contextOut.biogenicCarbonateFraction = contextOut.carbonateFraction * biogenicShareOfCarbonate;
-            return;
-        }
-    }
-
-    const double silicateTotal = basaltMass + felsicMass;
-    const double silicateBasaltShare = silicateTotal > 1.0e-12 ? std::clamp(basaltMass / silicateTotal, 0.0, 1.0) : 0.0;
-    const double silicateFelsicShare = silicateTotal > 1.0e-12 ? std::clamp(felsicMass / silicateTotal, 0.0, 1.0) : 0.0;
-    const double carbonateThicknessMeters =
-        (carbonateMass * inverseCellArea) / simulation::planetColumns::carbonateRockDensityKilogramsPerCubicMeter;
-    const double carbonateExposure = detail::evaluateHermiteSmoothStep(
-        0.0, exposedCarbonateDominanceThicknessMeters, detail::sanitizeNonNegativeDouble(carbonateThicknessMeters));
-    const double residualSilicateExposure = 1.0 - carbonateExposure;
-
-    contextOut.basaltFraction = silicateBasaltShare * residualSilicateExposure;
-    contextOut.felsicFraction = silicateFelsicShare * residualSilicateExposure;
-    contextOut.carbonateFraction = carbonateExposure;
-    contextOut.biogenicCarbonateFraction = carbonateExposure * biogenicShareOfCarbonate;
+void populateColumnLithologyProvenance(const simulation::planetColumns::PlanetColumns& columns,
+                                       std::uint32_t columnIndex, double inverseCellArea,
+                                       WorldArchetypeContext& contextOut) noexcept {
+    const detail::ColumnLithologyProvenance provenance =
+        detail::readColumnLithologyProvenance(columns, columnIndex, inverseCellArea);
+    contextOut.basaltFraction = provenance.basaltFraction;
+    contextOut.felsicFraction = provenance.felsicFraction;
+    contextOut.carbonateFraction = provenance.carbonateFraction;
+    contextOut.biogenicCarbonateFraction = provenance.biogenicCarbonateFraction;
+    contextOut.coarseSiliciclasticThicknessMeters = provenance.coarseSiliciclasticThicknessMeters;
+    contextOut.fineSiliciclasticThicknessMeters = provenance.fineSiliciclasticThicknessMeters;
+    contextOut.carbonateThicknessMeters = provenance.carbonateThicknessMeters;
+    contextOut.evaporiteThicknessMeters = provenance.evaporiteThicknessMeters;
+    contextOut.sedimentLithificationFraction = provenance.sedimentLithificationFraction;
+    contextOut.glacialErosionDepthMeters = provenance.glacialErosionDepthMeters;
+    contextOut.vegetationCarbonKilogramsPerSquareMeter = provenance.vegetationCarbonKilogramsPerSquareMeter;
+    contextOut.volcanicEdificeThicknessMeters = provenance.volcanicEdificeThicknessMeters;
 }
 
 } // namespace
@@ -160,19 +120,19 @@ WorldArchetypeContext buildWorldArchetypeContextFromPlanetColumn(
     context.unitDirection = columnIndex < grid.cellDirections.size()
                                 ? detail::sanitizeUnitDirectionVector(grid.cellDirections[columnIndex])
                                 : core::Vector3Double{0.0, 1.0, 0.0};
-    context.elevationMeters = readColumnDoubleOrDefault(columns.elevationMeters, columnIndex, 0.0);
+    context.elevationMeters = detail::readColumnScalarOrDefault(columns.elevationMeters, columnIndex, 0.0);
     context.solidSeabedElevationMeters = context.elevationMeters;
     context.worldPositionMeters =
         core::scaleVector(context.unitDirection, resolvedRadiusMeters + context.elevationMeters);
 
-    const double rawTemperatureKelvin =
-        readColumnDoubleOrDefault(columns.surfaceTemperatureKelvin, columnIndex, defaultSurfaceTemperatureKelvin);
+    const double rawTemperatureKelvin = detail::readColumnScalarOrDefault(columns.surfaceTemperatureKelvin, columnIndex,
+                                                                          defaultSurfaceTemperatureKelvin);
     context.surfaceTemperatureKelvin =
         rawTemperatureKelvin > 0.0 ? rawTemperatureKelvin : defaultSurfaceTemperatureKelvin;
-    context.lithosphereThicknessMeters = detail::sanitizeNonNegativeDouble(readColumnDoubleOrDefault(
+    context.lithosphereThicknessMeters = detail::sanitizeNonNegativeDouble(detail::readColumnScalarOrDefault(
         columns.lithosphereThicknessMeters, columnIndex, simulation::planetColumns::minimumLithosphereThicknessMeters));
     context.crustalTotalThicknessMeters = detail::sanitizeNonNegativeDouble(
-        readColumnDoubleOrDefault(columns.crustalTotalThicknessMeters, columnIndex, 0.0));
+        detail::readColumnScalarOrDefault(columns.crustalTotalThicknessMeters, columnIndex, 0.0));
     context.surfaceLiquidFraction = surfaceExplorer::readColumnEffectiveSurfaceLiquidFraction(columns, columnIndex);
 
     const double cellAreaSquareMeters = columnIndex < grid.cellAreasSquareMeters.size()
@@ -180,24 +140,23 @@ WorldArchetypeContext buildWorldArchetypeContextFromPlanetColumn(
                                             : 0.0;
     const double inverseCellArea = cellAreaSquareMeters > 0.0 ? (1.0 / cellAreaSquareMeters) : 0.0;
 
-    const double waterMassKilograms =
-        detail::sanitizeNonNegativeDouble(readColumnDoubleOrDefault(columns.waterMassKilograms, columnIndex, 0.0));
+    const double waterMassKilograms = detail::sanitizeNonNegativeDouble(
+        detail::readColumnScalarOrDefault(columns.waterMassKilograms, columnIndex, 0.0));
     context.waterDepthMeters =
         (waterMassKilograms * inverseCellArea) / simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
     context.hasWater = context.waterDepthMeters > 0.0;
     context.hasNearbyWaterSurface = context.hasWater;
     context.waterSurfaceReferenceElevationMeters = context.elevationMeters + context.waterDepthMeters;
-    context.surfaceIceFraction =
-        detail::sanitizeClampedUnitDouble(readColumnDoubleOrDefault(columns.surfaceIceFraction, columnIndex, 0.0));
+    context.surfaceIceFraction = detail::sanitizeClampedUnitDouble(
+        detail::readColumnScalarOrDefault(columns.surfaceIceFraction, columnIndex, 0.0));
 
-    const double surfaceIceMassKilograms =
-        detail::sanitizeNonNegativeDouble(readColumnDoubleOrDefault(columns.surfaceIceMassKilograms, columnIndex, 0.0));
+    const double surfaceIceMassKilograms = detail::sanitizeNonNegativeDouble(
+        detail::readColumnScalarOrDefault(columns.surfaceIceMassKilograms, columnIndex, 0.0));
     if (context.waterDepthMeters < liquidWaterMinimumDepthMeters) {
         context.snowMassKilogramsPerSquareMeter = surfaceIceMassKilograms * inverseCellArea;
     } else if (context.surfaceIceFraction > 1.0e-4 && surfaceIceMassKilograms > 0.0 && inverseCellArea > 0.0) {
-        const double cellAverageIceThicknessMeters =
-            (surfaceIceMassKilograms * inverseCellArea) /
-            simulation::columnHydrosphere::seaIceDensityKilogramsPerCubicMeter;
+        const double cellAverageIceThicknessMeters = (surfaceIceMassKilograms * inverseCellArea) /
+                                                     simulation::columnHydrosphere::seaIceDensityKilogramsPerCubicMeter;
         const double maximumFloatingThicknessMeters =
             context.waterDepthMeters / simulation::columnHydrosphere::archimedesSeaIceDraftRatio;
         const double inFloeIceThicknessMeters = std::min(
@@ -213,11 +172,11 @@ WorldArchetypeContext buildWorldArchetypeContextFromPlanetColumn(
     }
 
     const double soilMassKilograms = detail::sanitizeNonNegativeDouble(
-        readColumnDoubleOrDefault(columns.soilRegolithMassKilograms, columnIndex, 0.0));
+        detail::readColumnScalarOrDefault(columns.soilRegolithMassKilograms, columnIndex, 0.0));
     context.soilThicknessMeters =
         (soilMassKilograms * inverseCellArea) / simulation::planetColumns::soilRegolithDensityKilogramsPerCubicMeter;
 
-    const double poreFluidMassPerSquareMeter = detail::sanitizeNonNegativeDouble(readColumnDoubleOrDefault(
+    const double poreFluidMassPerSquareMeter = detail::sanitizeNonNegativeDouble(detail::readColumnScalarOrDefault(
                                                    columns.crustalPoreFluidMassKilograms, columnIndex, 0.0)) *
                                                inverseCellArea;
     context.poreMoistureFraction =
@@ -227,15 +186,20 @@ WorldArchetypeContext buildWorldArchetypeContextFromPlanetColumn(
                          0.0, 1.0)
             : 0.0;
 
-    populateColumnLithologyFractions(columns, columnIndex, inverseCellArea, context);
+    populateColumnLithologyProvenance(columns, columnIndex, inverseCellArea, context);
 
     context.brittleDamage =
-        detail::sanitizeClampedUnitDouble(readColumnDoubleOrDefault(columns.brittleDamage, columnIndex, 0.0));
-    context.strainRatePerSecond = std::abs(readColumnDoubleOrDefault(columns.strainRatePerSecond, columnIndex, 0.0));
+        detail::sanitizeClampedUnitDouble(detail::readColumnScalarOrDefault(columns.brittleDamage, columnIndex, 0.0));
+    context.strainRatePerSecond =
+        std::abs(detail::readColumnScalarOrDefault(columns.strainRatePerSecond, columnIndex, 0.0));
+    context.signedConvergencePerSecond =
+        detail::computeColumnSignedConvergencePerSecond(columns, columnIndex, resolvedRadiusMeters);
+    context.tectonicStrikeWorldUnit = detail::computeTectonicStrikeWorldUnitFromFabric(
+        context.unitDirection, detail::readColumnScalarOrDefault(columns.lithosphereFabric, columnIndex, 0.0));
     context.localSlopeGradient =
         computeColumnLocalSlopeGradient(grid, columns.elevationMeters, columnIndex, resolvedRadiusMeters);
     context.liveThermalFluxWattsPerSquareMeter = detail::sanitizeNonNegativeDouble(
-        readColumnDoubleOrDefault(columns.surfaceHeatFluxWattsPerSquareMeter, columnIndex, 0.0));
+        detail::readColumnScalarOrDefault(columns.surfaceHeatFluxWattsPerSquareMeter, columnIndex, 0.0));
 
     return applyLiveArchetypeEvents(context, liveEvents);
 }

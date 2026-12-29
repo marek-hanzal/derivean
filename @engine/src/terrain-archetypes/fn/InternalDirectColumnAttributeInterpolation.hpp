@@ -7,6 +7,7 @@
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalColumnProvenanceHelpers.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 
 #include <algorithm>
@@ -14,85 +15,21 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <span>
+#include <glm/vec3.hpp>
 
 namespace derivean::engine::terrainArchetypes::detail {
-
-[[nodiscard]] inline double readDirectColumnDoubleOrDefault(std::span<const double> values, std::uint32_t columnIndex,
-                                                            double fallbackValue) noexcept {
-    if (columnIndex >= values.size()) {
-        return fallbackValue;
-    }
-    return sanitizeFiniteDouble(values[columnIndex], fallbackValue);
-}
-
-struct CornerLithologyFractions {
-    double basaltFraction = 0.0;
-    double felsicFraction = 0.0;
-    double carbonateFraction = 0.0;
-    double biogenicCarbonateFraction = 0.0;
-};
-
-[[nodiscard]] inline CornerLithologyFractions readDirectColumnLithologyFractions(
-    const simulation::planetColumns::PlanetColumns& columns, std::uint32_t columnIndex,
-    double inverseCellArea) noexcept {
-    const double basaltMass =
-        sanitizeNonNegativeDouble(readDirectColumnDoubleOrDefault(columns.basaltMassKilograms, columnIndex, 0.0));
-    const double felsicMass =
-        sanitizeNonNegativeDouble(readDirectColumnDoubleOrDefault(columns.felsicMassKilograms, columnIndex, 0.0));
-    const double carbonateMass = simulation::planetColumns::computeStoichiometricCarbonateMassKilograms(
-        sanitizeNonNegativeDouble(readDirectColumnDoubleOrDefault(columns.crustCarbonateCarbonDioxideMassKilograms,
-                                                                  columnIndex, 0.0)));
-    const double biogenicCarbonateMass = simulation::planetColumns::computeStoichiometricCarbonateMassKilograms(
-        sanitizeNonNegativeDouble(readDirectColumnDoubleOrDefault(columns.biogenicCarbonateCarbonDioxideMassKilograms,
-                                                                  columnIndex, 0.0)));
-    const double biogenicShareOfCarbonate =
-        carbonateMass > 1.0e-12 ? std::clamp(biogenicCarbonateMass / carbonateMass, 0.0, 1.0) : 0.0;
-
-    const auto& exposedSurface = columns.stratigraphy.exposedSurface;
-    if (columnIndex < exposedSurface.exposedCrystallineMaficFraction.size() &&
-        columnIndex < exposedSurface.exposedCrystallineFelsicFraction.size() &&
-        columnIndex < exposedSurface.exposedCarbonateFraction.size()) {
-        const double exposedMafic =
-            sanitizeClampedUnitDouble(static_cast<double>(exposedSurface.exposedCrystallineMaficFraction[columnIndex]));
-        const double exposedFelsic = sanitizeClampedUnitDouble(
-            static_cast<double>(exposedSurface.exposedCrystallineFelsicFraction[columnIndex]));
-        const double exposedCarbonate =
-            sanitizeClampedUnitDouble(static_cast<double>(exposedSurface.exposedCarbonateFraction[columnIndex]));
-        const double exposedSum = exposedMafic + exposedFelsic + exposedCarbonate;
-        if (exposedSum > 1.0e-6) {
-            const double carbonateShare = exposedCarbonate / exposedSum;
-            return CornerLithologyFractions{
-                .basaltFraction = exposedMafic / exposedSum,
-                .felsicFraction = exposedFelsic / exposedSum,
-                .carbonateFraction = carbonateShare,
-                .biogenicCarbonateFraction = carbonateShare * biogenicShareOfCarbonate,
-            };
-        }
-    }
-
-    const double silicateTotal = basaltMass + felsicMass;
-    const double silicateBasaltShare = silicateTotal > 1.0e-12 ? std::clamp(basaltMass / silicateTotal, 0.0, 1.0) : 0.0;
-    const double silicateFelsicShare = silicateTotal > 1.0e-12 ? std::clamp(felsicMass / silicateTotal, 0.0, 1.0) : 0.0;
-    const double carbonateThicknessMeters =
-        (carbonateMass * inverseCellArea) / simulation::planetColumns::carbonateRockDensityKilogramsPerCubicMeter;
-    const double carbonateExposure = evaluateHermiteSmoothStep(0.0, exposedCarbonateDominanceThicknessMeters,
-                                                               sanitizeNonNegativeDouble(carbonateThicknessMeters));
-    const double residualSilicateExposure = 1.0 - carbonateExposure;
-    return CornerLithologyFractions{
-        .basaltFraction = silicateBasaltShare * residualSilicateExposure,
-        .felsicFraction = silicateFelsicShare * residualSilicateExposure,
-        .carbonateFraction = carbonateExposure,
-        .biogenicCarbonateFraction = carbonateExposure * biogenicShareOfCarbonate,
-    };
-}
 
 inline void populateInterpolatedDirectColumnScalars(const surfaceExplorer::PlanetarySurfaceRelief& planetary,
                                                     const std::array<std::uint32_t, 3U>& vertexCellIndices,
                                                     const std::array<double, 3U>& barycentricWeights,
                                                     WorldArchetypeContext& contextInOut) noexcept {
     const auto& sourceColumns = planetary.processFields.sourceColumns;
-    if (sourceColumns && sourceColumns->grid && sourceColumns->columnCount() == planetary.grid->totalCellCount) {
+    const bool hasSourceColumns =
+        sourceColumns && sourceColumns->grid && sourceColumns->columnCount() == planetary.grid->totalCellCount;
+    core::Vector3Double fabricStrikeFallback =
+        computeTectonicStrikeWorldUnitFromFabric(contextInOut.unitDirection, 0.0);
+
+    if (hasSourceColumns) {
         const auto& columns = *sourceColumns;
         const auto& cellAreas = columns.grid->cellAreasSquareMeters;
         double lithosphereSum = 0.0;
@@ -104,7 +41,17 @@ inline void populateInterpolatedDirectColumnScalars(const surfaceExplorer::Plane
         double felsicSum = 0.0;
         double carbonateSum = 0.0;
         double biogenicCarbonateSum = 0.0;
+        double coarseSiliciclasticSum = 0.0;
+        double fineSiliciclasticSum = 0.0;
+        double carbonateThicknessSum = 0.0;
+        double evaporiteThicknessSum = 0.0;
+        double lithificationSum = 0.0;
+        double glacialErosionSum = 0.0;
+        double vegetationCarbonSum = 0.0;
+        double volcanicEdificeSum = 0.0;
         double strainRateSum = 0.0;
+        double signedConvergenceSum = 0.0;
+        double fabricSum = 0.0;
         double heatFluxSum = 0.0;
 
         for (std::size_t corner = 0U; corner < 3U; ++corner) {
@@ -117,22 +64,18 @@ inline void populateInterpolatedDirectColumnScalars(const surfaceExplorer::Plane
                 cellIndex < cellAreas.size() ? sanitizeNonNegativeDouble(cellAreas[cellIndex]) : 0.0;
             const double inverseCellArea = cellArea > 0.0 ? (1.0 / cellArea) : 0.0;
 
-            lithosphereSum +=
-                weight * sanitizeNonNegativeDouble(readDirectColumnDoubleOrDefault(
-                             columns.lithosphereThicknessMeters, cellIndex,
-                             simulation::planetColumns::minimumLithosphereThicknessMeters));
-            crustalThicknessSum +=
-                weight * sanitizeNonNegativeDouble(
-                             readDirectColumnDoubleOrDefault(columns.crustalTotalThicknessMeters, cellIndex, 0.0));
-            const double soilMass = sanitizeNonNegativeDouble(
-                readDirectColumnDoubleOrDefault(columns.soilRegolithMassKilograms, cellIndex, 0.0));
-            soilThicknessSum +=
-                weight * ((soilMass * inverseCellArea) /
-                          simulation::planetColumns::soilRegolithDensityKilogramsPerCubicMeter);
-            const double poreFluidPerSquareMeter =
-                sanitizeNonNegativeDouble(
-                    readDirectColumnDoubleOrDefault(columns.crustalPoreFluidMassKilograms, cellIndex, 0.0)) *
-                inverseCellArea;
+            lithosphereSum += weight * sanitizeNonNegativeDouble(readColumnScalarOrDefault(
+                                           columns.lithosphereThicknessMeters, cellIndex,
+                                           simulation::planetColumns::minimumLithosphereThicknessMeters));
+            crustalThicknessSum += weight * sanitizeNonNegativeDouble(readColumnScalarOrDefault(
+                                                columns.crustalTotalThicknessMeters, cellIndex, 0.0));
+            const double soilMass =
+                sanitizeNonNegativeDouble(readColumnScalarOrDefault(columns.soilRegolithMassKilograms, cellIndex, 0.0));
+            soilThicknessSum += weight * ((soilMass * inverseCellArea) /
+                                          simulation::planetColumns::soilRegolithDensityKilogramsPerCubicMeter);
+            const double poreFluidPerSquareMeter = sanitizeNonNegativeDouble(readColumnScalarOrDefault(
+                                                       columns.crustalPoreFluidMassKilograms, cellIndex, 0.0)) *
+                                                   inverseCellArea;
             const double cornerPoreMoisture =
                 poreFluidPerSquareMeter > 0.0
                     ? std::clamp(poreFluidPerSquareMeter /
@@ -142,25 +85,35 @@ inline void populateInterpolatedDirectColumnScalars(const surfaceExplorer::Plane
             poreMoistureSum += weight * cornerPoreMoisture;
 
             const double cornerWaterDepthMeters =
-                (sanitizeNonNegativeDouble(readDirectColumnDoubleOrDefault(columns.waterMassKilograms, cellIndex, 0.0)) *
+                (sanitizeNonNegativeDouble(readColumnScalarOrDefault(columns.waterMassKilograms, cellIndex, 0.0)) *
                  inverseCellArea) /
                 simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
             if (cornerWaterDepthMeters < liquidWaterMinimumDepthMeters) {
                 const double surfaceIceMass = sanitizeNonNegativeDouble(
-                    readDirectColumnDoubleOrDefault(columns.surfaceIceMassKilograms, cellIndex, 0.0));
+                    readColumnScalarOrDefault(columns.surfaceIceMassKilograms, cellIndex, 0.0));
                 snowMassSum += weight * (surfaceIceMass * inverseCellArea);
             }
 
-            const CornerLithologyFractions lithology =
-                readDirectColumnLithologyFractions(columns, cellIndex, inverseCellArea);
-            basaltSum += weight * lithology.basaltFraction;
-            felsicSum += weight * lithology.felsicFraction;
-            carbonateSum += weight * lithology.carbonateFraction;
-            biogenicCarbonateSum += weight * lithology.biogenicCarbonateFraction;
+            const ColumnLithologyProvenance provenance =
+                readColumnLithologyProvenance(columns, cellIndex, inverseCellArea);
+            basaltSum += weight * provenance.basaltFraction;
+            felsicSum += weight * provenance.felsicFraction;
+            carbonateSum += weight * provenance.carbonateFraction;
+            biogenicCarbonateSum += weight * provenance.biogenicCarbonateFraction;
+            coarseSiliciclasticSum += weight * provenance.coarseSiliciclasticThicknessMeters;
+            fineSiliciclasticSum += weight * provenance.fineSiliciclasticThicknessMeters;
+            carbonateThicknessSum += weight * provenance.carbonateThicknessMeters;
+            evaporiteThicknessSum += weight * provenance.evaporiteThicknessMeters;
+            lithificationSum += weight * provenance.sedimentLithificationFraction;
+            glacialErosionSum += weight * provenance.glacialErosionDepthMeters;
+            vegetationCarbonSum += weight * provenance.vegetationCarbonKilogramsPerSquareMeter;
+            volcanicEdificeSum += weight * provenance.volcanicEdificeThicknessMeters;
 
-            strainRateSum +=
-                weight * std::abs(readDirectColumnDoubleOrDefault(columns.strainRatePerSecond, cellIndex, 0.0));
-            heatFluxSum += weight * sanitizeNonNegativeDouble(readDirectColumnDoubleOrDefault(
+            strainRateSum += weight * std::abs(readColumnScalarOrDefault(columns.strainRatePerSecond, cellIndex, 0.0));
+            signedConvergenceSum +=
+                weight * computeColumnSignedConvergencePerSecond(columns, cellIndex, contextInOut.planetRadiusMeters);
+            fabricSum += weight * readColumnScalarOrDefault(columns.lithosphereFabric, cellIndex, 0.0);
+            heatFluxSum += weight * sanitizeNonNegativeDouble(readColumnScalarOrDefault(
                                         columns.surfaceHeatFluxWattsPerSquareMeter, cellIndex, 0.0));
         }
 
@@ -173,37 +126,84 @@ inline void populateInterpolatedDirectColumnScalars(const surfaceExplorer::Plane
         contextInOut.felsicFraction = std::clamp(felsicSum, 0.0, 1.0);
         contextInOut.carbonateFraction = std::clamp(carbonateSum, 0.0, 1.0);
         contextInOut.biogenicCarbonateFraction = std::clamp(biogenicCarbonateSum, 0.0, 1.0);
+        contextInOut.coarseSiliciclasticThicknessMeters = std::max(0.0, coarseSiliciclasticSum);
+        contextInOut.fineSiliciclasticThicknessMeters = std::max(0.0, fineSiliciclasticSum);
+        contextInOut.carbonateThicknessMeters = std::max(0.0, carbonateThicknessSum);
+        contextInOut.evaporiteThicknessMeters = std::max(0.0, evaporiteThicknessSum);
+        contextInOut.sedimentLithificationFraction = std::clamp(lithificationSum, 0.0, 1.0);
+        contextInOut.glacialErosionDepthMeters = std::max(0.0, glacialErosionSum);
+        contextInOut.vegetationCarbonKilogramsPerSquareMeter = std::max(0.0, vegetationCarbonSum);
+        contextInOut.volcanicEdificeThicknessMeters = std::max(0.0, volcanicEdificeSum);
         contextInOut.strainRatePerSecond = std::max(0.0, strainRateSum);
+        contextInOut.signedConvergencePerSecond = sanitizeFiniteDouble(signedConvergenceSum, 0.0);
         contextInOut.liveThermalFluxWattsPerSquareMeter = std::max(0.0, heatFluxSum);
-        return;
+        fabricStrikeFallback = computeTectonicStrikeWorldUnitFromFabric(contextInOut.unitDirection, fabricSum);
+        contextInOut.tectonicStrikeWorldUnit = fabricStrikeFallback;
     }
 
     if (planetary.processFields.valid && planetary.processFields.columnCount() == planetary.grid->totalCellCount) {
+        const glm::dvec3 targetDirectionUnit{contextInOut.unitDirection.coordinateX,
+                                             contextInOut.unitDirection.coordinateY,
+                                             contextInOut.unitDirection.coordinateZ};
         const surfaceExplorer::SurfaceProcessPointSample processSample =
             surfaceExplorer::interpolateSurfaceProcessPoint(planetary.processFields, planetary.cellPlasticDamages,
-                                                            vertexCellIndices, barycentricWeights, false);
-        contextInOut.crustalTotalThicknessMeters =
-            sanitizeNonNegativeDouble(static_cast<double>(processSample.crustalThicknessMeters));
-        contextInOut.soilThicknessMeters =
-            sanitizeNonNegativeDouble(static_cast<double>(processSample.soilThicknessMeters));
-        contextInOut.strainRatePerSecond =
-            std::max(sanitizeNonNegativeDouble(static_cast<double>(processSample.deviatoricShearRatePerSecond)),
-                     std::abs(sanitizeFiniteDouble(static_cast<double>(processSample.signedConvergencePerSecond))));
-        const double carbonateExposure = evaluateHermiteSmoothStep(
-            0.0, exposedCarbonateDominanceThicknessMeters,
-            sanitizeNonNegativeDouble(static_cast<double>(processSample.carbonateThicknessMeters)));
-        const double biogenicShare =
-            processSample.carbonateThicknessMeters > 1.0e-6f
-                ? std::clamp(static_cast<double>(processSample.biogenicCarbonateThicknessMeters) /
-                                 static_cast<double>(processSample.carbonateThicknessMeters),
-                             0.0, 1.0)
-                : 0.0;
-        const double felsicShare = sanitizeClampedUnitDouble(static_cast<double>(processSample.felsicSilicateFraction));
-        const double residualSilicate = 1.0 - carbonateExposure;
-        contextInOut.basaltFraction = (1.0 - felsicShare) * residualSilicate;
-        contextInOut.felsicFraction = felsicShare * residualSilicate;
-        contextInOut.carbonateFraction = carbonateExposure;
-        contextInOut.biogenicCarbonateFraction = carbonateExposure * biogenicShare;
+                                                            vertexCellIndices, barycentricWeights, true,
+                                                            planetary.grid->cellDirections, &targetDirectionUnit);
+
+        contextInOut.budykoAridityIndex =
+            std::clamp(sanitizeFiniteDouble(static_cast<double>(processSample.budykoAridityIndex), 1.0), 0.0, 100.0);
+        contextInOut.runoffDischargeCubicMetersPerSecond =
+            sanitizeNonNegativeDouble(static_cast<double>(processSample.runoffDischargeCubicMetersPerSecond));
+        contextInOut.signedConvergencePerSecond = sanitizeFiniteDouble(
+            static_cast<double>(processSample.signedConvergencePerSecond), contextInOut.signedConvergencePerSecond);
+        contextInOut.tectonicStrikeWorldUnit = computeTectonicStrikeWorldUnitFromEastNorth(
+            contextInOut.unitDirection, static_cast<double>(processSample.principalStrikeEast),
+            static_cast<double>(processSample.principalStrikeNorth), fabricStrikeFallback);
+
+        if (!hasSourceColumns) {
+            contextInOut.crustalTotalThicknessMeters =
+                sanitizeNonNegativeDouble(static_cast<double>(processSample.crustalThicknessMeters));
+            contextInOut.soilThicknessMeters =
+                sanitizeNonNegativeDouble(static_cast<double>(processSample.soilThicknessMeters));
+            contextInOut.strainRatePerSecond =
+                std::max(sanitizeNonNegativeDouble(static_cast<double>(processSample.deviatoricShearRatePerSecond)),
+                         std::abs(contextInOut.signedConvergencePerSecond));
+            contextInOut.coarseSiliciclasticThicknessMeters =
+                sanitizeNonNegativeDouble(static_cast<double>(processSample.coarseSiliciclasticThicknessMeters));
+            contextInOut.fineSiliciclasticThicknessMeters =
+                sanitizeNonNegativeDouble(static_cast<double>(processSample.fineSiliciclasticThicknessMeters));
+            contextInOut.carbonateThicknessMeters =
+                sanitizeNonNegativeDouble(static_cast<double>(processSample.carbonateThicknessMeters));
+            contextInOut.evaporiteThicknessMeters =
+                sanitizeNonNegativeDouble(static_cast<double>(processSample.evaporiteThicknessMeters));
+            contextInOut.sedimentLithificationFraction =
+                sanitizeClampedUnitDouble(static_cast<double>(processSample.sedimentLithificationFraction));
+            contextInOut.glacialErosionDepthMeters =
+                sanitizeNonNegativeDouble(static_cast<double>(processSample.glacialErosionDepthMeters));
+            contextInOut.vegetationCarbonKilogramsPerSquareMeter =
+                sanitizeNonNegativeDouble(static_cast<double>(processSample.vegetationBiomassKilogramsPerSquareMeter));
+            contextInOut.volcanicEdificeThicknessMeters =
+                sanitizeNonNegativeDouble(static_cast<double>(processSample.maficVolcanicEdificeThicknessMeters)) +
+                sanitizeNonNegativeDouble(static_cast<double>(processSample.felsicVolcanicEdificeThicknessMeters));
+
+            const double carbonateExposure = evaluateHermiteSmoothStep(0.0, exposedCarbonateDominanceThicknessMeters,
+                                                                       contextInOut.carbonateThicknessMeters);
+            const double biogenicShare =
+                processSample.carbonateThicknessMeters > 1.0e-6f
+                    ? std::clamp(static_cast<double>(processSample.biogenicCarbonateThicknessMeters) /
+                                     static_cast<double>(processSample.carbonateThicknessMeters),
+                                 0.0, 1.0)
+                    : 0.0;
+            const double felsicShare =
+                sanitizeClampedUnitDouble(static_cast<double>(processSample.felsicSilicateFraction));
+            const double residualSilicate = 1.0 - carbonateExposure;
+            contextInOut.basaltFraction = (1.0 - felsicShare) * residualSilicate;
+            contextInOut.felsicFraction = felsicShare * residualSilicate;
+            contextInOut.carbonateFraction = carbonateExposure;
+            contextInOut.biogenicCarbonateFraction = carbonateExposure * biogenicShare;
+        }
+    } else if (!hasSourceColumns) {
+        contextInOut.tectonicStrikeWorldUnit = fabricStrikeFallback;
     }
 }
 

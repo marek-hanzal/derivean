@@ -124,6 +124,23 @@ struct VolumetricColumnVerticalExtents {
 
 [[nodiscard]] inline VolumetricColumnVerticalExtents computeVolumetricColumnVerticalExtentsMeters(
     const VolumetricTerrainColumnContext& column) noexcept {
+    if (!column.overriddenByLiveSurfaceEdit && !column.isArchetypeFallbackGrey &&
+        column.primaryArchetype != terrainArchetypes::ArchetypeIdentifier::Fallback &&
+        column.primaryArchetype != terrainArchetypes::ArchetypeIdentifier::MoltenSilicateOcean &&
+        column.primaryArchetype != terrainArchetypes::ArchetypeIdentifier::LiquidWaterOcean) {
+        const double horizontalSlope = std::hypot(column.macroGradientEast, column.macroGradientSouth);
+        const double slopeMagnitude = std::max(horizontalSlope, column.macroSlopeMagnitude);
+        const double cosineSlope = 1.0 / std::sqrt(1.0 + slopeMagnitude * slopeMagnitude);
+        const double inverseCosineSlope = 1.0 / std::max(cosineSlope, 0.25);
+        const double detailReachMeters =
+            std::min(std::max(0.0, static_cast<double>(column.archetypeThreeDimensionalDetailAmplitudeMeters)) *
+                         inverseCosineSlope,
+                     64.0);
+        return VolumetricColumnVerticalExtents{
+            .undercutMeters = 0.50 + detailReachMeters,
+            .overhangAndCryosphereMeters = 0.50 + detailReachMeters,
+        };
+    }
     const double activeWeight =
         column.overriddenByLiveSurfaceEdit
             ? 0.0

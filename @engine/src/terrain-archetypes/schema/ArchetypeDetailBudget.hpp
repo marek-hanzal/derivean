@@ -10,6 +10,7 @@ struct ArchetypeDetailBudget {
     double detailBudget = 1.0;
     double distanceMeters = 0.0;
     std::uint32_t bandIndex = 0U;
+    double horizontalFilterWidthMeters = 0.25;
 
     bool operator==(const ArchetypeDetailBudget&) const = default;
 };
