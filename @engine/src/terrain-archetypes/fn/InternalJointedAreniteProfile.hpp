@@ -1,29 +1,38 @@
 #pragma once
 
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalJointedAreniteCrowns.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace derivean::engine::terrainArchetypes::detail {
 
-inline constexpr double jointedArenitePrimaryJointSpacingMeters = 60.0;
-inline constexpr double jointedAreniteSecondaryJointSpacingMeters = 54.0;
+inline constexpr double jointedArenitePolygonalCellSpacingMeters = 74.0;
 inline constexpr double jointedAreniteChasmFloorBaselineMeters = 8.0;
 
-struct JointedBlockArchetypeProperties {
-    double peakHeightMeters = 0.0, halfExtentPrimaryMeters = 15.0, halfExtentSecondaryMeters = 13.0;
-    double cornerRadiusMeters = 3.2, centerOffsetPrimaryMeters = 0.0, centerOffsetSecondaryMeters = 0.0, toneSeed = 0.5;
-    bool isCathedralTower = false, isSpireNeedle = false;
+struct JointedAreniteFaceSample {
+    double pillarHeightMeters = 0.0;
+    double pillarWallMask = 0.0;
+    double pillarSummitMask = 0.0;
+    double talusApronMask = 0.0;
+    double fluteStreakPhase = 0.5;
+    double towerToneSeed = 0.5;
 };
 
-struct JointedAreniteFaceSample {
-    double pillarHeightMeters = 0.0, pillarWallMask = 0.0, pillarSummitMask = 0.0;
-    double talusApronMask = 0.0, fluteStreakPhase = 0.5, towerToneSeed = 0.5;
+struct JointedVoronoiCellCandidate {
+    std::int64_t cellIndexPrimary = 0;
+    std::int64_t cellIndexSecondary = 0;
+    double deltaPrimaryMeters = 0.0;
+    double deltaSecondaryMeters = 0.0;
+    double squaredDistanceMeters = std::numeric_limits<double>::infinity();
 };
 
 [[nodiscard]] inline double computeJointedAreniteVigor(const WorldArchetypeContext& worldContext) noexcept {
@@ -37,203 +46,194 @@ struct JointedAreniteFaceSample {
                       1.12);
 }
 
-[[nodiscard]] inline JointedBlockArchetypeProperties evaluateJointedBlockProperties(std::int64_t cellIndexPrimary,
-                                                                                    std::int64_t cellIndexSecondary,
-                                                                                    std::uint64_t faceSeed) noexcept {
-    const std::uint64_t baseHash =
-        hashLatticeCoordinates(cellIndexPrimary, cellIndexSecondary, 0, faceSeed ^ 0x424C4F434B31ULL);
-    const std::uint64_t heightHash = mixSplitMix64Bits(baseHash ^ 0x1111111111111111ULL);
-    const std::uint64_t sizeHash = mixSplitMix64Bits(heightHash ^ 0x2222222222222222ULL);
-    const std::uint64_t offsetPrimaryHash = mixSplitMix64Bits(sizeHash ^ 0x3333333333333333ULL);
-    const std::uint64_t offsetSecondaryHash = mixSplitMix64Bits(offsetPrimaryHash ^ 0x4444444444444444ULL);
-    const std::uint64_t toneHash = mixSplitMix64Bits(offsetSecondaryHash ^ 0x5555555555555555ULL);
-
-    const double categoryRoll = convertBitsToUnitDouble(baseHash);
-    const double heightRoll = convertBitsToUnitDouble(heightHash);
-    const double sizeRoll = convertBitsToUnitDouble(sizeHash);
-    const double offsetPrimarySigned = convertBitsToUnitDouble(offsetPrimaryHash) - 0.5;
-    const double offsetSecondarySigned = convertBitsToUnitDouble(offsetSecondaryHash) - 0.5;
-    const double toneSeed = convertBitsToUnitDouble(toneHash);
-
-    // 90/10 Hero Landmark rule: 10% towering monolithic spires, 48% broad cathedral monoliths, 22% proud obelisk
-    // blocks, 10% boulder terraces, and 10% open chasm plazas.
-    if (categoryRoll < 0.58) {
-        const bool isHeroSpire = categoryRoll < 0.10;
-        return JointedBlockArchetypeProperties{
-            .peakHeightMeters = (isHeroSpire ? 88.0 : 56.0) + (isHeroSpire ? 30.0 : 24.0) * heightRoll,
-            .halfExtentPrimaryMeters = (isHeroSpire ? 15.8 : 18.6) + 2.4 * sizeRoll,
-            .halfExtentSecondaryMeters = (isHeroSpire ? 13.8 : 16.2) + 2.2 * sizeRoll,
-            .cornerRadiusMeters = (isHeroSpire ? 2.8 : 3.2) + 1.0 * (1.0 - sizeRoll),
-            .centerOffsetPrimaryMeters = offsetPrimarySigned * 2.2,
-            .centerOffsetSecondaryMeters = offsetSecondarySigned * 1.8,
-            .toneSeed = toneSeed,
-            .isCathedralTower = true,
-            .isSpireNeedle = isHeroSpire,
-        };
-    }
-    if (categoryRoll < 0.80) {
-        return JointedBlockArchetypeProperties{
-            .peakHeightMeters = 62.0 + 24.0 * heightRoll,
-            .halfExtentPrimaryMeters = 13.0 + 2.2 * sizeRoll,
-            .halfExtentSecondaryMeters = 11.6 + 2.0 * sizeRoll,
-            .cornerRadiusMeters = 4.0 + 1.0 * (1.0 - sizeRoll),
-            .centerOffsetPrimaryMeters = offsetPrimarySigned * 4.2,
-            .centerOffsetSecondaryMeters = offsetSecondarySigned * 3.6,
-            .toneSeed = toneSeed,
-            .isSpireNeedle = true,
-        };
-    }
-    if (categoryRoll < 0.90) {
-        return JointedBlockArchetypeProperties{
-            .peakHeightMeters = 12.0 + 13.0 * heightRoll,
-            .halfExtentPrimaryMeters = 11.5 + 2.8 * sizeRoll,
-            .halfExtentSecondaryMeters = 10.0 + 2.4 * sizeRoll,
-            .cornerRadiusMeters = 3.5,
-            .centerOffsetPrimaryMeters = offsetPrimarySigned * 3.8,
-            .centerOffsetSecondaryMeters = offsetSecondarySigned * 3.2,
-            .toneSeed = toneSeed,
-        };
-    }
-    return JointedBlockArchetypeProperties{.peakHeightMeters = 0.0, .toneSeed = toneSeed};
+[[nodiscard]] inline double computeSymmetricEdgeFusionRoll(std::int64_t firstPrimary, std::int64_t firstSecondary,
+                                                           std::int64_t secondPrimary, std::int64_t secondSecondary,
+                                                           std::uint64_t faceSeed) noexcept {
+    const bool swapOrder =
+        secondPrimary < firstPrimary || (secondPrimary == firstPrimary && secondSecondary < firstSecondary);
+    const std::int64_t orderedFirstPrimary = swapOrder ? secondPrimary : firstPrimary;
+    const std::int64_t orderedFirstSecondary = swapOrder ? secondSecondary : firstSecondary;
+    const std::int64_t orderedSecondPrimary = swapOrder ? firstPrimary : secondPrimary;
+    const std::int64_t orderedSecondSecondary = swapOrder ? firstSecondary : secondSecondary;
+    const std::uint64_t pairHashFirst =
+        hashLatticeCoordinates(orderedFirstPrimary, orderedFirstSecondary, 11, faceSeed ^ 0x4655534531ULL);
+    const std::uint64_t pairHashSecond =
+        hashLatticeCoordinates(orderedSecondPrimary, orderedSecondSecondary, 29, faceSeed ^ 0x4655534532ULL);
+    return convertBitsToUnitDouble(mixSplitMix64Bits(pairHashFirst ^ (pairHashSecond << 1U)));
 }
 
-[[nodiscard]] inline double evaluateRoundedRectangleSignedDistanceMeters(double deltaPrimaryMeters,
-                                                                         double deltaSecondaryMeters,
-                                                                         double halfExtentPrimaryMeters,
-                                                                         double halfExtentSecondaryMeters,
-                                                                         double cornerRadiusMeters) noexcept {
-    const double clampedRadius =
-        std::min(cornerRadiusMeters, std::min(halfExtentPrimaryMeters, halfExtentSecondaryMeters) - 0.5);
-    const double innerPrimary = std::max(0.0, halfExtentPrimaryMeters - clampedRadius);
-    const double innerSecondary = std::max(0.0, halfExtentSecondaryMeters - clampedRadius);
-    const double excessPrimary = std::abs(deltaPrimaryMeters) - innerPrimary;
-    const double excessSecondary = std::abs(deltaSecondaryMeters) - innerSecondary;
-    const double outsideDistance = std::hypot(std::max(excessPrimary, 0.0), std::max(excessSecondary, 0.0));
-    const double insideDistance = std::min(std::max(excessPrimary, excessSecondary), 0.0);
-    return outsideDistance + insideDistance - clampedRadius;
-}
-
-// Broad flat-crowned sandstone monolith cross-section: smooth ~76-80 deg sheer shaft (zero anchor-grid quilting!)
-// transitioning smoothly from a subtle basal talus foot up to a crisp rain-rounded broad flat summit plateau.
-[[nodiscard]] inline double evaluatePillarProfileHeightMeters(double flutedDistanceMeters,
-                                                              double targetPeakHeightMeters) noexcept {
-    if (!(targetPeakHeightMeters > 0.25)) {
-        return 0.0;
+[[nodiscard]] inline double resolveEffectiveTowerClusterScale(const JointedBlockArchetypeProperties& block,
+                                                              double massifClusterMask,
+                                                              double clearingLandmarkMask) noexcept {
+    if (block.isHeroSpire && block.clearingPresenceRoll < 0.40) {
+        return std::max(massifClusterMask, 0.94 * clearingLandmarkMask);
     }
-    const double talusHeightCapMeters = std::min(6.0, 0.22 * targetPeakHeightMeters);
-    const double shoulderDomeMeters = std::min(4.2, 0.12 * targetPeakHeightMeters);
-    const double sheerShaftHeightMeters =
-        std::max(0.0, targetPeakHeightMeters - talusHeightCapMeters - shoulderDomeMeters);
-    const double talusRamp = 1.0 - evaluateHermiteSmoothStep(1.8, 7.2, flutedDistanceMeters);
-    const double sheerWallFraction = 1.0 - evaluateHermiteSmoothStep(-6.6, 4.4, flutedDistanceMeters);
-    const double shoulderFraction = 1.0 - evaluateHermiteSmoothStep(-10.2, -4.6, flutedDistanceMeters);
-    const double combinedWallAndTalus = evaluatePolynomialSmoothMaximum(
-        talusHeightCapMeters * talusRamp * talusRamp,
-        talusHeightCapMeters * talusRamp + sheerShaftHeightMeters * sheerWallFraction, 4.0);
-    return combinedWallAndTalus + shoulderDomeMeters * shoulderFraction * (2.0 - shoulderFraction);
+    if (block.isClearingOutcrop && block.clearingPresenceRoll < 0.20) {
+        return std::max(massifClusterMask, 0.85 * clearingLandmarkMask);
+    }
+    return massifClusterMask;
 }
 
-[[nodiscard]] inline double evaluateFusedButtressBridgeMeters(double edgeDistanceMeters, double transverseLocalMeters,
-                                                              double sharedHalfTransverseMeters,
-                                                              double bridgeReachMeters, double cleftWidthMeters,
-                                                              double selfPeakHeightMeters,
-                                                              double neighborPeakHeightMeters, double massifClusterMask,
-                                                              double fluteOffsetMeters) noexcept {
-    const double bridgeBoxDistance = std::max(std::abs(transverseLocalMeters) - (sharedHalfTransverseMeters - 1.2),
-                                              edgeDistanceMeters - bridgeReachMeters);
-    const double cleftDipMeters = 8.5 * (1.0 - evaluateHermiteSmoothStep(0.0, cleftWidthMeters, edgeDistanceMeters));
-    const double bridgePeakMeters = std::max(
-        0.0, 0.93 * std::min(selfPeakHeightMeters, neighborPeakHeightMeters) * massifClusterMask - cleftDipMeters);
-    return evaluatePillarProfileHeightMeters(bridgeBoxDistance + 0.35 * fluteOffsetMeters, bridgePeakMeters);
-}
-
+// Evaluates one planet-fixed projection face as an organic 2-octave domain-warped oblique Voronoi polygonal rock-block
+// network (64 deg conjugate lattice rotated 23 deg off face axes -> zero Manhattan grid corridors!) with coalesced
+// multi-tower buttress bridges, varied eroded sandstone crowns, and isolated clearing spires.
 [[nodiscard]] inline JointedAreniteFaceSample evaluateJointedAreniteFace(
     double facePrimaryMeters, double faceSecondaryMeters, const core::Vector3Double& sphereSurfaceMeters,
-    double massifClusterMask, double horizontalFilterWidthMeters, std::uint64_t faceSeed) noexcept {
+    double massifClusterMask, double clearingLandmarkMask, double horizontalFilterWidthMeters,
+    std::uint64_t faceSeed) noexcept {
+    // 1. Strong 2-octave macro domain warp (~28..38 m lateral meander, Jacobian shear < 0.35 -> strictly invertible).
     const double warpPrimaryMeters =
-        2.3 * evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 180.0, faceSeed ^ 0x5741525031ULL) +
-        0.75 * evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 74.0, faceSeed ^ 0x5741525032ULL);
+        28.0 * evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 235.0, faceSeed ^ 0x5741525031ULL) +
+        9.5 * evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 88.0, faceSeed ^ 0x5741525032ULL);
     const double warpSecondaryMeters =
-        2.3 * evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 180.0, faceSeed ^ 0x5741525033ULL) +
-        0.75 * evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 74.0, faceSeed ^ 0x5741525034ULL);
+        28.0 * evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 235.0, faceSeed ^ 0x5741525033ULL) +
+        9.5 * evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 88.0, faceSeed ^ 0x5741525034ULL);
     const double warpedPrimaryMeters = facePrimaryMeters + warpPrimaryMeters;
     const double warpedSecondaryMeters = faceSecondaryMeters + warpSecondaryMeters;
 
-    const double halfPrimaryMeters = 0.5 * jointedArenitePrimaryJointSpacingMeters;
-    const double halfSecondaryMeters = 0.5 * jointedAreniteSecondaryJointSpacingMeters;
-    const std::int64_t cellIndexPrimary =
-        static_cast<std::int64_t>(std::floor(warpedPrimaryMeters / jointedArenitePrimaryJointSpacingMeters));
-    const std::int64_t cellIndexSecondary =
-        static_cast<std::int64_t>(std::floor(warpedSecondaryMeters / jointedAreniteSecondaryJointSpacingMeters));
-    const double localPrimaryMeters =
-        warpedPrimaryMeters - (static_cast<double>(cellIndexPrimary) + 0.5) * jointedArenitePrimaryJointSpacingMeters;
-    const double localSecondaryMeters = warpedSecondaryMeters - (static_cast<double>(cellIndexSecondary) + 0.5) *
-                                                                    jointedAreniteSecondaryJointSpacingMeters;
+    // 2. Rotate off projection axes (23 deg) and project onto a 64 deg oblique conjugate lattice in physical meters.
+    constexpr double cosineFaceRotation = 0.9205048534524404; // cos(23 deg)
+    constexpr double sineFaceRotation = 0.3907311284892737;   // sin(23 deg)
+    constexpr double cosineObliqueAngle = 0.4383711467890774; // cos(64 deg)
+    constexpr double sineObliqueAngle = 0.8987940462991670;   // sin(64 deg)
+    constexpr double cellSpacingMeters = jointedArenitePolygonalCellSpacingMeters;
+
+    const double rotatedPrimaryMeters =
+        cosineFaceRotation * warpedPrimaryMeters - sineFaceRotation * warpedSecondaryMeters;
+    const double rotatedSecondaryMeters =
+        sineFaceRotation * warpedPrimaryMeters + cosineFaceRotation * warpedSecondaryMeters;
+    const double queryLatticeSecondary = rotatedSecondaryMeters / (cellSpacingMeters * sineObliqueAngle);
+    const double queryLatticePrimary =
+        (rotatedPrimaryMeters - queryLatticeSecondary * cellSpacingMeters * cosineObliqueAngle) / cellSpacingMeters;
+    const std::int64_t baseLatticePrimary = static_cast<std::int64_t>(std::floor(queryLatticePrimary));
+    const std::int64_t baseLatticeSecondary = static_cast<std::int64_t>(std::floor(queryLatticeSecondary));
+
+    std::array<JointedVoronoiCellCandidate, 9U> candidates{};
+    std::size_t nearestIndex = 0U;
+    double nearestSquaredDistanceMeters = std::numeric_limits<double>::infinity();
+    std::size_t writeIndex = 0U;
+    for (std::int64_t stepSecondary = -1; stepSecondary <= 1; ++stepSecondary) {
+        for (std::int64_t stepPrimary = -1; stepPrimary <= 1; ++stepPrimary) {
+            const std::int64_t candidatePrimary = baseLatticePrimary + stepPrimary;
+            const std::int64_t candidateSecondary = baseLatticeSecondary + stepSecondary;
+            const std::uint64_t seedHashPrimary =
+                hashLatticeCoordinates(candidatePrimary, candidateSecondary, 3, faceSeed ^ 0x564F524F4E31ULL);
+            const std::uint64_t seedHashSecondary = mixSplitMix64Bits(seedHashPrimary ^ 0x517CC1B727220A95ULL);
+            const double seedLatticePrimary =
+                static_cast<double>(candidatePrimary) + 0.16 + 0.68 * convertBitsToUnitDouble(seedHashPrimary);
+            const double seedLatticeSecondary =
+                static_cast<double>(candidateSecondary) + 0.16 + 0.68 * convertBitsToUnitDouble(seedHashSecondary);
+            const double seedPhysicalPrimaryMeters =
+                cellSpacingMeters * (seedLatticePrimary + cosineObliqueAngle * seedLatticeSecondary);
+            const double seedPhysicalSecondaryMeters = cellSpacingMeters * (sineObliqueAngle * seedLatticeSecondary);
+            const double deltaPrimaryMeters = seedPhysicalPrimaryMeters - rotatedPrimaryMeters;
+            const double deltaSecondaryMeters = seedPhysicalSecondaryMeters - rotatedSecondaryMeters;
+            const double squaredDistanceMeters =
+                deltaPrimaryMeters * deltaPrimaryMeters + deltaSecondaryMeters * deltaSecondaryMeters;
+
+            candidates[writeIndex] = JointedVoronoiCellCandidate{
+                .cellIndexPrimary = candidatePrimary,
+                .cellIndexSecondary = candidateSecondary,
+                .deltaPrimaryMeters = deltaPrimaryMeters,
+                .deltaSecondaryMeters = deltaSecondaryMeters,
+                .squaredDistanceMeters = squaredDistanceMeters,
+            };
+            if (squaredDistanceMeters < nearestSquaredDistanceMeters) {
+                nearestSquaredDistanceMeters = squaredDistanceMeters;
+                nearestIndex = writeIndex;
+            }
+            ++writeIndex;
+        }
+    }
+
+    // 3. Exact perpendicular Voronoi bisector distances for rain-rounded polygonal walls & triple-junction clearance.
+    const JointedVoronoiCellCandidate& nearestCell = candidates[nearestIndex];
+    double smallestEdgeDistanceMeters = std::numeric_limits<double>::infinity();
+    double secondSmallestEdgeDistanceMeters = std::numeric_limits<double>::infinity();
+    double smoothPolygonWallDistanceMeters = std::numeric_limits<double>::infinity();
+    std::size_t closestNeighborIndex = 9U;
+    for (std::size_t neighborIndex = 0U; neighborIndex < 9U; ++neighborIndex) {
+        if (neighborIndex == nearestIndex) {
+            continue;
+        }
+        const JointedVoronoiCellCandidate& neighborCell = candidates[neighborIndex];
+        const double separationPrimaryMeters = neighborCell.deltaPrimaryMeters - nearestCell.deltaPrimaryMeters;
+        const double separationSecondaryMeters = neighborCell.deltaSecondaryMeters - nearestCell.deltaSecondaryMeters;
+        const double separationLengthMeters = std::hypot(separationPrimaryMeters, separationSecondaryMeters);
+        if (!(separationLengthMeters > 1.0e-6)) {
+            continue;
+        }
+        const double midpointPrimaryMeters = 0.5 * (nearestCell.deltaPrimaryMeters + neighborCell.deltaPrimaryMeters);
+        const double midpointSecondaryMeters =
+            0.5 * (nearestCell.deltaSecondaryMeters + neighborCell.deltaSecondaryMeters);
+        const double bisectorDistanceMeters =
+            (midpointPrimaryMeters * separationPrimaryMeters + midpointSecondaryMeters * separationSecondaryMeters) /
+            separationLengthMeters;
+        if (bisectorDistanceMeters < smallestEdgeDistanceMeters) {
+            secondSmallestEdgeDistanceMeters = smallestEdgeDistanceMeters;
+            smallestEdgeDistanceMeters = bisectorDistanceMeters;
+            closestNeighborIndex = neighborIndex;
+        } else if (bisectorDistanceMeters < secondSmallestEdgeDistanceMeters) {
+            secondSmallestEdgeDistanceMeters = bisectorDistanceMeters;
+        }
+        smoothPolygonWallDistanceMeters =
+            smoothPolygonWallDistanceMeters > 1.0e5
+                ? bisectorDistanceMeters
+                : evaluatePolynomialSmoothMinimum(smoothPolygonWallDistanceMeters, bisectorDistanceMeters, 2.8);
+    }
 
     const JointedBlockArchetypeProperties block =
-        evaluateJointedBlockProperties(cellIndexPrimary, cellIndexSecondary, faceSeed);
+        evaluateJointedBlockProperties(nearestCell.cellIndexPrimary, nearestCell.cellIndexSecondary, faceSeed);
+    const double effectiveClusterMask =
+        resolveEffectiveTowerClusterScale(block, massifClusterMask, clearingLandmarkMask);
+
     const double nyquistFluting = evaluateWavelengthNyquistWeight(20.0, horizontalFilterWidthMeters);
     const double rawFluteWave =
         evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 20.0, faceSeed ^ 0x464C55544531ULL);
-    const double fluteOffsetMeters = 0.65 * nyquistFluting * rawFluteWave;
+    const double fluteOffsetMeters = 0.85 * nyquistFluting * rawFluteWave;
+    const double inwardWallMeters = smoothPolygonWallDistanceMeters - block.chasmHalfWidthMeters + fluteOffsetMeters;
+    const double effectivePeakHeightMeters = block.peakHeightMeters * effectiveClusterMask;
 
-    const double baseBoxDistanceMeters = evaluateRoundedRectangleSignedDistanceMeters(
-        localPrimaryMeters - block.centerOffsetPrimaryMeters, localSecondaryMeters - block.centerOffsetSecondaryMeters,
-        block.halfExtentPrimaryMeters, block.halfExtentSecondaryMeters, block.cornerRadiusMeters);
-    const double flutedDistanceMeters =
-        baseBoxDistanceMeters + fluteOffsetMeters * (1.0 - evaluateHermiteSmoothStep(1.8, 5.2, baseBoxDistanceMeters));
-    double pillarHeightMeters =
-        evaluatePillarProfileHeightMeters(flutedDistanceMeters, block.peakHeightMeters * massifClusterMask);
+    const JointedAreniteCrownSample crownSample = evaluateJointedTowerProfileAndCrown(
+        inwardWallMeters, -nearestCell.deltaPrimaryMeters, -nearestCell.deltaSecondaryMeters, effectivePeakHeightMeters,
+        block, sphereSurfaceMeters, nyquistFluting, faceSeed);
+    double pillarHeightMeters = crownSample.totalHeightMeters;
+    double shelteredSummitMask = crownSample.shelteredFlatSummitMask;
 
-    if (block.isCathedralTower && massifClusterMask > 0.12) {
-        const std::int64_t neighborPrimary = cellIndexPrimary + (localPrimaryMeters >= 0.0 ? 1 : -1);
-        const JointedBlockArchetypeProperties primaryNeighbor =
-            evaluateJointedBlockProperties(neighborPrimary, cellIndexSecondary, faceSeed);
-        if (primaryNeighbor.isCathedralTower &&
-            convertBitsToUnitDouble(hashLatticeCoordinates(std::min(cellIndexPrimary, neighborPrimary),
-                                                           cellIndexSecondary, 1, faceSeed ^ 0x4655534531ULL)) < 0.38) {
-            const double bridgeMeters = evaluateFusedButtressBridgeMeters(
-                halfPrimaryMeters - std::abs(localPrimaryMeters), localSecondaryMeters,
-                std::min(block.halfExtentSecondaryMeters, primaryNeighbor.halfExtentSecondaryMeters), 13.5, 4.8,
-                block.peakHeightMeters, primaryNeighbor.peakHeightMeters, massifClusterMask, fluteOffsetMeters);
-            pillarHeightMeters = evaluatePolynomialSmoothMaximum(pillarHeightMeters, bridgeMeters, 3.5);
-        }
-        const std::int64_t neighborSecondary = cellIndexSecondary + (localSecondaryMeters >= 0.0 ? 1 : -1);
-        const JointedBlockArchetypeProperties secondaryNeighbor =
-            evaluateJointedBlockProperties(cellIndexPrimary, neighborSecondary, faceSeed);
-        if (secondaryNeighbor.isCathedralTower && convertBitsToUnitDouble(hashLatticeCoordinates(
-                                                      cellIndexPrimary, std::min(cellIndexSecondary, neighborSecondary),
-                                                      2, faceSeed ^ 0x4655534532ULL)) < 0.30) {
-            const double bridgeMeters = evaluateFusedButtressBridgeMeters(
-                halfSecondaryMeters - std::abs(localSecondaryMeters), localPrimaryMeters,
-                std::min(block.halfExtentPrimaryMeters, secondaryNeighbor.halfExtentPrimaryMeters), 12.5, 4.6,
-                block.peakHeightMeters, secondaryNeighbor.peakHeightMeters, massifClusterMask, fluteOffsetMeters);
-            pillarHeightMeters = evaluatePolynomialSmoothMaximum(pillarHeightMeters, bridgeMeters, 3.5);
+    // 4. Symmetric C1-continuous coalesced sandstone buttress bridges fusing neighboring massif polygons while keeping
+    //    every triple-junction chasm intersection cleanly open.
+    if (block.isCathedralMassif && massifClusterMask > 0.22 && closestNeighborIndex < 9U &&
+        smallestEdgeDistanceMeters < 18.0 && secondSmallestEdgeDistanceMeters > 7.0) {
+        const JointedVoronoiCellCandidate& closestNeighbor = candidates[closestNeighborIndex];
+        const JointedBlockArchetypeProperties neighborBlock = evaluateJointedBlockProperties(
+            closestNeighbor.cellIndexPrimary, closestNeighbor.cellIndexSecondary, faceSeed);
+        const double edgeFusionRoll = computeSymmetricEdgeFusionRoll(
+            nearestCell.cellIndexPrimary, nearestCell.cellIndexSecondary, closestNeighbor.cellIndexPrimary,
+            closestNeighbor.cellIndexSecondary, faceSeed);
+        if (neighborBlock.isCathedralMassif && edgeFusionRoll < 0.46) {
+            const double cornerClearanceMask =
+                evaluateHermiteSmoothStep(8.2, 17.5, secondSmallestEdgeDistanceMeters + 0.40 * fluteOffsetMeters);
+            const double bridgeSpanMask = 1.0 - evaluateHermiteSmoothStep(9.5, 17.5, smallestEdgeDistanceMeters);
+            const double cleftDipMeters =
+                10.5 * (1.0 - evaluateHermiteSmoothStep(0.0, 5.8, smallestEdgeDistanceMeters));
+            const double sharedBridgePeakMeters = std::max(
+                0.0, 0.86 * std::min(block.peakHeightMeters, neighborBlock.peakHeightMeters) * massifClusterMask -
+                         cleftDipMeters);
+            const double bridgeHeightMeters = sharedBridgePeakMeters * cornerClearanceMask * bridgeSpanMask;
+            if (bridgeHeightMeters > 1.0e-4) {
+                const double blendRadiusMeters =
+                    4.2 * evaluateHermiteSmoothStep(0.0, 8.0, std::max(pillarHeightMeters, bridgeHeightMeters));
+                pillarHeightMeters =
+                    evaluatePolynomialSmoothMaximum(pillarHeightMeters, bridgeHeightMeters, blendRadiusMeters);
+                shelteredSummitMask *= 1.0 - evaluateHermiteSmoothStep(18.0, 36.0, bridgeHeightMeters);
+            }
         }
     }
-
-    constexpr double diagonalSpacingMeters = 224.0;
-    const double diagonalCoordinateMeters = 0.7071067811865475 * (warpedPrimaryMeters + warpedSecondaryMeters);
-    const std::int64_t diagonalIndex =
-        static_cast<std::int64_t>(std::floor(diagonalCoordinateMeters / diagonalSpacingMeters));
-    const double localDiagonalMeters =
-        std::abs(diagonalCoordinateMeters - (static_cast<double>(diagonalIndex) + 0.5) * diagonalSpacingMeters);
-    if (convertBitsToUnitDouble(hashLatticeCoordinates(diagonalIndex, 7, 13, faceSeed ^ 0x444941474F4E31ULL)) < 0.55) {
-        pillarHeightMeters *= evaluateHermiteSmoothStep(4.5, 13.0, 0.5 * diagonalSpacingMeters - localDiagonalMeters);
-    }
-
-    const double summitPresence = evaluateHermiteSmoothStep(24.0, 52.0, pillarHeightMeters);
-    pillarHeightMeters =
-        std::max(0.0, pillarHeightMeters + 1.4 * nyquistFluting * summitPresence *
-                                               evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 24.0,
-                                                                                faceSeed ^ 0x53554D4D495431ULL));
 
     return JointedAreniteFaceSample{
         .pillarHeightMeters = pillarHeightMeters,
         .pillarWallMask = std::clamp(evaluateHermiteSmoothStep(6.0, 14.5, pillarHeightMeters), 0.0, 1.0),
-        .pillarSummitMask = std::clamp(evaluateHermiteSmoothStep(30.0, 54.0, pillarHeightMeters) *
-                                           (1.0 - evaluateHermiteSmoothStep(-5.4, -2.4, flutedDistanceMeters)),
-                                       0.0, 1.0),
+        .pillarSummitMask = std::clamp(shelteredSummitMask, 0.0, 1.0),
         .talusApronMask = std::clamp(evaluateHermiteSmoothStep(0.35, 2.4, pillarHeightMeters) *
                                          (1.0 - evaluateHermiteSmoothStep(5.5, 13.0, pillarHeightMeters)),
                                      0.0, 1.0),

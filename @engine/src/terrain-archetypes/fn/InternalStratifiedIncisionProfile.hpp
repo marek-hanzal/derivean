@@ -45,13 +45,14 @@ struct StratifiedFaceIncisionSample {
                                                                              double stepCrispness,
                                                                              double totalIncisionDepthMeters) noexcept {
     const double clampedWall = std::clamp(normalizedWallCoordinate, 0.0, 1.0);
-    // 1. Basal crystalline basement gorge walls (u: 0.044 -> 0.146, +148 m; flat continuous channel floor for u <
-    // 0.044).
-    const double basementLowerRise = 72.0 * evaluateHermiteSmoothStep(0.044, 0.092, clampedWall);
-    const double basementUpperRise = 76.0 * evaluateHermiteSmoothStep(0.098, 0.146, clampedWall);
-    // 2. Broad basal shale terrace bench with razor-crisp lower sandstone brink lip (u: 0.148 -> 0.370, +74 m).
-    const double basalBrinkLipRise = 22.0 * evaluateHermiteSmoothStep(0.148, 0.168, clampedWall);
-    const double broadShaleBenchRise = 52.0 * evaluateHermiteSmoothStep(0.168, 0.370, clampedWall);
+    // 1. Basal crystalline basement gorge walls with gently beveled upper brink radius (u: 0.044 -> 0.156, +144 m;
+    //    flat continuous channel floor for u < 0.044).
+    const double basementLowerRise = 70.0 * evaluateHermiteSmoothStep(0.044, 0.096, clampedWall);
+    const double basementUpperRise = 74.0 * evaluateHermiteSmoothStep(0.092, 0.156, clampedWall);
+    // 2. Broad basal shale terrace bench with softly rounded lower sandstone brink bevel (u: 0.144 -> 0.370, +78 m)
+    //    preventing grid-diagonal sawtooth aliasing along steep inner-gorge lips.
+    const double basalBrinkLipRise = 26.0 * evaluateHermiteSmoothStep(0.144, 0.196, clampedWall);
+    const double broadShaleBenchRise = 52.0 * evaluateHermiteSmoothStep(0.180, 0.370, clampedWall);
     // 3. Towering sheer middle carbonate escarpment precipice (u: 0.372 -> 0.448, +144 m, ~62-68 deg sheer face).
     const double majorCarbonateCliffRise = 144.0 * evaluateHermiteSmoothStep(0.372, 0.448, clampedWall);
     // 4. Three-tier alternating redbed sandstone cliff ledges and flatter stepped shale benches (u: 0.450 -> 0.766,
@@ -62,17 +63,18 @@ struct StratifiedFaceIncisionSample {
     const double middleCliffTwoRise = 34.0 * evaluateHermiteSmoothStep(0.638, 0.664, clampedWall);
     const double middleBenchThreeRise = 12.0 * evaluateHermiteSmoothStep(0.666, 0.740, clampedWall);
     const double middleCliffThreeRise = 30.0 * evaluateHermiteSmoothStep(0.740, 0.766, clampedWall);
-    // 5. Upper pale quartz-sandstone & caprock carbonate rim cliffs (u: 0.768 -> 0.898, +87 m).
-    const double upperSandstoneCliffRise = 46.0 * evaluateHermiteSmoothStep(0.768, 0.806, clampedWall);
+    // 5. Upper pale quartz-sandstone & weathered caprock carbonate rim cliffs with rounded rim brink bevel (u:
+    //    0.764 -> 0.922, +87 m; flat caprock plateau top for u >= 0.926).
+    const double upperSandstoneCliffRise = 46.0 * evaluateHermiteSmoothStep(0.764, 0.812, clampedWall);
     const double upperIntermediateSlopeRise = 10.0 * evaluateHermiteSmoothStep(0.808, 0.866, clampedWall);
-    const double upperCaprockRimCliffRise = 31.0 * evaluateHermiteSmoothStep(0.868, 0.898, clampedWall);
+    const double upperCaprockRimCliffRise = 31.0 * evaluateHermiteSmoothStep(0.858, 0.922, clampedWall);
 
     const double staircaseHeightMeters =
         basementLowerRise + basementUpperRise + basalBrinkLipRise + broadShaleBenchRise + majorCarbonateCliffRise +
         middleBenchOneRise + middleCliffOneRise + middleBenchTwoRise + middleCliffTwoRise + middleBenchThreeRise +
         middleCliffThreeRise + upperSandstoneCliffRise + upperIntermediateSlopeRise + upperCaprockRimCliffRise;
     const double staircaseFraction = std::clamp(staircaseHeightMeters / 585.0, 0.0, 1.0);
-    const double smoothHorizonFraction = evaluateHermiteSmoothStep(0.035, 0.902, clampedWall);
+    const double smoothHorizonFraction = evaluateHermiteSmoothStep(0.035, 0.926, clampedWall);
     const double blendedHeightFraction =
         std::lerp(smoothHorizonFraction, staircaseFraction, std::clamp(stepCrispness, 0.0, 1.0));
     return totalIncisionDepthMeters * (1.0 - blendedHeightFraction);
@@ -159,25 +161,52 @@ struct StratifiedFaceIncisionSample {
     const double nyquistAlcove = evaluateWavelengthNyquistWeight(340.0, horizontalFilterWidthMeters);
     if (nyquistAlcove > 1.0e-4) {
         const double primarySideGorgeCoordinateMeters =
-            0.78 * axisOneMeters - 0.625 * axisTwoMeters + 165.0 * warpMediumTwo + 80.0 * warpFineTwo;
+            0.78 * axisOneMeters - 0.625 * axisTwoMeters + 185.0 * warpMediumTwo + 88.0 * warpFineTwo;
         const double primarySideGorgeDistanceMeters = std::abs(
             computeWrappedPeriodicOffsetMeters(primarySideGorgeCoordinateMeters, secondaryAlcoveSpacingMeters));
         const double primarySideGorgeLift =
-            0.22 + 0.86 * evaluateHermiteSmoothStep(480.0, 2'350.0, rawTrunkDistanceMeters);
-        const double primarySideGorgeWall = std::hypot(primarySideGorgeDistanceMeters / 240.0, primarySideGorgeLift);
+            0.18 + 0.84 * evaluateHermiteSmoothStep(460.0, 2'750.0, rawTrunkDistanceMeters);
+        const double primarySideGorgeWall = std::hypot(primarySideGorgeDistanceMeters / 255.0, primarySideGorgeLift);
 
-        constexpr double tertiarySideGorgeSpacingMeters = 680.0;
+        constexpr double tertiarySideGorgeSpacingMeters = 640.0;
         const double crossSideGorgeCoordinateMeters =
-            -0.36 * axisOneMeters + 0.933 * axisTwoMeters + 125.0 * warpMediumOne + 65.0 * warpFineOne;
+            -0.36 * axisOneMeters + 0.933 * axisTwoMeters + 140.0 * warpMediumOne + 72.0 * warpFineOne;
         const double crossSideGorgeDistanceMeters = std::abs(
             computeWrappedPeriodicOffsetMeters(crossSideGorgeCoordinateMeters, tertiarySideGorgeSpacingMeters));
         const double crossSideGorgeLift =
-            0.34 + 0.78 * evaluateHermiteSmoothStep(520.0, 2'050.0, rawTrunkDistanceMeters);
-        const double crossSideGorgeWall = std::hypot(crossSideGorgeDistanceMeters / 175.0, crossSideGorgeLift);
+            0.28 + 0.75 * evaluateHermiteSmoothStep(480.0, 2'400.0, rawTrunkDistanceMeters);
+        const double crossSideGorgeWall = std::hypot(crossSideGorgeDistanceMeters / 185.0, crossSideGorgeLift);
 
-        double notchedWall = evaluatePolynomialSmoothMinimum(combinedWall, primarySideGorgeWall, 0.085);
-        notchedWall = evaluatePolynomialSmoothMinimum(notchedWall, crossSideGorgeWall, 0.075);
+        double notchedWall = evaluatePolynomialSmoothMinimum(combinedWall, primarySideGorgeWall, 0.088);
+        notchedWall = evaluatePolynomialSmoothMinimum(notchedWall, crossSideGorgeWall, 0.078);
         combinedWall = std::lerp(combinedWall, notchedWall, nyquistAlcove);
+    }
+
+    // Shallow sinuous rim-draining dry-wash gullies (strictly within ~450 m of the rim -> zero far-plateau X-trenches)
+    // plus broad gently-dipping stepped limestone caprock cuesta shelves (2..5 m relief -> zero closed potholes).
+    const double nyquistRimWash = evaluateWavelengthNyquistWeight(260.0, horizontalFilterWidthMeters);
+    if (nyquistRimWash > 1.0e-4 && combinedWall > 0.78) {
+        const double plateauProximityGate = evaluateHermiteSmoothStep(0.80, 0.92, combinedWall);
+        constexpr double rimWashSpacingMeters = 430.0;
+        const double rimWashCoordinateMeters =
+            0.71 * axisOneMeters + 0.704 * axisTwoMeters + 165.0 * warpMediumOne + 72.0 * warpFineOne;
+        const double rimWashDistanceMeters =
+            std::abs(computeWrappedPeriodicOffsetMeters(rimWashCoordinateMeters, rimWashSpacingMeters));
+        const double rimWashLift = 0.892 + 0.056 * evaluateHermiteSmoothStep(0.86, 1.24, combinedWall);
+        const double rimWashWall = std::hypot(rimWashDistanceMeters / 68.0, rimWashLift);
+        const double washedWall = evaluatePolynomialSmoothMinimum(combinedWall, rimWashWall, 0.024);
+
+        // Broad warped limestone pavement cuesta terraces dipping gently toward the rim (zero isolated bowl pits!).
+        constexpr double cuestaBandWavelengthMeters = 920.0;
+        const double cuestaDipCoordinateMeters = 0.62 * axisOneMeters - 0.785 * axisTwoMeters + 260.0 * warpCoarse +
+                                                 120.0 * warpMediumTwo + 45.0 * warpFineTwo;
+        const double cuestaPhase =
+            0.5 + 0.5 * std::sin(twoPi * (cuestaDipCoordinateMeters / cuestaBandWavelengthMeters));
+        const double limestonePavementStep = 0.52 * evaluateHermiteSmoothStep(0.22, 0.36, cuestaPhase) +
+                                             0.48 * evaluateHermiteSmoothStep(0.66, 0.80, cuestaPhase);
+        const double pavementBenchWall = 0.905 + 0.032 * limestonePavementStep;
+        const double sculptedPlateauWall = evaluatePolynomialSmoothMinimum(washedWall, pavementBenchWall, 0.016);
+        combinedWall = std::lerp(combinedWall, sculptedPlateauWall, nyquistRimWash * plateauProximityGate);
     }
 
     return StratifiedFaceIncisionSample{

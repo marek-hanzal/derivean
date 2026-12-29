@@ -55,10 +55,12 @@ BoundaryResult<State> verifyPublication(BoundaryResult<State> result, std::uint6
     const std::uint64_t initialStep = isSandbox ? configuration.stepCount : 0U;
     time::SampleTime initialTime = time::deepTimeBoundary(initialStep, configuration.stepCount).value();
     if (isSandbox) {
-        // Offset +91.5 solar days from 20 Dec 00:00 UTC -> vernal equinox noon (12:00 UTC) so every showcase island
-        // across [-72 deg, +72 deg] longitude opens in crisp natural daylight across both hemispheres.
-        constexpr std::int64_t vernalEquinoxNoonOffsetSeconds = 91LL * 86'400LL + 43'200LL;
-        initialTime.elapsedSeconds = initialTime.elapsedSeconds + time::ExactSeconds{vernalEquinoxNoonOffsetSeconds};
+        // Offset +91 solar days + 16 h 30 m from 21 Dec 00:00 UTC -> vernal equinox late afternoon (16:30 UTC,
+        // ~21-24 deg raking sun elevation on the main prime-meridian showcase islands) so relief highlights, long
+        // cast shadows, desert varnish, and valley haze pop immediately on entry.
+        constexpr std::int64_t vernalEquinoxGoldenHourOffsetSeconds = 91LL * 86'400LL + 16LL * 3'600LL + 30LL * 60LL;
+        initialTime.elapsedSeconds =
+            initialTime.elapsedSeconds + time::ExactSeconds{vernalEquinoxGoldenHourOffsetSeconds};
     }
     return initialTime;
 }

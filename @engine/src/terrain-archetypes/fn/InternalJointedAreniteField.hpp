@@ -43,10 +43,10 @@ struct JointedAreniteMacroSample {
     double towerToneSeed = 0.5;
 };
 
-// Evaluates dissected orthogonal-jointed quartz-sandstone pillar massifs separated by verdant/sandy valleys across
-// Band A (0.25..16 m voxels, 100% LOD-invariant monolith height -> ZERO floating LOD roofs or Band A/B seam drop!),
-// Band B (continuous smooth fade across 17..44 m filter width into 240 m sandstone fortress bastions & canyon avenues),
-// and Band C (1,080 m steep-rimmed sandstone tableland massifs). Anchors floors cleanly >= +6 m above baseElevation.
+// Evaluates dissected polygonal-jointed quartz-arenite pillar massifs separated by meandering glades & winding chasms
+// across Band A (0.25..16 m voxels, 100% LOD-invariant monolith height -> ZERO floating LOD roofs or Band A/B seam!),
+// Band B (continuous smooth fade across 17..44 m filter width into 280 m coalesced fortress clusters & winding glades),
+// and Band C (1,040 m steep-rimmed sandstone tableland massifs). Anchors floors cleanly >= +6 m above baseElevation.
 [[nodiscard]] inline JointedArenitePointSample evaluateJointedArenitePoint(
     const core::Vector3Double& unitDirection, const WorldArchetypeContext& worldContext,
     double horizontalFilterWidthMeters, const std::array<core::Vector3Double, 3U>& basis,
@@ -60,15 +60,18 @@ struct JointedAreniteMacroSample {
     const double safeFilterWidthMeters = sanitizeNonNegativeDouble(horizontalFilterWidthMeters);
     const double vigor = computeJointedAreniteVigor(worldContext);
 
-    // 1. Macro sandstone tableland massifs (~1,080 m) with crisp steep escarpments dropping cleanly to verdant valleys.
+    // 1. Macro sandstone rock-city regions (~1,080 m) with organic warped meandering glades and amphitheater clearings
+    //    (zero orthogonal sine-grid avenues!), plus a broader clearing landmark envelope so standalone hero spires
+    //    and weathered sandstone outcrops rise naturally out of open sunlit meadows (90/10 composition).
     const core::Vector3Double rotatedMacroPosition = rotatePositionIntoAxisFrame(sphereSurfaceMeters, frames[0U]);
     const core::Vector3Double rotatedMesoPosition = rotatePositionIntoAxisFrame(sphereSurfaceMeters, frames[3U]);
     const double macroTablelandWave =
-        0.70 * evaluateSmoothLatticeNoiseSigned(rotatedMacroPosition, 1'080.0, seed ^ 0x4D415353494631ULL) +
-        0.30 * evaluateSmoothLatticeNoiseSigned(rotatedMesoPosition, 480.0, seed ^ 0x4D415353494632ULL);
-    const double macroTablelandMask = evaluateHermiteSmoothStep(-0.04, 0.12, macroTablelandWave);
+        0.64 * evaluateSmoothLatticeNoiseSigned(rotatedMacroPosition, 1'040.0, seed ^ 0x4D415353494631ULL) +
+        0.36 * evaluateSmoothLatticeNoiseSigned(rotatedMesoPosition, 440.0, seed ^ 0x4D415353494632ULL);
+    const double macroTablelandMask = evaluateHermiteSmoothStep(-0.08, 0.14, macroTablelandWave);
+    const double clearingLandmarkMask = evaluateHermiteSmoothStep(-0.62, -0.18, macroTablelandWave);
 
-    // 2. Mesoscale rectilinear sandstone fortress bastions (~240 m) sliced by ~45 m wide emerald canyon avenues.
+    // 2. Mesoscale organic coalesced rock-city clusters (~280 m) parted by domain-warped meandering glade corridors.
     const double nyquistBastion = evaluateWavelengthNyquistWeight(220.0, safeFilterWidthMeters);
     const double coordinateZero = core::computeDotProduct(sphereSurfaceMeters, basis[0U]);
     const double coordinateOne = core::computeDotProduct(sphereSurfaceMeters, basis[1U]);
@@ -88,21 +91,25 @@ struct JointedAreniteMacroSample {
     double bastionMask = macroTablelandMask;
     double bastionVariation = 0.0;
     if (nyquistBastion > 1.0e-4 && macroTablelandMask > 1.0e-4) {
-        const double bastionWavePrimary = std::abs(
-            std::sin(std::numbers::pi * (coordinateOne / 260.0) +
-                     0.48 * evaluateSmoothLatticeNoiseSigned(rotatedMesoPosition, 360.0, seed ^ 0x4241535431ULL)));
-        const double bastionWaveSecondary = std::abs(
-            std::sin(std::numbers::pi * (coordinateTwo / 230.0) +
-                     0.48 * evaluateSmoothLatticeNoiseSigned(rotatedMacroPosition, 360.0, seed ^ 0x4241535432ULL)));
-        const double avenueCut =
-            evaluateHermiteSmoothStep(0.13, 0.27, std::min(bastionWavePrimary, bastionWaveSecondary));
-        bastionVariation = evaluateSmoothLatticeNoiseSigned(rotatedMesoPosition, 220.0, seed ^ 0x42415354494F31ULL);
-        bastionMask = macroTablelandMask * std::lerp(1.0, avenueCut, nyquistBastion);
+        const core::Vector3Double gladeWarpOffsetMeters{
+            78.0 * evaluateSmoothLatticeNoiseSigned(rotatedMacroPosition, 420.0, seed ^ 0x474C4144455731ULL),
+            78.0 * evaluateSmoothLatticeNoiseSigned(rotatedMesoPosition, 420.0, seed ^ 0x474C4144455732ULL),
+            78.0 * evaluateSmoothLatticeNoiseSigned(rotatedMacroPosition, 380.0, seed ^ 0x474C4144455733ULL),
+        };
+        const core::Vector3Double warpedMesoPosition = core::addVectors(rotatedMesoPosition, gladeWarpOffsetMeters);
+        const double meanderingGladeBand =
+            std::abs(evaluateSmoothLatticeNoiseSigned(warpedMesoPosition, 380.0, seed ^ 0x4241535431ULL));
+        const double amphitheaterPocket =
+            evaluateSmoothLatticeNoiseSigned(warpedMesoPosition, 260.0, seed ^ 0x4241535432ULL);
+        const double organicGladeCut = evaluateHermiteSmoothStep(0.05, 0.17, meanderingGladeBand) *
+                                       evaluateHermiteSmoothStep(-0.62, -0.32, amphitheaterPocket);
+        bastionVariation = evaluateSmoothLatticeNoiseSigned(warpedMesoPosition, 210.0, seed ^ 0x42415354494F31ULL);
+        bastionMask = macroTablelandMask * std::lerp(1.0, organicGladeCut, nyquistBastion);
     }
 
     const double valleyUndulationMeters =
-        2.4 * evaluateSmoothLatticeNoiseSigned(rotatedMacroPosition, 680.0, seed ^ 0x56414C4C455931ULL) +
-        0.90 * evaluateWavelengthNyquistWeight(95.0, safeFilterWidthMeters) *
+        2.8 * evaluateSmoothLatticeNoiseSigned(rotatedMacroPosition, 640.0, seed ^ 0x56414C4C455931ULL) +
+        1.15 * evaluateWavelengthNyquistWeight(95.0, safeFilterWidthMeters) *
             evaluateSmoothLatticeNoiseSigned(rotatedMesoPosition, 95.0, seed ^ 0x56414C4C455932ULL);
     const double chasmFloorOffsetMeters =
         std::max(6.2, jointedAreniteChasmFloorBaselineMeters + 2.2 + valleyUndulationMeters);
@@ -110,9 +117,8 @@ struct JointedAreniteMacroSample {
     const double tablelandBastionHeightMeters =
         68.0 * vigor * bastionMask * std::clamp(0.88 + 0.18 * nyquistBastion * bastionVariation, 0.65, 1.14);
 
-    // 3. Individual 56 x 50 m cathedral monoliths & chasms: constant 1.0 across ALL Band A LODs (0.25..16 m) AND Band B
-    //    inner edge (16 m) -> ZERO floating LOD roofs & ZERO Band A/B seam! Smoothly fades across 17..44 m inside Band
-    //    B.
+    // 3. Individual polygonal sandstone monoliths, winding chasms, and isolated clearing spires: constant 1.0 across
+    //    ALL Band A LODs (0.25..16 m) AND Band B inner edge (16 m) -> ZERO floating LOD roofs or Band A/B seam drop!
     const double nyquistSubPillars = evaluateWavelengthNyquistWeight(96.0, safeFilterWidthMeters);
     double detailedHeightMeters = tablelandBastionHeightMeters;
     double detailedWallMask =
@@ -123,21 +129,22 @@ struct JointedAreniteMacroSample {
     double detailedFlutePhase = 0.5;
     double detailedToneSeed = 0.5 + 0.35 * bastionVariation;
 
-    if (nyquistSubPillars > 1.0e-4 && bastionMask > 1.0e-4) {
+    if (nyquistSubPillars > 1.0e-4 && (bastionMask > 1.0e-4 || clearingLandmarkMask > 1.0e-4)) {
         double gateSum = 0.0;
         double blendedPillarHeight = 0.0, blendedWallMask = 0.0, blendedSummitMask = 0.0;
         double blendedTalusMask = 0.0, blendedFlutePhase = 0.0, blendedToneSeed = 0.0;
         const double effectiveMassifMask =
             std::clamp(bastionMask * (0.92 + 0.16 * nyquistBastion * bastionVariation), 0.0, 1.12);
+        const double effectiveClearingMask = std::clamp(clearingLandmarkMask, 0.0, 1.0);
         for (std::size_t faceIndex = 0U; faceIndex < 3U; ++faceIndex) {
             const double gate = rawFaceGates[faceIndex];
             if (!(gate > 1.0e-4)) {
                 continue;
             }
-            const JointedAreniteFaceSample faceSample =
-                evaluateJointedAreniteFace(faceCoordinates[faceIndex][0U], faceCoordinates[faceIndex][1U],
-                                           sphereSurfaceMeters, effectiveMassifMask, safeFilterWidthMeters,
-                                           seed ^ (static_cast<std::uint64_t>(faceIndex + 1U) * 0x517CC1B727220A95ULL));
+            const JointedAreniteFaceSample faceSample = evaluateJointedAreniteFace(
+                faceCoordinates[faceIndex][0U], faceCoordinates[faceIndex][1U], sphereSurfaceMeters,
+                effectiveMassifMask, effectiveClearingMask, safeFilterWidthMeters,
+                seed ^ (static_cast<std::uint64_t>(faceIndex + 1U) * 0x517CC1B727220A95ULL));
             gateSum += gate;
             blendedPillarHeight += gate * faceSample.pillarHeightMeters;
             blendedWallMask += gate * faceSample.pillarWallMask;
