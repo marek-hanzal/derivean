@@ -37,9 +37,13 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             closeBolidePopover();
         } else if (!mapOverlay_.openPopoverPointIdentifier.empty()) {
             closePointOfInterestPopover();
-        } else if (panelVisibility_.legendPanelVisible || panelVisibility_.mapLayersPanelVisible) {
+        } else if (!mapOverlay_.openArchetypePopoverPinIdentifier.empty()) {
+            closeArchetypePopover();
+        } else if (panelVisibility_.legendPanelVisible || panelVisibility_.mapLayersPanelVisible ||
+                   panelVisibility_.archetypesPanelVisible) {
             panelVisibility_.legendPanelVisible = false;
             panelVisibility_.mapLayersPanelVisible = false;
+            panelVisibility_.archetypesPanelVisible = false;
             refreshMapOverlays();
         } else if (inspectorVisible() && !panelVisibility_.surfaceModeActive) {
             showInspector(false);
@@ -133,7 +137,9 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
     constexpr double turnRadians = std::numbers::pi / 12.0;
     switch (shortcut) {
     case SDLK_N:
-        showSetup(true);
+        if (!event.repeat) {
+            activate("toggleAtlasLabels");
+        }
         break;
     case SDLK_1:
     case SDLK_KP_1:
@@ -194,7 +200,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         break;
     case SDLK_A:
         if (!event.repeat) {
-            activate("toggleAtlasLabels");
+            activate("toggleArchetypesPanel");
         }
         break;
     case SDLK_R:

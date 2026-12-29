@@ -16,6 +16,7 @@ struct HudPanelVisibilityState {
     bool surfaceMapOverlayOpen = false;
     bool legendPanelVisible = false;
     bool mapLayersPanelVisible = false;
+    bool archetypesPanelVisible = false;
     bool atlasLabelsVisible = false;
     bool inspectorVisible = false;
     std::uint64_t displayedRun = 0U;

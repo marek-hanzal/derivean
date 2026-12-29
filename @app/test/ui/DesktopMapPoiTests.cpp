@@ -136,19 +136,19 @@ bool runMapPointOfInterestVerification(render::device::GraphicsDevice& graphics)
         return fail("All quick filter did not restore POI pins and bolide markers in 1 click.");
     }
 
-    // 3. A toggles cartographic atlas labels ON and back OFF cleanly.
-    sendKeyDown(desktop, SDLK_A, SDL_KMOD_NONE, SDL_SCANCODE_A);
-    if (!desktop.atlasLabelsVisible() || desktop.visibleAtlasLabelCount() == 0U ||
+    // 3. N toggles cartographic atlas labels ON and back OFF cleanly (without opening New Planet setup).
+    sendKeyDown(desktop, SDLK_N, SDL_KMOD_NONE, SDL_SCANCODE_N);
+    if (desktop.setupVisible() || !desktop.atlasLabelsVisible() || desktop.visibleAtlasLabelCount() == 0U ||
         !desktop.document()->GetElementById("atlasLabelLayer")->IsVisible(true)) {
-        return fail("A failed to show cartographic atlas labels.");
+        return fail("N failed to show cartographic atlas labels without opening setup.");
     }
-    sendKeyDown(desktop, SDLK_A, SDL_KMOD_NONE, SDL_SCANCODE_A);
+    sendKeyDown(desktop, SDLK_N, SDL_KMOD_NONE, SDL_SCANCODE_N);
     if (desktop.atlasLabelsVisible() || desktop.document()->GetElementById("atlasLabelLayer")->IsVisible(true)) {
-        return fail("Second A failed to hide cartographic atlas labels.");
+        return fail("Second N failed to hide cartographic atlas labels.");
     }
-    sendKeyDown(desktop, SDLK_A, SDL_KMOD_NONE, SDL_SCANCODE_A);
+    sendKeyDown(desktop, SDLK_N, SDL_KMOD_NONE, SDL_SCANCODE_N);
     if (!desktop.atlasLabelsVisible() || !desktop.document()->GetElementById("atlasLabelLayer")->IsVisible(true)) {
-        return fail("Third A failed to restore cartographic atlas labels.");
+        return fail("Third N failed to restore cartographic atlas labels.");
     }
 
     // Center flat map on the active volcanic/tectonic hemisphere so Volcanoes, Faults, Peaks & Basins cluster cleanly.
@@ -299,14 +299,15 @@ bool runMapPointOfInterestVerification(render::device::GraphicsDevice& graphics)
         return fail("Double-click on 3D Globe inside Tab In-Game Map failed to teleport back to 3D.");
     }
 
-    // 8. F1 Help documents P, C, L, M, A, and Tab cleanly.
+    // 8. F1 Help documents P, C, L, M, A, N, and Tab cleanly.
     sendKeyDown(desktop, SDLK_F1, SDL_KMOD_NONE, SDL_SCANCODE_F1);
     const std::string helpMarkup = desktop.document()->GetElementById("guide")->GetInnerRML();
     if (!desktop.helpVisible() || helpMarkup.find("POI legend") == std::string::npos ||
         helpMarkup.find("Map layers selector") == std::string::npos ||
+        helpMarkup.find("Terrain archetypes") == std::string::npos ||
         helpMarkup.find("Toggle landmark names on map") == std::string::npos ||
         helpMarkup.find("Toggle contour lines") == std::string::npos || helpMarkup.find("Globe") == std::string::npos) {
-        return fail("F1 Help guide missing updated P/C/L/M/A/Tab documentation.");
+        return fail("F1 Help guide missing updated P/C/L/M/A/N/Tab documentation.");
     }
     sendKeyDown(desktop, SDLK_F1, SDL_KMOD_NONE, SDL_SCANCODE_F1);
 

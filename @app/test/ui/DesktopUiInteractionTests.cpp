@@ -301,14 +301,16 @@ bool verifyDesktopUiInteractions(render::device::GraphicsDevice& graphicsDevice)
     const bool surfaceAndMap = verifySurfaceControlsAndMapInteractions(graphicsDevice);
     const bool timelineLocked = verifyTimelineLayoutInvariance(graphicsDevice);
     const bool mapPointsOfInterestAndOverlays = verifyMapPointOfInterestAndOverlayControls(graphicsDevice);
+    const bool archetypeMapPanelAndPins = verifyArchetypeMapPanelAndSmartPins(graphicsDevice);
     const bool planetaryClockAndMeridian = verifyPlanetaryClockHudAndPrimeMeridian(graphicsDevice);
     const bool fastGenerationDecoupling = verifyFastGenerationDecoupling();
     std::printf("Single-click jitter & orbital drag %d, disabled states & notices %d, surface controls & 2:1 map %d, "
-                "non-jumping timeline %d, map POI & overlays %d, clock HUD & meridian %d, fast decoupling %d\n",
+                "non-jumping timeline %d, map POI & overlays %d, archetypes map & pins %d, clock HUD & meridian %d, "
+                "fast decoupling %d\n",
                 clickAndDrag, statesAndNotices, surfaceAndMap, timelineLocked, mapPointsOfInterestAndOverlays,
-                planetaryClockAndMeridian, fastGenerationDecoupling);
+                archetypeMapPanelAndPins, planetaryClockAndMeridian, fastGenerationDecoupling);
     return clickAndDrag && statesAndNotices && surfaceAndMap && timelineLocked && mapPointsOfInterestAndOverlays &&
-           planetaryClockAndMeridian && fastGenerationDecoupling;
+           archetypeMapPanelAndPins && planetaryClockAndMeridian && fastGenerationDecoupling;
 }
 
 } // namespace derivean::application::test

@@ -7,19 +7,21 @@
 #include <numbers>
 
 namespace derivean::application {
+namespace {
 
-PlanetControl::Result PlanetControl::focusPointOfInterest(
-    const engine::planetPointOfInterest::PlanetPointOfInterest& pointOfInterest, bool zoomCloser) {
-    const auto status = read();
+[[nodiscard]] PlanetControl::Result applyFocusedPlanetaryTarget(
+    PlanetViewportState& viewport, PlanetPresentationState& presentation, const engine::planetRun::Status& status,
+    const core::Vector3Double& targetDirection, double latitudeDegrees, double longitudeDegrees, bool flatMapActive,
+    double aspectRatio, bool zoomCloser) {
     if (!status.snapshot || status.snapshot->surfaceGrid() == nullptr) {
         return std::unexpected("No planet available.");
     }
-    const core::Vector3Double unitDirection = core::normalizeVector(pointOfInterest.unitDirection);
+    const core::Vector3Double unitDirection = core::normalizeVector(targetDirection);
     const auto datum = engine::surfaceExplorer::sampleAuthoritativeSurfaceDatum(*status.snapshot, unitDirection);
     const std::uint32_t columnIndex =
         world::voronoiSphere::locateVoronoiCell(*status.snapshot->surfaceGrid(), unitDirection);
     const double contactRadius = std::max(0.0, datum.surfaceRadiusMeters * (1.0 - 1.0e-12));
-    viewport_.view.selection = engine::planetView::Selection{
+    viewport.view.selection = engine::planetView::Selection{
         .positionMeters = core::scaleVector(unitDirection, contactRadius),
         .surfaceDirectionUnit = unitDirection,
         .columnIndex = columnIndex,
@@ -28,24 +30,33 @@ PlanetControl::Result PlanetControl::focusPointOfInterest(
     };
 
     constexpr double radiansPerDegree = std::numbers::pi / 180.0;
-    const double longitudeRadians = pointOfInterest.longitudeDegrees * radiansPerDegree;
-    const double latitudeRadians = pointOfInterest.latitudeDegrees * radiansPerDegree;
+    const double longitudeRadians = longitudeDegrees * radiansPerDegree;
+    const double latitudeRadians = latitudeDegrees * radiansPerDegree;
 
-    if (isFlatMapActive()) {
-        viewport_.view.flatCenterLongitudeRadians = longitudeRadians;
-        viewport_.view.flatCenterLatitudeRadians = latitudeRadians;
+    if (flatMapActive) {
+        viewport.view.flatCenterLongitudeRadians = longitudeRadians;
+        viewport.view.flatCenterLatitudeRadians = latitudeRadians;
         if (zoomCloser) {
-            viewport_.view.flatZoom = std::max(viewport_.view.flatZoom, 2.8);
+            viewport.view.flatZoom = std::max(viewport.view.flatZoom, 2.8);
         }
-        viewport_.view = engine::planetView::clampFlatMapView(viewport_.view, currentViewportAspectRatio());
+        viewport.view = engine::planetView::clampFlatMapView(viewport.view, aspectRatio);
     } else {
-        viewport_.view = engine::planetView::setViewSphericalAngles(viewport_.view, -longitudeRadians, latitudeRadians);
+        viewport.view = engine::planetView::setViewSphericalAngles(viewport.view, -longitudeRadians, latitudeRadians);
         if (zoomCloser) {
-            viewport_.view.zoom = std::max(viewport_.view.zoom, 1.8);
+            viewport.view.zoom = std::max(viewport.view.zoom, 1.8);
         }
     }
-    presentation_.prepared.reset();
+    presentation.prepared.reset();
     return {};
+}
+
+} // namespace
+
+PlanetControl::Result PlanetControl::focusPointOfInterest(
+    const engine::planetPointOfInterest::PlanetPointOfInterest& pointOfInterest, bool zoomCloser) {
+    return applyFocusedPlanetaryTarget(viewport_, presentation_, read(), pointOfInterest.unitDirection,
+                                       pointOfInterest.latitudeDegrees, pointOfInterest.longitudeDegrees,
+                                       isFlatMapActive(), currentViewportAspectRatio(), zoomCloser);
 }
 
 PlanetControl::Result PlanetControl::travelToPointOfInterest(
@@ -54,6 +65,21 @@ PlanetControl::Result PlanetControl::travelToPointOfInterest(
         return teleportSurface(pointOfInterest.unitDirection);
     }
     return enterLocalSurface(pointOfInterest.unitDirection);
+}
+
+PlanetControl::Result PlanetControl::focusArchetypePin(
+    const engine::terrainArchetypes::PlanetArchetypePin& archetypePin, bool zoomCloser) {
+    return applyFocusedPlanetaryTarget(viewport_, presentation_, read(), archetypePin.unitDirection,
+                                       archetypePin.latitudeDegrees, archetypePin.longitudeDegrees, isFlatMapActive(),
+                                       currentViewportAspectRatio(), zoomCloser);
+}
+
+PlanetControl::Result PlanetControl::travelToArchetypePin(
+    const engine::terrainArchetypes::PlanetArchetypePin& archetypePin) {
+    if (surfaceSession_.surface.active) {
+        return teleportSurface(archetypePin.unitDirection);
+    }
+    return enterLocalSurface(archetypePin.unitDirection);
 }
 
 } // namespace derivean::application

@@ -36,6 +36,7 @@ void DiagnosticHud::selectPlace(float horizontal, float vertical) {
         return;
     }
     closePointOfInterestPopover();
+    closeArchetypePopover();
     closeBolidePopover();
     const double scaledHorizontal = static_cast<double>(horizontal) * static_cast<double>(displayDensityScale_);
     const double scaledVertical = static_cast<double>(vertical) * static_cast<double>(displayDensityScale_);
@@ -48,6 +49,7 @@ void DiagnosticHud::landOrTeleportAtPlace(float horizontal, float vertical) {
         return;
     }
     closePointOfInterestPopover();
+    closeArchetypePopover();
     closeBolidePopover();
     const double scaledHorizontal = static_cast<double>(horizontal) * static_cast<double>(displayDensityScale_);
     const double scaledVertical = static_cast<double>(vertical) * static_cast<double>(displayDensityScale_);

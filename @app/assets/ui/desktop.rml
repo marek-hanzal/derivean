@@ -31,6 +31,7 @@
         </div>
         <div id="atlasLabelLayer"></div>
         <div id="poiLayer"></div>
+        <div id="archetypePinLayer"></div>
         <div id="bolideOverlayLayer"></div>
         <div id="navigation" class="line">
             <button id="zoomOut" class="quiet">−</button>
@@ -40,6 +41,7 @@
             <button id="toggleContours" class="quiet">Contours [C]</button>
             <button id="toggleLegendPanel" class="quiet">Legend [L]</button>
             <button id="toggleMapLayersPanel" class="quiet">Layers [M]</button>
+            <button id="toggleArchetypesPanel" class="quiet">Archetypes [A]</button>
         </div>
         <div id="legendPanel" class="floatingPanel">
             <div class="split panelHeader">
@@ -49,7 +51,7 @@
             <div id="legendQuickActions" class="line">
                 <button id="poiFilterAll" class="quiet smallChip">All</button>
                 <button id="poiFilterNone" class="quiet smallChip">None</button>
-                <button id="toggleAtlasLabels" class="quiet smallChip chosen">Atlas [A]</button>
+                <button id="toggleAtlasLabels" class="quiet smallChip chosen">Atlas [N]</button>
             </div>
             <div id="legendCategoryFilters"></div>
             <div id="legendListHeader" class="caption"></div>
@@ -100,12 +102,37 @@
                 <button id="mapVector_ridgePush" class="quiet smallChip vectorChip">Ridge Push</button>
             </div>
         </div>
+        <div id="archetypesPanel" class="floatingPanel">
+            <div class="split panelHeader">
+                <div class="eyebrow">ARCHETYPES</div>
+                <button id="closeArchetypesPanel" class="quiet bannerClose">×</button>
+            </div>
+            <div id="archetypeFallbackBanner" class="archetypeFallbackBanner">
+                <div id="archetypeFallbackSummary" class="number">Fallback: --</div>
+                <div id="archetypeFallbackColumns" class="caption number"></div>
+            </div>
+            <div id="archetypesQuickActions" class="line">
+                <button id="archetypeFilterAll" class="quiet smallChip">All</button>
+                <button id="archetypeFilterNone" class="quiet smallChip">None</button>
+                <button id="toggleArchetypePins" class="quiet smallChip">Pins Off</button>
+            </div>
+            <div id="archetypeCategoryFilters"></div>
+            <div id="archetypeListHeader" class="caption"></div>
+            <div id="archetypePinList"></div>
+        </div>
         <div id="poiPopover" class="floatingPanel">
             <div id="poiPopoverHeader" class="split panelHeader">
                 <div id="poiPopoverTitle" class="eyebrow"></div>
                 <button id="closePoiPopover" class="quiet bannerClose">×</button>
             </div>
             <div id="poiPopoverList"></div>
+        </div>
+        <div id="archetypePopover" class="floatingPanel">
+            <div id="archetypePopoverHeader" class="split panelHeader">
+                <div id="archetypePopoverTitle" class="eyebrow"></div>
+                <button id="closeArchetypePopover" class="quiet bannerClose">×</button>
+            </div>
+            <div id="archetypePopoverBody"></div>
         </div>
         <div id="bolidePopover" class="floatingPanel">
             <div id="bolidePopoverHeader" class="split panelHeader">
@@ -301,8 +328,9 @@
             <div class="split"><div>Globe ↔ 2:1 flat map</div><span>P</span></div>
             <div class="split"><div>POI legend &amp; filters</div><span>L</span></div>
             <div class="split"><div>Map layers selector</div><span>M</span></div>
+            <div class="split"><div>Terrain archetypes &amp; smart pins</div><span>A</span></div>
             <div class="split"><div>Cycle vector arrows overlay</div><span>V</span></div>
-            <div class="split"><div>Toggle landmark names on map</div><span>A</span></div>
+            <div class="split"><div>Toggle landmark names on map</div><span>N</span></div>
             <div class="split"><div>In-game map ↔ 3D play</div><span>Tab</span></div>
             <div class="split"><div>Toggle Voronoi grid</div><span>G</span></div>
             <div class="split"><div>Toggle contour lines</div><span>C</span></div>
@@ -328,7 +356,7 @@
         </div>
         <div class="group">
             <div class="eyebrow">PLANET &amp; TIME</div>
-            <div class="split"><div>New planet</div><span>N</span></div>
+            <div class="split"><div>New planet</div><span>New / Esc</span></div>
             <div class="split"><div>Save planet</div><span>F5</span></div>
             <div class="split"><div>Load planet</div><span>F9</span></div>
             <div class="split"><div>Advance steps / Day Time</div><span>1 / 2 / 5</span></div>

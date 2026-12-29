@@ -1,6 +1,7 @@
 #include "planet-poi/fn/ExtractPlanetPointsOfInterest.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet/service/PlanetMapPreparationWorker.hpp"
+#include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "worker-pool/service/SharedUtilityWorkQueue.hpp"
 
@@ -15,6 +16,7 @@ namespace {
 struct PrimaryPreparationJobResult {
     std::shared_ptr<const render::world::PlanetSurfaceMap> surfaceMap;
     std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> pointOfInterestCatalog;
+    std::shared_ptr<const engine::terrainArchetypes::PlanetArchetypeCatalog> archetypeCatalog;
 };
 
 [[nodiscard]] PrimaryPreparationJobResult executePrimaryPreparationJob(
@@ -26,6 +28,10 @@ struct PrimaryPreparationJobResult {
         result.pointOfInterestCatalog =
             std::make_shared<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>(
                 engine::planetPointOfInterest::extractPlanetPointsOfInterest(snapshot, planetSeed, true, workQueue));
+        if (const auto* columns = snapshot.columns(); columns != nullptr) {
+            result.archetypeCatalog = std::make_shared<const engine::terrainArchetypes::PlanetArchetypeCatalog>(
+                engine::terrainArchetypes::buildPlanetArchetypeCatalog(*columns, {}, {}, workQueue));
+        }
     }
     return result;
 }
@@ -143,11 +149,15 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
             if (!stopRequested_ && request.generation == generation_) {
                 std::uint64_t pointOfInterestRevision =
                     (buildPointsOfInterestNow && primary.pointOfInterestCatalog) ? request.revision : 0U;
+                std::uint64_t archetypeCatalogRevision =
+                    (buildPointsOfInterestNow && primary.archetypeCatalog) ? request.revision : 0U;
                 if (!buildPointsOfInterestNow && completedResult_.has_value() &&
                     completedResult_->generation == request.generation &&
                     completedResult_->runIdentity == request.runIdentity) {
                     primary.pointOfInterestCatalog = completedResult_->pointOfInterestCatalog;
                     pointOfInterestRevision = completedResult_->pointOfInterestRevision;
+                    primary.archetypeCatalog = completedResult_->archetypeCatalog;
+                    archetypeCatalogRevision = completedResult_->archetypeCatalogRevision;
                 }
                 supersededCompleted = std::move(completedResult_);
                 completedResult_ = CompletedPreparation{
@@ -155,9 +165,11 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
                     .runIdentity = request.runIdentity,
                     .revision = request.revision,
                     .pointOfInterestRevision = pointOfInterestRevision,
+                    .archetypeCatalogRevision = archetypeCatalogRevision,
                     .publicationSerial = nextPublicationSerial_++,
                     .surfaceMap = std::move(primary.surfaceMap),
                     .pointOfInterestCatalog = std::move(primary.pointOfInterestCatalog),
+                    .archetypeCatalog = std::move(primary.archetypeCatalog),
                 };
             }
         }

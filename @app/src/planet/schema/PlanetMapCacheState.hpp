@@ -4,6 +4,7 @@
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "planet/service/PlanetMapPreparationWorker.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
+#include "terrain-archetypes/schema/PlanetArchetypeCatalog.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -21,6 +22,9 @@ struct PlanetMapCacheState {
     std::uint64_t pointOfInterestRunIdentity = 0U;
     std::uint64_t pointOfInterestRevision = 0U;
     std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> pointOfInterestCatalog;
+    std::uint64_t archetypeCatalogRunIdentity = 0U;
+    std::uint64_t archetypeCatalogRevision = 0U;
+    std::shared_ptr<const engine::terrainArchetypes::PlanetArchetypeCatalog> archetypeCatalog;
     // Declared last so the background worker joins before cached map and catalog pointers are released.
     std::unique_ptr<PlanetMapPreparationWorker> mapPreparationWorker;
 };

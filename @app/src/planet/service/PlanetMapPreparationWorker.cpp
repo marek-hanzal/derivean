@@ -88,7 +88,9 @@ bool PlanetMapPreparationWorker::pollCompleted(
     std::uint64_t runIdentity, std::uint64_t& revisionOut, std::uint64_t& publicationSerialOut,
     std::shared_ptr<const render::world::PlanetSurfaceMap>& surfaceMapOut,
     std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>& catalogOut,
-    std::uint64_t& pointOfInterestRevisionOut) {
+    std::uint64_t& pointOfInterestRevisionOut,
+    std::shared_ptr<const engine::terrainArchetypes::PlanetArchetypeCatalog>* archetypeCatalogOut,
+    std::uint64_t* archetypeCatalogRevisionOut) {
     const std::lock_guard lock(mutex_);
     if (!completedResult_.has_value() || completedResult_->generation != generation_ ||
         completedResult_->runIdentity != runIdentity) {
@@ -99,6 +101,12 @@ bool PlanetMapPreparationWorker::pollCompleted(
     surfaceMapOut = completedResult_->surfaceMap;
     catalogOut = completedResult_->pointOfInterestCatalog;
     pointOfInterestRevisionOut = completedResult_->pointOfInterestRevision;
+    if (archetypeCatalogOut != nullptr) {
+        *archetypeCatalogOut = completedResult_->archetypeCatalog;
+    }
+    if (archetypeCatalogRevisionOut != nullptr) {
+        *archetypeCatalogRevisionOut = completedResult_->archetypeCatalogRevision;
+    }
     return true;
 }
 
@@ -124,7 +132,8 @@ void PlanetMapPreparationWorker::waitForExact(
     std::shared_ptr<const engine::planetRun::Snapshot> snapshot,
     std::shared_ptr<const render::world::PlanetSurfaceMap>& surfaceMapOut,
     std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>& catalogOut,
-    std::uint64_t* publicationSerialOut, const render::world::PlanetSurfaceMapBuildOptions& buildOptions) {
+    std::uint64_t* publicationSerialOut, const render::world::PlanetSurfaceMapBuildOptions& buildOptions,
+    std::shared_ptr<const engine::terrainArchetypes::PlanetArchetypeCatalog>* archetypeCatalogOut) {
     if (!snapshot) {
         return;
     }
@@ -144,6 +153,9 @@ void PlanetMapPreparationWorker::waitForExact(
         completedSatisfiesBuildOptions(completedResult_->surfaceMap.get(), buildOptions)) {
         surfaceMapOut = completedResult_->surfaceMap;
         catalogOut = completedResult_->pointOfInterestCatalog;
+        if (archetypeCatalogOut != nullptr) {
+            *archetypeCatalogOut = completedResult_->archetypeCatalog;
+        }
         if (publicationSerialOut != nullptr) {
             *publicationSerialOut = completedResult_->publicationSerial;
         }
@@ -164,6 +176,9 @@ void PlanetMapPreparationWorker::cancelAndReset() {
             }
             if (completedResult_->pointOfInterestCatalog) {
                 retiredObjects_.push_back(std::move(completedResult_->pointOfInterestCatalog));
+            }
+            if (completedResult_->archetypeCatalog) {
+                retiredObjects_.push_back(std::move(completedResult_->archetypeCatalog));
             }
         }
         completedResult_.reset();

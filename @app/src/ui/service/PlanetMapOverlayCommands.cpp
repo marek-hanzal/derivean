@@ -1,8 +1,8 @@
 #include "planet/constant/PlanetLayers.hpp"
 #include "planet/service/PlanetControl.hpp"
+#include "ui/planet/fn/MapOverlayFormatting.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
-#include <charconv>
 #include <string_view>
 
 namespace derivean::application::ui {
@@ -12,25 +12,12 @@ using engine::planetPointOfInterest::orderedPointOfInterestCategories;
 using engine::planetPointOfInterest::PointOfInterestCategory;
 using engine::planetPointOfInterest::pointOfInterestCategoryFromKey;
 
-[[nodiscard]] std::optional<std::size_t> parseIndexSuffix(std::string_view value, std::string_view prefix) {
-    if (!value.starts_with(prefix)) {
-        return std::nullopt;
-    }
-    const std::string_view tail = value.substr(prefix.size());
-    if (tail.empty()) {
-        return std::nullopt;
-    }
-    std::size_t parsed = 0U;
-    const auto [pointer, errorCode] = std::from_chars(tail.data(), tail.data() + tail.size(), parsed);
-    if (errorCode != std::errc{} || pointer != tail.data() + tail.size()) {
-        return std::nullopt;
-    }
-    return parsed;
-}
-
 } // namespace
 
 bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
+    if (handleArchetypeMapOverlayAction(action)) {
+        return true;
+    }
     auto& overlay = mapOverlay_;
     if (action == "toggleLegendPanel") {
         toggleLegendPanel();
@@ -97,6 +84,8 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
                 overlay.lastBolidePinClickNanoseconds = nowNanoseconds;
                 overlay.openPopoverPointIdentifier.clear();
                 overlay.lastFocusedPopoverCatalogIndex.reset();
+                overlay.openArchetypePopoverPinIdentifier.clear();
+                overlay.lastActivatedArchetypePinCatalogIndex.reset();
                 overlay.bolidePopoverOpen = !overlay.bolidePopoverOpen;
                 refreshMapOverlays();
             }
@@ -159,7 +148,7 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
             return true;
         }
     }
-    if (const auto clusterIndex = parseIndexSuffix(action, "poiPin_"); clusterIndex) {
+    if (const auto clusterIndex = parseUnsignedIndexSuffix(action, "poiPin_"); clusterIndex) {
         if (*clusterIndex < overlay.visibleClusters.size() && overlay.lastPointOfInterestCatalog != nullptr) {
             const auto& cluster = overlay.visibleClusters[*clusterIndex];
             if (!cluster.memberIndices.empty()) {
@@ -169,6 +158,8 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
                     overlay.openPopoverPointIdentifier.clear();
                 } else {
                     overlay.openPopoverPointIdentifier = primaryPoint.stableIdentifier;
+                    overlay.openArchetypePopoverPinIdentifier.clear();
+                    overlay.lastActivatedArchetypePinCatalogIndex.reset();
                     overlay.bolidePopoverOpen = false;
                 }
                 refreshMapOverlays();
@@ -191,7 +182,7 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
         }
         setFeedback(outcome ? std::string{} : outcome.error());
     };
-    if (const auto catalogIndex = parseIndexSuffix(action, "poiFocus_"); catalogIndex) {
+    if (const auto catalogIndex = parseUnsignedIndexSuffix(action, "poiFocus_"); catalogIndex) {
         if (planet_ != nullptr && overlay.lastPointOfInterestCatalog != nullptr &&
             *catalogIndex < overlay.lastPointOfInterestCatalog->pointsOfInterest.size()) {
             const auto& point = overlay.lastPointOfInterestCatalog->pointsOfInterest[*catalogIndex];
@@ -215,11 +206,11 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
         }
         return true;
     }
-    if (const auto catalogIndex = parseIndexSuffix(action, "poiTravel_"); catalogIndex) {
+    if (const auto catalogIndex = parseUnsignedIndexSuffix(action, "poiTravel_"); catalogIndex) {
         travelToCatalogIndex(*catalogIndex);
         return true;
     }
-    if (const auto catalogIndex = parseIndexSuffix(action, "legendPoi_"); catalogIndex) {
+    if (const auto catalogIndex = parseUnsignedIndexSuffix(action, "legendPoi_"); catalogIndex) {
         if (planet_ != nullptr && overlay.lastPointOfInterestCatalog != nullptr &&
             *catalogIndex < overlay.lastPointOfInterestCatalog->pointsOfInterest.size()) {
             const auto& point = overlay.lastPointOfInterestCatalog->pointsOfInterest[*catalogIndex];

@@ -149,14 +149,20 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         visibility.homeMenuVisible = false;
         closeAllMapOverlays();
         mapOverlay_.pointOfInterestFilter.enabledCategories.fill(false);
+        mapOverlay_.enabledArchetypes.fill(true);
+        mapOverlay_.archetypePinsVisible = false;
+        mapOverlay_.archetypePinsMutedInPanel = false;
         visibility.atlasLabelsVisible = false;
         mapOverlay_.bolideMarkersVisible = false;
         if (planet_ != nullptr) {
             planet_->retireOffMainThread(std::move(mapOverlay_.lastPointOfInterestCatalog));
+            planet_->retireOffMainThread(std::move(mapOverlay_.lastArchetypeCatalog));
         } else {
             mapOverlay_.lastPointOfInterestCatalog.reset();
+            mapOverlay_.lastArchetypeCatalog.reset();
         }
         ++mapOverlay_.catalogGeneration;
+        ++mapOverlay_.archetypeCatalogGeneration;
         mapOverlay_.lastUpcomingBolide.reset();
         showSetup(false);
     }

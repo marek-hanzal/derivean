@@ -103,7 +103,8 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
                presentation_.prepared->view == viewport_.view &&
                presentation_.prepared->surfaceMap == mapCache_.surfaceMap &&
                presentation_.prepared->pointOfInterestCatalog == mapCache_.pointOfInterestCatalog &&
-               sameBolideForecast && presentation_.prepared->surface.active == surfaceSession_.surface.active &&
+               presentation_.prepared->archetypeCatalog == mapCache_.archetypeCatalog && sameBolideForecast &&
+               presentation_.prepared->surface.active == surfaceSession_.surface.active &&
                presentation_.prepared->surface.surfaceRevision == surfaceSession_.surfaceRevision &&
                presentation_.prepared->surface.surfaceLandingGeneration == surfaceSession_.surfaceLandingGeneration &&
                presentation_.prepared->viewport.x == viewport.x && presentation_.prepared->viewport.y == viewport.y &&
@@ -131,6 +132,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
         }
         frame->surfaceMap = mapCache_.surfaceMap;
         frame->pointOfInterestCatalog = mapCache_.pointOfInterestCatalog;
+        frame->archetypeCatalog = mapCache_.archetypeCatalog;
         frame->effectivePhysicalTimestamp = computeEffectiveBolideTimestamp(*status.snapshot);
         frame->upcomingBolide = liveHazards_.cachedUpcomingBolide;
         frame->surface = surfaceSession_.surface;

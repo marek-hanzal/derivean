@@ -53,8 +53,11 @@ void DiagnosticHud::closeBolidePopover() {
 void DiagnosticHud::closeAllMapOverlays() {
     panelVisibility_.legendPanelVisible = false;
     panelVisibility_.mapLayersPanelVisible = false;
+    panelVisibility_.archetypesPanelVisible = false;
     mapOverlay_.openPopoverPointIdentifier.clear();
     mapOverlay_.lastFocusedPopoverCatalogIndex.reset();
+    mapOverlay_.openArchetypePopoverPinIdentifier.clear();
+    mapOverlay_.lastActivatedArchetypePinCatalogIndex.reset();
     mapOverlay_.bolidePopoverOpen = false;
     mapOverlay_.hasRenderedSignature = false;
 }
@@ -63,6 +66,7 @@ void DiagnosticHud::toggleLegendPanel() {
     panelVisibility_.legendPanelVisible = !panelVisibility_.legendPanelVisible;
     if (panelVisibility_.legendPanelVisible) {
         panelVisibility_.mapLayersPanelVisible = false;
+        panelVisibility_.archetypesPanelVisible = false;
     }
     refreshMapOverlays();
 }
@@ -71,6 +75,7 @@ void DiagnosticHud::toggleMapLayersPanel() {
     panelVisibility_.mapLayersPanelVisible = !panelVisibility_.mapLayersPanelVisible;
     if (panelVisibility_.mapLayersPanelVisible) {
         panelVisibility_.legendPanelVisible = false;
+        panelVisibility_.archetypesPanelVisible = false;
     }
     refreshMapOverlays();
 }
@@ -87,6 +92,13 @@ void DiagnosticHud::updateMapOverlays(const PlanetFrame& frame) {
         }
         mapOverlay_.lastPointOfInterestCatalog = frame.pointOfInterestCatalog;
         ++mapOverlay_.catalogGeneration;
+    }
+    if (mapOverlay_.lastArchetypeCatalog != frame.archetypeCatalog) {
+        if (planet_ != nullptr) {
+            planet_->retireOffMainThread(std::move(mapOverlay_.lastArchetypeCatalog));
+        }
+        mapOverlay_.lastArchetypeCatalog = frame.archetypeCatalog;
+        ++mapOverlay_.archetypeCatalogGeneration;
     }
     mapOverlay_.lastOverlayView = frame.view;
     mapOverlay_.lastUpcomingBolide = frame.upcomingBolide;
@@ -129,6 +141,7 @@ void DiagnosticHud::refreshMapOverlays(bool updateContext) {
                           overlay.bolideMarkersVisible, false, std::nullopt, false);
         renderMapLayersPanel(*document_, overlay.lastOverlayView.layer, overlay.lastOverlayView.vectorOverlay,
                              overlay.lastOverlayView.flatMap, overlay.lastOverlayView.showContours, false);
+        refreshArchetypeMapOverlays(0.0, 0.0, false);
         overlay.lastRenderedSignature = captureMapOverlaySignature(visibility, overlay, viewport, displayDensityScale_);
         overlay.hasRenderedSignature = true;
         return;
@@ -153,9 +166,13 @@ void DiagnosticHud::refreshMapOverlays(bool updateContext) {
         const double leftClearance =
             visibility.legendPanelVisible
                 ? (stageWidthLogical < 768.0 ? 226.0 : 272.0)
-                : (visibility.mapLayersPanelVisible ? (stageWidthLogical < 768.0 ? 216.0 : 260.0) : 0.0);
+                : (visibility.archetypesPanelVisible
+                       ? (stageWidthLogical < 768.0 ? 236.0 : 292.0)
+                       : (visibility.mapLayersPanelVisible ? (stageWidthLogical < 768.0 ? 216.0 : 260.0) : 0.0));
         const double leftClearanceBottom =
-            visibility.legendPanelVisible ? 520.0 : (visibility.mapLayersPanelVisible ? 520.0 : 0.0);
+            (visibility.legendPanelVisible || visibility.mapLayersPanelVisible || visibility.archetypesPanelVisible)
+                ? 520.0
+                : 0.0;
         overlay.visibleAtlasLabels = engine::planetPointOfInterest::layoutAtlasLabels(
             projected, *overlay.lastPointOfInterestCatalog, stageWidthLogical, stageHeightLogical, leftClearance,
             leftClearanceBottom);
@@ -207,6 +224,7 @@ void DiagnosticHud::refreshMapOverlays(bool updateContext) {
     renderMapLayersPanel(*document_, overlay.lastOverlayView.layer, overlay.lastOverlayView.vectorOverlay,
                          overlay.lastOverlayView.flatMap, overlay.lastOverlayView.showContours,
                          visibility.mapLayersPanelVisible);
+    refreshArchetypeMapOverlays(stageWidthLogical, stageHeightLogical, true);
     overlay.lastRenderedSignature = captureMapOverlaySignature(visibility, overlay, viewport, displayDensityScale_);
     overlay.hasRenderedSignature = true;
     if (updateContext && context_ != nullptr) {

@@ -25,7 +25,10 @@ namespace derivean::application::ui {
         .surfaceModeActive = visibility.surfaceModeActive,
         .legendPanelVisible = visibility.legendPanelVisible,
         .mapLayersPanelVisible = visibility.mapLayersPanelVisible,
+        .archetypesPanelVisible = visibility.archetypesPanelVisible,
         .atlasLabelsVisible = visibility.atlasLabelsVisible,
+        .archetypePinsVisible = overlay.archetypePinsVisible,
+        .archetypePinsMutedInPanel = overlay.archetypePinsMutedInPanel,
         .bolideMarkersVisible = overlay.bolideMarkersVisible,
         .bolidePopoverOpen = overlay.bolidePopoverOpen,
         .viewportX = viewport.x,
@@ -34,14 +37,19 @@ namespace derivean::application::ui {
         .viewportHeight = viewport.h,
         .displayDensityScale = displayDensityScale,
         .catalogGeneration = overlay.catalogGeneration,
+        .archetypeCatalogGeneration = overlay.archetypeCatalogGeneration,
         .enabledCategories = overlay.pointOfInterestFilter.enabledCategories,
+        .enabledArchetypes = overlay.enabledArchetypes,
         .view = overlay.lastOverlayView,
         .openPopoverPointIdentifier = overlay.openPopoverPointIdentifier,
+        .openArchetypePopoverPinIdentifier = overlay.openArchetypePopoverPinIdentifier,
         .hasUpcomingBolide = hasBolide,
         .upcomingBolideEventIdentifier = hasBolide ? overlay.lastUpcomingBolide->eventIdentifier : 0U,
         .effectiveBolideTimestamp = trackBolideTimestamp ? overlay.lastEffectiveBolideTimestamp
                                                          : engine::surfaceBolides::ExactBolideTimestamp{},
         .legendSelectedColumnIndex = visibility.legendPanelVisible ? overlay.lastSelectedColumnIndex : std::nullopt,
+        .archetypesSelectedColumnIndex =
+            visibility.archetypesPanelVisible ? overlay.lastSelectedColumnIndex : std::nullopt,
     };
 }
 

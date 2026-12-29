@@ -21,6 +21,7 @@ inline void resetPlanetMapCache(PlanetMapCacheState& mapCache) noexcept {
     retirePlanetMapCacheObject(mapCache, std::move(mapCache.surfaceMap));
     retirePlanetMapCacheObject(mapCache, std::move(mapCache.selectionRelief));
     retirePlanetMapCacheObject(mapCache, std::move(mapCache.pointOfInterestCatalog));
+    retirePlanetMapCacheObject(mapCache, std::move(mapCache.archetypeCatalog));
     mapCache.mapRunIdentity = 0U;
     mapCache.mapRevision = 0U;
     mapCache.mapPublicationSerial = 0U;
@@ -28,6 +29,8 @@ inline void resetPlanetMapCache(PlanetMapCacheState& mapCache) noexcept {
     mapCache.selectionReliefRevision = 0U;
     mapCache.pointOfInterestRunIdentity = 0U;
     mapCache.pointOfInterestRevision = 0U;
+    mapCache.archetypeCatalogRunIdentity = 0U;
+    mapCache.archetypeCatalogRevision = 0U;
 }
 
 inline void ensureActiveSelectionRelief(PlanetMapCacheState& mapCache, const engine::planetRun::Snapshot& snapshot,
@@ -57,18 +60,22 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
     const std::uint64_t revision = status.snapshot->revision();
     if ((mapCache.mapRunIdentity != 0U && mapCache.mapRunIdentity != status.runIdentity) ||
         (mapCache.selectionReliefRunIdentity != 0U && mapCache.selectionReliefRunIdentity != status.runIdentity) ||
-        (mapCache.pointOfInterestRunIdentity != 0U && mapCache.pointOfInterestRunIdentity != status.runIdentity)) {
+        (mapCache.pointOfInterestRunIdentity != 0U && mapCache.pointOfInterestRunIdentity != status.runIdentity) ||
+        (mapCache.archetypeCatalogRunIdentity != 0U && mapCache.archetypeCatalogRunIdentity != status.runIdentity)) {
         resetPlanetMapCache(mapCache);
     }
     if (mapCache.mapPreparationWorker) {
         std::uint64_t completedRevision = 0U;
         std::uint64_t completedPublicationSerial = 0U;
         std::uint64_t completedPointOfInterestRevision = 0U;
+        std::uint64_t completedArchetypeCatalogRevision = 0U;
         std::shared_ptr<const render::world::PlanetSurfaceMap> completedSurfaceMap;
         std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> completedCatalog;
-        if (mapCache.mapPreparationWorker->pollCompleted(status.runIdentity, completedRevision,
-                                                         completedPublicationSerial, completedSurfaceMap,
-                                                         completedCatalog, completedPointOfInterestRevision) &&
+        std::shared_ptr<const engine::terrainArchetypes::PlanetArchetypeCatalog> completedArchetypeCatalog;
+        if (mapCache.mapPreparationWorker->pollCompleted(
+                status.runIdentity, completedRevision, completedPublicationSerial, completedSurfaceMap,
+                completedCatalog, completedPointOfInterestRevision, &completedArchetypeCatalog,
+                &completedArchetypeCatalogRevision) &&
             (!mapCache.surfaceMap || completedRevision > mapCache.mapRevision ||
              (completedRevision == mapCache.mapRevision &&
               completedPublicationSerial > mapCache.mapPublicationSerial))) {
@@ -91,6 +98,14 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
                 mapCache.pointOfInterestCatalog = std::move(completedCatalog);
                 mapCache.pointOfInterestRunIdentity = status.runIdentity;
                 mapCache.pointOfInterestRevision = completedPointOfInterestRevision;
+            }
+            if (completedArchetypeCatalog && (completedArchetypeCatalog != mapCache.archetypeCatalog ||
+                                              mapCache.archetypeCatalogRunIdentity != status.runIdentity ||
+                                              mapCache.archetypeCatalogRevision != completedArchetypeCatalogRevision)) {
+                retirePlanetMapCacheObject(mapCache, std::move(mapCache.archetypeCatalog));
+                mapCache.archetypeCatalog = std::move(completedArchetypeCatalog);
+                mapCache.archetypeCatalogRunIdentity = status.runIdentity;
+                mapCache.archetypeCatalogRevision = completedArchetypeCatalogRevision;
             }
         }
     }
@@ -115,8 +130,12 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
     const bool needsPointsOfInterestNow =
         !isLiveStepping && (mapCache.pointOfInterestRunIdentity != status.runIdentity ||
                             mapCache.pointOfInterestRevision != revision || !mapCache.pointOfInterestCatalog);
+    const bool needsArchetypeCatalogNow =
+        !isLiveStepping && (mapCache.archetypeCatalogRunIdentity != status.runIdentity ||
+                            mapCache.archetypeCatalogRevision != revision || !mapCache.archetypeCatalog);
     const bool needsPreparation = mapCache.mapRunIdentity != status.runIdentity || mapCache.mapRevision != revision ||
-                                  !mapCache.surfaceMap || !activeMapViewReady || needsPointsOfInterestNow;
+                                  !mapCache.surfaceMap || !activeMapViewReady || needsPointsOfInterestNow ||
+                                  needsArchetypeCatalogNow;
     if (!needsPreparation) {
         return;
     }
@@ -147,13 +166,16 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
         std::uint64_t exactPublicationSerial = 0U;
         std::shared_ptr<const render::world::PlanetSurfaceMap> nextSurfaceMap;
         std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> nextCatalog;
+        std::shared_ptr<const engine::terrainArchetypes::PlanetArchetypeCatalog> nextArchetypeCatalog;
         mapCache.mapPreparationWorker->waitForExact(status.runIdentity, revision, status.configuration.seed,
                                                     status.snapshot, nextSurfaceMap, nextCatalog,
-                                                    &exactPublicationSerial, exactBuildOptions);
+                                                    &exactPublicationSerial, exactBuildOptions, &nextArchetypeCatalog);
         retirePlanetMapCacheObject(mapCache, std::move(mapCache.surfaceMap));
         retirePlanetMapCacheObject(mapCache, std::move(mapCache.pointOfInterestCatalog));
+        retirePlanetMapCacheObject(mapCache, std::move(mapCache.archetypeCatalog));
         mapCache.surfaceMap = std::move(nextSurfaceMap);
         mapCache.pointOfInterestCatalog = std::move(nextCatalog);
+        mapCache.archetypeCatalog = std::move(nextArchetypeCatalog);
         mapCache.mapRunIdentity = status.runIdentity;
         mapCache.mapRevision = revision;
         mapCache.mapPublicationSerial = exactPublicationSerial;
@@ -164,6 +186,8 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
         }
         mapCache.pointOfInterestRunIdentity = status.runIdentity;
         mapCache.pointOfInterestRevision = revision;
+        mapCache.archetypeCatalogRunIdentity = status.runIdentity;
+        mapCache.archetypeCatalogRevision = revision;
     }
 }
 

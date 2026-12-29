@@ -80,6 +80,7 @@ void DiagnosticHud::updateLayout() {
     show(document, "toggleContours", !inThreeDimensionalSurface);
     show(document, "toggleLegendPanel", !inThreeDimensionalSurface);
     show(document, "toggleMapLayersPanel", !inThreeDimensionalSurface);
+    show(document, "toggleArchetypesPanel", !inThreeDimensionalSurface);
     show(document, "crosshair",
          inThreeDimensionalSurface && visibility.globeAvailable && !visibility.setupVisible &&
              !visibility.helpVisible && !visibility.homeMenuVisible);

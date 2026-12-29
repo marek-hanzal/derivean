@@ -72,12 +72,13 @@ button.bannerClose {
 }
 #storageNotice.error button.bannerClose, #feedback button.bannerClose { color: #ffd3b3; }
 #stage { position: absolute; left: 0; z-index: 0; }
-#atlasLabelLayer, #poiLayer, #bolideOverlayLayer {
+#atlasLabelLayer, #poiLayer, #archetypePinLayer, #bolideOverlayLayer {
     position: absolute; top: 0; left: 0; right: 0; bottom: 0;
     pointer-events: none; overflow: hidden;
 }
 #atlasLabelLayer { z-index: 0; }
 #poiLayer { z-index: 1; }
+#archetypePinLayer { z-index: 2; }
 #bolideOverlayLayer { z-index: 2; }
 .atlasLabel {
     position: absolute; font-family: Inter; font-size: 11dp; font-weight: bold;
@@ -107,6 +108,19 @@ button.poiPin.poiBasin { border-color: #5dade2; color: #d2edff; }
 button.poiPin.poiAnomaly { border-color: #c39bd3; color: #f0dff7; }
 button.poiPin:hover { background-color: #203140f5; color: #ffffff; }
 button.poiPin.chosen { background-color: #1c3a37f5; border-color: #ffffff; color: #ffffff; }
+button.archetypePin {
+    position: absolute; pointer-events: auto;
+    display: block; text-align: center; padding: 0;
+    width: 24dp; height: 24dp; margin-left: -12dp; margin-top: -12dp;
+    border-radius: 6dp; border: 2dp #8addca; background-color: #111c26ee; color: #e8f4fa;
+    font-family: "JetBrains Mono"; font-size: 11dp; font-weight: bold; line-height: 20dp;
+}
+button.archetypePin.archetypePinMoltenSilicateOcean { border-color: #ff8c3a; background-color: #2b1608ee; color: #ffdfb8; }
+button.archetypePin.archetypePinLiquidWaterOcean { border-color: #3fa9f5; background-color: #091e30ee; color: #d0eeff; }
+button.archetypePin.archetypePinFallback { border-color: #d99d4f; background-color: #242b32ee; color: #f2d6a7; }
+button.archetypePin.archetypePinCustom { border-color: #8addca; background-color: #112625ee; color: #d6faf0; }
+button.archetypePin:hover { background-color: #243747f5; color: #ffffff; }
+button.archetypePin.chosen { border-color: #ffffff; background-color: #20423ef5; color: #ffffff; }
 button.bolidePin {
     position: absolute; pointer-events: auto;
     display: block; text-align: center; padding: 0;
@@ -199,6 +213,77 @@ button.layerOption.chosen .radioDot { background-color: #8addca; border-color: #
 .panelSectionLabel { margin-bottom: 5dp; font-size: 11dp; }
 .vectorChipGrid { display: flex; flex-wrap: wrap; gap: 4dp; }
 button.vectorChip { width: 48%; text-align: center; padding: 0 4dp; }
+#archetypesPanel { left: 12dp; top: 44dp; width: 280dp; display: block; z-index: 3; }
+.archetypeFallbackBanner {
+    display: flex; align-items: center; justify-content: space-between; gap: 6dp;
+    padding: 6dp 8dp; margin-bottom: 8dp; border-radius: 5dp;
+    border: 1dp #2c3e4d; background-color: #131e28; color: #dce8f0; font-size: 12dp;
+}
+.archetypeFallbackBanner.archetypeFallbackWarning {
+    background-color: #291c11; border-color: #d98c45; color: #ffd4a3;
+}
+.archetypeFallbackBanner.archetypeFallbackComplete {
+    background-color: #112921; border-color: #46a882; color: #9ff0cc;
+}
+#archetypeFallbackSummary { font-weight: bold; }
+#archetypeFallbackColumns { font-size: 11dp; color: #b5c6d4; }
+.archetypeFallbackWarning #archetypeFallbackColumns { color: #f0ba84; }
+.archetypeFallbackComplete #archetypeFallbackColumns { color: #8ad6b6; }
+#archetypesQuickActions { gap: 4dp; margin-bottom: 8dp; }
+#archetypeCategoryFilters { display: block; margin-bottom: 8dp; }
+button.archetypeFilterRow {
+    display: flex; align-items: center; justify-content: space-between; gap: 6dp;
+    width: 100%; height: 28dp; line-height: 26dp; padding: 0 8dp; margin-bottom: 4dp; font-size: 12dp;
+    text-align: left; background-color: #131e28; border: 1dp #243442; color: #9eb1c0;
+}
+button.archetypeFilterRow.chosen { background-color: #182a34; border-color: #3a5768; color: #e8f2f8; }
+button.archetypeFilterRow.emptyCategory { color: #677a88; border-color: #1b2833; background-color: #0f1821; }
+button.archetypeFilterRow.archetypeFilterFallbackWarning { border-left: 3dp #d98c45; }
+.archetypeFilterLeft { display: flex; align-items: center; gap: 7dp; min-width: 0; flex: 1; }
+.archetypeFilterLabel { overflow: hidden; white-space: nowrap; }
+.archetypeFilterRight { display: flex; align-items: center; gap: 5dp; flex-shrink: 0; }
+.archetypeDot { width: 9dp; height: 9dp; border-radius: 5dp; flex-shrink: 0; background-color: #8addca; }
+.archetypeDot.archetypeDotMoltenSilicateOcean { background-color: #ff8c3a; }
+.archetypeDot.archetypeDotLiquidWaterOcean { background-color: #3fa9f5; }
+.archetypeDot.archetypeDotFallback { background-color: #8b99a6; border: 2dp #e0a352; }
+.archetypeDot.archetypeDotCustom { background-color: #8addca; }
+.archetypeCoverageBadge { font-family: "JetBrains Mono"; font-size: 11dp; color: #c7d6e2; }
+.archetypeCountBadge {
+    font-family: "JetBrains Mono"; font-size: 11dp; color: #9eb1c0;
+    padding: 0 6dp; height: 17dp; line-height: 17dp; border-radius: 8dp; background-color: #0a1017;
+}
+#archetypeListHeader { margin-bottom: 5dp; font-size: 11dp; }
+#archetypePinList { display: block; max-height: 214dp; overflow-y: auto; }
+.archetypeListRow { display: flex; align-items: stretch; gap: 5dp; margin-bottom: 4dp; }
+button.archetypeListFocus {
+    flex: 1; min-width: 0; height: auto; line-height: 1.3; padding: 5dp 7dp;
+    text-align: left; white-space: normal;
+    background-color: #121c26; border: 1dp #223240; color: #e3edf6;
+}
+button.archetypeListFocus:hover { background-color: #1d2d3b; border-color: #425d72; }
+button.archetypeListFocus.chosen { background-color: #193734; border-color: #4a9388; }
+.archetypeItemTop { display: flex; align-items: center; gap: 6dp; font-size: 12dp; font-weight: bold; }
+.archetypeBadge {
+    width: 18dp; height: 18dp; line-height: 14dp; border-radius: 4dp; flex-shrink: 0;
+    text-align: center; font-family: "JetBrains Mono"; font-size: 10dp; font-weight: bold;
+    border: 1.5dp #8addca; background-color: #111c26; color: #e8f4fa;
+}
+.archetypeBadge.archetypePinMoltenSilicateOcean { border-color: #ff8c3a; background-color: #2b1608; color: #ffdfb8; }
+.archetypeBadge.archetypePinLiquidWaterOcean { border-color: #3fa9f5; background-color: #091e30; color: #d0eeff; }
+.archetypeBadge.archetypePinFallback { border-color: #d99d4f; background-color: #242b32; color: #f2d6a7; }
+.archetypeItemMeta { font-family: "JetBrains Mono"; font-size: 10dp; color: #9eb1c0; margin-top: 2dp; }
+button.archetypeLandButton {
+    flex-shrink: 0; align-self: center; width: 46dp; height: 30dp; line-height: 28dp; padding: 0 5dp;
+    font-size: 11dp; font-weight: bold;
+    background-color: #193734; border: 1dp #4a9388; color: #9ff0dd;
+}
+button.archetypeLandButton:hover { background-color: #26524d; color: #ffffff; }
+#archetypePopover { width: 284dp; display: block; z-index: 4; }
+.archetypeTelemetryRow { display: flex; align-items: center; justify-content: space-between; gap: 8dp; margin-bottom: 5dp; font-size: 12dp; }
+button.archetypeTravelButton {
+    display: block; width: 100%; height: 32dp; line-height: 30dp; margin-top: 9dp; padding: 0 10dp;
+    font-size: 13dp; font-weight: bold;
+}
 #poiPopover { width: 284dp; display: block; z-index: 4; }
 #poiPopoverList {
     display: block; max-height: 214dp; overflow-y: auto;
@@ -429,8 +514,10 @@ button.stageChip { height: 30dp; line-height: 28dp; padding: 0 10dp; font-size: 
 .narrow #navigation button { padding: 0 5dp; font-size: 11dp; }
 .narrow #legendPanel { left: 8dp; top: 38dp; width: 214dp; padding: 8dp; }
 .narrow #mapLayersPanel { left: 8dp; top: 38dp; width: 210dp; padding: 8dp; }
+.narrow #archetypesPanel { left: 8dp; top: 38dp; width: 224dp; padding: 8dp; }
 .narrow #mapLayersList { max-height: 210dp; }
 .narrow #poiPopover { width: 230dp; padding: 8dp; }
+.narrow #archetypePopover { width: 236dp; padding: 8dp; }
 .narrow #bolidePopover { width: 240dp; padding: 8dp; }
 .narrow #planetaryClockBar { top: 8dp; }
 .narrow #planetaryClockPill { padding: 4dp 10dp; font-size: 11dp; }

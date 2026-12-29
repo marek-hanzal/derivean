@@ -187,7 +187,8 @@ bool verifyFastGenerationDecouplingWithGraphics(render::device::GraphicsDevice& 
         pausedStatus.snapshot != nullptr && scene.prepared != nullptr && scene.prepared->surfaceMap != nullptr &&
         scene.prepared->surfaceMap->visualRevision == pausedStatus.snapshot->revision() &&
         scene.prepared->surfaceMap->allDiagnosticLayersBuilt && scene.prepared->surfaceMap->hasFullProcessRelief &&
-        scene.prepared->pointOfInterestCatalog != nullptr && fastButton->IsClassSet("chosen");
+        scene.prepared->pointOfInterestCatalog != nullptr && scene.prepared->archetypeCatalog != nullptr &&
+        fastButton->IsClassSet("chosen");
     if (!upgradedOnPause) {
         std::fprintf(stderr, "[fast-decouple-test] Pausing in Fast mode did not upgrade to exact full map + POIs.\n");
         return finish(false);

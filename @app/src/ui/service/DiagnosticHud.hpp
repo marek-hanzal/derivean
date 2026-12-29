@@ -92,6 +92,19 @@ class DiagnosticHud final : public Rml::EventListener {
         return panelVisibility_.mapLayersPanelVisible;
     }
 
+    [[nodiscard]] bool archetypesPanelVisible() const noexcept {
+        return panelVisibility_.archetypesPanelVisible;
+    }
+
+    [[nodiscard]] bool archetypePinsVisible() const noexcept {
+        return mapOverlay_.archetypePinsVisible ||
+               (panelVisibility_.archetypesPanelVisible && !mapOverlay_.archetypePinsMutedInPanel);
+    }
+
+    [[nodiscard]] bool archetypePopoverVisible() const noexcept {
+        return !mapOverlay_.openArchetypePopoverPinIdentifier.empty();
+    }
+
     [[nodiscard]] bool atlasLabelsVisible() const noexcept {
         return panelVisibility_.atlasLabelsVisible;
     }
@@ -118,6 +131,10 @@ class DiagnosticHud final : public Rml::EventListener {
 
     [[nodiscard]] std::size_t visibleAtlasLabelCount() const noexcept {
         return mapOverlay_.visibleAtlasLabels.size();
+    }
+
+    [[nodiscard]] std::size_t visibleArchetypePinCount() const noexcept {
+        return mapOverlay_.visibleArchetypePins.size();
     }
 
     [[nodiscard]] float displayDensityScale() const noexcept {
@@ -163,11 +180,15 @@ class DiagnosticHud final : public Rml::EventListener {
     void updateSurfaceStatus(const PlanetFrame& frame);
     void updateMapOverlays(const PlanetFrame& frame);
     void refreshMapOverlays(bool updateContext = true);
+    void refreshArchetypeMapOverlays(double stageWidthLogical, double stageHeightLogical, bool inMapOrOrbital);
     [[nodiscard]] bool handleMapOverlayAction(const std::string& action);
+    [[nodiscard]] bool handleArchetypeMapOverlayAction(const std::string& action);
     void toggleLegendPanel();
     void toggleMapLayersPanel();
+    void toggleArchetypesPanel();
     void toggleAtlasLabels();
     void closePointOfInterestPopover();
+    void closeArchetypePopover();
     void closeBolidePopover();
     void closeAllMapOverlays();
 

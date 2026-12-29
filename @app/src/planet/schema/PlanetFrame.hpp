@@ -8,6 +8,7 @@
 #include "space-sky/schema/SpaceSkyLayout.hpp"
 #include "surface-bolides/schema/ExactBolideTimestamp.hpp"
 #include "surface-bolides/schema/UpcomingBolideForecast.hpp"
+#include "terrain-archetypes/schema/PlanetArchetypeCatalog.hpp"
 #include "world/schema/PlanetAtmosphericRenderingState.hpp"
 
 #include <SDL3/SDL_rect.h>
@@ -28,6 +29,7 @@ struct PlanetFrame {
     bool fastGenerationMode = true;
     std::shared_ptr<const render::world::PlanetSurfaceMap> surfaceMap;
     std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> pointOfInterestCatalog;
+    std::shared_ptr<const engine::terrainArchetypes::PlanetArchetypeCatalog> archetypeCatalog;
     engine::surfaceBolides::ExactBolideTimestamp effectivePhysicalTimestamp{};
     std::optional<engine::surfaceBolides::UpcomingBolideForecast> upcomingBolide{};
     render::world::SpaceSkyLayout spaceSky{};
