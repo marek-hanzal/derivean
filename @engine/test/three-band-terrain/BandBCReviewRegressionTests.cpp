@@ -151,9 +151,11 @@ using namespace derivean::engine::horizonEnvelopePyramid;
     tileInput.shearDiscontinuityDisplacementMeters.resize(17U * 17U, 0.0);
     tileInput.drainageAccumulationSquareMeters.resize(17U * 17U, 0.0);
     for (std::uint32_t southIndex = 0U; southIndex < 17U; ++southIndex) {
-        const double southMeters = tileInput.originSouthMeters + static_cast<double>(southIndex) * bandBNodeSpacingMeters;
+        const double southMeters =
+            tileInput.originSouthMeters + static_cast<double>(southIndex) * bandBNodeSpacingMeters;
         for (std::uint32_t eastIndex = 0U; eastIndex < 17U; ++eastIndex) {
-            const double eastMeters = tileInput.originEastMeters + static_cast<double>(eastIndex) * bandBNodeSpacingMeters;
+            const double eastMeters =
+                tileInput.originEastMeters + static_cast<double>(eastIndex) * bandBNodeSpacingMeters;
             tileInput.surfaceElevationMeters[static_cast<std::size_t>(southIndex) * 17U + eastIndex] =
                 evaluateNonFlatMountainRidgeElevationMeters(eastMeters, southMeters);
         }
@@ -210,14 +212,13 @@ using namespace derivean::engine::horizonEnvelopePyramid;
         defaultShell.shellDepthAndTransitionMeters.z == defaultBandBNearTransitionEndMeters &&
         defaultShell.shellDepthAndTransitionMeters.w == defaultBandBFarTransitionStartMeters &&
         defaultShell.farTransitionAndElevationBoundsMeters.x == defaultBandBMaximumDistanceMeters;
-    const bool bandCMatches =
-        defaultHorizonInnerRadiusMeters == canonicalBandBMaximumDistanceMeters &&
-        defaultHorizonOuterRadiusMeters == canonicalBandCOuterHalfExtentMeters &&
-        defaultPyramid.maximumShadowConeRangeMeters == canonicalBandCOuterHalfExtentMeters &&
-        computeAdaptiveBandCOuterHalfExtentMeters(defaultPlanetaryReferenceRadiusMeters, 0.0) >=
-            canonicalBandCOuterHalfExtentMeters &&
-        computeAdaptiveBandCOuterHalfExtentMeters(defaultPlanetaryReferenceRadiusMeters, 25'000.0) >
-            canonicalBandCOuterHalfExtentMeters;
+    const bool bandCMatches = defaultHorizonInnerRadiusMeters == canonicalBandBMaximumDistanceMeters &&
+                              defaultHorizonOuterRadiusMeters == canonicalBandCOuterHalfExtentMeters &&
+                              defaultPyramid.maximumShadowConeRangeMeters == canonicalBandCOuterHalfExtentMeters &&
+                              computeAdaptiveBandCOuterHalfExtentMeters(defaultPlanetaryReferenceRadiusMeters, 0.0) >=
+                                  canonicalBandCOuterHalfExtentMeters &&
+                              computeAdaptiveBandCOuterHalfExtentMeters(defaultPlanetaryReferenceRadiusMeters,
+                                                                        25'000.0) > canonicalBandCOuterHalfExtentMeters;
     return bandAMatches && bandBMatches && bandCMatches;
 }
 

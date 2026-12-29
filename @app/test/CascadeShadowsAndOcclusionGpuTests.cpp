@@ -104,9 +104,10 @@ namespace {
     }
 
     const bool texelLocked = maximumTexelFractionalError < 0.005;
-    std::printf("[cascade-shadows-and-occlusion] plan-invariance texelError=%.6f unitsPerTexel=(%.4f,%.4f,%.4f) m\n",
+    std::printf("[cascade-shadows-and-occlusion] plan-invariance texelError=%.6f "
+                "unitsPerTexel=(%.4f,%.4f,%.4f,%.4f) m\n",
                 maximumTexelFractionalError, referencePlan.worldUnitsPerTexel[0], referencePlan.worldUnitsPerTexel[1],
-                referencePlan.worldUnitsPerTexel[2]);
+                referencePlan.worldUnitsPerTexel[2], referencePlan.worldUnitsPerTexel[3]);
     return texelLocked;
 }
 

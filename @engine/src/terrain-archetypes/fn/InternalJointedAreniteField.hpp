@@ -88,15 +88,14 @@ struct JointedAreniteMacroSample {
     double bastionMask = macroTablelandMask;
     double bastionVariation = 0.0;
     if (nyquistBastion > 1.0e-4 && macroTablelandMask > 1.0e-4) {
-        const double bastionWavePrimary =
-            std::abs(std::sin(std::numbers::pi * (coordinateOne / 260.0) +
-                              0.48 * evaluateSmoothLatticeNoiseSigned(rotatedMesoPosition, 360.0,
-                                                                      seed ^ 0x4241535431ULL)));
-        const double bastionWaveSecondary =
-            std::abs(std::sin(std::numbers::pi * (coordinateTwo / 230.0) +
-                              0.48 * evaluateSmoothLatticeNoiseSigned(rotatedMacroPosition, 360.0,
-                                                                      seed ^ 0x4241535432ULL)));
-        const double avenueCut = evaluateHermiteSmoothStep(0.13, 0.27, std::min(bastionWavePrimary, bastionWaveSecondary));
+        const double bastionWavePrimary = std::abs(
+            std::sin(std::numbers::pi * (coordinateOne / 260.0) +
+                     0.48 * evaluateSmoothLatticeNoiseSigned(rotatedMesoPosition, 360.0, seed ^ 0x4241535431ULL)));
+        const double bastionWaveSecondary = std::abs(
+            std::sin(std::numbers::pi * (coordinateTwo / 230.0) +
+                     0.48 * evaluateSmoothLatticeNoiseSigned(rotatedMacroPosition, 360.0, seed ^ 0x4241535432ULL)));
+        const double avenueCut =
+            evaluateHermiteSmoothStep(0.13, 0.27, std::min(bastionWavePrimary, bastionWaveSecondary));
         bastionVariation = evaluateSmoothLatticeNoiseSigned(rotatedMesoPosition, 220.0, seed ^ 0x42415354494F31ULL);
         bastionMask = macroTablelandMask * std::lerp(1.0, avenueCut, nyquistBastion);
     }
@@ -112,14 +111,15 @@ struct JointedAreniteMacroSample {
         68.0 * vigor * bastionMask * std::clamp(0.88 + 0.18 * nyquistBastion * bastionVariation, 0.65, 1.14);
 
     // 3. Individual 56 x 50 m cathedral monoliths & chasms: constant 1.0 across ALL Band A LODs (0.25..16 m) AND Band B
-    //    inner edge (16 m) -> ZERO floating LOD roofs & ZERO Band A/B seam! Smoothly fades across 17..44 m inside Band B.
+    //    inner edge (16 m) -> ZERO floating LOD roofs & ZERO Band A/B seam! Smoothly fades across 17..44 m inside Band
+    //    B.
     const double nyquistSubPillars = evaluateWavelengthNyquistWeight(96.0, safeFilterWidthMeters);
     double detailedHeightMeters = tablelandBastionHeightMeters;
-    double detailedWallMask = evaluateHermiteSmoothStep(0.10, 0.78, bastionMask) *
-                              (1.0 - evaluateHermiteSmoothStep(0.84, 0.98, bastionMask));
+    double detailedWallMask =
+        evaluateHermiteSmoothStep(0.10, 0.78, bastionMask) * (1.0 - evaluateHermiteSmoothStep(0.84, 0.98, bastionMask));
     double detailedSummitMask = evaluateHermiteSmoothStep(0.82, 0.97, bastionMask);
-    double detailedTalusMask = evaluateHermiteSmoothStep(0.03, 0.16, bastionMask) *
-                               (1.0 - evaluateHermiteSmoothStep(0.18, 0.42, bastionMask));
+    double detailedTalusMask =
+        evaluateHermiteSmoothStep(0.03, 0.16, bastionMask) * (1.0 - evaluateHermiteSmoothStep(0.18, 0.42, bastionMask));
     double detailedFlutePhase = 0.5;
     double detailedToneSeed = 0.5 + 0.35 * bastionVariation;
 
@@ -134,10 +134,10 @@ struct JointedAreniteMacroSample {
             if (!(gate > 1.0e-4)) {
                 continue;
             }
-            const JointedAreniteFaceSample faceSample = evaluateJointedAreniteFace(
-                faceCoordinates[faceIndex][0U], faceCoordinates[faceIndex][1U], sphereSurfaceMeters,
-                effectiveMassifMask, safeFilterWidthMeters,
-                seed ^ (static_cast<std::uint64_t>(faceIndex + 1U) * 0x517CC1B727220A95ULL));
+            const JointedAreniteFaceSample faceSample =
+                evaluateJointedAreniteFace(faceCoordinates[faceIndex][0U], faceCoordinates[faceIndex][1U],
+                                           sphereSurfaceMeters, effectiveMassifMask, safeFilterWidthMeters,
+                                           seed ^ (static_cast<std::uint64_t>(faceIndex + 1U) * 0x517CC1B727220A95ULL));
             gateSum += gate;
             blendedPillarHeight += gate * faceSample.pillarHeightMeters;
             blendedWallMask += gate * faceSample.pillarWallMask;
@@ -166,19 +166,17 @@ struct JointedAreniteMacroSample {
         .chasmFloorElevationOffsetMeters = chasmFloorOffsetMeters,
         .heightAboveChasmFloorMeters = heightAboveChasmFloorMeters,
         .massifClusterMask = bastionMask,
-        .pillarWallMask = std::clamp(
-            std::lerp(evaluateHermiteSmoothStep(0.10, 0.78, bastionMask) *
-                          (1.0 - evaluateHermiteSmoothStep(0.84, 0.98, bastionMask)),
-                      detailedWallMask, nyquistSubPillars),
-            0.0, 1.0),
+        .pillarWallMask = std::clamp(std::lerp(evaluateHermiteSmoothStep(0.10, 0.78, bastionMask) *
+                                                   (1.0 - evaluateHermiteSmoothStep(0.84, 0.98, bastionMask)),
+                                               detailedWallMask, nyquistSubPillars),
+                                     0.0, 1.0),
         .pillarSummitMask = std::clamp(
             std::lerp(evaluateHermiteSmoothStep(0.82, 0.97, bastionMask), detailedSummitMask, nyquistSubPillars), 0.0,
             1.0),
-        .talusApronMask = std::clamp(
-            std::lerp(evaluateHermiteSmoothStep(0.03, 0.16, bastionMask) *
-                          (1.0 - evaluateHermiteSmoothStep(0.18, 0.42, bastionMask)),
-                      detailedTalusMask, nyquistSubPillars),
-            0.0, 1.0),
+        .talusApronMask = std::clamp(std::lerp(evaluateHermiteSmoothStep(0.03, 0.16, bastionMask) *
+                                                   (1.0 - evaluateHermiteSmoothStep(0.18, 0.42, bastionMask)),
+                                               detailedTalusMask, nyquistSubPillars),
+                                     0.0, 1.0),
         .fluteStreakPhase = std::clamp(detailedFlutePhase, 0.0, 1.0),
         .towerToneSeed = std::clamp(detailedToneSeed, 0.0, 1.0),
     };

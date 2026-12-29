@@ -17,8 +17,8 @@ class GraphicsDevice;
 
 namespace world {
 
-// RAII owner for the 2048x2048x3 D32_FLOAT directional cascade shadow map array, nearest depth sampler,
-// and depth-only surface pipelines used by both 3-cascade shadows and the reversed-Z camera depth prepass.
+// RAII owner for the 2048x2048x4 D32_FLOAT directional cascade shadow map array, nearest depth sampler,
+// and depth-only surface pipelines used by both 4-cascade shadows and the reversed-Z camera depth prepass.
 class CascadeShadowRenderer {
   public:
     CascadeShadowRenderer() = default;
@@ -30,7 +30,7 @@ class CascadeShadowRenderer {
     void release() noexcept;
     void finishSubmission(bool wasSubmitted) noexcept;
 
-    // Records all 3 directional shadow cascades into the 2D array texture (or cleanly skips on dark nights).
+    // Records all 4 directional shadow cascades into the 2D array texture (or cleanly skips on dark nights).
     template <typename RecordGeometryCallback>
     [[nodiscard]] bool renderShadowCascades(SDL_GPUCommandBuffer* commandBuffer, const CascadeShadowFramePlan& plan,
                                             const PlanetSurfaceUniforms& baseSurfaceUniforms,

@@ -132,8 +132,8 @@ struct StratifiedMutationFootprintHistory {
         } else if (entryCount == stratifiedMutationFootprintHistoryCapacity) {
             const std::uint64_t evictedRevision = footprints[writeIndex].mutationRevision;
             const std::size_t nextOldestIndex = (writeIndex + 1U) % stratifiedMutationFootprintHistoryCapacity;
-            earliestTrackedRevision = std::max(earliestTrackedRevision,
-                                               std::max(evictedRevision + 1U, footprints[nextOldestIndex].mutationRevision));
+            earliestTrackedRevision = std::max(
+                earliestTrackedRevision, std::max(evictedRevision + 1U, footprints[nextOldestIndex].mutationRevision));
         }
         footprints[writeIndex] = footprint;
         writeIndex = (writeIndex + 1U) % stratifiedMutationFootprintHistoryCapacity;

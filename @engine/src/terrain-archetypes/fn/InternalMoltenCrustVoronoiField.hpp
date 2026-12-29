@@ -86,8 +86,9 @@ struct MoltenCrustVoronoiCellHit {
     return blendVectors(blendVectors(blend00, blend10, smoothY), blendVectors(blend01, blend11, smoothY), smoothZ);
 }
 
-[[nodiscard]] inline MoltenCrustVoronoiCellHit evaluateMoltenCrustVoronoiCell(
-    const core::Vector3Double& positionMeters, double cellScaleMeters, std::uint64_t seed) noexcept {
+[[nodiscard]] inline MoltenCrustVoronoiCellHit evaluateMoltenCrustVoronoiCell(const core::Vector3Double& positionMeters,
+                                                                              double cellScaleMeters,
+                                                                              std::uint64_t seed) noexcept {
     if (!(cellScaleMeters > 0.0) || !core::finitePosition(positionMeters)) {
         return MoltenCrustVoronoiCellHit{.edgeDistanceMeters = 0.5 * cellScaleMeters, .cellHash = seed};
     }
@@ -146,9 +147,10 @@ struct MoltenCrustVoronoiCellHit {
         const double midpointX = 0.5 * (bestOffset.coordinateX + secondOffset.coordinateX);
         const double midpointY = 0.5 * (bestOffset.coordinateY + secondOffset.coordinateY);
         const double midpointZ = 0.5 * (bestOffset.coordinateZ + secondOffset.coordinateZ);
-        normalizedEdgeDistance = std::max(0.0, (midpointX * separation.coordinateX + midpointY * separation.coordinateY +
-                                                midpointZ * separation.coordinateZ) *
-                                                   inverseSeparation);
+        normalizedEdgeDistance =
+            std::max(0.0, (midpointX * separation.coordinateX + midpointY * separation.coordinateY +
+                           midpointZ * separation.coordinateZ) *
+                              inverseSeparation);
     }
     return MoltenCrustVoronoiCellHit{
         .edgeDistanceMeters = normalizedEdgeDistance * cellScaleMeters,

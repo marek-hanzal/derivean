@@ -38,9 +38,8 @@ namespace derivean::engine::terrainArchetypes::detail {
             sanitizeNonNegativeDouble(worldContext.fineSiliciclasticThicknessMeters) +
             sanitizeNonNegativeDouble(worldContext.carbonateThicknessMeters);
         const double elevationMeters = sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
-        const double elevationScore =
-            evaluateHermiteSmoothStep(150.0, 1'100.0, elevationMeters) *
-            (1.0 - 0.35 * evaluateHermiteSmoothStep(1'400.0, 2'000.0, elevationMeters));
+        const double elevationScore = evaluateHermiteSmoothStep(150.0, 1'100.0, elevationMeters) *
+                                      (1.0 - 0.35 * evaluateHermiteSmoothStep(1'400.0, 2'000.0, elevationMeters));
         const double aridityRunoffScore =
             0.55 * std::clamp(sanitizeNonNegativeDouble(worldContext.budykoAridityIndex) / 2.5, 0.0, 1.2) +
             0.45 * std::clamp(std::log1p(sanitizeNonNegativeDouble(worldContext.runoffDischargeCubicMetersPerSecond)) /
@@ -87,8 +86,8 @@ namespace derivean::engine::terrainArchetypes::detail {
         const double runoffScore = std::clamp(
             std::log1p(sanitizeNonNegativeDouble(worldContext.runoffDischargeCubicMetersPerSecond)) / 4.8, 0.0, 1.4);
         const double localSlope = sanitizeNonNegativeDouble(worldContext.localSlopeGradient);
-        const double moderateSlopeScore =
-            evaluateHermiteSmoothStep(0.005, 0.04, localSlope) * (1.0 - 0.45 * evaluateHermiteSmoothStep(0.14, 0.30, localSlope));
+        const double moderateSlopeScore = evaluateHermiteSmoothStep(0.005, 0.04, localSlope) *
+                                          (1.0 - 0.45 * evaluateHermiteSmoothStep(0.14, 0.30, localSlope));
         return 2.0 * primaryWeight + 1.40 * std::clamp(carbonateThicknessMeters / 120.0, 0.0, 1.8) +
                0.95 * carbonateFraction + 1.05 * poreMoistureFraction + 0.85 * runoffScore + 0.55 * moderateSlopeScore;
     }
@@ -101,9 +100,8 @@ namespace derivean::engine::terrainArchetypes::detail {
         const double localSlope = sanitizeNonNegativeDouble(worldContext.localSlopeGradient);
         const double rollingSlopeScore = 1.0 - evaluateHermiteSmoothStep(0.10, 0.28, localSlope);
         const double elevationMeters = sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
-        const double lowlandFoothillScore =
-            evaluateHermiteSmoothStep(40.0, 260.0, elevationMeters) *
-            (1.0 - 0.45 * evaluateHermiteSmoothStep(900.0, 1'450.0, elevationMeters));
+        const double lowlandFoothillScore = evaluateHermiteSmoothStep(40.0, 260.0, elevationMeters) *
+                                            (1.0 - 0.45 * evaluateHermiteSmoothStep(900.0, 1'450.0, elevationMeters));
         return 2.0 * primaryWeight + 1.45 * std::clamp(vegetationCarbon / 3.5, 0.0, 1.8) +
                1.05 * std::clamp(soilThicknessMeters / 1.2, 0.0, 1.5) +
                0.85 * (1.0 - evaluateHermiteSmoothStep(0.55, 1.75, budykoAridityIndex)) + 0.65 * runoffScore +

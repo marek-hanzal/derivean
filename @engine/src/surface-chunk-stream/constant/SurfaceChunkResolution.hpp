@@ -52,9 +52,8 @@ inline constexpr int maximumSurfaceChunkEdgeMeters = outerSurfaceChartExtentMete
 [[nodiscard]] constexpr double computeSurfaceChunkSplitRadiusMeters(int edgeMeters) noexcept {
     const int rangeInChunks = edgeMeters <= 2 * smallestSurfaceChunkMeters
                                   ? surfaceRefinementRangeInChunks
-                                  : (edgeMeters <= 4 * smallestSurfaceChunkMeters
-                                         ? (surfaceRefinementRangeInChunks - 1)
-                                         : surfaceFarRefinementRangeInChunks);
+                                  : (edgeMeters <= 4 * smallestSurfaceChunkMeters ? (surfaceRefinementRangeInChunks - 1)
+                                                                                  : surfaceFarRefinementRangeInChunks);
     const double rawRadiusMeters = static_cast<double>(surfaceDetailClearanceMeters) +
                                    static_cast<double>(rangeInChunks) * static_cast<double>(edgeMeters);
     return rawRadiusMeters < surfaceQuadtreeMaximumRefinementDistanceMeters

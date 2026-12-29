@@ -60,8 +60,10 @@ inline void populateCarbonateCascadeShowcasePreset(simulation::planetColumns::Pl
         columns.crustalTotalThicknessMeters[cellIndex] = 34'000.0;
         columns.surfaceTemperatureKelvin[cellIndex] = 291.0;
         columns.brittleDamage[cellIndex] = 0.08;
-        columns.felsicMassKilograms[cellIndex] = areaSquareMeters * referenceFelsicDensityKilogramsPerCubicMeter * 22'000.0;
-        columns.basaltMassKilograms[cellIndex] = areaSquareMeters * referenceBasaltDensityKilogramsPerCubicMeter * 12'000.0;
+        columns.felsicMassKilograms[cellIndex] =
+            areaSquareMeters * referenceFelsicDensityKilogramsPerCubicMeter * 22'000.0;
+        columns.basaltMassKilograms[cellIndex] =
+            areaSquareMeters * referenceBasaltDensityKilogramsPerCubicMeter * 12'000.0;
         columns.coarseSiliciclasticMassKilograms[cellIndex] =
             areaSquareMeters * coarseSiliciclasticDensityKilogramsPerCubicMeter * 18.0;
         columns.fineSiliciclasticMassKilograms[cellIndex] =
@@ -70,7 +72,8 @@ inline void populateCarbonateCascadeShowcasePreset(simulation::planetColumns::Pl
             (areaSquareMeters * carbonateRockDensityKilogramsPerCubicMeter * 145.0) /
             stoichiometricCarbonateMassPerCarbonDioxideMass;
         columns.sedimentLithificationFraction[cellIndex] = 0.86;
-        columns.soilRegolithMassKilograms[cellIndex] = areaSquareMeters * soilRegolithDensityKilogramsPerCubicMeter * 0.65;
+        columns.soilRegolithMassKilograms[cellIndex] =
+            areaSquareMeters * soilRegolithDensityKilogramsPerCubicMeter * 0.65;
         columns.crustalPoreFluidMassKilograms[cellIndex] = areaSquareMeters * 450.0;
         columns.vegetationCarbonMassKilograms[cellIndex] = areaSquareMeters * 0.72;
         columns.waterMassKilograms[cellIndex] = 0.0;
@@ -101,10 +104,10 @@ inline void populateCarbonateCascadeShowcasePreset(simulation::planetColumns::Pl
         std::uint32_t triangleHint = invalidDelaunayTriangleHint;
         const WorldArchetypeContext context = sampleWorldArchetypeContextDirect(
             relief, core::Vector3Double{direction.x, direction.y, direction.z}, planetRadiusMeters, triangleHint);
-        const auto basis = engine::terrainArchetypes::detail::buildGlobalSeededRotationBasis(
-            context.planetSeed ^ 0x4341534341444531ULL);
-        const auto frames = engine::terrainArchetypes::detail::buildGlobalIcosahedralAxisFrames(
-            context.planetSeed ^ 0x4341534341444532ULL);
+        const auto basis = engine::terrainArchetypes::detail::buildGlobalSeededRotationBasis(context.planetSeed ^
+                                                                                             0x4341534341444531ULL);
+        const auto frames = engine::terrainArchetypes::detail::buildGlobalIcosahedralAxisFrames(context.planetSeed ^
+                                                                                                0x4341534341444532ULL);
         return engine::terrainArchetypes::detail::evaluateCarbonateCascadePoint(
             core::Vector3Double{direction.x, direction.y, direction.z}, context, 1.0, basis, frames);
     };
@@ -149,9 +152,8 @@ inline void populateCarbonateCascadeShowcasePreset(simulation::planetColumns::Pl
     double bestPoolVantageScore = -std::numeric_limits<double>::infinity();
     for (int alongOffset = -230; alongOffset <= -50; alongOffset += 15) {
         for (int acrossOffset = -90; acrossOffset <= 90; acrossOffset += 15) {
-            const glm::dvec2 candidateChart =
-                cascadeMidChart + upslopeUnit * static_cast<double>(alongOffset) +
-                acrossUnit * static_cast<double>(acrossOffset);
+            const glm::dvec2 candidateChart = cascadeMidChart + upslopeUnit * static_cast<double>(alongOffset) +
+                                              acrossUnit * static_cast<double>(acrossOffset);
             const auto sample = sampleCascadePoint(candidateChart);
             if (sample.poolWaterMask < 0.88 || sample.lateralNormalizedDistance > 0.35) {
                 continue;
@@ -202,10 +204,9 @@ inline void populateCarbonateCascadeShowcasePreset(simulation::planetColumns::Pl
                                                      sampleElevation(targetChart) + 6.0)) {
                     continue;
                 }
-                const double poolCountProxy =
-                    sampleCascadePoint(cascadeMidChart).poolWaterMask +
-                    sampleCascadePoint(cascadeMidChart - upslopeUnit * 80.0).poolWaterMask +
-                    sampleCascadePoint(cascadeMidChart + upslopeUnit * 70.0).poolWaterMask;
+                const double poolCountProxy = sampleCascadePoint(cascadeMidChart).poolWaterMask +
+                                              sampleCascadePoint(cascadeMidChart - upslopeUnit * 80.0).poolWaterMask +
+                                              sampleCascadePoint(cascadeMidChart + upslopeUnit * 70.0).poolWaterMask;
                 const double score = 2.0 * poolCountProxy - 0.025 * std::abs(altitudeAboveGround - 55.0);
                 if (score > bestOverlookScore) {
                     bestOverlookScore = score;
@@ -215,31 +216,39 @@ inline void populateCarbonateCascadeShowcasePreset(simulation::planetColumns::Pl
             }
         }
     }
-    const glm::dvec2 overlookLookDirection =
-        glm::normalize((cascadeMidChart - upslopeUnit * 150.0) - overlookChart);
+    const glm::dvec2 overlookLookDirection = glm::normalize((cascadeMidChart - upslopeUnit * 150.0) - overlookChart);
     const double overlookYawRadians = std::atan2(overlookLookDirection.x, -overlookLookDirection.y);
 
     // 5. Pose 3 (aerial_cascades): Sweeping aerial vista (+420 m above base, pitch = -0.26 rad) showcasing the entire
     //    winding turquoise travertine cascade chain nestled between lush karst hills across Band A -> B -> C.
     const glm::dvec2 aerialCameraChart = cascadeMidChart - upslopeUnit * 640.0 + acrossUnit * 280.0;
-    const glm::dvec2 aerialLookDirection =
-        glm::normalize((cascadeMidChart + upslopeUnit * 160.0) - aerialCameraChart);
+    const glm::dvec2 aerialLookDirection = glm::normalize((cascadeMidChart + upslopeUnit * 160.0) - aerialCameraChart);
     const double aerialYawRadians = std::atan2(aerialLookDirection.x, -aerialLookDirection.y);
 
     // Raking golden-hour sunlight shining across and onto the downhill-facing curved ivory travertine waterfall dams!
-    const glm::dvec3 cascadeFrontSideSunLocal = glm::normalize(glm::dvec3{
-        acrossUnit.x * 0.72 - upslopeUnit.x * 0.48, 0.50, acrossUnit.y * 0.72 - upslopeUnit.y * 0.48});
-    const glm::dvec3 overlookGoldenSunLocal = glm::normalize(glm::dvec3{
-        acrossUnit.x * 0.78 + upslopeUnit.x * 0.34, 0.52, acrossUnit.y * 0.78 + upslopeUnit.y * 0.34});
+    const glm::dvec3 cascadeFrontSideSunLocal = glm::normalize(
+        glm::dvec3{acrossUnit.x * 0.72 - upslopeUnit.x * 0.48, 0.50, acrossUnit.y * 0.72 - upslopeUnit.y * 0.48});
+    const glm::dvec3 overlookGoldenSunLocal = glm::normalize(
+        glm::dvec3{acrossUnit.x * 0.78 + upslopeUnit.x * 0.34, 0.52, acrossUnit.y * 0.78 + upslopeUnit.y * 0.34});
 
     posesOut = {
-        PoseType{.suffix = "rimstone_pools", .altitudeMeters = 16.0, .yawRadians = poolYawRadians,
-                 .pitchRadians = -0.02, .chartMeters = poolCameraChart, .sunDirectionLocal = cascadeFrontSideSunLocal},
-        PoseType{.suffix = "terrace_overlook", .altitudeMeters = overlookAltitudeMeters,
-                 .yawRadians = overlookYawRadians, .pitchRadians = -0.22, .chartMeters = overlookChart,
+        PoseType{.suffix = "rimstone_pools",
+                 .altitudeMeters = 16.0,
+                 .yawRadians = poolYawRadians,
+                 .pitchRadians = -0.02,
+                 .chartMeters = poolCameraChart,
+                 .sunDirectionLocal = cascadeFrontSideSunLocal},
+        PoseType{.suffix = "terrace_overlook",
+                 .altitudeMeters = overlookAltitudeMeters,
+                 .yawRadians = overlookYawRadians,
+                 .pitchRadians = -0.22,
+                 .chartMeters = overlookChart,
                  .sunDirectionLocal = overlookGoldenSunLocal},
-        PoseType{.suffix = "aerial_cascades", .altitudeMeters = 420.0, .yawRadians = aerialYawRadians,
-                 .pitchRadians = -0.26, .chartMeters = aerialCameraChart,
+        PoseType{.suffix = "aerial_cascades",
+                 .altitudeMeters = 420.0,
+                 .yawRadians = aerialYawRadians,
+                 .pitchRadians = -0.26,
+                 .chartMeters = aerialCameraChart,
                  .sunDirectionLocal = cascadeFrontSideSunLocal},
     };
 }

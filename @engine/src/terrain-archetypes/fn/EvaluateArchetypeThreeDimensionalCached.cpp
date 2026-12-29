@@ -28,8 +28,8 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDeltaCached(
         return detail::evaluateOrogenicThreeDimensionalDeltaCached(queryWorldPositionMeters, queryElevationMeters,
                                                                    macroSurfaceElevationMeters, columnCache);
     case ArchetypeIdentifier::StratifiedFluvialIncision: {
-        const double surfaceWindow =
-            1.0 - detail::evaluateHermiteSmoothStep(3.5, 11.5, std::abs(queryElevationMeters - macroSurfaceElevationMeters));
+        const double surfaceWindow = 1.0 - detail::evaluateHermiteSmoothStep(
+                                               3.5, 11.5, std::abs(queryElevationMeters - macroSurfaceElevationMeters));
         if (!(surfaceWindow > 1.0e-4)) {
             return 0.0;
         }
@@ -44,19 +44,17 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDeltaCached(
             core::Vector3Double{queryWorldPositionMeters.coordinateX, queryWorldPositionMeters.coordinateY * 0.25,
                                 queryWorldPositionMeters.coordinateZ},
             24.0, columnCache.planetSeed ^ 0x4A4F494E5431ULL);
-        const double fineBlockFracture =
-            columnCache.secondaryNyquistWeight *
-            detail::evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 9.0,
-                                                     columnCache.planetSeed ^ 0x4A4F494E5432ULL);
-        const double rawDelta =
-            (-1.15 * primaryCorniceWave - 0.32 * secondaryLaminaWave + 0.25 * fineBlockFracture) *
-            (0.74 + 0.26 * verticalJointBreak);
+        const double fineBlockFracture = columnCache.secondaryNyquistWeight *
+                                         detail::evaluateSmoothLatticeNoiseSigned(
+                                             queryWorldPositionMeters, 9.0, columnCache.planetSeed ^ 0x4A4F494E5432ULL);
+        const double rawDelta = (-1.15 * primaryCorniceWave - 0.32 * secondaryLaminaWave + 0.25 * fineBlockFracture) *
+                                (0.74 + 0.26 * verticalJointBreak);
         return columnCache.primaryWeight * std::clamp(rawDelta, -2.0, 2.0) * columnCache.primaryNyquistWeight *
                surfaceWindow * columnCache.gateOne;
     }
     case ArchetypeIdentifier::GlacialCryosphereTrough: {
-        const double surfaceWindow =
-            1.0 - detail::evaluateHermiteSmoothStep(2.5, 9.5, std::abs(queryElevationMeters - macroSurfaceElevationMeters));
+        const double surfaceWindow = 1.0 - detail::evaluateHermiteSmoothStep(
+                                               2.5, 9.5, std::abs(queryElevationMeters - macroSurfaceElevationMeters));
         if (!(surfaceWindow > 1.0e-4)) {
             return 0.0;
         }
@@ -65,24 +63,26 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDeltaCached(
         const double iceFractureWave =
             columnCache.gateOne > 1.0e-4
                 ? std::sin(twoPi * (localHeightMeters / 14.0)) *
-                      (0.65 + 0.35 * detail::evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 18.0,
-                                                                              columnCache.planetSeed ^ 0x494345465231ULL))
+                      (0.65 + 0.35 * detail::evaluateSmoothLatticeNoiseSigned(
+                                         queryWorldPositionMeters, 18.0, columnCache.planetSeed ^ 0x494345465231ULL))
                 : 0.0;
-        const double nunatakLedgeCoordinate =
-            localHeightMeters + 0.28 * core::computeDotProduct(queryWorldPositionMeters, basis[0U]) -
-            0.16 * core::computeDotProduct(queryWorldPositionMeters, basis[2U]);
+        const double nunatakLedgeCoordinate = localHeightMeters +
+                                              0.28 * core::computeDotProduct(queryWorldPositionMeters, basis[0U]) -
+                                              0.16 * core::computeDotProduct(queryWorldPositionMeters, basis[2U]);
         const double nunatakCragWave =
             columnCache.gateTwo > 1.0e-4
                 ? std::sin(twoPi * (nunatakLedgeCoordinate / 14.0)) *
-                      (0.60 + 0.40 * detail::evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 18.0,
-                                                                              columnCache.planetSeed ^ 0x4E554E435231ULL))
+                      (0.60 + 0.40 * detail::evaluateSmoothLatticeNoiseSigned(
+                                         queryWorldPositionMeters, 18.0, columnCache.planetSeed ^ 0x4E554E435231ULL))
                 : 0.0;
-        const double signedDelta = -0.38 * columnCache.gateOne * iceFractureWave - 1.15 * columnCache.gateTwo * nunatakCragWave;
-        return columnCache.primaryWeight * std::clamp(signedDelta, -1.7, 1.7) * columnCache.primaryNyquistWeight * surfaceWindow;
+        const double signedDelta =
+            -0.38 * columnCache.gateOne * iceFractureWave - 1.15 * columnCache.gateTwo * nunatakCragWave;
+        return columnCache.primaryWeight * std::clamp(signedDelta, -1.7, 1.7) * columnCache.primaryNyquistWeight *
+               surfaceWindow;
     }
     case ArchetypeIdentifier::JointedArenitePillarField: {
-        const double surfaceWindow =
-            1.0 - detail::evaluateHermiteSmoothStep(5.5, 15.0, std::abs(queryElevationMeters - macroSurfaceElevationMeters));
+        const double surfaceWindow = 1.0 - detail::evaluateHermiteSmoothStep(
+                                               5.5, 15.0, std::abs(queryElevationMeters - macroSurfaceElevationMeters));
         if (!(surfaceWindow > 1.0e-4)) {
             return 0.0;
         }
@@ -99,12 +99,13 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDeltaCached(
                columnCache.primaryNyquistWeight * surfaceWindow * columnCache.gateOne;
     }
     case ArchetypeIdentifier::CarbonateCascadeTerrace: {
-        const double surfaceWindow =
-            1.0 - detail::evaluateHermiteSmoothStep(3.0, 9.5, std::abs(queryElevationMeters - macroSurfaceElevationMeters));
+        const double surfaceWindow = 1.0 - detail::evaluateHermiteSmoothStep(
+                                               3.0, 9.5, std::abs(queryElevationMeters - macroSurfaceElevationMeters));
         if (!(surfaceWindow > 1.0e-4)) {
             return 0.0;
         }
-        const double depthBelowRim = std::clamp(columnCache.referenceElevationOneMeters - queryElevationMeters, 0.0, 10.0);
+        const double depthBelowRim =
+            std::clamp(columnCache.referenceElevationOneMeters - queryElevationMeters, 0.0, 10.0);
         const double overhangLip = -0.32 * std::cos(twoPi * (depthBelowRim / 11.5));
         const double fluteWave = detail::evaluateCarbonateCascadeCurtainFluteWave(
             queryWorldPositionMeters, columnCache.unitDirection, columnCache.planetSeed);
@@ -112,8 +113,8 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDeltaCached(
                columnCache.primaryNyquistWeight * surfaceWindow * columnCache.gateOne;
     }
     case ArchetypeIdentifier::HumusCanopyFloor: {
-        const double surfaceWindow =
-            1.0 - detail::evaluateHermiteSmoothStep(2.5, 8.5, std::abs(queryElevationMeters - macroSurfaceElevationMeters));
+        const double surfaceWindow = 1.0 - detail::evaluateHermiteSmoothStep(
+                                               2.5, 8.5, std::abs(queryElevationMeters - macroSurfaceElevationMeters));
         if (!(surfaceWindow > 1.0e-4)) {
             return 0.0;
         }
@@ -121,8 +122,8 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDeltaCached(
             detail::evaluateHumusCanopyFloorHorizonUndulationMeters(queryWorldPositionMeters, columnCache.planetSeed);
         double cutBankDelta = 0.0;
         if (columnCache.gateOne > 1.0e-4) {
-            const double depthBelowRim =
-                std::clamp(columnCache.referenceElevationOneMeters - queryElevationMeters + horizonUndulation, 0.0, 12.0);
+            const double depthBelowRim = std::clamp(
+                columnCache.referenceElevationOneMeters - queryElevationMeters + horizonUndulation, 0.0, 12.0);
             const double rimSoftener = detail::evaluateHermiteSmoothStep(0.95, 2.45, depthBelowRim);
             const double turfOverhang = -0.34 * std::sin(twoPi * (depthBelowRim / 11.5));
             const double subsoilLedge = 0.12 * std::sin(twoPi * (depthBelowRim / 9.5) + 0.55);
@@ -165,15 +166,15 @@ core::Vector3Double evaluateArchetypeThreeDimensionalChartGradientCached(
             cosineSlope, chartEastUnit, surfaceDirectionUnit, chartSouthUnit, columnCache);
     }
     const auto sampleTotalDistance = [&](double offsetEast, double offsetSouth, double elevationY) noexcept {
-        const core::Vector3Double shiftedWorld = core::addVectors(
-            core::addVectors(planetFixedSurfaceMeters,
-                             core::addVectors(core::scaleVector(chartEastUnit, offsetEast),
-                                              core::scaleVector(chartSouthUnit, offsetSouth))),
-            core::scaleVector(surfaceDirectionUnit, elevationY));
+        const core::Vector3Double shiftedWorld =
+            core::addVectors(core::addVectors(planetFixedSurfaceMeters,
+                                              core::addVectors(core::scaleVector(chartEastUnit, offsetEast),
+                                                               core::scaleVector(chartSouthUnit, offsetSouth))),
+                             core::scaleVector(surfaceDirectionUnit, elevationY));
         const double shiftedBed =
             macroSurfaceElevationMeters + offsetEast * macroGradientEast + offsetSouth * macroGradientSouth;
-        return (elevationY - shiftedBed) * cosineSlope +
-               evaluateArchetypeThreeDimensionalSignedDistanceDeltaCached(shiftedWorld, elevationY, shiftedBed, columnCache);
+        return (elevationY - shiftedBed) * cosineSlope + evaluateArchetypeThreeDimensionalSignedDistanceDeltaCached(
+                                                             shiftedWorld, elevationY, shiftedBed, columnCache);
     };
     return {
         sampleTotalDistance(normalStepMeters, 0.0, queryElevationMeters) -
@@ -194,9 +195,9 @@ ArchetypeThreeDimensionalDetailSample evaluateArchetypeThreeDimensionalSurfaceMa
         regionalWeights.primaryIdentifier == ArchetypeIdentifier::OrogenicFoldBelt &&
         columnCache->primaryIdentifier == ArchetypeIdentifier::OrogenicFoldBelt) {
         const auto& rotationBasis = detail::buildGlobalSeededRotationBasis(worldContext.planetSeed);
-        const double dippingCoordinate =
-            queryElevationMeters + 0.36 * core::computeDotProduct(queryWorldPositionMeters, rotationBasis[0U]) -
-            0.18 * core::computeDotProduct(queryWorldPositionMeters, rotationBasis[2U]);
+        const double dippingCoordinate = queryElevationMeters +
+                                         0.36 * core::computeDotProduct(queryWorldPositionMeters, rotationBasis[0U]) -
+                                         0.18 * core::computeDotProduct(queryWorldPositionMeters, rotationBasis[2U]);
         const double localFoliation =
             std::clamp(0.65 * columnCache->matterFieldThree +
                            0.35 * (0.5 + 0.5 * std::sin(2.0 * std::numbers::pi * (dippingCoordinate / 15.0))),

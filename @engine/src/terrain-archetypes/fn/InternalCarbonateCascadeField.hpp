@@ -110,8 +110,7 @@ struct CarbonateCascadeMacroSample {
         }
         const CarbonateCascadeFaceSample faceSample = evaluateCarbonateCascadeFace(
             faceCoordinates[faceIndex][0U], faceCoordinates[faceIndex][1U], rotatedMacroPosition, rotatedMesoPosition,
-            vigor, safeFilterWidthMeters,
-            seed ^ (static_cast<std::uint64_t>(faceIndex + 1U) * 0x4341534346414331ULL));
+            vigor, safeFilterWidthMeters, seed ^ (static_cast<std::uint64_t>(faceIndex + 1U) * 0x4341534346414331ULL));
         gateSum += gate;
         reliefMetersSum += gate * faceSample.reliefMeters;
         floorOffsetSum += gate * faceSample.cascadeFloorElevationOffsetMeters;

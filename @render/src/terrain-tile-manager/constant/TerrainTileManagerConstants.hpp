@@ -40,6 +40,8 @@ inline constexpr std::uint32_t cdlodMaximumVolumetricHybridLodLevel = 1U;
 inline constexpr std::int32_t cdlodMaximumVolumetricHybridEdgeMeters = 32;
 inline constexpr float cdlodVolumetricOverhangAmplitudeThresholdMeters = 0.20f;
 inline constexpr double cdlodShadowCasterCutoffRadiusMeters = 256.0;
+inline constexpr double cdlodFarShadowCasterCutoffRadiusMeters = 9'600.0;
+inline constexpr std::int32_t cdlodShadowCasterMaximumEdgeMeters = 2'048;
 inline constexpr double cdlodQuadtreeTeleportResetMeters = 1'024.0;
 
 [[nodiscard]] constexpr std::uint32_t computeCdlodLodLevelForEdgeMeters(std::int32_t edgeMeters) noexcept {

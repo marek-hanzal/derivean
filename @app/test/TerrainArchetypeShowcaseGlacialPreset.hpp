@@ -46,8 +46,8 @@ namespace derivean::application::test {
     for (const double sideSlope : {-0.45, -0.22, 0.0, 0.22, 0.45}) {
         const glm::dvec2 rayUnit = glm::normalize(forwardUnit + rightUnit * sideSlope);
         for (const double distanceMeters : {140.0, 320.0, 560.0}) {
-            const double groundMeters = sampleShowcaseSculptedElevationMeters(
-                relief, explorer, planetRadiusMeters, cameraChart + rayUnit * distanceMeters);
+            const double groundMeters = sampleShowcaseSculptedElevationMeters(relief, explorer, planetRadiusMeters,
+                                                                              cameraChart + rayUnit * distanceMeters);
             if (groundMeters > cameraElevationMeters - 18.0) {
                 return false;
             }
@@ -76,8 +76,10 @@ inline void populateGlacialIcefieldShowcasePreset(simulation::planetColumns::Pla
         columns.crustalTotalThicknessMeters[cellIndex] = 36'000.0;
         columns.surfaceTemperatureKelvin[cellIndex] = 258.0;
         columns.brittleDamage[cellIndex] = 0.22;
-        columns.felsicMassKilograms[cellIndex] = areaSquareMeters * referenceFelsicDensityKilogramsPerCubicMeter * 22'500.0;
-        columns.basaltMassKilograms[cellIndex] = areaSquareMeters * referenceBasaltDensityKilogramsPerCubicMeter * 12'500.0;
+        columns.felsicMassKilograms[cellIndex] =
+            areaSquareMeters * referenceFelsicDensityKilogramsPerCubicMeter * 22'500.0;
+        columns.basaltMassKilograms[cellIndex] =
+            areaSquareMeters * referenceBasaltDensityKilogramsPerCubicMeter * 12'500.0;
         columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] =
             (areaSquareMeters * carbonateRockDensityKilogramsPerCubicMeter * 12.0) /
             stoichiometricCarbonateMassPerCarbonDioxideMass;
@@ -118,10 +120,10 @@ inline void populateGlacialIcefieldShowcasePreset(simulation::planetColumns::Pla
         std::uint32_t triangleHint = invalidDelaunayTriangleHint;
         const WorldArchetypeContext context = sampleWorldArchetypeContextDirect(
             relief, core::Vector3Double{direction.x, direction.y, direction.z}, planetRadiusMeters, triangleHint);
-        const auto basis =
-            engine::terrainArchetypes::detail::buildGlobalSeededRotationBasis(context.planetSeed ^ 0x474C414349414C31ULL);
-        const auto frames = engine::terrainArchetypes::detail::buildGlobalIcosahedralAxisFrames(
-            context.planetSeed ^ 0x474C414349414C32ULL);
+        const auto basis = engine::terrainArchetypes::detail::buildGlobalSeededRotationBasis(context.planetSeed ^
+                                                                                             0x474C414349414C31ULL);
+        const auto frames = engine::terrainArchetypes::detail::buildGlobalIcosahedralAxisFrames(context.planetSeed ^
+                                                                                                0x474C414349414C32ULL);
         return engine::terrainArchetypes::detail::evaluateGlacialCryospherePoint(
             core::Vector3Double{direction.x, direction.y, direction.z}, context, 2.0, basis, frames);
     };
@@ -179,7 +181,8 @@ inline void populateGlacialIcefieldShowcasePreset(simulation::planetColumns::Pla
                 continue;
             }
             const double score = 280.0 * foregroundCrevasseSum + 440.0 * foregroundMoraineMax -
-                                 0.08 * std::abs(distanceMeters - 2'150.0) - 120.0 * glacialSample.combinedWallCoordinate;
+                                 0.08 * std::abs(distanceMeters - 2'150.0) -
+                                 120.0 * glacialSample.combinedWallCoordinate;
             if (score > bestTongueScore) {
                 bestTongueScore = score;
                 tongueVantageChart = candidateChart;
@@ -227,21 +230,34 @@ inline void populateGlacialIcefieldShowcasePreset(simulation::planetColumns::Pla
     const double overlookYawRadians = std::atan2(overlookForward.x, -overlookForward.y);
 
     const glm::dvec2 tongueCrossAxis = glm::normalize(glm::dvec2{-tongueForward.y, tongueForward.x});
-    const glm::dvec3 arcticCrossSunLocal = glm::normalize(
-        glm::dvec3{tongueCrossAxis.x * 0.78 - tongueForward.x * 0.34, 0.44, tongueCrossAxis.y * 0.78 - tongueForward.y * 0.34});
+    const glm::dvec3 arcticCrossSunLocal = glm::normalize(glm::dvec3{
+        tongueCrossAxis.x * 0.78 - tongueForward.x * 0.34, 0.44, tongueCrossAxis.y * 0.78 - tongueForward.y * 0.34});
     const glm::dvec2 overlookCrossAxis = glm::normalize(glm::dvec2{-overlookForward.y, overlookForward.x});
-    const glm::dvec3 overlookSunLocal = glm::normalize(
-        glm::dvec3{overlookCrossAxis.x * 0.76 - overlookForward.x * 0.38, 0.44, overlookCrossAxis.y * 0.76 - overlookForward.y * 0.38});
+    const glm::dvec3 overlookSunLocal =
+        glm::normalize(glm::dvec3{overlookCrossAxis.x * 0.76 - overlookForward.x * 0.38, 0.44,
+                                  overlookCrossAxis.y * 0.76 - overlookForward.y * 0.38});
     const glm::dvec2 aerialChart = tongueVantageChart - tongueForward * 1'600.0 + tongueCrossAxis * 550.0;
     const glm::dvec2 aerialForward = glm::normalize(overlookTargetChart - aerialChart);
     const double aerialYawRadians = std::atan2(aerialForward.x, -aerialForward.y);
     posesOut = {
-        PoseType{.suffix = "crevasse_tongue", .altitudeMeters = 26.0, .yawRadians = tongueYawRadians,
-                 .pitchRadians = 0.02, .chartMeters = tongueVantageChart, .sunDirectionLocal = arcticCrossSunLocal},
-        PoseType{.suffix = "nunatak_overlook", .altitudeMeters = 58.0, .yawRadians = overlookYawRadians,
-                 .pitchRadians = -0.14, .chartMeters = overlookChart, .sunDirectionLocal = overlookSunLocal},
-        PoseType{.suffix = "aerial_icefield", .altitudeMeters = 780.0, .yawRadians = aerialYawRadians,
-                 .pitchRadians = -0.24, .chartMeters = aerialChart, .sunDirectionLocal = arcticCrossSunLocal},
+        PoseType{.suffix = "crevasse_tongue",
+                 .altitudeMeters = 26.0,
+                 .yawRadians = tongueYawRadians,
+                 .pitchRadians = 0.02,
+                 .chartMeters = tongueVantageChart,
+                 .sunDirectionLocal = arcticCrossSunLocal},
+        PoseType{.suffix = "nunatak_overlook",
+                 .altitudeMeters = 58.0,
+                 .yawRadians = overlookYawRadians,
+                 .pitchRadians = -0.14,
+                 .chartMeters = overlookChart,
+                 .sunDirectionLocal = overlookSunLocal},
+        PoseType{.suffix = "aerial_icefield",
+                 .altitudeMeters = 780.0,
+                 .yawRadians = aerialYawRadians,
+                 .pitchRadians = -0.24,
+                 .chartMeters = aerialChart,
+                 .sunDirectionLocal = arcticCrossSunLocal},
     };
 }
 

@@ -108,7 +108,8 @@ namespace derivean::application::test {
                                    crystallineTile.stratigraphicShellBlock.horizonCount == 0U &&
                                    allCrystallineWeightsZero;
 
-    // Band B perimeter skirt check: bottom vertices duplicate top perimeter (x, z) dropped >= 0.20 m with shellWeight=0.
+    // Band B perimeter skirt check: bottom vertices duplicate top perimeter (x, z) dropped >= 0.20 m with
+    // shellWeight=0.
     std::size_t skirtVertexCount = 0U;
     for (std::size_t candidateIndex = 0U; candidateIndex < leftTile.vertices.size(); ++candidateIndex) {
         const glm::vec4 candidate = leftTile.vertices[candidateIndex].positionChartAndSteepShellWeight;

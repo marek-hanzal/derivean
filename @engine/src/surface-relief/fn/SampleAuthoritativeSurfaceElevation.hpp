@@ -81,11 +81,11 @@ struct UnifiedAuthoritativeElevationSampler {
         const bool evaluateSurfaceAlbedo = matteAlbedoRgbOut != nullptr || oceanDecompositionOut != nullptr;
         ImpactCraterOpticalState craterOpticalState{};
         if (relief.hasImpactCraters && relief.impactCatalog && relief.impactSpatialIndex) {
-            applyAuthoritativeImpactCraterOverlay(
-                *surfaceGrid, *relief.impactCatalog, *relief.impactSpatialIndex, direction, location.nearestCellIndex,
-                elevationMeters, evaluateSurfaceAlbedo ? &albedo : nullptr,
-                evaluateSurfaceAlbedo ? &craterOpticalState : nullptr, nullptr, &location.vertexCellIndices,
-                &location.barycentricWeights);
+            applyAuthoritativeImpactCraterOverlay(*surfaceGrid, *relief.impactCatalog, *relief.impactSpatialIndex,
+                                                  direction, location.nearestCellIndex, elevationMeters,
+                                                  evaluateSurfaceAlbedo ? &albedo : nullptr,
+                                                  evaluateSurfaceAlbedo ? &craterOpticalState : nullptr, nullptr,
+                                                  &location.vertexCellIndices, &location.barycentricWeights);
         }
 
         OceanAndSeaIceSurfaceDecomposition decomposition{
@@ -158,10 +158,10 @@ struct AuthoritativeSurfaceDatumSample {
         if (const auto cachedRelief = acquireAuthoritativeCrustalReliefData(snapshot); cachedRelief) {
             const PlanetarySurfaceRelief& relief = cachedRelief->relief;
             if (relief.hasImpactCraters && relief.impactCatalog && relief.impactSpatialIndex) {
-                applyAuthoritativeImpactCraterOverlay(
-                    *columns->grid, *relief.impactCatalog, *relief.impactSpatialIndex, unitDirection,
-                    location.nearestCellIndex, elevationMeters, nullptr, nullptr, nullptr, &location.vertexCellIndices,
-                    &location.barycentricWeights);
+                applyAuthoritativeImpactCraterOverlay(*columns->grid, *relief.impactCatalog, *relief.impactSpatialIndex,
+                                                      unitDirection, location.nearestCellIndex, elevationMeters,
+                                                      nullptr, nullptr, nullptr, &location.vertexCellIndices,
+                                                      &location.barycentricWeights);
             }
             oceanDecomposition.solidBedElevationMeters = elevationMeters;
             if (relief.hasAuthoritativeSurfaceWater) {

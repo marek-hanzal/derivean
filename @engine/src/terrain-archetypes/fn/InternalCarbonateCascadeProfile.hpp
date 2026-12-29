@@ -82,23 +82,23 @@ struct CarbonateCascadeFaceSample {
     const double watershedPhase =
         wrapUnitIntervalPhase((faceAlongMeters + 340.0) / carbonateCascadeWatershedPeriodMeters);
     const double rawTriangle = 1.0 - 2.0 * std::abs(watershedPhase - 0.5);
-    const double smoothedTriangle = evaluatePolynomialSmoothMinimum(
-        evaluatePolynomialSmoothMaximum(rawTriangle, 0.08, 0.08), 0.92, 0.08);
+    const double smoothedTriangle =
+        evaluatePolynomialSmoothMinimum(evaluatePolynomialSmoothMaximum(rawTriangle, 0.08, 0.08), 0.92, 0.08);
     const double normalizedUpslope = std::clamp((smoothedTriangle - 0.08) / 0.84, 0.0, 1.0);
     const double clampedLateralRatio = std::min(normalizedLateral, 1.0);
     const double bowlCupMeters = 84.0 * clampedLateralRatio * clampedLateralRatio;
     const double effectiveUpslopeMeters = normalizedUpslope * carbonateCascadeActiveFlightMeters + bowlCupMeters;
 
-    // Continuous staggered semicircular scalloped crescent rimstone phase (zero overlap shelves, zero straight dividers!).
+    // Continuous staggered semicircular scalloped crescent rimstone phase (zero overlap shelves, zero straight
+    // dividers!).
     const double rawTierCoordinate = effectiveUpslopeMeters / carbonateCascadeTierSpacingMeters;
     const double bayWarpEven =
         0.24 * evaluateSmoothLatticeNoiseSigned(rotatedMesoPosition, 240.0, faceSeed ^ 0x4241595731ULL);
     const double bayWarpOdd =
         0.24 * evaluateSmoothLatticeNoiseSigned(rotatedMacroPosition, 240.0, faceSeed ^ 0x4241595732ULL);
     const double bayCoordinateEven = lateralMeters / carbonateCascadeBayWidthMeters + bayWarpEven;
-    const double bayCoordinateOdd = (lateralMeters + 0.5 * carbonateCascadeBayWidthMeters) /
-                                        carbonateCascadeBayWidthMeters +
-                                    bayWarpOdd;
+    const double bayCoordinateOdd =
+        (lateralMeters + 0.5 * carbonateCascadeBayWidthMeters) / carbonateCascadeBayWidthMeters + bayWarpOdd;
     const double archEven = evaluateSmoothScallopBayArch(bayCoordinateEven);
     const double archOdd = evaluateSmoothScallopBayArch(bayCoordinateOdd);
     const double oddTierBlend = 0.5 - 0.5 * std::cos(std::numbers::pi * rawTierCoordinate);
@@ -113,7 +113,8 @@ struct CarbonateCascadeFaceSample {
     const double tierFloor = std::floor(scallopedTierCoordinate);
     const double tierFraction = scallopedTierCoordinate - tierFloor;
 
-    // Aerated waterfall spillway ribbons concentrating over the convex downhill belly of each semicircular crescent bay.
+    // Aerated waterfall spillway ribbons concentrating over the convex downhill belly of each semicircular crescent
+    // bay.
     const double spillwayHarmonic =
         0.55 * (0.5 + 0.5 * std::sin(twoPi * (2.0 * bayCoordinateEven) + 0.8 + 1.7 * oddTierBlend)) +
         0.45 * (0.5 + 0.5 * std::cos(twoPi * (3.0 * bayCoordinateOdd) + 2.1));
@@ -152,10 +153,10 @@ struct CarbonateCascadeFaceSample {
     const double detailedSpillwayMask =
         baySpillwayIntensity * (1.0 - evaluateHermiteSmoothStep(0.16, 0.23, tierFraction));
     const double detailedSplashMask = baySpillwayIntensity * evaluateHermiteSmoothStep(0.88, 0.97, tierFraction);
-    const double detailedShallowFactor = std::clamp(
-        std::max({1.0 - evaluateHermiteSmoothStep(0.24, 0.46, tierFraction),
-                  evaluateHermiteSmoothStep(0.82, 0.98, tierFraction) * 0.85, detailedSplashMask}),
-        0.0, 1.0);
+    const double detailedShallowFactor =
+        std::clamp(std::max({1.0 - evaluateHermiteSmoothStep(0.24, 0.46, tierFraction),
+                             evaluateHermiteSmoothStep(0.82, 0.98, tierFraction) * 0.85, detailedSplashMask}),
+                   0.0, 1.0);
 
     // Exact area-weighted Band B/C macro optical parity (zero Band A/B brightness or hue step!).
     const double macroRimBand = nyquistMacroBands * rimBell;
@@ -169,7 +170,8 @@ struct CarbonateCascadeFaceSample {
         0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(rotatedMacroPosition, 740.0, faceSeed ^ 0x48494C4C31ULL);
     const double hillDomeNoise =
         0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(rotatedMesoPosition, 340.0, faceSeed ^ 0x48494C4C32ULL);
-    const double karstHillReliefMeters = valleyWallRamp * (105.0 + 96.0 * hillRidgeNoise + 44.0 * hillDomeNoise) * vigor;
+    const double karstHillReliefMeters =
+        valleyWallRamp * (105.0 + 96.0 * hillRidgeNoise + 44.0 * hillDomeNoise) * vigor;
     const double totalReliefMeters =
         std::max(carbonateCascadeMinimumReliefMeters, cascadeElevationMeters + karstHillReliefMeters);
 
@@ -188,9 +190,8 @@ struct CarbonateCascadeFaceSample {
             std::clamp(std::lerp(macroRimBand, rimBell, nyquistScallops) * corridorInteriorMask, 0.0, 1.0),
         .damCurtainWallMask =
             std::clamp(std::lerp(macroWallBand, detailedWallMask, nyquistScallops) * corridorInteriorMask, 0.0, 1.0),
-        .spillwayWaterfallMask =
-            std::clamp(std::lerp(macroSpillwayBand, detailedSpillwayMask, nyquistScallops) * corridorInteriorMask, 0.0,
-                       1.0),
+        .spillwayWaterfallMask = std::clamp(
+            std::lerp(macroSpillwayBand, detailedSpillwayMask, nyquistScallops) * corridorInteriorMask, 0.0, 1.0),
         .waterfallSplashMask = std::clamp(detailedSplashMask * detailedStepWeight, 0.0, 1.0),
         .rimstoneLipElevationOffsetMeters =
             std::lerp(continuousMacroElevationMeters, rimCrestElevationOffsetMeters, detailedStepWeight),

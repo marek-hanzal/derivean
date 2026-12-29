@@ -81,14 +81,15 @@ struct StratifiedIncisionMacroSample {
             faceCoordinates[faceIndex][0U], faceCoordinates[faceIndex][1U], sphereSurfaceMeters,
             horizontalFilterWidthMeters, seed ^ (static_cast<std::uint64_t>(faceIndex + 1U) * 0x517CC1B727220A95ULL));
         const double fadeLift = 2.2 * (1.0 - faceGates[faceIndex]);
-        combinedWall = evaluatePolynomialSmoothMinimum(combinedWall, faceSample.combinedWallCoordinate + fadeLift, 0.12);
+        combinedWall =
+            evaluatePolynomialSmoothMinimum(combinedWall, faceSample.combinedWallCoordinate + fadeLift, 0.12);
         trunkWall = evaluatePolynomialSmoothMinimum(trunkWall, faceSample.trunkWallCoordinate + fadeLift, 0.12);
     }
 
     // Angular faceted rock-buttress spurs & V-notched cliff chimneys (Musgrave ridged octaves rotated across global
     // icosahedral frames) transforming smooth wall contours into sculpted vertical joint architecture.
-    const double wallPerturbationMask =
-        evaluateHermiteSmoothStep(0.040, 0.11, combinedWall) * (1.0 - evaluateHermiteSmoothStep(0.86, 0.96, combinedWall));
+    const double wallPerturbationMask = evaluateHermiteSmoothStep(0.040, 0.11, combinedWall) *
+                                        (1.0 - evaluateHermiteSmoothStep(0.86, 0.96, combinedWall));
     const double nyquistButtressCoarse = evaluateWavelengthNyquistWeight(460.0, horizontalFilterWidthMeters);
     const double nyquistButtressMedium = evaluateWavelengthNyquistWeight(185.0, horizontalFilterWidthMeters);
     const double nyquistButtressFine = evaluateWavelengthNyquistWeight(68.0, horizontalFilterWidthMeters);
@@ -115,8 +116,8 @@ struct StratifiedIncisionMacroSample {
     const double vigor = computeStratifiedIncisionVigor(worldContext);
     const double totalIncisionDepthMeters = 585.0 * vigor;
     const double stepCrispness = evaluateWavelengthNyquistWeight(150.0, horizontalFilterWidthMeters);
-    const double incisionDepthMeters = evaluateStratifiedDifferentialErosionDepthMeters(
-        flutedWallCoordinate, stepCrispness, totalIncisionDepthMeters);
+    const double incisionDepthMeters =
+        evaluateStratifiedDifferentialErosionDepthMeters(flutedWallCoordinate, stepCrispness, totalIncisionDepthMeters);
 
     // Gentle flat-topped caprock tableland undulation (+-10 m) plus subtle weathered desert rimrock cuesta steps
     // (long-wavelength Nyquist gating keeps Band A -> Band B flat tableland seams 100% watertight at aerial altitudes).
@@ -127,9 +128,9 @@ struct StratifiedIncisionMacroSample {
     const double plateauTopMask = evaluateHermiteSmoothStep(0.88, 0.95, flutedWallCoordinate);
     const double caprockStepWave =
         evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 1'100.0, seed ^ 0x435545535441ULL);
-    const double subtleCuestaBenchMeters =
-        7.0 * plateauTopMask * evaluateWavelengthNyquistWeight(520.0, horizontalFilterWidthMeters) *
-        (evaluateHermiteSmoothStep(0.20, 0.42, caprockStepWave) - 0.35);
+    const double subtleCuestaBenchMeters = 7.0 * plateauTopMask *
+                                           evaluateWavelengthNyquistWeight(520.0, horizontalFilterWidthMeters) *
+                                           (evaluateHermiteSmoothStep(0.20, 0.42, caprockStepWave) - 0.35);
     const double slabMicroReliefMeters =
         0.9 * plateauTopMask * evaluateWavelengthNyquistWeight(220.0, horizontalFilterWidthMeters) *
         evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 220.0, seed ^ 0x534C414231ULL);

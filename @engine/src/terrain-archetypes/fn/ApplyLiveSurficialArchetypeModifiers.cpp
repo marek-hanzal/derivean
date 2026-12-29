@@ -53,9 +53,9 @@ void applyLiveSurficialArchetypeModifiers(const WorldArchetypeContext& worldCont
         regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::CarbonateCascadeTerrace)];
     const float humusCanopyFloorWeight =
         regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::HumusCanopyFloor)];
-    const bool hasSelfManagedLandArchetypeOptics =
-        orogenicWeight >= 0.5f || stratifiedIncisionWeight >= 0.5f || glacialCryosphereWeight >= 0.5f ||
-        jointedAreniteWeight >= 0.5f || carbonateCascadeWeight >= 0.5f || humusCanopyFloorWeight >= 0.5f;
+    const bool hasSelfManagedLandArchetypeOptics = orogenicWeight >= 0.5f || stratifiedIncisionWeight >= 0.5f ||
+                                                   glacialCryosphereWeight >= 0.5f || jointedAreniteWeight >= 0.5f ||
+                                                   carbonateCascadeWeight >= 0.5f || humusCanopyFloorWeight >= 0.5f;
     const double precipitationWetness = detail::evaluateHermiteSmoothStep(
         0.0, livePrecipitationFullWetnessRateMetersPerSecond,
         detail::sanitizeNonNegativeDouble(worldContext.livePrecipitationRateMetersPerSecond));
@@ -72,9 +72,9 @@ void applyLiveSurficialArchetypeModifiers(const WorldArchetypeContext& worldCont
         temperatureKelvin < liquidWaterSupercriticalCutoffKelvin) {
         volumeInOut.linearAlbedoRgb =
             surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(volumeInOut.linearAlbedoRgb, moistureWetness);
-        const float reducedRoughness = std::max(
-            wetSurfaceMinimumRoughness,
-            volumeInOut.roughness - wetSurfaceRoughnessReduction * static_cast<float>(moistureWetness));
+        const float reducedRoughness =
+            std::max(wetSurfaceMinimumRoughness,
+                     volumeInOut.roughness - wetSurfaceRoughnessReduction * static_cast<float>(moistureWetness));
         volumeInOut.roughness = std::min(volumeInOut.roughness, reducedRoughness);
         volumeInOut.wetnessFraction = std::max(volumeInOut.wetnessFraction, static_cast<float>(moistureWetness));
     }

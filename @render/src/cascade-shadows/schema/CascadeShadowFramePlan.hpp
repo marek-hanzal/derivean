@@ -9,7 +9,7 @@
 
 namespace derivean::render::world {
 
-// CPU-side cascade shadow plan computed once per frame before recording the 3-layer depth shadow passes.
+// CPU-side cascade shadow plan computed once per frame before recording the 4-layer depth shadow passes.
 struct CascadeShadowFramePlan {
     CascadeShadowShaderUniforms shaderUniforms{};
     bool shadowPassActive = false;

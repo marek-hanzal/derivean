@@ -78,7 +78,8 @@ namespace derivean::engine::test::detail {
     glacialContext.surfaceIceFraction = 0.85;
     glacialContext.glacialErosionDepthMeters = 180.0;
     if (cascadeWeights.primaryIdentifier != ArchetypeIdentifier::CarbonateCascadeTerrace || cascadeWeights.isFallback ||
-        evaluateRegionalArchetype(aridCanyonContext).primaryIdentifier != ArchetypeIdentifier::StratifiedFluvialIncision ||
+        evaluateRegionalArchetype(aridCanyonContext).primaryIdentifier !=
+            ArchetypeIdentifier::StratifiedFluvialIncision ||
         evaluateRegionalArchetype(pillarContext).primaryIdentifier != ArchetypeIdentifier::JointedArenitePillarField ||
         evaluateRegionalArchetype(alpineContext).primaryIdentifier != ArchetypeIdentifier::OrogenicFoldBelt ||
         evaluateRegionalArchetype(glacialContext).primaryIdentifier != ArchetypeIdentifier::GlacialCryosphereTrough) {
@@ -97,10 +98,10 @@ namespace derivean::engine::test::detail {
     core::Vector3Double foundCurtainDirection = cascadeContext.unitDirection;
     core::Vector3Double foundPoolDirection = cascadeContext.unitDirection;
     double highestCurtainMask = 0.0, highestPoolMask = 0.0;
-    const auto basis = terrainArchetypes::detail::buildGlobalSeededRotationBasis(
-        cascadeContext.planetSeed ^ 0x4341534341444531ULL);
-    const auto frames = terrainArchetypes::detail::buildGlobalIcosahedralAxisFrames(
-        cascadeContext.planetSeed ^ 0x4341534341444532ULL);
+    const auto basis =
+        terrainArchetypes::detail::buildGlobalSeededRotationBasis(cascadeContext.planetSeed ^ 0x4341534341444531ULL);
+    const auto frames =
+        terrainArchetypes::detail::buildGlobalIcosahedralAxisFrames(cascadeContext.planetSeed ^ 0x4341534341444532ULL);
 
     for (int offsetNorth = -1'400; offsetNorth <= 1'400; offsetNorth += 56) {
         for (int offsetEast = -1'400; offsetEast <= 1'400; offsetEast += 56) {
@@ -108,13 +109,15 @@ namespace derivean::engine::test::detail {
                 cascadeContext.unitDirection,
                 core::addVectors(
                     core::scaleVector(eastTangent, static_cast<double>(offsetEast) / cascadeContext.planetRadiusMeters),
-                    core::scaleVector(northTangent, static_cast<double>(offsetNorth) / cascadeContext.planetRadiusMeters))));
-            const core::Vector3Double queryPoint = core::scaleVector(
-                shiftedDirection, cascadeContext.planetRadiusMeters + cascadeContext.elevationMeters);
+                    core::scaleVector(northTangent,
+                                      static_cast<double>(offsetNorth) / cascadeContext.planetRadiusMeters))));
+            const core::Vector3Double queryPoint =
+                core::scaleVector(shiftedDirection, cascadeContext.planetRadiusMeters + cascadeContext.elevationMeters);
             const ArchetypeLodContext fineBudget{.horizontalFilterWidthMeters = 1.0};
             const LocalFeatureArchetypeResult firstSample =
                 evaluateLocalFeatureArchetype(queryPoint, snowyCheckContext, cascadeWeights, fineBudget);
-            if (firstSample != evaluateLocalFeatureArchetype(queryPoint, snowyCheckContext, cascadeWeights, fineBudget) ||
+            if (firstSample !=
+                    evaluateLocalFeatureArchetype(queryPoint, snowyCheckContext, cascadeWeights, fineBudget) ||
                 firstSample.volume.bareBedrockExposure != 0.0f || firstSample.volume.snowCapThicknessMeters != 0.0f ||
                 firstSample.volume.threeDimensionalDetailAmplitudeMeters > 2.4f) {
                 std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: CarbonateCascadeTerrace invariants failed\n");
@@ -158,7 +161,8 @@ namespace derivean::engine::test::detail {
         maximumDetailMagnitude = std::max(maximumDetailMagnitude, std::abs(deltaCenter));
         maximumVerticalDerivative = std::max(maximumVerticalDerivative, std::abs(deltaAbove - deltaCenter) / 0.25);
     }
-    const double poolElevation = cascadeContext.elevationMeters +
+    const double poolElevation =
+        cascadeContext.elevationMeters +
         terrainArchetypes::detail::evaluateCarbonateCascadePoint(foundPoolDirection, cascadeContext, 0.5, basis, frames)
             .reliefMeters;
     const double poolDetailDelta = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
@@ -180,8 +184,8 @@ namespace derivean::engine::test::detail {
     const auto rimMatter = terrainArchetypes::detail::evaluateCarbonateCascadeSurfaceMatter(
         makeRadialQueryPosition(cascadeContext, 46.5), cascadeContext.elevationMeters + 46.5, 0.92,
         {.corridorInteriorMask = 1.0, .travertineRimMask = 1.0}, cascadeContext);
-    const terrainArchetypes::detail::CarbonateCascadePointSample valleyWall{
-        .corridorInteriorMask = 0.0, .lateralNormalizedDistance = 1.4};
+    const terrainArchetypes::detail::CarbonateCascadePointSample valleyWall{.corridorInteriorMask = 0.0,
+                                                                            .lateralNormalizedDistance = 1.4};
     const auto vegetatedWallMatter = terrainArchetypes::detail::evaluateCarbonateCascadeSurfaceMatter(
         makeRadialQueryPosition(cascadeContext, 120.0), cascadeContext.elevationMeters + 120.0, 0.88, valleyWall,
         cascadeContext);
@@ -217,11 +221,13 @@ namespace derivean::engine::test::detail {
         cascadeColumns->waterMassKilograms[columnIndex] = 0.0;
         cascadeColumns->crustalTotalThicknessMeters[columnIndex] = 34'000.0;
         cascadeColumns->elevationMeters[columnIndex] = isKarstBelt ? 360.0 : 12.0;
-        const double carbonateMeters = isKarstBelt ? (80.0 + 95.0 * (0.35 - std::abs(direction.coordinateY)) +
-                                                      70.0 * std::max(0.0, direction.coordinateX))
-                                                   : 0.0;
+        const double carbonateMeters =
+            isKarstBelt
+                ? (80.0 + 95.0 * (0.35 - std::abs(direction.coordinateY)) + 70.0 * std::max(0.0, direction.coordinateX))
+                : 0.0;
         cascadeColumns->crustCarbonateCarbonDioxideMassKilograms[columnIndex] =
-            (areaSquareMeters * simulation::planetColumns::carbonateRockDensityKilogramsPerCubicMeter * carbonateMeters) /
+            (areaSquareMeters * simulation::planetColumns::carbonateRockDensityKilogramsPerCubicMeter *
+             carbonateMeters) /
             simulation::planetColumns::stoichiometricCarbonateMassPerCarbonDioxideMass;
         cascadeColumns->crustalPoreFluidMassKilograms[columnIndex] = isKarstBelt ? (areaSquareMeters * 420.0) : 0.0;
         cascadeColumns->sedimentLithificationFraction[columnIndex] = isKarstBelt ? 0.85 : 0.0;
@@ -236,9 +242,11 @@ namespace derivean::engine::test::detail {
         buildPlanetArchetypeCatalog(*cascadeColumns, LiveArchetypeEvents{}, ArchetypeDebugSettings{}, &fourThreadQueue);
     const auto& cascadeSummary =
         catalogSingle.summaries[archetypeIdentifierIndex(ArchetypeIdentifier::CarbonateCascadeTerrace)];
-    const bool sawTopCascadePin = std::any_of(catalogSingle.pins.begin(), catalogSingle.pins.end(), [&](const auto& pin) {
-        return pin.identifier == ArchetypeIdentifier::CarbonateCascadeTerrace && pin.columnIndex == expectedBestColumn;
-    });
+    const bool sawTopCascadePin =
+        std::any_of(catalogSingle.pins.begin(), catalogSingle.pins.end(), [&](const auto& pin) {
+            return pin.identifier == ArchetypeIdentifier::CarbonateCascadeTerrace &&
+                   pin.columnIndex == expectedBestColumn;
+        });
     if (!(catalogSingle == catalogFour && cascadeSummary.columnCount > 0U && cascadeSummary.pinCount >= 1U &&
           sawTopCascadePin)) {
         std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: CarbonateCascadeTerrace catalog pin selection failed\n");

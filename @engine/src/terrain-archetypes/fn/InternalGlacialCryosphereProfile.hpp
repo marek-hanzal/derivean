@@ -42,17 +42,17 @@ struct GlacialTroughFaceSample {
     return std::clamp(0.86 + 0.26 * combinedVigor, 0.86, 1.12);
 }
 
-[[nodiscard]] inline double computeGlacialPeriodicOffsetMeters(double coordinateMeters,
-                                                               double spacingMeters) noexcept {
+[[nodiscard]] inline double computeGlacialPeriodicOffsetMeters(double coordinateMeters, double spacingMeters) noexcept {
     const double cycle = coordinateMeters / spacingMeters;
     return (cycle - std::floor(cycle + 0.5)) * spacingMeters;
 }
 
 // Evaluates one planet-fixed projection face: sweeping U-shaped main glacial outlet trough, two oblique converging
 // tributary feeder glaciers (+48 deg / -44 deg), seamless non-crossing dark medial & lateral moraines, and crevasses.
-[[nodiscard]] inline GlacialTroughFaceSample evaluateGlacialTroughFace(
-    double axisOneMeters, double axisTwoMeters, const core::Vector3Double& sphereSurfaceMeters,
-    double horizontalFilterWidthMeters, std::uint64_t faceSeed) noexcept {
+[[nodiscard]] inline GlacialTroughFaceSample evaluateGlacialTroughFace(double axisOneMeters, double axisTwoMeters,
+                                                                       const core::Vector3Double& sphereSurfaceMeters,
+                                                                       double horizontalFilterWidthMeters,
+                                                                       std::uint64_t faceSeed) noexcept {
     constexpr double twoPi = 2.0 * std::numbers::pi;
     constexpr double trunkSpacingMeters = 8'400.0;
     constexpr double tributarySpacingOneMeters = 4'200.0;
@@ -71,10 +71,8 @@ struct GlacialTroughFaceSample {
         evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 1'850.0, faceSeed ^ 0x4757525032ULL);
     const double warpMediumTwo =
         evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 1'480.0, faceSeed ^ 0x4757525033ULL);
-    const double warpFineOne =
-        evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 420.0, faceSeed ^ 0x4757525034ULL);
-    const double warpFineTwo =
-        evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 290.0, faceSeed ^ 0x4757525035ULL);
+    const double warpFineOne = evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 420.0, faceSeed ^ 0x4757525034ULL);
+    const double warpFineTwo = evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 290.0, faceSeed ^ 0x4757525035ULL);
     const double crevasseZoneNoise =
         evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 620.0, faceSeed ^ 0x435245565AULL);
     const double seracBreakNoise =
@@ -83,9 +81,9 @@ struct GlacialTroughFaceSample {
         0.5 + 0.5 * evaluateWavelengthNyquistWeight(85.0, horizontalFilterWidthMeters) *
                   evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 85.0, faceSeed ^ 0x4D4F524149ULL);
 
-    const double meanderMeters =
-        1'240.0 * std::sin(twoPi * (axisTwoMeters / 11'200.0) + phaseZero) +
-        450.0 * std::sin(twoPi * (axisTwoMeters / 5'100.0) + phaseOne) + 340.0 * warpCoarse + 115.0 * warpMediumOne;
+    const double meanderMeters = 1'240.0 * std::sin(twoPi * (axisTwoMeters / 11'200.0) + phaseZero) +
+                                 450.0 * std::sin(twoPi * (axisTwoMeters / 5'100.0) + phaseOne) + 340.0 * warpCoarse +
+                                 115.0 * warpMediumOne;
     const double signedTrunkMeters =
         computeGlacialPeriodicOffsetMeters(axisOneMeters + meanderMeters, trunkSpacingMeters);
     const double trunkHalfWidthMeters = 1'120.0 + 160.0 * warpMediumOne;
@@ -134,12 +132,10 @@ struct GlacialTroughFaceSample {
     const double ribbonTwoHalfWidthOptical = std::hypot(52.0, 0.90 * safeFilterWidthMeters);
     const double ribbonOneGeometryProfile = evaluateMoraineRidgeProfile(offsetOneMeters, 64.0);
     const double ribbonTwoGeometryProfile = evaluateMoraineRidgeProfile(offsetTwoMeters, 52.0);
-    const double ribbonOneOpticalProfile =
-        evaluateMoraineRidgeProfile(offsetOneMeters, ribbonOneHalfWidthOptical) *
-        std::clamp(std::sqrt(64.0 / ribbonOneHalfWidthOptical), 0.55, 1.0);
-    const double ribbonTwoOpticalProfile =
-        evaluateMoraineRidgeProfile(offsetTwoMeters, ribbonTwoHalfWidthOptical) *
-        std::clamp(std::sqrt(52.0 / ribbonTwoHalfWidthOptical), 0.55, 1.0);
+    const double ribbonOneOpticalProfile = evaluateMoraineRidgeProfile(offsetOneMeters, ribbonOneHalfWidthOptical) *
+                                           std::clamp(std::sqrt(64.0 / ribbonOneHalfWidthOptical), 0.55, 1.0);
+    const double ribbonTwoOpticalProfile = evaluateMoraineRidgeProfile(offsetTwoMeters, ribbonTwoHalfWidthOptical) *
+                                           std::clamp(std::sqrt(52.0 / ribbonTwoHalfWidthOptical), 0.55, 1.0);
 
     // Tributary centerline moraines smoothly terminate at the main trunk boundary so feeder moraines NEVER form an X!
     const double outsideTrunkInterior = evaluateHermiteSmoothStep(0.76, 1.04, trunkWallCoordinate);
@@ -177,9 +173,8 @@ struct GlacialTroughFaceSample {
     const double lateralOffsetMeters = (combinedWall - lateralTarget) * trunkHalfWidthMeters;
     const double lateralHalfWidthOptical = std::hypot(76.0, 0.90 * safeFilterWidthMeters);
     const double lateralGeometryProfile = evaluateMoraineRidgeProfile(lateralOffsetMeters, 76.0);
-    const double lateralOpticalProfile =
-        evaluateMoraineRidgeProfile(lateralOffsetMeters, lateralHalfWidthOptical) *
-        std::clamp(std::sqrt(76.0 / lateralHalfWidthOptical), 0.58, 1.0);
+    const double lateralOpticalProfile = evaluateMoraineRidgeProfile(lateralOffsetMeters, lateralHalfWidthOptical) *
+                                         std::clamp(std::sqrt(76.0 / lateralHalfWidthOptical), 0.58, 1.0);
     const double lateralHeightMeters =
         20.0 * lateralGeometryProfile * (0.84 + 0.16 * moraineHummockNoise) * nyquistMoraineMacro;
 

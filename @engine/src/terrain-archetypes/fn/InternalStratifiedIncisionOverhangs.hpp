@@ -66,7 +66,8 @@ namespace derivean::engine::terrainArchetypes::detail {
     const double primaryBedPhase = twoPi * (canonicalDepthMeters / 16.0);
     const double secondaryBedPhase = twoPi * (canonicalDepthMeters / 9.5);
     const double nyquistSecondary = evaluateWavelengthNyquistWeight(9.5, safeFilterWidthMeters);
-    // Smooth overhanging cornice lip (|d(delta)/dy| <= 0.38): resistant sandstone projects outward (< 0), shale recesses (> 0).
+    // Smooth overhanging cornice lip (|d(delta)/dy| <= 0.38): resistant sandstone projects outward (< 0), shale
+    // recesses (> 0).
     const double primaryCorniceWave = std::sin(primaryBedPhase) + 0.22 * std::sin(2.0 * primaryBedPhase + 0.40);
     const double secondaryLaminaWave = nyquistSecondary * std::sin(secondaryBedPhase + 0.8);
     const double verticalJointBreak = evaluateSmoothLatticeNoiseSigned(

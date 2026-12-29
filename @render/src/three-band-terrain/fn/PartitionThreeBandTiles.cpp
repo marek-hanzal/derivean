@@ -37,14 +37,17 @@ constexpr std::size_t maximumTrackedOwnershipEntries = 8'192U;
            (relativeMinimumSouth >= innerHalfExtentMeters - 0.5);
 }
 
-[[nodiscard]] ThreeBandOwner resolveTileOwnerWithHysteresis(
-    const SurfaceChunkBoundsKey& boundsKey, double horizontalDistanceMeters, bool strictlyOutsideBandCInnerSquare,
-    bool horizonRingActive, const ThreeBandPartitionState& state) noexcept {
+[[nodiscard]] ThreeBandOwner resolveTileOwnerWithHysteresis(const SurfaceChunkBoundsKey& boundsKey,
+                                                            double horizontalDistanceMeters,
+                                                            bool strictlyOutsideBandCInnerSquare,
+                                                            bool horizonRingActive,
+                                                            const ThreeBandPartitionState& state) noexcept {
     using namespace engine::threeBandTerrain;
     using namespace engine::surfaceVolumetricTerrain;
 
-    const bool bandAEdgeEligible = boundsKey.edgeMeters >= static_cast<std::int32_t>(volumetricMinimumBrickEdgeMeters) &&
-                                   boundsKey.edgeMeters <= static_cast<std::int32_t>(volumetricMaximumBrickEdgeMeters);
+    const bool bandAEdgeEligible =
+        boundsKey.edgeMeters >= static_cast<std::int32_t>(volumetricMinimumBrickEdgeMeters) &&
+        boundsKey.edgeMeters <= static_cast<std::int32_t>(volumetricMaximumBrickEdgeMeters);
     const bool bandBEdgeEligible = boundsKey.edgeMeters >= static_cast<std::int32_t>(bandBMinimumChunkEdgeMeters) &&
                                    boundsKey.edgeMeters <= static_cast<std::int32_t>(bandBMaximumChunkEdgeMeters);
 
@@ -108,8 +111,8 @@ constexpr std::size_t maximumTrackedOwnershipEntries = 8'192U;
 
 void partitionThreeBandTiles(std::span<const glm::vec4> culledVisibleChunks, glm::dvec2 observerChartMeters,
                              glm::dvec2 horizonRingCenterMeters, double horizonRingInnerHalfExtentMeters,
-                             bool horizonRingActive, std::uint64_t chartIdentityHash, ThreeBandPartitionState& stateInOut,
-                             ThreeBandPartitionResult& resultOut) {
+                             bool horizonRingActive, std::uint64_t chartIdentityHash,
+                             ThreeBandPartitionState& stateInOut, ThreeBandPartitionResult& resultOut) {
     resultOut.bandAChunks.clear();
     resultOut.bandBChunks.clear();
     resultOut.bandCChunks.clear();
@@ -150,10 +153,9 @@ void partitionThreeBandTiles(std::span<const glm::vec4> culledVisibleChunks, glm
         const double horizontalDistanceMeters = computeTileHorizontalDistanceMeters(
             observerChartMeters, minimumEastMeters, maximumEastMeters, minimumSouthMeters, maximumSouthMeters);
         const bool strictlyOutsideInner =
-            horizonRingActive &&
-            isTileStrictlyOutsideBandCInnerSquare(minimumEastMeters, maximumEastMeters, minimumSouthMeters,
-                                                  maximumSouthMeters, horizonRingCenterMeters,
-                                                  horizonRingInnerHalfExtentMeters);
+            horizonRingActive && isTileStrictlyOutsideBandCInnerSquare(
+                                     minimumEastMeters, maximumEastMeters, minimumSouthMeters, maximumSouthMeters,
+                                     horizonRingCenterMeters, horizonRingInnerHalfExtentMeters);
 
         const ThreeBandOwner owner = resolveTileOwnerWithHysteresis(
             boundsKey, horizontalDistanceMeters, strictlyOutsideInner, horizonRingActive, stateInOut);

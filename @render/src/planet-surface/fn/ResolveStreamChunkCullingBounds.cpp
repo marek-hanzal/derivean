@@ -145,8 +145,7 @@ void resolveStreamChunkCullingBounds(std::span<const engine::surfaceExplorer::Su
                     bounds.previousMaximumElevationMeters = previousMaximum;
                     bounds.minimumElevationMeters = unionMinimum;
                     bounds.maximumElevationMeters = unionMaximum;
-                    bounds.unionExpiryDisplayTimeSeconds =
-                        displayTimeSeconds + elevationUnionTransitionDurationSeconds;
+                    bounds.unionExpiryDisplayTimeSeconds = displayTimeSeconds + elevationUnionTransitionDurationSeconds;
                     bounds.hasActiveElevationUnion = true;
                     computeChunkBoundingSphereForElevations(chunk, planetRadiusMeters, bounds.minimumElevationMeters,
                                                             bounds.maximumElevationMeters, bounds.boundingCenterMeters,

@@ -94,9 +94,11 @@ struct JointedAreniteFaceSample {
     return JointedBlockArchetypeProperties{.peakHeightMeters = 0.0, .toneSeed = toneSeed};
 }
 
-[[nodiscard]] inline double evaluateRoundedRectangleSignedDistanceMeters(
-    double deltaPrimaryMeters, double deltaSecondaryMeters, double halfExtentPrimaryMeters,
-    double halfExtentSecondaryMeters, double cornerRadiusMeters) noexcept {
+[[nodiscard]] inline double evaluateRoundedRectangleSignedDistanceMeters(double deltaPrimaryMeters,
+                                                                         double deltaSecondaryMeters,
+                                                                         double halfExtentPrimaryMeters,
+                                                                         double halfExtentSecondaryMeters,
+                                                                         double cornerRadiusMeters) noexcept {
     const double clampedRadius =
         std::min(cornerRadiusMeters, std::min(halfExtentPrimaryMeters, halfExtentSecondaryMeters) - 0.5);
     const double innerPrimary = std::max(0.0, halfExtentPrimaryMeters - clampedRadius);
@@ -122,10 +124,9 @@ struct JointedAreniteFaceSample {
     const double talusRamp = 1.0 - evaluateHermiteSmoothStep(1.8, 7.2, flutedDistanceMeters);
     const double sheerWallFraction = 1.0 - evaluateHermiteSmoothStep(-6.6, 4.4, flutedDistanceMeters);
     const double shoulderFraction = 1.0 - evaluateHermiteSmoothStep(-10.2, -4.6, flutedDistanceMeters);
-    const double combinedWallAndTalus =
-        evaluatePolynomialSmoothMaximum(talusHeightCapMeters * talusRamp * talusRamp,
-                                        talusHeightCapMeters * talusRamp + sheerShaftHeightMeters * sheerWallFraction,
-                                        4.0);
+    const double combinedWallAndTalus = evaluatePolynomialSmoothMaximum(
+        talusHeightCapMeters * talusRamp * talusRamp,
+        talusHeightCapMeters * talusRamp + sheerShaftHeightMeters * sheerWallFraction, 4.0);
     return combinedWallAndTalus + shoulderDomeMeters * shoulderFraction * (2.0 - shoulderFraction);
 }
 
@@ -135,13 +136,11 @@ struct JointedAreniteFaceSample {
                                                               double selfPeakHeightMeters,
                                                               double neighborPeakHeightMeters, double massifClusterMask,
                                                               double fluteOffsetMeters) noexcept {
-    const double bridgeBoxDistance =
-        std::max(std::abs(transverseLocalMeters) - (sharedHalfTransverseMeters - 1.2),
-                 edgeDistanceMeters - bridgeReachMeters);
+    const double bridgeBoxDistance = std::max(std::abs(transverseLocalMeters) - (sharedHalfTransverseMeters - 1.2),
+                                              edgeDistanceMeters - bridgeReachMeters);
     const double cleftDipMeters = 8.5 * (1.0 - evaluateHermiteSmoothStep(0.0, cleftWidthMeters, edgeDistanceMeters));
-    const double bridgePeakMeters =
-        std::max(0.0, 0.93 * std::min(selfPeakHeightMeters, neighborPeakHeightMeters) * massifClusterMask -
-                          cleftDipMeters);
+    const double bridgePeakMeters = std::max(
+        0.0, 0.93 * std::min(selfPeakHeightMeters, neighborPeakHeightMeters) * massifClusterMask - cleftDipMeters);
     return evaluatePillarProfileHeightMeters(bridgeBoxDistance + 0.35 * fluteOffsetMeters, bridgePeakMeters);
 }
 
@@ -199,10 +198,9 @@ struct JointedAreniteFaceSample {
         const std::int64_t neighborSecondary = cellIndexSecondary + (localSecondaryMeters >= 0.0 ? 1 : -1);
         const JointedBlockArchetypeProperties secondaryNeighbor =
             evaluateJointedBlockProperties(cellIndexPrimary, neighborSecondary, faceSeed);
-        if (secondaryNeighbor.isCathedralTower &&
-            convertBitsToUnitDouble(hashLatticeCoordinates(cellIndexPrimary,
-                                                           std::min(cellIndexSecondary, neighborSecondary), 2,
-                                                           faceSeed ^ 0x4655534532ULL)) < 0.30) {
+        if (secondaryNeighbor.isCathedralTower && convertBitsToUnitDouble(hashLatticeCoordinates(
+                                                      cellIndexPrimary, std::min(cellIndexSecondary, neighborSecondary),
+                                                      2, faceSeed ^ 0x4655534532ULL)) < 0.30) {
             const double bridgeMeters = evaluateFusedButtressBridgeMeters(
                 halfSecondaryMeters - std::abs(localSecondaryMeters), localPrimaryMeters,
                 std::min(block.halfExtentPrimaryMeters, secondaryNeighbor.halfExtentPrimaryMeters), 12.5, 4.6,
@@ -222,10 +220,10 @@ struct JointedAreniteFaceSample {
     }
 
     const double summitPresence = evaluateHermiteSmoothStep(24.0, 52.0, pillarHeightMeters);
-    pillarHeightMeters = std::max(
-        0.0, pillarHeightMeters + 1.4 * nyquistFluting * summitPresence *
-                                      evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 24.0,
-                                                                       faceSeed ^ 0x53554D4D495431ULL));
+    pillarHeightMeters =
+        std::max(0.0, pillarHeightMeters + 1.4 * nyquistFluting * summitPresence *
+                                               evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 24.0,
+                                                                                faceSeed ^ 0x53554D4D495431ULL));
 
     return JointedAreniteFaceSample{
         .pillarHeightMeters = pillarHeightMeters,

@@ -109,10 +109,9 @@ struct OrogenicMacroEvaluationSample {
         nyquistRidgeOne > 1.0e-4
             ? evaluateSharpRidgedOctave(warpedSurfaceMeters, frames[0U], 1'950.0, 1.78, seed ^ 0x524944474531ULL)
             : 0.42;
-    const double ridgeTwo =
-        nyquistRidgeTwo > 1.0e-4
-            ? evaluateSharpRidgedOctave(warpedSurfaceMeters, frames[2U], 920.0, 1.88, seed ^ 0x524944474532ULL)
-            : 0.42;
+    const double ridgeTwo = nyquistRidgeTwo > 1.0e-4 ? evaluateSharpRidgedOctave(warpedSurfaceMeters, frames[2U], 920.0,
+                                                                                 1.88, seed ^ 0x524944474532ULL)
+                                                     : 0.42;
     const double ridgeThree =
         nyquistRidgeThree > 1.0e-4
             ? evaluateSharpRidgedOctave(warpedSurfaceMeters, frames[4U], 420.0, 1.95, seed ^ 0x524944474533ULL)
@@ -125,10 +124,9 @@ struct OrogenicMacroEvaluationSample {
         nyquistRidgeFive > 1.0e-4
             ? evaluateSharpRidgedOctave(warpedSurfaceMeters, frames[3U], 115.0, 2.05, seed ^ 0x524944474535ULL)
             : 0.42;
-    const double ridgeSix =
-        nyquistRidgeSix > 1.0e-4
-            ? evaluateSharpRidgedOctave(warpedSurfaceMeters, frames[5U], 48.0, 1.95, seed ^ 0x524944474536ULL)
-            : 0.42;
+    const double ridgeSix = nyquistRidgeSix > 1.0e-4 ? evaluateSharpRidgedOctave(warpedSurfaceMeters, frames[5U], 48.0,
+                                                                                 1.95, seed ^ 0x524944474536ULL)
+                                                     : 0.42;
 
     const double massifSkeleton = std::clamp(0.45 * foldSpineFraction + 0.55 * ridgeOne, 0.0, 1.0);
     const double hierarchyOne = std::clamp(0.24 + 0.76 * massifSkeleton, 0.0, 1.0);
@@ -147,7 +145,8 @@ struct OrogenicMacroEvaluationSample {
                                    (1.0 - 0.30 * evaluateHermiteSmoothStep(0.88, 0.995, massifSkeleton));
     const double cirqueExcavationMeters = -285.0 * vigor * cirqueBowlRaw * cirqueFlankMask * nyquistCirque;
 
-    // Dramatic alpine relief (-620 m deep incised valleys to +1,520 m towering Matterhorn horns -> 45-68 deg rock walls).
+    // Dramatic alpine relief (-620 m deep incised valleys to +1,520 m towering Matterhorn horns -> 45-68 deg rock
+    // walls).
     const double rawBedrockReliefMeters =
         regionalEnvelopeMeters +
         vigor * (-640.0 + 960.0 * nyquistPrimary * foldSpineFraction + 840.0 * nyquistRidgeOne * ridgeOne +
@@ -165,14 +164,13 @@ struct OrogenicMacroEvaluationSample {
     const double heightAboveTroughMeters = std::max(0.0, valleyRoundedReliefMeters - narrowValleyTroughMeters);
     const double screeFanNoise =
         0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(warpedSurfaceMeters, 290.0, seed ^ 0x534352454531ULL);
-    const double lowerCliffBaseWindow =
-        evaluateHermiteSmoothStep(24.0, 160.0, heightAboveTroughMeters) *
-        (1.0 - evaluateHermiteSmoothStep(290.0, 640.0, heightAboveTroughMeters));
+    const double lowerCliffBaseWindow = evaluateHermiteSmoothStep(24.0, 160.0, heightAboveTroughMeters) *
+                                        (1.0 - evaluateHermiteSmoothStep(290.0, 640.0, heightAboveTroughMeters));
     const double screeApronDepositMeters =
         42.0 * vigor * lowerCliffBaseWindow * (0.45 + 0.55 * screeFanNoise) * nyquistRidgeFour;
     const double finalReliefMeters = valleyRoundedReliefMeters + screeApronDepositMeters;
-    const double talusWeight = std::clamp(
-        lowerCliffBaseWindow * (0.55 + 0.45 * screeFanNoise) * (1.0 - 0.65 * cirqueBowlRaw), 0.0, 1.0);
+    const double talusWeight =
+        std::clamp(lowerCliffBaseWindow * (0.55 + 0.45 * screeFanNoise) * (1.0 - 0.65 * cirqueBowlRaw), 0.0, 1.0);
 
     // 5. Dipping structural rock-foliation phase (angled ~24 deg across the massif for crisp banded granite/gneiss).
     const core::Vector3Double rotatedFoliation = rotatePositionIntoAxisFrame(warpedSurfaceMeters, frames[5U]);

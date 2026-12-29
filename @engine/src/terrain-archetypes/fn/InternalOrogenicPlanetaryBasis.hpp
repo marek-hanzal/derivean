@@ -28,8 +28,7 @@ struct OrogenicPlanetaryAxisFrame {
         return std::max(firstValue, secondValue);
     }
     const double blendFraction = std::clamp(0.5 + 0.5 * (secondValue - firstValue) / smoothingWidth, 0.0, 1.0);
-    return std::lerp(firstValue, secondValue, blendFraction) +
-           smoothingWidth * blendFraction * (1.0 - blendFraction);
+    return std::lerp(firstValue, secondValue, blendFraction) + smoothingWidth * blendFraction * (1.0 - blendFraction);
 }
 
 [[nodiscard]] inline double evaluatePolynomialSmoothMinimum(double firstValue, double secondValue,
@@ -38,8 +37,7 @@ struct OrogenicPlanetaryAxisFrame {
         return std::min(firstValue, secondValue);
     }
     const double blendFraction = std::clamp(0.5 + 0.5 * (secondValue - firstValue) / smoothingWidth, 0.0, 1.0);
-    return std::lerp(secondValue, firstValue, blendFraction) -
-           smoothingWidth * blendFraction * (1.0 - blendFraction);
+    return std::lerp(secondValue, firstValue, blendFraction) - smoothingWidth * blendFraction * (1.0 - blendFraction);
 }
 
 [[nodiscard]] inline double wrapUnitIntervalPhase(double unboundedCycles) noexcept {
@@ -54,6 +52,7 @@ struct OrogenicPlanetaryAxisFrame {
         bool initialized = false;
         std::array<core::Vector3Double, 3U> basis{};
     };
+
     thread_local std::array<CachedRotationBasisEntry, 16U> cache{};
     CachedRotationBasisEntry& slot = cache[mixSplitMix64Bits(planetSeed) & 15U];
     if (slot.initialized && slot.seed == planetSeed) {
@@ -90,6 +89,7 @@ struct OrogenicPlanetaryAxisFrame {
         bool initialized = false;
         std::array<OrogenicPlanetaryAxisFrame, 6U> frames{};
     };
+
     thread_local std::array<CachedAxisFrameEntry, 16U> cache{};
     CachedAxisFrameEntry& slot = cache[mixSplitMix64Bits(planetSeed) & 15U];
     if (slot.initialized && slot.seed == planetSeed) {
@@ -109,15 +109,17 @@ struct OrogenicPlanetaryAxisFrame {
     std::array<OrogenicPlanetaryAxisFrame, 6U> frames{};
     for (std::size_t frameIndex = 0U; frameIndex < 6U; ++frameIndex) {
         const core::Vector3Double& local = canonicalAxes[frameIndex];
-        const core::Vector3Double rotatedAxis = sanitizeUnitDirectionVector(core::addVectors(
-            core::addVectors(core::scaleVector(rotationBasis[0U], local.coordinateX),
-                             core::scaleVector(rotationBasis[1U], local.coordinateY)),
-            core::scaleVector(rotationBasis[2U], local.coordinateZ)));
-        const core::Vector3Double helper =
-            std::abs(rotatedAxis.coordinateY) < 0.85 ? core::Vector3Double{0.0, 1.0, 0.0}
-                                                     : core::Vector3Double{1.0, 0.0, 0.0};
-        const core::Vector3Double alongOne = sanitizeUnitDirectionVector(core::computeCrossProduct(helper, rotatedAxis));
-        const core::Vector3Double alongTwo = sanitizeUnitDirectionVector(core::computeCrossProduct(rotatedAxis, alongOne));
+        const core::Vector3Double rotatedAxis = sanitizeUnitDirectionVector(
+            core::addVectors(core::addVectors(core::scaleVector(rotationBasis[0U], local.coordinateX),
+                                              core::scaleVector(rotationBasis[1U], local.coordinateY)),
+                             core::scaleVector(rotationBasis[2U], local.coordinateZ)));
+        const core::Vector3Double helper = std::abs(rotatedAxis.coordinateY) < 0.85
+                                               ? core::Vector3Double{0.0, 1.0, 0.0}
+                                               : core::Vector3Double{1.0, 0.0, 0.0};
+        const core::Vector3Double alongOne =
+            sanitizeUnitDirectionVector(core::computeCrossProduct(helper, rotatedAxis));
+        const core::Vector3Double alongTwo =
+            sanitizeUnitDirectionVector(core::computeCrossProduct(rotatedAxis, alongOne));
         const std::uint64_t phaseSeed =
             mixSplitMix64Bits(planetSeed ^ (static_cast<std::uint64_t>(frameIndex + 1U) * 0x9E3779B97F4A7C15ULL));
         frames[frameIndex] = OrogenicPlanetaryAxisFrame{

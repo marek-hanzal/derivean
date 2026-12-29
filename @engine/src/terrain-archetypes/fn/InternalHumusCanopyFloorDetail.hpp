@@ -21,10 +21,11 @@ namespace derivean::engine::terrainArchetypes::detail {
            0.20 * evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 5.5, planetSeed ^ 0x484F525A32ULL);
 }
 
-// Gravity-aligned vertical rain-rill & root-flute wave in [-1, +1] projected along radial up for cut-bank erosion texture.
-[[nodiscard]] inline double evaluateHumusCanopyFloorBankRillWave(
-    const core::Vector3Double& queryWorldPositionMeters, const core::Vector3Double& radialUnitDirection,
-    std::uint64_t planetSeed) noexcept {
+// Gravity-aligned vertical rain-rill & root-flute wave in [-1, +1] projected along radial up for cut-bank erosion
+// texture.
+[[nodiscard]] inline double evaluateHumusCanopyFloorBankRillWave(const core::Vector3Double& queryWorldPositionMeters,
+                                                                 const core::Vector3Double& radialUnitDirection,
+                                                                 std::uint64_t planetSeed) noexcept {
     const double radialMeters = core::computeDotProduct(queryWorldPositionMeters, radialUnitDirection);
     const core::Vector3Double tangentialMeters =
         core::subtractVectors(queryWorldPositionMeters, core::scaleVector(radialUnitDirection, radialMeters));
@@ -40,7 +41,8 @@ namespace derivean::engine::terrainArchetypes::detail {
 // True 3D Band A Dual Contouring detail for HumusCanopyFloor:
 //  - Smooth root-bound overhanging O-horizon turf lips (< 0 outward) above recessed A/B subsoil alcoves (> 0 inward)
 //    below the rim of incised gully cut-banks, plus subtle rain-rill soil ledges and mossy root-mound flank creases.
-// Strictly Nyquist-gated to Band A (< 6.0 m filter width), |delta| <= 1.25 m, |d(delta)/dy| <= 0.35, zero on flat fluid.
+// Strictly Nyquist-gated to Band A (< 6.0 m filter width), |delta| <= 1.25 m, |d(delta)/dy| <= 0.35, zero on flat
+// fluid.
 [[nodiscard]] inline double evaluateHumusCanopyFloorThreeDimensionalSignedDistanceDelta(
     const core::Vector3Double& queryWorldPositionMeters, double queryElevationMeters,
     double macroSurfaceElevationMeters, const WorldArchetypeContext& worldContext,

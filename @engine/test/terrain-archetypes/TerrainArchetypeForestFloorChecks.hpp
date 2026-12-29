@@ -23,22 +23,35 @@
 
 namespace derivean::engine::test::detail {
 
-[[nodiscard]] inline bool verifyHumusCanopyFloorArchetype(
-    const simulation::planetColumns::PlanetColumns& baseColumns, core::WorkQueue& fourThreadQueue) {
+[[nodiscard]] inline bool verifyHumusCanopyFloorArchetype(const simulation::planetColumns::PlanetColumns& baseColumns,
+                                                          core::WorkQueue& fourThreadQueue) {
     using namespace terrainArchetypes;
 
     // 1. Regional classification: moist vegetated temperate foothills vs desert, bare rock, alpine, glacial, karst,
     //    canyon, and quartz-arenite pillars (never steals specialized sites, zero clutter instances).
     WorldArchetypeContext forestContext{
         .unitDirection = core::normalizeVector(core::Vector3Double{0.60, 0.48, 0.64}),
-        .planetRadiusMeters = defaultPlanetRadiusMeters, .elevationMeters = 240.0, .solidSeabedElevationMeters = 240.0,
-        .surfaceTemperatureKelvin = 287.5, .soilThicknessMeters = 1.15, .poreMoistureFraction = 0.45,
-        .crustalTotalThicknessMeters = 33'500.0, .basaltFraction = 0.24, .felsicFraction = 0.72,
-        .carbonateFraction = 0.04, .brittleDamage = 0.04, .localSlopeGradient = 0.03,
-        .coarseSiliciclasticThicknessMeters = 6.0, .fineSiliciclasticThicknessMeters = 6.0,
-        .carbonateThicknessMeters = 2.0, .sedimentLithificationFraction = 0.30,
-        .vegetationCarbonKilogramsPerSquareMeter = 4.2, .budykoAridityIndex = 0.62,
-        .runoffDischargeCubicMetersPerSecond = 52.0, .planetSeed = 202604U, .columnIndex = 88U,
+        .planetRadiusMeters = defaultPlanetRadiusMeters,
+        .elevationMeters = 240.0,
+        .solidSeabedElevationMeters = 240.0,
+        .surfaceTemperatureKelvin = 287.5,
+        .soilThicknessMeters = 1.15,
+        .poreMoistureFraction = 0.45,
+        .crustalTotalThicknessMeters = 33'500.0,
+        .basaltFraction = 0.24,
+        .felsicFraction = 0.72,
+        .carbonateFraction = 0.04,
+        .brittleDamage = 0.04,
+        .localSlopeGradient = 0.03,
+        .coarseSiliciclasticThicknessMeters = 6.0,
+        .fineSiliciclasticThicknessMeters = 6.0,
+        .carbonateThicknessMeters = 2.0,
+        .sedimentLithificationFraction = 0.30,
+        .vegetationCarbonKilogramsPerSquareMeter = 4.2,
+        .budykoAridityIndex = 0.62,
+        .runoffDischargeCubicMetersPerSecond = 52.0,
+        .planetSeed = 202604U,
+        .columnIndex = 88U,
     };
     forestContext.worldPositionMeters = makeRadialQueryPosition(forestContext, 0.0);
 
@@ -51,10 +64,12 @@ namespace derivean::engine::test::detail {
         return evaluateRegionalArchetype(copy).primaryIdentifier;
     };
     if (forestWeights.primaryIdentifier != ArchetypeIdentifier::HumusCanopyFloor || forestWeights.isFallback ||
-        !compositeSample.instances.empty() ||
-        withEdits([](auto& context) { context.budykoAridityIndex = 2.35; }) != ArchetypeIdentifier::Fallback ||
-        withEdits([](auto& context) { context.vegetationCarbonKilogramsPerSquareMeter = 0.05; }) !=
-            ArchetypeIdentifier::Fallback ||
+        !compositeSample.instances.empty() || withEdits([](auto& context) {
+                                                  context.budykoAridityIndex = 2.35;
+                                              }) != ArchetypeIdentifier::Fallback ||
+        withEdits([](auto& context) {
+            context.vegetationCarbonKilogramsPerSquareMeter = 0.05;
+        }) != ArchetypeIdentifier::Fallback ||
         withEdits([](auto& context) {
             context.carbonateThicknessMeters = 140.0;
             context.carbonateFraction = 0.78;
@@ -104,7 +119,8 @@ namespace derivean::engine::test::detail {
             const ArchetypeLodContext fineBudget{.horizontalFilterWidthMeters = 1.0};
             const LocalFeatureArchetypeResult firstSample =
                 evaluateLocalFeatureArchetype(queryPoint, snowyCheckContext, forestWeights, fineBudget);
-            if (firstSample != evaluateLocalFeatureArchetype(queryPoint, snowyCheckContext, forestWeights, fineBudget) ||
+            if (firstSample !=
+                    evaluateLocalFeatureArchetype(queryPoint, snowyCheckContext, forestWeights, fineBudget) ||
                 firstSample.volume.bareBedrockExposure != 0.0f || firstSample.volume.snowCapThicknessMeters != 0.0f ||
                 firstSample.volume.threeDimensionalDetailAmplitudeMeters > 1.8f) {
                 std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: HumusCanopyFloor invariants failed\n");
@@ -155,9 +171,10 @@ namespace derivean::engine::test::detail {
         maximumDetailMagnitude = std::max(maximumDetailMagnitude, std::abs(deltaCenter));
         maximumVerticalDerivative = std::max(maximumVerticalDerivative, std::abs(deltaAbove - deltaCenter) / 0.25);
     }
-    const double streamElevation = forestContext.elevationMeters +
-        terrainArchetypes::detail::evaluateHumusCanopyFloorPoint(foundStreamDirection, forestContext, 0.5, basis, frames)
-            .reliefMeters;
+    const double streamElevation =
+        forestContext.elevationMeters + terrainArchetypes::detail::evaluateHumusCanopyFloorPoint(
+                                            foundStreamDirection, forestContext, 0.5, basis, frames)
+                                            .reliefMeters;
     const double streamDetailDelta = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
         core::scaleVector(foundStreamDirection, forestContext.planetRadiusMeters + streamElevation), streamElevation,
         streamElevation, forestContext, forestWeights, 0.5);
@@ -181,10 +198,10 @@ namespace derivean::engine::test::detail {
     };
     const auto moundMatter = sampleMatter(35.0, 0.96, {.moundKnollMask = 1.0});
     const auto pitMatter = sampleMatter(32.0, 0.96, {.cradlePitMask = 1.0});
-    const auto horizonOMatter =
-        sampleMatter(21.6, 0.72, {.gullyRimElevationOffsetMeters = 22.0, .cutBankWallMask = 1.0, .gullyBankZoneMask = 1.0});
-    const auto horizonBMatter =
-        sampleMatter(16.0, 0.72, {.gullyRimElevationOffsetMeters = 22.0, .cutBankWallMask = 1.0, .gullyBankZoneMask = 1.0});
+    const auto horizonOMatter = sampleMatter(
+        21.6, 0.72, {.gullyRimElevationOffsetMeters = 22.0, .cutBankWallMask = 1.0, .gullyBankZoneMask = 1.0});
+    const auto horizonBMatter = sampleMatter(
+        16.0, 0.72, {.gullyRimElevationOffsetMeters = 22.0, .cutBankWallMask = 1.0, .gullyBankZoneMask = 1.0});
     const auto gravelMatter = sampleMatter(10.0, 0.94, {.gravelBarMask = 1.0});
     const auto streamMatter = sampleMatter(9.0, 0.99, {.streamWaterMask = 1.0, .streamShallowFactor = 0.20});
     if (!(moundMatter.linearAlbedoRgb.g > moundMatter.linearAlbedoRgb.r && moundMatter.roughness >= 0.88f &&
@@ -192,9 +209,9 @@ namespace derivean::engine::test::detail {
           moundMatter.primaryMatterClass == surfaceVolumetricTerrain::volumetricMatterOrganicTurfMoss &&
           pitMatter.linearAlbedoRgb.r > pitMatter.linearAlbedoRgb.g && pitMatter.roughness >= 0.86f &&
           horizonBMatter.linearAlbedoRgb.r > horizonOMatter.linearAlbedoRgb.r * 1.8f &&
-          horizonBMatter.linearAlbedoRgb.r > horizonBMatter.linearAlbedoRgb.g &&
-          gravelMatter.roughness <= 0.38f && gravelMatter.wetnessFraction >= 0.65f &&
-          streamMatter.roughness <= 0.08f && streamMatter.wetnessFraction >= 0.95f &&
+          horizonBMatter.linearAlbedoRgb.r > horizonBMatter.linearAlbedoRgb.g && gravelMatter.roughness <= 0.38f &&
+          gravelMatter.wetnessFraction >= 0.65f && streamMatter.roughness <= 0.08f &&
+          streamMatter.wetnessFraction >= 0.95f &&
           streamMatter.primaryMatterClass != surfaceVolumetricTerrain::volumetricMatterOrganicTurfMoss &&
           moundMatter.bareBedrockExposure == 0.0f)) {
         std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: HumusCanopyFloor optics check failed\n");
@@ -216,13 +233,14 @@ namespace derivean::engine::test::detail {
         const bool isWoodlandBelt = direction.coordinateY > -0.35 && direction.coordinateY < 0.35;
         forestColumns->elevationMeters[columnIndex] = isWoodlandBelt ? 240.0 : -400.0;
         const double vegetationDensity =
-            isWoodlandBelt ? (1.2 + 2.4 * (0.35 - std::abs(direction.coordinateY)) +
-                              1.8 * std::max(0.0, direction.coordinateX))
-                           : 0.0;
+            isWoodlandBelt
+                ? (1.2 + 2.4 * (0.35 - std::abs(direction.coordinateY)) + 1.8 * std::max(0.0, direction.coordinateX))
+                : 0.0;
         forestColumns->vegetationCarbonMassKilograms[columnIndex] = areaSquareMeters * vegetationDensity;
         forestColumns->soilRegolithMassKilograms[columnIndex] =
-            isWoodlandBelt ? (areaSquareMeters * simulation::planetColumns::soilRegolithDensityKilogramsPerCubicMeter * 1.1)
-                           : 0.0;
+            isWoodlandBelt
+                ? (areaSquareMeters * simulation::planetColumns::soilRegolithDensityKilogramsPerCubicMeter * 1.1)
+                : 0.0;
         if (isWoodlandBelt && vegetationDensity > highestBiomass) {
             highestBiomass = vegetationDensity;
             expectedBestColumn = columnIndex;
@@ -234,9 +252,10 @@ namespace derivean::engine::test::detail {
         buildPlanetArchetypeCatalog(*forestColumns, LiveArchetypeEvents{}, ArchetypeDebugSettings{}, &fourThreadQueue);
     const auto& forestSummary =
         catalogSingle.summaries[archetypeIdentifierIndex(ArchetypeIdentifier::HumusCanopyFloor)];
-    const bool sawTopForestPin = std::any_of(catalogSingle.pins.begin(), catalogSingle.pins.end(), [&](const auto& pin) {
-        return pin.identifier == ArchetypeIdentifier::HumusCanopyFloor && pin.columnIndex == expectedBestColumn;
-    });
+    const bool sawTopForestPin =
+        std::any_of(catalogSingle.pins.begin(), catalogSingle.pins.end(), [&](const auto& pin) {
+            return pin.identifier == ArchetypeIdentifier::HumusCanopyFloor && pin.columnIndex == expectedBestColumn;
+        });
     if (!(catalogSingle == catalogFour && forestSummary.columnCount > 0U && forestSummary.pinCount >= 1U &&
           sawTopForestPin)) {
         std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: HumusCanopyFloor catalog pin selection failed\n");

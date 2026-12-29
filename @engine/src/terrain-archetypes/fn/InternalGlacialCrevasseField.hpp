@@ -103,10 +103,9 @@ struct GlacialCrevasseEvaluation {
         twoPi * (alongFlowMeters / 210.0 + 0.72 * (signedCrossCoordinate * signedCrossCoordinate) + 0.18 * warpMedium);
     const double ogiveSine = std::sin(ogivePhaseRadians);
     const double ogiveWaveMeters = 3.2 * ogiveSine * nyquistOgive * tongueMask;
-    const double ogiveBlueIceFraction =
-        std::clamp(evaluateHermiteSmoothStep(-0.18, 0.74, -ogiveSine) * (0.50 + 0.50 * icefallZoneIntensity) *
-                       nyquistOgive * tongueMask,
-                   0.0, 1.0);
+    const double ogiveBlueIceFraction = std::clamp(evaluateHermiteSmoothStep(-0.18, 0.74, -ogiveSine) *
+                                                       (0.50 + 0.50 * icefallZoneIntensity) * nyquistOgive * tongueMask,
+                                                   0.0, 1.0);
 
     return GlacialCrevasseEvaluation{
         .depthMeters = combinedDepthMeters,

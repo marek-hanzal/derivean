@@ -70,10 +70,9 @@ inline constexpr double dayTimeImpactFluenceChangeTolerance = 1.0e-6;
             return true;
         }
 
-        const double nextIceFraction =
-            (nextWaterDepthMeters > 0.0 && columns.surfaceIceMassKilograms[cellIndex] > 0.0)
-                ? std::clamp(columns.surfaceIceFraction[cellIndex], 0.0, 1.0)
-                : 0.0;
+        const double nextIceFraction = (nextWaterDepthMeters > 0.0 && columns.surfaceIceMassKilograms[cellIndex] > 0.0)
+                                           ? std::clamp(columns.surfaceIceFraction[cellIndex], 0.0, 1.0)
+                                           : 0.0;
         const double previousIceFraction =
             hasPreviousIce ? static_cast<double>(previousRelief.hydrosphere.cellSurfaceIceFraction[cellIndex]) : 0.0;
         if (std::abs(nextIceFraction - previousIceFraction) > dayTimeSeaIceFractionChangeTolerance) {

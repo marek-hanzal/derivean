@@ -50,8 +50,7 @@ class HorizonEnvelopeRenderer {
                                              const engine::surfaceExplorer::SurfaceRelief* relief,
                                              double planetRadiusMeters, const PlanetSurfaceUniforms& surfaceUniforms,
                                              core::WorkQueue* workQueue, bool allowProgressiveStreaming,
-                                             std::uint64_t landingGeneration,
-                                             double gpuUploadBudgetMilliseconds = -1.0,
+                                             std::uint64_t landingGeneration, double gpuUploadBudgetMilliseconds = -1.0,
                                              double* recordedUploadMillisecondsOut = nullptr);
 
     void drawDepthPrepass(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
@@ -142,17 +141,20 @@ class HorizonEnvelopeRenderer {
         std::jthread workerThread{};
     };
 
-    void cancelPendingAsyncBuild() noexcept { pendingAsyncBuild_.reset(); }
+    void cancelPendingAsyncBuild() noexcept {
+        pendingAsyncBuild_.reset();
+    }
+
     void refreshCoveredStaticChunkKeys(std::span<const glm::vec4> candidateStaticChunks) {
         collectBandCCoveredStaticChunkKeys(candidateStaticChunks, activeState_.centerOriginChartMeters,
                                            activeInnerHalfExtentMeters(), activeOuterHalfExtentMeters(),
                                            hasDrawableRing(), coveredStaticChunkKeys_);
     }
+
     [[nodiscard]] bool uploadResidentPayload(SDL_GPUCommandBuffer* commandBuffer,
                                              const ThreeBandFrameIdentity& identity, glm::dvec3 solarDirectionChartUnit,
                                              bool vertexBufferOnly, bool allowProgressiveStreaming,
-                                             double gpuUploadBudgetMilliseconds,
-                                             double* recordedUploadMillisecondsOut);
+                                             double gpuUploadBudgetMilliseconds, double* recordedUploadMillisecondsOut);
 
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUGraphicsPipeline* hdrOpaquePipeline_ = nullptr;

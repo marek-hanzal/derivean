@@ -76,9 +76,8 @@ struct PitAndMoundDipoleSample {
                 const double kernel = oneMinusSquared * oneMinusSquared * oneMinusSquared;
                 elevationDeltaSum += moundHeightMeters * strengthScale * kernel;
                 moundMaskSum += strengthScale * kernel;
-                const double steepFrontFace =
-                    evaluateHermiteSmoothStep(-0.92, -0.35, moundNormalizedAlong) *
-                    (1.0 - evaluateHermiteSmoothStep(-0.32, 0.08, moundNormalizedAlong));
+                const double steepFrontFace = evaluateHermiteSmoothStep(-0.92, -0.35, moundNormalizedAlong) *
+                                              (1.0 - evaluateHermiteSmoothStep(-0.32, 0.08, moundNormalizedAlong));
                 slumpMaskSum += strengthScale * kernel * steepFrontFace;
             }
 

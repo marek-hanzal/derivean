@@ -1,10 +1,11 @@
 #pragma once
 
+#include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
-#include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-clipmap/constant/SurfaceClipmapSettings.hpp"
 #include "surface-clipmap/fn/EncodeHalfFloat.hpp"
+#include "surface-clipmap/fn/EvaluateClipmapArchetypeElevation.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/fn/ApplyLiveSurfaceEditLedgers.hpp"
@@ -77,6 +78,9 @@ inline void sampleSurfaceClipmapTexel(
             impactCraterOptical = sample.impactCraterOptical;
             oceanSurfaceDecomposition = sample.oceanSurfaceDecomposition;
             opticalProperties = sample.opticalProperties;
+            applyClipmapArchetypeElevationIfApplicable(*planetary, direction, radiusMeters, filterWidthMeters,
+                                                       oceanSurfaceDecomposition, hintTriangleIndex,
+                                                       regionalImpactCraters, singleTriangleRegion, elevationMeters);
         }
     }
 

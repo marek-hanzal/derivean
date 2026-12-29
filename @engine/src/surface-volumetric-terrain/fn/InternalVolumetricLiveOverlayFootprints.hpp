@@ -65,12 +65,12 @@ struct VolumetricLiveOverlayFootprintOverlap {
         nextRevision.liveSeismicLedgerRevision != previousRevision.liveSeismicLedgerRevision;
     const bool seismicThermalChanged =
         nextRevision.liveSeismicThermalBucketRevision != previousRevision.liveSeismicThermalBucketRevision;
-    return (bolideLedgerChanged ? static_cast<unsigned int>(liveOverlayBitBolide)
-                                : (bolideThermalChanged ? static_cast<unsigned int>(liveOverlayBitIncandescentBolide)
-                                                        : 0U)) |
-           (seismicLedgerChanged ? static_cast<unsigned int>(liveOverlayBitSeismic)
-                                 : (seismicThermalChanged ? static_cast<unsigned int>(liveOverlayBitIncandescentSeismic)
-                                                          : 0U)) |
+    return (bolideLedgerChanged
+                ? static_cast<unsigned int>(liveOverlayBitBolide)
+                : (bolideThermalChanged ? static_cast<unsigned int>(liveOverlayBitIncandescentBolide) : 0U)) |
+           (seismicLedgerChanged
+                ? static_cast<unsigned int>(liveOverlayBitSeismic)
+                : (seismicThermalChanged ? static_cast<unsigned int>(liveOverlayBitIncandescentSeismic) : 0U)) |
            (nextRevision.localFlowPatchRevision != previousRevision.localFlowPatchRevision
                 ? static_cast<unsigned int>(liveOverlayBitMagmaFlow)
                 : 0U) |

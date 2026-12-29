@@ -4,10 +4,10 @@
 #include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
+#include "surface-volumetric-terrain/VolumetricTerrainCoreChecks.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainCacheRevision.hpp"
 #include "surface-volumetric-terrain/service/VolumetricTerrainBrickCache.hpp"
-#include "surface-volumetric-terrain/VolumetricTerrainCoreChecks.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <chrono>
@@ -117,8 +117,8 @@ namespace derivean::engine::test::dayTimeContinuity {
 
     bool fullClearedOnAmbient = true;
     const auto ambientRevision = buildVolumetricTerrainCacheRevision(*ambientRelief, 0U);
-    const auto evictedAmbient =
-        brickCache.synchronizeRevision(explorer, radiusMeters, ambientRevision, ambientRelief.get(), &fullClearedOnAmbient);
+    const auto evictedAmbient = brickCache.synchronizeRevision(explorer, radiusMeters, ambientRevision,
+                                                               ambientRelief.get(), &fullClearedOnAmbient);
     if (fullClearedOnAmbient || !evictedAmbient.empty() || brickCache.residentBrickCount() != 2U) {
         std::fprintf(stderr, "[FAIL] DayTimeContinuity: ambient DayTime tick evicted bricks (full=%d evicted=%zu)\n",
                      static_cast<int>(fullClearedOnAmbient), evictedAmbient.size());

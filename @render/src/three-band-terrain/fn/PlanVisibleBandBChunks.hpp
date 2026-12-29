@@ -165,10 +165,9 @@ inline void collectBandCCoveredStaticChunkKeys(std::span<const glm::vec4> candid
         if (maximumChebyshev > activeOuterHalfExtentMeters + 0.5) {
             continue;
         }
-        const bool strictlyOutsideInnerSquare = (maximumEast <= -activeInnerHalfExtentMeters + 0.5) ||
-                                                (minimumEast >= activeInnerHalfExtentMeters - 0.5) ||
-                                                (maximumSouth <= -activeInnerHalfExtentMeters + 0.5) ||
-                                                (minimumSouth >= activeInnerHalfExtentMeters - 0.5);
+        const bool strictlyOutsideInnerSquare =
+            (maximumEast <= -activeInnerHalfExtentMeters + 0.5) || (minimumEast >= activeInnerHalfExtentMeters - 0.5) ||
+            (maximumSouth <= -activeInnerHalfExtentMeters + 0.5) || (minimumSouth >= activeInnerHalfExtentMeters - 0.5);
         if (strictlyOutsideInnerSquare) {
             coveredKeysOut.insert(SurfaceChunkBoundsKey{westMeters, northMeters, edgeMeters});
         }

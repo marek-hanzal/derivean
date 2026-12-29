@@ -144,7 +144,8 @@ struct HoistedColumnVerticalProjection {
 // envelope skipping (outside |base| > maxDelta + 3*h, sign and adjacent AO probes are guaranteed unaffected).
 [[nodiscard]] inline double evaluateHoistedVolumetricColumnMacroDistanceFast(
     const PreparedVolumetricColumn& prepared, const HoistedColumnVerticalProjection& projection,
-    const HoistedElevationAngleBasis& level, const terrainArchetypes::ArchetypeThreeDimensionalColumnCache& archetypeCache,
+    const HoistedElevationAngleBasis& level,
+    const terrainArchetypes::ArchetypeThreeDimensionalColumnCache& archetypeCache,
     bool activeLandThreeDimensionalDetail, bool flatBypass, double minimumActiveY, double maximumActiveY,
     double envelopePaddingMeters) noexcept {
     const double elevationMeters = level.elevationMeters;
@@ -157,14 +158,14 @@ struct HoistedColumnVerticalProjection {
         return slopedDistance;
     }
     if (activeLandThreeDimensionalDetail) {
-        const double windowWeight =
-            1.0 - simulation::math::evaluateSmoothStep(archetypeCache.surfaceWindowInnerMeters,
-                                                       archetypeCache.surfaceWindowOuterMeters,
-                                                       std::abs(elevationOffset));
+        const double windowWeight = 1.0 - simulation::math::evaluateSmoothStep(archetypeCache.surfaceWindowInnerMeters,
+                                                                               archetypeCache.surfaceWindowOuterMeters,
+                                                                               std::abs(elevationOffset));
         if (std::abs(slopedDistance) > archetypeCache.maximumDeltaBoundMeters * windowWeight + envelopePaddingMeters) {
             return slopedDistance;
         }
-        const glm::dvec3 queryWorld = prepared.planetFixedSurfaceMeters + prepared.surfaceDirectionUnit * elevationMeters;
+        const glm::dvec3 queryWorld =
+            prepared.planetFixedSurfaceMeters + prepared.surfaceDirectionUnit * elevationMeters;
         return slopedDistance + terrainArchetypes::evaluateArchetypeThreeDimensionalSignedDistanceDeltaCached(
                                     {queryWorld.x, queryWorld.y, queryWorld.z}, elevationMeters,
                                     prepared.solidBedElevationMeters, archetypeCache);

@@ -73,7 +73,8 @@ struct ExcludedBandBoundsIndex {
         }
         const std::int64_t candidateWestMeters = static_cast<std::int64_t>(candidate.westMeters);
         const std::int64_t candidateNorthMeters = static_cast<std::int64_t>(candidate.northMeters);
-        const std::int64_t candidateEastEndMeters = candidateWestMeters + static_cast<std::int64_t>(candidate.edgeMeters);
+        const std::int64_t candidateEastEndMeters =
+            candidateWestMeters + static_cast<std::int64_t>(candidate.edgeMeters);
         const std::int64_t candidateSouthEndMeters =
             candidateNorthMeters + static_cast<std::int64_t>(candidate.edgeMeters);
         if (candidateEastEndMeters <= minimumEastMeters || candidateWestMeters >= maximumEastMeters ||
@@ -155,8 +156,7 @@ inline void populateFilteredBandBCoveredStaticChunkKeys(std::span<const BandBMes
                                                         CoveredThreeBandStaticChunkSet& coveredKeysOut) {
     coveredKeysOut.clear();
     for (const BandBMeshletTileKey& tileKey : keySequence) {
-        if (!excludedLowerBandIndex.overlaps(tileKey.boundsKey) &&
-            !excludedUpperBandKeys.contains(tileKey.boundsKey)) {
+        if (!excludedLowerBandIndex.overlaps(tileKey.boundsKey) && !excludedUpperBandKeys.contains(tileKey.boundsKey)) {
             coveredKeysOut.insert(tileKey.boundsKey);
         }
     }

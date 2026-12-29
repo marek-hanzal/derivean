@@ -16,7 +16,7 @@
 
 namespace derivean::render::world {
 
-// Single opaque depth draw hook shared by 3-cascade shadows and the reversed-Z camera depth prepass.
+// Single opaque depth draw hook shared by 4-cascade shadows and the reversed-Z camera depth prepass.
 inline void recordOpaqueSurfaceDepthGeometry(SDL_GPURenderPass* depthRenderPass, SDL_GPUCommandBuffer* commandBuffer,
                                              const PlanetSurfacePassInputs& inputs,
                                              const PlanetSurfaceUniforms& passUniforms,
@@ -34,8 +34,8 @@ inline void recordOpaqueSurfaceDepthGeometry(SDL_GPURenderPass* depthRenderPass,
     }
 }
 
-// Encodes 3-cascade directional shadow maps, reversed-Z camera depth prepass (reused via LOADOP_LOAD + COMPAREOP_EQUAL
-// in Pass 1), and half-res compute GTAO before Pass 1.
+// Encodes 4-cascade directional shadow maps (4.8 km), reversed-Z camera depth prepass (reused via LOADOP_LOAD +
+// COMPAREOP_EQUAL in Pass 1), and half-res compute GTAO before Pass 1.
 [[nodiscard]] inline bool recordSurfaceShadowPrepassAndOcclusion(
     const PlanetSurfacePassInputs& inputs, const PlanetSurfaceUniforms& surfaceUniforms,
     std::uint32_t resolvedDepthWidthPixels, std::uint32_t resolvedDepthHeightPixels, bool hasDynamicVoxels,

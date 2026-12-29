@@ -48,8 +48,8 @@ struct ThreeBandPartitionResult {
 // hysteresis (promote = 0.8 * R, demote = 1.2 * R) and exact Band C inner-square alignment when active.
 void partitionThreeBandTiles(std::span<const glm::vec4> culledVisibleChunks, glm::dvec2 observerChartMeters,
                              glm::dvec2 horizonRingCenterMeters, double horizonRingInnerHalfExtentMeters,
-                             bool horizonRingActive, std::uint64_t chartIdentityHash, ThreeBandPartitionState& stateInOut,
-                             ThreeBandPartitionResult& resultOut);
+                             bool horizonRingActive, std::uint64_t chartIdentityHash,
+                             ThreeBandPartitionState& stateInOut, ThreeBandPartitionResult& resultOut);
 
 // Collects Band B's effective render candidates for zero-hole progressive handoff: includes all Band B-owned tiles
 // PLUS any Band A-owned tiles whose Band A volumetric bricks are not yet atomically resident on the GPU.

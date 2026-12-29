@@ -47,8 +47,8 @@ struct HumusCanopyFloorMacroSample {
 };
 
 // Sphere-safe triplanar evaluation of rolling humus-mantled hills, incised meandering drainage channels with dendritic
-// tributary swales, and asymmetric pit-and-mound micro-topography across Band A, Band B, and Band C (zero polar stretch;
-// lowest channel floor anchored strictly >= +6.8 m above base elevation).
+// tributary swales, and asymmetric pit-and-mound micro-topography across Band A, Band B, and Band C (zero polar
+// stretch; lowest channel floor anchored strictly >= +6.8 m above base elevation).
 [[nodiscard]] inline HumusCanopyFloorPointSample evaluateHumusCanopyFloorPoint(
     const core::Vector3Double& unitDirection, const WorldArchetypeContext& worldContext,
     double horizontalFilterWidthMeters, const std::array<core::Vector3Double, 3U>& basis,

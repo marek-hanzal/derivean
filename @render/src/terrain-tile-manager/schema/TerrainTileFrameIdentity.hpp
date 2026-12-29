@@ -84,8 +84,7 @@ struct TerrainTileFrameIdentity {
 [[nodiscard]] inline TerrainTileFrameIdentity makeTerrainTileFrameIdentity(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief& relief,
     double planetRadiusMeters, std::uint64_t landingGeneration) noexcept {
-    const auto volumetricRevision =
-        engine::surfaceVolumetricTerrain::buildVolumetricTerrainCacheRevision(relief, 0U);
+    const auto volumetricRevision = engine::surfaceVolumetricTerrain::buildVolumetricTerrainCacheRevision(relief, 0U);
     return TerrainTileFrameIdentity{
         .initialized = true,
         .planetSeed = relief.planetaryCells ? relief.planetaryCells->planetSeed : 0U,
@@ -93,7 +92,8 @@ struct TerrainTileFrameIdentity {
         .sourceMatterRevision = volumetricRevision.sourceMatterRevision,
         .liveOverlayRevision = computeTerrainTileLiveOverlayRevision(volumetricRevision),
         .landingGeneration = landingGeneration,
-        .chartIdentityHash = computeTerrainTileChartIdentityHash(explorer, relief, planetRadiusMeters, landingGeneration),
+        .chartIdentityHash =
+            computeTerrainTileChartIdentityHash(explorer, relief, planetRadiusMeters, landingGeneration),
         .chartEastAxis = explorer.east,
         .chartUpAxis = explorer.up,
         .chartSouthAxis = explorer.south,

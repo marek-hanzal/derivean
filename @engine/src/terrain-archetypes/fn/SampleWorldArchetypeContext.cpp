@@ -38,9 +38,9 @@ WorldArchetypeContext sampleWorldArchetypeContextFromPlanetaryReliefDirect(
     context.unitDirection = unitDirection;
     context.planetRadiusMeters = resolvedRadiusMeters;
     context.planetSeed = planetary.planetSeed;
-    context.sourceRevision =
-        (liveRelief != nullptr && liveRelief->sourceMatterRevision != 0U) ? liveRelief->sourceMatterRevision
-                                                                          : planetary.sourceMatterRevision;
+    context.sourceRevision = (liveRelief != nullptr && liveRelief->sourceMatterRevision != 0U)
+                                 ? liveRelief->sourceMatterRevision
+                                 : planetary.sourceMatterRevision;
 
     if (!surfaceExplorer::hasValidPlanetarySurfaceRelief(planetary)) {
         context.worldPositionMeters = core::scaleVector(unitDirection, resolvedRadiusMeters);
@@ -89,11 +89,10 @@ WorldArchetypeContext sampleWorldArchetypeContextFromPlanetaryReliefDirect(
 
     if (planetary.hasPlasticDamage) {
         const double interpolatedDamage =
-            planetary.interpolateDelaunay
-                ? (barycentricWeights[0U] * located.vertexDamages[0U] +
-                   barycentricWeights[1U] * located.vertexDamages[1U] +
-                   barycentricWeights[2U] * located.vertexDamages[2U])
-                : static_cast<double>(planetary.cellPlasticDamages[located.nearestCellIndex]);
+            planetary.interpolateDelaunay ? (barycentricWeights[0U] * located.vertexDamages[0U] +
+                                             barycentricWeights[1U] * located.vertexDamages[1U] +
+                                             barycentricWeights[2U] * located.vertexDamages[2U])
+                                          : static_cast<double>(planetary.cellPlasticDamages[located.nearestCellIndex]);
         context.brittleDamage = detail::sanitizeClampedUnitDouble(interpolatedDamage);
     }
     if (planetary.cellSlopeMagnitudes.size() == planetary.cellElevationsMeters.size()) {
@@ -112,8 +111,8 @@ WorldArchetypeContext sampleWorldArchetypeContextFromPlanetaryReliefDirect(
     if (planetary.hasImpactCraters && planetary.grid && planetary.impactCatalog && planetary.impactSpatialIndex) {
         surfaceExplorer::applyAuthoritativeImpactCraterOverlay(
             *planetary.grid, *planetary.impactCatalog, *planetary.impactSpatialIndex, unitDirection,
-            located.nearestCellIndex, solidElevationMeters, nullptr, nullptr, regionalImpactCraters,
-            &vertexCellIndices, &barycentricWeights);
+            located.nearestCellIndex, solidElevationMeters, nullptr, nullptr, regionalImpactCraters, &vertexCellIndices,
+            &barycentricWeights);
     }
 
     // Pure raw SCVT hydrosphere: equipotential wet basin, water depth, JONSWAP wave fields, Archimedes freeboard.
@@ -132,12 +131,12 @@ WorldArchetypeContext sampleWorldArchetypeContextFromPlanetaryReliefDirect(
             context.waterDepthMeters = detail::sanitizeNonNegativeDouble(oceanDecomposition.effectiveWaterDepthMeters);
             context.surfaceIceFraction =
                 detail::sanitizeClampedUnitDouble(static_cast<double>(oceanDecomposition.seaIceConcentrationFraction));
-            context.seaIceBlendWeight =
-                static_cast<float>(detail::sanitizeClampedUnitDouble(static_cast<double>(oceanDecomposition.seaIceBlendWeight)));
+            context.seaIceBlendWeight = static_cast<float>(
+                detail::sanitizeClampedUnitDouble(static_cast<double>(oceanDecomposition.seaIceBlendWeight)));
             context.seaIceFreeboardDeltaMeters =
                 detail::sanitizeNonNegativeDouble(oceanDecomposition.seaIceFreeboardDeltaMeters);
-            context.oceanSignificantWaveHeightMeters = static_cast<float>(
-                detail::sanitizeNonNegativeDouble(static_cast<double>(oceanDecomposition.oceanSignificantWaveHeightMeters)));
+            context.oceanSignificantWaveHeightMeters = static_cast<float>(detail::sanitizeNonNegativeDouble(
+                static_cast<double>(oceanDecomposition.oceanSignificantWaveHeightMeters)));
             context.oceanPeakWavePeriodSeconds = static_cast<float>(
                 detail::sanitizeNonNegativeDouble(static_cast<double>(oceanDecomposition.oceanPeakWavePeriodSeconds)));
             context.oceanDominantWaveDirectionUnit = {
@@ -172,9 +171,9 @@ WorldArchetypeContext sampleWorldArchetypeContextDirect(const surfaceExplorer::S
                                                         std::uint32_t& delaunayTriangleHintInOut,
                                                         const LiveArchetypeEvents& liveEvents) noexcept {
     if (relief.planetaryCells && surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief.planetaryCells)) {
-        return sampleWorldArchetypeContextFromPlanetaryReliefDirect(
-            *relief.planetaryCells, surfaceDirectionUnit, planetRadiusMeters, delaunayTriangleHintInOut, nullptr,
-            nullptr, &relief, liveEvents);
+        return sampleWorldArchetypeContextFromPlanetaryReliefDirect(*relief.planetaryCells, surfaceDirectionUnit,
+                                                                    planetRadiusMeters, delaunayTriangleHintInOut,
+                                                                    nullptr, nullptr, &relief, liveEvents);
     }
 
     WorldArchetypeContext context = buildWorldArchetypeContextFromSurfaceVoxelColumn(

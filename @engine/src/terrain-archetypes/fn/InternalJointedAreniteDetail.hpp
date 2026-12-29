@@ -76,11 +76,10 @@ namespace derivean::engine::terrainArchetypes::detail {
     const double strataWaveMeters = evaluateJointedAreniteIronstoneStrataWave(
         queryHeightAboveFloorMeters, queryWorldPositionMeters, worldContext.planetSeed);
     const double verticalFractureModulation =
-        0.86 + 0.14 * evaluateSmoothLatticeNoiseSigned(
-                          core::Vector3Double{queryWorldPositionMeters.coordinateX,
-                                              queryWorldPositionMeters.coordinateY * 0.16,
-                                              queryWorldPositionMeters.coordinateZ},
-                          18.0, worldContext.planetSeed ^ 0x41524652414331ULL);
+        0.86 + 0.14 * evaluateSmoothLatticeNoiseSigned(core::Vector3Double{queryWorldPositionMeters.coordinateX,
+                                                                           queryWorldPositionMeters.coordinateY * 0.16,
+                                                                           queryWorldPositionMeters.coordinateZ},
+                                                       18.0, worldContext.planetSeed ^ 0x41524652414331ULL);
 
     const double rawSignedDeltaMeters = -1.0 * strataWaveMeters * verticalFractureModulation;
     return std::clamp(rawSignedDeltaMeters, -2.1, 2.1) * nyquistBandAGate * surfaceWindow * shaftZoneGate;

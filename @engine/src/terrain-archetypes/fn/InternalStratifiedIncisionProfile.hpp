@@ -30,8 +30,7 @@ struct StratifiedFaceIncisionSample {
                       1.12);
 }
 
-[[nodiscard]] inline double computeWrappedPeriodicOffsetMeters(double coordinateMeters,
-                                                               double spacingMeters) noexcept {
+[[nodiscard]] inline double computeWrappedPeriodicOffsetMeters(double coordinateMeters, double spacingMeters) noexcept {
     const double cycle = coordinateMeters / spacingMeters;
     return (cycle - std::floor(cycle + 0.5)) * spacingMeters;
 }
@@ -42,7 +41,8 @@ struct StratifiedFaceIncisionSample {
                                                                              double stepCrispness,
                                                                              double totalIncisionDepthMeters) noexcept {
     const double clampedWall = std::clamp(normalizedWallCoordinate, 0.0, 1.0);
-    // 1. Basal crystalline basement gorge walls (u: 0.044 -> 0.155, +148 m; flat continuous channel floor for u < 0.044).
+    // 1. Basal crystalline basement gorge walls (u: 0.044 -> 0.155, +148 m; flat continuous channel floor for u <
+    // 0.044).
     const double basementLowerRise = 70.0 * evaluateHermiteSmoothStep(0.044, 0.098, clampedWall);
     const double basementUpperRise = 78.0 * evaluateHermiteSmoothStep(0.102, 0.155, clampedWall);
     // 2. Broad basal shale terrace bench with crisp lower sandstone brink lip (u: 0.155 -> 0.365, +74 m).
@@ -92,22 +92,18 @@ struct StratifiedFaceIncisionSample {
     const double phaseOne = twoPi * convertBitsToUnitDouble(phaseHashTwo);
     const double phaseTwo = twoPi * convertBitsToUnitDouble(phaseHashThree);
 
-    const double warpCoarse =
-        evaluateSmoothLatticeNoiseSigned(warpedSurfaceMeters, 4'200.0, faceSeed ^ 0x57525031ULL);
+    const double warpCoarse = evaluateSmoothLatticeNoiseSigned(warpedSurfaceMeters, 4'200.0, faceSeed ^ 0x57525031ULL);
     const double warpMediumOne =
         evaluateSmoothLatticeNoiseSigned(warpedSurfaceMeters, 1'650.0, faceSeed ^ 0x57525032ULL);
     const double warpMediumTwo =
         evaluateSmoothLatticeNoiseSigned(warpedSurfaceMeters, 1'380.0, faceSeed ^ 0x57525033ULL);
-    const double warpFineOne =
-        evaluateSmoothLatticeNoiseSigned(warpedSurfaceMeters, 540.0, faceSeed ^ 0x57525034ULL);
-    const double warpFineTwo =
-        evaluateSmoothLatticeNoiseSigned(warpedSurfaceMeters, 480.0, faceSeed ^ 0x57525035ULL);
+    const double warpFineOne = evaluateSmoothLatticeNoiseSigned(warpedSurfaceMeters, 540.0, faceSeed ^ 0x57525034ULL);
+    const double warpFineTwo = evaluateSmoothLatticeNoiseSigned(warpedSurfaceMeters, 480.0, faceSeed ^ 0x57525035ULL);
 
-    const double meanderDisplacementMeters =
-        1'420.0 * std::sin(twoPi * (axisTwoMeters / 9'800.0) + phaseZero) +
-        620.0 * std::sin(twoPi * (axisTwoMeters / 4'500.0) + phaseOne) +
-        240.0 * std::sin(twoPi * (axisTwoMeters / 2'100.0) + phaseTwo) + 480.0 * warpCoarse +
-        150.0 * warpMediumOne;
+    const double meanderDisplacementMeters = 1'420.0 * std::sin(twoPi * (axisTwoMeters / 9'800.0) + phaseZero) +
+                                             620.0 * std::sin(twoPi * (axisTwoMeters / 4'500.0) + phaseOne) +
+                                             240.0 * std::sin(twoPi * (axisTwoMeters / 2'100.0) + phaseTwo) +
+                                             480.0 * warpCoarse + 150.0 * warpMediumOne;
 
     const double signedTrunkOffsetMeters =
         computeWrappedPeriodicOffsetMeters(axisOneMeters + meanderDisplacementMeters, trunkSpacingMeters);

@@ -117,14 +117,14 @@ inline void appendStitchedFluidVariantIndices(std::uint8_t coarseEdgesMask, std:
                                               std::int32_t stepSouth, bool coarseEdge) {
         const std::uint32_t stride = coarseEdge ? 2U : 1U;
         for (std::uint32_t step = 0U; step < archetypeFluidCellsPerSide; step += stride) {
-            const auto firstEast = static_cast<std::uint32_t>(
-                static_cast<std::int32_t>(startEast) + static_cast<std::int32_t>(step) * stepEast);
-            const auto firstSouth = static_cast<std::uint32_t>(
-                static_cast<std::int32_t>(startSouth) + static_cast<std::int32_t>(step) * stepSouth);
-            const auto secondEast = static_cast<std::uint32_t>(
-                static_cast<std::int32_t>(startEast) + static_cast<std::int32_t>(step + stride) * stepEast);
-            const auto secondSouth = static_cast<std::uint32_t>(
-                static_cast<std::int32_t>(startSouth) + static_cast<std::int32_t>(step + stride) * stepSouth);
+            const auto firstEast = static_cast<std::uint32_t>(static_cast<std::int32_t>(startEast) +
+                                                              static_cast<std::int32_t>(step) * stepEast);
+            const auto firstSouth = static_cast<std::uint32_t>(static_cast<std::int32_t>(startSouth) +
+                                                               static_cast<std::int32_t>(step) * stepSouth);
+            const auto secondEast = static_cast<std::uint32_t>(static_cast<std::int32_t>(startEast) +
+                                                               static_cast<std::int32_t>(step + stride) * stepEast);
+            const auto secondSouth = static_cast<std::uint32_t>(static_cast<std::int32_t>(startSouth) +
+                                                                static_cast<std::int32_t>(step + stride) * stepSouth);
             const auto topFirst = static_cast<std::uint32_t>(fluidGridSlotIndex(firstEast, firstSouth));
             const auto topSecond = static_cast<std::uint32_t>(fluidGridSlotIndex(secondEast, secondSouth));
             const std::uint32_t bottomFirst = fluidPerimeterSkirtVertexIndex(firstEast, firstSouth);

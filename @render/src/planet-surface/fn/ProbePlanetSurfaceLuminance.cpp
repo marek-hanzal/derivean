@@ -1,8 +1,8 @@
 #include "planet-surface/fn/ProbePlanetSurfaceLuminance.hpp"
 
 #include "math/fn/Smoothstep.hpp"
-#include "planet-surface/fn/SampleExposureGroundSurface.hpp"
 #include "planet-surface/fn/PackSurfaceAlbedo.hpp"
+#include "planet-surface/fn/SampleExposureGroundSurface.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "world/fn/ComputeAtmosphericOpticalUniforms.hpp"
 #include "world/fn/ComputeSurfaceDirectSunTransmittance.hpp"

@@ -90,9 +90,9 @@ struct PreparedVolumetricColumn {
         prepared.archetypeThreeDimensionalDetailAmplitudeMeters =
             std::max(0.0, static_cast<double>(column.archetypeThreeDimensionalDetailAmplitudeMeters));
         const double inverseCosineSlope = 1.0 / std::max(prepared.cosineSlope, 0.25);
-        const double detailExtentMeters = std::min(
-            prepared.archetypeThreeDimensionalDetailAmplitudeMeters * inverseCosineSlope,
-            computeLandArchetypeVerticalWindowCeilingMeters(column.primaryArchetype));
+        const double detailExtentMeters =
+            std::min(prepared.archetypeThreeDimensionalDetailAmplitudeMeters * inverseCosineSlope,
+                     computeLandArchetypeVerticalWindowCeilingMeters(column.primaryArchetype));
         prepared.activeUndercutExtentMeters = 0.50 + detailExtentMeters;
         prepared.activeOverhangExtentMeters = 0.50 + detailExtentMeters;
         expandColumnExtentsForStratifiedTiles(prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount,

@@ -1,8 +1,11 @@
-// Clean primitive material/mixture shading for 3D volumetric terrain: preserves authoritative CPU mineralogy albedo,
-// physical roughness, smooth wetness response, and crisp geometric normals lit directly by Sun, cascade shadows,
-// baked 3D volumetric occlusion + GTAO, clipmap GI/sky bounce, and atmospheric sky with zero baked detail noise.
+// Data-driven per-pixel triplanar procedural material shading for unified CDLOD and 3D Dual Contouring terrain:
+// preserves authoritative CPU mineralogy chromaticity, perturbs normals via Mikkelsen (2010/2020) surface-gradient
+// projection, folds sub-pixel slope variance via Toksvig (2005), drives micro-basin-first wetness pooling (Lekner &
+// Dorf 1988), and populates micro-cavity AO, grazing-sun height micro-shadowing, velvet scatter, and crystal glints.
 #pragma once
 
+#include "planet-surface/SurfaceMicrostructureTable.slang"
+#include "planet-surface/SurfaceTriplanarMicrostructure.slang"
 #include "planet-surface/VolumetricTerrainCommon.slang"
 
 struct VolumetricMatterShadingResult {
@@ -17,51 +20,104 @@ struct VolumetricMatterShadingResult {
 };
 
 VolumetricMatterShadingResult evaluateVolumetricMatterShading(
-    VolumetricTerrainVertexOutput input, float3 surfaceNormalUnit, float3 radialUpUnit, float3 viewDirectionUnit
+    VolumetricTerrainVertexOutput input, float3 surfaceNormalUnit, float3 radialUpUnit, float3 viewDirectionUnit,
+    float3 sunDirectionUnit, float3 materialDerivativeX, float3 materialDerivativeY, uint4 surfaceGrid
 ) {
     const float bedrockWeight = saturate(input.primarySurfaceWeights.x);
-    const float vegetationTurfWeight = saturate(input.primarySurfaceWeights.w);
     const float snowFirnWeight = saturate(input.cryosphereAndSandWeights.x);
     const float glacialBlueIceWeight = saturate(input.cryosphereAndSandWeights.y);
     const float snowIceCover = saturate(snowFirnWeight + glacialBlueIceWeight);
 
-    float3 shadedAlbedo = clamp(input.linearAlbedoAndBakedOcclusion.xyz, float3(0.0015), float3(0.96));
-    float resolvedRoughness = clamp(input.opticalStrataAndTemperature.x, 0.14, 0.97);
+    // Orthonormal chart-curved tangent basis matching VolumetricTerrainCommon.slang bit-for-bit.
+    const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - radialUpUnit * radialUpUnit.x);
+    const float3 southTangentUnit = normalize(cross(eastTangentUnit, radialUpUnit));
+    const float3 surfaceNormalChartUnit = normalize(float3(
+        dot(surfaceNormalUnit, eastTangentUnit), dot(surfaceNormalUnit, radialUpUnit),
+        dot(surfaceNormalUnit, southTangentUnit)));
+    const float3 sunDirectionChartUnit = normalize(float3(
+        dot(sunDirectionUnit, eastTangentUnit), dot(sunDirectionUnit, radialUpUnit),
+        dot(sunDirectionUnit, southTangentUnit)));
+    const float3 viewDirectionChartUnit = normalize(float3(
+        dot(viewDirectionUnit, eastTangentUnit), dot(viewDirectionUnit, radialUpUnit),
+        dot(viewDirectionUnit, southTangentUnit)));
 
+    // Pixel footprint in meters derived strictly from uniform screen-space derivatives passed from fragmentMain.
+    const float horizontalFootprintMeters =
+        max(max(length(materialDerivativeX.xz), length(materialDerivativeY.xz)), 1.0e-3);
+    const float verticalFootprintMeters = max(max(abs(materialDerivativeX.y), abs(materialDerivativeY.y)), 1.0e-3);
+    const float isotropicFootprintMeters = max(max(length(materialDerivativeX), length(materialDerivativeY)), 1.0e-3);
+
+    const SurfaceMicrostructureParameters microstructureParameters = resolveBlendedSurfaceMicrostructure(
+        input.primarySurfaceWeights, input.cryosphereAndSandWeights, input.bedrockLithologyWeights);
+    const SurfaceTriplanarMicrostructureSample microstructure = evaluateSurfaceTriplanarMicrostructure(
+        microstructureParameters, input.materialCoordinatesMeters, surfaceGrid, surfaceNormalChartUnit,
+        sunDirectionChartUnit, viewDirectionChartUnit, saturate(input.opticalStrataAndTemperature.z),
+        horizontalFootprintMeters, verticalFootprintMeters, isotropicFootprintMeters);
+
+    // Preserve authoritative CPU mineralogy hue: strictly apply subtle multiplicative luminance/mineral breakup.
+    const float albedoModulation =
+        clamp(1.0 + microstructureParameters.albedoContrastAmplitude * microstructure.albedoGrainSignal, 0.74, 1.26);
+    float3 shadedAlbedo =
+        clamp(input.linearAlbedoAndBakedOcclusion.xyz * albedoModulation, float3(0.0015), float3(0.96));
+    float resolvedRoughness = clamp(input.opticalStrataAndTemperature.x + microstructure.roughnessDelta, 0.12, 0.97);
+
+    // Micro-basin-first wetness response (Lekner & Dorf 1988): water pools in recessed micro-cavities first with
+    // glossy specular film and smoothed micro-normals while raised mineral crests stay damp and rougher.
     const float rawUpwardCosine = dot(surfaceNormalUnit, radialUpUnit);
     const float slopeGradient = rawUpwardCosine <= 0.05
         ? 10.0
         : (sqrt(max(1.0 - rawUpwardCosine * rawUpwardCosine, 0.0)) / rawUpwardCosine);
     const float wetness = saturate(input.opticalStrataAndTemperature.y);
     const float dryGroundWetness = wetness * (1.0 - snowIceCover);
+    const float organicVelvetFraction = saturate(microstructureParameters.velvetScatterWeight);
     float effectiveFilmWetness = 0.0;
-    if (dryGroundWetness > 0.12) {
-        const float dampBlend = smoothstep(0.12, 0.70, dryGroundWetness);
-        shadedAlbedo *= lerp(1.0, 0.56, smoothstep(0.12, 0.65, dryGroundWetness) * (1.0 - 0.45 * vegetationTurfWeight));
+    float wetNormalFlattening = 1.0;
+    if (dryGroundWetness > 0.10) {
+        const float microBasinMask = smoothstep(0.32, -0.52, microstructure.combinedMicroHeight);
+        const float dampBlend = smoothstep(0.10, 0.68, dryGroundWetness);
+        const float darkeningFactor =
+            lerp(1.0, 0.54, smoothstep(0.10, 0.65, dryGroundWetness) * (1.0 - 0.44 * organicVelvetFraction));
+        shadedAlbedo *= lerp(1.0, darkeningFactor, 0.85 + 0.15 * microBasinMask);
+
         const float dampMineralRoughness = lerp(resolvedRoughness, 0.48, dampBlend);
-        const float dampTurfRoughness = lerp(resolvedRoughness, max(resolvedRoughness * 0.85, 0.74), dampBlend);
-        const float dampRoughness = lerp(dampMineralRoughness, dampTurfRoughness, vegetationTurfWeight);
-        const float poolingFilm = smoothstep(0.45, 0.85, dryGroundWetness) *
-            (1.0 - smoothstep(0.16, 0.40, slopeGradient)) * (1.0 - 0.95 * vegetationTurfWeight);
-        resolvedRoughness = lerp(dampRoughness, 0.14, poolingFilm);
-        effectiveFilmWetness = lerp(smoothstep(0.12, 0.30, dryGroundWetness) * dryGroundWetness * 0.35, 1.0,
-                                    poolingFilm) * (1.0 - 0.85 * vegetationTurfWeight);
+        const float dampOrganicRoughness = lerp(resolvedRoughness, max(resolvedRoughness * 0.85, 0.72), dampBlend);
+        const float dampCrestRoughness = lerp(dampMineralRoughness, dampOrganicRoughness, organicVelvetFraction);
+        const float localBasinWetness = saturate(dryGroundWetness + 0.28 * microBasinMask - 0.14);
+        const float poolingFilm = smoothstep(0.38, 0.82, localBasinWetness) *
+            (1.0 - smoothstep(0.18, 0.48, slopeGradient)) * (1.0 - 0.90 * organicVelvetFraction);
+        resolvedRoughness = lerp(dampCrestRoughness, 0.12, poolingFilm);
+        effectiveFilmWetness = lerp(smoothstep(0.10, 0.30, dryGroundWetness) * dryGroundWetness * 0.38, 1.0,
+                                    poolingFilm) * (1.0 - 0.85 * organicVelvetFraction);
+        wetNormalFlattening = 1.0 - 0.68 * poolingFilm;
     }
 
-    float3 geometricNormalUnit = surfaceNormalUnit;
-    const float normalDotView = dot(geometricNormalUnit, viewDirectionUnit);
-    if (normalDotView < 0.02) {
-        geometricNormalUnit = normalize(geometricNormalUnit + viewDirectionUnit * (0.02 - normalDotView));
+    // Mikkelsen (2010, 2020) surface-gradient normal perturbation projected onto the curved tangent plane.
+    const float3 worldHeightGradient =
+        microstructure.chartSpaceHeightGradient.x * eastTangentUnit +
+        microstructure.chartSpaceHeightGradient.y * radialUpUnit +
+        microstructure.chartSpaceHeightGradient.z * southTangentUnit;
+    const float3 rawTangentGradient =
+        (worldHeightGradient - surfaceNormalUnit * dot(worldHeightGradient, surfaceNormalUnit)) * wetNormalFlattening;
+    const float rawTangentMagnitude = length(rawTangentGradient);
+    const float clampedTangentMagnitude = min(rawTangentMagnitude, 0.88);
+    const float3 boundedTangentGradient = rawTangentMagnitude > 1.0e-5
+        ? (rawTangentGradient * (clampedTangentMagnitude / rawTangentMagnitude))
+        : float3(0.0, 0.0, 0.0);
+
+    float3 perturbedNormalUnit = normalize(surfaceNormalUnit - boundedTangentGradient);
+    const float normalDotView = dot(perturbedNormalUnit, viewDirectionUnit);
+    if (normalDotView < 0.04) {
+        perturbedNormalUnit = normalize(perturbedNormalUnit + viewDirectionUnit * (0.04 - normalDotView));
     }
 
     VolumetricMatterShadingResult result;
     result.albedoRgb = min(shadedAlbedo, float3(0.98, 0.98, 0.98));
-    result.perturbedNormalUnit = geometricNormalUnit;
+    result.perturbedNormalUnit = perturbedNormalUnit;
     result.resolvedOpticalChannels = float4(resolvedRoughness, effectiveFilmWetness, bedrockWeight, snowIceCover);
-    result.unresolvedNormalVariance = 0.0;
-    result.snowCrystalSparkle = 0.0;
-    result.cavityAmbientOcclusion = 1.0;
-    result.directHeightMicroShadow = 1.0;
-    result.vegetationVelvetWeight = vegetationTurfWeight;
+    result.unresolvedNormalVariance = microstructure.unresolvedNormalVariance * wetNormalFlattening;
+    result.snowCrystalSparkle = microstructure.snowCrystalSparkle;
+    result.cavityAmbientOcclusion = microstructure.cavityAmbientOcclusion;
+    result.directHeightMicroShadow = microstructure.directHeightMicroShadow;
+    result.vegetationVelvetWeight = organicVelvetFraction;
     return result;
 }

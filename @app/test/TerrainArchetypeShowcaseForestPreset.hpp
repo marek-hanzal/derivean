@@ -24,10 +24,10 @@
 namespace derivean::application::test {
 
 [[nodiscard]] inline bool hasUnobstructedForestSightline(const engine::surfaceExplorer::SurfaceRelief& relief,
-                                                          const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                                          double planetRadiusMeters, glm::dvec2 cameraChart,
-                                                          double cameraElevationMeters, glm::dvec2 targetChart,
-                                                          double targetElevationMeters) noexcept {
+                                                         const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                                         double planetRadiusMeters, glm::dvec2 cameraChart,
+                                                         double cameraElevationMeters, glm::dvec2 targetChart,
+                                                         double targetElevationMeters) noexcept {
     for (int stepIndex = 1; stepIndex <= 6; ++stepIndex) {
         const double fraction = static_cast<double>(stepIndex) / 7.0;
         const glm::dvec2 probeChart = cameraChart + fraction * (targetChart - cameraChart);
@@ -81,13 +81,19 @@ inline void populateForestFloorShowcasePreset(simulation::planetColumns::PlanetC
     fields.drainage.runoffDischargeCubicMetersPerSecond.assign(cellCount, 52.0f);
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const double areaSquareMeters = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
-        columns.felsicMassKilograms[cellIndex] = areaSquareMeters * referenceFelsicDensityKilogramsPerCubicMeter * 24'000.0;
-        columns.basaltMassKilograms[cellIndex] = areaSquareMeters * referenceBasaltDensityKilogramsPerCubicMeter * 9'500.0;
-        columns.coarseSiliciclasticMassKilograms[cellIndex] = areaSquareMeters * coarseSiliciclasticDensityKilogramsPerCubicMeter * 6.0;
-        columns.fineSiliciclasticMassKilograms[cellIndex] = areaSquareMeters * fineSiliciclasticDensityKilogramsPerCubicMeter * 6.0;
+        columns.felsicMassKilograms[cellIndex] =
+            areaSquareMeters * referenceFelsicDensityKilogramsPerCubicMeter * 24'000.0;
+        columns.basaltMassKilograms[cellIndex] =
+            areaSquareMeters * referenceBasaltDensityKilogramsPerCubicMeter * 9'500.0;
+        columns.coarseSiliciclasticMassKilograms[cellIndex] =
+            areaSquareMeters * coarseSiliciclasticDensityKilogramsPerCubicMeter * 6.0;
+        columns.fineSiliciclasticMassKilograms[cellIndex] =
+            areaSquareMeters * fineSiliciclasticDensityKilogramsPerCubicMeter * 6.0;
         columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] =
-            (areaSquareMeters * carbonateRockDensityKilogramsPerCubicMeter * 2.0) / stoichiometricCarbonateMassPerCarbonDioxideMass;
-        columns.soilRegolithMassKilograms[cellIndex] = areaSquareMeters * soilRegolithDensityKilogramsPerCubicMeter * 1.15;
+            (areaSquareMeters * carbonateRockDensityKilogramsPerCubicMeter * 2.0) /
+            stoichiometricCarbonateMassPerCarbonDioxideMass;
+        columns.soilRegolithMassKilograms[cellIndex] =
+            areaSquareMeters * soilRegolithDensityKilogramsPerCubicMeter * 1.15;
         columns.crustalPoreFluidMassKilograms[cellIndex] = areaSquareMeters * 280.0;
         columns.vegetationCarbonMassKilograms[cellIndex] = areaSquareMeters * 4.2;
     }
@@ -151,10 +157,12 @@ inline void populateForestFloorShowcasePreset(simulation::planetColumns::PlanetC
             const double cameraGroundMeters = sampleElevation(candidateChart);
             for (const double forwardSign : {1.0, -1.0}) {
                 for (const double obliqueBias : {-0.26, 0.0, 0.26}) {
-                    const glm::dvec2 lookUnit = glm::normalize(alongStreamUnit * forwardSign + acrossStreamUnit * obliqueBias);
+                    const glm::dvec2 lookUnit =
+                        glm::normalize(alongStreamUnit * forwardSign + acrossStreamUnit * obliqueBias);
                     const glm::dvec2 targetChart = candidateChart + lookUnit * 95.0;
                     if (!hasUnobstructedForestSightline(relief, explorer, planetRadiusMeters, candidateChart,
-                                                        cameraGroundMeters + 15.0, targetChart, sampleElevation(targetChart) + 4.0)) {
+                                                        cameraGroundMeters + 15.0, targetChart,
+                                                        sampleElevation(targetChart) + 4.0)) {
                         continue;
                     }
                     double curveFeatureScore = 0.0;
@@ -165,7 +173,8 @@ inline void populateForestFloorShowcasePreset(simulation::planetColumns::PlanetC
                                              center.cutBankWallMask * 1.6 * center.outerBendMask;
                         for (const double sideOffset : {-18.0, 18.0}) {
                             const auto side = sampleForestPoint(ahead + acrossStreamUnit * sideOffset);
-                            curveFeatureScore += side.cutBankWallMask * 1.2 + side.gravelBarMask * 1.0 + side.moundKnollMask * 0.6;
+                            curveFeatureScore +=
+                                side.cutBankWallMask * 1.2 + side.gravelBarMask * 1.0 + side.moundKnollMask * 0.6;
                         }
                     }
                     if (curveFeatureScore > bestGullyViewScore) {
@@ -187,13 +196,15 @@ inline void populateForestFloorShowcasePreset(simulation::planetColumns::PlanetC
     for (const double sideSign : {1.0, -1.0}) {
         for (int alongOffset = -220; alongOffset <= 220; alongOffset += 26) {
             for (int acrossOffset = 68; acrossOffset <= 165; acrossOffset += 18) {
-                const glm::dvec2 candidateChart = brookCenterChart + alongStreamUnit * static_cast<double>(alongOffset) +
+                const glm::dvec2 candidateChart = brookCenterChart +
+                                                  alongStreamUnit * static_cast<double>(alongOffset) +
                                                   acrossStreamUnit * (sideSign * static_cast<double>(acrossOffset));
                 const auto candidateSample = sampleForestPoint(candidateChart);
                 if (candidateSample.cutBankWallMask > 0.12 || candidateSample.streamWaterMask > 0.05) {
                     continue;
                 }
-                const glm::dvec2 lookUnit = glm::normalize(alongStreamUnit * 0.84 - acrossStreamUnit * (0.54 * sideSign));
+                const glm::dvec2 lookUnit =
+                    glm::normalize(alongStreamUnit * 0.84 - acrossStreamUnit * (0.54 * sideSign));
                 const glm::dvec2 targetChart = candidateChart + lookUnit * 85.0;
                 if (!hasUnobstructedForestSightline(relief, explorer, planetRadiusMeters, candidateChart,
                                                     sampleElevation(candidateChart) + 8.5, targetChart,
@@ -221,28 +232,41 @@ inline void populateForestFloorShowcasePreset(simulation::planetColumns::PlanetC
 
     // 4. Pose 3 (aerial_woodland): Sweeping golden-hour panorama (+245 m) over rolling hills & dendritic gullies.
     const glm::dvec2 aerialCameraChart = brookCenterChart - alongStreamUnit * 430.0 + acrossStreamUnit * 220.0;
-    const glm::dvec2 aerialLookDirection = glm::normalize((brookCenterChart + alongStreamUnit * 150.0) - aerialCameraChart);
+    const glm::dvec2 aerialLookDirection =
+        glm::normalize((brookCenterChart + alongStreamUnit * 150.0) - aerialCameraChart);
     const double aerialYawRadians = std::atan2(aerialLookDirection.x, -aerialLookDirection.y);
 
     // Crisp golden morning cross-light (~26-32 deg sun elevation) sculpting mounds, O->A->B cut-banks, and hills!
     const glm::dvec2 gullyRight{-gullyLookUnit.y, gullyLookUnit.x};
-    const glm::dvec3 gullySunLocal = glm::normalize(glm::dvec3{
-        -gullyRight.x * 0.22 - gullyLookUnit.x * 0.64, 0.58, -gullyRight.y * 0.22 - gullyLookUnit.y * 0.64});
+    const glm::dvec3 gullySunLocal = glm::normalize(
+        glm::dvec3{-gullyRight.x * 0.22 - gullyLookUnit.x * 0.64, 0.58, -gullyRight.y * 0.22 - gullyLookUnit.y * 0.64});
     const glm::dvec2 pitMoundRight{-pitMoundLookUnit.y, pitMoundLookUnit.x};
-    const glm::dvec3 pitMoundRakingSunLocal = glm::normalize(glm::dvec3{
-        -pitMoundRight.x * 0.68 + pitMoundLookUnit.x * 0.34, 0.56,
-        -pitMoundRight.y * 0.68 + pitMoundLookUnit.y * 0.34});
-    const glm::dvec3 aerialGoldenSunLocal = glm::normalize(glm::dvec3{
-        acrossStreamUnit.x * 0.74 + alongStreamUnit.x * 0.34, 0.56,
-        acrossStreamUnit.y * 0.74 + alongStreamUnit.y * 0.34});
+    const glm::dvec3 pitMoundRakingSunLocal =
+        glm::normalize(glm::dvec3{-pitMoundRight.x * 0.68 + pitMoundLookUnit.x * 0.34, 0.56,
+                                  -pitMoundRight.y * 0.68 + pitMoundLookUnit.y * 0.34});
+    const glm::dvec3 aerialGoldenSunLocal =
+        glm::normalize(glm::dvec3{acrossStreamUnit.x * 0.74 + alongStreamUnit.x * 0.34, 0.56,
+                                  acrossStreamUnit.y * 0.74 + alongStreamUnit.y * 0.34});
 
     posesOut = {
-        PoseType{.suffix = "gully_stream", .altitudeMeters = 15.0, .yawRadians = gullyYawRadians,
-                 .pitchRadians = -0.16, .chartMeters = gullyCameraChart, .sunDirectionLocal = gullySunLocal},
-        PoseType{.suffix = "pit_and_mound", .altitudeMeters = 8.5, .yawRadians = pitMoundYawRadians,
-                 .pitchRadians = -0.19, .chartMeters = pitMoundCameraChart, .sunDirectionLocal = pitMoundRakingSunLocal},
-        PoseType{.suffix = "aerial_woodland", .altitudeMeters = 265.0, .yawRadians = aerialYawRadians,
-                 .pitchRadians = -0.24, .chartMeters = aerialCameraChart, .sunDirectionLocal = aerialGoldenSunLocal},
+        PoseType{.suffix = "gully_stream",
+                 .altitudeMeters = 15.0,
+                 .yawRadians = gullyYawRadians,
+                 .pitchRadians = -0.16,
+                 .chartMeters = gullyCameraChart,
+                 .sunDirectionLocal = gullySunLocal},
+        PoseType{.suffix = "pit_and_mound",
+                 .altitudeMeters = 8.5,
+                 .yawRadians = pitMoundYawRadians,
+                 .pitchRadians = -0.19,
+                 .chartMeters = pitMoundCameraChart,
+                 .sunDirectionLocal = pitMoundRakingSunLocal},
+        PoseType{.suffix = "aerial_woodland",
+                 .altitudeMeters = 265.0,
+                 .yawRadians = aerialYawRadians,
+                 .pitchRadians = -0.24,
+                 .chartMeters = aerialCameraChart,
+                 .sunDirectionLocal = aerialGoldenSunLocal},
     };
 }
 

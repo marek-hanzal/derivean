@@ -53,17 +53,19 @@ bool hasAnyActiveSurfaceReliefOverlay(const SurfaceRelief& relief) noexcept {
 void compositeSurfaceReliefOverlays(const SurfaceRelief& relief, glm::dvec3 surfaceDirection,
                                     bool usePhotometricAreaAverage, bool includeDepositedBolideVoxels,
                                     SurfaceMaterialSample& sampleInOut, double& elevationMetersInOut) noexcept {
-    // Magma-ocean crust relief, albedo, and thermal skin belong exclusively to terrain-archetypes (MoltenSilicateOcean).
-    // Preserve true authoritative planetary bulk temperature and elevation on molten columns so Band A, Band B, Band C,
-    // and HUD telemetry never inherit legacy magma-crust elevation canyons or chilled 773 K overwrites.
+    // Magma-ocean crust relief, albedo, and thermal skin belong exclusively to terrain-archetypes
+    // (MoltenSilicateOcean). Preserve true authoritative planetary bulk temperature and elevation on molten columns so
+    // Band A, Band B, Band C, and HUD telemetry never inherit legacy magma-crust elevation canyons or chilled 773 K
+    // overwrites.
     if (relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow)) {
         if (relief.localFlow->useUniformAmbientShaderCooling) {
             sampleInOut.surfaceTemperatureKelvin =
                 evaluateAmbientQuiescentSkinTemperatureKelvin(*relief.localFlow, sampleInOut.surfaceTemperatureKelvin);
         }
         if (!relief.localFlow->ambientOnly) {
-            static_cast<void>(applyLocalSurfaceFlowOverlayToSurfaceSample(
-                *relief.localFlow, surfaceDirection, 0.25, usePhotometricAreaAverage, sampleInOut, elevationMetersInOut));
+            static_cast<void>(applyLocalSurfaceFlowOverlayToSurfaceSample(*relief.localFlow, surfaceDirection, 0.25,
+                                                                          usePhotometricAreaAverage, sampleInOut,
+                                                                          elevationMetersInOut));
         }
     }
     static_cast<void>(applyLiveSurfaceEditLedgersToSample(relief, surfaceDirection, includeDepositedBolideVoxels,

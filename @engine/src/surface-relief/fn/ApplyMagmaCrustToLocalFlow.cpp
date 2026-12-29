@@ -56,10 +56,10 @@ bool applyMagmaOceanCrustToFlowOverlay(const LocalSurfaceFlowSnapshot& patch, gl
             bulkTemperatureKelvin, resolvedSolidusKelvin, resolvedSolidusKelvin + magmaCrustTemperatureGateSpanKelvin);
         const double depthWeight =
             magmaCrustSmoothRamp(mobileDepthMeters, magmaCrustMinimumDepthMeters, magmaCrustFullDepthMeters);
-        const double percolationWeight =
-            magmaCrustSmoothRamp(liquidMassFraction, std::max(0.0, resolvedPercolation - 0.02),
-                                 std::min(1.0, resolvedPercolation + 0.08));
-        *moltenPlateWeightOut = static_cast<float>(std::clamp(temperatureWeight * depthWeight * percolationWeight, 0.0, 1.0));
+        const double percolationWeight = magmaCrustSmoothRamp(
+            liquidMassFraction, std::max(0.0, resolvedPercolation - 0.02), std::min(1.0, resolvedPercolation + 0.08));
+        *moltenPlateWeightOut =
+            static_cast<float>(std::clamp(temperatureWeight * depthWeight * percolationWeight, 0.0, 1.0));
     }
     return false;
 }

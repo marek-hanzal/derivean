@@ -84,19 +84,20 @@ struct FluidFallbackSamplersAndTextures {
     return true;
 }
 
-inline void recordOpaqueFluidDrawPass(
-    SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer, SDL_GPUGraphicsPipeline* pipeline,
-    const TileFluidGpuArenaState& opaqueArena, SDL_GPUBuffer* staticStitchedIndexBuffer,
-    std::span<const TileFluidDrawBatch> drawBatches, const FluidFallbackSamplersAndTextures& fallbacks,
-    const world::PlanetSurfaceUniforms& surfaceUniforms,
-    const world::AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
-    const world::MagmaCrustShaderUniforms& magmaCrustUniforms,
-    const world::CascadeShadowShaderUniforms& cascadeShadowUniforms,
-    const world::SurfaceLightingClipmap* surfaceClipmap,
-    const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
-    const world::AtmosphereLookupTextures* atmosphereLookupTextures,
-    const world::CascadeShadowRenderer* cascadeShadowRenderer,
-    const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion) noexcept {
+inline void recordOpaqueFluidDrawPass(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
+                                      SDL_GPUGraphicsPipeline* pipeline, const TileFluidGpuArenaState& opaqueArena,
+                                      SDL_GPUBuffer* staticStitchedIndexBuffer,
+                                      std::span<const TileFluidDrawBatch> drawBatches,
+                                      const FluidFallbackSamplersAndTextures& fallbacks,
+                                      const world::PlanetSurfaceUniforms& surfaceUniforms,
+                                      const world::AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
+                                      const world::MagmaCrustShaderUniforms& magmaCrustUniforms,
+                                      const world::CascadeShadowShaderUniforms& cascadeShadowUniforms,
+                                      const world::SurfaceLightingClipmap* surfaceClipmap,
+                                      const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
+                                      const world::AtmosphereLookupTextures* atmosphereLookupTextures,
+                                      const world::CascadeShadowRenderer* cascadeShadowRenderer,
+                                      const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion) noexcept {
     if (renderPass == nullptr || commandBuffer == nullptr || pipeline == nullptr || drawBatches.empty() ||
         opaqueArena.vertexStorageBuffer == nullptr || staticStitchedIndexBuffer == nullptr) {
         return;

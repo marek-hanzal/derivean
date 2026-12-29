@@ -1,12 +1,12 @@
 #pragma once
 
-#include "ThreeBandTerrainTestFixtures.hpp"
 #include "TerrainArchetypeShowcaseCascadePreset.hpp"
 #include "TerrainArchetypeShowcaseForestPreset.hpp"
 #include "TerrainArchetypeShowcaseGlacialPreset.hpp"
 #include "TerrainArchetypeShowcasePillarPreset.hpp"
 #include "TerrainArchetypeShowcasePresets.hpp"
 #include "TerrainArchetypeShowcaseStratifiedPreset.hpp"
+#include "ThreeBandTerrainTestFixtures.hpp"
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
@@ -172,8 +172,11 @@ struct ShowcaseArchetypeFixture {
 
     if (archetypeName == "orogenic" || archetypeName == "canyon" || archetypeName == "glacier" ||
         archetypeName == "pillars" || archetypeName == "cascades" || archetypeName == "forest") {
-        SurfaceRelief relief{.planetaryCells = planetary, .sourceRunIdentity = 901U, .sourceMatterRevision = 1U,
-                             .baseRevision = 1U, .revision = 1U};
+        SurfaceRelief relief{.planetaryCells = planetary,
+                             .sourceRunIdentity = 901U,
+                             .sourceMatterRevision = 1U,
+                             .baseRevision = 1U,
+                             .revision = 1U};
         std::vector<ShowcaseCameraPose> archetypePoses;
         if (archetypeName == "orogenic") {
             populateOrogenicShowcasePreset(*columns, *planetary, explorer, planetRadiusMeters, relief, archetypePoses);
@@ -231,13 +234,19 @@ struct ShowcaseArchetypeFixture {
     }
 
     refreshPlanetarySurfaceReliefBounds(*planetary);
-    SurfaceRelief relief{.planetaryCells = std::move(planetary), .sourceRunIdentity = 901U, .sourceMatterRevision = 1U,
-                         .baseRevision = 1U, .revision = 1U};
+    SurfaceRelief relief{.planetaryCells = std::move(planetary),
+                         .sourceRunIdentity = 901U,
+                         .sourceMatterRevision = 1U,
+                         .baseRevision = 1U,
+                         .revision = 1U};
     return ShowcaseArchetypeFixture{
         .relief = std::move(relief),
-        .poses = {ShowcaseCameraPose{.suffix = "coast_overview", .altitudeMeters = 620.0,
-                                     .yawRadians = 0.5 * std::numbers::pi, .pitchRadians = -0.14,
-                                     .chartMeters = {0.0, 0.0}, .sunDirectionLocal = {0.42, 0.56, -0.71}}},
+        .poses = {ShowcaseCameraPose{.suffix = "coast_overview",
+                                     .altitudeMeters = 620.0,
+                                     .yawRadians = 0.5 * std::numbers::pi,
+                                     .pitchRadians = -0.14,
+                                     .chartMeters = {0.0, 0.0},
+                                     .sunDirectionLocal = {0.42, 0.56, -0.71}}},
         .planetRadiusMeters = planetRadiusMeters,
     };
 }

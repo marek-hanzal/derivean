@@ -162,7 +162,8 @@ void resolveActiveTerrainDrawBatches(std::span<const DesiredTerrainTile> desired
             if (range.indexCount >= 3U) {
                 ++drawBatchesOut.activeCdlodTileCount;
                 const auto batch = makeCdlodDrawBatch(*slot, range);
-                if (emittedShadowBounds.insert(slot->boundsKey).second && slot->boundsKey.edgeMeters <= 256) {
+                if (emittedShadowBounds.insert(slot->boundsKey).second &&
+                    slot->boundsKey.edgeMeters <= cdlodShadowCasterMaximumEdgeMeters) {
                     drawBatchesOut.shadowCdlodBatches.push_back(batch);
                 }
                 if (!slot->hasCurvedBounds ||

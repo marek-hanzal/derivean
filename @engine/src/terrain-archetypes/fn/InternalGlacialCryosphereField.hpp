@@ -104,19 +104,21 @@ struct GlacialCryosphereMacroSample {
     const double vigor = computeGlacialCryosphereVigor(worldContext);
     const double tongueMask = 1.0 - evaluateHermiteSmoothStep(0.70, 0.82, combinedWall);
 
-    // 1. Anchored convex parabolic glacier ice tongue (+34 m floor, +38 m crown, +-3.2 m ogives) minus smooth crevasses.
+    // 1. Anchored convex parabolic glacier ice tongue (+34 m floor, +38 m crown, +-3.2 m ogives) minus smooth
+    // crevasses.
     const double crownFraction = std::clamp(combinedWall / 0.82, 0.0, 1.0);
     const double glacierCrownMeters = 38.0 * (1.0 - crownFraction * crownFraction) * tongueMask;
     const double iceTongueElevationMeters =
         34.0 + glacierCrownMeters + blendedOgiveWave * tongueMask - blendedCrevasseDepth * tongueMask;
 
-    // 2. Steep glacially-scoured U-shaped trough walls (pow(u, 3.6) cross-section) rising smoothly onto broad neve domes.
+    // 2. Steep glacially-scoured U-shaped trough walls (pow(u, 3.6) cross-section) rising smoothly onto broad neve
+    // domes.
     const double rawWallFraction = std::max(0.0, (combinedWall - 0.16) / 1.12);
     const double smoothWallFraction =
         std::clamp(1.0 - evaluatePolynomialSmoothMaximum(0.0, 1.0 - rawWallFraction, 0.16), 0.0, 1.0);
     const double nyquistWallButtress = evaluateWavelengthNyquistWeight(260.0, horizontalFilterWidthMeters);
-    const double wallFluteMask =
-        evaluateHermiteSmoothStep(0.84, 0.98, combinedWall) * (1.0 - evaluateHermiteSmoothStep(1.18, 1.38, combinedWall));
+    const double wallFluteMask = evaluateHermiteSmoothStep(0.84, 0.98, combinedWall) *
+                                 (1.0 - evaluateHermiteSmoothStep(1.18, 1.38, combinedWall));
     double wallScourMeters = 0.0;
     if (wallFluteMask > 1.0e-4 && nyquistWallButtress > 1.0e-4) {
         const double spurRidge =
@@ -136,11 +138,12 @@ struct GlacialCryosphereMacroSample {
         vigor;
 
     // 4. Selective dramatic Fitz Roy / Cerro Torre nunatak horn cathedrals piercing the broad white neve icefield
-    //    (broad icefield province mask keeps 65% sweeping pristine white snowfields while focal massifs soar +550..920 m!).
-    const double clampedNunatakGate = std::clamp(
-        evaluateHermiteSmoothStep(0.85, 1.12, combinedWall) +
-            0.50 * blendedConfluence * evaluateHermiteSmoothStep(0.72, 0.94, combinedWall),
-        0.0, 1.0);
+    //    (broad icefield province mask keeps 65% sweeping pristine white snowfields while focal massifs soar +550..920
+    //    m!).
+    const double clampedNunatakGate =
+        std::clamp(evaluateHermiteSmoothStep(0.85, 1.12, combinedWall) +
+                       0.50 * blendedConfluence * evaluateHermiteSmoothStep(0.72, 0.94, combinedWall),
+                   0.0, 1.0);
     double nunatakHeightMeters = 0.0, nunatakExposure = 0.0, couloirSnowMask = 0.0;
     if (clampedNunatakGate > 1.0e-4) {
         const double provinceGate = evaluateHermiteSmoothStep(
@@ -173,9 +176,8 @@ struct GlacialCryosphereMacroSample {
     }
 
     const double moraineElevationMeters = std::max(blendedMedialHeight, blendedLateralHeight);
-    const double totalReliefMeters =
-        std::max(0.0, iceTongueElevationMeters + troughWallRiseMeters + neveDomeMeters + nunatakHeightMeters +
-                          moraineElevationMeters);
+    const double totalReliefMeters = std::max(0.0, iceTongueElevationMeters + troughWallRiseMeters + neveDomeMeters +
+                                                       nunatakHeightMeters + moraineElevationMeters);
 
     return GlacialCryospherePointSample{
         .reliefMeters = totalReliefMeters,

@@ -1,9 +1,9 @@
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
 
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
+#include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
-#include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
@@ -56,12 +56,12 @@ void selectVisibleSurfaceChunks(const engine::surfaceExplorer::SurfaceChunkStrea
             const double basaltCrustMargin =
                 (!hasRegionalMargins && !hasActiveLandforms && planetary->hasSolidifiedBasaltCrust) ? 12.0 : 0.0;
             constexpr double regionalArchetypeReliefMarginMeters = 1'800.0;
-            const double craterAndCascadeLowerMargin =
-                std::max(regionalArchetypeReliefMarginMeters,
-                         (hasRegionalMargins ? 4'000.0 : 0.0) + (hasActiveLandforms ? 1'250.0 : 0.0) + basaltCrustMargin);
-            const double craterAndCascadeUpperMargin =
-                std::max(regionalArchetypeReliefMarginMeters,
-                         (hasRegionalMargins ? 2'500.0 : 0.0) + (hasActiveLandforms ? 1'100.0 : 0.0) + basaltCrustMargin);
+            const double craterAndCascadeLowerMargin = std::max(
+                regionalArchetypeReliefMarginMeters,
+                (hasRegionalMargins ? 4'000.0 : 0.0) + (hasActiveLandforms ? 1'250.0 : 0.0) + basaltCrustMargin);
+            const double craterAndCascadeUpperMargin = std::max(
+                regionalArchetypeReliefMarginMeters,
+                (hasRegionalMargins ? 2'500.0 : 0.0) + (hasActiveLandforms ? 1'100.0 : 0.0) + basaltCrustMargin);
             staticGlobalMinimumElevation =
                 std::min(staticGlobalMinimumElevation,
                          planetary->minimumTopLayer * surfaceVoxelHeightMeters - craterAndCascadeLowerMargin);

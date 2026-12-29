@@ -99,8 +99,8 @@ struct ThreeBandIncandescentOverlayFlags {
     double planetRadiusMeters, glm::dvec2 centerOriginChartMeters) noexcept {
     ThreeBandIncandescentOverlayFlags combined{};
     for (const auto& [minimumChart, maximumChart] : computeBandCAnnulusChartStrips(centerOriginChartMeters)) {
-        const auto stripFlags = detectChartBoundsIncandescentLiveOverlays(explorer, relief, planetRadiusMeters,
-                                                                          minimumChart, maximumChart);
+        const auto stripFlags =
+            detectChartBoundsIncandescentLiveOverlays(explorer, relief, planetRadiusMeters, minimumChart, maximumChart);
         combined.hasIncandescentLiveBolide = combined.hasIncandescentLiveBolide || stripFlags.hasIncandescentLiveBolide;
         combined.hasIncandescentLiveSeismic =
             combined.hasIncandescentLiveSeismic || stripFlags.hasIncandescentLiveSeismic;
@@ -114,10 +114,9 @@ struct ThreeBandIncandescentOverlayFlags {
     double planetRadiusMeters, glm::dvec2 centerOriginChartMeters, bool bakedWithIncandescentLiveBolide,
     bool bakedWithIncandescentLiveSeismic) noexcept {
     for (const auto& [minimumChart, maximumChart] : computeBandCAnnulusChartStrips(centerOriginChartMeters)) {
-        if (doesChartBoundsOverlapChangedThreeBandLiveOverlay(previousIdentity, nextIdentity, explorer, relief,
-                                                              planetRadiusMeters, minimumChart, maximumChart,
-                                                              bakedWithIncandescentLiveBolide,
-                                                              bakedWithIncandescentLiveSeismic)) {
+        if (doesChartBoundsOverlapChangedThreeBandLiveOverlay(
+                previousIdentity, nextIdentity, explorer, relief, planetRadiusMeters, minimumChart, maximumChart,
+                bakedWithIncandescentLiveBolide, bakedWithIncandescentLiveSeismic)) {
             return true;
         }
     }

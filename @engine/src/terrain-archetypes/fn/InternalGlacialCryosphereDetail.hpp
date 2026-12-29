@@ -52,9 +52,9 @@ namespace derivean::engine::terrainArchetypes::detail {
         std::sin(twoPi * (localHeightMeters / 14.0)) *
         (0.65 + 0.35 * evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 18.0,
                                                         worldContext.planetSeed ^ 0x494345465231ULL));
-    const double nunatakLedgeCoordinate =
-        localHeightMeters + 0.28 * core::computeDotProduct(queryWorldPositionMeters, basis[0U]) -
-        0.16 * core::computeDotProduct(queryWorldPositionMeters, basis[2U]);
+    const double nunatakLedgeCoordinate = localHeightMeters +
+                                          0.28 * core::computeDotProduct(queryWorldPositionMeters, basis[0U]) -
+                                          0.16 * core::computeDotProduct(queryWorldPositionMeters, basis[2U]);
     const double nunatakCragWave =
         std::sin(twoPi * (nunatakLedgeCoordinate / 14.0)) *
         (0.60 + 0.40 * evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 18.0,

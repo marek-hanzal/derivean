@@ -22,8 +22,8 @@ namespace derivean::render::archetypeFluid {
 
 void releaseFluidTextureIfValid(SDL_GPUDevice* device, SDL_GPUTexture*& texture) noexcept;
 
-[[nodiscard]] bool clearSinglePixelFluidFallbackTexture(SDL_GPUCommandBuffer* commandBuffer,
-                                                        SDL_GPUTexture* texture, float clearValue = 0.0f) noexcept;
+[[nodiscard]] bool clearSinglePixelFluidFallbackTexture(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* texture,
+                                                        float clearValue = 0.0f) noexcept;
 
 [[nodiscard]] bool downsampleOpaqueSceneForTranslucentFluid(
     SDL_GPUCommandBuffer* commandBuffer, SDL_GPUGraphicsPipeline* downsamplePipeline, SDL_GPUTexture* colorSource,

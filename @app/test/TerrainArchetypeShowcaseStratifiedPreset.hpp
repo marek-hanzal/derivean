@@ -230,18 +230,30 @@ inline void populateStratifiedCanyonShowcasePreset(simulation::planetColumns::Pl
     const glm::dvec3 canyonGoldenSunLocal = glm::normalize(glm::dvec3{
         -gorgeAxisUnit.x * 0.52 - canyonCrossAxis.x * 0.64, 0.56, -gorgeAxisUnit.y * 0.52 - canyonCrossAxis.y * 0.64});
     const glm::dvec2 innerCrossSun = glm::normalize(glm::dvec2{-innerForward.y, innerForward.x});
-    const glm::dvec3 innerSunLocal = glm::normalize(glm::dvec3{
-        -innerForward.x * 0.52 - innerCrossSun.x * 0.62, 0.58, -innerForward.y * 0.52 - innerCrossSun.y * 0.62});
+    const glm::dvec3 innerSunLocal = glm::normalize(glm::dvec3{-innerForward.x * 0.52 - innerCrossSun.x * 0.62, 0.58,
+                                                               -innerForward.y * 0.52 - innerCrossSun.y * 0.62});
     const glm::dvec2 aerialChart = rimOverlookChart - rimForward * 1'450.0 + canyonCrossAxis * 350.0;
     const glm::dvec2 aerialForward = glm::normalize(gorgeLookTargetChart - aerialChart);
     const double aerialYawRadians = std::atan2(aerialForward.x, -aerialForward.y);
     posesOut = {
-        PoseType{.suffix = "rim_overlook", .altitudeMeters = 38.0, .yawRadians = rimYawRadians,
-                 .pitchRadians = -0.17, .chartMeters = rimOverlookChart, .sunDirectionLocal = canyonGoldenSunLocal},
-        PoseType{.suffix = "inner_gorge", .altitudeMeters = 52.0, .yawRadians = innerYawRadians,
-                 .pitchRadians = 0.09, .chartMeters = innerVantageChart, .sunDirectionLocal = innerSunLocal},
-        PoseType{.suffix = "aerial_plateau", .altitudeMeters = 800.0, .yawRadians = aerialYawRadians,
-                 .pitchRadians = -0.27, .chartMeters = aerialChart, .sunDirectionLocal = canyonGoldenSunLocal},
+        PoseType{.suffix = "rim_overlook",
+                 .altitudeMeters = 38.0,
+                 .yawRadians = rimYawRadians,
+                 .pitchRadians = -0.17,
+                 .chartMeters = rimOverlookChart,
+                 .sunDirectionLocal = canyonGoldenSunLocal},
+        PoseType{.suffix = "inner_gorge",
+                 .altitudeMeters = 52.0,
+                 .yawRadians = innerYawRadians,
+                 .pitchRadians = 0.09,
+                 .chartMeters = innerVantageChart,
+                 .sunDirectionLocal = innerSunLocal},
+        PoseType{.suffix = "aerial_plateau",
+                 .altitudeMeters = 800.0,
+                 .yawRadians = aerialYawRadians,
+                 .pitchRadians = -0.27,
+                 .chartMeters = aerialChart,
+                 .sunDirectionLocal = canyonGoldenSunLocal},
     };
 }
 

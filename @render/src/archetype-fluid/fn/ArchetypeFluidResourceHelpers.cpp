@@ -89,10 +89,11 @@ bool clearSinglePixelFluidFallbackTexture(SDL_GPUCommandBuffer* commandBuffer, S
     return true;
 }
 
-bool downsampleOpaqueSceneForTranslucentFluid(
-    SDL_GPUCommandBuffer* commandBuffer, SDL_GPUGraphicsPipeline* downsamplePipeline, SDL_GPUTexture* colorSource,
-    SDL_GPUTexture* colorDestination, SDL_GPUTexture* depthSource, SDL_GPUTexture* depthDestination,
-    SDL_GPUSampler* linearClampSampler, SDL_GPUSampler* nearestClampSampler) noexcept {
+bool downsampleOpaqueSceneForTranslucentFluid(SDL_GPUCommandBuffer* commandBuffer,
+                                              SDL_GPUGraphicsPipeline* downsamplePipeline, SDL_GPUTexture* colorSource,
+                                              SDL_GPUTexture* colorDestination, SDL_GPUTexture* depthSource,
+                                              SDL_GPUTexture* depthDestination, SDL_GPUSampler* linearClampSampler,
+                                              SDL_GPUSampler* nearestClampSampler) noexcept {
     const std::array<SDL_GPUColorTargetInfo, 2U> targetInformations{{
         {.texture = colorDestination, .load_op = SDL_GPU_LOADOP_DONT_CARE, .store_op = SDL_GPU_STOREOP_STORE},
         {.texture = depthDestination, .load_op = SDL_GPU_LOADOP_DONT_CARE, .store_op = SDL_GPU_STOREOP_STORE},

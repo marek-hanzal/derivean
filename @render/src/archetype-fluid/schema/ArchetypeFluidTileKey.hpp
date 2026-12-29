@@ -114,9 +114,9 @@ struct ArchetypeFluidFrameIdentity {
     };
 }
 
-[[nodiscard]] inline ArchetypeFluidTileKey makeArchetypeFluidTileKey(
-    const engine::surfaceExplorer::SurfaceChunk& chunk, std::uint64_t sourceMatterRevision,
-    std::uint64_t liveOverlayRevision) noexcept {
+[[nodiscard]] inline ArchetypeFluidTileKey makeArchetypeFluidTileKey(const engine::surfaceExplorer::SurfaceChunk& chunk,
+                                                                     std::uint64_t sourceMatterRevision,
+                                                                     std::uint64_t liveOverlayRevision) noexcept {
     return ArchetypeFluidTileKey{
         .westMeters = static_cast<std::int32_t>(chunk.westMeters),
         .northMeters = static_cast<std::int32_t>(chunk.northMeters),

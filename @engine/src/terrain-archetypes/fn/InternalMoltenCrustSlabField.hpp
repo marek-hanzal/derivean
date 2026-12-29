@@ -23,22 +23,20 @@ struct MoltenCrustSlabFieldSample {
 };
 
 // Evaluates stepped 3D polygonal cooled silicate crust slabs (+1.10 m tops with craggy relief and buckled rim up-curl)
-// over recessed incandescent melt channels (-0.50 m), per-slab age-scaled temperatures relative to bulkTemperatureKelvin
-// with center-to-margin thermal conduction gradients, glowing broken cliff bevels, and continuous cooling closure.
+// over recessed incandescent melt channels (-0.50 m), per-slab age-scaled temperatures relative to
+// bulkTemperatureKelvin with center-to-margin thermal conduction gradients, glowing broken cliff bevels, and continuous
+// cooling closure.
 [[nodiscard]] inline double evaluatePerSlabTopTemperatureKelvin(double slabAgeUnit,
                                                                 double bulkTemperatureKelvin) noexcept {
     const double youngSlabKelvin = std::min(
-        bulkTemperatureKelvin,
-        std::clamp(bulkTemperatureKelvin * moltenCrustYoungSlabTemperatureRatio, moltenCrustYoungSlabMinimumKelvin,
-                   moltenCrustYoungSlabMaximumKelvin));
-    const double midSlabKelvin = std::min(
-        youngSlabKelvin,
-        std::clamp(bulkTemperatureKelvin * moltenCrustMidSlabTemperatureRatio, moltenCrustMidSlabMinimumKelvin,
-                   moltenCrustMidSlabMaximumKelvin));
-    const double oldSlabKelvin = std::min(
-        midSlabKelvin,
-        std::clamp(bulkTemperatureKelvin * moltenCrustOldSlabTemperatureRatio, moltenCrustOldSlabMinimumKelvin,
-                   moltenCrustOldSlabMaximumKelvin));
+        bulkTemperatureKelvin, std::clamp(bulkTemperatureKelvin * moltenCrustYoungSlabTemperatureRatio,
+                                          moltenCrustYoungSlabMinimumKelvin, moltenCrustYoungSlabMaximumKelvin));
+    const double midSlabKelvin =
+        std::min(youngSlabKelvin, std::clamp(bulkTemperatureKelvin * moltenCrustMidSlabTemperatureRatio,
+                                             moltenCrustMidSlabMinimumKelvin, moltenCrustMidSlabMaximumKelvin));
+    const double oldSlabKelvin =
+        std::min(midSlabKelvin, std::clamp(bulkTemperatureKelvin * moltenCrustOldSlabTemperatureRatio,
+                                           moltenCrustOldSlabMinimumKelvin, moltenCrustOldSlabMaximumKelvin));
     const double clampedAgeUnit = std::clamp(slabAgeUnit, 0.0, 1.0);
     return clampedAgeUnit < 0.5 ? std::lerp(youngSlabKelvin, midSlabKelvin, clampedAgeUnit * 2.0)
                                 : std::lerp(midSlabKelvin, oldSlabKelvin, (clampedAgeUnit - 0.5) * 2.0);
@@ -47,8 +45,9 @@ struct MoltenCrustSlabFieldSample {
 [[nodiscard]] inline MoltenCrustSlabFieldSample evaluateMoltenCrustSlabFieldSample(
     const core::Vector3Double& queryPositionMeters, double planetRadiusMeters, std::uint64_t planetSeed,
     double bulkTemperatureKelvin, double liquidFraction, double clampedDetailBudget) noexcept {
-    const double resolvedRadiusMeters =
-        (std::isfinite(planetRadiusMeters) && planetRadiusMeters > 0.0) ? planetRadiusMeters : defaultPlanetRadiusMeters;
+    const double resolvedRadiusMeters = (std::isfinite(planetRadiusMeters) && planetRadiusMeters > 0.0)
+                                            ? planetRadiusMeters
+                                            : defaultPlanetRadiusMeters;
     const core::Vector3Double spherePositionMeters =
         core::scaleVector(sanitizeUnitDirectionVector(queryPositionMeters), resolvedRadiusMeters);
 
@@ -76,8 +75,7 @@ struct MoltenCrustSlabFieldSample {
     const double primaryRiftHalfWidthMeters =
         moltenCrustPrimaryRiftMaximumHalfWidthMeters * primaryRiftWidthModulation * riftOpenness;
     const double primaryInsetMeters = primaryHit.edgeDistanceMeters - primaryRiftHalfWidthMeters;
-    const double primarySlabFactor =
-        evaluateHermiteSmoothStep(0.0, moltenCrustSlabWallWidthMeters, primaryInsetMeters);
+    const double primarySlabFactor = evaluateHermiteSmoothStep(0.0, moltenCrustSlabWallWidthMeters, primaryInsetMeters);
 
     const double slabBuoyancyUnit =
         2.0 * convertMoltenHashToTop24UnitDouble(mixSplitMix64Bits(primaryHit.cellHash ^ 0x963EE407A24BAED4ULL)) - 1.0;
@@ -112,18 +110,16 @@ struct MoltenCrustSlabFieldSample {
     const double rimCenterMeters = moltenCrustSlabWallWidthMeters + 1.25;
     const double rimNormalized = (primaryInsetMeters - rimCenterMeters) / 1.65;
     const double rimPressureRidge =
-        std::abs(rimNormalized) < 1.0
-            ? ((1.0 - rimNormalized * rimNormalized) * (1.0 - rimNormalized * rimNormalized))
-            : 0.0;
-    const double slabTopElevationMeters =
-        moltenCrustRaftElevationAmplitudeMeters + moltenCrustPerSlabBuoyancyAmplitudeMeters * slabBuoyancyUnit +
-        moltenCrustTopRoughnessAmplitudeMeters * surfaceRoughnessNoise.coordinateX +
-        moltenCrustRimUpCurlElevationMeters * rimPressureRidge;
+        std::abs(rimNormalized) < 1.0 ? ((1.0 - rimNormalized * rimNormalized) * (1.0 - rimNormalized * rimNormalized))
+                                      : 0.0;
+    const double slabTopElevationMeters = moltenCrustRaftElevationAmplitudeMeters +
+                                          moltenCrustPerSlabBuoyancyAmplitudeMeters * slabBuoyancyUnit +
+                                          moltenCrustTopRoughnessAmplitudeMeters * surfaceRoughnessNoise.coordinateX +
+                                          moltenCrustRimUpCurlElevationMeters * rimPressureRidge;
     const double recessFloorElevationMeters =
         -std::lerp(moltenCrustSolidifiedSeamRecessMeters, moltenCrustFractureRecessMeters, riftOpenness);
-    const double reliefMeters =
-        std::lerp(recessFloorElevationMeters, slabTopElevationMeters, slabElevationFactor) * superheatSurvival *
-        clampedDetailBudget;
+    const double reliefMeters = std::lerp(recessFloorElevationMeters, slabTopElevationMeters, slabElevationFactor) *
+                                superheatSurvival * clampedDetailBudget;
 
     const double slabCenterConductionScale = std::lerp(
         1.0, moltenCrustSlabCenterCoolingScale,
@@ -136,12 +132,12 @@ struct MoltenCrustSlabFieldSample {
     const double resolvedRiftKelvin = std::lerp(chilledSlabTopKelvin, activeMoltenRiftKelvin, meltGlowScale);
     const double upperRiftKelvin = std::max(chilledSlabTopKelvin, resolvedRiftKelvin);
 
-    const double rimLowerLipTargetKelvin = std::clamp(bulkTemperatureKelvin * moltenCrustRimLowerLipTemperatureRatio,
-                                                      moltenCrustRimLowerLipMinimumKelvin,
-                                                      moltenCrustRimLowerLipMaximumKelvin);
-    const double rimMidWallTargetKelvin = std::clamp(bulkTemperatureKelvin * moltenCrustRimMidWallTemperatureRatio,
-                                                     moltenCrustRimMidWallMinimumKelvin,
-                                                     moltenCrustRimMidWallMaximumKelvin);
+    const double rimLowerLipTargetKelvin =
+        std::clamp(bulkTemperatureKelvin * moltenCrustRimLowerLipTemperatureRatio, moltenCrustRimLowerLipMinimumKelvin,
+                   moltenCrustRimLowerLipMaximumKelvin);
+    const double rimMidWallTargetKelvin =
+        std::clamp(bulkTemperatureKelvin * moltenCrustRimMidWallTemperatureRatio, moltenCrustRimMidWallMinimumKelvin,
+                   moltenCrustRimMidWallMaximumKelvin);
     const double rimLowerLipKelvin = std::clamp(rimLowerLipTargetKelvin, chilledSlabTopKelvin, upperRiftKelvin);
     const double rimMidWallKelvin = std::clamp(rimMidWallTargetKelvin, chilledSlabTopKelvin, rimLowerLipKelvin);
     const double lowerWallBlend = evaluateHermiteSmoothStep(0.02, 0.28, slabElevationFactor);
@@ -153,16 +149,15 @@ struct MoltenCrustSlabFieldSample {
     const double effectiveTemperatureKelvin = std::lerp(resolvedRiftKelvin, wallAndTopKelvin, superheatSurvival);
 
     const float slabAlbedoModulation = static_cast<float>(std::clamp(
-        0.80 + 0.24 * slabAgeUnit + 0.24 * surfaceRoughnessNoise.coordinateY +
-            0.10 * surfaceRoughnessNoise.coordinateX,
+        0.80 + 0.24 * slabAgeUnit + 0.24 * surfaceRoughnessNoise.coordinateY + 0.10 * surfaceRoughnessNoise.coordinateX,
         0.60, 1.45));
     const glm::vec3 slabAlbedoRgb = chilledSilicateCrustAlbedoRgb * slabAlbedoModulation;
     const glm::vec3 resolvedAlbedoRgb =
         glm::mix(incandescentFractureLinearAlbedoRgb, slabAlbedoRgb, static_cast<float>(solidCrustMask));
-    const float slabRoughness = static_cast<float>(std::clamp(
-        static_cast<double>(chilledSilicateCrustRoughness) - 0.12 * surfaceRoughnessNoise.coordinateY -
-            0.06 * (1.0 - slabAgeUnit) - 0.22 * cliffRimBand,
-        0.42, 0.86));
+    const float slabRoughness = static_cast<float>(std::clamp(static_cast<double>(chilledSilicateCrustRoughness) -
+                                                                  0.12 * surfaceRoughnessNoise.coordinateY -
+                                                                  0.06 * (1.0 - slabAgeUnit) - 0.22 * cliffRimBand,
+                                                              0.42, 0.86));
     const float resolvedRoughness =
         std::lerp(moltenFractureSurfaceRoughness, slabRoughness, static_cast<float>(solidCrustMask));
 

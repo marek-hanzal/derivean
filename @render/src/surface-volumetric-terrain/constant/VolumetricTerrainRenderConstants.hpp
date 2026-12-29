@@ -17,10 +17,8 @@ inline constexpr std::uint32_t volumetricStratigraphicPhaseBitShift = 20U;
 inline constexpr std::uint32_t volumetricWetnessBitShift = 24U;
 inline constexpr std::uint32_t volumetricFourBitChannelMask = 0x0FU;
 
-// Off-screen 360-degree shadow caster radius clamped to active cascade shadow coverage (480 m) plus a 32 m
-// conservative grazing-sun margin (512 m total), eliminating wasted 512..1,024 m off-screen brick builds.
-inline constexpr double volumetricOffScreenShadowCasterCutoffRadiusMeters =
-    static_cast<double>(cascadeShadowSplitFarMeters.back()) + 32.0;
+// Off-screen 360-degree legacy volumetric brick shadow caster cutoff clamped to 512 m to bound 16^3 brick builds.
+inline constexpr double volumetricOffScreenShadowCasterCutoffRadiusMeters = 512.0;
 
 // Persistent GPU brick arena capacities and progressive streaming budgets for 16^3 volumetric bricks.
 inline constexpr std::uint32_t volumetricInitialVertexArenaCount = 1'048'576U;

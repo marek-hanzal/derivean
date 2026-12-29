@@ -17,7 +17,7 @@
 float evaluateSurfaceHorizonShadow(SurfaceClipmapUniforms clipmap, float2 chartMeters, float surfaceElevationMeters,
                                    float3 radialUp, float3 lightDirection, float planetRadiusMeters,
                                    float lightAngularRadiusRadians, float outerFadeWeight, int baseRingIndex,
-                                   int maximumHorizonSteps = 12, float minimumStartDistanceMeters = 0.0) {
+                                   int maximumHorizonSteps = 18, float minimumStartDistanceMeters = 0.0) {
     if (outerFadeWeight <= 0.0 || baseRingIndex >= 4 || maximumHorizonSteps <= 0) {
         return 1.0;
     }
@@ -111,7 +111,7 @@ float evaluateSurfaceHorizonShadow(SurfaceClipmapUniforms clipmap, float2 chartM
         const float horizonTangent = (sampleValue.r - surfaceElevationMeters - sphericalDropMeters - selfShadowBiasMeters) / stepDistanceMeters;
         maximumHorizonTangent = max(maximumHorizonTangent, horizonTangent);
         if (maximumHorizonTangent >= fullOcclusionCutoffTangent) return 1.0 - outerFadeWeight;
-        stepDistanceMeters *= 2.5198421;
+        stepDistanceMeters *= 1.5874011;
     }
 
     const float farLightVisibility = (maximumHorizonTangent <= -1.0e4 || (minimumShadowTangent > 0.0 && maximumHorizonTangent <= minimumShadowTangent))

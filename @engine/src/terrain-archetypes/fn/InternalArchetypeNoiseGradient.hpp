@@ -82,7 +82,8 @@ struct SmoothLatticeNoiseGradientSample {
     const double slopeX01 = value101 - value001;
     const double slopeX11 = value111 - value011;
     const double partialX =
-        std::lerp(std::lerp(slopeX00, slopeX10, smoothY), std::lerp(slopeX01, slopeX11, smoothY), smoothZ) * derivativeX;
+        std::lerp(std::lerp(slopeX00, slopeX10, smoothY), std::lerp(slopeX01, slopeX11, smoothY), smoothZ) *
+        derivativeX;
     const double partialY = std::lerp(blendX10 - blendX00, blendX11 - blendX01, smoothZ) * derivativeY;
     const double partialZ = (blendY1 - blendY0) * derivativeZ;
 
@@ -112,10 +113,10 @@ struct SmoothLatticeNoiseGradientSample {
         queryElevationMeters + 0.34 * coordinateAlongX - 0.16 * coordinateAlongZ + warpOffset;
     const double primaryLedgePhase = twoPi * (dippingLedgeCoordinate / 11.0);
     const double ledgeStep = std::sin(primaryLedgePhase) + 0.36 * std::sin(2.0 * primaryLedgePhase + 0.5);
-    const double cragCoarse = evaluateSmoothLatticeNoiseSigned(
-        queryWorldPositionMeters, 14.0, columnCache.planetSeed ^ 0x4352414731ULL);
-    const double cragFine = evaluateSmoothLatticeNoiseSigned(
-        queryWorldPositionMeters, 4.8, columnCache.planetSeed ^ 0x4352414732ULL);
+    const double cragCoarse =
+        evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 14.0, columnCache.planetSeed ^ 0x4352414731ULL);
+    const double cragFine =
+        evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 4.8, columnCache.planetSeed ^ 0x4352414732ULL);
     const double buttressMask =
         0.50 + 0.50 * evaluateSmoothLatticeNoiseSigned(
                           core::Vector3Double{coordinateAlongZ, coordinateAlongY, coordinateAlongX}, 32.0,
@@ -189,42 +190,39 @@ struct SmoothLatticeNoiseGradientSample {
     core::Vector3Double rawDeltaWorldGradient{};
     double rawDeltaDirectElevationDerivative = 0.0;
     if (insideClamp) {
-        const core::Vector3Double dippingWorldGradient = core::addVectors(
-            core::subtractVectors(core::scaleVector(rotationBasis[0U], 0.34),
-                                  core::scaleVector(rotationBasis[2U], 0.16)),
-            core::scaleVector(warpSample.gradientPerMeter, 3.5));
-        const core::Vector3Double baseReliefWorldGradient = core::addVectors(
-            core::addVectors(core::scaleVector(dippingWorldGradient, 1.15 * ledgeDerivativeCoordinate),
-                             core::scaleVector(cragCoarseSample.gradientPerMeter, 1.35)),
-            core::scaleVector(cragFineSample.gradientPerMeter, 0.55));
+        const core::Vector3Double dippingWorldGradient =
+            core::addVectors(core::subtractVectors(core::scaleVector(rotationBasis[0U], 0.34),
+                                                   core::scaleVector(rotationBasis[2U], 0.16)),
+                             core::scaleVector(warpSample.gradientPerMeter, 3.5));
+        const core::Vector3Double baseReliefWorldGradient =
+            core::addVectors(core::addVectors(core::scaleVector(dippingWorldGradient, 1.15 * ledgeDerivativeCoordinate),
+                                              core::scaleVector(cragCoarseSample.gradientPerMeter, 1.35)),
+                             core::scaleVector(cragFineSample.gradientPerMeter, 0.55));
         const core::Vector3Double buttressWorldGradient = core::scaleVector(
             core::addVectors(
                 core::addVectors(core::scaleVector(rotationBasis[2U], buttressSample.gradientPerMeter.coordinateX),
                                  core::scaleVector(rotationBasis[1U], buttressSample.gradientPerMeter.coordinateY)),
                 core::scaleVector(rotationBasis[0U], buttressSample.gradientPerMeter.coordinateZ)),
             0.50);
-        rawDeltaWorldGradient =
-            core::addVectors(core::scaleVector(baseReliefWorldGradient, buttressMask),
-                             core::scaleVector(buttressWorldGradient, baseReliefTerm));
+        rawDeltaWorldGradient = core::addVectors(core::scaleVector(baseReliefWorldGradient, buttressMask),
+                                                 core::scaleVector(buttressWorldGradient, baseReliefTerm));
         rawDeltaDirectElevationDerivative = 1.15 * ledgeDerivativeCoordinate * buttressMask;
     }
 
     const double envelopeScale = columnCache.primaryWeight * columnCache.primaryNyquistWeight;
     const double commonFactor = envelopeScale * surfaceWindow * cliffElevationGate;
-    const double deltaDerivativeEast =
-        commonFactor * core::computeDotProduct(rawDeltaWorldGradient, chartEastUnit) +
-        envelopeScale * clampedDeltaMeters *
-            (-windowDerivativeOffset * macroGradientEast * cliffElevationGate +
-             surfaceWindow * cliffGateDerivativeBed * macroGradientEast);
+    const double deltaDerivativeEast = commonFactor * core::computeDotProduct(rawDeltaWorldGradient, chartEastUnit) +
+                                       envelopeScale * clampedDeltaMeters *
+                                           (-windowDerivativeOffset * macroGradientEast * cliffElevationGate +
+                                            surfaceWindow * cliffGateDerivativeBed * macroGradientEast);
     const double deltaDerivativeElevation =
         commonFactor *
             (core::computeDotProduct(rawDeltaWorldGradient, surfaceDirectionUnit) + rawDeltaDirectElevationDerivative) +
         envelopeScale * clampedDeltaMeters * windowDerivativeOffset * cliffElevationGate;
-    const double deltaDerivativeSouth =
-        commonFactor * core::computeDotProduct(rawDeltaWorldGradient, chartSouthUnit) +
-        envelopeScale * clampedDeltaMeters *
-            (-windowDerivativeOffset * macroGradientSouth * cliffElevationGate +
-             surfaceWindow * cliffGateDerivativeBed * macroGradientSouth);
+    const double deltaDerivativeSouth = commonFactor * core::computeDotProduct(rawDeltaWorldGradient, chartSouthUnit) +
+                                        envelopeScale * clampedDeltaMeters *
+                                            (-windowDerivativeOffset * macroGradientSouth * cliffElevationGate +
+                                             surfaceWindow * cliffGateDerivativeBed * macroGradientSouth);
 
     return {
         baseGradientEast + deltaDerivativeEast,

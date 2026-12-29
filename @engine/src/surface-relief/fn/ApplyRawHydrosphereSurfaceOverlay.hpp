@@ -112,9 +112,9 @@ inline void applyRawHydrosphereSurfaceOverlay(const SurfaceHydrosphereReliefFiel
     // Pure Archimedes sea-ice buoyancy freeboard and draft directly from SCVT column ice mass and fraction.
     const double maximumFloatingThicknessMeters =
         effectiveWaterDepthMeters / simulation::columnHydrosphere::archimedesSeaIceDraftRatio;
-    const double inFloeIceThicknessMeters = std::min(
-        wetBasin.cellAverageIceThicknessMeters / std::max(wetBasin.wetCornerIceFraction, 0.05),
-        maximumFloatingThicknessMeters);
+    const double inFloeIceThicknessMeters =
+        std::min(wetBasin.cellAverageIceThicknessMeters / std::max(wetBasin.wetCornerIceFraction, 0.05),
+                 maximumFloatingThicknessMeters);
     const double shorelineIceTaper = detail::evaluateRawHydrosphereSmoothRamp(effectiveWaterDepthMeters, 0.05, 0.60);
     const double iceMarginTaper = detail::evaluateRawHydrosphereSmoothRamp(localIceFraction, 1.0e-4, 0.08);
     const double combinedIceTaper = shorelineIceTaper * iceMarginTaper;
@@ -122,10 +122,9 @@ inline void applyRawHydrosphereSurfaceOverlay(const SurfaceHydrosphereReliefFiel
     const double freeboardDeltaMeters =
         std::min(inFloeIceThicknessMeters * simulation::columnHydrosphere::archimedesSeaIceFreeboardRatio, 2.5) *
         effectiveSeaIceCover;
-    const double iceDraftMeters =
-        std::min(inFloeIceThicknessMeters * simulation::columnHydrosphere::archimedesSeaIceDraftRatio *
-                     effectiveSeaIceCover,
-                 effectiveWaterDepthMeters);
+    const double iceDraftMeters = std::min(
+        inFloeIceThicknessMeters * simulation::columnHydrosphere::archimedesSeaIceDraftRatio * effectiveSeaIceCover,
+        effectiveWaterDepthMeters);
 
     elevationMetersInOut += freeboardDeltaMeters;
 

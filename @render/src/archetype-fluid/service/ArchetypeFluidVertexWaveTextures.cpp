@@ -45,9 +45,8 @@ static_assert(vertexWaveTransferBufferByteCount == 65536U);
     for (std::uint32_t textureIndex = 0U; textureIndex < targetTextures.size(); ++textureIndex) {
         const SDL_GPUTextureTransferInfo transferSource{stagingTransferBuffer, textureIndex * vertexWaveTileByteCount,
                                                         vertexWaveTileResolution, vertexWaveTileResolution};
-        const SDL_GPUTextureRegion destinationRegion{targetTextures[textureIndex], 0U, 0U, 0U, 0U, 0U,
-                                                     vertexWaveTileResolution,     vertexWaveTileResolution,
-                                                     1U};
+        const SDL_GPUTextureRegion destinationRegion{
+            targetTextures[textureIndex], 0U, 0U, 0U, 0U, 0U, vertexWaveTileResolution, vertexWaveTileResolution, 1U};
         SDL_UploadToGPUTexture(copyPass, &transferSource, &destinationRegion, cycleDestinationTextures);
     }
     SDL_EndGPUCopyPass(copyPass);

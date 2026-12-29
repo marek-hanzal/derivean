@@ -20,8 +20,8 @@ inline void applyDirectLocalSurfaceFlowDeltas(const surfaceExplorer::LocalSurfac
                                               glm::dvec3 surfaceDirectionUnit, double& solidElevationMetersInOut,
                                               WorldArchetypeContext& contextInOut) noexcept {
     if (localFlow.useUniformAmbientShaderCooling) {
-        contextInOut.surfaceTemperatureKelvin = static_cast<double>(
-            surfaceExplorer::evaluateAmbientQuiescentSkinTemperatureKelvin(
+        contextInOut.surfaceTemperatureKelvin =
+            static_cast<double>(surfaceExplorer::evaluateAmbientQuiescentSkinTemperatureKelvin(
                 localFlow, static_cast<float>(contextInOut.surfaceTemperatureKelvin)));
     }
     if (localFlow.ambientOnly) {
@@ -54,11 +54,11 @@ inline void applyDirectLocalSurfaceFlowDeltas(const surfaceExplorer::LocalSurfac
         return;
     }
 
-    const double velocityEast = static_cast<double>(
-        surfaceExplorer::resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(
+    const double velocityEast =
+        static_cast<double>(surfaceExplorer::resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(
             blendWeight, blended.surfaceVelocityEastMetersPerSecond));
-    const double velocitySouth = static_cast<double>(
-        surfaceExplorer::resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(
+    const double velocitySouth =
+        static_cast<double>(surfaceExplorer::resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(
             blendWeight, blended.surfaceVelocitySouthMetersPerSecond));
     contextInOut.liveFlowVelocityMetersPerSecond =
         std::max(contextInOut.liveFlowVelocityMetersPerSecond, std::hypot(velocityEast, velocitySouth));
@@ -83,10 +83,9 @@ inline void applyDirectLocalSurfaceFlowDeltas(const surfaceExplorer::LocalSurfac
             contextInOut.waterDepthMeters = effectiveDepthMeters;
             contextInOut.waterSurfaceReferenceElevationMeters = solidElevationMetersInOut + effectiveDepthMeters;
             if (blended.temperatureKelvin > 0.0f) {
-                contextInOut.surfaceTemperatureKelvin =
-                    contextInOut.surfaceTemperatureKelvin +
-                    blendWeight * (static_cast<double>(blended.temperatureKelvin) -
-                                   contextInOut.surfaceTemperatureKelvin);
+                contextInOut.surfaceTemperatureKelvin = contextInOut.surfaceTemperatureKelvin +
+                                                        blendWeight * (static_cast<double>(blended.temperatureKelvin) -
+                                                                       contextInOut.surfaceTemperatureKelvin);
             }
         } else if (contextInOut.hasWater && isDrainedWaterPatch) {
             contextInOut.hasWater = false;
@@ -101,9 +100,9 @@ inline void applyDirectLocalSurfaceFlowDeltas(const surfaceExplorer::LocalSurfac
     // Active DayTime silicate melt / lava SWE patch delta (raw elevation, bulk temperature, melt fraction).
     solidElevationMetersInOut =
         solidElevationMetersInOut + blendWeight * (patchElevationMeters - solidElevationMetersInOut);
-    const double targetTemperatureKelvin =
-        blended.bulkTemperatureKelvin > 0.0f ? static_cast<double>(blended.bulkTemperatureKelvin)
-                                             : static_cast<double>(blended.temperatureKelvin);
+    const double targetTemperatureKelvin = blended.bulkTemperatureKelvin > 0.0f
+                                               ? static_cast<double>(blended.bulkTemperatureKelvin)
+                                               : static_cast<double>(blended.temperatureKelvin);
     if (targetTemperatureKelvin > 0.0) {
         contextInOut.surfaceTemperatureKelvin =
             contextInOut.surfaceTemperatureKelvin +
@@ -133,10 +132,10 @@ inline void applyDirectLocalSurfaceFlowDeltas(const surfaceExplorer::LocalSurfac
 inline void applyDirectLiveSurfaceEditLedgers(const surfaceExplorer::SurfaceRelief& liveRelief,
                                               glm::dvec3 surfaceDirectionUnit, double& solidElevationMetersInOut,
                                               WorldArchetypeContext& contextInOut) noexcept {
-    const bool hasLiveCraters = liveRelief.liveBolideCraters &&
-                                surfaceBolides::hasActiveLiveBolideCraters(liveRelief.liveBolideCraters.get());
-    const bool hasLiveSeismicEdits = liveRelief.liveSeismicEdits &&
-                                     seismicMechanics::hasActiveLiveSeismicEdits(liveRelief.liveSeismicEdits.get());
+    const bool hasLiveCraters =
+        liveRelief.liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(liveRelief.liveBolideCraters.get());
+    const bool hasLiveSeismicEdits =
+        liveRelief.liveSeismicEdits && seismicMechanics::hasActiveLiveSeismicEdits(liveRelief.liveSeismicEdits.get());
     if (!hasLiveCraters && !hasLiveSeismicEdits) {
         return;
     }
@@ -146,16 +145,14 @@ inline void applyDirectLiveSurfaceEditLedgers(const surfaceExplorer::SurfaceReli
     glm::vec3 unusedAlbedoRgb = fallbackLinearAlbedoRgb;
     bool edited = false;
 
-    if (hasLiveCraters &&
-        surfaceBolides::applyLiveBolideCraterLedgerOverlay(*liveRelief.liveBolideCraters, surfaceDirectionUnit,
-                                                           editedElevationMeters, editedTemperatureKelvin,
-                                                           unusedAlbedoRgb, true, nullptr)) {
+    if (hasLiveCraters && surfaceBolides::applyLiveBolideCraterLedgerOverlay(
+                              *liveRelief.liveBolideCraters, surfaceDirectionUnit, editedElevationMeters,
+                              editedTemperatureKelvin, unusedAlbedoRgb, true, nullptr)) {
         edited = true;
     }
-    if (hasLiveSeismicEdits &&
-        seismicMechanics::applyLiveSeismicLedgerOverlay(*liveRelief.liveSeismicEdits, surfaceDirectionUnit,
-                                                        editedElevationMeters, editedTemperatureKelvin, unusedAlbedoRgb,
-                                                        true)) {
+    if (hasLiveSeismicEdits && seismicMechanics::applyLiveSeismicLedgerOverlay(
+                                   *liveRelief.liveSeismicEdits, surfaceDirectionUnit, editedElevationMeters,
+                                   editedTemperatureKelvin, unusedAlbedoRgb, true)) {
         edited = true;
     }
     if (!edited) {

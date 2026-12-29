@@ -63,13 +63,14 @@ struct OrogenicSurfaceMatterResult {
         queryElevationMeters + 0.34 * coordinateAlongX - 0.16 * coordinateAlongZ + warpOffset;
     const double primaryLedgePhase = twoPi * (dippingLedgeCoordinate / 11.0);
     const double ledgeStep = std::sin(primaryLedgePhase) + 0.36 * std::sin(2.0 * primaryLedgePhase + 0.5);
-    const double cragCoarse = evaluateSmoothLatticeNoiseSigned(
-        queryWorldPositionMeters, 14.0, worldContext.planetSeed ^ 0x4352414731ULL);
-    const double cragFine = evaluateSmoothLatticeNoiseSigned(
-        queryWorldPositionMeters, 4.8, worldContext.planetSeed ^ 0x4352414732ULL);
-    const double buttressMask = 0.50 + 0.50 * evaluateSmoothLatticeNoiseSigned(
-                                                  core::Vector3Double{coordinateAlongZ, coordinateAlongY, coordinateAlongX},
-                                                  32.0, worldContext.planetSeed ^ 0x5249425331ULL);
+    const double cragCoarse =
+        evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 14.0, worldContext.planetSeed ^ 0x4352414731ULL);
+    const double cragFine =
+        evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 4.8, worldContext.planetSeed ^ 0x4352414732ULL);
+    const double buttressMask =
+        0.50 + 0.50 * evaluateSmoothLatticeNoiseSigned(
+                          core::Vector3Double{coordinateAlongZ, coordinateAlongY, coordinateAlongX}, 32.0,
+                          worldContext.planetSeed ^ 0x5249425331ULL);
     const double rawDeltaMeters = (1.15 * ledgeStep + 1.35 * cragCoarse + 0.55 * cragFine) * buttressMask;
     return std::clamp(rawDeltaMeters, -3.6, 3.6) * nyquistWeight * surfaceWindow * cliffElevationGate;
 }
@@ -118,10 +119,9 @@ struct OrogenicSurfaceMatterResult {
     const float mineralVeinWeight = static_cast<float>(
         0.22 * evaluateHermiteSmoothStep(0.64, 0.94, rockWeatheringNoise) * (1.0 - clampedUpwardCosine));
     const glm::vec3 rawFelsicRgb =
-        (bandFloat < 0.68f
-             ? glm::mix(deepGneissCreviceRgb, darkFracturedGneissAlbedoRgb * 1.05f, bandFloat / 0.68f)
-             : glm::mix(darkFracturedGneissAlbedoRgb * 1.05f, coolFelsicGraniteAlbedoRgb * 0.86f,
-                        (bandFloat - 0.68f) / 0.32f)) *
+        (bandFloat < 0.68f ? glm::mix(deepGneissCreviceRgb, darkFracturedGneissAlbedoRgb * 1.05f, bandFloat / 0.68f)
+                           : glm::mix(darkFracturedGneissAlbedoRgb * 1.05f, coolFelsicGraniteAlbedoRgb * 0.86f,
+                                      (bandFloat - 0.68f) / 0.32f)) *
         steepRockChiaroscuro;
     const glm::vec3 felsicBedrockRgb = glm::mix(rawFelsicRgb, warmIronVeinRgb, mineralVeinWeight);
     const glm::vec3 carbonateBedrockRgb =
@@ -131,10 +131,10 @@ struct OrogenicSurfaceMatterResult {
         glm::mix(freshMaficBasaltAlbedoRgb, weatheredMaficRegolithAlbedoRgb * 0.75f, 0.20f + 0.80f * bandFloat) *
         (0.75f + 0.25f * steepRockChiaroscuro);
 
-    const glm::vec3 bedrockAlbedoRgb = sanitizeLinearAlbedoRgb(
-        felsicBedrockRgb * static_cast<float>(normalizedFelsic) +
-        carbonateBedrockRgb * static_cast<float>(normalizedCarbonate) +
-        maficBedrockRgb * static_cast<float>(normalizedBasalt));
+    const glm::vec3 bedrockAlbedoRgb =
+        sanitizeLinearAlbedoRgb(felsicBedrockRgb * static_cast<float>(normalizedFelsic) +
+                                carbonateBedrockRgb * static_cast<float>(normalizedCarbonate) +
+                                maficBedrockRgb * static_cast<float>(normalizedBasalt));
     const float bedrockRoughness = static_cast<float>(
         normalizedFelsic * std::lerp(0.86, static_cast<double>(felsicGraniteRoughness), clampedFoliation) +
         normalizedCarbonate * static_cast<double>(limestoneBedrockRoughness) +
@@ -189,10 +189,11 @@ struct OrogenicSurfaceMatterResult {
     }
 
     // 5. Sharp physical alpine snow-shedding: sheer walls > ~52-56 deg (upwardNormalCosine < 0.56) shed snow completely
-    //    to expose stark dark charcoal granite/gneiss cliffs; cirques, ridges, benches & ledges (< ~42 deg) gleam white!
+    //    to expose stark dark charcoal granite/gneiss cliffs; cirques, ridges, benches & ledges (< ~42 deg) gleam
+    //    white!
     const double windScourPerturbation =
-        0.048 * evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 46.0,
-                                                 worldContext.planetSeed ^ 0x534E4F5731ULL);
+        0.048 *
+        evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 46.0, worldContext.planetSeed ^ 0x534E4F5731ULL);
     const double thermalSnowCover = 1.0 - evaluateHermiteSmoothStep(270.8, 274.4, localTemperatureKelvin);
     const double authoritativeSnowSupply =
         evaluateHermiteSmoothStep(10.0, 80.0, sanitizeNonNegativeDouble(worldContext.snowMassKilogramsPerSquareMeter)) *
@@ -204,9 +205,9 @@ struct OrogenicSurfaceMatterResult {
     const double snowCover = std::clamp(snowClimateWeight * slopeSnowRetention, 0.0, 1.0);
 
     if (snowCover > 1.0e-3) {
-        const double glacialIceExposure =
-            clampedCirque * (1.0 - evaluateHermiteSmoothStep(269.0, 272.2, localTemperatureKelvin)) *
-            evaluateHermiteSmoothStep(0.84, 0.95, clampedUpwardCosine);
+        const double glacialIceExposure = clampedCirque *
+                                          (1.0 - evaluateHermiteSmoothStep(269.0, 272.2, localTemperatureKelvin)) *
+                                          evaluateHermiteSmoothStep(0.84, 0.95, clampedUpwardCosine);
         const float blueIceWeight = static_cast<float>(std::clamp(0.32 * glacialIceExposure, 0.0, 0.32));
         const glm::vec3 snowPackAlbedoRgb =
             glm::mix(alpineFineSnowpackAlbedoRgb, compactedGlacialBlueIceAlbedoRgb, blueIceWeight);

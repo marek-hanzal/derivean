@@ -152,9 +152,10 @@ struct VolumetricColumnVerticalExtents {
         const double slopeMagnitude = std::max(horizontalSlope, column.macroSlopeMagnitude);
         const double cosineSlope = 1.0 / std::sqrt(1.0 + slopeMagnitude * slopeMagnitude);
         const double inverseCosineSlope = 1.0 / std::max(cosineSlope, 0.25);
-        const double detailReachMeters = std::min(
-            std::max(0.0, static_cast<double>(column.archetypeThreeDimensionalDetailAmplitudeMeters)) * inverseCosineSlope,
-            computeLandArchetypeVerticalWindowCeilingMeters(column.primaryArchetype));
+        const double detailReachMeters =
+            std::min(std::max(0.0, static_cast<double>(column.archetypeThreeDimensionalDetailAmplitudeMeters)) *
+                         inverseCosineSlope,
+                     computeLandArchetypeVerticalWindowCeilingMeters(column.primaryArchetype));
         return VolumetricColumnVerticalExtents{
             .undercutMeters = 0.50 + detailReachMeters,
             .overhangAndCryosphereMeters = 0.50 + detailReachMeters,

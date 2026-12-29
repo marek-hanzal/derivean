@@ -75,8 +75,10 @@ inline void populateJointedArenitePillarShowcasePreset(simulation::planetColumns
         columns.crustalTotalThicknessMeters[cellIndex] = 34'000.0;
         columns.surfaceTemperatureKelvin[cellIndex] = 286.0;
         columns.brittleDamage[cellIndex] = 0.18;
-        columns.felsicMassKilograms[cellIndex] = areaSquareMeters * referenceFelsicDensityKilogramsPerCubicMeter * 24'000.0;
-        columns.basaltMassKilograms[cellIndex] = areaSquareMeters * referenceBasaltDensityKilogramsPerCubicMeter * 10'000.0;
+        columns.felsicMassKilograms[cellIndex] =
+            areaSquareMeters * referenceFelsicDensityKilogramsPerCubicMeter * 24'000.0;
+        columns.basaltMassKilograms[cellIndex] =
+            areaSquareMeters * referenceBasaltDensityKilogramsPerCubicMeter * 10'000.0;
         columns.coarseSiliciclasticMassKilograms[cellIndex] =
             areaSquareMeters * coarseSiliciclasticDensityKilogramsPerCubicMeter * 165.0;
         columns.fineSiliciclasticMassKilograms[cellIndex] =
@@ -85,7 +87,8 @@ inline void populateJointedArenitePillarShowcasePreset(simulation::planetColumns
             (areaSquareMeters * carbonateRockDensityKilogramsPerCubicMeter * 10.0) /
             stoichiometricCarbonateMassPerCarbonDioxideMass;
         columns.sedimentLithificationFraction[cellIndex] = 0.88;
-        columns.soilRegolithMassKilograms[cellIndex] = areaSquareMeters * soilRegolithDensityKilogramsPerCubicMeter * 0.45;
+        columns.soilRegolithMassKilograms[cellIndex] =
+            areaSquareMeters * soilRegolithDensityKilogramsPerCubicMeter * 0.45;
         columns.vegetationCarbonMassKilograms[cellIndex] = areaSquareMeters * 0.55;
         planetary.cellElevationsMeters[cellIndex] = baseElevationMeters;
         planetary.cellColumns[cellIndex] = makeSurfaceVoxelColumn(baseElevationMeters);
@@ -113,10 +116,10 @@ inline void populateJointedArenitePillarShowcasePreset(simulation::planetColumns
         std::uint32_t triangleHint = invalidDelaunayTriangleHint;
         const WorldArchetypeContext context = sampleWorldArchetypeContextDirect(
             relief, core::Vector3Double{direction.x, direction.y, direction.z}, planetRadiusMeters, triangleHint);
-        const auto basis = engine::terrainArchetypes::detail::buildGlobalSeededRotationBasis(
-            context.planetSeed ^ 0x4152454E49544531ULL);
-        const auto frames = engine::terrainArchetypes::detail::buildGlobalIcosahedralAxisFrames(
-            context.planetSeed ^ 0x4152454E49544532ULL);
+        const auto basis = engine::terrainArchetypes::detail::buildGlobalSeededRotationBasis(context.planetSeed ^
+                                                                                             0x4152454E49544531ULL);
+        const auto frames = engine::terrainArchetypes::detail::buildGlobalIcosahedralAxisFrames(context.planetSeed ^
+                                                                                                0x4152454E49544532ULL);
         return engine::terrainArchetypes::detail::evaluateJointedArenitePoint(
             core::Vector3Double{direction.x, direction.y, direction.z}, context, 1.0, basis, frames);
     };
@@ -228,19 +231,33 @@ inline void populateJointedArenitePillarShowcasePreset(simulation::planetColumns
     const double aerialYawRadians = std::atan2(aerialLookDirection.x, -aerialLookDirection.y);
 
     const glm::dvec2 chasmCrossUnit{-chasmForwardUnit.y, chasmForwardUnit.x};
-    const glm::dvec3 chasmGoldenSunLocal = glm::normalize(glm::dvec3{
-        chasmCrossUnit.x * 0.42 + chasmForwardUnit.x * 0.56, 0.72, chasmCrossUnit.y * 0.42 + chasmForwardUnit.y * 0.56});
+    const glm::dvec3 chasmGoldenSunLocal =
+        glm::normalize(glm::dvec3{chasmCrossUnit.x * 0.42 + chasmForwardUnit.x * 0.56, 0.72,
+                                  chasmCrossUnit.y * 0.42 + chasmForwardUnit.y * 0.56});
     const glm::dvec2 summitCrossUnit{-summitForwardUnit.y, summitForwardUnit.x};
-    const glm::dvec3 goldenHourSideSunLocal = glm::normalize(glm::dvec3{
-        summitCrossUnit.x * 0.82 - summitForwardUnit.x * 0.34, 0.44, summitCrossUnit.y * 0.82 - summitForwardUnit.y * 0.34});
+    const glm::dvec3 goldenHourSideSunLocal =
+        glm::normalize(glm::dvec3{summitCrossUnit.x * 0.82 - summitForwardUnit.x * 0.34, 0.44,
+                                  summitCrossUnit.y * 0.82 - summitForwardUnit.y * 0.34});
 
     posesOut = {
-        PoseType{.suffix = "chasm_labyrinth", .altitudeMeters = 6.0, .yawRadians = chasmYawRadians,
-                 .pitchRadians = 0.19, .chartMeters = chasmCameraChart, .sunDirectionLocal = chasmGoldenSunLocal},
-        PoseType{.suffix = "pillar_summits", .altitudeMeters = 20.0, .yawRadians = summitYawRadians,
-                 .pitchRadians = -0.14, .chartMeters = summitCameraChart, .sunDirectionLocal = goldenHourSideSunLocal},
-        PoseType{.suffix = "aerial_rock_city", .altitudeMeters = 340.0, .yawRadians = aerialYawRadians,
-                 .pitchRadians = -0.29, .chartMeters = aerialCameraChart, .sunDirectionLocal = goldenHourSideSunLocal},
+        PoseType{.suffix = "chasm_labyrinth",
+                 .altitudeMeters = 6.0,
+                 .yawRadians = chasmYawRadians,
+                 .pitchRadians = 0.19,
+                 .chartMeters = chasmCameraChart,
+                 .sunDirectionLocal = chasmGoldenSunLocal},
+        PoseType{.suffix = "pillar_summits",
+                 .altitudeMeters = 20.0,
+                 .yawRadians = summitYawRadians,
+                 .pitchRadians = -0.14,
+                 .chartMeters = summitCameraChart,
+                 .sunDirectionLocal = goldenHourSideSunLocal},
+        PoseType{.suffix = "aerial_rock_city",
+                 .altitudeMeters = 340.0,
+                 .yawRadians = aerialYawRadians,
+                 .pitchRadians = -0.29,
+                 .chartMeters = aerialCameraChart,
+                 .sunDirectionLocal = goldenHourSideSunLocal},
     };
 }
 

@@ -8,7 +8,7 @@
 
 namespace derivean::render::world {
 
-// Fragment shader uniform payload for 3-cascade directional shadow sampling and screen-space occlusion lookup.
+// Fragment shader uniform payload for 4-cascade directional shadow sampling and screen-space occlusion lookup.
 struct alignas(16) CascadeShadowShaderUniforms {
     // Eye-relative chart-space (pointMeters - eyeMeters) to standard [0, 1] orthographic light clip-space matrices.
     std::array<glm::mat4, cascadeShadowLayerCount> lightViewProjectionMatrices{};
@@ -25,6 +25,6 @@ struct alignas(16) CascadeShadowShaderUniforms {
     glm::vec4 screenOcclusionCoordinateScaleAndActive{0.0f, 0.0f, 0.0f, 0.0f};
 };
 
-static_assert(sizeof(CascadeShadowShaderUniforms) == 288U);
+static_assert(sizeof(CascadeShadowShaderUniforms) == 368U);
 
 } // namespace derivean::render::world

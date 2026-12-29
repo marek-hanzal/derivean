@@ -15,7 +15,9 @@
 
 namespace derivean::render::world {
 
-HorizonEnvelopeRenderer::~HorizonEnvelopeRenderer() { release(); }
+HorizonEnvelopeRenderer::~HorizonEnvelopeRenderer() {
+    release();
+}
 
 bool HorizonEnvelopeRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
     if (device_ != nullptr) {
@@ -74,11 +76,15 @@ bool HorizonEnvelopeRenderer::uploadResidentPayload(SDL_GPUCommandBuffer* comman
             recordedUploadMillisecondsOut)) {
         return false;
     }
-    activeState_ = HorizonRingSubmissionState{
-        identity, residentPayload_.centerOriginChartMeters, residentPayload_.innerHalfExtentMeters,
-        residentPayload_.outerHalfExtentMeters, solarDirectionChartUnit, residentPayload_.maximumRingElevationMeters,
-        static_cast<std::uint32_t>(residentPayload_.triangleIndices.size()), residentBakedWithIncandescentLiveBolide_,
-        residentBakedWithIncandescentLiveSeismic_};
+    activeState_ = HorizonRingSubmissionState{identity,
+                                              residentPayload_.centerOriginChartMeters,
+                                              residentPayload_.innerHalfExtentMeters,
+                                              residentPayload_.outerHalfExtentMeters,
+                                              solarDirectionChartUnit,
+                                              residentPayload_.maximumRingElevationMeters,
+                                              static_cast<std::uint32_t>(residentPayload_.triangleIndices.size()),
+                                              residentBakedWithIncandescentLiveBolide_,
+                                              residentBakedWithIncandescentLiveSeismic_};
     lastUploadedGeometryBytes_ = uploadedBytes;
     hasPendingUpload_ = pendingBufferMutation_ = true;
     return true;
@@ -170,8 +176,7 @@ bool HorizonEnvelopeRenderer::prepareAndUploadFrame(
         }
     }
 
-    const bool outerExtentExpansionRequired =
-        activeState_.outerHalfExtentMeters + 1.0 < targetOuterHalfExtentMeters;
+    const bool outerExtentExpansionRequired = activeState_.outerHalfExtentMeters + 1.0 < targetOuterHalfExtentMeters;
     const bool centerDriftExceeded =
         !deferredGpuUploadPending_ &&
         (activeState_.indexCount < 3U || activeState_.identity != targetIdentity || outerExtentExpansionRequired ||
@@ -182,9 +187,9 @@ bool HorizonEnvelopeRenderer::prepareAndUploadFrame(
         const bool needsImmediateColdBuild = !allowProgressiveStreaming;
         if (needsImmediateColdBuild) {
             cancelPendingAsyncBuild();
-            residentPayload_ = buildBandCHorizonRingGeometry(
-                explorer, *relief, planetRadiusMeters, targetCenterMeters, normalizedSolar, workQueue,
-                targetInnerHalfExtentMeters, targetOuterHalfExtentMeters);
+            residentPayload_ = buildBandCHorizonRingGeometry(explorer, *relief, planetRadiusMeters, targetCenterMeters,
+                                                             normalizedSolar, workQueue, targetInnerHalfExtentMeters,
+                                                             targetOuterHalfExtentMeters);
             residentPayloadIdentity_ = targetIdentity;
             residentSolarDirectionChartUnit_ = normalizedSolar;
             residentBakedWithIncandescentLiveBolide_ = incandescentFlags.hasIncandescentLiveBolide;

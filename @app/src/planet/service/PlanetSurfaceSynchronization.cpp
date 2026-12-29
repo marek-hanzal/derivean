@@ -30,8 +30,7 @@ using namespace engine::surfaceExplorer;
 
 } // namespace
 
-void PlanetControl::synchronizeSurfaceWithSnapshot(const engine::planetRun::Snapshot& snapshot,
-                                                   bool refreshFlowPatch) {
+void PlanetControl::synchronizeSurfaceWithSnapshot(const engine::planetRun::Snapshot& snapshot, bool refreshFlowPatch) {
     auto& surface = surfaceSession_.surface;
     if (!surface.active) {
         return;

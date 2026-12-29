@@ -13,9 +13,10 @@
 [[vk::binding(8, 2)]] Sampler2DArray cascadeShadowDepthArray : register(t8, space2) : register(s8, space2);
 [[vk::binding(9, 2)]] Sampler2D screenSpaceAmbientOcclusionTexture : register(t9, space2) : register(s9, space2);
 
-// True 3D volumetric terrain dielectric shading: combines 3-cascade directional shadows with far-field clipmap horizon
-// shadows, baked 3D volumetric hemisphere AO + half-res compute GTAO + micro-cavity Jimenez multi-bounce GI, Sun/Moon/
-// flashlight direct lighting, Planck thermal emission, froxel aerial perspective (Hillaire 2020), and AgX/HDR output.
+// True 3D volumetric terrain dielectric shading: combines 4-cascade directional shadows (4.8 km) with far-field
+// clipmap horizon shadows, baked 3D volumetric hemisphere AO + half-res compute GTAO + micro-cavity Jimenez
+// multi-bounce GI, Sun/Moon/flashlight direct lighting, Planck thermal emission, froxel aerial perspective
+// (Hillaire 2020), and AgX/HDR output.
 [shader("fragment")]
 float4 fragmentMain(VolumetricTerrainVertexOutput input) : SV_Target {
     // Keep EVERY screen-space derivative strictly in uniform control flow before any lighting or shadow branch.
@@ -99,12 +100,16 @@ float4 fragmentMain(VolumetricTerrainVertexOutput input) : SV_Target {
         input.surfaceOffsetFromEyeMeters, uniforms.flashlightOriginOffsetAndRangeMeters,
         uniforms.flashlightDirectionAndPower, uniforms.flashlightConeAndReferenceDistance);
 
-    const VolumetricMatterShadingResult matterShading =
-        evaluateVolumetricMatterShading(input, surfaceNormal, radialUp, viewDirectionUnit);
+    const VolumetricMatterShadingResult matterShading = evaluateVolumetricMatterShading(
+        input, surfaceNormal, radialUp, viewDirectionUnit, sunDirection, materialDerivativeX, materialDerivativeY,
+        uniforms.surfaceGrid);
 
     float3 resolvedAlbedoRgb = matterShading.albedoRgb;
     float3 resolvedShadingNormalUnit = matterShading.perturbedNormalUnit;
     float4 resolvedOpticalChannels = matterShading.resolvedOpticalChannels;
+    float resolvedUnresolvedNormalVariance = matterShading.unresolvedNormalVariance;
+    float resolvedCavityAmbientOcclusion = matterShading.cavityAmbientOcclusion;
+    float resolvedDirectHeightMicroShadow = matterShading.directHeightMicroShadow;
     float resolvedEmissionTemperatureKelvin = input.opticalStrataAndTemperature.w;
     float3 riftRimBounceRadianceRgb = float3(0.0, 0.0, 0.0);
 
@@ -124,6 +129,11 @@ float4 fragmentMain(VolumetricTerrainVertexOutput input) : SV_Target {
             resolvedOpticalChannels.y = lerp(resolvedOpticalChannels.y, 0.0, magmaSurface.activeBlendWeight);
             resolvedShadingNormalUnit = normalize(
                 lerp(resolvedShadingNormalUnit, magmaSurface.shadingNormalUnit, magmaSurface.activeBlendWeight));
+            resolvedUnresolvedNormalVariance =
+                lerp(resolvedUnresolvedNormalVariance, 0.0, magmaSurface.activeBlendWeight);
+            resolvedCavityAmbientOcclusion = lerp(resolvedCavityAmbientOcclusion, 1.0, magmaSurface.activeBlendWeight);
+            resolvedDirectHeightMicroShadow =
+                lerp(resolvedDirectHeightMicroShadow, 1.0, magmaSurface.activeBlendWeight);
             resolvedEmissionTemperatureKelvin = lerp(
                 resolvedEmissionTemperatureKelvin, magmaSurface.emissionTemperatureKelvin, magmaSurface.activeBlendWeight);
             riftRimBounceRadianceRgb = magmaSurface.riftRimBounceRadianceRgb * magmaSurface.activeBlendWeight;
@@ -134,14 +144,14 @@ float4 fragmentMain(VolumetricTerrainVertexOutput input) : SV_Target {
     const float screenSpaceOcclusion = sampleScreenSpaceAmbientOcclusion(
         screenSpaceAmbientOcclusionTexture, cascadeShadowUniforms, input.clipPosition.xy);
     const float combinedIndirectOcclusion =
-        saturate(matterShading.cavityAmbientOcclusion * min(bakedVolumetricOcclusion, screenSpaceOcclusion));
+        saturate(resolvedCavityAmbientOcclusion * min(bakedVolumetricOcclusion, screenSpaceOcclusion));
 
     float3 reflectedRadiance = evaluateDielectricSolidSurfaceRadiance(
         resolvedAlbedoRgb, resolvedShadingNormalUnit, surfaceNormal, viewDirectionUnit,
-        resolvedOpticalChannels, matterShading.unresolvedNormalVariance, matterShading.snowCrystalSparkle,
+        resolvedOpticalChannels, resolvedUnresolvedNormalVariance, matterShading.snowCrystalSparkle,
         diffuseSkyAndBounceIrradiance, sunDirection, directSolarIrradianceOverPi, moonDirectionUnit,
-        directMoonIrradianceOverPi, flashlightSample, matterShading.cavityAmbientOcclusion, combinedIndirectOcclusion,
-        matterShading.directHeightMicroShadow, true, matterShading.vegetationVelvetWeight);
+        directMoonIrradianceOverPi, flashlightSample, resolvedCavityAmbientOcclusion, combinedIndirectOcclusion,
+        resolvedDirectHeightMicroShadow, true, matterShading.vegetationVelvetWeight);
     reflectedRadiance += riftRimBounceRadianceRgb * combinedIndirectOcclusion;
 
     return finalizeSurfaceFragmentDisplayOutput(

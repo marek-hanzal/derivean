@@ -106,15 +106,14 @@ template <typename AsyncJobType>
     const auto reliefSnapshot = snapshotImmutableSurfaceReliefForAsyncBuild(relief);
     const auto explorerSnapshot = explorer;
     AsyncJobType* rawJob = job.get();
-    job->workerThread =
-        std::jthread([rawJob, explorerSnapshot, reliefSnapshot, planetRadiusMeters, targetCenterMeters,
-                      targetInnerHalfExtentMeters, targetOuterHalfExtentMeters, normalizedSolar]() {
-            core::WorkQueue backgroundQueue(2U);
-            rawJob->payload = buildBandCHorizonRingGeometry(explorerSnapshot, reliefSnapshot, planetRadiusMeters,
-                                                            targetCenterMeters, normalizedSolar, &backgroundQueue,
-                                                            targetInnerHalfExtentMeters, targetOuterHalfExtentMeters);
-            rawJob->completed.store(true, std::memory_order_release);
-        });
+    job->workerThread = std::jthread([rawJob, explorerSnapshot, reliefSnapshot, planetRadiusMeters, targetCenterMeters,
+                                      targetInnerHalfExtentMeters, targetOuterHalfExtentMeters, normalizedSolar]() {
+        core::WorkQueue backgroundQueue(2U);
+        rawJob->payload = buildBandCHorizonRingGeometry(explorerSnapshot, reliefSnapshot, planetRadiusMeters,
+                                                        targetCenterMeters, normalizedSolar, &backgroundQueue,
+                                                        targetInnerHalfExtentMeters, targetOuterHalfExtentMeters);
+        rawJob->completed.store(true, std::memory_order_release);
+    });
     return job;
 }
 

@@ -29,7 +29,6 @@ namespace derivean::engine::terrainArchetypes {
     double planetRadiusMeters, std::uint32_t& delaunayTriangleHintInOut,
     const surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion = nullptr,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters = nullptr,
-    const surfaceExplorer::SurfaceRelief* liveRelief = nullptr,
-    const LiveArchetypeEvents& liveEvents = {}) noexcept;
+    const surfaceExplorer::SurfaceRelief* liveRelief = nullptr, const LiveArchetypeEvents& liveEvents = {}) noexcept;
 
 } // namespace derivean::engine::terrainArchetypes
