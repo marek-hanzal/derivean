@@ -38,11 +38,17 @@ void applyLiveSurficialArchetypeModifiers(const WorldArchetypeContext& worldCont
     }
 
     // 2. Live pore moisture and rainfall wetting via Lekner & Dorf (1988) diffuse internal reflection.
+    // CarbonateCascadeTerrace models its own wet pools, aerated spillways, and dry ivory travertine rims identically
+    // across Band A and Band B/C, so baseline pore moisture never darkens travertine lips or raises pool roughness.
+    const float carbonateCascadeWeight =
+        regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::CarbonateCascadeTerrace)];
     const double precipitationWetness = detail::evaluateHermiteSmoothStep(
         0.0, livePrecipitationFullWetnessRateMetersPerSecond,
         detail::sanitizeNonNegativeDouble(worldContext.livePrecipitationRateMetersPerSecond));
     const double rawMoistureWetness =
-        std::max(detail::sanitizeClampedUnitDouble(worldContext.poreMoistureFraction), precipitationWetness);
+        carbonateCascadeWeight >= 0.5f
+            ? precipitationWetness
+            : std::max(detail::sanitizeClampedUnitDouble(worldContext.poreMoistureFraction), precipitationWetness);
     const double effectiveSurfaceTemperatureKelvin =
         std::min(temperatureKelvin, static_cast<double>(volumeInOut.temperatureKelvin));
     const double moistureWetness =
@@ -52,9 +58,10 @@ void applyLiveSurficialArchetypeModifiers(const WorldArchetypeContext& worldCont
         temperatureKelvin < liquidWaterSupercriticalCutoffKelvin) {
         volumeInOut.linearAlbedoRgb =
             surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(volumeInOut.linearAlbedoRgb, moistureWetness);
-        volumeInOut.roughness =
-            std::max(wetSurfaceMinimumRoughness,
-                     volumeInOut.roughness - wetSurfaceRoughnessReduction * static_cast<float>(moistureWetness));
+        const float reducedRoughness = std::max(
+            wetSurfaceMinimumRoughness,
+            volumeInOut.roughness - wetSurfaceRoughnessReduction * static_cast<float>(moistureWetness));
+        volumeInOut.roughness = std::min(volumeInOut.roughness, reducedRoughness);
         volumeInOut.wetnessFraction = std::max(volumeInOut.wetnessFraction, static_cast<float>(moistureWetness));
     }
 
@@ -73,7 +80,7 @@ void applyLiveSurficialArchetypeModifiers(const WorldArchetypeContext& worldCont
     const float jointedAreniteWeight =
         regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::JointedArenitePillarField)];
     if (moltenWeight < 0.5f && waterWeight < 0.5f && orogenicWeight < 0.5f && stratifiedIncisionWeight < 0.5f &&
-        glacialCryosphereWeight < 0.5f && jointedAreniteWeight < 0.5f &&
+        glacialCryosphereWeight < 0.5f && jointedAreniteWeight < 0.5f && carbonateCascadeWeight < 0.5f &&
         temperatureKelvin <= snowFreezingUpperTemperatureKelvin) {
         const double snowThicknessFromMassMeters =
             detail::sanitizeNonNegativeDouble(worldContext.snowMassKilogramsPerSquareMeter) /

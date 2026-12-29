@@ -17,9 +17,10 @@ enum class ArchetypeIdentifier : std::uint8_t {
     StratifiedFluvialIncision = 4U,
     GlacialCryosphereTrough = 5U,
     JointedArenitePillarField = 6U,
+    CarbonateCascadeTerrace = 7U,
 };
 
-inline constexpr std::size_t archetypeIdentifierCount = 7U;
+inline constexpr std::size_t archetypeIdentifierCount = 8U;
 
 inline constexpr std::array<ArchetypeIdentifier, archetypeIdentifierCount> orderedArchetypeIdentifiers{{
     ArchetypeIdentifier::Fallback,
@@ -29,6 +30,7 @@ inline constexpr std::array<ArchetypeIdentifier, archetypeIdentifierCount> order
     ArchetypeIdentifier::StratifiedFluvialIncision,
     ArchetypeIdentifier::GlacialCryosphereTrough,
     ArchetypeIdentifier::JointedArenitePillarField,
+    ArchetypeIdentifier::CarbonateCascadeTerrace,
 }};
 
 [[nodiscard]] constexpr std::size_t archetypeIdentifierIndex(ArchetypeIdentifier identifier) noexcept {
@@ -46,7 +48,8 @@ inline constexpr std::uint32_t allArchetypesEnabledBitmask =
     archetypeIdentifierBitmaskBit(ArchetypeIdentifier::OrogenicFoldBelt) |
     archetypeIdentifierBitmaskBit(ArchetypeIdentifier::StratifiedFluvialIncision) |
     archetypeIdentifierBitmaskBit(ArchetypeIdentifier::GlacialCryosphereTrough) |
-    archetypeIdentifierBitmaskBit(ArchetypeIdentifier::JointedArenitePillarField);
+    archetypeIdentifierBitmaskBit(ArchetypeIdentifier::JointedArenitePillarField) |
+    archetypeIdentifierBitmaskBit(ArchetypeIdentifier::CarbonateCascadeTerrace);
 
 [[nodiscard]] constexpr std::string_view archetypeIdentifierStableKey(ArchetypeIdentifier identifier) noexcept {
     switch (identifier) {
@@ -64,6 +67,8 @@ inline constexpr std::uint32_t allArchetypesEnabledBitmask =
         return "glacial-cryosphere-trough";
     case ArchetypeIdentifier::JointedArenitePillarField:
         return "jointed-arenite-pillar-field";
+    case ArchetypeIdentifier::CarbonateCascadeTerrace:
+        return "carbonate-cascade-terrace";
     }
     return "fallback";
 }
@@ -84,6 +89,8 @@ inline constexpr std::uint32_t allArchetypesEnabledBitmask =
         return "Glacial Icefield";
     case ArchetypeIdentifier::JointedArenitePillarField:
         return "Rock Pillar Field";
+    case ArchetypeIdentifier::CarbonateCascadeTerrace:
+        return "Cascade Terraces";
     }
     return "Fallback";
 }

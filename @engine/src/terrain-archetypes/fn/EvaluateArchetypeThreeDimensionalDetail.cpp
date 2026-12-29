@@ -1,6 +1,9 @@
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalCarbonateCascadeDetail.hpp"
+#include "terrain-archetypes/fn/InternalCarbonateCascadeField.hpp"
+#include "terrain-archetypes/fn/InternalCarbonateCascadeMatter.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereDetail.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereField.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereMatter.hpp"
@@ -61,6 +64,14 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDelta(const core::Vector3D
             regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::JointedArenitePillarField)]);
         return jointedAreniteWeight *
                detail::evaluateJointedAreniteThreeDimensionalSignedDistanceDelta(
+                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters, worldContext,
+                   horizontalFilterWidthMeters);
+    }
+    case ArchetypeIdentifier::CarbonateCascadeTerrace: {
+        const double carbonateCascadeWeight = static_cast<double>(
+            regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::CarbonateCascadeTerrace)]);
+        return carbonateCascadeWeight *
+               detail::evaluateCarbonateCascadeThreeDimensionalSignedDistanceDelta(
                    queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters, worldContext,
                    horizontalFilterWidthMeters);
     }
@@ -173,6 +184,28 @@ ArchetypeThreeDimensionalDetailSample evaluateArchetypeThreeDimensionalSurfaceMa
         const detail::JointedArenitePointSample pointSample = detail::evaluateJointedArenitePoint(
             unitDirection, worldContext, horizontalFilterWidthMeters, basis, frames);
         const detail::JointedAreniteMatterResult matter = detail::evaluateJointedAreniteSurfaceMatter(
+            queryWorldPositionMeters, queryElevationMeters, upwardNormalCosine, pointSample, worldContext);
+        sample.hasMaterialOverride = true;
+        sample.linearAlbedoRgb = matter.linearAlbedoRgb;
+        sample.roughness = matter.roughness;
+        sample.wetnessFraction = matter.wetnessFraction;
+        sample.snowIceCoverFraction = 0.0f;
+        sample.stratigraphicBandPhase = matter.stratigraphicBandPhase;
+        sample.primaryMatterClass = matter.primaryMatterClass;
+        sample.secondaryMatterClass = matter.secondaryMatterClass;
+        sample.secondaryMatterBlend = matter.secondaryMatterBlend;
+        return sample;
+    }
+    case ArchetypeIdentifier::CarbonateCascadeTerrace: {
+        const core::Vector3Double unitDirection = detail::sanitizeUnitDirectionVector(
+            core::finitePosition(queryWorldPositionMeters) && core::computeVectorLength(queryWorldPositionMeters) > 1.0
+                ? queryWorldPositionMeters
+                : worldContext.unitDirection);
+        const auto basis = detail::buildGlobalSeededRotationBasis(worldContext.planetSeed ^ 0x4341534341444531ULL);
+        const auto frames = detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x4341534341444532ULL);
+        const detail::CarbonateCascadePointSample pointSample = detail::evaluateCarbonateCascadePoint(
+            unitDirection, worldContext, horizontalFilterWidthMeters, basis, frames);
+        const detail::CarbonateCascadeMatterResult matter = detail::evaluateCarbonateCascadeSurfaceMatter(
             queryWorldPositionMeters, queryElevationMeters, upwardNormalCosine, pointSample, worldContext);
         sample.hasMaterialOverride = true;
         sample.linearAlbedoRgb = matter.linearAlbedoRgb;

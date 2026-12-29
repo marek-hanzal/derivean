@@ -3,6 +3,7 @@
 #include "planet-run/schema/Configuration.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "terrain-archetypes/TerrainArchetypeCascadeChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeDirectSamplerChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeEpochChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeGlacialChecks.hpp"
@@ -204,7 +205,8 @@ namespace {
         !detail::verifyOrogenicFoldBeltArchetype(stepZeroColumns, fourThreadQueue) ||
         !detail::verifyStratifiedFluvialIncisionArchetype(stepZeroColumns, fourThreadQueue) ||
         !detail::verifyGlacialCryosphereTroughArchetype(stepZeroColumns, fourThreadQueue) ||
-        !detail::verifyJointedArenitePillarFieldArchetype(stepZeroColumns, fourThreadQueue)) {
+        !detail::verifyJointedArenitePillarFieldArchetype(stepZeroColumns, fourThreadQueue) ||
+        !detail::verifyCarbonateCascadeTerraceArchetype(stepZeroColumns, fourThreadQueue)) {
         return false;
     }
 

@@ -111,6 +111,40 @@ namespace derivean::engine::terrainArchetypes::detail {
         orogenicAffinity *= (1.0 - jointedAreniteAffinity * lowElevationOrogenShield);
     }
 
+    // Warm wet/active-runoff carbonate karst hillsides (20..1,400 m) forming travertine rimstone cascade terraces.
+    double carbonateCascadeAffinity = 0.0;
+    const double carbonateFraction = sanitizeClampedUnitDouble(worldContext.carbonateFraction);
+    const double poreMoistureFraction = sanitizeClampedUnitDouble(worldContext.poreMoistureFraction);
+    const double runoffDischarge = sanitizeNonNegativeDouble(worldContext.runoffDischargeCubicMetersPerSecond);
+    const double budykoAridityIndex = sanitizeFiniteDouble(worldContext.budykoAridityIndex, 1.0);
+    const bool hasCarbonateDominance =
+        (sedimentThicknessMeters < 1.0) || (carbonateMeters / std::max(sedimentThicknessMeters, 1.0e-6) >= 0.35);
+    const bool hasActiveKarstHydrology =
+        (poreMoistureFraction >= 0.12) || (runoffDischarge >= 8.0 && budykoAridityIndex < 1.8);
+    if (isArchetypeEnabledInDebugSettings(debugSettings, ArchetypeIdentifier::CarbonateCascadeTerrace) &&
+        waterDepthMeters < liquidWaterMinimumDepthMeters &&
+        (carbonateMeters >= 12.0 || carbonateFraction >= 0.25) && hasCarbonateDominance && hasActiveKarstHydrology &&
+        temperatureKelvin >= 273.0 && elevationMeters >= 20.0 && elevationMeters <= 1'400.0) {
+        const double carbonateSignal = std::max(evaluateHermiteSmoothStep(12.0, 48.0, carbonateMeters),
+                                                evaluateHermiteSmoothStep(0.25, 0.62, carbonateFraction));
+        const double hydrologySignal = std::max(
+            evaluateHermiteSmoothStep(0.12, 0.36, poreMoistureFraction),
+            evaluateHermiteSmoothStep(8.0, 32.0, runoffDischarge) *
+                (1.0 - evaluateHermiteSmoothStep(1.45, 1.80, budykoAridityIndex)));
+        const double elevationBandSignal = evaluateHermiteSmoothStep(20.0, 85.0, elevationMeters) *
+                                           (1.0 - evaluateHermiteSmoothStep(1'150.0, 1'400.0, elevationMeters));
+        const double warmGate = evaluateHermiteSmoothStep(273.0, 279.0, temperatureKelvin);
+        const double lowHillsideOrogenShield = 1.0 - evaluateHermiteSmoothStep(1'000.0, 1'350.0, elevationMeters);
+        carbonateCascadeAffinity =
+            std::clamp(carbonateSignal * hydrologySignal * elevationBandSignal * warmGate * (1.0 - moltenAffinity) *
+                           (1.0 - waterAffinity) *
+                           (1.0 - 0.85 * orogenicAffinity * (1.0 - lowHillsideOrogenShield)),
+                       0.0, 1.0);
+        stratifiedIncisionAffinity *= (1.0 - carbonateCascadeAffinity);
+        jointedAreniteAffinity *= (1.0 - carbonateCascadeAffinity);
+        orogenicAffinity *= (1.0 - carbonateCascadeAffinity * lowHillsideOrogenShield);
+    }
+
     double glacialAffinity = 0.0;
     if (isArchetypeEnabledInDebugSettings(debugSettings, ArchetypeIdentifier::GlacialCryosphereTrough) &&
         waterDepthMeters < liquidWaterMinimumDepthMeters && temperatureKelvin < 273.5) {
@@ -127,11 +161,13 @@ namespace derivean::engine::terrainArchetypes::detail {
         orogenicAffinity *= (1.0 - 0.85 * glacialAffinity);
         stratifiedIncisionAffinity *= (1.0 - 0.85 * glacialAffinity);
         jointedAreniteAffinity *= (1.0 - 0.85 * glacialAffinity);
+        carbonateCascadeAffinity *= (1.0 - 0.85 * glacialAffinity);
     }
 
-    const double coveredWeight = std::clamp(moltenAffinity + waterAffinity + orogenicAffinity +
-                                                stratifiedIncisionAffinity + glacialAffinity + jointedAreniteAffinity,
-                                            0.0, 1.0);
+    const double coveredWeight =
+        std::clamp(moltenAffinity + waterAffinity + orogenicAffinity + stratifiedIncisionAffinity + glacialAffinity +
+                       jointedAreniteAffinity + carbonateCascadeAffinity,
+                   0.0, 1.0);
     double fallbackAffinity = 1.0 - coveredWeight;
     if (!isArchetypeEnabledInDebugSettings(debugSettings, ArchetypeIdentifier::Fallback) && coveredWeight > 1.0e-6) {
         fallbackAffinity = 0.0;
@@ -145,6 +181,7 @@ namespace derivean::engine::terrainArchetypes::detail {
     affinities[archetypeIdentifierIndex(ArchetypeIdentifier::StratifiedFluvialIncision)] = stratifiedIncisionAffinity;
     affinities[archetypeIdentifierIndex(ArchetypeIdentifier::GlacialCryosphereTrough)] = glacialAffinity;
     affinities[archetypeIdentifierIndex(ArchetypeIdentifier::JointedArenitePillarField)] = jointedAreniteAffinity;
+    affinities[archetypeIdentifierIndex(ArchetypeIdentifier::CarbonateCascadeTerrace)] = carbonateCascadeAffinity;
     return affinities;
 }
 

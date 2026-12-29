@@ -80,6 +80,18 @@ namespace derivean::engine::terrainArchetypes::detail {
                0.95 * coarseDominanceFraction + 0.90 * lithificationFraction +
                0.85 * std::clamp(brittleDamageFraction / 0.25, 0.0, 1.4) + 0.45 * tablelandElevationScore;
     }
+    case ArchetypeIdentifier::CarbonateCascadeTerrace: {
+        const double carbonateThicknessMeters = sanitizeNonNegativeDouble(worldContext.carbonateThicknessMeters);
+        const double carbonateFraction = sanitizeClampedUnitDouble(worldContext.carbonateFraction);
+        const double poreMoistureFraction = sanitizeClampedUnitDouble(worldContext.poreMoistureFraction);
+        const double runoffScore = std::clamp(
+            std::log1p(sanitizeNonNegativeDouble(worldContext.runoffDischargeCubicMetersPerSecond)) / 4.8, 0.0, 1.4);
+        const double localSlope = sanitizeNonNegativeDouble(worldContext.localSlopeGradient);
+        const double moderateSlopeScore =
+            evaluateHermiteSmoothStep(0.005, 0.04, localSlope) * (1.0 - 0.45 * evaluateHermiteSmoothStep(0.14, 0.30, localSlope));
+        return 2.0 * primaryWeight + 1.40 * std::clamp(carbonateThicknessMeters / 120.0, 0.0, 1.8) +
+               0.95 * carbonateFraction + 1.05 * poreMoistureFraction + 0.85 * runoffScore + 0.55 * moderateSlopeScore;
+    }
     case ArchetypeIdentifier::Fallback:
         return 2.0 * primaryWeight +
                std::min(std::abs(sanitizeFiniteDouble(worldContext.elevationMeters, 0.0)) / 4'000.0, 1.0) +
