@@ -28,7 +28,8 @@ namespace derivean::engine::test::detail {
     using namespace terrainArchetypes;
 
     // 1. Regional classification: moist vegetated temperate foothills vs desert, bare rock, alpine, glacial, karst,
-    //    canyon, and quartz-arenite pillars (never steals specialized sites, zero clutter instances).
+    //    canyon, and quartz-arenite pillars (never steals specialized sites; near-field clutter self-gates past
+    //    cutoff).
     WorldArchetypeContext forestContext{
         .unitDirection = core::normalizeVector(core::Vector3Double{0.60, 0.48, 0.64}),
         .planetRadiusMeters = defaultPlanetRadiusMeters,
@@ -56,17 +57,18 @@ namespace derivean::engine::test::detail {
     forestContext.worldPositionMeters = makeRadialQueryPosition(forestContext, 0.0);
 
     const RegionalArchetypeWeights forestWeights = evaluateRegionalArchetype(forestContext);
-    const ArchetypeCompositeSample compositeSample =
-        evaluateArchetypeHierarchy(forestContext.worldPositionMeters, forestContext);
+    const ArchetypeCompositeSample farCompositeSample = evaluateArchetypeHierarchy(
+        forestContext.worldPositionMeters, forestContext, LiveArchetypeEvents{},
+        ArchetypeLodContext{.lodLevel = 2U, .tileEdgeMeters = 64.0, .distanceToObserverMeters = 200.0});
     auto withEdits = [&](auto mutator) {
         WorldArchetypeContext copy = forestContext;
         mutator(copy);
         return evaluateRegionalArchetype(copy).primaryIdentifier;
     };
     if (forestWeights.primaryIdentifier != ArchetypeIdentifier::HumusCanopyFloor || forestWeights.isFallback ||
-        !compositeSample.instances.empty() || withEdits([](auto& context) {
-                                                  context.budykoAridityIndex = 2.35;
-                                              }) != ArchetypeIdentifier::Fallback ||
+        !farCompositeSample.instances.empty() || withEdits([](auto& context) {
+                                                     context.budykoAridityIndex = 2.35;
+                                                 }) != ArchetypeIdentifier::Fallback ||
         withEdits([](auto& context) {
             context.vegetationCarbonKilogramsPerSquareMeter = 0.05;
         }) != ArchetypeIdentifier::Fallback ||

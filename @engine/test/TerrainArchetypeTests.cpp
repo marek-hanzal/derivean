@@ -11,6 +11,7 @@
 #include "terrain-archetypes/TerrainArchetypeGlacialChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeImpactFieldChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeLodContextChecks.hpp"
+#include "terrain-archetypes/TerrainArchetypeMicroClutterChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeOrogenicChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypePillarFieldChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeStratifiedIncisionChecks.hpp"
@@ -212,7 +213,8 @@ namespace {
         !detail::verifyCarbonateCascadeTerraceArchetype(stepZeroColumns, fourThreadQueue) ||
         !detail::verifyHumusCanopyFloorArchetype(stepZeroColumns, fourThreadQueue) ||
         !detail::verifyErodedReliefAndSharpGeologicalTransitions() ||
-        !detail::verifyBolideImpactFieldArchetype(stepZeroColumns, fourThreadQueue)) {
+        !detail::verifyBolideImpactFieldArchetype(stepZeroColumns, fourThreadQueue) ||
+        !detail::verifyTerrainArchetypeMicroClutter(fourThreadQueue)) {
         return false;
     }
 
