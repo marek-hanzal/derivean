@@ -14,14 +14,20 @@ namespace derivean::engine::terrainArchetypes::detail {
 // Exact 64-bit Weyl-multiplied SplitMix64 lattice hash, 3D vector noise, and Euclidean bisector Voronoi primitives
 // mirrored bit-for-bit in UnifiedArchetypeMagmaLattice.slang so Band A Dual Contouring crust ledges align to the
 // millimeter with GPU shading across Band A, Band B, and Band C.
+inline constexpr std::uint64_t moltenCrustLargeShieldSeedSalt = 0x4D4F4C54454E30ULL;
 inline constexpr std::uint64_t moltenCrustPrimarySeedSalt = 0x4D4F4C54454E31ULL;
 inline constexpr std::uint64_t moltenCrustSecondarySeedSalt = 0x4D4F4C54454E32ULL;
 inline constexpr std::uint64_t moltenCrustWarpSeedSalt = 0x4D4F4C54454E5731ULL;
 inline constexpr std::uint64_t moltenCrustRoughnessSeedSalt = 0x4D4F4C54454E5231ULL;
+inline constexpr std::uint64_t moltenCrustMacroConvectionSeedSalt = 0x4D4F4C54454E4331ULL;
+inline constexpr std::uint64_t moltenCrustMesoConvectionSeedSalt = 0x4D4F4C54454E4332ULL;
+inline constexpr std::uint64_t moltenCrustMegaConvectionSeedSalt = 0x4D4F4C54454E4333ULL;
 
 struct MoltenCrustVoronoiCellHit {
     double edgeDistanceMeters = 0.0;
     std::uint64_t cellHash = 0U;
+    core::Vector3Double localCellOffsetMeters{0.0, 0.0, 0.0};
+    core::Vector3Double wallDirectionWorldUnit{1.0, 0.0, 0.0};
 };
 
 [[nodiscard]] inline std::uint64_t hashMoltenCrustLattice(std::int64_t latticeX, std::int64_t latticeY,
@@ -142,19 +148,31 @@ struct MoltenCrustVoronoiCellHit {
     };
     const double separationLength = core::computeVectorLength(separation);
     double normalizedEdgeDistance = 0.0;
+    core::Vector3Double wallDirectionWorldUnit{1.0, 0.0, 0.0};
     if (separationLength > 1.0e-8) {
         const double inverseSeparation = 1.0 / separationLength;
+        wallDirectionWorldUnit = core::Vector3Double{
+            separation.coordinateX * inverseSeparation,
+            separation.coordinateY * inverseSeparation,
+            separation.coordinateZ * inverseSeparation,
+        };
         const double midpointX = 0.5 * (bestOffset.coordinateX + secondOffset.coordinateX);
         const double midpointY = 0.5 * (bestOffset.coordinateY + secondOffset.coordinateY);
         const double midpointZ = 0.5 * (bestOffset.coordinateZ + secondOffset.coordinateZ);
-        normalizedEdgeDistance =
-            std::max(0.0, (midpointX * separation.coordinateX + midpointY * separation.coordinateY +
-                           midpointZ * separation.coordinateZ) *
-                              inverseSeparation);
+        normalizedEdgeDistance = std::max(0.0, midpointX * wallDirectionWorldUnit.coordinateX +
+                                                   midpointY * wallDirectionWorldUnit.coordinateY +
+                                                   midpointZ * wallDirectionWorldUnit.coordinateZ);
     }
     return MoltenCrustVoronoiCellHit{
         .edgeDistanceMeters = normalizedEdgeDistance * cellScaleMeters,
         .cellHash = bestCellHash,
+        .localCellOffsetMeters =
+            core::Vector3Double{
+                -bestOffset.coordinateX * cellScaleMeters,
+                -bestOffset.coordinateY * cellScaleMeters,
+                -bestOffset.coordinateZ * cellScaleMeters,
+            },
+        .wallDirectionWorldUnit = wallDirectionWorldUnit,
     };
 }
 

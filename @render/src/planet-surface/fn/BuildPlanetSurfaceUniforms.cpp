@@ -44,7 +44,9 @@ PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::
         .solarIrradianceAndLightingOptions =
             {
                 skyLayout.sunDirectionAndIrradianceScale.w,
-                0.0f,
+                static_cast<float>(std::isfinite(options.liveSurfaceElapsedSeconds)
+                                       ? std::max(0.0, options.liveSurfaceElapsedSeconds)
+                                       : 0.0),
                 options.surfaceAtmosphericPressureScale,
                 options.atmosphericScaleHeightMeters,
             },

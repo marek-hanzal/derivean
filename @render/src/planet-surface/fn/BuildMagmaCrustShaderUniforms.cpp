@@ -78,7 +78,8 @@ struct MagmaCrustUniformContext {
 
 [[nodiscard]] MagmaCrustUniformContext makeMagmaCrustUniformContext(
     const engine::surfaceExplorer::SurfaceRelief& relief,
-    const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary, double radiusMeters) noexcept {
+    const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary, double radiusMeters,
+    double fallbackElapsedSeconds) noexcept {
     MagmaCrustUniformContext context{};
     if (planetary == nullptr) {
         return context;
@@ -90,8 +91,11 @@ struct MagmaCrustUniformContext {
         context.solidusTemperatureKelvin = localFlow->ambientSkinSolidusKelvin;
         context.liquidusTemperatureKelvin = localFlow->ambientSkinLiquidusKelvin;
     }
+    if (std::isfinite(fallbackElapsedSeconds) && fallbackElapsedSeconds > 0.0) {
+        context.elapsedSeconds = fallbackElapsedSeconds;
+    }
     if (localFlow != nullptr && std::isfinite(localFlow->sessionElapsedSeconds) &&
-        localFlow->sessionElapsedSeconds > 0.0) {
+        localFlow->sessionElapsedSeconds > context.elapsedSeconds) {
         context.elapsedSeconds = localFlow->sessionElapsedSeconds;
     }
     const std::uint64_t planetarySeed = engine::surfaceExplorer::derivePlanetaryBasaltCrustSeed(planetary->planetSeed);
@@ -107,7 +111,8 @@ struct MagmaCrustUniformContext {
 
 MagmaCrustShaderUniforms buildMagmaCrustShaderUniforms(const engine::surfaceExplorer::SurfaceExplorer& explorer,
                                                        double radiusMeters,
-                                                       const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
+                                                       const engine::surfaceExplorer::SurfaceRelief* relief,
+                                                       double fallbackElapsedSeconds) noexcept {
     using namespace engine::surfaceExplorer;
     MagmaCrustShaderUniforms uniforms{};
     if (relief == nullptr) {
@@ -120,7 +125,8 @@ MagmaCrustShaderUniforms buildMagmaCrustShaderUniforms(const engine::surfaceExpl
     if (localFlow != nullptr && localFlow->useUniformAmbientShaderCooling) {
         return uniforms;
     }
-    const MagmaCrustUniformContext crustContext = makeMagmaCrustUniformContext(*relief, planetary, radiusMeters);
+    const MagmaCrustUniformContext crustContext =
+        makeMagmaCrustUniformContext(*relief, planetary, radiusMeters, fallbackElapsedSeconds);
     const bool hasMoltenFlow = localFlow != nullptr && localFlow->fluidKind == SurfaceFlowFluidKind::Magma &&
                                localFlow->ambientSkinSolidusKelvin >= minimumSilicateMagmaSolidusKelvin &&
                                localFlow->ambientSkinLiquidusKelvin > localFlow->ambientSkinSolidusKelvin;

@@ -36,7 +36,7 @@ namespace derivean::render::world {
 
 [[nodiscard]] inline float evaluateHdrBloomKarisWeight(glm::vec3 color) noexcept {
     const float luminance = 0.2126f * color.r + 0.7152f * color.g + 0.0722f * color.b;
-    return 1.0f / (1.0f + std::max(luminance, 0.0f));
+    return 1.0f / (1.0f + 0.18f * std::max(luminance, 0.0f));
 }
 
 } // namespace derivean::render::world

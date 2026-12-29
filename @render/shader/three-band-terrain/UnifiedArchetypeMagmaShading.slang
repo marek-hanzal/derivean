@@ -1,13 +1,14 @@
-// Unified single-source-of-truth magma crust slab and incandescent rift shading shared identically across Band A
-// (VolumetricTerrain, 0..1 km), Band B (BreaklineMeshlet, 1..60 km), and Band C (HorizonEnvelopeRing, 60..224+ km).
-// Mirrors CPU InternalMoltenCrustSlabField.hpp bit-for-bit using continuous Nyquist footprint band-limiting and
-// 555 nm Wien photometric mean conservation (zero 1 km or 60 km band-seam cutoffs).
-// References: Planck (1901); Hon et al. (1994); Solomatov (2000); Pollack, Toon & Khare (1973); Kokaly et al. (2017).
+// Unified single-source-of-truth multi-scale convective molten crust and incandescent upwelling shading shared
+// identically across CDLOD, VolumetricTerrain, BreaklineMeshlet, and HorizonEnvelopeRing (0 m..524 km).
+// Mirrors CPU InternalMoltenCrustHierarchy.hpp bit-for-bit with continuous Nyquist band-limiting, zero distance-ring
+// seams, 3D plate tilt normals, live deterministic drift, and 555 nm Wien photometric mean conservation.
+// References: Planck (1901); Hon et al. (1994); Solomatov (2000); Flynn et al. (1993); Spampinato et al. (2008).
 #pragma once
 
 #include "planet-surface/SurfaceEmissionRadiance.slang"
 #include "planet-surface/SurfaceMagmaCrustUniforms.slang"
 #include "three-band-terrain/UnifiedArchetypeMagmaConvection.slang"
+#include "three-band-terrain/UnifiedArchetypeMagmaHierarchy.slang"
 
 struct UnifiedArchetypeMagmaSurfaceResult {
     float3 linearAlbedoRgb;
@@ -49,88 +50,70 @@ UnifiedArchetypeMagmaSurfaceResult evaluateUnifiedArchetypeMagmaShading(
     const float3 deltaWorldMeters = resolveMagmaDeltaWorldMeters(
         chartPositionMeters, magmaCrustUniforms.anchorSurfaceChartAndRadius, chartEastWorld, chartUpWorld,
         chartSouthWorld);
+    const float3 radialUpWorldUnit = normalize(
+        radialUpUnit.x * chartEastWorld + radialUpUnit.y * chartUpWorld + radialUpUnit.z * chartSouthWorld);
 
     const int3 anchorCellBase = magmaCrustUniforms.scales[0].baseCellAndReserved.xyz;
     const float3 anchorFractionBase = magmaCrustUniforms.scales[0].baseFractionAndCellSizeMeters.xyz;
     const uint2 planetSeed = magmaCrustUniforms.scales[0].scaleSeedLowHighAndReserved.xy ^ uint2(0x8897D730u, 0x33BCE3F3u);
 
     const float clampedFootprint = max(horizontalFootprintMeters, 1.0e-3);
-    const float primaryVisibility = 1.0 - smoothstep(2.2, 8.5, clampedFootprint);
-    const float secondaryVisibility = 1.0 - smoothstep(0.9, 4.0, clampedFootprint);
-    const float intermediateVisibility =
-        smoothstep(1.8, 7.0, clampedFootprint) * (1.0 - smoothstep(11.0, 34.0, clampedFootprint));
-    const float macroVisibility =
-        smoothstep(9.0, 28.0, clampedFootprint) * (1.0 - smoothstep(45.0, 130.0, clampedFootprint));
-    const float megaVisibility =
-        smoothstep(38.0, 110.0, clampedFootprint) * (1.0 - smoothstep(180.0, 520.0, clampedFootprint));
+    // Continuous hierarchical Nyquist visibility windows with ZERO abrupt scale-swap ring seams.
+    const float shieldVisibility = 1.0 - smoothstep(10.0, 28.0, clampedFootprint);
+    const float mediumVisibility = 1.0 - smoothstep(3.8, 11.5, clampedFootprint);
+    const float founderVisibility = 1.0 - smoothstep(1.4, 4.8, clampedFootprint);
+    const float fineMicroFade = (1.0 - smoothstep(0.20, 1.60, clampedFootprint)) * shieldVisibility;
+
+    const UnifiedMagmaConvectiveRegime regime = evaluateUnifiedMagmaConvectiveRegime(
+        anchorCellBase, anchorFractionBase, deltaWorldMeters, radialUpWorldUnit, planetSeed, elapsedSeconds,
+        clampedFootprint);
 
     const float meanSlabTopWienKelvin = evaluateMeanSlabTopWienKelvin(bulkTemperatureKelvin);
     const float activeMeanChannelKelvin = evaluateMeanMoltenChannelWienKelvin(bulkTemperatureKelvin);
     const float meanRiftKelvin = lerp(meanSlabTopWienKelvin, activeMeanChannelKelvin, meltGlowScale);
-    const float farExposedFraction = lerp(0.22 * riftOpenness, 1.0, 1.0 - superheatSurvival);
-    const float farPhotometricKelvin =
-        computeUnifiedMagmaWienMeanKelvin(meanSlabTopWienKelvin, meanRiftKelvin, farExposedFraction);
 
-    float resolvedTemperatureKelvin = farPhotometricKelvin;
-    float resolvedSolidMask = saturate((1.0 - farExposedFraction) * superheatSurvival);
-    float3 primaryAlbedoRgb = lerp(float3(0.055, 0.042, 0.036), float3(0.088, 0.076, 0.070), resolvedSolidMask);
-    float primaryRoughness = lerp(0.28, 0.76, resolvedSolidMask);
-    float3 resolvedAlbedoRgb = primaryAlbedoRgb;
-    float resolvedRoughness = primaryRoughness;
+    // Macro regime photometric target stays coherent from 0 m to 524 km (upwelling pools glow hot, compression zones stay dark).
+    const float regimeExposedFraction = saturate(lerp(
+        lerp(0.11, 0.42, regime.upwellingIntensity) * riftOpenness + 0.52 * regime.upwellingPoolMask * riftOpenness,
+        1.0, 1.0 - superheatSurvival));
+    const float macroSlabAge = saturate(0.58 + 0.28 * regime.compressionIntensity - 0.30 * regime.upwellingIntensity);
+    const float macroCrustKelvin = evaluatePerSlabTopTemperatureKelvin(macroSlabAge, bulkTemperatureKelvin);
+    const float macroChannelKelvin = lerp(
+        macroCrustKelvin,
+        min(bulkTemperatureKelvin, activeMeanChannelKelvin * lerp(0.95, 1.03, regime.upwellingPoolMask)),
+        meltGlowScale);
+    const float macroPhotometricKelvin =
+        computeUnifiedMagmaWienMeanKelvin(macroCrustKelvin, macroChannelKelvin, regimeExposedFraction);
+    const float macroSolidMask = saturate((1.0 - regimeExposedFraction) * superheatSurvival);
+
+    float resolvedTemperatureKelvin = macroPhotometricKelvin;
+    float resolvedSolidMask = macroSolidMask;
+    float3 resolvedAlbedoRgb = lerp(float3(0.055, 0.042, 0.036), float3(0.088, 0.076, 0.070), resolvedSolidMask);
+    float resolvedRoughness = lerp(0.26, 0.78, resolvedSolidMask);
     float3 resolvedNormalUnit = geometricNormalUnit;
     float3 riftRimBounceRadiance = float3(0.0, 0.0, 0.0);
 
-    float accumulatedWeight = 0.0;
-    float accumulatedTemperatureKelvin = 0.0;
-    float accumulatedSolidMask = 0.0;
-
-    if (primaryVisibility > 1.0e-3) {
+    if (shieldVisibility > 1.0e-3) {
         const float3 domainWarp = evaluateUnifiedMagmaVectorNoiseThreeDimensional(
             anchorCellBase, anchorFractionBase, deltaWorldMeters, 3, 4, 14.0,
             planetSeed ^ uint2(0x454E5731u, 0x4D4F4C54u));
         const float3 roughnessNoise = evaluateUnifiedMagmaVectorNoiseThreeDimensional(
             anchorCellBase, anchorFractionBase, deltaWorldMeters, 2, 1, 5.25,
             planetSeed ^ uint2(0x454E5231u, 0x4D4F4C54u));
-        const UnifiedMagmaVoronoiCellHit primaryHit = evaluateUnifiedMagmaVoronoiCell(
-            anchorCellBase, anchorFractionBase, deltaWorldMeters + domainWarp * 1.10, 3, 8, 28.0,
-            planetSeed ^ uint2(0x54454E31u, 0x004D4F4Cu));
 
-        const float primaryRiftWidthModulation = 0.78 + 0.44 * (0.5 + 0.5 * roughnessNoise.z);
-        const float primaryRiftHalfWidth = 1.05 * primaryRiftWidthModulation * riftOpenness;
-        const float primaryInsetMeters = primaryHit.edgeDistanceMeters - primaryRiftHalfWidth;
-        const float primaryWallWidth = max(0.65, 1.35 * clampedFootprint);
-        const float primarySlabFactor = smoothstep(0.0, primaryWallWidth, primaryInsetMeters);
-        const float slabAgeUnit = resolveDynamicSlabAgeUnit(primaryHit.cellHash, primaryInsetMeters, elapsedSeconds);
+        const UnifiedMagmaHierarchySample hierarchy = evaluateUnifiedMagmaHierarchy(
+            anchorCellBase, anchorFractionBase, deltaWorldMeters, radialUpWorldUnit, regime, domainWarp,
+            roughnessNoise, planetSeed, elapsedSeconds, riftOpenness, clampedFootprint, mediumVisibility,
+            founderVisibility);
 
-        float secondarySlabFactor = 1.0;
-        float secondaryEdgeDistanceMeters = 10.0;
-        float secondaryInsetMeters = 10.0;
-        float secondaryCrackActivation = 0.0;
-        if (secondaryVisibility > 1.0e-3) {
-            const UnifiedMagmaVoronoiCellHit secondaryHit = evaluateUnifiedMagmaVoronoiCell(
-                anchorCellBase, anchorFractionBase, deltaWorldMeters + domainWarp * 0.30, 1, 1, 10.5,
-                planetSeed ^ uint2(0x54454E32u, 0x004D4F4Cu));
-            secondaryEdgeDistanceMeters = secondaryHit.edgeDistanceMeters;
-            secondaryCrackActivation =
-                smoothstep(0.10, 0.55, roughnessNoise.z) * (0.45 + 0.55 * (1.0 - slabAgeUnit));
-            const float secondaryRiftHalfWidth = primaryRiftHalfWidth * 0.16 * secondaryCrackActivation;
-            secondaryInsetMeters = secondaryEdgeDistanceMeters - secondaryRiftHalfWidth;
-            const float secondaryWallWidth = max(0.38, 1.35 * clampedFootprint);
-            const float rawSecondarySlab = smoothstep(0.0, secondaryWallWidth, secondaryInsetMeters);
-            secondarySlabFactor = 1.0 - (secondaryVisibility * secondaryCrackActivation) * (1.0 - rawSecondarySlab);
-        }
-
-        const float slabFactor = saturate(primarySlabFactor * secondarySlabFactor);
-        const float solidMask = saturate(slabFactor * superheatSurvival);
+        const float solidMask = saturate(hierarchy.slabElevationFactor * superheatSurvival);
         const float moltenGapMask = saturate(1.0 - solidMask);
         const float gapWaveWeight = moltenGapMask * moltenGapMask;
-        const float cliffRimBand = 4.0 * slabFactor * (1.0 - slabFactor);
 
         const float baseSlabTopKelvin =
-            evaluatePerSlabTopTemperatureKelvin(slabAgeUnit, bulkTemperatureKelvin) *
-            evaluateSlabCenterConductionScale(primaryInsetMeters, 3.5);
+            evaluatePerSlabTopTemperatureKelvin(hierarchy.slabAgeUnit, bulkTemperatureKelvin) *
+            evaluateSlabCenterConductionScale(hierarchy.primaryInsetMeters, 4.2);
 
-        const float fineMicroFade = (1.0 - smoothstep(0.18, 1.40, clampedFootprint)) * primaryVisibility;
         float3 fineMicroNoise = float3(0.0, 0.0, 0.0);
         if (fineMicroFade > 1.0e-3) {
             fineMicroNoise = evaluateUnifiedMagmaVectorNoiseThreeDimensional(
@@ -141,56 +124,68 @@ UnifiedArchetypeMagmaSurfaceResult evaluateUnifiedArchetypeMagmaShading(
         float activeRiftKelvin = activeMeanChannelKelvin;
         float3 moltenWaveTiltChart = float3(0.0, 0.0, 0.0);
         float3 gapAlbedoRgb = float3(0.055, 0.042, 0.036);
-        float gapRoughness = 0.28;
+        float gapRoughness = 0.24;
+        float driftingRaftMask = 0.0;
         if (gapWaveWeight > 1.0e-3) {
             const UnifiedMagmaGapConvectionSample gapConvection = evaluateUnifiedMagmaGapConvection(
-                anchorCellBase, anchorFractionBase, deltaWorldMeters, planetSeed, elapsedSeconds,
-                bulkTemperatureKelvin, chartEastWorld, chartUpWorld, chartSouthWorld, radialUpUnit);
+                anchorCellBase, anchorFractionBase, deltaWorldMeters, hierarchy.convectiveFlowDirectionWorld,
+                hierarchy.upwellingPoolMask, hierarchy.upwellingIntensity, planetSeed, elapsedSeconds,
+                bulkTemperatureKelvin, chartEastWorld, chartUpWorld, chartSouthWorld, radialUpUnit, clampedFootprint);
             activeRiftKelvin = gapConvection.activeChannelKelvin;
             moltenWaveTiltChart = gapConvection.moltenWaveTiltChart;
             gapAlbedoRgb = gapConvection.linearAlbedoRgb;
             gapRoughness = gapConvection.roughness;
+            driftingRaftMask = gapConvection.driftingRaftMask;
         }
 
         const float localRiftKelvin = lerp(baseSlabTopKelvin, activeRiftKelvin, meltGlowScale);
         const float slabTopKelvin = evaluateSlabTopWithHairlineVeinsKelvin(
-            baseSlabTopKelvin, localRiftKelvin, bulkTemperatureKelvin, slabAgeUnit, secondaryEdgeDistanceMeters,
-            secondaryVisibility, fineMicroFade, meltGlowScale, clampedFootprint, roughnessNoise.x, fineMicroNoise.z);
-        const float primaryTemperatureKelvin = lerp(
+            baseSlabTopKelvin, localRiftKelvin, bulkTemperatureKelvin, hierarchy.slabAgeUnit,
+            hierarchy.secondaryEdgeDistanceMeters, founderVisibility, fineMicroFade, meltGlowScale, clampedFootprint,
+            roughnessNoise.x, fineMicroNoise.z, elapsedSeconds);
+        const float nearTemperatureKelvin = lerp(
             localRiftKelvin,
-            evaluateSlabWallAndTopTemperatureKelvin(slabFactor, slabTopKelvin, localRiftKelvin, bulkTemperatureKelvin),
+            evaluateSlabWallAndTopTemperatureKelvin(hierarchy.slabElevationFactor, slabTopKelvin, localRiftKelvin,
+                                                    bulkTemperatureKelvin, hierarchy.subductionOverflowMask),
             superheatSurvival);
 
-        accumulatedTemperatureKelvin += primaryTemperatureKelvin * primaryVisibility;
-        accumulatedSolidMask += solidMask * primaryVisibility;
-        accumulatedWeight += primaryVisibility;
+        const float effectiveNearSolidMask = saturate(max(solidMask, driftingRaftMask * 0.85));
+        resolvedTemperatureKelvin = lerp(macroPhotometricKelvin, nearTemperatureKelvin, shieldVisibility);
+        resolvedSolidMask = lerp(macroSolidMask, effectiveNearSolidMask, shieldVisibility);
 
         const float slabAlbedoModulation = clamp(
-            0.80 + 0.24 * slabAgeUnit + 0.24 * roughnessNoise.y + 0.10 * roughnessNoise.x +
-                0.22 * fineMicroNoise.x * fineMicroFade,
-            0.60, 1.45);
-        const float3 slabAlbedoRgb = float3(0.088, 0.076, 0.070) * slabAlbedoModulation;
-        primaryAlbedoRgb = lerp(gapAlbedoRgb, slabAlbedoRgb, solidMask);
+            0.72 + 0.28 * hierarchy.slabAgeUnit + 0.22 * roughnessNoise.y + 0.12 * roughnessNoise.x +
+                0.24 * fineMicroNoise.x * fineMicroFade - 0.14 * hierarchy.compressionIntensity,
+            0.52, 1.42);
+        const float3 slabAlbedoRgb = float3(0.068, 0.062, 0.060) * slabAlbedoModulation;
+        const float3 nearAlbedoRgb = lerp(gapAlbedoRgb, slabAlbedoRgb, solidMask);
         const float slabRoughness = clamp(
-            0.76 - 0.12 * roughnessNoise.y - 0.10 * fineMicroNoise.y * fineMicroFade - 0.06 * (1.0 - slabAgeUnit) -
-                0.22 * cliffRimBand,
-            0.42, 0.86);
-        primaryRoughness = lerp(gapRoughness, slabRoughness, solidMask);
+            0.78 - 0.12 * roughnessNoise.y - 0.10 * fineMicroNoise.y * fineMicroFade -
+                0.06 * (1.0 - hierarchy.slabAgeUnit) - 0.20 * hierarchy.cliffRimBand +
+                0.06 * hierarchy.compressionIntensity,
+            0.40, 0.88);
+        const float nearRoughness = lerp(gapRoughness, slabRoughness, solidMask);
+        resolvedAlbedoRgb = lerp(resolvedAlbedoRgb, nearAlbedoRgb, shieldVisibility);
+        resolvedRoughness = lerp(resolvedRoughness, nearRoughness, shieldVisibility);
 
         const float3 wallChartVector = projectWorldVectorToChartSpace(
-            primaryHit.wallDirectionWorldUnit, chartEastWorld, chartUpWorld, chartSouthWorld);
+            hierarchy.wallDirectionWorldUnit, chartEastWorld, chartUpWorld, chartSouthWorld);
         const float3 wallTangent = wallChartVector - radialUpUnit * dot(wallChartVector, radialUpUnit);
         const float wallTangentLength = length(wallTangent);
         const float3 wallTangentUnit =
             wallTangentLength > 1.0e-4 ? (wallTangent / wallTangentLength) : float3(1.0, 0.0, 0.0);
 
-        const float3 cragWorldVector = roughnessNoise * 0.36 + fineMicroNoise * (0.55 * fineMicroFade);
+        // Combine rigid-body 3D plate tilt normal, jagged crag relief, glowing broken cliff bevels, and flowing waves.
+        const float3 plateTiltChart = projectWorldVectorToChartSpace(
+            -hierarchy.plateTiltSlopeWorld, chartEastWorld, chartUpWorld, chartSouthWorld) * (1.45 * solidMask);
+        const float3 cragWorldVector = roughnessNoise * 0.52 + fineMicroNoise * (0.72 * fineMicroFade);
         const float3 cragTiltChart =
             projectWorldVectorToChartSpace(cragWorldVector, chartEastWorld, chartUpWorld, chartSouthWorld) * solidMask;
-        const float3 rimBevelTilt = wallTangentUnit * (0.68 * cliffRimBand * superheatSurvival);
-        const float waveDetailFade = (1.0 - smoothstep(0.6, 5.0, clampedFootprint)) * meltGlowScale;
+        const float3 rimBevelTilt = wallTangentUnit * (0.96 * hierarchy.cliffRimBand * superheatSurvival);
+        const float waveDetailFade = (1.0 - smoothstep(1.2, 10.0, clampedFootprint)) * meltGlowScale;
         const float3 combinedTilt =
-            (cragTiltChart + rimBevelTilt + moltenWaveTiltChart * (gapWaveWeight * waveDetailFade)) * primaryVisibility;
+            (plateTiltChart + cragTiltChart + rimBevelTilt + moltenWaveTiltChart * (gapWaveWeight * waveDetailFade)) *
+            shieldVisibility;
         const float3 tangentTilt = combinedTilt - geometricNormalUnit * dot(combinedTilt, geometricNormalUnit);
         resolvedNormalUnit = normalize(geometricNormalUnit + tangentTilt);
         const float normalDotView = dot(resolvedNormalUnit, viewDirectionUnit);
@@ -199,44 +194,10 @@ UnifiedArchetypeMagmaSurfaceResult evaluateUnifiedArchetypeMagmaShading(
         }
 
         riftRimBounceRadiance = resolveUnifiedMagmaRiftRimBounce(
-            primaryInsetMeters, secondaryInsetMeters, secondaryCrackActivation, secondaryVisibility, solidMask,
-            clampedFootprint, meltGlowScale, meanRiftKelvin, localRiftKelvin, cliffRimBand, resolvedNormalUnit,
-            radialUpUnit, wallTangentUnit, primaryAlbedoRgb);
-    }
-
-    if (intermediateVisibility > 1.0e-3) {
-        accumulateCoarseMagmaScaleContribution(
-            anchorCellBase, anchorFractionBase, deltaWorldMeters, 1, 8, 84.0,
-            planetSeed ^ uint2(0x4D494450u, 0x004D4F32u), 1.95, 3.15 * riftOpenness, clampedFootprint,
-            intermediateVisibility, elapsedSeconds, bulkTemperatureKelvin, activeMeanChannelKelvin, meltGlowScale,
-            superheatSurvival, accumulatedTemperatureKelvin, accumulatedSolidMask, accumulatedWeight);
-    }
-    if (macroVisibility > 1.0e-3) {
-        accumulateCoarseMagmaScaleContribution(
-            anchorCellBase, anchorFractionBase, deltaWorldMeters, 1, 24, 252.0,
-            planetSeed ^ uint2(0x4D414352u, 0x004D4F33u), 5.85, 9.45 * riftOpenness, clampedFootprint, macroVisibility,
-            elapsedSeconds, bulkTemperatureKelvin, activeMeanChannelKelvin, meltGlowScale, superheatSurvival,
-            accumulatedTemperatureKelvin, accumulatedSolidMask, accumulatedWeight);
-    }
-    if (megaVisibility > 1.0e-3) {
-        accumulateCoarseMagmaScaleContribution(
-            anchorCellBase, anchorFractionBase, deltaWorldMeters, 1, 72, 756.0,
-            planetSeed ^ uint2(0x4D454741u, 0x004D4F34u), 17.5, 28.35 * riftOpenness, clampedFootprint, megaVisibility,
-            elapsedSeconds, bulkTemperatureKelvin, activeMeanChannelKelvin, meltGlowScale, superheatSurvival,
-            accumulatedTemperatureKelvin, accumulatedSolidMask, accumulatedWeight);
-    }
-
-    if (accumulatedWeight > 1.0e-4) {
-        const float resolvedBlend = saturate(accumulatedWeight);
-        const float scaleCombinedTemperature = accumulatedTemperatureKelvin / accumulatedWeight;
-        const float scaleCombinedSolidMask = accumulatedSolidMask / accumulatedWeight;
-        resolvedTemperatureKelvin = lerp(farPhotometricKelvin, scaleCombinedTemperature, resolvedBlend);
-        resolvedSolidMask = lerp(resolvedSolidMask, scaleCombinedSolidMask, resolvedBlend);
-        const float3 coarseAlbedoRgb = lerp(float3(0.055, 0.042, 0.036), float3(0.088, 0.076, 0.070), resolvedSolidMask);
-        const float coarseRoughness = lerp(0.28, 0.76, resolvedSolidMask);
-        const float primaryShare = primaryVisibility / max(accumulatedWeight, 1.0);
-        resolvedAlbedoRgb = lerp(coarseAlbedoRgb, primaryAlbedoRgb, primaryShare);
-        resolvedRoughness = lerp(coarseRoughness, primaryRoughness, primaryShare);
+            hierarchy.primaryInsetMeters, hierarchy.secondaryInsetMeters, hierarchy.secondaryCrackActivation,
+            founderVisibility, solidMask, clampedFootprint, meltGlowScale, meanRiftKelvin, localRiftKelvin,
+            hierarchy.cliffRimBand, hierarchy.upwellingIntensity, hierarchy.subductionOverflowMask, resolvedNormalUnit,
+            radialUpUnit, wallTangentUnit, nearAlbedoRgb) * shieldVisibility;
     }
 
     output.linearAlbedoRgb = resolvedAlbedoRgb;

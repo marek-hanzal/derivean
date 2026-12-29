@@ -7,6 +7,7 @@
 struct UnifiedMagmaVoronoiCellHit {
     float edgeDistanceMeters;
     uint2 cellHash;
+    float3 localCellOffsetMeters;
     float3 wallDirectionWorldUnit;
 };
 
@@ -171,6 +172,7 @@ UnifiedMagmaVoronoiCellHit evaluateUnifiedMagmaVoronoiCell(
     UnifiedMagmaVoronoiCellHit hit;
     hit.edgeDistanceMeters = normalizedEdge * cellScaleMeters;
     hit.cellHash = bestCellHash;
+    hit.localCellOffsetMeters = -bestOffset * cellScaleMeters;
     hit.wallDirectionWorldUnit = wallDirectionUnit;
     return hit;
 }

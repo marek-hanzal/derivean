@@ -39,6 +39,7 @@ namespace derivean::application {
                 ? std::span<const engine::seismicMechanics::VolumetricPlumeInstance>{*frame.surface.volumetricPlumes}
                 : std::span<const engine::seismicMechanics::VolumetricPlumeInstance>{},
         .seismicCameraDisplacementChartMeters = frame.surface.seismicCameraDisplacementChartMeters,
+        .liveSurfaceElapsedSeconds = frame.surface.localElapsedSeconds,
     };
     const double surfaceRadiusMeters = frame.status.snapshot ? frame.status.snapshot->reference.meanSurfaceRadiusMeters
                                                              : frame.surfaceMap->meanSurfaceRadiusMeters;

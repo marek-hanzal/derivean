@@ -95,7 +95,8 @@ bool preparePlanetSurfaceFrame(SDL_GPUCommandBuffer* commandBuffer,
     preparedFrameOut.skyUniforms =
         buildPlanetSurfaceSkyUniforms(explorer, explorerView, viewUp, radiusMeters, tangentHalfAngle, aspectRatio,
                                       skyLayout, options, lastCameraExposureScaleOut, relief);
-    preparedFrameOut.magmaCrustUniforms = buildMagmaCrustShaderUniforms(explorer, radiusMeters, relief);
+    preparedFrameOut.magmaCrustUniforms =
+        buildMagmaCrustShaderUniforms(explorer, radiusMeters, relief, options.liveSurfaceElapsedSeconds);
     preparedFrameOut.oceanWaveFieldSnapshot = std::move(oceanWaveFieldData.snapshot);
     return true;
 }

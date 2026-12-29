@@ -11,6 +11,6 @@ namespace derivean::render::world {
 // Returns an inactive zeroed uniform block when no molten silicate crust is active on the current planet.
 [[nodiscard]] MagmaCrustShaderUniforms buildMagmaCrustShaderUniforms(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-    const engine::surfaceExplorer::SurfaceRelief* relief) noexcept;
+    const engine::surfaceExplorer::SurfaceRelief* relief, double fallbackElapsedSeconds = 0.0) noexcept;
 
 } // namespace derivean::render::world

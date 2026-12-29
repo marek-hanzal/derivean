@@ -33,7 +33,9 @@ namespace {
     case ArchetypeIdentifier::Fallback:
         return 0.0;
     case ArchetypeIdentifier::MoltenSilicateOcean: {
-        const double nyquist = 1.0 - detail::evaluateHermiteSmoothStep(1.25, 6.0, safeFilterWidthMeters);
+        const double nyquist =
+            1.0 - detail::evaluateHermiteSmoothStep(moltenCrustReliefFilterFadeStartMeters,
+                                                    moltenCrustReliefFilterFadeEndMeters, safeFilterWidthMeters);
         const double temperature =
             detail::sanitizeFiniteDouble(worldContext.surfaceTemperatureKelvin, silicateSolidusTemperatureKelvin);
         const double liquid = detail::sanitizeClampedUnitDouble(worldContext.surfaceLiquidFraction);

@@ -3279,15 +3279,17 @@ bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice&
         return false;
     }
 
-    // 3. Verify @render/src/hdr-bloom prefilter directly: exact 0.0 on matte rock vs subtle glow on 1800 K emission.
+    // 3. Verify @render/src/hdr-bloom prefilter directly: exact 0.0 on matte rock and sunlit snow vs rich fiery
+    //    headroom on 1,800 K incandescent emission.
     const glm::vec3 sunlitRockBloom = evaluatePhysicalHdrBloomPrefilter(glm::vec3{0.42f, 0.40f, 0.38f});
+    const glm::vec3 sunlitSnowBloom = evaluatePhysicalHdrBloomPrefilter(glm::vec3{0.82f, 0.84f, 0.86f});
     const glm::vec3 incandescent1800KelvinExposed = computePhysicalBlackbodyLinearColor(1800.0) * 0.94f;
     const glm::vec3 incandescent1800KelvinBloom =
         evaluatePhysicalHdrBloomPrefilter(incandescent1800KelvinExposed) * hdrBloomIntensity;
-    if (sunlitRockBloom != glm::vec3{0.0f} ||
-        !(incandescent1800KelvinBloom.r > 0.05f && incandescent1800KelvinBloom.r < 0.35f)) {
-        std::fprintf(stderr, "[self-healing] hdr-bloom prefilter verification failed (rock=%.4f hot=%.4f).\n",
-                     sunlitRockBloom.r, incandescent1800KelvinBloom.r);
+    if (sunlitRockBloom != glm::vec3{0.0f} || sunlitSnowBloom != glm::vec3{0.0f} ||
+        !(incandescent1800KelvinBloom.r > 0.35f && incandescent1800KelvinBloom.r < 2.0f)) {
+        std::fprintf(stderr, "[self-healing] hdr-bloom prefilter verification failed (rock=%.4f snow=%.4f hot=%.4f).\n",
+                     sunlitRockBloom.r, sunlitSnowBloom.r, incandescent1800KelvinBloom.r);
         return false;
     }
 

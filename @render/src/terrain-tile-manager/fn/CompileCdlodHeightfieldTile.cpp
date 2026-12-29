@@ -44,7 +44,8 @@ constexpr std::size_t coarseHaloNodeCount =
                                       context.solidSeabedElevationMeters, context.waterSurfaceReferenceElevationMeters)
                                 : context.solidSeabedElevationMeters;
     }
-    if (primary == ArchetypeIdentifier::MoltenSilicateOcean && filterWidthMeters >= 6.0) {
+    if (primary == ArchetypeIdentifier::MoltenSilicateOcean &&
+        filterWidthMeters >= moltenCrustReliefFilterFadeEndMeters) {
         return context.solidSeabedElevationMeters;
     }
     const ArchetypeLandCornerElevationSample sample =
@@ -122,7 +123,8 @@ void compileCdlodHeightfieldTile(const TerrainTileBoundsKey& boundsKey, const Ar
             maximumElevationMeters = std::max(maximumElevationMeters, fineElevation);
             if ((eastIndex & 1U) == 0U && (southIndex & 1U) == 0U) {
                 double coarseElevation = fineElevation;
-                if (coarseFilterDiffers && (isSculptedLand || vertexSpacingMeters < 6.0)) {
+                if (coarseFilterDiffers &&
+                    (isSculptedLand || vertexSpacingMeters < moltenCrustReliefFilterFadeEndMeters)) {
                     bool unusedLand = false;
                     coarseElevation =
                         evaluateFastNodeElevationMeters(context, weights, coarseSpacingMeters, unusedLand);

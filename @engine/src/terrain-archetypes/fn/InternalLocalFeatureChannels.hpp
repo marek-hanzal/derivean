@@ -49,7 +49,9 @@ namespace derivean::engine::terrainArchetypes::detail {
         sanitizeFiniteDouble(worldContext.surfaceTemperatureKelvin, silicateSolidusTemperatureKelvin);
     const double liquidFraction = sanitizeClampedUnitDouble(worldContext.surfaceLiquidFraction);
     const double effectiveSlabDetailBudget = std::clamp(
-        1.0 - evaluateHermiteSmoothStep(1.25, 6.0, sanitizeNonNegativeDouble(horizontalFilterWidthMeters)), 0.0, 1.0);
+        1.0 - evaluateHermiteSmoothStep(moltenCrustReliefFilterFadeStartMeters, moltenCrustReliefFilterFadeEndMeters,
+                                        sanitizeNonNegativeDouble(horizontalFilterWidthMeters)),
+        0.0, 1.0);
 
     const MoltenCrustSlabFieldSample slabSample = evaluateMoltenCrustSlabFieldSample(
         queryPositionMeters, worldContext.planetRadiusMeters, worldContext.planetSeed, temperatureKelvin,

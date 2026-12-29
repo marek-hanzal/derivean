@@ -129,7 +129,7 @@ bool HdrBloomPostProcess::applyBloomAndResolve(SDL_GPUCommandBuffer* commands, S
         return false;
     }
 
-    // 1. Progressive 5-mip 13-tap Jimenez (2014) compute downsample pyramid with Karis average on pass 0.
+    // 1. Progressive 6-mip 13-tap Jimenez (2014) compute downsample pyramid with gentle Karis firefly suppression.
     SDL_GPUTexture* sourceTexture = hdrSceneTexture_;
     for (std::size_t mipIndex = 0U; mipIndex < hdrBloomMipCount; ++mipIndex) {
         const BloomMipTarget& destinationMip = bloomMips_[mipIndex];
