@@ -13,13 +13,23 @@
 
 namespace derivean::application {
 
+struct SurfaceRenderStatistics {
+    std::size_t visibleChunkCount = 0U;
+    std::uint32_t heightfieldChunkCount = 0U;
+    std::size_t activeVolumetricTileCount = 0U;
+    std::size_t activeFluidTileCount = 0U;
+    std::size_t activeTerrainTriangleCount = 0U;
+    std::size_t activeTerrainDrawCallCount = 0U;
+    double lastTileBakeMilliseconds = 0.0;
+    double lastGpuEncodeMilliseconds = 0.0;
+};
+
 struct PlanetSurfaceSessionState {
     PlanetSurfaceFrame surface{};
     std::unique_ptr<engine::surfaceExplorer::SurfacePlayerCollision> surfaceCollision;
     std::uint64_t surfaceRevision = 0U;
     std::uint64_t surfaceLandingGeneration = 0U;
-    std::size_t lastVisibleChunkCount = 0U;
-    std::uint32_t lastHeightfieldChunkCount = 0U;
+    SurfaceRenderStatistics renderStatistics{};
     double lastSurfaceCollisionMilliseconds = 0.0;
     bool motionSteppedSinceLiveStep = false;
     double lastHorizontalSpeedMetersPerSecond = 0.0;

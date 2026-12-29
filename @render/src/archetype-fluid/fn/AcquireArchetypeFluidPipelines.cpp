@@ -10,8 +10,8 @@ namespace derivean::render::archetypeFluid {
 namespace {
 
 [[nodiscard]] SDL_GPUGraphicsPipeline* acquireDepthTestedFluidPipeline(
-    const device::GraphicsDevice& graphicsDevice, std::string_view cacheName,
-    SDL_GPUTextureFormat requestedColorFormat, const device::ShaderLoadSpecification& vertexSpecification,
+    const device::GraphicsDevice& graphicsDevice, std::string_view cacheName, SDL_GPUTextureFormat requestedColorFormat,
+    const device::ShaderLoadSpecification& vertexSpecification,
     const device::ShaderLoadSpecification& fragmentSpecification) {
     const SDL_GPUTextureFormat resolvedFormat =
         requestedColorFormat != SDL_GPU_TEXTUREFORMAT_INVALID ? requestedColorFormat : graphicsDevice.swapchainFormat();
@@ -40,7 +40,7 @@ namespace {
             pipelineDescription.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
             pipelineDescription.depth_stencil_state.enable_depth_test = true;
             pipelineDescription.depth_stencil_state.enable_depth_write = true;
-            pipelineDescription.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER;
+            pipelineDescription.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
             return SDL_CreateGPUGraphicsPipeline(deviceHandle, &pipelineDescription);
         });
 }

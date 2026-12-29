@@ -1,58 +1,83 @@
 #pragma once
 
-#include "breakline-meshlets/constant/ThreeBandTerrainBoundaryConstants.hpp"
 #include "planet-surface/constant/SurfaceUploadBudgetConstants.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
-#include "three-band-terrain/constant/ThreeBandTerrainRenderConstants.hpp"
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 
 namespace derivean::render::terrainTileManager {
 
-inline constexpr double volumetricBandMaximumDistanceMeters =
-    engine::threeBandTerrain::canonicalBandAMaximumDistanceMeters;
-inline constexpr double surfaceMeshletMaximumDistanceMeters =
-    engine::threeBandTerrain::canonicalBandBMaximumDistanceMeters;
-inline constexpr double bandHysteresisPromoteScale = engine::threeBandTerrain::canonicalBandHysteresisPromoteScale;
-inline constexpr double bandHysteresisDemoteScale = engine::threeBandTerrain::canonicalBandHysteresisDemoteScale;
+// Unified 64x64 (65x65 vertex) CDLOD geomorphing quadtree constants covering 0 m .. 524+ km planetary horizon.
+inline constexpr std::uint32_t cdlodTileCellsPerSide = 64U;
+inline constexpr std::uint32_t cdlodTileGridPointsPerSide = cdlodTileCellsPerSide + 1U;
+inline constexpr std::uint32_t cdlodTileMacroCellsPerSide = cdlodTileCellsPerSide / 2U;
+inline constexpr std::uint32_t cdlodTileVertexCount = cdlodTileGridPointsPerSide * cdlodTileGridPointsPerSide;
+inline constexpr std::uint32_t cdlodTileMaximumTriangles = cdlodTileMacroCellsPerSide * cdlodTileMacroCellsPerSide * 8U;
+inline constexpr std::uint32_t cdlodTileMaximumIndexCount = cdlodTileMaximumTriangles * 3U;
+inline constexpr std::uint32_t cdlodCoarseEdgeVariantCount = 16U;
 
-inline constexpr std::int32_t volumetricMinimumTileEdgeMeters =
-    static_cast<std::int32_t>(engine::surfaceVolumetricTerrain::volumetricMinimumBrickEdgeMeters);
-inline constexpr std::int32_t volumetricMaximumTileEdgeMeters =
-    static_cast<std::int32_t>(engine::surfaceVolumetricTerrain::volumetricMaximumBrickEdgeMeters);
-inline constexpr std::int32_t meshletMinimumTileEdgeMeters =
-    static_cast<std::int32_t>(world::bandBMinimumChunkEdgeMeters);
-inline constexpr std::int32_t meshletMaximumTileEdgeMeters =
-    static_cast<std::int32_t>(world::bandBMaximumChunkEdgeMeters);
+static_assert(cdlodTileCellsPerSide == 64U);
+static_assert(cdlodTileGridPointsPerSide == 65U);
+static_assert(cdlodTileVertexCount == 4'225U);
+static_assert(cdlodTileVertexCount < 65'535U);
+static_assert(cdlodTileMaximumTriangles == 8'192U);
+static_assert(cdlodTileMaximumIndexCount == 24'576U);
 
-inline constexpr std::uint32_t terrainTileWarmupBuildBudgetPerFrame = 48U;
+// Generous wide LOD rings: LOD 0 = 16 m (0.25 m spacing, 0..128 m) through LOD 14 = 262,144 m (4,096 m spacing, 524+
+// km).
+inline constexpr std::int32_t cdlodBaseTileEdgeMeters = 16;
+inline constexpr std::int32_t cdlodMaximumTileEdgeMeters = 262'144;
+inline constexpr std::int32_t cdlodRootHalfExtentMeters = 1'048'576;
+inline constexpr std::uint32_t cdlodMaximumLodLevel = 14U;
+inline constexpr double cdlodSplitRadiusEdgeMultiplier = 8.0;
+inline constexpr double cdlodMergeHysteresisScale = 1.25;
+inline constexpr double cdlodMorphStartFraction = 0.65;
+inline constexpr double cdlodMorphEndFraction = 0.95;
+
+// Near-field 3D Dual Contouring hybrid gate: strictly LOD 0..1 (edge <= 32 m, 0..256 m) where active overhangs exist.
+inline constexpr std::uint32_t cdlodMaximumVolumetricHybridLodLevel = 1U;
+inline constexpr std::int32_t cdlodMaximumVolumetricHybridEdgeMeters = 32;
+inline constexpr float cdlodVolumetricOverhangAmplitudeThresholdMeters = 0.20f;
+inline constexpr double cdlodShadowCasterCutoffRadiusMeters = 256.0;
+inline constexpr double cdlodQuadtreeTeleportResetMeters = 1'024.0;
+
+[[nodiscard]] constexpr std::uint32_t computeCdlodLodLevelForEdgeMeters(std::int32_t edgeMeters) noexcept {
+    if (edgeMeters <= cdlodBaseTileEdgeMeters) {
+        return 0U;
+    }
+    const auto ratio = static_cast<std::uint32_t>(edgeMeters / cdlodBaseTileEdgeMeters);
+    return static_cast<std::uint32_t>(std::bit_width(ratio) - 1);
+}
+
+[[nodiscard]] constexpr double computeCdlodSplitRadiusMeters(std::int32_t childEdgeMeters) noexcept {
+    return cdlodSplitRadiusEdgeMultiplier * static_cast<double>(childEdgeMeters);
+}
+
+// CPU cache and progressive frame build/upload budgets sized for responsive 64x64 CDLOD streaming.
+inline constexpr std::uint32_t terrainTileWarmupBuildBudgetPerFrame = 64U;
 inline constexpr std::uint32_t terrainTileSteadyBuildBudgetPerFrame = 32U;
 inline constexpr std::size_t terrainTileMaximumCachedCount = 4'096U;
-inline constexpr std::size_t terrainTileMaximumTrackedRepresentationEntries = 8'192U;
 
-inline constexpr std::uint32_t volumetricSolidInitialVertexCapacity = 1'048'576U;
+// Grow-only GPU arena capacities (CdlodSolid vertex-only arena + near-field VolumetricDualContouring + companion
+// fluid).
+inline constexpr std::uint32_t cdlodSolidInitialVertexCapacity = 2'097'152U;
+inline constexpr std::uint32_t cdlodSolidMaximumVertexCapacity = 8'388'608U;
+inline constexpr std::size_t cdlodSolidMaximumResidentTiles = 1'920U;
+
+inline constexpr std::uint32_t volumetricSolidInitialVertexCapacity = 524'288U;
 inline constexpr std::uint32_t volumetricSolidMaximumVertexCapacity = 4'194'304U;
-inline constexpr std::uint32_t volumetricSolidInitialIndexCapacity = 4'194'304U;
+inline constexpr std::uint32_t volumetricSolidInitialIndexCapacity = 2'097'152U;
 inline constexpr std::uint32_t volumetricSolidMaximumIndexCapacity = 16'777'216U;
-inline constexpr std::size_t volumetricSolidMaximumResidentTiles = 4'096U;
-
-inline constexpr std::uint32_t meshletSolidInitialVertexCapacity = 524'288U;
-inline constexpr std::uint32_t meshletSolidMaximumVertexCapacity = 4'194'304U;
-inline constexpr std::uint32_t meshletSolidInitialIndexCapacity = 2'097'152U;
-inline constexpr std::uint32_t meshletSolidMaximumIndexCapacity = 16'777'216U;
-inline constexpr std::uint32_t meshletSolidInitialShellBlockCapacity = 1'024U;
-inline constexpr std::uint32_t meshletSolidMaximumShellBlockCapacity = 4'096U;
-inline constexpr std::size_t meshletSolidMaximumResidentTiles = 2'048U;
-inline constexpr std::uint32_t meshletInvalidShellBlockIndex = 0xFFFFFFFFU;
+inline constexpr std::size_t volumetricSolidMaximumResidentTiles = 1'024U;
 
 inline constexpr std::uint32_t fluidInitialVertexCapacity = 524'288U;
 inline constexpr std::uint32_t fluidMaximumVertexCapacity = 2'097'152U;
-inline constexpr std::size_t fluidMaximumResidentTiles = 4'096U;
+inline constexpr std::size_t fluidMaximumResidentTiles = 2'048U;
 
 inline constexpr double defaultTerrainTileUploadBudgetMilliseconds =
     world::maximumProgressiveSurfaceGpuUploadMilliseconds;
-inline constexpr std::size_t progressiveTerrainTileUploadByteCap = 1'536U * 1024U;
+inline constexpr std::size_t progressiveTerrainTileUploadByteCap = 4'194'304U;
 inline constexpr double arenaCompactionRetainedCapacityFraction = 0.65;
 
 inline constexpr int maximumFallbackDescendantDepth = 2;

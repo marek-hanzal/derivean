@@ -23,10 +23,7 @@ void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
     volumetricCloudNoise_.release();
     volumetricPlumeRenderer_.release();
     dynamicVoxelRenderer_.release();
-    tileFluidRenderer_.release();
-    horizonEnvelopeRenderer_.release();
-    breaklineMeshletRenderer_.release();
-    volumetricTerrainRenderer_.release();
+    terrainTileManager_.release();
     screenSpaceOcclusion_.release();
     cascadeShadowRenderer_.release();
     surfaceClipmap_.release();
@@ -38,8 +35,6 @@ void PlanetSurfaceRenderer::release() noexcept {
     hdrBloom_.release();
     graphicsDevice_ = nullptr;
     device_ = nullptr;
-    cullingCache_ = {};
-    geometryState_ = {};
     clockAndExposure_ = {};
     clockAndExposure_.lastTargetCameraExposureScale = clockAndExposure_.lastCameraExposureScale =
         nominalCameraExposureScale;
@@ -79,9 +74,7 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
     const device::GraphicsDevice& graphicsDevice = *graphicsDevice_;
     if (!skyRenderer_.initialize(graphicsDevice) || !surfaceClipmap_.initialize(graphicsDevice) ||
         !cascadeShadowRenderer_.initialize(graphicsDevice) || !screenSpaceOcclusion_.initialize(graphicsDevice) ||
-        !volumetricTerrainRenderer_.initialize(graphicsDevice) ||
-        !breaklineMeshletRenderer_.initialize(graphicsDevice) || !horizonEnvelopeRenderer_.initialize(graphicsDevice) ||
-        !tileFluidRenderer_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice) ||
+        !terrainTileManager_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice) ||
         !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
         !volumetricCloudNoise_.initialize(device_, activeWorkQueue) || !oceanWaveFieldTextures_.initialize(device_) ||
         !atmosphereLookupTextures_.initialize(graphicsDevice)) {
@@ -97,6 +90,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
                                  const SurfaceExplorer& explorer, const SurfaceChunkStream& stream, double radiusMeters,
                                  float aspectRatio, const SpaceSkyLayout& skyLayout, const SurfaceRelief* relief,
                                  const PlanetSurfaceDrawOptions& options) {
+    static_cast<void>(stream);
     if (device_ == nullptr || colorTarget == nullptr || depthTarget == nullptr) {
         return false;
     }
@@ -106,12 +100,11 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     core::WorkQueue* const activeWorkQueue = sharedWorkQueue_ ? sharedWorkQueue_.get() : workQueue_.get();
     PlanetSurfacePreparedFrame preparedFrame{};
     if (!preparePlanetSurfaceFrame(
-            commands, explorer, stream, radiusMeters, aspectRatio, skyLayout, relief, options, activeWorkQueue,
-            cullingCache_, surfaceClipmap_, oceanWaveFieldTextures_, clockAndExposure_.exposureAdaptation,
-            clockAndExposure_.displayClockOrigin, clockAndExposure_.hasDisplayClockOrigin,
-            clockAndExposure_.lastExposureFrameTimestamp, clockAndExposure_.hasExposureFrameTimestamp,
-            clockAndExposure_.lastTargetCameraExposureScale, clockAndExposure_.lastCameraExposureScale,
-            geometryState_.visibleChunks, preparedFrame)) {
+            commands, explorer, radiusMeters, aspectRatio, skyLayout, relief, options, activeWorkQueue, surfaceClipmap_,
+            oceanWaveFieldTextures_, clockAndExposure_.exposureAdaptation, clockAndExposure_.displayClockOrigin,
+            clockAndExposure_.hasDisplayClockOrigin, clockAndExposure_.lastExposureFrameTimestamp,
+            clockAndExposure_.hasExposureFrameTimestamp, clockAndExposure_.lastTargetCameraExposureScale,
+            clockAndExposure_.lastCameraExposureScale, preparedFrame)) {
         return false;
     }
 
@@ -120,14 +113,9 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     const PlanetSurfaceUploadInputs uploadInputs{
         .device = device_,
         .commandBuffer = commands,
-        .stream = &stream,
-        .geometryState = &geometryState_,
         .landingGeneration = clockAndExposure_.currentLandingGeneration,
         .allowProgressiveChunkStreaming = options.allowProgressiveChunkStreaming,
-        .volumetricTerrainRenderer = &volumetricTerrainRenderer_,
-        .breaklineMeshletRenderer = &breaklineMeshletRenderer_,
-        .horizonEnvelopeRenderer = &horizonEnvelopeRenderer_,
-        .tileFluidRenderer = &tileFluidRenderer_,
+        .terrainTileManager = &terrainTileManager_,
         .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
         .explorer = &explorer,
@@ -158,10 +146,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .oceanWaveFieldTextures = &oceanWaveFieldTextures_,
         .atmosphereLookupTextures = &atmosphereLookupTextures_,
         .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
-        .volumetricTerrainRenderer = &volumetricTerrainRenderer_,
-        .breaklineMeshletRenderer = &breaklineMeshletRenderer_,
-        .horizonEnvelopeRenderer = &horizonEnvelopeRenderer_,
-        .tileFluidRenderer = &tileFluidRenderer_,
+        .terrainTileManager = &terrainTileManager_,
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
         .cascadeShadowRenderer = &cascadeShadowRenderer_,
         .screenSpaceOcclusion = &screenSpaceOcclusion_,
@@ -191,10 +176,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     if (!surfaceResourcesInitialized_) {
         return;
     }
-    volumetricTerrainRenderer_.finishSubmission(wasSubmitted);
-    breaklineMeshletRenderer_.finishSubmission(wasSubmitted);
-    horizonEnvelopeRenderer_.finishSubmission(wasSubmitted);
-    tileFluidRenderer_.finishSubmission(wasSubmitted);
+    terrainTileManager_.finishSubmission(wasSubmitted);
     surfaceClipmap_.finishSubmission(wasSubmitted);
     oceanWaveFieldTextures_.finishSubmission(wasSubmitted);
     atmosphereLookupTextures_.finishSubmission(wasSubmitted);

@@ -35,17 +35,21 @@ inline void applyAuthoritativeArchetypeToVolumetricColumn(
         .enableMicroLayer = false,
         .enableInstanceChannel = false,
     };
-    const terrainArchetypes::ArchetypeDetailBudget bandADetailBudget{
-        .detailBudget = std::clamp(sculptingLevelOfDetailWeight, 0.0, 1.0),
-        .distanceMeters = 0.0,
-        .bandIndex = 0U,
+    static_cast<void>(sculptingLevelOfDetailWeight);
+    const terrainArchetypes::ArchetypeLodContext volumetricLodContext{
+        .lodLevel =
+            contextInOut.voxelFilterWidthMeters <= 0.5 ? 0U : (contextInOut.voxelFilterWidthMeters <= 1.0 ? 1U : 2U),
+        .tileEdgeMeters = contextInOut.voxelFilterWidthMeters * 64.0,
+        .distanceToObserverMeters = 0.0,
         .horizontalFilterWidthMeters = contextInOut.voxelFilterWidthMeters,
+        .metersPerPixel = 0.05,
     };
     const terrainArchetypes::RegionalArchetypeWeights regionalWeights =
         terrainArchetypes::evaluateRegionalArchetype(archetypeContext, volumeOnlyDebugSettings);
     const terrainArchetypes::LocalFeatureArchetypeResult localFeature =
         terrainArchetypes::evaluateLocalFeatureArchetype(archetypeContext.worldPositionMeters, archetypeContext,
-                                                         regionalWeights, bandADetailBudget, volumeOnlyDebugSettings);
+                                                         regionalWeights, volumetricLodContext,
+                                                         volumeOnlyDebugSettings);
 
     contextInOut.primaryArchetype = regionalWeights.primaryIdentifier;
     contextInOut.isArchetypeFallbackGrey =

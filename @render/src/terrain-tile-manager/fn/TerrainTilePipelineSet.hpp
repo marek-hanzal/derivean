@@ -7,26 +7,33 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "hdr-bloom/constant/HdrBloomSettings.hpp"
 #include "surface-volumetric-terrain/fn/AcquireVolumetricTerrainPipelines.hpp"
-#include "three-band-terrain/fn/AcquireThreeBandTerrainPipelines.hpp"
+#include "terrain-tile-manager/fn/AcquireCdlodTerrainPipelines.hpp"
 
 #include <SDL3/SDL_gpu.h>
 
 namespace derivean::render::terrainTileManager::detail {
 
 struct TerrainTilePipelineAndFallbackState {
-    SDL_GPUGraphicsPipeline* volumetricHdrPipeline = nullptr;
-    SDL_GPUGraphicsPipeline* volumetricSdrPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* cdlodHdrDepthEqualPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* cdlodSdrDepthEqualPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* cdlodHdrDepthWritePipeline = nullptr;
+    SDL_GPUGraphicsPipeline* cdlodSdrDepthWritePipeline = nullptr;
+    SDL_GPUGraphicsPipeline* cdlodShadowDepthPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* cdlodPrepassDepthPipeline = nullptr;
+
+    SDL_GPUGraphicsPipeline* volumetricHdrDepthEqualPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* volumetricSdrDepthEqualPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* volumetricHdrDepthWritePipeline = nullptr;
+    SDL_GPUGraphicsPipeline* volumetricSdrDepthWritePipeline = nullptr;
     SDL_GPUGraphicsPipeline* volumetricShadowDepthPipeline = nullptr;
     SDL_GPUGraphicsPipeline* volumetricPrepassDepthPipeline = nullptr;
-    SDL_GPUGraphicsPipeline* meshletHdrPipeline = nullptr;
-    SDL_GPUGraphicsPipeline* meshletSdrPipeline = nullptr;
-    SDL_GPUGraphicsPipeline* meshletShadowDepthPipeline = nullptr;
-    SDL_GPUGraphicsPipeline* meshletPrepassDepthPipeline = nullptr;
+
     SDL_GPUGraphicsPipeline* opaqueFluidHdrPipeline = nullptr;
     SDL_GPUGraphicsPipeline* opaqueFluidSdrPipeline = nullptr;
     SDL_GPUGraphicsPipeline* translucentFluidHdrPipeline = nullptr;
     SDL_GPUGraphicsPipeline* translucentFluidSdrPipeline = nullptr;
     SDL_GPUGraphicsPipeline* downsampleHdrPipeline = nullptr;
+
     SDL_GPUSampler* linearClampSampler = nullptr;
     SDL_GPUSampler* nearestClampSampler = nullptr;
     SDL_GPUTexture* fallbackColorTexture2d = nullptr;
@@ -42,19 +49,27 @@ struct TerrainTilePipelineAndFallbackState {
         if (device == nullptr || linearClampSampler == nullptr) {
             return false;
         }
-        volumetricHdrPipeline =
+        cdlodHdrDepthEqualPipeline =
+            acquireCdlodTerrainOpaquePipeline(graphicsDevice, world::hdrSceneTextureFormat, true);
+        cdlodSdrDepthEqualPipeline = acquireCdlodTerrainOpaquePipeline(graphicsDevice, swapchainFormat, true);
+        cdlodHdrDepthWritePipeline =
+            acquireCdlodTerrainOpaquePipeline(graphicsDevice, world::hdrSceneTextureFormat, false);
+        cdlodSdrDepthWritePipeline = acquireCdlodTerrainOpaquePipeline(graphicsDevice, swapchainFormat, false);
+        cdlodShadowDepthPipeline =
+            acquireCdlodTerrainDepthPipeline(graphicsDevice, world::SurfaceDepthPassMode::ShadowCascade);
+        cdlodPrepassDepthPipeline =
+            acquireCdlodTerrainDepthPipeline(graphicsDevice, world::SurfaceDepthPassMode::CameraDepthPrepass);
+
+        volumetricHdrDepthEqualPipeline =
+            acquireVolumetricTerrainPrepassEqualPipeline(graphicsDevice, world::hdrSceneTextureFormat);
+        volumetricSdrDepthEqualPipeline = acquireVolumetricTerrainPrepassEqualPipeline(graphicsDevice, swapchainFormat);
+        volumetricHdrDepthWritePipeline =
             world::acquireVolumetricTerrainOpaquePipeline(graphicsDevice, world::hdrSceneTextureFormat);
-        volumetricSdrPipeline = world::acquireVolumetricTerrainOpaquePipeline(graphicsDevice, swapchainFormat);
+        volumetricSdrDepthWritePipeline =
+            world::acquireVolumetricTerrainOpaquePipeline(graphicsDevice, swapchainFormat);
         volumetricShadowDepthPipeline =
             world::acquireVolumetricTerrainDepthPipeline(graphicsDevice, world::SurfaceDepthPassMode::ShadowCascade);
         volumetricPrepassDepthPipeline = world::acquireVolumetricTerrainDepthPipeline(
-            graphicsDevice, world::SurfaceDepthPassMode::CameraDepthPrepass);
-
-        meshletHdrPipeline = world::acquireBreaklineMeshletOpaquePipeline(graphicsDevice, world::hdrSceneTextureFormat);
-        meshletSdrPipeline = world::acquireBreaklineMeshletOpaquePipeline(graphicsDevice, swapchainFormat);
-        meshletShadowDepthPipeline =
-            world::acquireBreaklineMeshletDepthPipeline(graphicsDevice, world::SurfaceDepthPassMode::ShadowCascade);
-        meshletPrepassDepthPipeline = world::acquireBreaklineMeshletDepthPipeline(
             graphicsDevice, world::SurfaceDepthPassMode::CameraDepthPrepass);
 
         opaqueFluidHdrPipeline =
@@ -79,10 +94,12 @@ struct TerrainTilePipelineAndFallbackState {
             archetypeFluid::createFallbackFluidTexture3d(device, archetypeFluid::archetypeFluidHdrColorFormat);
         fallbackTexturesInitialized = hasPendingFallbackInitialization = false;
 
-        return volumetricHdrPipeline != nullptr && volumetricSdrPipeline != nullptr &&
+        return cdlodHdrDepthEqualPipeline != nullptr && cdlodSdrDepthEqualPipeline != nullptr &&
+               cdlodHdrDepthWritePipeline != nullptr && cdlodSdrDepthWritePipeline != nullptr &&
+               cdlodShadowDepthPipeline != nullptr && cdlodPrepassDepthPipeline != nullptr &&
+               volumetricHdrDepthEqualPipeline != nullptr && volumetricSdrDepthEqualPipeline != nullptr &&
+               volumetricHdrDepthWritePipeline != nullptr && volumetricSdrDepthWritePipeline != nullptr &&
                volumetricShadowDepthPipeline != nullptr && volumetricPrepassDepthPipeline != nullptr &&
-               meshletHdrPipeline != nullptr && meshletSdrPipeline != nullptr &&
-               meshletShadowDepthPipeline != nullptr && meshletPrepassDepthPipeline != nullptr &&
                opaqueFluidHdrPipeline != nullptr && opaqueFluidSdrPipeline != nullptr &&
                translucentFluidHdrPipeline != nullptr && translucentFluidSdrPipeline != nullptr &&
                downsampleHdrPipeline != nullptr && nearestClampSampler != nullptr &&
@@ -103,7 +120,7 @@ struct TerrainTilePipelineAndFallbackState {
 
     [[nodiscard]] archetypeFluid::detail::FluidFallbackSamplersAndTextures fallbackView() const noexcept {
         return archetypeFluid::detail::FluidFallbackSamplersAndTextures{
-            linearClampSampler,     nearestClampSampler,   fallbackColorTexture2d,
+            linearClampSampler,     nearestClampSampler,    fallbackColorTexture2d,
             fallbackDepthTexture2d, fallbackTexture2dArray, fallbackTexture3d,
         };
     }

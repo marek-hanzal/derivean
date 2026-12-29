@@ -1,7 +1,7 @@
 #pragma once
 
 #include "terrain-archetypes/schema/ArchetypeDebugSettings.hpp"
-#include "terrain-archetypes/schema/ArchetypeDetailBudget.hpp"
+#include "terrain-archetypes/schema/ArchetypeLodContext.hpp"
 #include "terrain-archetypes/schema/LocalFeatureArchetypeResult.hpp"
 #include "terrain-archetypes/schema/RegionalArchetypeWeights.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
@@ -15,7 +15,7 @@ namespace derivean::engine::terrainArchetypes {
 // [m].
 [[nodiscard]] LocalFeatureArchetypeResult evaluateLocalFeatureArchetype(
     const core::Vector3Double& queryPositionMeters, const WorldArchetypeContext& worldContext,
-    const RegionalArchetypeWeights& regionalWeights, const ArchetypeDetailBudget& detailBudget = {},
+    const RegionalArchetypeWeights& regionalWeights, const ArchetypeLodContext& lodContext = {},
     const ArchetypeDebugSettings& debugSettings = {}) noexcept;
 
 } // namespace derivean::engine::terrainArchetypes

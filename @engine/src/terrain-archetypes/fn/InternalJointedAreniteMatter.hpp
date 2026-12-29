@@ -53,7 +53,6 @@ struct JointedAreniteMatterResult {
         heightAboveFloorMeters + evaluateJointedAreniteBeddingOffsetMeters(queryWorldPositionMeters, seed);
     const double strataWave =
         evaluateJointedAreniteIronstoneStrataWave(heightAboveFloorMeters, queryWorldPositionMeters, seed);
-
     const double macroSurfaceNoise =
         0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 46.0, seed ^ 0x41524D415431ULL);
     const double mediumGrainNoise =
@@ -61,8 +60,8 @@ struct JointedAreniteMatterResult {
     const double fineSandGrainNoise =
         0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 3.6, seed ^ 0x41524D415433ULL);
     const double fineBedLamina = 0.5 + 0.5 * std::sin(2.0 * std::numbers::pi * (beddingMeters / 3.4));
-    const double beddingPartingSeam = std::pow(1.0 - std::abs(std::sin(std::numbers::pi * (beddingMeters / 5.75))), 5.0);
-
+    const double beddingPartingSeam =
+        std::pow(1.0 - std::abs(std::sin(std::numbers::pi * (beddingMeters / 5.75))), 5.0);
     // 1. Rich linear-sRGB golden-buff Bohemian quartz sandstone modulated across horizontal beds & per-tower tone.
     const glm::vec3 goldenSandstoneRgb = buffQuartzSandstoneAlbedoRgb * 0.70f;
     const glm::vec3 warmHoneyOchreRgb = glm::mix(goldenSandstoneRgb, aridSandstoneOchreAlbedoRgb * 0.80f, 0.44f);
@@ -84,30 +83,30 @@ struct JointedAreniteMatterResult {
     // Dark recessed parting seams & shadowed alcoves directly beneath protruding ledges -> stacked stone block feel!
     const double alcoveRecessMask = evaluateHermiteSmoothStep(0.22, 0.78, -strataWave) *
                                     evaluateHermiteSmoothStep(6.5, 13.5, heightAboveFloorMeters);
-    const double seamDarkening = std::clamp(
-        0.34 * beddingPartingSeam * evaluateHermiteSmoothStep(6.0, 14.0, heightAboveFloorMeters) +
-            0.24 * alcoveRecessMask,
-        0.0, 0.48);
+    const double seamDarkening =
+        std::clamp(0.34 * beddingPartingSeam * evaluateHermiteSmoothStep(6.0, 14.0, heightAboveFloorMeters) +
+                       0.24 * alcoveRecessMask,
+                   0.0, 0.48);
     rockAlbedoRgb *= static_cast<float>(1.0 - seamDarkening);
 
     // 3. Signature vertical rainwater / manganese-oxide dark patina streaks descending sheer upper & mid shafts.
+    const auto& position = queryWorldPositionMeters;
     const double broadRunoffNoise =
         0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(
-                        {queryWorldPositionMeters.coordinateX, queryWorldPositionMeters.coordinateY * 0.08,
-                         queryWorldPositionMeters.coordinateZ},
-                        11.0, seed ^ 0x5241494E535431ULL);
+                        {position.coordinateX, position.coordinateY * 0.08, position.coordinateZ}, 11.0,
+                        seed ^ 0x5241494E535431ULL);
     const double fineRunoffNoise =
         0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(
-                        {queryWorldPositionMeters.coordinateX, queryWorldPositionMeters.coordinateY * 0.06,
-                         queryWorldPositionMeters.coordinateZ},
-                        4.8, seed ^ 0x5241494E535432ULL);
+                        {position.coordinateX, position.coordinateY * 0.06, position.coordinateZ}, 4.8,
+                        seed ^ 0x5241494E535432ULL);
     const double steepWallMask = 1.0 - evaluateHermiteSmoothStep(0.42, 0.78, clampedUpwardCosine);
     const double rainwaterStreakWeight =
         steepWallMask * evaluateHermiteSmoothStep(10.0, 34.0, heightAboveFloorMeters) *
-        evaluateHermiteSmoothStep(0.50, 0.84,
-                                  0.45 * broadRunoffNoise + 0.35 * fineRunoffNoise + 0.20 * pointSample.fluteStreakPhase);
+        evaluateHermiteSmoothStep(
+            0.50, 0.84, 0.45 * broadRunoffNoise + 0.35 * fineRunoffNoise + 0.20 * pointSample.fluteStreakPhase);
     constexpr glm::vec3 weatheredCharcoalPatinaRgb{0.088f, 0.084f, 0.078f};
-    rockAlbedoRgb = glm::mix(rockAlbedoRgb, weatheredCharcoalPatinaRgb, static_cast<float>(0.72 * rainwaterStreakWeight));
+    rockAlbedoRgb =
+        glm::mix(rockAlbedoRgb, weatheredCharcoalPatinaRgb, static_cast<float>(0.72 * rainwaterStreakWeight));
 
     // 4. Sun-bleached weathered sandstone shoulders & pale golden-grey flat tower crowns.
     constexpr glm::vec3 bleachedCrownSandstoneRgb{0.34f, 0.32f, 0.27f};
@@ -118,8 +117,7 @@ struct JointedAreniteMatterResult {
     glm::vec3 surfaceAlbedoRgb =
         rockAlbedoRgb * static_cast<float>(0.86 + 0.16 * mediumGrainNoise + 0.10 * fineSandGrainNoise);
     float surfaceRoughness = rockRoughness, wetnessFraction = 0.0f;
-    std::uint8_t primaryClass = volumetricMatterSandstoneSedimentary;
-    std::uint8_t secondaryClass = volumetricMatterSandAeolian;
+    std::uint8_t primaryClass = volumetricMatterSandstoneSedimentary, secondaryClass = volumetricMatterSandAeolian;
     float secondaryBlend = static_cast<float>(std::clamp(0.14 + 0.24 * ironstoneBandMask, 0.0, 1.0));
 
     // 5. Data-driven chasm-floor & valley groundcover: lush dark emerald moss/woodland floor when vegetated;
@@ -134,33 +132,31 @@ struct JointedAreniteMatterResult {
                        (1.0 - floorCoverWeight),
                    0.0, 1.0);
 
+    const float vegetationWeight = static_cast<float>(vegetationCoverFraction);
     const glm::vec3 quartzSandFloorRgb =
         quartzArkosicSandAlbedoRgb * static_cast<float>(0.72 + 0.16 * mediumGrainNoise);
     const glm::vec3 emeraldMossFloorRgb =
         glm::mix(glm::mix(temperateWoodlandCanopyAlbedoRgb * 1.15f, humidMeadowGrassAlbedoRgb * 0.78f,
                           static_cast<float>(0.35 + 0.45 * macroSurfaceNoise)),
                  organicHumusSoilAlbedoRgb * 0.95f, static_cast<float>(0.18 + 0.26 * (1.0 - fineSandGrainNoise)));
-    const glm::vec3 chasmFloorRgb =
-        glm::mix(quartzSandFloorRgb, emeraldMossFloorRgb, static_cast<float>(vegetationCoverFraction));
+    const glm::vec3 chasmFloorRgb = glm::mix(quartzSandFloorRgb, emeraldMossFloorRgb, vegetationWeight);
     if (floorCoverWeight > 1.0e-3) {
-        surfaceAlbedoRgb = glm::mix(surfaceAlbedoRgb, chasmFloorRgb, static_cast<float>(floorCoverWeight));
-        surfaceRoughness = std::lerp(surfaceRoughness,
-                                     std::lerp(quartzArkosicSandRoughness, vegetationGroundcoverRoughness,
-                                               static_cast<float>(vegetationCoverFraction)),
-                                     static_cast<float>(floorCoverWeight));
-        wetnessFraction = static_cast<float>(0.16 * vegetationCoverFraction * floorCoverWeight);
+        const float floorWeight = static_cast<float>(floorCoverWeight);
+        const float floorRoughness =
+            std::lerp(quartzArkosicSandRoughness, vegetationGroundcoverRoughness, vegetationWeight);
+        surfaceAlbedoRgb = glm::mix(surfaceAlbedoRgb, chasmFloorRgb, floorWeight);
+        surfaceRoughness = std::lerp(surfaceRoughness, floorRoughness, floorWeight);
+        wetnessFraction = 0.16f * vegetationWeight * floorWeight;
         if (floorCoverWeight > 0.45) {
-            primaryClass = vegetationCoverFraction > 0.45 ? volumetricMatterOrganicTurfMoss : volumetricMatterSandAeolian;
-            secondaryClass =
-                vegetationCoverFraction > 0.45 ? volumetricMatterSoilClayLoam : volumetricMatterTalusScree;
+            const bool mossy = vegetationCoverFraction > 0.45;
+            primaryClass = mossy ? volumetricMatterOrganicTurfMoss : volumetricMatterSandAeolian;
+            secondaryClass = mossy ? volumetricMatterSoilClayLoam : volumetricMatterTalusScree;
             secondaryBlend = 0.30f;
         }
     }
-
     if (talusCoverWeight > 1.0e-3) {
-        const glm::vec3 talusRgb =
-            glm::mix(glm::mix(goldenSandstoneRgb * 0.85f, quartzSandFloorRgb, 0.40f), emeraldMossFloorRgb,
-                     static_cast<float>(0.62 * vegetationCoverFraction));
+        const glm::vec3 talusRgb = glm::mix(glm::mix(goldenSandstoneRgb * 0.85f, quartzSandFloorRgb, 0.40f),
+                                            emeraldMossFloorRgb, 0.62f * vegetationWeight);
         surfaceAlbedoRgb = glm::mix(surfaceAlbedoRgb, talusRgb, static_cast<float>(0.84 * talusCoverWeight));
         surfaceRoughness = std::lerp(surfaceRoughness, 0.90f, static_cast<float>(talusCoverWeight));
         if (talusCoverWeight > 0.45 && floorCoverWeight <= 0.45) {
@@ -171,7 +167,8 @@ struct JointedAreniteMatterResult {
     }
 
     // Patchy emerald pine-moss & heather caps on flat weathered sandstone crowns (leaving sunlit rock edges exposed!).
-    const double crownMossPatch = evaluateHermiteSmoothStep(0.32, 0.72, 0.60 * macroSurfaceNoise + 0.40 * mediumGrainNoise);
+    const double crownMossPatch =
+        evaluateHermiteSmoothStep(0.32, 0.72, 0.60 * macroSurfaceNoise + 0.40 * mediumGrainNoise);
     const double summitMossMask = vegetationCoverFraction * pointSample.pillarSummitMask * crownMossPatch *
                                   evaluateHermiteSmoothStep(0.92, 0.985, clampedUpwardCosine) *
                                   evaluateHermiteSmoothStep(28.0, 52.0, heightAboveFloorMeters);
@@ -180,7 +177,8 @@ struct JointedAreniteMatterResult {
             glm::mix(borealConiferCanopyAlbedoRgb * 1.35f, tundraMossLichenAlbedoRgb * 0.72f,
                      static_cast<float>(0.35 + 0.45 * macroSurfaceNoise));
         surfaceAlbedoRgb = glm::mix(surfaceAlbedoRgb, summitPineMossRgb, static_cast<float>(0.78 * summitMossMask));
-        surfaceRoughness = std::lerp(surfaceRoughness, vegetationGroundcoverRoughness, static_cast<float>(summitMossMask));
+        surfaceRoughness =
+            std::lerp(surfaceRoughness, vegetationGroundcoverRoughness, static_cast<float>(summitMossMask));
         if (summitMossMask > 0.55) {
             primaryClass = volumetricMatterOrganicTurfMoss;
             secondaryClass = volumetricMatterSandstoneSedimentary;
@@ -188,8 +186,7 @@ struct JointedAreniteMatterResult {
         }
     }
 
-    const double localTemperatureKelvin =
-        baseTemperatureKelvin - 0.0065 * (queryElevationMeters - baseElevationMeters);
+    const double localTemperatureKelvin = baseTemperatureKelvin - 0.0065 * (queryElevationMeters - baseElevationMeters);
     return JointedAreniteMatterResult{
         .linearAlbedoRgb = sanitizeLinearAlbedoRgb(surfaceAlbedoRgb),
         .roughness = std::clamp(surfaceRoughness, 0.68f, 0.96f),
@@ -205,24 +202,29 @@ struct JointedAreniteMatterResult {
 
 [[nodiscard]] inline LocalFeatureArchetypeResult evaluateJointedArenitePillarFieldArchetype(
     const core::Vector3Double& queryPositionMeters, double queryElevationMeters,
-    const WorldArchetypeContext& worldContext, double clampedDetailBudget,
+    const WorldArchetypeContext& worldContext, double threeDimensionalGate,
     double horizontalFilterWidthMeters = 0.25) noexcept {
     const double baseElevationMeters = sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
     const JointedAreniteMacroSample macroSample =
         evaluateJointedAreniteMacroSample(queryPositionMeters, worldContext, horizontalFilterWidthMeters);
-    const double sculptedElevationMeters = baseElevationMeters + macroSample.reliefMeters * clampedDetailBudget;
+    const double sculptedElevationMeters = baseElevationMeters + macroSample.reliefMeters;
     const JointedArenitePointSample pointSample{
-        .reliefMeters = macroSample.reliefMeters,
-        .chasmFloorElevationOffsetMeters = macroSample.chasmFloorElevationOffsetMeters,
-        .heightAboveChasmFloorMeters = macroSample.heightAboveChasmFloorMeters,
-        .massifClusterMask = macroSample.massifClusterMask, .pillarWallMask = macroSample.pillarWallMask,
-        .pillarSummitMask = macroSample.pillarSummitMask, .talusApronMask = macroSample.talusApronMask,
-        .fluteStreakPhase = macroSample.fluteStreakPhase, .towerToneSeed = macroSample.towerToneSeed,
+        macroSample.reliefMeters,
+        macroSample.chasmFloorElevationOffsetMeters,
+        macroSample.heightAboveChasmFloorMeters,
+        macroSample.massifClusterMask,
+        macroSample.pillarWallMask,
+        macroSample.pillarSummitMask,
+        macroSample.talusApronMask,
+        macroSample.fluteStreakPhase,
+        macroSample.towerToneSeed,
     };
     const JointedAreniteMatterResult surfaceMatter = evaluateJointedAreniteSurfaceMatter(
         queryPositionMeters, sculptedElevationMeters, macroSample.macroUpwardNormalCosine, pointSample, worldContext);
-    const double threeDimensionalNyquist =
+    const double nyquist =
         evaluateWavelengthNyquistWeight(26.0, sanitizeNonNegativeDouble(horizontalFilterWidthMeters));
+    const double shaftGate = evaluateHermiteSmoothStep(9.0, 18.0, macroSample.heightAboveChasmFloorMeters) *
+                             (1.0 - 0.90 * macroSample.pillarSummitMask);
 
     LocalFeatureArchetypeResult result{};
     result.volume = ArchetypeVolumeSample{
@@ -230,18 +232,15 @@ struct JointedAreniteMatterResult {
         .linearAlbedoRgb = surfaceMatter.linearAlbedoRgb,
         .roughness = surfaceMatter.roughness,
         .temperatureKelvin = surfaceMatter.temperatureKelvin,
-        .moltenCrustWeight = 0.0f,
         .wetnessFraction = surfaceMatter.wetnessFraction,
-        .snowCapThicknessMeters = 0.0f,
         .biogenicCarbonateFraction =
             static_cast<float>(sanitizeClampedUnitDouble(worldContext.biogenicCarbonateFraction)),
         .primaryMatterClass = surfaceMatter.primaryMatterClass,
         .secondaryMatterClass = surfaceMatter.secondaryMatterClass,
         .secondaryMatterBlend = surfaceMatter.secondaryMatterBlend,
         .stratigraphicBandPhase = surfaceMatter.stratigraphicBandPhase,
-        .snowIceCoverFraction = 0.0f,
         .bareBedrockExposure = surfaceMatter.bareBedrockExposure,
-        .threeDimensionalDetailAmplitudeMeters = static_cast<float>(2.4 * threeDimensionalNyquist * clampedDetailBudget),
+        .threeDimensionalDetailAmplitudeMeters = static_cast<float>(2.4 * nyquist * shaftGate * threeDimensionalGate),
         .isFallbackGrey = false,
     };
     return result;

@@ -92,13 +92,14 @@ namespace derivean::engine::test::detail {
                     core::scaleVector(eastTangent, static_cast<double>(offsetEast) / pillarContext.planetRadiusMeters),
                     core::scaleVector(northTangent,
                                       static_cast<double>(offsetNorth) / pillarContext.planetRadiusMeters))));
-            const core::Vector3Double queryPoint = core::scaleVector(
-                shiftedDirection, pillarContext.planetRadiusMeters + pillarContext.elevationMeters);
-            const ArchetypeDetailBudget fineBudget{.detailBudget = 1.0, .horizontalFilterWidthMeters = 1.0};
+            const core::Vector3Double queryPoint =
+                core::scaleVector(shiftedDirection, pillarContext.planetRadiusMeters + pillarContext.elevationMeters);
+            const ArchetypeLodContext fineLodContext{
+                .lodLevel = 2U, .tileEdgeMeters = 64.0, .horizontalFilterWidthMeters = 1.0};
             const LocalFeatureArchetypeResult firstSample =
-                evaluateLocalFeatureArchetype(queryPoint, snowyCheckContext, pillarWeights, fineBudget);
+                evaluateLocalFeatureArchetype(queryPoint, snowyCheckContext, pillarWeights, fineLodContext);
             const LocalFeatureArchetypeResult secondSample =
-                evaluateLocalFeatureArchetype(queryPoint, snowyCheckContext, pillarWeights, fineBudget);
+                evaluateLocalFeatureArchetype(queryPoint, snowyCheckContext, pillarWeights, fineLodContext);
             if (firstSample != secondSample || firstSample.volume.bareBedrockExposure != 0.0f ||
                 firstSample.volume.snowCapThicknessMeters != 0.0f ||
                 firstSample.volume.threeDimensionalDetailAmplitudeMeters > 3.0f) {
@@ -172,8 +173,8 @@ namespace derivean::engine::test::detail {
     const auto ironstoneMatter = terrainArchetypes::detail::evaluateJointedAreniteSurfaceMatter(
         makeRadialQueryPosition(pillarContext, 10.0 + bestIronstoneHeight),
         pillarContext.elevationMeters + 10.0 + bestIronstoneHeight, 0.28, shaftPoint, pillarContext);
-    const terrainArchetypes::detail::JointedArenitePointSample floorPoint{
-        .chasmFloorElevationOffsetMeters = 10.0, .heightAboveChasmFloorMeters = 0.0};
+    const terrainArchetypes::detail::JointedArenitePointSample floorPoint{.chasmFloorElevationOffsetMeters = 10.0,
+                                                                          .heightAboveChasmFloorMeters = 0.0};
     const auto mossyFloorMatter = terrainArchetypes::detail::evaluateJointedAreniteSurfaceMatter(
         makeRadialQueryPosition(pillarContext, 10.0), pillarContext.elevationMeters + 10.0, 0.98, floorPoint,
         pillarContext);
@@ -211,10 +212,9 @@ namespace derivean::engine::test::detail {
         pillarColumns->crustalTotalThicknessMeters[columnIndex] = 34'000.0;
         pillarColumns->elevationMeters[columnIndex] = isSandstoneBelt ? 440.0 : 25.0;
         pillarColumns->brittleDamage[columnIndex] = isSandstoneBelt ? 0.18 : 0.01;
-        const double coarseMeters =
-            isSandstoneBelt
-                ? (95.0 + 110.0 * (0.35 - std::abs(direction.coordinateY)) + 75.0 * std::max(0.0, direction.coordinateX))
-                : 0.0;
+        const double coarseMeters = isSandstoneBelt ? (95.0 + 110.0 * (0.35 - std::abs(direction.coordinateY)) +
+                                                       75.0 * std::max(0.0, direction.coordinateX))
+                                                    : 0.0;
         pillarColumns->coarseSiliciclasticMassKilograms[columnIndex] =
             areaSquareMeters * simulation::planetColumns::coarseSiliciclasticDensityKilogramsPerCubicMeter *
             coarseMeters;

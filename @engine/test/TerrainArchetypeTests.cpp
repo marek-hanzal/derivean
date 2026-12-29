@@ -8,6 +8,7 @@
 #include "terrain-archetypes/TerrainArchetypeEpochChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeForestFloorChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeGlacialChecks.hpp"
+#include "terrain-archetypes/TerrainArchetypeLodContextChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeOrogenicChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypePillarFieldChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeStratifiedIncisionChecks.hpp"
@@ -191,11 +192,10 @@ namespace {
         worldContexts.push_back(context);
     }
 
-    const std::vector<ArchetypeCompositeSample> batchSingleThread =
-        evaluateArchetypeHierarchyBatch(queryPositions, worldContexts, LiveArchetypeEvents{}, ArchetypeDetailBudget{},
-                                        ArchetypeDebugSettings{}, nullptr);
+    const std::vector<ArchetypeCompositeSample> batchSingleThread = evaluateArchetypeHierarchyBatch(
+        queryPositions, worldContexts, LiveArchetypeEvents{}, ArchetypeLodContext{}, ArchetypeDebugSettings{}, nullptr);
     const std::vector<ArchetypeCompositeSample> batchFourThreads =
-        evaluateArchetypeHierarchyBatch(queryPositions, worldContexts, LiveArchetypeEvents{}, ArchetypeDetailBudget{},
+        evaluateArchetypeHierarchyBatch(queryPositions, worldContexts, LiveArchetypeEvents{}, ArchetypeLodContext{},
                                         ArchetypeDebugSettings{}, &fourThreadQueue);
     if (batchSingleThread != batchFourThreads) {
         std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: 1T != NT mismatch in evaluateArchetypeHierarchyBatch\n");
@@ -219,8 +219,8 @@ namespace {
 
 bool checkTerrainArchetypes() {
     return detail::verifyRawFallbackAndLiveSurficialModifiers() &&
-           detail::verifyMoltenOceanWaterOceanBudgetAndToggles() && verifyVoxelColumnContextBuilders() &&
-           verifyPlanetCatalogAndParallelDeterminism();
+           detail::verifyMoltenOceanWaterOceanBudgetAndToggles() && detail::verifyArchetypeLodContextSelfGating() &&
+           verifyVoxelColumnContextBuilders() && verifyPlanetCatalogAndParallelDeterminism();
 }
 
 } // namespace derivean::engine::test

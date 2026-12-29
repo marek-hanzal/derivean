@@ -65,10 +65,10 @@ struct CarbonateCascadeMatterResult {
 
     // 1. Flanking karst limestone valley slopes: lush multi-toned Plitvice forest & moss draping rolling hillsides
     //    (with weathered limestone outcrops only on genuine steep karst cliff bands); pale Pamukkale limestone if dry.
-    const glm::vec3 barrenKarstRockRgb = glm::mix(
-        glm::mix(paleLimestoneChalkAlbedoRgb * 0.90f, aridLimestoneBuffStrataAlbedoRgb * 0.94f,
-                 static_cast<float>(0.35 + 0.45 * macroNoise)),
-        weatheredKarstLimestoneAlbedoRgb, static_cast<float>(0.25 + 0.35 * mediumNoise));
+    const glm::vec3 barrenKarstRockRgb =
+        glm::mix(glm::mix(paleLimestoneChalkAlbedoRgb * 0.90f, aridLimestoneBuffStrataAlbedoRgb * 0.94f,
+                          static_cast<float>(0.35 + 0.45 * macroNoise)),
+                 weatheredKarstLimestoneAlbedoRgb, static_cast<float>(0.25 + 0.35 * mediumNoise));
     const double hillsideCanopySlopeMask = evaluateHermiteSmoothStep(0.46, 0.72, clampedUpwardCosine);
     const glm::vec3 lushKarstForestRgb = glm::mix(
         glm::mix(borealConiferCanopyAlbedoRgb * 1.45f, temperateWoodlandCanopyAlbedoRgb * 1.32f,
@@ -77,7 +77,8 @@ struct CarbonateCascadeMatterResult {
                  static_cast<float>(0.35 + 0.45 * mediumNoise)),
         static_cast<float>(0.28 + 0.42 * evaluateHermiteSmoothStep(0.28, 0.78, 0.65 * mediumNoise + 0.35 * fineNoise)));
     const double hillsideCanopyWeight = vegetationCoverFraction * hillsideCanopySlopeMask;
-    glm::vec3 hillsideAlbedoRgb = glm::mix(barrenKarstRockRgb, lushKarstForestRgb, static_cast<float>(hillsideCanopyWeight));
+    glm::vec3 hillsideAlbedoRgb =
+        glm::mix(barrenKarstRockRgb, lushKarstForestRgb, static_cast<float>(hillsideCanopyWeight));
     hillsideAlbedoRgb *= static_cast<float>(0.86 + 0.18 * mediumNoise + 0.08 * fineNoise);
     float hillsideRoughness =
         std::lerp(limestoneBedrockRoughness, vegetationGroundcoverRoughness, static_cast<float>(hillsideCanopyWeight));
@@ -92,20 +93,21 @@ struct CarbonateCascadeMatterResult {
     constexpr glm::vec3 dampFlutedTravertineRgb{0.58f, 0.52f, 0.42f};
     constexpr glm::vec3 shadowedFluteGrooveRgb{0.42f, 0.37f, 0.29f};
     const double fluteRidgeFactor = 0.5 + 0.5 * fluteWave;
-    const glm::vec3 flutedWallTravertineRgb = glm::mix(
-        shadowedFluteGrooveRgb, glm::mix(dampFlutedTravertineRgb, sunlitIvoryTravertineRgb * 0.96f, 0.44f),
-        static_cast<float>(0.32 + 0.58 * fluteRidgeFactor));
+    const glm::vec3 flutedWallTravertineRgb =
+        glm::mix(shadowedFluteGrooveRgb, glm::mix(dampFlutedTravertineRgb, sunlitIvoryTravertineRgb * 0.96f, 0.44f),
+                 static_cast<float>(0.32 + 0.58 * fluteRidgeFactor));
     const glm::vec3 rimstoneLipTravertineRgb =
         glm::mix(dampFlutedTravertineRgb, sunlitIvoryTravertineRgb,
                  static_cast<float>(0.72 + 0.22 * evaluateHermiteSmoothStep(0.20, 0.85, fineNoise)));
 
     const double travertineWeight = std::clamp(
-        std::max({pointSample.corridorInteriorMask, pointSample.travertineRimMask, pointSample.damCurtainWallMask}), 0.0,
-        1.0);
-    const double wallCurtainRatio = std::clamp(
-        pointSample.damCurtainWallMask * (1.0 - 0.62 * pointSample.travertineRimMask) +
-            (1.0 - evaluateHermiteSmoothStep(0.55, 0.85, clampedUpwardCosine)) * pointSample.corridorInteriorMask * 0.40,
+        std::max({pointSample.corridorInteriorMask, pointSample.travertineRimMask, pointSample.damCurtainWallMask}),
         0.0, 1.0);
+    const double wallCurtainRatio =
+        std::clamp(pointSample.damCurtainWallMask * (1.0 - 0.62 * pointSample.travertineRimMask) +
+                       (1.0 - evaluateHermiteSmoothStep(0.55, 0.85, clampedUpwardCosine)) *
+                           pointSample.corridorInteriorMask * 0.40,
+                   0.0, 1.0);
     glm::vec3 travertineAlbedoRgb =
         glm::mix(rimstoneLipTravertineRgb, flutedWallTravertineRgb, static_cast<float>(wallCurtainRatio));
     float travertineRoughness = std::lerp(0.64f, 0.52f, static_cast<float>(wallCurtainRatio));
@@ -118,10 +120,10 @@ struct CarbonateCascadeMatterResult {
                                       (1.0 - pointSample.poolWaterMask) * (1.0 - pointSample.spillwayWaterfallMask) *
                                       (1.0 - 0.62 * pointSample.travertineRimMask);
     if (shoulderMossWeight > 1.0e-3) {
-        const glm::vec3 dampRimMossRgb =
-            glm::mix(tundraMossLichenAlbedoRgb * 0.88f, humidMeadowGrassAlbedoRgb * 0.90f,
-                     static_cast<float>(0.40 + 0.45 * macroNoise));
-        travertineAlbedoRgb = glm::mix(travertineAlbedoRgb, dampRimMossRgb, static_cast<float>(0.72 * shoulderMossWeight));
+        const glm::vec3 dampRimMossRgb = glm::mix(tundraMossLichenAlbedoRgb * 0.88f, humidMeadowGrassAlbedoRgb * 0.90f,
+                                                  static_cast<float>(0.40 + 0.45 * macroNoise));
+        travertineAlbedoRgb =
+            glm::mix(travertineAlbedoRgb, dampRimMossRgb, static_cast<float>(0.72 * shoulderMossWeight));
         travertineRoughness = std::lerp(travertineRoughness, 0.85f, static_cast<float>(shoulderMossWeight));
     }
 
@@ -141,9 +143,8 @@ struct CarbonateCascadeMatterResult {
     const double poolWeight =
         std::clamp(pointSample.poolWaterMask * evaluateHermiteSmoothStep(0.82, 0.95, clampedUpwardCosine), 0.0, 1.0);
     if (poolWeight > 1.0e-3) {
-        const double poolShallowMix =
-            std::clamp(0.72 * pointSample.poolShallowRimFactor + 0.18 * pointSample.poolToneSeed + 0.12 * mediumNoise,
-                       0.0, 1.0);
+        const double poolShallowMix = std::clamp(
+            0.72 * pointSample.poolShallowRimFactor + 0.18 * pointSample.poolToneSeed + 0.12 * mediumNoise, 0.0, 1.0);
         const glm::vec3 poolAlbedoRgb =
             glm::mix(deepPlitviceTurquoiseRgb, shallowCalciteAquamarineRgb, static_cast<float>(poolShallowMix));
         surfaceAlbedoRgb = glm::mix(surfaceAlbedoRgb, poolAlbedoRgb, static_cast<float>(poolWeight));
@@ -173,8 +174,7 @@ struct CarbonateCascadeMatterResult {
         wetnessFraction = std::lerp(wetnessFraction, 0.95f, static_cast<float>(combinedCascadeFoamWeight));
     }
 
-    const double localTemperatureKelvin =
-        baseTemperatureKelvin - 0.0065 * (queryElevationMeters - baseElevationMeters);
+    const double localTemperatureKelvin = baseTemperatureKelvin - 0.0065 * (queryElevationMeters - baseElevationMeters);
     return CarbonateCascadeMatterResult{
         .linearAlbedoRgb = sanitizeLinearAlbedoRgb(surfaceAlbedoRgb),
         .roughness = std::clamp(surfaceRoughness, 0.05f, 0.96f),
@@ -190,12 +190,12 @@ struct CarbonateCascadeMatterResult {
 
 [[nodiscard]] inline LocalFeatureArchetypeResult evaluateCarbonateCascadeTerraceArchetype(
     const core::Vector3Double& queryPositionMeters, double queryElevationMeters,
-    const WorldArchetypeContext& worldContext, double clampedDetailBudget,
+    const WorldArchetypeContext& worldContext, double threeDimensionalGate,
     double horizontalFilterWidthMeters = 0.25) noexcept {
     const double baseElevationMeters = sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
     const CarbonateCascadeMacroSample macroSample =
         evaluateCarbonateCascadeMacroSample(queryPositionMeters, worldContext, horizontalFilterWidthMeters);
-    const double sculptedElevationMeters = baseElevationMeters + macroSample.reliefMeters * clampedDetailBudget;
+    const double sculptedElevationMeters = baseElevationMeters + macroSample.reliefMeters;
     const CarbonateCascadePointSample pointSample{
         .reliefMeters = macroSample.reliefMeters,
         .cascadeFloorElevationOffsetMeters = macroSample.cascadeFloorElevationOffsetMeters,
@@ -214,8 +214,11 @@ struct CarbonateCascadeMatterResult {
     };
     const CarbonateCascadeMatterResult surfaceMatter = evaluateCarbonateCascadeSurfaceMatter(
         queryPositionMeters, sculptedElevationMeters, macroSample.macroUpwardNormalCosine, pointSample, worldContext);
-    const double threeDimensionalNyquist =
+    const double nyquist =
         evaluateWavelengthNyquistWeight(12.5, sanitizeNonNegativeDouble(horizontalFilterWidthMeters));
+    const double curtainGate = evaluateHermiteSmoothStep(0.18, 0.72, macroSample.damCurtainWallMask) *
+                               macroSample.corridorInteriorMask *
+                               (1.0 - evaluateHermiteSmoothStep(0.05, 0.30, macroSample.poolWaterMask));
 
     LocalFeatureArchetypeResult result{};
     result.volume = ArchetypeVolumeSample{
@@ -234,7 +237,7 @@ struct CarbonateCascadeMatterResult {
         .stratigraphicBandPhase = surfaceMatter.stratigraphicBandPhase,
         .snowIceCoverFraction = 0.0f,
         .bareBedrockExposure = 0.0f,
-        .threeDimensionalDetailAmplitudeMeters = static_cast<float>(2.0 * threeDimensionalNyquist * clampedDetailBudget),
+        .threeDimensionalDetailAmplitudeMeters = static_cast<float>(2.0 * nyquist * curtainGate * threeDimensionalGate),
         .isFallbackGrey = false,
     };
     return result;

@@ -144,18 +144,20 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
                 const engine::terrainArchetypes::LocalFeatureArchetypeResult localFeature =
                     engine::terrainArchetypes::evaluateLocalFeatureArchetype(
                         archetypeContext.worldPositionMeters, archetypeContext, regionalWeights,
-                        engine::terrainArchetypes::ArchetypeDetailBudget{
-                            .detailBudget = 1.0,
+                        engine::terrainArchetypes::ArchetypeLodContext{
+                            .lodLevel = 4U,
+                            .tileEdgeMeters = std::max(probeFilterWidthMeters, 0.25) * 64.0,
+                            .distanceToObserverMeters = 0.0,
                             .horizontalFilterWidthMeters = std::max(probeFilterWidthMeters, 0.25),
+                            .metersPerPixel = 0.5,
                         },
                         cullingDebugSettings);
                 sampledElevationMeters =
                     archetypeContext.solidSeabedElevationMeters - localFeature.volume.signedDistanceMeters;
             } else if (archetypeContext.hasWater) {
-                sampledElevationMeters =
-                    std::max(archetypeContext.solidSeabedElevationMeters,
-                             archetypeContext.waterSurfaceReferenceElevationMeters +
-                                 std::max(0.0, archetypeContext.seaIceFreeboardDeltaMeters));
+                sampledElevationMeters = std::max(archetypeContext.solidSeabedElevationMeters,
+                                                  archetypeContext.waterSurfaceReferenceElevationMeters +
+                                                      std::max(0.0, archetypeContext.seaIceFreeboardDeltaMeters));
             }
             localMinimum = std::min(localMinimum, sampledElevationMeters);
             localMaximum = std::max(localMaximum, sampledElevationMeters);

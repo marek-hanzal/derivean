@@ -2,6 +2,7 @@
 
 #include "archetype-fluid/fn/TileFluidGpuArenaTransfer.hpp"
 #include "terrain-tile-manager/constant/TerrainTileManagerConstants.hpp"
+#include "terrain-tile-manager/fn/BuildCdlodStitchedIndices.hpp"
 #include "terrain-tile-manager/fn/TerrainTileFluidGpuArena.hpp"
 #include "terrain-tile-manager/fn/TerrainTileGpuCompaction.hpp"
 #include "terrain-tile-manager/fn/TerrainTileSolidGpuArenas.hpp"
@@ -17,17 +18,9 @@
 namespace derivean::render::terrainTileManager {
 namespace {
 
-void clearPendingFlagsOnAllArenas(TerrainTileGpuArenaState& arenaState) noexcept {
-    arenaState.volumetricArena.hasPendingIncrementalUpload = arenaState.volumetricArena.hasPendingFullRebuild = false;
-    arenaState.meshletArena.hasPendingIncrementalUpload = arenaState.meshletArena.hasPendingFullRebuild = false;
-    arenaState.opaqueFluidArena.hasPendingIncrementalUpload = arenaState.opaqueFluidArena.hasPendingFullRebuild = false;
-    arenaState.translucentFluidArena.hasPendingIncrementalUpload =
-        arenaState.translucentFluidArena.hasPendingFullRebuild = false;
-}
-
 [[nodiscard]] bool hasAnyPendingSubmission(const TerrainTileGpuArenaState& arenaState) noexcept {
-    return arenaState.volumetricArena.hasPendingIncrementalUpload || arenaState.volumetricArena.hasPendingFullRebuild ||
-           arenaState.meshletArena.hasPendingIncrementalUpload || arenaState.meshletArena.hasPendingFullRebuild ||
+    return arenaState.cdlodArena.hasPendingIncrementalUpload || arenaState.cdlodArena.hasPendingFullRebuild ||
+           arenaState.volumetricArena.hasPendingIncrementalUpload || arenaState.volumetricArena.hasPendingFullRebuild ||
            arenaState.opaqueFluidArena.hasPendingIncrementalUpload ||
            arenaState.opaqueFluidArena.hasPendingFullRebuild ||
            arenaState.translucentFluidArena.hasPendingIncrementalUpload ||
@@ -36,56 +29,20 @@ void clearPendingFlagsOnAllArenas(TerrainTileGpuArenaState& arenaState) noexcept
 
 } // namespace
 
-void releaseTerrainTileGpuArenas(SDL_GPUDevice* device, TerrainTileGpuArenaState& arenaState) noexcept {
-    archetypeFluid::detail::releaseStaticFluidStitchedIndexBuffer(device, arenaState.staticFluidIndexState);
-    if (device != nullptr) {
-        const auto releaseBuffer = [&](SDL_GPUBuffer* buffer) noexcept {
-            if (buffer != nullptr) { SDL_ReleaseGPUBuffer(device, buffer); }
-        };
-        const auto releaseTransfer = [&](SDL_GPUTransferBuffer* transfer) noexcept {
-            if (transfer != nullptr) { SDL_ReleaseGPUTransferBuffer(device, transfer); }
-        };
-        releaseTransfer(arenaState.volumetricArena.transferBuffer);
-        releaseBuffer(arenaState.volumetricArena.indexBuffer);
-        releaseBuffer(arenaState.volumetricArena.vertexStorageBuffer);
-        releaseTransfer(arenaState.meshletArena.transferBuffer);
-        releaseBuffer(arenaState.meshletArena.shellBlocksStorageBuffer);
-        releaseBuffer(arenaState.meshletArena.indexBuffer);
-        releaseBuffer(arenaState.meshletArena.vertexStorageBuffer);
-        releaseTransfer(arenaState.opaqueFluidArena.transferBuffer);
-        releaseBuffer(arenaState.opaqueFluidArena.vertexStorageBuffer);
-        releaseTransfer(arenaState.translucentFluidArena.transferBuffer);
-        releaseBuffer(arenaState.translucentFluidArena.vertexStorageBuffer);
-    }
-    arenaState = {};
-}
-
-void invalidateTerrainTileGpuArenas(TerrainTileGpuArenaState& arenaState) noexcept {
-    arenaState.residentTiles.clear();
-    arenaState.pendingAppendedKeys.clear();
-    arenaState.volumetricArena.vertexHighWaterCount = arenaState.volumetricArena.indexHighWaterCount = 0U;
-    arenaState.meshletArena.vertexHighWaterCount = arenaState.meshletArena.indexHighWaterCount =
-        arenaState.meshletArena.shellBlockHighWaterCount = 0U;
-    arenaState.opaqueFluidArena.vertexHighWaterCount = arenaState.translucentFluidArena.vertexHighWaterCount = 0U;
-    clearPendingFlagsOnAllArenas(arenaState);
-    arenaState.volumetricArena.requiresFullRebuild = arenaState.meshletArena.requiresFullRebuild =
-        arenaState.opaqueFluidArena.requiresFullRebuild = arenaState.translucentFluidArena.requiresFullRebuild = true;
-    arenaState.lastUploadedBytes = 0U;
-}
-
 bool uploadTerrainTilesToGpuArenas(SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer,
                                    TerrainTileGpuArenaState& arenaState,
                                    std::span<const detail::CompiledTilePointer> uploadCandidates,
-                                   const TerrainTileCpuCacheMap& tileCache, const TerrainTileKeySet& hotTileKeys,
-                                   std::uint64_t currentFrameNumber, bool allowProgressiveStreaming,
-                                   double uploadBudgetMilliseconds, bool& deferredGpuUploadOut,
-                                   double* recordedUploadMillisecondsOut) {
+                                   const TerrainTileBoundsSet& hotBounds, std::uint64_t currentFrameNumber,
+                                   bool allowProgressiveStreaming, double uploadBudgetMilliseconds,
+                                   bool& deferredGpuUploadOut, double* recordedUploadMillisecondsOut) {
     arenaState.lastUploadedBytes = 0U;
     deferredGpuUploadOut = false;
     if (device == nullptr || commandBuffer == nullptr) {
         return true;
     }
-    if (!archetypeFluid::detail::ensureStaticFluidStitchedIndexBufferInitialized(device, commandBuffer,
+    if (!detail::ensureStaticCdlodStitchedIndexBufferInitialized(device, commandBuffer,
+                                                                 arenaState.staticCdlodIndexState) ||
+        !archetypeFluid::detail::ensureStaticFluidStitchedIndexBufferInitialized(device, commandBuffer,
                                                                                  arenaState.staticFluidIndexState)) {
         return false;
     }
@@ -105,17 +62,31 @@ bool uploadTerrainTilesToGpuArenas(SDL_GPUDevice* device, SDL_GPUCommandBuffer* 
     std::vector<detail::CompiledTilePointer> selectedTiles;
     selectedTiles.reserve(uploadCandidates.size());
     std::size_t accumulatedBytes = 0U;
+    arenaState.pendingSlotMutations.clear();
     for (const detail::CompiledTilePointer& tile : uploadCandidates) {
-        if (!tile || !tile->valid) { continue; }
-        if (const auto iterator = arenaState.residentTiles.find(tile->key);
-            iterator != arenaState.residentTiles.end() && iterator->second.atomicallyResident) {
+        if (!tile || !tile->valid) {
+            continue;
+        }
+        if (const auto iterator = arenaState.residentTiles.find(tile->boundsKey);
+            iterator != arenaState.residentTiles.end() && iterator->second.atomicallyResident &&
+            iterator->second.contentRevision == tile->contentRevision) {
             iterator->second.lastUsedFrame = currentFrameNumber;
             continue;
         }
         if (!tile->hasSolidGeometry && !tile->hasFluidGeometry) {
-            arenaState.residentTiles.insert_or_assign(
-                tile->key,
-                TerrainTileGpuSlot{.key = tile->key, .atomicallyResident = true, .lastUsedFrame = currentFrameNumber});
+            std::optional<TerrainTileGpuSlot> previousSlot;
+            if (const auto existing = arenaState.residentTiles.find(tile->boundsKey);
+                existing != arenaState.residentTiles.end()) {
+                previousSlot = existing->second;
+            }
+            arenaState.pendingSlotMutations.push_back({tile->boundsKey, std::move(previousSlot)});
+            arenaState.residentTiles.insert_or_assign(tile->boundsKey,
+                                                      TerrainTileGpuSlot{.boundsKey = tile->boundsKey,
+                                                                         .contentRevision = tile->contentRevision,
+                                                                         .representationKind = tile->representationKind,
+                                                                         .atomicallyResident = true,
+                                                                         .lastUsedFrame = currentFrameNumber});
+            arenaState.residentTilePayloads.insert_or_assign(tile->boundsKey, tile);
             continue;
         }
         if (resolvedBudgetMilliseconds >= 0.0 && resolvedBudgetMilliseconds <= 0.0) {
@@ -129,19 +100,26 @@ bool uploadTerrainTilesToGpuArenas(SDL_GPUDevice* device, SDL_GPUCommandBuffer* 
             resolvedBudgetMilliseconds > 0.0 && !selectedTiles.empty() &&
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - uploadStarted).count() >=
                 resolvedBudgetMilliseconds;
-        if (byteCapExceeded || timeCapExceeded) { deferredGpuUploadOut = true; continue; }
+        if (byteCapExceeded || timeCapExceeded) {
+            deferredGpuUploadOut = true;
+            continue;
+        }
         selectedTiles.push_back(tile);
         accumulatedBytes += tileBytes;
     }
-    if (selectedTiles.empty()) { return true; }
+    if (selectedTiles.empty()) {
+        return true;
+    }
 
-    std::vector<detail::CompiledTilePointer> incomingVolumetric, incomingMeshlet, incomingOpaqueFluid,
+    TerrainTileBoundsSet incomingBounds;
+    incomingBounds.reserve(selectedTiles.size() * 2U + 16U);
+    std::vector<detail::CompiledTilePointer> incomingCdlod, incomingVolumetric, incomingOpaqueFluid,
         incomingTranslucentFluid;
     for (const detail::CompiledTilePointer& tile : selectedTiles) {
+        incomingBounds.insert(tile->boundsKey);
         if (tile->hasSolidGeometry) {
-            (tile->key.representationKind == TerrainTileRepresentationKind::VolumetricDualContouring
-                 ? incomingVolumetric
-                 : incomingMeshlet)
+            (tile->representationKind == TerrainTileRepresentationKind::CdlodHeightfield ? incomingCdlod
+                                                                                         : incomingVolumetric)
                 .push_back(tile);
         }
         if (tile->hasFluidGeometry) {
@@ -153,28 +131,30 @@ bool uploadTerrainTilesToGpuArenas(SDL_GPUDevice* device, SDL_GPUCommandBuffer* 
         }
     }
 
-    std::unordered_map<TerrainTileKey, TerrainTileGpuSlot::VolumetricSolidSlot, TerrainTileKeyHash> stagedVolumetric;
-    std::unordered_map<TerrainTileKey, TerrainTileGpuSlot::MeshletSolidSlot, TerrainTileKeyHash> stagedMeshlet;
-    std::unordered_map<TerrainTileKey, TerrainTileGpuSlot::FluidSlot, TerrainTileKeyHash> stagedFluid;
+    std::unordered_map<TerrainTileBoundsKey, TerrainTileGpuSlot::CdlodSolidSlot, TerrainTileBoundsKeyHash> stagedCdlod;
+    std::unordered_map<TerrainTileBoundsKey, TerrainTileGpuSlot::VolumetricSolidSlot, TerrainTileBoundsKeyHash>
+        stagedVolumetric;
+    std::unordered_map<TerrainTileBoundsKey, TerrainTileGpuSlot::FluidSlot, TerrainTileBoundsKeyHash> stagedFluid;
     std::size_t totalUploadedBytes = 0U;
-    arenaState.pendingAppendedKeys.clear();
-    if (!detail::uploadOrCompactVolumetricArena(device, commandBuffer, arenaState, incomingVolumetric, tileCache,
-                                                hotTileKeys, stagedVolumetric, totalUploadedBytes) ||
-        !detail::uploadOrCompactMeshletArena(device, commandBuffer, arenaState, incomingMeshlet, tileCache, hotTileKeys,
-                                             stagedMeshlet, totalUploadedBytes) ||
+    if (!detail::uploadOrCompactCdlodArena(device, commandBuffer, arenaState, incomingCdlod, incomingBounds, hotBounds,
+                                           stagedCdlod, totalUploadedBytes) ||
+        !detail::uploadOrCompactVolumetricArena(device, commandBuffer, arenaState, incomingVolumetric, incomingBounds,
+                                                hotBounds, stagedVolumetric, totalUploadedBytes) ||
         !detail::uploadOrCompactFluidArena(device, commandBuffer, arenaState, arenaState.opaqueFluidArena,
                                            archetypeFluid::ArchetypeFluidPassKind::Opaque, incomingOpaqueFluid,
-                                           tileCache, hotTileKeys, stagedFluid, totalUploadedBytes) ||
+                                           incomingBounds, hotBounds, stagedFluid, totalUploadedBytes) ||
         !detail::uploadOrCompactFluidArena(device, commandBuffer, arenaState, arenaState.translucentFluidArena,
                                            archetypeFluid::ArchetypeFluidPassKind::Translucent,
-                                           incomingTranslucentFluid, tileCache, hotTileKeys, stagedFluid,
+                                           incomingTranslucentFluid, incomingBounds, hotBounds, stagedFluid,
                                            totalUploadedBytes)) {
         return false;
     }
 
     for (const detail::CompiledTilePointer& tile : selectedTiles) {
         TerrainTileGpuSlot slot{
-            .key = tile->key,
+            .boundsKey = tile->boundsKey,
+            .contentRevision = tile->contentRevision,
+            .representationKind = tile->representationKind,
             .minimumCurvedMeters = tile->minimumCurvedMeters,
             .maximumCurvedMeters = tile->maximumCurvedMeters,
             .hasCurvedBounds = tile->hasCurvedBounds,
@@ -183,27 +163,34 @@ bool uploadTerrainTilesToGpuArenas(SDL_GPUDevice* device, SDL_GPUCommandBuffer* 
         };
         bool solidComplete = !tile->hasSolidGeometry;
         if (tile->hasSolidGeometry) {
-            if (tile->key.representationKind == TerrainTileRepresentationKind::VolumetricDualContouring) {
-                if (const auto iterator = stagedVolumetric.find(tile->key); iterator != stagedVolumetric.end()) {
-                    slot.volumetricSolidSlot = std::move(iterator->second);
-                    solidComplete = slot.volumetricSolidSlot.resident;
+            if (tile->representationKind == TerrainTileRepresentationKind::CdlodHeightfield) {
+                if (const auto iterator = stagedCdlod.find(tile->boundsKey); iterator != stagedCdlod.end()) {
+                    slot.cdlodSolidSlot = iterator->second;
+                    solidComplete = slot.cdlodSolidSlot.resident;
                 }
-            } else if (const auto iterator = stagedMeshlet.find(tile->key); iterator != stagedMeshlet.end()) {
-                slot.meshletSolidSlot = iterator->second;
-                solidComplete = slot.meshletSolidSlot.resident;
+            } else if (const auto iterator = stagedVolumetric.find(tile->boundsKey);
+                       iterator != stagedVolumetric.end()) {
+                slot.volumetricSolidSlot = std::move(iterator->second);
+                solidComplete = slot.volumetricSolidSlot.resident;
             }
         }
         bool fluidComplete = !tile->hasFluidGeometry;
         if (tile->hasFluidGeometry) {
-            if (const auto iterator = stagedFluid.find(tile->key); iterator != stagedFluid.end()) {
+            if (const auto iterator = stagedFluid.find(tile->boundsKey); iterator != stagedFluid.end()) {
                 slot.fluidSlot = iterator->second;
                 fluidComplete = slot.fluidSlot.resident;
             }
         }
         if (solidComplete && fluidComplete) {
             slot.atomicallyResident = true;
-            arenaState.residentTiles.insert_or_assign(tile->key, std::move(slot));
-            arenaState.pendingAppendedKeys.push_back(tile->key);
+            std::optional<TerrainTileGpuSlot> previousSlot;
+            if (const auto existing = arenaState.residentTiles.find(tile->boundsKey);
+                existing != arenaState.residentTiles.end()) {
+                previousSlot = existing->second;
+            }
+            arenaState.pendingSlotMutations.push_back({tile->boundsKey, std::move(previousSlot)});
+            arenaState.residentTiles.insert_or_assign(tile->boundsKey, std::move(slot));
+            arenaState.residentTilePayloads.insert_or_assign(tile->boundsKey, tile);
         }
     }
     arenaState.lastUploadedBytes = totalUploadedBytes;
@@ -212,38 +199,6 @@ bool uploadTerrainTilesToGpuArenas(SDL_GPUDevice* device, SDL_GPUCommandBuffer* 
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - uploadStarted).count();
     }
     return true;
-}
-
-void finishTerrainTileGpuArenaSubmission(TerrainTileGpuArenaState& arenaState, bool wasSubmitted) noexcept {
-    arenaState.staticFluidIndexState.initialized =
-        arenaState.staticFluidIndexState.initialized ||
-        (wasSubmitted && arenaState.staticFluidIndexState.pendingInitialization);
-    arenaState.staticFluidIndexState.pendingInitialization = false;
-    if (!wasSubmitted) {
-        if (arenaState.volumetricArena.hasPendingFullRebuild || arenaState.meshletArena.hasPendingFullRebuild ||
-            arenaState.opaqueFluidArena.hasPendingFullRebuild || arenaState.translucentFluidArena.hasPendingFullRebuild) {
-            invalidateTerrainTileGpuArenas(arenaState);
-            return;
-        }
-        for (const TerrainTileKey& key : arenaState.pendingAppendedKeys) { arenaState.residentTiles.erase(key); }
-        if (arenaState.volumetricArena.hasPendingIncrementalUpload) {
-            arenaState.volumetricArena.vertexHighWaterCount = arenaState.volumetricArena.previousVertexHighWaterCount;
-            arenaState.volumetricArena.indexHighWaterCount = arenaState.volumetricArena.previousIndexHighWaterCount;
-        }
-        if (arenaState.meshletArena.hasPendingIncrementalUpload) {
-            arenaState.meshletArena.vertexHighWaterCount = arenaState.meshletArena.previousVertexHighWaterCount;
-            arenaState.meshletArena.indexHighWaterCount = arenaState.meshletArena.previousIndexHighWaterCount;
-            arenaState.meshletArena.shellBlockHighWaterCount = arenaState.meshletArena.previousShellBlockHighWaterCount;
-        }
-        if (arenaState.opaqueFluidArena.hasPendingIncrementalUpload) {
-            arenaState.opaqueFluidArena.vertexHighWaterCount = arenaState.opaqueFluidArena.previousVertexHighWaterCount;
-        }
-        if (arenaState.translucentFluidArena.hasPendingIncrementalUpload) {
-            arenaState.translucentFluidArena.vertexHighWaterCount = arenaState.translucentFluidArena.previousVertexHighWaterCount;
-        }
-    }
-    arenaState.pendingAppendedKeys.clear();
-    clearPendingFlagsOnAllArenas(arenaState);
 }
 
 } // namespace derivean::render::terrainTileManager

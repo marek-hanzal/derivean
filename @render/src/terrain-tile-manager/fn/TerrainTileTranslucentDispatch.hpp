@@ -21,7 +21,28 @@
 #include <algorithm>
 #include <cstdint>
 
-namespace derivean::render::terrainTileManager::detail {
+namespace derivean::render::terrainTileManager {
+
+struct TerrainTileTranslucentPassInputs {
+    SDL_GPUCommandBuffer* commandBuffer = nullptr;
+    SDL_GPUTexture* colorTarget = nullptr;
+    SDL_GPUTextureFormat colorTargetFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
+    SDL_GPUTexture* depthTarget = nullptr;
+    std::uint32_t depthWidthPixels = 0U;
+    std::uint32_t depthHeightPixels = 0U;
+    const world::SurfaceLightingClipmap* surfaceClipmap = nullptr;
+    const world::VolumetricCloudNoiseTextures* volumetricCloudNoise = nullptr;
+    const world::OceanWaveFieldTextures* oceanWaveFieldTextures = nullptr;
+    const world::AtmosphereLookupTextures* atmosphereLookupTextures = nullptr;
+    const world::PlanetSurfaceUniforms* surfaceUniforms = nullptr;
+    const engine::surfaceExplorer::SurfaceExplorerView* explorerView = nullptr;
+    float nearPlaneMeters = 0.06f;
+    float farPlaneMeters = 1.0e6f;
+    bool useLinearHdrPipeline = false;
+    const SDL_Rect* viewport = nullptr;
+};
+
+namespace detail {
 
 struct TerrainTileOpaqueSceneCopyState {
     SDL_GPUTexture* colorCopyTexture = nullptr;
@@ -42,61 +63,62 @@ struct TerrainTileOpaqueSceneCopyState {
     const device::GraphicsDevice* graphicsDevice, SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat,
     SDL_GPUGraphicsPipeline* translucentFluidHdrPipeline, SDL_GPUGraphicsPipeline* translucentFluidSdrPipeline,
     SDL_GPUGraphicsPipeline* downsampleHdrPipeline, const TerrainTileGpuArenaState& gpuArenas,
-    const TerrainTileDrawBatches& drawBatches, const archetypeFluid::ArchetypeFluidVertexWaveTextures& vertexWaveTextures,
+    const TerrainTileDrawBatches& drawBatches,
+    const archetypeFluid::ArchetypeFluidVertexWaveTextures& vertexWaveTextures,
     const archetypeFluid::detail::FluidFallbackSamplersAndTextures& fallbacks,
-    TerrainTileOpaqueSceneCopyState& sceneCopyStateInOut, SDL_GPUCommandBuffer* commandBuffer,
-    SDL_GPUTexture* colorTarget, SDL_GPUTextureFormat colorTargetFormat, SDL_GPUTexture* depthTarget,
-    std::uint32_t depthWidthPixels, std::uint32_t depthHeightPixels,
-    const world::SurfaceLightingClipmap& surfaceClipmap,
-    const world::VolumetricCloudNoiseTextures& volumetricCloudNoise,
-    const world::OceanWaveFieldTextures& oceanWaveFieldTextures,
-    const world::AtmosphereLookupTextures& atmosphereLookupTextures,
-    const world::PlanetSurfaceUniforms& surfaceUniforms,
-    const engine::surfaceExplorer::SurfaceExplorerView& explorerView, float nearPlaneMeters, float farPlaneMeters,
-    bool useLinearHdrPipeline, const SDL_Rect* viewport) noexcept {
-    if (graphicsDevice == nullptr || device == nullptr || commandBuffer == nullptr || colorTarget == nullptr ||
-        depthTarget == nullptr || fallbacks.linearClampSampler == nullptr || fallbacks.nearestClampSampler == nullptr) {
+    TerrainTileOpaqueSceneCopyState& sceneCopyStateInOut, const TerrainTileTranslucentPassInputs& passInputs) noexcept {
+    if (graphicsDevice == nullptr || device == nullptr || passInputs.commandBuffer == nullptr ||
+        passInputs.colorTarget == nullptr || passInputs.depthTarget == nullptr ||
+        passInputs.surfaceClipmap == nullptr || passInputs.volumetricCloudNoise == nullptr ||
+        passInputs.oceanWaveFieldTextures == nullptr || passInputs.atmosphereLookupTextures == nullptr ||
+        passInputs.surfaceUniforms == nullptr || passInputs.explorerView == nullptr ||
+        fallbacks.linearClampSampler == nullptr || fallbacks.nearestClampSampler == nullptr) {
         return false;
     }
     const SDL_GPUTextureFormat resolvedColorFormat =
-        colorTargetFormat != SDL_GPU_TEXTUREFORMAT_INVALID
-            ? colorTargetFormat
-            : (useLinearHdrPipeline ? archetypeFluid::archetypeFluidHdrColorFormat : swapchainFormat);
+        passInputs.colorTargetFormat != SDL_GPU_TEXTUREFORMAT_INVALID
+            ? passInputs.colorTargetFormat
+            : (passInputs.useLinearHdrPipeline ? archetypeFluid::archetypeFluidHdrColorFormat : swapchainFormat);
     SDL_GPUGraphicsPipeline* pipeline =
-        (useLinearHdrPipeline && resolvedColorFormat == archetypeFluid::archetypeFluidHdrColorFormat)
+        (passInputs.useLinearHdrPipeline && resolvedColorFormat == archetypeFluid::archetypeFluidHdrColorFormat)
             ? translucentFluidHdrPipeline
-            : ((!useLinearHdrPipeline && resolvedColorFormat == swapchainFormat)
+            : ((!passInputs.useLinearHdrPipeline && resolvedColorFormat == swapchainFormat)
                    ? translucentFluidSdrPipeline
                    : archetypeFluid::acquireTranslucentFluidPipeline(*graphicsDevice, resolvedColorFormat));
     if (pipeline == nullptr) {
         return false;
     }
-    const std::uint32_t halfWidthPixels = std::max(1U, (depthWidthPixels + 1U) / 2U);
-    const std::uint32_t halfHeightPixels = std::max(1U, (depthHeightPixels + 1U) / 2U);
+    const std::uint32_t halfWidthPixels = std::max(1U, (passInputs.depthWidthPixels + 1U) / 2U);
+    const std::uint32_t halfHeightPixels = std::max(1U, (passInputs.depthHeightPixels + 1U) / 2U);
     SDL_GPUGraphicsPipeline* downsamplePipeline =
         resolvedColorFormat == archetypeFluid::archetypeFluidHdrColorFormat
             ? downsampleHdrPipeline
             : archetypeFluid::acquireOpaqueSceneDownsamplePipeline(*graphicsDevice, resolvedColorFormat);
     const bool copyOpaqueScene =
-        useLinearHdrPipeline && depthWidthPixels > 0U && depthHeightPixels > 0U && downsamplePipeline != nullptr &&
+        passInputs.useLinearHdrPipeline && passInputs.depthWidthPixels > 0U && passInputs.depthHeightPixels > 0U &&
+        downsamplePipeline != nullptr &&
         archetypeFluid::detail::ensureOpaqueSceneCopyTexturePair(
             device, halfWidthPixels, halfHeightPixels, resolvedColorFormat, sceneCopyStateInOut.colorCopyTexture,
             sceneCopyStateInOut.depthCopyTexture, sceneCopyStateInOut.colorFormat, sceneCopyStateInOut.widthPixels,
             sceneCopyStateInOut.heightPixels);
     if (copyOpaqueScene &&
         !archetypeFluid::downsampleOpaqueSceneForTranslucentFluid(
-            commandBuffer, downsamplePipeline, colorTarget, sceneCopyStateInOut.colorCopyTexture, depthTarget,
-            sceneCopyStateInOut.depthCopyTexture, fallbacks.linearClampSampler, fallbacks.nearestClampSampler)) {
+            passInputs.commandBuffer, downsamplePipeline, passInputs.colorTarget, sceneCopyStateInOut.colorCopyTexture,
+            passInputs.depthTarget, sceneCopyStateInOut.depthCopyTexture, fallbacks.linearClampSampler,
+            fallbacks.nearestClampSampler)) {
         return false;
     }
     archetypeFluid::TileFluidGpuArenaState translucentFluidView{};
     translucentFluidView.vertexStorageBuffer = gpuArenas.translucentFluidArena.vertexStorageBuffer;
     return archetypeFluid::detail::recordTranslucentFluidDrawPass(
-        commandBuffer, colorTarget, depthTarget, pipeline, translucentFluidView,
+        passInputs.commandBuffer, passInputs.colorTarget, passInputs.depthTarget, pipeline, translucentFluidView,
         gpuArenas.staticFluidIndexState.indexBuffer, vertexWaveTextures, drawBatches.translucentFluidBatches, fallbacks,
-        sceneCopyStateInOut.colorCopyTexture, sceneCopyStateInOut.depthCopyTexture, copyOpaqueScene, depthWidthPixels,
-        depthHeightPixels, surfaceClipmap, volumetricCloudNoise, oceanWaveFieldTextures, atmosphereLookupTextures,
-        surfaceUniforms, explorerView, nearPlaneMeters, farPlaneMeters, useLinearHdrPipeline, viewport);
+        sceneCopyStateInOut.colorCopyTexture, sceneCopyStateInOut.depthCopyTexture, copyOpaqueScene,
+        passInputs.depthWidthPixels, passInputs.depthHeightPixels, *passInputs.surfaceClipmap,
+        *passInputs.volumetricCloudNoise, *passInputs.oceanWaveFieldTextures, *passInputs.atmosphereLookupTextures,
+        *passInputs.surfaceUniforms, *passInputs.explorerView, passInputs.nearPlaneMeters, passInputs.farPlaneMeters,
+        passInputs.useLinearHdrPipeline, passInputs.viewport);
 }
 
-} // namespace derivean::render::terrainTileManager::detail
+} // namespace detail
+} // namespace derivean::render::terrainTileManager

@@ -8,7 +8,7 @@
 
 namespace derivean::engine::terrainArchetypes {
 
-// Deterministic 3D micro-clutter instance record emitted by Layer 4 scaled by ArchetypeDetailBudget.
+// Deterministic 3D micro-clutter instance record emitted by Layer 4 self-gated by ArchetypeLodContext.
 struct ArchetypeInstanceRecord {
     core::Vector3Double positionMeters{0.0, 0.0, 0.0};
     core::Vector3Double normalUnit{0.0, 1.0, 0.0};

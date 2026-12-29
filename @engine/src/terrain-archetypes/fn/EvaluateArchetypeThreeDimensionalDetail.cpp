@@ -28,10 +28,10 @@ namespace {
 
 [[nodiscard]] core::Vector3Double resolveQueryUnitDirection(const core::Vector3Double& queryWorldPositionMeters,
                                                             const WorldArchetypeContext& worldContext) noexcept {
-    return detail::sanitizeUnitDirectionVector(
-        core::finitePosition(queryWorldPositionMeters) && core::computeVectorLength(queryWorldPositionMeters) > 1.0
-            ? queryWorldPositionMeters
-            : worldContext.unitDirection);
+    return detail::sanitizeUnitDirectionVector(core::finitePosition(queryWorldPositionMeters) &&
+                                                       core::computeVectorLength(queryWorldPositionMeters) > 1.0
+                                                   ? queryWorldPositionMeters
+                                                   : worldContext.unitDirection);
 }
 
 template <typename MatterResult>
@@ -61,7 +61,12 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDelta(const core::Vector3D
     if (regionalWeights.isFallback) {
         return 0.0;
     }
+    const double nearFieldGate = detail::evaluateThreeDimensionalFilterGate(horizontalFilterWidthMeters);
+    if (!(nearFieldGate > 1.0e-5)) {
+        return 0.0;
+    }
     const double primaryWeight =
+        nearFieldGate *
         static_cast<double>(regionalWeights.weights[archetypeIdentifierIndex(regionalWeights.primaryIdentifier)]);
     switch (regionalWeights.primaryIdentifier) {
     case ArchetypeIdentifier::Fallback:
@@ -120,9 +125,9 @@ ArchetypeThreeDimensionalDetailSample evaluateArchetypeThreeDimensionalSurfaceMa
         const detail::OrogenicReliefPointSample pointSample = detail::evaluateOrogenicReliefPoint(
             unitDirection, worldContext, horizontalFilterWidthMeters, frames, axisWeights);
         const auto rotationBasis = detail::buildGlobalSeededRotationBasis(worldContext.planetSeed);
-        const double dippingCoordinate =
-            queryElevationMeters + 0.36 * core::computeDotProduct(queryWorldPositionMeters, rotationBasis[0U]) -
-            0.18 * core::computeDotProduct(queryWorldPositionMeters, rotationBasis[2U]);
+        const double dippingCoordinate = queryElevationMeters +
+                                         0.36 * core::computeDotProduct(queryWorldPositionMeters, rotationBasis[0U]) -
+                                         0.18 * core::computeDotProduct(queryWorldPositionMeters, rotationBasis[2U]);
         const double localFoliation =
             std::clamp(0.65 * pointSample.foliationPhase +
                            0.35 * (0.5 + 0.5 * std::sin(2.0 * std::numbers::pi * (dippingCoordinate / 15.0))),

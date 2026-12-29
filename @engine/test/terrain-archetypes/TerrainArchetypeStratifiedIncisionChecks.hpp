@@ -101,18 +101,17 @@ namespace derivean::engine::test::detail {
             const core::Vector3Double shiftedDirection = core::normalizeVector(core::addVectors(
                 plateauContext.unitDirection,
                 core::addVectors(
-                    core::scaleVector(eastTangent,
-                                      static_cast<double>(offsetEast) / plateauContext.planetRadiusMeters),
+                    core::scaleVector(eastTangent, static_cast<double>(offsetEast) / plateauContext.planetRadiusMeters),
                     core::scaleVector(northTangent,
                                       static_cast<double>(offsetNorth) / plateauContext.planetRadiusMeters))));
-            const core::Vector3Double queryPoint = core::scaleVector(
-                shiftedDirection, plateauContext.planetRadiusMeters + plateauContext.elevationMeters);
+            const core::Vector3Double queryPoint =
+                core::scaleVector(shiftedDirection, plateauContext.planetRadiusMeters + plateauContext.elevationMeters);
             const LocalFeatureArchetypeResult firstSample = evaluateLocalFeatureArchetype(
                 queryPoint, plateauContext, plateauWeights,
-                ArchetypeDetailBudget{.detailBudget = 1.0, .horizontalFilterWidthMeters = 4.0});
+                ArchetypeLodContext{.lodLevel = 4U, .tileEdgeMeters = 256.0, .horizontalFilterWidthMeters = 4.0});
             const LocalFeatureArchetypeResult secondSample = evaluateLocalFeatureArchetype(
                 queryPoint, plateauContext, plateauWeights,
-                ArchetypeDetailBudget{.detailBudget = 1.0, .horizontalFilterWidthMeters = 4.0});
+                ArchetypeLodContext{.lodLevel = 4U, .tileEdgeMeters = 256.0, .horizontalFilterWidthMeters = 4.0});
             if (firstSample != secondSample) {
                 std::fprintf(stderr,
                              "[FAIL] TerrainArchetypeTests: StratifiedFluvialIncision evaluation not deterministic\n");
@@ -133,23 +132,24 @@ namespace derivean::engine::test::detail {
 
     // 4. Band A 3D overhanging strata cornices: active on steep Band A cliffs, zero on flat rim and Band B/C filter.
     const double caprockRimElevationMeters =
-        plateauContext.elevationMeters + 585.0 * terrainArchetypes::detail::computeStratifiedIncisionVigor(plateauContext);
+        plateauContext.elevationMeters +
+        585.0 * terrainArchetypes::detail::computeStratifiedIncisionVigor(plateauContext);
     double maximumOverhangMagnitude = 0.0;
     for (int depthOffset = 40; depthOffset <= 300; depthOffset += 3) {
         const double cliffElevationMeters = caprockRimElevationMeters - static_cast<double>(depthOffset);
-        const core::Vector3Double cliffPosition = core::scaleVector(
-            plateauContext.unitDirection, plateauContext.planetRadiusMeters + cliffElevationMeters);
+        const core::Vector3Double cliffPosition =
+            core::scaleVector(plateauContext.unitDirection, plateauContext.planetRadiusMeters + cliffElevationMeters);
         const double deltaMeters = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
             cliffPosition, cliffElevationMeters, cliffElevationMeters, plateauContext, plateauWeights, 0.5);
         maximumOverhangMagnitude = std::max(maximumOverhangMagnitude, std::abs(deltaMeters));
     }
-    const core::Vector3Double rimPosition = core::scaleVector(
-        plateauContext.unitDirection, plateauContext.planetRadiusMeters + caprockRimElevationMeters);
+    const core::Vector3Double rimPosition =
+        core::scaleVector(plateauContext.unitDirection, plateauContext.planetRadiusMeters + caprockRimElevationMeters);
     const double rimDelta = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
         rimPosition, caprockRimElevationMeters, caprockRimElevationMeters, plateauContext, plateauWeights, 0.5);
     const double coarseCliffElevationMeters = caprockRimElevationMeters - 260.0;
-    const core::Vector3Double coarseCliffPosition = core::scaleVector(
-        plateauContext.unitDirection, plateauContext.planetRadiusMeters + coarseCliffElevationMeters);
+    const core::Vector3Double coarseCliffPosition =
+        core::scaleVector(plateauContext.unitDirection, plateauContext.planetRadiusMeters + coarseCliffElevationMeters);
     const double coarseBandDelta = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
         coarseCliffPosition, coarseCliffElevationMeters, coarseCliffElevationMeters, plateauContext, plateauWeights,
         12.0);
@@ -174,13 +174,12 @@ namespace derivean::engine::test::detail {
     const ArchetypeThreeDimensionalDetailSample redPrecipiceMatter = sampleHorizonColor(265.0, 0.45);
     const ArchetypeThreeDimensionalDetailSample basalBenchMatter = sampleHorizonColor(395.0, 0.94);
     const ArchetypeThreeDimensionalDetailSample innerGorgeMatter = sampleHorizonColor(515.0, 0.45);
-    const bool stratigraphyValid =
-        rimCliffMatter.hasMaterialOverride && redPrecipiceMatter.hasMaterialOverride &&
-        basalBenchMatter.hasMaterialOverride && innerGorgeMatter.hasMaterialOverride &&
-        rimCliffMatter.linearAlbedoRgb.g > redPrecipiceMatter.linearAlbedoRgb.g + 0.12f &&
-        redPrecipiceMatter.linearAlbedoRgb.r > redPrecipiceMatter.linearAlbedoRgb.b * 1.8f &&
-        basalBenchMatter.linearAlbedoRgb.r > innerGorgeMatter.linearAlbedoRgb.r + 0.08f &&
-        innerGorgeMatter.linearAlbedoRgb.r < 0.22f;
+    const bool stratigraphyValid = rimCliffMatter.hasMaterialOverride && redPrecipiceMatter.hasMaterialOverride &&
+                                   basalBenchMatter.hasMaterialOverride && innerGorgeMatter.hasMaterialOverride &&
+                                   rimCliffMatter.linearAlbedoRgb.g > redPrecipiceMatter.linearAlbedoRgb.g + 0.12f &&
+                                   redPrecipiceMatter.linearAlbedoRgb.r > redPrecipiceMatter.linearAlbedoRgb.b * 1.8f &&
+                                   basalBenchMatter.linearAlbedoRgb.r > innerGorgeMatter.linearAlbedoRgb.r + 0.08f &&
+                                   innerGorgeMatter.linearAlbedoRgb.r < 0.22f;
     if (!stratigraphyValid) {
         std::fprintf(stderr,
                      "[FAIL] TerrainArchetypeTests: StratifiedFluvialIncision color banding failed "
@@ -236,8 +235,7 @@ namespace derivean::engine::test::detail {
     }
     if (!(catalogSingle == catalogFour && canyonSummary.columnCount > 0U && canyonSummary.pinCount >= 1U &&
           sawTopPlateauPin)) {
-        std::fprintf(stderr,
-                     "[FAIL] TerrainArchetypeTests: StratifiedFluvialIncision catalog pin selection failed\n");
+        std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: StratifiedFluvialIncision catalog pin selection failed\n");
         return false;
     }
     return true;

@@ -125,7 +125,17 @@ inline constexpr double depositedMaterialFullBlendThicknessMeters = 0.15;
 inline constexpr double referencePoreFluidSaturationMassPerSquareMeter = 250.0;
 inline constexpr double exposedCarbonateDominanceThicknessMeters = 4.0;
 
-// Deterministic micro-clutter channel limits and category codes.
+// Deterministic micro-clutter channel limits, physical LOD self-gating thresholds, and category codes.
+inline constexpr std::uint32_t archetypeThreeDimensionalMaximumLodLevel = 2U;
+inline constexpr double archetypeThreeDimensionalFadeStartFilterMeters = 1.0;
+inline constexpr double archetypeThreeDimensionalCutoffFilterMeters = 2.0;
+
+inline constexpr std::uint32_t microClutterMaximumLodLevel = 1U;
+inline constexpr double microClutterFadeStartDistanceMeters = 100.0;
+inline constexpr double microClutterCutoffDistanceMeters = 160.0;
+inline constexpr double microClutterFadeStartMetersPerPixel = 0.08;
+inline constexpr double microClutterCutoffMetersPerPixel = 0.16;
+
 inline constexpr std::size_t maximumInstancesPerArchetypeSample = 16U;
 inline constexpr double microClutterPatchHalfExtentMeters = 6.0;
 inline constexpr double microClutterMinimumScaleMeters = 0.18;

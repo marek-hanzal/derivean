@@ -47,8 +47,17 @@ namespace derivean::application {
                                                   surfaceRadiusMeters, static_cast<float>(frame.aspectRatio),
                                                   frame.spaceSky, frame.surface.relief.get(), options);
     if (drawn) {
-        scene.planet.recordSurfaceRenderStats(scene.surfaceRenderer.visibleChunkCount(),
-                                              scene.surfaceRenderer.heightfieldChunkCount());
+        const auto& tileManager = scene.surfaceRenderer.terrainTileManager();
+        scene.planet.recordSurfaceRenderStats(SurfaceRenderStatistics{
+            .visibleChunkCount = scene.surfaceRenderer.visibleChunkCount(),
+            .heightfieldChunkCount = scene.surfaceRenderer.heightfieldChunkCount(),
+            .activeVolumetricTileCount = tileManager.activeVolumetricTileCount(),
+            .activeFluidTileCount = tileManager.activeFluidTileCount(),
+            .activeTerrainTriangleCount = tileManager.activeTriangleCount(),
+            .activeTerrainDrawCallCount = tileManager.activeDrawCallCount(),
+            .lastTileBakeMilliseconds = tileManager.lastTileBakeMilliseconds(),
+            .lastGpuEncodeMilliseconds = scene.surfaceRenderer.lastGpuEncodeMilliseconds(),
+        });
     }
     return drawn;
 }

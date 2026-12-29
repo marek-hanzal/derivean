@@ -1,6 +1,7 @@
 #pragma once
 
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
+#include "terrain-archetypes/schema/ArchetypeLodContext.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
@@ -63,6 +64,35 @@ namespace derivean::engine::terrainArchetypes::detail {
     }
     const double safeFilter = sanitizeNonNegativeDouble(horizontalFilterWidthMeters);
     return 1.0 - evaluateHermiteSmoothStep(0.18 * featureWavelengthMeters, 0.45 * featureWavelengthMeters, safeFilter);
+}
+
+[[nodiscard]] inline double evaluateThreeDimensionalFilterGate(double horizontalFilterWidthMeters) noexcept {
+    return 1.0 - evaluateHermiteSmoothStep(archetypeThreeDimensionalFadeStartFilterMeters,
+                                           archetypeThreeDimensionalCutoffFilterMeters,
+                                           sanitizeNonNegativeDouble(horizontalFilterWidthMeters));
+}
+
+[[nodiscard]] inline double evaluateThreeDimensionalLodGate(const ArchetypeLodContext& lodContext) noexcept {
+    if (lodContext.lodLevel > archetypeThreeDimensionalMaximumLodLevel) {
+        return 0.0;
+    }
+    return evaluateThreeDimensionalFilterGate(lodContext.horizontalFilterWidthMeters);
+}
+
+[[nodiscard]] inline double evaluateMicroClutterVisibilityWeight(const ArchetypeLodContext& lodContext) noexcept {
+    if (lodContext.lodLevel > microClutterMaximumLodLevel) {
+        return 0.0;
+    }
+    const double safeDistance = sanitizeNonNegativeDouble(lodContext.distanceToObserverMeters);
+    const double safeMetersPerPixel = sanitizeNonNegativeDouble(lodContext.metersPerPixel);
+    if (safeDistance >= microClutterCutoffDistanceMeters || safeMetersPerPixel >= microClutterCutoffMetersPerPixel) {
+        return 0.0;
+    }
+    const double distanceWeight = 1.0 - evaluateHermiteSmoothStep(microClutterFadeStartDistanceMeters,
+                                                                  microClutterCutoffDistanceMeters, safeDistance);
+    const double pixelWeight = 1.0 - evaluateHermiteSmoothStep(microClutterFadeStartMetersPerPixel,
+                                                               microClutterCutoffMetersPerPixel, safeMetersPerPixel);
+    return std::clamp(distanceWeight * pixelWeight, 0.0, 1.0);
 }
 
 // Deterministic SplitMix64 mixing step (Steele, Lea & Flood 2014, OOPSLA '14, section 4; docs/credits.md).

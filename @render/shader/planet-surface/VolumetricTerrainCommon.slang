@@ -1,6 +1,10 @@
-// Shared vertex-to-fragment payload, octahedral chart-normal decoder (Cigolle et al. 2014), and continuous
-// per-vertex 13-class volumetric matter weight decomposition for 3D volumetric terrain rendering.
+// Shared vertex-to-fragment payload, octahedral chart-normal decoder (Cigolle et al. 2014), continuous
+// per-vertex 13-class volumetric matter weight decomposition, and cancellation-free gnomonic projection shared
+// bit-for-bit across VolumetricTerrain.vert.slang and CdlodTerrain.vert.slang.
 #pragma once
+
+#include "planet-surface/PlanetSurfaceUniforms.slang"
+#include "planet-surface/SurfaceAttributeUnpacking.slang"
 
 struct VolumetricTerrainBatchUniforms {
     uint baseVertexOffset;
@@ -81,4 +85,63 @@ void accumulateVolumetricMatterClassWeights(uint matterClass, float weight, inou
         bedrockLithologyWeights.z += weight;
         moltenCrustWeight += weight;
     }
+}
+
+// Cancellation-free planetary chart curvature projection, orthonormal tangent-frame normal rotation, and
+// VolumetricTerrainVertexOutput packing shared bit-for-bit across VolumetricTerrain.vert.slang and
+// CdlodTerrain.vert.slang so both representations preserve identical Early-Z invariance and fragment shading.
+VolumetricTerrainVertexOutput buildVolumetricTerrainVertexOutput(
+    PlanetSurfaceUniforms uniforms, float2 chartMeters, float elevationMeters, float3 unitNormalChart,
+    uint materialBits, float packedTemperatureWord, float packedAlbedoWord) {
+    const float bakedVolumetricOcclusion = float(materialBits & 255u) * (1.0 / 255.0);
+    const uint primaryMatterClass = (materialBits >> 8u) & 15u;
+    const uint secondaryMatterClass = (materialBits >> 12u) & 15u;
+    const float secondaryMatterBlend = float((materialBits >> 16u) & 15u) * (1.0 / 15.0);
+    const float stratigraphicBandPhase = float((materialBits >> 20u) & 15u) * (1.0 / 15.0);
+
+    const float surfaceTemperatureKelvin = unpackSurfaceTemperatureKelvin(packedTemperatureWord);
+    const float authoritativeMoltenPlateFlag = unpackSurfaceMagmaMoltenPlateFlag(packedTemperatureWord);
+    const float3 linearAlbedoRgb = unpackSurfaceMatteAlbedo(packedAlbedoWord);
+    const float4 opticalChannels = unpackSurfaceOpticalChannels(packedTemperatureWord, packedAlbedoWord);
+
+    const float planetRadiusMeters = max(uniforms.eyeMetersAndRadius.w, 1.0);
+    const float2 scaledChart = chartMeters / planetRadiusMeters;
+    const float squaredOffset = dot(scaledChart, scaledChart);
+    const float lengthFactor = sqrt(1.0 + squaredOffset);
+    const float inverseLengthFactor = 1.0 / lengthFactor;
+    const float radialDropFactor = squaredOffset * inverseLengthFactor / (1.0 + lengthFactor);
+    const float3 outward = float3(scaledChart.x, 1.0, scaledChart.y) * inverseLengthFactor;
+    const float3 eyeRelativePointMeters = float3(
+        (chartMeters.x + scaledChart.x * elevationMeters) * inverseLengthFactor - uniforms.eyeMetersAndRadius.x,
+        (elevationMeters - uniforms.eyeMetersAndRadius.y) - (planetRadiusMeters + elevationMeters) * radialDropFactor,
+        (chartMeters.y + scaledChart.y * elevationMeters) * inverseLengthFactor - uniforms.eyeMetersAndRadius.z);
+    const float3 projectedPointMeters = eyeRelativePointMeters + uniforms.eyeMetersAndRadius.xyz;
+    const float3 eastTangent = normalize(float3(1.0, 0.0, 0.0) - outward * outward.x);
+    const float3 southTangent = normalize(cross(eastTangent, outward));
+    const float3 curvedNormalUnit = normalize(
+        unitNormalChart.x * eastTangent + unitNormalChart.y * outward + unitNormalChart.z * southTangent);
+
+    float4 primarySurfaceWeights = float4(0.0, 0.0, 0.0, 0.0);
+    float4 cryosphereAndSandWeights = float4(0.0, 0.0, 0.0, 0.0);
+    float4 bedrockLithologyWeights = float4(0.0, 0.0, 0.0, 0.0);
+    float moltenCrustWeight = 0.0;
+    accumulateVolumetricMatterClassWeights(primaryMatterClass, 1.0 - secondaryMatterBlend, primarySurfaceWeights,
+                                           cryosphereAndSandWeights, bedrockLithologyWeights, moltenCrustWeight);
+    accumulateVolumetricMatterClassWeights(secondaryMatterClass, secondaryMatterBlend, primarySurfaceWeights,
+                                           cryosphereAndSandWeights, bedrockLithologyWeights, moltenCrustWeight);
+
+    VolumetricTerrainVertexOutput output;
+    output.clipPosition = mul(uniforms.viewProjection, float4(eyeRelativePointMeters, 1.0));
+    output.worldCurvedNormal = curvedNormalUnit;
+    output.materialCoordinatesMeters = float3(chartMeters.x, elevationMeters, chartMeters.y);
+    output.surfaceOffsetFromEyeMeters = eyeRelativePointMeters;
+    output.planetCenteredPosition = projectedPointMeters / planetRadiusMeters + float3(0.0, 1.0, 0.0);
+    output.linearAlbedoAndBakedOcclusion = float4(linearAlbedoRgb, bakedVolumetricOcclusion);
+    output.primarySurfaceWeights = primarySurfaceWeights;
+    output.cryosphereAndSandWeights = cryosphereAndSandWeights;
+    output.bedrockLithologyWeights = bedrockLithologyWeights;
+    output.opticalStrataAndTemperature =
+        float4(opticalChannels.x, opticalChannels.y, stratigraphicBandPhase, surfaceTemperatureKelvin);
+    output.moltenCrustParameters = float4(authoritativeMoltenPlateFlag, moltenCrustWeight, 0.0, 0.0);
+    return output;
 }

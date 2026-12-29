@@ -1,12 +1,9 @@
 #pragma once
 
-#include "archetype-fluid/service/TileFluidRenderer.hpp"
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 #include "hdr-bloom/service/HdrBloomPostProcess.hpp"
 #include "planet-surface/schema/PlanetSurfaceClockAndExposureState.hpp"
 #include "planet-surface/schema/PlanetSurfaceDrawOptions.hpp"
-#include "planet-surface/schema/PlanetSurfaceGeometryState.hpp"
-#include "planet-surface/schema/SurfaceChunkCullingCache.hpp"
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "planet-surface/service/OceanWaveFieldTextures.hpp"
@@ -19,9 +16,7 @@
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "surface-volumetric-terrain/service/VolumetricTerrainRenderer.hpp"
-#include "three-band-terrain/service/BreaklineMeshletRenderer.hpp"
-#include "three-band-terrain/service/HorizonEnvelopeRenderer.hpp"
+#include "terrain-tile-manager/service/TerrainTileManager.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -62,17 +57,32 @@ class PlanetSurfaceRenderer {
                             const PlanetSurfaceDrawOptions& options = {});
     void finishSubmission(bool wasSubmitted) noexcept;
 
+    [[nodiscard]] const terrainTileManager::TerrainTileManager& terrainTileManager() const noexcept {
+        return terrainTileManager_;
+    }
+
     [[nodiscard]] std::size_t visibleChunkCount() const noexcept {
-        return volumetricTerrainRenderer_.visibleBrickCount() + breaklineMeshletRenderer_.visibleMeshletCount() +
-               (horizonEnvelopeRenderer_.hasDrawableRing() ? 1U : 0U);
+        return terrainTileManager_.activeTileCount();
     }
 
     [[nodiscard]] std::size_t culledVisibleLeafCount() const noexcept {
-        return geometryState_.visibleChunks.size();
+        return terrainTileManager_.activeTileCount();
     }
 
     [[nodiscard]] std::uint32_t heightfieldChunkCount() const noexcept {
-        return 0U;
+        return static_cast<std::uint32_t>(terrainTileManager_.activeCdlodTileCount());
+    }
+
+    [[nodiscard]] std::size_t activeTerrainTriangleCount() const noexcept {
+        return terrainTileManager_.activeTriangleCount();
+    }
+
+    [[nodiscard]] std::size_t activeTerrainDrawCallCount() const noexcept {
+        return terrainTileManager_.activeDrawCallCount();
+    }
+
+    [[nodiscard]] double lastTileBakeMilliseconds() const noexcept {
+        return terrainTileManager_.lastTileBakeMilliseconds();
     }
 
     [[nodiscard]] std::size_t lastUploadedGeometryBytes() const noexcept {
@@ -107,34 +117,6 @@ class PlanetSurfaceRenderer {
         return screenSpaceOcclusion_;
     }
 
-    [[nodiscard]] const VolumetricTerrainRenderer& volumetricTerrainRenderer() const noexcept {
-        return volumetricTerrainRenderer_;
-    }
-
-    [[nodiscard]] const BreaklineMeshletRenderer& breaklineMeshletRenderer() const noexcept {
-        return breaklineMeshletRenderer_;
-    }
-
-    [[nodiscard]] const HorizonEnvelopeRenderer& horizonEnvelopeRenderer() const noexcept {
-        return horizonEnvelopeRenderer_;
-    }
-
-    [[nodiscard]] const archetypeFluid::TileFluidRenderer& tileFluidRenderer() const noexcept {
-        return tileFluidRenderer_;
-    }
-
-    [[nodiscard]] std::size_t volumetricVisibleBrickCount() const noexcept {
-        return volumetricTerrainRenderer_.visibleBrickCount();
-    }
-
-    [[nodiscard]] std::size_t volumetricUploadedTriangleCount() const noexcept {
-        return volumetricTerrainRenderer_.uploadedTriangleCount();
-    }
-
-    [[nodiscard]] std::size_t volumetricCoveredStaticChunkCount() const noexcept {
-        return volumetricTerrainRenderer_.coveredStaticChunkCount();
-    }
-
     [[nodiscard]] double lastClipmapUpdateMilliseconds() const noexcept {
         return surfaceClipmap_.lastUpdateMilliseconds();
     }
@@ -166,10 +148,7 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] bool hasPendingProgressiveChunks() const noexcept {
         return surfaceResourcesInitialized_ &&
-               (surfaceClipmap_.hasPendingStaggeredReset() ||
-                volumetricTerrainRenderer_.hasPendingProgressiveBricks() ||
-                breaklineMeshletRenderer_.hasPendingProgressiveTiles() || horizonEnvelopeRenderer_.hasPendingBuild() ||
-                tileFluidRenderer_.hasPendingProgressiveTiles());
+               (surfaceClipmap_.hasPendingStaggeredReset() || terrainTileManager_.hasPendingProgressiveTiles());
     }
 
   private:
@@ -184,10 +163,7 @@ class PlanetSurfaceRenderer {
     HdrBloomPostProcess hdrBloom_{};
     CascadeShadowRenderer cascadeShadowRenderer_{};
     ScreenSpaceAmbientOcclusion screenSpaceOcclusion_{};
-    VolumetricTerrainRenderer volumetricTerrainRenderer_{};
-    BreaklineMeshletRenderer breaklineMeshletRenderer_{};
-    HorizonEnvelopeRenderer horizonEnvelopeRenderer_{};
-    archetypeFluid::TileFluidRenderer tileFluidRenderer_{};
+    terrainTileManager::TerrainTileManager terrainTileManager_{};
     DynamicSurfaceVoxelRenderer dynamicVoxelRenderer_{};
     VolumetricPlumeRenderer volumetricPlumeRenderer_{};
     VolumetricCloudNoiseTextures volumetricCloudNoise_{};
@@ -195,9 +171,7 @@ class PlanetSurfaceRenderer {
     AtmosphereLookupTextures atmosphereLookupTextures_{};
     std::shared_ptr<core::WorkQueue> sharedWorkQueue_;
     std::unique_ptr<core::WorkQueue> workQueue_;
-    SurfaceChunkCullingCache cullingCache_{};
     SurfaceLightingClipmap surfaceClipmap_{};
-    PlanetSurfaceGeometryState geometryState_{};
     PlanetSurfaceClockAndExposureState clockAndExposure_{};
 };
 

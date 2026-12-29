@@ -2,6 +2,7 @@
 
 #include "archetype-fluid/schema/ArchetypeFluidGpuVertex.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainGpuVertex.hpp"
+#include "terrain-tile-manager/schema/CdlodTerrainGpuVertex.hpp"
 #include "terrain-tile-manager/schema/CompiledTerrainTile.hpp"
 #include "terrain-tile-manager/schema/TerrainTileGpuArenaState.hpp"
 
@@ -63,6 +64,52 @@ namespace derivean::render::terrainTileManager::detail {
     }
     gpuBufferInOut = replacementBuffer;
     capacityElementsInOut = targetElements;
+    return true;
+}
+
+template <typename VertexType, typename ArenaType, typename VertexSpanAccessor>
+[[nodiscard]] inline bool uploadContiguousVertexOnlyTiles(
+    SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer, ArenaType& arena,
+    std::span<const std::shared_ptr<const CompiledTerrainTile>> tiles, std::uint32_t destinationFirstVertex,
+    bool cycleDestinationBuffers, VertexSpanAccessor&& accessVertices, std::size_t& uploadedBytesOut) noexcept {
+    uploadedBytesOut = 0U;
+    std::uint32_t totalVertices = 0U;
+    for (const auto& tile : tiles) {
+        totalVertices += static_cast<std::uint32_t>(accessVertices(*tile).size());
+    }
+    const std::uint32_t vertexBytes = totalVertices * static_cast<std::uint32_t>(sizeof(VertexType));
+    if (vertexBytes == 0U) {
+        return true;
+    }
+    if (!ensureUploadTransferBuffer(device, arena.transferBuffer, arena.transferCapacityBytes, vertexBytes)) {
+        return false;
+    }
+    void* mappedMemory = SDL_MapGPUTransferBuffer(device, arena.transferBuffer, true);
+    if (mappedMemory == nullptr) {
+        return false;
+    }
+    auto* vertexCursor = static_cast<VertexType*>(mappedMemory);
+    for (const auto& tile : tiles) {
+        const auto vertices = accessVertices(*tile);
+        std::memcpy(vertexCursor, vertices.data(), vertices.size() * sizeof(VertexType));
+        vertexCursor += vertices.size();
+    }
+    SDL_UnmapGPUTransferBuffer(device, arena.transferBuffer);
+
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    if (copyPass == nullptr) {
+        return false;
+    }
+    const SDL_GPUTransferBufferLocation vertexSource{arena.transferBuffer, 0U};
+    const SDL_GPUBufferRegion vertexDestination{
+        arena.vertexStorageBuffer,
+        destinationFirstVertex * static_cast<std::uint32_t>(sizeof(VertexType)),
+        vertexBytes,
+    };
+    SDL_UploadToGPUBuffer(copyPass, &vertexSource, &vertexDestination, cycleDestinationBuffers);
+    SDL_EndGPUCopyPass(copyPass);
+
+    uploadedBytesOut = static_cast<std::size_t>(vertexBytes);
     return true;
 }
 
@@ -129,52 +176,6 @@ namespace derivean::render::terrainTileManager::detail {
     SDL_EndGPUCopyPass(copyPass);
 
     uploadedBytesOut = static_cast<std::size_t>(vertexBytes) + static_cast<std::size_t>(indexBytes);
-    return true;
-}
-
-[[nodiscard]] inline bool uploadContiguousFluidTiles(
-    SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer, TerrainTileGpuArenaState::FluidVertexArena& fluidArena,
-    std::span<const std::shared_ptr<const CompiledTerrainTile>> tiles, std::uint32_t destinationFirstVertex,
-    bool cycleDestinationBuffers, std::size_t& uploadedBytesOut) noexcept {
-    uploadedBytesOut = 0U;
-    std::uint32_t totalVertices = 0U;
-    for (const auto& tile : tiles) {
-        totalVertices += static_cast<std::uint32_t>(tile->fluidTile.vertices.size());
-    }
-    const std::uint32_t vertexBytes =
-        totalVertices * static_cast<std::uint32_t>(sizeof(archetypeFluid::ArchetypeFluidGpuVertex));
-    if (vertexBytes == 0U) {
-        return true;
-    }
-    if (!ensureUploadTransferBuffer(device, fluidArena.transferBuffer, fluidArena.transferCapacityBytes, vertexBytes)) {
-        return false;
-    }
-    void* mappedMemory = SDL_MapGPUTransferBuffer(device, fluidArena.transferBuffer, true);
-    if (mappedMemory == nullptr) {
-        return false;
-    }
-    auto* vertexCursor = static_cast<archetypeFluid::ArchetypeFluidGpuVertex*>(mappedMemory);
-    for (const auto& tile : tiles) {
-        std::memcpy(vertexCursor, tile->fluidTile.vertices.data(),
-                    tile->fluidTile.vertices.size() * sizeof(archetypeFluid::ArchetypeFluidGpuVertex));
-        vertexCursor += tile->fluidTile.vertices.size();
-    }
-    SDL_UnmapGPUTransferBuffer(device, fluidArena.transferBuffer);
-
-    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
-    if (copyPass == nullptr) {
-        return false;
-    }
-    const SDL_GPUTransferBufferLocation vertexSource{fluidArena.transferBuffer, 0U};
-    const SDL_GPUBufferRegion vertexDestination{
-        fluidArena.vertexStorageBuffer,
-        destinationFirstVertex * static_cast<std::uint32_t>(sizeof(archetypeFluid::ArchetypeFluidGpuVertex)),
-        vertexBytes,
-    };
-    SDL_UploadToGPUBuffer(copyPass, &vertexSource, &vertexDestination, cycleDestinationBuffers);
-    SDL_EndGPUCopyPass(copyPass);
-
-    uploadedBytesOut = static_cast<std::size_t>(vertexBytes);
     return true;
 }
 

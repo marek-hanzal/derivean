@@ -2,6 +2,7 @@
 
 #include "archetype-fluid/constant/ArchetypeFluidRenderConstants.hpp"
 #include "archetype-fluid/fn/BuildArchetypeFluidStitchedIndices.hpp"
+#include "archetype-fluid/schema/ArchetypeFluidGpuVertex.hpp"
 
 #include <algorithm>
 #include <array>
@@ -64,9 +65,8 @@ inline void resolveDryShorelineBorderNodes(
                         neighborEast >= static_cast<int>(gridSide)) {
                         continue;
                     }
-                    const SampledFluidNode& neighbor =
-                        nodes[fluidGridSlotIndex(static_cast<std::uint32_t>(neighborEast),
-                                                 static_cast<std::uint32_t>(neighborSouth))];
+                    const SampledFluidNode& neighbor = nodes[fluidGridSlotIndex(
+                        static_cast<std::uint32_t>(neighborEast), static_cast<std::uint32_t>(neighborSouth))];
                     if (!neighbor.hasFluid) {
                         continue;
                     }
@@ -120,19 +120,35 @@ inline void resolveDryShorelineBorderNodes(
     const std::uint32_t northNeighbor = southIndex > 0U ? southIndex - 1U : southIndex;
     const std::uint32_t southNeighbor = southIndex < lastIndex ? southIndex + 1U : southIndex;
 
-    const double spanEastMeters = std::max(1.0e-4, static_cast<double>(eastNeighbor - westNeighbor) * nodeSpacingMeters);
+    const double spanEastMeters =
+        std::max(1.0e-4, static_cast<double>(eastNeighbor - westNeighbor) * nodeSpacingMeters);
     const double spanSouthMeters =
         std::max(1.0e-4, static_cast<double>(southNeighbor - northNeighbor) * nodeSpacingMeters);
-    const double derivativeEast =
-        (nodes[fluidGridSlotIndex(eastNeighbor, southIndex)].fluidSurfaceElevationMeters -
-         nodes[fluidGridSlotIndex(westNeighbor, southIndex)].fluidSurfaceElevationMeters) /
-        spanEastMeters;
-    const double derivativeSouth =
-        (nodes[fluidGridSlotIndex(eastIndex, southNeighbor)].fluidSurfaceElevationMeters -
-         nodes[fluidGridSlotIndex(eastIndex, northNeighbor)].fluidSurfaceElevationMeters) /
-        spanSouthMeters;
+    const double derivativeEast = (nodes[fluidGridSlotIndex(eastNeighbor, southIndex)].fluidSurfaceElevationMeters -
+                                   nodes[fluidGridSlotIndex(westNeighbor, southIndex)].fluidSurfaceElevationMeters) /
+                                  spanEastMeters;
+    const double derivativeSouth = (nodes[fluidGridSlotIndex(eastIndex, southNeighbor)].fluidSurfaceElevationMeters -
+                                    nodes[fluidGridSlotIndex(eastIndex, northNeighbor)].fluidSurfaceElevationMeters) /
+                                   spanSouthMeters;
     const glm::dvec3 normal = glm::normalize(glm::dvec3{-derivativeEast, 1.0, -derivativeSouth});
     return glm::vec3{static_cast<float>(normal.x), static_cast<float>(normal.y), static_cast<float>(normal.z)};
+}
+
+[[nodiscard]] inline ArchetypeFluidGpuVertex packArchetypeFluidGpuVertex(const SampledFluidNode& node,
+                                                                         const glm::vec3& chartNormal) noexcept {
+    return ArchetypeFluidGpuVertex{
+        .chartPositionAndDepthMeters = {static_cast<float>(node.eastMeters),
+                                        static_cast<float>(node.fluidSurfaceElevationMeters),
+                                        static_cast<float>(node.southMeters),
+                                        static_cast<float>(node.fluidDepthMeters)},
+        .chartNormalAndTemperatureKelvin = {chartNormal.x, chartNormal.y, chartNormal.z, node.fluidTemperatureKelvin},
+        .meltIcePresenceAndVelocity = {node.fluidMeltFraction, node.surfaceIceCoverFraction,
+                                       node.hasFluid ? 1.0f : 0.0f, node.flowVelocityMetersPerSecond},
+        .opticalAbsorptionAndCrustSkin = {node.opticalAbsorptionRgb.r, node.opticalAbsorptionRgb.g,
+                                          node.opticalAbsorptionRgb.b, node.coolingCrustSkinFraction},
+        .oceanWaveStateAndDirectionChart = {node.oceanSignificantWaveHeightMeters, node.oceanPeakWavePeriodSeconds,
+                                            node.dominantWaveDirectionChartEast, node.dominantWaveDirectionChartSouth},
+    };
 }
 
 } // namespace derivean::render::archetypeFluid::detail

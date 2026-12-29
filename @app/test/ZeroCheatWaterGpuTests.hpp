@@ -570,13 +570,16 @@ namespace derivean::application::test {
 
     const auto earlyFloodZeroMeterFrame =
         renderEarlySteamOceanFrame(earlyOceanZeroMeterExplorer, render::world::SurfaceFlashlightMode::Flood);
-    const std::size_t earlyAbyssalVolumetricBricksZeroMeters = renderer.volumetricVisibleBrickCount();
-    const std::size_t earlyAbyssalVolumetricChunksZeroMeters = renderer.volumetricCoveredStaticChunkCount();
+    const std::size_t earlyAbyssalVolumetricBricksZeroMeters =
+        renderer.terrainTileManager().activeVolumetricTileCount();
+    const std::size_t earlyAbyssalVolumetricChunksZeroMeters =
+        renderer.terrainTileManager().activeVolumetricTileCount();
     const auto earlyOffZeroMeterFrame =
         renderEarlySteamOceanFrame(earlyOceanZeroMeterExplorer, render::world::SurfaceFlashlightMode::Off);
     const auto earlyFloodTwentyMeterFrame =
         renderEarlySteamOceanFrame(earlyOceanTwentyMeterExplorer, render::world::SurfaceFlashlightMode::Flood);
-    const std::size_t earlyAbyssalVolumetricBricksTwentyMeters = renderer.volumetricVisibleBrickCount();
+    const std::size_t earlyAbyssalVolumetricBricksTwentyMeters =
+        renderer.terrainTileManager().activeVolumetricTileCount();
     if (!earlyFloodZeroMeterFrame || !earlyOffZeroMeterFrame || !earlyFloodTwentyMeterFrame) {
         return false;
     }
@@ -657,7 +660,7 @@ namespace derivean::application::test {
     const auto volumetricShelfExplorer = makeTestSurfaceExplorer(true, 40.0, 0.5 * std::numbers::pi, -0.30, {0.0, 0.0});
     const auto volumetricShelfFrame =
         renderClearEarthWaterFrame(volumetricShelfExplorer, volumetricSubmergedShelfRelief, sunlitShelfSky);
-    const std::size_t volumetricShelfBrickCount = renderer.volumetricVisibleBrickCount();
+    const std::size_t volumetricShelfBrickCount = renderer.terrainTileManager().activeTileCount();
     if (!grazingShallowShelfFrame || !volumetricShelfFrame) {
         return false;
     }

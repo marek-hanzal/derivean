@@ -17,7 +17,7 @@ std::vector<ArchetypeInstanceRecord> evaluateMicroClutterArchetype(const core::V
                                                                    const WorldArchetypeContext& worldContext,
                                                                    const RegionalArchetypeWeights& regionalWeights,
                                                                    const ArchetypeVolumeSample& volumeSample,
-                                                                   const ArchetypeDetailBudget& detailBudget,
+                                                                   const ArchetypeLodContext& lodContext,
                                                                    const ArchetypeDebugSettings& debugSettings) {
     std::vector<ArchetypeInstanceRecord> instances;
     if (!debugSettings.enableMicroLayer || !debugSettings.enableInstanceChannel || debugSettings.forceFallbackMode ||
@@ -25,8 +25,8 @@ std::vector<ArchetypeInstanceRecord> evaluateMicroClutterArchetype(const core::V
         return instances;
     }
 
-    const double clampedBudget = detail::sanitizeClampedUnitDouble(detailBudget.detailBudget);
-    if (!(clampedBudget > 0.0)) {
+    const double visibilityWeight = detail::evaluateMicroClutterVisibilityWeight(lodContext);
+    if (!(visibilityWeight > 0.0)) {
         return instances;
     }
 
@@ -63,7 +63,8 @@ std::vector<ArchetypeInstanceRecord> evaluateMicroClutterArchetype(const core::V
         return instances;
     }
 
-    const double desiredCount = clampedBudget * densityWeight * static_cast<double>(maximumInstancesPerArchetypeSample);
+    const double desiredCount =
+        visibilityWeight * densityWeight * static_cast<double>(maximumInstancesPerArchetypeSample);
     const std::size_t instanceCount =
         std::min(maximumInstancesPerArchetypeSample, static_cast<std::size_t>(std::floor(desiredCount + 1.0e-9)));
     if (instanceCount == 0U) {

@@ -7,13 +7,14 @@
 
 namespace derivean::render::world {
 
-// Partitions visible leaves via the single-owner ThreeBandTilePartitioner and uploads Band A/B/C terrain,
-// dynamic voxels, and volumetric plumes within the progressive per-frame GPU upload time budget.
+// Plans and uploads unified CDLOD terrain tiles, companion fluid, dynamic voxels, and volumetric plumes within the
+// progressive per-frame GPU upload budget.
 [[nodiscard]] bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs,
                                                      std::size_t& uploadedGeometryBytesOut,
                                                      double* uploadedGpuMillisecondsOut = nullptr);
 
-// Records the opaque three-band terrain + dynamic voxel + sky render pass, volumetric plume pass, and HDR bloom.
+// Records 3-cascade shadows, reversed-Z depth prepass, compute GTAO, Early-Z reused opaque pass, translucent fluid
+// pass, volumetric plumes, and HDR bloom.
 [[nodiscard]] bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noexcept;
 
 } // namespace derivean::render::world

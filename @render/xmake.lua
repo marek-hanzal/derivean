@@ -80,22 +80,45 @@ target("derivean-render")
                     end
                 end
                 if needsCompile then
-                    local arguments = {
-                        sourcePath,
-                        "-I", shaderIncludeDirectory,
-                        "-matrix-layout-column-major",
-                        "-target", targetFormat,
-                        "-entry", entryPointName,
-                        "-stage", shaderStage,
-                        "-o", outputPath,
-                    }
-                    if targetFormat == "dxil" then
-                        table.insert(arguments, "-profile")
-                        table.insert(arguments, "sm_6_2")
-                        table.insert(arguments, "-DDERIVEAN_DXIL")
+                    if targetFormat == "metallib" and shaderStage == "vertex" then
+                        local metalSourcePath = outputPath .. ".metal"
+                        local metalAirPath = outputPath .. ".air"
+                        local metalArguments = {
+                            sourcePath,
+                            "-I", shaderIncludeDirectory,
+                            "-matrix-layout-column-major",
+                            "-target", "metal",
+                            "-entry", entryPointName,
+                            "-stage", shaderStage,
+                            "-o", metalSourcePath,
+                        }
+                        print("[slang+metal-invariant] " .. relativePath .. " -> " .. path.unix(path.relative(outputPath, renderDirectory)))
+                        os.vrunv(slangCompiler, metalArguments)
+                        local metalSource = io.readfile(metalSourcePath)
+                        local patchedSource = metalSource:gsub("%[%[position%]%]", "[[position]] [[invariant]]")
+                        io.writefile(metalSourcePath, patchedSource)
+                        os.vrunv("xcrun", {"-sdk", "macosx", "metal", "-std=metal3.0", "-fpreserve-invariance", "-c", metalSourcePath, "-o", metalAirPath})
+                        os.vrunv("xcrun", {"-sdk", "macosx", "metallib", metalAirPath, "-o", outputPath})
+                        os.tryrm(metalSourcePath)
+                        os.tryrm(metalAirPath)
+                    else
+                        local arguments = {
+                            sourcePath,
+                            "-I", shaderIncludeDirectory,
+                            "-matrix-layout-column-major",
+                            "-target", targetFormat,
+                            "-entry", entryPointName,
+                            "-stage", shaderStage,
+                            "-o", outputPath,
+                        }
+                        if targetFormat == "dxil" then
+                            table.insert(arguments, "-profile")
+                            table.insert(arguments, "sm_6_2")
+                            table.insert(arguments, "-DDERIVEAN_DXIL")
+                        end
+                        print("[slang] " .. relativePath .. " -> " .. path.unix(path.relative(outputPath, renderDirectory)))
+                        os.vrunv(slangCompiler, arguments)
                     end
-                    print("[slang] " .. relativePath .. " -> " .. path.unix(path.relative(outputPath, renderDirectory)))
-                    os.vrunv(slangCompiler, arguments)
                     os.touch(outputPath, {mtime = os.time()})
                 end
                 table.insert(entries, { key = "shader/" .. stemPath, file = path.unix(path.absolute(outputPath)) })

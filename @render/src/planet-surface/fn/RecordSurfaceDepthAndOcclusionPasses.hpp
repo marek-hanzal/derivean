@@ -9,64 +9,53 @@
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
-#include "surface-volumetric-terrain/service/VolumetricTerrainRenderer.hpp"
-#include "three-band-terrain/service/BreaklineMeshletRenderer.hpp"
-#include "three-band-terrain/service/HorizonEnvelopeRenderer.hpp"
+#include "terrain-tile-manager/service/TerrainTileManager.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
 
 namespace derivean::render::world {
 
-// Single opaque depth draw hook shared by 3-cascade shadows and the reversed-Z camera depth prepass across all 3 bands.
+// Single opaque depth draw hook shared by 3-cascade shadows and the reversed-Z camera depth prepass.
 inline void recordOpaqueSurfaceDepthGeometry(SDL_GPURenderPass* depthRenderPass, SDL_GPUCommandBuffer* commandBuffer,
                                              const PlanetSurfacePassInputs& inputs,
                                              const PlanetSurfaceUniforms& passUniforms,
                                              SurfaceDepthPassMode depthPassMode) noexcept {
-    if (inputs.volumetricTerrainRenderer != nullptr) {
-        const bool hasVolumetricForPass = (depthPassMode == SurfaceDepthPassMode::ShadowCascade)
-                                              ? inputs.volumetricTerrainRenderer->hasShadowCastingBricks()
-                                              : inputs.volumetricTerrainRenderer->hasDrawableBricks();
-        if (hasVolumetricForPass) {
-            inputs.volumetricTerrainRenderer->drawDepthOnly(depthRenderPass, commandBuffer, passUniforms,
-                                                            depthPassMode);
+    if (inputs.terrainTileManager != nullptr) {
+        const bool hasTerrainForPass = (depthPassMode == SurfaceDepthPassMode::ShadowCascade)
+                                           ? inputs.terrainTileManager->hasShadowCastingTiles()
+                                           : inputs.terrainTileManager->hasDrawableDepthSolidTiles();
+        if (hasTerrainForPass) {
+            inputs.terrainTileManager->drawDepthOnly(depthRenderPass, commandBuffer, passUniforms, depthPassMode);
         }
-    }
-    if (inputs.breaklineMeshletRenderer != nullptr && inputs.breaklineMeshletRenderer->hasDrawableMeshlets()) {
-        inputs.breaklineMeshletRenderer->drawDepthOnly(depthRenderPass, commandBuffer, passUniforms, depthPassMode);
-    }
-    if (depthPassMode == SurfaceDepthPassMode::CameraDepthPrepass && inputs.horizonEnvelopeRenderer != nullptr &&
-        inputs.horizonEnvelopeRenderer->hasDrawableRing()) {
-        inputs.horizonEnvelopeRenderer->drawDepthPrepass(depthRenderPass, commandBuffer, passUniforms);
     }
     if (inputs.dynamicVoxelRenderer != nullptr && inputs.dynamicVoxelRenderer->uploadedInstanceCount() != 0U) {
         inputs.dynamicVoxelRenderer->drawDepthOnly(depthRenderPass, commandBuffer, passUniforms, depthPassMode);
     }
 }
 
-// Encodes 3-cascade directional shadow maps, reversed-Z camera depth prepass, and half-res compute GTAO before Pass 1.
+// Encodes 3-cascade directional shadow maps, reversed-Z camera depth prepass (reused via LOADOP_LOAD + COMPAREOP_EQUAL
+// in Pass 1), and half-res compute GTAO before Pass 1.
 [[nodiscard]] inline bool recordSurfaceShadowPrepassAndOcclusion(
     const PlanetSurfacePassInputs& inputs, const PlanetSurfaceUniforms& surfaceUniforms,
-    std::uint32_t resolvedDepthWidthPixels, std::uint32_t resolvedDepthHeightPixels, bool hasVolumetricTerrain,
-    bool hasDynamicVoxels, CascadeShadowShaderUniforms& cascadeShadowUniformsOut) noexcept {
-    bool depthPrepassExecuted = false;
+    std::uint32_t resolvedDepthWidthPixels, std::uint32_t resolvedDepthHeightPixels, bool hasDynamicVoxels,
+    CascadeShadowShaderUniforms& cascadeShadowUniformsOut, bool& depthPrepassExecutedOut) noexcept {
+    depthPrepassExecutedOut = false;
     const PlanetSurfaceDrawOptions& options = *inputs.drawOptions;
     const PlanetSurfacePreparedFrame& preparedFrame = *inputs.preparedFrame;
-    const bool hasVolumetricShadowCasters =
-        inputs.volumetricTerrainRenderer != nullptr && inputs.volumetricTerrainRenderer->hasShadowCastingBricks();
-    const bool hasBreaklineMeshlets =
-        inputs.breaklineMeshletRenderer != nullptr && inputs.breaklineMeshletRenderer->hasDrawableMeshlets();
-    const bool hasHorizonEnvelope =
-        inputs.horizonEnvelopeRenderer != nullptr && inputs.horizonEnvelopeRenderer->hasDrawableRing();
-    const bool hasOpaqueDepthGeometry = hasVolumetricTerrain || hasVolumetricShadowCasters || hasBreaklineMeshlets ||
-                                        hasHorizonEnvelope || hasDynamicVoxels;
+    const bool hasTerrainShadowCasters =
+        inputs.terrainTileManager != nullptr && inputs.terrainTileManager->hasShadowCastingTiles();
+    const bool hasTerrainDepthSolid =
+        inputs.terrainTileManager != nullptr && inputs.terrainTileManager->hasDrawableDepthSolidTiles();
+    const bool hasShadowGeometry = hasTerrainShadowCasters || hasDynamicVoxels;
+    const bool hasDepthPrepassGeometry = hasTerrainDepthSolid || hasDynamicVoxels;
     const bool hasResolvedDepthExtent = resolvedDepthWidthPixels > 0U && resolvedDepthHeightPixels > 0U;
     const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
 
     CascadeShadowFramePlan shadowPlan = buildCascadeShadowFramePlan(
         preparedFrame.explorerView, preparedFrame.cameraViewUp, preparedFrame.verticalFieldOfViewRadians,
         preparedFrame.aspectRatio, surfaceUniforms);
-    if (!hasOpaqueDepthGeometry) {
+    if (!hasShadowGeometry) {
         shadowPlan.shadowPassActive = false;
         shadowPlan.shaderUniforms.activeAndBlendParameters.x = 0.0f;
     }
@@ -83,16 +72,16 @@ inline void recordOpaqueSurfaceDepthGeometry(SDL_GPURenderPass* depthRenderPass,
         return false;
     }
 
-    if (hasOpaqueDepthGeometry && inputs.cascadeShadowRenderer != nullptr) {
+    if (hasDepthPrepassGeometry && inputs.cascadeShadowRenderer != nullptr) {
         if (!inputs.cascadeShadowRenderer->recordDepthPrepass(inputs.commandBuffer, inputs.depthTarget,
                                                               options.viewport, surfaceUniforms, recordDepthGeometry)) {
             return false;
         }
-        depthPrepassExecuted = true;
+        depthPrepassExecutedOut = true;
     }
 
     if (inputs.screenSpaceOcclusion != nullptr) {
-        if (depthPrepassExecuted && hasResolvedDepthExtent) {
+        if (depthPrepassExecutedOut && hasResolvedDepthExtent) {
             if (!inputs.screenSpaceOcclusion->computeOcclusion(
                     inputs.commandBuffer, inputs.depthTarget, resolvedDepthWidthPixels, resolvedDepthHeightPixels,
                     options.viewport, preparedFrame.verticalFieldOfViewRadians, preparedFrame.aspectRatio,

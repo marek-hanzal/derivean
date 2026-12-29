@@ -32,8 +32,9 @@ ArchetypeThreeDimensionalColumnCache prepareArchetypeThreeDimensionalColumnCache
     if (regionalWeights.isFallback) {
         return cache;
     }
+    const double nearFieldGate = detail::evaluateThreeDimensionalFilterGate(cache.horizontalFilterWidthMeters);
     cache.primaryWeight =
-        static_cast<double>(regionalWeights.weights[archetypeIdentifierIndex(cache.primaryIdentifier)]);
+        nearFieldGate * static_cast<double>(regionalWeights.weights[archetypeIdentifierIndex(cache.primaryIdentifier)]);
     if (!(cache.primaryWeight > 1.0e-5)) {
         return cache;
     }
@@ -41,8 +42,8 @@ ArchetypeThreeDimensionalColumnCache prepareArchetypeThreeDimensionalColumnCache
     case ArchetypeIdentifier::OrogenicFoldBelt: {
         cache.primaryNyquistWeight =
             1.0 - detail::evaluateHermiteSmoothStep(1.2, 5.5, cache.horizontalFilterWidthMeters);
-        cache.gateOne = detail::evaluateHermiteSmoothStep(cache.baseElevationMeters - 40.0,
-                                                          cache.baseElevationMeters + 220.0, macroSurfaceElevationMeters);
+        cache.gateOne = detail::evaluateHermiteSmoothStep(
+            cache.baseElevationMeters - 40.0, cache.baseElevationMeters + 220.0, macroSurfaceElevationMeters);
         cache.maximumDeltaBoundMeters = 3.6 * cache.primaryWeight * cache.primaryNyquistWeight * cache.gateOne;
         cache.surfaceWindowInnerMeters = 1.5;
         cache.surfaceWindowOuterMeters = 6.0;
@@ -97,8 +98,8 @@ ArchetypeThreeDimensionalColumnCache prepareArchetypeThreeDimensionalColumnCache
         }
         const auto& basis = detail::buildGlobalSeededRotationBasis(cache.planetSeed ^ 0x474C414349414C31ULL);
         const auto& frames = detail::buildGlobalIcosahedralAxisFrames(cache.planetSeed ^ 0x474C414349414C32ULL);
-        const auto point = detail::evaluateGlacialCryospherePoint(
-            cache.unitDirection, worldContext, cache.horizontalFilterWidthMeters, basis, frames);
+        const auto point = detail::evaluateGlacialCryospherePoint(cache.unitDirection, worldContext,
+                                                                  cache.horizontalFilterWidthMeters, basis, frames);
         cache.gateOne = detail::evaluateHermiteSmoothStep(0.10, 0.42, point.crevasseDepthFraction);
         cache.gateTwo = detail::evaluateHermiteSmoothStep(0.28, 0.68, point.nunatakExposure);
         cache.maximumDeltaBoundMeters = 1.7 * cache.primaryWeight * cache.primaryNyquistWeight;
@@ -114,8 +115,8 @@ ArchetypeThreeDimensionalColumnCache prepareArchetypeThreeDimensionalColumnCache
         }
         const auto& basis = detail::buildGlobalSeededRotationBasis(cache.planetSeed ^ 0x4152454E49544531ULL);
         const auto& frames = detail::buildGlobalIcosahedralAxisFrames(cache.planetSeed ^ 0x4152454E49544532ULL);
-        const auto point = detail::evaluateJointedArenitePoint(
-            cache.unitDirection, worldContext, cache.horizontalFilterWidthMeters, basis, frames);
+        const auto point = detail::evaluateJointedArenitePoint(cache.unitDirection, worldContext,
+                                                               cache.horizontalFilterWidthMeters, basis, frames);
         cache.referenceElevationOneMeters = cache.baseElevationMeters + point.chasmFloorElevationOffsetMeters;
         const double floorGate = detail::evaluateHermiteSmoothStep(
             9.0, 18.0, macroSurfaceElevationMeters - cache.referenceElevationOneMeters);
@@ -133,8 +134,8 @@ ArchetypeThreeDimensionalColumnCache prepareArchetypeThreeDimensionalColumnCache
         }
         const auto& basis = detail::buildGlobalSeededRotationBasis(cache.planetSeed ^ 0x4341534341444531ULL);
         const auto& frames = detail::buildGlobalIcosahedralAxisFrames(cache.planetSeed ^ 0x4341534341444532ULL);
-        const auto point = detail::evaluateCarbonateCascadePoint(
-            cache.unitDirection, worldContext, cache.horizontalFilterWidthMeters, basis, frames);
+        const auto point = detail::evaluateCarbonateCascadePoint(cache.unitDirection, worldContext,
+                                                                 cache.horizontalFilterWidthMeters, basis, frames);
         const double poolProtection = 1.0 - detail::evaluateHermiteSmoothStep(0.05, 0.30, point.poolWaterMask);
         cache.gateOne = detail::evaluateHermiteSmoothStep(0.18, 0.72, point.damCurtainWallMask) *
                         point.corridorInteriorMask * poolProtection;
@@ -154,8 +155,8 @@ ArchetypeThreeDimensionalColumnCache prepareArchetypeThreeDimensionalColumnCache
             detail::buildGlobalSeededRotationBasis(cache.planetSeed ^ detail::humusCanopyFloorBasisSeedSalt);
         const auto& frames =
             detail::buildGlobalIcosahedralAxisFrames(cache.planetSeed ^ detail::humusCanopyFloorFrameSeedSalt);
-        const auto point = detail::evaluateHumusCanopyFloorPoint(
-            cache.unitDirection, worldContext, cache.horizontalFilterWidthMeters, basis, frames);
+        const auto point = detail::evaluateHumusCanopyFloorPoint(cache.unitDirection, worldContext,
+                                                                 cache.horizontalFilterWidthMeters, basis, frames);
         cache.gateThree = 1.0 - detail::evaluateHermiteSmoothStep(0.02, 0.25, point.streamWaterMask);
         cache.gateOne = detail::evaluateHermiteSmoothStep(0.14, 0.56, point.cutBankWallMask);
         cache.gateTwo = detail::evaluateHermiteSmoothStep(0.12, 0.56, point.moundSlumpMask);

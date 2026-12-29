@@ -1,11 +1,12 @@
 #pragma once
 
 #include "archetype-fluid/schema/CompiledArchetypeFluidTile.hpp"
-#include "breakline-meshlets/schema/CompiledStratigraphicShellBlock.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainGpuVertex.hpp"
-#include "terrain-tile-manager/schema/TerrainTileKey.hpp"
+#include "terrain-tile-manager/schema/CdlodTerrainGpuVertex.hpp"
+#include "terrain-tile-manager/schema/TerrainTileBoundsKey.hpp"
+#include "terrain-tile-manager/schema/TerrainTileContentRevision.hpp"
+#include "terrain-tile-manager/schema/TerrainTileRepresentationKind.hpp"
 #include "terrain-tile-manager/schema/VolumetricSolidSubDraw.hpp"
-#include "three-band-terrain/schema/BreaklineMeshletGpuVertex.hpp"
 
 #include <cstdint>
 #include <glm/vec3.hpp>
@@ -13,20 +14,18 @@
 
 namespace derivean::render::terrainTileManager {
 
-// Single atomic CPU-compiled tile payload owning both solid terrain geometry (VolumetricDualContouring or
-// SurfaceMeshlet) and companion FluidChannel geometry for one (westMeters, northMeters, edgeMeters) footprint.
+// Single atomic CPU-compiled terrain tile payload owning solid terrain (65x65 CDLOD heightfield OR near-field 3D Dual
+// Contouring sub-bricks) plus companion FluidChannel geometry for one spatial footprint.
 struct CompiledTerrainTile {
-    TerrainTileKey key{};
+    TerrainTileBoundsKey boundsKey{};
+    TerrainTileContentRevision contentRevision{};
+    TerrainTileRepresentationKind representationKind = TerrainTileRepresentationKind::CdlodHeightfield;
+
+    std::vector<CdlodTerrainGpuVertex> cdlodSolidVertices;
 
     std::vector<world::VolumetricTerrainGpuVertex> volumetricSolidVertices;
     std::vector<std::uint16_t> volumetricSolidPaddedIndices;
     std::vector<VolumetricSolidSubDraw> volumetricSolidSubDraws;
-
-    std::vector<world::BreaklineMeshletGpuVertex> meshletSolidVertices;
-    std::vector<std::uint16_t> meshletSolidPaddedIndices;
-    std::uint32_t meshletSolidTriangleIndexCount = 0U;
-    engine::breaklineMeshlets::CompiledStratigraphicShellBlock stratigraphicShellBlock{};
-    bool hasActiveShellBlock = false;
 
     archetypeFluid::CompiledArchetypeFluidTile fluidTile{};
 

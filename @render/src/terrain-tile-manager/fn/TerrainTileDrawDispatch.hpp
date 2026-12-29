@@ -12,12 +12,11 @@
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
-#include "surface-detail-textures/service/SurfaceDetailTextures.hpp"
 #include "surface-volumetric-terrain/fn/VolumetricTerrainBrickCulling.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBatchUniforms.hpp"
+#include "terrain-tile-manager/schema/CdlodTerrainBatchUniforms.hpp"
 #include "terrain-tile-manager/schema/TerrainTileDrawBatches.hpp"
 #include "terrain-tile-manager/schema/TerrainTileGpuArenaState.hpp"
-#include "three-band-terrain/schema/BreaklineMeshletBatchUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <array>
@@ -27,6 +26,80 @@
 #include <span>
 
 namespace derivean::render::terrainTileManager::detail {
+
+inline void bindUnifiedTerrainFragmentResources(
+    SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
+    const world::PlanetSurfaceUniforms& surfaceUniforms, const world::AtmosphereLookupSamplingUniforms& resolvedLookup,
+    const world::MagmaCrustShaderUniforms& magmaCrustUniforms,
+    const world::CascadeShadowShaderUniforms& cascadeShadowUniforms,
+    const world::SurfaceLightingClipmap* surfaceClipmap,
+    const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
+    const world::AtmosphereLookupTextures* atmosphereLookupTextures,
+    const world::CascadeShadowRenderer* cascadeShadowRenderer,
+    const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion) noexcept {
+    if (surfaceClipmap != nullptr) {
+        surfaceClipmap->bind(renderPass);
+    }
+    if (volumetricCloudNoise != nullptr) {
+        volumetricCloudNoise->bind(renderPass, 3U);
+    }
+    if (atmosphereLookupTextures != nullptr) {
+        atmosphereLookupTextures->bind(renderPass, 5U);
+    }
+    // VolumetricTerrain.frag.slang binds cascadeShadowDepthArray at slot 8 and screenSpaceAmbientOcclusionTexture at 9.
+    if (cascadeShadowRenderer != nullptr) {
+        cascadeShadowRenderer->bindShadowMap(renderPass, 8U);
+    }
+    if (screenSpaceOcclusion != nullptr) {
+        screenSpaceOcclusion->bind(renderPass, 9U);
+    }
+    SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
+    SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &resolvedLookup, sizeof(resolvedLookup));
+    SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &magmaCrustUniforms, sizeof(magmaCrustUniforms));
+    SDL_PushGPUFragmentUniformData(commandBuffer, 3U, &cascadeShadowUniforms, sizeof(cascadeShadowUniforms));
+}
+
+inline void issueCdlodIndexedDraws(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
+                                   const TerrainTileGpuArenaState::CdlodSolidArena& cdlodArena,
+                                   SDL_GPUBuffer* staticIndexBuffer, const world::PlanetSurfaceUniforms& passUniforms,
+                                   const TerrainTileDrawBatches& drawBatches,
+                                   std::span<const TerrainTileDrawBatches::CdlodDrawBatch> batches,
+                                   bool filterAgainstPassFrustum, bool includeLowerDepthPlane) noexcept {
+    if (batches.empty() || cdlodArena.vertexStorageBuffer == nullptr || staticIndexBuffer == nullptr) {
+        return;
+    }
+    std::array<glm::vec4, 6U> frustumPlanes{};
+    std::size_t planeCount = 0U;
+    if (filterAgainstPassFrustum) {
+        planeCount = world::extractVolumetricClipFrustumPlanes(passUniforms.viewProjection, includeLowerDepthPlane,
+                                                               frustumPlanes);
+    }
+    const glm::vec3 eyeMeters(passUniforms.eyeMetersAndRadius);
+
+    SDL_GPUBuffer* vertexStorageBuffer = cdlodArena.vertexStorageBuffer;
+    SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &vertexStorageBuffer, 1U);
+    const SDL_GPUBufferBinding indexBinding{staticIndexBuffer, 0U};
+    SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+    SDL_PushGPUVertexUniformData(commandBuffer, 0U, &passUniforms, sizeof(passUniforms));
+
+    for (const TerrainTileDrawBatches::CdlodDrawBatch& batch : batches) {
+        if (filterAgainstPassFrustum && batch.hasCurvedBounds &&
+            !world::isVolumetricCurvedBoxVisibleInFrustum(batch.minimumCurvedMeters, batch.maximumCurvedMeters,
+                                                          eyeMeters, frustumPlanes, planeCount)) {
+            continue;
+        }
+        const CdlodTerrainBatchUniforms batchUniforms{
+            .baseVertexOffset = batch.firstVertex,
+            .morphStartDistanceMeters = batch.morphStartDistanceMeters,
+            .morphEndDistanceMeters = batch.morphEndDistanceMeters,
+            .observerAltitudeMeters = drawBatches.observerAltitudeMeters,
+            .observerChartEastMeters = drawBatches.observerChartMeters.x,
+            .observerChartSouthMeters = drawBatches.observerChartMeters.y,
+        };
+        SDL_PushGPUVertexUniformData(commandBuffer, 1U, &batchUniforms, sizeof(batchUniforms));
+        SDL_DrawGPUIndexedPrimitives(renderPass, batch.indexCount, 1U, batch.firstIndex, 0, 0U);
+    }
+}
 
 inline void issueVolumetricIndexedDraws(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                                         const TerrainTileGpuArenaState::VolumetricSolidArena& volumetricArena,
@@ -62,117 +135,78 @@ inline void issueVolumetricIndexedDraws(SDL_GPURenderPass* renderPass, SDL_GPUCo
     }
 }
 
-inline void issueMeshletIndexedDraws(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-                                     const TerrainTileGpuArenaState::MeshletSolidArena& meshletArena,
-                                     const world::PlanetSurfaceUniforms& passUniforms,
-                                     std::span<const TerrainTileDrawBatches::MeshletDrawBatch> batches,
-                                     bool filterAgainstPassFrustum, bool includeLowerDepthPlane) noexcept {
-    if (batches.empty() || meshletArena.vertexStorageBuffer == nullptr || meshletArena.indexBuffer == nullptr) {
-        return;
-    }
-    std::array<glm::vec4, 6U> frustumPlanes{};
-    std::size_t planeCount = 0U;
-    if (filterAgainstPassFrustum) {
-        planeCount = world::extractVolumetricClipFrustumPlanes(passUniforms.viewProjection, includeLowerDepthPlane,
-                                                               frustumPlanes);
-    }
-    const glm::vec3 eyeMeters(passUniforms.eyeMetersAndRadius);
-
-    SDL_GPUBuffer* vertexStorageBuffer = meshletArena.vertexStorageBuffer;
-    SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &vertexStorageBuffer, 1U);
-    const SDL_GPUBufferBinding indexBinding{meshletArena.indexBuffer, 0U};
-    SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-    SDL_PushGPUVertexUniformData(commandBuffer, 0U, &passUniforms, sizeof(passUniforms));
-
-    for (const TerrainTileDrawBatches::MeshletDrawBatch& batch : batches) {
-        if (filterAgainstPassFrustum && batch.hasCurvedBounds &&
-            !world::isVolumetricCurvedBoxVisibleInFrustum(batch.minimumCurvedMeters, batch.maximumCurvedMeters,
-                                                          eyeMeters, frustumPlanes, planeCount)) {
-            continue;
-        }
-        const world::BreaklineMeshletBatchUniforms batchUniforms{batch.firstVertex, batch.shellBlockIndex, 0U, 0U};
-        SDL_PushGPUVertexUniformData(commandBuffer, 1U, &batchUniforms, sizeof(batchUniforms));
-        SDL_DrawGPUIndexedPrimitives(renderPass, batch.indexCount, 1U, batch.firstIndex, 0, 0U);
-    }
-}
-
 inline void recordTerrainTileDepthDraws(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
+                                        SDL_GPUGraphicsPipeline* cdlodDepthPipeline,
                                         SDL_GPUGraphicsPipeline* volumetricDepthPipeline,
-                                        SDL_GPUGraphicsPipeline* meshletDepthPipeline,
                                         const TerrainTileGpuArenaState& gpuArenas,
                                         const TerrainTileDrawBatches& drawBatches,
                                         const world::PlanetSurfaceUniforms& passUniforms,
                                         world::SurfaceDepthPassMode depthPassMode) noexcept {
     const bool isShadowCascade = depthPassMode == world::SurfaceDepthPassMode::ShadowCascade;
+    if (cdlodDepthPipeline != nullptr && gpuArenas.staticCdlodIndexState.indexBuffer != nullptr) {
+        const auto cdlodSlots =
+            isShadowCascade ? std::span<const TerrainTileDrawBatches::CdlodDrawBatch>{drawBatches.shadowCdlodBatches}
+                            : std::span<const TerrainTileDrawBatches::CdlodDrawBatch>{drawBatches.cameraCdlodBatches};
+        if (!cdlodSlots.empty()) {
+            SDL_BindGPUGraphicsPipeline(renderPass, cdlodDepthPipeline);
+            issueCdlodIndexedDraws(renderPass, commandBuffer, gpuArenas.cdlodArena,
+                                   gpuArenas.staticCdlodIndexState.indexBuffer, passUniforms, drawBatches, cdlodSlots,
+                                   isShadowCascade, false);
+        }
+    }
     if (volumetricDepthPipeline != nullptr) {
         const auto volumetricSlots =
-            isShadowCascade ? std::span<const TerrainTileDrawBatches::VolumetricDrawBatch>{drawBatches.shadowVolumetricBatches}
-                            : std::span<const TerrainTileDrawBatches::VolumetricDrawBatch>{drawBatches.cameraVolumetricBatches};
+            isShadowCascade
+                ? std::span<const TerrainTileDrawBatches::VolumetricDrawBatch>{drawBatches.shadowVolumetricBatches}
+                : std::span<const TerrainTileDrawBatches::VolumetricDrawBatch>{drawBatches.cameraVolumetricBatches};
         if (!volumetricSlots.empty()) {
             SDL_BindGPUGraphicsPipeline(renderPass, volumetricDepthPipeline);
             issueVolumetricIndexedDraws(renderPass, commandBuffer, gpuArenas.volumetricArena, passUniforms,
                                         volumetricSlots, isShadowCascade, false);
         }
     }
-    if (meshletDepthPipeline != nullptr && !drawBatches.meshletBatches.empty()) {
-        SDL_BindGPUGraphicsPipeline(renderPass, meshletDepthPipeline);
-        issueMeshletIndexedDraws(renderPass, commandBuffer, gpuArenas.meshletArena, passUniforms,
-                                 drawBatches.meshletBatches, isShadowCascade, false);
-    }
 }
 
-inline void recordTerrainTileOpaqueDraws(
-    SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-    SDL_GPUGraphicsPipeline* volumetricOpaquePipeline, SDL_GPUGraphicsPipeline* meshletOpaquePipeline,
-    SDL_GPUGraphicsPipeline* opaqueFluidPipeline, const TerrainTileGpuArenaState& gpuArenas,
-    const TerrainTileDrawBatches& drawBatches, const archetypeFluid::detail::FluidFallbackSamplersAndTextures& fallbacks,
-    const world::PlanetSurfaceUniforms& surfaceUniforms,
-    const world::AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
-    const world::MagmaCrustShaderUniforms& magmaCrustUniforms,
-    const world::CascadeShadowShaderUniforms& cascadeShadowUniforms,
-    const world::SurfaceLightingClipmap* surfaceClipmap,
-    const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
-    const world::AtmosphereLookupTextures* atmosphereLookupTextures,
-    const world::SurfaceDetailTextures* surfaceDetailTextures,
-    const world::CascadeShadowRenderer* cascadeShadowRenderer,
-    const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion) noexcept {
+inline void recordTerrainTileOpaqueDraws(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
+                                         SDL_GPUGraphicsPipeline* cdlodOpaquePipeline,
+                                         SDL_GPUGraphicsPipeline* volumetricOpaquePipeline,
+                                         SDL_GPUGraphicsPipeline* opaqueFluidPipeline,
+                                         const TerrainTileGpuArenaState& gpuArenas,
+                                         const TerrainTileDrawBatches& drawBatches,
+                                         const archetypeFluid::detail::FluidFallbackSamplersAndTextures& fallbacks,
+                                         const world::PlanetSurfaceUniforms& surfaceUniforms,
+                                         const world::AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
+                                         const world::MagmaCrustShaderUniforms& magmaCrustUniforms,
+                                         const world::CascadeShadowShaderUniforms& cascadeShadowUniforms,
+                                         const world::SurfaceLightingClipmap* surfaceClipmap,
+                                         const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
+                                         const world::AtmosphereLookupTextures* atmosphereLookupTextures,
+                                         const world::CascadeShadowRenderer* cascadeShadowRenderer,
+                                         const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion) noexcept {
     const world::AtmosphereLookupSamplingUniforms resolvedLookup =
         atmosphereLookupUniforms != nullptr ? *atmosphereLookupUniforms : world::AtmosphereLookupSamplingUniforms{};
+
+    if (cdlodOpaquePipeline != nullptr && !drawBatches.cameraCdlodBatches.empty() &&
+        gpuArenas.cdlodArena.vertexStorageBuffer != nullptr && gpuArenas.staticCdlodIndexState.indexBuffer != nullptr) {
+        SDL_BindGPUGraphicsPipeline(renderPass, cdlodOpaquePipeline);
+        bindUnifiedTerrainFragmentResources(renderPass, commandBuffer, surfaceUniforms, resolvedLookup,
+                                            magmaCrustUniforms, cascadeShadowUniforms, surfaceClipmap,
+                                            volumetricCloudNoise, atmosphereLookupTextures, cascadeShadowRenderer,
+                                            screenSpaceOcclusion);
+        issueCdlodIndexedDraws(renderPass, commandBuffer, gpuArenas.cdlodArena,
+                               gpuArenas.staticCdlodIndexState.indexBuffer, surfaceUniforms, drawBatches,
+                               drawBatches.cameraCdlodBatches, false, true);
+    }
 
     if (volumetricOpaquePipeline != nullptr && !drawBatches.cameraVolumetricBatches.empty() &&
         gpuArenas.volumetricArena.vertexStorageBuffer != nullptr && gpuArenas.volumetricArena.indexBuffer != nullptr) {
         SDL_BindGPUGraphicsPipeline(renderPass, volumetricOpaquePipeline);
-        if (surfaceClipmap != nullptr) { surfaceClipmap->bind(renderPass); }
-        if (volumetricCloudNoise != nullptr) { volumetricCloudNoise->bind(renderPass, 3U); }
-        if (atmosphereLookupTextures != nullptr) { atmosphereLookupTextures->bind(renderPass, 5U); }
-        if (surfaceDetailTextures != nullptr) { surfaceDetailTextures->bind(renderPass, 8U); }
-        if (cascadeShadowRenderer != nullptr) { cascadeShadowRenderer->bindShadowMap(renderPass, 10U); }
-        if (screenSpaceOcclusion != nullptr) { screenSpaceOcclusion->bind(renderPass, 11U); }
-        SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
-        SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &resolvedLookup, sizeof(resolvedLookup));
-        SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &magmaCrustUniforms, sizeof(magmaCrustUniforms));
-        SDL_PushGPUFragmentUniformData(commandBuffer, 3U, &cascadeShadowUniforms, sizeof(cascadeShadowUniforms));
+        bindUnifiedTerrainFragmentResources(renderPass, commandBuffer, surfaceUniforms, resolvedLookup,
+                                            magmaCrustUniforms, cascadeShadowUniforms, surfaceClipmap,
+                                            volumetricCloudNoise, atmosphereLookupTextures, cascadeShadowRenderer,
+                                            screenSpaceOcclusion);
         issueVolumetricIndexedDraws(renderPass, commandBuffer, gpuArenas.volumetricArena, surfaceUniforms,
                                     drawBatches.cameraVolumetricBatches, false, true);
-    }
-
-    if (meshletOpaquePipeline != nullptr && !drawBatches.meshletBatches.empty() &&
-        gpuArenas.meshletArena.vertexStorageBuffer != nullptr && gpuArenas.meshletArena.indexBuffer != nullptr &&
-        gpuArenas.meshletArena.shellBlocksStorageBuffer != nullptr) {
-        SDL_BindGPUGraphicsPipeline(renderPass, meshletOpaquePipeline);
-        if (surfaceClipmap != nullptr) { surfaceClipmap->bind(renderPass); }
-        if (volumetricCloudNoise != nullptr) { volumetricCloudNoise->bind(renderPass, 3U); }
-        if (atmosphereLookupTextures != nullptr) { atmosphereLookupTextures->bind(renderPass, 5U); }
-        if (cascadeShadowRenderer != nullptr) { cascadeShadowRenderer->bindShadowMap(renderPass, 8U); }
-        if (screenSpaceOcclusion != nullptr) { screenSpaceOcclusion->bind(renderPass, 9U); }
-        SDL_GPUBuffer* shellBlocksBuffer = gpuArenas.meshletArena.shellBlocksStorageBuffer;
-        SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, &shellBlocksBuffer, 1U);
-        SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
-        SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &resolvedLookup, sizeof(resolvedLookup));
-        SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &cascadeShadowUniforms, sizeof(cascadeShadowUniforms));
-        SDL_PushGPUFragmentUniformData(commandBuffer, 3U, &magmaCrustUniforms, sizeof(magmaCrustUniforms));
-        issueMeshletIndexedDraws(renderPass, commandBuffer, gpuArenas.meshletArena, surfaceUniforms,
-                                 drawBatches.meshletBatches, false, true);
     }
 
     if (opaqueFluidPipeline != nullptr && !drawBatches.opaqueFluidBatches.empty() &&

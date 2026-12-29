@@ -43,15 +43,13 @@ namespace derivean::engine::terrainArchetypes::detail {
 
 [[nodiscard]] inline LocalFeatureArchetypeResult evaluateMoltenSilicateArchetype(
     const core::Vector3Double& queryPositionMeters, double queryElevationMeters,
-    const WorldArchetypeContext& worldContext, double clampedDetailBudget,
-    double horizontalFilterWidthMeters = 0.25) noexcept {
+    const WorldArchetypeContext& worldContext, double horizontalFilterWidthMeters = 0.25) noexcept {
     const double surfaceElevationMeters = sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
     const double temperatureKelvin =
         sanitizeFiniteDouble(worldContext.surfaceTemperatureKelvin, silicateSolidusTemperatureKelvin);
     const double liquidFraction = sanitizeClampedUnitDouble(worldContext.surfaceLiquidFraction);
-    const double nyquistReliefWeight =
-        1.0 - evaluateHermiteSmoothStep(1.25, 6.0, sanitizeNonNegativeDouble(horizontalFilterWidthMeters));
-    const double effectiveSlabDetailBudget = std::clamp(clampedDetailBudget * nyquistReliefWeight, 0.0, 1.0);
+    const double effectiveSlabDetailBudget = std::clamp(
+        1.0 - evaluateHermiteSmoothStep(1.25, 6.0, sanitizeNonNegativeDouble(horizontalFilterWidthMeters)), 0.0, 1.0);
 
     const MoltenCrustSlabFieldSample slabSample = evaluateMoltenCrustSlabFieldSample(
         queryPositionMeters, worldContext.planetRadiusMeters, worldContext.planetSeed, temperatureKelvin,
@@ -97,16 +95,14 @@ namespace derivean::engine::terrainArchetypes::detail {
 
 [[nodiscard]] inline LocalFeatureArchetypeResult evaluateLiquidWaterOceanArchetype(
     const core::Vector3Double& queryPositionMeters, double queryElevationMeters,
-    const WorldArchetypeContext& worldContext, double clampedDetailBudget,
-    double horizontalFilterWidthMeters = 0.25) noexcept {
+    const WorldArchetypeContext& worldContext, double horizontalFilterWidthMeters = 0.25) noexcept {
     const double seabedElevationMeters = sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
     const double waterDepthMeters = sanitizeNonNegativeDouble(worldContext.waterDepthMeters);
     const double temperatureKelvin =
         sanitizeFiniteDouble(worldContext.surfaceTemperatureKelvin, defaultSurfaceTemperatureKelvin);
     const double seaIceCoverFraction = sanitizeClampedUnitDouble(worldContext.surfaceIceFraction);
-    const double nyquistReliefWeight =
-        1.0 - evaluateHermiteSmoothStep(1.25, 6.0, sanitizeNonNegativeDouble(horizontalFilterWidthMeters));
-    const double effectiveSeabedDetailBudget = std::clamp(clampedDetailBudget * nyquistReliefWeight, 0.0, 1.0);
+    const double effectiveSeabedDetailBudget = std::clamp(
+        1.0 - evaluateHermiteSmoothStep(1.25, 6.0, sanitizeNonNegativeDouble(horizontalFilterWidthMeters)), 0.0, 1.0);
 
     const double shallowReliefFade =
         1.0 - evaluateHermiteSmoothStep(5.0, seabedMicroReliefFadeDepthMeters, waterDepthMeters);
@@ -155,19 +151,17 @@ namespace derivean::engine::terrainArchetypes::detail {
 
 [[nodiscard]] inline LocalFeatureArchetypeResult evaluateOrogenicFoldBeltArchetype(
     const core::Vector3Double& queryPositionMeters, double queryElevationMeters,
-    const WorldArchetypeContext& worldContext, double clampedDetailBudget,
+    const WorldArchetypeContext& worldContext, double threeDimensionalGate,
     double horizontalFilterWidthMeters = 0.25) noexcept {
     const double baseElevationMeters = sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
     const OrogenicMacroEvaluationSample macroSample =
         evaluateOrogenicFoldBeltMacroSample(queryPositionMeters, worldContext, horizontalFilterWidthMeters);
-    const double sculptedElevationMeters = baseElevationMeters + macroSample.reliefMeters * clampedDetailBudget;
+    const double sculptedElevationMeters = baseElevationMeters + macroSample.reliefMeters;
     const OrogenicSurfaceMatterResult surfaceMatter = evaluateOrogenicSurfaceMatter(
         queryPositionMeters, sculptedElevationMeters, macroSample.macroUpwardNormalCosine, macroSample.talusApronWeight,
         macroSample.cirqueBowlWeight, macroSample.foliationPhase, worldContext);
     const double threeDimensionalNyquist =
         1.0 - evaluateHermiteSmoothStep(1.2, 5.5, sanitizeNonNegativeDouble(horizontalFilterWidthMeters));
-    // Match evaluateOrogenicThreeDimensionalSignedDistanceDelta's cliff gate with a 16 m conservative margin so
-    // lower alpine valley floors never pad empty vertical slabs above/below flat meadow beds.
     const double cliffAmplitudeGate =
         evaluateHermiteSmoothStep(baseElevationMeters - 56.0, baseElevationMeters + 220.0, sculptedElevationMeters);
 
@@ -189,7 +183,7 @@ namespace derivean::engine::terrainArchetypes::detail {
         .snowIceCoverFraction = surfaceMatter.snowIceCoverFraction,
         .bareBedrockExposure = surfaceMatter.bareBedrockExposure,
         .threeDimensionalDetailAmplitudeMeters =
-            static_cast<float>(3.6 * threeDimensionalNyquist * cliffAmplitudeGate * clampedDetailBudget),
+            static_cast<float>(3.6 * threeDimensionalNyquist * cliffAmplitudeGate * threeDimensionalGate),
         .isFallbackGrey = false,
     };
     return result;
@@ -197,18 +191,20 @@ namespace derivean::engine::terrainArchetypes::detail {
 
 [[nodiscard]] inline LocalFeatureArchetypeResult evaluateStratifiedFluvialIncisionArchetype(
     const core::Vector3Double& queryPositionMeters, double queryElevationMeters,
-    const WorldArchetypeContext& worldContext, double clampedDetailBudget,
+    const WorldArchetypeContext& worldContext, double threeDimensionalGate,
     double horizontalFilterWidthMeters = 0.25) noexcept {
     const double baseElevationMeters = sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
     const StratifiedIncisionMacroSample macroSample =
         evaluateStratifiedIncisionMacroSample(queryPositionMeters, worldContext, horizontalFilterWidthMeters);
-    const double sculptedElevationMeters = baseElevationMeters + macroSample.reliefMeters * clampedDetailBudget;
+    const double sculptedElevationMeters = baseElevationMeters + macroSample.reliefMeters;
     const StratifiedIncisionMatterResult surfaceMatter = evaluateStratifiedIncisionSurfaceMatter(
         queryPositionMeters, sculptedElevationMeters, macroSample.macroUpwardNormalCosine,
-        macroSample.caprockElevationOffsetMeters * clampedDetailBudget, macroSample.trunkNormalizedCoordinate,
-        worldContext);
+        macroSample.caprockElevationOffsetMeters, macroSample.trunkNormalizedCoordinate, worldContext);
     const double threeDimensionalNyquist =
         evaluateWavelengthNyquistWeight(14.0, sanitizeNonNegativeDouble(horizontalFilterWidthMeters));
+    const double canyonDepthMeters = std::max(0.0, macroSample.caprockElevationOffsetMeters - macroSample.reliefMeters);
+    const double cliffWallGate = evaluateHermiteSmoothStep(8.0, 22.0, canyonDepthMeters) *
+                                 (1.0 - evaluateHermiteSmoothStep(530.0, 560.0, canyonDepthMeters));
 
     LocalFeatureArchetypeResult result{};
     result.volume = ArchetypeVolumeSample{
@@ -227,7 +223,8 @@ namespace derivean::engine::terrainArchetypes::detail {
         .stratigraphicBandPhase = surfaceMatter.stratigraphicBandPhase,
         .snowIceCoverFraction = 0.0f,
         .bareBedrockExposure = surfaceMatter.bareBedrockExposure,
-        .threeDimensionalDetailAmplitudeMeters = static_cast<float>(3.0 * threeDimensionalNyquist * clampedDetailBudget),
+        .threeDimensionalDetailAmplitudeMeters =
+            static_cast<float>(3.0 * threeDimensionalNyquist * cliffWallGate * threeDimensionalGate),
         .isFallbackGrey = false,
     };
     return result;

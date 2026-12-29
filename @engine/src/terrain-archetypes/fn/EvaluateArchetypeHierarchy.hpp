@@ -2,7 +2,7 @@
 
 #include "terrain-archetypes/schema/ArchetypeCompositeSample.hpp"
 #include "terrain-archetypes/schema/ArchetypeDebugSettings.hpp"
-#include "terrain-archetypes/schema/ArchetypeDetailBudget.hpp"
+#include "terrain-archetypes/schema/ArchetypeLodContext.hpp"
 #include "terrain-archetypes/schema/LiveArchetypeEvents.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/schema/Vector3Double.hpp"
@@ -18,13 +18,13 @@ namespace derivean::engine::terrainArchetypes {
 [[nodiscard]] ArchetypeCompositeSample evaluateArchetypeHierarchy(const core::Vector3Double& queryPositionMeters,
                                                                   const WorldArchetypeContext& worldContext,
                                                                   const LiveArchetypeEvents& liveEvents = {},
-                                                                  const ArchetypeDetailBudget& detailBudget = {},
+                                                                  const ArchetypeLodContext& lodContext = {},
                                                                   const ArchetypeDebugSettings& debugSettings = {});
 
 // Batch Compose helper executing over parallel query positions and column contexts with optional WorkQueue (1T == NT).
 [[nodiscard]] std::vector<ArchetypeCompositeSample> evaluateArchetypeHierarchyBatch(
     std::span<const core::Vector3Double> queryPositionsMeters, std::span<const WorldArchetypeContext> worldContexts,
-    const LiveArchetypeEvents& liveEvents = {}, const ArchetypeDetailBudget& detailBudget = {},
+    const LiveArchetypeEvents& liveEvents = {}, const ArchetypeLodContext& lodContext = {},
     const ArchetypeDebugSettings& debugSettings = {}, core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::engine::terrainArchetypes

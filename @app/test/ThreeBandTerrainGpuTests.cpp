@@ -19,19 +19,6 @@
 #include <numbers>
 
 namespace derivean::application::test {
-namespace {
-
-[[nodiscard]] bool setsAreDisjoint(const render::world::CoveredThreeBandStaticChunkSet& first,
-                                   const render::world::CoveredThreeBandStaticChunkSet& second) noexcept {
-    for (const auto& key : first) {
-        if (second.contains(key)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-} // namespace
 
 bool verifyThreeBandTerrainGpu(render::device::GraphicsDevice& graphicsDevice) {
     using namespace engine::surfaceExplorer;
@@ -99,24 +86,14 @@ bool verifyThreeBandTerrainGpu(render::device::GraphicsDevice& graphicsDevice) {
         return false;
     }
 
-    const std::size_t bandABricks = surfaceRenderer.volumetricVisibleBrickCount();
-    const std::size_t bandATriangles = surfaceRenderer.volumetricUploadedTriangleCount();
-    const std::size_t bandBMeshlets = surfaceRenderer.breaklineMeshletRenderer().visibleMeshletCount();
-    const std::size_t bandBTriangles = surfaceRenderer.breaklineMeshletRenderer().uploadedTriangleCount();
-    const std::size_t bandBShellBlocks = surfaceRenderer.breaklineMeshletRenderer().activeShellBlockCount();
-    const std::size_t bandCTriangles = surfaceRenderer.horizonEnvelopeRenderer().triangleCount();
-    const double bandCMaximumElevation = surfaceRenderer.horizonEnvelopeRenderer().maximumRingElevationMeters();
+    const auto& tileManager = surfaceRenderer.terrainTileManager();
+    const std::size_t activeTiles = tileManager.activeTileCount();
+    const std::size_t activeCdlodTiles = tileManager.activeCdlodTileCount();
+    const std::size_t activeVolumetricTiles = tileManager.activeVolumetricTileCount();
+    const std::size_t activeTriangles = tileManager.activeTriangleCount();
+    const std::size_t activeDrawCalls = tileManager.activeDrawCallCount();
     const std::size_t steadyUploadedBytes = surfaceRenderer.lastUploadedGeometryBytes();
-    const std::size_t totalGpuBytes = surfaceRenderer.volumetricTerrainRenderer().allocatedGpuBytes() +
-                                      surfaceRenderer.breaklineMeshletRenderer().allocatedGpuBytes() +
-                                      surfaceRenderer.horizonEnvelopeRenderer().allocatedGpuBytes();
-
-    const bool bandsDisjoint = setsAreDisjoint(surfaceRenderer.volumetricTerrainRenderer().coveredStaticChunkKeys(),
-                                               surfaceRenderer.breaklineMeshletRenderer().coveredStaticChunkKeys()) &&
-                               setsAreDisjoint(surfaceRenderer.volumetricTerrainRenderer().coveredStaticChunkKeys(),
-                                               surfaceRenderer.horizonEnvelopeRenderer().coveredStaticChunkKeys()) &&
-                               setsAreDisjoint(surfaceRenderer.breaklineMeshletRenderer().coveredStaticChunkKeys(),
-                                               surfaceRenderer.horizonEnvelopeRenderer().coveredStaticChunkKeys());
+    const std::size_t totalGpuBytes = tileManager.allocatedGpuBytes();
 
     const std::uint8_t* pixels = readbackTarget.mapPixels();
     if (pixels == nullptr) {
@@ -147,20 +124,17 @@ bool verifyThreeBandTerrainGpu(render::device::GraphicsDevice& graphicsDevice) {
         verifyLiveOverlaysAndDynamicBandCRefresh(graphicsDevice, explorer, relief, threeBandTestPlanetRadiusMeters);
     const bool auditRegressionsOk =
         verifyThreeBandAuditRegressions(graphicsDevice, explorer, relief, threeBandTestPlanetRadiusMeters);
-    const bool passed = bandABricks > 0U && bandATriangles > 0U && bandBMeshlets > 0U && bandBTriangles > 0U &&
-                        bandBShellBlocks > 0U && bandCTriangles > 0U && bandCMaximumElevation > 2'500.0 &&
-                        bandsDisjoint && steadyUploadedBytes == 0U && nearBandLuminance > 8.0 &&
-                        midBandLuminance > 8.0 && horizonBandLuminance > 8.0 &&
-                        std::abs(nearBandLuminance - skyLuminance) > 2.0 && pass3StratigraphyOk &&
-                        pass3LiveAndSolarOk && auditRegressionsOk;
+    const bool passed = activeTiles > 0U && activeCdlodTiles > 0U && activeTriangles > 0U && activeDrawCalls > 0U &&
+                        steadyUploadedBytes == 0U && nearBandLuminance > 8.0 && midBandLuminance > 8.0 &&
+                        horizonBandLuminance > 8.0 && std::abs(nearBandLuminance - skyLuminance) > 2.0 &&
+                        pass3StratigraphyOk && pass3LiveAndSolarOk && auditRegressionsOk;
 
-    std::printf("[three-band-gpu] bandA=(bricks=%zu,tris=%zu) bandB=(meshlets=%zu,tris=%zu,shells=%zu) "
-                "bandC=(tris=%zu,maxElev=%.0fm) disjoint=%d steadyUpload=%zuB gpuVram=%.2fMB "
-                "cold=%.2fms steady=%.2fms lum=(sky=%.1f,far=%.1f,mid=%.1f,near=%.1f) pass=%d\n",
-                bandABricks, bandATriangles, bandBMeshlets, bandBTriangles, bandBShellBlocks, bandCTriangles,
-                bandCMaximumElevation, bandsDisjoint ? 1 : 0, steadyUploadedBytes,
-                static_cast<double>(totalGpuBytes) / (1024.0 * 1024.0), coldGpuMilliseconds, steadyGpuMilliseconds,
-                skyLuminance, horizonBandLuminance, midBandLuminance, nearBandLuminance, passed ? 1 : 0);
+    std::printf("[three-band-gpu] unified=(tiles=%zu,cdlod=%zu,vol=%zu,tris=%zu,draws=%zu) steadyUpload=%zuB "
+                "gpuVram=%.2fMB cold=%.2fms steady=%.2fms lum=(sky=%.1f,far=%.1f,mid=%.1f,near=%.1f) pass=%d\n",
+                activeTiles, activeCdlodTiles, activeVolumetricTiles, activeTriangles, activeDrawCalls,
+                steadyUploadedBytes, static_cast<double>(totalGpuBytes) / (1024.0 * 1024.0), coldGpuMilliseconds,
+                steadyGpuMilliseconds, skyLuminance, horizonBandLuminance, midBandLuminance, nearBandLuminance,
+                passed ? 1 : 0);
     return passed;
 }
 

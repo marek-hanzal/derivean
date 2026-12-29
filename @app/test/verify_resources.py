@@ -59,6 +59,7 @@ if __name__ == "__main__":
             "screen-space-occlusion/FilterScreenSpaceOcclusion.comp",
             "space-sky/BakeComputedMilkyWay.comp",
             "stratigraphic-shell/StratigraphicShellEvaluate.comp",
+            "terrain-tile/CdlodTerrain.vert",
             "three-band-terrain/BreaklineMeshlet.vert",
             "three-band-terrain/BreaklineMeshlet.frag",
             "three-band-terrain/HorizonEnvelopeRing.vert",

@@ -1,12 +1,12 @@
 #include "terrain-tile-manager/fn/ResolveActiveTerrainTiles.hpp"
 
-#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-volumetric-terrain/fn/VolumetricTerrainBrickCulling.hpp"
 #include "terrain-tile-manager/constant/TerrainTileManagerConstants.hpp"
 #include "terrain-tile-manager/fn/TerrainTileQuadtreeHelpers.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <glm/vec3.hpp>
@@ -17,9 +17,9 @@ namespace derivean::render::terrainTileManager {
 namespace {
 
 [[nodiscard]] TerrainTileGpuSlot* findAtomicallyResidentSlot(TerrainTileGpuArenaState& gpuArenas,
-                                                             const TerrainTileKey& key,
+                                                             const TerrainTileBoundsKey& boundsKey,
                                                              std::uint64_t currentFrameNumber) noexcept {
-    const auto iterator = gpuArenas.residentTiles.find(key);
+    const auto iterator = gpuArenas.residentTiles.find(boundsKey);
     if (iterator == gpuArenas.residentTiles.end() || !iterator->second.atomicallyResident) {
         return nullptr;
     }
@@ -27,36 +27,26 @@ namespace {
     return &iterator->second;
 }
 
-[[nodiscard]] TerrainTileGpuSlot* findAtomicallyResidentEitherRepresentation(TerrainTileGpuArenaState& gpuArenas,
-                                                                             const TerrainTileKey& preferredKey,
-                                                                             std::uint64_t currentFrameNumber) noexcept {
-    if (TerrainTileGpuSlot* exact = findAtomicallyResidentSlot(gpuArenas, preferredKey, currentFrameNumber)) {
-        return exact;
-    }
-    TerrainTileKey alternateKey = preferredKey;
-    alternateKey.representationKind = detail::alternateRepresentation(preferredKey.representationKind);
-    return findAtomicallyResidentSlot(gpuArenas, alternateKey, currentFrameNumber);
-}
-
-[[nodiscard]] bool collectResidentDescendantSlotsRecursive(const TerrainTileKey& parentKey, int remainingDepth,
+[[nodiscard]] bool collectResidentDescendantSlotsRecursive(const TerrainTileBoundsKey& parentBounds, int remainingDepth,
                                                            TerrainTileGpuArenaState& gpuArenas,
                                                            std::uint64_t currentFrameNumber,
                                                            std::vector<TerrainTileGpuSlot*>& resolvedSlotsOut) {
-    if (remainingDepth <= 0 || parentKey.edgeMeters < 2 * engine::surfaceExplorer::smallestSurfaceChunkMeters) {
+    if (remainingDepth <= 0 || parentBounds.edgeMeters < 2 * cdlodBaseTileEdgeMeters) {
         return false;
     }
-    const std::int32_t childEdgeMeters = parentKey.edgeMeters / 2;
+    const std::int32_t childEdgeMeters = parentBounds.edgeMeters / 2;
     const std::size_t initialCount = resolvedSlotsOut.size();
     for (int southQuadrant = 0; southQuadrant < 2; ++southQuadrant) {
         for (int eastQuadrant = 0; eastQuadrant < 2; ++eastQuadrant) {
-            TerrainTileKey childKey = parentKey;
-            childKey.westMeters = parentKey.westMeters + eastQuadrant * childEdgeMeters;
-            childKey.northMeters = parentKey.northMeters + southQuadrant * childEdgeMeters;
-            childKey.edgeMeters = childEdgeMeters;
+            const TerrainTileBoundsKey childBounds{
+                .westMeters = parentBounds.westMeters + eastQuadrant * childEdgeMeters,
+                .northMeters = parentBounds.northMeters + southQuadrant * childEdgeMeters,
+                .edgeMeters = childEdgeMeters,
+            };
             if (TerrainTileGpuSlot* residentChild =
-                    findAtomicallyResidentEitherRepresentation(gpuArenas, childKey, currentFrameNumber)) {
+                    findAtomicallyResidentSlot(gpuArenas, childBounds, currentFrameNumber)) {
                 resolvedSlotsOut.push_back(residentChild);
-            } else if (!collectResidentDescendantSlotsRecursive(childKey, remainingDepth - 1, gpuArenas,
+            } else if (!collectResidentDescendantSlotsRecursive(childBounds, remainingDepth - 1, gpuArenas,
                                                                 currentFrameNumber, resolvedSlotsOut)) {
                 resolvedSlotsOut.resize(initialCount);
                 return false;
@@ -66,14 +56,39 @@ namespace {
     return true;
 }
 
+[[nodiscard]] TerrainTileDrawBatches::CdlodDrawBatch makeCdlodDrawBatch(
+    const TerrainTileGpuSlot& slot, const detail::CdlodStitchedIndexRange& range) noexcept {
+    const double ringRadiusMeters = computeCdlodSplitRadiusMeters(slot.boundsKey.edgeMeters);
+    const float morphStartMeters = static_cast<float>(ringRadiusMeters * cdlodMorphStartFraction);
+    const float morphEndMeters = static_cast<float>(ringRadiusMeters * cdlodMorphEndFraction);
+    return TerrainTileDrawBatches::CdlodDrawBatch{
+        .firstVertex = slot.cdlodSolidSlot.firstVertex,
+        .firstIndex = range.firstIndex,
+        .indexCount = range.indexCount,
+        .morphStartDistanceMeters = morphStartMeters,
+        .morphEndDistanceMeters = morphEndMeters,
+        .minimumCurvedMeters = slot.minimumCurvedMeters,
+        .maximumCurvedMeters = slot.maximumCurvedMeters,
+        .hasCurvedBounds = slot.hasCurvedBounds,
+    };
+}
+
 } // namespace
 
 void resolveActiveTerrainDrawBatches(std::span<const DesiredTerrainTile> desiredCameraTiles,
                                      std::span<const DesiredTerrainTile> desiredShadowOnlyTiles,
+                                     const engine::surfaceExplorer::SurfaceExplorer& explorer,
                                      const world::PlanetSurfaceUniforms& surfaceUniforms,
                                      std::uint64_t currentFrameNumber, TerrainTileGpuArenaState& gpuArenasInOut,
                                      TerrainTileDrawBatches& drawBatchesOut) {
     drawBatchesOut.clear();
+    drawBatchesOut.observerChartMeters = {
+        static_cast<float>(explorer.chartMeters.x),
+        static_cast<float>(explorer.chartMeters.y),
+    };
+    drawBatchesOut.observerAltitudeMeters = (std::isfinite(explorer.altitudeMeters) && explorer.altitudeMeters > 0.0)
+                                                ? static_cast<float>(explorer.altitudeMeters)
+                                                : 0.0f;
     if (desiredCameraTiles.empty() && desiredShadowOnlyTiles.empty()) {
         return;
     }
@@ -81,31 +96,25 @@ void resolveActiveTerrainDrawBatches(std::span<const DesiredTerrainTile> desired
     std::vector<TerrainTileGpuSlot*> candidateCameraSlots;
     candidateCameraSlots.reserve(desiredCameraTiles.size() * 2U);
     for (const DesiredTerrainTile& desired : desiredCameraTiles) {
-        if (TerrainTileGpuSlot* exactSlot = findAtomicallyResidentSlot(gpuArenasInOut, desired.key, currentFrameNumber)) {
+        if (TerrainTileGpuSlot* exactSlot =
+                findAtomicallyResidentSlot(gpuArenasInOut, desired.boundsKey, currentFrameNumber)) {
             candidateCameraSlots.push_back(exactSlot);
             continue;
         }
-        TerrainTileKey alternateKey = desired.key;
-        alternateKey.representationKind = detail::alternateRepresentation(desired.key.representationKind);
-        if (TerrainTileGpuSlot* alternateSlot =
-                findAtomicallyResidentSlot(gpuArenasInOut, alternateKey, currentFrameNumber)) {
-            candidateCameraSlots.push_back(alternateSlot);
-            continue;
-        }
-        if (collectResidentDescendantSlotsRecursive(desired.key, maximumFallbackDescendantDepth, gpuArenasInOut,
+        if (collectResidentDescendantSlotsRecursive(desired.boundsKey, maximumFallbackDescendantDepth, gpuArenasInOut,
                                                     currentFrameNumber, candidateCameraSlots)) {
             continue;
         }
-        std::int32_t parentEdge = desired.key.edgeMeters;
-        for (int level = 0; level < maximumFallbackAncestorLevels && parentEdge < meshletMaximumTileEdgeMeters;
-             ++level) {
+        std::int32_t parentEdge = desired.boundsKey.edgeMeters;
+        for (int level = 0; level < maximumFallbackAncestorLevels && parentEdge < cdlodMaximumTileEdgeMeters; ++level) {
             parentEdge *= 2;
-            TerrainTileKey parentKey = desired.key;
-            parentKey.westMeters = detail::snapCoordinateDown(desired.key.westMeters, parentEdge);
-            parentKey.northMeters = detail::snapCoordinateDown(desired.key.northMeters, parentEdge);
-            parentKey.edgeMeters = parentEdge;
+            const TerrainTileBoundsKey parentBounds{
+                .westMeters = detail::snapCoordinateDown(desired.boundsKey.westMeters, parentEdge),
+                .northMeters = detail::snapCoordinateDown(desired.boundsKey.northMeters, parentEdge),
+                .edgeMeters = parentEdge,
+            };
             if (TerrainTileGpuSlot* parentSlot =
-                    findAtomicallyResidentEitherRepresentation(gpuArenasInOut, parentKey, currentFrameNumber)) {
+                    findAtomicallyResidentSlot(gpuArenasInOut, parentBounds, currentFrameNumber)) {
                 candidateCameraSlots.push_back(parentSlot);
                 break;
             }
@@ -117,36 +126,56 @@ void resolveActiveTerrainDrawBatches(std::span<const DesiredTerrainTile> desired
     TerrainTileBoundsSet allCandidateBounds;
     allCandidateBounds.reserve(candidateCameraSlots.size() * 2U + 16U);
     for (TerrainTileGpuSlot* slot : candidateCameraSlots) {
-        const TerrainTileBoundsKey bounds = makeTerrainTileBoundsKey(slot->key);
-        if (uniqueSlotsByBounds.emplace(bounds, slot).second) {
-            allCandidateBounds.insert(bounds);
+        if (uniqueSlotsByBounds.emplace(slot->boundsKey, slot).second) {
+            allCandidateBounds.insert(slot->boundsKey);
         }
     }
 
     std::vector<const TerrainTileGpuSlot*> finalEmittedCameraTiles;
     finalEmittedCameraTiles.reserve(uniqueSlotsByBounds.size());
+    TerrainTileBoundsSet emittedCameraBoundsSet;
+    emittedCameraBoundsSet.reserve(uniqueSlotsByBounds.size() * 2U + 16U);
     for (const auto& [bounds, slot] : uniqueSlotsByBounds) {
         if (!detail::hasEmittedStrictAncestor(bounds, allCandidateBounds)) {
             finalEmittedCameraTiles.push_back(slot);
+            emittedCameraBoundsSet.insert(bounds);
         }
     }
     std::sort(finalEmittedCameraTiles.begin(), finalEmittedCameraTiles.end(),
               [](const TerrainTileGpuSlot* left, const TerrainTileGpuSlot* right) noexcept {
-                  return left->key < right->key;
+                  return left->boundsKey < right->boundsKey;
               });
 
     std::array<glm::vec4, 6U> cameraPlanes{};
     const std::size_t cameraPlaneCount =
         world::extractVolumetricClipFrustumPlanes(surfaceUniforms.viewProjection, true, cameraPlanes);
     const glm::vec3 eyeMeters(surfaceUniforms.eyeMetersAndRadius);
-    TerrainTileKeySet emittedShadowKeys;
-    emittedShadowKeys.reserve(finalEmittedCameraTiles.size() + desiredShadowOnlyTiles.size() + 16U);
+    TerrainTileBoundsSet emittedShadowBounds;
+    emittedShadowBounds.reserve(finalEmittedCameraTiles.size() + desiredShadowOnlyTiles.size() + 16U);
 
     for (const TerrainTileGpuSlot* slot : finalEmittedCameraTiles) {
         ++drawBatchesOut.activeTileCount;
-        if (slot->volumetricSolidSlot.resident) {
+        if (slot->cdlodSolidSlot.resident) {
+            const std::uint8_t coarseEdgesMask =
+                detail::computeDynamicCoarseEdgesMask(slot->boundsKey, emittedCameraBoundsSet);
+            const auto& range = gpuArenasInOut.staticCdlodIndexState.variantRanges[coarseEdgesMask & 0x0FU];
+            if (range.indexCount >= 3U) {
+                ++drawBatchesOut.activeCdlodTileCount;
+                const auto batch = makeCdlodDrawBatch(*slot, range);
+                if (emittedShadowBounds.insert(slot->boundsKey).second && slot->boundsKey.edgeMeters <= 256) {
+                    drawBatchesOut.shadowCdlodBatches.push_back(batch);
+                }
+                if (!slot->hasCurvedBounds ||
+                    world::isVolumetricCurvedBoxVisibleInFrustum(slot->minimumCurvedMeters, slot->maximumCurvedMeters,
+                                                                 eyeMeters, cameraPlanes, cameraPlaneCount)) {
+                    drawBatchesOut.cameraCdlodBatches.push_back(batch);
+                    drawBatchesOut.activeTriangleCount += static_cast<std::size_t>(range.indexCount) / 3U;
+                    ++drawBatchesOut.activeDrawCallCount;
+                }
+            }
+        } else if (slot->volumetricSolidSlot.resident) {
             ++drawBatchesOut.activeVolumetricTileCount;
-            const bool recordForShadows = emittedShadowKeys.insert(slot->key).second;
+            const bool recordForShadows = emittedShadowBounds.insert(slot->boundsKey).second;
             for (const VolumetricSolidSubDraw& subDraw : slot->volumetricSolidSlot.subDraws) {
                 const TerrainTileDrawBatches::VolumetricDrawBatch batch{
                     slot->volumetricSolidSlot.firstVertex + subDraw.localFirstVertex,
@@ -159,41 +188,50 @@ void resolveActiveTerrainDrawBatches(std::span<const DesiredTerrainTile> desired
                                                                  subDraw.maximumCurvedMeters, eyeMeters, cameraPlanes,
                                                                  cameraPlaneCount)) {
                     drawBatchesOut.cameraVolumetricBatches.push_back(batch);
+                    drawBatchesOut.activeTriangleCount += static_cast<std::size_t>(subDraw.triangleIndexCount) / 3U;
+                    ++drawBatchesOut.activeDrawCallCount;
                 }
             }
-        } else if (slot->meshletSolidSlot.resident && slot->meshletSolidSlot.triangleIndexCount >= 3U) {
-            ++drawBatchesOut.activeMeshletTileCount;
-            drawBatchesOut.meshletBatches.push_back(TerrainTileDrawBatches::MeshletDrawBatch{
-                slot->meshletSolidSlot.firstVertex, slot->meshletSolidSlot.firstIndex,
-                slot->meshletSolidSlot.triangleIndexCount, slot->meshletSolidSlot.shellBlockIndex,
-                slot->minimumCurvedMeters, slot->maximumCurvedMeters, slot->hasCurvedBounds});
         }
     }
 
     for (const DesiredTerrainTile& shadowDesired : desiredShadowOnlyTiles) {
         TerrainTileGpuSlot* shadowSlot =
-            findAtomicallyResidentSlot(gpuArenasInOut, shadowDesired.key, currentFrameNumber);
-        if (shadowSlot == nullptr || !shadowSlot->volumetricSolidSlot.resident ||
-            !emittedShadowKeys.insert(shadowSlot->key).second) {
+            findAtomicallyResidentSlot(gpuArenasInOut, shadowDesired.boundsKey, currentFrameNumber);
+        if (shadowSlot == nullptr || !emittedShadowBounds.insert(shadowSlot->boundsKey).second) {
             continue;
         }
-        for (const VolumetricSolidSubDraw& subDraw : shadowSlot->volumetricSolidSlot.subDraws) {
-            drawBatchesOut.shadowVolumetricBatches.push_back(TerrainTileDrawBatches::VolumetricDrawBatch{
-                shadowSlot->volumetricSolidSlot.firstVertex + subDraw.localFirstVertex,
-                shadowSlot->volumetricSolidSlot.firstIndex + subDraw.localFirstIndex, subDraw.triangleIndexCount,
-                subDraw.minimumCurvedMeters, subDraw.maximumCurvedMeters});
+        if (shadowSlot->cdlodSolidSlot.resident) {
+            const auto& range = gpuArenasInOut.staticCdlodIndexState.variantRanges[0U];
+            if (range.indexCount >= 3U) {
+                drawBatchesOut.shadowCdlodBatches.push_back(makeCdlodDrawBatch(*shadowSlot, range));
+            }
+        } else if (shadowSlot->volumetricSolidSlot.resident) {
+            for (const VolumetricSolidSubDraw& subDraw : shadowSlot->volumetricSolidSlot.subDraws) {
+                drawBatchesOut.shadowVolumetricBatches.push_back(TerrainTileDrawBatches::VolumetricDrawBatch{
+                    shadowSlot->volumetricSolidSlot.firstVertex + subDraw.localFirstVertex,
+                    shadowSlot->volumetricSolidSlot.firstIndex + subDraw.localFirstIndex, subDraw.triangleIndexCount,
+                    subDraw.minimumCurvedMeters, subDraw.maximumCurvedMeters});
+            }
         }
     }
 
     detail::buildDynamicStitchedFluidBatches(finalEmittedCameraTiles, archetypeFluid::ArchetypeFluidPassKind::Opaque,
                                              gpuArenasInOut.staticFluidIndexState.variantRanges,
                                              drawBatchesOut.opaqueFluidBatches);
-    detail::buildDynamicStitchedFluidBatches(finalEmittedCameraTiles,
-                                             archetypeFluid::ArchetypeFluidPassKind::Translucent,
-                                             gpuArenasInOut.staticFluidIndexState.variantRanges,
-                                             drawBatchesOut.translucentFluidBatches);
+    detail::buildDynamicStitchedFluidBatches(
+        finalEmittedCameraTiles, archetypeFluid::ArchetypeFluidPassKind::Translucent,
+        gpuArenasInOut.staticFluidIndexState.variantRanges, drawBatchesOut.translucentFluidBatches);
     drawBatchesOut.activeFluidTileCount =
         drawBatchesOut.opaqueFluidBatches.size() + drawBatchesOut.translucentFluidBatches.size();
+    for (const auto& fluidBatch : drawBatchesOut.opaqueFluidBatches) {
+        drawBatchesOut.activeTriangleCount += static_cast<std::size_t>(fluidBatch.indexCount) / 3U;
+        ++drawBatchesOut.activeDrawCallCount;
+    }
+    for (const auto& fluidBatch : drawBatchesOut.translucentFluidBatches) {
+        drawBatchesOut.activeTriangleCount += static_cast<std::size_t>(fluidBatch.indexCount) / 3U;
+        ++drawBatchesOut.activeDrawCallCount;
+    }
 }
 
 } // namespace derivean::render::terrainTileManager

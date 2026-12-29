@@ -3,14 +3,16 @@
 #include "archetype-fluid/service/ArchetypeFluidVertexWaveTextures.hpp"
 #include "cascade-shadows/schema/CascadeShadowShaderUniforms.hpp"
 #include "cascade-shadows/schema/SurfaceDepthPassMode.hpp"
+#include "column-hydrosphere/schema/OceanWaveGpuFieldSnapshot.hpp"
 #include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
 #include "planet-surface/schema/MagmaCrustShaderUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
-#include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-explorer/schema/SurfaceExplorerView.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
+#include "terrain-tile-manager/fn/PlanCdlodTerrainQuadtree.hpp"
 #include "terrain-tile-manager/fn/ResolveActiveTerrainTiles.hpp"
+#include "terrain-tile-manager/fn/TerrainTileGpuArenas.hpp"
 #include "terrain-tile-manager/fn/TerrainTilePipelineSet.hpp"
 #include "terrain-tile-manager/fn/TerrainTileTranslucentDispatch.hpp"
 #include "terrain-tile-manager/schema/CachedTerrainTileEntry.hpp"
@@ -23,10 +25,7 @@
 #include <SDL3/SDL_rect.h>
 #include <cstddef>
 #include <cstdint>
-#include <glm/vec2.hpp>
-#include <glm/vec4.hpp>
 #include <memory>
-#include <span>
 #include <vector>
 
 namespace derivean::render {
@@ -39,16 +38,15 @@ class AtmosphereLookupTextures;
 class CascadeShadowRenderer;
 class OceanWaveFieldTextures;
 class ScreenSpaceAmbientOcclusion;
-class SurfaceDetailTextures;
 class SurfaceLightingClipmap;
 class VolumetricCloudNoiseTextures;
 } // namespace world
 
 namespace terrainTileManager {
 
-// Unified single-owner terrain tile manager owning Band A (VolumetricDualContouring), Band B (SurfaceMeshlet), and
-// companion FluidChannel compilation, atomic solid+fluid GPU arena residency, zero-hole quadtree fallback swapping,
-// depth/shadow passes, Pass-1 opaque draws, and Pass-2 translucent fluid refraction draws.
+// Single unified owner of planetary surface terrain rendering from 0 m to the 524+ km horizon via a non-overlapping
+// 64x64 CDLOD geomorphing quadtree with near-field 3D Dual Contouring overhangs, companion FluidChannel rendering,
+// spatial-bounds stale-revision retention, and depth-prepass Early-Z reuse.
 class TerrainTileManager final {
   public:
     TerrainTileManager() = default;
@@ -60,13 +58,12 @@ class TerrainTileManager final {
     void release() noexcept;
 
     [[nodiscard]] bool prepareAndUploadFrame(
-        SDL_GPUCommandBuffer* commandBuffer, std::span<const glm::vec4> culledVisibleChunks,
-        const engine::surfaceExplorer::SurfaceChunkStream& stream,
-        const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief* relief,
-        double planetRadiusMeters, glm::dvec2 horizonRingCenterMeters, double horizonRingInnerHalfExtentMeters,
-        bool horizonRingActive, const world::PlanetSurfaceUniforms& surfaceUniforms, core::WorkQueue* workQueue,
-        bool allowProgressiveStreaming, std::uint64_t landingGeneration, double uploadBudgetMilliseconds,
-        double* recordedUploadMillisecondsOut = nullptr);
+        SDL_GPUCommandBuffer* commandBuffer, const engine::surfaceExplorer::SurfaceExplorer& explorer,
+        const engine::surfaceExplorer::SurfaceRelief* relief, double planetRadiusMeters,
+        const world::PlanetSurfaceUniforms& surfaceUniforms,
+        const simulation::columnHydrosphere::OceanWaveGpuFieldSnapshot* oceanWaveFieldSnapshot,
+        core::WorkQueue* workQueue, bool allowProgressiveStreaming, std::uint64_t landingGeneration,
+        double uploadBudgetMilliseconds, double* recordedUploadMillisecondsOut = nullptr);
 
     void drawDepthOnly(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                        const world::PlanetSurfaceUniforms& passUniforms,
@@ -80,36 +77,33 @@ class TerrainTileManager final {
                     const world::SurfaceLightingClipmap* surfaceClipmap,
                     const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
                     const world::AtmosphereLookupTextures* atmosphereLookupTextures,
-                    const world::SurfaceDetailTextures* surfaceDetailTextures,
                     const world::CascadeShadowRenderer* cascadeShadowRenderer,
-                    const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
-                    bool useLinearHdrPipeline) const noexcept;
+                    const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion, bool useLinearHdrPipeline,
+                    bool reusePrepassDepth) const noexcept;
 
-    [[nodiscard]] bool drawTranslucentFluidPass(
-        SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget, SDL_GPUTextureFormat colorTargetFormat,
-        SDL_GPUTexture* depthTarget, std::uint32_t depthWidthPixels, std::uint32_t depthHeightPixels,
-        const world::SurfaceLightingClipmap& surfaceClipmap,
-        const world::VolumetricCloudNoiseTextures& volumetricCloudNoise,
-        const world::OceanWaveFieldTextures& oceanWaveFieldTextures,
-        const world::AtmosphereLookupTextures& atmosphereLookupTextures,
-        const world::PlanetSurfaceUniforms& surfaceUniforms,
-        const engine::surfaceExplorer::SurfaceExplorerView& explorerView, float nearPlaneMeters, float farPlaneMeters,
-        bool useLinearHdrPipeline, const SDL_Rect* viewport) noexcept;
+    [[nodiscard]] bool drawTranslucentFluidPass(const TerrainTileTranslucentPassInputs& passInputs) noexcept;
 
     void finishSubmission(bool wasSubmitted) noexcept;
 
-    [[nodiscard]] bool hasDrawableOpaqueTiles() const noexcept {
+    [[nodiscard]] bool hasDrawableDepthSolidTiles() const noexcept {
+        const bool hasCdlod = !drawBatches_.cameraCdlodBatches.empty() &&
+                              gpuArenas_.cdlodArena.vertexStorageBuffer != nullptr &&
+                              gpuArenas_.staticCdlodIndexState.indexBuffer != nullptr;
         const bool hasVolumetric = !drawBatches_.cameraVolumetricBatches.empty() &&
                                    gpuArenas_.volumetricArena.vertexStorageBuffer != nullptr &&
                                    gpuArenas_.volumetricArena.indexBuffer != nullptr;
-        const bool hasMeshlet = !drawBatches_.meshletBatches.empty() &&
-                                gpuArenas_.meshletArena.vertexStorageBuffer != nullptr &&
-                                gpuArenas_.meshletArena.indexBuffer != nullptr &&
-                                gpuArenas_.meshletArena.shellBlocksStorageBuffer != nullptr;
+        return hasCdlod || hasVolumetric;
+    }
+
+    [[nodiscard]] bool hasShadowCastingTiles() const noexcept {
+        return !drawBatches_.shadowCdlodBatches.empty() || !drawBatches_.shadowVolumetricBatches.empty();
+    }
+
+    [[nodiscard]] bool hasDrawableOpaqueTiles() const noexcept {
         const bool hasOpaqueFluid = !drawBatches_.opaqueFluidBatches.empty() &&
                                     gpuArenas_.opaqueFluidArena.vertexStorageBuffer != nullptr &&
                                     gpuArenas_.staticFluidIndexState.indexBuffer != nullptr;
-        return hasVolumetric || hasMeshlet || hasOpaqueFluid;
+        return hasDrawableDepthSolidTiles() || hasOpaqueFluid;
     }
 
     [[nodiscard]] bool hasDrawableTranslucentFluidTiles() const noexcept {
@@ -122,11 +116,45 @@ class TerrainTileManager final {
         return remainingUnbuiltTileCount_ > 0U || hasPendingNearFieldStratifiedTiles_ || hasDeferredGpuUpload_;
     }
 
-    [[nodiscard]] std::size_t activeTileCount() const noexcept { return drawBatches_.activeTileCount; }
-    [[nodiscard]] std::size_t activeVolumetricTileCount() const noexcept { return drawBatches_.activeVolumetricTileCount; }
-    [[nodiscard]] std::size_t activeMeshletTileCount() const noexcept { return drawBatches_.activeMeshletTileCount; }
-    [[nodiscard]] std::size_t activeFluidTileCount() const noexcept { return drawBatches_.activeFluidTileCount; }
-    [[nodiscard]] std::size_t lastUploadedGeometryBytes() const noexcept { return gpuArenas_.lastUploadedBytes; }
+    [[nodiscard]] std::size_t activeTileCount() const noexcept {
+        return drawBatches_.activeTileCount;
+    }
+
+    [[nodiscard]] std::size_t activeCdlodTileCount() const noexcept {
+        return drawBatches_.activeCdlodTileCount;
+    }
+
+    [[nodiscard]] std::size_t activeVolumetricTileCount() const noexcept {
+        return drawBatches_.activeVolumetricTileCount;
+    }
+
+    [[nodiscard]] std::size_t activeFluidTileCount() const noexcept {
+        return drawBatches_.activeFluidTileCount;
+    }
+
+    [[nodiscard]] std::size_t activeTriangleCount() const noexcept {
+        return drawBatches_.activeTriangleCount;
+    }
+
+    [[nodiscard]] std::size_t activeDrawCallCount() const noexcept {
+        return drawBatches_.activeDrawCallCount;
+    }
+
+    [[nodiscard]] std::size_t residentGpuTileCount() const noexcept {
+        return gpuArenas_.residentTiles.size();
+    }
+
+    [[nodiscard]] std::size_t lastUploadedGeometryBytes() const noexcept {
+        return gpuArenas_.lastUploadedBytes;
+    }
+
+    [[nodiscard]] double lastTileBakeMilliseconds() const noexcept {
+        return lastTileBakeMilliseconds_;
+    }
+
+    [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
+        return computeAllocatedTerrainTileGpuBytes(gpuArenas_);
+    }
 
   private:
     void synchronizeFrameIdentity(const engine::surfaceExplorer::SurfaceExplorer& explorer,
@@ -140,7 +168,7 @@ class TerrainTileManager final {
     detail::TerrainTileOpaqueSceneCopyState sceneCopyState_{};
     archetypeFluid::ArchetypeFluidVertexWaveTextures vertexWaveTextures_{};
     TerrainTileFrameIdentity activeFrameIdentity_{};
-    TerrainTileRepresentationHistoryMap previousRepresentationByBounds_;
+    CdlodQuadtreeHysteresisState quadtreeHysteresisState_{};
     TerrainTileCpuCacheMap tileCache_;
     TerrainTileGpuArenaState gpuArenas_{};
     TerrainTileDrawBatches drawBatches_{};
@@ -148,10 +176,11 @@ class TerrainTileManager final {
     std::vector<DesiredTerrainTile> desiredCameraTiles_;
     std::vector<DesiredTerrainTile> desiredShadowOnlyTiles_;
     std::vector<std::shared_ptr<const CompiledTerrainTile>> uploadCandidates_;
-    TerrainTileKeySet hotTileKeys_;
+    TerrainTileBoundsSet hotBounds_;
 
     std::uint64_t frameCounter_ = 0U;
     std::size_t remainingUnbuiltTileCount_ = 0U;
+    double lastTileBakeMilliseconds_ = 0.0;
     bool initialWarmupCompleted_ = false;
     bool hasPendingNearFieldStratifiedTiles_ = false;
     bool hasDeferredGpuUpload_ = false;

@@ -26,6 +26,12 @@ nlohmann::json describeSurfaceStateMcp(const PlanetControl& planet,
         {"streamedChunkCount", surface.chunkStream.chunks.size()},
         {"visibleChunkCount", planet.surfaceVisibleChunkCount()},
         {"heightfieldChunkCount", planet.surfaceHeightfieldChunkCount()},
+        {"activeVolumetricTileCount", planet.surfaceRenderStatistics().activeVolumetricTileCount},
+        {"activeFluidTileCount", planet.surfaceRenderStatistics().activeFluidTileCount},
+        {"activeTerrainTriangleCount", planet.surfaceRenderStatistics().activeTerrainTriangleCount},
+        {"activeTerrainDrawCallCount", planet.surfaceRenderStatistics().activeTerrainDrawCallCount},
+        {"lastTileBakeMilliseconds", planet.surfaceRenderStatistics().lastTileBakeMilliseconds},
+        {"lastGpuEncodeMilliseconds", planet.surfaceRenderStatistics().lastGpuEncodeMilliseconds},
     };
     if (surface.active && snapshot) {
         const double radiusMeters = snapshot->reference.meanSurfaceRadiusMeters;

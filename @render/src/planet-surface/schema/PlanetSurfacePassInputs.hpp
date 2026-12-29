@@ -7,22 +7,20 @@ struct SurfaceRelief;
 } // namespace derivean::engine::surfaceExplorer
 
 namespace derivean::render {
-namespace archetypeFluid {
-class TileFluidRenderer;
-}
-
 namespace device {
 class GraphicsDevice;
+}
+
+namespace terrainTileManager {
+class TerrainTileManager;
 }
 
 namespace world {
 
 class AtmosphereLookupTextures;
-class BreaklineMeshletRenderer;
 class CascadeShadowRenderer;
 class DynamicSurfaceVoxelRenderer;
 class HdrBloomPostProcess;
-class HorizonEnvelopeRenderer;
 class OceanWaveFieldTextures;
 class PlanetSurfaceSkyRenderer;
 struct PlanetSurfaceDrawOptions;
@@ -32,10 +30,9 @@ class SpaceSkyTextures;
 class SurfaceLightingClipmap;
 class VolumetricCloudNoiseTextures;
 class VolumetricPlumeRenderer;
-class VolumetricTerrainRenderer;
 
-// Non-owning frame inputs required to record the unified three-band terrain, per-tile fluid, sky, voxel, plume, and
-// HDR bloom passes.
+// Non-owning frame inputs required to record the unified CDLOD terrain, companion fluid, sky, voxel, plume, and HDR
+// bloom passes.
 struct PlanetSurfacePassInputs {
     const device::GraphicsDevice* graphicsDevice = nullptr;
     SDL_GPUCommandBuffer* commandBuffer = nullptr;
@@ -49,10 +46,7 @@ struct PlanetSurfacePassInputs {
     const OceanWaveFieldTextures* oceanWaveFieldTextures = nullptr;
     AtmosphereLookupTextures* atmosphereLookupTextures = nullptr;
     const DynamicSurfaceVoxelRenderer* dynamicVoxelRenderer = nullptr;
-    const VolumetricTerrainRenderer* volumetricTerrainRenderer = nullptr;
-    const BreaklineMeshletRenderer* breaklineMeshletRenderer = nullptr;
-    const HorizonEnvelopeRenderer* horizonEnvelopeRenderer = nullptr;
-    archetypeFluid::TileFluidRenderer* tileFluidRenderer = nullptr;
+    terrainTileManager::TerrainTileManager* terrainTileManager = nullptr;
     const VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;
     CascadeShadowRenderer* cascadeShadowRenderer = nullptr;
     ScreenSpaceAmbientOcclusion* screenSpaceOcclusion = nullptr;

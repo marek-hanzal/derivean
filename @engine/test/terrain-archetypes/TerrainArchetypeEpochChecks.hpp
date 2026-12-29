@@ -24,12 +24,27 @@ namespace derivean::engine::test::detail {
     moltenContext.columnIndex = 12U;
 
     const core::Vector3Double moltenSurfaceQuery = makeRadialQueryPosition(moltenContext, 0.0);
-    const ArchetypeCompositeSample moltenFullBudget = evaluateArchetypeHierarchy(
-        moltenSurfaceQuery, moltenContext, LiveArchetypeEvents{}, ArchetypeDetailBudget{.detailBudget = 1.0});
-    const ArchetypeCompositeSample moltenHalfBudget = evaluateArchetypeHierarchy(
-        moltenSurfaceQuery, moltenContext, LiveArchetypeEvents{}, ArchetypeDetailBudget{.detailBudget = 0.5});
-    const ArchetypeCompositeSample moltenZeroBudget = evaluateArchetypeHierarchy(
-        moltenSurfaceQuery, moltenContext, LiveArchetypeEvents{}, ArchetypeDetailBudget{.detailBudget = 0.0});
+    const ArchetypeCompositeSample moltenFullBudget =
+        evaluateArchetypeHierarchy(moltenSurfaceQuery, moltenContext, LiveArchetypeEvents{},
+                                   ArchetypeLodContext{.lodLevel = 0U,
+                                                       .tileEdgeMeters = 16.0,
+                                                       .distanceToObserverMeters = 20.0,
+                                                       .horizontalFilterWidthMeters = 0.25,
+                                                       .metersPerPixel = 0.04});
+    const ArchetypeCompositeSample moltenHalfBudget =
+        evaluateArchetypeHierarchy(moltenSurfaceQuery, moltenContext, LiveArchetypeEvents{},
+                                   ArchetypeLodContext{.lodLevel = 1U,
+                                                       .tileEdgeMeters = 32.0,
+                                                       .distanceToObserverMeters = 130.0,
+                                                       .horizontalFilterWidthMeters = 0.50,
+                                                       .metersPerPixel = 0.07});
+    const ArchetypeCompositeSample moltenZeroBudget =
+        evaluateArchetypeHierarchy(moltenSurfaceQuery, moltenContext, LiveArchetypeEvents{},
+                                   ArchetypeLodContext{.lodLevel = 3U,
+                                                       .tileEdgeMeters = 128.0,
+                                                       .distanceToObserverMeters = 600.0,
+                                                       .horizontalFilterWidthMeters = 2.0,
+                                                       .metersPerPixel = 0.80});
 
     WorldArchetypeContext solidifiedContext = moltenContext;
     solidifiedContext.surfaceTemperatureKelvin = 320.0;
@@ -56,12 +71,14 @@ namespace derivean::engine::test::detail {
         for (int offsetNorth = -42; offsetNorth <= 42; offsetNorth += 2) {
             const core::Vector3Double shiftedDirection = core::normalizeVector(core::addVectors(
                 moltenContext.unitDirection,
-                core::addVectors(core::scaleVector(eastTangent, static_cast<double>(offsetEast) / moltenContext.planetRadiusMeters),
-                                 core::scaleVector(northTangent, static_cast<double>(offsetNorth) / moltenContext.planetRadiusMeters))));
-            const core::Vector3Double queryPoint = core::scaleVector(
-                shiftedDirection, moltenContext.planetRadiusMeters + moltenContext.elevationMeters);
-            const ArchetypeCompositeSample sample = evaluateArchetypeHierarchy(
-                queryPoint, moltenContext, LiveArchetypeEvents{}, ArchetypeDetailBudget{.detailBudget = 1.0});
+                core::addVectors(
+                    core::scaleVector(eastTangent, static_cast<double>(offsetEast) / moltenContext.planetRadiusMeters),
+                    core::scaleVector(northTangent,
+                                      static_cast<double>(offsetNorth) / moltenContext.planetRadiusMeters))));
+            const core::Vector3Double queryPoint =
+                core::scaleVector(shiftedDirection, moltenContext.planetRadiusMeters + moltenContext.elevationMeters);
+            const ArchetypeCompositeSample sample =
+                evaluateArchetypeHierarchy(queryPoint, moltenContext, LiveArchetypeEvents{}, ArchetypeLodContext{});
             const double reliefMeters = -sample.volume.signedDistanceMeters;
             minimumSlabReliefMeters = std::min(minimumSlabReliefMeters, reliefMeters);
             maximumSlabReliefMeters = std::max(maximumSlabReliefMeters, reliefMeters);
@@ -71,8 +88,10 @@ namespace derivean::engine::test::detail {
                 ++solidSlabSampleCount;
             }
             if (reliefMeters > 0.75 && sample.volume.moltenCrustWeight >= 0.98f) {
-                minimumSlabTopTemperatureKelvin = std::min(minimumSlabTopTemperatureKelvin, sample.volume.temperatureKelvin);
-                maximumSlabTopTemperatureKelvin = std::max(maximumSlabTopTemperatureKelvin, sample.volume.temperatureKelvin);
+                minimumSlabTopTemperatureKelvin =
+                    std::min(minimumSlabTopTemperatureKelvin, sample.volume.temperatureKelvin);
+                maximumSlabTopTemperatureKelvin =
+                    std::max(maximumSlabTopTemperatureKelvin, sample.volume.temperatureKelvin);
                 if (sample.volume.temperatureKelvin >= 760.0f && sample.volume.temperatureKelvin <= 1'165.0f &&
                     sample.volume.linearAlbedoRgb.r >= 0.050f && sample.volume.linearAlbedoRgb.r <= 0.130f &&
                     sample.volume.roughness >= 0.42f && sample.volume.roughness <= 0.87f) {
@@ -81,7 +100,8 @@ namespace derivean::engine::test::detail {
             }
             if (reliefMeters < -0.30 && sample.volume.temperatureKelvin >= 1'480.0f &&
                 sample.volume.roughness <= 0.45f) {
-                minimumHotRiftTemperatureKelvin = std::min(minimumHotRiftTemperatureKelvin, sample.volume.temperatureKelvin);
+                minimumHotRiftTemperatureKelvin =
+                    std::min(minimumHotRiftTemperatureKelvin, sample.volume.temperatureKelvin);
                 sawHotRecessedRift = true;
             }
         }
@@ -108,9 +128,10 @@ namespace derivean::engine::test::detail {
             core::scaleVector(eastTangent, static_cast<double>(offsetEast) / coolingCrustContext.planetRadiusMeters)));
         const core::Vector3Double queryPoint = core::scaleVector(
             shiftedDirection, coolingCrustContext.planetRadiusMeters + coolingCrustContext.elevationMeters);
-        const ArchetypeCompositeSample cooledSample = evaluateArchetypeHierarchy(
-            queryPoint, coolingCrustContext, LiveArchetypeEvents{}, ArchetypeDetailBudget{.detailBudget = 1.0});
-        maximumCooledTemperatureKelvin = std::max(maximumCooledTemperatureKelvin, cooledSample.volume.temperatureKelvin);
+        const ArchetypeCompositeSample cooledSample =
+            evaluateArchetypeHierarchy(queryPoint, coolingCrustContext, LiveArchetypeEvents{}, ArchetypeLodContext{});
+        maximumCooledTemperatureKelvin =
+            std::max(maximumCooledTemperatureKelvin, cooledSample.volume.temperatureKelvin);
     }
 
     const bool moltenValid =
@@ -174,19 +195,19 @@ namespace derivean::engine::test::detail {
     ArchetypeDebugSettings forceFallback{};
     forceFallback.forceFallbackMode = true;
     const ArchetypeCompositeSample forcedFallbackSample = evaluateArchetypeHierarchy(
-        moltenSurfaceQuery, moltenContext, LiveArchetypeEvents{}, ArchetypeDetailBudget{}, forceFallback);
+        moltenSurfaceQuery, moltenContext, LiveArchetypeEvents{}, ArchetypeLodContext{}, forceFallback);
 
     ArchetypeDebugSettings disableFluidAndInstances{};
     disableFluidAndInstances.enableFluidChannel = false;
     disableFluidAndInstances.enableInstanceChannel = false;
     const ArchetypeCompositeSample channelMutedSample = evaluateArchetypeHierarchy(
-        moltenSurfaceQuery, moltenContext, LiveArchetypeEvents{}, ArchetypeDetailBudget{}, disableFluidAndInstances);
+        moltenSurfaceQuery, moltenContext, LiveArchetypeEvents{}, ArchetypeLodContext{}, disableFluidAndInstances);
 
     ArchetypeDebugSettings maskOutMolten{};
     maskOutMolten.enabledArchetypeBitmask =
         allArchetypesEnabledBitmask & ~archetypeIdentifierBitmaskBit(ArchetypeIdentifier::MoltenSilicateOcean);
     const ArchetypeCompositeSample maskedSample = evaluateArchetypeHierarchy(
-        moltenSurfaceQuery, moltenContext, LiveArchetypeEvents{}, ArchetypeDetailBudget{}, maskOutMolten);
+        moltenSurfaceQuery, moltenContext, LiveArchetypeEvents{}, ArchetypeLodContext{}, maskOutMolten);
 
     const bool togglesValid =
         forcedFallbackSample.regionalWeights.isFallback && forcedFallbackSample.volume.isFallbackGrey &&

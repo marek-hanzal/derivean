@@ -40,14 +40,15 @@ void TerrainTileManager::release() noexcept {
     device_ = nullptr;
     swapchainFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
     activeFrameIdentity_ = {};
-    previousRepresentationByBounds_.clear();
+    quadtreeHysteresisState_.clear();
     tileCache_.clear();
     drawBatches_.clear();
     desiredCameraTiles_.clear();
     desiredShadowOnlyTiles_.clear();
     uploadCandidates_.clear();
-    hotTileKeys_.clear();
+    hotBounds_.clear();
     frameCounter_ = remainingUnbuiltTileCount_ = 0U;
+    lastTileBakeMilliseconds_ = 0.0;
     initialWarmupCompleted_ = hasPendingNearFieldStratifiedTiles_ = hasDeferredGpuUpload_ = false;
 }
 
@@ -63,24 +64,23 @@ void TerrainTileManager::synchronizeFrameIdentity(const engine::surfaceExplorer:
         !activeFrameIdentity_.initialized || !activeFrameIdentity_.matchesChartFrame(nextIdentity);
     if (chartFrameChanged) {
         tileCache_.clear();
-        previousRepresentationByBounds_.clear();
+        quadtreeHysteresisState_.clear();
         invalidateTerrainTileGpuArenas(gpuArenas_);
         initialWarmupCompleted_ = false;
-    } else if (activeFrameIdentity_.chartIdentityHash != nextIdentity.chartIdentityHash) {
-        previousRepresentationByBounds_.clear();
     }
     activeFrameIdentity_ = nextIdentity;
 }
 
 bool TerrainTileManager::prepareAndUploadFrame(
-    SDL_GPUCommandBuffer* commandBuffer, std::span<const glm::vec4> culledVisibleChunks,
-    const engine::surfaceExplorer::SurfaceChunkStream& stream, const engine::surfaceExplorer::SurfaceExplorer& explorer,
-    const engine::surfaceExplorer::SurfaceRelief* relief, double planetRadiusMeters, glm::dvec2 horizonRingCenterMeters,
-    double horizonRingInnerHalfExtentMeters, bool horizonRingActive,
-    const world::PlanetSurfaceUniforms& surfaceUniforms, core::WorkQueue* workQueue, bool allowProgressiveStreaming,
-    std::uint64_t landingGeneration, double uploadBudgetMilliseconds, double* recordedUploadMillisecondsOut) {
+    SDL_GPUCommandBuffer* commandBuffer, const engine::surfaceExplorer::SurfaceExplorer& explorer,
+    const engine::surfaceExplorer::SurfaceRelief* relief, double planetRadiusMeters,
+    const world::PlanetSurfaceUniforms& surfaceUniforms,
+    const simulation::columnHydrosphere::OceanWaveGpuFieldSnapshot* oceanWaveFieldSnapshot, core::WorkQueue* workQueue,
+    bool allowProgressiveStreaming, std::uint64_t landingGeneration, double uploadBudgetMilliseconds,
+    double* recordedUploadMillisecondsOut) {
     drawBatches_.clear();
     remainingUnbuiltTileCount_ = 0U;
+    lastTileBakeMilliseconds_ = 0.0;
     hasPendingNearFieldStratifiedTiles_ = hasDeferredGpuUpload_ = false;
     gpuArenas_.lastUploadedBytes = 0U;
     if (device_ == nullptr || commandBuffer == nullptr || !world::isVolumetricTerrainEligible(relief) ||
@@ -99,28 +99,32 @@ bool TerrainTileManager::prepareAndUploadFrame(
         workQueue, allowProgressiveStreaming ? 1U : 5U, &hasPendingNearFieldStratifiedTiles_));
     synchronizeFrameIdentity(explorer, *relief, planetRadiusMeters, landingGeneration);
 
-    planAndCompileDesiredTerrainTiles(
-        culledVisibleChunks, stream, explorer, *relief, planetRadiusMeters, horizonRingCenterMeters,
-        horizonRingInnerHalfExtentMeters, horizonRingActive, activeFrameIdentity_, workQueue, allowProgressiveStreaming,
-        frameCounter_, initialWarmupCompleted_, previousRepresentationByBounds_, tileCache_, gpuArenas_,
-        desiredCameraTiles_, desiredShadowOnlyTiles_, uploadCandidates_, hotTileKeys_, remainingUnbuiltTileCount_);
+    planAndCompileDesiredTerrainTiles(explorer, *relief, planetRadiusMeters, surfaceUniforms, activeFrameIdentity_,
+                                      workQueue, allowProgressiveStreaming, frameCounter_, initialWarmupCompleted_,
+                                      quadtreeHysteresisState_, tileCache_, gpuArenas_, desiredCameraTiles_,
+                                      desiredShadowOnlyTiles_, uploadCandidates_, hotBounds_,
+                                      remainingUnbuiltTileCount_, lastTileBakeMilliseconds_);
 
-    if (!uploadTerrainTilesToGpuArenas(device_, commandBuffer, gpuArenas_, uploadCandidates_, tileCache_, hotTileKeys_,
-                                       frameCounter_, allowProgressiveStreaming, uploadBudgetMilliseconds,
-                                       hasDeferredGpuUpload_, recordedUploadMillisecondsOut)) {
+    if (!uploadTerrainTilesToGpuArenas(device_, commandBuffer, gpuArenas_, uploadCandidates_, hotBounds_, frameCounter_,
+                                       allowProgressiveStreaming, uploadBudgetMilliseconds, hasDeferredGpuUpload_,
+                                       recordedUploadMillisecondsOut)) {
         finishSubmission(false);
         return false;
     }
 
-    resolveActiveTerrainDrawBatches(desiredCameraTiles_, desiredShadowOnlyTiles_, surfaceUniforms, frameCounter_,
-                                    gpuArenas_, drawBatches_);
+    resolveActiveTerrainDrawBatches(desiredCameraTiles_, desiredShadowOnlyTiles_, explorer, surfaceUniforms,
+                                    frameCounter_, gpuArenas_, drawBatches_);
 
     if (!drawBatches_.translucentFluidBatches.empty()) {
-        const auto explorerView =
-            engine::surfaceExplorer::readSurfaceExplorerView(explorer, planetRadiusMeters, relief);
-        const world::OceanWaveFieldFrameData waveFieldData =
-            world::buildOceanWaveFieldFrameData(explorer, explorerView, planetRadiusMeters, relief);
-        if (!vertexWaveTextures_.ensureInitializedAndUpdated(commandBuffer, waveFieldData.snapshot)) {
+        const auto resolveSnapshot = [&]() {
+            if (oceanWaveFieldSnapshot != nullptr) {
+                return *oceanWaveFieldSnapshot;
+            }
+            const auto explorerView =
+                engine::surfaceExplorer::readSurfaceExplorerView(explorer, planetRadiusMeters, relief);
+            return world::buildOceanWaveFieldFrameData(explorer, explorerView, planetRadiusMeters, relief).snapshot;
+        };
+        if (!vertexWaveTextures_.ensureInitializedAndUpdated(commandBuffer, resolveSnapshot())) {
             finishSubmission(false);
             return false;
         }
@@ -134,53 +138,47 @@ void TerrainTileManager::drawDepthOnly(SDL_GPURenderPass* renderPass, SDL_GPUCom
     const bool isShadowCascade = depthPassMode == world::SurfaceDepthPassMode::ShadowCascade;
     detail::recordTerrainTileDepthDraws(
         renderPass, commandBuffer,
+        isShadowCascade ? pipelines_.cdlodShadowDepthPipeline : pipelines_.cdlodPrepassDepthPipeline,
         isShadowCascade ? pipelines_.volumetricShadowDepthPipeline : pipelines_.volumetricPrepassDepthPipeline,
-        isShadowCascade ? pipelines_.meshletShadowDepthPipeline : pipelines_.meshletPrepassDepthPipeline, gpuArenas_,
-        drawBatches_, passUniforms, depthPassMode);
+        gpuArenas_, drawBatches_, passUniforms, depthPassMode);
 }
 
-void TerrainTileManager::drawOpaque(
-    SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-    const world::PlanetSurfaceUniforms& surfaceUniforms,
-    const world::AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
-    const world::MagmaCrustShaderUniforms& magmaCrustUniforms,
-    const world::CascadeShadowShaderUniforms& cascadeShadowUniforms,
-    const world::SurfaceLightingClipmap* surfaceClipmap,
-    const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
-    const world::AtmosphereLookupTextures* atmosphereLookupTextures,
-    const world::SurfaceDetailTextures* surfaceDetailTextures,
-    const world::CascadeShadowRenderer* cascadeShadowRenderer,
-    const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion, bool useLinearHdrPipeline) const noexcept {
+void TerrainTileManager::drawOpaque(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
+                                    const world::PlanetSurfaceUniforms& surfaceUniforms,
+                                    const world::AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
+                                    const world::MagmaCrustShaderUniforms& magmaCrustUniforms,
+                                    const world::CascadeShadowShaderUniforms& cascadeShadowUniforms,
+                                    const world::SurfaceLightingClipmap* surfaceClipmap,
+                                    const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
+                                    const world::AtmosphereLookupTextures* atmosphereLookupTextures,
+                                    const world::CascadeShadowRenderer* cascadeShadowRenderer,
+                                    const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
+                                    bool useLinearHdrPipeline, bool reusePrepassDepth) const noexcept {
+    SDL_GPUGraphicsPipeline* cdlodPipeline =
+        reusePrepassDepth
+            ? (useLinearHdrPipeline ? pipelines_.cdlodHdrDepthEqualPipeline : pipelines_.cdlodSdrDepthEqualPipeline)
+            : (useLinearHdrPipeline ? pipelines_.cdlodHdrDepthWritePipeline : pipelines_.cdlodSdrDepthWritePipeline);
+    SDL_GPUGraphicsPipeline* volumetricPipeline =
+        reusePrepassDepth ? (useLinearHdrPipeline ? pipelines_.volumetricHdrDepthEqualPipeline
+                                                  : pipelines_.volumetricSdrDepthEqualPipeline)
+                          : (useLinearHdrPipeline ? pipelines_.volumetricHdrDepthWritePipeline
+                                                  : pipelines_.volumetricSdrDepthWritePipeline);
     detail::recordTerrainTileOpaqueDraws(
-        renderPass, commandBuffer,
-        useLinearHdrPipeline ? pipelines_.volumetricHdrPipeline : pipelines_.volumetricSdrPipeline,
-        useLinearHdrPipeline ? pipelines_.meshletHdrPipeline : pipelines_.meshletSdrPipeline,
+        renderPass, commandBuffer, cdlodPipeline, volumetricPipeline,
         useLinearHdrPipeline ? pipelines_.opaqueFluidHdrPipeline : pipelines_.opaqueFluidSdrPipeline, gpuArenas_,
         drawBatches_, pipelines_.fallbackView(), surfaceUniforms, atmosphereLookupUniforms, magmaCrustUniforms,
-        cascadeShadowUniforms, surfaceClipmap, volumetricCloudNoise, atmosphereLookupTextures, surfaceDetailTextures,
-        cascadeShadowRenderer, screenSpaceOcclusion);
+        cascadeShadowUniforms, surfaceClipmap, volumetricCloudNoise, atmosphereLookupTextures, cascadeShadowRenderer,
+        screenSpaceOcclusion);
 }
 
-bool TerrainTileManager::drawTranslucentFluidPass(
-    SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget, SDL_GPUTextureFormat colorTargetFormat,
-    SDL_GPUTexture* depthTarget, std::uint32_t depthWidthPixels, std::uint32_t depthHeightPixels,
-    const world::SurfaceLightingClipmap& surfaceClipmap,
-    const world::VolumetricCloudNoiseTextures& volumetricCloudNoise,
-    const world::OceanWaveFieldTextures& oceanWaveFieldTextures,
-    const world::AtmosphereLookupTextures& atmosphereLookupTextures,
-    const world::PlanetSurfaceUniforms& surfaceUniforms,
-    const engine::surfaceExplorer::SurfaceExplorerView& explorerView, float nearPlaneMeters, float farPlaneMeters,
-    bool useLinearHdrPipeline, const SDL_Rect* viewport) noexcept {
+bool TerrainTileManager::drawTranslucentFluidPass(const TerrainTileTranslucentPassInputs& passInputs) noexcept {
     if (!hasDrawableTranslucentFluidTiles()) {
         return true;
     }
     return detail::recordTerrainTileTranslucentFluidPass(
         graphicsDevice_, device_, swapchainFormat_, pipelines_.translucentFluidHdrPipeline,
         pipelines_.translucentFluidSdrPipeline, pipelines_.downsampleHdrPipeline, gpuArenas_, drawBatches_,
-        vertexWaveTextures_, pipelines_.fallbackView(), sceneCopyState_, commandBuffer, colorTarget, colorTargetFormat,
-        depthTarget, depthWidthPixels, depthHeightPixels, surfaceClipmap, volumetricCloudNoise, oceanWaveFieldTextures,
-        atmosphereLookupTextures, surfaceUniforms, explorerView, nearPlaneMeters, farPlaneMeters, useLinearHdrPipeline,
-        viewport);
+        vertexWaveTextures_, pipelines_.fallbackView(), sceneCopyState_, passInputs);
 }
 
 void TerrainTileManager::finishSubmission(bool wasSubmitted) noexcept {

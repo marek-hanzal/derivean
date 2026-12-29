@@ -53,29 +53,24 @@ struct EvaluatedThreeBandArchetypeNode {
         primaryArchetype == engine::terrainArchetypes::ArchetypeIdentifier::Fallback ||
         primaryArchetype == engine::terrainArchetypes::ArchetypeIdentifier::MoltenSilicateOcean ||
         primaryArchetype == engine::terrainArchetypes::ArchetypeIdentifier::LiquidWaterOcean;
-    const double detailBudgetValue =
-        isEraOneArchetype
-            ? (1.0 - simulation::math::evaluateSmoothStep(bandBMinimumDistanceMeters, bandBMaximumHalfExtentMeters,
-                                                          horizontalDistanceMeters))
-            : 1.0;
     const double distanceRampFilterWidthMeters =
         std::clamp(16.0 + 0.011 * std::max(horizontalDistanceMeters - bandAMaximumDistanceMeters, 0.0), 16.0, 240.0);
     // Match Band A's exact voxel filter width (edge / 16) for zero-hole near-field handoff tiles inside Band A's
     // radius, joining the outer 16..240 m distance ramp continuously at bandAMaximumDistanceMeters.
-    const double continuousFilterWidthMeters =
-        isEraOneArchetype
-            ? std::max(horizontalFilterWidthMeters, 0.25)
-            : (horizontalDistanceMeters < bandAMaximumDistanceMeters
-                   ? std::clamp(horizontalFilterWidthMeters, 0.25, 16.0)
-                   : distanceRampFilterWidthMeters);
+    const double continuousFilterWidthMeters = isEraOneArchetype
+                                                   ? std::max(horizontalFilterWidthMeters, 0.25)
+                                                   : (horizontalDistanceMeters < bandAMaximumDistanceMeters
+                                                          ? std::clamp(horizontalFilterWidthMeters, 0.25, 16.0)
+                                                          : distanceRampFilterWidthMeters);
     const engine::terrainArchetypes::LocalFeatureArchetypeResult localFeature =
         engine::terrainArchetypes::evaluateLocalFeatureArchetype(
             archetypeContext.worldPositionMeters, archetypeContext, regionalWeights,
-            engine::terrainArchetypes::ArchetypeDetailBudget{
-                .detailBudget = detailBudgetValue,
-                .distanceMeters = horizontalDistanceMeters,
-                .bandIndex = 1U,
+            engine::terrainArchetypes::ArchetypeLodContext{
+                .lodLevel = 4U,
+                .tileEdgeMeters = continuousFilterWidthMeters * 64.0,
+                .distanceToObserverMeters = horizontalDistanceMeters,
                 .horizontalFilterWidthMeters = continuousFilterWidthMeters,
+                .metersPerPixel = std::max(horizontalDistanceMeters / 600.0, 0.05),
             },
             debugSettings);
 
@@ -149,18 +144,15 @@ struct EvaluatedThreeBandArchetypeNode {
     const engine::terrainArchetypes::RegionalArchetypeWeights regionalWeights =
         engine::terrainArchetypes::evaluateRegionalArchetype(archetypeContext, debugSettings);
     const auto primaryArchetype = regionalWeights.primaryIdentifier;
-    const bool isEraOneArchetype =
-        primaryArchetype == engine::terrainArchetypes::ArchetypeIdentifier::Fallback ||
-        primaryArchetype == engine::terrainArchetypes::ArchetypeIdentifier::MoltenSilicateOcean ||
-        primaryArchetype == engine::terrainArchetypes::ArchetypeIdentifier::LiquidWaterOcean;
     const engine::terrainArchetypes::LocalFeatureArchetypeResult localFeature =
         engine::terrainArchetypes::evaluateLocalFeatureArchetype(
             archetypeContext.worldPositionMeters, archetypeContext, regionalWeights,
-            engine::terrainArchetypes::ArchetypeDetailBudget{
-                .detailBudget = isEraOneArchetype ? 0.0 : 1.0,
-                .distanceMeters = bandCInnerHalfExtentMeters,
-                .bandIndex = 2U,
+            engine::terrainArchetypes::ArchetypeLodContext{
+                .lodLevel = 10U,
+                .tileEdgeMeters = std::max(horizontalFilterWidthMeters, 16.0) * 64.0,
+                .distanceToObserverMeters = bandCInnerHalfExtentMeters,
                 .horizontalFilterWidthMeters = std::max(horizontalFilterWidthMeters, 16.0),
+                .metersPerPixel = bandCInnerHalfExtentMeters / 600.0,
             },
             debugSettings);
 

@@ -43,8 +43,7 @@ constexpr std::uint32_t volumetricTestHeightPixels = 720U;
         if (!drawOneFrame()) {
             return false;
         }
-        if (warmupFrame >= 4 && !renderer.hasPendingProgressiveChunks() &&
-            renderer.activeStaticTransitionCount() == 0U) {
+        if (warmupFrame >= 4 && !renderer.hasPendingProgressiveChunks()) {
             break;
         }
     }
@@ -52,13 +51,14 @@ constexpr std::uint32_t volumetricTestHeightPixels = 720U;
         return false;
     }
 
-    metricsOut.visibleBricks = renderer.volumetricVisibleBrickCount();
-    metricsOut.residentGpuBricks = renderer.volumetricTerrainRenderer().residentGpuBrickCount();
-    metricsOut.uploadedTriangles = renderer.volumetricUploadedTriangleCount();
-    metricsOut.coveredStaticChunks = renderer.volumetricCoveredStaticChunkCount();
+    const auto& tileManager = renderer.terrainTileManager();
+    metricsOut.visibleBricks = tileManager.activeTileCount();
+    metricsOut.residentGpuBricks = tileManager.residentGpuTileCount();
+    metricsOut.uploadedTriangles = tileManager.activeTriangleCount();
+    metricsOut.coveredStaticChunks = tileManager.activeCdlodTileCount();
     metricsOut.remainingHeightfieldChunks = renderer.heightfieldChunkCount();
-    metricsOut.allocatedGpuBytes = renderer.volumetricTerrainRenderer().allocatedGpuBytes();
-    metricsOut.volumetricSteadyUploadedBytes = renderer.volumetricTerrainRenderer().lastUploadedGeometryBytes();
+    metricsOut.allocatedGpuBytes = tileManager.allocatedGpuBytes();
+    metricsOut.volumetricSteadyUploadedBytes = tileManager.lastUploadedGeometryBytes();
     metricsOut.totalSteadyUploadedBytes = renderer.lastUploadedGeometryBytes();
     metricsOut.shadowCascadesActive = renderer.lastShadowCascadesActive();
 
@@ -73,8 +73,7 @@ constexpr std::uint32_t volumetricTestHeightPixels = 720U;
             }
             frameSamples.push_back(frameMilliseconds);
             metricsOut.volumetricSteadyUploadedBytes =
-                std::max(metricsOut.volumetricSteadyUploadedBytes,
-                         renderer.volumetricTerrainRenderer().lastUploadedGeometryBytes());
+                std::max(metricsOut.volumetricSteadyUploadedBytes, tileManager.lastUploadedGeometryBytes());
             metricsOut.totalSteadyUploadedBytes =
                 std::max(metricsOut.totalSteadyUploadedBytes, renderer.lastUploadedGeometryBytes());
         }
@@ -192,10 +191,11 @@ constexpr std::uint32_t volumetricTestHeightPixels = 720U;
     const bool rendered = renderAndMeasureVolumetricSite(graphicsDevice, target, renderer, skyTextures, explorer,
                                                          *relief, planetRadiusMeters, skyLayout, options, false, {},
                                                          nullptr, magmaMetrics, magmaLuminance);
-    std::printf("[volumetric-terrain] year0-magma-isolation bricks=%zu coveredChunks=%zu groundLuminance=%.1f\n",
-                magmaMetrics.visibleBricks, magmaMetrics.coveredStaticChunks, magmaLuminance);
-    return rendered && magmaMetrics.visibleBricks == 0U && magmaMetrics.coveredStaticChunks == 0U &&
-           magmaMetrics.uploadedTriangles == 0U;
+    const std::size_t volumetricHybridTiles = renderer.terrainTileManager().activeVolumetricTileCount();
+    std::printf("[volumetric-terrain] year0-magma-isolation tiles=%zu cdlod=%zu volumetric=%zu groundLuminance=%.1f\n",
+                magmaMetrics.visibleBricks, magmaMetrics.coveredStaticChunks, volumetricHybridTiles, magmaLuminance);
+    return rendered && magmaMetrics.visibleBricks > 0U && magmaMetrics.coveredStaticChunks > 0U &&
+           volumetricHybridTiles == 0U && magmaMetrics.uploadedTriangles > 0U;
 }
 
 } // namespace

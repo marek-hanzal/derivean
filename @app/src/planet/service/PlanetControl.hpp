@@ -156,17 +156,20 @@ class PlanetControl final {
         return surfaceSession_.surface;
     }
 
-    void recordSurfaceRenderStats(std::size_t visibleChunkCount, std::uint32_t heightfieldChunkCount) noexcept {
-        surfaceSession_.lastVisibleChunkCount = visibleChunkCount;
-        surfaceSession_.lastHeightfieldChunkCount = heightfieldChunkCount;
+    void recordSurfaceRenderStats(const SurfaceRenderStatistics& renderStatistics) noexcept {
+        surfaceSession_.renderStatistics = renderStatistics;
+    }
+
+    [[nodiscard]] const SurfaceRenderStatistics& surfaceRenderStatistics() const noexcept {
+        return surfaceSession_.renderStatistics;
     }
 
     [[nodiscard]] std::size_t surfaceVisibleChunkCount() const noexcept {
-        return surfaceSession_.lastVisibleChunkCount;
+        return surfaceSession_.renderStatistics.visibleChunkCount;
     }
 
     [[nodiscard]] std::uint32_t surfaceHeightfieldChunkCount() const noexcept {
-        return surfaceSession_.lastHeightfieldChunkCount;
+        return surfaceSession_.renderStatistics.heightfieldChunkCount;
     }
 
     [[nodiscard]] double lastSurfaceFlowMilliseconds() const noexcept {

@@ -112,17 +112,18 @@ bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevi
             image ? measureSurfacePatchColor(*image, 128, 380, 1024, 280) : PatchColorStatistics{};
         const PatchColorStatistics skyStatistics =
             image ? measureSurfacePatchColor(*image, 128, 24, 1024, 140) : PatchColorStatistics{};
-        const bool posePassed = saved && surfaceRenderer.volumetricUploadedTriangleCount() > 0U &&
-                                surfaceRenderer.breaklineMeshletRenderer().uploadedTriangleCount() > 0U &&
-                                surfaceRenderer.horizonEnvelopeRenderer().triangleCount() > 0U &&
+        const auto& tileManager = surfaceRenderer.terrainTileManager();
+        const bool posePassed = saved && tileManager.activeTileCount() > 0U && tileManager.activeTriangleCount() > 0U &&
                                 groundStatistics.meanLuminance > 4.0 && skyStatistics.meanLuminance > 4.0;
-        std::printf("[archetype-showcase] archetype=%s pose=%s saved=%s bandA_tris=%zu bandB_tris=%zu bandC_tris=%zu "
-                    "lum=(sky=%.1f,ground=%.1f) pass=%d\n",
-                    archetypeName.c_str(), pose.suffix, outputPath.string().c_str(),
-                    surfaceRenderer.volumetricUploadedTriangleCount(),
-                    surfaceRenderer.breaklineMeshletRenderer().uploadedTriangleCount(),
-                    surfaceRenderer.horizonEnvelopeRenderer().triangleCount(), skyStatistics.meanLuminance,
-                    groundStatistics.meanLuminance, posePassed ? 1 : 0);
+        std::printf("[archetype-showcase] archetype=%s pose=%s saved=%s tiles=%zu (cdlod=%zu,vol=%zu,fluid=%zu) "
+                    "tris=%zu draws=%zu bake=%.2fms encode=%.2fms vram=%.2fMB lum=(sky=%.1f,ground=%.1f) pass=%d\n",
+                    archetypeName.c_str(), pose.suffix, outputPath.string().c_str(), tileManager.activeTileCount(),
+                    tileManager.activeCdlodTileCount(), tileManager.activeVolumetricTileCount(),
+                    tileManager.activeFluidTileCount(), tileManager.activeTriangleCount(),
+                    tileManager.activeDrawCallCount(), tileManager.lastTileBakeMilliseconds(),
+                    surfaceRenderer.lastGpuEncodeMilliseconds(),
+                    static_cast<double>(tileManager.allocatedGpuBytes()) / (1024.0 * 1024.0),
+                    skyStatistics.meanLuminance, groundStatistics.meanLuminance, posePassed ? 1 : 0);
         passed &= posePassed;
     }
 

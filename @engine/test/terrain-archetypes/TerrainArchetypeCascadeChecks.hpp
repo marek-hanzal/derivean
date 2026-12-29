@@ -111,7 +111,7 @@ namespace derivean::engine::test::detail {
                     core::scaleVector(northTangent, static_cast<double>(offsetNorth) / cascadeContext.planetRadiusMeters))));
             const core::Vector3Double queryPoint = core::scaleVector(
                 shiftedDirection, cascadeContext.planetRadiusMeters + cascadeContext.elevationMeters);
-            const ArchetypeDetailBudget fineBudget{.detailBudget = 1.0, .horizontalFilterWidthMeters = 1.0};
+            const ArchetypeLodContext fineBudget{.horizontalFilterWidthMeters = 1.0};
             const LocalFeatureArchetypeResult firstSample =
                 evaluateLocalFeatureArchetype(queryPoint, snowyCheckContext, cascadeWeights, fineBudget);
             if (firstSample != evaluateLocalFeatureArchetype(queryPoint, snowyCheckContext, cascadeWeights, fineBudget) ||

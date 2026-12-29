@@ -1,6 +1,5 @@
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
-#include "archetype-fluid/service/TileFluidRenderer.hpp"
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "hdr-bloom/service/HdrBloomPostProcess.hpp"
@@ -17,9 +16,7 @@
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
-#include "surface-volumetric-terrain/service/VolumetricTerrainRenderer.hpp"
-#include "three-band-terrain/service/BreaklineMeshletRenderer.hpp"
-#include "three-band-terrain/service/HorizonEnvelopeRenderer.hpp"
+#include "terrain-tile-manager/service/TerrainTileManager.hpp"
 
 #include <cstdint>
 
@@ -51,7 +48,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             ? inputs.hdrBloomPostProcess->prepareSceneTarget(resolvedDepthWidthPixels, resolvedDepthHeightPixels)
             : nullptr;
     const bool useLinearHdrPipeline = hdrSceneTarget != nullptr;
-    PlanetSurfaceUniforms surfaceUniforms = preparedFrame.surfaceUniforms;
+    PlanetSurfaceUniforms surfaceUniforms = withAmbientMoltenSkinUniforms(preparedFrame.surfaceUniforms, inputs.relief);
     PlanetSurfaceSkyUniforms skyUniforms = preparedFrame.skyUniforms;
     if (useLinearHdrPipeline) {
         surfaceUniforms.linearHdrOutput = 1.0f;
@@ -65,19 +62,12 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     const std::uint32_t skyViewportHeightPixels = hasCustomViewport
                                                       ? static_cast<std::uint32_t>(options.viewport->h)
                                                       : (hasResolvedDepthExtent ? resolvedDepthHeightPixels : 0U);
-    const bool hasVolumetricTerrain =
-        inputs.volumetricTerrainRenderer != nullptr && inputs.volumetricTerrainRenderer->hasDrawableBricks();
-    const bool hasBreaklineMeshlets =
-        inputs.breaklineMeshletRenderer != nullptr && inputs.breaklineMeshletRenderer->hasDrawableMeshlets();
-    const bool hasHorizonEnvelope =
-        inputs.horizonEnvelopeRenderer != nullptr && inputs.horizonEnvelopeRenderer->hasDrawableRing();
-    const bool hasOpaqueFluid =
-        inputs.tileFluidRenderer != nullptr && inputs.tileFluidRenderer->hasDrawableOpaqueFluidTiles();
-    const bool hasTranslucentFluid = inputs.tileFluidRenderer != nullptr &&
+    const bool hasOpaqueTerrain =
+        inputs.terrainTileManager != nullptr && inputs.terrainTileManager->hasDrawableOpaqueTiles();
+    const bool hasTranslucentFluid = inputs.terrainTileManager != nullptr &&
                                      inputs.atmosphereLookupTextures != nullptr &&
-                                     inputs.tileFluidRenderer->hasDrawableTranslucentFluidTiles();
-    const bool hasAnyTerrainGeometry =
-        hasVolumetricTerrain || hasBreaklineMeshlets || hasHorizonEnvelope || hasOpaqueFluid || hasTranslucentFluid;
+                                     inputs.terrainTileManager->hasDrawableTranslucentFluidTiles();
+    const bool hasAnyTerrainGeometry = hasOpaqueTerrain || hasTranslucentFluid;
     if (inputs.skyRenderer != nullptr && skyUniforms.atmosphericShellParameters.x > 0.0f &&
         !inputs.skyRenderer->prepareAtmosphereLayer(inputs.commandBuffer, skyUniforms, *inputs.volumetricCloudNoise,
                                                     skyViewportWidthPixels, skyViewportHeightPixels,
@@ -95,9 +85,10 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         inputs.dynamicVoxelRenderer != nullptr && inputs.dynamicVoxelRenderer->uploadedInstanceCount() != 0U;
     const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
     CascadeShadowShaderUniforms cascadeShadowUniforms{};
+    bool depthPrepassExecuted = false;
     if (!recordSurfaceShadowPrepassAndOcclusion(inputs, surfaceUniforms, resolvedDepthWidthPixels,
-                                                resolvedDepthHeightPixels, hasVolumetricTerrain, hasDynamicVoxels,
-                                                cascadeShadowUniforms)) {
+                                                resolvedDepthHeightPixels, hasDynamicVoxels, cascadeShadowUniforms,
+                                                depthPrepassExecuted)) {
         return false;
     }
 
@@ -109,13 +100,13 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         .load_op = SDL_GPU_LOADOP_CLEAR,
         .store_op = SDL_GPU_STOREOP_STORE,
     };
-    // Clear Pass-1 depth even after the GTAO depth prepass: Slang does not emit Metal [[position, invariant]], so
-    // cross-pipeline FMA differences at large chart offsets reject valid GREATER_OR_EQUAL fragments, while TBDR
-    // LOADOP_CLEAR avoids a DRAM depth tile load and preserves exact Pass-1 depth for sky and plume compositing.
+    // Reuse the reversed-Z camera depth prepass via LOADOP_LOAD + COMPAREOP_EQUAL (with -fpreserve-invariance on Metal
+    // vertex shaders) so Early-Z locks Pass-1 opaque shading overdraw strictly to 1.00x with zero duplicate
+    // rasterization.
     SDL_GPUDepthStencilTargetInfo depthTargetInformation{
         .texture = inputs.depthTarget,
         .clear_depth = 0.0f,
-        .load_op = SDL_GPU_LOADOP_CLEAR,
+        .load_op = depthPrepassExecuted ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR,
         .store_op = (hasTranslucentFluid || hasVolumetricPlumes) ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE,
     };
     SDL_GPURenderPass* renderPass =
@@ -135,39 +126,17 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         SDL_SetGPUScissor(renderPass, &viewportRectangle);
     }
 
-    const PlanetSurfaceUniforms surfaceUniformsWithAmbientMoltenSkin =
-        withAmbientMoltenSkinUniforms(surfaceUniforms, inputs.relief);
     const AtmosphereLookupSamplingUniforms sharedAtmosphereLookupUniforms =
         inputs.atmosphereLookupTextures != nullptr ? inputs.atmosphereLookupTextures->samplingUniforms()
                                                    : AtmosphereLookupSamplingUniforms{};
     const AtmosphereLookupSamplingUniforms* const sharedAtmosphereLookupPointer =
         inputs.atmosphereLookupTextures != nullptr ? &sharedAtmosphereLookupUniforms : nullptr;
-    if (hasVolumetricTerrain) {
-        inputs.volumetricTerrainRenderer->drawOpaque(
-            renderPass, inputs.commandBuffer, surfaceUniformsWithAmbientMoltenSkin, sharedAtmosphereLookupPointer,
-            preparedFrame.magmaCrustUniforms, cascadeShadowUniforms, inputs.surfaceClipmap, inputs.volumetricCloudNoise,
-            inputs.atmosphereLookupTextures, inputs.cascadeShadowRenderer, inputs.screenSpaceOcclusion,
-            useLinearHdrPipeline);
-    }
-    if (hasBreaklineMeshlets) {
-        inputs.breaklineMeshletRenderer->drawOpaque(
-            renderPass, inputs.commandBuffer, surfaceUniformsWithAmbientMoltenSkin, sharedAtmosphereLookupPointer,
-            preparedFrame.magmaCrustUniforms, cascadeShadowUniforms, inputs.surfaceClipmap, inputs.volumetricCloudNoise,
-            inputs.atmosphereLookupTextures, inputs.cascadeShadowRenderer, inputs.screenSpaceOcclusion,
-            useLinearHdrPipeline);
-    }
-    if (hasHorizonEnvelope) {
-        inputs.horizonEnvelopeRenderer->drawOpaque(
-            renderPass, inputs.commandBuffer, surfaceUniformsWithAmbientMoltenSkin, sharedAtmosphereLookupPointer,
-            preparedFrame.magmaCrustUniforms, inputs.surfaceClipmap, inputs.volumetricCloudNoise,
-            inputs.atmosphereLookupTextures, useLinearHdrPipeline);
-    }
-    if (hasOpaqueFluid) {
-        inputs.tileFluidRenderer->drawOpaque(renderPass, inputs.commandBuffer, surfaceUniformsWithAmbientMoltenSkin,
-                                             sharedAtmosphereLookupPointer, preparedFrame.magmaCrustUniforms,
-                                             cascadeShadowUniforms, inputs.surfaceClipmap, inputs.volumetricCloudNoise,
-                                             inputs.atmosphereLookupTextures, inputs.cascadeShadowRenderer,
-                                             inputs.screenSpaceOcclusion, useLinearHdrPipeline);
+    if (hasOpaqueTerrain) {
+        inputs.terrainTileManager->drawOpaque(renderPass, inputs.commandBuffer, surfaceUniforms,
+                                              sharedAtmosphereLookupPointer, preparedFrame.magmaCrustUniforms,
+                                              cascadeShadowUniforms, inputs.surfaceClipmap, inputs.volumetricCloudNoise,
+                                              inputs.atmosphereLookupTextures, inputs.cascadeShadowRenderer,
+                                              inputs.screenSpaceOcclusion, useLinearHdrPipeline, depthPrepassExecuted);
     }
     if (hasDynamicVoxels) {
         inputs.dynamicVoxelRenderer->draw(renderPass, inputs.commandBuffer, surfaceUniforms, cascadeShadowUniforms,
@@ -181,13 +150,24 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     SDL_EndGPURenderPass(renderPass);
 
     if (hasTranslucentFluid &&
-        !inputs.tileFluidRenderer->drawTranslucentPass(
-            inputs.commandBuffer, useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget,
-            useLinearHdrPipeline ? hdrSceneTextureFormat : inputs.swapchainFormat, inputs.depthTarget,
-            resolvedDepthWidthPixels, resolvedDepthHeightPixels, *inputs.surfaceClipmap, *inputs.volumetricCloudNoise,
-            *inputs.oceanWaveFieldTextures, *inputs.atmosphereLookupTextures, surfaceUniformsWithAmbientMoltenSkin,
-            preparedFrame.explorerView, 0.06f, farPlaneMeters, useLinearHdrPipeline,
-            options.viewport ? &*options.viewport : nullptr)) {
+        !inputs.terrainTileManager->drawTranslucentFluidPass(terrainTileManager::TerrainTileTranslucentPassInputs{
+            .commandBuffer = inputs.commandBuffer,
+            .colorTarget = useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget,
+            .colorTargetFormat = useLinearHdrPipeline ? hdrSceneTextureFormat : inputs.swapchainFormat,
+            .depthTarget = inputs.depthTarget,
+            .depthWidthPixels = resolvedDepthWidthPixels,
+            .depthHeightPixels = resolvedDepthHeightPixels,
+            .surfaceClipmap = inputs.surfaceClipmap,
+            .volumetricCloudNoise = inputs.volumetricCloudNoise,
+            .oceanWaveFieldTextures = inputs.oceanWaveFieldTextures,
+            .atmosphereLookupTextures = inputs.atmosphereLookupTextures,
+            .surfaceUniforms = &surfaceUniforms,
+            .explorerView = &preparedFrame.explorerView,
+            .nearPlaneMeters = 0.06f,
+            .farPlaneMeters = farPlaneMeters,
+            .useLinearHdrPipeline = useLinearHdrPipeline,
+            .viewport = options.viewport ? &*options.viewport : nullptr,
+        })) {
         return false;
     }
 

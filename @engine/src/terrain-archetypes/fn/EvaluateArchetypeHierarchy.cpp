@@ -14,15 +14,15 @@ namespace derivean::engine::terrainArchetypes {
 ArchetypeCompositeSample evaluateArchetypeHierarchy(const core::Vector3Double& queryPositionMeters,
                                                     const WorldArchetypeContext& worldContext,
                                                     const LiveArchetypeEvents& liveEvents,
-                                                    const ArchetypeDetailBudget& detailBudget,
+                                                    const ArchetypeLodContext& lodContext,
                                                     const ArchetypeDebugSettings& debugSettings) {
     const WorldArchetypeContext effectiveContext =
         debugSettings.enableWorldLayer ? applyLiveArchetypeEvents(worldContext, liveEvents) : worldContext;
     const RegionalArchetypeWeights regionalWeights = evaluateRegionalArchetype(effectiveContext, debugSettings);
     const LocalFeatureArchetypeResult localFeature = evaluateLocalFeatureArchetype(
-        queryPositionMeters, effectiveContext, regionalWeights, detailBudget, debugSettings);
+        queryPositionMeters, effectiveContext, regionalWeights, lodContext, debugSettings);
     std::vector<ArchetypeInstanceRecord> instances = evaluateMicroClutterArchetype(
-        queryPositionMeters, effectiveContext, regionalWeights, localFeature.volume, detailBudget, debugSettings);
+        queryPositionMeters, effectiveContext, regionalWeights, localFeature.volume, lodContext, debugSettings);
 
     return ArchetypeCompositeSample{
         .regionalWeights = regionalWeights,
@@ -34,7 +34,7 @@ ArchetypeCompositeSample evaluateArchetypeHierarchy(const core::Vector3Double& q
 
 std::vector<ArchetypeCompositeSample> evaluateArchetypeHierarchyBatch(
     std::span<const core::Vector3Double> queryPositionsMeters, std::span<const WorldArchetypeContext> worldContexts,
-    const LiveArchetypeEvents& liveEvents, const ArchetypeDetailBudget& detailBudget,
+    const LiveArchetypeEvents& liveEvents, const ArchetypeLodContext& lodContext,
     const ArchetypeDebugSettings& debugSettings, core::WorkQueue* workQueue) {
     const std::size_t sampleCount = std::min(queryPositionsMeters.size(), worldContexts.size());
     std::vector<ArchetypeCompositeSample> results(sampleCount);
@@ -44,7 +44,7 @@ std::vector<ArchetypeCompositeSample> evaluateArchetypeHierarchyBatch(
 
     const auto evaluateSlot = [&](std::size_t sampleIndex) {
         results[sampleIndex] = evaluateArchetypeHierarchy(queryPositionsMeters[sampleIndex], worldContexts[sampleIndex],
-                                                          liveEvents, detailBudget, debugSettings);
+                                                          liveEvents, lodContext, debugSettings);
     };
 
     if (workQueue != nullptr) {

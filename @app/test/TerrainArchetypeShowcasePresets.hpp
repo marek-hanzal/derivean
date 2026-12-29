@@ -37,17 +37,17 @@ struct ShowcaseCameraPose;
     const WorldArchetypeContext context = sampleWorldArchetypeContextDirect(
         relief, core::Vector3Double{direction.x, direction.y, direction.z}, planetRadiusMeters, triangleHint);
     const RegionalArchetypeWeights weights = evaluateRegionalArchetype(context);
-    const LocalFeatureArchetypeResult local =
-        evaluateLocalFeatureArchetype(context.worldPositionMeters, context, weights,
-                                      ArchetypeDetailBudget{.detailBudget = 1.0, .horizontalFilterWidthMeters = 4.0});
+    const LocalFeatureArchetypeResult local = evaluateLocalFeatureArchetype(
+        context.worldPositionMeters, context, weights,
+        ArchetypeLodContext{.lodLevel = 4U, .tileEdgeMeters = 256.0, .horizontalFilterWidthMeters = 4.0});
     return context.solidSeabedElevationMeters - local.volume.signedDistanceMeters;
 }
 
 [[nodiscard]] inline bool hasUnobstructedPeakSightline(const engine::surfaceExplorer::SurfaceRelief& relief,
-                                                        const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                                        double planetRadiusMeters, glm::dvec2 cameraChart,
-                                                        double cameraElevationMeters, glm::dvec2 peakChart,
-                                                        double peakElevationMeters) noexcept {
+                                                       const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                                       double planetRadiusMeters, glm::dvec2 cameraChart,
+                                                       double cameraElevationMeters, glm::dvec2 peakChart,
+                                                       double peakElevationMeters) noexcept {
     for (int step = 1; step <= 6; ++step) {
         const double fraction = static_cast<double>(step) / 7.0;
         const glm::dvec2 probeChart = cameraChart + fraction * (peakChart - cameraChart);
@@ -153,8 +153,8 @@ inline void populateOrogenicShowcasePreset(simulation::planetColumns::PlanetColu
                 relief, explorer, planetRadiusMeters, candidateChart + glm::dvec2{0.0, 140.0});
             const double localReliefRoughness =
                 std::max(std::abs(eastNeighborMeters - groundMeters), std::abs(southNeighborMeters - groundMeters));
-            if (!hasUnobstructedPeakSightline(relief, explorer, planetRadiusMeters, candidateChart, groundMeters + 160.0,
-                                              heroPeakChart, heroPeakElevationMeters)) {
+            if (!hasUnobstructedPeakSightline(relief, explorer, planetRadiusMeters, candidateChart,
+                                              groundMeters + 160.0, heroPeakChart, heroPeakElevationMeters)) {
                 continue;
             }
             const double score = (heroPeakElevationMeters - groundMeters) - 1.2 * localReliefRoughness -

@@ -36,8 +36,7 @@ void PlanetControl::resetSurfaceState() {
     liveHazards_.liveBolideSystem.reset();
     liveHazards_.liveSeismicSystem.reset();
     liveHazards_.stratifiedDaytimeSession.reset();
-    surfaceSession_.lastVisibleChunkCount = 0U;
-    surfaceSession_.lastHeightfieldChunkCount = 0U;
+    surfaceSession_.renderStatistics = {};
     surfaceFlow_.lastStepMilliseconds = 0.0;
     surfaceSession_.lastSurfaceCollisionMilliseconds = 0.0;
     surfaceSession_.lastHorizontalSpeedMetersPerSecond = 0.0;

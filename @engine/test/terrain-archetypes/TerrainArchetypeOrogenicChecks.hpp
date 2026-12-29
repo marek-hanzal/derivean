@@ -74,10 +74,10 @@ namespace derivean::engine::test::detail {
                 core::scaleVector(shiftedDirection, alpineContext.planetRadiusMeters + alpineContext.elevationMeters);
             const LocalFeatureArchetypeResult firstSample = evaluateLocalFeatureArchetype(
                 queryPoint, alpineContext, alpineWeights,
-                ArchetypeDetailBudget{.detailBudget = 1.0, .horizontalFilterWidthMeters = 4.0});
+                ArchetypeLodContext{.lodLevel = 4U, .tileEdgeMeters = 256.0, .horizontalFilterWidthMeters = 4.0});
             const LocalFeatureArchetypeResult secondSample = evaluateLocalFeatureArchetype(
                 queryPoint, alpineContext, alpineWeights,
-                ArchetypeDetailBudget{.detailBudget = 1.0, .horizontalFilterWidthMeters = 4.0});
+                ArchetypeLodContext{.lodLevel = 4U, .tileEdgeMeters = 256.0, .horizontalFilterWidthMeters = 4.0});
             if (firstSample != secondSample) {
                 std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: OrogenicFoldBelt evaluation not deterministic\n");
                 return false;
@@ -89,8 +89,7 @@ namespace derivean::engine::test::detail {
     }
     if (!(minimumReliefMeters < -200.0 && maximumReliefMeters > 450.0 &&
           (maximumReliefMeters - minimumReliefMeters) > 800.0)) {
-        std::fprintf(stderr,
-                     "[FAIL] TerrainArchetypeTests: OrogenicFoldBelt relief span too flat [%.1f, %.1f] m\n",
+        std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: OrogenicFoldBelt relief span too flat [%.1f, %.1f] m\n",
                      minimumReliefMeters, maximumReliefMeters);
         return false;
     }

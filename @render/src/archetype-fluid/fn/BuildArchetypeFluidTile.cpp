@@ -32,9 +32,15 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(
     const double originSouthMeters = static_cast<double>(tileKey.northMeters);
     const double edgeMeters = static_cast<double>(tileKey.edgeMeters);
     const double nodeSpacingMeters = edgeMeters / static_cast<double>(archetypeFluidCellsPerSide);
-    // Use LOD-independent canonical detail budget for FluidChannel queries so shared border vertices between adjacent
-    // fine and coarse tiles evaluate bitwise-identical still-water elevation, depth, and wave state.
-    const engine::terrainArchetypes::ArchetypeDetailBudget detailBudget{.detailBudget = 1.0};
+    // Use LOD-independent canonical ArchetypeLodContext for FluidChannel queries so shared border vertices between
+    // adjacent fine and coarse tiles evaluate bitwise-identical still-water elevation, depth, and wave state.
+    const engine::terrainArchetypes::ArchetypeLodContext lodContext{
+        .lodLevel = 0U,
+        .tileEdgeMeters = edgeMeters,
+        .distanceToObserverMeters = 0.0,
+        .horizontalFilterWidthMeters = archetypeFluidCanonicalFilterWidthMeters,
+        .metersPerPixel = 0.05,
+    };
     const engine::terrainArchetypes::LiveArchetypeEvents liveEvents{};
     engine::terrainArchetypes::ArchetypeDebugSettings fluidOnlyDebugSettings = debugSettings;
     fluidOnlyDebugSettings.enableMicroLayer = false;
@@ -61,7 +67,7 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(
 
             const engine::terrainArchetypes::ArchetypeCompositeSample compositeSample =
                 engine::terrainArchetypes::evaluateArchetypeHierarchy(worldContext.worldPositionMeters, worldContext,
-                                                                      liveEvents, detailBudget, fluidOnlyDebugSettings);
+                                                                      liveEvents, lodContext, fluidOnlyDebugSettings);
             const engine::terrainArchetypes::ArchetypeFluidSample& fluidSample = compositeSample.fluid;
 
             detail::SampledFluidNode& node = nodes[detail::fluidGridSlotIndex(eastIndex, southIndex)];
@@ -149,22 +155,7 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(
             const detail::SampledFluidNode& node = nodes[slot];
             const glm::vec3 chartNormal =
                 detail::computeFluidChartNormal(nodes, eastIndex, southIndex, nodeSpacingMeters);
-            compiled.vertices[slot] = ArchetypeFluidGpuVertex{
-                .chartPositionAndDepthMeters = {static_cast<float>(node.eastMeters),
-                                                static_cast<float>(node.fluidSurfaceElevationMeters),
-                                                static_cast<float>(node.southMeters),
-                                                static_cast<float>(node.fluidDepthMeters)},
-                .chartNormalAndTemperatureKelvin = {chartNormal.x, chartNormal.y, chartNormal.z,
-                                                    node.fluidTemperatureKelvin},
-                .meltIcePresenceAndVelocity = {node.fluidMeltFraction, node.surfaceIceCoverFraction,
-                                               node.hasFluid ? 1.0f : 0.0f, node.flowVelocityMetersPerSecond},
-                .opticalAbsorptionAndCrustSkin = {node.opticalAbsorptionRgb.r, node.opticalAbsorptionRgb.g,
-                                                  node.opticalAbsorptionRgb.b, node.coolingCrustSkinFraction},
-                .oceanWaveStateAndDirectionChart = {node.oceanSignificantWaveHeightMeters,
-                                                    node.oceanPeakWavePeriodSeconds,
-                                                    node.dominantWaveDirectionChartEast,
-                                                    node.dominantWaveDirectionChartSouth},
-            };
+            compiled.vertices[slot] = detail::packArchetypeFluidGpuVertex(node, chartNormal);
         }
     }
 

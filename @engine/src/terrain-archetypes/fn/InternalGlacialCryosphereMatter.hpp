@@ -63,11 +63,10 @@ struct GlacialCryosphereMatterResult {
     const double sastrugiWindNoise =
         0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 34.0, seed ^ 0x534153545231ULL);
     const double verticalJointStripe =
-        0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(
-                        core::Vector3Double{queryWorldPositionMeters.coordinateX,
-                                            queryWorldPositionMeters.coordinateY * 0.22,
-                                            queryWorldPositionMeters.coordinateZ},
-                        26.0, seed ^ 0x4E554E4A4F31ULL);
+        0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(core::Vector3Double{queryWorldPositionMeters.coordinateX,
+                                                                         queryWorldPositionMeters.coordinateY * 0.22,
+                                                                         queryWorldPositionMeters.coordinateZ},
+                                                     26.0, seed ^ 0x4E554E4A4F31ULL);
     const double graniteFoliationRib =
         0.5 + 0.5 * std::sin(2.0 * std::numbers::pi * ((queryElevationMeters - baseElevationMeters) / 28.0) +
                              2.2 * macroSurfaceNoise);
@@ -83,11 +82,11 @@ struct GlacialCryosphereMatterResult {
                  static_cast<float>(0.35 + 0.45 * mediumDetailNoise));
     const float steepRockChiaroscuro =
         static_cast<float>(0.64 + 0.36 * evaluateHermiteSmoothStep(0.32, 0.78, clampedUpwardCosine));
-    const glm::vec3 nunatakBedrockRgb = sanitizeLinearAlbedoRgb(
-        (nunatakFelsicRgb * static_cast<float>(normalizedFelsic) +
-         nunatakBasaltRgb * static_cast<float>(normalizedBasalt) +
-         nunatakCarbonateRgb * static_cast<float>(normalizedCarbonate)) *
-        steepRockChiaroscuro);
+    const glm::vec3 nunatakBedrockRgb =
+        sanitizeLinearAlbedoRgb((nunatakFelsicRgb * static_cast<float>(normalizedFelsic) +
+                                 nunatakBasaltRgb * static_cast<float>(normalizedBasalt) +
+                                 nunatakCarbonateRgb * static_cast<float>(normalizedCarbonate)) *
+                                steepRockChiaroscuro);
 
     std::uint8_t bedrockMatterClass = volumetricMatterIgneousGranite;
     if (normalizedBasalt >= normalizedFelsic && normalizedBasalt >= normalizedCarbonate) {
@@ -97,30 +96,32 @@ struct GlacialCryosphereMatterResult {
     }
 
     // 2. Wind-packed matte alpine snowpack & deep sapphire -> luminous turquoise blue glacial ice (Warren 1982).
-    const glm::vec3 snowpackRgb = sanitizeLinearAlbedoRgb(
-        alpineFineSnowpackAlbedoRgb * static_cast<float>(0.95 + 0.07 * sastrugiWindNoise));
+    const glm::vec3 snowpackRgb =
+        sanitizeLinearAlbedoRgb(alpineFineSnowpackAlbedoRgb * static_cast<float>(0.95 + 0.07 * sastrugiWindNoise));
     constexpr glm::vec3 deepCrevasseSapphireIceRgb{0.068f, 0.29f, 0.64f};
     constexpr glm::vec3 luminousTurquoiseGlacialIceRgb{0.24f, 0.57f, 0.75f};
 
     const double crevasseWallSteepness = 1.0 - evaluateHermiteSmoothStep(0.68, 0.91, clampedUpwardCosine);
-    const double crevasseBlueSignal = std::clamp(
-        std::max({evaluateHermiteSmoothStep(0.08, 0.50, pointSample.crevasseDepthFraction),
-                  0.92 * crevasseWallSteepness * evaluateHermiteSmoothStep(0.04, 0.28, pointSample.crevasseDepthFraction),
-                  0.82 * pointSample.crevasseRimWeight}),
-        0.0, 1.0);
+    const double crevasseBlueSignal =
+        std::clamp(std::max({evaluateHermiteSmoothStep(0.08, 0.50, pointSample.crevasseDepthFraction),
+                             0.92 * crevasseWallSteepness *
+                                 evaluateHermiteSmoothStep(0.04, 0.28, pointSample.crevasseDepthFraction),
+                             0.82 * pointSample.crevasseRimWeight}),
+                   0.0, 1.0);
     // Band-B-coherent glacier river ablation sheen & arcuate turquoise ogive chevrons across the active ice tongue.
-    const double ablationBlueIceSignal = std::clamp(
-        std::max(0.72 * pointSample.ogiveBlueIceFraction * (0.68 + 0.32 * macroSurfaceNoise),
-                 0.22 * pointSample.tongueIceMask * (0.45 + 0.55 * macroSurfaceNoise)),
-        0.0, 0.78);
+    const double ablationBlueIceSignal =
+        std::clamp(std::max(0.72 * pointSample.ogiveBlueIceFraction * (0.68 + 0.32 * macroSurfaceNoise),
+                            0.22 * pointSample.tongueIceMask * (0.45 + 0.55 * macroSurfaceNoise)),
+                   0.0, 0.78);
     const double blueIceExposure = std::clamp(std::max(crevasseBlueSignal, ablationBlueIceSignal), 0.0, 1.0);
 
-    const float sapphireDepthFactor = static_cast<float>(std::clamp(
-        evaluateHermiteSmoothStep(0.14, 0.74, pointSample.crevasseDepthFraction) * (0.58 + 0.42 * crevasseWallSteepness),
-        0.0, 1.0));
-    const glm::vec3 turquoiseRimRgb =
-        glm::mix(compactedGlacialBlueIceAlbedoRgb, luminousTurquoiseGlacialIceRgb,
-                 static_cast<float>(0.40 + 0.60 * std::max(pointSample.crevasseRimWeight, pointSample.ogiveBlueIceFraction)));
+    const float sapphireDepthFactor =
+        static_cast<float>(std::clamp(evaluateHermiteSmoothStep(0.14, 0.74, pointSample.crevasseDepthFraction) *
+                                          (0.58 + 0.42 * crevasseWallSteepness),
+                                      0.0, 1.0));
+    const glm::vec3 turquoiseRimRgb = glm::mix(
+        compactedGlacialBlueIceAlbedoRgb, luminousTurquoiseGlacialIceRgb,
+        static_cast<float>(0.40 + 0.60 * std::max(pointSample.crevasseRimWeight, pointSample.ogiveBlueIceFraction)));
     const glm::vec3 blueIceRgb = glm::mix(turquoiseRimRgb, deepCrevasseSapphireIceRgb, sapphireDepthFactor);
 
     glm::vec3 surfaceAlbedoRgb = glm::mix(snowpackRgb, blueIceRgb, static_cast<float>(blueIceExposure));
@@ -138,9 +139,8 @@ struct GlacialCryosphereMatterResult {
     if (moraineCover > 1.0e-3) {
         const glm::vec3 baseMoraineTillRgb =
             glm::mix(glacialMoraineFlourAlbedoRgb * 0.38f, darkFracturedGneissAlbedoRgb * 0.62f, 0.52f);
-        const glm::vec3 provenanceMoraineRgb =
-            glm::mix(baseMoraineTillRgb, nunatakBedrockRgb * 1.10f, 0.38f) *
-            static_cast<float>(0.84 + 0.30 * mediumDetailNoise);
+        const glm::vec3 provenanceMoraineRgb = glm::mix(baseMoraineTillRgb, nunatakBedrockRgb * 1.10f, 0.38f) *
+                                               static_cast<float>(0.84 + 0.30 * mediumDetailNoise);
         surfaceAlbedoRgb = glm::mix(surfaceAlbedoRgb, provenanceMoraineRgb, static_cast<float>(moraineCover));
         surfaceRoughness = std::lerp(surfaceRoughness, 0.90f, static_cast<float>(moraineCover));
         snowIceCoverFraction = static_cast<float>(1.0 - moraineCover);
@@ -153,8 +153,7 @@ struct GlacialCryosphereMatterResult {
 
     // 4. Steep nunatak horn spires & glacially-scoured U-valley trimline walls shedding snow (with snowy couloirs!).
     const double windScourOffset = 0.045 * (sastrugiWindNoise - 0.5) + 0.14 * pointSample.couloirSnowMask;
-    const double nunatakSteepShed =
-        1.0 - evaluateHermiteSmoothStep(0.60, 0.78, clampedUpwardCosine + windScourOffset);
+    const double nunatakSteepShed = 1.0 - evaluateHermiteSmoothStep(0.60, 0.78, clampedUpwardCosine + windScourOffset);
     const double trimlineSteepShed =
         1.0 - evaluateHermiteSmoothStep(0.68, 0.85, clampedUpwardCosine + 0.04 * (sastrugiWindNoise - 0.5));
     const double nunatakRockMask = evaluateHermiteSmoothStep(0.12, 0.72, pointSample.nunatakExposure);
@@ -172,14 +171,14 @@ struct GlacialCryosphereMatterResult {
         }
     }
 
-    const double localTemperatureKelvin =
-        baseTemperatureKelvin - 0.0065 * (queryElevationMeters - baseElevationMeters);
+    const double localTemperatureKelvin = baseTemperatureKelvin - 0.0065 * (queryElevationMeters - baseElevationMeters);
     return GlacialCryosphereMatterResult{
         .linearAlbedoRgb = sanitizeLinearAlbedoRgb(surfaceAlbedoRgb),
         .roughness = std::clamp(surfaceRoughness, 0.16f, 0.96f),
         .temperatureKelvin = static_cast<float>(std::max(localTemperatureKelvin, 50.0)),
         .snowIceCoverFraction = std::clamp(snowIceCoverFraction, 0.0f, 1.0f),
-        // Keep 0.0 so Band B renders exact snow/blue-ice/moraine/nunatak optics without legacy column-base shell override.
+        // Keep 0.0 so Band B renders exact snow/blue-ice/moraine/nunatak optics without legacy column-base shell
+        // override.
         .bareBedrockExposure = 0.0f,
         .stratigraphicBandPhase = static_cast<float>(std::clamp(0.5 + 0.5 * (macroSurfaceNoise - 0.5), 0.0, 1.0)),
         .primaryMatterClass = primaryClass,
@@ -190,12 +189,12 @@ struct GlacialCryosphereMatterResult {
 
 [[nodiscard]] inline LocalFeatureArchetypeResult evaluateGlacialCryosphereTroughArchetype(
     const core::Vector3Double& queryPositionMeters, double queryElevationMeters,
-    const WorldArchetypeContext& worldContext, double clampedDetailBudget,
+    const WorldArchetypeContext& worldContext, double threeDimensionalGate,
     double horizontalFilterWidthMeters = 0.25) noexcept {
     const double baseElevationMeters = sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
     const GlacialCryosphereMacroSample macroSample =
         evaluateGlacialCryosphereMacroSample(queryPositionMeters, worldContext, horizontalFilterWidthMeters);
-    const double sculptedElevationMeters = baseElevationMeters + macroSample.reliefMeters * clampedDetailBudget;
+    const double sculptedElevationMeters = baseElevationMeters + macroSample.reliefMeters;
     const GlacialCryospherePointSample pointSample{
         .reliefMeters = macroSample.reliefMeters,
         .combinedWallCoordinate = macroSample.combinedWallCoordinate,
@@ -213,6 +212,8 @@ struct GlacialCryosphereMatterResult {
         queryPositionMeters, sculptedElevationMeters, macroSample.macroUpwardNormalCosine, pointSample, worldContext);
     const double threeDimensionalNyquist =
         evaluateWavelengthNyquistWeight(12.0, sanitizeNonNegativeDouble(horizontalFilterWidthMeters));
+    const double featureGate = std::max(evaluateHermiteSmoothStep(0.10, 0.42, macroSample.crevasseDepthFraction),
+                                        evaluateHermiteSmoothStep(0.28, 0.68, macroSample.nunatakExposure));
 
     LocalFeatureArchetypeResult result{};
     result.volume = ArchetypeVolumeSample{
@@ -231,7 +232,8 @@ struct GlacialCryosphereMatterResult {
         .stratigraphicBandPhase = surfaceMatter.stratigraphicBandPhase,
         .snowIceCoverFraction = surfaceMatter.snowIceCoverFraction,
         .bareBedrockExposure = surfaceMatter.bareBedrockExposure,
-        .threeDimensionalDetailAmplitudeMeters = static_cast<float>(2.4 * threeDimensionalNyquist * clampedDetailBudget),
+        .threeDimensionalDetailAmplitudeMeters =
+            static_cast<float>(2.4 * threeDimensionalNyquist * featureGate * threeDimensionalGate),
         .isFallbackGrey = false,
     };
     return result;

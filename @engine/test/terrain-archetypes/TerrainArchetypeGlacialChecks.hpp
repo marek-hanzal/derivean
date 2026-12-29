@@ -71,8 +71,7 @@ namespace derivean::engine::test::detail {
         polarMountainWeights.primaryIdentifier != ArchetypeIdentifier::GlacialCryosphereTrough ||
         temperateMountainWeights.primaryIdentifier != ArchetypeIdentifier::OrogenicFoldBelt ||
         coldOceanWeights.primaryIdentifier != ArchetypeIdentifier::LiquidWaterOcean) {
-        std::fprintf(stderr,
-                     "[FAIL] TerrainArchetypeTests: GlacialCryosphereTrough regional classification failed\n");
+        std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: GlacialCryosphereTrough regional classification failed\n");
         return false;
     }
 
@@ -92,22 +91,21 @@ namespace derivean::engine::test::detail {
             const core::Vector3Double shiftedDirection = core::normalizeVector(core::addVectors(
                 glacialContext.unitDirection,
                 core::addVectors(
-                    core::scaleVector(eastTangent,
-                                      static_cast<double>(offsetEast) / glacialContext.planetRadiusMeters),
+                    core::scaleVector(eastTangent, static_cast<double>(offsetEast) / glacialContext.planetRadiusMeters),
                     core::scaleVector(northTangent,
                                       static_cast<double>(offsetNorth) / glacialContext.planetRadiusMeters))));
-            const core::Vector3Double queryPoint = core::scaleVector(
-                shiftedDirection, glacialContext.planetRadiusMeters + glacialContext.elevationMeters);
+            const core::Vector3Double queryPoint =
+                core::scaleVector(shiftedDirection, glacialContext.planetRadiusMeters + glacialContext.elevationMeters);
             const LocalFeatureArchetypeResult firstSample = evaluateLocalFeatureArchetype(
                 queryPoint, glacialContext, glacialWeights,
-                ArchetypeDetailBudget{.detailBudget = 1.0, .horizontalFilterWidthMeters = 2.0});
+                ArchetypeLodContext{.lodLevel = 3U, .tileEdgeMeters = 128.0, .horizontalFilterWidthMeters = 2.0});
             const LocalFeatureArchetypeResult secondSample = evaluateLocalFeatureArchetype(
                 queryPoint, glacialContext, glacialWeights,
-                ArchetypeDetailBudget{.detailBudget = 1.0, .horizontalFilterWidthMeters = 2.0});
+                ArchetypeLodContext{.lodLevel = 3U, .tileEdgeMeters = 128.0, .horizontalFilterWidthMeters = 2.0});
             if (firstSample != secondSample || firstSample.volume.bareBedrockExposure != 0.0f ||
                 firstSample.volume.snowCapThicknessMeters != 0.0f) {
-                std::fprintf(stderr,
-                             "[FAIL] TerrainArchetypeTests: GlacialCryosphereTrough determinism or invariants failed\n");
+                std::fprintf(
+                    stderr, "[FAIL] TerrainArchetypeTests: GlacialCryosphereTrough determinism or invariants failed\n");
                 return false;
             }
             const double reliefDeltaMeters = -firstSample.volume.signedDistanceMeters;
@@ -149,10 +147,10 @@ namespace derivean::engine::test::detail {
     const terrainArchetypes::detail::GlacialCryospherePointSample snowPoint{.combinedWallCoordinate = 0.25};
     const terrainArchetypes::detail::GlacialCryospherePointSample crevassePoint{
         .combinedWallCoordinate = 0.25, .crevasseDepthFraction = 0.85, .crevasseRimWeight = 0.45};
-    const terrainArchetypes::detail::GlacialCryospherePointSample morainePoint{
-        .combinedWallCoordinate = 0.10, .medialMoraineWeight = 0.92};
-    const terrainArchetypes::detail::GlacialCryospherePointSample nunatakPoint{
-        .combinedWallCoordinate = 1.20, .nunatakExposure = 0.95};
+    const terrainArchetypes::detail::GlacialCryospherePointSample morainePoint{.combinedWallCoordinate = 0.10,
+                                                                               .medialMoraineWeight = 0.92};
+    const terrainArchetypes::detail::GlacialCryospherePointSample nunatakPoint{.combinedWallCoordinate = 1.20,
+                                                                               .nunatakExposure = 0.95};
     const auto snowMatter = terrainArchetypes::detail::evaluateGlacialCryosphereSurfaceMatter(
         probePosition, glacialContext.elevationMeters + 70.0, 0.98, snowPoint, glacialContext);
     const auto crevasseMatter = terrainArchetypes::detail::evaluateGlacialCryosphereSurfaceMatter(
@@ -176,7 +174,8 @@ namespace derivean::engine::test::detail {
                      "[FAIL] TerrainArchetypeTests: GlacialCryosphereTrough three-tone optics check failed "
                      "(snowR=%.3f blue=(%.3f,%.3f,%.3f) moraineR=%.3f nunatakR=%.3f)\n",
                      snowMatter.linearAlbedoRgb.r, crevasseMatter.linearAlbedoRgb.r, crevasseMatter.linearAlbedoRgb.g,
-                     crevasseMatter.linearAlbedoRgb.b, moraineMatter.linearAlbedoRgb.r, nunatakMatter.linearAlbedoRgb.r);
+                     crevasseMatter.linearAlbedoRgb.b, moraineMatter.linearAlbedoRgb.r,
+                     nunatakMatter.linearAlbedoRgb.r);
         return false;
     }
 
@@ -184,13 +183,12 @@ namespace derivean::engine::test::detail {
     const double coarseDelta = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
         probePosition, glacialContext.elevationMeters + 80.0, glacialContext.elevationMeters + 80.0, glacialContext,
         glacialWeights, 12.0);
-    const ArchetypeThreeDimensionalDetailSample threeDimensionalMatter =
-        evaluateArchetypeThreeDimensionalSurfaceMatter(probePosition, glacialContext.elevationMeters + 80.0,
-                                                       glacialContext.elevationMeters + 80.0,
-                                                       glacialContext.unitDirection, 0.95, glacialContext,
-                                                       glacialWeights, 0.5);
+    const ArchetypeThreeDimensionalDetailSample threeDimensionalMatter = evaluateArchetypeThreeDimensionalSurfaceMatter(
+        probePosition, glacialContext.elevationMeters + 80.0, glacialContext.elevationMeters + 80.0,
+        glacialContext.unitDirection, 0.95, glacialContext, glacialWeights, 0.5);
     if (!(std::abs(coarseDelta) < 1.0e-6 && threeDimensionalMatter.hasMaterialOverride)) {
-        std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: GlacialCryosphereTrough Band A 3D detail contract failed\n");
+        std::fprintf(stderr,
+                     "[FAIL] TerrainArchetypeTests: GlacialCryosphereTrough Band A 3D detail contract failed\n");
         return false;
     }
 
@@ -214,7 +212,8 @@ namespace derivean::engine::test::detail {
         glacialColumns->surfaceTemperatureKelvin[columnIndex] = isPolarCap ? 252.0 : 292.0;
         glacialColumns->surfaceIceFraction[columnIndex] = isPolarCap ? 0.92 : 0.0;
         glacialColumns->surfaceIceMassKilograms[columnIndex] = isPolarCap ? (areaSquareMeters * 40'000.0) : 0.0;
-        const double erosionMeters = isPolarCap ? (120.0 + 180.0 * coordinateY + 60.0 * std::max(0.0, coordinateX)) : 0.0;
+        const double erosionMeters =
+            isPolarCap ? (120.0 + 180.0 * coordinateY + 60.0 * std::max(0.0, coordinateX)) : 0.0;
         glacialColumns->glacialErosionDepthMeters[columnIndex] = erosionMeters;
         if (isPolarCap && erosionMeters > highestGlacialErosionMeters) {
             highestGlacialErosionMeters = erosionMeters;
@@ -235,8 +234,7 @@ namespace derivean::engine::test::detail {
     }
     if (!(catalogSingle == catalogFour && glacialSummary.columnCount > 0U && glacialSummary.pinCount >= 1U &&
           sawTopGlacialPin)) {
-        std::fprintf(stderr,
-                     "[FAIL] TerrainArchetypeTests: GlacialCryosphereTrough catalog pin selection failed\n");
+        std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: GlacialCryosphereTrough catalog pin selection failed\n");
         return false;
     }
     return true;

@@ -11,17 +11,20 @@ namespace derivean::engine::terrainArchetypes::detail {
 
 [[nodiscard]] inline LocalFeatureArchetypeResult evaluateHumusCanopyFloorArchetype(
     const core::Vector3Double& queryPositionMeters, double queryElevationMeters,
-    const WorldArchetypeContext& worldContext, double clampedDetailBudget,
+    const WorldArchetypeContext& worldContext, double threeDimensionalGate,
     double horizontalFilterWidthMeters = 0.25) noexcept {
     const double baseElevationMeters = sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
     const HumusCanopyFloorMacroSample macroSample =
         evaluateHumusCanopyFloorMacroSample(queryPositionMeters, worldContext, horizontalFilterWidthMeters);
-    const double sculptedElevationMeters = baseElevationMeters + macroSample.point.reliefMeters * clampedDetailBudget;
-    const HumusCanopyFloorMatterResult surfaceMatter = evaluateHumusCanopyFloorSurfaceMatter(
-        queryPositionMeters, sculptedElevationMeters, macroSample.macroUpwardNormalCosine, macroSample.point,
-        worldContext);
+    const double sculptedElevationMeters = baseElevationMeters + macroSample.point.reliefMeters;
+    const HumusCanopyFloorMatterResult surfaceMatter =
+        evaluateHumusCanopyFloorSurfaceMatter(queryPositionMeters, sculptedElevationMeters,
+                                              macroSample.macroUpwardNormalCosine, macroSample.point, worldContext);
     const double threeDimensionalNyquist =
         evaluateWavelengthNyquistWeight(12.5, sanitizeNonNegativeDouble(horizontalFilterWidthMeters));
+    const double streamExclusion = 1.0 - evaluateHermiteSmoothStep(0.02, 0.25, macroSample.point.streamWaterMask);
+    const double bankOrSlumpGate =
+        streamExclusion * evaluateHermiteSmoothStep(0.18, 0.56, macroSample.point.cutBankWallMask);
 
     LocalFeatureArchetypeResult result{};
     result.volume = ArchetypeVolumeSample{
@@ -41,7 +44,7 @@ namespace derivean::engine::terrainArchetypes::detail {
         .snowIceCoverFraction = 0.0f,
         .bareBedrockExposure = 0.0f,
         .threeDimensionalDetailAmplitudeMeters =
-            static_cast<float>(1.55 * threeDimensionalNyquist * clampedDetailBudget),
+            static_cast<float>(1.55 * threeDimensionalNyquist * bankOrSlumpGate * threeDimensionalGate),
         .isFallbackGrey = false,
     };
     return result;

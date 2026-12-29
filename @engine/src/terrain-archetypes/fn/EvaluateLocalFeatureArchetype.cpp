@@ -24,35 +24,37 @@ namespace {
 
 [[nodiscard]] LocalFeatureArchetypeResult evaluateArchetypeChannelResult(
     ArchetypeIdentifier identifier, const core::Vector3Double& queryPositionMeters, double queryElevationMeters,
-    const WorldArchetypeContext& worldContext, double clampedDetailBudget,
-    double horizontalFilterWidthMeters) noexcept {
+    const WorldArchetypeContext& worldContext, const ArchetypeLodContext& lodContext) noexcept {
+    const double horizontalFilterWidthMeters =
+        detail::sanitizeNonNegativeDouble(lodContext.horizontalFilterWidthMeters);
+    const double threeDimensionalGate = detail::evaluateThreeDimensionalLodGate(lodContext);
     switch (identifier) {
     case ArchetypeIdentifier::Fallback:
         return LocalFeatureArchetypeResult{};
     case ArchetypeIdentifier::MoltenSilicateOcean:
         return detail::evaluateMoltenSilicateArchetype(queryPositionMeters, queryElevationMeters, worldContext,
-                                                       clampedDetailBudget, horizontalFilterWidthMeters);
+                                                       horizontalFilterWidthMeters);
     case ArchetypeIdentifier::LiquidWaterOcean:
         return detail::evaluateLiquidWaterOceanArchetype(queryPositionMeters, queryElevationMeters, worldContext,
-                                                         clampedDetailBudget, horizontalFilterWidthMeters);
+                                                         horizontalFilterWidthMeters);
     case ArchetypeIdentifier::OrogenicFoldBelt:
         return detail::evaluateOrogenicFoldBeltArchetype(queryPositionMeters, queryElevationMeters, worldContext,
-                                                         clampedDetailBudget, horizontalFilterWidthMeters);
+                                                         threeDimensionalGate, horizontalFilterWidthMeters);
     case ArchetypeIdentifier::StratifiedFluvialIncision:
         return detail::evaluateStratifiedFluvialIncisionArchetype(
-            queryPositionMeters, queryElevationMeters, worldContext, clampedDetailBudget, horizontalFilterWidthMeters);
+            queryPositionMeters, queryElevationMeters, worldContext, threeDimensionalGate, horizontalFilterWidthMeters);
     case ArchetypeIdentifier::GlacialCryosphereTrough:
         return detail::evaluateGlacialCryosphereTroughArchetype(queryPositionMeters, queryElevationMeters, worldContext,
-                                                                clampedDetailBudget, horizontalFilterWidthMeters);
+                                                                threeDimensionalGate, horizontalFilterWidthMeters);
     case ArchetypeIdentifier::JointedArenitePillarField:
         return detail::evaluateJointedArenitePillarFieldArchetype(
-            queryPositionMeters, queryElevationMeters, worldContext, clampedDetailBudget, horizontalFilterWidthMeters);
+            queryPositionMeters, queryElevationMeters, worldContext, threeDimensionalGate, horizontalFilterWidthMeters);
     case ArchetypeIdentifier::CarbonateCascadeTerrace:
         return detail::evaluateCarbonateCascadeTerraceArchetype(queryPositionMeters, queryElevationMeters, worldContext,
-                                                                clampedDetailBudget, horizontalFilterWidthMeters);
+                                                                threeDimensionalGate, horizontalFilterWidthMeters);
     case ArchetypeIdentifier::HumusCanopyFloor:
         return detail::evaluateHumusCanopyFloorArchetype(queryPositionMeters, queryElevationMeters, worldContext,
-                                                         clampedDetailBudget, horizontalFilterWidthMeters);
+                                                         threeDimensionalGate, horizontalFilterWidthMeters);
     }
     return LocalFeatureArchetypeResult{};
 }
@@ -62,7 +64,7 @@ namespace {
 LocalFeatureArchetypeResult evaluateLocalFeatureArchetype(const core::Vector3Double& queryPositionMeters,
                                                           const WorldArchetypeContext& worldContext,
                                                           const RegionalArchetypeWeights& regionalWeights,
-                                                          const ArchetypeDetailBudget& detailBudget,
+                                                          const ArchetypeLodContext& lodContext,
                                                           const ArchetypeDebugSettings& debugSettings) noexcept {
     const double planetRadiusMeters =
         (std::isfinite(worldContext.planetRadiusMeters) && worldContext.planetRadiusMeters > 0.0)
@@ -71,9 +73,6 @@ LocalFeatureArchetypeResult evaluateLocalFeatureArchetype(const core::Vector3Dou
     const double queryRadialMeters =
         core::finitePosition(queryPositionMeters) ? core::computeVectorLength(queryPositionMeters) : planetRadiusMeters;
     const double queryElevationMeters = queryRadialMeters - planetRadiusMeters;
-    const double clampedDetailBudget = detail::sanitizeClampedUnitDouble(detailBudget.detailBudget);
-    const double horizontalFilterWidthMeters =
-        detail::sanitizeNonNegativeDouble(detailBudget.horizontalFilterWidthMeters);
 
     const ArchetypeVolumeSample fallbackVolume =
         detail::buildRawFallbackVolumeSample(queryElevationMeters, worldContext);
@@ -99,9 +98,8 @@ LocalFeatureArchetypeResult evaluateLocalFeatureArchetype(const core::Vector3Dou
         const std::size_t slotIndex = archetypeIdentifierIndex(identifier);
         if (regionalWeights.weights[slotIndex] > 0.0f) {
             hasAnyActiveArchetype = true;
-            channelResults[slotIndex] = evaluateArchetypeChannelResult(
-                identifier, queryPositionMeters, queryElevationMeters, worldContext, clampedDetailBudget,
-                horizontalFilterWidthMeters);
+            channelResults[slotIndex] = evaluateArchetypeChannelResult(identifier, queryPositionMeters,
+                                                                       queryElevationMeters, worldContext, lodContext);
         }
     }
 
