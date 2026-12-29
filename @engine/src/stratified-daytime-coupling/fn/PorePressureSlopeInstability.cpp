@@ -56,12 +56,30 @@ void applyPorePressureSlopeInstability(StratifiedMatterVolume& volume,
 
     auto& continuumWorkspace = stratifiedContinuum::detail::acquireStratifiedContinuumStepWorkspace();
     auto& daytimeWorkspace = detail::acquireDaytimeCouplingWorkspace();
-    std::vector<detail::LandslideRoutedParcel> routedParcels(columnCount);
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> failingLocalRangeByColumn(columnCount, {0U, 0U});
-    std::vector<double> minimumFactorByColumn(columnCount, std::numeric_limits<double>::infinity());
+
+    struct SlopeInstabilityScratch {
+        std::vector<detail::LandslideRoutedParcel> routedParcels{};
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> failingLocalRangeByColumn{};
+        std::vector<double> minimumFactorByColumn{};
+    };
+
+    const auto acquireSlopeScratch = []() noexcept -> SlopeInstabilityScratch& {
+        thread_local SlopeInstabilityScratch scratch{};
+        return scratch;
+    };
+    SlopeInstabilityScratch& slopeScratch = acquireSlopeScratch();
+    if (slopeScratch.routedParcels.size() < columnCount) {
+        slopeScratch.routedParcels.resize(columnCount);
+        slopeScratch.failingLocalRangeByColumn.resize(columnCount);
+        slopeScratch.minimumFactorByColumn.resize(columnCount);
+    }
+    auto& routedParcels = slopeScratch.routedParcels;
+    auto& failingLocalRangeByColumn = slopeScratch.failingLocalRangeByColumn;
+    auto& minimumFactorByColumn = slopeScratch.minimumFactorByColumn;
 
     // Phase 1: Parallel Iverson (2000) factor-of-safety evaluation, detachment, and multi-span air-interval runout.
     stratifiedContinuum::detail::runDeterministicIndexBatch(columnCount, workQueue, [&](std::size_t columnIndex) {
+        routedParcels[columnIndex].active = false;
         const auto evaluated =
             detail::evaluateColumnSlopeInstability(columnIndex, volume, catalog, parameters, coseismicForcing,
                                                    hasSeismic, rawSeismicHorizontal, rawSeismicVertical, gravity);

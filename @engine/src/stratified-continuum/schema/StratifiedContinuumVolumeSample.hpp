@@ -19,9 +19,9 @@ struct StratifiedContinuumVolumeSample {
     double temperatureKelvin = 293.15;
     double saturationFraction = 0.0;
     double wetDarkeningReflectanceFactor = 1.0;
-    std::array<double, 3U> dryDiffuseAlbedoRgb{0.35, 0.32, 0.28};
+    std::array<double, 3U> dryDiffuseAlbedoRedGreenBlue{0.35, 0.32, 0.28};
     double drySurfaceRoughness = 0.86;
-    std::array<double, 3U> precipitateAlbedoRgb{0.44, 0.38, 0.30};
+    std::array<double, 3U> precipitateAlbedoRedGreenBlue{0.44, 0.38, 0.30};
     double precipitateAlbedoBlendScale = 0.25;
     double precipitateRoughnessDelta = -0.08;
     bool hasCoveringSpan = false;

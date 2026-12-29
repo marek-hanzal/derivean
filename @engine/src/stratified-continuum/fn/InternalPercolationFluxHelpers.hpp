@@ -2,6 +2,7 @@
 
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/EvaluatePoreContinuumLaws.hpp"
+#include "stratified-continuum/fn/EvaluateSolidMixtureProperties.hpp"
 #include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
 #include "stratified-continuum/schema/StratifiedColumnSpan.hpp"
 #include "stratified-continuum/schema/StratifiedContinuumMaterialCatalog.hpp"
@@ -33,7 +34,28 @@ struct PreparedSpanHydraulics {
     bool isTopSpanInColumn = false;
     bool isSaturated = false;
     bool isEffectivelyDry = true;
+    bool isIsolatedDry = false;
 };
+
+[[nodiscard]] inline bool hasNoAdjacentFluidInNeighborhood(std::size_t columnIndex, std::size_t beginOffset,
+                                                           std::size_t endOffset, std::size_t spanIndex,
+                                                           const StratifiedMatterVolume& volume) noexcept {
+    const auto spanHasFluid = [&](std::size_t index) noexcept {
+        return volume.spans[index].poreFluid.carrierFluidMassKilogramsPerSquareMeter > 0.0;
+    };
+    if ((spanIndex > beginOffset && spanHasFluid(spanIndex - 1U)) ||
+        (spanIndex + 1U < endOffset && spanHasFluid(spanIndex + 1U))) {
+        return false;
+    }
+    bool anyNeighborHasFluid = false;
+    forEachValidCardinalNeighborColumn(columnIndex, volume, [&](std::int64_t, std::int64_t, std::size_t neighborCol) {
+        for (std::size_t index = volume.columnSpanOffsets[neighborCol];
+             !anyNeighborHasFluid && index < volume.columnSpanOffsets[neighborCol + 1U]; ++index) {
+            anyNeighborHasFluid = spanHasFluid(index);
+        }
+    });
+    return !anyNeighborHasFluid;
+}
 
 struct SymmetricContactTransfer {
     std::size_t donorSpanIndex = 0U;
@@ -71,6 +93,9 @@ struct SymmetricContactTransfer {
     const std::size_t highIndex = std::max(firstSpanIndex, secondSpanIndex);
     const PreparedSpanHydraulics& lowState = hydraulics[lowIndex];
     const PreparedSpanHydraulics& highState = hydraulics[highIndex];
+    if (lowState.isEffectivelyDry && highState.isEffectivelyDry) {
+        return transfer;
+    }
     if (!lowState.isEffectivelyDry && !highState.isEffectivelyDry &&
         lowState.carrierFluidPropertyRowIndex != highState.carrierFluidPropertyRowIndex) {
         return transfer;
@@ -118,8 +143,7 @@ struct SymmetricContactTransfer {
 
     const StratifiedColumnSpan& donorSpan = spans[donorIndex];
     const StratifiedColumnSpan& receiverSpan = spans[receiverIndex];
-    const SolidMatrixPropertyRow& receiverSolidRow =
-        resolveSolidMaterialRow(catalog, receiverSpan.materialPropertyRowIndex);
+    const SolidMatrixPropertyRow receiverSolidRow = evaluateEffectiveSolidMatrixRow(receiverSpan, catalog);
     const CarrierFluidPropertyRow& intrudingFluidRow =
         resolveCarrierFluidRow(catalog, donorState.carrierFluidPropertyRowIndex);
 
@@ -145,8 +169,7 @@ struct SymmetricContactTransfer {
     }
 
     if (!donorState.isSaturated) {
-        const SolidMatrixPropertyRow& donorSolidRow =
-            resolveSolidMaterialRow(catalog, donorSpan.materialPropertyRowIndex);
+        const SolidMatrixPropertyRow donorSolidRow = evaluateEffectiveSolidMatrixRow(donorSpan, catalog);
         const double midpointHead =
             0.5 * (donorState.totalHydraulicHeadMeters + receiverState.totalHydraulicHeadMeters);
         const double targetDonorCapillaryHead = midpointHead - donorState.midpointElevationMeters;

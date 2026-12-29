@@ -75,9 +75,11 @@ StratifiedDaytimeStepReport advanceStratifiedDaytimeCouplingStep(StratifiedMatte
     double maximumSubstepRelativeError = 0.0;
 
     const auto checkSubstage = [&](const CoupledDaytimeBoundaryFluxes& stageFluxes,
-                                   const CoupledDaytimePhaseTransfers& stagePhaseTransfers) {
+                                   const CoupledDaytimePhaseTransfers& stagePhaseTransfers,
+                                   const CoupledDaytimeMassInventory* precomputedAfter = nullptr) {
         const CoupledDaytimeMassInventory stageInventoryAfter =
-            computeCoupledDaytimeMassInventory(candidateVolume, candidateFlowPointer);
+            precomputedAfter != nullptr ? *precomputedAfter
+                                        : computeCoupledDaytimeMassInventory(candidateVolume, candidateFlowPointer);
         double stageRelativeError = 0.0;
         double stageResidualKilograms = 0.0;
         const bool conserved = verifyCoupledDaytimeMassConservation(
@@ -134,7 +136,7 @@ StratifiedDaytimeStepReport advanceStratifiedDaytimeCouplingStep(StratifiedMatte
             continuumReport.stepInternalPhaseTransfers, parameters.conservationRelativeTolerance,
             continuumBoundaryFluxes, continuumPhaseTransfers);
         allSubstagesConserved = allSubstagesConserved && continuumReport.stepAccepted && continuumRowBalancesValid;
-        checkSubstage(continuumBoundaryFluxes, continuumPhaseTransfers);
+        checkSubstage(continuumBoundaryFluxes, continuumPhaseTransfers, &postContinuumInventory);
     }
     if (parameters.coseismicLoading.enableCoseismicLoading) {
         CoupledDaytimeBoundaryFluxes stageFluxes{};

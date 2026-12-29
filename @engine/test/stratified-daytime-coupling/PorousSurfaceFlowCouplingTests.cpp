@@ -40,19 +40,22 @@ bool verifyBidirectionalInfiltrationAquiferAndSpringClosure() {
     // 6x1 cross-section: dry bank [0], flooded channel [1], perched aquifer [2..3], valley floor [4..5].
     constexpr std::uint32_t eastCount = 6U;
     std::vector<std::vector<StratifiedColumnSpan>> columns(eastCount);
-    columns[0U] = {buildAqueousSpan(0.0, 2.0, lowPermeabilitySealSolidRowIndex, 0.16, 0.6, 0.08, zeroSolutes, catalog),
-                   buildAqueousSpan(2.0, 4.0, permeableGranularSolidRowIndex, 0.30, 0.4, 0.05, zeroSolutes, catalog)};
-    columns[1U] = {buildAqueousSpan(0.0, 1.5, lowPermeabilitySealSolidRowIndex, 0.16, 0.6, 0.10, zeroSolutes, catalog),
-                   buildAqueousSpan(1.5, 2.5, permeableGranularSolidRowIndex, 0.30, 0.4, 0.15, zeroSolutes, catalog)};
+    columns[0U] = {
+        buildAqueousSpan(0.0, 2.0, fineArgillaceousEndMemberSolidRowIndex, 0.16, 0.6, 0.08, zeroSolutes, catalog),
+        buildAqueousSpan(2.0, 4.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.30, 0.4, 0.05, zeroSolutes, catalog)};
+    columns[1U] = {
+        buildAqueousSpan(0.0, 1.5, fineArgillaceousEndMemberSolidRowIndex, 0.16, 0.6, 0.10, zeroSolutes, catalog),
+        buildAqueousSpan(1.5, 2.5, coarseSiliciclasticEndMemberSolidRowIndex, 0.30, 0.4, 0.15, zeroSolutes, catalog)};
     for (std::uint32_t eastIndex = 2U; eastIndex <= 3U; ++eastIndex) {
         columns[eastIndex] = {
-            buildAqueousSpan(0.0, 2.0, lowPermeabilitySealSolidRowIndex, 0.16, 0.6, 0.15, zeroSolutes, catalog),
-            buildAqueousSpan(2.0, 4.0, permeableGranularSolidRowIndex, 0.32, 0.4, 0.96, highCarbonateSolutes, catalog),
+            buildAqueousSpan(0.0, 2.0, fineArgillaceousEndMemberSolidRowIndex, 0.16, 0.6, 0.15, zeroSolutes, catalog),
+            buildAqueousSpan(2.0, 4.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.32, 0.4, 0.96, highCarbonateSolutes,
+                             catalog),
         };
     }
     for (std::uint32_t eastIndex = 4U; eastIndex <= 5U; ++eastIndex) {
         columns[eastIndex] = {
-            buildAqueousSpan(0.0, 1.5, lowPermeabilitySealSolidRowIndex, 0.16, 0.6, 0.10, zeroSolutes, catalog),
+            buildAqueousSpan(0.0, 1.5, fineArgillaceousEndMemberSolidRowIndex, 0.16, 0.6, 0.10, zeroSolutes, catalog),
         };
     }
 
@@ -133,9 +136,9 @@ bool verifyFractureMeltSolidificationAndLocalPatchBinding() {
 
     // Hot silicate melt intruding fractured crystalline rock at an exposed cliff face cools into solid cement.
     std::vector<std::vector<StratifiedColumnSpan>> columns(2U);
-    columns[0U] = {makeStratifiedColumnSpan(0.0, 2.0, fracturedCrystallineSolidRowIndex, 0.25, 0.20, 0.85, 1'420.0,
+    columns[0U] = {makeStratifiedColumnSpan(0.0, 2.0, maficSilicateEndMemberSolidRowIndex, 0.25, 0.20, 0.85, 1'420.0,
                                             silicateMeltCarrierFluidRowIndex, 0.96, zeroSolutes, catalog)};
-    columns[1U] = {makeStratifiedColumnSpan(0.0, 0.5, fracturedCrystallineSolidRowIndex, 0.10, 0.80, 0.0, 293.15,
+    columns[1U] = {makeStratifiedColumnSpan(0.0, 0.5, maficSilicateEndMemberSolidRowIndex, 0.10, 0.80, 0.0, 293.15,
                                             aqueousCarrierFluidRowIndex, 0.0, zeroSolutes, catalog)};
     StratifiedMatterVolume meltVolume =
         buildStratifiedVolumeFromColumnSpans(2U, 1U, 1.0, 0.0, 0.0, 0.0, std::move(columns), catalog);
@@ -170,7 +173,8 @@ bool verifyFractureMeltSolidificationAndLocalPatchBinding() {
     }
 
     std::vector<std::vector<StratifiedColumnSpan>> patchColumns(
-        16U, {buildAqueousSpan(0.0, 2.0, permeableGranularSolidRowIndex, 0.28, 0.5, 0.05, zeroSolutes, catalog)});
+        16U,
+        {buildAqueousSpan(0.0, 2.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.28, 0.5, 0.05, zeroSolutes, catalog)});
     StratifiedMatterVolume patchVolume =
         buildStratifiedVolumeFromColumnSpans(4U, 4U, 1.0, -2.0, -2.0, 0.0, std::move(patchColumns), catalog);
     CoupledSurfaceFlowTarget patchTarget =
@@ -195,11 +199,11 @@ bool verifyShrinkingChunkBankImbibitionWorkspaceSafety() {
     const StratifiedContinuumMaterialCatalog catalog = buildDefaultStratifiedContinuumCatalog();
     const std::array<double, maximumReactiveSoluteSpeciesCount> zeroSolutes{};
     const std::vector<StratifiedColumnSpan> bankSpans{
-        buildAqueousSpan(0.0, 2.0, lowPermeabilitySealSolidRowIndex, 0.16, 0.6, 0.08, zeroSolutes, catalog),
-        buildAqueousSpan(2.0, 4.0, permeableGranularSolidRowIndex, 0.30, 0.4, 0.05, zeroSolutes, catalog),
+        buildAqueousSpan(0.0, 2.0, fineArgillaceousEndMemberSolidRowIndex, 0.16, 0.6, 0.08, zeroSolutes, catalog),
+        buildAqueousSpan(2.0, 4.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.30, 0.4, 0.05, zeroSolutes, catalog),
     };
     const std::vector<StratifiedColumnSpan> channelSpans{
-        buildAqueousSpan(0.0, 2.5, permeableGranularSolidRowIndex, 0.30, 0.4, 0.15, zeroSolutes, catalog)};
+        buildAqueousSpan(0.0, 2.5, coarseSiliciclasticEndMemberSolidRowIndex, 0.30, 0.4, 0.15, zeroSolutes, catalog)};
     StratifiedDaytimeStepParameters parameters{};
     parameters.stepDeltaSeconds = 60.0;
     parameters.enablePorousSurfaceCoupling = true;

@@ -34,22 +34,22 @@ StratifiedMatterVolume buildHillslopeAndValleyVolume(const StratifiedContinuumMa
             auto& column = columns[northIndex * eastCount + eastIndex];
             if (eastIndex <= 4U) {
                 const double sealTop = 1.0 + longitudinalChannelGrade + 0.50 * static_cast<double>(5U - eastIndex);
-                column.push_back(makeStratifiedColumnSpan(0.0, sealTop, lowPermeabilitySealSolidRowIndex, 0.14, 0.85,
-                                                          0.0, 293.15, aqueousCarrierFluidRowIndex, 0.10, zeroSolutes,
-                                                          catalog));
+                column.push_back(makeStratifiedColumnSpan(0.0, sealTop, fineArgillaceousEndMemberSolidRowIndex, 0.14,
+                                                          0.85, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.10,
+                                                          zeroSolutes, catalog));
                 const bool inCentralSlideZone = (northIndex >= 3U && northIndex <= 5U);
                 const double layerCementation = inCentralSlideZone ? 0.0 : 0.70;
-                column.push_back(makeStratifiedColumnSpan(sealTop, sealTop + 2.0, permeableGranularSolidRowIndex, 0.32,
-                                                          layerCementation, 0.0, 293.15, aqueousCarrierFluidRowIndex,
-                                                          initialSlopeSaturation, zeroSolutes, catalog));
+                column.push_back(makeStratifiedColumnSpan(
+                    sealTop, sealTop + 2.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.32, layerCementation, 0.0,
+                    293.15, aqueousCarrierFluidRowIndex, initialSlopeSaturation, zeroSolutes, catalog));
             } else if (eastIndex <= 6U) {
                 const double channelBed = 1.0 + longitudinalChannelGrade;
-                column.push_back(makeStratifiedColumnSpan(0.0, channelBed, lowPermeabilitySealSolidRowIndex, 0.10, 0.90,
-                                                          0.0, 293.15, aqueousCarrierFluidRowIndex, 0.90, zeroSolutes,
-                                                          catalog));
+                column.push_back(makeStratifiedColumnSpan(0.0, channelBed, fineArgillaceousEndMemberSolidRowIndex, 0.10,
+                                                          0.90, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.90,
+                                                          zeroSolutes, catalog));
             } else {
                 const double bankTop = 1.5 + longitudinalChannelGrade + 0.65 * static_cast<double>(eastIndex - 6U);
-                column.push_back(makeStratifiedColumnSpan(0.0, bankTop, ferruginousCementedCapSolidRowIndex, 0.12, 0.90,
+                column.push_back(makeStratifiedColumnSpan(0.0, bankTop, ironOxideEndMemberSolidRowIndex, 0.12, 0.90,
                                                           0.0, 293.15, aqueousCarrierFluidRowIndex, 0.10, zeroSolutes,
                                                           catalog));
             }
@@ -178,7 +178,7 @@ bool verifyRainTriggeredLandslideAndStreamDammingCausality() {
     const double dammedDownstreamDepth = sumChannelWaterDepth(rainFlow.state, 0U, 2U);
 
     if (!(totalDetachedColumns >= 9U && totalMovedSolidKilograms > 1.0e4 && exposedSlipSlabSpanCount == 1U &&
-          exposedSlipSlabMaterialRowIndex == lowPermeabilitySealSolidRowIndex &&
+          exposedSlipSlabMaterialRowIndex == fineArgillaceousEndMemberSolidRowIndex &&
           dammedBedElevationMeters > initialDamZoneBedMeters + 1.5 &&
           dammedUpstreamDepth > undammedUpstreamDepth + 0.5 && dammedDownstreamDepth < undammedDownstreamDepth * 0.35 &&
           worstMassError < 1.0e-11)) {

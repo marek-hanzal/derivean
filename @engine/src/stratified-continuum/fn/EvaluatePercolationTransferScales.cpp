@@ -24,7 +24,7 @@ void selectAcceptedCarrierRowsAndTransferScales(
     runDeterministicIndexBatch(columnCount, parameters.workQueue, [&](std::size_t columnIndex) {
         for (std::size_t spanIndex = volume.columnSpanOffsets[columnIndex];
              spanIndex < volume.columnSpanOffsets[columnIndex + 1U]; ++spanIndex) {
-            if (!hydraulics[spanIndex].isEffectivelyDry) {
+            if (!hydraulics[spanIndex].isEffectivelyDry || hydraulics[spanIndex].isIsolatedDry) {
                 acceptedCarrierRowForSpanOut[spanIndex] = hydraulics[spanIndex].carrierFluidPropertyRowIndex;
                 continue;
             }
@@ -67,6 +67,9 @@ void selectAcceptedCarrierRowsAndTransferScales(
     runDeterministicIndexBatch(columnCount, parameters.workQueue, [&](std::size_t columnIndex) {
         for (std::size_t spanIndex = volume.columnSpanOffsets[columnIndex];
              spanIndex < volume.columnSpanOffsets[columnIndex + 1U]; ++spanIndex) {
+            if (hydraulics[spanIndex].isIsolatedDry) {
+                continue;
+            }
             double rawOutflowMass = 0.0;
             double rawInflowVolumeDepth = 0.0;
             double rawRechargeVolume = 0.0;

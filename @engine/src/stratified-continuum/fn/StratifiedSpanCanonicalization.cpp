@@ -1,6 +1,7 @@
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
 
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
+#include "stratified-continuum/fn/EvaluateSolidMixtureProperties.hpp"
 #include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
 
 #include <algorithm>
@@ -30,9 +31,9 @@ void mergeSpanIntoTarget(StratifiedColumnSpan& target, const StratifiedColumnSpa
                                         : std::numeric_limits<double>::infinity();
     const double mergedTopMeters =
         std::min(std::max(target.topElevationMeters, source.topElevationMeters), ceilingTopMeters);
-    const std::uint32_t candidateMaterialRowIndex =
-        sourceSolidMass > targetSolidMass ? source.materialPropertyRowIndex : target.materialPropertyRowIndex;
-    const SolidMatrixPropertyRow& candidateSolidRow = resolveSolidMaterialRow(catalog, candidateMaterialRowIndex);
+    const SolidMatrixPropertyRow candidateSolidRow = sourceSolidMass > targetSolidMass
+                                                         ? evaluateEffectiveSolidMatrixRow(source, catalog)
+                                                         : evaluateEffectiveSolidMatrixRow(target, catalog);
     const double candidateMinimumPorosity =
         std::max(candidateSolidRow.minimumPorosityFraction, minimumPhysicalPorosityFraction);
     const double minimumRequiredThickness =
@@ -42,21 +43,20 @@ void mergeSpanIntoTarget(StratifiedColumnSpan& target, const StratifiedColumnSpa
 
     const double finalThicknessMeters =
         std::max(target.topElevationMeters - target.bottomElevationMeters, minimumSpanThicknessMeters);
-    const auto computeAcceptedFractionForRow = [&](std::uint32_t materialRowIndex) noexcept {
-        const SolidMatrixPropertyRow& solidRow = resolveSolidMaterialRow(catalog, materialRowIndex);
+    const auto computeAcceptedFractionForRow = [&](const SolidMatrixPropertyRow& solidRow) noexcept {
         const double minimumPorosity = std::max(solidRow.minimumPorosityFraction, minimumPhysicalPorosityFraction);
         const double maximumSolidVolume = finalThicknessMeters * (1.0 - minimumPorosity);
         return sourceSolidVolume > 0.0
                    ? std::clamp((maximumSolidVolume - targetSolidVolume) / sourceSolidVolume, 0.0, 1.0)
                    : 1.0;
     };
-    double acceptedFraction = computeAcceptedFractionForRow(target.materialPropertyRowIndex);
-    std::uint32_t winningMaterialRowIndex = target.materialPropertyRowIndex;
+    const SolidMatrixPropertyRow targetSolidRow = evaluateEffectiveSolidMatrixRow(target, catalog);
+    double acceptedFraction = computeAcceptedFractionForRow(targetSolidRow);
     if (sourceSolidMass > targetSolidMass) {
-        const double sourceRowAcceptedFraction = computeAcceptedFractionForRow(source.materialPropertyRowIndex);
+        const SolidMatrixPropertyRow sourceSolidRow = evaluateEffectiveSolidMatrixRow(source, catalog);
+        const double sourceRowAcceptedFraction = computeAcceptedFractionForRow(sourceSolidRow);
         if (sourceSolidMass * sourceRowAcceptedFraction > targetSolidMass) {
             acceptedFraction = sourceRowAcceptedFraction;
-            winningMaterialRowIndex = source.materialPropertyRowIndex;
         }
     }
 
@@ -79,21 +79,31 @@ void mergeSpanIntoTarget(StratifiedColumnSpan& target, const StratifiedColumnSpa
     const double sourceWeight = combinedSolidMass > 0.0 ? (acceptedSourceSolidMass / combinedSolidMass) : 0.0;
     const double targetWeight = 1.0 - sourceWeight;
 
+    ConstituentMassFractionArray blendedFractions{};
+    for (std::size_t constituentIndex = 0U; constituentIndex < solidConstituentEndMemberCount; ++constituentIndex) {
+        blendedFractions[constituentIndex] = targetWeight * target.constituentSolidMassFractions[constituentIndex] +
+                                             sourceWeight * source.constituentSolidMassFractions[constituentIndex];
+    }
+    std::uint32_t winningMaterialRowIndex = target.materialPropertyRowIndex;
+    target.constituentSolidMassFractions =
+        normalizeConstituentMassFractions(blendedFractions, target.materialPropertyRowIndex, winningMaterialRowIndex);
     target.materialPropertyRowIndex = winningMaterialRowIndex;
     target.solidMassKilogramsPerSquareMeter = combinedSolidMass;
     if (combinedSolidVolume > 1.0e-12) {
         target.effectiveSolidGrainDensityKilogramsPerCubicMeter =
             static_cast<float>(combinedSolidMass / combinedSolidVolume);
     }
-    target.cementationFraction = static_cast<float>(targetWeight * static_cast<double>(target.cementationFraction) +
-                                                    sourceWeight * static_cast<double>(source.cementationFraction));
-    target.brittleDamageFraction = static_cast<float>(targetWeight * static_cast<double>(target.brittleDamageFraction) +
-                                                      sourceWeight * static_cast<double>(source.brittleDamageFraction));
-    target.temperatureKelvin = static_cast<float>(targetWeight * static_cast<double>(target.temperatureKelvin) +
-                                                  sourceWeight * static_cast<double>(source.temperatureKelvin));
+    const auto blendFloat = [targetWeight, sourceWeight](float targetValue, float sourceValue) noexcept {
+        return static_cast<float>(targetWeight * static_cast<double>(targetValue) +
+                                  sourceWeight * static_cast<double>(sourceValue));
+    };
+    target.fracturePermeabilityScale = blendFloat(target.fracturePermeabilityScale, source.fracturePermeabilityScale);
+    target.reactiveSurfaceAreaScale = blendFloat(target.reactiveSurfaceAreaScale, source.reactiveSurfaceAreaScale);
+    target.cementationFraction = blendFloat(target.cementationFraction, source.cementationFraction);
+    target.brittleDamageFraction = blendFloat(target.brittleDamageFraction, source.brittleDamageFraction);
+    target.temperatureKelvin = blendFloat(target.temperatureKelvin, source.temperatureKelvin);
     target.compressiveStressMegapascals =
-        static_cast<float>(targetWeight * static_cast<double>(target.compressiveStressMegapascals) +
-                           sourceWeight * static_cast<double>(source.compressiveStressMegapascals));
+        blendFloat(target.compressiveStressMegapascals, source.compressiveStressMegapascals);
 
     std::array<double, maximumReactiveSoluteSpeciesCount> acceptedSourceSolutes{};
     for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
@@ -191,8 +201,7 @@ void canonicalizeColumnSpansInPlace(
                     continue;
                 }
                 const double shrunkThickness = span.topElevationMeters - span.bottomElevationMeters;
-                const SolidMatrixPropertyRow& spanSolidRow =
-                    resolveSolidMaterialRow(catalog, span.materialPropertyRowIndex);
+                const SolidMatrixPropertyRow spanSolidRow = evaluateEffectiveSolidMatrixRow(span, catalog);
                 const double minimumPorosity =
                     std::max(spanSolidRow.minimumPorosityFraction, minimumPhysicalPorosityFraction);
                 const double maximumSolidMass =

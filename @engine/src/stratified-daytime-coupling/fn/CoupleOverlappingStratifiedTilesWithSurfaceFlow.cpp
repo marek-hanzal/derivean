@@ -5,6 +5,7 @@
 #include "stratified-daytime-coupling/fn/AdvanceStratifiedDaytimeStep.hpp"
 #include "stratified-daytime-coupling/fn/CoupledSurfaceFlowHelpers.hpp"
 #include "stratified-daytime-coupling/fn/InternalCoupledSurfaceFlowStep.hpp"
+#include "stratified-daytime-coupling/fn/InternalLiveDaytimeSessionHelpers.hpp"
 #include "stratified-daytime-coupling/fn/InternalMultiTileSurfaceFlowPartition.hpp"
 #include "stratified-daytime-coupling/fn/InternalPartitionedFlowSlices.hpp"
 #include "stratified-daytime-coupling/fn/InternalTileVisualDirtyBounds.hpp"
@@ -25,7 +26,9 @@ LiveStratifiedDaytimeStepOutcome coupleOverlappingStratifiedTilesWithSurfaceFlow
     surfaceFlowPatch::LocalSurfaceFlowPatch* activeSurfaceFlowPatch,
     std::vector<std::array<double, maximumReactiveSoluteSpeciesCount>>* surfaceFlowDissolvedSolutes,
     double stepDeltaSeconds, bool advanceSurfaceFlowHydrodynamics, std::uint32_t surfaceFlowSubstepCount,
-    core::WorkQueue* workQueue, std::vector<std::uint8_t>* tileStepAcceptedFlagsOut) {
+    core::WorkQueue* workQueue, std::vector<std::uint8_t>* tileStepAcceptedFlagsOut,
+    std::optional<std::uint64_t> committedQuantumIndex, std::optional<double> committedPhysicalSeconds,
+    const detail::MultiTileSurfaceFlowPartition* prebuiltPartition) {
     LiveStratifiedDaytimeStepOutcome outcome{};
     const std::size_t tileCount = orderedTiles.size();
     outcome.activeTileCount = tileCount;
@@ -37,8 +40,12 @@ LiveStratifiedDaytimeStepOutcome coupleOverlappingStratifiedTilesWithSurfaceFlow
         return outcome;
     }
 
-    const detail::MultiTileSurfaceFlowPartition partition =
-        detail::buildMultiTileSurfaceFlowPartition(orderedTiles, activeSurfaceFlowPatch, workQueue);
+    detail::MultiTileSurfaceFlowPartition ownedPartition{};
+    if (prebuiltPartition == nullptr) {
+        ownedPartition = detail::buildMultiTileSurfaceFlowPartition(orderedTiles, activeSurfaceFlowPatch, workQueue);
+    }
+    const detail::MultiTileSurfaceFlowPartition& partition =
+        prebuiltPartition != nullptr ? *prebuiltPartition : ownedPartition;
     std::vector<std::array<double, maximumReactiveSoluteSpeciesCount>> localFallbackSolutes{};
     std::vector<std::array<double, maximumReactiveSoluteSpeciesCount>>* effectiveSolutes = surfaceFlowDissolvedSolutes;
     if (partition.valid) {
@@ -103,7 +110,11 @@ LiveStratifiedDaytimeStepOutcome coupleOverlappingStratifiedTilesWithSurfaceFlow
             dirtyBounds =
                 detail::buildVisualAndCollisionDirtyBounds(tile.volume, workingVolume, report.dirtyRegionMask);
             committed = tileCache.tryCommitSteppedVolumeFromSnapshot(tile.key, orderedTiles[tileIndex].get(),
-                                                                     std::move(workingVolume), dirtyBounds);
+                                                                     std::move(workingVolume), dirtyBounds,
+                                                                     committedQuantumIndex, committedPhysicalSeconds);
+        } else if (committedQuantumIndex.has_value() && committedPhysicalSeconds.has_value()) {
+            committed = tileCache.tryAdvanceCleanTileTimestampFromSnapshot(
+                tile.key, orderedTiles[tileIndex].get(), *committedQuantumIndex, *committedPhysicalSeconds);
         } else {
             committed = tileCache.isResidentTileSnapshotCurrent(tile.key, orderedTiles[tileIndex].get());
         }
@@ -140,15 +151,8 @@ LiveStratifiedDaytimeStepOutcome coupleOverlappingStratifiedTilesWithSurfaceFlow
         outcome.totalInfiltratedFluidMassKilograms +=
             generalWeight * report.infiltratedRainfallFluidMassKilograms + weightedWithdrawnFlow;
         outcome.totalSpringDischargedFluidMassKilograms += weightedSpringFlow;
-        const auto& fluxes = report.stepBoundaryFluxes;
         outcome.totalNetFluidBoundaryFluxKilograms +=
-            generalWeight *
-            (fluxes.rainfallInflowCarrierFluidMassKilograms + fluxes.continuumRechargeInflowCarrierFluidMassKilograms +
-             fluxes.surfaceFlowOpenBoundaryFluidMassKilograms - fluxes.uncoupledSurfaceRunoffFluidMassKilograms -
-             fluxes.externalSeepageOutflowFluidMassKilograms - fluxes.evaporatedCarrierFluidMassKilograms -
-             fluxes.weatheredExportCarrierFluidMassKilograms - fluxes.landslideExportCarrierFluidMassKilograms -
-             fluxes.aeolianExportCarrierFluidMassKilograms - fluxes.impactorEscapeCarrierFluidMassKilograms -
-             fluxes.ballisticExportCarrierFluidMassKilograms);
+            generalWeight * detail::computeStepNetFluidBoundaryFluxKilograms(report.stepBoundaryFluxes);
         outcome.totalSolidifiedCarrierFluidMassKilograms +=
             generalWeight * report.stepInternalPhaseTransfers.baseTransfers.solidifiedCarrierFluidMassKilograms;
         outcome.totalLandslideMovedSolidMassKilograms += generalWeight * report.landslideMovedSolidMassKilograms;

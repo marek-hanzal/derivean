@@ -58,6 +58,10 @@ void accumulateMultiFluidDetachedMatter(
     }
     deposit.solidMassPerAreaKilogramsPerSquareMeter += boundedSolid;
     deposit.solidVolumeDepthMeters += boundedSolid / sourceDensity;
+    for (std::size_t constituentIndex = 0U; constituentIndex < solidConstituentEndMemberCount; ++constituentIndex) {
+        deposit.constituentSolidMassPerAreaKilogramsPerSquareMeter[constituentIndex] +=
+            boundedSolid * sourceSpan.constituentSolidMassFractions[constituentIndex];
+    }
     deposit.weightedTemperatureSum += boundedSolid * static_cast<double>(sourceSpan.temperatureKelvin);
     const std::uint32_t fluidRow = clampCarrierFluidRowIndex(sourceSpan.carrierFluidPropertyRowIndex);
     deposit.fluidMassPerAreaByRowKilogramsPerSquareMeter[fluidRow] += boundedFluid;
@@ -74,6 +78,10 @@ MultiFluidDetachedDeposit scaleMultiFluidDetachedDeposit(const MultiFluidDetache
     scaled.materialPropertyRowIndex = source.materialPropertyRowIndex;
     scaled.solidMassPerAreaKilogramsPerSquareMeter = source.solidMassPerAreaKilogramsPerSquareMeter * boundedScale;
     scaled.solidVolumeDepthMeters = source.solidVolumeDepthMeters * boundedScale;
+    for (std::size_t constituentIndex = 0U; constituentIndex < solidConstituentEndMemberCount; ++constituentIndex) {
+        scaled.constituentSolidMassPerAreaKilogramsPerSquareMeter[constituentIndex] =
+            source.constituentSolidMassPerAreaKilogramsPerSquareMeter[constituentIndex] * boundedScale;
+    }
     scaled.weightedTemperatureSum = source.weightedTemperatureSum * boundedScale;
     for (std::size_t rowIndex = 0U; rowIndex < maximumCarrierFluidRows; ++rowIndex) {
         scaled.fluidMassPerAreaByRowKilogramsPerSquareMeter[rowIndex] =
@@ -96,6 +104,10 @@ void mergeMultiFluidDetachedDeposits(MultiFluidDetachedDeposit& target,
     }
     target.solidMassPerAreaKilogramsPerSquareMeter += source.solidMassPerAreaKilogramsPerSquareMeter;
     target.solidVolumeDepthMeters += source.solidVolumeDepthMeters;
+    for (std::size_t constituentIndex = 0U; constituentIndex < solidConstituentEndMemberCount; ++constituentIndex) {
+        target.constituentSolidMassPerAreaKilogramsPerSquareMeter[constituentIndex] +=
+            source.constituentSolidMassPerAreaKilogramsPerSquareMeter[constituentIndex];
+    }
     target.weightedTemperatureSum += source.weightedTemperatureSum;
     for (std::size_t rowIndex = 0U; rowIndex < maximumCarrierFluidRows; ++rowIndex) {
         target.fluidMassPerAreaByRowKilogramsPerSquareMeter[rowIndex] +=

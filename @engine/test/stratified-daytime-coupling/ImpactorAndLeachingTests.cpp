@@ -64,13 +64,13 @@ bool verifyIversonAnalyticalAndLeachingCausality() {
     std::vector<std::vector<StratifiedColumnSpan>> columns(5U);
     for (std::uint32_t eastIndex = 0U; eastIndex < 5U; ++eastIndex) {
         const double sealTop = 1.0 + 0.55 * static_cast<double>(4U - eastIndex);
-        columns[eastIndex].push_back(makeStratifiedColumnSpan(0.0, sealTop, lowPermeabilitySealSolidRowIndex, 0.14, 0.9,
-                                                              0.0, 293.15, aqueousCarrierFluidRowIndex, 0.10,
+        columns[eastIndex].push_back(makeStratifiedColumnSpan(0.0, sealTop, fineArgillaceousEndMemberSolidRowIndex,
+                                                              0.14, 0.9, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.10,
                                                               zeroSolutes, catalog));
         if (eastIndex < 4U) {
-            columns[eastIndex].push_back(
-                makeStratifiedColumnSpan(sealTop, sealTop + 2.0, solubleCrystallineSolidRowIndex, 0.30, 0.00048, 0.0,
-                                         293.15, aqueousCarrierFluidRowIndex, 0.96, zeroSolutes, catalog));
+            columns[eastIndex].push_back(makeStratifiedColumnSpan(
+                sealTop, sealTop + 2.0, carbonateCrystallineEndMemberSolidRowIndex, 0.30, 0.00048, 0.0, 293.15,
+                aqueousCarrierFluidRowIndex, 0.96, zeroSolutes, catalog));
         }
     }
     StratifiedMatterVolume volume =
@@ -130,11 +130,11 @@ bool verifyBolideMultiSpanExcavationConservation() {
     std::vector<std::vector<StratifiedColumnSpan>> columns(side * side);
     for (std::size_t columnIndex = 0U; columnIndex < columns.size(); ++columnIndex) {
         columns[columnIndex] = {
-            makeStratifiedColumnSpan(0.0, 3.0, fracturedCrystallineSolidRowIndex, 0.14, 0.80, 0.05, 293.15,
+            makeStratifiedColumnSpan(0.0, 3.0, maficSilicateEndMemberSolidRowIndex, 0.14, 0.80, 0.05, 293.15,
                                      aqueousCarrierFluidRowIndex, 0.85, layeredSolutes, catalog),
-            makeStratifiedColumnSpan(5.0, 8.0, solubleCrystallineSolidRowIndex, 0.22, 0.65, 0.0, 293.15,
+            makeStratifiedColumnSpan(5.0, 8.0, carbonateCrystallineEndMemberSolidRowIndex, 0.22, 0.65, 0.0, 293.15,
                                      aqueousCarrierFluidRowIndex, 0.60, layeredSolutes, catalog),
-            makeStratifiedColumnSpan(8.0, 10.0, permeableGranularSolidRowIndex, 0.30, 0.30, 0.0, 293.15,
+            makeStratifiedColumnSpan(8.0, 10.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.30, 0.30, 0.0, 293.15,
                                      aqueousCarrierFluidRowIndex, 0.45, layeredSolutes, catalog),
         };
     }

@@ -1,24 +1,32 @@
 #pragma once
 
-#include "seismic-mechanics/schema/LiveSeismicSystem.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolumeTile.hpp"
 #include "stratified-daytime-coupling/fn/InternalLiveStratifiedTileForcing.hpp"
+#include "stratified-daytime-coupling/schema/RecordedDaytimeQuantumEntry.hpp"
 #include "stratified-daytime-coupling/schema/StratifiedDaytimeSessionState.hpp"
 #include "stratified-daytime-coupling/schema/StratifiedDaytimeStepParameters.hpp"
 #include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
 
+#include <cstdint>
+
 namespace derivean::engine::stratifiedDaytimeCoupling::detail {
 
-void appendIdempotentBolideExcavationsForTile(const stratifiedContinuum::StratifiedMatterVolumeTile& tile,
-                                              const surfaceBolides::LiveBolideCraterLedger* craterLedger,
-                                              const StratifiedDaytimeSessionState& sessionState,
-                                              StratifiedDaytimeStepParameters& parameters,
-                                              PendingTileEventApplications& pendingApplicationsOut);
+void recordBolideCratersForQuantum(StratifiedDaytimeSessionState& sessionState,
+                                   const surfaceBolides::LiveBolideCraterLedger* craterLedger,
+                                   std::uint64_t quantumIndex);
 
-void appendIdempotentSeismicForcingForTile(const stratifiedContinuum::StratifiedMatterVolumeTile& tile,
-                                           const seismicMechanics::LiveSeismicSystem* liveSeismicSystem,
-                                           const StratifiedDaytimeSessionState& sessionState,
-                                           StratifiedDaytimeStepParameters& parameters,
-                                           PendingTileEventApplications& pendingApplicationsOut);
+void appendIdempotentRecordedBolideExcavationsForTile(const stratifiedContinuum::StratifiedMatterVolumeTile& tile,
+                                                      std::uint64_t quantumIndex,
+                                                      const StratifiedDaytimeSessionState& sessionState,
+                                                      const TileEventApplicationOverlay* localOverlay,
+                                                      StratifiedDaytimeStepParameters& parameters,
+                                                      PendingTileEventApplications& pendingApplicationsOut);
+
+void appendIdempotentRecordedSeismicForcingForTile(const stratifiedContinuum::StratifiedMatterVolumeTile& tile,
+                                                   const RecordedDaytimeQuantumEntry& recordedQuantum,
+                                                   const StratifiedDaytimeSessionState& sessionState,
+                                                   const TileEventApplicationOverlay* localOverlay,
+                                                   StratifiedDaytimeStepParameters& parameters,
+                                                   PendingTileEventApplications& pendingApplicationsOut);
 
 } // namespace derivean::engine::stratifiedDaytimeCoupling::detail

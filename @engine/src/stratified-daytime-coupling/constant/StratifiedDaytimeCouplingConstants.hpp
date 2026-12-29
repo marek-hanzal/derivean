@@ -65,4 +65,9 @@ inline constexpr std::uint32_t defaultDirtyCollisionTileEdgeMeters = 4U;
 inline constexpr double dirtySpanComparisonTolerance = 1.0e-9;
 inline constexpr std::uint32_t invalidCoupledSurfaceFlowCellIndex = 0xFFFF'FFFFU;
 
+// Fixed canonical DayTime physical quantum (exact IEEE-754 binary fraction 1/4 s) and bounded session
+// hazard/forcing log capacity for route-independent deterministic catch-up.
+inline constexpr double canonicalDaytimeQuantumSeconds = 0.25;
+inline constexpr std::size_t maximumRecordedDaytimeSessionQuanta = 4'096U;
+
 } // namespace derivean::engine::stratifiedDaytimeCoupling

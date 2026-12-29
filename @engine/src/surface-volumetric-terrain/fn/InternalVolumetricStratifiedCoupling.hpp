@@ -171,19 +171,20 @@ inline void applyStratifiedTileMaterialAttribution(const StratifiedTilePointerAr
         const float damageFraction = static_cast<float>(std::clamp(volumeSample.brittleDamageFraction, 0.0, 1.0));
         const float precipitateBlend =
             std::clamp(cementFraction * static_cast<float>(volumeSample.precipitateAlbedoBlendScale), 0.0f, 0.85f);
-        const glm::vec3 matrixAlbedoRgb{static_cast<float>(volumeSample.dryDiffuseAlbedoRgb[0U]),
-                                        static_cast<float>(volumeSample.dryDiffuseAlbedoRgb[1U]),
-                                        static_cast<float>(volumeSample.dryDiffuseAlbedoRgb[2U])};
-        const glm::vec3 precipitateAlbedoRgb{static_cast<float>(volumeSample.precipitateAlbedoRgb[0U]),
-                                             static_cast<float>(volumeSample.precipitateAlbedoRgb[1U]),
-                                             static_cast<float>(volumeSample.precipitateAlbedoRgb[2U])};
+        const glm::vec3 matrixAlbedoRedGreenBlue{static_cast<float>(volumeSample.dryDiffuseAlbedoRedGreenBlue[0U]),
+                                                 static_cast<float>(volumeSample.dryDiffuseAlbedoRedGreenBlue[1U]),
+                                                 static_cast<float>(volumeSample.dryDiffuseAlbedoRedGreenBlue[2U])};
+        const glm::vec3 precipitateAlbedoRedGreenBlue{
+            static_cast<float>(volumeSample.precipitateAlbedoRedGreenBlue[0U]),
+            static_cast<float>(volumeSample.precipitateAlbedoRedGreenBlue[1U]),
+            static_cast<float>(volumeSample.precipitateAlbedoRedGreenBlue[2U])};
         const float damageDarkeningFactor = 1.0f - 0.14f * damageFraction * (1.0f - cementFraction);
-        const glm::vec3 dryMineralAlbedoRgb =
-            glm::mix(matrixAlbedoRgb, precipitateAlbedoRgb, precipitateBlend) * damageDarkeningFactor;
+        const glm::vec3 dryMineralAlbedoRedGreenBlue =
+            glm::mix(matrixAlbedoRedGreenBlue, precipitateAlbedoRedGreenBlue, precipitateBlend) * damageDarkeningFactor;
         const float leknerDorfFactor =
             static_cast<float>(std::clamp(volumeSample.wetDarkeningReflectanceFactor, 0.18, 1.0));
         const glm::vec3 wettedAlbedo =
-            glm::clamp(dryMineralAlbedoRgb * leknerDorfFactor, glm::vec3{0.015f}, glm::vec3{0.92f});
+            glm::clamp(dryMineralAlbedoRedGreenBlue * leknerDorfFactor, glm::vec3{0.015f}, glm::vec3{0.92f});
         const float poreWetness = static_cast<float>(std::clamp(volumeSample.saturationFraction, 0.0, 1.0));
         const float dryRoughness =
             std::clamp(static_cast<float>(volumeSample.drySurfaceRoughness) +

@@ -40,6 +40,13 @@ namespace derivean::engine::stratifiedDaytimeCoupling::detail {
             quantizeElevationBucket(afterSpan.topElevationMeters)) {
         return true;
     }
+    for (std::size_t constituentIndex = 0U; constituentIndex < stratifiedContinuum::solidConstituentEndMemberCount;
+         ++constituentIndex) {
+        if (quantizedBucketDiffers(beforeSpan.constituentSolidMassFractions[constituentIndex],
+                                   afterSpan.constituentSolidMassFractions[constituentIndex])) {
+            return true;
+        }
+    }
     return quantizedBucketDiffers(static_cast<double>(beforeSpan.porosityFraction),
                                   static_cast<double>(afterSpan.porosityFraction)) ||
            quantizedBucketDiffers(static_cast<double>(beforeSpan.cementationFraction),

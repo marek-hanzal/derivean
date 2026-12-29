@@ -1,7 +1,9 @@
 #pragma once
 
+#include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/CompileRegionalStratifiedMatterVolume.hpp"
 #include "stratified-continuum/fn/InternalStratifiedMutationFootprintOverlap.hpp"
+#include "stratified-continuum/schema/ArchivedStratifiedMatterVolumeTile.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolumeTile.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolumeTileKey.hpp"
 #include "stratified-continuum/schema/StratifiedTileDirtyBounds.hpp"
@@ -18,18 +20,20 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
 namespace derivean::engine::stratifiedContinuum {
 
-// Thread-safe LRU cache owning compiled and mutable planet-anchored StratifiedMatterVolume tiles.
-// Allows live continuum evolution (#575) and compiled #573 relief tiles to share one authoritative 3D matter store
-// while bumping mutationRevision() for selective volumetric brick and Jolt collision invalidation.
+// Thread-safe bounded LRU cache owning compiled and mutable planet-anchored StratifiedMatterVolume tiles,
+// backed by a bounded compact mutated-tile archive so resident memory stays strictly capped while preserving
+// live-mutated RLE spans and physical catch-up timestamps across distant exploration.
 class StratifiedMatterVolumeTileCache final {
   public:
-    explicit StratifiedMatterVolumeTileCache(std::size_t maximumResidentTiles = 32U,
-                                             double defaultTileEdgeMeters = 128.0);
+    explicit StratifiedMatterVolumeTileCache(
+        std::size_t maximumResidentTiles = 32U, double defaultTileEdgeMeters = 128.0,
+        std::size_t maximumArchivedMutatedTiles = defaultMaximumArchivedMutatedTiles);
 
     StratifiedMatterVolumeTileCache(const StratifiedMatterVolumeTileCache&) = delete;
     StratifiedMatterVolumeTileCache& operator=(const StratifiedMatterVolumeTileCache&) = delete;
@@ -50,7 +54,16 @@ class StratifiedMatterVolumeTileCache final {
     [[nodiscard]] bool tryCommitSteppedVolumeFromSnapshot(const StratifiedMatterVolumeTileKey& tileKey,
                                                           const StratifiedMatterVolumeTile* expectedSnapshot,
                                                           StratifiedMatterVolume&& nextVolume,
-                                                          const StratifiedTileDirtyBounds& dirtyBounds);
+                                                          const StratifiedTileDirtyBounds& dirtyBounds,
+                                                          std::optional<std::uint64_t> nextQuantumIndex = std::nullopt,
+                                                          std::optional<double> nextPhysicalSeconds = std::nullopt);
+
+    [[nodiscard]] bool tryAdvanceCleanTileTimestampFromSnapshot(const StratifiedMatterVolumeTileKey& tileKey,
+                                                                const StratifiedMatterVolumeTile* expectedSnapshot,
+                                                                std::uint64_t nextQuantumIndex,
+                                                                double nextPhysicalSeconds) noexcept;
+
+    [[nodiscard]] bool restoreArchivedExplicitTilesCoveringDirection(const glm::dvec3& unitDirection);
 
     [[nodiscard]] bool isResidentTileSnapshotCurrent(const StratifiedMatterVolumeTileKey& tileKey,
                                                      const StratifiedMatterVolumeTile* expectedSnapshot) const noexcept;
@@ -60,6 +73,9 @@ class StratifiedMatterVolumeTileCache final {
                                                         double radiusMeters, glm::dvec2 minimumChartMeters,
                                                         glm::dvec2 maximumChartMeters, double minimumElevationMeters,
                                                         double maximumElevationMeters) const noexcept;
+
+    [[nodiscard]] std::shared_ptr<const StratifiedMatterVolumeTile> findResidentTileByKey(
+        const StratifiedMatterVolumeTileKey& tileKey) const;
 
     [[nodiscard]] std::shared_ptr<const StratifiedMatterVolumeTile> findResidentTileCoveringDirection(
         const glm::dvec3& unitDirection) const;
@@ -74,8 +90,15 @@ class StratifiedMatterVolumeTileCache final {
                                                glm::dvec2 minimumChartMeters, glm::dvec2 maximumChartMeters) const;
 
     [[nodiscard]] bool containsTileKey(const StratifiedMatterVolumeTileKey& tileKey) const noexcept;
+    [[nodiscard]] bool containsArchivedTileKey(const StratifiedMatterVolumeTileKey& tileKey) const noexcept;
     [[nodiscard]] bool hasAnyResidentActiveTile() const noexcept;
     [[nodiscard]] std::size_t residentTileCount() const noexcept;
+    [[nodiscard]] std::size_t archivedMutatedTileCount() const noexcept;
+    [[nodiscard]] std::size_t maximumResidentTiles() const noexcept;
+    [[nodiscard]] std::uint64_t queryTileLastAdvancedQuantum(
+        const StratifiedMatterVolumeTileKey& tileKey) const noexcept;
+    [[nodiscard]] double queryTileLastAdvancedPhysicalSeconds(
+        const StratifiedMatterVolumeTileKey& tileKey) const noexcept;
     [[nodiscard]] std::uint64_t mutationRevision() const noexcept;
     [[nodiscard]] double maximumResidentElevationMeters() const noexcept;
     [[nodiscard]] double computeChartBoundsVerticalExpansionMeters(
@@ -89,11 +112,17 @@ class StratifiedMatterVolumeTileCache final {
     struct CacheSlot {
         StratifiedMatterVolumeTileKey key{};
         std::shared_ptr<StratifiedMatterVolumeTile> tile;
+        double lastAdvancedPhysicalSeconds = 0.0;
+        std::uint64_t lastAdvancedQuantumIndex = 0U;
     };
 
     using SlotList = std::list<CacheSlot>;
+    using ArchivedList = std::list<ArchivedStratifiedMatterVolumeTile>;
 
     [[nodiscard]] bool storeTileLocked(std::shared_ptr<StratifiedMatterVolumeTile> tile);
+    void archiveMutatedSlotLocked(const CacheSlot& slot);
+    [[nodiscard]] std::shared_ptr<StratifiedMatterVolumeTile> takeArchivedTileLocked(
+        const StratifiedMatterVolumeTileKey& tileKey);
     void publishMutatedTileLocked(SlotList::iterator slotIterator,
                                   std::shared_ptr<StratifiedMatterVolumeTile> updatedTile,
                                   const StratifiedTileDirtyBounds& dirtyBounds);
@@ -101,9 +130,13 @@ class StratifiedMatterVolumeTileCache final {
 
     std::size_t maximumResidentTiles_ = 32U;
     double defaultTileEdgeMeters_ = 128.0;
+    std::size_t maximumArchivedMutatedTiles_ = defaultMaximumArchivedMutatedTiles;
     mutable std::mutex mutex_;
     SlotList recencyList_;
     std::unordered_map<StratifiedMatterVolumeTileKey, SlotList::iterator, StratifiedMatterVolumeTileKeyHash> indexMap_;
+    ArchivedList archivedMutatedList_;
+    std::unordered_map<StratifiedMatterVolumeTileKey, ArchivedList::iterator, StratifiedMatterVolumeTileKeyHash>
+        archivedMutatedMap_;
     StratifiedMutationFootprintHistory mutationFootprintHistory_{};
     std::atomic<std::uint64_t> mutationRevision_{0U};
     std::atomic<bool> hasActiveTile_{false};

@@ -4,6 +4,7 @@
 #include "stratified-continuum/fn/AdvanceStratifiedContinuumStep.hpp"
 #include "stratified-continuum/fn/BuildDefaultStratifiedCatalog.hpp"
 #include "stratified-continuum/fn/EvaluatePoreContinuumLaws.hpp"
+#include "stratified-continuum/fn/EvaluateSolidMixtureProperties.hpp"
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
 
 #include <algorithm>
@@ -23,7 +24,7 @@ using SoluteConcentrationArray = std::array<double, maximumReactiveSoluteSpecies
 bool verifyAllSpansRespectPhysicalPackingAndPoreCapacity(const StratifiedMatterVolume& volume,
                                                          const StratifiedContinuumMaterialCatalog& catalog) noexcept {
     for (const StratifiedColumnSpan& span : volume.spans) {
-        const SolidMatrixPropertyRow& solidRow = resolveSolidMaterialRow(catalog, span.materialPropertyRowIndex);
+        const SolidMatrixPropertyRow solidRow = evaluateEffectiveSolidMatrixRow(span, catalog);
         const CarrierFluidPropertyRow& fluidRow = resolveCarrierFluidRow(catalog, span.carrierFluidPropertyRowIndex);
         const double thicknessMeters = span.topElevationMeters - span.bottomElevationMeters;
         const double minimumPorosity = std::max(solidRow.minimumPorosityFraction, minimumPhysicalPorosityFraction);
@@ -45,7 +46,7 @@ bool verifyTwoStepCorridorLateralWallTalusAccumulation() {
     const StratifiedContinuumMaterialCatalog catalog = buildDefaultStratifiedContinuumCatalog();
     const SoluteConcentrationArray zeroSolutes{};
     const auto makeWallSpan = [&]() noexcept {
-        return makeStratifiedColumnSpan(0.0, 5.0, permeableGranularSolidRowIndex, 0.25, 0.05, 0.40, 293.15,
+        return makeStratifiedColumnSpan(0.0, 5.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.25, 0.05, 0.40, 293.15,
                                         aqueousCarrierFluidRowIndex, 0.70, zeroSolutes, catalog);
     };
     StratifiedMatterVolume volume = buildStratifiedVolumeFromColumnSpans(
@@ -93,19 +94,20 @@ bool verifyTwoStepCorridorLateralWallTalusAccumulation() {
 bool verifyMultiSpanUnsupportedStackWeatheringTalusOrdering() {
     StratifiedContinuumMaterialCatalog catalog = buildDefaultStratifiedContinuumCatalog();
     // Freeze abutment pillar weathering so the test isolates the 4-span unsupported stack [1..5] over [0, 1].
-    catalog.solidMaterialRows[ferruginousCementedCapSolidRowIndex].baselineRecessionRateMetersPerSecond = 0.0;
+    catalog.solidMaterialRows[ironOxideEndMemberSolidRowIndex].baselineRecessionRateMetersPerSecond = 0.0;
     const SoluteConcentrationArray zeroSolutes{};
     std::vector<std::vector<StratifiedColumnSpan>> columns(3U * 3U);
     const auto makePillarSpan = [&]() noexcept {
-        return makeStratifiedColumnSpan(0.0, 5.0, ferruginousCementedCapSolidRowIndex, 0.10, 0.95, 0.0, 293.15,
+        return makeStratifiedColumnSpan(0.0, 5.0, ironOxideEndMemberSolidRowIndex, 0.10, 0.95, 0.0, 293.15,
                                         aqueousCarrierFluidRowIndex, 0.0, zeroSolutes, catalog);
     };
     columns[1U * 3U + 0U] = {makePillarSpan()};
     columns[1U * 3U + 2U] = {makePillarSpan()};
     for (int layerIndex = 1; layerIndex <= 4; ++layerIndex) {
-        columns[1U * 3U + 1U].push_back(makeStratifiedColumnSpan(
-            static_cast<double>(layerIndex), static_cast<double>(layerIndex + 1), permeableGranularSolidRowIndex, 0.22,
-            0.35, 0.15, 293.15, aqueousCarrierFluidRowIndex, 0.45, zeroSolutes, catalog));
+        columns[1U * 3U + 1U].push_back(
+            makeStratifiedColumnSpan(static_cast<double>(layerIndex), static_cast<double>(layerIndex + 1),
+                                     coarseSiliciclasticEndMemberSolidRowIndex, 0.22, 0.35, 0.15, 293.15,
+                                     aqueousCarrierFluidRowIndex, 0.45, zeroSolutes, catalog));
     }
     StratifiedMatterVolume volume =
         buildStratifiedVolumeFromColumnSpans(3U, 3U, 1.0, 0.0, 0.0, 0.0, std::move(columns), catalog);
@@ -148,20 +150,20 @@ bool verifyMultiSpanUnsupportedStackWeatheringTalusOrdering() {
 bool verifyChokedUnderArchCavityAndWetMeltAdoptionOntoDryTalus() {
     StratifiedContinuumMaterialCatalog catalog = buildDefaultStratifiedContinuumCatalog();
     // Freeze caprock weathering so the intact arch roof stays fixed at [1.004, 3.000] during choked deposition.
-    catalog.solidMaterialRows[ferruginousCementedCapSolidRowIndex].baselineRecessionRateMetersPerSecond = 0.0;
+    catalog.solidMaterialRows[ironOxideEndMemberSolidRowIndex].baselineRecessionRateMetersPerSecond = 0.0;
     const SoluteConcentrationArray zeroSolutes{};
     const SoluteConcentrationArray meltSolutes{0.0, 0.80, 0.25, 0.0};
 
     // Part A: Dense floor [0.0, 1.000] below choked 4 mm cavity [1.000, 1.004] beneath intact arch [1.004, 3.000].
     StratifiedMatterVolume chokedVolume = buildStratifiedVolumeFromColumnSpans(
         3U, 1U, 1.0, 0.0, 0.0, 0.0,
-        {{makeStratifiedColumnSpan(0.0, 4.0, permeableGranularSolidRowIndex, 0.20, 0.02, 0.60, 1'450.0,
+        {{makeStratifiedColumnSpan(0.0, 4.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.20, 0.02, 0.60, 1'450.0,
                                    silicateMeltCarrierFluidRowIndex, 0.90, meltSolutes, catalog)},
-         {makeStratifiedColumnSpan(0.0, 1.000, ferruginousCementedCapSolidRowIndex, 0.021, 0.95, 0.0, 293.15,
+         {makeStratifiedColumnSpan(0.0, 1.000, ironOxideEndMemberSolidRowIndex, 0.021, 0.95, 0.0, 293.15,
                                    aqueousCarrierFluidRowIndex, 0.0, zeroSolutes, catalog),
-          makeStratifiedColumnSpan(1.004, 3.000, ferruginousCementedCapSolidRowIndex, 0.10, 0.98, 0.0, 293.15,
+          makeStratifiedColumnSpan(1.004, 3.000, ironOxideEndMemberSolidRowIndex, 0.10, 0.98, 0.0, 293.15,
                                    aqueousCarrierFluidRowIndex, 0.0, zeroSolutes, catalog)},
-         {makeStratifiedColumnSpan(0.0, 3.000, ferruginousCementedCapSolidRowIndex, 0.10, 0.98, 0.0, 293.15,
+         {makeStratifiedColumnSpan(0.0, 3.000, ironOxideEndMemberSolidRowIndex, 0.10, 0.98, 0.0, 293.15,
                                    aqueousCarrierFluidRowIndex, 0.0, zeroSolutes, catalog)}},
         catalog);
     StratifiedEvolutionParameters parameters{.stepDeltaSeconds = 86'400.0 * 5.0,
@@ -188,13 +190,13 @@ bool verifyChokedUnderArchCavityAndWetMeltAdoptionOntoDryTalus() {
     // Part B: Dry unconsolidated floor talus [0.0, 0.998] below [1.004, 3.000] adopts silicateMeltCarrierFluidRowIndex.
     StratifiedMatterVolume dryTalusVolume = buildStratifiedVolumeFromColumnSpans(
         3U, 1U, 1.0, 0.0, 0.0, 0.0,
-        {{makeStratifiedColumnSpan(0.0, 4.0, permeableGranularSolidRowIndex, 0.20, 0.02, 0.60, 1'450.0,
+        {{makeStratifiedColumnSpan(0.0, 4.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.20, 0.02, 0.60, 1'450.0,
                                    silicateMeltCarrierFluidRowIndex, 0.90, meltSolutes, catalog)},
-         {makeStratifiedColumnSpan(0.0, 0.998, permeableGranularSolidRowIndex, defaultTalusPorosityFraction, 0.0, 1.0,
-                                   293.15, aqueousCarrierFluidRowIndex, 0.0, zeroSolutes, catalog),
-          makeStratifiedColumnSpan(1.004, 3.000, ferruginousCementedCapSolidRowIndex, 0.10, 0.98, 0.0, 293.15,
+         {makeStratifiedColumnSpan(0.0, 0.998, coarseSiliciclasticEndMemberSolidRowIndex, defaultTalusPorosityFraction,
+                                   0.0, 1.0, 293.15, aqueousCarrierFluidRowIndex, 0.0, zeroSolutes, catalog),
+          makeStratifiedColumnSpan(1.004, 3.000, ironOxideEndMemberSolidRowIndex, 0.10, 0.98, 0.0, 293.15,
                                    aqueousCarrierFluidRowIndex, 0.0, zeroSolutes, catalog)},
-         {makeStratifiedColumnSpan(0.0, 3.000, ferruginousCementedCapSolidRowIndex, 0.10, 0.98, 0.0, 293.15,
+         {makeStratifiedColumnSpan(0.0, 3.000, ironOxideEndMemberSolidRowIndex, 0.10, 0.98, 0.0, 293.15,
                                    aqueousCarrierFluidRowIndex, 0.0, zeroSolutes, catalog)}},
         catalog);
     const StratifiedEvolutionStepReport dryTalusReport =

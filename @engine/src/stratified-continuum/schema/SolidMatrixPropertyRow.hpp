@@ -28,7 +28,7 @@ struct SolidMatrixPropertyRow {
     std::uint32_t primaryReactiveSpeciesRowIndex = 0U;
     double solubleSolidMassFraction = 0.35;
     double dryDiffuseReflectance = 0.42;
-    std::array<double, 3U> dryDiffuseAlbedoRgb{0.42, 0.38, 0.32};
+    std::array<double, 3U> dryDiffuseAlbedoRedGreenBlue{0.42, 0.38, 0.32};
     double drySurfaceRoughness = 0.86;
     std::uint8_t volumetricMatterClassTag = 1U;
     double fractureApertureAtUnitDamageMeters = 2.0e-3;

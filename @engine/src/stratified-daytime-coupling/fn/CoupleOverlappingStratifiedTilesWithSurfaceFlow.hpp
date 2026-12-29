@@ -3,6 +3,7 @@
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolumeTile.hpp"
 #include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
+#include "stratified-daytime-coupling/fn/InternalMultiTileSurfaceFlowPartition.hpp"
 #include "stratified-daytime-coupling/schema/LiveStratifiedDaytimeStepOutcome.hpp"
 #include "stratified-daytime-coupling/schema/StratifiedDaytimeStepParameters.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
@@ -11,6 +12,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -28,6 +30,9 @@ namespace derivean::engine::stratifiedDaytimeCoupling {
     std::vector<std::array<double, stratifiedContinuum::maximumReactiveSoluteSpeciesCount>>*
         surfaceFlowDissolvedSolutes,
     double stepDeltaSeconds, bool advanceSurfaceFlowHydrodynamics, std::uint32_t surfaceFlowSubstepCount,
-    core::WorkQueue* workQueue, std::vector<std::uint8_t>* tileStepAcceptedFlagsOut = nullptr);
+    core::WorkQueue* workQueue, std::vector<std::uint8_t>* tileStepAcceptedFlagsOut = nullptr,
+    std::optional<std::uint64_t> committedQuantumIndex = std::nullopt,
+    std::optional<double> committedPhysicalSeconds = std::nullopt,
+    const detail::MultiTileSurfaceFlowPartition* prebuiltPartition = nullptr);
 
 } // namespace derivean::engine::stratifiedDaytimeCoupling

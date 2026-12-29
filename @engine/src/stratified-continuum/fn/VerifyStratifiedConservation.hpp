@@ -7,9 +7,12 @@
 
 namespace derivean::engine::stratifiedContinuum {
 
-// Computes exact Neumaier-compensated SI mass inventories across all solid, carrier fluid, and solute pools.
+// Computes exact Neumaier-compensated SI mass inventories across all solid, carrier fluid, and solute pools,
+// optionally accumulating per-carrier-fluid-row mass totals in the same single span pass.
 [[nodiscard]] StratifiedVolumeMassInventory computeStratifiedVolumeMassInventory(
-    const StratifiedMatterVolume& volume) noexcept;
+    const StratifiedMatterVolume& volume,
+    std::array<double, maximumCarrierFluidRows>* carrierFluidMassByRowOut = nullptr,
+    bool* hasInvalidCarrierFluidRowOut = nullptr) noexcept;
 
 // Accumulates step boundary fluxes into cumulative boundary fluxes.
 void accumulateBoundaryFluxes(StratifiedVolumeBoundaryFluxes& cumulative,

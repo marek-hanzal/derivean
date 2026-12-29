@@ -2,6 +2,7 @@
 
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/EvaluatePoreContinuumLaws.hpp"
+#include "stratified-continuum/fn/EvaluateSolidMixtureProperties.hpp"
 #include "stratified-continuum/fn/EvaluateStratifiedStressField.hpp"
 #include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
@@ -75,14 +76,14 @@ void applyCoseismicSpanLoading(StratifiedMatterVolume& volume, const StratifiedC
         const std::size_t beginColumn = chunkIndex * deterministicChunkColumns;
         const std::size_t endColumn = std::min(columnCount, beginColumn + deterministicChunkColumns);
         auto& chunkDebris = daytimeWorkspace.debrisRecords.chunkEvents[chunkIndex];
-        std::uint64_t chunkCollapsed = 0U;
-        std::uint64_t chunkFractured = 0U;
-        double chunkBallisticSolid = 0.0;
-        std::array<double, maximumCarrierFluidRows> chunkBallisticFluid{};
-        std::array<double, maximumReactiveSoluteSpeciesCount> chunkBallisticSolutes{};
-        double chunkDrainedSolid = 0.0;
-        std::array<double, maximumCarrierFluidRows> chunkDrainedFluid{};
-        std::array<double, maximumReactiveSoluteSpeciesCount> chunkDrainedSolutes{};
+        auto& chunkCollapsed = daytimeWorkspace.chunkCollapsedCounts[chunkIndex];
+        auto& chunkFractured = daytimeWorkspace.chunkFracturedCounts[chunkIndex];
+        auto& chunkBallisticSolid = daytimeWorkspace.chunkBallisticSolid[chunkIndex];
+        auto& chunkBallisticFluid = daytimeWorkspace.chunkBallisticFluidByRow[chunkIndex];
+        auto& chunkBallisticSolutes = daytimeWorkspace.chunkBallisticSolutes[chunkIndex];
+        auto& chunkDrainedSolid = daytimeWorkspace.chunkDrainedSolid[chunkIndex];
+        auto& chunkDrainedFluid = daytimeWorkspace.chunkDrainedFluidByRow[chunkIndex];
+        auto& chunkDrainedSolutes = daytimeWorkspace.chunkDrainedSolutes[chunkIndex];
         StratifiedColumnSpanBucket updatedColumnSpans{};
 
         for (std::size_t columnIndex = beginColumn; columnIndex < endColumn; ++columnIndex) {
@@ -109,6 +110,7 @@ void applyCoseismicSpanLoading(StratifiedMatterVolume& volume, const StratifiedC
             updatedColumnSpans.reserve((endOffset - beginOffset) + 1U);
             detail::MultiFluidDetachedDeposit pendingFloorTalus{};
             bool cascadeCollapseActive = false;
+            bool columnMutated = false;
             std::size_t activeAirGapInsertionIndex = 0U;
 
             for (std::size_t spanIndex = beginOffset; spanIndex < endOffset; ++spanIndex) {
@@ -125,15 +127,17 @@ void applyCoseismicSpanLoading(StratifiedMatterVolume& volume, const StratifiedC
                         activeAirGapInsertionIndex);
                 }
 
-                const auto& solidRow = resolveSolidMaterialRow(catalog, span.materialPropertyRowIndex);
+                SolidMatrixPropertyRow blendedSolidScratch{};
+                const SolidMatrixPropertyRow& solidRow =
+                    resolveEffectiveSolidMatrixRow(span, catalog, blendedSolidScratch);
+                const double gravityAmplification = 1.0 + (verticalAcceleration / gravity);
                 const double seismicFlexural =
                     summary.flexuralTensileDemandMegapascals *
-                        (1.0 + (verticalAcceleration / gravity) +
+                        (gravityAmplification +
                          coseismicHorizontalFlexuralAmplificationFactor * (horizontalAcceleration / gravity)) +
                     dynamicShearMegapascals;
                 const double seismicShear =
-                    summary.shearStressDemandMegapascals *
-                        (1.0 + (verticalAcceleration / gravity) + (horizontalAcceleration / gravity)) +
+                    summary.shearStressDemandMegapascals * (gravityAmplification + (horizontalAcceleration / gravity)) +
                     dynamicShearMegapascals;
 
                 const double accelerationExcess =
@@ -150,12 +154,12 @@ void applyCoseismicSpanLoading(StratifiedMatterVolume& volume, const StratifiedC
                                                   (accelerationExcess + shearStrain * 1.0e3) * stressConcentration)
                                                : 0.0;
                 const double currentDamage = static_cast<double>(span.brittleDamageFraction);
-                if (damageDelta > 0.0 && currentDamage < 1.0) {
-                    const double updatedDamage = std::clamp(currentDamage + damageDelta, 0.0, 1.0);
-                    if (updatedDamage > currentDamage) {
-                        span.brittleDamageFraction = static_cast<float>(updatedDamage);
-                        ++chunkFractured;
-                    }
+                const bool spanDamaged = (damageDelta > 0.0 && currentDamage < 1.0 &&
+                                          std::clamp(currentDamage + damageDelta, 0.0, 1.0) > currentDamage);
+                if (spanDamaged) {
+                    span.brittleDamageFraction = static_cast<float>(std::clamp(currentDamage + damageDelta, 0.0, 1.0));
+                    ++chunkFractured;
+                    columnMutated = true;
                 }
 
                 const double updatedTensile =
@@ -165,6 +169,7 @@ void applyCoseismicSpanLoading(StratifiedMatterVolume& volume, const StratifiedC
                 if (!summary.isDirectlyGrounded &&
                     (seismicFlexural > updatedTensile || seismicShear > updatedShear || cascadeCollapseActive)) {
                     cascadeCollapseActive = true;
+                    columnMutated = true;
                     ++chunkCollapsed;
                     if (forcing.emitCollapsedDebrisRecords) {
                         chunkDebris.push_back(detail::buildCollapsedDebrisRecord(
@@ -193,8 +198,11 @@ void applyCoseismicSpanLoading(StratifiedMatterVolume& volume, const StratifiedC
                     continue;
                 }
 
-                synchronizeSpanDerivedState(span, catalog);
+                if (spanDamaged) {
+                    synchronizeSpanDerivedState(span, catalog);
+                }
                 if (pendingFloorTalus.hasAnyMass()) {
+                    columnMutated = true;
                     const std::size_t insertIndex =
                         startsDisconnectedBlock ? updatedColumnSpans.size() : activeAirGapInsertionIndex;
                     const double ceilingCap = (insertIndex < updatedColumnSpans.size())
@@ -203,32 +211,25 @@ void applyCoseismicSpanLoading(StratifiedMatterVolume& volume, const StratifiedC
                     detail::depositMultiFluidTalusAtInsertionIndex(
                         pendingFloorTalus, updatedColumnSpans, insertIndex, volume.basalElevationMeters, ceilingCap,
                         catalog, chunkDrainedSolid, chunkDrainedFluid, chunkDrainedSolutes);
-                    if (!startsDisconnectedBlock) {
-                        ++activeAirGapInsertionIndex;
-                    }
+                    activeAirGapInsertionIndex += startsDisconnectedBlock ? 0U : 1U;
                 }
                 updatedColumnSpans.push_back(span);
             }
 
             if (pendingFloorTalus.hasAnyMass()) {
+                columnMutated = true;
                 detail::depositMultiFluidTalusAtInsertionIndex(
                     pendingFloorTalus, updatedColumnSpans, updatedColumnSpans.size(), volume.basalElevationMeters,
                     std::numeric_limits<double>::infinity(), catalog, chunkDrainedSolid, chunkDrainedFluid,
                     chunkDrainedSolutes);
             }
-            detail::canonicalizeColumnSpansWithPerRowDrain(updatedColumnSpans, catalog, chunkDrainedSolid,
-                                                           chunkDrainedFluid, chunkDrainedSolutes);
+            if (columnMutated) {
+                detail::canonicalizeColumnSpansWithPerRowDrain(updatedColumnSpans, catalog, chunkDrainedSolid,
+                                                               chunkDrainedFluid, chunkDrainedSolutes);
+            }
             continuumWorkspace.chunkedSpansArena.appendColumnElements(chunkIndex, columnIndex,
                                                                       updatedColumnSpans.asSpan());
         }
-        daytimeWorkspace.chunkCollapsedCounts[chunkIndex] = chunkCollapsed;
-        daytimeWorkspace.chunkFracturedCounts[chunkIndex] = chunkFractured;
-        daytimeWorkspace.chunkBallisticSolid[chunkIndex] = chunkBallisticSolid;
-        daytimeWorkspace.chunkBallisticFluidByRow[chunkIndex] = chunkBallisticFluid;
-        daytimeWorkspace.chunkBallisticSolutes[chunkIndex] = chunkBallisticSolutes;
-        daytimeWorkspace.chunkDrainedSolid[chunkIndex] = chunkDrainedSolid;
-        daytimeWorkspace.chunkDrainedFluidByRow[chunkIndex] = chunkDrainedFluid;
-        daytimeWorkspace.chunkDrainedSolutes[chunkIndex] = chunkDrainedSolutes;
     });
 
     stratifiedContinuum::detail::packChunkedColumnSpansIntoVolume(continuumWorkspace.chunkedSpansArena, volume);

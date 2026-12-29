@@ -27,18 +27,18 @@ bool verifyAeolianSubFiveMillimeterSliverTraceFluidConservation() {
             if (eastIndex == 1U && northIndex == 1U) {
                 // Unconsolidated dry-trace melt-bearing sand (~2 kg total melt across one deep lens + trace top).
                 StratifiedColumnSpan deepMeltSpan =
-                    makeStratifiedColumnSpan(0.0, 2.0, lowPermeabilitySealSolidRowIndex, 0.16, 0.85, 0.0, 1'300.0,
+                    makeStratifiedColumnSpan(0.0, 2.0, fineArgillaceousEndMemberSolidRowIndex, 0.16, 0.85, 0.0, 1'300.0,
                                              silicateMeltCarrierFluidRowIndex, 0.0023, {}, catalog);
                 StratifiedColumnSpan topTraceMeltSpan =
-                    makeStratifiedColumnSpan(2.0, 2.5, permeableGranularSolidRowIndex, 0.32, 0.0, 0.0, 293.15,
-                                             silicateMeltCarrierFluidRowIndex, 0.0, {}, catalog);
+                    makeStratifiedColumnSpan(2.0, 2.5, coarseSiliciclasticEndMemberSolidRowIndex, 0.32, 0.0, 0.0,
+                                             293.15, silicateMeltCarrierFluidRowIndex, 0.0, {}, catalog);
                 topTraceMeltSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter = 2.0e-7; // ~7.4e-11 m
                 synchronizeSpanDerivedState(topTraceMeltSpan, catalog);
                 column = {deepMeltSpan, topTraceMeltSpan};
             } else {
                 // Consolidated wet aqueous rock surrounding column (1, 1).
-                column = {makeStratifiedColumnSpan(0.0, 2.5, lowPermeabilitySealSolidRowIndex, 0.18, 0.90, 0.0, 293.15,
-                                                   aqueousCarrierFluidRowIndex, 0.70, {}, catalog)};
+                column = {makeStratifiedColumnSpan(0.0, 2.5, fineArgillaceousEndMemberSolidRowIndex, 0.18, 0.90, 0.0,
+                                                   293.15, aqueousCarrierFluidRowIndex, 0.70, {}, catalog)};
             }
         }
     }
@@ -73,10 +73,10 @@ bool verifyBolideZeroPointTwoMillimeterContactSliverAndStageTwoTracePercolation(
     std::vector<std::vector<StratifiedColumnSpan>> columns(side * side);
     for (std::size_t columnIndex = 0U; columnIndex < columns.size(); ++columnIndex) {
         StratifiedColumnSpan lowerAqueous =
-            makeStratifiedColumnSpan(0.0, 5.0, lowPermeabilitySealSolidRowIndex, 0.20, 0.85, 0.0, 293.15,
+            makeStratifiedColumnSpan(0.0, 5.0, fineArgillaceousEndMemberSolidRowIndex, 0.20, 0.85, 0.0, 293.15,
                                      aqueousCarrierFluidRowIndex, 0.75, {}, catalog);
         StratifiedColumnSpan upperTraceBrine =
-            makeStratifiedColumnSpan(5.0, 7.0, permeableGranularSolidRowIndex, 0.30, 0.35, 0.0, 293.15,
+            makeStratifiedColumnSpan(5.0, 7.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.30, 0.35, 0.0, 293.15,
                                      salineBrineCarrierFluidRowIndex, 0.0, {}, catalog);
         // Sub-threshold trace film (1e-13 m) of saline brine (row 1) over wet aqueous rock (row 0).
         upperTraceBrine.poreFluid.carrierFluidMassKilogramsPerSquareMeter = 1.0e-10;

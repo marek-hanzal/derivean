@@ -30,20 +30,20 @@ StratifiedColumnSpan makeDrySpan(double bottom, double top, std::uint32_t materi
 
 bool verifyThreeSpanCollapseAndVerticalStackBridgeEquilibrium() {
     StratifiedContinuumMaterialCatalog catalog = buildDefaultStratifiedContinuumCatalog();
-    SolidMatrixPropertyRow& weakRow = catalog.solidMaterialRows[permeableGranularSolidRowIndex];
+    SolidMatrixPropertyRow& weakRow = catalog.solidMaterialRows[coarseSiliciclasticEndMemberSolidRowIndex];
     weakRow.uncementedTensileStrengthMegapascals = 0.0;
     weakRow.cementedTensileStrengthMegapascals = 0.05;
 
     // P1-1: 3-span column: floor [0, 1], collapsing lower cantilever [3, 5], intact upper bridge [9, 11].
     StratifiedMatterVolume threeSpanVolume = buildStratifiedVolumeFromColumnSpans(
         4U, 1U, 1.0, 0.0, 0.0, 0.0,
-        {{makeDrySpan(0.0, 11.0, ferruginousCementedCapSolidRowIndex, 0.12, 0.95, catalog)},
-         {makeDrySpan(0.0, 1.0, ferruginousCementedCapSolidRowIndex, 0.12, 0.95, catalog),
-          makeDrySpan(3.0, 5.0, permeableGranularSolidRowIndex, 0.25, 0.10, catalog),
-          makeDrySpan(9.0, 11.0, ferruginousCementedCapSolidRowIndex, 0.12, 0.95, catalog)},
-         {makeDrySpan(0.0, 1.0, ferruginousCementedCapSolidRowIndex, 0.12, 0.95, catalog),
-          makeDrySpan(9.0, 11.0, ferruginousCementedCapSolidRowIndex, 0.12, 0.95, catalog)},
-         {makeDrySpan(0.0, 11.0, ferruginousCementedCapSolidRowIndex, 0.12, 0.95, catalog)}},
+        {{makeDrySpan(0.0, 11.0, ironOxideEndMemberSolidRowIndex, 0.12, 0.95, catalog)},
+         {makeDrySpan(0.0, 1.0, ironOxideEndMemberSolidRowIndex, 0.12, 0.95, catalog),
+          makeDrySpan(3.0, 5.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.25, 0.10, catalog),
+          makeDrySpan(9.0, 11.0, ironOxideEndMemberSolidRowIndex, 0.12, 0.95, catalog)},
+         {makeDrySpan(0.0, 1.0, ironOxideEndMemberSolidRowIndex, 0.12, 0.95, catalog),
+          makeDrySpan(9.0, 11.0, ironOxideEndMemberSolidRowIndex, 0.12, 0.95, catalog)},
+         {makeDrySpan(0.0, 11.0, ironOxideEndMemberSolidRowIndex, 0.12, 0.95, catalog)}},
         catalog);
     StratifiedEvolutionParameters collapseParameters{.enablePercolationAndImbibition = false,
                                                      .enablePoreFluidSolidification = false,
@@ -69,13 +69,13 @@ bool verifyThreeSpanCollapseAndVerticalStackBridgeEquilibrium() {
     for (std::uint32_t eastIndex = 0U; eastIndex < 7U; ++eastIndex) {
         if (eastIndex == 0U || eastIndex == 6U) {
             stackColumns[eastIndex].push_back(
-                makeDrySpan(0.0, 6.0, ferruginousCementedCapSolidRowIndex, 0.10, 0.95, catalog));
+                makeDrySpan(0.0, 6.0, ironOxideEndMemberSolidRowIndex, 0.10, 0.95, catalog));
         } else {
             stackColumns[eastIndex].push_back(
-                makeDrySpan(4.0, 6.0, ferruginousCementedCapSolidRowIndex, 0.10, 0.95, catalog));
+                makeDrySpan(4.0, 6.0, ironOxideEndMemberSolidRowIndex, 0.10, 0.95, catalog));
             if (eastIndex >= 2U && eastIndex <= 4U) {
                 stackColumns[eastIndex].push_back(
-                    makeDrySpan(6.0, 8.0, ferruginousCementedCapSolidRowIndex, 0.10, 0.95, catalog));
+                    makeDrySpan(6.0, 8.0, ironOxideEndMemberSolidRowIndex, 0.10, 0.95, catalog));
             }
         }
     }
@@ -109,8 +109,8 @@ bool verifyClearanceLowAlcoveAndDiagonalDiskSymmetry() {
 
     // P1-2: Low 1.50 m alcove [4.0, 5.5] under 25 m roof must report floor=4.0, ceiling=5.5 (never snap to 25.0).
     const std::array<StratifiedColumnSpan, 2U> lowAlcoveColumn{
-        makeDrySpan(0.0, 4.0, permeableGranularSolidRowIndex, 0.2, 0.8, catalog),
-        makeDrySpan(5.5, 25.0, ferruginousCementedCapSolidRowIndex, 0.1, 0.9, catalog),
+        makeDrySpan(0.0, 4.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.2, 0.8, catalog),
+        makeDrySpan(5.5, 25.0, ironOxideEndMemberSolidRowIndex, 0.1, 0.9, catalog),
     };
     const MultiSpanAirClearanceResult lowAlcove = evaluateMultiSpanColumnAirClearance(lowAlcoveColumn, 4.0, 1.80, 0.0);
     if (!(!lowAlcove.isInsideUnobstructedAirGap && std::abs(lowAlcove.localFloorElevationMeters - 4.0) < 1.0e-9 &&
@@ -125,10 +125,10 @@ bool verifyClearanceLowAlcoveAndDiagonalDiskSymmetry() {
         for (std::uint32_t eastIndex = 0U; eastIndex < 10U; ++eastIndex) {
             auto& column = gridColumns[northIndex * 10U + eastIndex];
             const bool isSouthwestCornerWall = (eastIndex == 4U && northIndex == 4U);
-            column.push_back(makeDrySpan(0.0, isSouthwestCornerWall ? 15.0 : 4.0, ferruginousCementedCapSolidRowIndex,
-                                         0.1, 0.9, catalog));
+            column.push_back(makeDrySpan(0.0, isSouthwestCornerWall ? 15.0 : 4.0, ironOxideEndMemberSolidRowIndex, 0.1,
+                                         0.9, catalog));
             if (!isSouthwestCornerWall) {
-                column.push_back(makeDrySpan(11.0, 15.0, ferruginousCementedCapSolidRowIndex, 0.1, 0.9, catalog));
+                column.push_back(makeDrySpan(11.0, 15.0, ironOxideEndMemberSolidRowIndex, 0.1, 0.9, catalog));
             }
         }
     }
@@ -146,8 +146,8 @@ bool verifyMeltIntrusionSolidificationIsolationAndPerConstituentChecks() {
     const SoluteConcentrationArray zeroSolutes{};
     const auto makeFracturedSpan = [&](double porosity, double damage, double temperature, std::uint32_t carrierRow,
                                        double saturation, const SoluteConcentrationArray& solutes) noexcept {
-        return makeStratifiedColumnSpan(0.0, 2.0, fracturedCrystallineSolidRowIndex, porosity, 0.2, damage, temperature,
-                                        carrierRow, saturation, solutes, catalog);
+        return makeStratifiedColumnSpan(0.0, 2.0, maficSilicateEndMemberSolidRowIndex, porosity, 0.2, damage,
+                                        temperature, carrierRow, saturation, solutes, catalog);
     };
     // P1-3: Pressurized hot silicate melt (row 2, 1450 K) intrudes adjacent dry cold fractured rock (300 K, row 0),
     // switches its carrier row to silicateMeltCarrierFluidRowIndex, solidifies, and respects pore capacity.
@@ -216,9 +216,9 @@ bool verifyMeltIntrusionSolidificationIsolationAndPerConstituentChecks() {
     const std::array<double, maximumReactiveSoluteSpeciesCount> brineSolutes{10.0, 2.0, 0.0, 0.0};
     StratifiedMatterVolume drainageVolume = buildStratifiedVolumeFromColumnSpans(
         1U, 1U, 1.0, 0.0, 0.0, 0.0,
-        {{makeStratifiedColumnSpan(0.0, 1.0, permeableGranularSolidRowIndex, 0.28, 0.5, 0.0, 293.15,
+        {{makeStratifiedColumnSpan(0.0, 1.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.28, 0.5, 0.0, 293.15,
                                    aqueousCarrierFluidRowIndex, 1.0, brineSolutes, catalog),
-          makeStratifiedColumnSpan(1.0, 2.0, permeableGranularSolidRowIndex, 0.28, 0.5, 0.0, 293.15,
+          makeStratifiedColumnSpan(1.0, 2.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.28, 0.5, 0.0, 293.15,
                                    aqueousCarrierFluidRowIndex, 1.0, brineSolutes, catalog)}},
         catalog);
     drainageVolume.spans[0U].poreFluid.carrierFluidMassKilogramsPerSquareMeter += 20.0;

@@ -121,6 +121,7 @@ void applyImpactorSpanExcavation(StratifiedMatterVolume& volume, const Stratifie
     // Deterministic Neumaier-compensated reduction of per-fluid-row excavated mass and full-annulus rim weights.
     world::CompensatedSum totalSolidPerAreaSum{};
     world::CompensatedSum totalSolidVolumeSum{};
+    std::array<world::CompensatedSum, solidConstituentEndMemberCount> totalConstituentSolidSums{};
     world::CompensatedSum totalWeightedTemperatureSum{};
     std::array<world::CompensatedSum, maximumCarrierFluidRows> totalFluidPerAreaByRowSums{};
     std::array<std::array<world::CompensatedSum, maximumReactiveSoluteSpeciesCount>, maximumCarrierFluidRows>
@@ -147,6 +148,10 @@ void applyImpactorSpanExcavation(StratifiedMatterVolume& volume, const Stratifie
         }
         world::accumulate(totalSolidPerAreaSum, payload.solidMassPerAreaKilogramsPerSquareMeter);
         world::accumulate(totalSolidVolumeSum, payload.solidVolumeDepthMeters);
+        for (std::size_t constituentIndex = 0U; constituentIndex < solidConstituentEndMemberCount; ++constituentIndex) {
+            world::accumulate(totalConstituentSolidSums[constituentIndex],
+                              payload.constituentSolidMassPerAreaKilogramsPerSquareMeter[constituentIndex]);
+        }
         world::accumulate(totalWeightedTemperatureSum, payload.weightedTemperatureSum);
         for (std::size_t rowIndex = 0U; rowIndex < maximumCarrierFluidRows; ++rowIndex) {
             world::accumulate(totalFluidPerAreaByRowSums[rowIndex],
@@ -162,6 +167,10 @@ void applyImpactorSpanExcavation(StratifiedMatterVolume& volume, const Stratifie
     totalExcavatedPayload.materialPropertyRowIndex = dominantSolidMaterialRow;
     totalExcavatedPayload.solidMassPerAreaKilogramsPerSquareMeter = world::combined(totalSolidPerAreaSum);
     totalExcavatedPayload.solidVolumeDepthMeters = world::combined(totalSolidVolumeSum);
+    for (std::size_t constituentIndex = 0U; constituentIndex < solidConstituentEndMemberCount; ++constituentIndex) {
+        totalExcavatedPayload.constituentSolidMassPerAreaKilogramsPerSquareMeter[constituentIndex] =
+            world::combined(totalConstituentSolidSums[constituentIndex]);
+    }
     const double meanEjectaTemperatureKelvin =
         totalExcavatedPayload.solidMassPerAreaKilogramsPerSquareMeter > 0.0
             ? (world::combined(totalWeightedTemperatureSum) /

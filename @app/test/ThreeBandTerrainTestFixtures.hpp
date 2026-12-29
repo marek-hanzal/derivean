@@ -155,10 +155,11 @@ inline constexpr double threeBandTestPlanetRadiusMeters = 6'371'000.0;
     for (std::uint32_t northIndex = 0U; northIndex < side; ++northIndex) {
         for (std::uint32_t eastIndex = 0U; eastIndex < side; ++eastIndex) {
             auto& column = columns[northIndex * side + eastIndex];
-            column.push_back(makeStratifiedColumnSpan(150.0, 162.0, permeableGranularSolidRowIndex, 0.14, 0.78, 0.0,
-                                                      286.0, aqueousCarrierFluidRowIndex, 0.02, zeroSolutes, catalog));
+            column.push_back(makeStratifiedColumnSpan(150.0, 162.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.14,
+                                                      0.78, 0.0, 286.0, aqueousCarrierFluidRowIndex, 0.02, zeroSolutes,
+                                                      catalog));
             if (eastIndex >= 6U && eastIndex <= 11U && northIndex >= 4U && northIndex <= 11U) {
-                column.push_back(makeStratifiedColumnSpan(165.0, 169.0, ferruginousCementedCapSolidRowIndex, 0.10, 0.94,
+                column.push_back(makeStratifiedColumnSpan(165.0, 169.0, ironOxideEndMemberSolidRowIndex, 0.10, 0.94,
                                                           0.0, 286.0, aqueousCarrierFluidRowIndex, 0.01, zeroSolutes,
                                                           catalog));
             }

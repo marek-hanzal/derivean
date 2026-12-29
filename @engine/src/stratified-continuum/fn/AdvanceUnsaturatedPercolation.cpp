@@ -140,6 +140,9 @@ void advanceUnsaturatedPercolationSubstep(StratifiedMatterVolume& volume,
             const StratifiedColumnSpan& oldSpan = volume.spans[spanIndex];
             StratifiedColumnSpan& updatedSpan = workspace.nextSpans[spanIndex];
             const detail::PreparedSpanHydraulics& state = workspace.hydraulics[spanIndex];
+            if (state.isIsolatedDry) {
+                return;
+            }
             double deltaFluidMass = 0.0;
             std::array<double, maximumReactiveSoluteSpeciesCount> deltaSoluteMass{};
 
@@ -210,25 +213,33 @@ void advanceUnsaturatedPercolationSubstep(StratifiedMatterVolume& volume,
                         volume.spans[sourceSpanIndex].poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter,
                         deltaSoluteMass, isDonor ? -1.0 : 1.0);
                 });
+            bool spanMutated = (deltaFluidMass != 0.0);
             if (state.isEffectivelyDry && deltaFluidMass > 0.0) {
                 updatedSpan.carrierFluidPropertyRowIndex = workspace.acceptedCarrierRowForSpan[spanIndex];
             }
-            updatedSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter =
-                std::max(0.0, oldSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter + deltaFluidMass);
-            for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-                updatedSpan.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] =
-                    std::max(0.0, oldSpan.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] +
-                                      deltaSoluteMass[speciesIndex]);
+            if (deltaFluidMass != 0.0) {
+                updatedSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter =
+                    std::max(0.0, oldSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter + deltaFluidMass);
+                for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
+                    updatedSpan.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] =
+                        std::max(0.0, oldSpan.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] +
+                                          deltaSoluteMass[speciesIndex]);
+                }
             }
             if (parameters.enableFixedBasalFluidTable &&
                 state.midpointElevationMeters <= parameters.fixedBasalFluidTableElevationMeters) {
                 detail::applyFixedBasalFluidTableBoundary(updatedSpan, state, catalog, cellAreaSquareMeters, chunkFlux);
+                spanMutated = true;
             }
-            if (parameters.enablePoreFluidSolidification) {
+            if (parameters.enablePoreFluidSolidification &&
+                updatedSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter > 0.0) {
                 detail::applyPoreFluidThermalSolidification(updatedSpan, catalog, substepDeltaSeconds,
                                                             cellAreaSquareMeters, chunkTransfers, chunkFlux);
+                spanMutated = true;
             }
-            synchronizeSpanDerivedState(updatedSpan, catalog);
+            if (spanMutated) {
+                synchronizeSpanDerivedState(updatedSpan, catalog);
+            }
         });
 
     volume.spans.swap(workspace.nextSpans);

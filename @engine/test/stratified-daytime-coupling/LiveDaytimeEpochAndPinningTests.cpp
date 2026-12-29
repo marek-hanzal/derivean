@@ -59,8 +59,8 @@ bool checkLiveDaytimeEpochAndPinningTests() {
 
     std::vector<std::vector<StratifiedColumnSpan>> columns(8U * 8U);
     for (auto& column : columns) {
-        column.push_back(makeStratifiedColumnSpan(0.0, 6.0, permeableGranularSolidRowIndex, 0.25, 0.50, 0.0, 293.15,
-                                                  aqueousCarrierFluidRowIndex, 0.10, zeroSolutes, catalog));
+        column.push_back(makeStratifiedColumnSpan(0.0, 6.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.25, 0.50, 0.0,
+                                                  293.15, aqueousCarrierFluidRowIndex, 0.10, zeroSolutes, catalog));
     }
     const StratifiedMatterVolumeTileKey pinnedKey{explicitStratifiedTileCubeFaceIndex, 600U, 600U};
     reliefZero->stratifiedContinuumCache->registerMutableTile(buildExplicitStratifiedMatterVolumeTile(

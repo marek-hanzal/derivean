@@ -25,14 +25,29 @@ using namespace derivean::engine::stratifiedContinuum;
     return std::hypot(localEastMeters - clampedEast, localNorthMeters - clampedNorth);
 }
 
+[[nodiscard]] double queryRecordedSeismicPeakAcceleration(const StratifiedDaytimeSessionState& sessionState,
+                                                          const TileEventApplicationOverlay* localOverlay,
+                                                          const StratifiedEventTileApplicationKey& applicationKey) {
+    double recordedPeak = 0.0;
+    if (const auto iterator = sessionState.appliedSeismicWavePeakAccelerations.find(applicationKey);
+        iterator != sessionState.appliedSeismicWavePeakAccelerations.end()) {
+        recordedPeak = std::max(recordedPeak, iterator->second);
+    }
+    if (localOverlay != nullptr) {
+        if (const auto iterator = localOverlay->appliedSeismicWavePeakAccelerations.find(applicationKey);
+            iterator != localOverlay->appliedSeismicWavePeakAccelerations.end()) {
+            recordedPeak = std::max(recordedPeak, iterator->second);
+        }
+    }
+    return recordedPeak;
+}
+
 } // namespace
 
-void appendIdempotentBolideExcavationsForTile(const StratifiedMatterVolumeTile& tile,
-                                              const surfaceBolides::LiveBolideCraterLedger* craterLedger,
-                                              const StratifiedDaytimeSessionState& sessionState,
-                                              StratifiedDaytimeStepParameters& parameters,
-                                              PendingTileEventApplications& pendingApplicationsOut) {
-    if (craterLedger == nullptr || !(tile.planetRadiusMeters > 0.0)) {
+void recordBolideCratersForQuantum(StratifiedDaytimeSessionState& sessionState,
+                                   const surfaceBolides::LiveBolideCraterLedger* craterLedger,
+                                   std::uint64_t quantumIndex) {
+    if (craterLedger == nullptr) {
         return;
     }
     const std::size_t craterCount = craterLedger->craters.size();
@@ -42,11 +57,7 @@ void appendIdempotentBolideExcavationsForTile(const StratifiedMatterVolumeTile& 
             !(edit.crater.excavationDepthMeters > 0.0F)) {
             continue;
         }
-        const StratifiedEventTileApplicationKey applicationKey{
-            .eventIdentifier = edit.eventIdentifier,
-            .tileKey = tile.key,
-        };
-        if (sessionState.appliedBolideCraterEvents.contains(applicationKey)) {
+        if (sessionState.recordedBolideCraterIdentifiers.contains(edit.eventIdentifier)) {
             continue;
         }
         const glm::dvec3 rawDirection{static_cast<double>(edit.crater.centerDirectionX),
@@ -56,39 +67,71 @@ void appendIdempotentBolideExcavationsForTile(const StratifiedMatterVolumeTile& 
         if (!std::isfinite(directionLength) || directionLength <= 1.0e-12) {
             continue;
         }
-        const glm::dvec3 craterDirection = rawDirection / directionLength;
-        const double alignment = glm::dot(craterDirection, tile.centerDirectionUnit);
+        sessionState.recordedBolideCraterIdentifiers.insert(edit.eventIdentifier);
+        sessionState.recordedBolideCraters.push_back(RecordedBolideCraterHazardEvent{
+            .eventIdentifier = edit.eventIdentifier,
+            .firstObservedQuantumIndex = quantumIndex,
+            .centerDirectionUnit = rawDirection / directionLength,
+            .rimRadiusMeters = static_cast<double>(edit.crater.rimRadiusMeters),
+            .excavationDepthMeters = static_cast<double>(edit.crater.excavationDepthMeters),
+            .impactThermalHeatingKelvin =
+                std::max(0.0, edit.peakShockFloorTemperatureKelvin - edit.ambientFloorTemperatureKelvin),
+        });
+    }
+}
+
+void appendIdempotentRecordedBolideExcavationsForTile(const StratifiedMatterVolumeTile& tile,
+                                                      std::uint64_t quantumIndex,
+                                                      const StratifiedDaytimeSessionState& sessionState,
+                                                      const TileEventApplicationOverlay* localOverlay,
+                                                      StratifiedDaytimeStepParameters& parameters,
+                                                      PendingTileEventApplications& pendingApplicationsOut) {
+    if (sessionState.recordedBolideCraters.empty() || !(tile.planetRadiusMeters > 0.0)) {
+        return;
+    }
+    for (const RecordedBolideCraterHazardEvent& crater : sessionState.recordedBolideCraters) {
+        if (crater.firstObservedQuantumIndex > quantumIndex) {
+            continue;
+        }
+        const StratifiedEventTileApplicationKey applicationKey{
+            .eventIdentifier = crater.eventIdentifier,
+            .tileKey = tile.key,
+        };
+        if (sessionState.appliedBolideCraterEvents.contains(applicationKey) ||
+            (localOverlay != nullptr && localOverlay->appliedBolideCraterEvents.contains(applicationKey))) {
+            continue;
+        }
+        const double alignment = glm::dot(crater.centerDirectionUnit, tile.centerDirectionUnit);
         if (!(alignment > 0.5)) {
             continue;
         }
         const double scaleMeters = tile.planetRadiusMeters / alignment;
         const double localEastMeters = tile.volume.originEastMeters + tile.halfExtentEastMeters +
-                                       scaleMeters * glm::dot(craterDirection, tile.eastAxisUnit);
+                                       scaleMeters * glm::dot(crater.centerDirectionUnit, tile.eastAxisUnit);
         const double localNorthMeters = tile.volume.originNorthMeters + tile.halfExtentNorthMeters +
-                                        scaleMeters * glm::dot(craterDirection, tile.northAxisUnit);
-        const double outerEffectRadiusMeters =
-            static_cast<double>(edit.crater.rimRadiusMeters) * defaultImpactorEjectaRimOuterRadiusMultiplier;
+                                        scaleMeters * glm::dot(crater.centerDirectionUnit, tile.northAxisUnit);
+        const double outerEffectRadiusMeters = crater.rimRadiusMeters * defaultImpactorEjectaRimOuterRadiusMultiplier;
         if (distanceToTileLocalRectangleMeters(tile, localEastMeters, localNorthMeters) > outerEffectRadiusMeters) {
             continue;
         }
         parameters.impactorExcavations.push_back(ImpactorExcavationSpecification{
             .impactCenterEastMeters = localEastMeters,
             .impactCenterNorthMeters = localNorthMeters,
-            .transientCavityRadiusMeters = static_cast<double>(edit.crater.rimRadiusMeters),
-            .transientCavityDepthMeters = static_cast<double>(edit.crater.excavationDepthMeters),
-            .impactThermalHeatingKelvin =
-                std::max(0.0, edit.peakShockFloorTemperatureKelvin - edit.ambientFloorTemperatureKelvin),
+            .transientCavityRadiusMeters = crater.rimRadiusMeters,
+            .transientCavityDepthMeters = crater.excavationDepthMeters,
+            .impactThermalHeatingKelvin = crater.impactThermalHeatingKelvin,
         });
         pendingApplicationsOut.bolideCraterKeys.push_back(applicationKey);
     }
 }
 
-void appendIdempotentSeismicForcingForTile(const StratifiedMatterVolumeTile& tile,
-                                           const seismicMechanics::LiveSeismicSystem* liveSeismicSystem,
-                                           const StratifiedDaytimeSessionState& sessionState,
-                                           StratifiedDaytimeStepParameters& parameters,
-                                           PendingTileEventApplications& pendingApplicationsOut) {
-    if (liveSeismicSystem == nullptr || liveSeismicSystem->activeWaves.empty()) {
+void appendIdempotentRecordedSeismicForcingForTile(const StratifiedMatterVolumeTile& tile,
+                                                   const RecordedDaytimeQuantumEntry& recordedQuantum,
+                                                   const StratifiedDaytimeSessionState& sessionState,
+                                                   const TileEventApplicationOverlay* localOverlay,
+                                                   StratifiedDaytimeStepParameters& parameters,
+                                                   PendingTileEventApplications& pendingApplicationsOut) {
+    if (recordedQuantum.activeSeismicWaves.empty()) {
         return;
     }
     constexpr double minimumEffectiveGroundAccelerationMetersPerSecondSquared = 0.05;
@@ -99,12 +142,12 @@ void appendIdempotentSeismicForcingForTile(const StratifiedMatterVolumeTile& til
     double accumulatedDynamicShearStressPascals = 0.0;
     double strongestWaveEffectivePeak = 0.0;
 
-    for (const auto& wave : liveSeismicSystem->activeWaves) {
+    for (const auto& wave : recordedQuantum.activeSeismicWaves) {
         if (wave.eventIdentifier == 0U) {
             continue;
         }
         const auto motion = seismicMechanics::evaluateSingleSeismicWaveMotion(
-            wave, liveSeismicSystem->currentTimestamp, tile.centerDirectionUnit, tile.eastAxisUnit,
+            wave, recordedQuantum.seismicTimestamp, tile.centerDirectionUnit, tile.eastAxisUnit,
             tile.centerDirectionUnit, -tile.northAxisUnit);
         const double accelerationEast = motion.accelerationChartMetersPerSecondSquared.x;
         const double accelerationNorth = -motion.accelerationChartMetersPerSecondSquared.z;
@@ -119,9 +162,8 @@ void appendIdempotentSeismicForcingForTile(const StratifiedMatterVolumeTile& til
             .eventIdentifier = wave.eventIdentifier,
             .tileKey = tile.key,
         };
-        if (const auto iterator = sessionState.appliedSeismicWavePeakAccelerations.find(applicationKey);
-            iterator != sessionState.appliedSeismicWavePeakAccelerations.end() &&
-            effectivePeak <= iterator->second * 1.05) {
+        const double recordedPeak = queryRecordedSeismicPeakAcceleration(sessionState, localOverlay, applicationKey);
+        if (recordedPeak > 0.0 && effectivePeak <= recordedPeak * 1.05) {
             continue;
         }
         parameters.coseismicLoading.enableCoseismicLoading = true;

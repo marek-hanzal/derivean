@@ -30,9 +30,9 @@ bool verifyMultiFluidBolideAndTransmutationRejection() {
     std::vector<std::vector<StratifiedColumnSpan>> columns(side * side);
     for (std::size_t columnIndex = 0U; columnIndex < columns.size(); ++columnIndex) {
         columns[columnIndex] = {
-            makeStratifiedColumnSpan(0.0, 5.0, fracturedCrystallineSolidRowIndex, 0.28, 0.75, 0.0, 1'350.0,
+            makeStratifiedColumnSpan(0.0, 5.0, maficSilicateEndMemberSolidRowIndex, 0.28, 0.75, 0.0, 1'350.0,
                                      silicateMeltCarrierFluidRowIndex, 0.90, meltSolutes, catalog),
-            makeStratifiedColumnSpan(5.0, 9.0, permeableGranularSolidRowIndex, 0.34, 0.15, 0.0, 293.15,
+            makeStratifiedColumnSpan(5.0, 9.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.34, 0.15, 0.0, 293.15,
                                      aqueousCarrierFluidRowIndex, 0.85, aqueousSolutes, catalog),
         };
     }
@@ -81,16 +81,16 @@ bool verifyMultiFluidBolideAndTransmutationRejection() {
         for (std::uint32_t eastIndex = 0U; eastIndex < slideEast; ++eastIndex) {
             auto& column = slideColumns[northIndex * slideEast + eastIndex];
             const double sealTop = (eastIndex <= 4U) ? (1.0 + 0.50 * static_cast<double>(5U - eastIndex)) : 1.0;
-            column.push_back(makeStratifiedColumnSpan(0.0, sealTop, lowPermeabilitySealSolidRowIndex, 0.16, 0.85, 0.0,
-                                                      293.15, aqueousCarrierFluidRowIndex, 0.10, aqueousSolutes,
+            column.push_back(makeStratifiedColumnSpan(0.0, sealTop, fineArgillaceousEndMemberSolidRowIndex, 0.16, 0.85,
+                                                      0.0, 293.15, aqueousCarrierFluidRowIndex, 0.10, aqueousSolutes,
                                                       catalog));
             if (eastIndex <= 4U) {
-                column.push_back(makeStratifiedColumnSpan(sealTop, sealTop + 1.0, permeableGranularSolidRowIndex, 0.30,
-                                                          0.0, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.94,
-                                                          aqueousSolutes, catalog));
-                column.push_back(makeStratifiedColumnSpan(sealTop + 1.0, sealTop + 1.8, permeableGranularSolidRowIndex,
-                                                          0.25, 0.0, 0.0, 1'350.0, silicateMeltCarrierFluidRowIndex,
-                                                          0.40, meltSolutes, catalog));
+                column.push_back(makeStratifiedColumnSpan(
+                    sealTop, sealTop + 1.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.30, 0.0, 0.0, 293.15,
+                    aqueousCarrierFluidRowIndex, 0.94, aqueousSolutes, catalog));
+                column.push_back(makeStratifiedColumnSpan(
+                    sealTop + 1.0, sealTop + 1.8, coarseSiliciclasticEndMemberSolidRowIndex, 0.25, 0.0, 0.0, 1'350.0,
+                    silicateMeltCarrierFluidRowIndex, 0.40, meltSolutes, catalog));
             }
         }
     }
@@ -140,8 +140,9 @@ bool verifyOpenBoundarySurfaceFlowSoluteExport() {
     std::vector<std::vector<StratifiedColumnSpan>> columns(eastCount * northCount);
     for (std::uint32_t eastIndex = 0U; eastIndex < eastCount; ++eastIndex) {
         const double bedElevation = 2.0 - 0.10 * static_cast<double>(eastIndex);
-        columns[eastIndex] = {makeStratifiedColumnSpan(0.0, bedElevation, lowPermeabilitySealSolidRowIndex, 0.12, 0.90,
-                                                       0.0, 293.15, aqueousCarrierFluidRowIndex, 0.10, {}, catalog)};
+        columns[eastIndex] = {makeStratifiedColumnSpan(0.0, bedElevation, fineArgillaceousEndMemberSolidRowIndex, 0.12,
+                                                       0.90, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.10, {},
+                                                       catalog)};
     }
     StratifiedMatterVolume volume =
         buildStratifiedVolumeFromColumnSpans(eastCount, northCount, 1.0, 0.0, 0.0, 0.0, std::move(columns), catalog);
@@ -197,8 +198,8 @@ bool verifyBorderCraterMeloshRimNormalization() {
     auto buildFlatTile = [&]() {
         std::vector<std::vector<StratifiedColumnSpan>> columns(side * side);
         for (auto& column : columns) {
-            column = {makeStratifiedColumnSpan(0.0, 10.0, permeableGranularSolidRowIndex, 0.24, 0.45, 0.0, 293.15,
-                                               aqueousCarrierFluidRowIndex, 0.20, {}, catalog)};
+            column = {makeStratifiedColumnSpan(0.0, 10.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.24, 0.45, 0.0,
+                                               293.15, aqueousCarrierFluidRowIndex, 0.20, {}, catalog)};
         }
         return buildStratifiedVolumeFromColumnSpans(side, side, 1.0, 0.0, 0.0, 0.0, std::move(columns), catalog);
     };

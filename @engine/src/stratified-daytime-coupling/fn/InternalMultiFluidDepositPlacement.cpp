@@ -111,6 +111,8 @@ void depositMultiFluidTalusAtInsertionIndex(
     stratifiedContinuum::detail::DetachedTalusDeposit singleFluidDeposit{};
     singleFluidDeposit.solidMassPerAreaKilogramsPerSquareMeter = deposit.solidMassPerAreaKilogramsPerSquareMeter;
     singleFluidDeposit.solidVolumeDepthMeters = deposit.solidVolumeDepthMeters;
+    singleFluidDeposit.constituentSolidMassPerAreaKilogramsPerSquareMeter =
+        deposit.constituentSolidMassPerAreaKilogramsPerSquareMeter;
     singleFluidDeposit.materialPropertyRowIndex = deposit.materialPropertyRowIndex;
     singleFluidDeposit.weightedTemperatureSum = deposit.weightedTemperatureSum;
     singleFluidDeposit.carrierFluidPropertyRowIndex = chosenFluidRow;

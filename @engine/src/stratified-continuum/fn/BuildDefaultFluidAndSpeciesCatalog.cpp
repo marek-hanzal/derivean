@@ -69,7 +69,7 @@ void populateDefaultCarrierFluidAndReactiveSpeciesRows(StratifiedContinuumMateri
         .precipitatedSolidDensityKilogramsPerCubicMeter = 2'710.0,
         .cementationEffectiveness = 1.1,
         .maximumSoluteConcentrationKilogramsPerCubicMeter = 200.0,
-        .precipitateAlbedoRgb = {0.62, 0.59, 0.53},
+        .precipitateAlbedoRedGreenBlue = {0.62, 0.59, 0.53},
         .precipitateAlbedoBlendScale = 0.30,
         .precipitateRoughnessDelta = -0.06,
     };
@@ -85,7 +85,7 @@ void populateDefaultCarrierFluidAndReactiveSpeciesRows(StratifiedContinuumMateri
         .precipitatedSolidDensityKilogramsPerCubicMeter = 2'650.0,
         .cementationEffectiveness = 1.35,
         .maximumSoluteConcentrationKilogramsPerCubicMeter = 150.0,
-        .precipitateAlbedoRgb = {0.48, 0.45, 0.41},
+        .precipitateAlbedoRedGreenBlue = {0.48, 0.45, 0.41},
         .precipitateAlbedoBlendScale = 0.20,
         .precipitateRoughnessDelta = -0.10,
     };
@@ -101,7 +101,7 @@ void populateDefaultCarrierFluidAndReactiveSpeciesRows(StratifiedContinuumMateri
         .precipitatedSolidDensityKilogramsPerCubicMeter = 5'240.0,
         .cementationEffectiveness = 1.6,
         .maximumSoluteConcentrationKilogramsPerCubicMeter = 120.0,
-        .precipitateAlbedoRgb = {0.44, 0.16, 0.09},
+        .precipitateAlbedoRedGreenBlue = {0.44, 0.16, 0.09},
         .precipitateAlbedoBlendScale = 0.55,
         .precipitateRoughnessDelta = -0.12,
     };
@@ -117,7 +117,7 @@ void populateDefaultCarrierFluidAndReactiveSpeciesRows(StratifiedContinuumMateri
         .precipitatedSolidDensityKilogramsPerCubicMeter = 2'160.0,
         .cementationEffectiveness = 0.65,
         .maximumSoluteConcentrationKilogramsPerCubicMeter = 450.0,
-        .precipitateAlbedoRgb = {0.72, 0.70, 0.66},
+        .precipitateAlbedoRedGreenBlue = {0.72, 0.70, 0.66},
         .precipitateAlbedoBlendScale = 0.45,
         .precipitateRoughnessDelta = -0.14,
     };

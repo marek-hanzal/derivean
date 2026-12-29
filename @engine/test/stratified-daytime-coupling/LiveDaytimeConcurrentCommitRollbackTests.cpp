@@ -49,7 +49,7 @@ using namespace derivean::engine::test::volumetricFixtures;
         for (std::uint32_t eastIndex = 0U; eastIndex < sideColumns; ++eastIndex) {
             const std::size_t columnIndex = static_cast<std::size_t>(northIndex) * sideColumns + eastIndex;
             columns[columnIndex] = {
-                makeStratifiedColumnSpan(0.0, 2.0, permeableGranularSolidRowIndex, 0.30,
+                makeStratifiedColumnSpan(0.0, 2.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.30,
                                          static_cast<double>(initialCementationFraction), 0.0, 293.15,
                                          aqueousCarrierFluidRowIndex, 0.05, zeroSolutes, catalog),
             };

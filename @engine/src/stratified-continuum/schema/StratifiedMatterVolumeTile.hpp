@@ -26,6 +26,8 @@ struct StratifiedMatterVolumeTile {
     bool active = false;
     bool hasLiveMutation = false;
     std::uint64_t tileRevision = 1U;
+    double lastAdvancedPhysicalSeconds = 0.0;
+    std::uint64_t lastAdvancedQuantumIndex = 0U;
     StratifiedContinuumMaterialCatalog catalog{};
     StratifiedMatterVolume volume{};
 };

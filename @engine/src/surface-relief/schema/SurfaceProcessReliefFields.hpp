@@ -11,6 +11,10 @@
 #include <memory>
 #include <vector>
 
+namespace derivean::simulation::planetColumns {
+struct PlanetColumns;
+} // namespace derivean::simulation::planetColumns
+
 namespace derivean::engine::regionalLandscape {
 class RegionalLandscapeCache;
 } // namespace derivean::engine::regionalLandscape
@@ -32,6 +36,7 @@ struct SurfaceProcessReliefFields {
     simulation::columnHydrosphere::ColumnHydrologicDrainageSnapshot drainage{};
     simulation::columnAeolian::ColumnAeolianTransportSnapshot aeolian{};
     std::shared_ptr<const simulation::columnClimate::PlanetaryOceanCirculationField> oceanCirculation;
+    std::shared_ptr<const simulation::planetColumns::PlanetColumns> sourceColumns;
     std::shared_ptr<regionalLandscape::RegionalLandscapeCache> regionalLandscapeCache;
     std::vector<float> cellSurfaceIronMassFraction;
     std::vector<float> cellBasaltFreshness;

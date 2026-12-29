@@ -83,16 +83,16 @@ using namespace derivean::engine::test::volumetricFixtures;
                 columns[static_cast<std::size_t>(northIndex) * static_cast<std::size_t>(sideColumns) + eastIndex];
             if (localNorthMeters >= -6.0 && localNorthMeters <= -1.0 && globalEastMeters >= -6.0 &&
                 globalEastMeters <= 6.0) {
-                columnSpans.push_back(makeStratifiedColumnSpan(0.0, 2.0, lowPermeabilitySealSolidRowIndex, 0.03, 0.90,
-                                                               0.0, 293.15, aqueousCarrierFluidRowIndex, 0.10,
+                columnSpans.push_back(makeStratifiedColumnSpan(0.0, 2.0, fineArgillaceousEndMemberSolidRowIndex, 0.03,
+                                                               0.90, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.10,
                                                                zeroSolutes, catalog));
-                columnSpans.push_back(makeStratifiedColumnSpan(2.0, 4.0, permeableGranularSolidRowIndex, 0.30, 0.50,
-                                                               0.0, 293.15, aqueousCarrierFluidRowIndex, 0.95,
-                                                               perchedSolutes, catalog));
+                columnSpans.push_back(makeStratifiedColumnSpan(2.0, 4.0, coarseSiliciclasticEndMemberSolidRowIndex,
+                                                               0.30, 0.50, 0.0, 293.15, aqueousCarrierFluidRowIndex,
+                                                               0.95, perchedSolutes, catalog));
             } else {
-                columnSpans.push_back(makeStratifiedColumnSpan(0.0, 2.0, permeableGranularSolidRowIndex, 0.30, 0.50,
-                                                               0.0, 293.15, aqueousCarrierFluidRowIndex, 0.05,
-                                                               zeroSolutes, catalog));
+                columnSpans.push_back(makeStratifiedColumnSpan(0.0, 2.0, coarseSiliciclasticEndMemberSolidRowIndex,
+                                                               0.30, 0.50, 0.0, 293.15, aqueousCarrierFluidRowIndex,
+                                                               0.05, zeroSolutes, catalog));
             }
         }
     }

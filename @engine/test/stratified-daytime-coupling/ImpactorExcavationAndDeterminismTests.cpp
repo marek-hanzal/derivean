@@ -1,5 +1,6 @@
 #include "stratified-daytime-coupling/StratifiedDaytimeCouplingTests.hpp"
 
+#include "stratified-continuum/StratifiedSpanBitwiseCompare.hpp"
 #include "stratified-continuum/fn/BuildDefaultStratifiedCatalog.hpp"
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
 #include "stratified-daytime-coupling/DaytimeCouplingTestFixtures.hpp"
@@ -25,39 +26,6 @@ using namespace derivean::engine::stratifiedDaytimeCoupling;
     return std::bit_cast<std::uint64_t>(firstValue) == std::bit_cast<std::uint64_t>(secondValue);
 }
 
-[[nodiscard]] bool areVolumesBitwiseEqual(const StratifiedMatterVolume& firstVolume,
-                                          const StratifiedMatterVolume& secondVolume) noexcept {
-    if (firstVolume.columnSpanOffsets != secondVolume.columnSpanOffsets ||
-        firstVolume.spans.size() != secondVolume.spans.size()) {
-        return false;
-    }
-    for (std::size_t spanIndex = 0U; spanIndex < firstVolume.spans.size(); ++spanIndex) {
-        const auto& left = firstVolume.spans[spanIndex];
-        const auto& right = secondVolume.spans[spanIndex];
-        if (left.materialPropertyRowIndex != right.materialPropertyRowIndex ||
-            left.carrierFluidPropertyRowIndex != right.carrierFluidPropertyRowIndex ||
-            !areBitwiseEqualDoubles(left.bottomElevationMeters, right.bottomElevationMeters) ||
-            !areBitwiseEqualDoubles(left.topElevationMeters, right.topElevationMeters) ||
-            !areBitwiseEqualDoubles(left.solidMassKilogramsPerSquareMeter, right.solidMassKilogramsPerSquareMeter) ||
-            !areBitwiseEqualDoubles(left.porosityFraction, right.porosityFraction) ||
-            !areBitwiseEqualDoubles(left.cementationFraction, right.cementationFraction) ||
-            !areBitwiseEqualDoubles(left.brittleDamageFraction, right.brittleDamageFraction) ||
-            !areBitwiseEqualDoubles(left.temperatureKelvin, right.temperatureKelvin) ||
-            !areBitwiseEqualDoubles(left.poreFluid.carrierFluidMassKilogramsPerSquareMeter,
-                                    right.poreFluid.carrierFluidMassKilogramsPerSquareMeter) ||
-            !areBitwiseEqualDoubles(left.poreFluid.saturationFraction, right.poreFluid.saturationFraction)) {
-            return false;
-        }
-        for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-            if (!areBitwiseEqualDoubles(left.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex],
-                                        right.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex])) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
 bool verifySelectiveDirtyRegionBudgetAndBitwiseDeterminism() {
     const StratifiedContinuumMaterialCatalog catalog = buildDefaultStratifiedContinuumCatalog();
     const std::array<double, maximumReactiveSoluteSpeciesCount> solutes{0.35, 0.12, 0.04, 0.50};
@@ -66,9 +34,9 @@ bool verifySelectiveDirtyRegionBudgetAndBitwiseDeterminism() {
     std::vector<std::vector<StratifiedColumnSpan>> tileColumns(tileSide * tileSide);
     for (std::size_t columnIndex = 0U; columnIndex < tileColumns.size(); ++columnIndex) {
         tileColumns[columnIndex] = {
-            makeStratifiedColumnSpan(0.0, 4.0, lowPermeabilitySealSolidRowIndex, 0.15, 0.80, 0.0, 293.15,
+            makeStratifiedColumnSpan(0.0, 4.0, fineArgillaceousEndMemberSolidRowIndex, 0.15, 0.80, 0.0, 293.15,
                                      aqueousCarrierFluidRowIndex, 0.20, solutes, catalog),
-            makeStratifiedColumnSpan(4.0, 6.0, permeableGranularSolidRowIndex, 0.30, 0.0, 0.0, 293.15,
+            makeStratifiedColumnSpan(4.0, 6.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.30, 0.0, 0.0, 293.15,
                                      aqueousCarrierFluidRowIndex, 0.05, solutes, catalog),
         };
     }
@@ -135,16 +103,17 @@ bool verifySelectiveDirtyRegionBudgetAndBitwiseDeterminism() {
         for (std::uint32_t eastIndex = 0U; eastIndex < determinismSide; ++eastIndex) {
             auto& column = determinismColumns[northIndex * determinismSide + eastIndex];
             const double sealTop = (eastIndex <= 5U) ? (1.5 + 0.50 * static_cast<double>(6U - eastIndex)) : 1.5;
-            column.push_back(makeStratifiedColumnSpan(0.0, sealTop, lowPermeabilitySealSolidRowIndex, 0.16, 0.80, 0.0,
-                                                      293.15, aqueousCarrierFluidRowIndex, 0.20, solutes, catalog));
+            column.push_back(makeStratifiedColumnSpan(0.0, sealTop, fineArgillaceousEndMemberSolidRowIndex, 0.16, 0.80,
+                                                      0.0, 293.15, aqueousCarrierFluidRowIndex, 0.20, solutes,
+                                                      catalog));
             if (eastIndex <= 5U) {
-                column.push_back(makeStratifiedColumnSpan(sealTop, sealTop + 1.8, permeableGranularSolidRowIndex, 0.30,
-                                                          0.0, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.92, solutes,
-                                                          catalog));
+                column.push_back(makeStratifiedColumnSpan(sealTop, sealTop + 1.8,
+                                                          coarseSiliciclasticEndMemberSolidRowIndex, 0.30, 0.0, 0.0,
+                                                          293.15, aqueousCarrierFluidRowIndex, 0.92, solutes, catalog));
             } else if (eastIndex >= 11U) {
-                column.push_back(makeStratifiedColumnSpan(sealTop, sealTop + 2.0, permeableGranularSolidRowIndex, 0.32,
-                                                          0.0, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.02, solutes,
-                                                          catalog));
+                column.push_back(makeStratifiedColumnSpan(sealTop, sealTop + 2.0,
+                                                          coarseSiliciclasticEndMemberSolidRowIndex, 0.32, 0.0, 0.0,
+                                                          293.15, aqueousCarrierFluidRowIndex, 0.02, solutes, catalog));
             }
         }
     }
@@ -206,13 +175,15 @@ bool verifySelectiveDirtyRegionBudgetAndBitwiseDeterminism() {
 
     if (!(singleReport.stepAccepted && fourReport.stepAccepted && singleReport.maximumRelativeMassError < 1.0e-11 &&
           fourReport.maximumRelativeMassError < 1.0e-11 &&
-          areVolumesBitwiseEqual(singleThreadVolume, fourThreadVolume) && flowBitwiseEqual &&
+          areStratifiedVolumeSpansBitwiseIdentical(singleThreadVolume, fourThreadVolume) && flowBitwiseEqual &&
           singleReport.dirtyRegionMask.dirtyVolumetricBricks == fourReport.dirtyRegionMask.dirtyVolumetricBricks &&
           singleReport.dirtyRegionMask.dirtyCollisionTiles == fourReport.dirtyRegionMask.dirtyCollisionTiles &&
-          !rejectedReport.stepAccepted && areVolumesBitwiseEqual(rollbackVolume, singleThreadVolume))) {
+          !rejectedReport.stepAccepted &&
+          areStratifiedVolumeSpansBitwiseIdentical(rollbackVolume, singleThreadVolume))) {
         std::printf("determinism FAIL: one=%d four=%d volEq=%d flowEq=%d\n", singleReport.stepAccepted ? 1 : 0,
                     fourReport.stepAccepted ? 1 : 0,
-                    areVolumesBitwiseEqual(singleThreadVolume, fourThreadVolume) ? 1 : 0, flowBitwiseEqual ? 1 : 0);
+                    areStratifiedVolumeSpansBitwiseIdentical(singleThreadVolume, fourThreadVolume) ? 1 : 0,
+                    flowBitwiseEqual ? 1 : 0);
         return false;
     }
     std::printf("  stratifiedDaytimeCoupling metrics | 128x128_step=%.3fms dirtyFraction=%.4f bricks=%zu tiles=%zu "
@@ -238,13 +209,15 @@ bool checkStratifiedDaytimeCoupling() {
     const bool budgetDeterminism = checkDirtyRegionBudgetAndDeterminismTests();
     const bool reviewContracts =
         checkMultiFluidAndBoundaryContractTests() && checkMultiSpanArchAndDirectionalSeismicTests() &&
-        checkLiveDaytimeOverlapAndIdempotenceTests() && checkLiveDaytimeBrickAndCollisionTests();
+        checkLiveDaytimeOverlapAndIdempotenceTests() && checkLiveDaytimeBrickAndCollisionTests() &&
+        checkLiveDaytimeRouteIndependenceAndArchiveTests();
+    const bool allPassed =
+        porousFlow && iversonLandslide && coseismicAeolian && impactorLeaching && budgetDeterminism && reviewContracts;
     std::printf(
         "  stratifiedDaytimeCoupling | porous=%s iverson=%s coseismicAeolian=%s impactor=%s budget=%s contracts=%s\n",
         porousFlow ? "PASS" : "FAIL", iversonLandslide ? "PASS" : "FAIL", coseismicAeolian ? "PASS" : "FAIL",
         impactorLeaching ? "PASS" : "FAIL", budgetDeterminism ? "PASS" : "FAIL", reviewContracts ? "PASS" : "FAIL");
-    return porousFlow && iversonLandslide && coseismicAeolian && impactorLeaching && budgetDeterminism &&
-           reviewContracts;
+    return allPassed;
 }
 
 } // namespace derivean::engine::test

@@ -6,6 +6,7 @@
 #include "stratified-continuum/fn/CompileRegionalStratifiedMatterVolume.hpp"
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
 #include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
+#include "stratified-daytime-coupling/constant/StratifiedDaytimeCouplingConstants.hpp"
 #include "stratified-daytime-coupling/fn/AdvanceLiveStratifiedDaytimeSession.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
@@ -57,7 +58,7 @@ using namespace derivean::engine::test::volumetricFixtures;
 [[nodiscard]] std::shared_ptr<StratifiedMatterVolumeTileCache> buildArchChannelTileCache(
     const SurfaceExplorer& explorer, double radiusMeters) {
     StratifiedContinuumMaterialCatalog catalog = buildDefaultStratifiedContinuumCatalog();
-    SolidMatrixPropertyRow& deckRow = catalog.solidMaterialRows[permeableGranularSolidRowIndex];
+    SolidMatrixPropertyRow& deckRow = catalog.solidMaterialRows[coarseSiliciclasticEndMemberSolidRowIndex];
     deckRow.uncementedTensileStrengthMegapascals = 0.0;
     deckRow.cementedTensileStrengthMegapascals = 2.60;
     deckRow.shearToTensileStrengthRatio = 4.0;
@@ -71,13 +72,13 @@ using namespace derivean::engine::test::volumetricFixtures;
             const double localEast = -64.0 + (static_cast<double>(eastIndex) + 0.5);
             auto& spans = columns[static_cast<std::size_t>(northIndex) * sideColumns + eastIndex];
             const bool insideChannel = localEast >= -5.0 && localEast <= 5.0;
-            spans.push_back(makeStratifiedColumnSpan(0.0, insideChannel ? 2.0 : 12.0, fracturedCrystallineSolidRowIndex,
-                                                     0.04, 0.96, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.0,
-                                                     zeroSolutes, catalog));
+            spans.push_back(makeStratifiedColumnSpan(0.0, insideChannel ? 2.0 : 12.0,
+                                                     maficSilicateEndMemberSolidRowIndex, 0.04, 0.96, 0.0, 293.15,
+                                                     aqueousCarrierFluidRowIndex, 0.0, zeroSolutes, catalog));
             if (insideChannel && localNorth >= -5.0 && localNorth <= 5.0) {
-                spans.push_back(makeStratifiedColumnSpan(10.0, 12.0, permeableGranularSolidRowIndex, 0.22, 0.50, 0.0,
-                                                         293.15, aqueousCarrierFluidRowIndex, 0.0, zeroSolutes,
-                                                         catalog));
+                spans.push_back(makeStratifiedColumnSpan(10.0, 12.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.22,
+                                                         0.50, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.0,
+                                                         zeroSolutes, catalog));
             }
         }
     }
@@ -177,7 +178,7 @@ bool checkLiveDaytimeBrickAndCollisionTests() {
                                                               .observerDirectionUnit = explorer.up,
                                                               .planetRadiusMeters = testEarthRadiusMeters,
                                                               .surfaceGravityMetersPerSecondSquared = 9.80665,
-                                                              .stepDeltaSeconds = 0.5,
+                                                              .stepDeltaSeconds = canonicalDaytimeQuantumSeconds,
                                                               .activeSurfaceFlowPatch = &streamPatch,
                                                               .liveSeismicSystem = &seismicSystem,
                                                               .ensureNearFieldTiles = false,

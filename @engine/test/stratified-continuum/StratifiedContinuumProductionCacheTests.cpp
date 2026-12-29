@@ -194,8 +194,8 @@ bool verifyInactiveLruEvictionBumpsMutationRevision() {
     const std::array<double, maximumReactiveSoluteSpeciesCount> zeroSolutes{};
     std::vector<std::vector<StratifiedColumnSpan>> columns(16U);
     for (auto& column : columns) {
-        column.push_back(makeStratifiedColumnSpan(0.0, 4.0, permeableGranularSolidRowIndex, 0.20, 0.80, 0.0, 293.15,
-                                                  aqueousCarrierFluidRowIndex, 0.05, zeroSolutes, catalog));
+        column.push_back(makeStratifiedColumnSpan(0.0, 4.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.20, 0.80, 0.0,
+                                                  293.15, aqueousCarrierFluidRowIndex, 0.05, zeroSolutes, catalog));
     }
     const SurfaceExplorer explorer = makeMidLatitudeVolumetricExplorer();
     StratifiedMatterVolume volume =

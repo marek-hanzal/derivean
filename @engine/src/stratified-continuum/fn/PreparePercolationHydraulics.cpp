@@ -2,6 +2,7 @@
 
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/EvaluatePoreContinuumLaws.hpp"
+#include "stratified-continuum/fn/EvaluateSolidMixtureProperties.hpp"
 #include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
 
@@ -22,19 +23,29 @@ void prepareColumnPercolationHydraulics(std::size_t columnIndex, const Stratifie
         return;
     }
 
+    const bool allowDryFastPath =
+        !(parameters.topSurfaceRechargeFluxMetersPerSecond > 0.0) && !parameters.enableFixedBasalFluidTable;
     for (std::size_t reverseStep = 0U; reverseStep < (endOffset - beginOffset); ++reverseStep) {
         const std::size_t spanIndex = endOffset - 1U - reverseStep;
         const StratifiedColumnSpan& span = volume.spans[spanIndex];
-        const SolidMatrixPropertyRow& solidRow = resolveSolidMaterialRow(catalog, span.materialPropertyRowIndex);
-        const CarrierFluidPropertyRow& fluidRow = resolveCarrierFluidRow(catalog, span.carrierFluidPropertyRowIndex);
         PreparedSpanHydraulics& state = hydraulics[spanIndex];
-
         state.carrierFluidPropertyRowIndex = span.carrierFluidPropertyRowIndex;
         state.thicknessMeters =
             std::max(span.topElevationMeters - span.bottomElevationMeters, minimumSpanThicknessMeters);
         state.midpointElevationMeters = 0.5 * (span.bottomElevationMeters + span.topElevationMeters);
-        state.saturatedPermeabilitySquareMeters = computeTotalIntrinsicPermeabilitySquareMeters(
-            solidRow, static_cast<double>(span.porosityFraction), static_cast<double>(span.brittleDamageFraction));
+        state.isTopSpanInColumn = (spanIndex + 1U == endOffset);
+        state.availableFluidMassKilogramsPerSquareMeter =
+            std::max(0.0, span.poreFluid.carrierFluidMassKilogramsPerSquareMeter);
+        if (allowDryFastPath && state.availableFluidMassKilogramsPerSquareMeter <= 0.0 &&
+            hasNoAdjacentFluidInNeighborhood(columnIndex, beginOffset, endOffset, spanIndex, volume)) {
+            state.isEffectivelyDry = true;
+            state.isIsolatedDry = true;
+            continue;
+        }
+        SolidMatrixPropertyRow blendedSolidScratch{};
+        const SolidMatrixPropertyRow& solidRow = resolveEffectiveSolidMatrixRow(span, catalog, blendedSolidScratch);
+        const CarrierFluidPropertyRow& fluidRow = resolveCarrierFluidRow(catalog, span.carrierFluidPropertyRowIndex);
+        state.saturatedPermeabilitySquareMeters = computeSpanTotalIntrinsicPermeabilitySquareMeters(span, solidRow);
         const double spanSaturation = static_cast<double>(span.poreFluid.saturationFraction);
         state.effectiveSaturationFraction =
             computeEffectiveSaturationFraction(spanSaturation, solidRow.residualSaturationFraction);
@@ -42,19 +53,15 @@ void prepareColumnPercolationHydraulics(std::size_t columnIndex, const Stratifie
             state.effectiveSaturationFraction, solidRow.vanGenuchtenPoreSizeExponent);
         state.fluidDensityKilogramsPerCubicMeter = std::max(fluidRow.fluidDensityKilogramsPerCubicMeter, 1.0);
         double totalSoluteConcentration = 0.0;
-        for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-            totalSoluteConcentration +=
-                static_cast<double>(span.poreFluid.soluteConcentrationKilogramsPerCubicMeter[speciesIndex]);
+        for (const float concentration : span.poreFluid.soluteConcentrationKilogramsPerCubicMeter) {
+            totalSoluteConcentration += static_cast<double>(concentration);
         }
         state.dynamicViscosityPascalSeconds = computeCarrierFluidDynamicViscosityPascalSeconds(
             fluidRow, static_cast<double>(span.temperatureKelvin), totalSoluteConcentration);
         state.capillaryHeadMeters =
             computeVanGenuchtenCapillaryHeadMeters(state.effectiveSaturationFraction, solidRow, fluidRow);
         state.isSaturated = spanSaturation >= (1.0 - 1.0e-5);
-        state.isTopSpanInColumn = (spanIndex + 1U == endOffset);
         const double totalPoreVolumeDepthMeters = static_cast<double>(span.porosityFraction) * state.thicknessMeters;
-        state.availableFluidMassKilogramsPerSquareMeter =
-            std::max(0.0, span.poreFluid.carrierFluidMassKilogramsPerSquareMeter);
         const double currentFluidVolumeDepthMeters =
             state.availableFluidMassKilogramsPerSquareMeter / state.fluidDensityKilogramsPerCubicMeter;
         state.isEffectivelyDry = (currentFluidVolumeDepthMeters <= minimumFluidVolumeDepthMeters);
@@ -78,18 +85,21 @@ void prepareColumnPercolationHydraulics(std::size_t columnIndex, const Stratifie
             state.totalHydraulicHeadMeters = state.midpointElevationMeters + state.capillaryHeadMeters;
         }
 
-        double exposedLateralHeightSum = 0.0;
-        forEachValidCardinalNeighborColumn(
-            columnIndex, volume,
-            [&](std::int64_t deltaEast, std::int64_t deltaNorth, std::size_t /*neighborColumnIndex*/) {
-                double coveredHeightMeters = 0.0;
-                forEachOverlappingNeighborSpan(columnIndex, span, volume, deltaEast, deltaNorth,
-                                               [&](std::size_t /*neighborSpanIndex*/, double overlapHeightMeters) {
-                                                   coveredHeightMeters += overlapHeightMeters;
-                                               });
-                exposedLateralHeightSum += std::max(0.0, state.thicknessMeters - coveredHeightMeters);
-            });
-        state.exposedLateralHeightRatio = exposedLateralHeightSum / std::max(volume.columnSpacingMeters, 1.0e-3);
+        if (!state.isEffectivelyDry &&
+            (parameters.enableLateralSeepageOutflow || parameters.enableExposedFaceEvaporation)) {
+            double exposedLateralHeightSum = 0.0;
+            forEachValidCardinalNeighborColumn(
+                columnIndex, volume,
+                [&](std::int64_t deltaEast, std::int64_t deltaNorth, std::size_t /*neighborColumnIndex*/) {
+                    double coveredHeightMeters = 0.0;
+                    forEachOverlappingNeighborSpan(columnIndex, span, volume, deltaEast, deltaNorth,
+                                                   [&](std::size_t /*neighborSpanIndex*/, double overlapHeightMeters) {
+                                                       coveredHeightMeters += overlapHeightMeters;
+                                                   });
+                    exposedLateralHeightSum += std::max(0.0, state.thicknessMeters - coveredHeightMeters);
+                });
+            state.exposedLateralHeightRatio = exposedLateralHeightSum / std::max(volume.columnSpacingMeters, 1.0e-3);
+        }
     }
 }
 
@@ -142,15 +152,14 @@ void applyPoreFluidThermalSolidification(StratifiedColumnSpan& span, const Strat
                                          double substepDeltaSeconds, double cellAreaSquareMeters,
                                          StratifiedInternalPhaseTransfers& localPhaseTransfersInOut,
                                          StratifiedVolumeBoundaryFluxes& localBoundaryFluxesInOut) noexcept {
-    const SolidMatrixPropertyRow& solidRow = resolveSolidMaterialRow(catalog, span.materialPropertyRowIndex);
     const CarrierFluidPropertyRow& fluidRow = resolveCarrierFluidRow(catalog, span.carrierFluidPropertyRowIndex);
     const double spanTemperature = static_cast<double>(span.temperatureKelvin);
-    if (!fluidRow.canSolidifyIntoMatrix || fluidRow.solidificationRatePerSecond <= 0.0 ||
-        span.poreFluid.carrierFluidMassKilogramsPerSquareMeter <= 0.0 ||
+    const double currentFluidMass = span.poreFluid.carrierFluidMassKilogramsPerSquareMeter;
+    if (!fluidRow.canSolidifyIntoMatrix || fluidRow.solidificationRatePerSecond <= 0.0 || currentFluidMass <= 0.0 ||
         spanTemperature >= fluidRow.liquidusTemperatureKelvin) {
         return;
     }
-
+    const double minimumSolidPorosity = evaluateEffectiveSolidMatrixRow(span, catalog).minimumPorosityFraction;
     const double temperatureSpan =
         std::max(fluidRow.liquidusTemperatureKelvin - fluidRow.solidusTemperatureKelvin, 1.0);
     const double undercoolingFraction =
@@ -159,46 +168,43 @@ void applyPoreFluidThermalSolidification(StratifiedColumnSpan& span, const Strat
             : std::clamp((fluidRow.liquidusTemperatureKelvin - spanTemperature) / temperatureSpan, 0.0, 1.0);
     const double freezeFraction = 1.0 - std::exp(-fluidRow.solidificationRatePerSecond * undercoolingFraction *
                                                  std::max(substepDeltaSeconds, 0.0));
-    const double currentFluidMass = span.poreFluid.carrierFluidMassKilogramsPerSquareMeter;
-    const double candidateFluidFreezeMass = currentFluidMass * freezeFraction;
     const double thicknessMeters =
         std::max(span.topElevationMeters - span.bottomElevationMeters, minimumSpanThicknessMeters);
     const double spanPorosity = static_cast<double>(span.porosityFraction);
-    const double availableSolidVolumeRoom =
-        std::max(0.0, (spanPorosity - solidRow.minimumPorosityFraction) * thicknessMeters);
+    const double availableSolidVolumeRoom = std::max(0.0, (spanPorosity - minimumSolidPorosity) * thicknessMeters);
     const double solidifiedDensity = std::max(fluidRow.solidifiedDensityKilogramsPerCubicMeter, 1.0);
     double totalSoluteMass = 0.0;
-    for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-        totalSoluteMass += std::max(0.0, span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex]);
+    for (const double soluteMass : span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter) {
+        totalSoluteMass += std::max(0.0, soluteMass);
     }
     const double soluteToFluidMassRatio = currentFluidMass > 0.0 ? (totalSoluteMass / currentFluidMass) : 0.0;
-    const double frozenFluidMass = std::min(candidateFluidFreezeMass, (availableSolidVolumeRoom * solidifiedDensity) /
-                                                                          (1.0 + soluteToFluidMassRatio));
+    const double frozenFluidMass =
+        std::min(currentFluidMass * freezeFraction,
+                 (availableSolidVolumeRoom * solidifiedDensity) / (1.0 + soluteToFluidMassRatio));
     if (frozenFluidMass <= 0.0) {
         return;
     }
     const double trappedSoluteFraction = std::clamp(frozenFluidMass / currentFluidMass, 0.0, 1.0);
     double trappedSoluteMassSum = 0.0;
-    for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-        const double trappedSolute =
-            span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] * trappedSoluteFraction;
-        span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] -= trappedSolute;
-        trappedSoluteMassSum += trappedSolute;
-        localPhaseTransfersInOut.solidifiedSoluteMassKilograms[speciesIndex] += trappedSolute * cellAreaSquareMeters;
+    for (std::size_t index = 0U; index < maximumReactiveSoluteSpeciesCount; ++index) {
+        const double trapped = span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[index] * trappedSoluteFraction;
+        span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[index] -= trapped;
+        trappedSoluteMassSum += trapped;
+        localPhaseTransfersInOut.solidifiedSoluteMassKilograms[index] += trapped * cellAreaSquareMeters;
     }
     const double oldSolidVolume =
         span.solidMassKilogramsPerSquareMeter /
         std::max(static_cast<double>(span.effectiveSolidGrainDensityKilogramsPerCubicMeter), 1.0);
     const double addedSolidMass = frozenFluidMass + trappedSoluteMassSum;
     const double addedSolidVolume = addedSolidMass / solidifiedDensity;
-    const double oldPoreVolume = std::max(spanPorosity * thicknessMeters, minimumFluidVolumeDepthMeters);
     span.poreFluid.carrierFluidMassKilogramsPerSquareMeter -= frozenFluidMass;
     span.solidMassKilogramsPerSquareMeter += addedSolidMass;
     if (oldSolidVolume + addedSolidVolume > 1.0e-12) {
         span.effectiveSolidGrainDensityKilogramsPerCubicMeter =
             static_cast<float>(span.solidMassKilogramsPerSquareMeter / (oldSolidVolume + addedSolidVolume));
     }
-    const double filledPoreFraction = std::clamp(addedSolidVolume / oldPoreVolume, 0.0, 1.0);
+    const double filledPoreFraction = std::clamp(
+        addedSolidVolume / std::max(spanPorosity * thicknessMeters, minimumFluidVolumeDepthMeters), 0.0, 1.0);
     span.cementationFraction = static_cast<float>(std::clamp(
         static_cast<double>(span.cementationFraction) + filledPoreFraction * fluidRow.solidifiedCementationContribution,
         0.0, 1.0));
@@ -210,34 +216,32 @@ void applyPoreFluidThermalSolidification(StratifiedColumnSpan& span, const Strat
     synchronizeSpanDerivedState(span, catalog);
     expelExcessFluidFromReducedPoreSpace(span, catalog, thicknessMeters, expelledFluidPerArea, expelledSolutePerArea);
     localBoundaryFluxesInOut.seepageOutflowCarrierFluidMassKilograms += expelledFluidPerArea * cellAreaSquareMeters;
-    for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-        localBoundaryFluxesInOut.seepageOutflowSoluteMassKilograms[speciesIndex] +=
-            expelledSolutePerArea[speciesIndex] * cellAreaSquareMeters;
+    for (std::size_t index = 0U; index < maximumReactiveSoluteSpeciesCount; ++index) {
+        localBoundaryFluxesInOut.seepageOutflowSoluteMassKilograms[index] +=
+            expelledSolutePerArea[index] * cellAreaSquareMeters;
     }
 }
 
 void applyFixedBasalFluidTableBoundary(StratifiedColumnSpan& span, const PreparedSpanHydraulics& state,
                                        const StratifiedContinuumMaterialCatalog& catalog, double cellAreaSquareMeters,
                                        StratifiedVolumeBoundaryFluxes& localBoundaryFluxesInOut) noexcept {
-    const CarrierFluidPropertyRow& updatedFluidRow = resolveCarrierFluidRow(catalog, span.carrierFluidPropertyRowIndex);
-    const double targetSaturatedFluidMass = static_cast<double>(span.porosityFraction) * state.thicknessMeters *
-                                            std::max(updatedFluidRow.fluidDensityKilogramsPerCubicMeter, 1.0);
-    const double preClampFluidMass = span.poreFluid.carrierFluidMassKilogramsPerSquareMeter;
-    const double replenishmentMass = targetSaturatedFluidMass - preClampFluidMass;
-    span.poreFluid.carrierFluidMassKilogramsPerSquareMeter = targetSaturatedFluidMass;
+    const CarrierFluidPropertyRow& fluidRow = resolveCarrierFluidRow(catalog, span.carrierFluidPropertyRowIndex);
+    const double targetMass = static_cast<double>(span.porosityFraction) * state.thicknessMeters *
+                              std::max(fluidRow.fluidDensityKilogramsPerCubicMeter, 1.0);
+    const double priorMass = span.poreFluid.carrierFluidMassKilogramsPerSquareMeter;
+    const double replenishmentMass = targetMass - priorMass;
+    span.poreFluid.carrierFluidMassKilogramsPerSquareMeter = targetMass;
     if (replenishmentMass >= 0.0) {
         localBoundaryFluxesInOut.rechargeInflowCarrierFluidMassKilograms += replenishmentMass * cellAreaSquareMeters;
         return;
     }
     const double drainedMass = -replenishmentMass;
-    const double drainFraction = preClampFluidMass > 0.0 ? std::clamp(drainedMass / preClampFluidMass, 0.0, 1.0) : 0.0;
+    const double drainFraction = priorMass > 0.0 ? std::clamp(drainedMass / priorMass, 0.0, 1.0) : 0.0;
     localBoundaryFluxesInOut.seepageOutflowCarrierFluidMassKilograms += drainedMass * cellAreaSquareMeters;
-    for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-        const double drainedSolute =
-            span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] * drainFraction;
-        span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] -= drainedSolute;
-        localBoundaryFluxesInOut.seepageOutflowSoluteMassKilograms[speciesIndex] +=
-            drainedSolute * cellAreaSquareMeters;
+    for (std::size_t index = 0U; index < maximumReactiveSoluteSpeciesCount; ++index) {
+        const double drained = span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[index] * drainFraction;
+        span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[index] -= drained;
+        localBoundaryFluxesInOut.seepageOutflowSoluteMassKilograms[index] += drained * cellAreaSquareMeters;
     }
 }
 

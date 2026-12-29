@@ -3,6 +3,7 @@
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/AdvanceReactiveMineralTransfer.hpp"
 #include "stratified-continuum/fn/EvaluatePoreContinuumLaws.hpp"
+#include "stratified-continuum/fn/EvaluateSolidMixtureProperties.hpp"
 #include "stratified-continuum/schema/StratifiedColumnSpan.hpp"
 #include "stratified-continuum/schema/StratifiedContinuumMaterialCatalog.hpp"
 #include "stratified-continuum/schema/StratifiedInternalPhaseTransfers.hpp"
@@ -12,6 +13,31 @@
 #include <cstdint>
 
 namespace derivean::engine::stratifiedContinuum::detail {
+
+// Computes smooth, continuous per-species soluble solid mass fraction and reactive specific surface area across all 7
+// constituent end-members without discrete dominant-mineral switches.
+inline void evaluateSpanReactiveSpeciesMetrics(const StratifiedColumnSpan& span,
+                                               const StratifiedContinuumMaterialCatalog& catalog,
+                                               std::uint32_t speciesIndex, double& solubleMassFractionOut,
+                                               double& reactiveSpecificSurfaceAreaPerMeterOut) noexcept {
+    solubleMassFractionOut = 0.0;
+    reactiveSpecificSurfaceAreaPerMeterOut = 0.0;
+    const ResolvedConstituentVolumeMix mix =
+        computeConstituentVolumeMix(span.constituentSolidMassFractions, span.materialPropertyRowIndex, catalog);
+    const double areaScale = std::max(1.0, static_cast<double>(span.reactiveSurfaceAreaScale));
+    for (std::uint32_t rowIndex = 0U; rowIndex < mix.activeRows; ++rowIndex) {
+        if (!(mix.massFractions[rowIndex] > 0.0)) {
+            continue;
+        }
+        const SolidMatrixPropertyRow& row = catalog.solidMaterialRows[rowIndex];
+        if (row.primaryReactiveSpeciesRowIndex != speciesIndex) {
+            continue;
+        }
+        solubleMassFractionOut += mix.massFractions[rowIndex] * std::clamp(row.solubleSolidMassFraction, 0.0, 1.0);
+        reactiveSpecificSurfaceAreaPerMeterOut +=
+            areaScale * mix.volumeFractions[rowIndex] * std::max(0.0, row.reactiveSpecificSurfaceAreaPerMeter);
+    }
+}
 
 inline void applySpeciesKineticTransfer(StratifiedColumnSpan& span, const SolidMatrixPropertyRow& solidRow,
                                         const StratifiedContinuumMaterialCatalog& catalog, std::uint32_t speciesIndex,
@@ -26,8 +52,16 @@ inline void applySpeciesKineticTransfer(StratifiedColumnSpan& span, const SolidM
     const double equilibriumSoluteMass = equilibriumConcentration * fluidVolumeDepthMeters;
     const double currentSoluteMass = span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex];
     const double kineticRate = computeReactiveKineticRateKilogramsPerSquareMeterPerSecond(speciesRow, spanTemperature);
-    const double wettedReactiveAreaPerHorizontalArea = std::max(0.0, solidRow.reactiveSpecificSurfaceAreaPerMeter) *
-                                                       thicknessMeters *
+    double speciesSolubleFraction = 0.0;
+    double speciesReactiveAreaPerMeter = 0.0;
+    evaluateSpanReactiveSpeciesMetrics(span, catalog, speciesIndex, speciesSolubleFraction,
+                                       speciesReactiveAreaPerMeter);
+    const double areaScale = std::max(1.0, static_cast<double>(span.reactiveSurfaceAreaScale));
+    const double effectiveAreaPerMeter =
+        (equilibriumSoluteMass > currentSoluteMass)
+            ? speciesReactiveAreaPerMeter
+            : (std::max(0.0, solidRow.reactiveSpecificSurfaceAreaPerMeter) * areaScale);
+    const double wettedReactiveAreaPerHorizontalArea = effectiveAreaPerMeter * thicknessMeters *
                                                        static_cast<double>(span.poreFluid.saturationFraction) *
                                                        std::max(1.0 - static_cast<double>(span.porosityFraction), 0.10);
     const double relaxationRatePerSecond =
@@ -38,12 +72,12 @@ inline void applySpeciesKineticTransfer(StratifiedColumnSpan& span, const SolidM
     const double idealTransferToSolute = (equilibriumSoluteMass - currentSoluteMass) * relaxationFactor;
 
     if (idealTransferToSolute > 0.0) {
-        if (speciesIndex != solidRow.primaryReactiveSpeciesRowIndex || solidRow.solubleSolidMassFraction <= 0.0) {
+        if (speciesSolubleFraction <= 0.0) {
             return;
         }
         const double dissolvedMass = std::min(
             {idealTransferToSolute,
-             span.solidMassKilogramsPerSquareMeter * std::clamp(solidRow.solubleSolidMassFraction, 0.0, 1.0),
+             span.solidMassKilogramsPerSquareMeter * std::clamp(speciesSolubleFraction, 0.0, 1.0),
              std::max(0.0, speciesRow.maximumSoluteConcentrationKilogramsPerCubicMeter * fluidVolumeDepthMeters -
                                currentSoluteMass)});
         if (dissolvedMass > 0.0) {

@@ -2,6 +2,7 @@
 
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/EvaluatePoreContinuumLaws.hpp"
+#include "stratified-continuum/fn/EvaluateSolidMixtureProperties.hpp"
 #include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
 #include "stratified-continuum/fn/InternalSupportPropagationHelpers.hpp"
 #include "stratified-continuum/fn/InternalUnsupportedSpanStress.hpp"
@@ -137,7 +138,7 @@ std::vector<StratifiedSpanStressSummary> evaluateStratifiedStressField(
             const std::size_t spanIndex = endOffset - 1U - reverseStep;
             StratifiedColumnSpan& span = volume.spans[spanIndex];
             StratifiedSpanStressSummary& summary = summaries[spanIndex];
-            const SolidMatrixPropertyRow& solidRow = resolveSolidMaterialRow(catalog, span.materialPropertyRowIndex);
+            const SolidMatrixPropertyRow solidRow = evaluateEffectiveSolidMatrixRow(span, catalog);
             const double effectiveTensile =
                 computeEffectiveTensileStrengthMegapascals(solidRow, static_cast<double>(span.cementationFraction),
                                                            static_cast<double>(span.brittleDamageFraction));

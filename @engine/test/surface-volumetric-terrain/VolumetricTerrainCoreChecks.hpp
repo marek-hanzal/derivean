@@ -49,13 +49,13 @@ using namespace derivean::engine::test::volumetricFixtures;
             const bool isOverhangLedge = insideOverhangBand && eastIndex >= 6U && eastIndex <= 13U;
             if (isBackWall) {
                 column.push_back(
-                    makeSpan(basalElevationMeters, roofTopElevationMeters, ferruginousCementedCapSolidRowIndex, 0.92));
+                    makeSpan(basalElevationMeters, roofTopElevationMeters, ironOxideEndMemberSolidRowIndex, 0.92));
             } else {
-                column.push_back(
-                    makeSpan(basalElevationMeters, floorElevationMeters, permeableGranularSolidRowIndex, 0.72));
+                column.push_back(makeSpan(basalElevationMeters, floorElevationMeters,
+                                          coarseSiliciclasticEndMemberSolidRowIndex, 0.72));
                 if (isOverhangLedge) {
                     column.push_back(makeSpan(ceilingElevationMeters, roofTopElevationMeters,
-                                              ferruginousCementedCapSolidRowIndex, 0.95));
+                                              ironOxideEndMemberSolidRowIndex, 0.95));
                 }
             }
         }

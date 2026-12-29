@@ -2,6 +2,7 @@
 
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/EvaluatePoreContinuumLaws.hpp"
+#include "stratified-continuum/fn/EvaluateSolidMixtureProperties.hpp"
 #include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
 #include "stratified-continuum/schema/StratifiedContinuumMaterialCatalog.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolume.hpp"
@@ -77,7 +78,7 @@ struct ColumnSlopeInstabilityResult {
         const double verticalThickness =
             std::max(stackTopMeters - basalSpan.bottomElevationMeters, minimumSpanThicknessMeters);
         const double bulkDensity = stackArealMass / verticalThickness;
-        const auto& solidRow = resolveSolidMaterialRow(catalog, basalSpan.materialPropertyRowIndex);
+        const auto solidRow = evaluateEffectiveSolidMatrixRow(basalSpan, catalog);
         const auto& fluidRow = resolveCarrierFluidRow(catalog, basalSpan.carrierFluidPropertyRowIndex);
         const double basalDamage = static_cast<double>(basalSpan.brittleDamageFraction);
         const double basalSaturation = static_cast<double>(basalSpan.poreFluid.saturationFraction);

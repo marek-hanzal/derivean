@@ -3,6 +3,8 @@
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/EvaluateMultiSpanAirClearance.hpp"
 #include "stratified-continuum/fn/EvaluatePoreContinuumLaws.hpp"
+#include "stratified-continuum/fn/EvaluateSolidMixtureProperties.hpp"
+#include "stratified-continuum/fn/EvaluateSpanPrecipitateOptics.hpp"
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
 
 #include <algorithm>
@@ -190,9 +192,7 @@ StratifiedContinuumVolumeSample sampleStratifiedTileMatterAtPoint(const Stratifi
     if (span == nullptr) {
         return sample;
     }
-    const SolidMatrixPropertyRow& solidRow = resolveSolidMaterialRow(tile.catalog, span->materialPropertyRowIndex);
-    const ReactiveSoluteSpeciesRow& speciesRow =
-        resolveReactiveSoluteRow(tile.catalog, solidRow.primaryReactiveSpeciesRowIndex);
+    const SolidMatrixPropertyRow solidRow = evaluateEffectiveSolidMatrixRow(*span, tile.catalog);
     sample.materialPropertyRowIndex = span->materialPropertyRowIndex;
     sample.carrierFluidPropertyRowIndex = span->carrierFluidPropertyRowIndex;
     sample.volumetricMatterClassTag = solidRow.volumetricMatterClassTag;
@@ -202,11 +202,10 @@ StratifiedContinuumVolumeSample sampleStratifiedTileMatterAtPoint(const Stratifi
     sample.temperatureKelvin = static_cast<double>(span->temperatureKelvin);
     sample.saturationFraction = static_cast<double>(span->poreFluid.saturationFraction);
     sample.wetDarkeningReflectanceFactor = static_cast<double>(span->poreFluid.wetDarkeningReflectanceFactor);
-    sample.dryDiffuseAlbedoRgb = solidRow.dryDiffuseAlbedoRgb;
+    sample.dryDiffuseAlbedoRedGreenBlue = solidRow.dryDiffuseAlbedoRedGreenBlue;
     sample.drySurfaceRoughness = solidRow.drySurfaceRoughness;
-    sample.precipitateAlbedoRgb = speciesRow.precipitateAlbedoRgb;
-    sample.precipitateAlbedoBlendScale = speciesRow.precipitateAlbedoBlendScale;
-    sample.precipitateRoughnessDelta = speciesRow.precipitateRoughnessDelta;
+    evaluateSpanPrecipitateOptics(*span, tile.catalog, sample.precipitateAlbedoRedGreenBlue,
+                                  sample.precipitateAlbedoBlendScale, sample.precipitateRoughnessDelta);
     sample.hasCoveringSpan = true;
     return sample;
 }

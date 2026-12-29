@@ -1,5 +1,3 @@
-// Cohesive planetary surface process-field builder evaluating column deformation, wind, drainage, aeolian transport,
-// ocean circulation, multiscale landform eligibility, and per-column geological surface optics (255 lines).
 #include "surface-relief/fn/PopulateSurfaceProcessReliefFields.hpp"
 
 #include "column-aeolian/fn/EvaluateColumnAeolianTransport.hpp"
@@ -55,12 +53,11 @@ namespace {
     }
 
     const double gravity = std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.0);
-    const double dryAdiabaticLapseRate = gravity / massWeightedSpecificHeat;
     const double moistRatio =
         hasSurfaceHydrosphere ? moistEnvironmentalLapseDryAdiabaticRatio : dryEnvironmentalLapseDryAdiabaticRatio;
     const double pressureCoupling = simulation::math::evaluateSmoothStep(
         0.0, environmentalLapseThinAtmospherePressureScalePascals, atmosphere.surfacePressurePascals);
-    return std::clamp(dryAdiabaticLapseRate * moistRatio * pressureCoupling, 0.0,
+    return std::clamp((gravity / massWeightedSpecificHeat) * moistRatio * pressureCoupling, 0.0,
                       maximumEnvironmentalLapseRateKelvinPerMeter);
 }
 
@@ -78,7 +75,6 @@ void populateSurfaceProcessReliefFields(
     PlanetarySurfaceRelief& relief = dataInOut.relief;
     const auto& grid = *columns->grid;
     const std::uint32_t cellCount = columns->columnCount();
-    const double elapsedSeconds = snapshot.sample ? snapshot.sample->time.elapsedSeconds.toDouble() : 0.0;
     const bool hasAtmosphere = columns->parameters.enableAtmosphere && columns->atmosphere.surfacePressurePascals > 0.0;
 
     SurfaceProcessReliefFields& processFields = relief.processFields;
@@ -88,8 +84,10 @@ void populateSurfaceProcessReliefFields(
     processFields.drainage =
         simulation::columnHydrosphere::evaluateColumnHydrologicDrainage(*columns, sharedSurfaceWindField, workQueue);
     processFields.aeolian = simulation::columnAeolian::evaluateColumnAeolianTransport(
-        *columns, processFields.surfaceWind, processFields.drainage, elapsedSeconds, workQueue);
+        *columns, processFields.surfaceWind, processFields.drainage,
+        snapshot.sample ? snapshot.sample->time.elapsedSeconds.toDouble() : 0.0, workQueue);
     processFields.oceanCirculation.reset();
+    processFields.sourceColumns = snapshot.sample ? snapshot.sample->columns : nullptr;
     processFields.regionalLandscapeCache.reset();
     if (hasAtmosphere && anySurfaceWater) {
         auto oceanCirculation = std::make_shared<simulation::columnClimate::PlanetaryOceanCirculationField>(
@@ -99,11 +97,11 @@ void populateSurfaceProcessReliefFields(
         }
     }
 
-    const bool anyPrecipitation =
-        std::ranges::any_of(processFields.drainage.grossPrecipitationMetersPerSecond, [](float precipitation) noexcept {
-            return precipitation > 1.0e-12f;
+    const bool hasSurfaceHydrosphere =
+        anySurfaceWater ||
+        std::ranges::any_of(processFields.drainage.grossPrecipitationMetersPerSecond, [](float rate) noexcept {
+            return rate > 1.0e-12f;
         });
-    const bool hasSurfaceHydrosphere = anySurfaceWater || anyPrecipitation;
 
     bool anySolidNonAbyssalColumn = false;
     double wetAreaSum = 0.0;
@@ -159,15 +157,17 @@ void populateSurfaceProcessReliefFields(
     processFields.valid = true;
 
     relief.cellOpticalProperties.resize(cellCount);
-    const std::size_t chunkSize = simulation::planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const double seaLevelElevationMeters =
+        std::isfinite(processFields.referenceBaseElevationMeters) ? processFields.referenceBaseElevationMeters : 0.0;
     simulation::planetColumns::dispatchDeterministicChunks(
-        cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+        cellCount, simulation::planetColumns::chooseDeterministicColumnChunkSize(cellCount), workQueue,
+        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 const auto columnIndex = static_cast<std::uint32_t>(index);
-                const double cellAreaSquareMeters =
-                    columnIndex < grid.cellAreasSquareMeters.size() ? grid.cellAreasSquareMeters[columnIndex] : 0.0;
-                detail::populateColumnLithologyProcessFieldsForCell(*columns, cellAreaSquareMeters, columnIndex,
-                                                                    processFields);
+                detail::populateColumnLithologyProcessFieldsForCell(
+                    *columns,
+                    columnIndex < grid.cellAreasSquareMeters.size() ? grid.cellAreasSquareMeters[columnIndex] : 0.0,
+                    columnIndex, processFields);
                 processFields.cellTopographicReliefSlope[columnIndex] = detail::computeCellTopographicReliefSlope(
                     grid, relief.cellElevationsMeters, relief.referenceRadiusMeters, cellCount, columnIndex,
                     readSafeProcessVectorValue(processFields.deformation.topographicGradientEast, columnIndex, 0.0f),
@@ -194,12 +194,7 @@ void populateSurfaceProcessReliefFields(
                                                             relief.hydrosphere.cellWaterSurfaceElevationMeters,
                                                             cellCount, columnIndex, adjacentWaterElevationMeters);
                 const auto& direction = grid.cellDirections[columnIndex];
-                const double temperatureKelvin = static_cast<double>(relief.cellSurfaceTemperaturesKelvin[columnIndex]);
-                const double liquidFraction = evaluateColumnEffectiveSurfaceLiquidFraction(
-                    *columns, columnIndex, static_cast<double>(relief.cellLiquidMassFractions[columnIndex]));
-                const double lithosphereThicknessMeters = columnIndex < columns->lithosphereThicknessMeters.size()
-                                                              ? columns->lithosphereThicknessMeters[columnIndex]
-                                                              : 0.0;
+                const float surfaceTemperatureKelvin = relief.cellSurfaceTemperaturesKelvin[columnIndex];
                 const GeologicalSurfaceOpticsSample optics =
                     evaluateGeologicalSurfaceOptics(GeologicalSurfaceOpticsQuery{
                         .surfaceDirectionUnit =
@@ -208,12 +203,13 @@ void populateSurfaceProcessReliefFields(
                         .planetSeed = relief.planetSeed,
                         .localElevationMeters = relief.cellElevationsMeters[columnIndex],
                         .macroBaseElevationMeters = relief.cellElevationsMeters[columnIndex],
-                        .seaLevelElevationMeters = std::isfinite(processFields.referenceBaseElevationMeters)
-                                                       ? processFields.referenceBaseElevationMeters
-                                                       : 0.0,
-                        .surfaceTemperatureKelvin = temperatureKelvin,
-                        .lithosphereThicknessMeters = lithosphereThicknessMeters,
-                        .liquidMassFraction = liquidFraction,
+                        .seaLevelElevationMeters = seaLevelElevationMeters,
+                        .surfaceTemperatureKelvin = static_cast<double>(surfaceTemperatureKelvin),
+                        .lithosphereThicknessMeters = columnIndex < columns->lithosphereThicknessMeters.size()
+                                                          ? columns->lithosphereThicknessMeters[columnIndex]
+                                                          : 0.0,
+                        .liquidMassFraction = evaluateColumnEffectiveSurfaceLiquidFraction(
+                            *columns, columnIndex, static_cast<double>(relief.cellLiquidMassFractions[columnIndex])),
                         .filterWidthMeters = relief.characteristicCellSpacingMeters,
                         .hasAtmosphere = hasAtmosphere,
                         .hasSurfaceHydrosphere = hasSurfaceHydrosphere,
@@ -228,8 +224,7 @@ void populateSurfaceProcessReliefFields(
                         .wetDomainWeight = isSubmerged ? 1.0 : (hasAdjacentWetCell ? 0.55 : 0.0),
                         .process = cellProcess,
                     });
-                SurfaceOpticalProperties cellOptical =
-                    sanitizeSurfaceOpticalProperties(SurfaceOpticalProperties{}, static_cast<float>(temperatureKelvin));
+                auto cellOptical = sanitizeSurfaceOpticalProperties({}, surfaceTemperatureKelvin);
                 if (optics.applied) {
                     relief.cellMatteAlbedoRgb[columnIndex] =
                         glm::mix(relief.cellMatteAlbedoRgb[columnIndex], optics.matteAlbedoRgb, optics.blendWeight);
@@ -237,7 +232,7 @@ void populateSurfaceProcessReliefFields(
                         blendSurfaceOpticalProperties(cellOptical, optics.opticalProperties, optics.blendWeight);
                 }
                 relief.cellOpticalProperties[columnIndex] =
-                    sanitizeSurfaceOpticalProperties(cellOptical, static_cast<float>(temperatureKelvin));
+                    sanitizeSurfaceOpticalProperties(cellOptical, surfaceTemperatureKelvin);
             }
         });
 

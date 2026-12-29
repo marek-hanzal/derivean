@@ -6,9 +6,11 @@
 namespace derivean::engine::stratifiedContinuum {
 
 // Fixed table dimensions for 100% data-driven solid, carrier fluid, and reactive solute rows.
+inline constexpr std::size_t solidConstituentEndMemberCount = 7U;
 inline constexpr std::size_t maximumSolidMaterialRows = 8U;
 inline constexpr std::size_t maximumCarrierFluidRows = 4U;
 inline constexpr std::size_t maximumReactiveSoluteSpeciesCount = 4U;
+inline constexpr std::size_t defaultMaximumArchivedMutatedTiles = 512U;
 
 // Default tile dimensions (128x128 columns at 0.5-1.0 m horizontal spacing).
 inline constexpr std::uint32_t defaultTileColumnCountEast = 128U;

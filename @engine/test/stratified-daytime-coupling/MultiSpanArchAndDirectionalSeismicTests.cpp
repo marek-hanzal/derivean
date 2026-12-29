@@ -33,27 +33,28 @@ StratifiedMatterVolume buildArchOverStreamAndHillslopeVolume(const StratifiedCon
             if (eastIndex <= 4U) {
                 const double sealTop = 2.0 + 0.50 * static_cast<double>(5U - eastIndex);
                 const bool inSlideZone = (northIndex >= 2U && northIndex <= 4U);
-                column.push_back(makeStratifiedColumnSpan(0.0, sealTop, lowPermeabilitySealSolidRowIndex, 0.14, 0.85,
-                                                          0.0, 293.15, aqueousCarrierFluidRowIndex, 0.20, {}, catalog));
+                column.push_back(makeStratifiedColumnSpan(0.0, sealTop, fineArgillaceousEndMemberSolidRowIndex, 0.14,
+                                                          0.85, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.20, {},
+                                                          catalog));
                 column.push_back(makeStratifiedColumnSpan(
-                    sealTop, sealTop + 1.8, permeableGranularSolidRowIndex, 0.30, inSlideZone ? 0.0 : 0.85, 0.0, 293.15,
-                    aqueousCarrierFluidRowIndex, hillslopeSaturationFraction, {}, catalog));
+                    sealTop, sealTop + 1.8, coarseSiliciclasticEndMemberSolidRowIndex, 0.30, inSlideZone ? 0.0 : 0.85,
+                    0.0, 293.15, aqueousCarrierFluidRowIndex, hillslopeSaturationFraction, {}, catalog));
             } else if (eastIndex <= 6U) {
                 // Valley stream channel floor [0..2.0 m] bridged by a [10.0..12.0 m] rock overhang/arch anchored into
                 // the [0..12.0 m] east cliff wall at east = 7..9 across north = 2..4.
                 const double channelFloor = 2.0 + 0.03 * static_cast<double>(northIndex);
-                column.push_back(makeStratifiedColumnSpan(0.0, channelFloor, lowPermeabilitySealSolidRowIndex, 0.14,
-                                                          0.85, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.25, {},
-                                                          catalog));
+                column.push_back(makeStratifiedColumnSpan(0.0, channelFloor, fineArgillaceousEndMemberSolidRowIndex,
+                                                          0.14, 0.85, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.25,
+                                                          {}, catalog));
                 if (northIndex >= 2U && northIndex <= 4U) {
-                    column.push_back(makeStratifiedColumnSpan(10.0, 12.0, ferruginousCementedCapSolidRowIndex, 0.16,
-                                                              0.08, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.10, {},
+                    column.push_back(makeStratifiedColumnSpan(10.0, 12.0, ironOxideEndMemberSolidRowIndex, 0.16, 0.08,
+                                                              0.0, 293.15, aqueousCarrierFluidRowIndex, 0.10, {},
                                                               catalog));
                 }
             } else {
                 // Grounded east cliff wall supporting the [10..12 m] bridge and arresting sub-arch landslide runout.
-                column.push_back(makeStratifiedColumnSpan(0.0, 12.0, ferruginousCementedCapSolidRowIndex, 0.14, 0.90,
-                                                          0.0, 293.15, aqueousCarrierFluidRowIndex, 0.15, {}, catalog));
+                column.push_back(makeStratifiedColumnSpan(0.0, 12.0, ironOxideEndMemberSolidRowIndex, 0.14, 0.90, 0.0,
+                                                          293.15, aqueousCarrierFluidRowIndex, 0.15, {}, catalog));
             }
         }
     }
@@ -197,7 +198,7 @@ bool verifyTraceFilmDrainAndInvalidFluidRowRollback() {
     std::vector<std::vector<StratifiedColumnSpan>> columns(4U);
     for (auto& column : columns) {
         StratifiedColumnSpan dryTraceMeltSpan =
-            makeStratifiedColumnSpan(0.0, 2.0, permeableGranularSolidRowIndex, 0.30, 0.20, 0.0, 293.15,
+            makeStratifiedColumnSpan(0.0, 2.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.30, 0.20, 0.0, 293.15,
                                      silicateMeltCarrierFluidRowIndex, 0.0, {}, catalog);
         dryTraceMeltSpan.poreFluid.carrierFluidMassKilogramsPerSquareMeter = 1.0e-10; // ~3.7e-14 m trace melt film
         synchronizeSpanDerivedState(dryTraceMeltSpan, catalog);

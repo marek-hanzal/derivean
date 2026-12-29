@@ -1,6 +1,7 @@
 #include "stratified-daytime-coupling/fn/InternalOutcropSpringSeepage.hpp"
 
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
+#include "stratified-continuum/fn/EvaluateSolidMixtureProperties.hpp"
 #include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
 #include "stratified-continuum/schema/FlatColumnBucketArena.hpp"
@@ -74,7 +75,7 @@ void evaluateColumnOutcropSpringDischarges(std::size_t columnIndex, StratifiedMa
             continue;
         }
         const std::uint32_t fluidRowIndex = clampCarrierFluidRowIndex(span.carrierFluidPropertyRowIndex);
-        const auto& solidRow = resolveSolidMaterialRow(catalog, span.materialPropertyRowIndex);
+        const auto solidRow = evaluateEffectiveSolidMatrixRow(span, catalog);
         const auto& fluidRow = resolveCarrierFluidRow(catalog, fluidRowIndex);
         const double fluidDensity = std::max(fluidRow.fluidDensityKilogramsPerCubicMeter, 1.0);
         const double thickness =

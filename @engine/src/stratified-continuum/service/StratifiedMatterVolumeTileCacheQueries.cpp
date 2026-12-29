@@ -7,6 +7,13 @@
 
 namespace derivean::engine::stratifiedContinuum {
 
+std::shared_ptr<const StratifiedMatterVolumeTile> StratifiedMatterVolumeTileCache::findResidentTileByKey(
+    const StratifiedMatterVolumeTileKey& tileKey) const {
+    const std::lock_guard lock{mutex_};
+    const auto iterator = indexMap_.find(tileKey);
+    return iterator != indexMap_.end() ? iterator->second->tile : nullptr;
+}
+
 std::shared_ptr<const StratifiedMatterVolumeTile> StratifiedMatterVolumeTileCache::findResidentTileCoveringDirection(
     const glm::dvec3& unitDirection) const {
     const StratifiedTileOverlapSet overlap = collectResidentTilesCoveringDirection(unitDirection);
@@ -98,6 +105,12 @@ bool StratifiedMatterVolumeTileCache::containsTileKey(const StratifiedMatterVolu
     return indexMap_.contains(tileKey);
 }
 
+bool StratifiedMatterVolumeTileCache::containsArchivedTileKey(
+    const StratifiedMatterVolumeTileKey& tileKey) const noexcept {
+    const std::lock_guard lock{mutex_};
+    return archivedMutatedMap_.contains(tileKey);
+}
+
 bool StratifiedMatterVolumeTileCache::isResidentTileSnapshotCurrent(
     const StratifiedMatterVolumeTileKey& tileKey, const StratifiedMatterVolumeTile* expectedSnapshot) const noexcept {
     if (expectedSnapshot == nullptr) {
@@ -115,6 +128,41 @@ bool StratifiedMatterVolumeTileCache::hasAnyResidentActiveTile() const noexcept 
 std::size_t StratifiedMatterVolumeTileCache::residentTileCount() const noexcept {
     const std::lock_guard lock{mutex_};
     return indexMap_.size();
+}
+
+std::size_t StratifiedMatterVolumeTileCache::archivedMutatedTileCount() const noexcept {
+    const std::lock_guard lock{mutex_};
+    return archivedMutatedMap_.size();
+}
+
+std::size_t StratifiedMatterVolumeTileCache::maximumResidentTiles() const noexcept {
+    return maximumResidentTiles_;
+}
+
+std::uint64_t StratifiedMatterVolumeTileCache::queryTileLastAdvancedQuantum(
+    const StratifiedMatterVolumeTileKey& tileKey) const noexcept {
+    const std::lock_guard lock{mutex_};
+    if (const auto iterator = indexMap_.find(tileKey); iterator != indexMap_.end()) {
+        return iterator->second->lastAdvancedQuantumIndex;
+    }
+    if (const auto archivedIterator = archivedMutatedMap_.find(tileKey);
+        archivedIterator != archivedMutatedMap_.end()) {
+        return archivedIterator->second->lastAdvancedQuantumIndex;
+    }
+    return 0U;
+}
+
+double StratifiedMatterVolumeTileCache::queryTileLastAdvancedPhysicalSeconds(
+    const StratifiedMatterVolumeTileKey& tileKey) const noexcept {
+    const std::lock_guard lock{mutex_};
+    if (const auto iterator = indexMap_.find(tileKey); iterator != indexMap_.end()) {
+        return iterator->second->lastAdvancedPhysicalSeconds;
+    }
+    if (const auto archivedIterator = archivedMutatedMap_.find(tileKey);
+        archivedIterator != archivedMutatedMap_.end()) {
+        return archivedIterator->second->lastAdvancedPhysicalSeconds;
+    }
+    return 0.0;
 }
 
 std::uint64_t StratifiedMatterVolumeTileCache::mutationRevision() const noexcept {

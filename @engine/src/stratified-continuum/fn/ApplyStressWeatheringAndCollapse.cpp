@@ -2,6 +2,7 @@
 
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/EvaluatePoreContinuumLaws.hpp"
+#include "stratified-continuum/fn/EvaluateSolidMixtureProperties.hpp"
 #include "stratified-continuum/fn/InternalLateralTalusTransfer.hpp"
 #include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
 #include "stratified-continuum/fn/InternalWeatheringCollapseHelpers.hpp"
@@ -75,7 +76,7 @@ void processSingleColumnWeatheringAndCollapse(
 
         if (parameters.enableStressControlledWeathering &&
             (summary.hasExposedAirGapBelow || summary.exposedLateralFaceFraction > 0.0)) {
-            const SolidMatrixPropertyRow& solidRow = resolveSolidMaterialRow(catalog, span.materialPropertyRowIndex);
+            const SolidMatrixPropertyRow solidRow = evaluateEffectiveSolidMatrixRow(span, catalog);
             const double thicknessMeters =
                 std::max(span.topElevationMeters - span.bottomElevationMeters, minimumSpanThicknessMeters);
             const double recessionRate = computeBruthansRecessionRateMetersPerSecond(
@@ -125,7 +126,7 @@ void processSingleColumnWeatheringAndCollapse(
             }
         }
 
-        const SolidMatrixPropertyRow& solidRow = resolveSolidMaterialRow(catalog, span.materialPropertyRowIndex);
+        const SolidMatrixPropertyRow solidRow = evaluateEffectiveSolidMatrixRow(span, catalog);
         synchronizeSpanDerivedState(span, catalog);
         const double remainingThickness = span.topElevationMeters - span.bottomElevationMeters;
         if (remainingThickness <= minimumSpanThicknessMeters ||

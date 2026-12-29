@@ -22,8 +22,8 @@ using namespace derivean::engine::stratifiedContinuum;
 
 bool verifyConstitutiveAndLayeredDarcyLaws() {
     const StratifiedContinuumMaterialCatalog catalog = buildDefaultStratifiedContinuumCatalog();
-    const SolidMatrixPropertyRow& permeableRow = catalog.solidMaterialRows[permeableGranularSolidRowIndex];
-    const SolidMatrixPropertyRow& sealingRow = catalog.solidMaterialRows[lowPermeabilitySealSolidRowIndex];
+    const SolidMatrixPropertyRow& permeableRow = catalog.solidMaterialRows[coarseSiliciclasticEndMemberSolidRowIndex];
+    const SolidMatrixPropertyRow& sealingRow = catalog.solidMaterialRows[fineArgillaceousEndMemberSolidRowIndex];
     const CarrierFluidPropertyRow& aqueousRow = catalog.carrierFluidRows[aqueousCarrierFluidRowIndex];
 
     const double internalReflectionAqueous = computeLeknerDorfInternalReflectionProbability(4.0 / 3.0);
@@ -67,16 +67,16 @@ bool verifyConstitutiveAndLayeredDarcyLaws() {
     const std::array<double, maximumReactiveSoluteSpeciesCount> zeroSolutes{};
     std::vector<std::vector<StratifiedColumnSpan>> unsealedColumns(1U);
     unsealedColumns[0U] = {
-        makeStratifiedColumnSpan(0.0, 1.0, permeableGranularSolidRowIndex, 0.28, 0.5, 0.0, 293.15,
+        makeStratifiedColumnSpan(0.0, 1.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.28, 0.5, 0.0, 293.15,
                                  aqueousCarrierFluidRowIndex, 0.08, zeroSolutes, catalog),
-        makeStratifiedColumnSpan(1.0, 2.0, permeableGranularSolidRowIndex, 0.28, 0.5, 0.0, 293.15,
+        makeStratifiedColumnSpan(1.0, 2.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.28, 0.5, 0.0, 293.15,
                                  aqueousCarrierFluidRowIndex, 0.98, zeroSolutes, catalog),
     };
     std::vector<std::vector<StratifiedColumnSpan>> sealedColumns(1U);
     sealedColumns[0U] = {
-        makeStratifiedColumnSpan(0.0, 1.0, lowPermeabilitySealSolidRowIndex, 0.18, 0.5, 0.0, 293.15,
+        makeStratifiedColumnSpan(0.0, 1.0, fineArgillaceousEndMemberSolidRowIndex, 0.18, 0.5, 0.0, 293.15,
                                  aqueousCarrierFluidRowIndex, 0.15, zeroSolutes, catalog),
-        makeStratifiedColumnSpan(1.0, 2.0, permeableGranularSolidRowIndex, 0.28, 0.5, 0.0, 293.15,
+        makeStratifiedColumnSpan(1.0, 2.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.28, 0.5, 0.0, 293.15,
                                  aqueousCarrierFluidRowIndex, 0.98, zeroSolutes, catalog),
     };
     StratifiedMatterVolume unsealedVolume =
@@ -111,7 +111,7 @@ bool verifyConstitutiveAndLayeredDarcyLaws() {
 
 bool verifyVanGenuchtenCapillaryImbibitionEquilibrium() {
     const StratifiedContinuumMaterialCatalog catalog = buildDefaultStratifiedContinuumCatalog();
-    const SolidMatrixPropertyRow& solidRow = catalog.solidMaterialRows[permeableGranularSolidRowIndex];
+    const SolidMatrixPropertyRow& solidRow = catalog.solidMaterialRows[coarseSiliciclasticEndMemberSolidRowIndex];
     const CarrierFluidPropertyRow& fluidRow = catalog.carrierFluidRows[aqueousCarrierFluidRowIndex];
     const std::array<double, maximumReactiveSoluteSpeciesCount> zeroSolutes{};
 
@@ -122,8 +122,8 @@ bool verifyVanGenuchtenCapillaryImbibitionEquilibrium() {
         const double bottomMeters = static_cast<double>(layerIndex) * layerThicknessMeters;
         const double initialSaturation = (layerIndex == 0U) ? 1.0 : solidRow.residualSaturationFraction + 0.02;
         columns[0U].push_back(makeStratifiedColumnSpan(
-            bottomMeters, bottomMeters + layerThicknessMeters, permeableGranularSolidRowIndex, 0.30, 0.5, 0.0, 293.15,
-            aqueousCarrierFluidRowIndex, initialSaturation, zeroSolutes, catalog));
+            bottomMeters, bottomMeters + layerThicknessMeters, coarseSiliciclasticEndMemberSolidRowIndex, 0.30, 0.5,
+            0.0, 293.15, aqueousCarrierFluidRowIndex, initialSaturation, zeroSolutes, catalog));
     }
     StratifiedMatterVolume volume =
         buildStratifiedVolumeFromColumnSpans(1U, 1U, 1.0, 0.0, 0.0, 0.0, std::move(columns), catalog);

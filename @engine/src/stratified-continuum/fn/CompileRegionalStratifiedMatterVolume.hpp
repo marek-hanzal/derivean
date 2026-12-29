@@ -16,15 +16,15 @@ struct StratifiedTileCompilationParameters {
     double columnSpacingMeters = 1.0;
     double edgeBlendMarginMeters = 6.0;
     double columnDepthBelowLowestSurfaceMeters = 14.0;
-    std::uint32_t initialEvolutionStepCount = 1U;
+    std::uint32_t initialEvolutionStepCount = 0U;
     double initialEvolutionStepDeltaSeconds = 43'200.0;
     bool requireActiveOutcropFeature = false;
     core::WorkQueue* workQueue = nullptr;
 };
 
 // Compiles a planet-anchored, 1T == NT bitwise-deterministic StratifiedMatterVolumeTile directly from authoritative
-// mesoscale stratigraphy, JointCleavageTensor fracture geometry, perched subsurface head, and outcrop seepage, then
-// runs bounded Darcy-Richards percolation, Steefel-Lasaga diagenesis, and Bruthans stress-locked sculpting.
+// disaggregated 16-horizon ColumnStratigraphy, 3D brittle-discontinuity deformation, JointCleavageTensor fracture
+// susceptibility, and perched subsurface fluid tables, with zero fabricated initial voids.
 [[nodiscard]] std::shared_ptr<StratifiedMatterVolumeTile> compileRegionalStratifiedMatterVolumeTile(
     const surfaceExplorer::PlanetarySurfaceRelief& planetary, const StratifiedMatterVolumeTileKey& tileKey,
     double planetRadiusMeters, const StratifiedTileCompilationParameters& parameters = {});

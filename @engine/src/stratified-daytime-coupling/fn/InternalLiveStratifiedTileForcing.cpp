@@ -15,7 +15,8 @@ namespace {
 using namespace derivean::engine::stratifiedContinuum;
 
 void populateAtmosphericForcingForTile(const StratifiedMatterVolumeTile& tile,
-                                       const LiveStratifiedDaytimeStepInputs& inputs,
+                                       const surfaceExplorer::SurfaceRelief* relief,
+                                       const RecordedDaytimeQuantumEntry& recordedQuantum,
                                        StratifiedDaytimeStepParameters& parameters) noexcept {
     double precipitationFluxMetersPerSecond = 0.0;
     double ambientTemperatureKelvin = defaultAmbientAirTemperatureKelvin;
@@ -23,8 +24,8 @@ void populateAtmosphericForcingForTile(const StratifiedMatterVolumeTile& tile,
     double tileWindEastMetersPerSecond = 0.0;
     double tileWindNorthMetersPerSecond = 0.0;
 
-    if (inputs.relief != nullptr && inputs.relief->planetaryCells && inputs.relief->planetaryCells->grid) {
-        const auto& planetary = *inputs.relief->planetaryCells;
+    if (relief != nullptr && relief->planetaryCells && relief->planetaryCells->grid) {
+        const auto& planetary = *relief->planetaryCells;
         const core::Vector3Double tileDirection{tile.centerDirectionUnit.x, tile.centerDirectionUnit.y,
                                                 tile.centerDirectionUnit.z};
         const std::uint32_t cellIndex = world::voronoiSphere::locateVoronoiCell(*planetary.grid, tileDirection);
@@ -62,14 +63,14 @@ void populateAtmosphericForcingForTile(const StratifiedMatterVolumeTile& tile,
         }
     }
 
-    if (inputs.overridePrecipitationFluxMetersPerSecond.has_value()) {
-        precipitationFluxMetersPerSecond = std::max(0.0, *inputs.overridePrecipitationFluxMetersPerSecond);
+    if (recordedQuantum.overridePrecipitationFluxMetersPerSecond.has_value()) {
+        precipitationFluxMetersPerSecond = std::max(0.0, *recordedQuantum.overridePrecipitationFluxMetersPerSecond);
     }
-    if (inputs.overrideWindVelocityEastNorthMetersPerSecond.has_value()) {
+    if (recordedQuantum.overrideWindVelocityEastNorthMetersPerSecond.has_value()) {
         airDensityKilogramsPerCubicMeter =
             std::max(airDensityKilogramsPerCubicMeter, defaultSurfaceAirDensityKilogramsPerCubicMeter);
-        tileWindEastMetersPerSecond = inputs.overrideWindVelocityEastNorthMetersPerSecond->x;
-        tileWindNorthMetersPerSecond = inputs.overrideWindVelocityEastNorthMetersPerSecond->y;
+        tileWindEastMetersPerSecond = recordedQuantum.overrideWindVelocityEastNorthMetersPerSecond->x;
+        tileWindNorthMetersPerSecond = recordedQuantum.overrideWindVelocityEastNorthMetersPerSecond->y;
     }
 
     parameters.porousSurfaceCoupling.precipitationFluxMetersPerSecond = precipitationFluxMetersPerSecond;
@@ -88,13 +89,31 @@ void populateAtmosphericForcingForTile(const StratifiedMatterVolumeTile& tile,
 
 } // namespace
 
-StratifiedDaytimeStepParameters buildLiveTileDaytimeStepParameters(
-    const StratifiedMatterVolumeTile& tile, const LiveStratifiedDaytimeStepInputs& inputs,
-    const StratifiedDaytimeSessionState& sessionState, bool hasCoupledSurfaceFlow,
+RecordedDaytimeQuantumEntry captureRecordedDaytimeQuantumEntry(std::uint64_t quantumIndex,
+                                                               double effectivePhysicalEndSeconds,
+                                                               const LiveStratifiedDaytimeStepInputs& inputs) {
+    RecordedDaytimeQuantumEntry entry{
+        .quantumIndex = quantumIndex,
+        .effectivePhysicalEndSeconds = effectivePhysicalEndSeconds,
+        .surfaceGravityMetersPerSecondSquared = inputs.surfaceGravityMetersPerSecondSquared,
+        .overridePrecipitationFluxMetersPerSecond = inputs.overridePrecipitationFluxMetersPerSecond,
+        .overrideWindVelocityEastNorthMetersPerSecond = inputs.overrideWindVelocityEastNorthMetersPerSecond,
+    };
+    if (inputs.liveSeismicSystem != nullptr && !inputs.liveSeismicSystem->activeWaves.empty()) {
+        entry.seismicTimestamp = inputs.liveSeismicSystem->currentTimestamp;
+        entry.activeSeismicWaves = inputs.liveSeismicSystem->activeWaves;
+    }
+    return entry;
+}
+
+StratifiedDaytimeStepParameters buildRecordedQuantumTileDaytimeStepParameters(
+    const StratifiedMatterVolumeTile& tile, const surfaceExplorer::SurfaceRelief* relief,
+    const RecordedDaytimeQuantumEntry& recordedQuantum, const StratifiedDaytimeSessionState& sessionState,
+    bool hasCoupledSurfaceFlow, core::WorkQueue* workQueue, const TileEventApplicationOverlay* localOverlay,
     PendingTileEventApplications& pendingApplicationsOut) {
     StratifiedDaytimeStepParameters parameters{};
-    parameters.stepDeltaSeconds = inputs.stepDeltaSeconds;
-    parameters.workQueue = inputs.workQueue;
+    parameters.stepDeltaSeconds = canonicalDaytimeQuantumSeconds;
+    parameters.workQueue = workQueue;
     parameters.advanceCoupledSurfaceFlow = false;
     parameters.slopeInstability.enableSlopeInstability = true;
     parameters.enablePorousSurfaceCoupling = true;
@@ -103,12 +122,12 @@ StratifiedDaytimeStepParameters buildLiveTileDaytimeStepParameters(
     parameters.porousSurfaceCoupling.enablePerchedSpringSeepage = true;
     parameters.enableSubsurfaceContinuumStep = true;
 
-    populateAtmosphericForcingForTile(tile, inputs, parameters);
-    appendIdempotentBolideExcavationsForTile(tile, inputs.liveBolideCraterLedger, sessionState, parameters,
-                                             pendingApplicationsOut);
-    appendIdempotentSeismicForcingForTile(tile, inputs.liveSeismicSystem, sessionState, parameters,
-                                          pendingApplicationsOut);
-    // Live DayTime steps run at sub-second to few-second cadence: skip slow geological cliff weathering
+    populateAtmosphericForcingForTile(tile, relief, recordedQuantum, parameters);
+    appendIdempotentRecordedBolideExcavationsForTile(tile, recordedQuantum.quantumIndex, sessionState, localOverlay,
+                                                     parameters, pendingApplicationsOut);
+    appendIdempotentRecordedSeismicForcingForTile(tile, recordedQuantum, sessionState, localOverlay, parameters,
+                                                  pendingApplicationsOut);
+    // Live DayTime steps run at canonical sub-second cadence: skip slow geological cliff weathering
     // and avoid duplicate static overhang stress sweeps when no air gaps exist or coseismic loading runs.
     parameters.continuumEvolution.enableStressControlledWeathering = false;
     parameters.continuumEvolution.enableOverhangCollapse =

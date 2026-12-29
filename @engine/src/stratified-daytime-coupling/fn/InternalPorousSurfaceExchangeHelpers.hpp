@@ -2,6 +2,7 @@
 
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/EvaluatePoreContinuumLaws.hpp"
+#include "stratified-continuum/fn/EvaluateSolidMixtureProperties.hpp"
 #include "stratified-continuum/schema/StratifiedColumnSpan.hpp"
 #include "stratified-continuum/schema/StratifiedContinuumMaterialCatalog.hpp"
 #include "stratified-daytime-coupling/constant/StratifiedDaytimeCouplingConstants.hpp"
@@ -61,9 +62,9 @@ struct SpringDischargePacket {
     const stratifiedContinuum::StratifiedColumnSpan& span,
     const stratifiedContinuum::StratifiedContinuumMaterialCatalog& catalog,
     const stratifiedContinuum::CarrierFluidPropertyRow& fluidRow, bool useSaturatedWettingFront) noexcept {
-    const auto& solidRow = stratifiedContinuum::resolveSolidMaterialRow(catalog, span.materialPropertyRowIndex);
-    const double intrinsicPermeability = stratifiedContinuum::computeTotalIntrinsicPermeabilitySquareMeters(
-        solidRow, static_cast<double>(span.porosityFraction), static_cast<double>(span.brittleDamageFraction));
+    const auto solidRow = stratifiedContinuum::evaluateEffectiveSolidMatrixRow(span, catalog);
+    const double intrinsicPermeability =
+        stratifiedContinuum::computeSpanTotalIntrinsicPermeabilitySquareMeters(span, solidRow);
     double relativePermeability = 1.0;
     if (!useSaturatedWettingFront) {
         const double effectiveSaturation = stratifiedContinuum::computeEffectiveSaturationFraction(
@@ -89,7 +90,7 @@ struct SpringDischargePacket {
     const stratifiedContinuum::StratifiedColumnSpan& span,
     const stratifiedContinuum::StratifiedContinuumMaterialCatalog& catalog,
     const stratifiedContinuum::CarrierFluidPropertyRow& fluidRow) noexcept {
-    const auto& solidRow = stratifiedContinuum::resolveSolidMaterialRow(catalog, span.materialPropertyRowIndex);
+    const auto solidRow = stratifiedContinuum::evaluateEffectiveSolidMatrixRow(span, catalog);
     const double effectiveSaturation = stratifiedContinuum::computeEffectiveSaturationFraction(
         static_cast<double>(span.poreFluid.saturationFraction), solidRow.residualSaturationFraction);
     return stratifiedContinuum::computeVanGenuchtenCapillaryHeadMeters(effectiveSaturation, solidRow, fluidRow);

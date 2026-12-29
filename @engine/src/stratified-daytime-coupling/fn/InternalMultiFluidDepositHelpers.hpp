@@ -20,6 +20,8 @@ namespace derivean::engine::stratifiedDaytimeCoupling::detail {
 struct MultiFluidDetachedDeposit {
     double solidMassPerAreaKilogramsPerSquareMeter = 0.0;
     double solidVolumeDepthMeters = 0.0;
+    std::array<double, stratifiedContinuum::solidConstituentEndMemberCount>
+        constituentSolidMassPerAreaKilogramsPerSquareMeter{};
     std::uint32_t materialPropertyRowIndex = 0U;
     double weightedTemperatureSum = 0.0;
     std::array<double, stratifiedContinuum::maximumCarrierFluidRows> fluidMassPerAreaByRowKilogramsPerSquareMeter{};

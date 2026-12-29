@@ -43,13 +43,15 @@ bool verifyFecanCapillaryMoistureWindResistanceCausality() {
         std::vector<std::vector<StratifiedColumnSpan>> columns(3U);
         for (std::uint32_t eastIndex = 0U; eastIndex < 3U; ++eastIndex) {
             columns[eastIndex] = {
-                makeStratifiedColumnSpan(0.0, 0.30, permeableGranularSolidRowIndex, 0.34, cementationFraction, 0.0,
-                                         293.15, aqueousCarrierFluidRowIndex, basalInitialSaturation, zeroSolutes,
-                                         catalog),
-                makeStratifiedColumnSpan(0.30, 0.60, permeableGranularSolidRowIndex, 0.34, cementationFraction, 0.0,
-                                         293.15, aqueousCarrierFluidRowIndex, 0.0, zeroSolutes, catalog),
-                makeStratifiedColumnSpan(0.60, 0.90, permeableGranularSolidRowIndex, 0.34, cementationFraction, 0.0,
-                                         293.15, aqueousCarrierFluidRowIndex, 0.0, zeroSolutes, catalog),
+                makeStratifiedColumnSpan(0.0, 0.30, coarseSiliciclasticEndMemberSolidRowIndex, 0.34,
+                                         cementationFraction, 0.0, 293.15, aqueousCarrierFluidRowIndex,
+                                         basalInitialSaturation, zeroSolutes, catalog),
+                makeStratifiedColumnSpan(0.30, 0.60, coarseSiliciclasticEndMemberSolidRowIndex, 0.34,
+                                         cementationFraction, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.0,
+                                         zeroSolutes, catalog),
+                makeStratifiedColumnSpan(0.60, 0.90, coarseSiliciclasticEndMemberSolidRowIndex, 0.34,
+                                         cementationFraction, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.0,
+                                         zeroSolutes, catalog),
             };
         }
         return buildStratifiedVolumeFromColumnSpans(3U, 1U, 1.0, 0.0, 0.0, 0.0, std::move(columns), catalog);
@@ -128,7 +130,7 @@ bool verifyCoseismicArchCollapseAndFracturePermeabilitySurge() {
     StratifiedContinuumMaterialCatalog catalog = buildDefaultStratifiedContinuumCatalog();
     // Configure tensile strength so an 8 m flat bridge (thickness 2.0 m) holds under static gravity (~0.56 MPa demand
     // vs 0.85 MPa strength), then collapses cleanly under a coseismic peak acceleration pulse!
-    SolidMatrixPropertyRow& bridgeRow = catalog.solidMaterialRows[permeableGranularSolidRowIndex];
+    SolidMatrixPropertyRow& bridgeRow = catalog.solidMaterialRows[coarseSiliciclasticEndMemberSolidRowIndex];
     bridgeRow.uncementedTensileStrengthMegapascals = 0.0;
     bridgeRow.cementedTensileStrengthMegapascals = 1.70;
     bridgeRow.shearToTensileStrengthRatio = 4.0;
@@ -137,17 +139,17 @@ bool verifyCoseismicArchCollapseAndFracturePermeabilitySurge() {
     const std::array<double, maximumReactiveSoluteSpeciesCount> zeroSolutes{};
     std::vector<std::vector<StratifiedColumnSpan>> columns(eastCount);
     // Left abutment (col 0): saturated fractured-rock aquifer with exposed east wall facing air chamber.
-    columns[0U] = {makeStratifiedColumnSpan(0.0, 6.0, permeableGranularSolidRowIndex, 0.22, 0.50, 0.05, 293.15,
-                                            aqueousCarrierFluidRowIndex, 0.96, zeroSolutes, catalog)};
+    columns[0U] = {makeStratifiedColumnSpan(0.0, 6.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.22, 0.50, 0.05,
+                                            293.15, aqueousCarrierFluidRowIndex, 0.96, zeroSolutes, catalog)};
     // Right abutment (col 9): grounded pillar.
-    columns[9U] = {makeStratifiedColumnSpan(0.0, 6.0, permeableGranularSolidRowIndex, 0.22, 0.50, 0.05, 293.15,
-                                            aqueousCarrierFluidRowIndex, 0.96, zeroSolutes, catalog)};
+    columns[9U] = {makeStratifiedColumnSpan(0.0, 6.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.22, 0.50, 0.05,
+                                            293.15, aqueousCarrierFluidRowIndex, 0.96, zeroSolutes, catalog)};
     // Open-arch span (cols 1..8): floor [0..1], open air chamber [1..4], bridge deck [4..6].
     for (std::uint32_t eastIndex = 1U; eastIndex <= 8U; ++eastIndex) {
         columns[eastIndex] = {
-            makeStratifiedColumnSpan(0.0, 1.0, lowPermeabilitySealSolidRowIndex, 0.14, 0.80, 0.0, 293.15,
+            makeStratifiedColumnSpan(0.0, 1.0, fineArgillaceousEndMemberSolidRowIndex, 0.14, 0.80, 0.0, 293.15,
                                      aqueousCarrierFluidRowIndex, 0.10, zeroSolutes, catalog),
-            makeStratifiedColumnSpan(4.0, 6.0, permeableGranularSolidRowIndex, 0.22, 0.50, 0.0, 293.15,
+            makeStratifiedColumnSpan(4.0, 6.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.22, 0.50, 0.0, 293.15,
                                      aqueousCarrierFluidRowIndex, 0.20, zeroSolutes, catalog),
         };
     }

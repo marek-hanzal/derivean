@@ -21,8 +21,8 @@ using namespace derivean::engine::stratifiedContinuum;
 
 bool verifyBruthansNaturalArchEmergence() {
     StratifiedContinuumMaterialCatalog catalog = buildDefaultStratifiedContinuumCatalog();
-    catalog.solidMaterialRows[permeableGranularSolidRowIndex].baselineRecessionRateMetersPerSecond = 8.0e-4;
-    catalog.solidMaterialRows[permeableGranularSolidRowIndex].stressLockingScaleMegapascals = 0.08;
+    catalog.solidMaterialRows[coarseSiliciclasticEndMemberSolidRowIndex].baselineRecessionRateMetersPerSecond = 8.0e-4;
+    catalog.solidMaterialRows[coarseSiliciclasticEndMemberSolidRowIndex].stressLockingScaleMegapascals = 0.08;
     const std::array<double, maximumReactiveSoluteSpeciesCount> zeroSolutes{};
 
     constexpr std::uint32_t eastCount = 9U;
@@ -36,7 +36,7 @@ bool verifyBruthansNaturalArchEmergence() {
             for (std::uint32_t layerIndex = startLayer; layerIndex < 8U; ++layerIndex) {
                 const double bottomMeters = static_cast<double>(layerIndex);
                 const std::uint32_t materialRow =
-                    (layerIndex == 7U) ? ferruginousCementedCapSolidRowIndex : permeableGranularSolidRowIndex;
+                    (layerIndex == 7U) ? ironOxideEndMemberSolidRowIndex : coarseSiliciclasticEndMemberSolidRowIndex;
                 const double cementation = (layerIndex == 7U) ? 0.90 : 0.25;
                 column.push_back(makeStratifiedColumnSpan(bottomMeters, bottomMeters + 1.0, materialRow, 0.22,
                                                           cementation, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.20,
@@ -94,7 +94,7 @@ bool verifyBruthansNaturalArchEmergence() {
 
 bool verifyAnalyticalCriticalSpanCollapse() {
     StratifiedContinuumMaterialCatalog catalog = buildDefaultStratifiedContinuumCatalog();
-    SolidMatrixPropertyRow& row = catalog.solidMaterialRows[permeableGranularSolidRowIndex];
+    SolidMatrixPropertyRow& row = catalog.solidMaterialRows[coarseSiliciclasticEndMemberSolidRowIndex];
     row.uncementedTensileStrengthMegapascals = 0.0;
     row.cementedTensileStrengthMegapascals = 1.0;
     row.shearToTensileStrengthRatio = 10.0;
@@ -113,21 +113,21 @@ bool verifyAnalyticalCriticalSpanCollapse() {
                            double& massErrorOut) {
         const std::uint32_t totalEast = spanColumns + 2U;
         std::vector<std::vector<StratifiedColumnSpan>> columns(totalEast);
-        columns[0U].push_back(makeStratifiedColumnSpan(0.0, 6.0, permeableGranularSolidRowIndex, porosity, cementation,
-                                                       0.0, 293.15, aqueousCarrierFluidRowIndex, 0.0, zeroSolutes,
-                                                       catalog));
+        columns[0U].push_back(makeStratifiedColumnSpan(0.0, 6.0, coarseSiliciclasticEndMemberSolidRowIndex, porosity,
+                                                       cementation, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.0,
+                                                       zeroSolutes, catalog));
         if (supportBothSides) {
             columns[totalEast - 1U].push_back(
-                makeStratifiedColumnSpan(0.0, 6.0, permeableGranularSolidRowIndex, porosity, cementation, 0.0, 293.15,
-                                         aqueousCarrierFluidRowIndex, 0.0, zeroSolutes, catalog));
+                makeStratifiedColumnSpan(0.0, 6.0, coarseSiliciclasticEndMemberSolidRowIndex, porosity, cementation,
+                                         0.0, 293.15, aqueousCarrierFluidRowIndex, 0.0, zeroSolutes, catalog));
         }
         for (std::uint32_t eastIndex = 1U; eastIndex <= spanColumns; ++eastIndex) {
-            columns[eastIndex].push_back(makeStratifiedColumnSpan(0.0, 1.0, permeableGranularSolidRowIndex, porosity,
-                                                                  cementation, 0.0, 293.15, aqueousCarrierFluidRowIndex,
-                                                                  0.0, zeroSolutes, catalog));
+            columns[eastIndex].push_back(
+                makeStratifiedColumnSpan(0.0, 1.0, coarseSiliciclasticEndMemberSolidRowIndex, porosity, cementation,
+                                         0.0, 293.15, aqueousCarrierFluidRowIndex, 0.0, zeroSolutes, catalog));
             columns[eastIndex].push_back(makeStratifiedColumnSpan(
-                4.0, 4.0 + thicknessMeters, permeableGranularSolidRowIndex, porosity, cementation, 0.0, 293.15,
-                aqueousCarrierFluidRowIndex, 0.0, zeroSolutes, catalog));
+                4.0, 4.0 + thicknessMeters, coarseSiliciclasticEndMemberSolidRowIndex, porosity, cementation, 0.0,
+                293.15, aqueousCarrierFluidRowIndex, 0.0, zeroSolutes, catalog));
         }
         StratifiedMatterVolume volume =
             buildStratifiedVolumeFromColumnSpans(totalEast, 1U, 1.0, 0.0, 0.0, 0.0, std::move(columns), catalog);

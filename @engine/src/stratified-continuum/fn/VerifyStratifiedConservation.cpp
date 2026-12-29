@@ -10,12 +10,16 @@
 
 namespace derivean::engine::stratifiedContinuum {
 
-StratifiedVolumeMassInventory computeStratifiedVolumeMassInventory(const StratifiedMatterVolume& volume) noexcept {
+StratifiedVolumeMassInventory computeStratifiedVolumeMassInventory(
+    const StratifiedMatterVolume& volume, std::array<double, maximumCarrierFluidRows>* carrierFluidMassByRowOut,
+    bool* hasInvalidCarrierFluidRowOut) noexcept {
     StratifiedVolumeMassInventory inventory{};
     const double cellAreaSquareMeters = volume.columnSpacingMeters * volume.columnSpacingMeters;
     world::CompensatedSum solidSum{};
     world::CompensatedSum fluidSum{};
     std::array<world::CompensatedSum, maximumReactiveSoluteSpeciesCount> soluteSums{};
+    std::array<world::CompensatedSum, maximumCarrierFluidRows> fluidRowSums{};
+    bool hasInvalidFluidRow = false;
 
     const std::size_t columnCount =
         static_cast<std::size_t>(volume.columnCountEast) * static_cast<std::size_t>(volume.columnCountNorth);
@@ -29,11 +33,24 @@ StratifiedVolumeMassInventory computeStratifiedVolumeMassInventory(const Stratif
         for (std::size_t spanIndex = beginOffset; spanIndex < endOffset; ++spanIndex) {
             const StratifiedColumnSpan& span = volume.spans[spanIndex];
             world::accumulate(solidSum, span.solidMassKilogramsPerSquareMeter * cellAreaSquareMeters);
-            world::accumulate(fluidSum, span.poreFluid.carrierFluidMassKilogramsPerSquareMeter * cellAreaSquareMeters);
+            const double fluidMass = span.poreFluid.carrierFluidMassKilogramsPerSquareMeter;
+            if (span.carrierFluidPropertyRowIndex >= maximumCarrierFluidRows) {
+                hasInvalidFluidRow = true;
+            } else if (fluidMass != 0.0) {
+                const double cellFluidMass = fluidMass * cellAreaSquareMeters;
+                world::accumulate(fluidSum, cellFluidMass);
+                if (carrierFluidMassByRowOut != nullptr) {
+                    world::accumulate(fluidRowSums[span.carrierFluidPropertyRowIndex], cellFluidMass);
+                }
+            }
+            if (span.carrierFluidPropertyRowIndex >= maximumCarrierFluidRows && fluidMass != 0.0) {
+                world::accumulate(fluidSum, fluidMass * cellAreaSquareMeters);
+            }
             for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {
-                world::accumulate(soluteSums[speciesIndex],
-                                  span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex] *
-                                      cellAreaSquareMeters);
+                const double soluteMass = span.poreFluid.dissolvedSoluteMassKilogramsPerSquareMeter[speciesIndex];
+                if (soluteMass != 0.0) {
+                    world::accumulate(soluteSums[speciesIndex], soluteMass * cellAreaSquareMeters);
+                }
             }
             if (spanIndex > beginOffset &&
                 span.bottomElevationMeters >
@@ -46,6 +63,14 @@ StratifiedVolumeMassInventory computeStratifiedVolumeMassInventory(const Stratif
 
     inventory.totalSolidMassKilograms = world::combined(solidSum);
     inventory.totalCarrierFluidMassKilograms = world::combined(fluidSum);
+    if (carrierFluidMassByRowOut != nullptr) {
+        for (std::size_t rowIndex = 0U; rowIndex < maximumCarrierFluidRows; ++rowIndex) {
+            (*carrierFluidMassByRowOut)[rowIndex] = world::combined(fluidRowSums[rowIndex]);
+        }
+    }
+    if (hasInvalidCarrierFluidRowOut != nullptr) {
+        *hasInvalidCarrierFluidRowOut = hasInvalidFluidRow;
+    }
     world::CompensatedSum totalSystemSum{};
     world::accumulate(totalSystemSum, inventory.totalSolidMassKilograms);
     world::accumulate(totalSystemSum, inventory.totalCarrierFluidMassKilograms);

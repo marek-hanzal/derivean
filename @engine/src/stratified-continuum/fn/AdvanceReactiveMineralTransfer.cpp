@@ -3,6 +3,7 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/EvaluatePoreContinuumLaws.hpp"
+#include "stratified-continuum/fn/EvaluateSolidMixtureProperties.hpp"
 #include "stratified-continuum/fn/InternalReactiveMineralHelpers.hpp"
 #include "stratified-continuum/fn/InternalStratifiedColumnHelpers.hpp"
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
@@ -35,17 +36,20 @@ void advanceSingleColumnReactiveTransfer(std::size_t columnIndex, const Stratifi
     double drainedFluidPerArea = 0.0;
     std::array<double, maximumReactiveSoluteSpeciesCount> drainedSolutePerArea{};
 
+    bool anySpanModified = false;
     for (std::size_t spanIndex = beginOffset; spanIndex < endOffset; ++spanIndex) {
         StratifiedColumnSpan span = volume.spans[spanIndex];
-        const SolidMatrixPropertyRow& solidRow = resolveSolidMaterialRow(catalog, span.materialPropertyRowIndex);
+        SolidMatrixPropertyRow blendedSolidScratch{};
+        const SolidMatrixPropertyRow& solidRow = resolveEffectiveSolidMatrixRow(span, catalog, blendedSolidScratch);
         const CarrierFluidPropertyRow& fluidRow = resolveCarrierFluidRow(catalog, span.carrierFluidPropertyRowIndex);
         const double thicknessMeters =
             std::max(span.topElevationMeters - span.bottomElevationMeters, minimumSpanThicknessMeters);
         const double fluidVolumeDepthMeters = span.poreFluid.carrierFluidMassKilogramsPerSquareMeter /
                                               std::max(fluidRow.fluidDensityKilogramsPerCubicMeter, 1.0);
 
-        if (fluidVolumeDepthMeters > minimumFluidVolumeDepthMeters &&
-            static_cast<double>(span.poreFluid.saturationFraction) > 1.0e-6) {
+        const bool hasReactiveFluid = fluidVolumeDepthMeters > minimumFluidVolumeDepthMeters &&
+                                      static_cast<double>(span.poreFluid.saturationFraction) > 1.0e-6;
+        if (hasReactiveFluid) {
             const double porePressureMegapascals =
                 catalog.atmosphericPressureMegapascals +
                 std::max(0.0, static_cast<double>(span.compressiveStressMegapascals)) * 0.35;
@@ -54,16 +58,17 @@ void advanceSingleColumnReactiveTransfer(std::size_t columnIndex, const Stratifi
                                                     fluidVolumeDepthMeters, porePressureMegapascals, stepDeltaSeconds,
                                                     cellAreaSquareMeters, chunkPhaseTransfersInOut);
             }
+            synchronizeSpanDerivedState(span, catalog);
+            detail::expelExcessFluidFromReducedPoreSpace(span, catalog, thicknessMeters, drainedFluidPerArea,
+                                                         drainedSolutePerArea);
+            synchronizeSpanDerivedState(span, catalog);
+            anySpanModified = true;
         }
-
-        synchronizeSpanDerivedState(span, catalog);
-        detail::expelExcessFluidFromReducedPoreSpace(span, catalog, thicknessMeters, drainedFluidPerArea,
-                                                     drainedSolutePerArea);
-        synchronizeSpanDerivedState(span, catalog);
 
         // Open an explicit free air void only when the span completely dissolves or settles vertically.
         if (static_cast<double>(span.porosityFraction) > solidRow.percolationCollapsePorosityThreshold ||
             span.solidMassKilogramsPerSquareMeter <= minimumSolidMassKilogramsPerSquareMeter) {
+            anySpanModified = true;
             if (span.solidMassKilogramsPerSquareMeter <= minimumSolidMassKilogramsPerSquareMeter) {
                 ++chunkOpenedVoidCountInOut;
                 drainedSolidPerArea += std::max(0.0, span.solidMassKilogramsPerSquareMeter);
@@ -93,8 +98,10 @@ void advanceSingleColumnReactiveTransfer(std::size_t columnIndex, const Stratifi
         updatedColumnSpansOut.push_back(span);
     }
 
-    canonicalizeColumnSpans(updatedColumnSpansOut, catalog, drainedSolidPerArea, drainedFluidPerArea,
-                            drainedSolutePerArea);
+    if (anySpanModified) {
+        canonicalizeColumnSpans(updatedColumnSpansOut, catalog, drainedSolidPerArea, drainedFluidPerArea,
+                                drainedSolutePerArea);
+    }
     chunkBoundaryFluxInOut.weatheredExportSolidMassKilograms += drainedSolidPerArea * cellAreaSquareMeters;
     chunkBoundaryFluxInOut.seepageOutflowCarrierFluidMassKilograms += drainedFluidPerArea * cellAreaSquareMeters;
     for (std::size_t speciesIndex = 0U; speciesIndex < maximumReactiveSoluteSpeciesCount; ++speciesIndex) {

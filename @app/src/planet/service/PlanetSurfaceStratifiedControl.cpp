@@ -13,7 +13,10 @@ void PlanetControl::advanceLiveStratifiedDaytimeForStep(const engine::planetRun:
                                                         double deltaSeconds, bool& stratifiedTerrainChangedOut) {
     stratifiedTerrainChangedOut = false;
     auto& surface = surfaceSession_.surface;
-    if (!surface.active || !surface.relief || !surface.relief->stratifiedContinuumCache || !(deltaSeconds > 0.0)) {
+    const bool hasElapsedDaytimeClock = liveHazards_.stratifiedDaytimeSession &&
+                                        liveHazards_.stratifiedDaytimeSession->completedCanonicalQuantumCount > 0U;
+    if (!surface.active || !surface.relief || !surface.relief->stratifiedContinuumCache || !(deltaSeconds >= 0.0) ||
+        (deltaSeconds == 0.0 && !hasElapsedDaytimeClock)) {
         return;
     }
     const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;

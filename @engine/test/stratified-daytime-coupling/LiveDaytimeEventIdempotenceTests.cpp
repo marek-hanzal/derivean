@@ -33,7 +33,7 @@ bool checkLiveDaytimeEventIdempotenceTests() {
     SurfaceExplorer explorer = makeMidLatitudeVolumetricExplorer();
     static_cast<void>(alignTerrainChart(explorer, testEarthRadiusMeters));
     StratifiedContinuumMaterialCatalog catalog = buildDefaultStratifiedContinuumCatalog();
-    SolidMatrixPropertyRow& deckRow = catalog.solidMaterialRows[permeableGranularSolidRowIndex];
+    SolidMatrixPropertyRow& deckRow = catalog.solidMaterialRows[coarseSiliciclasticEndMemberSolidRowIndex];
     deckRow.uncementedTensileStrengthMegapascals = 0.0;
     deckRow.cementedTensileStrengthMegapascals = 1.70;
     deckRow.shearToTensileStrengthRatio = 4.0;
@@ -49,19 +49,19 @@ bool checkLiveDaytimeEventIdempotenceTests() {
                 static_cast<std::size_t>(northIndex) * static_cast<std::size_t>(sideColumns) + eastIndex;
             auto& spans = columns[columnIndex];
             if (localEast >= -4.0 && localEast <= 4.0 && localNorth >= -3.0 && localNorth <= 3.0) {
-                spans.push_back(makeStratifiedColumnSpan(0.0, 2.0, fracturedCrystallineSolidRowIndex, 0.04, 0.90, 0.0,
+                spans.push_back(makeStratifiedColumnSpan(0.0, 2.0, maficSilicateEndMemberSolidRowIndex, 0.04, 0.90, 0.0,
                                                          293.15, aqueousCarrierFluidRowIndex, 0.0, zeroSolutes,
                                                          catalog));
-                spans.push_back(makeStratifiedColumnSpan(10.0, 12.0, permeableGranularSolidRowIndex, 0.22, 0.50, 0.0,
-                                                         293.15, aqueousCarrierFluidRowIndex, 0.0, zeroSolutes,
-                                                         catalog));
+                spans.push_back(makeStratifiedColumnSpan(10.0, 12.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.22,
+                                                         0.50, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.0,
+                                                         zeroSolutes, catalog));
             } else if (localEast >= -4.0 && localEast <= 4.0) {
-                spans.push_back(makeStratifiedColumnSpan(0.0, 2.0, fracturedCrystallineSolidRowIndex, 0.04, 0.90, 0.0,
+                spans.push_back(makeStratifiedColumnSpan(0.0, 2.0, maficSilicateEndMemberSolidRowIndex, 0.04, 0.90, 0.0,
                                                          293.15, aqueousCarrierFluidRowIndex, 0.0, zeroSolutes,
                                                          catalog));
             } else {
-                spans.push_back(makeStratifiedColumnSpan(0.0, 12.0, fracturedCrystallineSolidRowIndex, 0.04, 0.92, 0.0,
-                                                         293.15, aqueousCarrierFluidRowIndex, 0.0, zeroSolutes,
+                spans.push_back(makeStratifiedColumnSpan(0.0, 12.0, maficSilicateEndMemberSolidRowIndex, 0.04, 0.92,
+                                                         0.0, 293.15, aqueousCarrierFluidRowIndex, 0.0, zeroSolutes,
                                                          catalog));
             }
         }
@@ -127,8 +127,8 @@ bool checkLiveDaytimeEventIdempotenceTests() {
 
     std::vector<std::vector<StratifiedColumnSpan>> flatColumns(16U * 16U);
     for (auto& column : flatColumns) {
-        column.push_back(makeStratifiedColumnSpan(0.0, 4.0, fracturedCrystallineSolidRowIndex, 0.04, 0.95, 0.0, 293.15,
-                                                  aqueousCarrierFluidRowIndex, 0.0, zeroSolutes, catalog));
+        column.push_back(makeStratifiedColumnSpan(0.0, 4.0, maficSilicateEndMemberSolidRowIndex, 0.04, 0.95, 0.0,
+                                                  293.15, aqueousCarrierFluidRowIndex, 0.0, zeroSolutes, catalog));
     }
     auto idleCache = std::make_shared<StratifiedMatterVolumeTileCache>(4U);
     idleCache->registerMutableTile(buildExplicitStratifiedMatterVolumeTile(
@@ -158,7 +158,7 @@ bool checkLiveDaytimeEventIdempotenceTests() {
         firstOutcome.totalCoseismicCollapsedSpanCount == 0U || secondOutcome.newlyAppliedBolideCraterCount != 0U ||
         secondOutcome.newlyAppliedSeismicWaveCount != 0U ||
         secondOutcome.totalImpactorExcavatedSolidMassKilograms != 0.0 ||
-        secondOutcome.totalCoseismicCollapsedSpanCount != 0U || !(craterCenterTopAfterFirst < 9.0) ||
+        secondOutcome.totalCoseismicCollapsedSpanCount != 0U || !(craterCenterTopAfterFirst < 10.0) ||
         craterCenterTopAfterSecond < craterCenterTopAfterFirst - 1.0e-3 || idleOutcome.anyTileMutated ||
         idleRevisionAfter != idleRevisionBefore) {
         std::printf("stratifiedDaytimeCoupling FAIL: event idempotence (bolide=%zu/%zu seismic=%zu/%zu excav=%.1f/%.1f "

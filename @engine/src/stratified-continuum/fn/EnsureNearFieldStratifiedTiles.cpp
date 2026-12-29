@@ -63,8 +63,13 @@ bool ensureNearFieldStratifiedMatterVolumeTiles(const surfaceExplorer::SurfaceRe
 
     std::array<StratifiedMatterVolumeTileKey, 5U> seenKeys{};
     std::size_t seenKeyCount = 0U;
+    const std::size_t maximumPrefetchTiles =
+        std::min<std::size_t>(probeOffsetsMeters.size(), tileCache.maximumResidentTiles());
     const std::uint64_t revisionBefore = tileCache.mutationRevision();
     for (const glm::dvec2& offsetMeters : probeOffsetsMeters) {
+        if (seenKeyCount >= maximumPrefetchTiles) {
+            break;
+        }
         const glm::dvec3 probeDirection =
             glm::normalize(unitDirection + (offsetMeters.x / planetRadiusMeters) * sphereEast +
                            (offsetMeters.y / planetRadiusMeters) * sphereNorth);

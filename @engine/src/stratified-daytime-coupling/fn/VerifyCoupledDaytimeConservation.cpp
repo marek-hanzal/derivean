@@ -43,23 +43,8 @@ CoupledDaytimeMassInventory computeCoupledDaytimeMassInventory(
     const stratifiedContinuum::StratifiedMatterVolume& volume,
     const CoupledSurfaceFlowTarget* surfaceFlowTarget) noexcept {
     CoupledDaytimeMassInventory inventory{};
-    inventory.stratifiedInventory = stratifiedContinuum::computeStratifiedVolumeMassInventory(volume);
-
-    const double cellAreaSquareMeters = volume.columnSpacingMeters * volume.columnSpacingMeters;
-    std::array<world::CompensatedSum, stratifiedContinuum::maximumCarrierFluidRows> stratifiedFluidRowSums{};
-    for (const auto& span : volume.spans) {
-        const std::uint32_t fluidRowIndex = span.carrierFluidPropertyRowIndex;
-        if (fluidRowIndex >= stratifiedContinuum::maximumCarrierFluidRows) {
-            inventory.hasInvalidCarrierFluidRowIndex = true;
-            continue;
-        }
-        world::accumulate(stratifiedFluidRowSums[fluidRowIndex],
-                          span.poreFluid.carrierFluidMassKilogramsPerSquareMeter * cellAreaSquareMeters);
-    }
-    for (std::size_t rowIndex = 0U; rowIndex < stratifiedContinuum::maximumCarrierFluidRows; ++rowIndex) {
-        inventory.stratifiedCarrierFluidMassByRowKilograms[rowIndex] =
-            world::combined(stratifiedFluidRowSums[rowIndex]);
-    }
+    inventory.stratifiedInventory = stratifiedContinuum::computeStratifiedVolumeMassInventory(
+        volume, &inventory.stratifiedCarrierFluidMassByRowKilograms, &inventory.hasInvalidCarrierFluidRowIndex);
 
     if (surfaceFlowTarget != nullptr && surfaceFlowTarget->isValid()) {
         world::CompensatedSum mobileFluidSum{};

@@ -54,23 +54,20 @@ using namespace derivean::engine::test::volumetricFixtures;
                 insideArchBand && ((eastIndex >= 2U && eastIndex <= 5U) || (eastIndex >= 18U && eastIndex <= 21U));
             const bool isArchSpan = insideArchBand && (eastIndex >= 6U && eastIndex <= 17U);
             if (isPillar) {
-                column.push_back(makeSpan(110.0, 125.0, ferruginousCementedCapSolidRowIndex, 0.12, 0.95, 0.02));
+                column.push_back(makeSpan(110.0, 125.0, ironOxideEndMemberSolidRowIndex, 0.12, 0.95, 0.02));
             } else {
-                column.push_back(makeSpan(110.0, 114.0, permeableGranularSolidRowIndex, 0.22, 0.70, 0.05));
+                column.push_back(makeSpan(110.0, 114.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.22, 0.70, 0.05));
                 if (isArchSpan) {
-                    column.push_back(makeSpan(121.0, 123.0, permeableGranularSolidRowIndex, 0.26, 0.65, 0.85));
-                    column.push_back(makeSpan(123.0, 125.0, ferruginousCementedCapSolidRowIndex, 0.10, 0.95, 0.02));
+                    column.push_back(
+                        makeSpan(121.0, 123.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.26, 0.65, 0.85));
+                    column.push_back(makeSpan(123.0, 125.0, ironOxideEndMemberSolidRowIndex, 0.10, 0.95, 0.02));
                 }
             }
         }
     }
     StratifiedMatterVolume volume =
         buildStratifiedVolumeFromColumnSpans(side, side, 1.0, -12.0, -12.0, 110.0, std::move(columns), catalog);
-    const StratifiedMatterVolumeTileKey explicitKey{
-        .cubeFaceIndex = explicitStratifiedTileCubeFaceIndex,
-        .tileIndexEast = 77U,
-        .tileIndexNorth = 77U,
-    };
+    const StratifiedMatterVolumeTileKey explicitKey{explicitStratifiedTileCubeFaceIndex, 77U, 77U};
     return buildExplicitStratifiedMatterVolumeTile(explicitKey, explorer.up, explorer.east, -explorer.south,
                                                    testEarthRadiusMeters, 2.0, catalog, std::move(volume));
 }
@@ -232,8 +229,8 @@ bool verifyThreeDimensionalArchMeshAndWalkFlyNavigation() {
     const double soffitClampedFeetMeters = readFeetElevation(ceilingFlyer);
     advanceSteps(ceilingFlyer, forwardFlightMotion, 45);
     const double wallBlockedFeetMeters = readFeetElevation(ceilingFlyer);
-    const double expectedMaximumCeilingFeet = 121.0 - static_cast<double>(surfacePlayerHeightMeters) + 0.15;
-    if (!(soffitClampedFeetMeters <= expectedMaximumCeilingFeet && wallBlockedFeetMeters < 121.0)) {
+    if (!(soffitClampedFeetMeters <= 121.0 - static_cast<double>(surfacePlayerHeightMeters) + 0.15 &&
+          wallBlockedFeetMeters < 121.0)) {
         std::printf("stratifiedContinuum FAIL: FLY soffit/wall clamp (soffitFeet=%.3f wallFeet=%.3f east=%.2f)\n",
                     soffitClampedFeetMeters, wallBlockedFeetMeters, ceilingFlyer.chartMeters.x);
         return false;

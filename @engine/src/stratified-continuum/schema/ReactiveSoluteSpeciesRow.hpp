@@ -16,7 +16,7 @@ struct ReactiveSoluteSpeciesRow {
     double precipitatedSolidDensityKilogramsPerCubicMeter = 2'710.0;
     double cementationEffectiveness = 1.0;
     double maximumSoluteConcentrationKilogramsPerCubicMeter = 500.0;
-    std::array<double, 3U> precipitateAlbedoRgb{0.44, 0.38, 0.30};
+    std::array<double, 3U> precipitateAlbedoRedGreenBlue{0.44, 0.38, 0.30};
     double precipitateAlbedoBlendScale = 0.25;
     double precipitateRoughnessDelta = -0.08;
 };

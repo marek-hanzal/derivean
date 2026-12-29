@@ -35,7 +35,7 @@ bool verifySubCellEdgeContinuityAndSteepCliffLinearity() {
     const StratifiedContinuumMaterialCatalog catalog = buildDefaultStratifiedContinuumCatalog();
     const std::array<double, maximumReactiveSoluteSpeciesCount> zeroSolutes{};
     const auto makeSpan = [&](double bottom, double top) noexcept {
-        return makeStratifiedColumnSpan(bottom, top, permeableGranularSolidRowIndex, 0.20, 0.80, 0.0, 293.15,
+        return makeStratifiedColumnSpan(bottom, top, coarseSiliciclasticEndMemberSolidRowIndex, 0.20, 0.80, 0.0, 293.15,
                                         aqueousCarrierFluidRowIndex, 0.05, zeroSolutes, catalog);
     };
     std::vector<std::vector<StratifiedColumnSpan>> columns(16U);
@@ -119,7 +119,7 @@ bool verifyMultiTierPillarFlyStopAndCavityReconcileContracts() {
     const StratifiedContinuumMaterialCatalog catalog = buildDefaultStratifiedContinuumCatalog();
     const std::array<double, maximumReactiveSoluteSpeciesCount> zeroSolutes{};
     const auto makeSpan = [&](double bottom, double top) noexcept {
-        return makeStratifiedColumnSpan(bottom, top, permeableGranularSolidRowIndex, 0.18, 0.85, 0.0, 293.15,
+        return makeStratifiedColumnSpan(bottom, top, coarseSiliciclasticEndMemberSolidRowIndex, 0.18, 0.85, 0.0, 293.15,
                                         aqueousCarrierFluidRowIndex, 0.05, zeroSolutes, catalog);
     };
     constexpr std::uint32_t side = 24U;

@@ -1,6 +1,7 @@
 #include "stratified-daytime-coupling/fn/InternalPorousSurfaceExchangeHelpers.hpp"
 
 #include "stratified-continuum/fn/AdvanceReactiveMineralTransfer.hpp"
+#include "stratified-continuum/fn/EvaluateSolidMixtureProperties.hpp"
 #include "stratified-daytime-coupling/fn/InternalMultiFluidDepositHelpers.hpp"
 
 #include <algorithm>
@@ -23,7 +24,7 @@ void applySpringMouthMineralAndMeltPhaseExchange(
     if (!(dischargedFluidMassPerAreaInOut > 0.0) || !(stepDeltaSeconds > 0.0)) {
         return;
     }
-    const auto& solidRow = resolveSolidMaterialRow(catalog, outcropSpan.materialPropertyRowIndex);
+    const auto solidRow = evaluateEffectiveSolidMatrixRow(outcropSpan, catalog);
     const std::uint32_t fluidRowIndex = clampCarrierFluidRowIndex(outcropSpan.carrierFluidPropertyRowIndex);
     const auto& fluidRow = resolveCarrierFluidRow(catalog, fluidRowIndex);
     const double thicknessMeters =
@@ -60,8 +61,9 @@ void applySpringMouthMineralAndMeltPhaseExchange(
             }
             const double kineticRate =
                 computeReactiveKineticRateKilogramsPerSquareMeterPerSecond(speciesRow, ambientTemperature);
-            const double reactiveArea = std::max(0.0, solidRow.reactiveSpecificSurfaceAreaPerMeter) * thicknessMeters *
-                                        std::max(parameters.springMouthExposureExchangeScale, 0.0);
+            const double reactiveArea = std::max(0.0, solidRow.reactiveSpecificSurfaceAreaPerMeter) *
+                                        std::max(1.0, static_cast<double>(outcropSpan.reactiveSurfaceAreaScale)) *
+                                        thicknessMeters * std::max(parameters.springMouthExposureExchangeScale, 0.0);
             const double relaxationRate =
                 equilibriumSoluteMass > 1.0e-18 ? ((reactiveArea * kineticRate) / equilibriumSoluteMass) : 0.0;
             const double relaxationFactor =

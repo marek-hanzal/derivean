@@ -46,8 +46,8 @@ bool verifySixtyHertzWindQuantizedInvalidation() {
     const std::array<double, maximumReactiveSoluteSpeciesCount> zeroSolutes{};
     std::vector<std::vector<StratifiedColumnSpan>> columns(16U * 16U);
     for (auto& column : columns) {
-        column.push_back(makeStratifiedColumnSpan(0.0, 4.0, permeableGranularSolidRowIndex, 0.30, 0.0, 0.0, 293.15,
-                                                  aqueousCarrierFluidRowIndex, 0.0, zeroSolutes, catalog));
+        column.push_back(makeStratifiedColumnSpan(0.0, 4.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.30, 0.0, 0.0,
+                                                  293.15, aqueousCarrierFluidRowIndex, 0.0, zeroSolutes, catalog));
     }
     auto tileCache = std::make_shared<StratifiedMatterVolumeTileCache>(4U);
     tileCache->registerMutableTile(buildExplicitStratifiedMatterVolumeTile(
@@ -118,8 +118,8 @@ bool verifyGeometricOnlyPartialCellBedDeltas() {
 
     // One 1 m x 1 m 18 m tall bank column overlapping the corner of a 2 m x 2 m (4 m^2) channel cell at bed = 2.0 m.
     std::vector<std::vector<StratifiedColumnSpan>> bankColumns(1U);
-    bankColumns[0U].push_back(makeStratifiedColumnSpan(0.0, 18.0, permeableGranularSolidRowIndex, 0.30, 0.60, 0.0,
-                                                       293.15, aqueousCarrierFluidRowIndex, 0.05, zeroSolutes,
+    bankColumns[0U].push_back(makeStratifiedColumnSpan(0.0, 18.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.30, 0.60,
+                                                       0.0, 293.15, aqueousCarrierFluidRowIndex, 0.05, zeroSolutes,
                                                        catalog));
     StratifiedMatterVolume bankVolume =
         buildStratifiedVolumeFromColumnSpans(1U, 1U, 1.0, 0.0, 0.0, 0.0, std::move(bankColumns), catalog);
@@ -159,12 +159,12 @@ bool verifyGeometricOnlyPartialCellBedDeltas() {
     std::vector<std::vector<StratifiedColumnSpan>> beforeColumns(4U);
     std::vector<std::vector<StratifiedColumnSpan>> afterColumns(4U);
     for (std::size_t index = 0U; index < 4U; ++index) {
-        beforeColumns[index].push_back(makeStratifiedColumnSpan(0.0, 2.0, permeableGranularSolidRowIndex, 0.25, 0.60,
-                                                                0.0, 293.15, aqueousCarrierFluidRowIndex, 0.05,
-                                                                zeroSolutes, catalog));
+        beforeColumns[index].push_back(makeStratifiedColumnSpan(0.0, 2.0, coarseSiliciclasticEndMemberSolidRowIndex,
+                                                                0.25, 0.60, 0.0, 293.15, aqueousCarrierFluidRowIndex,
+                                                                0.05, zeroSolutes, catalog));
         afterColumns[index].push_back(
-            makeStratifiedColumnSpan(0.0, index < 2U ? 6.0 : 2.0, permeableGranularSolidRowIndex, 0.25, 0.60, 0.0,
-                                     293.15, aqueousCarrierFluidRowIndex, 0.05, zeroSolutes, catalog));
+            makeStratifiedColumnSpan(0.0, index < 2U ? 6.0 : 2.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.25, 0.60,
+                                     0.0, 293.15, aqueousCarrierFluidRowIndex, 0.05, zeroSolutes, catalog));
     }
     const StratifiedMatterVolume beforeBedVolume =
         buildStratifiedVolumeFromColumnSpans(2U, 2U, 1.0, 0.0, 0.0, 0.0, std::move(beforeColumns), catalog);

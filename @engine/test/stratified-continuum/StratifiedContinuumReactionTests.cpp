@@ -19,7 +19,7 @@ bool checkStratifiedContinuumReactions() {
     // 1. Pore-melt thermal solidification below solidus conserves exact mass, cuts porosity, and raises cementation.
     std::vector<std::vector<StratifiedColumnSpan>> meltColumns(1U);
     const std::array<double, maximumReactiveSoluteSpeciesCount> meltSolutes{0.0, 0.20, 0.05, 0.0};
-    meltColumns[0U].push_back(makeStratifiedColumnSpan(0.0, 2.0, fracturedCrystallineSolidRowIndex, 0.22, 0.20, 0.85,
+    meltColumns[0U].push_back(makeStratifiedColumnSpan(0.0, 2.0, maficSilicateEndMemberSolidRowIndex, 0.22, 0.20, 0.85,
                                                        1'050.0, silicateMeltCarrierFluidRowIndex, 0.90, meltSolutes,
                                                        catalog));
     StratifiedMatterVolume meltVolume =
@@ -59,11 +59,11 @@ bool checkStratifiedContinuumReactions() {
     const std::array<double, maximumReactiveSoluteSpeciesCount> freshSolutes{};
     std::vector<std::vector<StratifiedColumnSpan>> dissolutionColumns(1U);
     dissolutionColumns[0U] = {
-        makeStratifiedColumnSpan(0.0, 2.0, fracturedCrystallineSolidRowIndex, 0.08, 0.90, 0.0, 293.15,
+        makeStratifiedColumnSpan(0.0, 2.0, maficSilicateEndMemberSolidRowIndex, 0.08, 0.90, 0.0, 293.15,
                                  aqueousCarrierFluidRowIndex, 0.50, freshSolutes, fastDissolutionCatalog),
-        makeStratifiedColumnSpan(2.0, 4.0, solubleCrystallineSolidRowIndex, 0.70, 0.40, 0.10, 293.15,
+        makeStratifiedColumnSpan(2.0, 4.0, carbonateCrystallineEndMemberSolidRowIndex, 0.70, 0.40, 0.10, 293.15,
                                  aqueousCarrierFluidRowIndex, 1.0, freshSolutes, fastDissolutionCatalog),
-        makeStratifiedColumnSpan(4.0, 6.0, ferruginousCementedCapSolidRowIndex, 0.10, 0.95, 0.0, 293.15,
+        makeStratifiedColumnSpan(4.0, 6.0, ironOxideEndMemberSolidRowIndex, 0.10, 0.95, 0.0, 293.15,
                                  aqueousCarrierFluidRowIndex, 0.10, freshSolutes, fastDissolutionCatalog),
     };
     StratifiedMatterVolume dissolutionVolume = buildStratifiedVolumeFromColumnSpans(
@@ -95,8 +95,8 @@ bool checkStratifiedContinuumReactions() {
         .referenceKineticRateKilogramsPerSquareMeterPerSecond = 2.0e-4;
     const std::array<double, maximumReactiveSoluteSpeciesCount> supersaturatedSolutes{0.40, 0.80, 120.0, 10.0};
     std::vector<std::vector<StratifiedColumnSpan>> cementColumns(1U);
-    cementColumns[0U].push_back(makeStratifiedColumnSpan(0.0, 1.0, permeableGranularSolidRowIndex, 0.32, 0.15, 0.0,
-                                                         293.15, aqueousCarrierFluidRowIndex, 0.85,
+    cementColumns[0U].push_back(makeStratifiedColumnSpan(0.0, 1.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.32,
+                                                         0.15, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.85,
                                                          supersaturatedSolutes, cementCatalog));
     StratifiedMatterVolume cementVolume =
         buildStratifiedVolumeFromColumnSpans(1U, 1U, 1.0, 0.0, 0.0, 0.0, std::move(cementColumns), cementCatalog);
@@ -138,11 +138,12 @@ bool checkStratifiedContinuumReactions() {
     // Span with porosity above threshold whose settled thickness still equals its full thickness must not count as
     // void.
     StratifiedContinuumMaterialCatalog nonSettlingCatalog = catalog;
-    nonSettlingCatalog.solidMaterialRows[permeableGranularSolidRowIndex].percolationCollapsePorosityThreshold = 0.35;
+    nonSettlingCatalog.solidMaterialRows[coarseSiliciclasticEndMemberSolidRowIndex]
+        .percolationCollapsePorosityThreshold = 0.35;
     std::vector<std::vector<StratifiedColumnSpan>> nonSettlingColumns(1U);
-    nonSettlingColumns[0U].push_back(makeStratifiedColumnSpan(0.0, 1.0, permeableGranularSolidRowIndex, 0.38, 0.2, 0.0,
-                                                              293.15, aqueousCarrierFluidRowIndex, 0.0, freshSolutes,
-                                                              nonSettlingCatalog));
+    nonSettlingColumns[0U].push_back(makeStratifiedColumnSpan(0.0, 1.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.38,
+                                                              0.2, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.0,
+                                                              freshSolutes, nonSettlingCatalog));
     StratifiedMatterVolume nonSettlingVolume = buildStratifiedVolumeFromColumnSpans(
         1U, 1U, 1.0, 0.0, 0.0, 0.0, std::move(nonSettlingColumns), nonSettlingCatalog);
     const StratifiedEvolutionStepReport nonSettlingReport =

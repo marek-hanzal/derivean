@@ -3,6 +3,7 @@
 #include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
 #include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
+#include "stratified-continuum/fn/BuildDefaultStratifiedCatalog.hpp"
 #include "stratified-continuum/fn/EnsureNearFieldStratifiedTiles.hpp"
 #include "stratified-continuum/fn/EvaluateStratifiedMatterVolumeTile.hpp"
 #include "stratified-continuum/fn/StratifiedVolumeOperations.hpp"
@@ -152,44 +153,14 @@ bool verifySeamlessEquatorialTileOverlapAndPostRevisionCavityReconcile() {
         return false;
     }
 
-    // 2. Post-revision reconcileSurfaceSupport: locate a compiled multi-span cavity column in tile 0, advance
-    // columns.revision += 1 (creating a fresh empty tile cache on nextRelief), and verify reconcileSurfaceSupport
-    // recompiles the tile on nextRelief so the explorer stays inside the cavity instead of ejecting onto the roof.
+    // 2. Authoritative t = 0 compilation produces zero fabricated air gaps (P1-1); advancing DeepTime
+    // columns.revision += 1 creates a fresh empty tile cache that reconcileSurfaceSupport repopulates, while
+    // a DayTime revision preserves a real mutated cavity and keeps the explorer inside the cavity without ejection.
     const auto originTile =
         relief->stratifiedContinuumCache->findResidentTileCoveringDirection(originFrame.centerDirectionUnit);
-    if (!originTile || !originTile->active) {
-        std::printf("stratifiedContinuum FAIL: origin equatorial outcrop tile not resident\n");
-        return false;
-    }
-    glm::dvec3 cavityDirection = originFrame.centerDirectionUnit;
-    double cavityFloorMeters = 0.0;
-    double cavityRoofMeters = 0.0;
-    bool foundCompiledCavity = false;
-    const StratifiedMatterVolume& volume = originTile->volume;
-    for (std::uint32_t northIndex = 24U; northIndex + 24U < volume.columnCountNorth && !foundCompiledCavity;
-         ++northIndex) {
-        for (std::uint32_t eastIndex = 24U; eastIndex + 24U < volume.columnCountEast; ++eastIndex) {
-            const auto spans = getColumnSpans(volume, eastIndex, northIndex);
-            for (std::size_t index = 0U; index + 1U < spans.size(); ++index) {
-                const double gapMeters = spans[index + 1U].bottomElevationMeters - spans[index].topElevationMeters;
-                if (gapMeters >= 2.2) {
-                    const double localEast =
-                        volume.originEastMeters + (static_cast<double>(eastIndex) + 0.5) * volume.columnSpacingMeters;
-                    const double localNorth =
-                        volume.originNorthMeters + (static_cast<double>(northIndex) + 0.5) * volume.columnSpacingMeters;
-                    cavityDirection = glm::normalize(originTile->centerDirectionUnit +
-                                                     (localEast / radiusMeters) * originTile->eastAxisUnit +
-                                                     (localNorth / radiusMeters) * originTile->northAxisUnit);
-                    cavityFloorMeters = spans[index].topElevationMeters;
-                    cavityRoofMeters = spans.back().topElevationMeters;
-                    foundCompiledCavity = true;
-                    break;
-                }
-            }
-        }
-    }
-    if (!foundCompiledCavity) {
-        std::printf("stratifiedContinuum FAIL: compiled equatorial fractured outcrop produced no >= 2.2 m cavity\n");
+    if (!originTile || !originTile->active || originTile->hasMultiSpanAirGaps) {
+        std::printf("stratifiedContinuum FAIL: origin tile missing or fabricated t=0 cavity (gaps=%d)\n",
+                    static_cast<int>(originTile && originTile->hasMultiSpanAirGaps));
         return false;
     }
 
@@ -206,23 +177,59 @@ bool verifySeamlessEquatorialTileOverlapAndPostRevisionCavityReconcile() {
         return false;
     }
 
-    SurfaceExplorer explorer{};
-    explorer.up = cavityDirection;
-    explorer.east = glm::normalize(glm::cross(glm::dvec3{0.0, 1.0, 0.0}, cavityDirection));
-    explorer.south = glm::normalize(glm::cross(explorer.east, explorer.up));
-    static_cast<void>(alignTerrainChart(explorer, radiusMeters));
-    explorer.flying = false;
-    explorer.grounded = true;
-    explorer.insideSurfaceGap = true;
-    explorer.altitudeMeters = cavityFloorMeters - cavityRoofMeters;
-    reconcileSurfaceSupport(explorer, radiusMeters, *relief, *nextRelief);
-    const double resolvedFeetMeters = cavityRoofMeters + explorer.altitudeMeters;
-    if (!nextRelief->stratifiedContinuumCache->hasAnyResidentActiveTile() || !explorer.insideSurfaceGap ||
-        resolvedFeetMeters > cavityFloorMeters + 0.5) {
-        std::printf("stratifiedContinuum FAIL: post-revision reconcile ejected explorer (active=%d gap=%d feet=%.2f "
+    SurfaceExplorer deepExplorer{};
+    deepExplorer.up = originFrame.centerDirectionUnit;
+    deepExplorer.east = glm::normalize(glm::cross(glm::dvec3{0.0, 1.0, 0.0}, deepExplorer.up));
+    deepExplorer.south = glm::normalize(glm::cross(deepExplorer.east, deepExplorer.up));
+    static_cast<void>(alignTerrainChart(deepExplorer, radiusMeters));
+    deepExplorer.flying = false;
+    deepExplorer.grounded = true;
+    reconcileSurfaceSupport(deepExplorer, radiusMeters, *relief, *nextRelief);
+    if (!nextRelief->stratifiedContinuumCache->hasAnyResidentActiveTile()) {
+        std::printf("stratifiedContinuum FAIL: post-revision reconcile did not recompile near-field tile\n");
+        return false;
+    }
+
+    const StratifiedContinuumMaterialCatalog catalog = buildDefaultStratifiedContinuumCatalog();
+    const std::array<double, maximumReactiveSoluteSpeciesCount> zeroSolutes{};
+    const double cavityFloorMeters = 1'592.0;
+    const double cavityCeilingMeters = 1'597.0;
+    const double cavityRoofMeters = 1'600.0;
+    const bool mutatedCavity = relief->stratifiedContinuumCache->mutateResidentTile(
+        originTile->key, [&](StratifiedMatterVolumeTile& mutableTile) {
+            std::vector<std::vector<StratifiedColumnSpan>> columns(
+                static_cast<std::size_t>(mutableTile.volume.columnCountEast) * mutableTile.volume.columnCountNorth);
+            for (auto& column : columns) {
+                column.push_back(makeStratifiedColumnSpan(
+                    1'580.0, cavityFloorMeters, coarseSiliciclasticEndMemberSolidRowIndex, 0.20, 0.80, 0.0, 293.15,
+                    aqueousCarrierFluidRowIndex, 0.05, zeroSolutes, catalog));
+                column.push_back(makeStratifiedColumnSpan(cavityCeilingMeters, cavityRoofMeters,
+                                                          ironOxideEndMemberSolidRowIndex, 0.10, 0.95, 0.0, 293.15,
+                                                          aqueousCarrierFluidRowIndex, 0.02, zeroSolutes, catalog));
+            }
+            mutableTile.volume = buildStratifiedVolumeFromColumnSpans(
+                mutableTile.volume.columnCountEast, mutableTile.volume.columnCountNorth,
+                mutableTile.volume.columnSpacingMeters, mutableTile.volume.originEastMeters,
+                mutableTile.volume.originNorthMeters, 1'580.0, std::move(columns), catalog);
+        });
+    auto daytimeSample = std::make_shared<std::remove_cvref_t<decltype(*snapshot.sample)>>(*snapshot.sample);
+    daytimeSample->columns = nextColumns;
+    daytimeSample->time.mode = derivean::simulation::time::TimeMode::DayTime;
+    daytimeSample->time.elapsedSeconds.wholeSeconds += 10;
+    planetRun::Snapshot daytimeSnapshot = snapshot;
+    daytimeSnapshot.sample = daytimeSample;
+    const auto daytimeRelief = prepareSurfaceRelief(daytimeSnapshot, relief);
+
+    SurfaceExplorer cavityExplorer = deepExplorer;
+    cavityExplorer.insideSurfaceGap = true;
+    cavityExplorer.altitudeMeters = cavityFloorMeters - cavityRoofMeters;
+    reconcileSurfaceSupport(cavityExplorer, radiusMeters, *relief, *daytimeRelief);
+    const double resolvedFeetMeters = cavityRoofMeters + cavityExplorer.altitudeMeters;
+    if (!mutatedCavity || !daytimeRelief || !daytimeRelief->stratifiedContinuumCache->hasAnyResidentActiveTile() ||
+        !cavityExplorer.insideSurfaceGap || resolvedFeetMeters > cavityFloorMeters + 0.5) {
+        std::printf("stratifiedContinuum FAIL: DayTime cavity reconcile ejected explorer (gap=%d feet=%.2f "
                     "floor=%.2f roof=%.2f)\n",
-                    static_cast<int>(nextRelief->stratifiedContinuumCache->hasAnyResidentActiveTile()),
-                    static_cast<int>(explorer.insideSurfaceGap), resolvedFeetMeters, cavityFloorMeters,
+                    static_cast<int>(cavityExplorer.insideSurfaceGap), resolvedFeetMeters, cavityFloorMeters,
                     cavityRoofMeters);
         return false;
     }

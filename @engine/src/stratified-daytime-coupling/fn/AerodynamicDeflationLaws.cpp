@@ -3,6 +3,7 @@
 #include "column-aeolian/fn/EvaluateAeolianTransportPhysics.hpp"
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/EvaluatePoreContinuumLaws.hpp"
+#include "stratified-continuum/fn/EvaluateSolidMixtureProperties.hpp"
 #include "stratified-daytime-coupling/constant/StratifiedDaytimeCouplingConstants.hpp"
 
 #include <algorithm>
@@ -39,7 +40,7 @@ double computeAerodynamicCriticalShearStressPascals(const StratifiedColumnSpan& 
     if (!std::isfinite(airDensityKilogramsPerCubicMeter) || !(airDensityKilogramsPerCubicMeter > 0.0)) {
         return std::numeric_limits<double>::infinity();
     }
-    const auto& solidRow = resolveSolidMaterialRow(catalog, topSpan.materialPropertyRowIndex);
+    const auto solidRow = evaluateEffectiveSolidMatrixRow(topSpan, catalog);
     const auto& fluidRow = resolveCarrierFluidRow(catalog, topSpan.carrierFluidPropertyRowIndex);
     const double dryThresholdFrictionVelocity =
         simulation::columnAeolian::computeShaoLuThresholdFrictionVelocityMetersPerSecond(

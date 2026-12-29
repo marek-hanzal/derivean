@@ -17,6 +17,7 @@ namespace derivean::engine::test {
 [[nodiscard]] bool checkLiveDaytimeEpochAndPinningTests();
 [[nodiscard]] bool checkLiveDaytimeReviewRegressionTests();
 [[nodiscard]] bool checkLiveDaytimeConcurrentCommitRollbackTests();
+[[nodiscard]] bool checkLiveDaytimeRouteIndependenceAndArchiveTests();
 [[nodiscard]] bool checkStratifiedDaytimeCoupling();
 
 } // namespace derivean::engine::test

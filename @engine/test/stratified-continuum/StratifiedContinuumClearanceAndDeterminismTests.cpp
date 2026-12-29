@@ -76,13 +76,14 @@ bool verifyWalkAndFlyUnderArchNavigation() {
     for (std::uint32_t northIndex = 0U; northIndex < northCount; ++northIndex) {
         for (std::uint32_t eastIndex = 0U; eastIndex < eastCount; ++eastIndex) {
             auto& column = columns[northIndex * eastCount + eastIndex];
-            column.push_back(makeStratifiedColumnSpan(0.0, 4.0, permeableGranularSolidRowIndex, 0.20, 0.8, 0.0, 293.15,
-                                                      aqueousCarrierFluidRowIndex, 0.10, zeroSolutes, catalog));
+            column.push_back(makeStratifiedColumnSpan(0.0, 4.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.20, 0.8,
+                                                      0.0, 293.15, aqueousCarrierFluidRowIndex, 0.10, zeroSolutes,
+                                                      catalog));
             if (eastIndex >= 3U && eastIndex <= 6U) {
                 const double spanBottom = (northIndex == 0U || northIndex == northCount - 1U) ? 4.0 : 11.0;
-                column.push_back(makeStratifiedColumnSpan(spanBottom, 15.0, ferruginousCementedCapSolidRowIndex, 0.12,
-                                                          0.9, 0.0, 293.15, aqueousCarrierFluidRowIndex, 0.05,
-                                                          zeroSolutes, catalog));
+                column.push_back(makeStratifiedColumnSpan(spanBottom, 15.0, ironOxideEndMemberSolidRowIndex, 0.12, 0.9,
+                                                          0.0, 293.15, aqueousCarrierFluidRowIndex, 0.05, zeroSolutes,
+                                                          catalog));
             }
         }
     }
@@ -146,7 +147,7 @@ bool verifyWalkAndFlyUnderArchNavigation() {
 
 bool verifyBitwiseParallelDeterminismAndTileBudget() {
     StratifiedContinuumMaterialCatalog catalog = buildDefaultStratifiedContinuumCatalog();
-    catalog.solidMaterialRows[permeableGranularSolidRowIndex].baselineRecessionRateMetersPerSecond = 2.0e-4;
+    catalog.solidMaterialRows[coarseSiliciclasticEndMemberSolidRowIndex].baselineRecessionRateMetersPerSecond = 2.0e-4;
     const std::array<double, maximumReactiveSoluteSpeciesCount> solutes{0.20, 0.60, 15.0, 5.0};
 
     auto buildTestGrid = [&](std::uint32_t sideCount, core::WorkQueue* queue) {
@@ -156,16 +157,16 @@ bool verifyBitwiseParallelDeterminismAndTileBudget() {
                 auto& column = columns[northIndex * sideCount + eastIndex];
                 const bool isCorridor =
                     (eastIndex % 6U == 3U || eastIndex % 6U == 4U) && northIndex > 1U && northIndex + 2U < sideCount;
-                column.push_back(makeStratifiedColumnSpan(0.0, 2.0, lowPermeabilitySealSolidRowIndex, 0.16, 0.6, 0.0,
-                                                          293.15, aqueousCarrierFluidRowIndex, 0.85, solutes, catalog));
-                if (!isCorridor) {
-                    column.push_back(makeStratifiedColumnSpan(2.0, 5.0, permeableGranularSolidRowIndex, 0.26, 0.45,
-                                                              0.15, 293.15, aqueousCarrierFluidRowIndex, 0.70, solutes,
-                                                              catalog));
-                }
-                column.push_back(makeStratifiedColumnSpan(5.0, 7.0, ferruginousCementedCapSolidRowIndex, 0.15, 0.85,
-                                                          0.05, 293.15, aqueousCarrierFluidRowIndex, 0.35, solutes,
+                column.push_back(makeStratifiedColumnSpan(0.0, 2.0, fineArgillaceousEndMemberSolidRowIndex, 0.16, 0.6,
+                                                          0.0, 293.15, aqueousCarrierFluidRowIndex, 0.85, solutes,
                                                           catalog));
+                if (!isCorridor) {
+                    column.push_back(makeStratifiedColumnSpan(2.0, 5.0, coarseSiliciclasticEndMemberSolidRowIndex, 0.26,
+                                                              0.45, 0.15, 293.15, aqueousCarrierFluidRowIndex, 0.70,
+                                                              solutes, catalog));
+                }
+                column.push_back(makeStratifiedColumnSpan(5.0, 7.0, ironOxideEndMemberSolidRowIndex, 0.15, 0.85, 0.05,
+                                                          293.15, aqueousCarrierFluidRowIndex, 0.35, solutes, catalog));
             }
         }
         return buildStratifiedVolumeFromColumnSpans(sideCount, sideCount, 1.0, 0.0, 0.0, 0.0, std::move(columns),
@@ -221,30 +222,27 @@ bool checkStratifiedContinuumClearanceAndDeterminism() {
 }
 
 bool checkStratifiedContinuum() {
-    const bool percolationPassed = checkStratifiedContinuumPercolation();
-    const bool reactionsPassed = checkStratifiedContinuumReactions();
-    const bool stressAndCollapsePassed = checkStratifiedContinuumStressAndCollapse();
-    const bool clearanceAndDeterminismPassed = checkStratifiedContinuumClearanceAndDeterminism();
-    const bool reviewContractsPassed = checkStratifiedContinuumReviewContracts();
-    const bool volumetricBridgePassed = checkStratifiedContinuumVolumetricBridge();
-    const bool archNavigationPassed = checkStratifiedContinuumArchNavigation();
-    const bool productionCachePassed = checkStratifiedContinuumProductionCache();
-    const bool continuityClearancePassed = checkStratifiedContinuumContinuityAndClearance();
-    const bool tileSeamReconcilePassed = checkStratifiedContinuumTileSeamAndReconcile();
-    if (!(percolationPassed && reactionsPassed && stressAndCollapsePassed && clearanceAndDeterminismPassed &&
-          reviewContractsPassed && volumetricBridgePassed && archNavigationPassed && productionCachePassed &&
-          continuityClearancePassed && tileSeamReconcilePassed)) {
-        std::printf("stratifiedContinuum sub-suites | percolation=%s reactions=%s stressCollapse=%s "
-                    "clearanceDet=%s reviewContracts=%s volumetricBridge=%s archNavigation=%s productionCache=%s "
-                    "continuityClearance=%s tileSeamReconcile=%s\n",
-                    percolationPassed ? "PASS" : "FAIL", reactionsPassed ? "PASS" : "FAIL",
-                    stressAndCollapsePassed ? "PASS" : "FAIL", clearanceAndDeterminismPassed ? "PASS" : "FAIL",
-                    reviewContractsPassed ? "PASS" : "FAIL", volumetricBridgePassed ? "PASS" : "FAIL",
-                    archNavigationPassed ? "PASS" : "FAIL", productionCachePassed ? "PASS" : "FAIL",
-                    continuityClearancePassed ? "PASS" : "FAIL", tileSeamReconcilePassed ? "PASS" : "FAIL");
-        return false;
+    const std::array<std::pair<const char*, bool>, 11U> subSuites{{
+        {"percolation", checkStratifiedContinuumPercolation()},
+        {"reactions", checkStratifiedContinuumReactions()},
+        {"stressCollapse", checkStratifiedContinuumStressAndCollapse()},
+        {"clearanceDet", checkStratifiedContinuumClearanceAndDeterminism()},
+        {"review", checkStratifiedContinuumReviewContracts()},
+        {"bridge", checkStratifiedContinuumVolumetricBridge()},
+        {"arch", checkStratifiedContinuumArchNavigation()},
+        {"cache", checkStratifiedContinuumProductionCache()},
+        {"continuity", checkStratifiedContinuumContinuityAndClearance()},
+        {"seam", checkStratifiedContinuumTileSeamAndReconcile()},
+        {"authCompile", checkStratifiedContinuumAuthoritativeCompilation()},
+    }};
+    bool allPassed = true;
+    for (const auto& [name, passed] : subSuites) {
+        if (!passed) {
+            std::printf("stratifiedContinuum sub-suite FAIL: %s\n", name);
+            allPassed = false;
+        }
     }
-    return true;
+    return allPassed;
 }
 
 } // namespace derivean::engine::test

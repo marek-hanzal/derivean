@@ -21,6 +21,12 @@ using namespace derivean::engine::stratifiedContinuum;
         beforeSpan.carrierFluidPropertyRowIndex != afterSpan.carrierFluidPropertyRowIndex) {
         return true;
     }
+    for (std::size_t constituentIndex = 0U; constituentIndex < solidConstituentEndMemberCount; ++constituentIndex) {
+        if (std::abs(beforeSpan.constituentSolidMassFractions[constituentIndex] -
+                     afterSpan.constituentSolidMassFractions[constituentIndex]) > dirtySpanComparisonTolerance) {
+            return true;
+        }
+    }
     return std::abs(beforeSpan.bottomElevationMeters - afterSpan.bottomElevationMeters) >
                dirtySpanComparisonTolerance ||
            std::abs(beforeSpan.topElevationMeters - afterSpan.topElevationMeters) > dirtySpanComparisonTolerance ||
