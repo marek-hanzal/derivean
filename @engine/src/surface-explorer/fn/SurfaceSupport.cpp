@@ -55,8 +55,6 @@ void settleSurfaceLanding(SurfaceExplorer& explorer, double radiusMeters, const 
     if (hasPlanetarySurfaceRelief(&relief)) {
         alignTerrainChart(explorer, radiusMeters);
     }
-    static_cast<void>(stratifiedContinuum::ensureNearFieldStratifiedMatterVolumeTiles(
-        &relief, surfaceGroundDirection(explorer, radiusMeters), radiusMeters, nullptr));
     const double supportElevationMeters = sampleAuthoritativeSupportElevationMeters(explorer, radiusMeters, relief);
     const auto volumetricFootprintMaximum =
         detail::evaluateVolumetricFootprintMaximumElevationMeters(explorer, relief, radiusMeters, explorer.chartMeters);
@@ -77,7 +75,7 @@ void settleSurfaceLanding(SurfaceExplorer& explorer, double radiusMeters, const 
 }
 
 void reconcileSurfaceSupport(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& previous,
-                             const SurfaceRelief& next) noexcept {
+                             const SurfaceRelief& next, core::WorkQueue* workQueue) noexcept {
     const auto previousExplorer = explorer;
     const double beforeElevationMeters = sampleAuthoritativeSupportElevationMeters(explorer, radiusMeters, previous);
     const bool chartChanged = hasPlanetarySurfaceRelief(&next) && alignTerrainChart(explorer, radiusMeters);
@@ -85,7 +83,7 @@ void reconcileSurfaceSupport(SurfaceExplorer& explorer, double radiusMeters, con
         rotateSurfaceExplorerHorizontalVelocity(previousExplorer, explorer);
     }
     static_cast<void>(stratifiedContinuum::ensureNearFieldStratifiedMatterVolumeTiles(
-        &next, surfaceGroundDirection(explorer, radiusMeters), radiusMeters, nullptr));
+        &next, surfaceGroundDirection(explorer, radiusMeters), radiusMeters, workQueue));
     const double afterElevationMeters = sampleAuthoritativeSupportElevationMeters(explorer, radiusMeters, next);
     const double feetMeters = hasActiveAbsoluteFlightElevation(explorer)
                                   ? explorer.absoluteFlightElevationMeters

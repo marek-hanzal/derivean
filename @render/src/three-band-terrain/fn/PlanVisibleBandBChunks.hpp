@@ -66,7 +66,8 @@ struct ThreeBandFrameIdentity {
     ThreeBandFrameIdentity identity{
         .planetSeed = planetary.planetSeed,
         .sourceRunIdentity = relief.sourceRunIdentity != 0U ? relief.sourceRunIdentity : planetary.sourceRunIdentity,
-        .sourceMatterRevision = std::max(relief.sourceMatterRevision, planetary.sourceMatterRevision),
+        .sourceMatterRevision =
+            planetary.sourceMatterRevision != 0U ? planetary.sourceMatterRevision : relief.sourceMatterRevision,
         .sourceCrustalSurfaceRevision = planetary.sourceCrustalSurfaceRevision,
         .reliefBaseRevision = relief.baseRevision,
         .landingGeneration = landingGeneration,

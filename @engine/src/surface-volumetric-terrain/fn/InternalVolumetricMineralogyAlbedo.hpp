@@ -67,7 +67,6 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
 [[nodiscard]] inline glm::vec3 computeStratifiedBedrockAlbedoRgb(const VolumetricTerrainColumnContext& column,
                                                                  std::uint8_t bedrockMatterClass, double bedResistance,
                                                                  double stratigraphicBandPhase,
-                                                                 double fractureCarveWeight,
                                                                  double horizontalSlope) noexcept {
     using namespace surfaceExplorer;
     const bool isSubmergedSeabed = column.hasWater && !column.consolidatedSeaIce;
@@ -107,10 +106,8 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
         bandedAlbedo =
             glm::mix(bandedAlbedo, weatheredKarstLimestoneAlbedoRgb, static_cast<float>(0.26 * slopeCrossSection));
     }
-    const float cleftDarkening =
-        1.0f - 0.34f * solidSeabedVisibility * static_cast<float>(std::clamp(fractureCarveWeight, 0.0, 1.0));
     const glm::vec3 minimumAlbedoRgb = isSubmergedSeabed ? glm::vec3{0.0015f} : glm::vec3{0.02f};
-    return glm::clamp(bandedAlbedo * cleftDarkening, minimumAlbedoRgb, glm::vec3{0.92f});
+    return glm::clamp(bandedAlbedo, minimumAlbedoRgb, glm::vec3{0.92f});
 }
 
 [[nodiscard]] inline glm::vec3 resolveSoilMantleAlbedoRgb(const VolumetricTerrainColumnContext& column,

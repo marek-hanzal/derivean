@@ -87,7 +87,7 @@ void PlanetControl::refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapsh
     const bool shouldDetachFlow =
         shouldDetachLocalSurfaceFlow(activePersistentSurfaceFlowTile(*surfaceFlow_.store) != nullptr,
                                      surface.explorer.flying, surface.explorer.altitudeMeters);
-    if (!forceReinitialize && shouldDetachFlow) {
+    if (shouldDetachFlow) {
         cancelAsynchronousSurfaceFlowCatchUp();
         surfaceFlow_.store->activeTileKey.reset();
         attachActiveFlowState(surface, *surfaceFlow_.store, nullptr, radiusMeters);

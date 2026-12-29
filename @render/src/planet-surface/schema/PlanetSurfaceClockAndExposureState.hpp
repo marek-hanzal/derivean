@@ -12,6 +12,7 @@ namespace derivean::render::world {
 struct PlanetSurfaceClockAndExposureState {
     std::uint64_t currentLandingGeneration = 0U;
     std::size_t lastUploadedGeometryBytes = 0U;
+    double lastGpuUploadMilliseconds = 0.0;
     double lastGpuEncodeMilliseconds = 0.0;
     CameraExposureAdaptationState exposureAdaptation{};
     std::chrono::steady_clock::time_point displayClockOrigin{};

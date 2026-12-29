@@ -107,4 +107,24 @@ struct GpuBufferUploadSlice {
     return true;
 }
 
+inline void releaseThreeBandGpuBuffers(SDL_GPUDevice* device, std::span<SDL_GPUBuffer** const> buffers,
+                                       SDL_GPUTransferBuffer*& uploadTransferBuffer) noexcept {
+    if (device != nullptr) {
+        for (SDL_GPUBuffer** bufferPointer : buffers) {
+            if (bufferPointer != nullptr && *bufferPointer != nullptr) {
+                SDL_ReleaseGPUBuffer(device, *bufferPointer);
+            }
+        }
+        if (uploadTransferBuffer != nullptr) {
+            SDL_ReleaseGPUTransferBuffer(device, uploadTransferBuffer);
+        }
+    }
+    for (SDL_GPUBuffer** bufferPointer : buffers) {
+        if (bufferPointer != nullptr) {
+            *bufferPointer = nullptr;
+        }
+    }
+    uploadTransferBuffer = nullptr;
+}
+
 } // namespace derivean::render::world::detail

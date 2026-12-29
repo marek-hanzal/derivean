@@ -1,7 +1,6 @@
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 
 #include "surface-volumetric-terrain/fn/InternalVolumetricAnchorWaterBlend.hpp"
-#include "surface-volumetric-terrain/fn/InternalVolumetricTerrainNoise.hpp"
 
 #include <algorithm>
 #include <array>

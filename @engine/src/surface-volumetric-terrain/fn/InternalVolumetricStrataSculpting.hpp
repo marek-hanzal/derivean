@@ -5,7 +5,6 @@
 #include "surface-volumetric-terrain/fn/InternalVolumetricColumnPrepare.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricPlanetBasis.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedCoupling.hpp"
-#include "surface-volumetric-terrain/fn/InternalVolumetricTerrainNoise.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -19,21 +18,18 @@ struct VolumetricTerrainLayerBreakdown {
     double bedResistance = 0.5;
     double stratigraphicBandPhase = 0.5;
     double cliffWeight = 0.0;
-    double fractureCarveWeight = 0.0;
     double talusWeight = 0.0;
     double effectiveSoilThicknessMeters = 0.0;
     double depthBelowSoilTopMeters = 0.0;
-    double crackCarveFraction = 0.0;
     double glacierThicknessMeters = 0.0;
-    double glacierCrevasseFraction = 0.0;
     double snowLayerThicknessMeters = 0.0;
     double depthBelowSnowTopMeters = 0.0;
     double rockUpwardNormalEstimate = 1.0;
 };
 
 // Evaluates the authoritative 3D volumetric terrain signed distance and surficial layers (StratifiedMatterVolume
-// multi-span solids, brittle fracture clefts, talus scree, cohesive clay desiccation cracks, glacier crevasses, and
-// repose-limited snowpack) with zero tacked-on 1D periodic contour waves.
+// multi-span solids, talus scree, glacier ice, and repose-limited snowpack) with zero periodic waffle clefts or
+// procedural Voronoi cracks.
 [[nodiscard]] inline VolumetricTerrainLayerBreakdown evaluatePreparedVolumetricLayers(
     const PreparedVolumetricColumn& prepared, glm::dvec3 pointChartMeters, bool computeMetadata = true) noexcept {
     VolumetricTerrainLayerBreakdown layers{};
@@ -59,26 +55,6 @@ struct VolumetricTerrainLayerBreakdown {
     const double baseDistance = elevationOffsetMeters * prepared.cosineSlope;
     double signedDistance = baseDistance;
 
-    if (prepared.fractureActivity > 1.0e-3) {
-        const double fractureAttachment = 1.0 - simulation::math::evaluateSmoothStep(-0.10, 0.35, baseDistance);
-        if (fractureAttachment > 1.0e-4) {
-            const VolumetricPlanetBasisProjection basis =
-                projectPlanetFixedBasis(prepared.planetFixedSurfaceMeters, prepared.surfaceDirectionUnit);
-            const double verticalWarp = 0.22 * fastVolumetricSineRadians(0.38 * elevationMeters);
-            const double axisZeroCoordinate =
-                basis.axisZeroMeters + prepared.fractureHorizontalWarpMeters + verticalWarp;
-            const double axisOneCoordinate = basis.axisOneMeters - 0.75 * prepared.fractureHorizontalWarpMeters +
-                                             0.45 * elevationMeters - 0.75 * verticalWarp;
-            const double axisTwoCoordinate = basis.axisTwoMeters + 0.60 * prepared.fractureHorizontalWarpMeters -
-                                             0.35 * elevationMeters + 0.60 * verticalWarp;
-            const double cleftFactor =
-                evaluatePlanetFixedFractureCleftFactor(axisZeroCoordinate, axisOneCoordinate, axisTwoCoordinate,
-                                                       basis.weightZero, basis.weightOne, basis.weightTwo);
-            layers.fractureCarveWeight = cleftFactor * prepared.fractureActivity * fractureAttachment;
-            signedDistance += layers.fractureCarveWeight * volumetricMaximumFractureCarveDepthMeters;
-        }
-    }
-
     layers.talusWeight = prepared.talusWeight;
     if (prepared.talusWeight > 1.0e-3) {
         const double talusAttachment = 1.0 - simulation::math::evaluateSmoothStep(0.25, 0.95, std::abs(baseDistance));
@@ -90,13 +66,7 @@ struct VolumetricTerrainLayerBreakdown {
         }
     }
 
-    layers.crackCarveFraction = prepared.clayCrackCarveFraction;
-    if (prepared.clayCrackCarveDepthMeters > 0.0) {
-        signedDistance += prepared.clayCrackCarveDepthMeters * prepared.cosineSlope;
-    }
-
     layers.glacierThicknessMeters = prepared.glacierThicknessMeters;
-    layers.glacierCrevasseFraction = prepared.glacierCrevasseFraction;
     if (prepared.glacierEffectiveThicknessMeters > 0.02) {
         signedDistance -= prepared.glacierEffectiveThicknessMeters * std::max(0.25, prepared.cosineSlope);
     }

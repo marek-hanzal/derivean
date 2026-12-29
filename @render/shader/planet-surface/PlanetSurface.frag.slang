@@ -1,8 +1,8 @@
-#include "planet-surface/SurfaceBakedDetailSampling.slang"
 #include "planet-surface/SurfaceFarFieldWaterWave.slang"
 #include "planet-surface/SurfaceFlashlight.slang"
 #include "planet-surface/SurfaceFragmentLightingCommon.slang"
 #include "planet-surface/SurfaceFragmentUniformBindings.slang"
+#include "planet-surface/SurfaceRockCleavage.slang"
 #include "planet-surface/SurfaceSolidTerrainComposition.slang"
 #include "world/SurfaceWaterOptics.slang"
 #include "world/VolumetricCloudShell.slang"
@@ -39,14 +39,9 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float3 positionDerivativeX = ddx(input.surfaceOffsetFromEyeMeters);
     const float3 positionDerivativeY = ddy(input.surfaceOffsetFromEyeMeters);
     const float horizontalFootprintMeters = max(length(materialDerivativeX), length(materialDerivativeY));
-    const float verticalFootprintMeters = max(abs(ddx(surfaceElevationMeters)), abs(ddy(surfaceElevationMeters)));
-    const float4 soilAndSnowCoverDerivatives = float4(
-        ddx(input.surfaceLayerCoverAndCurvature.x), ddy(input.surfaceLayerCoverAndCurvature.x),
-        ddx(input.surfaceOpticalChannels.w), ddy(input.surfaceOpticalChannels.w));
 
     const float roofOcclusion = saturate(input.matteAlbedoAndOcclusion.w);
     const float waterWeight = saturate(input.liquidWaterAndGrainScale.x) * smoothstep(0.75, 0.92, dot(surfaceNormal, radialUp));
-    const float mineralGrainScale = saturate(input.liquidWaterAndGrainScale.y);
     const float eyeDistanceMeters = length(input.surfaceOffsetFromEyeMeters);
     const float3 viewDirectionUnit = -input.surfaceOffsetFromEyeMeters / max(eyeDistanceMeters, 1.0e-5);
     const float solidRockCreaseExposure =
@@ -130,13 +125,12 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     float3 reflectedRadiance = evaluateSolidTerrainReflectedRadiance(
         magmaCrustUniforms, surfaceDetailNormalHeightCavityArray, surfaceDetailMaterialArray, input,
         uniforms.surfaceGrid.xy, uniforms.surfaceGrid.z, chartPositionMeters, surfaceElevationMeters,
-        shadowOriginElevationMeters, voxelCoordinates, materialDerivativeX, materialDerivativeY, positionDerivativeX,
-        positionDerivativeY, soilAndSnowCoverDerivatives, horizontalFootprintMeters, verticalFootprintMeters,
-        solidMacroNormal, radialUp, viewDirectionUnit, sunDirection, directSolarIrradianceOverPi, moonDirectionUnit,
-        directMoonIrradianceOverPi, diffuseSkyAndBounceIrradiance, flashlightSample,
-        uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
-        uniforms.chartSouthWorldAndReserved.xyz, baseSurfaceAlbedo, mineralGrainScale, waterWeight, eyeDistanceMeters,
-        roofOcclusion, solidScreenSpaceOcclusion, layeredSurfaceEnabled, resolvedEmissionTemperatureKelvin);
+        shadowOriginElevationMeters, voxelCoordinates, materialDerivativeX, materialDerivativeY,
+        horizontalFootprintMeters, solidMacroNormal, radialUp, viewDirectionUnit, sunDirection,
+        directSolarIrradianceOverPi, moonDirectionUnit, directMoonIrradianceOverPi, diffuseSkyAndBounceIrradiance,
+        flashlightSample, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
+        uniforms.chartSouthWorldAndReserved.xyz, baseSurfaceAlbedo, waterWeight, eyeDistanceMeters, roofOcclusion,
+        solidScreenSpaceOcclusion, layeredSurfaceEnabled, resolvedEmissionTemperatureKelvin);
     if (waterWeight > 0.0) {
         const float3 waterChartPointMeters = input.surfaceOffsetFromEyeMeters + uniforms.eyeMetersAndRadius.xyz;
         float2 unusedDominantWindChartUnit = float2(1.0, 0.0);

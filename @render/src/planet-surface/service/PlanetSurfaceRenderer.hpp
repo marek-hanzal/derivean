@@ -69,21 +69,10 @@ class PlanetSurfaceRenderer {
                             const PlanetSurfaceDrawOptions& options = {});
     void finishSubmission(bool wasSubmitted) noexcept;
 
-    [[nodiscard]] std::size_t visibleChunkCount() const noexcept {
-        return geometryState_.visibleChunks.size();
-    }
-
-    [[nodiscard]] std::size_t cachedStaticChunkCount() const noexcept {
-        return geometryState_.staticChunks.size();
-    }
-
-    [[nodiscard]] std::size_t totalCachedStaticChunkCount() const noexcept {
-        return chunkCache_.totalCachedStaticChunkCount();
-    }
-
-    [[nodiscard]] std::size_t dynamicFlowChunkCount() const noexcept {
-        return geometryState_.resolvedDynamicEntries.size();
-    }
+    [[nodiscard]] std::size_t visibleChunkCount() const noexcept { return geometryState_.visibleChunks.size(); }
+    [[nodiscard]] std::size_t cachedStaticChunkCount() const noexcept { return geometryState_.staticChunks.size(); }
+    [[nodiscard]] std::size_t totalCachedStaticChunkCount() const noexcept { return chunkCache_.totalCachedStaticChunkCount(); }
+    [[nodiscard]] std::size_t dynamicFlowChunkCount() const noexcept { return geometryState_.resolvedDynamicEntries.size(); }
 
     [[nodiscard]] std::uint32_t heightfieldChunkCount() const noexcept {
         return staticBuffer_.drawCounts.heightfieldChunkCount + dynamicBuffer_.drawCounts.heightfieldChunkCount;
@@ -107,6 +96,9 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] double lastGpuEncodeMilliseconds() const noexcept {
         return clockAndExposure_.lastGpuEncodeMilliseconds;
+    }
+    [[nodiscard]] double lastGpuUploadMilliseconds() const noexcept {
+        return clockAndExposure_.lastGpuUploadMilliseconds;
     }
 
     [[nodiscard]] double lastShadowPassEncodeMilliseconds() const noexcept {
@@ -183,7 +175,8 @@ class PlanetSurfaceRenderer {
     }
 
     [[nodiscard]] bool hasPendingProgressiveChunks() const noexcept {
-        return chunkCache_.hasPendingProgressiveChunks() || volumetricTerrainRenderer_.hasPendingProgressiveBricks() ||
+        return chunkCache_.hasPendingProgressiveChunks() || surfaceClipmap_.hasPendingStaggeredReset() ||
+               volumetricTerrainRenderer_.hasPendingProgressiveBricks() ||
                breaklineMeshletRenderer_.hasPendingProgressiveTiles() || horizonEnvelopeRenderer_.hasPendingBuild();
     }
 

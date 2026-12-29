@@ -6,12 +6,17 @@
 
 #include <memory>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::engine::surfaceExplorer {
 
 // Builds or reuses immutable Voronoi-sphere surface relief, temperatures, and matte material albedos
 // from the committed planetary snapshot.
 [[nodiscard]] std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(
-    const planetRun::Snapshot& snapshot, const std::shared_ptr<const SurfaceRelief>& previous = {});
+    const planetRun::Snapshot& snapshot, const std::shared_ptr<const SurfaceRelief>& previous = {},
+    core::WorkQueue* workQueue = nullptr);
 
 // Attaches an immutable dynamic LocalSurfaceFlowSnapshot to an existing SurfaceRelief without copying
 // the underlying Voronoi PlanetarySurfaceRelief arrays, preserving baseRevision while bumping revision.

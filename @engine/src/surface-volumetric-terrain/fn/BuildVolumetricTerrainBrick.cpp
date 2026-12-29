@@ -131,14 +131,6 @@ VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const VolumetricTerra
                                           weightOneZero * preparedOneZero.beddingDipOffsetMeters +
                                           weightZeroOne * preparedZeroOne.beddingDipOffsetMeters +
                                           weightOneOne * preparedOneOne.beddingDipOffsetMeters;
-        prepared.clayCrackCarveFraction = weightZeroZero * preparedZeroZero.clayCrackCarveFraction +
-                                          weightOneZero * preparedOneZero.clayCrackCarveFraction +
-                                          weightZeroOne * preparedZeroOne.clayCrackCarveFraction +
-                                          weightOneOne * preparedOneOne.clayCrackCarveFraction;
-        prepared.glacierCrevasseFraction = weightZeroZero * preparedZeroZero.glacierCrevasseFraction +
-                                           weightOneZero * preparedOneZero.glacierCrevasseFraction +
-                                           weightZeroOne * preparedZeroOne.glacierCrevasseFraction +
-                                           weightOneOne * preparedOneOne.glacierCrevasseFraction;
         prepared.tectonicFoldWarpMeters = weightZeroZero * preparedZeroZero.tectonicFoldWarpMeters +
                                           weightOneZero * preparedOneZero.tectonicFoldWarpMeters +
                                           weightZeroOne * preparedZeroOne.tectonicFoldWarpMeters +

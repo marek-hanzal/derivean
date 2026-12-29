@@ -54,7 +54,7 @@ namespace detail {
 }
 
 // Checks whether a Dual Contouring 3x3 cell stencil (+-voxelSpacing in east/south) lies completely outside an
-// intentional narrow sub-voxel crack/crevasse so mudcrack wall cells are distinguished from smooth-slope stairs.
+// active stratified continuum tile so multi-span outcrop overhangs are distinguished from smooth-slope stairs.
 [[nodiscard]] inline bool isSmoothVolumetricRegolithStencil(
     const surfaceVolumetricTerrain::VolumetricTerrainColumnGrid& columnGrid, glm::dvec2 chartPositionMeters,
     double stencilRadiusMeters) noexcept {
@@ -63,7 +63,7 @@ namespace detail {
             const auto column = surfaceVolumetricTerrain::interpolateVolumetricTerrainColumn(
                 columnGrid, {chartPositionMeters.x + offsetEast, chartPositionMeters.y + offsetSouth});
             const auto prepared = surfaceVolumetricTerrain::detail::prepareVolumetricColumn(column);
-            if (prepared.clayCrackCarveDepthMeters >= 1.0e-3 || prepared.glacierCrevasseFraction >= 1.0e-3) {
+            if (prepared.stratifiedContinuumTileCount > 0U) {
                 return false;
             }
         }

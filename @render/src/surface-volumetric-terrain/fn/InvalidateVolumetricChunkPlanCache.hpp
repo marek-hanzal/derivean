@@ -63,6 +63,13 @@ inline void invalidateVolumetricChunkPlanCacheForOverlayRevisionChange(
             .edgeMeters = static_cast<std::int32_t>(evictedKey.brickEdgeMeters),
         });
     }
+    const unsigned int nonStratifiedChangedBits =
+        changedOverlayBits &
+        ~static_cast<unsigned int>(engine::surfaceVolumetricTerrain::detail::liveOverlayBitStratifiedContinuum);
+    const bool stratifiedContinuumChanged =
+        (changedOverlayBits &
+         static_cast<unsigned int>(engine::surfaceVolumetricTerrain::detail::liveOverlayBitStratifiedContinuum)) != 0U;
+
     std::erase_if(chunkPlanCacheInOut, [&](const auto& cacheEntry) noexcept {
         if (evictedChunkBounds.contains(cacheEntry.first)) {
             return true;
@@ -73,7 +80,29 @@ inline void invalidateVolumetricChunkPlanCacheForOverlayRevisionChange(
             cacheEntry.first, footprintHasSeaIce, relief, explorer, planetRadiusMeters));
         const unsigned int combinedOverlayMask =
             static_cast<unsigned int>(cacheEntry.second.liveOverlayMask) | currentOverlayMask;
-        return (combinedOverlayMask & changedOverlayBits) != 0U;
+        if ((combinedOverlayMask & nonStratifiedChangedBits) != 0U) {
+            return true;
+        }
+        if (stratifiedContinuumChanged &&
+            (combinedOverlayMask &
+             static_cast<unsigned int>(engine::surfaceVolumetricTerrain::detail::liveOverlayBitStratifiedContinuum)) !=
+                0U) {
+            if (!relief.stratifiedContinuumCache) {
+                return true;
+            }
+            const double edgeDouble = static_cast<double>(cacheEntry.first.edgeMeters);
+            const double voxelSpacingMeters =
+                edgeDouble / static_cast<double>(engine::surfaceVolumetricTerrain::volumetricBrickCellsPerSide);
+            return relief.stratifiedContinuumCache->hasLocalizedDirtyMutationOverlap(
+                previousRevision.stratifiedContinuumRevision, explorer.east, explorer.up, explorer.south,
+                planetRadiusMeters,
+                {static_cast<double>(cacheEntry.first.westMeters) - voxelSpacingMeters,
+                 static_cast<double>(cacheEntry.first.northMeters) - voxelSpacingMeters},
+                {static_cast<double>(cacheEntry.first.westMeters) + edgeDouble + voxelSpacingMeters,
+                 static_cast<double>(cacheEntry.first.northMeters) + edgeDouble + voxelSpacingMeters},
+                -1.0e9, 1.0e9);
+        }
+        return false;
     });
 }
 

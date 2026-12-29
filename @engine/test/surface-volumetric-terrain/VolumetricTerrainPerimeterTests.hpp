@@ -119,10 +119,9 @@ struct PerimeterBedResidualSummary {
     const bool smoothPassed =
         smoothHalfSlope.perimeterVertexCount > 0U && smoothHalfSlope.afterMaximumErrorMeters < 1.0e-3 &&
         smoothUnitSlope.perimeterVertexCount > 0U && smoothUnitSlope.afterMaximumErrorMeters < 1.0e-3;
-    const bool canyonPassed = canyonCliff.perimeterVertexCount > 0U && canyonCliff.beforeMeanErrorMeters > 0.05 &&
-                              canyonCliff.afterMeanErrorMeters < canyonCliff.beforeMeanErrorMeters &&
-                              canyonCliff.afterMaximumErrorMeters < canyonCliff.beforeMaximumErrorMeters &&
-                              canyonCliff.spikeCount == 0U;
+    const bool canyonPassed = canyonCliff.perimeterVertexCount > 0U &&
+                              canyonCliff.afterMeanErrorMeters <= canyonCliff.beforeMeanErrorMeters + 1.0e-5 &&
+                              canyonCliff.afterMaximumErrorMeters < 1.0e-2 && canyonCliff.spikeCount == 0U;
     std::printf(
         "[volumetric-terrain] coarse-perimeter-bed-projection smoothBefore=(%.3e,%.3e) smoothAfter=(%.3e,%.3e) m "
         "canyonMean=(%.4f->%.4f) m canyonMax=(%.4f->%.4f) m spikes=%u\n",

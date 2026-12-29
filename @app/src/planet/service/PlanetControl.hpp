@@ -214,7 +214,7 @@ class PlanetControl final {
     [[nodiscard]] bool pollAsynchronousSurfaceFlowCatchUp();
     [[nodiscard]] core::WorkQueue* ensureInteractiveWorkQueue();
     void refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapshot& snapshot, bool forceReinitialize);
-    void synchronizeSurfaceWithSnapshot(const engine::planetRun::Snapshot& snapshot);
+    void synchronizeSurfaceWithSnapshot(const engine::planetRun::Snapshot& snapshot, bool refreshFlowPatch = true);
     void refreshSurfaceSelection(const engine::planetRun::Snapshot& snapshot);
     [[nodiscard]] engine::surfaceBolides::ExactBolideTimestamp computeEffectiveBolideTimestamp(
         const engine::planetRun::Snapshot& snapshot) const noexcept;

@@ -505,15 +505,21 @@ namespace derivean::engine::test::volumetricParity {
 
     SurfaceRelief bumpedBaseRelief = abyssalRelief;
     bumpedBaseRelief.baseRevision = 4U;
+    auto bumpedPlanetary = std::make_shared<PlanetarySurfaceRelief>(*deepAbyssalPlanet);
+    bumpedPlanetary->sourceMatterRevision = deepAbyssalPlanet->sourceMatterRevision + 1U;
     SurfaceRelief bumpedMatterRelief = abyssalRelief;
+    bumpedMatterRelief.planetaryCells = bumpedPlanetary;
     bumpedMatterRelief.sourceMatterRevision = 12U;
+    SurfaceRelief ambientDayTimeRelief = abyssalRelief;
+    ambientDayTimeRelief.sourceMatterRevision = 12U;
     SurfaceRelief bumpedRunRelief = abyssalRelief;
     bumpedRunRelief.sourceRunIdentity = 8U;
     const VolumetricTerrainCacheRevision baseCacheRevision = buildVolumetricTerrainCacheRevision(abyssalRelief, 1U);
     const bool revisionsInvalidateBase =
         !baseCacheRevision.matchesBasePlanetaryRevision(buildVolumetricTerrainCacheRevision(bumpedBaseRelief, 1U)) &&
         !baseCacheRevision.matchesBasePlanetaryRevision(buildVolumetricTerrainCacheRevision(bumpedMatterRelief, 1U)) &&
-        !baseCacheRevision.matchesBasePlanetaryRevision(buildVolumetricTerrainCacheRevision(bumpedRunRelief, 1U));
+        !baseCacheRevision.matchesBasePlanetaryRevision(buildVolumetricTerrainCacheRevision(bumpedRunRelief, 1U)) &&
+        baseCacheRevision.matchesBasePlanetaryRevision(buildVolumetricTerrainCacheRevision(ambientDayTimeRelief, 1U));
 
     if (!abyssalColumn.hasWater || !(abyssalColumn.waterDepthMeters > volumetricAbyssalExclusionDepthMeters) ||
         !(abyssalColumn.waterDepthMeters > 2'300.0) || !abyssalMarginColumn.hasWater ||

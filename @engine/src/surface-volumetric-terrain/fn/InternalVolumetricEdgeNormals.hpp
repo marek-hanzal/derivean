@@ -41,7 +41,7 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
 
 // Evaluates unit Hermite normal at a sign-changing edge crossing: analytical span plane normals on detached 3D
 // StratifiedMatterVolume overhangs/benches, analytical gradients on smooth bedrock/talus, and central 6-tap finite
-// differences on multi-tile boundaries, localized clay cracks, and glacier crevasses.
+// differences on multi-tile boundaries.
 [[nodiscard]] inline glm::dvec3 evaluateVolumetricEdgeCrossingNormal(
     const VolumetricTerrainColumnGrid& columnGrid, const PreparedVolumetricColumn& baseColumn,
     glm::dvec3& crossingMetersInOut, glm::dvec3 startMeters, glm::dvec3 endMeters, double startDistance,
@@ -60,8 +60,7 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
     };
     glm::dvec3 gradient{};
     bool usedStratifiedOnlyFastPath = false;
-    if (baseColumn.stratifiedContinuumTileCount > 0U && baseColumn.clayCrackCarveDepthMeters <= 0.0 &&
-        baseColumn.glacierCrevasseFraction <= 0.0) {
+    if (baseColumn.stratifiedContinuumTileCount > 0U) {
         const double radiusMeters = glm::length(baseColumn.planetFixedSurfaceMeters);
         if (std::isfinite(radiusMeters) && radiusMeters > 1.0) {
             const double inverseRadius = 1.0 / radiusMeters;
@@ -107,8 +106,7 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
         }
     }
     if (usedStratifiedOnlyFastPath) {
-    } else if (baseColumn.clayCrackCarveDepthMeters > 0.0 || baseColumn.glacierCrevasseFraction > 0.0 ||
-               baseColumn.stratifiedContinuumTileCount > 0U) {
+    } else if (baseColumn.stratifiedContinuumTileCount > 0U) {
         const HoistedElevationAngleBasis crossingLevel = buildHoistedElevationAngleBasis(crossingMetersInOut.y);
         const auto sampleHorizontal = [&](double offsetEast, double offsetSouth) noexcept {
             const glm::dvec2 point{crossingMetersInOut.x + offsetEast, crossingMetersInOut.z + offsetSouth};
@@ -140,45 +138,6 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
             const double lowerDistance =
                 sampleFastAtElevation(baseColumn, baseProjection, crossingMetersInOut.y - normalStepMeters);
             gradient.y = (upperDistance - lowerDistance) / (2.0 * normalStepMeters);
-        } else if (baseColumn.fractureActivity > 0.01) {
-            const double baseDistance =
-                (crossingMetersInOut.y - baseColumn.solidBedElevationMeters) * baseColumn.cosineSlope;
-            if (baseDistance < 0.35 + normalStepMeters * baseColumn.cosineSlope) {
-                const HoistedColumnVerticalProjection baseProjection =
-                    precomputedProjection != nullptr ? *precomputedProjection
-                                                     : buildHoistedColumnVerticalProjection(baseColumn);
-                const auto sampleFractureOffset = [&](double elevationY) noexcept {
-                    const double shiftedBase =
-                        (elevationY - baseColumn.solidBedElevationMeters) * baseColumn.cosineSlope;
-                    const double attachment = 1.0 - simulation::math::evaluateSmoothStep(-0.10, 0.35, shiftedBase);
-                    if (attachment <= 1.0e-4) {
-                        return 0.0;
-                    }
-                    const double verticalWarp = 0.22 * fastVolumetricSineRadians(0.38 * elevationY);
-                    const double zeroAngle = verticalWarp * volumetricFractureInversePrimaryHalfPeriod;
-                    const double oneAngle =
-                        (0.45 * elevationY - 0.75 * verticalWarp) * volumetricFractureInverseConjugateHalfPeriod;
-                    const double twoAngle =
-                        (-0.35 * elevationY + 0.60 * verticalWarp) * volumetricFractureInverseTertiaryHalfPeriod;
-                    const double primaryPhase =
-                        std::abs(baseProjection.fractureAxisZeroSine * fastVolumetricCosineRadians(zeroAngle) +
-                                 baseProjection.fractureAxisZeroCosine * fastVolumetricSineRadians(zeroAngle));
-                    const double conjugatePhase =
-                        std::abs(baseProjection.fractureAxisOneSine * fastVolumetricCosineRadians(oneAngle) +
-                                 baseProjection.fractureAxisOneCosine * fastVolumetricSineRadians(oneAngle));
-                    const double tertiaryPhase =
-                        std::abs(baseProjection.fractureAxisTwoSine * fastVolumetricCosineRadians(twoAngle) +
-                                 baseProjection.fractureAxisTwoCosine * fastVolumetricSineRadians(twoAngle));
-                    const double cleftFactor = evaluatePlanetFixedFractureCleftFromPhases(
-                        primaryPhase, conjugatePhase, tertiaryPhase, baseProjection.fractureWeightZero,
-                        baseProjection.fractureWeightOne, baseProjection.fractureWeightTwo);
-                    return (cleftFactor * baseColumn.fractureActivity * attachment) *
-                           volumetricMaximumFractureCarveDepthMeters;
-                };
-                const double upperFracture = sampleFractureOffset(crossingMetersInOut.y + normalStepMeters);
-                const double lowerFracture = sampleFractureOffset(crossingMetersInOut.y - normalStepMeters);
-                gradient.y += (upperFracture - lowerFracture) / (2.0 * normalStepMeters);
-            }
         }
     }
 

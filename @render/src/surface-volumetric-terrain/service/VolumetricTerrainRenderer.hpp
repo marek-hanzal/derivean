@@ -62,7 +62,9 @@ class VolumetricTerrainRenderer {
                                              const engine::surfaceExplorer::SurfaceRelief* relief,
                                              double planetRadiusMeters, const PlanetSurfaceUniforms& surfaceUniforms,
                                              core::WorkQueue* workQueue, bool allowProgressiveStreaming,
-                                             std::uint64_t landingGeneration);
+                                             std::uint64_t landingGeneration,
+                                             double gpuUploadBudgetMilliseconds = -1.0,
+                                             double* recordedUploadMillisecondsOut = nullptr);
 
     void drawDepthOnly(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                        const PlanetSurfaceUniforms& passUniforms, SurfaceDepthPassMode depthPassMode) const noexcept;
@@ -91,7 +93,7 @@ class VolumetricTerrainRenderer {
     }
 
     [[nodiscard]] bool hasPendingProgressiveBricks() const noexcept {
-        return remainingUnbuiltBrickCount_ > 0U;
+        return remainingUnbuiltBrickCount_ > 0U || hasPendingNearFieldStratifiedTiles_ || hasPendingGpuUpload_;
     }
 
     [[nodiscard]] std::size_t visibleBrickCount() const noexcept {
@@ -146,6 +148,8 @@ class VolumetricTerrainRenderer {
     std::uint64_t frameCounter_ = 0U;
     std::uint64_t chartReanchorEpoch_ = 0U;
     bool initialWarmupCompleted_ = false;
+    bool hasPendingNearFieldStratifiedTiles_ = false;
+    bool hasPendingGpuUpload_ = false;
     std::size_t remainingUnbuiltBrickCount_ = 0U;
     std::size_t activeUploadedTriangleCount_ = 0U;
     std::vector<PlannedVolumetricStaticChunk> plannedStaticChunks_;

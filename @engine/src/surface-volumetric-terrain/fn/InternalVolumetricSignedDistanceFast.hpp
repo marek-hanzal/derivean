@@ -18,12 +18,6 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
 // evaluations replace per-corner periodic trigonometric calls with exact angle-addition multiply-adds.
 struct HoistedElevationAngleBasis {
     double elevationMeters = 0.0;
-    double fractureVerticalZeroSine = 0.0;
-    double fractureVerticalZeroCosine = 1.0;
-    double fractureVerticalOneSine = 0.0;
-    double fractureVerticalOneCosine = 1.0;
-    double fractureVerticalTwoSine = 0.0;
-    double fractureVerticalTwoCosine = 1.0;
     double talusVerticalOneSine = 0.0;
     double talusVerticalOneCosine = 1.0;
     double talusVerticalTwoSine = 0.0;
@@ -31,22 +25,10 @@ struct HoistedElevationAngleBasis {
 };
 
 [[nodiscard]] inline HoistedElevationAngleBasis buildHoistedElevationAngleBasis(double elevationMeters) noexcept {
-    const double verticalWarp = 0.22 * fastVolumetricSineRadians(0.38 * elevationMeters);
-    const double conjugateOffset = 0.45 * elevationMeters - 0.75 * verticalWarp;
-    const double tertiaryOffset = -0.35 * elevationMeters + 0.60 * verticalWarp;
-    const double zeroAngle = verticalWarp * volumetricFractureInversePrimaryHalfPeriod;
-    const double oneAngle = conjugateOffset * volumetricFractureInverseConjugateHalfPeriod;
-    const double twoAngle = tertiaryOffset * volumetricFractureInverseTertiaryHalfPeriod;
     const double talusOneAngle = 0.85 * elevationMeters;
     const double talusTwoAngle = 1.05 * elevationMeters;
     return HoistedElevationAngleBasis{
         .elevationMeters = elevationMeters,
-        .fractureVerticalZeroSine = fastVolumetricSineRadians(zeroAngle),
-        .fractureVerticalZeroCosine = fastVolumetricCosineRadians(zeroAngle),
-        .fractureVerticalOneSine = fastVolumetricSineRadians(oneAngle),
-        .fractureVerticalOneCosine = fastVolumetricCosineRadians(oneAngle),
-        .fractureVerticalTwoSine = fastVolumetricSineRadians(twoAngle),
-        .fractureVerticalTwoCosine = fastVolumetricCosineRadians(twoAngle),
         .talusVerticalOneSine = fastVolumetricSineRadians(talusOneAngle),
         .talusVerticalOneCosine = fastVolumetricCosineRadians(talusOneAngle),
         .talusVerticalTwoSine = fastVolumetricSineRadians(talusTwoAngle),
@@ -56,15 +38,6 @@ struct HoistedElevationAngleBasis {
 
 // Column-constant planet-fixed geometric and trigonometric projections precomputed once per column before sweeping Y.
 struct HoistedColumnVerticalProjection {
-    double fractureAxisZeroSine = 0.0;
-    double fractureAxisZeroCosine = 1.0;
-    double fractureAxisOneSine = 0.0;
-    double fractureAxisOneCosine = 1.0;
-    double fractureAxisTwoSine = 0.0;
-    double fractureAxisTwoCosine = 1.0;
-    double fractureWeightZero = 0.0;
-    double fractureWeightOne = 0.0;
-    double fractureWeightTwo = 0.0;
     double talusPhaseOneSine = 0.0;
     double talusPhaseOneCosine = 1.0;
     double talusPhaseTwoSine = 0.0;
@@ -79,29 +52,10 @@ struct HoistedColumnVerticalProjection {
             ? (prepared.glacierEffectiveThicknessMeters * std::max(0.25, prepared.cosineSlope))
             : 0.0;
     HoistedColumnVerticalProjection projection{
-        .constantSurfaceShiftMeters = prepared.clayCrackCarveDepthMeters * prepared.cosineSlope - glacierShiftMeters,
+        .constantSurfaceShiftMeters = -glacierShiftMeters,
     };
     if (prepared.sculptingWeight <= 1.0e-6) {
         return projection;
-    }
-    if (prepared.fractureActivity > 1.0e-3) {
-        const VolumetricPlanetBasisProjection basis =
-            projectPlanetFixedBasis(prepared.planetFixedSurfaceMeters, prepared.surfaceDirectionUnit);
-        const double zeroAngle =
-            (basis.axisZeroMeters + prepared.fractureHorizontalWarpMeters) * volumetricFractureInversePrimaryHalfPeriod;
-        const double oneAngle = (basis.axisOneMeters - 0.75 * prepared.fractureHorizontalWarpMeters) *
-                                volumetricFractureInverseConjugateHalfPeriod;
-        const double twoAngle = (basis.axisTwoMeters + 0.60 * prepared.fractureHorizontalWarpMeters) *
-                                volumetricFractureInverseTertiaryHalfPeriod;
-        projection.fractureAxisZeroSine = fastVolumetricSineRadians(zeroAngle);
-        projection.fractureAxisZeroCosine = fastVolumetricCosineRadians(zeroAngle);
-        projection.fractureAxisOneSine = fastVolumetricSineRadians(oneAngle);
-        projection.fractureAxisOneCosine = fastVolumetricCosineRadians(oneAngle);
-        projection.fractureAxisTwoSine = fastVolumetricSineRadians(twoAngle);
-        projection.fractureAxisTwoCosine = fastVolumetricCosineRadians(twoAngle);
-        projection.fractureWeightZero = basis.weightZero;
-        projection.fractureWeightOne = basis.weightOne;
-        projection.fractureWeightTwo = basis.weightTwo;
     }
     if (prepared.talusWeight > 1.0e-3) {
         const std::uint64_t talusSeed = prepared.planetSeed ^ 0xBB67AE8584CAA73BULL;
@@ -129,23 +83,6 @@ struct HoistedColumnVerticalProjection {
 
     const double baseDistance = elevationOffsetMeters * prepared.cosineSlope;
     double signedDistance = baseDistance + projection.constantSurfaceShiftMeters;
-
-    if (prepared.fractureActivity > 1.0e-3 && baseDistance < 0.35) {
-        const double fractureAttachment = 1.0 - simulation::math::evaluateSmoothStep(-0.10, 0.35, baseDistance);
-        if (fractureAttachment > 1.0e-4) {
-            const double primaryPhase = std::abs(projection.fractureAxisZeroSine * level.fractureVerticalZeroCosine +
-                                                 projection.fractureAxisZeroCosine * level.fractureVerticalZeroSine);
-            const double conjugatePhase = std::abs(projection.fractureAxisOneSine * level.fractureVerticalOneCosine +
-                                                   projection.fractureAxisOneCosine * level.fractureVerticalOneSine);
-            const double tertiaryPhase = std::abs(projection.fractureAxisTwoSine * level.fractureVerticalTwoCosine +
-                                                  projection.fractureAxisTwoCosine * level.fractureVerticalTwoSine);
-            const double cleftFactor = evaluatePlanetFixedFractureCleftFromPhases(
-                primaryPhase, conjugatePhase, tertiaryPhase, projection.fractureWeightZero,
-                projection.fractureWeightOne, projection.fractureWeightTwo);
-            signedDistance += (cleftFactor * prepared.fractureActivity * fractureAttachment) *
-                              volumetricMaximumFractureCarveDepthMeters;
-        }
-    }
 
     if (prepared.talusWeight > 1.0e-3 && std::abs(baseDistance) < 0.95) {
         const double talusAttachment = 1.0 - simulation::math::evaluateSmoothStep(0.25, 0.95, std::abs(baseDistance));

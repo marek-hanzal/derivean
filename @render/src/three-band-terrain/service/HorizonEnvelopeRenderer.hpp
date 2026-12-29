@@ -49,7 +49,9 @@ class HorizonEnvelopeRenderer {
                                              const engine::surfaceExplorer::SurfaceRelief* relief,
                                              double planetRadiusMeters, const PlanetSurfaceUniforms& surfaceUniforms,
                                              core::WorkQueue* workQueue, bool allowProgressiveStreaming,
-                                             std::uint64_t landingGeneration);
+                                             std::uint64_t landingGeneration,
+                                             double gpuUploadBudgetMilliseconds = -1.0,
+                                             double* recordedUploadMillisecondsOut = nullptr);
 
     void drawDepthPrepass(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                           const PlanetSurfaceUniforms& passUniforms) const noexcept;
@@ -72,7 +74,8 @@ class HorizonEnvelopeRenderer {
     }
 
     [[nodiscard]] bool hasPendingBuild() const noexcept {
-        return pendingAsyncBuild_ != nullptr && !pendingAsyncBuild_->completed.load(std::memory_order_acquire);
+        return deferredGpuUploadPending_ ||
+               (pendingAsyncBuild_ != nullptr && !pendingAsyncBuild_->completed.load(std::memory_order_acquire));
     }
 
     [[nodiscard]] glm::dvec2 activeRingCenterMeters() const noexcept {
@@ -110,6 +113,8 @@ class HorizonEnvelopeRenderer {
         glm::dvec3 solarDirectionChartUnit{0.0, 1.0, 0.0};
         double maximumRingElevationMeters = 0.0;
         std::uint32_t indexCount = 0U;
+        bool bakedWithIncandescentLiveBolide = false;
+        bool bakedWithIncandescentLiveSeismic = false;
     };
 
     struct AsyncHorizonBuildJob {
@@ -117,15 +122,22 @@ class HorizonEnvelopeRenderer {
         glm::dvec2 centerOriginChartMeters{0.0, 0.0};
         glm::dvec3 solarDirectionChartUnit{0.0, 1.0, 0.0};
         BuiltBandCHorizonRingPayload payload{};
+        bool bakedWithIncandescentLiveBolide = false;
+        bool bakedWithIncandescentLiveSeismic = false;
         std::atomic<bool> completed{false};
         std::jthread workerThread{};
     };
 
-    void cancelPendingAsyncBuild() noexcept;
-    void refreshCoveredStaticChunkKeys(std::span<const glm::vec4> candidateStaticChunks);
+    void cancelPendingAsyncBuild() noexcept { pendingAsyncBuild_.reset(); }
+    void refreshCoveredStaticChunkKeys(std::span<const glm::vec4> candidateStaticChunks) {
+        collectBandCCoveredStaticChunkKeys(candidateStaticChunks, activeState_.centerOriginChartMeters,
+                                           hasDrawableRing(), coveredStaticChunkKeys_);
+    }
     [[nodiscard]] bool uploadResidentPayload(SDL_GPUCommandBuffer* commandBuffer,
                                              const ThreeBandFrameIdentity& identity, glm::dvec3 solarDirectionChartUnit,
-                                             bool vertexBufferOnly);
+                                             bool vertexBufferOnly, bool allowProgressiveStreaming,
+                                             double gpuUploadBudgetMilliseconds,
+                                             double* recordedUploadMillisecondsOut);
 
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUGraphicsPipeline* hdrOpaquePipeline_ = nullptr;
@@ -142,8 +154,11 @@ class HorizonEnvelopeRenderer {
     BuiltBandCHorizonRingPayload residentPayload_{};
     ThreeBandFrameIdentity residentPayloadIdentity_{};
     glm::dvec3 residentSolarDirectionChartUnit_{0.0, 1.0, 0.0};
+    bool residentBakedWithIncandescentLiveBolide_ = false;
+    bool residentBakedWithIncandescentLiveSeismic_ = false;
     bool hasPendingUpload_ = false;
     bool pendingBufferMutation_ = false;
+    bool deferredGpuUploadPending_ = false;
     std::uint64_t completedPyramidBuildCount_ = 0U;
     std::uint64_t solarShadowRefreshCount_ = 0U;
     std::size_t lastUploadedGeometryBytes_ = 0U;

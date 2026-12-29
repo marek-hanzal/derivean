@@ -114,7 +114,8 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
             const auto previousRelief = surface.relief;
             attachActiveFlowState(surface, *surfaceFlow_.store, activePatch, radiusMeters);
             if (!surface.explorer.flying && previousRelief && surface.relief) {
-                reconcileSurfaceSupport(surface.explorer, radiusMeters, *previousRelief, *surface.relief);
+                reconcileSurfaceSupport(surface.explorer, radiusMeters, *previousRelief, *surface.relief,
+                                        ensureInteractiveWorkQueue());
                 needsStationaryAdvance = true;
             }
         } else {

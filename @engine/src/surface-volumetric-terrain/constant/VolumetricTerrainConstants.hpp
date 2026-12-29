@@ -69,14 +69,13 @@ inline constexpr std::uint8_t volumetricMatterSnowFirn = 10U;
 inline constexpr std::uint8_t volumetricMatterGlacialBlueIce = 11U;
 inline constexpr std::uint8_t volumetricMatterMoltenSilicateCrust = 12U;
 
-// Physical slope, angle-of-repose, brittle fracture, soil cracking, and cryosphere bounds
+// Physical slope, angle-of-repose, and cryosphere bounds
 // (Selby 1993; Roering, Kirchner & Dietrich 1999; Wiscombe & Warren 1980; Warren 1982; Kokaly et al. 2017;
 // docs/credits.md).
 inline constexpr double volumetricBedrockOverhangLowerSlope = 0.42;
 inline constexpr double volumetricBedrockOverhangUpperSlope = 0.82;
 inline constexpr double volumetricBedrockOutcropLowerSlope = 0.36;
 inline constexpr double volumetricBedrockOutcropUpperSlope = 0.66;
-inline constexpr double volumetricMaximumFractureCarveDepthMeters = 2.4;
 
 inline constexpr double volumetricTalusReposeLowerGradient = 0.48;
 inline constexpr double volumetricTalusReposeUpperGradient = 0.90;
@@ -85,12 +84,6 @@ inline constexpr double volumetricMaximumTalusReliefMeters = 0.35;
 inline constexpr double volumetricMaximumClaySoilThicknessMeters = 2.40;
 inline constexpr double volumetricSoilSheddingLowerSlope = 0.38;
 inline constexpr double volumetricSoilSheddingUpperSlope = 0.78;
-inline constexpr double volumetricClayCohesionCrackAridityLower = 0.45;
-inline constexpr double volumetricClayCohesionCrackAridityUpper = 1.65;
-inline constexpr double volumetricClayCohesionCrackSlopeCeiling = 0.55;
-// 3D planet-fixed Voronoi wavelength (9.2 m) yields sparse polygonal surface desiccation cracks.
-inline constexpr double volumetricClayCrackCellWavelengthMeters = 9.2;
-inline constexpr double volumetricClayCrackHalfWidthMeters = 0.24;
 
 inline constexpr double volumetricSnowReposeAngleDegrees = 42.0;
 inline constexpr double volumetricSnowReposeMinimumUpwardNormal = 0.7431448254773942; // cos(42 deg)
@@ -134,7 +127,6 @@ inline constexpr double volumetricMoltenLiquidUpperFraction = 0.05;
 // Stratigraphic iron-oxide band pigmentation anchors in linear sRGB (Kokaly et al. 2017; Rye & Holland 1998).
 inline constexpr glm::vec3 volumetricIronOxideHematiteBandAlbedoRgb{0.44f, 0.16f, 0.09f};
 inline constexpr glm::vec3 volumetricIronReducedSiltBandAlbedoRgb{0.19f, 0.18f, 0.16f};
-inline constexpr glm::vec3 volumetricDarkCrackClayWallAlbedoRgb{0.095f, 0.072f, 0.054f};
 inline constexpr std::uint64_t volumetricDefaultPlanetSeed = 0x564F4C5445525241ULL;
 
 } // namespace derivean::engine::surfaceVolumetricTerrain

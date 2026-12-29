@@ -51,7 +51,7 @@ struct VolumetricTerrainCacheRevision {
         relief.planetaryCells ? relief.planetaryCells->sourceMatterRevision : 0U;
     const std::uint64_t planetaryRunIdentity = relief.planetaryCells ? relief.planetaryCells->sourceRunIdentity : 0U;
     VolumetricTerrainCacheRevision revision{
-        .sourceMatterRevision = std::max(relief.sourceMatterRevision, planetaryMatterRevision),
+        .sourceMatterRevision = planetaryMatterRevision != 0U ? planetaryMatterRevision : relief.sourceMatterRevision,
         .sourceCrustalSurfaceRevision =
             relief.planetaryCells ? relief.planetaryCells->sourceCrustalSurfaceRevision : 0U,
         .chartReanchorEpoch = chartReanchorEpoch,

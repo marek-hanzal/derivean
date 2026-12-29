@@ -21,6 +21,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -119,7 +120,13 @@ class StratifiedMatterVolumeTileCache final {
     using SlotList = std::list<CacheSlot>;
     using ArchivedList = std::list<ArchivedStratifiedMatterVolumeTile>;
 
-    [[nodiscard]] bool storeTileLocked(std::shared_ptr<StratifiedMatterVolumeTile> tile);
+    [[nodiscard]] bool storeTileLocked(
+        std::shared_ptr<StratifiedMatterVolumeTile> tile,
+        std::vector<std::shared_ptr<const StratifiedMatterVolumeTile>>* displacedActiveTilesOut = nullptr);
+    void recordLocalizedTileSetMutationLocked(
+        std::span<const std::shared_ptr<const StratifiedMatterVolumeTile>> affectedTiles) noexcept;
+    [[nodiscard]] std::shared_ptr<StratifiedMatterVolumeTile> restoreArchivedTileAndRecordMutationLocked(
+        const StratifiedMatterVolumeTileKey& tileKey);
     void archiveMutatedSlotLocked(const CacheSlot& slot);
     [[nodiscard]] std::shared_ptr<StratifiedMatterVolumeTile> takeArchivedTileLocked(
         const StratifiedMatterVolumeTileKey& tileKey);

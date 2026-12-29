@@ -6,11 +6,8 @@
 #include "three-band-terrain/constant/ThreeBandTerrainRenderConstants.hpp"
 #include "three-band-terrain/fn/AcquireThreeBandTerrainPipelines.hpp"
 #include "three-band-terrain/fn/InternalHorizonEnvelopeGpuDispatch.hpp"
-#include "three-band-terrain/fn/UploadThreeBandGpuBuffers.hpp"
+#include "three-band-terrain/fn/InternalThreeBandLiveOverlayOverlap.hpp"
 
-#include <algorithm>
-#include <array>
-#include <cmath>
 #include <cstddef>
 #include <glm/geometric.hpp>
 #include <span>
@@ -41,25 +38,9 @@ bool HorizonEnvelopeRenderer::initialize(const device::GraphicsDevice& graphicsD
     return true;
 }
 
-void HorizonEnvelopeRenderer::cancelPendingAsyncBuild() noexcept {
-    pendingAsyncBuild_.reset();
-}
-
 void HorizonEnvelopeRenderer::release() noexcept {
     cancelPendingAsyncBuild();
-    if (device_ != nullptr) {
-        if (vertexStorageBuffer_ != nullptr) {
-            SDL_ReleaseGPUBuffer(device_, vertexStorageBuffer_);
-        }
-        if (indexBuffer_ != nullptr) {
-            SDL_ReleaseGPUBuffer(device_, indexBuffer_);
-        }
-        if (uploadTransferBuffer_ != nullptr) {
-            SDL_ReleaseGPUTransferBuffer(device_, uploadTransferBuffer_);
-        }
-    }
-    vertexStorageBuffer_ = indexBuffer_ = nullptr;
-    uploadTransferBuffer_ = nullptr;
+    detail::releaseHorizonEnvelopeGpuBuffers(device_, vertexStorageBuffer_, indexBuffer_, uploadTransferBuffer_);
     vertexCapacityBytes_ = indexCapacityBytes_ = uploadTransferCapacityBytes_ = 0U;
     hdrOpaquePipeline_ = sdrOpaquePipeline_ = prepassDepthPipeline_ = nullptr;
     device_ = nullptr;
@@ -67,35 +48,32 @@ void HorizonEnvelopeRenderer::release() noexcept {
     residentPayload_ = {};
     residentPayloadIdentity_ = {};
     residentSolarDirectionChartUnit_ = {0.0, 1.0, 0.0};
-    hasPendingUpload_ = pendingBufferMutation_ = false;
+    residentBakedWithIncandescentLiveBolide_ = residentBakedWithIncandescentLiveSeismic_ = false;
+    hasPendingUpload_ = pendingBufferMutation_ = deferredGpuUploadPending_ = false;
     completedPyramidBuildCount_ = solarShadowRefreshCount_ = 0U;
     lastUploadedGeometryBytes_ = 0U;
     coveredStaticChunkKeys_.clear();
 }
 
-void HorizonEnvelopeRenderer::refreshCoveredStaticChunkKeys(std::span<const glm::vec4> candidateStaticChunks) {
-    collectBandCCoveredStaticChunkKeys(candidateStaticChunks, activeState_.centerOriginChartMeters, hasDrawableRing(),
-                                       coveredStaticChunkKeys_);
-}
-
 bool HorizonEnvelopeRenderer::uploadResidentPayload(SDL_GPUCommandBuffer* commandBuffer,
                                                     const ThreeBandFrameIdentity& identity,
-                                                    glm::dvec3 solarDirectionChartUnit, bool vertexBufferOnly) {
+                                                    glm::dvec3 solarDirectionChartUnit, bool vertexBufferOnly,
+                                                    bool allowProgressiveStreaming, double gpuUploadBudgetMilliseconds,
+                                                    double* recordedUploadMillisecondsOut) {
     if (!residentPayload_.valid || residentPayload_.vertices.empty() || residentPayload_.triangleIndices.size() < 3U) {
         activeState_.indexCount = 0U;
         return true;
     }
+    if (allowProgressiveStreaming && gpuUploadBudgetMilliseconds >= 0.0 && gpuUploadBudgetMilliseconds <= 0.0) {
+        deferredGpuUploadPending_ = true;
+        return true;
+    }
     pendingBufferMutation_ = true;
-    const auto vertexBytes = std::as_bytes(std::span<const HorizonRingGpuVertex>{residentPayload_.vertices});
-    const auto indexBytes = (!vertexBufferOnly || indexBuffer_ == nullptr)
-                                ? std::as_bytes(std::span<const std::uint32_t>{residentPayload_.triangleIndices})
-                                : std::span<const std::byte>{};
-    const std::array<detail::GpuBufferUploadSlice, 2U> uploadSlices{{
-        {SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, vertexBytes, &vertexStorageBuffer_, &vertexCapacityBytes_},
-        {SDL_GPU_BUFFERUSAGE_INDEX, indexBytes, &indexBuffer_, &indexCapacityBytes_},
-    }};
-    if (!detail::ensureAndUploadGpuBufferBatch(device_, commandBuffer, uploadSlices, uploadTransferBuffer_,
-                                               uploadTransferCapacityBytes_)) {
+    std::size_t uploadedBytes = 0U;
+    if (!detail::uploadHorizonEnvelopeRingPayloadBuffers(
+            device_, commandBuffer, residentPayload_, vertexBufferOnly, vertexStorageBuffer_, vertexCapacityBytes_,
+            indexBuffer_, indexCapacityBytes_, uploadTransferBuffer_, uploadTransferCapacityBytes_, uploadedBytes,
+            recordedUploadMillisecondsOut)) {
         return false;
     }
     activeState_ = HorizonRingSubmissionState{
@@ -104,8 +82,10 @@ bool HorizonEnvelopeRenderer::uploadResidentPayload(SDL_GPUCommandBuffer* comman
         .solarDirectionChartUnit = solarDirectionChartUnit,
         .maximumRingElevationMeters = residentPayload_.maximumRingElevationMeters,
         .indexCount = static_cast<std::uint32_t>(residentPayload_.triangleIndices.size()),
+        .bakedWithIncandescentLiveBolide = residentBakedWithIncandescentLiveBolide_,
+        .bakedWithIncandescentLiveSeismic = residentBakedWithIncandescentLiveSeismic_,
     };
-    lastUploadedGeometryBytes_ = vertexBytes.size() + indexBytes.size();
+    lastUploadedGeometryBytes_ = uploadedBytes;
     hasPendingUpload_ = pendingBufferMutation_ = true;
     return true;
 }
@@ -114,9 +94,10 @@ bool HorizonEnvelopeRenderer::prepareAndUploadFrame(
     SDL_GPUCommandBuffer* commandBuffer, std::span<const glm::vec4> candidateStaticChunks,
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief* relief,
     double planetRadiusMeters, const PlanetSurfaceUniforms& surfaceUniforms, core::WorkQueue* workQueue,
-    bool allowProgressiveStreaming, std::uint64_t landingGeneration) {
+    bool allowProgressiveStreaming, std::uint64_t landingGeneration, double gpuUploadBudgetMilliseconds,
+    double* recordedUploadMillisecondsOut) {
     lastUploadedGeometryBytes_ = 0U;
-    hasPendingUpload_ = pendingBufferMutation_ = false;
+    hasPendingUpload_ = pendingBufferMutation_ = deferredGpuUploadPending_ = false;
     activeState_ = committedState_;
     if (device_ == nullptr || commandBuffer == nullptr || !isVolumetricTerrainEligible(relief)) {
         activeState_.indexCount = 0U;
@@ -137,15 +118,39 @@ bool HorizonEnvelopeRenderer::prepareAndUploadFrame(
         }
     };
 
+    const auto uploadWithBudget = [&](glm::dvec3 solarDirection, bool vertexOnly, bool progressive,
+                                      double budgetMilliseconds) {
+        return uploadResidentPayload(commandBuffer, targetIdentity, solarDirection, vertexOnly, progressive,
+                                     budgetMilliseconds, recordedUploadMillisecondsOut);
+    };
+
+    if (activeState_.indexCount >= 3U && activeState_.identity.initialized && activeState_.identity != targetIdentity &&
+        detail::matchesHorizonOverlaySafeIdentity(activeState_.identity, targetIdentity, explorer, *relief,
+                                                  planetRadiusMeters, activeState_.centerOriginChartMeters,
+                                                  activeState_.bakedWithIncandescentLiveBolide,
+                                                  activeState_.bakedWithIncandescentLiveSeismic)) {
+        activeState_.identity = committedState_.identity = targetIdentity;
+        if (residentPayload_.valid && residentPayloadIdentity_.matchesBasePlanetaryIdentity(targetIdentity)) {
+            residentPayloadIdentity_ = targetIdentity;
+        }
+    }
+
     if (pendingAsyncBuild_ != nullptr && pendingAsyncBuild_->completed.load(std::memory_order_acquire)) {
         auto completedJob = std::move(pendingAsyncBuild_);
-        if (completedJob->identity == targetIdentity && completedJob->payload.valid) {
+        if (completedJob->payload.valid &&
+            detail::matchesHorizonOverlaySafeIdentity(completedJob->identity, targetIdentity, explorer, *relief,
+                                                      planetRadiusMeters, completedJob->centerOriginChartMeters,
+                                                      completedJob->bakedWithIncandescentLiveBolide,
+                                                      completedJob->bakedWithIncandescentLiveSeismic)) {
             residentPayload_ = std::move(completedJob->payload);
-            residentPayloadIdentity_ = completedJob->identity;
+            residentPayloadIdentity_ = targetIdentity;
             residentSolarDirectionChartUnit_ = completedJob->solarDirectionChartUnit;
+            residentBakedWithIncandescentLiveBolide_ = completedJob->bakedWithIncandescentLiveBolide;
+            residentBakedWithIncandescentLiveSeismic_ = completedJob->bakedWithIncandescentLiveSeismic;
             ++completedPyramidBuildCount_;
             refreshResidentSolarIfNeeded();
-            if (!uploadResidentPayload(commandBuffer, targetIdentity, residentSolarDirectionChartUnit_, false)) {
+            if (!uploadWithBudget(residentSolarDirectionChartUnit_, false, allowProgressiveStreaming,
+                                  gpuUploadBudgetMilliseconds)) {
                 return false;
             }
         }
@@ -159,52 +164,45 @@ bool HorizonEnvelopeRenderer::prepareAndUploadFrame(
         const bool residentReusable =
             residentPayload_.valid && residentPayloadIdentity_ == targetIdentity &&
             !detail::isBandCRingDriftExceeded(explorer.chartMeters, residentPayload_.centerOriginChartMeters);
-        if (residentReusable) {
+        if (residentReusable && !deferredGpuUploadPending_) {
             refreshResidentSolarIfNeeded();
-            if (!uploadResidentPayload(commandBuffer, targetIdentity, residentSolarDirectionChartUnit_, false)) {
+            if (!uploadWithBudget(residentSolarDirectionChartUnit_, false, allowProgressiveStreaming,
+                                  gpuUploadBudgetMilliseconds)) {
                 return false;
             }
         }
     }
 
     const bool centerDriftExceeded =
-        activeState_.indexCount < 3U || activeState_.identity != targetIdentity ||
-        detail::isBandCRingDriftExceeded(explorer.chartMeters, activeState_.centerOriginChartMeters);
-
+        !deferredGpuUploadPending_ &&
+        (activeState_.indexCount < 3U || activeState_.identity != targetIdentity ||
+         detail::isBandCRingDriftExceeded(explorer.chartMeters, activeState_.centerOriginChartMeters));
     if (centerDriftExceeded) {
+        const auto incandescentFlags = detail::detectBandCAnnulusIncandescentLiveOverlays(
+            explorer, *relief, planetRadiusMeters, targetCenterMeters);
         if (!allowProgressiveStreaming) {
             cancelPendingAsyncBuild();
             residentPayload_ = buildBandCHorizonRingGeometry(explorer, *relief, planetRadiusMeters, targetCenterMeters,
                                                              normalizedSolar, workQueue);
             residentPayloadIdentity_ = targetIdentity;
             residentSolarDirectionChartUnit_ = normalizedSolar;
+            residentBakedWithIncandescentLiveBolide_ = incandescentFlags.hasIncandescentLiveBolide;
+            residentBakedWithIncandescentLiveSeismic_ = incandescentFlags.hasIncandescentLiveSeismic;
             completedPyramidBuildCount_ += residentPayload_.valid ? 1U : 0U;
-            if (!uploadResidentPayload(commandBuffer, targetIdentity, normalizedSolar, false)) {
+            if (!uploadWithBudget(normalizedSolar, false, false, -1.0)) {
                 return false;
             }
         } else if (pendingAsyncBuild_ == nullptr || pendingAsyncBuild_->identity != targetIdentity ||
                    pendingAsyncBuild_->centerOriginChartMeters != targetCenterMeters) {
             cancelPendingAsyncBuild();
-            auto job = std::make_unique<AsyncHorizonBuildJob>();
-            job->identity = targetIdentity;
-            job->centerOriginChartMeters = targetCenterMeters;
-            job->solarDirectionChartUnit = normalizedSolar;
-            const auto reliefSnapshot = detail::snapshotImmutableSurfaceReliefForAsyncBuild(*relief);
-            const auto explorerSnapshot = explorer;
-            AsyncHorizonBuildJob* rawJob = job.get();
-            job->workerThread = std::jthread([rawJob, explorerSnapshot, reliefSnapshot, planetRadiusMeters,
-                                              targetCenterMeters, normalizedSolar]() {
-                core::WorkQueue backgroundQueue(2U);
-                rawJob->payload = buildBandCHorizonRingGeometry(explorerSnapshot, reliefSnapshot, planetRadiusMeters,
-                                                                targetCenterMeters, normalizedSolar, &backgroundQueue);
-                rawJob->completed.store(true, std::memory_order_release);
-            });
-            pendingAsyncBuild_ = std::move(job);
+            pendingAsyncBuild_ = detail::launchAsyncHorizonEnvelopeBuildJob<AsyncHorizonBuildJob>(
+                targetIdentity, targetCenterMeters, normalizedSolar, incandescentFlags, explorer, *relief,
+                planetRadiusMeters);
         }
-    } else if (residentPayload_.valid && residentPayloadIdentity_ == targetIdentity &&
+    } else if (!deferredGpuUploadPending_ && residentPayload_.valid && residentPayloadIdentity_ == targetIdentity &&
                glm::dot(normalizedSolar, activeState_.solarDirectionChartUnit) < bandCSolarRefreshCosineThreshold) {
         refreshResidentSolarIfNeeded();
-        if (!uploadResidentPayload(commandBuffer, targetIdentity, normalizedSolar, true)) {
+        if (!uploadWithBudget(normalizedSolar, true, allowProgressiveStreaming, gpuUploadBudgetMilliseconds)) {
             return false;
         }
     }

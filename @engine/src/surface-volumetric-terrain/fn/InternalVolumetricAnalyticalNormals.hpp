@@ -27,8 +27,7 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
                                                                      double startDistanceMeters,
                                                                      glm::dvec3& crossingMetersInOut,
                                                                      glm::dvec3& unitNormalOut) noexcept {
-    if (baseColumn.stratifiedContinuumTileCount != 1U || baseColumn.stratifiedContinuumTiles[0U] == nullptr ||
-        baseColumn.clayCrackCarveDepthMeters > 0.0 || baseColumn.glacierCrevasseFraction > 0.0) {
+    if (baseColumn.stratifiedContinuumTileCount != 1U || baseColumn.stratifiedContinuumTiles[0U] == nullptr) {
         return false;
     }
     const auto* tile = baseColumn.stratifiedContinuumTiles[0U];

@@ -7,14 +7,23 @@
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "three-band-terrain/constant/ThreeBandTerrainRenderConstants.hpp"
+#include "three-band-terrain/fn/InternalThreeBandLiveOverlayOverlap.hpp"
+#include "three-band-terrain/fn/PlanVisibleBandBChunks.hpp"
+#include "three-band-terrain/fn/UploadThreeBandGpuBuffers.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
+#include <memory>
+#include <span>
+#include <thread>
 
 namespace derivean::render::world::detail {
 
@@ -44,6 +53,90 @@ namespace derivean::render::world::detail {
     snapshot.baseRevision = relief.baseRevision;
     snapshot.revision = relief.revision;
     return snapshot;
+}
+
+[[nodiscard]] inline bool matchesHorizonOverlaySafeIdentity(
+    const ThreeBandFrameIdentity& candidateIdentity, const ThreeBandFrameIdentity& targetIdentity,
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief& relief,
+    double planetRadiusMeters, glm::dvec2 centerOriginChartMeters, bool bakedWithIncandescentLiveBolide,
+    bool bakedWithIncandescentLiveSeismic) noexcept {
+    if (candidateIdentity == targetIdentity) {
+        return true;
+    }
+    return candidateIdentity.matchesBasePlanetaryIdentity(targetIdentity) &&
+           !doesBandCAnnulusOverlapChangedThreeBandLiveOverlay(
+               candidateIdentity, targetIdentity, explorer, relief, planetRadiusMeters, centerOriginChartMeters,
+               bakedWithIncandescentLiveBolide, bakedWithIncandescentLiveSeismic);
+}
+
+inline void releaseHorizonEnvelopeGpuBuffers(SDL_GPUDevice* device, SDL_GPUBuffer*& vertexStorageBuffer,
+                                             SDL_GPUBuffer*& indexBuffer,
+                                             SDL_GPUTransferBuffer*& uploadTransferBuffer) noexcept {
+    if (device != nullptr) {
+        if (vertexStorageBuffer != nullptr) {
+            SDL_ReleaseGPUBuffer(device, vertexStorageBuffer);
+        }
+        if (indexBuffer != nullptr) {
+            SDL_ReleaseGPUBuffer(device, indexBuffer);
+        }
+        if (uploadTransferBuffer != nullptr) {
+            SDL_ReleaseGPUTransferBuffer(device, uploadTransferBuffer);
+        }
+    }
+    vertexStorageBuffer = indexBuffer = nullptr;
+    uploadTransferBuffer = nullptr;
+}
+
+template <typename AsyncJobType>
+[[nodiscard]] inline std::unique_ptr<AsyncJobType> launchAsyncHorizonEnvelopeBuildJob(
+    const ThreeBandFrameIdentity& targetIdentity, glm::dvec2 targetCenterMeters, glm::dvec3 normalizedSolar,
+    const ThreeBandIncandescentOverlayFlags& incandescentFlags,
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief& relief,
+    double planetRadiusMeters) {
+    auto job = std::make_unique<AsyncJobType>();
+    job->identity = targetIdentity;
+    job->centerOriginChartMeters = targetCenterMeters;
+    job->solarDirectionChartUnit = normalizedSolar;
+    job->bakedWithIncandescentLiveBolide = incandescentFlags.hasIncandescentLiveBolide;
+    job->bakedWithIncandescentLiveSeismic = incandescentFlags.hasIncandescentLiveSeismic;
+    const auto reliefSnapshot = snapshotImmutableSurfaceReliefForAsyncBuild(relief);
+    const auto explorerSnapshot = explorer;
+    AsyncJobType* rawJob = job.get();
+    job->workerThread = std::jthread([rawJob, explorerSnapshot, reliefSnapshot, planetRadiusMeters, targetCenterMeters,
+                                      normalizedSolar]() {
+        core::WorkQueue backgroundQueue(2U);
+        rawJob->payload = buildBandCHorizonRingGeometry(explorerSnapshot, reliefSnapshot, planetRadiusMeters,
+                                                        targetCenterMeters, normalizedSolar, &backgroundQueue);
+        rawJob->completed.store(true, std::memory_order_release);
+    });
+    return job;
+}
+
+[[nodiscard]] inline bool uploadHorizonEnvelopeRingPayloadBuffers(
+    SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer, const BuiltBandCHorizonRingPayload& payload,
+    bool vertexBufferOnly, SDL_GPUBuffer*& vertexStorageBuffer, std::uint32_t& vertexCapacityBytes,
+    SDL_GPUBuffer*& indexBuffer, std::uint32_t& indexCapacityBytes, SDL_GPUTransferBuffer*& uploadTransferBuffer,
+    std::uint32_t& uploadTransferCapacityBytes, std::size_t& uploadedBytesOut,
+    double* recordedUploadMillisecondsOut) noexcept {
+    const auto uploadStarted = std::chrono::steady_clock::now();
+    const auto vertexBytes = std::as_bytes(std::span<const HorizonRingGpuVertex>{payload.vertices});
+    const auto indexBytes = (!vertexBufferOnly || indexBuffer == nullptr)
+                                ? std::as_bytes(std::span<const std::uint32_t>{payload.triangleIndices})
+                                : std::span<const std::byte>{};
+    const std::array<GpuBufferUploadSlice, 2U> uploadSlices{{
+        {SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, vertexBytes, &vertexStorageBuffer, &vertexCapacityBytes},
+        {SDL_GPU_BUFFERUSAGE_INDEX, indexBytes, &indexBuffer, &indexCapacityBytes},
+    }};
+    if (!ensureAndUploadGpuBufferBatch(device, commandBuffer, uploadSlices, uploadTransferBuffer,
+                                       uploadTransferCapacityBytes)) {
+        return false;
+    }
+    if (recordedUploadMillisecondsOut != nullptr) {
+        *recordedUploadMillisecondsOut +=
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - uploadStarted).count();
+    }
+    uploadedBytesOut = vertexBytes.size() + indexBytes.size();
+    return true;
 }
 
 inline void issueHorizonEnvelopeDepthPrepassDraw(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,

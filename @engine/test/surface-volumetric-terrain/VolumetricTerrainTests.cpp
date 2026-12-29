@@ -1,5 +1,6 @@
 #include "surface-volumetric-terrain/VolumetricTerrainTests.hpp"
 
+#include "surface-volumetric-terrain/DayTimeCacheContinuityTests.hpp"
 #include "surface-volumetric-terrain/SubmergedLiveOverlayParityTests.hpp"
 #include "surface-volumetric-terrain/VolumetricCoastalFlowOverlayParityTests.hpp"
 #include "surface-volumetric-terrain/VolumetricLiveOverlayAndParityTests.hpp"
@@ -199,6 +200,7 @@ bool checkSurfaceVolumetricTerrain() {
     allPassed = submergedOverlayParity::checkSubmergedLiveOverlayAndSeaIceCollisionParity() && allPassed;
     allPassed = volumetricSeaIceParity::checkVolumetricSeaIceLiveOverlayAndWaterCollisionParity() && allPassed;
     allPassed = volumetricCoastalFlowParity::checkCoastalFlowOverlayAndDrawdownParity() && allPassed;
+    allPassed = dayTimeContinuity::checkDayTimeCacheContinuityAndLocalizedInvalidation() && allPassed;
     return allPassed;
 }
 

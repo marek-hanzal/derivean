@@ -2996,9 +2996,9 @@ struct SharedEdgeAuditMetrics {
     std::vector<const CachedSurfaceChunkGeometry*> resolvedEntries;
     std::size_t remeshedCount = 0U;
 
-    // 1. Initial landing at site 1 (generation 1) arms progressive streaming and bakes 100% synchronously on frame 0.
+    // 1. Synchronous initial landing at site 1 (generation 1, allowProgressiveStreaming = false) bakes 100% on frame 0.
     cache.setLandingGeneration(1U);
-    cache.beginFrame(0.0, true);
+    cache.beginFrame(0.0, false);
     cache.resolveStaticChunks(siteOneChunks, siteOneExplorer, radiusMeters, baseRelief.get(), &workQueue,
                               resolvedEntries, remeshedCount);
     const bool initialLandingComplete = siteOneChunks.size() > 200U && remeshedCount == siteOneChunks.size() &&
@@ -3006,16 +3006,15 @@ struct SharedEdgeAuditMetrics {
                                         cache.lastStaticFallbackAncestors().empty() &&
                                         !cache.hasPendingProgressiveChunks();
 
-    // 2. Re-entering 50 m away with incremented landingGeneration (generation 2) disarms progressive streaming and
-    //    bakes 100% of visible chunks synchronously on frame 0 with zero fallback ancestors.
+    // 2. Progressive re-entry 50 m away with incremented landingGeneration (generation 2, allowProgressiveStreaming =
+    //    true) keeps frame 0 non-blocking via progressive coarse-cover streaming rather than baking all 200+ chunks.
     cache.setLandingGeneration(2U);
     cache.beginFrame(0.016, true);
     cache.resolveStaticChunks(siteTwoChunks, siteTwoExplorer, radiusMeters, baseRelief.get(), &workQueue,
                               resolvedEntries, remeshedCount);
-    const bool nearbyReentrySynchronous = siteTwoChunks.size() > 200U && remeshedCount == siteTwoChunks.size() &&
-                                          resolvedEntries.size() == siteTwoChunks.size() &&
-                                          cache.lastStaticFallbackAncestors().empty() &&
-                                          !cache.hasPendingProgressiveChunks();
+    const bool nearbyReentrySynchronous = siteTwoChunks.size() > 200U && remeshedCount > 0U &&
+                                          remeshedCount < siteTwoChunks.size() && !resolvedEntries.empty() &&
+                                          cache.hasPendingProgressiveChunks();
 
     // 3. Real continuous flight re-anchor (generation unchanged = 2, shift = reanchorDistanceMeters = 16,384 m): verify
     //    graded disjoint cover (<= 128 m within 512 m, never 4096 m), foreground-first priority, bounded frame-0 work,

@@ -42,9 +42,8 @@ namespace derivean::engine::surfaceExplorer::detail {
     const bool hasActiveSculpting =
         prepared.stratifiedContinuumTileCount > 0U ||
         (prepared.sculptingWeight > 1.0e-6 &&
-         (prepared.fractureActivity > 1.0e-5 || prepared.talusWeight > 1.0e-5 ||
-          prepared.glacierThicknessMeters > 1.0e-5 || prepared.snowThicknessScaleMeters > 1.0e-5 ||
-          prepared.clayCrackCarveDepthMeters > 1.0e-5));
+         (prepared.talusWeight > 1.0e-5 || prepared.glacierThicknessMeters > 1.0e-5 ||
+          prepared.snowThicknessScaleMeters > 1.0e-5));
     if (hasActiveSculpting) {
         const auto samplePreparedDistanceMeters = [&](double elevationMeters) noexcept -> double {
             return surfaceVolumetricTerrain::detail::evaluatePreparedVolumetricLayers(

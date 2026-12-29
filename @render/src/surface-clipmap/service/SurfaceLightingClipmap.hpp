@@ -53,6 +53,10 @@ class SurfaceLightingClipmap {
         return lastUpdatedTexelCount_;
     }
 
+    [[nodiscard]] bool hasPendingStaggeredReset() const noexcept {
+        return tracking_.staggeredRingResetActive;
+    }
+
   private:
     [[nodiscard]] bool ensureTransferBufferCapacity(std::uint32_t requiredBytes);
 

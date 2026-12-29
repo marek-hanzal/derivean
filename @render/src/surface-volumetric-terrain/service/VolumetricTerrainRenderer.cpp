@@ -3,6 +3,7 @@
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "hdr-bloom/constant/HdrBloomSettings.hpp"
+#include "planet-surface/constant/SurfaceUploadBudgetConstants.hpp"
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
@@ -60,7 +61,7 @@ void VolumetricTerrainRenderer::release() noexcept {
     hdrDepthWritePipeline_ = sdrDepthWritePipeline_ = nullptr;
     shadowDepthPipeline_ = prepassDepthPipeline_ = nullptr;
     frameCounter_ = chartReanchorEpoch_ = 0U;
-    initialWarmupCompleted_ = false;
+    initialWarmupCompleted_ = hasPendingNearFieldStratifiedTiles_ = hasPendingGpuUpload_ = false;
     remainingUnbuiltBrickCount_ = activeUploadedTriangleCount_ = 0U;
 }
 
@@ -134,11 +135,13 @@ bool VolumetricTerrainRenderer::prepareAndUploadFrame(
     std::span<const SurfaceChunkCacheKey> staticFallbackAncestors,
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief* relief,
     double planetRadiusMeters, const PlanetSurfaceUniforms& surfaceUniforms, core::WorkQueue* workQueue,
-    bool allowProgressiveStreaming, std::uint64_t landingGeneration) {
+    bool allowProgressiveStreaming, std::uint64_t landingGeneration, double gpuUploadBudgetMilliseconds,
+    double* recordedUploadMillisecondsOut) {
     coveredStaticChunkKeys_.clear();
     activeCoveredBrickSlots_.clear();
     activeCameraDrawableBricks_.clear();
     remainingUnbuiltBrickCount_ = activeUploadedTriangleCount_ = 0U;
+    hasPendingNearFieldStratifiedTiles_ = hasPendingGpuUpload_ = false;
     gpuArena_.lastUploadedBytes = 0U;
     if (device_ == nullptr || commandBuffer == nullptr || !isVolumetricTerrainEligible(relief)) {
         return true;
@@ -147,7 +150,7 @@ bool VolumetricTerrainRenderer::prepareAndUploadFrame(
     ++frameCounter_;
     static_cast<void>(engine::stratifiedContinuum::ensureNearFieldStratifiedMatterVolumeTiles(
         relief, engine::surfaceExplorer::surfaceGroundDirection(explorer, planetRadiusMeters), planetRadiusMeters,
-        workQueue));
+        workQueue, allowProgressiveStreaming ? 1U : 5U, &hasPendingNearFieldStratifiedTiles_));
     synchronizeFrameIdentity(explorer, *relief, planetRadiusMeters, landingGeneration);
     planVisibleVolumetricTerrainBricks(candidateStaticChunks, staticFallbackAncestors, explorer, *relief,
                                        planetRadiusMeters, explorer.chartMeters, chunkPlanCache_, plannedStaticChunks_,
@@ -161,12 +164,16 @@ bool VolumetricTerrainRenderer::prepareAndUploadFrame(
             : static_cast<std::uint32_t>(requestedBrickKeys_.size());
     const auto visibleMeshes = brickCache_.requestVisibleBricks(
         explorer, planetary, planetRadiusMeters, activeFrameSignature_.revision, requestedBrickKeys_, workQueue,
-        buildBudget, &remainingUnbuiltBrickCount_, relief);
+        buildBudget, &remainingUnbuiltBrickCount_, relief, false, false);
     if (remainingUnbuiltBrickCount_ == 0U) {
         initialWarmupCompleted_ = true;
     }
+    const std::size_t uploadByteCap =
+        allowProgressiveStreaming ? maximumProgressiveVolumetricUploadBytesPerFrame : 0U;
     if (!uploadVolumetricTerrainBricksToArena(device_, commandBuffer, gpuArena_, visibleMeshes, brickCache_,
-                                              planetRadiusMeters, frameCounter_)) {
+                                              planetRadiusMeters, frameCounter_, uploadByteCap,
+                                              allowProgressiveStreaming ? gpuUploadBudgetMilliseconds : -1.0,
+                                              &hasPendingGpuUpload_, recordedUploadMillisecondsOut)) {
         finishVolumetricTerrainGpuArenaSubmission(gpuArena_, false);
         return false;
     }
@@ -203,43 +210,12 @@ void VolumetricTerrainRenderer::drawOpaque(
     const AtmosphereLookupTextures* atmosphereLookupTextures, const SurfaceDetailTextures* surfaceDetailTextures,
     const CascadeShadowRenderer* cascadeShadowRenderer, const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
     bool useLinearHdrPipeline) const noexcept {
-    if (activeCameraDrawableBricks_.empty()) {
-        return;
-    }
     SDL_GPUGraphicsPipeline* pipeline = useLinearHdrPipeline ? hdrDepthWritePipeline_ : sdrDepthWritePipeline_;
-    if (pipeline == nullptr) {
-        return;
-    }
-
-    SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
-    if (surfaceClipmap != nullptr) {
-        surfaceClipmap->bind(renderPass);
-    }
-    if (volumetricCloudNoise != nullptr) {
-        volumetricCloudNoise->bind(renderPass, 3U);
-    }
-    if (atmosphereLookupTextures != nullptr) {
-        atmosphereLookupTextures->bind(renderPass, 5U);
-    }
-    if (surfaceDetailTextures != nullptr) {
-        surfaceDetailTextures->bind(renderPass, 8U);
-    }
-    if (cascadeShadowRenderer != nullptr) {
-        cascadeShadowRenderer->bindShadowMap(renderPass, 10U);
-    }
-    if (screenSpaceOcclusion != nullptr) {
-        screenSpaceOcclusion->bind(renderPass, 11U);
-    }
-
-    const AtmosphereLookupSamplingUniforms resolvedLookupUniforms =
-        atmosphereLookupUniforms != nullptr ? *atmosphereLookupUniforms : AtmosphereLookupSamplingUniforms{};
-    SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
-    SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &resolvedLookupUniforms, sizeof(resolvedLookupUniforms));
-    SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &magmaCrustUniforms, sizeof(magmaCrustUniforms));
-    SDL_PushGPUFragmentUniformData(commandBuffer, 3U, &cascadeShadowUniforms, sizeof(cascadeShadowUniforms));
-
-    detail::issueIndexedVolumetricBrickDraws(renderPass, commandBuffer, gpuArena_, surfaceUniforms,
-                                             activeCameraDrawableBricks_, false, true);
+    detail::issueVolumetricTerrainOpaqueDraw(renderPass, commandBuffer, pipeline, gpuArena_,
+                                             activeCameraDrawableBricks_, surfaceUniforms, atmosphereLookupUniforms,
+                                             magmaCrustUniforms, cascadeShadowUniforms, surfaceClipmap,
+                                             volumetricCloudNoise, atmosphereLookupTextures, surfaceDetailTextures,
+                                             cascadeShadowRenderer, screenSpaceOcclusion);
 }
 
 void VolumetricTerrainRenderer::finishSubmission(bool wasSubmitted) noexcept {

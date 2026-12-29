@@ -17,7 +17,11 @@ namespace derivean::engine::stratifiedContinuum {
 
 bool ensureNearFieldStratifiedMatterVolumeTiles(const surfaceExplorer::SurfaceRelief* relief,
                                                 const glm::dvec3& observerDirectionUnit, double planetRadiusMeters,
-                                                core::WorkQueue* workQueue) {
+                                                core::WorkQueue* workQueue, std::size_t maximumNewTilesToCompile,
+                                                bool* hasRemainingUncompiledTilesOut) {
+    if (hasRemainingUncompiledTilesOut != nullptr) {
+        *hasRemainingUncompiledTilesOut = false;
+    }
     if (relief == nullptr || !relief->stratifiedContinuumCache || !relief->planetaryCells ||
         !std::isfinite(planetRadiusMeters) || !(planetRadiusMeters > 0.0)) {
         return false;
@@ -66,6 +70,7 @@ bool ensureNearFieldStratifiedMatterVolumeTiles(const surfaceExplorer::SurfaceRe
     const std::size_t maximumPrefetchTiles =
         std::min<std::size_t>(probeOffsetsMeters.size(), tileCache.maximumResidentTiles());
     const std::uint64_t revisionBefore = tileCache.mutationRevision();
+    std::size_t compiledTileCount = 0U;
     for (const glm::dvec2& offsetMeters : probeOffsetsMeters) {
         if (seenKeyCount >= maximumPrefetchTiles) {
             break;
@@ -89,7 +94,14 @@ bool ensureNearFieldStratifiedMatterVolumeTiles(const surfaceExplorer::SurfaceRe
         if (tileCache.containsTileKey(key)) {
             continue;
         }
+        if (compiledTileCount >= maximumNewTilesToCompile) {
+            if (hasRemainingUncompiledTilesOut != nullptr) {
+                *hasRemainingUncompiledTilesOut = true;
+            }
+            break;
+        }
         static_cast<void>(tileCache.acquireOrCompileTile(planetary, probeDirection, planetRadiusMeters, parameters));
+        ++compiledTileCount;
     }
     return tileCache.mutationRevision() != revisionBefore;
 }

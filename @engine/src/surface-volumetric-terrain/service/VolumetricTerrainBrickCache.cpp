@@ -178,14 +178,18 @@ std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> VolumetricTerrain
     double radiusMeters, const VolumetricTerrainCacheRevision& revision,
     std::span<const VolumetricTerrainBrickKey> requestedKeys, core::WorkQueue* workQueue,
     std::uint32_t maximumBuildsPerCall, std::size_t* remainingUnbuiltCountOut,
-    const surfaceExplorer::SurfaceRelief* liveRelief, bool geometryOnlyForCollision) {
+    const surfaceExplorer::SurfaceRelief* liveRelief, bool geometryOnlyForCollision,
+    bool ensureNearFieldStratifiedTiles) {
     std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> visibleBricks;
     visibleBricks.reserve(requestedKeys.size());
     std::vector<VolumetricTerrainBrickKey> bricksToBuild;
     bricksToBuild.reserve(maximumBuildsPerCall);
 
-    const VolumetricTerrainCacheRevision effectiveRevision = detail::ensureNearFieldStratifiedTileAndRefreshRevision(
-        explorer, liveRelief, radiusMeters, revision, workQueue);
+    const VolumetricTerrainCacheRevision effectiveRevision =
+        ensureNearFieldStratifiedTiles
+            ? detail::ensureNearFieldStratifiedTileAndRefreshRevision(explorer, liveRelief, radiusMeters, revision,
+                                                                      workQueue)
+            : revision;
     std::unordered_set<VolumetricTerrainBrickKey, VolumetricTerrainBrickKeyHash> deduplicatedKeys;
     deduplicatedKeys.reserve(requestedKeys.size());
     std::uint64_t observedGeneration = 0U;

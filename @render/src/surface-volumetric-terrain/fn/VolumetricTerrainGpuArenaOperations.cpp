@@ -1,91 +1,68 @@
 #include "surface-volumetric-terrain/fn/VolumetricTerrainGpuArenaOperations.hpp"
 
 #include "surface-volumetric-terrain/constant/VolumetricTerrainRenderConstants.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricArenaPacking.hpp"
 #include "surface-volumetric-terrain/fn/VolumetricTerrainGpuArenaTransfer.hpp"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <unordered_set>
-#include <vector>
 
 namespace derivean::render::world {
 namespace {
 
-using detail::PackedVolumetricBrickPayload;
 using engine::surfaceVolumetricTerrain::VolumetricTerrainBrickKey;
-using engine::surfaceVolumetricTerrain::VolumetricTerrainBrickKeyHash;
 using engine::surfaceVolumetricTerrain::VolumetricTerrainBrickMesh;
 
 [[nodiscard]] bool rebuildCompactedVolumetricArenaSnapshot(
     SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer, VolumetricTerrainGpuArenaState& arenaState,
     std::span<const std::shared_ptr<const VolumetricTerrainBrickMesh>> activeMeshes,
     const engine::surfaceVolumetricTerrain::VolumetricTerrainBrickCache& brickCache, double planetRadiusMeters,
-    std::uint64_t currentFrameNumber) {
-    std::vector<PackedVolumetricBrickPayload> snapshotPayloads;
-    snapshotPayloads.reserve(activeMeshes.size() + arenaState.residentBricks.size());
-    std::unordered_set<VolumetricTerrainBrickKey, VolumetricTerrainBrickKeyHash> includedKeys;
-    includedKeys.reserve(activeMeshes.size() + arenaState.residentBricks.size());
-
-    std::uint32_t totalVertices = 0U;
-    std::uint32_t totalPaddedIndices = 0U;
-    const auto tryAppendSnapshotMesh = [&](const VolumetricTerrainBrickMesh& mesh, std::uint64_t lastUsedFrame) {
-        if (snapshotPayloads.size() >= volumetricGpuBrickMaximumResidentCount ||
-            !includedKeys.insert(mesh.key).second) {
-            return;
+    std::uint64_t currentFrameNumber, std::size_t maximumUploadBytesPerFrame, double gpuUploadBudgetMilliseconds,
+    bool* hasDeferredUploadOut, double* recordedUploadMillisecondsOut) {
+    const auto uploadStarted = std::chrono::steady_clock::now();
+    if (gpuUploadBudgetMilliseconds >= 0.0 && gpuUploadBudgetMilliseconds <= 0.0) {
+        if (hasDeferredUploadOut != nullptr) {
+            *hasDeferredUploadOut = true;
         }
-        PackedVolumetricBrickPayload payload{};
-        if (!detail::buildPackedVolumetricBrickPayload(mesh, planetRadiusMeters, lastUsedFrame, payload)) {
-            return;
-        }
-        const auto nextVertices = totalVertices + static_cast<std::uint32_t>(payload.vertices.size());
-        const auto nextIndices = totalPaddedIndices + static_cast<std::uint32_t>(payload.paddedIndices.size());
-        if (nextVertices > volumetricMaximumVertexArenaCount || nextIndices > volumetricMaximumIndexArenaCount) {
-            return;
-        }
-        totalVertices = nextVertices;
-        totalPaddedIndices = nextIndices;
-        snapshotPayloads.push_back(std::move(payload));
-    };
-
-    for (const auto& activeMesh : activeMeshes) {
-        if (activeMesh && activeMesh->valid && !activeMesh->empty) {
-            tryAppendSnapshotMesh(*activeMesh, currentFrameNumber);
-        }
-    }
-    for (const auto& [brickKey, slot] : arenaState.residentBricks) {
-        if (currentFrameNumber >= slot.lastUsedFrame + volumetricGpuBrickStaleGraceFrames) {
-            continue;
-        }
-        if (const auto residentMesh = brickCache.findResidentBrick(brickKey);
-            residentMesh && residentMesh->valid && !residentMesh->empty) {
-            tryAppendSnapshotMesh(*residentMesh, slot.lastUsedFrame);
-        }
+        return true;
     }
 
+    const detail::PackedVolumetricUploadBatch batch = detail::collectBudgetedVolumetricSnapshotPayloads(
+        arenaState, activeMeshes, brickCache, planetRadiusMeters, currentFrameNumber, maximumUploadBytesPerFrame,
+        gpuUploadBudgetMilliseconds, uploadStarted);
     arenaState.residentBricks.clear();
     arenaState.pendingAppendedKeys.clear();
     arenaState.vertexHighWaterCount = 0U;
     arenaState.indexHighWaterCount = 0U;
-    if (snapshotPayloads.empty()) {
+    if (hasDeferredUploadOut != nullptr) {
+        *hasDeferredUploadOut = batch.deferredAnyActiveMesh;
+    }
+    if (batch.payloads.empty()) {
         arenaState.requiresFullRebuild = false;
         return true;
     }
-    if (!detail::ensureVolumetricGpuStorageAndIndexBuffers(device, arenaState, totalVertices, totalPaddedIndices)) {
+    if (!detail::ensureVolumetricGpuStorageAndIndexBuffers(device, arenaState, batch.totalVertices,
+                                                           batch.totalPaddedIndices)) {
         arenaState.requiresFullRebuild = true;
         return false;
     }
     std::size_t uploadedBytes = 0U;
-    if (!detail::uploadContiguousVolumetricBrickPayloads(device, commandBuffer, arenaState, snapshotPayloads, 0U, 0U,
+    if (!detail::uploadContiguousVolumetricBrickPayloads(device, commandBuffer, arenaState, batch.payloads, 0U, 0U,
                                                          true, uploadedBytes)) {
         arenaState.requiresFullRebuild = true;
         return false;
     }
-    detail::recordUploadedVolumetricBrickSlots(arenaState, snapshotPayloads, arenaState.vertexHighWaterCount,
+    detail::recordUploadedVolumetricBrickSlots(arenaState, batch.payloads, arenaState.vertexHighWaterCount,
                                                arenaState.indexHighWaterCount, false);
     arenaState.hasPendingFullRebuild = true;
     arenaState.hasPendingIncrementalUpload = false;
     arenaState.requiresFullRebuild = false;
     arenaState.lastUploadedBytes = uploadedBytes;
+    if (recordedUploadMillisecondsOut != nullptr) {
+        *recordedUploadMillisecondsOut +=
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - uploadStarted).count();
+    }
     return true;
 }
 
@@ -121,8 +98,12 @@ bool uploadVolumetricTerrainBricksToArena(
     SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer, VolumetricTerrainGpuArenaState& arenaState,
     std::span<const std::shared_ptr<const VolumetricTerrainBrickMesh>> activeMeshes,
     const engine::surfaceVolumetricTerrain::VolumetricTerrainBrickCache& brickCache, double planetRadiusMeters,
-    std::uint64_t currentFrameNumber) {
+    std::uint64_t currentFrameNumber, std::size_t maximumUploadBytesPerFrame, double gpuUploadBudgetMilliseconds,
+    bool* hasDeferredUploadOut, double* recordedUploadMillisecondsOut) {
     arenaState.lastUploadedBytes = 0U;
+    if (hasDeferredUploadOut != nullptr) {
+        *hasDeferredUploadOut = false;
+    }
     if (device == nullptr || commandBuffer == nullptr || activeMeshes.empty()) {
         return true;
     }
@@ -131,57 +112,53 @@ bool uploadVolumetricTerrainBricksToArena(
                                      arenaState.requiresFullRebuild || arenaState.hasPendingIncrementalUpload ||
                                      arenaState.hasPendingFullRebuild;
     if (mustRebuildSnapshot) {
-        return rebuildCompactedVolumetricArenaSnapshot(device, commandBuffer, arenaState, activeMeshes, brickCache,
-                                                       planetRadiusMeters, currentFrameNumber);
+        return rebuildCompactedVolumetricArenaSnapshot(
+            device, commandBuffer, arenaState, activeMeshes, brickCache, planetRadiusMeters, currentFrameNumber,
+            maximumUploadBytesPerFrame, gpuUploadBudgetMilliseconds, hasDeferredUploadOut,
+            recordedUploadMillisecondsOut);
     }
 
-    std::vector<PackedVolumetricBrickPayload> newPayloads;
-    std::uint32_t additionalVertices = 0U;
-    std::uint32_t additionalIndices = 0U;
-    for (const auto& mesh : activeMeshes) {
-        if (!mesh || !mesh->valid || mesh->empty) {
-            continue;
-        }
-        if (const auto iterator = arenaState.residentBricks.find(mesh->key);
-            iterator != arenaState.residentBricks.end()) {
-            iterator->second.lastUsedFrame = currentFrameNumber;
-            continue;
-        }
-        PackedVolumetricBrickPayload payload{};
-        if (detail::buildPackedVolumetricBrickPayload(*mesh, planetRadiusMeters, currentFrameNumber, payload)) {
-            additionalVertices += static_cast<std::uint32_t>(payload.vertices.size());
-            additionalIndices += static_cast<std::uint32_t>(payload.paddedIndices.size());
-            newPayloads.push_back(std::move(payload));
-        }
+    const auto uploadStarted = std::chrono::steady_clock::now();
+    const detail::PackedVolumetricUploadBatch batch = detail::collectBudgetedVolumetricIncrementalPayloads(
+        arenaState, activeMeshes, planetRadiusMeters, currentFrameNumber, maximumUploadBytesPerFrame,
+        gpuUploadBudgetMilliseconds, uploadStarted);
+    if (hasDeferredUploadOut != nullptr) {
+        *hasDeferredUploadOut = batch.deferredAnyActiveMesh;
     }
-    if (newPayloads.empty()) {
+    if (batch.payloads.empty()) {
         return true;
     }
 
     const bool exceedsCapacity =
-        static_cast<std::uint64_t>(arenaState.vertexHighWaterCount) + additionalVertices >
+        static_cast<std::uint64_t>(arenaState.vertexHighWaterCount) + batch.totalVertices >
             arenaState.vertexCapacityCount ||
-        static_cast<std::uint64_t>(arenaState.indexHighWaterCount) + additionalIndices >
+        static_cast<std::uint64_t>(arenaState.indexHighWaterCount) + batch.totalPaddedIndices >
             arenaState.indexCapacityCount ||
-        arenaState.residentBricks.size() + newPayloads.size() > volumetricGpuBrickMaximumResidentCount;
+        arenaState.residentBricks.size() + batch.payloads.size() > volumetricGpuBrickMaximumResidentCount;
     if (exceedsCapacity) {
-        return rebuildCompactedVolumetricArenaSnapshot(device, commandBuffer, arenaState, activeMeshes, brickCache,
-                                                       planetRadiusMeters, currentFrameNumber);
+        return rebuildCompactedVolumetricArenaSnapshot(
+            device, commandBuffer, arenaState, activeMeshes, brickCache, planetRadiusMeters, currentFrameNumber,
+            maximumUploadBytesPerFrame, gpuUploadBudgetMilliseconds, hasDeferredUploadOut,
+            recordedUploadMillisecondsOut);
     }
 
     arenaState.previousVertexHighWaterCount = arenaState.vertexHighWaterCount;
     arenaState.previousIndexHighWaterCount = arenaState.indexHighWaterCount;
     arenaState.pendingAppendedKeys.clear();
     std::size_t uploadedBytes = 0U;
-    if (!detail::uploadContiguousVolumetricBrickPayloads(device, commandBuffer, arenaState, newPayloads,
+    if (!detail::uploadContiguousVolumetricBrickPayloads(device, commandBuffer, arenaState, batch.payloads,
                                                          arenaState.vertexHighWaterCount,
                                                          arenaState.indexHighWaterCount, false, uploadedBytes)) {
         return false;
     }
-    detail::recordUploadedVolumetricBrickSlots(arenaState, newPayloads, arenaState.vertexHighWaterCount,
+    detail::recordUploadedVolumetricBrickSlots(arenaState, batch.payloads, arenaState.vertexHighWaterCount,
                                                arenaState.indexHighWaterCount, true);
     arenaState.hasPendingIncrementalUpload = true;
     arenaState.lastUploadedBytes = uploadedBytes;
+    if (recordedUploadMillisecondsOut != nullptr) {
+        *recordedUploadMillisecondsOut +=
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - uploadStarted).count();
+    }
     return true;
 }
 

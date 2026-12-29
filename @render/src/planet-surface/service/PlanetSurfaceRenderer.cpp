@@ -149,7 +149,8 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
                                                  radiusMeters,
                                                  &options};
     if (!uploadPlanetSurfaceFrameResources(uploadInputs, staticUploadRequired, dynamicUploadRequired,
-                                           clockAndExposure_.lastUploadedGeometryBytes)) {
+                                           clockAndExposure_.lastUploadedGeometryBytes,
+                                           &clockAndExposure_.lastGpuUploadMilliseconds)) {
         finishSubmission(false);
         return false;
     }

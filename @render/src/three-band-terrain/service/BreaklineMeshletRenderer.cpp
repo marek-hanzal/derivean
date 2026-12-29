@@ -5,7 +5,10 @@
 #include "surface-volumetric-terrain/fn/PlanVisibleVolumetricChunks.hpp"
 #include "three-band-terrain/constant/ThreeBandTerrainRenderConstants.hpp"
 #include "three-band-terrain/fn/AcquireThreeBandTerrainPipelines.hpp"
+#include "three-band-terrain/fn/InternalThreeBandLiveOverlayOverlap.hpp"
 
+#include <array>
+#include <chrono>
 #include <cstddef>
 #include <span>
 #include <utility>
@@ -39,22 +42,8 @@ bool BreaklineMeshletRenderer::initialize(const device::GraphicsDevice& graphics
 }
 
 void BreaklineMeshletRenderer::release() noexcept {
-    if (device_ != nullptr) {
-        if (vertexStorageBuffer_ != nullptr) {
-            SDL_ReleaseGPUBuffer(device_, vertexStorageBuffer_);
-        }
-        if (indexBuffer_ != nullptr) {
-            SDL_ReleaseGPUBuffer(device_, indexBuffer_);
-        }
-        if (shellBlocksStorageBuffer_ != nullptr) {
-            SDL_ReleaseGPUBuffer(device_, shellBlocksStorageBuffer_);
-        }
-        if (uploadTransferBuffer_ != nullptr) {
-            SDL_ReleaseGPUTransferBuffer(device_, uploadTransferBuffer_);
-        }
-    }
-    vertexStorageBuffer_ = indexBuffer_ = shellBlocksStorageBuffer_ = nullptr;
-    uploadTransferBuffer_ = nullptr;
+    const std::array<SDL_GPUBuffer**, 3U> gpuBuffers{{&vertexStorageBuffer_, &indexBuffer_, &shellBlocksStorageBuffer_}};
+    detail::releaseThreeBandGpuBuffers(device_, gpuBuffers, uploadTransferBuffer_);
     vertexCapacityBytes_ = indexCapacityBytes_ = shellBlockCapacityBytes_ = uploadTransferCapacityBytes_ = 0U;
     hdrOpaquePipeline_ = sdrOpaquePipeline_ = shadowDepthPipeline_ = prepassDepthPipeline_ = nullptr;
     device_ = nullptr;
@@ -73,9 +62,8 @@ void BreaklineMeshletRenderer::release() noexcept {
     stagedShellBlocks_.clear();
     activeFrameIdentity_ = {};
     hasPendingUpload_ = pendingBufferMutation_ = activeFrameDrawsCommitted_ = initialWarmupCompleted_ =
-        coveredKeysMatchLastUpload_ = false;
-    frameCounter_ = 0U;
-    remainingUnbuiltTileCount_ = committedTriangleCount_ = committedShellBlockCount_ = 0U;
+        coveredKeysMatchLastUpload_ = deferredGpuUploadPending_ = false;
+    frameCounter_ = remainingUnbuiltTileCount_ = committedTriangleCount_ = committedShellBlockCount_ = 0U;
     pendingTriangleCount_ = pendingShellBlockCount_ = lastUploadedGeometryBytes_ = 0U;
 }
 
@@ -89,9 +77,17 @@ void BreaklineMeshletRenderer::synchronizeFrameIdentity(const engine::surfaceExp
     }
     const bool onlyLiveOverlayChanged =
         activeFrameIdentity_.initialized && activeFrameIdentity_.matchesBasePlanetaryIdentity(nextIdentity);
-    tileCache_.clear();
-    if (!onlyLiveOverlayChanged) {
+    if (onlyLiveOverlayChanged) {
+        const bool erasedAnyTile = detail::eraseBandBTilesOverlappingChangedLiveOverlay(
+            tileCache_, activeFrameIdentity_, nextIdentity, explorer, relief, planetRadiusMeters);
+        activeFrameIdentity_ = nextIdentity;
+        if (!erasedAnyTile) {
+            return;
+        }
+    } else {
+        tileCache_.clear();
         initialWarmupCompleted_ = false;
+        activeFrameIdentity_ = nextIdentity;
     }
     lastUploadedKeySequence_.clear();
     pendingUploadedKeySequence_.clear();
@@ -101,7 +97,6 @@ void BreaklineMeshletRenderer::synchronizeFrameIdentity(const engine::surfaceExp
     coveredKeysMatchLastUpload_ = false;
     committedTriangleCount_ = committedShellBlockCount_ = pendingTriangleCount_ = pendingShellBlockCount_ = 0U;
     activeFrameDrawsCommitted_ = false;
-    activeFrameIdentity_ = nextIdentity;
 }
 
 bool BreaklineMeshletRenderer::prepareAndUploadFrame(SDL_GPUCommandBuffer* commandBuffer,
@@ -113,11 +108,13 @@ bool BreaklineMeshletRenderer::prepareAndUploadFrame(SDL_GPUCommandBuffer* comma
                                                      const engine::surfaceExplorer::SurfaceExplorer& explorer,
                                                      const engine::surfaceExplorer::SurfaceRelief* relief,
                                                      double planetRadiusMeters, core::WorkQueue* workQueue,
-                                                     bool allowProgressiveStreaming, std::uint64_t landingGeneration) {
+                                                     bool allowProgressiveStreaming, std::uint64_t landingGeneration,
+                                                     double gpuUploadBudgetMilliseconds,
+                                                     double* recordedUploadMillisecondsOut) {
     pendingDrawBatches_.clear();
     pendingUploadedKeySequence_.clear();
     remainingUnbuiltTileCount_ = pendingTriangleCount_ = pendingShellBlockCount_ = lastUploadedGeometryBytes_ = 0U;
-    hasPendingUpload_ = pendingBufferMutation_ = activeFrameDrawsCommitted_ = false;
+    hasPendingUpload_ = pendingBufferMutation_ = activeFrameDrawsCommitted_ = deferredGpuUploadPending_ = false;
     if (device_ == nullptr || commandBuffer == nullptr || !isVolumetricTerrainEligible(relief) ||
         candidateStaticChunks.empty()) {
         coveredStaticChunkKeys_.clear();
@@ -148,27 +145,33 @@ bool BreaklineMeshletRenderer::prepareAndUploadFrame(SDL_GPUCommandBuffer* comma
         coveredKeysMatchLastUpload_ = false;
         return true;
     }
-    const bool matchesLastUpload = activeKeySequence_ == lastUploadedKeySequence_ && !committedDrawBatches_.empty() &&
-                                   vertexStorageBuffer_ != nullptr && indexBuffer_ != nullptr &&
-                                   shellBlocksStorageBuffer_ != nullptr;
-    if (matchesLastUpload) {
+    const bool hasCommittedGpuDraws = !committedDrawBatches_.empty() && vertexStorageBuffer_ != nullptr &&
+                                      indexBuffer_ != nullptr && shellBlocksStorageBuffer_ != nullptr;
+    if (activeKeySequence_ == lastUploadedKeySequence_ && hasCommittedGpuDraws) {
         if (!coveredKeysMatchLastUpload_) {
-            coveredStaticChunkKeys_.clear();
-            for (const BandBMeshletTileKey& activeKey : activeKeySequence_) {
-                coveredStaticChunkKeys_.insert(activeKey.boundsKey);
-            }
+            detail::populateBandBCoveredStaticChunkKeys(activeKeySequence_, coveredStaticChunkKeys_);
             coveredKeysMatchLastUpload_ = true;
         }
         activeFrameDrawsCommitted_ = true;
         return true;
     }
 
-    coveredStaticChunkKeys_.clear();
-    for (const BandBMeshletTileKey& activeKey : activeKeySequence_) {
-        coveredStaticChunkKeys_.insert(activeKey.boundsKey);
+    if (allowProgressiveStreaming && gpuUploadBudgetMilliseconds >= 0.0 && gpuUploadBudgetMilliseconds <= 0.0) {
+        deferredGpuUploadPending_ = true;
+        if (hasCommittedGpuDraws) {
+            detail::populateBandBCoveredStaticChunkKeys(lastUploadedKeySequence_, coveredStaticChunkKeys_);
+            activeFrameDrawsCommitted_ = coveredKeysMatchLastUpload_ = true;
+        } else {
+            coveredStaticChunkKeys_.clear();
+            coveredKeysMatchLastUpload_ = false;
+        }
+        return true;
     }
+
+    detail::populateBandBCoveredStaticChunkKeys(activeKeySequence_, coveredStaticChunkKeys_);
     coveredKeysMatchLastUpload_ = false;
     pendingBufferMutation_ = true;
+    const auto uploadStarted = std::chrono::steady_clock::now();
     if (!detail::stageAndUploadActiveBandBTiles(
             device_, commandBuffer, activeTiles_, stagedVertices_, stagedIndices_, stagedShellBlocks_,
             pendingDrawBatches_, pendingTriangleCount_, pendingShellBlockCount_, lastUploadedGeometryBytes_,
@@ -176,6 +179,10 @@ bool BreaklineMeshletRenderer::prepareAndUploadFrame(SDL_GPUCommandBuffer* comma
             shellBlockCapacityBytes_, uploadTransferBuffer_, uploadTransferCapacityBytes_)) {
         coveredStaticChunkKeys_.clear();
         return false;
+    }
+    if (recordedUploadMillisecondsOut != nullptr) {
+        *recordedUploadMillisecondsOut +=
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - uploadStarted).count();
     }
     pendingUploadedKeySequence_.assign(activeKeySequence_.begin(), activeKeySequence_.end());
     hasPendingUpload_ = true;

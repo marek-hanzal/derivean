@@ -1,6 +1,8 @@
 #pragma once
 
+#include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-volumetric-terrain/VolumetricTerrainCoreChecks.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainPerimeterTests.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainTestFixtures.hpp"
 #include "surface-volumetric-terrain/fn/BuildVolumetricTerrainBrick.hpp"
@@ -34,8 +36,16 @@ using namespace derivean::engine::test::volumetricFixtures;
                                                                            .lithificationFraction = 0.90f,
                                                                            .brittleDamage = 0.55f,
                                                                        });
+    auto stratifiedCache = std::make_shared<stratifiedContinuum::StratifiedMatterVolumeTileCache>();
+    stratifiedCache->registerMutableTile(volumetricCoreChecks::buildOverhangTestStratifiedTile(explorer, 118.0, 120.2, 123.0));
+    const surfaceExplorer::SurfaceRelief overhangRelief{
+        .planetaryCells = canyonPlanet,
+        .stratifiedContinuumCache = stratifiedCache,
+        .baseRevision = 1U,
+        .revision = 1U,
+    };
     const VolumetricTerrainColumnGrid grid =
-        sampleVolumetricTerrainColumnGrid(explorer, *canyonPlanet, testEarthRadiusMeters, 0, 0, 4U);
+        sampleVolumetricTerrainColumnGrid(explorer, *canyonPlanet, testEarthRadiusMeters, 0, 0, 4U, &overhangRelief);
     const std::uint8_t coarseMask = surfaceExplorer::eastCoarseEdge | surfaceExplorer::southCoarseEdge;
 
     auto quantizeKey = [](const glm::vec3& position) noexcept {
@@ -151,7 +161,7 @@ using namespace derivean::engine::test::volumetricFixtures;
 [[nodiscard]] inline bool checkWatertightHorizontalAndVerticalBrickSeams() {
     const auto explorer = makeMidLatitudeVolumetricExplorer();
     const auto canyonPlanet = buildSyntheticVolumetricPlanet(explorer, SyntheticVolumetricPlanetConfiguration{
-                                                                           .baseElevationMeters = 120.0,
+                                                                           .baseElevationMeters = 118.2,
                                                                            .eastSlopeGradient = 1.05,
                                                                            .coarseSiliciclasticMeters = 240.0f,
                                                                            .fineSiliciclasticMeters = 140.0f,

@@ -20,7 +20,7 @@ class SurfacePlayerCollision;
 [[nodiscard]] glm::dvec3 surfaceGroundDirection(const SurfaceExplorer& explorer, double radiusMeters) noexcept;
 void settleSurfaceLanding(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& relief) noexcept;
 void reconcileSurfaceSupport(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& previous,
-                             const SurfaceRelief& next) noexcept;
+                             const SurfaceRelief& next, core::WorkQueue* workQueue = nullptr) noexcept;
 [[nodiscard]] double readSurfaceExplorerFeetElevationMeters(const SurfaceExplorer& explorer, double radiusMeters,
                                                             const SurfaceRelief* relief) noexcept;
 void reconcileSurfaceSupportAfterInPlaceReliefMutation(SurfaceExplorer& explorer, double radiusMeters,

@@ -10,6 +10,43 @@
 
 namespace derivean::engine::stratifiedContinuum {
 
+void StratifiedMatterVolumeTileCache::recordLocalizedTileSetMutationLocked(
+    std::span<const std::shared_ptr<const StratifiedMatterVolumeTile>> affectedTiles) noexcept {
+    if (affectedTiles.empty()) {
+        return;
+    }
+    const std::uint64_t nextRevision = mutationRevision_.load(std::memory_order_relaxed) + 1U;
+    bool recordedAny = false;
+    for (const auto& affectedTile : affectedTiles) {
+        if (affectedTile) {
+            mutationFootprintHistory_.recordLocalizedFootprint(
+                buildFullStratifiedTileMutationFootprint(*affectedTile, nextRevision));
+            recordedAny = true;
+        }
+    }
+    if (!recordedAny) {
+        mutationFootprintHistory_.recordFullInvalidation(nextRevision);
+    }
+    mutationRevision_.store(nextRevision, std::memory_order_release);
+}
+
+std::shared_ptr<StratifiedMatterVolumeTile> StratifiedMatterVolumeTileCache::restoreArchivedTileAndRecordMutationLocked(
+    const StratifiedMatterVolumeTileKey& tileKey) {
+    auto restored = takeArchivedTileLocked(tileKey);
+    if (!restored) {
+        return nullptr;
+    }
+    std::vector<std::shared_ptr<const StratifiedMatterVolumeTile>> affectedTiles;
+    const bool evictedOrReplacedActiveTile = storeTileLocked(restored, &affectedTiles);
+    if (restored->active) {
+        affectedTiles.push_back(restored);
+    }
+    if (restored->active || evictedOrReplacedActiveTile) {
+        recordLocalizedTileSetMutationLocked(affectedTiles);
+    }
+    return restored;
+}
+
 void StratifiedMatterVolumeTileCache::archiveMutatedSlotLocked(const CacheSlot& slot) {
     if (maximumArchivedMutatedTiles_ == 0U || !slot.tile || !slot.tile->hasLiveMutation) {
         return;
@@ -165,16 +202,17 @@ bool StratifiedMatterVolumeTileCache::restoreArchivedExplicitTilesCoveringDirect
         return false;
     }
     bool restoredAny = false;
+    std::vector<std::shared_ptr<const StratifiedMatterVolumeTile>> affectedTiles;
     for (const StratifiedMatterVolumeTileKey& key : matchingKeys) {
         if (auto restored = takeArchivedTileLocked(key)) {
-            static_cast<void>(storeTileLocked(std::move(restored)));
+            const std::shared_ptr<const StratifiedMatterVolumeTile> restoredReference = restored;
+            static_cast<void>(storeTileLocked(std::move(restored), &affectedTiles));
+            affectedTiles.push_back(restoredReference);
             restoredAny = true;
         }
     }
     if (restoredAny) {
-        const std::uint64_t nextRevision = mutationRevision_.load(std::memory_order_relaxed) + 1U;
-        mutationFootprintHistory_.recordFullInvalidation(nextRevision);
-        mutationRevision_.store(nextRevision, std::memory_order_release);
+        recordLocalizedTileSetMutationLocked(affectedTiles);
     }
     return restoredAny;
 }

@@ -1,8 +1,17 @@
 #pragma once
 
+#include "cascade-shadows/schema/CascadeShadowShaderUniforms.hpp"
+#include "cascade-shadows/service/CascadeShadowRenderer.hpp"
+#include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
+#include "planet-surface/schema/MagmaCrustShaderUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
+#include "planet-surface/service/AtmosphereLookupTextures.hpp"
+#include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
+#include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-chunk-cache/schema/SurfaceChunkBoundsKey.hpp"
+#include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
+#include "surface-detail-textures/service/SurfaceDetailTextures.hpp"
 #include "surface-volumetric-terrain/fn/PlanVisibleVolumetricChunks.hpp"
 #include "surface-volumetric-terrain/fn/VolumetricTerrainBrickCulling.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBatchUniforms.hpp"
@@ -119,6 +128,46 @@ inline void issueIndexedVolumetricBrickDraws(SDL_GPURenderPass* renderPass, SDL_
         SDL_PushGPUVertexUniformData(commandBuffer, 1U, &batchUniforms, sizeof(batchUniforms));
         SDL_DrawGPUIndexedPrimitives(renderPass, slot.indexCount, 1U, slot.firstIndex, 0, 0U);
     }
+}
+
+inline void issueVolumetricTerrainOpaqueDraw(
+    SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer, SDL_GPUGraphicsPipeline* pipeline,
+    const VolumetricTerrainGpuArenaState& gpuArena, std::span<const VolumetricTerrainGpuBrickSlot> drawableBricks,
+    const PlanetSurfaceUniforms& surfaceUniforms, const AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
+    const MagmaCrustShaderUniforms& magmaCrustUniforms, const CascadeShadowShaderUniforms& cascadeShadowUniforms,
+    const SurfaceLightingClipmap* surfaceClipmap, const VolumetricCloudNoiseTextures* volumetricCloudNoise,
+    const AtmosphereLookupTextures* atmosphereLookupTextures, const SurfaceDetailTextures* surfaceDetailTextures,
+    const CascadeShadowRenderer* cascadeShadowRenderer,
+    const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion) noexcept {
+    if (pipeline == nullptr || drawableBricks.empty()) {
+        return;
+    }
+    SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
+    if (surfaceClipmap != nullptr) {
+        surfaceClipmap->bind(renderPass);
+    }
+    if (volumetricCloudNoise != nullptr) {
+        volumetricCloudNoise->bind(renderPass, 3U);
+    }
+    if (atmosphereLookupTextures != nullptr) {
+        atmosphereLookupTextures->bind(renderPass, 5U);
+    }
+    if (surfaceDetailTextures != nullptr) {
+        surfaceDetailTextures->bind(renderPass, 8U);
+    }
+    if (cascadeShadowRenderer != nullptr) {
+        cascadeShadowRenderer->bindShadowMap(renderPass, 10U);
+    }
+    if (screenSpaceOcclusion != nullptr) {
+        screenSpaceOcclusion->bind(renderPass, 11U);
+    }
+    const AtmosphereLookupSamplingUniforms resolvedLookupUniforms =
+        atmosphereLookupUniforms != nullptr ? *atmosphereLookupUniforms : AtmosphereLookupSamplingUniforms{};
+    SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
+    SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &resolvedLookupUniforms, sizeof(resolvedLookupUniforms));
+    SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &magmaCrustUniforms, sizeof(magmaCrustUniforms));
+    SDL_PushGPUFragmentUniformData(commandBuffer, 3U, &cascadeShadowUniforms, sizeof(cascadeShadowUniforms));
+    issueIndexedVolumetricBrickDraws(renderPass, commandBuffer, gpuArena, surfaceUniforms, drawableBricks, false, true);
 }
 
 } // namespace derivean::render::world::detail

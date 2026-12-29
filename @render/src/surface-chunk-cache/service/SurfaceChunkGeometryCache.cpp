@@ -26,8 +26,7 @@ void SurfaceChunkGeometryCache::clear() noexcept {
     lastStaticFallbackAncestors_.clear();
     lastDeferredDynamicKeys_.clear();
     totalStaticEstimatedBytes_ = lastFrameTransitionUpdatedCount_ = 0U;
-    hasBaseIdentity_ = hasFlowAnchorIdentity_ = hasDynamicBaked_ = progressiveStreamingArmed_ =
-        lastFrameHadDeferredStaticChunks_ = false;
+    hasBaseIdentity_ = hasFlowAnchorIdentity_ = hasDynamicBaked_ = lastFrameHadDeferredStaticChunks_ = false;
     lastDynamicPatchRevision_ = lastLiveBolideLedgerRevision_ = lastLiveBolideThermalRevision_ =
         lastLiveSeismicLedgerRevision_ = lastLiveSeismicThermalRevision_ = flowAnchorGeneration_ = 0U;
     lastFlowFluidKind_ = engine::surfaceExplorer::SurfaceFlowFluidKind::Magma;
@@ -41,12 +40,9 @@ void SurfaceChunkGeometryCache::synchronizeBaseIdentity(const engine::surfaceExp
     const SurfaceChunkCacheIdentity current =
         makeSurfaceChunkCacheIdentity(explorer, radiusMeters, relief, currentLandingGeneration_);
     if (!hasBaseIdentity_ || !(current == baseIdentity_)) {
-        const bool preserveProgressiveArming =
-            hasBaseIdentity_ && progressiveStreamingArmed_ && isChartReanchorIdentityTransition(baseIdentity_, current);
         clear();
         baseIdentity_ = current;
         hasBaseIdentity_ = true;
-        progressiveStreamingArmed_ = preserveProgressiveArming;
     }
 }
 
@@ -108,9 +104,8 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(
                                                       batchKeys, builtChunks, explorer, radiusMeters);
     };
 
-    const bool useProgressiveBudget = allowProgressiveStreaming_ && progressiveStreamingArmed_ &&
-                                      !context.uniformPlanet &&
-                                      missingChunks.size() > staticProgressiveChunkBudgetPerFrame;
+    const bool useProgressiveBudget =
+        allowProgressiveStreaming_ && !context.uniformPlanet && missingChunks.size() > staticProgressiveChunkBudgetPerFrame;
     if (!missingChunks.empty()) {
         if (useProgressiveBudget) {
             bakeMissingStaticChunksProgressively(missingChunks, missingKeys, staticEntries_, lastDeferredDynamicKeys_,
@@ -149,9 +144,6 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(
             staticChunks, warmResolvedEntries, frameCounter_, displayTimeEnabled_, currentDisplayTimeSeconds_,
             totalStaticEstimatedBytes_, activeTransitionKeys_, lastFrameTransitionUpdatedCount_, resolvedEntriesOut);
     }
-    if (allowProgressiveStreaming_) {
-        progressiveStreamingArmed_ = true;
-    }
     lastDeferredDynamicKeys_.clear();
     if (anyTransitionUpdatedOut != nullptr) {
         *anyTransitionUpdatedOut = lastFrameTransitionUpdatedCount_ > 0U;
@@ -186,9 +178,8 @@ void SurfaceChunkGeometryCache::resolveDynamicChunks(
         relief.planetaryCells && engine::surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief.planetaryCells)
             ? &*relief.planetaryCells
             : nullptr;
-    const std::size_t maximumNewBases = (allowProgressiveStreaming_ && progressiveStreamingArmed_)
-                                            ? dynamicBaseProgressiveBudgetPerFrame
-                                            : std::numeric_limits<std::size_t>::max();
+    const std::size_t maximumNewBases = allowProgressiveStreaming_ ? dynamicBaseProgressiveBudgetPerFrame
+                                                                   : std::numeric_limits<std::size_t>::max();
     populateMissingDynamicSurfaceChunkBases(dynamicCandidates, dynamicBases_, dynamicBakedEntries_, frameCounter_,
                                             flowAnchorGeneration_, explorer, radiusMeters, relief, planetary, localFlow,
                                             workQueue, maximumNewBases);

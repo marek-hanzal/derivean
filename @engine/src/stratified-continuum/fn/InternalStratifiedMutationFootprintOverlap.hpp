@@ -42,6 +42,25 @@ inline constexpr std::size_t stratifiedMutationFootprintHistoryCapacity = 64U;
     };
 }
 
+[[nodiscard]] inline StratifiedTileMutationFootprint buildFullStratifiedTileMutationFootprint(
+    const StratifiedMatterVolumeTile& tile, std::uint64_t mutationRevision) noexcept {
+    const double minimumElevationMeters =
+        std::isfinite(tile.minimumElevationMeters) ? tile.minimumElevationMeters : -1.0e9;
+    const double maximumElevationMeters =
+        std::isfinite(tile.maximumElevationMeters) ? tile.maximumElevationMeters : 1.0e9;
+    const StratifiedTileDirtyBounds fullTileBounds{
+        .hasVisualOrCollisionChange = true,
+        .fullTileDirty = true,
+        .minimumEastMeters = tile.volume.originEastMeters,
+        .maximumEastMeters = tile.volume.originEastMeters + 2.0 * tile.halfExtentEastMeters,
+        .minimumNorthMeters = tile.volume.originNorthMeters,
+        .maximumNorthMeters = tile.volume.originNorthMeters + 2.0 * tile.halfExtentNorthMeters,
+        .minimumElevationMeters = minimumElevationMeters,
+        .maximumElevationMeters = maximumElevationMeters,
+    };
+    return buildStratifiedTileMutationFootprint(tile, fullTileBounds, mutationRevision);
+}
+
 [[nodiscard]] inline bool doesChartBoxOverlapMutationFootprint(
     const StratifiedTileMutationFootprint& footprint, const glm::dvec3& chartEast, const glm::dvec3& chartUp,
     const glm::dvec3& chartSouth, double radiusMeters, glm::dvec2 minimumChartMeters, glm::dvec2 maximumChartMeters,
@@ -111,8 +130,10 @@ struct StratifiedMutationFootprintHistory {
         if (entryCount == 0U) {
             earliestTrackedRevision = footprint.mutationRevision;
         } else if (entryCount == stratifiedMutationFootprintHistoryCapacity) {
+            const std::uint64_t evictedRevision = footprints[writeIndex].mutationRevision;
             const std::size_t nextOldestIndex = (writeIndex + 1U) % stratifiedMutationFootprintHistoryCapacity;
-            earliestTrackedRevision = footprints[nextOldestIndex].mutationRevision;
+            earliestTrackedRevision = std::max(earliestTrackedRevision,
+                                               std::max(evictedRevision + 1U, footprints[nextOldestIndex].mutationRevision));
         }
         footprints[writeIndex] = footprint;
         writeIndex = (writeIndex + 1U) % stratifiedMutationFootprintHistoryCapacity;

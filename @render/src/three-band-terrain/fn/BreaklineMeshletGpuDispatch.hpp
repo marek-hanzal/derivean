@@ -11,6 +11,7 @@
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "three-band-terrain/constant/ThreeBandTerrainRenderConstants.hpp"
 #include "three-band-terrain/fn/BuildBandBMeshletTile.hpp"
+#include "three-band-terrain/fn/InternalThreeBandLiveOverlayOverlap.hpp"
 #include "three-band-terrain/fn/PlanVisibleBandBChunks.hpp"
 #include "three-band-terrain/fn/UploadThreeBandGpuBuffers.hpp"
 #include "three-band-terrain/schema/BreaklineMeshletBatchUniforms.hpp"
@@ -32,6 +33,8 @@ namespace derivean::render::world::detail {
 struct CachedBandBMeshletEntry {
     std::shared_ptr<const CompiledBandBMeshletTile> tile;
     std::uint64_t lastUsedFrame = 0U;
+    bool bakedWithIncandescentLiveBolide = false;
+    bool bakedWithIncandescentLiveSeismic = false;
 };
 
 using BandBMeshletTileCacheMap =
@@ -81,9 +84,20 @@ inline void buildMissingBandBTileCacheEntries(std::span<const BandBMeshletTileKe
         }
     }
     for (std::size_t index = 0U; index < buildCount; ++index) {
+        const auto& boundsKey = missingKeys[index].boundsKey;
+        const double edgeMeters = static_cast<double>(boundsKey.edgeMeters);
+        const double padMeters = 2.0 * (edgeMeters / static_cast<double>(bandBGridPointsPerSide - 1U));
+        const ThreeBandIncandescentOverlayFlags incandescentFlags = detectChartBoundsIncandescentLiveOverlays(
+            explorer, relief, planetRadiusMeters,
+            {static_cast<double>(boundsKey.westMeters) - padMeters,
+             static_cast<double>(boundsKey.northMeters) - padMeters},
+            {static_cast<double>(boundsKey.westMeters) + edgeMeters + padMeters,
+             static_cast<double>(boundsKey.northMeters) + edgeMeters + padMeters});
         tileCache[missingKeys[index]] = CachedBandBMeshletEntry{
             .tile = std::make_shared<CompiledBandBMeshletTile>(std::move(builtTiles[index])),
             .lastUsedFrame = frameCounter,
+            .bakedWithIncandescentLiveBolide = incandescentFlags.hasIncandescentLiveBolide,
+            .bakedWithIncandescentLiveSeismic = incandescentFlags.hasIncandescentLiveSeismic,
         };
     }
     evictStaleBandBTileCacheEntries(tileCache);

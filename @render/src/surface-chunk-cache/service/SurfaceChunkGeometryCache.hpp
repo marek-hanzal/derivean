@@ -108,7 +108,6 @@ class SurfaceChunkGeometryCache {
     double currentDisplayTimeSeconds_ = 0.0;
     bool displayTimeEnabled_ = false;
     bool allowProgressiveStreaming_ = false;
-    bool progressiveStreamingArmed_ = false;
     bool lastFrameHadDeferredStaticChunks_ = false;
     std::uint64_t currentLandingGeneration_ = 0U;
     std::size_t totalStaticEstimatedBytes_ = 0U;

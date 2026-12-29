@@ -101,10 +101,8 @@ float4 fragmentMain(VolumetricTerrainVertexOutput input) : SV_Target {
         input.surfaceOffsetFromEyeMeters, uniforms.flashlightOriginOffsetAndRangeMeters,
         uniforms.flashlightDirectionAndPower, uniforms.flashlightConeAndReferenceDistance);
 
-    const VolumetricMatterShadingResult matterShading = evaluateVolumetricMatterShading(
-        surfaceDetailNormalHeightCavityArray, surfaceDetailMaterialArray, input, uniforms.surfaceGrid.xy,
-        uniforms.surfaceGrid.z, materialDerivativeX, materialDerivativeY, surfaceNormal, radialUp, viewDirectionUnit,
-        sunDirection, eyeDistanceMeters);
+    const VolumetricMatterShadingResult matterShading =
+        evaluateVolumetricMatterShading(input, surfaceNormal, radialUp, viewDirectionUnit);
 
     const float bakedVolumetricOcclusion = saturate(input.linearAlbedoAndBakedOcclusion.w);
     const float screenSpaceOcclusion = sampleScreenSpaceAmbientOcclusion(

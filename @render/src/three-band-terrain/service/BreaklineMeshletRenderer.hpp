@@ -59,7 +59,9 @@ class BreaklineMeshletRenderer {
                                              const engine::surfaceExplorer::SurfaceExplorer& explorer,
                                              const engine::surfaceExplorer::SurfaceRelief* relief,
                                              double planetRadiusMeters, core::WorkQueue* workQueue,
-                                             bool allowProgressiveStreaming, std::uint64_t landingGeneration);
+                                             bool allowProgressiveStreaming, std::uint64_t landingGeneration,
+                                             double gpuUploadBudgetMilliseconds = -1.0,
+                                             double* recordedUploadMillisecondsOut = nullptr);
 
     void drawDepthOnly(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                        const PlanetSurfaceUniforms& passUniforms, SurfaceDepthPassMode depthPassMode) const noexcept;
@@ -85,7 +87,7 @@ class BreaklineMeshletRenderer {
     }
 
     [[nodiscard]] bool hasPendingProgressiveTiles() const noexcept {
-        return remainingUnbuiltTileCount_ > 0U;
+        return remainingUnbuiltTileCount_ > 0U || deferredGpuUploadPending_;
     }
 
     [[nodiscard]] std::size_t visibleMeshletCount() const noexcept {
@@ -151,6 +153,7 @@ class BreaklineMeshletRenderer {
     bool activeFrameDrawsCommitted_ = false;
     bool initialWarmupCompleted_ = false;
     bool coveredKeysMatchLastUpload_ = false;
+    bool deferredGpuUploadPending_ = false;
     std::uint64_t frameCounter_ = 0U;
     std::size_t remainingUnbuiltTileCount_ = 0U;
     std::size_t committedTriangleCount_ = 0U;

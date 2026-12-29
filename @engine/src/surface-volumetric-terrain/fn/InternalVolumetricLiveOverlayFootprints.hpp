@@ -23,10 +23,14 @@ inline constexpr std::uint8_t liveOverlayBitMagmaFlow = 1U << 2U;
 inline constexpr std::uint8_t liveOverlayBitWaterDrawdown = 1U << 3U;
 inline constexpr std::uint8_t liveOverlayBitSeaIceWave = 1U << 4U;
 inline constexpr std::uint8_t liveOverlayBitStratifiedContinuum = 1U << 5U;
+inline constexpr std::uint8_t liveOverlayBitIncandescentBolide = 1U << 6U;
+inline constexpr std::uint8_t liveOverlayBitIncandescentSeismic = 1U << 7U;
 
 struct VolumetricLiveOverlayFootprintOverlap {
     bool touchesLiveBolideCraters = false;
+    bool touchesIncandescentLiveBolideCraters = false;
     bool touchesLiveSeismicEdits = false;
+    bool touchesIncandescentLiveSeismicEdits = false;
     bool touchesLiveMagmaFlow = false;
     bool touchesLiveWaterDrawdown = false;
     bool touchesLiveSeaIceWave = false;
@@ -40,25 +44,33 @@ struct VolumetricLiveOverlayFootprintOverlap {
 
 [[nodiscard]] inline std::uint8_t encodeVolumetricLiveOverlayMask(
     const VolumetricLiveOverlayFootprintOverlap& overlap) noexcept {
-    return static_cast<std::uint8_t>((overlap.touchesLiveBolideCraters ? liveOverlayBitBolide : 0U) |
-                                     (overlap.touchesLiveSeismicEdits ? liveOverlayBitSeismic : 0U) |
-                                     (overlap.touchesLiveMagmaFlow ? liveOverlayBitMagmaFlow : 0U) |
-                                     (overlap.touchesLiveWaterDrawdown ? liveOverlayBitWaterDrawdown : 0U) |
-                                     (overlap.touchesLiveSeaIceWave ? liveOverlayBitSeaIceWave : 0U) |
-                                     (overlap.touchesStratifiedContinuum ? liveOverlayBitStratifiedContinuum : 0U));
+    return static_cast<std::uint8_t>(
+        (overlap.touchesLiveBolideCraters ? liveOverlayBitBolide : 0U) |
+        (overlap.touchesIncandescentLiveBolideCraters ? liveOverlayBitIncandescentBolide : 0U) |
+        (overlap.touchesLiveSeismicEdits ? liveOverlayBitSeismic : 0U) |
+        (overlap.touchesIncandescentLiveSeismicEdits ? liveOverlayBitIncandescentSeismic : 0U) |
+        (overlap.touchesLiveMagmaFlow ? liveOverlayBitMagmaFlow : 0U) |
+        (overlap.touchesLiveWaterDrawdown ? liveOverlayBitWaterDrawdown : 0U) |
+        (overlap.touchesLiveSeaIceWave ? liveOverlayBitSeaIceWave : 0U) |
+        (overlap.touchesStratifiedContinuum ? liveOverlayBitStratifiedContinuum : 0U));
 }
 
 [[nodiscard]] inline unsigned int computeChangedVolumetricLiveOverlayBits(
     const VolumetricTerrainCacheRevision& previousRevision,
     const VolumetricTerrainCacheRevision& nextRevision) noexcept {
-    return ((nextRevision.liveBolideLedgerRevision != previousRevision.liveBolideLedgerRevision ||
-             nextRevision.liveBolideThermalBucketRevision != previousRevision.liveBolideThermalBucketRevision)
-                ? static_cast<unsigned int>(liveOverlayBitBolide)
-                : 0U) |
-           ((nextRevision.liveSeismicLedgerRevision != previousRevision.liveSeismicLedgerRevision ||
-             nextRevision.liveSeismicThermalBucketRevision != previousRevision.liveSeismicThermalBucketRevision)
-                ? static_cast<unsigned int>(liveOverlayBitSeismic)
-                : 0U) |
+    const bool bolideLedgerChanged = nextRevision.liveBolideLedgerRevision != previousRevision.liveBolideLedgerRevision;
+    const bool bolideThermalChanged =
+        nextRevision.liveBolideThermalBucketRevision != previousRevision.liveBolideThermalBucketRevision;
+    const bool seismicLedgerChanged =
+        nextRevision.liveSeismicLedgerRevision != previousRevision.liveSeismicLedgerRevision;
+    const bool seismicThermalChanged =
+        nextRevision.liveSeismicThermalBucketRevision != previousRevision.liveSeismicThermalBucketRevision;
+    return (bolideLedgerChanged ? static_cast<unsigned int>(liveOverlayBitBolide)
+                                : (bolideThermalChanged ? static_cast<unsigned int>(liveOverlayBitIncandescentBolide)
+                                                        : 0U)) |
+           (seismicLedgerChanged ? static_cast<unsigned int>(liveOverlayBitSeismic)
+                                 : (seismicThermalChanged ? static_cast<unsigned int>(liveOverlayBitIncandescentSeismic)
+                                                          : 0U)) |
            (nextRevision.localFlowPatchRevision != previousRevision.localFlowPatchRevision
                 ? static_cast<unsigned int>(liveOverlayBitMagmaFlow)
                 : 0U) |
@@ -92,11 +104,19 @@ struct VolumetricLiveOverlayFootprintOverlap {
         surfaceBolides::hasActiveLiveBolideCraters(liveRelief->liveBolideCraters.get())) {
         overlap.touchesLiveBolideCraters = surfaceBolides::chartBoundsOverlapLiveBolideCraters(
             *liveRelief->liveBolideCraters, explorer, radiusMeters, minimumChartMeters, maximumChartMeters);
+        if (overlap.touchesLiveBolideCraters) {
+            overlap.touchesIncandescentLiveBolideCraters = surfaceBolides::chartBoundsOverlapLiveBolideCraters(
+                *liveRelief->liveBolideCraters, explorer, radiusMeters, minimumChartMeters, maximumChartMeters, true);
+        }
     }
     if (liveRelief->liveSeismicEdits &&
         seismicMechanics::hasActiveLiveSeismicEdits(liveRelief->liveSeismicEdits.get())) {
         overlap.touchesLiveSeismicEdits = seismicMechanics::chartBoundsOverlapLiveSeismicEdits(
             *liveRelief->liveSeismicEdits, explorer, radiusMeters, minimumChartMeters, maximumChartMeters);
+        if (overlap.touchesLiveSeismicEdits) {
+            overlap.touchesIncandescentLiveSeismicEdits = seismicMechanics::chartBoundsOverlapLiveSeismicEdits(
+                *liveRelief->liveSeismicEdits, explorer, radiusMeters, minimumChartMeters, maximumChartMeters, true);
+        }
     }
     if (hasActiveNonWaterLocalSurfaceFlow(liveRelief)) {
         overlap.touchesLiveMagmaFlow = surfaceExplorer::chartBoundsOverlapLocalSurfaceFlow(

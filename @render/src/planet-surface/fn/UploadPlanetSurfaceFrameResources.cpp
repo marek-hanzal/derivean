@@ -1,5 +1,6 @@
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
+#include "planet-surface/constant/SurfaceUploadBudgetConstants.hpp"
 #include "planet-surface/fn/SurfaceChunkRevisionHelpers.hpp"
 #include "planet-surface/fn/SurfaceGeometryBufferOperations.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
@@ -8,12 +9,19 @@
 #include "three-band-terrain/service/BreaklineMeshletRenderer.hpp"
 #include "three-band-terrain/service/HorizonEnvelopeRenderer.hpp"
 
+#include <algorithm>
+#include <chrono>
+
 namespace derivean::render::world {
 
 bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, bool& staticUploadRequiredOut,
-                                       bool& dynamicUploadRequiredOut, std::size_t& uploadedGeometryBytesOut) {
+                                       bool& dynamicUploadRequiredOut, std::size_t& uploadedGeometryBytesOut,
+                                       double* uploadedGpuMillisecondsOut) {
     uploadedGeometryBytesOut = 0U;
     staticUploadRequiredOut = dynamicUploadRequiredOut = false;
+    if (uploadedGpuMillisecondsOut != nullptr) {
+        *uploadedGpuMillisecondsOut = 0.0;
+    }
 
     PlanetSurfaceUploadState& uploadState = *inputs.uploadState;
     SurfaceGeometryGpuBuffer& staticGeometryBuffer = *inputs.staticGeometryBuffer;
@@ -24,17 +32,32 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
     DynamicSurfaceVoxelRenderer& dynamicVoxelRenderer = *inputs.dynamicVoxelRenderer;
     VolumetricPlumeRenderer& volumetricPlumeRenderer = *inputs.volumetricPlumeRenderer;
 
+    double accumulatedGpuUploadMilliseconds = 0.0;
+    const bool enforceProgressiveUploadBudget = inputs.allowProgressiveChunkStreaming;
+    const double threeBandBudgetCeilingMilliseconds =
+        (inputs.staticTransitionsUpdated || inputs.dynamicChanged || !uploadState.hasUploadedStaticBuffer)
+            ? std::max(0.0, maximumProgressiveSurfaceGpuUploadMilliseconds -
+                                progressiveStaticSurfaceUploadReserveMilliseconds)
+            : maximumProgressiveSurfaceGpuUploadMilliseconds;
+    const auto computeRemainingThreeBandBudgetMilliseconds = [&]() noexcept {
+        if (!enforceProgressiveUploadBudget) {
+            return -1.0;
+        }
+        return std::max(0.0, threeBandBudgetCeilingMilliseconds - accumulatedGpuUploadMilliseconds);
+    };
+
     if (!volumetricTerrainRenderer.prepareAndUploadFrame(
             inputs.commandBuffer, inputs.volumetricCandidateChunks, inputs.staticFallbackAncestors, *inputs.explorer,
             inputs.relief, inputs.radiusMeters, *inputs.surfaceUniforms, inputs.workQueue,
-            inputs.allowProgressiveChunkStreaming, inputs.landingGeneration)) {
+            inputs.allowProgressiveChunkStreaming, inputs.landingGeneration,
+            computeRemainingThreeBandBudgetMilliseconds(), &accumulatedGpuUploadMilliseconds)) {
         return false;
     }
     if (horizonEnvelopeRenderer != nullptr &&
-        !horizonEnvelopeRenderer->prepareAndUploadFrame(inputs.commandBuffer, inputs.staticChunks, *inputs.explorer,
-                                                        inputs.relief, inputs.radiusMeters, *inputs.surfaceUniforms,
-                                                        inputs.workQueue, inputs.allowProgressiveChunkStreaming,
-                                                        inputs.landingGeneration)) {
+        !horizonEnvelopeRenderer->prepareAndUploadFrame(
+            inputs.commandBuffer, inputs.staticChunks, *inputs.explorer, inputs.relief, inputs.radiusMeters,
+            *inputs.surfaceUniforms, inputs.workQueue, inputs.allowProgressiveChunkStreaming, inputs.landingGeneration,
+            computeRemainingThreeBandBudgetMilliseconds(), &accumulatedGpuUploadMilliseconds)) {
         volumetricTerrainRenderer.finishSubmission(false);
         return false;
     }
@@ -47,7 +70,8 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
             horizonEnvelopeRenderer != nullptr ? horizonEnvelopeRenderer->activeRingCenterMeters() : glm::dvec2{0.0},
             horizonEnvelopeRenderer != nullptr && horizonEnvelopeRenderer->hasDrawableRing(), *inputs.explorer,
             inputs.relief, inputs.radiusMeters, inputs.workQueue, inputs.allowProgressiveChunkStreaming,
-            inputs.landingGeneration)) {
+            inputs.landingGeneration, computeRemainingThreeBandBudgetMilliseconds(),
+            &accumulatedGpuUploadMilliseconds)) {
         volumetricTerrainRenderer.finishSubmission(false);
         if (horizonEnvelopeRenderer != nullptr) {
             horizonEnvelopeRenderer->finishSubmission(false);
@@ -105,6 +129,7 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
         }
         dynamicVoxelRenderer.finishSubmission(false);
     };
+    const auto surfaceBufferUploadStarted = std::chrono::steady_clock::now();
     if (staticUploadRequiredOut) {
         std::size_t uploadedBytes = 0U;
         if (!uploadCachedSurfaceChunksToGpuBuffer(inputs.device, inputs.commandBuffer, staticGeometryBuffer,
@@ -131,6 +156,15 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
                                                  inputs.radiusMeters, inputs.drawOptions->volumetricPlumes)) {
         rollbackUploadedGeometry();
         return false;
+    }
+    if (staticUploadRequiredOut || dynamicUploadRequiredOut || !inputs.drawOptions->dynamicVoxels.empty() ||
+        !inputs.drawOptions->volumetricPlumes.empty()) {
+        accumulatedGpuUploadMilliseconds +=
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - surfaceBufferUploadStarted)
+                .count();
+    }
+    if (uploadedGpuMillisecondsOut != nullptr) {
+        *uploadedGpuMillisecondsOut = accumulatedGpuUploadMilliseconds;
     }
     uploadedGeometryBytesOut += volumetricTerrainRenderer.lastUploadedGeometryBytes();
     if (breaklineMeshletRenderer != nullptr) {

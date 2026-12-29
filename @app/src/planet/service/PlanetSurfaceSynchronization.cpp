@@ -8,7 +8,6 @@
 #include "surface-explorer/fn/ResolveSurfaceAimTeleport.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
-#include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -31,24 +30,21 @@ using namespace engine::surfaceExplorer;
 
 } // namespace
 
-void PlanetControl::synchronizeSurfaceWithSnapshot(const engine::planetRun::Snapshot& snapshot) {
+void PlanetControl::synchronizeSurfaceWithSnapshot(const engine::planetRun::Snapshot& snapshot,
+                                                   bool refreshFlowPatch) {
     auto& surface = surfaceSession_.surface;
     if (!surface.active) {
         return;
     }
     const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
     const std::uint64_t previousBaseRevision = surface.relief ? surface.relief->baseRevision : 0U;
-    const auto warmedCrustalRelief = (!surface.relief || surface.relief->sourceRunIdentity != snapshot.runIdentity ||
-                                      surface.relief->sourceMatterRevision != snapshot.revision())
-                                         ? acquireAuthoritativeCrustalReliefData(snapshot, ensureInteractiveWorkQueue())
-                                         : nullptr;
-    static_cast<void>(warmedCrustalRelief);
-    auto nextRelief = prepareSurfaceRelief(snapshot, surface.relief);
-    const bool baseChanged =
-        nextRelief && nextRelief != surface.relief && nextRelief->baseRevision != previousBaseRevision;
+    auto nextRelief = prepareSurfaceRelief(snapshot, surface.relief, ensureInteractiveWorkQueue());
+    const bool reliefChanged = nextRelief && nextRelief != surface.relief;
+    const bool baseChanged = reliefChanged && nextRelief->baseRevision != previousBaseRevision;
     if (baseChanged) {
         if (surface.relief) {
-            reconcileSurfaceSupport(surface.explorer, radiusMeters, *surface.relief, *nextRelief);
+            reconcileSurfaceSupport(surface.explorer, radiusMeters, *surface.relief, *nextRelief,
+                                    ensureInteractiveWorkQueue());
         } else {
             settleSurfaceLanding(surface.explorer, radiusMeters, *nextRelief);
         }
@@ -56,8 +52,12 @@ void PlanetControl::synchronizeSurfaceWithSnapshot(const engine::planetRun::Snap
         if (surfaceSession_.surfaceCollision) {
             surfaceSession_.surfaceCollision->invalidateTerrain();
         }
+    } else if (reliefChanged) {
+        surface.relief = std::move(nextRelief);
     }
-    refreshLocalSurfaceFlowPatch(snapshot, baseChanged);
+    if (refreshFlowPatch || baseChanged) {
+        refreshLocalSurfaceFlowPatch(snapshot, baseChanged);
+    }
     synchronizeLiveBolideState(snapshot);
     synchronizeLiveSeismicState(snapshot);
     applySurfaceExplorerGroundReadings(surface, radiusMeters);
@@ -122,7 +122,7 @@ PlanetControl::Result PlanetControl::teleportSurface(core::Vector3Double unitDir
     ++surfaceSession_.surfaceLandingGeneration;
     surface.surfaceLandingGeneration = surfaceSession_.surfaceLandingGeneration;
     ++surfaceSession_.surfaceRevision;
-    synchronizeSurfaceWithSnapshot(*status.snapshot);
+    synchronizeSurfaceWithSnapshot(*status.snapshot, false);
     refreshSurfaceSelection(*status.snapshot);
     presentation_.prepared.reset();
     return {};

@@ -90,12 +90,11 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
         detail::evaluateAndRecordClipmapLiveLedgerChanges(tracking, activeLiveBolides, activeLiveSeismicEdits);
 
     const bool fullResetRequired = baseChanged || ambientSkinShifted;
-    const bool isReanchorBaseShift = baseChanged && !ambientSkinShifted && tracking.hasBaseIdentity &&
-                                     isChartReanchorIdentityTransition(tracking.baseIdentity, currentBaseIdentity);
+    const bool staggerableBaseReset = baseChanged && !ambientSkinShifted;
     const detail::ClipmapFlowRefreshPolicy flowRefreshPolicy = detail::resolveClipmapFlowRefreshPolicy(
         rings, tracking, currentBaseIdentity, currentAmbientSkinKelvin, activeFlow, baseChanged, ambientSkinShifted,
         activeFlowPresenceChanged, flowAnchorChanged, flowPatchRevisionChanged, liveLedgerChanges.anyLedgerChanged(),
-        allowStaggeredReanchorReset, isReanchorBaseShift);
+        allowStaggeredReanchorReset, staggerableBaseReset);
     const bool flowOverlayInvalidated = flowRefreshPolicy.flowOverlayInvalidated;
     flowPatchRevisionChanged = flowRefreshPolicy.flowPatchRevisionChanged;
     const std::uint32_t staggeredTargetRing = detail::resolveStaggeredClipmapTargetRing(rings, tracking);

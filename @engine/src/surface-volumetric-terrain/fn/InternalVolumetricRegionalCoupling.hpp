@@ -137,16 +137,12 @@ struct VolumetricColumnVerticalExtents {
     const double inverseCosineSlope = 1.0 / std::max(cosineSlope, 0.25);
     const VolumetricBedrockSculptingDrives drives =
         computeVolumetricBedrockSculptingDrives(column, slopeMagnitude, activeWeight);
-    const double crackDepthMeters = std::min(column.soilThicknessMeters * 1.15, 1.60);
-    const double bedrockRecessMeters =
-        drives.fractureActivity * volumetricMaximumFractureCarveDepthMeters * inverseCosineSlope;
     const double talusReachMeters =
         drives.talusWeight * (0.08 + volumetricMaximumTalusReliefMeters) * inverseCosineSlope;
     const double cryosphereReachMeters =
         activeWeight * (column.snowBlanketThicknessMeters + column.glacialBlueIceThicknessMeters);
     return VolumetricColumnVerticalExtents{
-        .undercutMeters = std::min(volumetricMaximumUndercutMarginMeters,
-                                   0.50 + std::max(bedrockRecessMeters, activeWeight * crackDepthMeters)),
+        .undercutMeters = std::min(volumetricMaximumUndercutMarginMeters, 0.50),
         .overhangAndCryosphereMeters =
             std::min(volumetricMaximumOverhangAndSnowMarginMeters, 0.50 + talusReachMeters + cryosphereReachMeters),
     };
