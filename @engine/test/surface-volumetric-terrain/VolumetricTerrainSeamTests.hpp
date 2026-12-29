@@ -122,16 +122,15 @@ using namespace derivean::engine::test::volumetricFixtures;
                 }
             }
         }
-        const double lowSideBandMeters = 0.05 * grid.voxelSpacingMeters;
-        const double highSideBandMeters = 1.05 * grid.voxelSpacingMeters;
+        const double perimeterBandMeters = 0.52 * grid.voxelSpacingMeters;
         const double minimumEast = static_cast<double>(baseKey.originEastMeters);
         const double minimumSouth = static_cast<double>(baseKey.originSouthMeters);
         const double maximumEast = minimumEast + static_cast<double>(baseKey.brickEdgeMeters);
         const double maximumSouth = minimumSouth + static_cast<double>(baseKey.brickEdgeMeters);
         const auto isPerimeterBoundary = [&](std::uint32_t weldedIdentifier) noexcept {
             const glm::dvec3 point = weldedPositions[weldedIdentifier];
-            return (point.x - minimumEast <= lowSideBandMeters) || (maximumEast - point.x <= highSideBandMeters) ||
-                   (point.z - minimumSouth <= lowSideBandMeters) || (maximumSouth - point.z <= highSideBandMeters);
+            return (point.x - minimumEast <= perimeterBandMeters) || (maximumEast - point.x <= perimeterBandMeters) ||
+                   (point.z - minimumSouth <= perimeterBandMeters) || (maximumSouth - point.z <= perimeterBandMeters);
         };
         std::size_t expectedOpenBoundaryEdges = 0U;
         for (const auto& [edge, count] : directedWeldedEdges) {
@@ -253,9 +252,9 @@ using namespace derivean::engine::test::volumetricFixtures;
     const double seamMiddleY = static_cast<double>(middleElevationOrigin);
     const double seamUpperY = static_cast<double>(upperElevationOrigin);
     const auto [horizontalCount, horizontalGap] =
-        measureSeamGap(leftBoundary, rightBoundary, [seamLowerY, seamMiddleY, seamUpperY](const glm::dvec3& point) {
-            return std::abs(point.x - 4.0) < 0.30 && point.y > seamLowerY + 0.30 && point.y < seamUpperY - 0.30 &&
-                   std::abs(point.y - seamMiddleY) > 0.30 && point.z > 0.30 && point.z < 3.70;
+        measureSeamGap(leftBoundary, rightBoundary, [seamLowerY, seamUpperY](const glm::dvec3& point) {
+            return std::abs(point.x - 4.0) < 0.14 && point.y > seamLowerY + 0.30 && point.y < seamUpperY - 0.30 &&
+                   point.z > 0.30 && point.z < 3.70;
         });
     const auto measureVerticalPlane = [&](const std::vector<glm::dvec3>& lowerPlane,
                                           const std::vector<glm::dvec3>& upperPlane, double planeY, double minimumX,
@@ -278,7 +277,9 @@ using namespace derivean::engine::test::volumetricFixtures;
     std::printf(
         "[volumetric-terrain] brick-seams seamY=%.2f horiz=(%u verts, gap=%.3e m) vert=(%u verts, gap=%.3e m)\n",
         seamCenter.solidBedElevationMeters, horizontalCount, horizontalGap, verticalCount, verticalGap);
-    return passed && checkCreasedCliffCoarseEdgeSkirts() && volumetricPerimeter::checkCoarsePerimeterBedProjection();
+    const bool creasedPassed = checkCreasedCliffCoarseEdgeSkirts();
+    const bool perimeterPassed = volumetricPerimeter::checkCoarsePerimeterBedProjection();
+    return passed && creasedPassed && perimeterPassed;
 }
 
 } // namespace derivean::engine::test::volumetricSeams

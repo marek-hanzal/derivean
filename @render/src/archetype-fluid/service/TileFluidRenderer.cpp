@@ -65,6 +65,11 @@ void TileFluidRenderer::releaseOpaqueSceneCopyTextures() noexcept {
     copyWidthPixels_ = copyHeightPixels_ = 0U;
 }
 
+detail::FluidFallbackSamplersAndTextures TileFluidRenderer::fallbackSamplersAndTextures() const noexcept {
+    return {linearClampSampler_,     nearestClampSampler_,    fallbackColorTexture2d_,
+            fallbackDepthTexture2d_, fallbackTexture2dArray_, fallbackTexture3d_};
+}
+
 void TileFluidRenderer::release() noexcept {
     releaseOpaqueSceneCopyTextures();
     vertexWaveTextures_.release();
@@ -93,6 +98,7 @@ void TileFluidRenderer::release() noexcept {
     activeTranslucentTiles_.clear();
     activeOpaqueDrawBatches_.clear();
     activeTranslucentDrawBatches_.clear();
+    excludedOpaqueBoundsIndex_.clear();
     frameCounter_ = remainingUnbuiltTileCount_ = lastUploadedGeometryBytes_ = 0U;
     initialWarmupCompleted_ = deferredGpuUploadPending_ = false;
 }
@@ -101,7 +107,9 @@ bool TileFluidRenderer::prepareAndUploadFrame(
     SDL_GPUCommandBuffer* commandBuffer, std::span<const engine::surfaceExplorer::SurfaceChunk> visibleChunks,
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief* relief,
     double radiusMeters, core::WorkQueue* workQueue, bool allowProgressiveStreaming, std::uint64_t landingGeneration,
-    double uploadBudgetMilliseconds, std::span<const glm::ivec3> excludedOpaqueTileBounds) {
+    double uploadBudgetMilliseconds, std::span<const glm::ivec3> excludedAllOpaqueTileBounds,
+    std::span<const glm::ivec3> excludedOpaqueMoltenTileBounds,
+    const simulation::columnHydrosphere::OceanWaveGpuFieldSnapshot* precomputedWaveFieldSnapshot) {
     activeOpaqueTiles_.clear();
     activeTranslucentTiles_.clear();
     activeOpaqueDrawBatches_.clear();
@@ -112,33 +120,32 @@ bool TileFluidRenderer::prepareAndUploadFrame(
         !relief->planetaryCells->grid || !(radiusMeters > 0.0) || visibleChunks.empty()) {
         return true;
     }
-    const detail::FluidFallbackSamplersAndTextures fallbacks{
-        linearClampSampler_,     nearestClampSampler_,   fallbackColorTexture2d_,
-        fallbackDepthTexture2d_, fallbackTexture2dArray_, fallbackTexture3d_,
-    };
-    if (!detail::initializeFluidFallbackTexturesOnce(commandBuffer, fallbacks, fallbackTexturesInitialized_,
-                                                     hasPendingFallbackInitialization_) ||
+    if (!detail::initializeFluidFallbackTexturesOnce(commandBuffer, fallbackSamplersAndTextures(),
+                                                     fallbackTexturesInitialized_, hasPendingFallbackInitialization_) ||
         !detail::ensureStaticFluidStitchedIndexBufferInitialized(device_, commandBuffer, staticIndexState_)) {
         return false;
     }
 
     ++frameCounter_;
+    excludedOpaqueBoundsIndex_.rebuild(excludedAllOpaqueTileBounds, excludedOpaqueMoltenTileBounds);
     detail::synchronizeFluidFrameIdentity(explorer, *relief, radiusMeters, landingGeneration, activeFrameIdentity_,
                                           tileCache_, opaqueArena_, translucentArena_, initialWarmupCompleted_);
     detail::planAndBuildVisibleArchetypeFluidTiles(
         visibleChunks, activeFrameIdentity_, explorer, *relief, radiusMeters, workQueue, allowProgressiveStreaming,
-        frameCounter_, initialWarmupCompleted_, tileCache_, requestedChunks_, missingKeys_, activeOpaqueTiles_,
-        activeTranslucentTiles_, remainingUnbuiltTileCount_);
-    if (!excludedOpaqueTileBounds.empty() && !activeOpaqueTiles_.empty()) {
-        std::erase_if(activeOpaqueTiles_, [&](const std::shared_ptr<const CompiledArchetypeFluidTile>& tile) noexcept {
-            return !tile || detail::isOpaqueTileExcluded(tile->key, excludedOpaqueTileBounds);
-        });
-    }
+        frameCounter_, initialWarmupCompleted_, tileCache_, opaqueArena_, translucentArena_, requestedChunks_,
+        missingKeys_, activeOpaqueTiles_, activeTranslucentTiles_, remainingUnbuiltTileCount_);
+    detail::filterExcludedOpaqueFluidTiles(excludedOpaqueBoundsIndex_, activeOpaqueTiles_);
     if (!activeTranslucentTiles_.empty()) {
-        const auto explorerView = engine::surfaceExplorer::readSurfaceExplorerView(explorer, radiusMeters, relief);
-        const world::OceanWaveFieldFrameData waveFieldData =
-            world::buildOceanWaveFieldFrameData(explorer, explorerView, radiusMeters, relief);
-        if (!vertexWaveTextures_.ensureInitializedAndUpdated(commandBuffer, waveFieldData.snapshot)) {
+        const bool waveTexturesUpdated =
+            precomputedWaveFieldSnapshot != nullptr
+                ? vertexWaveTextures_.ensureInitializedAndUpdated(commandBuffer, *precomputedWaveFieldSnapshot)
+                : vertexWaveTextures_.ensureInitializedAndUpdated(
+                      commandBuffer,
+                      world::buildOceanWaveFieldFrameData(
+                          explorer, engine::surfaceExplorer::readSurfaceExplorerView(explorer, radiusMeters, relief),
+                          radiusMeters, relief)
+                          .snapshot);
+        if (!waveTexturesUpdated) {
             return false;
         }
     }
@@ -149,43 +156,40 @@ bool TileFluidRenderer::prepareAndUploadFrame(
         return false;
     }
     detail::resolveZeroHoleFluidDrawBatches(requestedChunks_, tileCache_, opaqueArena_, translucentArena_,
-                                            excludedOpaqueTileBounds, frameCounter_, staticIndexState_.variantRanges,
+                                            excludedOpaqueBoundsIndex_, frameCounter_, staticIndexState_.variantRanges,
                                             activeOpaqueDrawBatches_, activeTranslucentDrawBatches_);
     return true;
 }
 
-void TileFluidRenderer::drawOpaque(
-    SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-    const world::PlanetSurfaceUniforms& surfaceUniforms,
-    const world::AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
-    const world::MagmaCrustShaderUniforms& magmaCrustUniforms,
-    const world::CascadeShadowShaderUniforms& cascadeShadowUniforms,
-    const world::SurfaceLightingClipmap* surfaceClipmap,
-    const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
-    const world::AtmosphereLookupTextures* atmosphereLookupTextures,
-    const world::CascadeShadowRenderer* cascadeShadowRenderer,
-    const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion, bool useLinearHdrPipeline) const noexcept {
-    const detail::FluidFallbackSamplersAndTextures fallbacks{
-        linearClampSampler_,     nearestClampSampler_,   fallbackColorTexture2d_,
-        fallbackDepthTexture2d_, fallbackTexture2dArray_, fallbackTexture3d_,
-    };
+void TileFluidRenderer::drawOpaque(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
+                                   const world::PlanetSurfaceUniforms& surfaceUniforms,
+                                   const world::AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
+                                   const world::MagmaCrustShaderUniforms& magmaCrustUniforms,
+                                   const world::CascadeShadowShaderUniforms& cascadeShadowUniforms,
+                                   const world::SurfaceLightingClipmap* surfaceClipmap,
+                                   const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
+                                   const world::AtmosphereLookupTextures* atmosphereLookupTextures,
+                                   const world::CascadeShadowRenderer* cascadeShadowRenderer,
+                                   const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
+                                   bool useLinearHdrPipeline) const noexcept {
     detail::recordOpaqueFluidDrawPass(
         renderPass, commandBuffer, useLinearHdrPipeline ? opaqueHdrPipeline_ : opaqueSdrPipeline_, opaqueArena_,
-        staticIndexState_.indexBuffer, activeOpaqueDrawBatches_, fallbacks, surfaceUniforms, atmosphereLookupUniforms,
-        magmaCrustUniforms, cascadeShadowUniforms, surfaceClipmap, volumetricCloudNoise, atmosphereLookupTextures,
-        cascadeShadowRenderer, screenSpaceOcclusion);
+        staticIndexState_.indexBuffer, activeOpaqueDrawBatches_, fallbackSamplersAndTextures(), surfaceUniforms,
+        atmosphereLookupUniforms, magmaCrustUniforms, cascadeShadowUniforms, surfaceClipmap, volumetricCloudNoise,
+        atmosphereLookupTextures, cascadeShadowRenderer, screenSpaceOcclusion);
 }
 
-bool TileFluidRenderer::drawTranslucentPass(
-    SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget, SDL_GPUTextureFormat colorTargetFormat,
-    SDL_GPUTexture* depthTarget, std::uint32_t depthWidthPixels, std::uint32_t depthHeightPixels,
-    const world::SurfaceLightingClipmap& surfaceClipmap,
-    const world::VolumetricCloudNoiseTextures& volumetricCloudNoise,
-    const world::OceanWaveFieldTextures& oceanWaveFieldTextures,
-    const world::AtmosphereLookupTextures& atmosphereLookupTextures,
-    const world::PlanetSurfaceUniforms& surfaceUniforms,
-    const engine::surfaceExplorer::SurfaceExplorerView& explorerView, float nearPlaneMeters, float farPlaneMeters,
-    bool useLinearHdrPipeline, const SDL_Rect* viewport) noexcept {
+bool TileFluidRenderer::drawTranslucentPass(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget,
+                                            SDL_GPUTextureFormat colorTargetFormat, SDL_GPUTexture* depthTarget,
+                                            std::uint32_t depthWidthPixels, std::uint32_t depthHeightPixels,
+                                            const world::SurfaceLightingClipmap& surfaceClipmap,
+                                            const world::VolumetricCloudNoiseTextures& volumetricCloudNoise,
+                                            const world::OceanWaveFieldTextures& oceanWaveFieldTextures,
+                                            const world::AtmosphereLookupTextures& atmosphereLookupTextures,
+                                            const world::PlanetSurfaceUniforms& surfaceUniforms,
+                                            const engine::surfaceExplorer::SurfaceExplorerView& explorerView,
+                                            float nearPlaneMeters, float farPlaneMeters, bool useLinearHdrPipeline,
+                                            const SDL_Rect* viewport) noexcept {
     if (!hasDrawableTranslucentFluidTiles()) {
         return true;
     }
@@ -217,22 +221,17 @@ bool TileFluidRenderer::drawTranslucentPass(
         detail::ensureOpaqueSceneCopyTexturePair(device_, halfWidthPixels, halfHeightPixels, resolvedColorFormat,
                                                  opaqueSceneCopyTexture_, opaqueDepthCopyTexture_, copyColorFormat_,
                                                  copyWidthPixels_, copyHeightPixels_);
-    if (copyOpaqueScene &&
-        !downsampleOpaqueSceneForTranslucentFluid(commandBuffer, downsamplePipeline, colorTarget,
-                                                  opaqueSceneCopyTexture_, depthTarget, opaqueDepthCopyTexture_,
-                                                  linearClampSampler_, nearestClampSampler_)) {
+    if (copyOpaqueScene && !downsampleOpaqueSceneForTranslucentFluid(
+                               commandBuffer, downsamplePipeline, colorTarget, opaqueSceneCopyTexture_, depthTarget,
+                               opaqueDepthCopyTexture_, linearClampSampler_, nearestClampSampler_)) {
         return false;
     }
-    const detail::FluidFallbackSamplersAndTextures fallbacks{
-        linearClampSampler_,     nearestClampSampler_,   fallbackColorTexture2d_,
-        fallbackDepthTexture2d_, fallbackTexture2dArray_, fallbackTexture3d_,
-    };
     return detail::recordTranslucentFluidDrawPass(
         commandBuffer, colorTarget, depthTarget, pipeline, translucentArena_, staticIndexState_.indexBuffer,
-        vertexWaveTextures_, activeTranslucentDrawBatches_, fallbacks, opaqueSceneCopyTexture_, opaqueDepthCopyTexture_,
-        copyOpaqueScene, depthWidthPixels, depthHeightPixels, surfaceClipmap, volumetricCloudNoise,
-        oceanWaveFieldTextures, atmosphereLookupTextures, surfaceUniforms, explorerView, nearPlaneMeters,
-        farPlaneMeters, useLinearHdrPipeline, viewport);
+        vertexWaveTextures_, activeTranslucentDrawBatches_, fallbackSamplersAndTextures(), opaqueSceneCopyTexture_,
+        opaqueDepthCopyTexture_, copyOpaqueScene, depthWidthPixels, depthHeightPixels, surfaceClipmap,
+        volumetricCloudNoise, oceanWaveFieldTextures, atmosphereLookupTextures, surfaceUniforms, explorerView,
+        nearPlaneMeters, farPlaneMeters, useLinearHdrPipeline, viewport);
 }
 
 void TileFluidRenderer::finishSubmission(bool wasSubmitted) noexcept {
@@ -241,7 +240,8 @@ void TileFluidRenderer::finishSubmission(bool wasSubmitted) noexcept {
     vertexWaveTextures_.finishSubmission(wasSubmitted);
     fallbackTexturesInitialized_ = fallbackTexturesInitialized_ || (wasSubmitted && hasPendingFallbackInitialization_);
     hasPendingFallbackInitialization_ = false;
-    staticIndexState_.initialized = staticIndexState_.initialized || (wasSubmitted && staticIndexState_.pendingInitialization);
+    staticIndexState_.initialized =
+        staticIndexState_.initialized || (wasSubmitted && staticIndexState_.pendingInitialization);
     staticIndexState_.pendingInitialization = false;
 }
 

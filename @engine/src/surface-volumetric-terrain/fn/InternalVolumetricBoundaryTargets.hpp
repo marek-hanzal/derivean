@@ -19,17 +19,18 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
 
 struct VolumetricBedPlaneTarget {
     double signedDistanceMeters = 0.0;
+    double bedElevationMeters = 0.0;
     glm::dvec3 unitNormal{0.0, 1.0, 0.0};
 };
 
-// Samples the 2h-strided coarse odd-corner subgrid (corners 1, 3, 5, ..., 17 matching a 2x-coarser neighbor brick).
+// Samples the 2h-strided even-corner subgrid (corners 0, 2, 4, ..., 18) strictly enclosing all 6 brick boundary faces.
 [[nodiscard]] inline double sampleCoarseSubgridSignedDistanceMeters(
     const dualContouring::HermiteSampledGrid& sampledGrid, glm::dvec3 pointChartMeters) noexcept {
     const auto& specification = sampledGrid.specification;
     const double coarseSpacing = 2.0 * specification.cellSpacingMeters;
     const double inverseCoarse = 1.0 / coarseSpacing;
-    const glm::dvec3 coarseOrigin = specification.originMeters + glm::dvec3{specification.cellSpacingMeters};
-    constexpr std::uint32_t coarseCells = volumetricBrickCellsPerSide / 2U;
+    const glm::dvec3 coarseOrigin = specification.originMeters;
+    constexpr std::uint32_t coarseCells = volumetricBrickSampledCellsPerSide / 2U;
     const glm::dvec3 coordinate = glm::clamp((pointChartMeters - coarseOrigin) * inverseCoarse, glm::dvec3{0.0},
                                              glm::dvec3{static_cast<double>(coarseCells)});
     const auto cellX = std::min<std::uint32_t>(static_cast<std::uint32_t>(std::floor(coordinate.x)), coarseCells - 1U);
@@ -39,7 +40,7 @@ struct VolumetricBedPlaneTarget {
         coordinate - glm::dvec3{static_cast<double>(cellX), static_cast<double>(cellY), static_cast<double>(cellZ)};
     const auto readCoarseCorner = [&](std::uint32_t offsetX, std::uint32_t offsetY, std::uint32_t offsetZ) noexcept {
         return sampledGrid.cornerSignedDistancesMeters[dualContouring::computeCornerLinearIndex(
-            specification, 1U + 2U * (cellX + offsetX), 1U + 2U * (cellY + offsetY), 1U + 2U * (cellZ + offsetZ))];
+            specification, 2U * (cellX + offsetX), 2U * (cellY + offsetY), 2U * (cellZ + offsetZ))];
     };
     const auto mixScalar = [](double lowerValue, double upperValue, double weight) noexcept {
         return lowerValue + weight * (upperValue - lowerValue);
@@ -99,39 +100,68 @@ struct VolumetricBedPlaneTarget {
     const double signedBedDistanceMeters = (pointChartMeters.y - interpolatedBedMeters) * cosineSlope;
     return VolumetricBedPlaneTarget{
         .signedDistanceMeters = signedBedDistanceMeters,
+        .bedElevationMeters = interpolatedBedMeters,
         .unitNormal = bedNormal,
     };
 }
 
-// Evaluates the bounded coarse-neighbor boundary projection displacement (plus subtle outward tangent overlap) for one
-// welded boundary vertex on a coarse-neighbor brick face.
+// Snaps an open coarse-neighbor perimeter vertex strictly onto [minimumEast, maximumEast] x [minimumSouth,
+// maximumSouth] (zero outward overhang past brick bounds) and projects elevation onto the coarse bed/isosurface at that
+// exact border.
 [[nodiscard]] inline glm::vec3 computeCoarseBoundaryProjectionDisplacement(
     std::uint32_t brickEdgeMeters, const dualContouring::HermiteSampledGrid& sampledGrid,
     const VolumetricTerrainColumnGrid& columnGrid, const glm::dvec3& weldedPosition, const glm::dvec3& weldedUnitNormal,
-    glm::vec2 outwardDirection) noexcept {
+    std::uint8_t coarseFaceMask, double minimumEastMeters, double maximumEastMeters, double minimumSouthMeters,
+    double maximumSouthMeters) noexcept {
     const double spacingMeters = sampledGrid.specification.cellSpacingMeters;
-    const double outwardStepMeters = 0.02 * spacingMeters;
-    const glm::dvec3 horizontalOutward{static_cast<double>(outwardDirection.x) * outwardStepMeters, 0.0,
-                                       static_cast<double>(outwardDirection.y) * outwardStepMeters};
+    double targetEastMeters = weldedPosition.x;
+    double targetSouthMeters = weldedPosition.z;
+    if ((coarseFaceMask & surfaceExplorer::westCoarseEdge) != 0U) {
+        targetEastMeters = minimumEastMeters;
+    } else if ((coarseFaceMask & surfaceExplorer::eastCoarseEdge) != 0U) {
+        targetEastMeters = maximumEastMeters;
+    }
+    if ((coarseFaceMask & surfaceExplorer::northCoarseEdge) != 0U) {
+        targetSouthMeters = minimumSouthMeters;
+    } else if ((coarseFaceMask & surfaceExplorer::southCoarseEdge) != 0U) {
+        targetSouthMeters = maximumSouthMeters;
+    }
+    const double deltaEastMeters = targetEastMeters - weldedPosition.x;
+    const double deltaSouthMeters = targetSouthMeters - weldedPosition.z;
+    const glm::dvec3 snappedPosition{targetEastMeters, weldedPosition.y, targetSouthMeters};
     if (brickEdgeMeters >= volumetricMaximumBrickEdgeMeters && !columnGrid.cornerColumns.empty()) {
-        const VolumetricBedPlaneTarget bedTarget = sampleColumnGridBedPlaneDistanceAndNormal(
-            columnGrid, sampledGrid.specification, weldedPosition + horizontalOutward);
-        const double boundedOffset =
-            std::clamp(bedTarget.signedDistanceMeters, -0.55 * spacingMeters, 0.55 * spacingMeters);
-        return glm::vec3(horizontalOutward - boundedOffset * bedTarget.unitNormal);
+        const VolumetricBedPlaneTarget bedTarget =
+            sampleColumnGridBedPlaneDistanceAndNormal(columnGrid, sampledGrid.specification, snappedPosition);
+        const double verticalBedErrorMeters = snappedPosition.y - bedTarget.bedElevationMeters;
+        const double cosineSlope = std::max(bedTarget.unitNormal.y, 0.10);
+        const double slopeAllowanceMeters =
+            std::min(std::hypot(deltaEastMeters, deltaSouthMeters) *
+                         std::sqrt(std::max(0.0, 1.0 / (cosineSlope * cosineSlope) - 1.0)),
+                     2.5 * spacingMeters);
+        const double maximumVerticalStepMeters =
+            std::max(1.25 * spacingMeters, 0.55 * spacingMeters + slopeAllowanceMeters);
+        const double boundedVerticalStep =
+            std::clamp(-verticalBedErrorMeters, -maximumVerticalStepMeters, maximumVerticalStepMeters);
+        return glm::vec3{static_cast<float>(deltaEastMeters), static_cast<float>(boundedVerticalStep),
+                         static_cast<float>(deltaSouthMeters)};
     }
-    const double targetDistance = sampleCoarseSubgridSignedDistanceMeters(sampledGrid, weldedPosition);
-    const double boundedOffset = std::clamp(targetDistance, -0.55 * spacingMeters, 0.55 * spacingMeters);
-    glm::dvec3 displacement = -boundedOffset * weldedUnitNormal;
+    double tangentDeltaElevationMeters = 0.0;
     if (std::abs(weldedUnitNormal.y) > 0.25) {
-        const double tangentElevationStep = std::clamp(
-            -(weldedUnitNormal.x * horizontalOutward.x + weldedUnitNormal.z * horizontalOutward.z) / weldedUnitNormal.y,
-            -2.0 * outwardStepMeters, 2.0 * outwardStepMeters);
-        displacement += glm::dvec3{horizontalOutward.x, tangentElevationStep, horizontalOutward.z};
-    } else {
-        displacement += horizontalOutward;
+        tangentDeltaElevationMeters = std::clamp(
+            -(weldedUnitNormal.x * deltaEastMeters + weldedUnitNormal.z * deltaSouthMeters) / weldedUnitNormal.y,
+            -spacingMeters, spacingMeters);
     }
-    return glm::vec3(displacement);
+    const glm::dvec3 tangentSnappedPosition{targetEastMeters, weldedPosition.y + tangentDeltaElevationMeters,
+                                            targetSouthMeters};
+    const double targetDistance = sampleCoarseSubgridSignedDistanceMeters(sampledGrid, tangentSnappedPosition);
+    const double boundedOffset = std::clamp(targetDistance, -0.55 * spacingMeters, 0.55 * spacingMeters);
+    const double normalDeltaElevationMeters =
+        std::abs(weldedUnitNormal.y) > 0.25
+            ? std::clamp(-boundedOffset / weldedUnitNormal.y, -0.55 * spacingMeters, 0.55 * spacingMeters)
+            : (-boundedOffset * weldedUnitNormal.y);
+    return glm::vec3{static_cast<float>(deltaEastMeters),
+                     static_cast<float>(tangentDeltaElevationMeters + normalDeltaElevationMeters),
+                     static_cast<float>(deltaSouthMeters)};
 }
 
 struct QuantizedWeldedPositionKey {

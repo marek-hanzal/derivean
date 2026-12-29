@@ -65,16 +65,13 @@ class BreaklineMeshletRenderer {
     void drawDepthOnly(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                        const PlanetSurfaceUniforms& passUniforms, SurfaceDepthPassMode depthPassMode) const noexcept;
 
-    void drawOpaque(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-                    const PlanetSurfaceUniforms& surfaceUniforms,
-                    const AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
-                    const MagmaCrustShaderUniforms& magmaCrustUniforms,
-                    const CascadeShadowShaderUniforms& cascadeShadowUniforms,
-                    const SurfaceLightingClipmap* surfaceClipmap,
-                    const VolumetricCloudNoiseTextures* volumetricCloudNoise,
-                    const AtmosphereLookupTextures* atmosphereLookupTextures,
-                    const CascadeShadowRenderer* cascadeShadowRenderer,
-                    const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion, bool useLinearHdrPipeline) const noexcept;
+    void drawOpaque(
+        SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
+        const PlanetSurfaceUniforms& surfaceUniforms, const AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
+        const MagmaCrustShaderUniforms& magmaCrustUniforms, const CascadeShadowShaderUniforms& cascadeShadowUniforms,
+        const SurfaceLightingClipmap* surfaceClipmap, const VolumetricCloudNoiseTextures* volumetricCloudNoise,
+        const AtmosphereLookupTextures* atmosphereLookupTextures, const CascadeShadowRenderer* cascadeShadowRenderer,
+        const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion, bool useLinearHdrPipeline) const noexcept;
 
     void finishSubmission(bool wasSubmitted) noexcept;
 
@@ -181,6 +178,7 @@ class BreaklineMeshletRenderer {
     std::size_t lastUploadedGeometryBytes_ = 0U;
     CoveredThreeBandStaticChunkSet coveredStaticChunkKeys_;
     detail::ExcludedBandBoundsIndex lastExcludedLowerBandIndex_{};
+    detail::ExcludedBandBoundsIndex lastExcludedUpperBandIndex_{};
     std::vector<detail::BreaklineMeshletDrawBatch> committedDrawBatches_;
     std::vector<detail::BreaklineMeshletDrawBatch> pendingDrawBatches_;
     std::vector<BreaklineMeshletGpuVertex> stagedVertices_;

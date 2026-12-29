@@ -31,8 +31,8 @@ struct PackedVolumetricUploadBatch {
            payload.paddedIndices.size() * sizeof(std::uint16_t);
 }
 
-[[nodiscard]] inline bool isVolumetricUploadPackingBudgetExhausted(
-    std::chrono::steady_clock::time_point uploadStarted, double gpuUploadBudgetMilliseconds) noexcept {
+[[nodiscard]] inline bool isVolumetricUploadPackingBudgetExhausted(std::chrono::steady_clock::time_point uploadStarted,
+                                                                   double gpuUploadBudgetMilliseconds) noexcept {
     if (!(gpuUploadBudgetMilliseconds >= 0.0)) {
         return false;
     }
@@ -60,7 +60,7 @@ struct PackedVolumetricUploadBatch {
     std::size_t stalePackedBytes = 0U;
 
     const auto tryAppendMesh = [&](const engine::surfaceVolumetricTerrain::VolumetricTerrainBrickMesh& mesh,
-                                   std::uint64_t lastUsedFrame, bool isActiveMesh) {
+                                   std::uint64_t lastUsedFrame, bool isActiveMesh, bool staleContent) {
         if (batch.payloads.size() >= volumetricGpuBrickMaximumResidentCount || !includedKeys.insert(mesh.key).second) {
             return;
         }
@@ -71,7 +71,7 @@ struct PackedVolumetricUploadBatch {
             return;
         }
         PackedVolumetricBrickPayload payload{};
-        if (!buildPackedVolumetricBrickPayload(mesh, planetRadiusMeters, lastUsedFrame, payload)) {
+        if (!buildPackedVolumetricBrickPayload(mesh, planetRadiusMeters, lastUsedFrame, payload, staleContent)) {
             return;
         }
         const std::size_t payloadBytes = computePackedVolumetricPayloadBytes(payload);
@@ -95,17 +95,23 @@ struct PackedVolumetricUploadBatch {
 
     for (const auto& activeMesh : activeMeshes) {
         if (activeMesh && activeMesh->valid && !activeMesh->empty) {
-            tryAppendMesh(*activeMesh, currentFrameNumber, true);
+            tryAppendMesh(*activeMesh, currentFrameNumber, true, false);
         }
     }
     if (!batch.deferredAnyActiveMesh) {
         for (const auto& [brickKey, slot] : arenaState.residentBricks) {
-            if (currentFrameNumber >= slot.lastUsedFrame + volumetricGpuBrickStaleGraceFrames) {
+            if (!slot.staleContent && currentFrameNumber >= slot.lastUsedFrame + volumetricGpuBrickStaleGraceFrames) {
                 continue;
             }
             if (const auto residentMesh = brickCache.findResidentBrick(brickKey);
                 residentMesh && residentMesh->valid && !residentMesh->empty) {
-                tryAppendMesh(*residentMesh, slot.lastUsedFrame, false);
+                tryAppendMesh(*residentMesh, slot.lastUsedFrame, false, false);
+            } else if (slot.staleContent) {
+                if (const auto retainedIterator = arenaState.retainedStaleMeshes.find(brickKey);
+                    retainedIterator != arenaState.retainedStaleMeshes.end() && retainedIterator->second &&
+                    retainedIterator->second->valid && !retainedIterator->second->empty) {
+                    tryAppendMesh(*retainedIterator->second, slot.lastUsedFrame, true, true);
+                }
             }
         }
     }
@@ -129,7 +135,9 @@ struct PackedVolumetricUploadBatch {
         if (const auto iterator = arenaState.residentBricks.find(mesh->key);
             iterator != arenaState.residentBricks.end()) {
             iterator->second.lastUsedFrame = currentFrameNumber;
-            continue;
+            if (!iterator->second.staleContent) {
+                continue;
+            }
         }
         if (enforceTimeLimit && gpuUploadBudgetMilliseconds <= 0.0) {
             batch.deferredAnyActiveMesh = true;

@@ -36,18 +36,19 @@ inline void projectAndSealCoarseNeighborBoundaries(const VolumetricTerrainBrickK
     const double maximumEastMeters = minimumEastMeters + static_cast<double>(key.brickEdgeMeters);
     const double minimumSouthMeters = static_cast<double>(key.originSouthMeters);
     const double maximumSouthMeters = minimumSouthMeters + static_cast<double>(key.brickEdgeMeters);
+    const double perimeterBandMeters = 0.52 * spacingMeters;
     const auto computePerimeterFaceMask = [&](const glm::dvec3& positionChart) noexcept -> std::uint8_t {
         std::uint8_t faceMask = 0U;
-        if (positionChart.x - minimumEastMeters <= 0.05 * spacingMeters) {
+        if (positionChart.x - minimumEastMeters <= perimeterBandMeters) {
             faceMask |= surfaceExplorer::westCoarseEdge;
         }
-        if (maximumEastMeters - positionChart.x <= 1.05 * spacingMeters) {
+        if (maximumEastMeters - positionChart.x <= perimeterBandMeters) {
             faceMask |= surfaceExplorer::eastCoarseEdge;
         }
-        if (positionChart.z - minimumSouthMeters <= 0.05 * spacingMeters) {
+        if (positionChart.z - minimumSouthMeters <= perimeterBandMeters) {
             faceMask |= surfaceExplorer::northCoarseEdge;
         }
-        if (maximumSouthMeters - positionChart.z <= 1.05 * spacingMeters) {
+        if (maximumSouthMeters - positionChart.z <= perimeterBandMeters) {
             faceMask |= surfaceExplorer::southCoarseEdge;
         }
         return faceMask;
@@ -115,24 +116,6 @@ inline void projectAndSealCoarseNeighborBoundaries(const VolumetricTerrainBrickK
         runStart = runEnd;
     }
 
-    if (key.coarseEdgesMask != 0U) {
-        thread_local std::vector<glm::vec3> weldedProjectionDisplacements;
-        weldedProjectionDisplacements.assign(weldedPositions.size(), glm::vec3{0.0f, 0.0f, 0.0f});
-        for (std::size_t weldedIndex = 0U; weldedIndex < weldedPositions.size(); ++weldedIndex) {
-            const auto coarseMask = static_cast<std::uint8_t>(weldedPerimeterMasks[weldedIndex] & key.coarseEdgesMask);
-            const glm::vec2 outwardDirection = computeOutwardDirectionFromPerimeterMask(coarseMask);
-            if (glm::dot(outwardDirection, outwardDirection) >= 0.25f) {
-                weldedProjectionDisplacements[weldedIndex] = computeCoarseBoundaryProjectionDisplacement(
-                    key.brickEdgeMeters, sampledGrid, columnGrid, weldedPositions[weldedIndex],
-                    weldedUnitNormals[weldedIndex], outwardDirection);
-            }
-        }
-        for (const PerimeterVertexSortEntry& entry : perimeterSortEntries) {
-            brickMesh.vertices[entry.sourceVertexIndex].positionChartMeters +=
-                weldedProjectionDisplacements[sourceToWeldedIdentifier[entry.sourceVertexIndex]];
-        }
-    }
-
     thread_local std::vector<PerimeterDirectedEdgeEntry> perimeterDirectedEdges;
     perimeterDirectedEdges.clear();
     const std::size_t surfaceIndexCount = brickMesh.triangleIndices.size();
@@ -155,6 +138,49 @@ inline void projectAndSealCoarseNeighborBoundaries(const VolumetricTerrainBrickK
     }
     std::ranges::sort(perimeterDirectedEdges);
 
+    thread_local std::vector<std::uint8_t> weldedIsOpenBoundary;
+    thread_local std::vector<PerimeterDirectedEdgeEntry> openBoundaryEdges;
+    weldedIsOpenBoundary.assign(weldedPositions.size(), 0U);
+    openBoundaryEdges.clear();
+    for (std::size_t runStart = 0U; runStart < perimeterDirectedEdges.size();) {
+        std::size_t runEnd = runStart + 1U;
+        while (runEnd < perimeterDirectedEdges.size() &&
+               perimeterDirectedEdges[runEnd].minimumWeldedIdentifier ==
+                   perimeterDirectedEdges[runStart].minimumWeldedIdentifier &&
+               perimeterDirectedEdges[runEnd].maximumWeldedIdentifier ==
+                   perimeterDirectedEdges[runStart].maximumWeldedIdentifier) {
+            ++runEnd;
+        }
+        if ((runEnd - runStart) == 1U) {
+            const PerimeterDirectedEdgeEntry& edge = perimeterDirectedEdges[runStart];
+            weldedIsOpenBoundary[edge.firstWeldedIdentifier] = 1U;
+            weldedIsOpenBoundary[edge.secondWeldedIdentifier] = 1U;
+            openBoundaryEdges.push_back(edge);
+        }
+        runStart = runEnd;
+    }
+
+    if (key.coarseEdgesMask != 0U) {
+        thread_local std::vector<glm::vec3> weldedProjectionDisplacements;
+        weldedProjectionDisplacements.assign(weldedPositions.size(), glm::vec3{0.0f, 0.0f, 0.0f});
+        for (std::size_t weldedIndex = 0U; weldedIndex < weldedPositions.size(); ++weldedIndex) {
+            if (weldedIsOpenBoundary[weldedIndex] == 0U) {
+                continue;
+            }
+            const auto coarseMask = static_cast<std::uint8_t>(weldedPerimeterMasks[weldedIndex] & key.coarseEdgesMask);
+            if (coarseMask != 0U) {
+                weldedProjectionDisplacements[weldedIndex] = computeCoarseBoundaryProjectionDisplacement(
+                    key.brickEdgeMeters, sampledGrid, columnGrid, weldedPositions[weldedIndex],
+                    weldedUnitNormals[weldedIndex], coarseMask, minimumEastMeters, maximumEastMeters,
+                    minimumSouthMeters, maximumSouthMeters);
+            }
+        }
+        for (const PerimeterVertexSortEntry& entry : perimeterSortEntries) {
+            brickMesh.vertices[entry.sourceVertexIndex].positionChartMeters +=
+                weldedProjectionDisplacements[sourceToWeldedIdentifier[entry.sourceVertexIndex]];
+        }
+    }
+
     // Extrude vertical downward skirts along all open horizontal perimeter edges so stepped magma slabs (1.7 m) and
     // steep 3D alpine cliffs never open 1px black slits across same-size or 2:1 Band A brick boundaries.
     const float skirtDropMeters = static_cast<float>(std::clamp(std::max(1.5 * spacingMeters, 2.4), 0.35, 32.0));
@@ -172,20 +198,9 @@ inline void projectAndSealCoarseNeighborBoundaries(const VolumetricTerrainBrickK
         return bottomIndex;
     };
 
-    for (std::size_t runStart = 0U; runStart < perimeterDirectedEdges.size();) {
-        std::size_t runEnd = runStart + 1U;
-        while (runEnd < perimeterDirectedEdges.size() &&
-               perimeterDirectedEdges[runEnd].minimumWeldedIdentifier ==
-                   perimeterDirectedEdges[runStart].minimumWeldedIdentifier &&
-               perimeterDirectedEdges[runEnd].maximumWeldedIdentifier ==
-                   perimeterDirectedEdges[runStart].maximumWeldedIdentifier) {
-            ++runEnd;
-        }
-        const PerimeterDirectedEdgeEntry& edge = perimeterDirectedEdges[runStart];
-        const bool isTrueOpenBoundary = (runEnd - runStart) == 1U;
-        runStart = runEnd;
-        if (!isTrueOpenBoundary || (weldedUnitNormals[edge.firstWeldedIdentifier].y < -0.35 &&
-                                    weldedUnitNormals[edge.secondWeldedIdentifier].y < -0.35)) {
+    for (const PerimeterDirectedEdgeEntry& edge : openBoundaryEdges) {
+        if (weldedUnitNormals[edge.firstWeldedIdentifier].y < -0.35 &&
+            weldedUnitNormals[edge.secondWeldedIdentifier].y < -0.35) {
             continue;
         }
         const glm::vec2 averageOutward =

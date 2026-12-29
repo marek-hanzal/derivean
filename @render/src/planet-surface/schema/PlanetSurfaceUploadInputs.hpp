@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-hydrosphere/schema/OceanWaveGpuFieldSnapshot.hpp"
 #include "planet-surface/schema/PlanetSurfaceDrawOptions.hpp"
 #include "planet-surface/schema/PlanetSurfaceGeometryState.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
@@ -47,6 +48,7 @@ struct PlanetSurfaceUploadInputs {
     const engine::surfaceExplorer::SurfaceExplorerView* explorerView = nullptr;
     const engine::surfaceExplorer::SurfaceRelief* relief = nullptr;
     const PlanetSurfaceUniforms* surfaceUniforms = nullptr;
+    const simulation::columnHydrosphere::OceanWaveGpuFieldSnapshot* oceanWaveFieldSnapshot = nullptr;
     core::WorkQueue* workQueue = nullptr;
     double radiusMeters = 0.0;
     const PlanetSurfaceDrawOptions* drawOptions = nullptr;

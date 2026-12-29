@@ -10,6 +10,7 @@
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-volumetric-terrain/constant/VolumetricTerrainRenderConstants.hpp"
 #include "surface-volumetric-terrain/fn/PlanVisibleVolumetricChunks.hpp"
 #include "worker-pool/fn/WorkerPoolBudget.hpp"
 
@@ -42,7 +43,7 @@ void collectBandANearFieldShadowChunks(const engine::surfaceExplorer::SurfaceChu
             .edgeMeters = static_cast<std::int32_t>(std::lround(chunkHeader.z)),
         });
     }
-    const double shadowCutoffRadiusMeters = engine::threeBandTerrain::canonicalBandAMaximumDistanceMeters;
+    const double shadowCutoffRadiusMeters = volumetricOffScreenShadowCasterCutoffRadiusMeters;
     for (const engine::surfaceExplorer::SurfaceChunk& chunk : stream.chunks) {
         if (chunk.edgeMeters < static_cast<int>(volumetricMinimumBrickEdgeMeters) ||
             chunk.edgeMeters > static_cast<int>(volumetricMaximumBrickEdgeMeters)) {
@@ -61,10 +62,9 @@ void collectBandANearFieldShadowChunks(const engine::surfaceExplorer::SurfaceChu
         }
         const unsigned encodedEdgeFlags =
             static_cast<unsigned>(chunk.coarseEdges) | (static_cast<unsigned>(chunk.fineEdges) << 4U);
-        bandACandidateChunksInOut.emplace_back(static_cast<float>(chunk.westMeters),
-                                               static_cast<float>(chunk.northMeters),
-                                               static_cast<float>(chunk.edgeMeters),
-                                               static_cast<float>(encodedEdgeFlags));
+        bandACandidateChunksInOut.emplace_back(
+            static_cast<float>(chunk.westMeters), static_cast<float>(chunk.northMeters),
+            static_cast<float>(chunk.edgeMeters), static_cast<float>(encodedEdgeFlags));
     }
 }
 
@@ -126,7 +126,7 @@ bool preparePlanetSurfaceFrame(
     }
     surfaceUniforms.surfaceClipmap = surfaceClipmap.uniforms();
 
-    const OceanWaveFieldFrameData oceanWaveFieldData =
+    OceanWaveFieldFrameData oceanWaveFieldData =
         buildOceanWaveFieldFrameData(explorer, explorerView, radiusMeters, relief);
     if (!oceanWaveFieldTextures.update(commandBuffer, oceanWaveFieldData.snapshot)) {
         oceanWaveFieldTextures.finishSubmission(false);
@@ -145,6 +145,7 @@ bool preparePlanetSurfaceFrame(
         buildPlanetSurfaceSkyUniforms(explorer, explorerView, viewUp, radiusMeters, tangentHalfAngle, aspectRatio,
                                       skyLayout, options, lastCameraExposureScaleOut, relief);
     preparedFrameOut.magmaCrustUniforms = buildMagmaCrustShaderUniforms(explorer, radiusMeters, relief);
+    preparedFrameOut.oceanWaveFieldSnapshot = std::move(oceanWaveFieldData.snapshot);
     return true;
 }
 

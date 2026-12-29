@@ -5,6 +5,7 @@
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 
 #include <cstdint>
+#include <cstdio>
 
 namespace derivean::engine::test::volumetricFootprintChecks {
 
@@ -34,6 +35,29 @@ using namespace derivean::engine::test::volumetricFixtures;
                 static_cast<std::int64_t>(gridRange.minimumBrickOriginElevationMeters) ||
             footprintPlan.maximumSlabIndex * edgeSigned <
                 static_cast<std::int64_t>(gridRange.maximumBrickOriginElevationMeters)) {
+            double maxCornerEast = 0.0;
+            double maxCornerSouth = 0.0;
+            int maxCornerArchetype = -1;
+            double maxCornerBed = -1.0e9;
+            for (const auto& corner : columnGrid.cornerColumns) {
+                if (corner.solidBedElevationMeters > maxCornerBed) {
+                    maxCornerBed = corner.solidBedElevationMeters;
+                    maxCornerEast = corner.chartPositionMeters.x;
+                    maxCornerSouth = corner.chartPositionMeters.y;
+                    maxCornerArchetype = static_cast<int>(corner.primaryArchetype);
+                }
+            }
+            const auto probeOrigin = sampleVolumetricTerrainColumn(explorer, *steepPlanet, testEarthRadiusMeters,
+                                                                   {256.0, 256.0}, hint, 16.0, 1.0);
+            std::fprintf(stderr,
+                         "[FAIL] VolumetricFootprint: edge=%u plan=[%lld,%lld] grid=[%d,%d] gridBed=[%.1f,%.1f] "
+                         "maxCorner=(%.1f,%.1f arch=%d) probe256=(%.1f arch=%d)\n",
+                         brickEdgeMeters, static_cast<long long>(footprintPlan.minimumSlabIndex * edgeSigned),
+                         static_cast<long long>(footprintPlan.maximumSlabIndex * edgeSigned),
+                         gridRange.minimumBrickOriginElevationMeters, gridRange.maximumBrickOriginElevationMeters,
+                         columnGrid.minimumSolidBedElevationMeters, columnGrid.maximumSolidBedElevationMeters,
+                         maxCornerEast, maxCornerSouth, maxCornerArchetype, probeOrigin.solidBedElevationMeters,
+                         static_cast<int>(probeOrigin.primaryArchetype));
             allEdgesCovered = false;
         }
     }
@@ -59,7 +83,10 @@ using namespace derivean::engine::test::volumetricFixtures;
              .empty() &&
         !planVolumetricTerrainBricks(explorer, *deepAbyssalPlanet, testEarthRadiusMeters, singleChunkStream, {0.0, 0.0})
              .empty();
-    return allEdgesCovered && submergedValid;
+    const bool passed = allEdgesCovered && submergedValid;
+    std::printf("[volumetric-terrain] footprint-and-submerged edgesOk=%d submergedOk=%d pass=%d\n",
+                allEdgesCovered ? 1 : 0, submergedValid ? 1 : 0, passed ? 1 : 0);
+    return passed;
 }
 
 } // namespace derivean::engine::test::volumetricFootprintChecks

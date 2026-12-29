@@ -38,8 +38,15 @@ inline bool applyNonWaterLocalFlowToVolumetricColumn(const surfaceExplorer::Loca
     const double preOverlayTrueBedMeters =
         hadWaterSurface ? (preservedWaterSurfaceMeters - std::max(0.0, contextInOut.waterDepthMeters))
                         : contextInOut.solidBedElevationMeters;
+    const bool hasSculptedMoltenSlabRelief =
+        !hadWaterSurface && !contextInOut.isArchetypeFallbackGrey &&
+        contextInOut.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::MoltenSilicateOcean;
+    const double archetypeBaseBedMeters = contextInOut.archetypeWorldContext.solidSeabedElevationMeters;
+    const double preservedMoltenSlabReliefOffsetMeters =
+        hasSculptedMoltenSlabRelief ? (contextInOut.solidBedElevationMeters - archetypeBaseBedMeters) : 0.0;
     surfaceExplorer::SurfaceMaterialSample sample{
-        .surfaceTemperatureKelvin = contextInOut.surfaceTemperatureKelvin,
+        .surfaceTemperatureKelvin = hasSculptedMoltenSlabRelief ? contextInOut.archetypeTemperatureKelvin
+                                                                : contextInOut.surfaceTemperatureKelvin,
         .matteAlbedoRgb = contextInOut.matteAlbedoRgb,
         .opticalProperties = contextInOut.opticalProperties,
         .layerStack = contextInOut.layerStack,
@@ -59,7 +66,9 @@ inline bool applyNonWaterLocalFlowToVolumetricColumn(const surfaceExplorer::Loca
         };
     }
 
-    double elevationMeters = hadWaterSurface ? preservedWaterSurfaceMeters : contextInOut.solidBedElevationMeters;
+    double elevationMeters =
+        hadWaterSurface ? preservedWaterSurfaceMeters
+                        : (hasSculptedMoltenSlabRelief ? archetypeBaseBedMeters : contextInOut.solidBedElevationMeters);
     float moltenPlateWeight = 0.0f;
     float moltenBulkTemperatureKelvin = 0.0f;
     if (!surfaceExplorer::applyLocalSurfaceFlowOverlayToSurfaceSample(
@@ -90,7 +99,11 @@ inline bool applyNonWaterLocalFlowToVolumetricColumn(const surfaceExplorer::Loca
         return true;
     }
 
-    contextInOut.solidBedElevationMeters = elevationMeters;
+    contextInOut.solidBedElevationMeters = elevationMeters + preservedMoltenSlabReliefOffsetMeters;
+    if (hasSculptedMoltenSlabRelief) {
+        contextInOut.archetypeWorldContext.solidSeabedElevationMeters = elevationMeters;
+        contextInOut.archetypeWorldContext.elevationMeters = elevationMeters;
+    }
     contextInOut.matteAlbedoRgb = sample.matteAlbedoRgb;
     contextInOut.dryBedAlbedoRgb = sample.matteAlbedoRgb;
     contextInOut.hasWater = false;
@@ -102,15 +115,16 @@ inline bool applyNonWaterLocalFlowToVolumetricColumn(const surfaceExplorer::Loca
     const double flowActivity = std::clamp(static_cast<double>(moltenPlateWeight), 0.0, 1.0);
     contextInOut.moltenSuppressionWeight = std::min(
         contextInOut.moltenSuppressionWeight, 1.0 - simulation::math::evaluateSmoothStep(0.0, 0.45, flowActivity));
+    float resolvedTemperatureKelvin = sample.surfaceTemperatureKelvin;
     if (moltenPlateWeight > 0.5f) {
         contextInOut.hasAuthoritativeMoltenSurface = true;
-        contextInOut.surfaceTemperatureKelvin =
-            localFlow.useUniformAmbientShaderCooling
-                ? sample.surfaceTemperatureKelvin
-                : std::max(sample.surfaceTemperatureKelvin, moltenBulkTemperatureKelvin);
-    } else {
-        contextInOut.surfaceTemperatureKelvin = sample.surfaceTemperatureKelvin;
+        resolvedTemperatureKelvin = localFlow.useUniformAmbientShaderCooling
+                                        ? sample.surfaceTemperatureKelvin
+                                        : std::max(sample.surfaceTemperatureKelvin, moltenBulkTemperatureKelvin);
     }
+    contextInOut.surfaceTemperatureKelvin = resolvedTemperatureKelvin;
+    contextInOut.archetypeTemperatureKelvin = resolvedTemperatureKelvin;
+    contextInOut.archetypeWorldContext.surfaceTemperatureKelvin = static_cast<double>(resolvedTemperatureKelvin);
     return true;
 }
 

@@ -7,7 +7,10 @@
 #include "surface-volumetric-terrain/fn/InternalVolumetricLiveEditFinalizer.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricLiveFlowOverlays.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlayFootprints.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricRegionalCoupling.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedCoupling.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnContext.hpp"
+#include "surface-volumetric-terrain/schema/VolumetricTerrainColumnGrid.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -18,13 +21,11 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
 
 // Applies active live surface modifiers (localized surface flow, bolide craters, deposited voxels, seismic fissures,
 // rockfall carves, and deposited talus) in canonical order onto an evaluated volumetric column.
-inline bool applyVolumetricLiveReliefOverlaysToColumn(const surfaceExplorer::SurfaceRelief* liveRelief,
-                                                      glm::dvec3 surfaceDirectionUnit, double filterWidthMeters,
-                                                      bool includeDepositedVoxels,
-                                                      VolumetricTerrainColumnContext& contextInOut,
-                                                      const glm::vec3* dryBedAlbedoRgb = nullptr,
-                                                      bool applyLiveWaterFlowOverlay = true,
-                                                      bool preserveOpenWaterUnderAmbientWaves = false) noexcept {
+inline bool applyVolumetricLiveReliefOverlaysToColumn(
+    const surfaceExplorer::SurfaceRelief* liveRelief, glm::dvec3 surfaceDirectionUnit, double filterWidthMeters,
+    bool includeDepositedVoxels, VolumetricTerrainColumnContext& contextInOut,
+    const glm::vec3* dryBedAlbedoRgb = nullptr, bool applyLiveWaterFlowOverlay = true,
+    bool preserveOpenWaterUnderAmbientWaves = false, bool applyLiveNonWaterFlowOverlay = true) noexcept {
     if (liveRelief == nullptr) {
         return false;
     }
@@ -33,8 +34,10 @@ inline bool applyVolumetricLiveReliefOverlaysToColumn(const surfaceExplorer::Sur
         !liveRelief->localFlow->ambientOnly) {
         const auto& localFlow = *liveRelief->localFlow;
         if (localFlow.fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water) {
-            modified = applyNonWaterLocalFlowToVolumetricColumn(localFlow, surfaceDirectionUnit, filterWidthMeters,
-                                                                contextInOut);
+            if (applyLiveNonWaterFlowOverlay) {
+                modified = applyNonWaterLocalFlowToVolumetricColumn(localFlow, surfaceDirectionUnit, filterWidthMeters,
+                                                                    contextInOut);
+            }
         } else if (applyLiveWaterFlowOverlay) {
             modified = applyWaterLocalFlowToVolumetricColumn(localFlow, surfaceDirectionUnit, filterWidthMeters,
                                                              contextInOut, preserveOpenWaterUnderAmbientWaves);
@@ -76,6 +79,53 @@ inline bool applyVolumetricLiveReliefOverlaysToColumn(const surfaceExplorer::Sur
         modified = true;
     }
     return modified;
+}
+
+[[nodiscard]] inline bool hasAmbientOnlyUniformShaderCooling(
+    const surfaceExplorer::SurfaceRelief* liveRelief) noexcept {
+    return liveRelief != nullptr && liveRelief->localFlow &&
+           surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*liveRelief->localFlow) &&
+           liveRelief->localFlow->ambientOnly && liveRelief->localFlow->useUniformAmbientShaderCooling;
+}
+
+inline void applyUniformAmbientCoolingToAnchorColumn(const surfaceExplorer::SurfaceRelief* liveRelief,
+                                                     VolumetricTerrainColumnContext& anchorColumnInOut) noexcept {
+    if (liveRelief == nullptr || !liveRelief->localFlow ||
+        !surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*liveRelief->localFlow) ||
+        !liveRelief->localFlow->useUniformAmbientShaderCooling || liveRelief->localFlow->ambientOnly ||
+        anchorColumnInOut.hasWater || anchorColumnInOut.isArchetypeFallbackGrey ||
+        anchorColumnInOut.primaryArchetype != terrainArchetypes::ArchetypeIdentifier::MoltenSilicateOcean) {
+        return;
+    }
+    const float cooledKelvin = surfaceExplorer::evaluateAmbientQuiescentSkinTemperatureKelvin(
+        *liveRelief->localFlow, anchorColumnInOut.archetypeTemperatureKelvin);
+    anchorColumnInOut.archetypeTemperatureKelvin = cooledKelvin;
+    anchorColumnInOut.surfaceTemperatureKelvin = cooledKelvin;
+    anchorColumnInOut.archetypeWorldContext.surfaceTemperatureKelvin = static_cast<double>(cooledKelvin);
+}
+
+inline void updateVolumetricColumnGridActiveEnvelope(VolumetricTerrainColumnGrid& columnGridInOut) noexcept {
+    const std::uint32_t cornerStride = columnGridInOut.cornerCountPerSide;
+    const std::uint32_t activeCornerCount = volumetricBrickCellsPerSide + volumetricBrickApronCells + 1U;
+    for (std::uint32_t cornerZ = 0U; cornerZ < activeCornerCount; ++cornerZ) {
+        for (std::uint32_t cornerX = 0U; cornerX < activeCornerCount; ++cornerX) {
+            const VolumetricTerrainColumnContext& corner =
+                columnGridInOut.cornerColumns[static_cast<std::size_t>(cornerZ) * cornerStride + cornerX];
+            const double bedMeters = corner.solidBedElevationMeters;
+            columnGridInOut.minimumSolidBedElevationMeters =
+                std::min(columnGridInOut.minimumSolidBedElevationMeters, bedMeters);
+            columnGridInOut.maximumSolidBedElevationMeters =
+                std::max(columnGridInOut.maximumSolidBedElevationMeters, bedMeters);
+            const auto extents = computeVolumetricColumnVerticalExtentsMeters(corner);
+            columnGridInOut.minimumEnvelopeElevationMeters =
+                std::min(columnGridInOut.minimumEnvelopeElevationMeters, bedMeters - extents.undercutMeters);
+            columnGridInOut.maximumEnvelopeElevationMeters = std::max(columnGridInOut.maximumEnvelopeElevationMeters,
+                                                                      bedMeters + extents.overhangAndCryosphereMeters);
+            expandEnvelopeForStratifiedTiles(corner.stratifiedContinuumTiles,
+                                             columnGridInOut.minimumEnvelopeElevationMeters,
+                                             columnGridInOut.maximumEnvelopeElevationMeters);
+        }
+    }
 }
 
 } // namespace derivean::engine::surfaceVolumetricTerrain::detail

@@ -43,7 +43,14 @@ using CoveredChunkSet = std::unordered_set<SurfaceChunkBoundsKey, SurfaceChunkBo
     }
     for (const auto& brickKey : candidateKeys) {
         const auto brickMesh = brickCache.findResidentBrick(brickKey);
-        if (!brickMesh || !brickMesh->valid) {
+        if (!brickMesh) {
+            const auto gpuIterator = gpuArena.residentBricks.find(brickKey);
+            if (gpuIterator != gpuArena.residentBricks.end() && gpuIterator->second.staleContent) {
+                continue;
+            }
+            return false;
+        }
+        if (!brickMesh->valid) {
             return false;
         }
         if (!brickMesh->empty && !gpuArena.residentBricks.contains(brickKey)) {
@@ -51,8 +58,7 @@ using CoveredChunkSet = std::unordered_set<SurfaceChunkBoundsKey, SurfaceChunkBo
         }
     }
     for (const auto& brickKey : candidateKeys) {
-        if (const auto iterator = gpuArena.residentBricks.find(brickKey);
-            iterator != gpuArena.residentBricks.end()) {
+        if (const auto iterator = gpuArena.residentBricks.find(brickKey); iterator != gpuArena.residentBricks.end()) {
             iterator->second.lastUsedFrame = currentFrameNumber;
         }
     }
@@ -83,13 +89,11 @@ using CoveredChunkSet = std::unordered_set<SurfaceChunkBoundsKey, SurfaceChunkBo
     candidateKeys.reserve(static_cast<std::size_t>(maximumSlabIndex - minimumSlabIndex + 1));
     for (const std::uint8_t candidateMask : orderedMasks) {
         const engine::surfaceVolumetricTerrain::VolumetricTerrainBrickKey probeKey{
-            boundsKey.westMeters,
-            static_cast<std::int32_t>(minimumSlabIndex * boundsKey.edgeMeters),
-            boundsKey.northMeters,
-            static_cast<std::uint32_t>(boundsKey.edgeMeters),
+            boundsKey.westMeters,  static_cast<std::int32_t>(minimumSlabIndex * boundsKey.edgeMeters),
+            boundsKey.northMeters, static_cast<std::uint32_t>(boundsKey.edgeMeters),
             candidateMask,
         };
-        if (!brickCache.findResidentBrick(probeKey)) {
+        if (!brickCache.findResidentBrick(probeKey) && !gpuArena.residentBricks.contains(probeKey)) {
             continue;
         }
         candidateKeys.clear();
@@ -169,8 +173,7 @@ using CoveredChunkSet = std::unordered_set<SurfaceChunkBoundsKey, SurfaceChunkBo
     const SurfaceChunkBoundsKey& childBoundsKey, const CoveredChunkSet* nonCameraBandOwnedKeys,
     const VolumetricChunkPlanCacheMap& chunkPlanCache,
     const engine::surfaceVolumetricTerrain::VolumetricTerrainBrickCache& brickCache,
-    VolumetricTerrainGpuArenaState& gpuArena, std::uint64_t currentFrameNumber,
-    SurfaceChunkBoundsKey& parentBoundsOut,
+    VolumetricTerrainGpuArenaState& gpuArena, std::uint64_t currentFrameNumber, SurfaceChunkBoundsKey& parentBoundsOut,
     std::vector<engine::surfaceVolumetricTerrain::VolumetricTerrainBrickKey>& parentBrickKeysOut) {
     parentBrickKeysOut.clear();
     const std::int32_t maximumEdge =

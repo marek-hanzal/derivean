@@ -1,11 +1,13 @@
 #pragma once
 
 #include "archetype-fluid/fn/ArchetypeFluidTileCacheOperations.hpp"
+#include "archetype-fluid/fn/ExcludedArchetypeFluidBoundsIndex.hpp"
 #include "archetype-fluid/schema/ArchetypeFluidTileKey.hpp"
 #include "archetype-fluid/schema/CompiledArchetypeFluidTile.hpp"
 #include "archetype-fluid/schema/TileFluidGpuArenaState.hpp"
 #include "archetype-fluid/service/ArchetypeFluidVertexWaveTextures.hpp"
 #include "cascade-shadows/schema/CascadeShadowShaderUniforms.hpp"
+#include "column-hydrosphere/schema/OceanWaveGpuFieldSnapshot.hpp"
 #include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
 #include "planet-surface/schema/MagmaCrustShaderUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
@@ -38,6 +40,9 @@ class VolumetricCloudNoiseTextures;
 } // namespace world
 
 namespace archetypeFluid {
+namespace detail {
+struct FluidFallbackSamplersAndTextures;
+} // namespace detail
 
 // Per-tile FluidChannel GPU renderer owning Pass 1 opaque fluid surfaces (molten silicate crust and consolidated sea
 // ice) and Pass 2 translucent refracting liquid fluid surfaces strictly from simulation-driven archetype tiles.
@@ -54,8 +59,11 @@ class TileFluidRenderer final {
     [[nodiscard]] bool prepareAndUploadFrame(
         SDL_GPUCommandBuffer* commandBuffer, std::span<const engine::surfaceExplorer::SurfaceChunk> visibleChunks,
         const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief* relief,
-        double radiusMeters, core::WorkQueue* workQueue, bool allowProgressiveStreaming, std::uint64_t landingGeneration,
-        double uploadBudgetMilliseconds, std::span<const glm::ivec3> excludedOpaqueTileBounds = {});
+        double radiusMeters, core::WorkQueue* workQueue, bool allowProgressiveStreaming,
+        std::uint64_t landingGeneration, double uploadBudgetMilliseconds,
+        std::span<const glm::ivec3> excludedAllOpaqueTileBounds = {},
+        std::span<const glm::ivec3> excludedOpaqueMoltenTileBounds = {},
+        const simulation::columnHydrosphere::OceanWaveGpuFieldSnapshot* precomputedWaveFieldSnapshot = nullptr);
 
     [[nodiscard]] bool hasDrawableOpaqueFluidTiles() const noexcept {
         return !activeOpaqueDrawBatches_.empty() && opaqueArena_.vertexStorageBuffer != nullptr &&
@@ -79,16 +87,17 @@ class TileFluidRenderer final {
                     const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
                     bool useLinearHdrPipeline) const noexcept;
 
-    [[nodiscard]] bool drawTranslucentPass(
-        SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget, SDL_GPUTextureFormat colorTargetFormat,
-        SDL_GPUTexture* depthTarget, std::uint32_t depthWidthPixels, std::uint32_t depthHeightPixels,
-        const world::SurfaceLightingClipmap& surfaceClipmap,
-        const world::VolumetricCloudNoiseTextures& volumetricCloudNoise,
-        const world::OceanWaveFieldTextures& oceanWaveFieldTextures,
-        const world::AtmosphereLookupTextures& atmosphereLookupTextures,
-        const world::PlanetSurfaceUniforms& surfaceUniforms,
-        const engine::surfaceExplorer::SurfaceExplorerView& explorerView, float nearPlaneMeters, float farPlaneMeters,
-        bool useLinearHdrPipeline, const SDL_Rect* viewport) noexcept;
+    [[nodiscard]] bool drawTranslucentPass(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget,
+                                           SDL_GPUTextureFormat colorTargetFormat, SDL_GPUTexture* depthTarget,
+                                           std::uint32_t depthWidthPixels, std::uint32_t depthHeightPixels,
+                                           const world::SurfaceLightingClipmap& surfaceClipmap,
+                                           const world::VolumetricCloudNoiseTextures& volumetricCloudNoise,
+                                           const world::OceanWaveFieldTextures& oceanWaveFieldTextures,
+                                           const world::AtmosphereLookupTextures& atmosphereLookupTextures,
+                                           const world::PlanetSurfaceUniforms& surfaceUniforms,
+                                           const engine::surfaceExplorer::SurfaceExplorerView& explorerView,
+                                           float nearPlaneMeters, float farPlaneMeters, bool useLinearHdrPipeline,
+                                           const SDL_Rect* viewport) noexcept;
 
     void finishSubmission(bool wasSubmitted) noexcept;
 
@@ -106,6 +115,7 @@ class TileFluidRenderer final {
 
   private:
     void releaseOpaqueSceneCopyTextures() noexcept;
+    [[nodiscard]] detail::FluidFallbackSamplersAndTextures fallbackSamplersAndTextures() const noexcept;
 
     const device::GraphicsDevice* graphicsDevice_ = nullptr;
     SDL_GPUDevice* device_ = nullptr;
@@ -141,6 +151,7 @@ class TileFluidRenderer final {
     std::vector<std::shared_ptr<const CompiledArchetypeFluidTile>> activeTranslucentTiles_;
     std::vector<TileFluidDrawBatch> activeOpaqueDrawBatches_;
     std::vector<TileFluidDrawBatch> activeTranslucentDrawBatches_;
+    detail::ExcludedArchetypeFluidBoundsIndex excludedOpaqueBoundsIndex_{};
     std::uint64_t frameCounter_ = 0U;
     std::size_t remainingUnbuiltTileCount_ = 0U;
     std::size_t lastUploadedGeometryBytes_ = 0U;

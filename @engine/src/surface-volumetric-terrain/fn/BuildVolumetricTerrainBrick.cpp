@@ -64,10 +64,10 @@ VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const VolumetricTerra
     float maximumElevation = -std::numeric_limits<float>::infinity();
 
     const double inverseSpacing = 1.0 / columnGrid.voxelSpacingMeters;
-    const double apronOriginEast = static_cast<double>(key.originEastMeters) -
-                                   static_cast<double>(volumetricBrickApronCells) * columnGrid.voxelSpacingMeters;
-    const double apronOriginSouth = static_cast<double>(key.originSouthMeters) -
-                                    static_cast<double>(volumetricBrickApronCells) * columnGrid.voxelSpacingMeters;
+    const double horizontalOriginOffsetMeters =
+        computeVolumetricHorizontalCornerOriginOffsetMeters(columnGrid.voxelSpacingMeters);
+    const double apronOriginEast = static_cast<double>(key.originEastMeters) - horizontalOriginOffsetMeters;
+    const double apronOriginSouth = static_cast<double>(key.originSouthMeters) - horizontalOriginOffsetMeters;
 
     for (const dualContouring::DualContouringVertex& rawVertex : rawMesh.vertices) {
         if (geometryOnlyForCollision) {

@@ -75,10 +75,9 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
         if (!enforceProgressiveUploadBudget) {
             return -1.0;
         }
-        const double remainingBeforeGuaranteedTail =
-            std::max(0.0, maximumProgressiveSurfaceGpuUploadMilliseconds -
-                              guaranteedProgressiveBandBGpuUploadMilliseconds -
-                              guaranteedProgressiveFluidGpuUploadMilliseconds - accumulatedGpuUploadMilliseconds);
+        const double remainingBeforeGuaranteedTail = std::max(
+            0.0, maximumProgressiveSurfaceGpuUploadMilliseconds - guaranteedProgressiveBandBGpuUploadMilliseconds -
+                     guaranteedProgressiveFluidGpuUploadMilliseconds - accumulatedGpuUploadMilliseconds);
         return std::min(maximumProgressiveBandAGpuUploadMilliseconds, remainingBeforeGuaranteedTail);
     };
     const auto computeBandBGpuUploadBudgetMilliseconds = [&]() noexcept {
@@ -112,11 +111,10 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
     const bool horizonRingActive = horizonEnvelopeRenderer != nullptr && horizonEnvelopeRenderer->hasDrawableRing();
     const glm::dvec2 horizonRingCenterMeters =
         horizonRingActive ? horizonEnvelopeRenderer->activeRingCenterMeters() : inputs.explorer->chartMeters;
-    const double horizonRingInnerHalfExtentMeters = horizonRingActive
-                                                        ? horizonEnvelopeRenderer->activeInnerHalfExtentMeters()
-                                                        : bandCAlignedInnerHalfExtentMeters;
-    const std::uint64_t chartIdentityHash =
-        computeThreeBandChartIdentityHash(*inputs.explorer, inputs.relief, inputs.radiusMeters, inputs.landingGeneration);
+    const double horizonRingInnerHalfExtentMeters =
+        horizonRingActive ? horizonEnvelopeRenderer->activeInnerHalfExtentMeters() : bandCAlignedInnerHalfExtentMeters;
+    const std::uint64_t chartIdentityHash = computeThreeBandChartIdentityHash(
+        *inputs.explorer, inputs.relief, inputs.radiusMeters, inputs.landingGeneration);
     partitionThreeBandTiles(geometryState.visibleChunks, inputs.explorer->chartMeters, horizonRingCenterMeters,
                             horizonRingInnerHalfExtentMeters, horizonRingActive, chartIdentityHash,
                             geometryState.threeBandPartitionState, geometryState.threeBandPartition);
@@ -149,8 +147,8 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
             volumetricTerrainRenderer.coveredStaticChunkKeys(),
             horizonEnvelopeRenderer != nullptr ? horizonEnvelopeRenderer->coveredStaticChunkKeys() : emptyCoveredSet,
             *inputs.explorer, inputs.relief, inputs.radiusMeters, inputs.workQueue,
-            inputs.allowProgressiveChunkStreaming, inputs.landingGeneration,
-            computeBandBGpuUploadBudgetMilliseconds(), &accumulatedGpuUploadMilliseconds)) {
+            inputs.allowProgressiveChunkStreaming, inputs.landingGeneration, computeBandBGpuUploadBudgetMilliseconds(),
+            &accumulatedGpuUploadMilliseconds)) {
         volumetricTerrainRenderer.finishSubmission(false);
         if (horizonEnvelopeRenderer != nullptr) {
             horizonEnvelopeRenderer->finishSubmission(false);
@@ -176,11 +174,21 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
             geometryState.bandAOpaqueFluidExcludedBounds.emplace_back(boundsKey.westMeters, boundsKey.northMeters,
                                                                       boundsKey.edgeMeters);
         }
+        geometryState.bandBOpaqueMoltenFluidExcludedBounds.clear();
+        if (breaklineMeshletRenderer != nullptr) {
+            const auto& bandBCoveredKeys = breaklineMeshletRenderer->coveredStaticChunkKeys();
+            geometryState.bandBOpaqueMoltenFluidExcludedBounds.reserve(bandBCoveredKeys.size());
+            for (const SurfaceChunkBoundsKey& boundsKey : bandBCoveredKeys) {
+                geometryState.bandBOpaqueMoltenFluidExcludedBounds.emplace_back(
+                    boundsKey.westMeters, boundsKey.northMeters, boundsKey.edgeMeters);
+            }
+        }
         const auto fluidUploadStarted = std::chrono::steady_clock::now();
         if (!tileFluidRenderer->prepareAndUploadFrame(
                 inputs.commandBuffer, geometryState.fluidCandidateChunks, *inputs.explorer, inputs.relief,
                 inputs.radiusMeters, inputs.workQueue, inputs.allowProgressiveChunkStreaming, inputs.landingGeneration,
-                computeFluidGpuUploadBudgetMilliseconds(), geometryState.bandAOpaqueFluidExcludedBounds)) {
+                computeFluidGpuUploadBudgetMilliseconds(), geometryState.bandAOpaqueFluidExcludedBounds,
+                geometryState.bandBOpaqueMoltenFluidExcludedBounds, inputs.oceanWaveFieldSnapshot)) {
             volumetricTerrainRenderer.finishSubmission(false);
             if (breaklineMeshletRenderer != nullptr) {
                 breaklineMeshletRenderer->finishSubmission(false);

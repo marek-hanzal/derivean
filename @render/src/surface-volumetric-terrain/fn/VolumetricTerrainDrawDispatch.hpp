@@ -120,15 +120,33 @@ inline void collectAtomicCoveredVolumetricBricks(
         }
     };
 
+    const std::int32_t maximumEdgeMeters =
+        static_cast<std::int32_t>(engine::surfaceVolumetricTerrain::volumetricMaximumBrickEdgeMeters);
+    const auto findCoarsestHeldStrictAncestor = [&](const SurfaceChunkBoundsKey& boundsKey) noexcept {
+        auto coarsestIterator = heldParentFallbacks.end();
+        std::int32_t ancestorEdgeMeters = boundsKey.edgeMeters;
+        while (ancestorEdgeMeters * 2 <= maximumEdgeMeters) {
+            ancestorEdgeMeters *= 2;
+            const SurfaceChunkBoundsKey ancestorKey{
+                .westMeters = snapVolumetricQuadtreeCoordinateDown(boundsKey.westMeters, ancestorEdgeMeters),
+                .northMeters = snapVolumetricQuadtreeCoordinateDown(boundsKey.northMeters, ancestorEdgeMeters),
+                .edgeMeters = ancestorEdgeMeters,
+            };
+            if (const auto iterator = heldParentFallbacks.find(ancestorKey); iterator != heldParentFallbacks.end()) {
+                coarsestIterator = iterator;
+            }
+        }
+        return coarsestIterator;
+    };
+
     for (std::size_t index = 0U; index < plannedStaticChunks.size(); ++index) {
         const PlannedVolumetricStaticChunk& chunk = plannedStaticChunks[index];
         const bool isCameraOwned = cameraOwnedKeys == nullptr || cameraOwnedKeys->contains(chunk.chunkBoundsKey);
         if (isCameraOwned && !heldParentFallbacks.empty()) {
-            const SurfaceChunkBoundsKey parentKey = makeVolumetricParentBoundsKey(chunk.chunkBoundsKey);
-            if (const auto parentIterator = heldParentFallbacks.find(parentKey);
-                parentIterator != heldParentFallbacks.end()) {
+            if (const auto ancestorIterator = findCoarsestHeldStrictAncestor(chunk.chunkBoundsKey);
+                ancestorIterator != heldParentFallbacks.end()) {
                 coveredChunksOut.insert(chunk.chunkBoundsKey);
-                emitBrickKeys(parentIterator->second, true);
+                emitBrickKeys(ancestorIterator->second, true);
                 continue;
             }
         }

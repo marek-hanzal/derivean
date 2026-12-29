@@ -948,15 +948,25 @@ namespace derivean::engine::test::volumetricParity {
     const std::size_t brickOriginCornerSlot =
         static_cast<std::size_t>(volumetricBrickApronCells) * submergedCraterGrid.cornerCountPerSide +
         volumetricBrickApronCells;
+    const double originCornerOffsetMeters =
+        static_cast<double>(volumetricBrickApronCells) * submergedCraterGrid.voxelSpacingMeters -
+        computeVolumetricHorizontalCornerOriginOffsetMeters(submergedCraterGrid.voxelSpacingMeters);
+    const VolumetricTerrainColumnContext craterOriginCornerColumn = sampleVolumetricTerrainColumn(
+        explorer, *shallowOceanPlanet, testEarthRadiusMeters, {originCornerOffsetMeters, originCornerOffsetMeters},
+        hint, 0.25, 1.0, nullptr, nullptr, &shallowCraterRelief, true);
+    const VolumetricTerrainColumnContext shoalRimOriginCornerColumn = sampleVolumetricTerrainColumn(
+        explorer, *shoalPlanet, testEarthRadiusMeters, {8.0 + originCornerOffsetMeters, originCornerOffsetMeters}, hint,
+        0.25, 1.0, nullptr, nullptr, &shoalCraterRelief, true);
     const VolumetricTerrainColumnContext& gridCraterCenter = submergedCraterGrid.cornerColumns[brickOriginCornerSlot];
     const VolumetricTerrainColumnContext& gridShoalRim = shoalRimGrid.cornerColumns[brickOriginCornerSlot];
     const float submergedGridAlbedoError =
-        glm::length(gridCraterCenter.matteAlbedoRgb - craterCenterColumn.matteAlbedoRgb);
-    const float emergingRimGridAlbedoError = glm::length(gridShoalRim.matteAlbedoRgb - shoalRimColumn.matteAlbedoRgb);
+        glm::length(gridCraterCenter.matteAlbedoRgb - craterOriginCornerColumn.matteAlbedoRgb);
+    const float emergingRimGridAlbedoError =
+        glm::length(gridShoalRim.matteAlbedoRgb - shoalRimOriginCornerColumn.matteAlbedoRgb);
     const glm::vec3 wetCounterfactualRimAlbedo = evaluateLeknerDorfWetRockAlbedoRgb(gridShoalRim.dryBedAlbedoRgb, 1.0);
     const bool gridAlbedoParityValid =
         submergedCraterGrid.valid && shoalRimGrid.valid && gridCraterCenter.hasWater &&
-        std::abs(gridCraterCenter.waterDepthMeters - craterCenterColumn.waterDepthMeters) < 1.0e-3 &&
+        std::abs(gridCraterCenter.waterDepthMeters - craterOriginCornerColumn.waterDepthMeters) < 1.0e-3 &&
         submergedGridAlbedoError < 1.0e-3f && !gridShoalRim.hasWater && gridShoalRim.waterDepthMeters == 0.0 &&
         gridShoalRim.seabedWetnessFraction == 0.0f && emergingRimGridAlbedoError < 1.0e-3f &&
         glm::length(gridShoalRim.matteAlbedoRgb - wetCounterfactualRimAlbedo) > 0.02f;

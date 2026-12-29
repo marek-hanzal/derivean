@@ -1,6 +1,7 @@
 #pragma once
 
 #include "archetype-fluid/constant/ArchetypeFluidRenderConstants.hpp"
+#include "archetype-fluid/fn/ExcludedArchetypeFluidBoundsIndex.hpp"
 #include "archetype-fluid/schema/ArchetypeFluidTileKey.hpp"
 #include "archetype-fluid/schema/CompiledArchetypeFluidTile.hpp"
 #include "archetype-fluid/schema/TileFluidGpuArenaState.hpp"
@@ -9,7 +10,6 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <glm/vec3.hpp>
 #include <memory>
 #include <span>
 #include <unordered_map>
@@ -19,7 +19,7 @@
 namespace derivean::render::archetypeFluid::detail {
 
 struct RequestedFluidChunkEntry {
-    ArchetypeFluidTileKey key{};
+    ArchetypeFluidBoundsKey boundsKey{};
     std::uint8_t coarseEdgesMask = 0U;
 };
 
@@ -28,11 +28,12 @@ struct CachedFluidTileEntry {
     std::uint64_t lastUsedFrame = 0U;
 };
 
+// Keyed strictly by spatial tile bounds so revision bumps retain resident tiles until rebuilt replacements arrive.
 using ArchetypeFluidTileCacheMap =
-    std::unordered_map<ArchetypeFluidTileKey, CachedFluidTileEntry, ArchetypeFluidTileKeyHash>;
+    std::unordered_map<ArchetypeFluidBoundsKey, CachedFluidTileEntry, ArchetypeFluidBoundsKeyHash>;
 
 struct ResolvedDrawableFluidTile {
-    ArchetypeFluidTileKey key{};
+    ArchetypeFluidBoundsKey boundsKey{};
     std::uint32_t firstVertex = 0U;
     std::uint8_t requestedCoarseEdgesMask = 0U;
     bool isFallbackTile = false;
@@ -40,8 +41,7 @@ struct ResolvedDrawableFluidTile {
 
 [[nodiscard]] constexpr std::int32_t snapFluidCoordinateDown(std::int32_t coordinateMeters,
                                                              std::int32_t edgeMeters) noexcept {
-    const std::int32_t remainder = coordinateMeters % edgeMeters;
-    return remainder < 0 ? (coordinateMeters - remainder - edgeMeters) : (coordinateMeters - remainder);
+    return snapExcludedFluidCoordinateDown(coordinateMeters, edgeMeters);
 }
 
 [[nodiscard]] inline bool tileBoundsContainedIn(const ArchetypeFluidBoundsKey& inner,
@@ -51,34 +51,27 @@ struct ResolvedDrawableFluidTile {
            inner.northMeters < outer.northMeters + outer.edgeMeters;
 }
 
-[[nodiscard]] inline bool isOpaqueTileExcluded(const ArchetypeFluidTileKey& key,
-                                               std::span<const glm::ivec3> excludedOpaqueTileBounds) noexcept {
-    if (excludedOpaqueTileBounds.empty()) {
-        return false;
-    }
-    const glm::ivec3 bounds{key.westMeters, key.northMeters, key.edgeMeters};
-    return std::find(excludedOpaqueTileBounds.begin(), excludedOpaqueTileBounds.end(), bounds) !=
-           excludedOpaqueTileBounds.end();
-}
-
-[[nodiscard]] inline bool isTileReadyInCacheAndArena(
-    const ArchetypeFluidTileKey& key, ArchetypeFluidTileCacheMap& tileCache, TileFluidGpuArenaState& opaqueArena,
-    TileFluidGpuArenaState& translucentArena, std::span<const glm::ivec3> excludedOpaqueTileBounds,
-    std::uint64_t frameCounter, ArchetypeFluidPassKind& passKindOut, std::uint32_t& firstVertexOut) noexcept {
-    const auto cacheIterator = tileCache.find(key);
+[[nodiscard]] inline bool isTileReadyInCacheAndArena(const ArchetypeFluidBoundsKey& boundsKey,
+                                                     ArchetypeFluidTileCacheMap& tileCache,
+                                                     TileFluidGpuArenaState& opaqueArena,
+                                                     TileFluidGpuArenaState& translucentArena,
+                                                     const ExcludedArchetypeFluidBoundsIndex& excludedOpaqueIndex,
+                                                     std::uint64_t frameCounter, ArchetypeFluidPassKind& passKindOut,
+                                                     std::uint32_t& firstVertexOut) noexcept {
+    const auto cacheIterator = tileCache.find(boundsKey);
     if (cacheIterator == tileCache.end() || !cacheIterator->second.tile) {
         return false;
     }
     cacheIterator->second.lastUsedFrame = frameCounter;
     const CompiledArchetypeFluidTile& tile = *cacheIterator->second.tile;
     if (!tile.hasFluid || tile.passKind == ArchetypeFluidPassKind::Empty ||
-        (tile.passKind == ArchetypeFluidPassKind::Opaque && isOpaqueTileExcluded(key, excludedOpaqueTileBounds))) {
+        excludedOpaqueIndex.isOpaqueTileExcluded(boundsKey, tile)) {
         passKindOut = ArchetypeFluidPassKind::Empty;
         return true;
     }
     TileFluidGpuArenaState& targetArena =
         tile.passKind == ArchetypeFluidPassKind::Opaque ? opaqueArena : translucentArena;
-    const auto slotIterator = targetArena.residentSlots.find(key);
+    const auto slotIterator = targetArena.residentSlots.find(boundsKey);
     if (slotIterator == targetArena.residentSlots.end()) {
         return false;
     }
@@ -98,32 +91,35 @@ inline void appendResolvedTileByPassKind(ArchetypeFluidPassKind passKind, const 
     }
 }
 
-inline bool collectResidentDescendantsRecursive(
-    const ArchetypeFluidTileKey& parentKey, int remainingDepth, ArchetypeFluidTileCacheMap& tileCache,
-    TileFluidGpuArenaState& opaqueArena, TileFluidGpuArenaState& translucentArena,
-    std::span<const glm::ivec3> excludedOpaqueTileBounds, std::uint64_t frameCounter,
-    std::vector<ResolvedDrawableFluidTile>& opaqueDescendantsOut,
-    std::vector<ResolvedDrawableFluidTile>& translucentDescendantsOut) {
-    if (remainingDepth <= 0 || parentKey.edgeMeters < 2 * engine::surfaceExplorer::smallestSurfaceChunkMeters) {
+inline bool collectResidentDescendantsRecursive(const ArchetypeFluidBoundsKey& parentBounds, int remainingDepth,
+                                                ArchetypeFluidTileCacheMap& tileCache,
+                                                TileFluidGpuArenaState& opaqueArena,
+                                                TileFluidGpuArenaState& translucentArena,
+                                                const ExcludedArchetypeFluidBoundsIndex& excludedOpaqueIndex,
+                                                std::uint64_t frameCounter,
+                                                std::vector<ResolvedDrawableFluidTile>& opaqueDescendantsOut,
+                                                std::vector<ResolvedDrawableFluidTile>& translucentDescendantsOut) {
+    if (remainingDepth <= 0 || parentBounds.edgeMeters < 2 * engine::surfaceExplorer::smallestSurfaceChunkMeters) {
         return false;
     }
-    const std::int32_t childEdgeMeters = parentKey.edgeMeters / 2;
+    const std::int32_t childEdgeMeters = parentBounds.edgeMeters / 2;
     const std::size_t initialOpaqueCount = opaqueDescendantsOut.size();
     const std::size_t initialTranslucentCount = translucentDescendantsOut.size();
     for (int southQuadrant = 0; southQuadrant < 2; ++southQuadrant) {
         for (int eastQuadrant = 0; eastQuadrant < 2; ++eastQuadrant) {
-            ArchetypeFluidTileKey childKey = parentKey;
-            childKey.westMeters = parentKey.westMeters + eastQuadrant * childEdgeMeters;
-            childKey.northMeters = parentKey.northMeters + southQuadrant * childEdgeMeters;
-            childKey.edgeMeters = childEdgeMeters;
+            const ArchetypeFluidBoundsKey childBounds{
+                .westMeters = parentBounds.westMeters + eastQuadrant * childEdgeMeters,
+                .northMeters = parentBounds.northMeters + southQuadrant * childEdgeMeters,
+                .edgeMeters = childEdgeMeters,
+            };
             ArchetypeFluidPassKind childPassKind = ArchetypeFluidPassKind::Empty;
             std::uint32_t childFirstVertex = 0U;
-            if (isTileReadyInCacheAndArena(childKey, tileCache, opaqueArena, translucentArena, excludedOpaqueTileBounds,
+            if (isTileReadyInCacheAndArena(childBounds, tileCache, opaqueArena, translucentArena, excludedOpaqueIndex,
                                            frameCounter, childPassKind, childFirstVertex)) {
-                appendResolvedTileByPassKind(childPassKind, {childKey, childFirstVertex, 0U, true},
+                appendResolvedTileByPassKind(childPassKind, {childBounds, childFirstVertex, 0U, true},
                                              opaqueDescendantsOut, translucentDescendantsOut);
-            } else if (!collectResidentDescendantsRecursive(childKey, remainingDepth - 1, tileCache, opaqueArena,
-                                                            translucentArena, excludedOpaqueTileBounds, frameCounter,
+            } else if (!collectResidentDescendantsRecursive(childBounds, remainingDepth - 1, tileCache, opaqueArena,
+                                                            translucentArena, excludedOpaqueIndex, frameCounter,
                                                             opaqueDescendantsOut, translucentDescendantsOut)) {
                 opaqueDescendantsOut.resize(initialOpaqueCount);
                 translucentDescendantsOut.resize(initialTranslucentCount);
@@ -148,8 +144,7 @@ inline void finalizeStitchedFluidBatches(
     std::vector<ResolvedDrawableFluidTile> filteredTiles;
     filteredTiles.reserve(resolvedTiles.size());
     for (const ResolvedDrawableFluidTile& candidate : resolvedTiles) {
-        const ArchetypeFluidBoundsKey bounds{candidate.key.westMeters, candidate.key.northMeters,
-                                             candidate.key.edgeMeters};
+        const ArchetypeFluidBoundsKey& bounds = candidate.boundsKey;
         const bool suppressed = std::any_of(promotedAncestorBounds.begin(), promotedAncestorBounds.end(),
                                             [&](const ArchetypeFluidBoundsKey& ancestor) noexcept {
                                                 return tileBoundsContainedIn(bounds, ancestor);
@@ -161,16 +156,18 @@ inline void finalizeStitchedFluidBatches(
 
     drawBatchesOut.reserve(filteredTiles.size());
     for (const ResolvedDrawableFluidTile& tile : filteredTiles) {
-        const std::int32_t west = tile.key.westMeters;
-        const std::int32_t north = tile.key.northMeters;
-        const std::int32_t edge = tile.key.edgeMeters;
+        const std::int32_t west = tile.boundsKey.westMeters;
+        const std::int32_t north = tile.boundsKey.northMeters;
+        const std::int32_t edge = tile.boundsKey.edgeMeters;
         const std::int32_t coarseEdge = edge * 2;
         const std::int32_t halfEdge = edge / 2;
         std::uint8_t effectiveMask = tile.isFallbackTile ? 0U : (tile.requestedCoarseEdgesMask & 0x0FU);
+
         struct CardinalProbe {
             std::int32_t probeEast, probeNorth, sameWest, sameNorth;
             std::uint8_t edgeBit;
         };
+
         const std::array<CardinalProbe, 4U> probes{{
             {west - 1, north + halfEdge, west - edge, north, engine::surfaceExplorer::westCoarseEdge},
             {west + edge, north + halfEdge, west + edge, north, engine::surfaceExplorer::eastCoarseEdge},
@@ -195,7 +192,7 @@ inline void finalizeStitchedFluidBatches(
 inline void resolveZeroHoleFluidDrawBatches(
     std::span<const RequestedFluidChunkEntry> requestedChunks, ArchetypeFluidTileCacheMap& tileCache,
     TileFluidGpuArenaState& opaqueArena, TileFluidGpuArenaState& translucentArena,
-    std::span<const glm::ivec3> excludedOpaqueTileBounds, std::uint64_t frameCounter,
+    const ExcludedArchetypeFluidBoundsIndex& excludedOpaqueIndex, std::uint64_t frameCounter,
     const std::array<FluidStitchedIndexRange, archetypeFluidCoarseEdgeVariantCount>& variantRanges,
     std::vector<TileFluidDrawBatch>& opaqueBatchesOut, std::vector<TileFluidDrawBatch>& translucentBatchesOut) {
     opaqueBatchesOut.clear();
@@ -210,30 +207,31 @@ inline void resolveZeroHoleFluidDrawBatches(
     for (const RequestedFluidChunkEntry& entry : requestedChunks) {
         ArchetypeFluidPassKind passKind = ArchetypeFluidPassKind::Empty;
         std::uint32_t firstVertex = 0U;
-        if (isTileReadyInCacheAndArena(entry.key, tileCache, opaqueArena, translucentArena, excludedOpaqueTileBounds,
+        if (isTileReadyInCacheAndArena(entry.boundsKey, tileCache, opaqueArena, translucentArena, excludedOpaqueIndex,
                                        frameCounter, passKind, firstVertex)) {
-            appendResolvedTileByPassKind(passKind, {entry.key, firstVertex, entry.coarseEdgesMask, false}, opaqueTiles,
-                                         translucentTiles);
+            appendResolvedTileByPassKind(passKind, {entry.boundsKey, firstVertex, entry.coarseEdgesMask, false},
+                                         opaqueTiles, translucentTiles);
             continue;
         }
-        if (collectResidentDescendantsRecursive(entry.key, 2, tileCache, opaqueArena, translucentArena,
-                                                excludedOpaqueTileBounds, frameCounter, opaqueTiles,
-                                                translucentTiles)) {
+        if (collectResidentDescendantsRecursive(entry.boundsKey, 2, tileCache, opaqueArena, translucentArena,
+                                                excludedOpaqueIndex, frameCounter, opaqueTiles, translucentTiles)) {
             continue;
         }
-        std::int32_t ancestorEdge = entry.key.edgeMeters;
-        for (int level = 0; level < 4 && ancestorEdge < engine::surfaceExplorer::maximumSurfaceChunkEdgeMeters; ++level) {
+        std::int32_t ancestorEdge = entry.boundsKey.edgeMeters;
+        for (int level = 0; level < 4 && ancestorEdge < engine::surfaceExplorer::maximumSurfaceChunkEdgeMeters;
+             ++level) {
             ancestorEdge *= 2;
-            ArchetypeFluidTileKey ancestorKey = entry.key;
-            ancestorKey.westMeters = snapFluidCoordinateDown(entry.key.westMeters, ancestorEdge);
-            ancestorKey.northMeters = snapFluidCoordinateDown(entry.key.northMeters, ancestorEdge);
-            ancestorKey.edgeMeters = ancestorEdge;
-            if (!isTileReadyInCacheAndArena(ancestorKey, tileCache, opaqueArena, translucentArena,
-                                            excludedOpaqueTileBounds, frameCounter, passKind, firstVertex)) {
+            const ArchetypeFluidBoundsKey ancestorBounds{
+                .westMeters = snapFluidCoordinateDown(entry.boundsKey.westMeters, ancestorEdge),
+                .northMeters = snapFluidCoordinateDown(entry.boundsKey.northMeters, ancestorEdge),
+                .edgeMeters = ancestorEdge,
+            };
+            if (!isTileReadyInCacheAndArena(ancestorBounds, tileCache, opaqueArena, translucentArena,
+                                            excludedOpaqueIndex, frameCounter, passKind, firstVertex)) {
                 continue;
             }
-            appendResolvedTileByPassKind(passKind, {ancestorKey, firstVertex, 0U, true}, opaqueTiles, translucentTiles);
-            const ArchetypeFluidBoundsKey ancestorBounds{ancestorKey.westMeters, ancestorKey.northMeters, ancestorEdge};
+            appendResolvedTileByPassKind(passKind, {ancestorBounds, firstVertex, 0U, true}, opaqueTiles,
+                                         translucentTiles);
             if (passKind == ArchetypeFluidPassKind::Opaque) {
                 promotedOpaqueAncestors.push_back(ancestorBounds);
             } else if (passKind == ArchetypeFluidPassKind::Translucent) {

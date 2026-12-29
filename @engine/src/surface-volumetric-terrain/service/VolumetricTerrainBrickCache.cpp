@@ -36,7 +36,8 @@ std::size_t VolumetricTerrainBrickCache::capacity() const noexcept {
 std::uint64_t VolumetricTerrainBrickCache::synchronizeFrameLocked(
     const VolumetricTerrainCacheRevision& cacheRevision, const surfaceExplorer::SurfaceExplorer& explorer,
     double radiusMeters, const surfaceExplorer::SurfaceRelief* liveRelief,
-    std::vector<VolumetricTerrainBrickKey>* evictedKeysOut, bool* fullCacheClearedOut) {
+    std::vector<VolumetricTerrainBrickKey>* evictedKeysOut, bool* fullCacheClearedOut,
+    std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>>* evictedMeshesOut) {
     if (fullCacheClearedOut != nullptr) {
         *fullCacheClearedOut = false;
     }
@@ -88,6 +89,9 @@ std::uint64_t VolumetricTerrainBrickCache::synchronizeFrameLocked(
             if (evictedKeysOut != nullptr) {
                 evictedKeysOut->push_back(iterator->key);
             }
+            if (evictedMeshesOut != nullptr) {
+                evictedMeshesOut->push_back(iterator->mesh);
+            }
             indexMap_.erase(iterator->key);
             iterator = recencyList_.erase(iterator);
             anyEvicted = true;
@@ -126,11 +130,11 @@ void VolumetricTerrainBrickCache::storeBrickLocked(const VolumetricTerrainBrickK
 std::vector<VolumetricTerrainBrickKey> VolumetricTerrainBrickCache::synchronizeRevision(
     const surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
     const VolumetricTerrainCacheRevision& cacheRevision, const surfaceExplorer::SurfaceRelief* liveRelief,
-    bool* fullCacheClearedOut) {
+    bool* fullCacheClearedOut, std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>>* evictedMeshesOut) {
     std::vector<VolumetricTerrainBrickKey> evictedKeys;
     const std::lock_guard lock{mutex_};
-    static_cast<void>(
-        synchronizeFrameLocked(cacheRevision, explorer, radiusMeters, liveRelief, &evictedKeys, fullCacheClearedOut));
+    static_cast<void>(synchronizeFrameLocked(cacheRevision, explorer, radiusMeters, liveRelief, &evictedKeys,
+                                             fullCacheClearedOut, evictedMeshesOut));
     return evictedKeys;
 }
 
@@ -186,10 +190,9 @@ std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>> VolumetricTerrain
     bricksToBuild.reserve(maximumBuildsPerCall);
 
     const VolumetricTerrainCacheRevision effectiveRevision =
-        ensureNearFieldStratifiedTiles
-            ? detail::ensureNearFieldStratifiedTileAndRefreshRevision(explorer, liveRelief, radiusMeters, revision,
-                                                                      workQueue)
-            : revision;
+        ensureNearFieldStratifiedTiles ? detail::ensureNearFieldStratifiedTileAndRefreshRevision(
+                                             explorer, liveRelief, radiusMeters, revision, workQueue)
+                                       : revision;
     std::unordered_set<VolumetricTerrainBrickKey, VolumetricTerrainBrickKeyHash> deduplicatedKeys;
     deduplicatedKeys.reserve(requestedKeys.size());
     std::uint64_t observedGeneration = 0U;

@@ -42,7 +42,8 @@ bool BreaklineMeshletRenderer::initialize(const device::GraphicsDevice& graphics
 }
 
 void BreaklineMeshletRenderer::release() noexcept {
-    const std::array<SDL_GPUBuffer**, 3U> gpuBuffers{{&vertexStorageBuffer_, &indexBuffer_, &shellBlocksStorageBuffer_}};
+    const std::array<SDL_GPUBuffer**, 3U> gpuBuffers{
+        {&vertexStorageBuffer_, &indexBuffer_, &shellBlocksStorageBuffer_}};
     detail::releaseThreeBandGpuBuffers(device_, gpuBuffers, uploadTransferBuffer_);
     vertexCapacityBytes_ = indexCapacityBytes_ = shellBlockCapacityBytes_ = uploadTransferCapacityBytes_ = 0U;
     hdrOpaquePipeline_ = sdrOpaquePipeline_ = shadowDepthPipeline_ = prepassDepthPipeline_ = nullptr;
@@ -53,6 +54,7 @@ void BreaklineMeshletRenderer::release() noexcept {
     activeKeySequence_.clear();
     activeTiles_.clear();
     lastExcludedLowerBandIndex_.clear();
+    lastExcludedUpperBandIndex_.clear();
     stagedVertices_.clear();
     stagedIndices_.clear();
     stagedShellBlocks_.clear();
@@ -81,7 +83,8 @@ void BreaklineMeshletRenderer::synchronizeFrameIdentity(const engine::surfaceExp
         }
         return;
     }
-    const bool sameChartFrame = activeFrameIdentity_.initialized && activeFrameIdentity_.matchesSameChartFrame(nextIdentity);
+    const bool sameChartFrame =
+        activeFrameIdentity_.initialized && activeFrameIdentity_.matchesSameChartFrame(nextIdentity);
     tileCache_.clear();
     initialWarmupCompleted_ = false;
     activeFrameIdentity_ = nextIdentity;
@@ -96,20 +99,18 @@ void BreaklineMeshletRenderer::synchronizeFrameIdentity(const engine::surfaceExp
     clearCommittedDrawState();
 }
 
-bool BreaklineMeshletRenderer::prepareAndUploadFrame(SDL_GPUCommandBuffer* commandBuffer,
-                                                     std::span<const glm::vec4> candidateBandBChunks,
-                                                     const CoveredThreeBandStaticChunkSet& excludedLowerBandKeys,
-                                                     const CoveredThreeBandStaticChunkSet& excludedUpperBandKeys,
-                                                     const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                                     const engine::surfaceExplorer::SurfaceRelief* relief,
-                                                     double planetRadiusMeters, core::WorkQueue* workQueue,
-                                                     bool allowProgressiveStreaming, std::uint64_t landingGeneration,
-                                                     double gpuUploadBudgetMilliseconds,
-                                                     double* recordedUploadMillisecondsOut) {
+bool BreaklineMeshletRenderer::prepareAndUploadFrame(
+    SDL_GPUCommandBuffer* commandBuffer, std::span<const glm::vec4> candidateBandBChunks,
+    const CoveredThreeBandStaticChunkSet& excludedLowerBandKeys,
+    const CoveredThreeBandStaticChunkSet& excludedUpperBandKeys,
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief* relief,
+    double planetRadiusMeters, core::WorkQueue* workQueue, bool allowProgressiveStreaming,
+    std::uint64_t landingGeneration, double gpuUploadBudgetMilliseconds, double* recordedUploadMillisecondsOut) {
     clearPendingDrawState();
     remainingUnbuiltTileCount_ = lastUploadedGeometryBytes_ = 0U;
     activeFrameDrawsCommitted_ = deferredGpuUploadPending_ = false;
     lastExcludedLowerBandIndex_.rebuild(excludedLowerBandKeys);
+    lastExcludedUpperBandIndex_.rebuild(excludedUpperBandKeys);
     const auto clearActiveCoverage = [&]() noexcept {
         coveredStaticChunkKeys_.clear();
         coveredKeysMatchLastUpload_ = false;
@@ -159,8 +160,8 @@ bool BreaklineMeshletRenderer::prepareAndUploadFrame(SDL_GPUCommandBuffer* comma
     }
     if (!gpuUploadDirty_ && hasCommittedGpuDraws &&
         (activeKeySequence_ == lastUploadedKeySequence_ ||
-         detail::canReuseCommittedBandBUploadWithLowerBandMask(activeKeySequence_, lastUploadedKeySequence_,
-                                                               lastExcludedLowerBandIndex_))) {
+         detail::canReuseCommittedBandBUploadWithLowerBandMask(
+             activeKeySequence_, lastUploadedKeySequence_, lastExcludedLowerBandIndex_, lastExcludedUpperBandIndex_))) {
         const bool exactMatch = activeKeySequence_ == lastUploadedKeySequence_;
         if (!exactMatch || !coveredKeysMatchLastUpload_) {
             detail::populateFilteredBandBCoveredStaticChunkKeys(activeKeySequence_, lastExcludedLowerBandIndex_,
@@ -209,7 +210,8 @@ void BreaklineMeshletRenderer::drawDepthOnly(SDL_GPURenderPass* renderPass, SDL_
     }
     SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
     detail::issueBreaklineMeshletIndexedDraws(renderPass, commandBuffer, vertexStorageBuffer_, indexBuffer_,
-                                              passUniforms, batches, &lastExcludedLowerBandIndex_);
+                                              passUniforms, batches, &lastExcludedLowerBandIndex_,
+                                              &lastExcludedUpperBandIndex_);
 }
 
 void BreaklineMeshletRenderer::drawOpaque(
@@ -224,7 +226,7 @@ void BreaklineMeshletRenderer::drawOpaque(
         renderPass, commandBuffer, pipeline, vertexStorageBuffer_, indexBuffer_, shellBlocksStorageBuffer_,
         activeDrawBatches(), surfaceUniforms, atmosphereLookupUniforms, magmaCrustUniforms, cascadeShadowUniforms,
         surfaceClipmap, volumetricCloudNoise, atmosphereLookupTextures, cascadeShadowRenderer, screenSpaceOcclusion,
-        &lastExcludedLowerBandIndex_);
+        &lastExcludedLowerBandIndex_, &lastExcludedUpperBandIndex_);
 }
 
 void BreaklineMeshletRenderer::finishSubmission(bool wasSubmitted) noexcept {

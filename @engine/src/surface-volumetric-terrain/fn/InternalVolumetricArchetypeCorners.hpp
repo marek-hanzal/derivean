@@ -22,15 +22,14 @@
 namespace derivean::engine::surfaceVolumetricTerrain::detail {
 
 [[nodiscard]] inline terrainArchetypes::WorldArchetypeContext interpolateAnchorWorldArchetypeContext(
-    const VolumetricTerrainColumnGrid& columnGrid, glm::dvec2 chartPositionMeters,
-    const glm::dvec3& exactDirectionUnit, double radiusMeters,
-    terrainArchetypes::RegionalArchetypeWeights& blendedWeightsOut) noexcept {
+    const VolumetricTerrainColumnGrid& columnGrid, glm::dvec2 chartPositionMeters, const glm::dvec3& exactDirectionUnit,
+    double radiusMeters, terrainArchetypes::RegionalArchetypeWeights& blendedWeightsOut) noexcept {
     const double inverseSpacing = 1.0 / columnGrid.anchorSpacingMeters;
     const double maximumCoordinate = static_cast<double>(columnGrid.anchorCountPerSide - 1U);
-    const double clampedX =
-        std::clamp((chartPositionMeters.x - columnGrid.anchorOriginChartMeters.x) * inverseSpacing, 0.0, maximumCoordinate);
-    const double clampedZ =
-        std::clamp((chartPositionMeters.y - columnGrid.anchorOriginChartMeters.y) * inverseSpacing, 0.0, maximumCoordinate);
+    const double clampedX = std::clamp((chartPositionMeters.x - columnGrid.anchorOriginChartMeters.x) * inverseSpacing,
+                                       0.0, maximumCoordinate);
+    const double clampedZ = std::clamp((chartPositionMeters.y - columnGrid.anchorOriginChartMeters.y) * inverseSpacing,
+                                       0.0, maximumCoordinate);
     const auto anchorX =
         std::min<std::uint32_t>(static_cast<std::uint32_t>(std::floor(clampedX)), columnGrid.anchorCountPerSide - 2U);
     const auto anchorZ =
@@ -54,7 +53,8 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
     const auto& dominantAnchor =
         (weight00 >= weight10 && weight00 >= weight01 && weight00 >= weight11)
             ? anchor00
-            : ((weight10 >= weight01 && weight10 >= weight11) ? anchor10 : (weight01 >= weight11 ? anchor01 : anchor11));
+            : ((weight10 >= weight01 && weight10 >= weight11) ? anchor10
+                                                              : (weight01 >= weight11 ? anchor01 : anchor11));
     terrainArchetypes::WorldArchetypeContext context = dominantAnchor.archetypeWorldContext;
     const auto& contextZeroZero = anchor00.archetypeWorldContext;
     const auto& contextOneZero = anchor10.archetypeWorldContext;
@@ -63,28 +63,30 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
     context.unitDirection = {exactDirectionUnit.x, exactDirectionUnit.y, exactDirectionUnit.z};
     context.elevationMeters = blendDouble(contextZeroZero.elevationMeters, contextOneZero.elevationMeters,
                                           contextZeroOne.elevationMeters, contextOneOne.elevationMeters);
-    context.solidSeabedElevationMeters = blendDouble(
-        contextZeroZero.solidSeabedElevationMeters, contextOneZero.solidSeabedElevationMeters,
-        contextZeroOne.solidSeabedElevationMeters, contextOneOne.solidSeabedElevationMeters);
-    context.worldPositionMeters = core::scaleVector(context.unitDirection, radiusMeters + context.solidSeabedElevationMeters);
-    context.surfaceTemperatureKelvin = blendDouble(
-        contextZeroZero.surfaceTemperatureKelvin, contextOneZero.surfaceTemperatureKelvin,
-        contextZeroOne.surfaceTemperatureKelvin, contextOneOne.surfaceTemperatureKelvin);
+    context.solidSeabedElevationMeters =
+        blendDouble(contextZeroZero.solidSeabedElevationMeters, contextOneZero.solidSeabedElevationMeters,
+                    contextZeroOne.solidSeabedElevationMeters, contextOneOne.solidSeabedElevationMeters);
+    context.worldPositionMeters =
+        core::scaleVector(context.unitDirection, radiusMeters + context.solidSeabedElevationMeters);
+    context.surfaceTemperatureKelvin =
+        blendDouble(contextZeroZero.surfaceTemperatureKelvin, contextOneZero.surfaceTemperatureKelvin,
+                    contextZeroOne.surfaceTemperatureKelvin, contextOneOne.surfaceTemperatureKelvin);
     context.localSlopeGradient = blendDouble(contextZeroZero.localSlopeGradient, contextOneZero.localSlopeGradient,
                                              contextZeroOne.localSlopeGradient, contextOneOne.localSlopeGradient);
     context.brittleDamage = blendDouble(contextZeroZero.brittleDamage, contextOneZero.brittleDamage,
                                         contextZeroOne.brittleDamage, contextOneOne.brittleDamage);
-    context.crustalTotalThicknessMeters = blendDouble(
-        contextZeroZero.crustalTotalThicknessMeters, contextOneZero.crustalTotalThicknessMeters,
-        contextZeroOne.crustalTotalThicknessMeters, contextOneOne.crustalTotalThicknessMeters);
+    context.crustalTotalThicknessMeters =
+        blendDouble(contextZeroZero.crustalTotalThicknessMeters, contextOneZero.crustalTotalThicknessMeters,
+                    contextZeroOne.crustalTotalThicknessMeters, contextOneOne.crustalTotalThicknessMeters);
     context.vegetationCarbonKilogramsPerSquareMeter = blendDouble(
         contextZeroZero.vegetationCarbonKilogramsPerSquareMeter, contextOneZero.vegetationCarbonKilogramsPerSquareMeter,
         contextZeroOne.vegetationCarbonKilogramsPerSquareMeter, contextOneOne.vegetationCarbonKilogramsPerSquareMeter);
-    context.snowMassKilogramsPerSquareMeter = blendDouble(
-        contextZeroZero.snowMassKilogramsPerSquareMeter, contextOneZero.snowMassKilogramsPerSquareMeter,
-        contextZeroOne.snowMassKilogramsPerSquareMeter, contextOneOne.snowMassKilogramsPerSquareMeter);
-    context.poreMoistureFraction = blendDouble(contextZeroZero.poreMoistureFraction, contextOneZero.poreMoistureFraction,
-                                               contextZeroOne.poreMoistureFraction, contextOneOne.poreMoistureFraction);
+    context.snowMassKilogramsPerSquareMeter =
+        blendDouble(contextZeroZero.snowMassKilogramsPerSquareMeter, contextOneZero.snowMassKilogramsPerSquareMeter,
+                    contextZeroOne.snowMassKilogramsPerSquareMeter, contextOneOne.snowMassKilogramsPerSquareMeter);
+    context.poreMoistureFraction =
+        blendDouble(contextZeroZero.poreMoistureFraction, contextOneZero.poreMoistureFraction,
+                    contextZeroOne.poreMoistureFraction, contextOneOne.poreMoistureFraction);
     context.runoffDischargeCubicMetersPerSecond = blendDouble(
         contextZeroZero.runoffDischargeCubicMetersPerSecond, contextOneZero.runoffDischargeCubicMetersPerSecond,
         contextZeroOne.runoffDischargeCubicMetersPerSecond, contextOneOne.runoffDischargeCubicMetersPerSecond);
@@ -96,9 +98,9 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
                                          contextZeroOne.felsicFraction, contextOneOne.felsicFraction);
     context.carbonateFraction = blendDouble(contextZeroZero.carbonateFraction, contextOneZero.carbonateFraction,
                                             contextZeroOne.carbonateFraction, contextOneOne.carbonateFraction);
-    context.biogenicCarbonateFraction = blendDouble(
-        contextZeroZero.biogenicCarbonateFraction, contextOneZero.biogenicCarbonateFraction,
-        contextZeroOne.biogenicCarbonateFraction, contextOneOne.biogenicCarbonateFraction);
+    context.biogenicCarbonateFraction =
+        blendDouble(contextZeroZero.biogenicCarbonateFraction, contextOneZero.biogenicCarbonateFraction,
+                    contextZeroOne.biogenicCarbonateFraction, contextOneOne.biogenicCarbonateFraction);
 
     blendedWeightsOut = dominantAnchor.archetypeRegionalWeights;
     float maximumWeight = -1.0f;
@@ -142,15 +144,18 @@ inline void refineCoarseLandArchetypeCornerGrid(const surfaceExplorer::SurfaceEx
     constexpr std::size_t haloTotal = static_cast<std::size_t>(haloCount) * static_cast<std::size_t>(haloCount);
     std::array<double, haloTotal> haloBedElevationMeters{};
     std::array<std::uint8_t, haloTotal> haloRefinedFlags{};
-    const double apronOffsetMeters = static_cast<double>(volumetricBrickApronCells) * columnGrid.voxelSpacingMeters;
+    const double horizontalCornerOriginOffsetMeters =
+        computeVolumetricHorizontalCornerOriginOffsetMeters(columnGrid.voxelSpacingMeters);
     const double filterWidthMeters = std::max(columnGrid.voxelSpacingMeters, 0.25);
 
     for (std::uint32_t haloZ = 0U; haloZ < haloCount; ++haloZ) {
-        const double chartSouthMeters = static_cast<double>(columnGrid.originSouthMeters) - apronOffsetMeters +
-                                        static_cast<double>(static_cast<int>(haloZ) - 1) * columnGrid.voxelSpacingMeters;
+        const double chartSouthMeters =
+            static_cast<double>(columnGrid.originSouthMeters) - horizontalCornerOriginOffsetMeters +
+            static_cast<double>(static_cast<int>(haloZ) - 1) * columnGrid.voxelSpacingMeters;
         for (std::uint32_t haloX = 0U; haloX < haloCount; ++haloX) {
-            const double chartEastMeters = static_cast<double>(columnGrid.originEastMeters) - apronOffsetMeters +
-                                           static_cast<double>(static_cast<int>(haloX) - 1) * columnGrid.voxelSpacingMeters;
+            const double chartEastMeters =
+                static_cast<double>(columnGrid.originEastMeters) - horizontalCornerOriginOffsetMeters +
+                static_cast<double>(static_cast<int>(haloX) - 1) * columnGrid.voxelSpacingMeters;
             const std::size_t haloSlot = static_cast<std::size_t>(haloZ) * haloCount + haloX;
             const glm::dvec3 exactDirectionUnit = glm::normalize(surfaceExplorer::surfaceDirectionToWorld(
                 explorer, {chartEastMeters / radiusMeters, 1.0, chartSouthMeters / radiusMeters}));
@@ -203,7 +208,8 @@ inline void refineCoarseLandArchetypeCornerGrid(const surfaceExplorer::SurfaceEx
             VolumetricTerrainColumnContext& corner =
                 columnGrid.cornerColumns[static_cast<std::size_t>(cornerZ) * cornerCount + cornerX];
             corner.macroGradientEast =
-                (haloBedElevationMeters[centerHalo + 1U] - haloBedElevationMeters[centerHalo - 1U]) / symmetricSpanMeters;
+                (haloBedElevationMeters[centerHalo + 1U] - haloBedElevationMeters[centerHalo - 1U]) /
+                symmetricSpanMeters;
             corner.macroGradientSouth =
                 (haloBedElevationMeters[centerHalo + haloCount] - haloBedElevationMeters[centerHalo - haloCount]) /
                 symmetricSpanMeters;

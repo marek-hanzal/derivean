@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -27,10 +28,17 @@ struct TileFluidStaticIndexState {
 };
 
 struct TileFluidGpuSlot {
-    ArchetypeFluidTileKey key{};
+    ArchetypeFluidBoundsKey boundsKey{};
+    std::uint64_t sourceMatterRevision = 0U;
+    std::uint64_t liveOverlayRevision = 0U;
     std::uint32_t firstVertex = 0U;
     std::uint32_t vertexCount = 0U;
     std::uint64_t lastUsedFrame = 0U;
+};
+
+struct PendingFluidGpuSlotMutation {
+    ArchetypeFluidBoundsKey boundsKey{};
+    std::optional<TileFluidGpuSlot> previousSlot;
 };
 
 struct TileFluidDrawBatch {
@@ -39,15 +47,16 @@ struct TileFluidDrawBatch {
     std::uint32_t indexCount = 0U;
 };
 
-// Persistent LRU GPU vertex storage arena with transactional rollback on failed command-buffer submission.
+// Persistent LRU GPU vertex storage arena keyed strictly by spatial tile bounds so revision bumps retain resident
+// meshes until rebuilt replacements upload atomically, with transactional rollback on submission failure.
 struct TileFluidGpuArenaState {
     SDL_GPUBuffer* vertexStorageBuffer = nullptr;
     SDL_GPUTransferBuffer* transferBuffer = nullptr;
     std::uint32_t vertexCapacityCount = 0U;
     std::uint32_t transferCapacityBytes = 0U;
     std::uint32_t vertexHighWaterCount = 0U;
-    std::unordered_map<ArchetypeFluidTileKey, TileFluidGpuSlot, ArchetypeFluidTileKeyHash> residentSlots;
-    std::vector<ArchetypeFluidTileKey> pendingAppendedKeys;
+    std::unordered_map<ArchetypeFluidBoundsKey, TileFluidGpuSlot, ArchetypeFluidBoundsKeyHash> residentSlots;
+    std::vector<PendingFluidGpuSlotMutation> pendingSlotMutations;
     std::uint32_t previousVertexHighWaterCount = 0U;
     bool hasPendingIncrementalUpload = false;
     bool hasPendingFullRebuild = false;

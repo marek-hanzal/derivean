@@ -4,6 +4,7 @@
 #include "surface-volumetric-terrain/SubmergedLiveOverlayParityTests.hpp"
 #include "surface-volumetric-terrain/VolumetricCoastalFlowOverlayParityTests.hpp"
 #include "surface-volumetric-terrain/VolumetricLiveOverlayAndParityTests.hpp"
+#include "surface-volumetric-terrain/VolumetricRendererPhaseOneChecks.hpp"
 #include "surface-volumetric-terrain/VolumetricSeaIceLiveOverlayParityTests.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainBenchmarkTests.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainCollisionTests.hpp"
@@ -142,6 +143,8 @@ using volumetricCoreChecks::buildOverhangTestStratifiedTile;
     baseColumn.regionalTalusDepthMeters = 0.0f;
     baseColumn.usedRegionalLandscapeSolver = false;
 
+    baseColumn.primaryArchetype = terrainArchetypes::ArchetypeIdentifier::Fallback;
+    baseColumn.isArchetypeFallbackGrey = true;
     const detail::PreparedVolumetricColumn fallbackPrepared = detail::prepareVolumetricColumn(baseColumn);
     baseColumn.isArchetypeFallbackGrey = false;
     VolumetricTerrainColumnContext regionalColumn = baseColumn;
@@ -204,6 +207,7 @@ bool checkSurfaceVolumetricTerrain() {
     allPassed = volumetricSeaIceParity::checkVolumetricSeaIceLiveOverlayAndWaterCollisionParity() && allPassed;
     allPassed = volumetricCoastalFlowParity::checkCoastalFlowOverlayAndDrawdownParity() && allPassed;
     allPassed = dayTimeContinuity::checkDayTimeCacheContinuityAndLocalizedInvalidation() && allPassed;
+    allPassed = volumetricRendererPhaseOne::checkRendererPhaseOneVolumetricContracts() && allPassed;
     return allPassed;
 }
 

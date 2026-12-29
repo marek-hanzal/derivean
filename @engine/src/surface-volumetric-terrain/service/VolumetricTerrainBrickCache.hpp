@@ -41,7 +41,8 @@ class VolumetricTerrainBrickCache final {
     [[nodiscard]] std::vector<VolumetricTerrainBrickKey> synchronizeRevision(
         const surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
         const VolumetricTerrainCacheRevision& cacheRevision, const surfaceExplorer::SurfaceRelief* liveRelief = nullptr,
-        bool* fullCacheClearedOut = nullptr);
+        bool* fullCacheClearedOut = nullptr,
+        std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>>* evictedMeshesOut = nullptr);
 
     [[nodiscard]] std::shared_ptr<const VolumetricTerrainBrickMesh> acquireBrickSynchronously(
         const surfaceExplorer::SurfaceExplorer& explorer, const surfaceExplorer::PlanetarySurfaceRelief& planetary,
@@ -81,11 +82,11 @@ class VolumetricTerrainBrickCache final {
 
     using SlotList = std::list<CacheSlot>;
 
-    std::uint64_t synchronizeFrameLocked(const VolumetricTerrainCacheRevision& cacheRevision,
-                                         const surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-                                         const surfaceExplorer::SurfaceRelief* liveRelief,
-                                         std::vector<VolumetricTerrainBrickKey>* evictedKeysOut = nullptr,
-                                         bool* fullCacheClearedOut = nullptr);
+    std::uint64_t synchronizeFrameLocked(
+        const VolumetricTerrainCacheRevision& cacheRevision, const surfaceExplorer::SurfaceExplorer& explorer,
+        double radiusMeters, const surfaceExplorer::SurfaceRelief* liveRelief,
+        std::vector<VolumetricTerrainBrickKey>* evictedKeysOut = nullptr, bool* fullCacheClearedOut = nullptr,
+        std::vector<std::shared_ptr<const VolumetricTerrainBrickMesh>>* evictedMeshesOut = nullptr);
     void storeBrickLocked(const VolumetricTerrainBrickKey& brickKey,
                           std::shared_ptr<const VolumetricTerrainBrickMesh> brickMesh, std::uint8_t liveOverlayMask,
                           bool hasPlanetaryConsolidatedSeaIce);

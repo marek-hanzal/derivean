@@ -19,6 +19,7 @@ struct VolumetricTerrainGpuBrickSlot {
     glm::vec3 minimumCurvedMeters{0.0f, 0.0f, 0.0f};
     glm::vec3 maximumCurvedMeters{0.0f, 0.0f, 0.0f};
     std::uint64_t lastUsedFrame = 0U;
+    bool staleContent = false;
 };
 
 } // namespace derivean::render::world

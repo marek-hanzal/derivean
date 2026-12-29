@@ -3,6 +3,7 @@
 #include "math/fn/Smoothstep.hpp"
 #include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/InterpolateSurfaceProcessFields.hpp"
 #include "surface-relief/fn/LocateSurfaceReliefTriangle.hpp"
@@ -11,7 +12,9 @@
 #include "surface-volumetric-terrain/fn/InternalVolumetricArchetypeEvaluation.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlays.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricPlanetBasis.hpp"
+#include "terrain-archetypes/fn/InternalDirectLiveReliefDeltas.hpp"
 #include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
 #include <array>
@@ -44,13 +47,29 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     context.chartSouthUnit = explorer.south;
     context.planetFixedSurfaceMeters = directionUnit * radiusMeters;
 
-    // Sample raw SCVT WorldArchetypeContext directly (VoronoiSphereGrid walk + barycentric PlanetColumns scalars +
-    // authoritative ImpactCraterCatalog + raw hydrosphere) with zero legacy v5 procedural relief or optics.
+    // Sample raw SCVT WorldArchetypeContext directly and apply non-water/ambient live flow deltas on dry/molten
+    // columns so Band A evaluates MoltenSilicateOcean at the exact live cooled temperature matching Band B without
+    // double-applying bolide/seismic ledgers or disturbing submerged coastal water overlays.
     const core::Vector3Double directionUnitCore{directionUnit.x, directionUnit.y, directionUnit.z};
-    const terrainArchetypes::WorldArchetypeContext archetypeContext =
+    terrainArchetypes::WorldArchetypeContext archetypeContext =
         terrainArchetypes::sampleWorldArchetypeContextFromPlanetaryReliefDirect(
             planetary, directionUnitCore, radiusMeters, triangleHintInOut, singleTriangleRegion, regionalImpactCraters,
             nullptr);
+    bool appliedDirectNonWaterFlowToArchetype = false;
+    if (liveRelief != nullptr && liveRelief->localFlow &&
+        surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*liveRelief->localFlow) && !archetypeContext.hasWater &&
+        (liveRelief->localFlow->useUniformAmbientShaderCooling ||
+         liveRelief->localFlow->fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water)) {
+        terrainArchetypes::detail::applyDirectLocalSurfaceFlowDeltas(
+            *liveRelief->localFlow, directionUnit, archetypeContext.solidSeabedElevationMeters, archetypeContext);
+        archetypeContext.elevationMeters = archetypeContext.solidSeabedElevationMeters;
+        archetypeContext.worldPositionMeters =
+            core::scaleVector(archetypeContext.unitDirection,
+                              archetypeContext.planetRadiusMeters + archetypeContext.solidSeabedElevationMeters);
+        appliedDirectNonWaterFlowToArchetype =
+            !liveRelief->localFlow->ambientOnly &&
+            liveRelief->localFlow->fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water;
+    }
 
     if (planetary.processFields.valid && planetary.processFields.columnCount() == planetary.grid->totalCellCount) {
         const auto located = surfaceExplorer::locatePlanetaryDelaunayTriangleWithHint(
@@ -193,8 +212,12 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     detail::applyAuthoritativeArchetypeToVolumetricColumn(archetypeContext, sculptingLevelOfDetailWeight, context);
 
     if (liveRelief != nullptr) {
+        const bool skipDuplicateMoltenLocalFlow =
+            appliedDirectNonWaterFlowToArchetype && !context.isArchetypeFallbackGrey &&
+            context.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::MoltenSilicateOcean;
         static_cast<void>(detail::applyVolumetricLiveReliefOverlaysToColumn(
-            liveRelief, directionUnit, filterWidthMeters, includeDepositedVoxels, context, &context.dryBedAlbedoRgb));
+            liveRelief, directionUnit, filterWidthMeters, includeDepositedVoxels, context, &context.dryBedAlbedoRgb,
+            true, false, !skipDuplicateMoltenLocalFlow));
         if (liveRelief->stratifiedContinuumCache && liveRelief->stratifiedContinuumCache->hasAnyResidentActiveTile()) {
             context.stratifiedContinuumTiles =
                 liveRelief->stratifiedContinuumCache->collectResidentTilesCoveringDirection(directionUnit);

@@ -172,15 +172,21 @@ namespace derivean::engine::test::volumetricCollision {
                      seaIceColumn.glacialBlueIceThicknessMeters);
         return false;
     }
-    const glm::dvec3 seaIceFeet{seaIceChartMeters.x, seaIceColumn.solidBedElevationMeters + 0.05, seaIceChartMeters.y};
+    const glm::dvec3 seaIceFeet{seaIceChartMeters.x, seaIceColumn.solidBedElevationMeters + 0.03, seaIceChartMeters.y};
     if (!shouldUseVolumetricTerrainCollision(probeExplorer, &seaIceRelief, testEarthRadiusMeters, seaIceFeet)) {
         std::fprintf(stderr, "[FAIL] VolumetricCollision: consolidated sea ice dropped volumetric WALK eligibility\n");
         return false;
     }
     const auto seaIceMove = collision.move(probeExplorer, &seaIceRelief, testEarthRadiusMeters, seaIceFeet,
                                            {0.0, 0.0, 0.0}, 0.0, 0.0, false, 9.81, 0.10);
-    if (!collision.hasActiveVolumetricTerrainCollision() || !seaIceMove.onGround) {
-        std::fprintf(stderr, "[FAIL] VolumetricCollision: consolidated sea ice failed unified volumetric support\n");
+    if (!collision.hasActiveVolumetricTerrainCollision() || !seaIceMove.onGround ||
+        std::abs(seaIceMove.feetMeters.y - seaIceColumn.solidBedElevationMeters) > 0.03) {
+        std::fprintf(stderr,
+                     "[FAIL] VolumetricCollision: consolidated sea ice failed unified volumetric support "
+                     "(active=%d onGround=%d chart=(%.2f,%.2f) bed=%.3f startY=%.3f endY=%.3f)\n",
+                     static_cast<int>(collision.hasActiveVolumetricTerrainCollision()),
+                     static_cast<int>(seaIceMove.onGround), seaIceChartMeters.x, seaIceChartMeters.y,
+                     seaIceColumn.solidBedElevationMeters, seaIceFeet.y, seaIceMove.feetMeters.y);
         return false;
     }
 

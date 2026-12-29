@@ -3,6 +3,7 @@
 #include "breakline-meshlets/constant/ThreeBandTerrainBoundaryConstants.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-volumetric-terrain/constant/VolumetricTerrainRenderConstants.hpp"
 #include "surface-volumetric-terrain/fn/PlanVolumetricTerrainBricks.hpp"
 #include "surface-volumetric-terrain/fn/VolumetricTerrainEligibility.hpp"
 
@@ -98,11 +99,13 @@ void planVisibleVolumetricTerrainBricks(
         const double edgeDouble = static_cast<double>(edgeMeters);
         const double radialDistanceMeters = computeHorizontalChunkDistanceMeters(
             observerChartMeters, minimumEast, minimumEast + edgeDouble, minimumSouth, minimumSouth + edgeDouble);
-        if (radialDistanceMeters > maximumHysteresisRadiusMeters) {
+        const SurfaceChunkBoundsKey boundsKey{westMeters, northMeters, edgeMeters};
+        const bool isOffScreenShadowOnly = cameraOwnedKeys != nullptr && !cameraOwnedKeys->contains(boundsKey);
+        const double maximumCandidateRadiusMeters =
+            isOffScreenShadowOnly ? volumetricOffScreenShadowCasterCutoffRadiusMeters : maximumHysteresisRadiusMeters;
+        if (radialDistanceMeters > maximumCandidateRadiusMeters) {
             continue;
         }
-
-        const SurfaceChunkBoundsKey boundsKey{westMeters, northMeters, edgeMeters};
         if (visitedBoundsKeys.insert(boundsKey).second && !chunkPlanCacheInOut.contains(boundsKey)) {
             missingCacheKeys.push_back(boundsKey);
         }
@@ -116,13 +119,13 @@ void planVisibleVolumetricTerrainBricks(
         if (workQueue != nullptr && missingCacheKeys.size() >= 4U) {
             workQueue->runBatch(missingCacheKeys.size(), [&](std::size_t index) noexcept {
                 std::uint32_t workerHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
-                computedEntries[index] = evaluateStaticChunkPlanEntry(
-                    explorer, planetary, relief, planetRadiusMeters, missingCacheKeys[index], workerHint);
+                computedEntries[index] = evaluateStaticChunkPlanEntry(explorer, planetary, relief, planetRadiusMeters,
+                                                                      missingCacheKeys[index], workerHint);
             });
         } else {
             for (std::size_t index = 0U; index < missingCacheKeys.size(); ++index) {
-                computedEntries[index] = evaluateStaticChunkPlanEntry(
-                    explorer, planetary, relief, planetRadiusMeters, missingCacheKeys[index], triangleHint);
+                computedEntries[index] = evaluateStaticChunkPlanEntry(explorer, planetary, relief, planetRadiusMeters,
+                                                                      missingCacheKeys[index], triangleHint);
             }
         }
         for (std::size_t index = 0U; index < missingCacheKeys.size(); ++index) {

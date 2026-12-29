@@ -18,11 +18,10 @@
 
 namespace derivean::render::archetypeFluid {
 
-CompiledArchetypeFluidTile buildArchetypeFluidTile(const ArchetypeFluidTileKey& tileKey,
-                                                   const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                                   const engine::surfaceExplorer::SurfaceRelief& relief,
-                                                   double planetRadiusMeters,
-                                                   const engine::terrainArchetypes::ArchetypeDebugSettings& debugSettings) {
+CompiledArchetypeFluidTile buildArchetypeFluidTile(
+    const ArchetypeFluidTileKey& tileKey, const engine::surfaceExplorer::SurfaceExplorer& explorer,
+    const engine::surfaceExplorer::SurfaceRelief& relief, double planetRadiusMeters,
+    const engine::terrainArchetypes::ArchetypeDebugSettings& debugSettings) {
     CompiledArchetypeFluidTile compiled{.key = tileKey};
     if (!relief.planetaryCells || !relief.planetaryCells->grid || !(planetRadiusMeters > 0.0) ||
         tileKey.edgeMeters <= 0) {
@@ -37,6 +36,9 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(const ArchetypeFluidTileKey& 
     // fine and coarse tiles evaluate bitwise-identical still-water elevation, depth, and wave state.
     const engine::terrainArchetypes::ArchetypeDetailBudget detailBudget{.detailBudget = 1.0};
     const engine::terrainArchetypes::LiveArchetypeEvents liveEvents{};
+    engine::terrainArchetypes::ArchetypeDebugSettings fluidOnlyDebugSettings = debugSettings;
+    fluidOnlyDebugSettings.enableMicroLayer = false;
+    fluidOnlyDebugSettings.enableInstanceChannel = false;
 
     std::array<detail::SampledFluidNode, archetypeFluidSurfaceVertexCountPerTile> nodes{};
     std::uint32_t triangleHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
@@ -54,12 +56,12 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(const ArchetypeFluidTileKey& 
                                                     surfaceDirectionUnit.z};
 
             const engine::terrainArchetypes::WorldArchetypeContext worldContext =
-                engine::terrainArchetypes::sampleWorldArchetypeContextDirect(
-                    relief, unitDirection, planetRadiusMeters, triangleHint, liveEvents);
+                engine::terrainArchetypes::sampleWorldArchetypeContextDirect(relief, unitDirection, planetRadiusMeters,
+                                                                             triangleHint, liveEvents);
 
             const engine::terrainArchetypes::ArchetypeCompositeSample compositeSample =
-                engine::terrainArchetypes::evaluateArchetypeHierarchy(
-                    worldContext.worldPositionMeters, worldContext, liveEvents, detailBudget, debugSettings);
+                engine::terrainArchetypes::evaluateArchetypeHierarchy(worldContext.worldPositionMeters, worldContext,
+                                                                      liveEvents, detailBudget, fluidOnlyDebugSettings);
             const engine::terrainArchetypes::ArchetypeFluidSample& fluidSample = compositeSample.fluid;
 
             detail::SampledFluidNode& node = nodes[detail::fluidGridSlotIndex(eastIndex, southIndex)];
@@ -67,8 +69,8 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(const ArchetypeFluidTileKey& 
             node.southMeters = southMeters;
             const double bedElevationMeters = worldContext.solidSeabedElevationMeters;
             node.terrainElevationMeters = bedElevationMeters;
-            node.hasNearbyWaterSurface = worldContext.hasNearbyWaterSurface &&
-                                         std::isfinite(worldContext.waterSurfaceReferenceElevationMeters);
+            node.hasNearbyWaterSurface =
+                worldContext.hasNearbyWaterSurface && std::isfinite(worldContext.waterSurfaceReferenceElevationMeters);
             node.waterSurfaceReferenceElevationMeters =
                 node.hasNearbyWaterSurface ? worldContext.waterSurfaceReferenceElevationMeters : bedElevationMeters;
 
@@ -77,14 +79,14 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(const ArchetypeFluidTileKey& 
                 !isOpaqueMeltFluid && worldContext.hasWater &&
                 fluidSample.surfaceIceCoverFraction >= archetypeFluidOpaqueConsolidatedIceThreshold;
             // Anchor liquid ocean surfaces on the wave-free equilibrium reference elevation so adjacent tiles cached
-            // at different times share bitwise-identical base elevations while the vertex shader applies live 3D JONSWAP waves.
+            // at different times share bitwise-identical base elevations while the vertex shader applies live 3D
+            // JONSWAP waves.
             const double resolvedFluidElevationMeters =
                 (!isOpaqueMeltFluid && worldContext.hasWater &&
                  std::isfinite(worldContext.waterSurfaceReferenceElevationMeters))
-                    ? (hasConsolidatedSeaIce
-                           ? (worldContext.waterSurfaceReferenceElevationMeters +
-                              std::max(0.0, worldContext.seaIceFreeboardDeltaMeters))
-                           : worldContext.waterSurfaceReferenceElevationMeters)
+                    ? (hasConsolidatedSeaIce ? (worldContext.waterSurfaceReferenceElevationMeters +
+                                                std::max(0.0, worldContext.seaIceFreeboardDeltaMeters))
+                                             : worldContext.waterSurfaceReferenceElevationMeters)
                     : fluidSample.fluidSurfaceElevationMeters;
             const double resolvedFluidDepthMeters =
                 (!isOpaqueMeltFluid && worldContext.hasWater && worldContext.waterDepthMeters > 0.0)
@@ -94,7 +96,8 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(const ArchetypeFluidTileKey& 
             // Skip coplanar opaque melt sheets where VolumeChannel already owns the solid/molten crust surface so
             // Band A/B and TileFluidRenderer never z-fight; emit fluid whenever a true fluid surface sits above bed.
             const bool emitFluidSurfaceNode =
-                fluidSample.hasFluid && (!isOpaqueMeltFluid || resolvedFluidElevationMeters > bedElevationMeters + 0.05);
+                fluidSample.hasFluid &&
+                (!isOpaqueMeltFluid || resolvedFluidElevationMeters > bedElevationMeters + 0.05);
             if (emitFluidSurfaceNode) {
                 anyFluidNode = true;
                 node.hasFluid = true;
@@ -109,7 +112,8 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(const ArchetypeFluidTileKey& 
                 node.flowVelocityMetersPerSecond = std::max(0.0f, fluidSample.flowVelocityMetersPerSecond);
                 node.opticalAbsorptionRgb = fluidSample.opticalAbsorptionRgb;
                 if (!isOpaqueMeltFluid && worldContext.hasWater) {
-                    node.oceanSignificantWaveHeightMeters = std::max(0.0f, worldContext.oceanSignificantWaveHeightMeters);
+                    node.oceanSignificantWaveHeightMeters =
+                        std::max(0.0f, worldContext.oceanSignificantWaveHeightMeters);
                     node.oceanPeakWavePeriodSeconds = std::max(0.0f, worldContext.oceanPeakWavePeriodSeconds);
                     const glm::dvec3 worldWaveDirection{
                         worldContext.oceanDominantWaveDirectionUnit.coordinateX,
@@ -166,9 +170,9 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(const ArchetypeFluidTileKey& 
 
     // Append 64 clockwise downward perimeter skirt vertices copying top border attributes identically while dropping
     // chart elevation by skirtDropMeters so curved gnomonic, 4:1 fallback, and 3D wave boundaries stay 100% watertight.
-    const float skirtDropMeters = static_cast<float>(std::clamp(
-        edgeMeters * archetypeFluidSkirtDropEdgeFraction, archetypeFluidMinimumSkirtDropMeters,
-        archetypeFluidMaximumSkirtDropMeters));
+    const float skirtDropMeters =
+        static_cast<float>(std::clamp(edgeMeters * archetypeFluidSkirtDropEdgeFraction,
+                                      archetypeFluidMinimumSkirtDropMeters, archetypeFluidMaximumSkirtDropMeters));
     for (std::uint32_t skirtOffset = 0U; skirtOffset < archetypeFluidPerimeterSkirtVertexCountPerTile; ++skirtOffset) {
         const std::size_t topSlot = detail::fluidPerimeterSkirtTopGridSlot(skirtOffset);
         ArchetypeFluidGpuVertex skirtVertex = compiled.vertices[topSlot];

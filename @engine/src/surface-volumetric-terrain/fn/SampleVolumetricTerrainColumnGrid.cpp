@@ -1,16 +1,12 @@
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 
-#include "math/fn/Smoothstep.hpp"
-#include "stratified-continuum/fn/EvaluateStratifiedMatterVolumeTile.hpp"
 #include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
-#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricArchetypeCorners.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlays.hpp"
-#include "surface-volumetric-terrain/fn/InternalVolumetricRegionalCoupling.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedCoupling.hpp"
 
 #include <algorithm>
@@ -66,6 +62,13 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
     const std::size_t anchorTotal = static_cast<std::size_t>(columnGrid.anchorCountPerSide) *
                                     static_cast<std::size_t>(columnGrid.anchorCountPerSide);
     columnGrid.anchorColumns.resize(anchorTotal);
+    const bool hasAmbientOnlyCooling = detail::hasAmbientOnlyUniformShaderCooling(liveRelief);
+    const surfaceExplorer::SurfaceRelief anchorAmbientRelief{
+        .localFlow = hasAmbientOnlyCooling ? liveRelief->localFlow : nullptr,
+        .sourceMatterRevision = liveRelief != nullptr ? liveRelief->sourceMatterRevision : 0U,
+    };
+    const surfaceExplorer::SurfaceRelief* const anchorReliefPointer =
+        hasAmbientOnlyCooling ? &anchorAmbientRelief : nullptr;
     for (std::uint32_t anchorZ = 0U; anchorZ < columnGrid.anchorCountPerSide; ++anchorZ) {
         const double chartSouthMeters =
             columnGrid.anchorOriginChartMeters.y + static_cast<double>(anchorZ) * columnGrid.anchorSpacingMeters;
@@ -76,7 +79,8 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
             columnGrid.anchorColumns[slot] =
                 sampleVolumetricTerrainColumn(explorer, planetary, radiusMeters, {chartEastMeters, chartSouthMeters},
                                               triangleHint, columnGrid.voxelSpacingMeters, sculptingLevelOfDetailWeight,
-                                              singleTrianglePointer, regionalCratersPointer);
+                                              singleTrianglePointer, regionalCratersPointer, anchorReliefPointer);
+            detail::applyUniformAmbientCoolingToAnchorColumn(liveRelief, columnGrid.anchorColumns[slot]);
         }
     }
     bool hasPlanetaryConsolidatedSeaIce = false;
@@ -113,12 +117,13 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
     constexpr std::size_t haloTotal = static_cast<std::size_t>(haloCount) * static_cast<std::size_t>(haloCount);
     std::array<double, haloTotal> haloSolidBedElevationMeters{};
     std::array<std::uint8_t, haloTotal> haloModifiedByLiveOverlay{};
-    const double apronOffsetMeters = static_cast<double>(volumetricBrickApronCells) * columnGrid.voxelSpacingMeters;
+    const double horizontalCornerOriginOffsetMeters =
+        computeVolumetricHorizontalCornerOriginOffsetMeters(columnGrid.voxelSpacingMeters);
     const auto applyLiveOverlaysAtCornerOffset = [&](int offsetX, int offsetZ, VolumetricTerrainColumnContext& column,
                                                      bool& modifiedOut) noexcept {
-        const double chartEastMeters = static_cast<double>(originEastMeters) - apronOffsetMeters +
+        const double chartEastMeters = static_cast<double>(originEastMeters) - horizontalCornerOriginOffsetMeters +
                                        static_cast<double>(offsetX) * columnGrid.voxelSpacingMeters;
-        const double chartSouthMeters = static_cast<double>(originSouthMeters) - apronOffsetMeters +
+        const double chartSouthMeters = static_cast<double>(originSouthMeters) - horizontalCornerOriginOffsetMeters +
                                         static_cast<double>(offsetZ) * columnGrid.voxelSpacingMeters;
         const glm::dvec3 exactDirectionUnit = glm::normalize(surfaceExplorer::surfaceDirectionToWorld(
             explorer, {chartEastMeters / radiusMeters, 1.0, chartSouthMeters / radiusMeters}));
@@ -136,10 +141,10 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
     };
 
     for (std::uint32_t cornerZ = 0U; cornerZ < count; ++cornerZ) {
-        const double chartSouthMeters = static_cast<double>(originSouthMeters) - apronOffsetMeters +
+        const double chartSouthMeters = static_cast<double>(originSouthMeters) - horizontalCornerOriginOffsetMeters +
                                         static_cast<double>(cornerZ) * columnGrid.voxelSpacingMeters;
         for (std::uint32_t cornerX = 0U; cornerX < count; ++cornerX) {
-            const double chartEastMeters = static_cast<double>(originEastMeters) - apronOffsetMeters +
+            const double chartEastMeters = static_cast<double>(originEastMeters) - horizontalCornerOriginOffsetMeters +
                                            static_cast<double>(cornerX) * columnGrid.voxelSpacingMeters;
             columnGrid.cornerColumns[static_cast<std::size_t>(cornerZ) * count + cornerX] =
                 interpolateVolumetricTerrainColumn(columnGrid, {chartEastMeters, chartSouthMeters});
@@ -166,12 +171,16 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
         // Populate 1-corner outer halo [-1, count] for identical symmetric central-difference slopes across neighbors.
         for (std::uint32_t haloZ = 0U; haloZ < haloCount; ++haloZ) {
             for (std::uint32_t haloX = 0U; haloX < haloCount; ++haloX) {
-                if (haloZ > 0U && haloZ <= count && haloX > 0U && haloX <= count) { continue; }
+                if (haloZ > 0U && haloZ <= count && haloX > 0U && haloX <= count) {
+                    continue;
+                }
                 const int offsetX = static_cast<int>(haloX) - 1;
                 const int offsetZ = static_cast<int>(haloZ) - 1;
-                const double chartEastMeters = static_cast<double>(originEastMeters) - apronOffsetMeters +
+                const double chartEastMeters = static_cast<double>(originEastMeters) -
+                                               horizontalCornerOriginOffsetMeters +
                                                static_cast<double>(offsetX) * columnGrid.voxelSpacingMeters;
-                const double chartSouthMeters = static_cast<double>(originSouthMeters) - apronOffsetMeters +
+                const double chartSouthMeters = static_cast<double>(originSouthMeters) -
+                                                horizontalCornerOriginOffsetMeters +
                                                 static_cast<double>(offsetZ) * columnGrid.voxelSpacingMeters;
                 VolumetricTerrainColumnContext haloColumn =
                     interpolateVolumetricTerrainColumn(columnGrid, {chartEastMeters, chartSouthMeters});
@@ -194,29 +203,19 @@ VolumetricTerrainColumnGrid sampleVolumetricTerrainColumnGrid(const surfaceExplo
                 }
                 VolumetricTerrainColumnContext& corner =
                     columnGrid.cornerColumns[static_cast<std::size_t>(cornerZ) * count + cornerX];
-                corner.macroGradientEast = (haloSolidBedElevationMeters[centerHalo + 1U] -
-                                            haloSolidBedElevationMeters[centerHalo - 1U]) / symmetricSpanMeters;
+                corner.macroGradientEast =
+                    (haloSolidBedElevationMeters[centerHalo + 1U] - haloSolidBedElevationMeters[centerHalo - 1U]) /
+                    symmetricSpanMeters;
                 corner.macroGradientSouth = (haloSolidBedElevationMeters[centerHalo + haloCount] -
-                                             haloSolidBedElevationMeters[centerHalo - haloCount]) / symmetricSpanMeters;
+                                             haloSolidBedElevationMeters[centerHalo - haloCount]) /
+                                            symmetricSpanMeters;
                 corner.macroSlopeMagnitude = std::max(corner.macroSlopeMagnitude,
                                                       std::hypot(corner.macroGradientEast, corner.macroGradientSouth));
             }
         }
     }
 
-    for (const VolumetricTerrainColumnContext& corner : columnGrid.cornerColumns) {
-        const double bedMeters = corner.solidBedElevationMeters;
-        columnGrid.minimumSolidBedElevationMeters = std::min(columnGrid.minimumSolidBedElevationMeters, bedMeters);
-        columnGrid.maximumSolidBedElevationMeters = std::max(columnGrid.maximumSolidBedElevationMeters, bedMeters);
-        const auto extents = detail::computeVolumetricColumnVerticalExtentsMeters(corner);
-        columnGrid.minimumEnvelopeElevationMeters =
-            std::min(columnGrid.minimumEnvelopeElevationMeters, bedMeters - extents.undercutMeters);
-        columnGrid.maximumEnvelopeElevationMeters =
-            std::max(columnGrid.maximumEnvelopeElevationMeters, bedMeters + extents.overhangAndCryosphereMeters);
-        detail::expandEnvelopeForStratifiedTiles(corner.stratifiedContinuumTiles,
-                                                 columnGrid.minimumEnvelopeElevationMeters,
-                                                 columnGrid.maximumEnvelopeElevationMeters);
-    }
+    detail::updateVolumetricColumnGridActiveEnvelope(columnGrid);
     return columnGrid;
 }
 

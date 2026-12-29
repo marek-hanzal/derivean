@@ -1,143 +1,43 @@
 #pragma once
 
 #include "archetype-fluid/constant/ArchetypeFluidRenderConstants.hpp"
+#include "archetype-fluid/fn/ArchetypeFluidTileCacheRetention.hpp"
 #include "archetype-fluid/fn/BuildArchetypeFluidTile.hpp"
+#include "archetype-fluid/fn/ExcludedArchetypeFluidBoundsIndex.hpp"
 #include "archetype-fluid/fn/ResolveArchetypeFluidTileCoverage.hpp"
 #include "archetype-fluid/fn/TileFluidGpuArenaOperations.hpp"
 #include "archetype-fluid/schema/ArchetypeFluidTileKey.hpp"
 #include "archetype-fluid/schema/CompiledArchetypeFluidTile.hpp"
 #include "archetype-fluid/schema/TileFluidGpuArenaState.hpp"
-#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-chunk-stream/schema/SurfaceChunk.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
 #include <tuple>
 #include <unordered_set>
-#include <utility>
 #include <vector>
 
 namespace derivean::render::archetypeFluid::detail {
 
-inline void synchronizeFluidFrameIdentity(const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                          const engine::surfaceExplorer::SurfaceRelief& relief, double radiusMeters,
-                                          std::uint64_t landingGeneration,
-                                          ArchetypeFluidFrameIdentity& activeFrameIdentityInOut,
-                                          ArchetypeFluidTileCacheMap& tileCache, TileFluidGpuArenaState& opaqueArena,
-                                          TileFluidGpuArenaState& translucentArena,
-                                          bool& initialWarmupCompletedInOut) {
-    const ArchetypeFluidFrameIdentity nextIdentity =
-        makeArchetypeFluidFrameIdentity(explorer, relief, radiusMeters, landingGeneration);
-    if (activeFrameIdentityInOut.initialized && nextIdentity == activeFrameIdentityInOut) {
+inline void filterExcludedOpaqueFluidTiles(
+    const ExcludedArchetypeFluidBoundsIndex& excludedOpaqueIndex,
+    std::vector<std::shared_ptr<const CompiledArchetypeFluidTile>>& activeOpaqueTilesInOut) noexcept {
+    if (excludedOpaqueIndex.empty() || activeOpaqueTilesInOut.empty()) {
         return;
     }
-    const bool chartBasisChanged =
-        !activeFrameIdentityInOut.initialized || activeFrameIdentityInOut.eastAxis != nextIdentity.eastAxis ||
-        activeFrameIdentityInOut.upAxis != nextIdentity.upAxis ||
-        activeFrameIdentityInOut.southAxis != nextIdentity.southAxis ||
-        activeFrameIdentityInOut.planetRadiusMeters != nextIdentity.planetRadiusMeters ||
-        activeFrameIdentityInOut.landingGeneration != nextIdentity.landingGeneration ||
-        activeFrameIdentityInOut.sourceRunIdentity != nextIdentity.sourceRunIdentity;
-    if (chartBasisChanged) {
-        tileCache.clear();
-        invalidateTileFluidGpuArena(opaqueArena);
-        invalidateTileFluidGpuArena(translucentArena);
-        initialWarmupCompletedInOut = false;
-    }
-    activeFrameIdentityInOut = nextIdentity;
-}
-
-inline void evictStaleFluidTileCacheEntries(ArchetypeFluidTileCacheMap& tileCache) {
-    if (tileCache.size() <= archetypeFluidMaximumCachedTiles) {
-        return;
-    }
-    std::vector<std::pair<std::uint64_t, ArchetypeFluidTileKey>> agedKeys;
-    agedKeys.reserve(tileCache.size());
-    for (const auto& [key, entry] : tileCache) {
-        agedKeys.emplace_back(entry.lastUsedFrame, key);
-    }
-    const std::size_t removeCount = tileCache.size() - archetypeFluidMaximumCachedTiles;
-    std::nth_element(agedKeys.begin(), agedKeys.begin() + static_cast<std::ptrdiff_t>(removeCount), agedKeys.end(),
-                     [](const auto& left, const auto& right) noexcept {
-                         return left.first < right.first;
-                     });
-    for (std::size_t index = 0U; index < removeCount; ++index) {
-        tileCache.erase(agedKeys[index].second);
-    }
-}
-
-[[nodiscard]] inline double computeFluidTileHorizontalDistanceMeters(glm::dvec2 observerChartMeters,
-                                                                     const ArchetypeFluidTileKey& key) noexcept {
-    const double minimumEast = static_cast<double>(key.westMeters);
-    const double maximumEast = minimumEast + static_cast<double>(key.edgeMeters);
-    const double minimumSouth = static_cast<double>(key.northMeters);
-    const double maximumSouth = minimumSouth + static_cast<double>(key.edgeMeters);
-    const double deltaEast = std::max({minimumEast - observerChartMeters.x, 0.0, observerChartMeters.x - maximumEast});
-    const double deltaSouth =
-        std::max({minimumSouth - observerChartMeters.y, 0.0, observerChartMeters.y - maximumSouth});
-    return std::hypot(deltaEast, deltaSouth);
-}
-
-inline void retainCachedFallbackTileForUpload(
-    const ArchetypeFluidTileKey& missingKey, ArchetypeFluidTileCacheMap& tileCache, std::uint64_t frameCounter,
-    std::unordered_set<ArchetypeFluidTileKey, ArchetypeFluidTileKeyHash>& seenUploadKeys,
-    std::vector<std::shared_ptr<const CompiledArchetypeFluidTile>>& activeOpaqueTilesOut,
-    std::vector<std::shared_ptr<const CompiledArchetypeFluidTile>>& activeTranslucentTilesOut) {
-    const auto pushTileIfNew = [&](const ArchetypeFluidTileKey& candidateKey, CachedFluidTileEntry& entry) {
-        entry.lastUsedFrame = frameCounter;
-        if (!entry.tile || !entry.tile->hasFluid || !seenUploadKeys.insert(candidateKey).second) {
-            return;
+    std::erase_if(activeOpaqueTilesInOut, [&](const std::shared_ptr<const CompiledArchetypeFluidTile>& tile) noexcept {
+        if (!tile) {
+            return true;
         }
-        if (entry.tile->passKind == ArchetypeFluidPassKind::Opaque) {
-            activeOpaqueTilesOut.push_back(entry.tile);
-        } else if (entry.tile->passKind == ArchetypeFluidPassKind::Translucent) {
-            activeTranslucentTilesOut.push_back(entry.tile);
-        }
-    };
-
-    if (missingKey.edgeMeters >= 2 * engine::surfaceExplorer::smallestSurfaceChunkMeters) {
-        const std::int32_t childEdge = missingKey.edgeMeters / 2;
-        bool allChildrenCached = true;
-        for (int southQuadrant = 0; southQuadrant < 2; ++southQuadrant) {
-            for (int eastQuadrant = 0; eastQuadrant < 2; ++eastQuadrant) {
-                ArchetypeFluidTileKey childKey = missingKey;
-                childKey.westMeters = missingKey.westMeters + eastQuadrant * childEdge;
-                childKey.northMeters = missingKey.northMeters + southQuadrant * childEdge;
-                childKey.edgeMeters = childEdge;
-                if (const auto childIterator = tileCache.find(childKey); childIterator != tileCache.end()) {
-                    pushTileIfNew(childKey, childIterator->second);
-                } else {
-                    allChildrenCached = false;
-                }
-            }
-        }
-        if (allChildrenCached) {
-            return;
-        }
-    }
-
-    std::int32_t ancestorEdge = missingKey.edgeMeters;
-    for (int level = 0; level < 4; ++level) {
-        if (ancestorEdge >= engine::surfaceExplorer::maximumSurfaceChunkEdgeMeters) {
-            break;
-        }
-        ancestorEdge *= 2;
-        ArchetypeFluidTileKey ancestorKey = missingKey;
-        ancestorKey.westMeters = snapFluidCoordinateDown(missingKey.westMeters, ancestorEdge);
-        ancestorKey.northMeters = snapFluidCoordinateDown(missingKey.northMeters, ancestorEdge);
-        ancestorKey.edgeMeters = ancestorEdge;
-        if (const auto ancestorIterator = tileCache.find(ancestorKey); ancestorIterator != tileCache.end()) {
-            pushTileIfNew(ancestorKey, ancestorIterator->second);
-            return;
-        }
-    }
+        const ArchetypeFluidBoundsKey boundsKey{tile->key.westMeters, tile->key.northMeters, tile->key.edgeMeters};
+        return excludedOpaqueIndex.isOpaqueTileExcluded(boundsKey, *tile);
+    });
 }
 
 inline void planAndBuildVisibleArchetypeFluidTiles(
@@ -145,7 +45,8 @@ inline void planAndBuildVisibleArchetypeFluidTiles(
     const ArchetypeFluidFrameIdentity& frameIdentity, const engine::surfaceExplorer::SurfaceExplorer& explorer,
     const engine::surfaceExplorer::SurfaceRelief& relief, double radiusMeters, core::WorkQueue* workQueue,
     bool allowProgressiveStreaming, std::uint64_t frameCounter, bool& initialWarmupCompletedInOut,
-    ArchetypeFluidTileCacheMap& tileCache, std::vector<RequestedFluidChunkEntry>& requestedChunksScratch,
+    ArchetypeFluidTileCacheMap& tileCache, TileFluidGpuArenaState& opaqueArena,
+    TileFluidGpuArenaState& translucentArena, std::vector<RequestedFluidChunkEntry>& requestedChunksScratch,
     std::vector<ArchetypeFluidTileKey>& missingKeysScratch,
     std::vector<std::shared_ptr<const CompiledArchetypeFluidTile>>& activeOpaqueTilesOut,
     std::vector<std::shared_ptr<const CompiledArchetypeFluidTile>>& activeTranslucentTilesOut,
@@ -154,27 +55,34 @@ inline void planAndBuildVisibleArchetypeFluidTiles(
     missingKeysScratch.clear();
     requestedChunksScratch.reserve(visibleChunks.size());
 
-    std::unordered_set<ArchetypeFluidTileKey, ArchetypeFluidTileKeyHash> seenRequestedKeys;
-    seenRequestedKeys.reserve(visibleChunks.size() * 2U + 16U);
+    std::unordered_set<ArchetypeFluidBoundsKey, ArchetypeFluidBoundsKeyHash> seenRequestedBounds;
+    seenRequestedBounds.reserve(visibleChunks.size() * 2U + 16U);
     for (const engine::surfaceExplorer::SurfaceChunk& chunk : visibleChunks) {
         if (chunk.edgeMeters <= 0) {
             continue;
         }
-        const ArchetypeFluidTileKey key =
-            makeArchetypeFluidTileKey(chunk, frameIdentity.sourceMatterRevision, frameIdentity.liveOverlayRevision);
-        if (!seenRequestedKeys.insert(key).second) {
+        const ArchetypeFluidBoundsKey boundsKey{static_cast<std::int32_t>(chunk.westMeters),
+                                                static_cast<std::int32_t>(chunk.northMeters),
+                                                static_cast<std::int32_t>(chunk.edgeMeters)};
+        if (!seenRequestedBounds.insert(boundsKey).second) {
             continue;
         }
-        requestedChunksScratch.push_back(RequestedFluidChunkEntry{key, chunk.coarseEdges});
-        if (const auto iterator = tileCache.find(key); iterator != tileCache.end()) {
+        requestedChunksScratch.push_back(RequestedFluidChunkEntry{boundsKey, chunk.coarseEdges});
+        const ArchetypeFluidTileKey targetKey =
+            makeArchetypeFluidTileKey(chunk, frameIdentity.sourceMatterRevision, frameIdentity.liveOverlayRevision);
+        if (const auto iterator = tileCache.find(boundsKey); iterator != tileCache.end() && iterator->second.tile) {
             iterator->second.lastUsedFrame = frameCounter;
+            if (iterator->second.tile->key.sourceMatterRevision != targetKey.sourceMatterRevision ||
+                iterator->second.tile->key.liveOverlayRevision != targetKey.liveOverlayRevision) {
+                missingKeysScratch.push_back(targetKey);
+            }
         } else {
-            missingKeysScratch.push_back(key);
+            missingKeysScratch.push_back(targetKey);
         }
     }
 
-    const auto isTileKeyCloserToCamera = [&](const ArchetypeFluidTileKey& left,
-                                             const ArchetypeFluidTileKey& right) noexcept {
+    const auto isBoundsCloserToCamera = [&](const ArchetypeFluidBoundsKey& left,
+                                            const ArchetypeFluidBoundsKey& right) noexcept {
         const double leftDistance = computeFluidTileHorizontalDistanceMeters(explorer.chartMeters, left);
         const double rightDistance = computeFluidTileHorizontalDistanceMeters(explorer.chartMeters, right);
         if (leftDistance != rightDistance) {
@@ -185,12 +93,15 @@ inline void planAndBuildVisibleArchetypeFluidTiles(
     };
 
     if (!missingKeysScratch.empty()) {
-        std::sort(missingKeysScratch.begin(), missingKeysScratch.end(), isTileKeyCloserToCamera);
+        std::sort(missingKeysScratch.begin(), missingKeysScratch.end(),
+                  [&](const ArchetypeFluidTileKey& left, const ArchetypeFluidTileKey& right) noexcept {
+                      return isBoundsCloserToCamera({left.westMeters, left.northMeters, left.edgeMeters},
+                                                    {right.westMeters, right.northMeters, right.edgeMeters});
+                  });
         const std::size_t frameBuildBudget =
-            allowProgressiveStreaming
-                ? (initialWarmupCompletedInOut ? archetypeFluidSteadyBuildBudgetPerFrame
-                                               : archetypeFluidWarmupBuildBudgetPerFrame)
-                : missingKeysScratch.size();
+            allowProgressiveStreaming ? (initialWarmupCompletedInOut ? archetypeFluidSteadyBuildBudgetPerFrame
+                                                                     : archetypeFluidWarmupBuildBudgetPerFrame)
+                                      : missingKeysScratch.size();
         const std::size_t buildCount = std::min(missingKeysScratch.size(), frameBuildBudget);
         remainingUnbuiltTileCountOut = missingKeysScratch.size() - buildCount;
         std::vector<CompiledArchetypeFluidTile> builtTiles(buildCount);
@@ -206,28 +117,37 @@ inline void planAndBuildVisibleArchetypeFluidTiles(
             }
         }
         for (std::size_t tileIndex = 0U; tileIndex < buildCount; ++tileIndex) {
+            const ArchetypeFluidBoundsKey boundsKey{missingKeysScratch[tileIndex].westMeters,
+                                                    missingKeysScratch[tileIndex].northMeters,
+                                                    missingKeysScratch[tileIndex].edgeMeters};
+            const ArchetypeFluidPassKind nextPassKind = builtTiles[tileIndex].passKind;
+            if (nextPassKind != ArchetypeFluidPassKind::Opaque) {
+                opaqueArena.residentSlots.erase(boundsKey);
+            }
+            if (nextPassKind != ArchetypeFluidPassKind::Translucent) {
+                translucentArena.residentSlots.erase(boundsKey);
+            }
             tileCache.insert_or_assign(
-                missingKeysScratch[tileIndex],
-                CachedFluidTileEntry{
-                    .tile = std::make_shared<CompiledArchetypeFluidTile>(std::move(builtTiles[tileIndex])),
-                    .lastUsedFrame = frameCounter,
-                });
+                boundsKey, CachedFluidTileEntry{
+                               .tile = std::make_shared<CompiledArchetypeFluidTile>(std::move(builtTiles[tileIndex])),
+                               .lastUsedFrame = frameCounter,
+                           });
         }
         evictStaleFluidTileCacheEntries(tileCache);
     } else {
         initialWarmupCompletedInOut = true;
     }
 
-    std::unordered_set<ArchetypeFluidTileKey, ArchetypeFluidTileKeyHash> seenUploadKeys;
-    seenUploadKeys.reserve(requestedChunksScratch.size() * 2U + 32U);
+    std::unordered_set<ArchetypeFluidBoundsKey, ArchetypeFluidBoundsKeyHash> seenUploadBounds;
+    seenUploadBounds.reserve(requestedChunksScratch.size() * 2U + 32U);
     for (const RequestedFluidChunkEntry& entry : requestedChunksScratch) {
-        const auto iterator = tileCache.find(entry.key);
+        const auto iterator = tileCache.find(entry.boundsKey);
         if (iterator == tileCache.end() || !iterator->second.tile) {
-            retainCachedFallbackTileForUpload(entry.key, tileCache, frameCounter, seenUploadKeys, activeOpaqueTilesOut,
-                                              activeTranslucentTilesOut);
+            retainCachedFallbackTileForUpload(entry.boundsKey, tileCache, frameCounter, seenUploadBounds,
+                                              activeOpaqueTilesOut, activeTranslucentTilesOut);
             continue;
         }
-        if (!iterator->second.tile->hasFluid || !seenUploadKeys.insert(entry.key).second) {
+        if (!iterator->second.tile->hasFluid || !seenUploadBounds.insert(entry.boundsKey).second) {
             continue;
         }
         if (iterator->second.tile->passKind == ArchetypeFluidPassKind::Opaque) {
@@ -240,7 +160,8 @@ inline void planAndBuildVisibleArchetypeFluidTiles(
     const auto isCompiledTileCloserToCamera =
         [&](const std::shared_ptr<const CompiledArchetypeFluidTile>& left,
             const std::shared_ptr<const CompiledArchetypeFluidTile>& right) noexcept {
-            return isTileKeyCloserToCamera(left->key, right->key);
+            return isBoundsCloserToCamera({left->key.westMeters, left->key.northMeters, left->key.edgeMeters},
+                                          {right->key.westMeters, right->key.northMeters, right->key.edgeMeters});
         };
     std::sort(activeOpaqueTilesOut.begin(), activeOpaqueTilesOut.end(), isCompiledTileCloserToCamera);
     std::sort(activeTranslucentTilesOut.begin(), activeTranslucentTilesOut.end(), isCompiledTileCloserToCamera);

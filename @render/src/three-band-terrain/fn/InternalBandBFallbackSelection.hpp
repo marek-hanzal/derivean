@@ -160,19 +160,54 @@ inline void collectActiveBandBTilesWithResidentFallback(
         }
     };
 
+    const auto findCoarsestHeldStrictAncestor = [&](const SurfaceChunkBoundsKey& boundsKey) noexcept {
+        auto coarsestIterator = heldParentFallbacks.end();
+        std::int32_t ancestorEdgeMeters = boundsKey.edgeMeters;
+        while (ancestorEdgeMeters * 2 <= maximumEdgeMeters) {
+            ancestorEdgeMeters *= 2;
+            const SurfaceChunkBoundsKey ancestorKey{
+                .westMeters = snapBandBQuadtreeCoordinateDown(boundsKey.westMeters, ancestorEdgeMeters),
+                .northMeters = snapBandBQuadtreeCoordinateDown(boundsKey.northMeters, ancestorEdgeMeters),
+                .edgeMeters = ancestorEdgeMeters,
+            };
+            if (const auto iterator = heldParentFallbacks.find(ancestorKey); iterator != heldParentFallbacks.end()) {
+                coarsestIterator = iterator;
+            }
+        }
+        return coarsestIterator;
+    };
+
     for (std::size_t index = 0U; index < plannedChunks.size(); ++index) {
         const PlannedBandBMeshletChunk& planned = plannedChunks[index];
-        if (!heldParentFallbacks.empty() && planned.key.boundsKey.edgeMeters * 2 <= maximumEdgeMeters) {
-            const SurfaceChunkBoundsKey parentBounds = makeBandBParentBoundsKey(planned.key.boundsKey);
-            if (const auto parentIterator = heldParentFallbacks.find(parentBounds);
-                parentIterator != heldParentFallbacks.end()) {
-                emitReference(parentIterator->second);
+        if (!heldParentFallbacks.empty()) {
+            if (const auto ancestorIterator = findCoarsestHeldStrictAncestor(planned.key.boundsKey);
+                ancestorIterator != heldParentFallbacks.end()) {
+                emitReference(ancestorIterator->second);
                 continue;
             }
         }
         for (std::uint8_t slot = 0U; slot < resolutions[index].tileCount; ++slot) {
             emitReference(resolutions[index].tiles[slot]);
         }
+    }
+}
+
+inline void evictStaleBandBTileCacheEntries(BandBMeshletTileCacheMap& tileCache) {
+    if (tileCache.size() <= bandBMaximumCachedTiles) {
+        return;
+    }
+    std::vector<std::pair<std::uint64_t, BandBMeshletTileKey>> agedKeys;
+    agedKeys.reserve(tileCache.size());
+    for (const auto& [key, entry] : tileCache) {
+        agedKeys.emplace_back(entry.lastUsedFrame, key);
+    }
+    const std::size_t removeCount = tileCache.size() - bandBMaximumCachedTiles;
+    std::nth_element(agedKeys.begin(), agedKeys.begin() + static_cast<std::ptrdiff_t>(removeCount), agedKeys.end(),
+                     [](const auto& left, const auto& right) noexcept {
+                         return left.first < right.first;
+                     });
+    for (std::size_t index = 0U; index < removeCount; ++index) {
+        tileCache.erase(agedKeys[index].second);
     }
 }
 

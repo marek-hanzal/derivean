@@ -28,6 +28,7 @@ struct PackedVolumetricBrickPayload {
     glm::vec3 minimumCurvedMeters{0.0f};
     glm::vec3 maximumCurvedMeters{0.0f};
     std::uint64_t lastUsedFrame = 0U;
+    bool staleContent = false;
 };
 
 [[nodiscard]] inline std::uint32_t alignUpToSixteenBytes(std::uint32_t byteCount) noexcept {
@@ -105,13 +106,14 @@ struct PackedVolumetricBrickPayload {
 
 [[nodiscard]] inline bool buildPackedVolumetricBrickPayload(
     const engine::surfaceVolumetricTerrain::VolumetricTerrainBrickMesh& mesh, double planetRadiusMeters,
-    std::uint64_t lastUsedFrame, PackedVolumetricBrickPayload& payloadOut) {
+    std::uint64_t lastUsedFrame, PackedVolumetricBrickPayload& payloadOut, bool staleContent = false) {
     if (!packVolumetricTerrainBrickMesh(mesh, payloadOut.vertices, payloadOut.paddedIndices,
                                         payloadOut.triangleIndexCount)) {
         return false;
     }
     payloadOut.key = mesh.key;
     payloadOut.lastUsedFrame = lastUsedFrame;
+    payloadOut.staleContent = staleContent;
     computeVolumetricBrickCurvedBounds(mesh.key, mesh.minimumElevationMeters, mesh.maximumElevationMeters,
                                        planetRadiusMeters, payloadOut.minimumCurvedMeters,
                                        payloadOut.maximumCurvedMeters);
@@ -182,10 +184,21 @@ struct PackedVolumetricBrickPayload {
 inline void recordUploadedVolumetricBrickSlots(VolumetricTerrainGpuArenaState& arenaState,
                                                std::span<const PackedVolumetricBrickPayload> payloads,
                                                std::uint32_t& vertexCursorInOut, std::uint32_t& indexCursorInOut,
-                                               bool trackPendingAppends) {
+                                               bool trackPendingMutations) {
     for (const PackedVolumetricBrickPayload& payload : payloads) {
         const auto vertexCount = static_cast<std::uint32_t>(payload.vertices.size());
         const auto paddedIndexCount = static_cast<std::uint32_t>(payload.paddedIndices.size());
+        if (trackPendingMutations) {
+            std::optional<VolumetricTerrainGpuBrickSlot> previousSlot;
+            if (const auto previousIterator = arenaState.residentBricks.find(payload.key);
+                previousIterator != arenaState.residentBricks.end()) {
+                previousSlot = previousIterator->second;
+            }
+            arenaState.pendingSlotMutations.push_back(PendingVolumetricGpuSlotMutation{
+                .key = payload.key,
+                .previousSlot = previousSlot,
+            });
+        }
         arenaState.residentBricks.insert_or_assign(payload.key, VolumetricTerrainGpuBrickSlot{
                                                                     .key = payload.key,
                                                                     .firstVertex = vertexCursorInOut,
@@ -196,10 +209,8 @@ inline void recordUploadedVolumetricBrickSlots(VolumetricTerrainGpuArenaState& a
                                                                     .minimumCurvedMeters = payload.minimumCurvedMeters,
                                                                     .maximumCurvedMeters = payload.maximumCurvedMeters,
                                                                     .lastUsedFrame = payload.lastUsedFrame,
+                                                                    .staleContent = payload.staleContent,
                                                                 });
-        if (trackPendingAppends) {
-            arenaState.pendingAppendedKeys.push_back(payload.key);
-        }
         vertexCursorInOut += vertexCount;
         indexCursorInOut += paddedIndexCount;
     }

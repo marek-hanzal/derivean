@@ -19,6 +19,7 @@ struct PlanetSurfaceGeometryState {
     std::vector<glm::vec4> bandBEffectiveChunks;
     std::vector<engine::surfaceExplorer::SurfaceChunk> fluidCandidateChunks;
     std::vector<glm::ivec3> bandAOpaqueFluidExcludedBounds;
+    std::vector<glm::ivec3> bandBOpaqueMoltenFluidExcludedBounds;
 };
 
 } // namespace derivean::render::world

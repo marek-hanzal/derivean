@@ -18,6 +18,13 @@ inline constexpr std::uint32_t volumetricBrickSampledCellsPerSide =
     volumetricBrickCellsPerSide + 2U * volumetricBrickApronCells;
 inline constexpr std::uint32_t volumetricBrickSampledCornersPerSide = volumetricBrickSampledCellsPerSide + 1U;
 
+// Dual Contouring cells 0 and 16 span [corner 0, corner 1] and [corner 16, corner 17]; offsetting primal horizontal
+// corners by (apron - 0.5) * h centers Cell 0 on originMeters and Cell 16 on originMeters + edge, eliminating the
+// -0.5 * h overhang across LOD rings and Band A <-> Band B borders while keeping same-LOD shared cells bit-identical.
+[[nodiscard]] constexpr double computeVolumetricHorizontalCornerOriginOffsetMeters(double voxelSpacingMeters) noexcept {
+    return (static_cast<double>(volumetricBrickApronCells) - 0.5) * voxelSpacingMeters;
+}
+
 // Coarse anchor grid sampling PlanetarySurfaceRelief once every 4 voxels (1.0 m at LOD 0, up to 32.0 m at LOD 5) with
 // one anchor ring outside the brick on every side (7 x 7 = 49 anchors per tile) for bit-exact shared seam stencils.
 inline constexpr std::uint32_t volumetricColumnAnchorStrideVoxels = 4U;

@@ -33,25 +33,6 @@
 
 namespace derivean::render::world::detail {
 
-inline void evictStaleBandBTileCacheEntries(BandBMeshletTileCacheMap& tileCache) {
-    if (tileCache.size() <= bandBMaximumCachedTiles) {
-        return;
-    }
-    std::vector<std::pair<std::uint64_t, BandBMeshletTileKey>> agedKeys;
-    agedKeys.reserve(tileCache.size());
-    for (const auto& [key, entry] : tileCache) {
-        agedKeys.emplace_back(entry.lastUsedFrame, key);
-    }
-    const std::size_t removeCount = tileCache.size() - bandBMaximumCachedTiles;
-    std::nth_element(agedKeys.begin(), agedKeys.begin() + static_cast<std::ptrdiff_t>(removeCount), agedKeys.end(),
-                     [](const auto& left, const auto& right) noexcept {
-                         return left.first < right.first;
-                     });
-    for (std::size_t index = 0U; index < removeCount; ++index) {
-        tileCache.erase(agedKeys[index].second);
-    }
-}
-
 inline void buildMissingBandBTileCacheEntries(std::span<const BandBMeshletTileKey> missingKeys,
                                               const engine::surfaceExplorer::SurfaceExplorer& explorer,
                                               const engine::surfaceExplorer::SurfaceRelief& relief,
@@ -97,11 +78,11 @@ inline void buildMissingBandBTileCacheEntries(std::span<const BandBMeshletTileKe
 }
 
 // Returns true when activeKeySequence is an exact draw-time subset of lastUploadedKeySequence after excluding Band A
-// covered tiles (avoiding full multi-megabyte Band B GPU re-uploads every frame while Band A streams in).
+// and Band C covered tiles (avoiding full multi-megabyte Band B GPU re-uploads while adjacent bands stream in).
 [[nodiscard]] inline bool canReuseCommittedBandBUploadWithLowerBandMask(
     std::span<const BandBMeshletTileKey> activeKeySequence,
-    std::span<const BandBMeshletTileKey> lastUploadedKeySequence,
-    const ExcludedBandBoundsIndex& excludedLowerBandIndex) noexcept {
+    std::span<const BandBMeshletTileKey> lastUploadedKeySequence, const ExcludedBandBoundsIndex& excludedLowerBandIndex,
+    const ExcludedBandBoundsIndex& excludedUpperBandIndex) noexcept {
     if (activeKeySequence.empty() || activeKeySequence.size() >= lastUploadedKeySequence.size() ||
         activeKeySequence.size() * 2U < lastUploadedKeySequence.size()) {
         return false;
@@ -115,7 +96,8 @@ inline void buildMissingBandBTileCacheEntries(std::span<const BandBMeshletTileKe
     for (const BandBMeshletTileKey& uploadedKey : lastUploadedKeySequence) {
         if (activeKeySet.contains(uploadedKey)) {
             ++matchedActiveCount;
-        } else if (!excludedLowerBandIndex.overlaps(uploadedKey.boundsKey)) {
+        } else if (!excludedLowerBandIndex.overlaps(uploadedKey.boundsKey) &&
+                   !excludedUpperBandIndex.overlaps(uploadedKey.boundsKey)) {
             return false;
         }
     }
@@ -156,8 +138,8 @@ struct BreaklineMeshletDrawBatch {
         }
         stagedVertices.insert(stagedVertices.end(), tile->vertices.begin(), tile->vertices.end());
         stagedIndices.insert(stagedIndices.end(), tile->paddedIndices.begin(), tile->paddedIndices.end());
-        activeDrawBatchesOut.push_back(BreaklineMeshletDrawBatch{
-            tile->key.boundsKey, baseVertex, baseIndex, tile->triangleIndexCount, shellBlockIndex});
+        activeDrawBatchesOut.push_back(BreaklineMeshletDrawBatch{tile->key.boundsKey, baseVertex, baseIndex,
+                                                                 tile->triangleIndexCount, shellBlockIndex});
         activeTriangleCountOut += static_cast<std::size_t>(tile->triangleIndexCount / 3U);
     }
     activeShellBlockCountOut = stagedShellBlocks.size();
@@ -188,17 +170,19 @@ struct BreaklineMeshletDrawBatch {
     return true;
 }
 
-inline void issueBreaklineMeshletIndexedDraws(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-                                              SDL_GPUBuffer* vertexStorageBuffer, SDL_GPUBuffer* indexBuffer,
-                                              const PlanetSurfaceUniforms& passUniforms,
-                                              std::span<const BreaklineMeshletDrawBatch> drawBatches,
-                                              const ExcludedBandBoundsIndex* excludedLowerBandIndex = nullptr) noexcept {
+inline void issueBreaklineMeshletIndexedDraws(
+    SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer, SDL_GPUBuffer* vertexStorageBuffer,
+    SDL_GPUBuffer* indexBuffer, const PlanetSurfaceUniforms& passUniforms,
+    std::span<const BreaklineMeshletDrawBatch> drawBatches,
+    const ExcludedBandBoundsIndex* excludedLowerBandIndex = nullptr,
+    const ExcludedBandBoundsIndex* excludedUpperBandIndex = nullptr) noexcept {
     SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &vertexStorageBuffer, 1U);
     const SDL_GPUBufferBinding indexBinding{indexBuffer, 0U};
     SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
     SDL_PushGPUVertexUniformData(commandBuffer, 0U, &passUniforms, sizeof(passUniforms));
     for (const BreaklineMeshletDrawBatch& batch : drawBatches) {
-        if (excludedLowerBandIndex != nullptr && excludedLowerBandIndex->overlaps(batch.boundsKey)) {
+        if ((excludedLowerBandIndex != nullptr && excludedLowerBandIndex->overlaps(batch.boundsKey)) ||
+            (excludedUpperBandIndex != nullptr && excludedUpperBandIndex->overlaps(batch.boundsKey))) {
             continue;
         }
         const BreaklineMeshletBatchUniforms batchUniforms{batch.firstVertex, batch.shellBlockIndex, 0U, 0U};
@@ -216,17 +200,28 @@ inline void issueBreaklineMeshletOpaqueDraw(
     const SurfaceLightingClipmap* surfaceClipmap, const VolumetricCloudNoiseTextures* volumetricCloudNoise,
     const AtmosphereLookupTextures* atmosphereLookupTextures, const CascadeShadowRenderer* cascadeShadowRenderer,
     const ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
-    const ExcludedBandBoundsIndex* excludedLowerBandIndex = nullptr) noexcept {
+    const ExcludedBandBoundsIndex* excludedLowerBandIndex = nullptr,
+    const ExcludedBandBoundsIndex* excludedUpperBandIndex = nullptr) noexcept {
     if (pipeline == nullptr || drawBatches.empty() || vertexStorageBuffer == nullptr || indexBuffer == nullptr ||
         shellBlocksStorageBuffer == nullptr) {
         return;
     }
     SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
-    if (surfaceClipmap != nullptr) { surfaceClipmap->bind(renderPass); }
-    if (volumetricCloudNoise != nullptr) { volumetricCloudNoise->bind(renderPass, 3U); }
-    if (atmosphereLookupTextures != nullptr) { atmosphereLookupTextures->bind(renderPass, 5U); }
-    if (cascadeShadowRenderer != nullptr) { cascadeShadowRenderer->bindShadowMap(renderPass, 8U); }
-    if (screenSpaceOcclusion != nullptr) { screenSpaceOcclusion->bind(renderPass, 9U); }
+    if (surfaceClipmap != nullptr) {
+        surfaceClipmap->bind(renderPass);
+    }
+    if (volumetricCloudNoise != nullptr) {
+        volumetricCloudNoise->bind(renderPass, 3U);
+    }
+    if (atmosphereLookupTextures != nullptr) {
+        atmosphereLookupTextures->bind(renderPass, 5U);
+    }
+    if (cascadeShadowRenderer != nullptr) {
+        cascadeShadowRenderer->bindShadowMap(renderPass, 8U);
+    }
+    if (screenSpaceOcclusion != nullptr) {
+        screenSpaceOcclusion->bind(renderPass, 9U);
+    }
     SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, &shellBlocksStorageBuffer, 1U);
     const AtmosphereLookupSamplingUniforms resolvedLookup =
         atmosphereLookupUniforms != nullptr ? *atmosphereLookupUniforms : AtmosphereLookupSamplingUniforms{};
@@ -235,7 +230,7 @@ inline void issueBreaklineMeshletOpaqueDraw(
     SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &cascadeShadowUniforms, sizeof(cascadeShadowUniforms));
     SDL_PushGPUFragmentUniformData(commandBuffer, 3U, &magmaCrustUniforms, sizeof(magmaCrustUniforms));
     issueBreaklineMeshletIndexedDraws(renderPass, commandBuffer, vertexStorageBuffer, indexBuffer, surfaceUniforms,
-                                      drawBatches, excludedLowerBandIndex);
+                                      drawBatches, excludedLowerBandIndex, excludedUpperBandIndex);
 }
 
 } // namespace derivean::render::world::detail

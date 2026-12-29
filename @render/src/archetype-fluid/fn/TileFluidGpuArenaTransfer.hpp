@@ -81,9 +81,9 @@ inline void releaseStaticFluidStitchedIndexBuffer(SDL_GPUDevice* device,
 
 [[nodiscard]] inline bool ensureFluidArenaVertexBuffer(SDL_GPUDevice* device, TileFluidGpuArenaState& arenaState,
                                                        std::uint32_t requiredVertices) noexcept {
-    const std::uint32_t targetVertices = std::min(
-        archetypeFluidMaximumVertexArenaCount,
-        std::bit_ceil(std::max(requiredVertices, archetypeFluidInitialVertexArenaCount)));
+    const std::uint32_t targetVertices =
+        std::min(archetypeFluidMaximumVertexArenaCount,
+                 std::bit_ceil(std::max(requiredVertices, archetypeFluidInitialVertexArenaCount)));
     if (requiredVertices > targetVertices) {
         return false;
     }
@@ -170,20 +170,43 @@ inline void releaseStaticFluidStitchedIndexBuffer(SDL_GPUDevice* device,
 inline void recordUploadedFluidTileSlots(TileFluidGpuArenaState& arenaState,
                                          std::span<const std::shared_ptr<const CompiledArchetypeFluidTile>> tiles,
                                          std::uint64_t currentFrameNumber, std::uint32_t& vertexCursorInOut,
-                                         bool trackPendingAppends) {
+                                         bool trackPendingMutations) {
     for (const auto& tile : tiles) {
         const auto vertexCount = static_cast<std::uint32_t>(tile->vertices.size());
-        arenaState.residentSlots.insert_or_assign(tile->key, TileFluidGpuSlot{
-                                                                 .key = tile->key,
+        const ArchetypeFluidBoundsKey boundsKey{tile->key.westMeters, tile->key.northMeters, tile->key.edgeMeters};
+        if (trackPendingMutations) {
+            std::optional<TileFluidGpuSlot> previousSlot;
+            if (const auto previousIterator = arenaState.residentSlots.find(boundsKey);
+                previousIterator != arenaState.residentSlots.end()) {
+                previousSlot = previousIterator->second;
+            }
+            arenaState.pendingSlotMutations.push_back(PendingFluidGpuSlotMutation{
+                .boundsKey = boundsKey,
+                .previousSlot = previousSlot,
+            });
+        }
+        arenaState.residentSlots.insert_or_assign(boundsKey, TileFluidGpuSlot{
+                                                                 .boundsKey = boundsKey,
+                                                                 .sourceMatterRevision = tile->key.sourceMatterRevision,
+                                                                 .liveOverlayRevision = tile->key.liveOverlayRevision,
                                                                  .firstVertex = vertexCursorInOut,
                                                                  .vertexCount = vertexCount,
                                                                  .lastUsedFrame = currentFrameNumber,
                                                              });
-        if (trackPendingAppends) {
-            arenaState.pendingAppendedKeys.push_back(tile->key);
-        }
         vertexCursorInOut += vertexCount;
     }
+}
+
+inline void rollbackPendingFluidSlotMutations(TileFluidGpuArenaState& arenaState) noexcept {
+    for (auto iterator = arenaState.pendingSlotMutations.rbegin(); iterator != arenaState.pendingSlotMutations.rend();
+         ++iterator) {
+        if (iterator->previousSlot.has_value()) {
+            arenaState.residentSlots.insert_or_assign(iterator->boundsKey, *iterator->previousSlot);
+        } else {
+            arenaState.residentSlots.erase(iterator->boundsKey);
+        }
+    }
+    arenaState.vertexHighWaterCount = arenaState.previousVertexHighWaterCount;
 }
 
 } // namespace derivean::render::archetypeFluid::detail

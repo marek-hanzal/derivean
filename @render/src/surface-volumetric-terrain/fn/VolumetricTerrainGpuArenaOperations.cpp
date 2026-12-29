@@ -32,7 +32,7 @@ using engine::surfaceVolumetricTerrain::VolumetricTerrainBrickMesh;
         arenaState, activeMeshes, brickCache, planetRadiusMeters, currentFrameNumber, maximumUploadBytesPerFrame,
         gpuUploadBudgetMilliseconds, uploadStarted);
     arenaState.residentBricks.clear();
-    arenaState.pendingAppendedKeys.clear();
+    arenaState.pendingSlotMutations.clear();
     arenaState.vertexHighWaterCount = 0U;
     arenaState.indexHighWaterCount = 0U;
     if (hasDeferredUploadOut != nullptr) {
@@ -85,7 +85,8 @@ void releaseVolumetricTerrainGpuArena(SDL_GPUDevice* device, VolumetricTerrainGp
 
 void invalidateVolumetricTerrainGpuArenaResidentSlots(VolumetricTerrainGpuArenaState& arenaState) noexcept {
     arenaState.residentBricks.clear();
-    arenaState.pendingAppendedKeys.clear();
+    arenaState.retainedStaleMeshes.clear();
+    arenaState.pendingSlotMutations.clear();
     arenaState.vertexHighWaterCount = 0U;
     arenaState.indexHighWaterCount = 0U;
     arenaState.hasPendingIncrementalUpload = false;
@@ -112,10 +113,10 @@ bool uploadVolumetricTerrainBricksToArena(
                                      arenaState.requiresFullRebuild || arenaState.hasPendingIncrementalUpload ||
                                      arenaState.hasPendingFullRebuild;
     if (mustRebuildSnapshot) {
-        return rebuildCompactedVolumetricArenaSnapshot(
-            device, commandBuffer, arenaState, activeMeshes, brickCache, planetRadiusMeters, currentFrameNumber,
-            maximumUploadBytesPerFrame, gpuUploadBudgetMilliseconds, hasDeferredUploadOut,
-            recordedUploadMillisecondsOut);
+        return rebuildCompactedVolumetricArenaSnapshot(device, commandBuffer, arenaState, activeMeshes, brickCache,
+                                                       planetRadiusMeters, currentFrameNumber,
+                                                       maximumUploadBytesPerFrame, gpuUploadBudgetMilliseconds,
+                                                       hasDeferredUploadOut, recordedUploadMillisecondsOut);
     }
 
     const auto uploadStarted = std::chrono::steady_clock::now();
@@ -136,15 +137,15 @@ bool uploadVolumetricTerrainBricksToArena(
             arenaState.indexCapacityCount ||
         arenaState.residentBricks.size() + batch.payloads.size() > volumetricGpuBrickMaximumResidentCount;
     if (exceedsCapacity) {
-        return rebuildCompactedVolumetricArenaSnapshot(
-            device, commandBuffer, arenaState, activeMeshes, brickCache, planetRadiusMeters, currentFrameNumber,
-            maximumUploadBytesPerFrame, gpuUploadBudgetMilliseconds, hasDeferredUploadOut,
-            recordedUploadMillisecondsOut);
+        return rebuildCompactedVolumetricArenaSnapshot(device, commandBuffer, arenaState, activeMeshes, brickCache,
+                                                       planetRadiusMeters, currentFrameNumber,
+                                                       maximumUploadBytesPerFrame, gpuUploadBudgetMilliseconds,
+                                                       hasDeferredUploadOut, recordedUploadMillisecondsOut);
     }
 
     arenaState.previousVertexHighWaterCount = arenaState.vertexHighWaterCount;
     arenaState.previousIndexHighWaterCount = arenaState.indexHighWaterCount;
-    arenaState.pendingAppendedKeys.clear();
+    arenaState.pendingSlotMutations.clear();
     std::size_t uploadedBytes = 0U;
     if (!detail::uploadContiguousVolumetricBrickPayloads(device, commandBuffer, arenaState, batch.payloads,
                                                          arenaState.vertexHighWaterCount,
@@ -169,14 +170,24 @@ void finishVolumetricTerrainGpuArenaSubmission(VolumetricTerrainGpuArenaState& a
             return;
         }
         if (arenaState.hasPendingIncrementalUpload) {
-            for (const VolumetricTerrainBrickKey& brickKey : arenaState.pendingAppendedKeys) {
-                arenaState.residentBricks.erase(brickKey);
+            for (auto iterator = arenaState.pendingSlotMutations.rbegin();
+                 iterator != arenaState.pendingSlotMutations.rend(); ++iterator) {
+                if (iterator->previousSlot.has_value()) {
+                    arenaState.residentBricks.insert_or_assign(iterator->key, *iterator->previousSlot);
+                } else {
+                    arenaState.residentBricks.erase(iterator->key);
+                }
             }
             arenaState.vertexHighWaterCount = arenaState.previousVertexHighWaterCount;
             arenaState.indexHighWaterCount = arenaState.previousIndexHighWaterCount;
         }
+    } else if (!arenaState.retainedStaleMeshes.empty()) {
+        std::erase_if(arenaState.retainedStaleMeshes, [&](const auto& entry) noexcept {
+            const auto slotIterator = arenaState.residentBricks.find(entry.first);
+            return slotIterator == arenaState.residentBricks.end() || !slotIterator->second.staleContent;
+        });
     }
-    arenaState.pendingAppendedKeys.clear();
+    arenaState.pendingSlotMutations.clear();
     arenaState.hasPendingIncrementalUpload = false;
     arenaState.hasPendingFullRebuild = false;
 }

@@ -112,15 +112,25 @@ void VolumetricTerrainRenderer::synchronizeFrameIdentity(const engine::surfaceEx
     }
 
     bool fullCacheCleared = false;
+    std::vector<std::shared_ptr<const engine::surfaceVolumetricTerrain::VolumetricTerrainBrickMesh>> evictedMeshes;
     const auto evictedBrickKeys = brickCache_.synchronizeRevision(explorer, planetRadiusMeters, nextSignature.revision,
-                                                                  &relief, &fullCacheCleared);
+                                                                  &relief, &fullCacheCleared, &evictedMeshes);
     if (fullCacheCleared) {
         invalidateVolumetricTerrainGpuArenaResidentSlots(gpuArena_);
         chunkPlanCache_.clear();
         initialWarmupCompleted_ = false;
     } else {
-        for (const auto& evictedKey : evictedBrickKeys) {
-            gpuArena_.residentBricks.erase(evictedKey);
+        // Double-buffered stale-revision retention: keep resident GPU slots visible until rebuilt replacements upload
+        // atomically so ticking live localFlow revisions never drop Band A bricks or flash Band B beneath them.
+        for (std::size_t index = 0U; index < evictedBrickKeys.size(); ++index) {
+            const auto& evictedKey = evictedBrickKeys[index];
+            if (const auto slotIterator = gpuArena_.residentBricks.find(evictedKey);
+                slotIterator != gpuArena_.residentBricks.end()) {
+                slotIterator->second.staleContent = true;
+                if (index < evictedMeshes.size() && evictedMeshes[index]) {
+                    gpuArena_.retainedStaleMeshes.insert_or_assign(evictedKey, evictedMeshes[index]);
+                }
+            }
         }
         invalidateVolumetricChunkPlanCacheForOverlayRevisionChange(chunkPlanCache_, activeFrameSignature_.revision,
                                                                    nextSignature.revision, evictedBrickKeys, explorer,
@@ -152,8 +162,8 @@ bool VolumetricTerrainRenderer::prepareAndUploadFrame(
         workQueue, allowProgressiveStreaming ? 1U : 5U, &hasPendingNearFieldStratifiedTiles_));
     synchronizeFrameIdentity(explorer, *relief, planetRadiusMeters, landingGeneration);
     planVisibleVolumetricTerrainBricks(candidateBandAChunks, explorer, *relief, planetRadiusMeters,
-                                       explorer.chartMeters, chunkPlanCache_, plannedStaticChunks_,
-                                       requestedBrickKeys_, cameraOwnedKeys, workQueue);
+                                       explorer.chartMeters, chunkPlanCache_, plannedStaticChunks_, requestedBrickKeys_,
+                                       cameraOwnedKeys, workQueue);
     if (requestedBrickKeys_.empty()) {
         return true;
     }
@@ -164,6 +174,15 @@ bool VolumetricTerrainRenderer::prepareAndUploadFrame(
     const auto visibleMeshes = brickCache_.requestVisibleBricks(
         explorer, planetary, planetRadiusMeters, activeFrameSignature_.revision, requestedBrickKeys_, workQueue,
         buildBudget, &remainingUnbuiltBrickCount_, relief, false, false);
+    if (!gpuArena_.retainedStaleMeshes.empty()) {
+        for (const auto& brickKey : requestedBrickKeys_) {
+            if (const auto residentMesh = brickCache_.findResidentBrick(brickKey);
+                residentMesh && residentMesh->valid && residentMesh->empty) {
+                gpuArena_.residentBricks.erase(brickKey);
+                gpuArena_.retainedStaleMeshes.erase(brickKey);
+            }
+        }
+    }
     if (remainingUnbuiltBrickCount_ == 0U) {
         initialWarmupCompleted_ = true;
     }

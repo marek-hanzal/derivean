@@ -134,6 +134,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .explorerView = &preparedFrame.explorerView,
         .relief = relief,
         .surfaceUniforms = &preparedFrame.surfaceUniforms,
+        .oceanWaveFieldSnapshot = &preparedFrame.oceanWaveFieldSnapshot,
         .workQueue = activeWorkQueue,
         .radiusMeters = radiusMeters,
         .drawOptions = &options,

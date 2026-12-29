@@ -39,11 +39,12 @@ inline bool sampleVolumetricBrickHermiteGridInto(
     using namespace dualContouring;
 
     const double spacingMeters = columnGrid.voxelSpacingMeters;
-    const double apronOffsetMeters = static_cast<double>(volumetricBrickApronCells) * spacingMeters;
+    const double horizontalOriginOffsetMeters = computeVolumetricHorizontalCornerOriginOffsetMeters(spacingMeters);
     const DualContouringGridSpecification specification{
-        .originMeters = glm::dvec3{static_cast<double>(key.originEastMeters) - apronOffsetMeters,
-                                   static_cast<double>(key.originElevationMeters) - apronOffsetMeters,
-                                   static_cast<double>(key.originSouthMeters) - apronOffsetMeters},
+        .originMeters = glm::dvec3{static_cast<double>(key.originEastMeters) - horizontalOriginOffsetMeters,
+                                   static_cast<double>(key.originElevationMeters) -
+                                       static_cast<double>(volumetricBrickApronCells) * spacingMeters,
+                                   static_cast<double>(key.originSouthMeters) - horizontalOriginOffsetMeters},
         .cellSpacingMeters = spacingMeters,
         .cellCountX = volumetricBrickSampledCellsPerSide,
         .cellCountY = volumetricBrickSampledCellsPerSide,
@@ -57,16 +58,13 @@ inline bool sampleVolumetricBrickHermiteGridInto(
 
     sampledGridInOut.specification = specification;
     constexpr std::uint32_t cornerCount = volumetricBrickSampledCornersPerSide;
-    constexpr std::size_t horizontalCornerTotal =
-        static_cast<std::size_t>(cornerCount) * static_cast<std::size_t>(cornerCount);
-    constexpr std::size_t totalCorners = horizontalCornerTotal * static_cast<std::size_t>(cornerCount);
-    thread_local std::array<std::uint8_t, totalCorners> cornerSolidMask;
-    if (sampledGridInOut.cornerSignedDistancesMeters.size() != totalCorners) {
-        sampledGridInOut.cornerSignedDistancesMeters.resize(totalCorners);
+    thread_local std::array<std::uint8_t, volumetricTotalSampledCorners> cornerSolidMask;
+    if (sampledGridInOut.cornerSignedDistancesMeters.size() != volumetricTotalSampledCorners) {
+        sampledGridInOut.cornerSignedDistancesMeters.resize(volumetricTotalSampledCorners);
     }
 
-    thread_local std::array<HoistedColumnVerticalProjection, horizontalCornerTotal> columnProjections;
-    thread_local std::array<HoistedStratifiedColumnBlend, horizontalCornerTotal> hoistedStratifiedColumns;
+    thread_local std::array<HoistedColumnVerticalProjection, volumetricHorizontalCornerTotal> columnProjections;
+    thread_local std::array<HoistedStratifiedColumnBlend, volumetricHorizontalCornerTotal> hoistedStratifiedColumns;
     bool anyColumnNeedsMacroField = false;
     bool anyStratifiedTile = false;
     double minimumBrickSurfaceY = std::numeric_limits<double>::infinity();
@@ -96,10 +94,10 @@ inline bool sampleVolumetricBrickHermiteGridInto(
     }
 
     const double brickMinimumCornerY = specification.originMeters.y;
-    const double brickMaximumCornerY = specification.originMeters.y + static_cast<double>(cornerCount - 1U) * spacingMeters;
-    if (!anyStratifiedTile &&
-        (brickMaximumCornerY < minimumBrickSurfaceY - spacingMeters ||
-         brickMinimumCornerY > maximumBrickSurfaceY + spacingMeters)) {
+    const double brickMaximumCornerY =
+        specification.originMeters.y + static_cast<double>(cornerCount - 1U) * spacingMeters;
+    if (!anyStratifiedTile && (brickMaximumCornerY < minimumBrickSurfaceY - spacingMeters ||
+                               brickMinimumCornerY > maximumBrickSurfaceY + spacingMeters)) {
         return false;
     }
 
@@ -115,7 +113,7 @@ inline bool sampleVolumetricBrickHermiteGridInto(
     bool hasAirCorner = false;
     const double extraShellPadMeters = 2.4 * spacingMeters;
     constexpr std::size_t strideY = cornerCount;
-    constexpr std::size_t strideZ = horizontalCornerTotal;
+    constexpr std::size_t strideZ = volumetricHorizontalCornerTotal;
     double* cornerDistanceData = sampledGridInOut.cornerSignedDistancesMeters.data();
     float* cornerDistanceFloatData = cornerDistancesFloatOut.data();
     for (std::uint32_t cornerZ = 0U; cornerZ < cornerCount; ++cornerZ) {
@@ -202,7 +200,8 @@ inline bool sampleVolumetricBrickHermiteGridInto(
             columnArchetypeCachesOut[startSlot].initialized ? &columnArchetypeCachesOut[startSlot] : nullptr;
         if (startX != endX || startZ != endZ) {
             const std::size_t endSlot = static_cast<std::size_t>(endZ) * cornerCount + endX;
-            mixedColumnStorage = mixPreparedVolumetricColumns(startPrepared, preparedColumnsOut[endSlot], crossingFraction);
+            mixedColumnStorage =
+                mixPreparedVolumetricColumns(startPrepared, preparedColumnsOut[endSlot], crossingFraction);
             baseColumnPointer = &mixedColumnStorage;
             precomputedProjection = nullptr;
             const std::size_t dominantSlot = crossingFraction < 0.5 ? startSlot : endSlot;

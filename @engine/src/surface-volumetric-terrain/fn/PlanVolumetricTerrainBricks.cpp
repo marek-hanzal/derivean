@@ -4,6 +4,7 @@
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricArchetypeEvaluation.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlayFootprints.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricRegionalCoupling.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
@@ -22,25 +23,21 @@ namespace {
 [[nodiscard]] double computeHorizontalBoxDistanceMeters(glm::dvec2 observerChartMeters, double minimumEastMeters,
                                                         double maximumEastMeters, double minimumSouthMeters,
                                                         double maximumSouthMeters) noexcept {
-    const double deltaEast =
-        std::max({minimumEastMeters - observerChartMeters.x, 0.0, observerChartMeters.x - maximumEastMeters});
-    const double deltaSouth =
-        std::max({minimumSouthMeters - observerChartMeters.y, 0.0, observerChartMeters.y - maximumSouthMeters});
-    return std::hypot(deltaEast, deltaSouth);
+    return std::hypot(
+        std::max({minimumEastMeters - observerChartMeters.x, 0.0, observerChartMeters.x - maximumEastMeters}),
+        std::max({minimumSouthMeters - observerChartMeters.y, 0.0, observerChartMeters.y - maximumSouthMeters}));
 }
 
 [[nodiscard]] double computeThreeDimensionalBrickDistanceMeters(const VolumetricTerrainBrickKey& key,
                                                                 glm::dvec3 pointChartMeters) noexcept {
     const double edge = static_cast<double>(key.brickEdgeMeters);
-    const double minimumEast = static_cast<double>(key.originEastMeters);
-    const double minimumElevation = static_cast<double>(key.originElevationMeters);
-    const double minimumSouth = static_cast<double>(key.originSouthMeters);
-    const double deltaEast =
-        std::max({minimumEast - pointChartMeters.x, 0.0, pointChartMeters.x - (minimumEast + edge)});
+    const double deltaEast = std::max({static_cast<double>(key.originEastMeters) - pointChartMeters.x, 0.0,
+                                       pointChartMeters.x - (static_cast<double>(key.originEastMeters) + edge)});
     const double deltaElevation =
-        std::max({minimumElevation - pointChartMeters.y, 0.0, pointChartMeters.y - (minimumElevation + edge)});
-    const double deltaSouth =
-        std::max({minimumSouth - pointChartMeters.z, 0.0, pointChartMeters.z - (minimumSouth + edge)});
+        std::max({static_cast<double>(key.originElevationMeters) - pointChartMeters.y, 0.0,
+                  pointChartMeters.y - (static_cast<double>(key.originElevationMeters) + edge)});
+    const double deltaSouth = std::max({static_cast<double>(key.originSouthMeters) - pointChartMeters.z, 0.0,
+                                        pointChartMeters.z - (static_cast<double>(key.originSouthMeters) + edge)});
     return std::sqrt(deltaEast * deltaEast + deltaElevation * deltaElevation + deltaSouth * deltaSouth);
 }
 
@@ -81,14 +78,12 @@ VolumetricHorizontalFootprintPlan evaluateVolumetricHorizontalFootprintPlan(
     const double maximumEast = minimumEast + edgeDouble;
     const double minimumSouth = static_cast<double>(northMeters);
     const double maximumSouth = minimumSouth + edgeDouble;
-    const double centerEast = minimumEast + 0.5 * edgeDouble;
-    const double centerSouth = minimumSouth + 0.5 * edgeDouble;
     const std::array<glm::dvec2, 5U> probePoints{{
         {minimumEast, minimumSouth},
         {maximumEast, minimumSouth},
         {minimumEast, maximumSouth},
         {maximumEast, maximumSouth},
-        {centerEast, centerSouth},
+        {minimumEast + 0.5 * edgeDouble, minimumSouth + 0.5 * edgeDouble},
     }};
 
     double minimumBedMeters = std::numeric_limits<double>::infinity();
@@ -125,36 +120,43 @@ VolumetricHorizontalFootprintPlan evaluateVolumetricHorizontalFootprintPlan(
         (probeSamples[2U].solidBedElevationMeters - probeSamples[0U].solidBedElevationMeters) / edgeDouble;
     const double eastEdgeSouthGradient =
         (probeSamples[3U].solidBedElevationMeters - probeSamples[1U].solidBedElevationMeters) / edgeDouble;
-    probeSamples[0U].macroGradientEast = northEdgeEastGradient;
-    probeSamples[0U].macroGradientSouth = westEdgeSouthGradient;
-    probeSamples[1U].macroGradientEast = northEdgeEastGradient;
-    probeSamples[1U].macroGradientSouth = eastEdgeSouthGradient;
-    probeSamples[2U].macroGradientEast = southEdgeEastGradient;
-    probeSamples[2U].macroGradientSouth = westEdgeSouthGradient;
-    probeSamples[3U].macroGradientEast = southEdgeEastGradient;
-    probeSamples[3U].macroGradientSouth = eastEdgeSouthGradient;
-    probeSamples[4U].macroGradientEast = 0.5 * (northEdgeEastGradient + southEdgeEastGradient);
-    probeSamples[4U].macroGradientSouth = 0.5 * (westEdgeSouthGradient + eastEdgeSouthGradient);
-
+    const std::array<glm::dvec2, 5U> edgeGradients{{
+        {northEdgeEastGradient, westEdgeSouthGradient},
+        {northEdgeEastGradient, eastEdgeSouthGradient},
+        {southEdgeEastGradient, westEdgeSouthGradient},
+        {southEdgeEastGradient, eastEdgeSouthGradient},
+        {0.5 * (northEdgeEastGradient + southEdgeEastGradient), 0.5 * (westEdgeSouthGradient + eastEdgeSouthGradient)},
+    }};
     double maximumSlopeObserved = 0.0;
     double maximumUndercutMarginMeters = 0.50;
     double maximumOverhangMarginMeters = 0.50;
-    for (const VolumetricTerrainColumnContext& sample : probeSamples) {
+    bool hasLandArchetypeProbe = false;
+    for (std::size_t probeIndex = 0U; probeIndex < probeSamples.size(); ++probeIndex) {
+        VolumetricTerrainColumnContext& sample = probeSamples[probeIndex];
+        sample.macroGradientEast = edgeGradients[probeIndex].x;
+        sample.macroGradientSouth = edgeGradients[probeIndex].y;
         maximumSlopeObserved = std::max({maximumSlopeObserved, sample.macroSlopeMagnitude,
                                          std::hypot(sample.macroGradientEast, sample.macroGradientSouth)});
+        hasLandArchetypeProbe = hasLandArchetypeProbe || (!sample.isArchetypeFallbackGrey &&
+                                                          detail::isLandArchetypeIdentifier(sample.primaryArchetype));
         const detail::VolumetricColumnVerticalExtents extents =
             detail::computeVolumetricColumnVerticalExtentsMeters(sample);
         maximumUndercutMarginMeters = std::max(maximumUndercutMarginMeters, extents.undercutMeters);
         maximumOverhangMarginMeters = std::max(maximumOverhangMarginMeters, extents.overhangAndCryosphereMeters);
     }
 
-    // Pad conservatively for steep slopes, interior curvature, and overlapping live crater/seismic/deposited edits so
-    // active vertical slabs are never missed while O(1) vertical slab culling discards empty air and deep solid slabs.
+    // Pad conservatively for steep slopes, coarse land-archetype macro relief, and live overlays; O(1) brick culling
+    // discards empty air/solid slabs immediately.
+    const double originOffsetMeters = computeVolumetricHorizontalCornerOriginOffsetMeters(voxelSpacingMeters);
     const double liveOverlayExpansionMeters = detail::computeVolumetricLiveOverlayVerticalExpansionMeters(
-        liveRelief, explorer, radiusMeters, {minimumEast - voxelSpacingMeters, minimumSouth - voxelSpacingMeters},
-        {maximumEast + voxelSpacingMeters, maximumSouth + voxelSpacingMeters}, minimumBedMeters, maximumBedMeters,
+        liveRelief, explorer, radiusMeters, {minimumEast - originOffsetMeters, minimumSouth - originOffsetMeters},
+        {maximumEast + originOffsetMeters, maximumSouth + originOffsetMeters}, minimumBedMeters, maximumBedMeters,
         true);
-    const double interiorReliefPadMeters = 0.14 * edgeDouble * std::min(maximumSlopeObserved, 1.5);
+    const double landArchetypeReliefPadMeters =
+        (hasLandArchetypeProbe && brickEdgeMeters >= 64U) ? std::min(0.25 * edgeDouble, 64.0) : 0.0;
+    const double interiorReliefPadMeters = 0.14 * edgeDouble * std::min(maximumSlopeObserved, 1.5) +
+                                           originOffsetMeters * std::min(maximumSlopeObserved, 2.0) +
+                                           landArchetypeReliefPadMeters;
     const double minimumEnvelopeMeters =
         minimumBedMeters - maximumUndercutMarginMeters - interiorReliefPadMeters - liveOverlayExpansionMeters;
     const double maximumEnvelopeMeters =
