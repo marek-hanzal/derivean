@@ -7,7 +7,6 @@
 
 #include <array>
 #include <cstdint>
-#include <optional>
 #include <string>
 
 namespace derivean::application::ui {
@@ -40,8 +39,6 @@ struct HudMapOverlaySignature {
     bool hasUpcomingBolide = false;
     std::uint64_t upcomingBolideEventIdentifier = 0U;
     engine::surfaceBolides::ExactBolideTimestamp effectiveBolideTimestamp{};
-    std::optional<std::uint32_t> legendSelectedColumnIndex;
-    std::optional<std::uint32_t> archetypesSelectedColumnIndex;
 
     [[nodiscard]] bool operator==(const HudMapOverlaySignature&) const noexcept = default;
 };

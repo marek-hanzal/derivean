@@ -210,17 +210,6 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
         travelToCatalogIndex(*catalogIndex);
         return true;
     }
-    if (const auto catalogIndex = parseUnsignedIndexSuffix(action, "legendPoi_"); catalogIndex) {
-        if (planet_ != nullptr && overlay.lastPointOfInterestCatalog != nullptr &&
-            *catalogIndex < overlay.lastPointOfInterestCatalog->pointsOfInterest.size()) {
-            const auto& point = overlay.lastPointOfInterestCatalog->pointsOfInterest[*catalogIndex];
-            overlay.openPopoverPointIdentifier.clear();
-            auto outcome = planet_->focusPointOfInterest(point, false);
-            setFeedback(outcome ? std::string{} : outcome.error());
-            refreshMapOverlays();
-        }
-        return true;
-    }
     return false;
 }
 

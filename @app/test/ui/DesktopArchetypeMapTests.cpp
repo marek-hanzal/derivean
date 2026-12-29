@@ -3,10 +3,13 @@
 
 #include <SDL3/SDL.h>
 #include <cstdio>
+#include <numbers>
 #include <string>
 
 namespace derivean::application::test {
 namespace {
+
+using namespace engine::terrainArchetypes;
 
 bool clickVisibleElement(ui::DiagnosticHud& desktop, const std::string& identifier) {
     auto* elementPointer = desktop.document()->GetElementById(identifier);
@@ -20,6 +23,46 @@ bool clickVisibleElement(ui::DiagnosticHud& desktop, const std::string& identifi
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, centerX, centerY);
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, centerX, centerY);
     return true;
+}
+
+std::string locateUnobstructedArchetypePin(render::device::GraphicsDevice& graphics, ui::DiagnosticHud& desktop,
+                                           DesktopScene& scene, const PlanetArchetypePin& fallbackPin) {
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        const bool panelOpen = desktop.archetypesPanelVisible();
+        const ElementBounds panelBounds =
+            panelOpen ? readElementBoundsLogical(desktop, "archetypesPanel") : ElementBounds{};
+        for (std::size_t pinIndex = 0U; pinIndex < desktop.visibleArchetypePinCount(); ++pinIndex) {
+            const std::string candidateIdentifier = "archetypePin_" + std::to_string(pinIndex);
+            const auto bounds = readElementBoundsLogical(desktop, candidateIdentifier);
+            const float centerX = bounds.left + bounds.width * 0.5f;
+            const float centerY = bounds.top + bounds.height * 0.5f;
+            const bool overlapsDrawer = panelOpen && centerX >= panelBounds.left - 8.0f &&
+                                        centerX <= panelBounds.left + panelBounds.width + 8.0f &&
+                                        centerY >= panelBounds.top - 8.0f &&
+                                        centerY <= panelBounds.top + panelBounds.height + 8.0f;
+            if (!overlapsDrawer && bounds.left > 20.0f && bounds.left + bounds.width < 1240.0f && bounds.top > 48.0f &&
+                bounds.top + bounds.height < 640.0f) {
+                return candidateIdentifier;
+            }
+        }
+        if (attempt == 1) {
+            break;
+        }
+        constexpr double radiansPerDegree = std::numbers::pi / 180.0;
+        auto targetView = scene.planet.view();
+        if (targetView.flatMap) {
+            targetView.flatCenterLongitudeRadians = fallbackPin.longitudeDegrees * radiansPerDegree;
+            targetView.flatCenterLatitudeRadians = fallbackPin.latitudeDegrees * radiansPerDegree;
+        } else {
+            targetView =
+                engine::planetView::setViewSphericalAngles(targetView, -fallbackPin.longitudeDegrees * radiansPerDegree,
+                                                           fallbackPin.latitudeDegrees * radiansPerDegree);
+        }
+        if (!scene.planet.applyView(targetView) || !drawTestFrame(graphics, desktop, scene)) {
+            return {};
+        }
+    }
+    return {};
 }
 
 bool runArchetypeMapPanelVerification(render::device::GraphicsDevice& graphics) {
@@ -36,12 +79,8 @@ bool runArchetypeMapPanelVerification(render::device::GraphicsDevice& graphics) 
         return false;
     };
 
-    engine::planetRun::Configuration configuration{};
-    configuration.seed = 42U;
-    configuration.surfaceRefinements = 3U;
-    configuration.stepCount = 4568U;
-    configuration.targetStep = 120U;
-    configuration.mixingAmplitude = 0.05;
+    engine::planetRun::Configuration configuration{
+        .seed = 42U, .surfaceRefinements = 3U, .stepCount = 4568U, .targetStep = 120U, .mixingAmplitude = 0.05};
     if (!scene.planet.start(configuration) || !waitPlanetReady(scene.planet) ||
         !drawTestFrame(graphics, desktop, scene)) {
         return fail("Failed to initialize and evolve test planet for archetype map UI.");
@@ -79,8 +118,7 @@ bool runArchetypeMapPanelVerification(render::device::GraphicsDevice& graphics) 
         return fail("A failed to open #archetypesPanel mutually exclusively with active smart pins.");
     }
 
-    // 3. Verify Fallback KPI banner and auto-iterated archetype filter rows for every orderedArchetypeIdentifiers
-    // entry.
+    // 3. Verify Fallback KPI banner, auto-iterated archetype filter rows, and compact drawer layout.
     auto* fallbackBanner = desktop.document()->GetElementById("archetypeFallbackBanner");
     auto* fallbackSummary = desktop.document()->GetElementById("archetypeFallbackSummary");
     const bool expectsFallbackWarning = catalog.fallbackColumnCount > 0U;
@@ -89,13 +127,19 @@ bool runArchetypeMapPanelVerification(render::device::GraphicsDevice& graphics) 
         fallbackBanner->IsClassSet("archetypeFallbackComplete") == expectsFallbackWarning) {
         return fail("Fallback KPI banner text or warning/complete class mismatch.");
     }
-    for (const auto identifier : engine::terrainArchetypes::orderedArchetypeIdentifiers) {
-        const std::string filterIdentifier =
-            std::string{"archetypeFilter_"} +
-            std::string{engine::terrainArchetypes::archetypeIdentifierStableKey(identifier)};
-        if (!desktop.document()->GetElementById(filterIdentifier)) {
+    for (const auto identifier : orderedArchetypeIdentifiers) {
+        if (!desktop.document()->GetElementById("archetypeFilter_" +
+                                                std::string{archetypeIdentifierStableKey(identifier)})) {
             return fail("Missing auto-iterated archetype filter row in #archetypesPanel.");
         }
+    }
+    const auto panelBounds = readElementBoundsLogical(desktop, "archetypesPanel");
+    const auto filtersBounds = readElementBoundsLogical(desktop, "archetypeCategoryFilters");
+    const float trailingBottomGap = (panelBounds.top + panelBounds.height) - (filtersBounds.top + filtersBounds.height);
+    if (desktop.document()->GetElementById("archetypeListHeader") != nullptr ||
+        desktop.document()->GetElementById("archetypePinList") != nullptr || trailingBottomGap < 6.0f ||
+        trailingBottomGap > 16.0f) {
+        return fail("#archetypesPanel must omit Smart Pins list and fit compactly around #archetypeCategoryFilters.");
     }
 
     // 4. Verify None / All / Pins On-Off quick chips and persistent pins after panel close.
@@ -115,23 +159,9 @@ bool runArchetypeMapPanelVerification(render::device::GraphicsDevice& graphics) 
     }
 
     // 5. Click an unobstructed on-map archetype pin -> opens #archetypePopover with telemetry and Land here button.
-    std::string chosenPinIdentifier;
-    for (std::size_t pinIndex = 0U; pinIndex < desktop.visibleArchetypePinCount(); ++pinIndex) {
-        const std::string candidateIdentifier = "archetypePin_" + std::to_string(pinIndex);
-        const auto bounds = readElementBoundsLogical(desktop, candidateIdentifier);
-        if (bounds.left > 310.0f && bounds.left + bounds.width < 1240.0f && bounds.top > 48.0f &&
-            bounds.top + bounds.height < 640.0f) {
-            chosenPinIdentifier = candidateIdentifier;
-            break;
-        }
-    }
-    if (chosenPinIdentifier.empty()) {
-        // Fall back to focusing pin 0 via list row so it centers in the viewport.
-        if (!clickVisibleElement(desktop, "archetypeListFocus_0")) {
-            return fail("Could not locate an unobstructed archetype pin or focus list row 0.");
-        }
-    } else if (!clickVisibleElement(desktop, chosenPinIdentifier)) {
-        return fail("Failed clicking visible archetype pin on 2:1 flat map.");
+    const std::string chosenPinIdentifier = locateUnobstructedArchetypePin(graphics, desktop, scene, catalog.pins[0]);
+    if (chosenPinIdentifier.empty() || !clickVisibleElement(desktop, chosenPinIdentifier)) {
+        return fail("Failed clicking visible unobstructed archetype pin on 2:1 flat map.");
     }
     auto* popoverBody = desktop.document()->GetElementById("archetypePopoverBody");
     if (!desktop.archetypePopoverVisible() ||
@@ -153,41 +183,45 @@ bool runArchetypeMapPanelVerification(render::device::GraphicsDevice& graphics) 
         return fail("Pinned archetype smart pins should stay visible after closing #archetypesPanel.");
     }
 
-    // 7. Switch to 3D Globe, reopen Archetypes [A], toggle an active archetype filter OFF/ON, focus list row 0,
-    //    and click Land here -> lands in 3D surface!
+    // 7. Switch to 3D Globe, reopen Archetypes [A], toggle an active archetype filter OFF/ON, click an on-map pin
+    //    on the 3D globe -> opens #archetypePopover -> click Land here -> lands in 3D surface!
     sendKeyDown(desktop, SDLK_P, SDL_KMOD_NONE, SDL_SCANCODE_P);
     sendKeyDown(desktop, SDLK_A, SDL_KMOD_NONE, SDL_SCANCODE_A);
     if (scene.planet.view().flatMap || !drawTestFrame(graphics, desktop, scene)) {
         return fail("Failed switching to 3D globe with #archetypesPanel open.");
     }
     const std::string primaryPinFilterIdentifier =
-        std::string{"archetypeFilter_"} +
-        std::string{engine::terrainArchetypes::archetypeIdentifierStableKey(catalog.pins[0].identifier)};
+        "archetypeFilter_" + std::string{archetypeIdentifierStableKey(catalog.pins[0].identifier)};
     if (!clickVisibleElement(desktop, primaryPinFilterIdentifier) ||
         desktop.document()->GetElementById(primaryPinFilterIdentifier)->IsClassSet("chosen") ||
         !clickVisibleElement(desktop, primaryPinFilterIdentifier) ||
         !desktop.document()->GetElementById(primaryPinFilterIdentifier)->IsClassSet("chosen")) {
         return fail("Individual archetype filter toggle failed to turn OFF and back ON.");
     }
-    if (!clickVisibleElement(desktop, "archetypeListFocus_0") || !desktop.archetypePopoverVisible()) {
-        return fail("Focusing archetype list row 0 on 3D globe failed to open #archetypePopover.");
+    const std::string globePinIdentifier = locateUnobstructedArchetypePin(graphics, desktop, scene, catalog.pins[0]);
+    if (globePinIdentifier.empty() || !clickVisibleElement(desktop, globePinIdentifier) ||
+        !desktop.archetypePopoverVisible()) {
+        return fail("Clicking on-map archetype pin on 3D globe failed to open #archetypePopover.");
     }
-    if (!clickVisibleElement(desktop, "archetypeTravel_0") || !scene.planet.surfaceActive() ||
+    auto* travelButton =
+        desktop.document()->GetElementById("archetypePopoverBody")->QuerySelector("button.archetypeTravelButton");
+    if (!travelButton || !clickVisibleElement(desktop, travelButton->GetId()) || !scene.planet.surfaceActive() ||
         scene.planet.surfaceMapOverlayOpen()) {
-        return fail("Clicking Land here (#archetypeTravel_0) failed to land in 3D surface mode.");
+        return fail("Clicking Land here in #archetypePopover failed to land in 3D surface mode.");
     }
 
-    // 8. Reopen Tab In-Game Map -> Archetypes [A] -> double-click list row 0 -> teleports straight back to 3D!
+    // 8. Reopen Tab In-Game Map -> Archetypes [A] -> double-click an on-map pin -> teleports straight back to 3D!
     sendKeyDown(desktop, SDLK_TAB, SDL_KMOD_NONE, SDL_SCANCODE_TAB);
     sendKeyDown(desktop, SDLK_A, SDL_KMOD_NONE, SDL_SCANCODE_A);
     if (!scene.planet.surfaceMapOverlayOpen() || !desktop.archetypesPanelVisible() ||
         !drawTestFrame(graphics, desktop, scene)) {
         return fail("Failed reopening Archetypes panel inside Tab In-Game Map.");
     }
-    if (!clickVisibleElement(desktop, "archetypeListFocus_0") ||
-        !clickVisibleElement(desktop, "archetypeListFocus_0") || !scene.planet.surfaceActive() ||
+    const std::string tabMapPinIdentifier = locateUnobstructedArchetypePin(graphics, desktop, scene, catalog.pins[0]);
+    if (tabMapPinIdentifier.empty() || !clickVisibleElement(desktop, tabMapPinIdentifier) ||
+        !clickVisibleElement(desktop, tabMapPinIdentifier) || !scene.planet.surfaceActive() ||
         scene.planet.surfaceMapOverlayOpen()) {
-        return fail("Double-clicking #archetypeListFocus_0 did not land/teleport directly to 3D surface.");
+        return fail("Double-clicking on-map archetype pin did not land/teleport directly to 3D surface.");
     }
 
     std::printf("[archetype-map-ui-test] PASS pins=%zu fallbackColumns=%u/%u\n", catalog.pins.size(),

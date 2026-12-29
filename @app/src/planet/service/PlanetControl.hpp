@@ -89,8 +89,6 @@ class PlanetControl final {
         const engine::planetPointOfInterest::PlanetPointOfInterest& pointOfInterest, bool zoomCloser = false);
     [[nodiscard]] Result travelToPointOfInterest(
         const engine::planetPointOfInterest::PlanetPointOfInterest& pointOfInterest);
-    [[nodiscard]] Result focusArchetypePin(const engine::terrainArchetypes::PlanetArchetypePin& archetypePin,
-                                           bool zoomCloser = false);
     [[nodiscard]] Result travelToArchetypePin(const engine::terrainArchetypes::PlanetArchetypePin& archetypePin);
     [[nodiscard]] Result watchUpcomingBolideImpact(const engine::surfaceBolides::UpcomingBolideForecast& forecast);
     [[nodiscard]] Result watchNextUpcomingBolide();

@@ -5,7 +5,6 @@
 #include "ui/schema/HudPanelVisibilityState.hpp"
 
 #include <SDL3/SDL_rect.h>
-#include <optional>
 
 namespace derivean::application::ui {
 
@@ -47,9 +46,6 @@ namespace derivean::application::ui {
         .upcomingBolideEventIdentifier = hasBolide ? overlay.lastUpcomingBolide->eventIdentifier : 0U,
         .effectiveBolideTimestamp = trackBolideTimestamp ? overlay.lastEffectiveBolideTimestamp
                                                          : engine::surfaceBolides::ExactBolideTimestamp{},
-        .legendSelectedColumnIndex = visibility.legendPanelVisible ? overlay.lastSelectedColumnIndex : std::nullopt,
-        .archetypesSelectedColumnIndex =
-            visibility.archetypesPanelVisible ? overlay.lastSelectedColumnIndex : std::nullopt,
     };
 }
 

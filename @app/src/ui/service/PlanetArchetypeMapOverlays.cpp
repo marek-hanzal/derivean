@@ -62,7 +62,7 @@ void DiagnosticHud::refreshArchetypeMapOverlays(double stageWidthLogical, double
         overlay.visibleArchetypePins.clear();
         renderArchetypePinLayer(*document_, nullptr, {}, {}, false);
         renderArchetypePopover(*document_, nullptr, nullptr, 0.0, 0.0, false);
-        renderArchetypesPanel(*document_, nullptr, overlay.enabledArchetypes, false, std::nullopt, false);
+        renderArchetypesPanel(*document_, nullptr, overlay.enabledArchetypes, false, false);
         return;
     }
 
@@ -88,7 +88,7 @@ void DiagnosticHud::refreshArchetypeMapOverlays(double stageWidthLogical, double
     renderArchetypePopover(*document_, overlay.lastArchetypeCatalog.get(), activePin, stageWidthLogical,
                            stageHeightLogical, pinsVisibleNow && activePin != nullptr);
     renderArchetypesPanel(*document_, overlay.lastArchetypeCatalog.get(), overlay.enabledArchetypes, pinsVisibleNow,
-                          overlay.lastSelectedColumnIndex, visibility.archetypesPanelVisible);
+                          visibility.archetypesPanelVisible);
 }
 
 bool DiagnosticHud::handleArchetypeMapOverlayAction(const std::string& action) {
@@ -194,36 +194,7 @@ bool DiagnosticHud::handleArchetypeMapOverlayAction(const std::string& action) {
         return true;
     }
 
-    if (const auto catalogIndex = parseUnsignedIndexSuffix(action, "archetypeListFocus_"); catalogIndex) {
-        if (planet_ != nullptr && overlay.lastArchetypeCatalog != nullptr &&
-            *catalogIndex < overlay.lastArchetypeCatalog->pins.size()) {
-            const auto& pin = overlay.lastArchetypeCatalog->pins[*catalogIndex];
-            const std::uint64_t nowNanoseconds = SDL_GetTicksNS();
-            if (checkDoubleActivation(*catalogIndex, nowNanoseconds)) {
-                overlay.lastActivatedArchetypePinCatalogIndex.reset();
-                overlay.lastActivatedArchetypePinNanoseconds = 0U;
-                travelToArchetypeCatalogIndex(*catalogIndex);
-            } else {
-                overlay.lastActivatedArchetypePinCatalogIndex = catalogIndex;
-                overlay.lastActivatedArchetypePinNanoseconds = nowNanoseconds;
-                overlay.openPopoverPointIdentifier.clear();
-                overlay.lastFocusedPopoverCatalogIndex.reset();
-                overlay.bolidePopoverOpen = false;
-                overlay.archetypePinsMutedInPanel = false;
-                overlay.openArchetypePopoverPinIdentifier = pin.stableIdentifier;
-                auto outcome = planet_->focusArchetypePin(pin, true);
-                setFeedback(outcome ? std::string{} : outcome.error());
-                refreshMapOverlays();
-            }
-        }
-        return true;
-    }
-
     if (const auto catalogIndex = parseUnsignedIndexSuffix(action, "archetypeTravel_"); catalogIndex) {
-        travelToArchetypeCatalogIndex(*catalogIndex);
-        return true;
-    }
-    if (const auto catalogIndex = parseUnsignedIndexSuffix(action, "archetypeListTravel_"); catalogIndex) {
         travelToArchetypeCatalogIndex(*catalogIndex);
         return true;
     }

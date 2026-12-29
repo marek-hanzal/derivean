@@ -153,7 +153,7 @@ void renderPointOfInterestPopover(Rml::ElementDocument& document, const PlanetPo
 
 void renderLegendPanel(Rml::ElementDocument& document, const PlanetPointOfInterestCatalog* catalog,
                        const PointOfInterestFilter& filter, bool atlasLabelsVisible, bool bolideMarkersVisible,
-                       bool hasUpcomingBolide, std::optional<std::uint32_t> selectedColumnIndex, bool visible) {
+                       bool hasUpcomingBolide, bool visible) {
     element(document, "toggleAtlasLabels").SetClass("chosen", atlasLabelsVisible);
     show(document, "legendPanel", visible);
     if (!visible) {
@@ -161,9 +161,7 @@ void renderLegendPanel(Rml::ElementDocument& document, const PlanetPointOfIntere
     }
 
     std::array<std::size_t, pointOfInterestCategoryCount> categoryCounts{};
-    std::size_t totalPoints = 0U;
     if (catalog != nullptr) {
-        totalPoints = catalog->pointsOfInterest.size();
         for (const auto& point : catalog->pointsOfInterest) {
             ++categoryCounts[pointOfInterestCategoryIndex(point.category)];
         }
@@ -190,31 +188,6 @@ void renderLegendPanel(Rml::ElementDocument& document, const PlanetPointOfIntere
                     "</button>",
                     bolideMarkersVisible ? " chosen" : "", bolideCount == 0U ? " emptyCategory" : "", bolideCount);
     markup(document, "legendCategoryFilters", filterMarkup);
-
-    std::size_t visibleCount = 0U;
-    std::string listMarkup;
-    if (catalog != nullptr) {
-        for (std::size_t index = 0U; index < catalog->pointsOfInterest.size(); ++index) {
-            const PlanetPointOfInterest& point = catalog->pointsOfInterest[index];
-            if (!filter.isEnabled(point.category)) {
-                continue;
-            }
-            ++visibleCount;
-            const bool isSelected = selectedColumnIndex.has_value() && *selectedColumnIndex == point.columnIndex;
-            const std::string coordinatesText = formatCompactCoordinates(point.latitudeDegrees, point.longitudeDegrees);
-            listMarkup += std::format("<button id='legendPoi_{}' class='poiListItem{}'>"
-                                      "<div class='poiItemTop'><div class='poiDot {}'></div><div>{}</div></div>"
-                                      "<div class='poiItemMeta'>{} · {}</div>"
-                                      "</button>",
-                                      index, isSelected ? " chosen" : "", categoryStyleClass(point.category),
-                                      Rml::StringUtilities::EncodeRml(point.title),
-                                      Rml::StringUtilities::EncodeRml(point.detailSummary),
-                                      Rml::StringUtilities::EncodeRml(coordinatesText));
-        }
-    }
-    label(document, "legendListHeader", std::format("Landmarks ({}/{})", visibleCount, totalPoints));
-    markup(document, "legendPoiList",
-           listMarkup.empty() ? "<div class='note'>No landmarks match the active filters.</div>" : listMarkup);
 }
 
 void renderMapLayersPanel(Rml::ElementDocument& document, Layer activeLayer,

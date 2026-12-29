@@ -29,7 +29,6 @@ struct HudMapOverlayState {
     std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> lastPointOfInterestCatalog;
     std::shared_ptr<const engine::terrainArchetypes::PlanetArchetypeCatalog> lastArchetypeCatalog;
     engine::planetView::View lastOverlayView{};
-    std::optional<std::uint32_t> lastSelectedColumnIndex;
     std::vector<engine::planetPointOfInterest::PointOfInterestCluster> visibleClusters;
     std::vector<engine::planetPointOfInterest::PlacedAtlasLabel> visibleAtlasLabels;
     std::array<bool, engine::terrainArchetypes::archetypeIdentifierCount> enabledArchetypes = []() constexpr {

@@ -91,7 +91,7 @@ void renderArchetypePopover(Rml::ElementDocument& document, const PlanetArchetyp
 
 void renderArchetypesPanel(Rml::ElementDocument& document, const PlanetArchetypeCatalog* catalog,
                            const std::array<bool, archetypeIdentifierCount>& enabledArchetypes,
-                           bool effectivePinsVisible, std::optional<std::uint32_t> selectedColumnIndex, bool visible) {
+                           bool effectivePinsVisible, bool visible) {
     label(document, "toggleArchetypePins", effectivePinsVisible ? "Pins On" : "Pins Off");
     element(document, "toggleArchetypePins").SetClass("chosen", effectivePinsVisible);
     show(document, "archetypesPanel", visible);
@@ -136,44 +136,6 @@ void renderArchetypesPanel(Rml::ElementDocument& document, const PlanetArchetype
             coveragePercentage, summary.pinCount);
     }
     markup(document, "archetypeCategoryFilters", filterMarkup);
-
-    std::size_t visiblePinCount = 0U;
-    const std::size_t totalPinCount = catalog != nullptr ? catalog->pins.size() : 0U;
-    std::string listMarkup;
-    if (catalog != nullptr) {
-        for (const ArchetypeIdentifier identifier : orderedArchetypeIdentifiers) {
-            if (!enabledArchetypes[archetypeIdentifierIndex(identifier)]) {
-                continue;
-            }
-            for (std::size_t catalogIndex = 0U; catalogIndex < catalog->pins.size(); ++catalogIndex) {
-                const PlanetArchetypePin& pin = catalog->pins[catalogIndex];
-                if (pin.identifier != identifier) {
-                    continue;
-                }
-                ++visiblePinCount;
-                const bool isSelected = selectedColumnIndex.has_value() && *selectedColumnIndex == pin.columnIndex;
-                const std::string coordinatesText =
-                    formatGeographicCoordinatesLabel(pin.latitudeDegrees, pin.longitudeDegrees);
-                const std::string telemetrySummary = formatArchetypeCompactTelemetry(pin);
-                listMarkup += std::format(
-                    "<div class='archetypeListRow'>"
-                    "<button id='archetypeListFocus_{}' class='archetypeListFocus{}'>"
-                    "<div class='archetypeItemTop'><div class='archetypeBadge {}'>{}</div><div>{}</div></div>"
-                    "<div class='archetypeItemMeta'>{} · {}</div></button>"
-                    "<button id='archetypeListTravel_{}' class='archetypeLandButton'>Land</button></div>",
-                    catalogIndex, isSelected ? " chosen" : "", archetypePinStyleClass(pin.identifier),
-                    archetypeBadgeGlyph(pin.identifier),
-                    Rml::StringUtilities::EncodeRml(std::string{archetypeIdentifierDisplayLabel(pin.identifier)}),
-                    Rml::StringUtilities::EncodeRml(telemetrySummary), Rml::StringUtilities::EncodeRml(coordinatesText),
-                    catalogIndex);
-            }
-        }
-    }
-    label(document, "archetypeListHeader", std::format("Smart Pins ({}/{})", visiblePinCount, totalPinCount));
-    const char* emptyMessage = catalog == nullptr
-                                   ? "<div class='note'>Computing planet archetypes...</div>"
-                                   : "<div class='note'>No archetype pins match the active filters.</div>";
-    markup(document, "archetypePinList", listMarkup.empty() ? emptyMessage : listMarkup);
 }
 
 } // namespace derivean::application::ui

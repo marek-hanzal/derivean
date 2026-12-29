@@ -169,12 +169,13 @@ button.smallChip {
     background-color: #16212c; border: 1dp #2c3e4d; color: #b7c8d6;
 }
 button.smallChip.chosen { background-color: #193734; border-color: #4a9388; color: #9ff0dd; }
-#legendCategoryFilters { display: block; margin-bottom: 8dp; }
+#legendCategoryFilters { display: block; }
 button.poiFilterRow {
     display: flex; align-items: center; justify-content: space-between; gap: 8dp;
     width: 100%; height: 26dp; line-height: 24dp; padding: 0 8dp; margin-bottom: 4dp; font-size: 12dp;
     text-align: left; background-color: #131e28; border: 1dp #243442; color: #9eb1c0;
 }
+button.poiFilterRow:last-child { margin-bottom: 0; }
 button.poiFilterRow.chosen { background-color: #182a34; border-color: #3a5768; color: #e8f2f8; }
 button.poiFilterRow.emptyCategory { color: #677a88; border-color: #1b2833; background-color: #0f1821; }
 .poiFilterLeft { display: flex; align-items: center; gap: 7dp; min-width: 0; }
@@ -189,19 +190,6 @@ button.poiFilterRow.emptyCategory { color: #677a88; border-color: #1b2833; backg
     font-family: "JetBrains Mono"; font-size: 11dp; color: #9eb1c0;
     padding: 0 6dp; height: 17dp; line-height: 17dp; border-radius: 8dp; background-color: #0a1017;
 }
-#legendListHeader { margin-bottom: 5dp; font-size: 11dp; }
-#legendPoiList {
-    display: block; max-height: 214dp; overflow-y: auto;
-}
-button.poiListItem {
-    display: block; width: 100%; height: auto; line-height: 1.3; padding: 6dp 8dp; margin-bottom: 4dp;
-    text-align: left; white-space: normal;
-    background-color: #121c26; border: 1dp #223240; color: #e3edf6;
-}
-button.poiListItem:hover { background-color: #1d2d3b; border-color: #425d72; }
-button.poiListItem.chosen { background-color: #193734; border-color: #4a9388; }
-.poiItemTop { display: flex; align-items: center; gap: 6dp; font-size: 12dp; font-weight: bold; }
-.poiItemMeta { font-family: "JetBrains Mono"; font-size: 11dp; color: #9eb1c0; margin-top: 2dp; }
 #mapLayersPanel { left: 12dp; top: 44dp; width: 244dp; z-index: 3; }
 #mapLayersList { display: block; max-height: 316dp; overflow-y: auto; padding-right: 2dp; }
 button.layerOption {
@@ -236,12 +224,13 @@ button.vectorChip { width: 48%; text-align: center; padding: 0 4dp; }
 .archetypeFallbackWarning #archetypeFallbackColumns { color: #f0ba84; }
 .archetypeFallbackComplete #archetypeFallbackColumns { color: #8ad6b6; }
 #archetypesQuickActions { gap: 4dp; margin-bottom: 8dp; }
-#archetypeCategoryFilters { display: block; margin-bottom: 8dp; }
+#archetypeCategoryFilters { display: block; }
 button.archetypeFilterRow {
     display: flex; align-items: center; justify-content: space-between; gap: 6dp;
     width: 100%; height: 28dp; line-height: 26dp; padding: 0 8dp; margin-bottom: 4dp; font-size: 12dp;
     text-align: left; background-color: #131e28; border: 1dp #243442; color: #9eb1c0;
 }
+button.archetypeFilterRow:last-child { margin-bottom: 0; }
 button.archetypeFilterRow.chosen { background-color: #182a34; border-color: #3a5768; color: #e8f2f8; }
 button.archetypeFilterRow.emptyCategory { color: #677a88; border-color: #1b2833; background-color: #0f1821; }
 button.archetypeFilterRow.archetypeFilterFallbackWarning { border-left: 3dp #d98c45; }
@@ -264,38 +253,6 @@ button.archetypeFilterRow.archetypeFilterFallbackWarning { border-left: 3dp #d98
     font-family: "JetBrains Mono"; font-size: 11dp; color: #9eb1c0;
     padding: 0 6dp; height: 17dp; line-height: 17dp; border-radius: 8dp; background-color: #0a1017;
 }
-#archetypeListHeader { margin-bottom: 5dp; font-size: 11dp; }
-#archetypePinList { display: block; max-height: 214dp; overflow-y: auto; }
-.archetypeListRow { display: flex; align-items: stretch; gap: 5dp; margin-bottom: 4dp; }
-button.archetypeListFocus {
-    flex: 1; min-width: 0; height: auto; line-height: 1.3; padding: 5dp 7dp;
-    text-align: left; white-space: normal;
-    background-color: #121c26; border: 1dp #223240; color: #e3edf6;
-}
-button.archetypeListFocus:hover { background-color: #1d2d3b; border-color: #425d72; }
-button.archetypeListFocus.chosen { background-color: #193734; border-color: #4a9388; }
-.archetypeItemTop { display: flex; align-items: center; gap: 6dp; font-size: 12dp; font-weight: bold; }
-.archetypeBadge {
-    width: 18dp; height: 18dp; line-height: 14dp; border-radius: 4dp; flex-shrink: 0;
-    text-align: center; font-family: "JetBrains Mono"; font-size: 10dp; font-weight: bold;
-    border: 1.5dp #8addca; background-color: #111c26; color: #e8f4fa;
-}
-.archetypeBadge.archetypePinMoltenSilicateOcean { border-color: #ff8c3a; background-color: #2b1608; color: #ffdfb8; }
-.archetypeBadge.archetypePinLiquidWaterOcean { border-color: #3fa9f5; background-color: #091e30; color: #d0eeff; }
-.archetypeBadge.archetypePinOrogenicFoldBelt { border-color: #b8d0e4; background-color: #1a2530; color: #eef6ff; }
-.archetypeBadge.archetypePinStratifiedFluvialIncision { border-color: #e88652; background-color: #2d160c; color: #ffe3c4; }
-.archetypeBadge.archetypePinGlacialCryosphereTrough { border-color: #56d4ff; background-color: #0a2434; color: #dcf7ff; }
-.archetypeBadge.archetypePinJointedArenitePillarField { border-color: #e6c278; background-color: #2b2110; color: #fff2d0; }
-.archetypeBadge.archetypePinCarbonateCascadeTerrace { border-color: #4ee0c8; background-color: #0b2a2a; color: #d8fff7; }
-.archetypeBadge.archetypePinHumusCanopyFloor { border-color: #52c97a; background-color: #102618; color: #d6fae2; }
-.archetypeBadge.archetypePinFallback { border-color: #d99d4f; background-color: #242b32; color: #f2d6a7; }
-.archetypeItemMeta { font-family: "JetBrains Mono"; font-size: 10dp; color: #9eb1c0; margin-top: 2dp; }
-button.archetypeLandButton {
-    flex-shrink: 0; align-self: center; width: 46dp; height: 30dp; line-height: 28dp; padding: 0 5dp;
-    font-size: 11dp; font-weight: bold;
-    background-color: #193734; border: 1dp #4a9388; color: #9ff0dd;
-}
-button.archetypeLandButton:hover { background-color: #26524d; color: #ffffff; }
 #archetypePopover { width: 284dp; display: block; z-index: 4; }
 .archetypeTelemetryRow { display: flex; align-items: center; justify-content: space-between; gap: 8dp; margin-bottom: 5dp; font-size: 12dp; }
 button.archetypeTravelButton {
@@ -313,6 +270,8 @@ button.poiPopoverFocus {
     background-color: #131e28; border: 1dp #253644; color: #e3edf6;
 }
 button.poiPopoverFocus:hover { background-color: #1f303f; border-color: #486478; }
+.poiItemTop { display: flex; align-items: center; gap: 6dp; font-size: 12dp; font-weight: bold; }
+.poiItemMeta { font-family: "JetBrains Mono"; font-size: 11dp; color: #9eb1c0; margin-top: 2dp; }
 button.poiTravelButton {
     flex-shrink: 0; align-self: center; width: 48dp; height: 32dp; line-height: 30dp; padding: 0 6dp;
     font-size: 12dp; font-weight: bold;

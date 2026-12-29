@@ -54,8 +54,6 @@
                 <button id="toggleAtlasLabels" class="quiet smallChip chosen">Atlas [N]</button>
             </div>
             <div id="legendCategoryFilters"></div>
-            <div id="legendListHeader" class="caption"></div>
-            <div id="legendPoiList"></div>
         </div>
         <div id="mapLayersPanel" class="floatingPanel">
             <div class="split panelHeader">
@@ -117,8 +115,6 @@
                 <button id="toggleArchetypePins" class="quiet smallChip">Pins Off</button>
             </div>
             <div id="archetypeCategoryFilters"></div>
-            <div id="archetypeListHeader" class="caption"></div>
-            <div id="archetypePinList"></div>
         </div>
         <div id="poiPopover" class="floatingPanel">
             <div id="poiPopoverHeader" class="split panelHeader">

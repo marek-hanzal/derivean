@@ -1,4 +1,4 @@
-// Cohesive map POI, atlas labels, contours, layers panel, Tab In-Game Map, and Incoming Bolide UI test (432 lines).
+// Cohesive map POI, atlas labels, contours, layers panel, Tab In-Game Map, and Incoming Bolide UI test (456 lines).
 #include "planet-poi/fn/ProjectPointsOfInterest.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 
@@ -118,6 +118,17 @@ bool runMapPointOfInterestVerification(render::device::GraphicsDevice& graphics)
         if (!desktop.document()->GetElementById(filterIdentifier)) {
             return fail("Missing POI category filter row in #legendPanel (0-count rows must remain visible).");
         }
+    }
+    if (desktop.document()->GetElementById("legendListHeader") != nullptr ||
+        desktop.document()->GetElementById("legendPoiList") != nullptr) {
+        return fail("#legendPanel must not contain the removed Landmarks list.");
+    }
+    const auto legendPanelBounds = readElementBoundsLogical(desktop, "legendPanel");
+    const auto legendFiltersBounds = readElementBoundsLogical(desktop, "legendCategoryFilters");
+    const float legendTrailingBottomGap =
+        (legendPanelBounds.top + legendPanelBounds.height) - (legendFiltersBounds.top + legendFiltersBounds.height);
+    if (legendTrailingBottomGap < 6.0f || legendTrailingBottomGap > 16.0f) {
+        return fail("#legendPanel trailing bottom padding is not compact around #legendCategoryFilters.");
     }
     if (!clickElementByIdentifier(desktop, "poiFilterAll") || desktop.visiblePointOfInterestClusterCount() == 0U ||
         !desktop.bolideMarkersVisible()) {

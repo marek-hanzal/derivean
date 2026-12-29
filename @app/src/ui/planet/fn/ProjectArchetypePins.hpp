@@ -6,7 +6,6 @@
 #include "terrain-archetypes/schema/PlanetArchetypeCatalog.hpp"
 #include "ui/schema/ProjectedArchetypePin.hpp"
 
-#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cmath>
@@ -121,22 +120,6 @@ inline constexpr double minimumArchetypePinHemisphereDotProduct = 0.08;
         return std::format("{:.0f} m", finiteMeters);
     }
     return "Dry";
-}
-
-[[nodiscard]] inline std::string formatArchetypeCompactTelemetry(
-    const engine::terrainArchetypes::PlanetArchetypePin& pin) {
-    const double temperatureKelvin = std::isfinite(pin.surfaceTemperatureKelvin) ? pin.surfaceTemperatureKelvin : 0.0;
-    const double meltPercentage =
-        std::clamp((std::isfinite(pin.surfaceLiquidFraction) ? pin.surfaceLiquidFraction : 0.0) * 100.0, 0.0, 100.0);
-    if (pin.identifier == engine::terrainArchetypes::ArchetypeIdentifier::MoltenSilicateOcean ||
-        (meltPercentage >= 5.0 && temperatureKelvin >= 900.0)) {
-        return std::format("{:.0f} K · {:.0f}% melt", temperatureKelvin, meltPercentage);
-    }
-    if (pin.identifier == engine::terrainArchetypes::ArchetypeIdentifier::LiquidWaterOcean ||
-        pin.waterDepthMeters >= 0.5) {
-        return std::format("{} water", formatWaterDepthLabel(pin.waterDepthMeters));
-    }
-    return std::format("{} elevation", formatSignedElevationLabel(pin.elevationMeters));
 }
 
 [[nodiscard]] inline std::vector<ProjectedArchetypePin> projectArchetypePins(

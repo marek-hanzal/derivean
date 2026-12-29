@@ -67,13 +67,6 @@ PlanetControl::Result PlanetControl::travelToPointOfInterest(
     return enterLocalSurface(pointOfInterest.unitDirection);
 }
 
-PlanetControl::Result PlanetControl::focusArchetypePin(
-    const engine::terrainArchetypes::PlanetArchetypePin& archetypePin, bool zoomCloser) {
-    return applyFocusedPlanetaryTarget(viewport_, presentation_, read(), archetypePin.unitDirection,
-                                       archetypePin.latitudeDegrees, archetypePin.longitudeDegrees, isFlatMapActive(),
-                                       currentViewportAspectRatio(), zoomCloser);
-}
-
 PlanetControl::Result PlanetControl::travelToArchetypePin(
     const engine::terrainArchetypes::PlanetArchetypePin& archetypePin) {
     if (surfaceSession_.surface.active) {

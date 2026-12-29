@@ -6,8 +6,6 @@
 
 #include <RmlUi/Core/ElementDocument.h>
 #include <array>
-#include <cstdint>
-#include <optional>
 #include <span>
 #include <string_view>
 
@@ -26,6 +24,6 @@ void renderArchetypePopover(Rml::ElementDocument& document,
 void renderArchetypesPanel(
     Rml::ElementDocument& document, const engine::terrainArchetypes::PlanetArchetypeCatalog* catalog,
     const std::array<bool, engine::terrainArchetypes::archetypeIdentifierCount>& enabledArchetypes,
-    bool effectivePinsVisible, std::optional<std::uint32_t> selectedColumnIndex, bool visible);
+    bool effectivePinsVisible, bool visible);
 
 } // namespace derivean::application::ui

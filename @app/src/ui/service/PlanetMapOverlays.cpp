@@ -106,11 +106,6 @@ void DiagnosticHud::updateMapOverlays(const PlanetFrame& frame) {
     if (!mapOverlay_.lastUpcomingBolide) {
         mapOverlay_.bolidePopoverOpen = false;
     }
-    if (frame.selection && frame.selection->occupied && !frame.selection->isCentralCore) {
-        mapOverlay_.lastSelectedColumnIndex = frame.selection->columnIndex;
-    } else {
-        mapOverlay_.lastSelectedColumnIndex.reset();
-    }
     const auto nextSignature =
         captureMapOverlaySignature(panelVisibility_, mapOverlay_, planetViewport(), displayDensityScale_);
     if (mapOverlay_.hasRenderedSignature && nextSignature == mapOverlay_.lastRenderedSignature) {
@@ -138,7 +133,7 @@ void DiagnosticHud::refreshMapOverlays(bool updateContext) {
         renderIncomingBolideMarkerLayer(*document_, nullptr, nullptr, {}, 0.0, 0.0, false, false);
         renderIncomingBolidePopover(*document_, nullptr, nullptr, {}, 0.0, 0.0, false);
         renderLegendPanel(*document_, nullptr, overlay.pointOfInterestFilter, visibility.atlasLabelsVisible,
-                          overlay.bolideMarkersVisible, false, std::nullopt, false);
+                          overlay.bolideMarkersVisible, false, false);
         renderMapLayersPanel(*document_, overlay.lastOverlayView.layer, overlay.lastOverlayView.vectorOverlay,
                              overlay.lastOverlayView.flatMap, overlay.lastOverlayView.showContours, false);
         refreshArchetypeMapOverlays(0.0, 0.0, false);
@@ -170,9 +165,9 @@ void DiagnosticHud::refreshMapOverlays(bool updateContext) {
                        ? (stageWidthLogical < 768.0 ? 236.0 : 292.0)
                        : (visibility.mapLayersPanelVisible ? (stageWidthLogical < 768.0 ? 216.0 : 260.0) : 0.0));
         const double leftClearanceBottom =
-            (visibility.legendPanelVisible || visibility.mapLayersPanelVisible || visibility.archetypesPanelVisible)
-                ? 520.0
-                : 0.0;
+            visibility.legendPanelVisible
+                ? 320.0
+                : (visibility.archetypesPanelVisible ? 464.0 : (visibility.mapLayersPanelVisible ? 520.0 : 0.0));
         overlay.visibleAtlasLabels = engine::planetPointOfInterest::layoutAtlasLabels(
             projected, *overlay.lastPointOfInterestCatalog, stageWidthLogical, stageHeightLogical, leftClearance,
             leftClearanceBottom);
@@ -219,8 +214,7 @@ void DiagnosticHud::refreshMapOverlays(bool updateContext) {
 
     renderLegendPanel(*document_, overlay.lastPointOfInterestCatalog.get(), overlay.pointOfInterestFilter,
                       visibility.atlasLabelsVisible, overlay.bolideMarkersVisible,
-                      overlay.lastUpcomingBolide.has_value(), overlay.lastSelectedColumnIndex,
-                      visibility.legendPanelVisible);
+                      overlay.lastUpcomingBolide.has_value(), visibility.legendPanelVisible);
     renderMapLayersPanel(*document_, overlay.lastOverlayView.layer, overlay.lastOverlayView.vectorOverlay,
                          overlay.lastOverlayView.flatMap, overlay.lastOverlayView.showContours,
                          visibility.mapLayersPanelVisible);
