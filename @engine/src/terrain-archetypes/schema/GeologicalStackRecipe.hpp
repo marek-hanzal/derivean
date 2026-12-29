@@ -1,0 +1,50 @@
+#pragma once
+
+#include <cstdint>
+
+namespace derivean::engine::terrainArchetypes {
+
+// Purely data-driven physical mechanism configuration controlling all 5 passes of the 3D Geological VolumeStack.
+struct GeologicalStackRecipe {
+    // Pass 1: 3D stratigraphic deformation (tilt, asymmetric folds, discontinuous dipping fault planes).
+    double beddingTiltDegrees = 0.0;
+    double foldAmplitudeMeters = 0.0;
+    double foldWavelengthMeters = 120.0;
+    double foldAsymmetryFactor = 0.0;
+    double faultSpacingMeters = 0.0;
+    double faultDipDegrees = 45.0;
+    double faultThrowMeters = 0.0;
+    double tectonicStrainAmplification = 1.0;
+
+    // Pass 2: Stratigraphic horizons and deterministic uneven physical sub-strata.
+    double hardnessContrastScale = 1.0;
+    double subStrataScaleMeters = 4.5;
+    double subStrataThicknessVariance = 0.45;
+    double brittlenessContrastScale = 1.0;
+
+    // Pass 3: Differential 3D erosion carving (soft-bed undercuts and hard-ledge overhangs).
+    double softLayerRecessDepthMeters = 2.4;
+    double hardLedgeProtrusionMeters = 1.6;
+    double overhangEnvelopeVerticalMeters = 14.0;
+    double gullyIncisionScaleMeters = 18.0;
+
+    // Pass 4: Conjugate 3D brittle fracture planes and block separation.
+    std::uint32_t conjugateJointSetCount = 2U;
+    double primaryJointSpacingMeters = 7.5;
+    double secondaryJointSpacingMeters = 11.0;
+    double jointDipAngleDegrees = 72.0;
+    double fractureApertureMeters = 0.45;
+    double brittleBreakupThreshold = 0.45;
+    double sharpEdgeBevelMeters = 0.08;
+
+    // Pass 5: 3D surficial mantle deposition (repose-bounded talus, root-bound soil cap, leeward/ledge snow).
+    double talusReposeAngleDegrees = 35.0;
+    double talusDepositThicknessMeters = 2.2;
+    double soilMantleCapThicknessMeters = 0.55;
+    double soilMantleLipOverhangMeters = 0.18;
+    double snowAccumulationThicknessMeters = 0.60;
+
+    bool operator==(const GeologicalStackRecipe&) const = default;
+};
+
+} // namespace derivean::engine::terrainArchetypes

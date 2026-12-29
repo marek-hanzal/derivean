@@ -3,6 +3,7 @@
 #include "planet-run/schema/Configuration.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "terrain-archetypes/GeologicalVolumeStackChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeCascadeChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeDirectSamplerChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeEpochChecks.hpp"
@@ -216,7 +217,8 @@ namespace {
         !detail::verifyErodedReliefAndSharpGeologicalTransitions() ||
         !detail::verifyBolideImpactFieldArchetype(stepZeroColumns, fourThreadQueue) ||
         !detail::verifyTerrainArchetypeMicroClutter(fourThreadQueue) ||
-        !detail::verifyTerrestrialChannelFluidArchetypes()) {
+        !detail::verifyTerrestrialChannelFluidArchetypes() ||
+        !detail::verifyGeologicalVolumeStack(stepZeroColumns, fourThreadQueue)) {
         return false;
     }
 
