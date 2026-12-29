@@ -4,7 +4,6 @@
 #include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
-#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/InterpolateSurfaceProcessFields.hpp"
 #include "surface-relief/fn/LocateSurfaceReliefTriangle.hpp"
 #include "surface-relief/fn/SphericalTangentFrame.hpp"
@@ -12,6 +11,7 @@
 #include "surface-volumetric-terrain/fn/InternalVolumetricArchetypeEvaluation.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlays.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricPlanetBasis.hpp"
+#include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
 
 #include <algorithm>
 #include <array>
@@ -42,115 +42,90 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     context.surfaceDirectionUnit = directionUnit;
     context.planetFixedSurfaceMeters = directionUnit * radiusMeters;
 
-    const auto located = surfaceExplorer::locatePlanetaryDelaunayTriangleWithHint(
-        planetary, directionUnit, triangleHintInOut, false, singleTriangleRegion);
-    if (located.cachedProcessCorners != nullptr) {
-        const auto& directions = planetary.grid->cellDirections;
-        std::array<glm::dvec3, 3U> cornerDirections{};
-        bool allDirectionsValid = true;
-        for (std::size_t cornerSlot = 0U; cornerSlot < 3U; ++cornerSlot) {
-            const std::uint32_t cellIndex = located.vertexCellIndices[cornerSlot];
-            if (cellIndex >= directions.size()) {
-                allDirectionsValid = false;
-                break;
+    // Sample raw SCVT WorldArchetypeContext directly (VoronoiSphereGrid walk + barycentric PlanetColumns scalars +
+    // authoritative ImpactCraterCatalog + raw hydrosphere) with zero legacy v5 procedural relief or optics.
+    const core::Vector3Double directionUnitCore{directionUnit.x, directionUnit.y, directionUnit.z};
+    const terrainArchetypes::WorldArchetypeContext archetypeContext =
+        terrainArchetypes::sampleWorldArchetypeContextFromPlanetaryReliefDirect(
+            planetary, directionUnitCore, radiusMeters, triangleHintInOut, singleTriangleRegion, regionalImpactCraters,
+            nullptr);
+
+    if (planetary.processFields.valid && planetary.processFields.columnCount() == planetary.grid->totalCellCount) {
+        const auto located = surfaceExplorer::locatePlanetaryDelaunayTriangleWithHint(
+            planetary, directionUnit, triangleHintInOut, true, singleTriangleRegion);
+        if (located.cachedProcessCorners != nullptr) {
+            const auto& directions = planetary.grid->cellDirections;
+            std::array<glm::dvec3, 3U> cornerDirections{};
+            bool allDirectionsValid = true;
+            for (std::size_t cornerSlot = 0U; cornerSlot < 3U; ++cornerSlot) {
+                const std::uint32_t cellIndex = located.vertexCellIndices[cornerSlot];
+                if (cellIndex >= directions.size()) {
+                    allDirectionsValid = false;
+                    break;
+                }
+                cornerDirections[cornerSlot] = {directions[cellIndex].coordinateX, directions[cellIndex].coordinateY,
+                                                directions[cellIndex].coordinateZ};
             }
-            cornerDirections[cornerSlot] = {directions[cellIndex].coordinateX, directions[cellIndex].coordinateY,
-                                            directions[cellIndex].coordinateZ};
+            context.processPoint = surfaceExplorer::interpolateSurfaceProcessCornerSamples(
+                *located.cachedProcessCorners, located.barycentricWeights, true,
+                allDirectionsValid ? &cornerDirections : nullptr, allDirectionsValid ? &directionUnit : nullptr);
+        } else {
+            context.processPoint = surfaceExplorer::interpolateSurfaceProcessPoint(
+                planetary.processFields, planetary.cellPlasticDamages, located.vertexCellIndices,
+                located.barycentricWeights, true, planetary.grid->cellDirections, &directionUnit);
         }
-        context.processPoint = surfaceExplorer::interpolateSurfaceProcessCornerSamples(
-            *located.cachedProcessCorners, located.barycentricWeights, true,
-            allDirectionsValid ? &cornerDirections : nullptr, allDirectionsValid ? &directionUnit : nullptr);
-    } else if (planetary.processFields.valid &&
-               planetary.processFields.columnCount() == planetary.grid->totalCellCount) {
-        context.processPoint = surfaceExplorer::interpolateSurfaceProcessPoint(
-            planetary.processFields, planetary.cellPlasticDamages, located.vertexCellIndices,
-            located.barycentricWeights, true, planetary.grid->cellDirections, &directionUnit);
     }
 
-    double sampledElevationMeters = 0.0;
-    const surfaceExplorer::SurfaceMaterialSample materialSample = surfaceExplorer::samplePlanetarySurfaceWithHint(
-        planetary, directionUnit, triangleHintInOut, &sampledElevationMeters, nullptr, regionalImpactCraters, false,
-        singleTriangleRegion, filterWidthMeters);
-
-    context.surfaceTemperatureKelvin = materialSample.surfaceTemperatureKelvin;
-    context.matteAlbedoRgb = materialSample.matteAlbedoRgb;
-    context.layerStack = materialSample.layerStack;
-    context.opticalProperties = materialSample.opticalProperties;
-    const auto& landform = materialSample.landformEvaluation;
-    context.regionalSedimentaryBedResistance = std::clamp(landform.sedimentaryBedResistance, 0.0f, 1.0f);
-    context.regionalCanyonWallExposure = std::clamp(landform.canyonWallExposure, 0.0f, 1.0f);
-    context.regionalExposedBedrockBoost = std::clamp(landform.exposedBedrockBoost, 0.0f, 1.0f);
-    context.regionalFaultFractureWeight = std::clamp(landform.regionalFaultFractureWeight, 0.0f, 1.0f);
-    context.regionalValleyChannelWeight = std::clamp(landform.regionalValleyChannelWeight, 0.0f, 1.0f);
-    context.regionalSedimentAlluviumDepthMeters = std::max(0.0f, landform.regionalSedimentAlluviumDepthMeters);
-    context.regionalTalusDepthMeters = std::max(0.0f, landform.regionalTalusDepthMeters);
-    context.usedRegionalLandscapeSolver = landform.usedRegionalLandscapeSolver;
-    context.hasAuthoritativeMesoscaleStratigraphy = landform.mesoscaleStratified.applied;
-
-    const auto& ocean = materialSample.oceanSurfaceDecomposition;
-    context.hasWater = ocean.hasWater;
-    context.stillWaterReferenceElevationMeters = ocean.hasWater ? ocean.waterSurfaceReferenceElevationMeters : -1.0e6;
-    context.waterSurfaceElevationMeters = context.stillWaterReferenceElevationMeters;
+    context.surfaceTemperatureKelvin = static_cast<float>(archetypeContext.surfaceTemperatureKelvin);
+    context.matteAlbedoRgb = terrainArchetypes::fallbackLinearAlbedoRgb;
+    context.opticalProperties.roughness = terrainArchetypes::fallbackSurfaceRoughness;
     context.dryBedAlbedoRgb = context.matteAlbedoRgb;
-    if (!ocean.hasWater) {
-        context.solidBedElevationMeters = sampledElevationMeters;
+
+    context.hasWater = archetypeContext.hasWater;
+    context.stillWaterReferenceElevationMeters =
+        archetypeContext.hasWater ? archetypeContext.waterSurfaceReferenceElevationMeters : -1.0e6;
+    context.waterSurfaceElevationMeters = context.stillWaterReferenceElevationMeters;
+    if (!archetypeContext.hasWater) {
+        context.solidBedElevationMeters = archetypeContext.solidSeabedElevationMeters;
     } else {
-        const double trueWaterDepthMeters =
-            std::max(ocean.effectiveWaterDepthMeters,
-                     ocean.waterSurfaceReferenceElevationMeters - ocean.solidBedElevationMeters);
-        context.waterDepthMeters = std::max(0.0, trueWaterDepthMeters);
-        context.seabedWetnessFraction = std::clamp(ocean.seabedWetnessFraction, 0.0f, 1.0f);
-        context.dryBedAlbedoRgb = glm::dot(ocean.dryBedAlbedoRgb, ocean.dryBedAlbedoRgb) > 1.0e-12f
-                                      ? ocean.dryBedAlbedoRgb
-                                      : context.matteAlbedoRgb;
-        if (ocean.seaIceBlendWeight >= volumetricConsolidatedSeaIceThreshold) {
+        context.waterDepthMeters = std::max(0.0, archetypeContext.waterDepthMeters);
+        context.seabedWetnessFraction = 1.0f;
+        if (archetypeContext.seaIceBlendWeight >= volumetricConsolidatedSeaIceThreshold) {
             context.consolidatedSeaIce = true;
             context.planetaryConsolidatedSeaIce = true;
-            context.seaIceBlendWeight = std::clamp(ocean.seaIceBlendWeight, 0.0f, 1.0f);
-            context.solidBedElevationMeters = ocean.waterSurfaceReferenceElevationMeters +
-                                              ocean.liquidWaveDisplacementMeters +
-                                              std::max(0.0, ocean.seaIceFreeboardDeltaMeters);
-            if (glm::dot(ocean.seaIceSurfaceAlbedoRgb, ocean.seaIceSurfaceAlbedoRgb) > 1.0e-12f) {
-                context.matteAlbedoRgb = ocean.seaIceSurfaceAlbedoRgb;
-            }
+            context.seaIceBlendWeight = std::clamp(archetypeContext.seaIceBlendWeight, 0.0f, 1.0f);
+            context.solidBedElevationMeters = archetypeContext.waterSurfaceReferenceElevationMeters +
+                                              std::max(0.0, archetypeContext.seaIceFreeboardDeltaMeters);
+            context.matteAlbedoRgb =
+                surfaceExplorer::evaluateSeaIceTopAlbedoRgb(archetypeContext.surfaceTemperatureKelvin);
         } else {
             context.solidBedElevationMeters = clampVolumetricSubmergedBedElevationMeters(
-                ocean.solidBedElevationMeters, ocean.waterSurfaceReferenceElevationMeters);
-            const glm::vec3 wettedRockAlbedoRgb = surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(
-                context.dryBedAlbedoRgb, static_cast<double>(context.seabedWetnessFraction));
-            const float abyssalBlendWeight = static_cast<float>(simulation::math::evaluateSmoothStep(
-                volumetricAbyssalSeabedBlendStartDepthMeters, volumetricOpaqueSeabedMaximumDepthMeters,
-                context.waterDepthMeters));
-            context.matteAlbedoRgb =
-                glm::mix(wettedRockAlbedoRgb, volumetricDeepOceanAbyssalScatterRgb, abyssalBlendWeight);
+                archetypeContext.solidSeabedElevationMeters, archetypeContext.waterSurfaceReferenceElevationMeters);
         }
     }
 
     const double moltenTemperatureGate = simulation::math::evaluateSmoothStep(
         volumetricMoltenTemperatureLowerKelvin, volumetricMoltenTemperatureUpperKelvin,
-        static_cast<double>(materialSample.surfaceTemperatureKelvin));
-    const double moltenLiquidGate =
-        simulation::math::evaluateSmoothStep(volumetricMoltenLiquidLowerFraction, volumetricMoltenLiquidUpperFraction,
-                                             static_cast<double>(materialSample.liquidMassFraction));
-    const double moltenActivity = std::max(
-        {moltenTemperatureGate, moltenLiquidGate,
-         (planetary.hasAuthoritativeMoltenSurface && materialSample.mobileFluidDepthMeters > 0.01f) ? 1.0 : 0.0});
+        archetypeContext.surfaceTemperatureKelvin);
+    const double moltenLiquidGate = simulation::math::evaluateSmoothStep(
+        volumetricMoltenLiquidLowerFraction, volumetricMoltenLiquidUpperFraction,
+        archetypeContext.surfaceLiquidFraction);
+    const double moltenActivity = std::max(moltenTemperatureGate, moltenLiquidGate);
     context.moltenSuppressionWeight = (planetary.hasAuthoritativeMoltenSurface || moltenActivity > 0.0)
                                           ? (1.0 - simulation::math::evaluateSmoothStep(0.0, 0.45, moltenActivity))
                                           : 1.0;
     context.hasAuthoritativeMoltenSurface =
         (planetary.hasAuthoritativeMoltenSurface && moltenActivity > 0.05) || context.moltenSuppressionWeight < 0.5;
 
-    context.brittleDamage = std::clamp<double>(context.processPoint.brittleDamage, 0.0, 1.0);
-    context.macroSlopeMagnitude = std::max<double>({0.0, static_cast<double>(context.processPoint.macroSlopeMagnitude),
-                                                    static_cast<double>(landform.combinedSlopeMagnitude)});
+    context.brittleDamage = std::clamp(archetypeContext.brittleDamage, 0.0, 1.0);
+    context.macroSlopeMagnitude =
+        std::max({0.0, archetypeContext.localSlopeGradient, static_cast<double>(context.processPoint.macroSlopeMagnitude)});
 
     context.stratigraphyContext =
         surfaceExplorer::detail::stratigraphy::buildSedimentaryStratigraphyContext(context.processPoint);
     const double signedScarpPolarity = std::clamp<double>(context.processPoint.scarpPolarityCrossStrike, -1.0, 1.0);
-    const double deformationTilt = 0.04 + 0.24 * context.brittleDamage +
-                                   0.12 * static_cast<double>(context.regionalFaultFractureWeight) +
-                                   0.14 * std::min(context.macroSlopeMagnitude, 1.0);
+    const double deformationTilt =
+        0.04 + 0.24 * context.brittleDamage + 0.14 * std::min(context.macroSlopeMagnitude, 1.0);
     context.beddingDipRadians = signedScarpPolarity * std::clamp(deformationTilt, 0.02, 0.48);
     const double competentShare =
         std::clamp(context.stratigraphyContext.sandstoneShare + context.stratigraphyContext.carbonateShare, 0.0, 1.0);
@@ -159,29 +134,27 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
             0.25 * context.stratigraphyContext.shaleShare,
         0.15, 0.95);
 
-    const double rawSoilMeters = std::max<double>(0.0, static_cast<double>(context.processPoint.soilThicknessMeters));
     context.soilThicknessMeters = (context.hasWater || context.hasAuthoritativeMoltenSurface)
                                       ? 0.0
-                                      : std::clamp(rawSoilMeters, 0.0, volumetricMaximumClaySoilThicknessMeters);
+                                      : std::clamp(archetypeContext.soilThicknessMeters, 0.0,
+                                                   volumetricMaximumClaySoilThicknessMeters);
 
-    // Consolidated sea ice carries exact Archimedes freeboard in solidBedElevationMeters; never stack extra
-    // continental snow or glacier thickness on water-bearing columns.
     const bool cryosphereThermallyAllowed =
         !context.hasWater && !context.hasAuthoritativeMoltenSurface &&
-        static_cast<double>(context.surfaceTemperatureKelvin) <= volumetricCryosphereWarmCutoffKelvin;
+        archetypeContext.surfaceTemperatureKelvin <= volumetricCryosphereWarmCutoffKelvin;
     if (cryosphereThermallyAllowed) {
         const double snowFraction = std::clamp(
-            std::max<double>(context.layerStack.snowBlanketFraction, context.processPoint.equilibriumSnowIceFraction),
+            std::max<double>(archetypeContext.snowMassKilogramsPerSquareMeter /
+                                 (terrainArchetypes::snowCapFullOpticalThicknessMeters *
+                                  terrainArchetypes::snowPackBulkDensityKilogramsPerCubicMeter),
+                             context.processPoint.equilibriumSnowIceFraction),
             0.0, 1.0);
         if (snowFraction > 0.04) {
             context.snowBlanketThicknessMeters =
                 volumetricSnowMinimumThicknessMeters +
                 (volumetricSnowMaximumThicknessMeters - volumetricSnowMinimumThicknessMeters) * snowFraction;
         }
-        const double glacierFraction =
-            std::clamp(std::max<double>(context.processPoint.equilibriumGlacierFraction,
-                                        static_cast<double>(context.layerStack.glacialBlueIceFraction) * snowFraction),
-                       0.0, 1.0);
+        const double glacierFraction = std::clamp<double>(context.processPoint.equilibriumGlacierFraction, 0.0, 1.0);
         if (glacierFraction > 0.06) {
             context.glacialBlueIceThicknessMeters =
                 volumetricGlacialIceMinimumThicknessMeters +
@@ -204,10 +177,7 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     const double crossStrikeLength = glm::length(rawCrossStrike);
     const glm::dvec3 crossStrikeUnit = crossStrikeLength > 1.0e-8 ? (rawCrossStrike / crossStrikeLength) : sphereNorth;
     const double slopeDeformation = simulation::math::evaluateSmoothStep(0.08, 0.65, context.macroSlopeMagnitude);
-    const double tectonicDrive =
-        std::clamp(0.55 * context.brittleDamage + 0.45 * static_cast<double>(context.regionalFaultFractureWeight) +
-                       0.35 * slopeDeformation,
-                   0.0, 1.0);
+    const double tectonicDrive = std::clamp(0.55 * context.brittleDamage + 0.35 * slopeDeformation, 0.0, 1.0);
     const double foldEnvelope =
         tectonicDrive * (0.25 + 0.75 * context.stratigraphyContext.sedimentaryStratigraphyWeight);
     const detail::SphericalStrikeDipFoldOffsets structuralOffsets = detail::evaluateSphericalStrikeDipAndFoldOffsets(
@@ -218,9 +188,7 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
 
     // Evaluate base planetary terrain archetype BEFORE live overlays so craters, fissures, coastal lava fronts, and
     // water drawdown preserve their authoritative overrides cleanly.
-    detail::applyAuthoritativeArchetypeToVolumetricColumn(materialSample, directionUnit, radiusMeters,
-                                                          sampledElevationMeters, sculptingLevelOfDetailWeight,
-                                                          context);
+    detail::applyAuthoritativeArchetypeToVolumetricColumn(archetypeContext, sculptingLevelOfDetailWeight, context);
 
     if (liveRelief != nullptr) {
         static_cast<void>(detail::applyVolumetricLiveReliefOverlaysToColumn(

@@ -3,6 +3,7 @@
 #include "planet-run/schema/Configuration.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "terrain-archetypes/TerrainArchetypeDirectSamplerChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeEpochChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
@@ -190,6 +191,10 @@ namespace {
                                         ArchetypeDebugSettings{}, &fourThreadQueue);
     if (batchSingleThread != batchFourThreads) {
         std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: 1T != NT mismatch in evaluateArchetypeHierarchyBatch\n");
+        return false;
+    }
+
+    if (!detail::verifyDirectRawScvtContextSampler(**snapshot)) {
         return false;
     }
 

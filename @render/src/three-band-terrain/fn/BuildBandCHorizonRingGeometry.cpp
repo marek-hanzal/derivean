@@ -102,7 +102,6 @@ BuiltBandCHorizonRingPayload buildBandCHorizonRingGeometry(const engine::surface
         return payload;
     }
 
-    const PlanetarySurfaceRelief& planetary = *relief.planetaryCells;
     constexpr std::uint32_t gridSide = bandCPyramidBaseGridSize;
     const double cellSpacingMeters = (2.0 * resolvedOuterHalfExtentMeters) / static_cast<double>(gridSide);
     const double originEastMeters = centerOriginChartMeters.x - resolvedOuterHalfExtentMeters;
@@ -118,12 +117,8 @@ BuiltBandCHorizonRingPayload buildBandCHorizonRingGeometry(const engine::surface
             const double eastMeters = originEastMeters + (static_cast<double>(eastIndex) + 0.5) * cellSpacingMeters;
             const glm::dvec3 directionUnit = glm::normalize(surfaceDirectionToWorld(
                 explorer, {eastMeters / planetRadiusMeters, 1.0, southMeters / planetRadiusMeters}));
-            double elevationMeters = 0.0;
-            const SurfaceMaterialSample sample =
-                sampleSurfaceReliefWithHint(relief, directionUnit, triangleHint, &elevationMeters, nullptr, nullptr,
-                                            false, nullptr, bandCSamplingFilterWidthMeters);
-            const detail::EvaluatedThreeBandArchetypeNode evaluatedNode = detail::evaluateBandCArchetypeNode(
-                sample, directionUnit, planetRadiusMeters, planetary.planetSeed, elevationMeters);
+            const detail::EvaluatedThreeBandArchetypeNode evaluatedNode =
+                detail::evaluateBandCArchetypeNode(relief, directionUnit, planetRadiusMeters, triangleHint);
             const std::size_t slot = rowIndex * static_cast<std::size_t>(gridSide) + eastIndex;
             baseElevationsMeters[slot] = evaluatedNode.elevationMeters;
             opticalCells[slot] = detail::HorizonOpticalCellRecord{

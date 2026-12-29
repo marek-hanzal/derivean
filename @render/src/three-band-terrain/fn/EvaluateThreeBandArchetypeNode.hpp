@@ -2,11 +2,12 @@
 
 #include "math/fn/Smoothstep.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
-#include "surface-relief/schema/SurfaceMaterialSample.hpp"
+#include "surface-relief/schema/SurfaceOpticalProperties.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
-#include "terrain-archetypes/fn/BuildWorldArchetypeContext.hpp"
 #include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
+#include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
 #include "three-band-terrain/constant/ThreeBandTerrainRenderConstants.hpp"
 
 #include <algorithm>
@@ -23,21 +24,21 @@ struct EvaluatedThreeBandArchetypeNode {
     engine::surfaceExplorer::SurfaceOpticalProperties opticalProperties{};
     float surfaceTemperatureKelvin = 285.0f;
     float snowIceCoverFraction = 0.0f;
+    double localSlopeGradient = 0.0;
+    float brittleDamageFraction = 0.0f;
+    std::uint32_t columnIndex = 0U;
     bool isFallbackGrey = true;
     bool authoritativeMoltenPlate = false;
 };
 
 [[nodiscard]] inline EvaluatedThreeBandArchetypeNode evaluateBandBArchetypeNode(
-    const engine::surfaceExplorer::SurfaceMaterialSample& sample, glm::dvec3 surfaceDirectionUnit,
-    double planetRadiusMeters, std::uint64_t planetSeed, double continuousElevationMeters,
-    double horizontalDistanceMeters) noexcept {
-    engine::terrainArchetypes::WorldArchetypeContext archetypeContext =
-        engine::terrainArchetypes::buildWorldArchetypeContextFromSurfaceMaterialSample(
-            sample, core::Vector3Double{surfaceDirectionUnit.x, surfaceDirectionUnit.y, surfaceDirectionUnit.z},
-            planetRadiusMeters);
-    archetypeContext.planetSeed = planetSeed;
-    archetypeContext.localSlopeGradient =
-        std::max(0.0, static_cast<double>(sample.landformEvaluation.combinedSlopeMagnitude));
+    const engine::surfaceExplorer::SurfaceRelief& relief, glm::dvec3 surfaceDirectionUnit, double planetRadiusMeters,
+    std::uint32_t& delaunayTriangleHintInOut, double horizontalDistanceMeters,
+    const engine::terrainArchetypes::LiveArchetypeEvents& liveEvents = {}) noexcept {
+    const engine::terrainArchetypes::WorldArchetypeContext archetypeContext =
+        engine::terrainArchetypes::sampleWorldArchetypeContextDirect(
+            relief, core::Vector3Double{surfaceDirectionUnit.x, surfaceDirectionUnit.y, surfaceDirectionUnit.z},
+            planetRadiusMeters, delaunayTriangleHintInOut, liveEvents);
 
     constexpr engine::terrainArchetypes::ArchetypeDebugSettings debugSettings{
         .enableMicroLayer = false,
@@ -59,17 +60,16 @@ struct EvaluatedThreeBandArchetypeNode {
             debugSettings);
 
     EvaluatedThreeBandArchetypeNode output{};
-    output.opticalProperties = sample.opticalProperties;
-    output.opticalProperties.wetness = 0.0f;
-    output.opticalProperties.exposedBedrockStrata = 0.0f;
-    output.opticalProperties.snowIceCover = 0.0f;
+    output.localSlopeGradient = archetypeContext.localSlopeGradient;
+    output.brittleDamageFraction = static_cast<float>(std::clamp(archetypeContext.brittleDamage, 0.0, 1.0));
+    output.columnIndex = archetypeContext.columnIndex;
 
     const auto primaryArchetype = regionalWeights.primaryIdentifier;
     if (primaryArchetype == engine::terrainArchetypes::ArchetypeIdentifier::Fallback) {
-        output.elevationMeters = continuousElevationMeters;
+        output.elevationMeters = archetypeContext.solidSeabedElevationMeters;
         output.linearAlbedoRgb = engine::terrainArchetypes::fallbackLinearAlbedoRgb;
         output.opticalProperties.roughness = engine::terrainArchetypes::fallbackSurfaceRoughness;
-        output.surfaceTemperatureKelvin = sample.surfaceTemperatureKelvin;
+        output.surfaceTemperatureKelvin = static_cast<float>(archetypeContext.surfaceTemperatureKelvin);
         output.isFallbackGrey = true;
         return output;
     }
@@ -79,7 +79,7 @@ struct EvaluatedThreeBandArchetypeNode {
         const float bulkTemperatureKelvin =
             localFeature.fluid.hasFluid ? localFeature.fluid.fluidTemperatureKelvin
                                         : static_cast<float>(archetypeContext.surfaceTemperatureKelvin);
-        output.elevationMeters = continuousElevationMeters;
+        output.elevationMeters = archetypeContext.solidSeabedElevationMeters;
         output.linearAlbedoRgb = engine::terrainArchetypes::chilledSilicateCrustAlbedoRgb;
         output.opticalProperties.roughness = engine::terrainArchetypes::chilledSilicateCrustRoughness;
         output.surfaceTemperatureKelvin = bulkTemperatureKelvin;
@@ -88,12 +88,12 @@ struct EvaluatedThreeBandArchetypeNode {
     }
 
     // LiquidWaterOcean: Band B VolumeChannel emits the solid seabed so TileFluidRenderer renders ocean/sea-ice above.
-    const auto& ocean = sample.oceanSurfaceDecomposition;
-    output.elevationMeters = ocean.hasWater
-                                 ? engine::surfaceExplorer::clampQuantizedSubmergedBedElevationMeters(
-                                       ocean.solidBedElevationMeters, ocean.waterSurfaceReferenceElevationMeters,
-                                       ocean.waterSurfaceReferenceElevationMeters)
-                                 : continuousElevationMeters;
+    output.elevationMeters =
+        archetypeContext.hasWater
+            ? engine::surfaceExplorer::clampQuantizedSubmergedBedElevationMeters(
+                  archetypeContext.solidSeabedElevationMeters, archetypeContext.waterSurfaceReferenceElevationMeters,
+                  archetypeContext.waterSurfaceReferenceElevationMeters)
+            : archetypeContext.solidSeabedElevationMeters;
     output.linearAlbedoRgb = localFeature.volume.linearAlbedoRgb;
     output.opticalProperties.roughness = localFeature.volume.roughness;
     output.opticalProperties.wetness = localFeature.volume.wetnessFraction;
@@ -102,13 +102,13 @@ struct EvaluatedThreeBandArchetypeNode {
 }
 
 [[nodiscard]] inline EvaluatedThreeBandArchetypeNode evaluateBandCArchetypeNode(
-    const engine::surfaceExplorer::SurfaceMaterialSample& sample, glm::dvec3 surfaceDirectionUnit,
-    double planetRadiusMeters, std::uint64_t planetSeed, double continuousElevationMeters) noexcept {
-    engine::terrainArchetypes::WorldArchetypeContext archetypeContext =
-        engine::terrainArchetypes::buildWorldArchetypeContextFromSurfaceMaterialSample(
-            sample, core::Vector3Double{surfaceDirectionUnit.x, surfaceDirectionUnit.y, surfaceDirectionUnit.z},
-            planetRadiusMeters);
-    archetypeContext.planetSeed = planetSeed;
+    const engine::surfaceExplorer::SurfaceRelief& relief, glm::dvec3 surfaceDirectionUnit, double planetRadiusMeters,
+    std::uint32_t& delaunayTriangleHintInOut,
+    const engine::terrainArchetypes::LiveArchetypeEvents& liveEvents = {}) noexcept {
+    const engine::terrainArchetypes::WorldArchetypeContext archetypeContext =
+        engine::terrainArchetypes::sampleWorldArchetypeContextDirect(
+            relief, core::Vector3Double{surfaceDirectionUnit.x, surfaceDirectionUnit.y, surfaceDirectionUnit.z},
+            planetRadiusMeters, delaunayTriangleHintInOut, liveEvents);
 
     constexpr engine::terrainArchetypes::ArchetypeDebugSettings debugSettings{
         .enableMicroLayer = false,
@@ -122,12 +122,16 @@ struct EvaluatedThreeBandArchetypeNode {
             engine::terrainArchetypes::ArchetypeDetailBudget{.detailBudget = 0.0, .bandIndex = 2U}, debugSettings);
 
     EvaluatedThreeBandArchetypeNode output{};
+    output.localSlopeGradient = archetypeContext.localSlopeGradient;
+    output.brittleDamageFraction = static_cast<float>(std::clamp(archetypeContext.brittleDamage, 0.0, 1.0));
+    output.columnIndex = archetypeContext.columnIndex;
+
     const auto primaryArchetype = regionalWeights.primaryIdentifier;
     if (primaryArchetype == engine::terrainArchetypes::ArchetypeIdentifier::Fallback) {
-        output.elevationMeters = continuousElevationMeters;
+        output.elevationMeters = archetypeContext.solidSeabedElevationMeters;
         output.linearAlbedoRgb = engine::terrainArchetypes::fallbackLinearAlbedoRgb;
         output.opticalProperties.roughness = engine::terrainArchetypes::fallbackSurfaceRoughness;
-        output.surfaceTemperatureKelvin = sample.surfaceTemperatureKelvin;
+        output.surfaceTemperatureKelvin = static_cast<float>(archetypeContext.surfaceTemperatureKelvin);
         output.isFallbackGrey = true;
         return output;
     }
@@ -137,7 +141,7 @@ struct EvaluatedThreeBandArchetypeNode {
         const float bulkTemperatureKelvin =
             localFeature.fluid.hasFluid ? localFeature.fluid.fluidTemperatureKelvin
                                         : static_cast<float>(archetypeContext.surfaceTemperatureKelvin);
-        output.elevationMeters = continuousElevationMeters;
+        output.elevationMeters = archetypeContext.solidSeabedElevationMeters;
         output.linearAlbedoRgb = engine::terrainArchetypes::chilledSilicateCrustAlbedoRgb;
         output.opticalProperties.roughness = engine::terrainArchetypes::chilledSilicateCrustRoughness;
         output.surfaceTemperatureKelvin = bulkTemperatureKelvin;
@@ -147,12 +151,13 @@ struct EvaluatedThreeBandArchetypeNode {
 
     // LiquidWaterOcean distant horizon envelope combining FluidChannel + VolumeChannel for horizon continuity.
     const float seaIceFraction = std::clamp(localFeature.fluid.surfaceIceCoverFraction, 0.0f, 1.0f);
-    const auto& ocean = sample.oceanSurfaceDecomposition;
     const double waterSurfaceElevationMeters =
-        localFeature.fluid.hasFluid ? localFeature.fluid.fluidSurfaceElevationMeters : continuousElevationMeters;
-    const double freeboardMeters = (seaIceFraction > 0.05f && std::isfinite(ocean.seaIceFreeboardDeltaMeters))
-                                       ? std::max(0.0, ocean.seaIceFreeboardDeltaMeters)
-                                       : 0.0;
+        localFeature.fluid.hasFluid ? localFeature.fluid.fluidSurfaceElevationMeters
+                                    : archetypeContext.waterSurfaceReferenceElevationMeters;
+    const double freeboardMeters =
+        (seaIceFraction > 0.05f && std::isfinite(archetypeContext.seaIceFreeboardDeltaMeters))
+            ? std::max(0.0, archetypeContext.seaIceFreeboardDeltaMeters)
+            : 0.0;
     constexpr glm::vec3 deepOceanHorizonAlbedoRgb{0.015f, 0.042f, 0.085f};
     output.elevationMeters = waterSurfaceElevationMeters + freeboardMeters;
     output.linearAlbedoRgb =

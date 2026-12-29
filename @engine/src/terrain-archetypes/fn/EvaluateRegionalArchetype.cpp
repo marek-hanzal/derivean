@@ -38,6 +38,10 @@ ArchetypeTileRevisionSignature computeArchetypeTileRevisionSignature(
     surficialHash = detail::combineSignatureHashDouble(surficialHash, worldContext.surfaceLiquidFraction);
     surficialHash = detail::combineSignatureHashDouble(surficialHash, worldContext.waterDepthMeters);
     surficialHash = detail::combineSignatureHashDouble(surficialHash, worldContext.surfaceIceFraction);
+    surficialHash = detail::combineSignatureHashDouble(surficialHash, worldContext.seaIceFreeboardDeltaMeters);
+    surficialHash = detail::combineSignatureHashFloat(surficialHash, worldContext.oceanSignificantWaveHeightMeters);
+    surficialHash = detail::combineSignatureHashFloat(surficialHash, worldContext.oceanPeakWavePeriodSeconds);
+    surficialHash = detail::combineSignatureHashWord(surficialHash, worldContext.hasWater ? 1ULL : 0ULL);
     surficialHash = detail::combineSignatureHashDouble(surficialHash, worldContext.snowMassKilogramsPerSquareMeter);
     surficialHash = detail::combineSignatureHashDouble(surficialHash, worldContext.poreMoistureFraction);
     surficialHash =

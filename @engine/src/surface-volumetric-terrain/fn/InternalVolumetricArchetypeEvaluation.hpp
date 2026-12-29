@@ -1,33 +1,22 @@
 #pragma once
 
-#include "surface-relief/schema/SurfaceMaterialSample.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnContext.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
-#include "terrain-archetypes/fn/BuildWorldArchetypeContext.hpp"
 #include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 
 #include <algorithm>
-#include <glm/vec3.hpp>
 
 namespace derivean::engine::surfaceVolumetricTerrain::detail {
 
-// Evaluates Layer 1 (Regional) + Layer 2 (VolumeChannel) of the terrain-archetypes hierarchy directly without
-// allocating micro-clutter instance vectors, updating base planetary column state before live surface overlays run.
-inline void applyAuthoritativeArchetypeToVolumetricColumn(const surfaceExplorer::SurfaceMaterialSample& materialSample,
-                                                          glm::dvec3 directionUnit, double radiusMeters,
-                                                          double sampledElevationMeters,
-                                                          double sculptingLevelOfDetailWeight,
-                                                          VolumetricTerrainColumnContext& contextInOut) noexcept {
-    terrainArchetypes::WorldArchetypeContext archetypeContext =
-        terrainArchetypes::buildWorldArchetypeContextFromSurfaceMaterialSample(
-            materialSample, core::Vector3Double{directionUnit.x, directionUnit.y, directionUnit.z}, radiusMeters);
-    archetypeContext.planetSeed = contextInOut.planetSeed;
-    archetypeContext.localSlopeGradient = contextInOut.macroSlopeMagnitude;
-    archetypeContext.surfaceTemperatureKelvin = static_cast<double>(contextInOut.surfaceTemperatureKelvin);
-
+// Evaluates Layer 1 (Regional) + Layer 2 (VolumeChannel) of the terrain-archetypes hierarchy directly from a raw SCVT
+// WorldArchetypeContext without allocating micro-clutter vectors or routing through legacy SurfaceMaterialSample stacks.
+inline void applyAuthoritativeArchetypeToVolumetricColumn(
+    const terrainArchetypes::WorldArchetypeContext& archetypeContext, double sculptingLevelOfDetailWeight,
+    VolumetricTerrainColumnContext& contextInOut) noexcept {
     constexpr terrainArchetypes::ArchetypeDebugSettings volumeOnlyDebugSettings{
         .enableMicroLayer = false,
         .enableInstanceChannel = false,
@@ -56,7 +45,7 @@ inline void applyAuthoritativeArchetypeToVolumetricColumn(const surfaceExplorer:
         contextInOut.archetypeTemperatureKelvin = contextInOut.surfaceTemperatureKelvin;
         contextInOut.archetypeMoltenCrustWeight = 0.0f;
         contextInOut.archetypeWetnessFraction = 0.0f;
-        contextInOut.solidBedElevationMeters = sampledElevationMeters;
+        contextInOut.solidBedElevationMeters = archetypeContext.solidSeabedElevationMeters;
         contextInOut.matteAlbedoRgb = terrainArchetypes::fallbackLinearAlbedoRgb;
         contextInOut.opticalProperties.roughness = terrainArchetypes::fallbackSurfaceRoughness;
         contextInOut.opticalProperties.wetness = 0.0f;
@@ -77,7 +66,8 @@ inline void applyAuthoritativeArchetypeToVolumetricColumn(const surfaceExplorer:
         contextInOut.archetypeWetnessFraction = 0.0f;
         contextInOut.hasAuthoritativeMoltenSurface = true;
         contextInOut.moltenSuppressionWeight = 0.0;
-        contextInOut.solidBedElevationMeters = sampledElevationMeters - localFeature.volume.signedDistanceMeters;
+        contextInOut.solidBedElevationMeters =
+            archetypeContext.solidSeabedElevationMeters - localFeature.volume.signedDistanceMeters;
         contextInOut.matteAlbedoRgb = localFeature.volume.linearAlbedoRgb;
         contextInOut.surfaceTemperatureKelvin = localFeature.volume.temperatureKelvin;
         contextInOut.opticalProperties.roughness = localFeature.volume.roughness;
@@ -92,10 +82,9 @@ inline void applyAuthoritativeArchetypeToVolumetricColumn(const surfaceExplorer:
     contextInOut.archetypeTemperatureKelvin = localFeature.volume.temperatureKelvin;
     contextInOut.archetypeMoltenCrustWeight = 0.0f;
     contextInOut.archetypeWetnessFraction = localFeature.volume.wetnessFraction;
-    const auto& ocean = materialSample.oceanSurfaceDecomposition;
-    if (ocean.hasWater && !contextInOut.consolidatedSeaIce) {
+    if (archetypeContext.hasWater && !contextInOut.consolidatedSeaIce) {
         contextInOut.solidBedElevationMeters = clampVolumetricSubmergedBedElevationMeters(
-            ocean.solidBedElevationMeters, ocean.waterSurfaceReferenceElevationMeters);
+            archetypeContext.solidSeabedElevationMeters, archetypeContext.waterSurfaceReferenceElevationMeters);
         contextInOut.matteAlbedoRgb = localFeature.volume.linearAlbedoRgb;
         contextInOut.opticalProperties.roughness = localFeature.volume.roughness;
         contextInOut.opticalProperties.wetness = localFeature.volume.wetnessFraction;

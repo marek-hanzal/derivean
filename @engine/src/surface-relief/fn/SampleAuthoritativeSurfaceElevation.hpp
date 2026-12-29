@@ -5,13 +5,12 @@
 #include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
+#include "surface-relief/fn/ApplyAuthoritativeImpactCraterOverlay.hpp"
 #include "surface-relief/fn/ApplyLocalFlowOverlayToSurfaceSample.hpp"
+#include "surface-relief/fn/ApplyRawHydrosphereSurfaceOverlay.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
-#include "surface-relief/fn/EvaluateGeologicalSurfaceOptics.hpp"
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
-#include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
-#include "surface-relief/fn/InternalAuthoritativeElevationOverlays.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
@@ -22,7 +21,8 @@
 
 namespace derivean::engine::surfaceExplorer {
 
-// Zero-drift single-point evaluator reading authoritative Delaunay-interpolated 2D column elevations and temperatures.
+// Zero-drift single-point evaluator reading raw Delaunay-interpolated 2D column elevations, authoritative
+// @simulation impact craters, raw SCVT hydrosphere, and clean DayTime live deltas.
 struct UnifiedAuthoritativeElevationSampler {
     const planetRun::Snapshot* snapshot = nullptr;
     std::shared_ptr<const AuthoritativeCrustalReliefData> cachedRelief;
@@ -77,49 +77,25 @@ struct UnifiedAuthoritativeElevationSampler {
             skinKelvin += weight * static_cast<double>(relief.cellSurfaceTemperaturesKelvin[cellIndex]);
             albedo += static_cast<float>(weight) * relief.cellMatteAlbedoRgb[cellIndex];
         }
-        const double macroBaseElevationMeters = elevationMeters;
-        SurfaceProcessPointSample resolvedProcessSample{};
-        bool hasResolvedProcessSample = false;
-        const MultiscaleLandformEvaluation landformEvaluation = detail::applyCachedAuthoritativeLandformRelief(
-            *cachedRelief, location.vertexCellIndices, location.barycentricWeights, surfaceDirectionUnit,
-            meanSurfaceRadiusMeters, skinKelvin, elevationMeters, &resolvedProcessSample, &hasResolvedProcessSample);
+
         const bool evaluateSurfaceAlbedo = matteAlbedoRgbOut != nullptr || oceanDecompositionOut != nullptr;
-        SurfaceOpticalProperties sampledOpticalProperties{};
-        if (evaluateSurfaceAlbedo && relief.processFields.valid) {
-            applyGeologicalSurfaceOpticsOverlay(
-                relief.processFields, relief.cellPlasticDamages, relief.cellLiquidMassFractions, &relief.hydrosphere,
-                relief.hasAuthoritativeSurfaceWater, location.vertexCellIndices, location.barycentricWeights,
-                surfaceDirectionUnit, meanSurfaceRadiusMeters, relief.planetSeed, elevationMeters,
-                macroBaseElevationMeters, skinKelvin, 0.25, albedo, &sampledOpticalProperties,
-                hasResolvedProcessSample ? &resolvedProcessSample : nullptr, landformEvaluation.combinedSlopeMagnitude,
-                landformEvaluation.applied ? &landformEvaluation : nullptr);
-        }
         ImpactCraterOpticalState craterOpticalState{};
-        detail::applyGuardedAuthoritativeBasaltAndCraters(
-            *cachedRelief, *surfaceGrid, direction, surfaceDirectionUnit, location.nearestCellIndex,
-            location.vertexCellIndices, location.barycentricWeights, meanSurfaceRadiusMeters, elevationMeters,
-            evaluateSurfaceAlbedo ? &albedo : nullptr, evaluateSurfaceAlbedo ? &sampledOpticalProperties : nullptr,
-            evaluateSurfaceAlbedo ? &craterOpticalState : nullptr);
+        if (relief.hasImpactCraters && relief.impactCatalog && relief.impactSpatialIndex) {
+            applyAuthoritativeImpactCraterOverlay(
+                *surfaceGrid, *relief.impactCatalog, *relief.impactSpatialIndex, direction, location.nearestCellIndex,
+                elevationMeters, evaluateSurfaceAlbedo ? &albedo : nullptr,
+                evaluateSurfaceAlbedo ? &craterOpticalState : nullptr, nullptr, &location.vertexCellIndices,
+                &location.barycentricWeights);
+        }
+
         OceanAndSeaIceSurfaceDecomposition decomposition{
             .solidBedElevationMeters = elevationMeters,
             .dryBedAlbedoRgb = albedo,
         };
         if (relief.hasAuthoritativeSurfaceWater) {
-            applyOceanAndSeaIceSurfaceOverlay(relief.hydrosphere, location.vertexCellIndices,
-                                              location.barycentricWeights, surfaceDirectionUnit,
-                                              meanSurfaceRadiusMeters, relief.planetSeed, skinKelvin, elevationMeters,
-                                              evaluateSurfaceAlbedo ? &albedo : nullptr, 0.25, &decomposition);
-            if (!decomposition.hasWater && landformEvaluation.hasRegionalLakeSurface) {
-                const double effectiveRegionalLakeDepthMeters = computeEffectiveRegionalPondedWaterDepthMeters(
-                    landformEvaluation.hasRegionalLakeSurface, landformEvaluation.regionalLakeSurfaceElevationMeters,
-                    elevationMeters);
-                if (effectiveRegionalLakeDepthMeters > 0.0) {
-                    applyRegionalPondedWaterSurfaceOverlay(effectiveRegionalLakeDepthMeters, skinKelvin,
-                                                           elevationMeters, evaluateSurfaceAlbedo ? &albedo : nullptr,
-                                                           &decomposition,
-                                                           evaluateSurfaceAlbedo ? &sampledOpticalProperties : nullptr);
-                }
-            }
+            applyRawHydrosphereSurfaceOverlay(relief.hydrosphere, location.vertexCellIndices,
+                                              location.barycentricWeights, skinKelvin, elevationMeters,
+                                              evaluateSurfaceAlbedo ? &albedo : nullptr, &decomposition, nullptr);
         }
 
         float temperatureFloat = static_cast<float>(skinKelvin);
@@ -180,30 +156,18 @@ struct AuthoritativeSurfaceDatumSample {
     OceanAndSeaIceSurfaceDecomposition oceanDecomposition{.solidBedElevationMeters = elevationMeters};
     if (includeFullProcessRelief) {
         if (const auto cachedRelief = acquireAuthoritativeCrustalReliefData(snapshot); cachedRelief) {
-            const glm::dvec3 surfaceDirectionUnit{unitDirection.coordinateX, unitDirection.coordinateY,
-                                                  unitDirection.coordinateZ};
-            const MultiscaleLandformEvaluation landformEvaluation = detail::applyCachedAuthoritativeLandformRelief(
-                *cachedRelief, location.vertexCellIndices, location.barycentricWeights, surfaceDirectionUnit,
-                result.meanSurfaceRadiusMeters, skinKelvin, elevationMeters);
-            detail::applyGuardedAuthoritativeBasaltAndCraters(
-                *cachedRelief, *columns->grid, unitDirection, surfaceDirectionUnit, location.nearestCellIndex,
-                location.vertexCellIndices, location.barycentricWeights, result.meanSurfaceRadiusMeters,
-                elevationMeters, nullptr, nullptr, nullptr);
+            const PlanetarySurfaceRelief& relief = cachedRelief->relief;
+            if (relief.hasImpactCraters && relief.impactCatalog && relief.impactSpatialIndex) {
+                applyAuthoritativeImpactCraterOverlay(
+                    *columns->grid, *relief.impactCatalog, *relief.impactSpatialIndex, unitDirection,
+                    location.nearestCellIndex, elevationMeters, nullptr, nullptr, nullptr, &location.vertexCellIndices,
+                    &location.barycentricWeights);
+            }
             oceanDecomposition.solidBedElevationMeters = elevationMeters;
-            if (cachedRelief->relief.hasAuthoritativeSurfaceWater) {
-                applyOceanAndSeaIceSurfaceOverlay(cachedRelief->relief.hydrosphere, location.vertexCellIndices,
-                                                  location.barycentricWeights, surfaceDirectionUnit,
-                                                  result.meanSurfaceRadiusMeters, cachedRelief->relief.planetSeed,
-                                                  skinKelvin, elevationMeters, nullptr, 0.25, &oceanDecomposition);
-                if (!oceanDecomposition.hasWater && landformEvaluation.hasRegionalLakeSurface) {
-                    const double effectiveRegionalLakeDepthMeters = computeEffectiveRegionalPondedWaterDepthMeters(
-                        landformEvaluation.hasRegionalLakeSurface,
-                        landformEvaluation.regionalLakeSurfaceElevationMeters, elevationMeters);
-                    if (effectiveRegionalLakeDepthMeters > 0.0) {
-                        applyRegionalPondedWaterSurfaceOverlay(effectiveRegionalLakeDepthMeters, skinKelvin,
-                                                               elevationMeters, nullptr, &oceanDecomposition, nullptr);
-                    }
-                }
+            if (relief.hasAuthoritativeSurfaceWater) {
+                applyRawHydrosphereSurfaceOverlay(relief.hydrosphere, location.vertexCellIndices,
+                                                  location.barycentricWeights, skinKelvin, elevationMeters, nullptr,
+                                                  &oceanDecomposition, nullptr);
             }
         }
     }

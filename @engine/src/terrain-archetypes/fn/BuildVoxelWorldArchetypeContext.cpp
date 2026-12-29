@@ -22,6 +22,7 @@ WorldArchetypeContext buildWorldArchetypeContextFromSurfaceVoxelColumn(
     context.planetRadiusMeters = resolvedRadiusMeters;
     context.unitDirection = detail::sanitizeUnitDirectionVector(unitDirection);
     context.elevationMeters = surfaceExplorer::surfaceVoxelColumnElevationMeters(voxelColumn);
+    context.solidSeabedElevationMeters = context.elevationMeters;
     context.worldPositionMeters =
         core::scaleVector(context.unitDirection, resolvedRadiusMeters + context.elevationMeters);
     return applyLiveArchetypeEvents(context, liveEvents);
@@ -36,15 +37,32 @@ WorldArchetypeContext buildWorldArchetypeContextFromSurfaceMaterialSample(
     const double temperatureKelvin = detail::sanitizeFiniteDouble(materialSample.surfaceTemperatureKelvin, 0.0);
     context.surfaceTemperatureKelvin = temperatureKelvin > 0.0 ? temperatureKelvin : defaultSurfaceTemperatureKelvin;
     context.surfaceLiquidFraction = detail::sanitizeClampedUnitDouble(materialSample.liquidMassFraction);
-    if (materialSample.oceanSurfaceDecomposition.hasWater) {
-        context.elevationMeters = detail::sanitizeFiniteDouble(
-            materialSample.oceanSurfaceDecomposition.solidBedElevationMeters, context.elevationMeters);
+    const auto& ocean = materialSample.oceanSurfaceDecomposition;
+    context.hasWater = ocean.hasWater;
+    context.hasNearbyWaterSurface = ocean.hasNearbyWaterSurface;
+    if (ocean.hasNearbyWaterSurface && std::isfinite(ocean.waterSurfaceReferenceElevationMeters)) {
+        context.waterSurfaceReferenceElevationMeters = ocean.waterSurfaceReferenceElevationMeters;
+    }
+    if (ocean.hasWater) {
+        context.elevationMeters = detail::sanitizeFiniteDouble(ocean.solidBedElevationMeters, context.elevationMeters);
+        context.solidSeabedElevationMeters = context.elevationMeters;
         context.worldPositionMeters =
             core::scaleVector(context.unitDirection, context.planetRadiusMeters + context.elevationMeters);
-        context.waterDepthMeters =
-            detail::sanitizeNonNegativeDouble(materialSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters);
-        context.surfaceIceFraction =
-            detail::sanitizeClampedUnitDouble(materialSample.oceanSurfaceDecomposition.seaIceConcentrationFraction);
+        context.waterDepthMeters = detail::sanitizeNonNegativeDouble(ocean.effectiveWaterDepthMeters);
+        context.waterSurfaceReferenceElevationMeters = detail::sanitizeFiniteDouble(
+            ocean.waterSurfaceReferenceElevationMeters, context.elevationMeters + context.waterDepthMeters);
+        context.surfaceIceFraction = detail::sanitizeClampedUnitDouble(ocean.seaIceConcentrationFraction);
+        context.seaIceBlendWeight = static_cast<float>(detail::sanitizeClampedUnitDouble(ocean.seaIceBlendWeight));
+        context.seaIceFreeboardDeltaMeters = detail::sanitizeNonNegativeDouble(ocean.seaIceFreeboardDeltaMeters);
+        context.oceanSignificantWaveHeightMeters =
+            static_cast<float>(detail::sanitizeNonNegativeDouble(ocean.oceanSignificantWaveHeightMeters));
+        context.oceanPeakWavePeriodSeconds =
+            static_cast<float>(detail::sanitizeNonNegativeDouble(ocean.oceanPeakWavePeriodSeconds));
+        context.oceanDominantWaveDirectionUnit = {
+            static_cast<double>(ocean.oceanDominantWaveDirectionUnit.x),
+            static_cast<double>(ocean.oceanDominantWaveDirectionUnit.y),
+            static_cast<double>(ocean.oceanDominantWaveDirectionUnit.z),
+        };
     }
     context.poreMoistureFraction = detail::sanitizeClampedUnitDouble(materialSample.opticalProperties.wetness);
     const double snowFraction =

@@ -4,10 +4,8 @@
 #include "math/fn/Smoothstep.hpp"
 #include "planet-surface/fn/PackSurfaceAlbedo.hpp"
 #include "planet-surface/fn/PackSurfaceTemperatureAndAttributes.hpp"
-#include "regional-landscape/fn/MesoscaleTileBlendSet.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
-#include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-volumetric-terrain/fn/PackVolumetricTerrainGpuVertices.hpp"
 #include "three-band-terrain/constant/ThreeBandTerrainRenderConstants.hpp"
@@ -30,10 +28,6 @@ namespace {
 using detail::BandBSampledNodeRecord;
 using namespace engine::breaklineMeshlets;
 using namespace engine::surfaceExplorer;
-
-[[nodiscard]] float readProcessChannel(const std::vector<float>& channel, std::uint32_t cellIndex) noexcept {
-    return cellIndex < channel.size() ? channel[cellIndex] : 0.0f;
-}
 
 } // namespace
 
@@ -82,22 +76,8 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
                 explorer, {eastMeters / planetRadiusMeters, 1.0, southMeters / planetRadiusMeters}));
             const double horizontalDistanceMeters =
                 std::hypot(eastMeters - explorer.chartMeters.x, southMeters - explorer.chartMeters.y);
-            constexpr double bandBMesoscaleHandoffRampStartMeters = 1'536.0;
-            constexpr double bandBMesoscaleHandoffRampEndMeters = 4'096.0;
-            const double mesoscaleCutoffFilterWidthMeters =
-                std::max(nodeSpacingMeters, engine::regionalLandscape::mesoscaleFilterWidthEndMeters);
-            const double farMesoscaleAttenuationWeight = simulation::math::evaluateSmoothStep(
-                bandBMesoscaleHandoffRampStartMeters, bandBMesoscaleHandoffRampEndMeters, horizontalDistanceMeters);
-            const double effectiveFilterWidthMeters =
-                nodeSpacingMeters +
-                farMesoscaleAttenuationWeight * (mesoscaleCutoffFilterWidthMeters - nodeSpacingMeters);
-            double continuousElevationMeters = 0.0;
-            const SurfaceMaterialSample sample =
-                sampleSurfaceReliefWithHint(relief, surfaceDirectionUnit, triangleHint, &continuousElevationMeters,
-                                            nullptr, nullptr, false, nullptr, effectiveFilterWidthMeters);
             const detail::EvaluatedThreeBandArchetypeNode evaluatedNode = detail::evaluateBandBArchetypeNode(
-                sample, surfaceDirectionUnit, planetRadiusMeters, planetary.planetSeed, continuousElevationMeters,
-                horizontalDistanceMeters);
+                relief, surfaceDirectionUnit, planetRadiusMeters, triangleHint, horizontalDistanceMeters);
             const bool isFallback = evaluatedNode.isFallbackGrey;
             tileHasAnyFallbackNode = tileHasAnyFallbackNode || isFallback;
             tileHasAnyNonFallbackNode = tileHasAnyNonFallbackNode || !isFallback;
@@ -106,24 +86,13 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
             minimumElevationMeters = std::min(minimumElevationMeters, evaluatedNode.elevationMeters);
             maximumElevationMeters = std::max(maximumElevationMeters, evaluatedNode.elevationMeters);
             maximumTileSlopeMagnitude =
-                std::max(maximumTileSlopeMagnitude, std::max(0.0, sample.landformEvaluation.combinedSlopeMagnitude));
-            tileInput.shearDiscontinuityDisplacementMeters[slot] =
-                isFallback
-                    ? 0.0
-                    : (static_cast<double>(sample.landformEvaluation.regionalFaultFractureWeight) *
-                           std::max(1.0, std::abs(sample.landformEvaluation.tectonicElevationDeltaMeters)) +
-                       static_cast<double>(sample.landformEvaluation.mesoscaleStratified.breaklineSharpnessWeight) *
-                           4.0);
-            tileInput.drainageAccumulationSquareMeters[slot] =
-                (!isFallback && sample.landformEvaluation.regionalDrainageAreaLog > 0.0f)
-                    ? std::pow(10.0, static_cast<double>(sample.landformEvaluation.regionalDrainageAreaLog))
-                    : 0.0;
+                std::max(maximumTileSlopeMagnitude, std::max(0.0, evaluatedNode.localSlopeGradient));
+            tileInput.shearDiscontinuityDisplacementMeters[slot] = 0.0;
+            tileInput.drainageAccumulationSquareMeters[slot] = 0.0;
 
-            const std::uint32_t columnIndex = sample.nearestColumnIndex;
-            const auto& mesoscale = sample.landformEvaluation.mesoscaleStratified;
             sampledNodes[slot] = BandBSampledNodeRecord{
                 .elevationMeters = evaluatedNode.elevationMeters,
-                .mesoscaleElevationDeltaMeters = (!isFallback && mesoscale.applied) ? mesoscale.elevationDeltaMeters : 0.0,
+                .mesoscaleElevationDeltaMeters = 0.0,
                 .linearAlbedo = evaluatedNode.linearAlbedoRgb,
                 .bedrockSubstrateAlbedo = evaluatedNode.linearAlbedoRgb,
                 .opticalProperties = evaluatedNode.opticalProperties,
@@ -131,12 +100,9 @@ CompiledBandBMeshletTile buildBandBMeshletTile(const BandBMeshletTileKey& tileKe
                 .bareBedrockExposure = 0.0f,
                 .overburdenCoverFraction = 1.0f,
                 .snowIceCoverFraction = evaluatedNode.snowIceCoverFraction,
-                .brittleDamageFraction =
-                    (!isFallback && mesoscale.applied)
-                        ? mesoscale.exposedHorizonBrittleDamageFraction
-                        : (isFallback ? 0.0f : readProcessChannel(planetary.cellPlasticDamages, columnIndex)),
-                .seepageWetnessFraction = (!isFallback && mesoscale.applied) ? mesoscale.seepageFaceWetnessWeight : 0.0f,
-                .mesoscaleApplied = !isFallback && mesoscale.applied,
+                .brittleDamageFraction = isFallback ? 0.0f : evaluatedNode.brittleDamageFraction,
+                .seepageWetnessFraction = 0.0f,
+                .mesoscaleApplied = false,
                 .authoritativeMoltenPlate = evaluatedNode.authoritativeMoltenPlate,
             };
         }

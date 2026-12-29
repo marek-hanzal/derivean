@@ -4,8 +4,8 @@
 #include "archetype-fluid/fn/BuildArchetypeFluidMeshTopology.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
-#include "terrain-archetypes/fn/BuildWorldArchetypeContext.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeHierarchy.hpp"
+#include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
 #include <algorithm>
@@ -33,9 +33,8 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(const ArchetypeFluidTileKey& 
     const double originSouthMeters = static_cast<double>(tileKey.northMeters);
     const double edgeMeters = static_cast<double>(tileKey.edgeMeters);
     const double nodeSpacingMeters = edgeMeters / static_cast<double>(archetypeFluidCellsPerSide);
-    // Use LOD-independent canonical filter width and detail budget for FluidChannel queries so shared border vertices
-    // between adjacent fine and coarse tiles evaluate bitwise-identical still-water elevation, depth, and wave state.
-    const double filterWidthMeters = archetypeFluidCanonicalFilterWidthMeters;
+    // Use LOD-independent canonical detail budget for FluidChannel queries so shared border vertices between adjacent
+    // fine and coarse tiles evaluate bitwise-identical still-water elevation, depth, and wave state.
     const engine::terrainArchetypes::ArchetypeDetailBudget detailBudget{.detailBudget = 1.0};
     const engine::terrainArchetypes::LiveArchetypeEvents liveEvents{};
 
@@ -51,27 +50,12 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(const ArchetypeFluidTileKey& 
             const double eastMeters = originEastMeters + static_cast<double>(eastIndex) * nodeSpacingMeters;
             const glm::dvec3 surfaceDirectionUnit = glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(
                 explorer, {eastMeters / planetRadiusMeters, 1.0, southMeters / planetRadiusMeters}));
-            double continuousElevationMeters = 0.0;
-            const engine::surfaceExplorer::SurfaceMaterialSample materialSample =
-                engine::surfaceExplorer::sampleSurfaceReliefWithHint(
-                    relief, surfaceDirectionUnit, triangleHint, &continuousElevationMeters, nullptr, nullptr, false,
-                    nullptr, filterWidthMeters);
-
             const core::Vector3Double unitDirection{surfaceDirectionUnit.x, surfaceDirectionUnit.y,
                                                     surfaceDirectionUnit.z};
-            engine::terrainArchetypes::WorldArchetypeContext worldContext =
-                engine::terrainArchetypes::buildWorldArchetypeContextFromSurfaceMaterialSample(
-                    materialSample, unitDirection, planetRadiusMeters);
-            worldContext.planetSeed = relief.planetaryCells->planetSeed;
-            worldContext.sourceRevision = relief.sourceMatterRevision;
-            if (!materialSample.oceanSurfaceDecomposition.hasWater && std::isfinite(continuousElevationMeters)) {
-                worldContext.elevationMeters = continuousElevationMeters;
-                worldContext.worldPositionMeters = {
-                    unitDirection.coordinateX * (planetRadiusMeters + continuousElevationMeters),
-                    unitDirection.coordinateY * (planetRadiusMeters + continuousElevationMeters),
-                    unitDirection.coordinateZ * (planetRadiusMeters + continuousElevationMeters),
-                };
-            }
+
+            const engine::terrainArchetypes::WorldArchetypeContext worldContext =
+                engine::terrainArchetypes::sampleWorldArchetypeContextDirect(
+                    relief, unitDirection, planetRadiusMeters, triangleHint, liveEvents);
 
             const engine::terrainArchetypes::ArchetypeCompositeSample compositeSample =
                 engine::terrainArchetypes::evaluateArchetypeHierarchy(
@@ -81,31 +65,30 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(const ArchetypeFluidTileKey& 
             detail::SampledFluidNode& node = nodes[detail::fluidGridSlotIndex(eastIndex, southIndex)];
             node.eastMeters = eastMeters;
             node.southMeters = southMeters;
-            const auto& ocean = materialSample.oceanSurfaceDecomposition;
-            const double bedElevationMeters =
-                ocean.hasWater && std::isfinite(ocean.solidBedElevationMeters)
-                    ? ocean.solidBedElevationMeters
-                    : (std::isfinite(continuousElevationMeters) ? continuousElevationMeters : worldContext.elevationMeters);
+            const double bedElevationMeters = worldContext.solidSeabedElevationMeters;
             node.terrainElevationMeters = bedElevationMeters;
-            node.hasNearbyWaterSurface = ocean.hasNearbyWaterSurface && std::isfinite(ocean.waterSurfaceReferenceElevationMeters);
+            node.hasNearbyWaterSurface = worldContext.hasNearbyWaterSurface &&
+                                         std::isfinite(worldContext.waterSurfaceReferenceElevationMeters);
             node.waterSurfaceReferenceElevationMeters =
-                node.hasNearbyWaterSurface ? ocean.waterSurfaceReferenceElevationMeters : bedElevationMeters;
+                node.hasNearbyWaterSurface ? worldContext.waterSurfaceReferenceElevationMeters : bedElevationMeters;
 
             const bool isOpaqueMeltFluid = fluidSample.fluidMeltFraction > archetypeFluidOpaqueMeltThreshold;
             const bool hasConsolidatedSeaIce =
-                !isOpaqueMeltFluid && ocean.hasWater &&
+                !isOpaqueMeltFluid && worldContext.hasWater &&
                 fluidSample.surfaceIceCoverFraction >= archetypeFluidOpaqueConsolidatedIceThreshold;
             // Anchor liquid ocean surfaces on the wave-free equilibrium reference elevation so adjacent tiles cached
             // at different times share bitwise-identical base elevations while the vertex shader applies live 3D JONSWAP waves.
             const double resolvedFluidElevationMeters =
-                (!isOpaqueMeltFluid && ocean.hasWater && std::isfinite(ocean.waterSurfaceReferenceElevationMeters))
+                (!isOpaqueMeltFluid && worldContext.hasWater &&
+                 std::isfinite(worldContext.waterSurfaceReferenceElevationMeters))
                     ? (hasConsolidatedSeaIce
-                           ? (ocean.waterSurfaceReferenceElevationMeters + std::max(0.0, ocean.seaIceFreeboardDeltaMeters))
-                           : ocean.waterSurfaceReferenceElevationMeters)
+                           ? (worldContext.waterSurfaceReferenceElevationMeters +
+                              std::max(0.0, worldContext.seaIceFreeboardDeltaMeters))
+                           : worldContext.waterSurfaceReferenceElevationMeters)
                     : fluidSample.fluidSurfaceElevationMeters;
             const double resolvedFluidDepthMeters =
-                (!isOpaqueMeltFluid && ocean.hasWater && ocean.planetaryWaterDepthMeters > 0.0)
-                    ? ocean.planetaryWaterDepthMeters
+                (!isOpaqueMeltFluid && worldContext.hasWater && worldContext.waterDepthMeters > 0.0)
+                    ? worldContext.waterDepthMeters
                     : std::max(0.0, fluidSample.fluidDepthMeters);
 
             // Skip coplanar opaque melt sheets where VolumeChannel already owns the solid/molten crust surface so
@@ -121,13 +104,18 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(const ArchetypeFluidTileKey& 
                 node.fluidMeltFraction = std::clamp(fluidSample.fluidMeltFraction, 0.0f, 1.0f);
                 node.coolingCrustSkinFraction = std::clamp(fluidSample.coolingCrustSkinFraction, 0.0f, 1.0f);
                 node.surfaceIceCoverFraction = std::clamp(
-                    std::max(fluidSample.surfaceIceCoverFraction, ocean.seaIceConcentrationFraction), 0.0f, 1.0f);
+                    std::max(fluidSample.surfaceIceCoverFraction, static_cast<float>(worldContext.surfaceIceFraction)),
+                    0.0f, 1.0f);
                 node.flowVelocityMetersPerSecond = std::max(0.0f, fluidSample.flowVelocityMetersPerSecond);
                 node.opticalAbsorptionRgb = fluidSample.opticalAbsorptionRgb;
-                if (!isOpaqueMeltFluid && ocean.hasWater) {
-                    node.oceanSignificantWaveHeightMeters = std::max(0.0f, ocean.oceanSignificantWaveHeightMeters);
-                    node.oceanPeakWavePeriodSeconds = std::max(0.0f, ocean.oceanPeakWavePeriodSeconds);
-                    const glm::dvec3 worldWaveDirection{ocean.oceanDominantWaveDirectionUnit};
+                if (!isOpaqueMeltFluid && worldContext.hasWater) {
+                    node.oceanSignificantWaveHeightMeters = std::max(0.0f, worldContext.oceanSignificantWaveHeightMeters);
+                    node.oceanPeakWavePeriodSeconds = std::max(0.0f, worldContext.oceanPeakWavePeriodSeconds);
+                    const glm::dvec3 worldWaveDirection{
+                        worldContext.oceanDominantWaveDirectionUnit.coordinateX,
+                        worldContext.oceanDominantWaveDirectionUnit.coordinateY,
+                        worldContext.oceanDominantWaveDirectionUnit.coordinateZ,
+                    };
                     const double projectedEast = glm::dot(worldWaveDirection, explorer.east);
                     const double projectedSouth = glm::dot(worldWaveDirection, explorer.south);
                     const double projectedLength = std::hypot(projectedEast, projectedSouth);

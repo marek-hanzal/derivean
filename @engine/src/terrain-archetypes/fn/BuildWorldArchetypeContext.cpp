@@ -161,6 +161,7 @@ WorldArchetypeContext buildWorldArchetypeContextFromPlanetColumn(
                                 ? detail::sanitizeUnitDirectionVector(grid.cellDirections[columnIndex])
                                 : core::Vector3Double{0.0, 1.0, 0.0};
     context.elevationMeters = readColumnDoubleOrDefault(columns.elevationMeters, columnIndex, 0.0);
+    context.solidSeabedElevationMeters = context.elevationMeters;
     context.worldPositionMeters =
         core::scaleVector(context.unitDirection, resolvedRadiusMeters + context.elevationMeters);
 
@@ -183,6 +184,9 @@ WorldArchetypeContext buildWorldArchetypeContextFromPlanetColumn(
         detail::sanitizeNonNegativeDouble(readColumnDoubleOrDefault(columns.waterMassKilograms, columnIndex, 0.0));
     context.waterDepthMeters =
         (waterMassKilograms * inverseCellArea) / simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+    context.hasWater = context.waterDepthMeters > 0.0;
+    context.hasNearbyWaterSurface = context.hasWater;
+    context.waterSurfaceReferenceElevationMeters = context.elevationMeters + context.waterDepthMeters;
     context.surfaceIceFraction =
         detail::sanitizeClampedUnitDouble(readColumnDoubleOrDefault(columns.surfaceIceFraction, columnIndex, 0.0));
 
@@ -190,6 +194,22 @@ WorldArchetypeContext buildWorldArchetypeContextFromPlanetColumn(
         detail::sanitizeNonNegativeDouble(readColumnDoubleOrDefault(columns.surfaceIceMassKilograms, columnIndex, 0.0));
     if (context.waterDepthMeters < liquidWaterMinimumDepthMeters) {
         context.snowMassKilogramsPerSquareMeter = surfaceIceMassKilograms * inverseCellArea;
+    } else if (context.surfaceIceFraction > 1.0e-4 && surfaceIceMassKilograms > 0.0 && inverseCellArea > 0.0) {
+        const double cellAverageIceThicknessMeters =
+            (surfaceIceMassKilograms * inverseCellArea) /
+            simulation::columnHydrosphere::seaIceDensityKilogramsPerCubicMeter;
+        const double maximumFloatingThicknessMeters =
+            context.waterDepthMeters / simulation::columnHydrosphere::archimedesSeaIceDraftRatio;
+        const double inFloeIceThicknessMeters = std::min(
+            cellAverageIceThicknessMeters / std::max(context.surfaceIceFraction, 0.05), maximumFloatingThicknessMeters);
+        const double shorelineIceTaper = detail::evaluateHermiteSmoothStep(0.05, 0.60, context.waterDepthMeters);
+        const double iceMarginTaper = detail::evaluateHermiteSmoothStep(1.0e-4, 0.08, context.surfaceIceFraction);
+        const double effectiveSeaIceCover =
+            std::clamp(context.surfaceIceFraction * shorelineIceTaper * iceMarginTaper, 0.0, 1.0);
+        context.seaIceBlendWeight = static_cast<float>(effectiveSeaIceCover);
+        context.seaIceFreeboardDeltaMeters =
+            std::min(inFloeIceThicknessMeters * simulation::columnHydrosphere::archimedesSeaIceFreeboardRatio, 2.5) *
+            effectiveSeaIceCover;
     }
 
     const double soilMassKilograms = detail::sanitizeNonNegativeDouble(
