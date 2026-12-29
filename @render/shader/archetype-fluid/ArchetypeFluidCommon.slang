@@ -1,0 +1,108 @@
+// Shared GPU vertex payload, batch/pass uniforms, and cancellation-free gnomonic projection for per-tile
+// archetype FluidChannel opaque (molten silicate & consolidated sea ice) and translucent (liquid water) passes.
+#pragma once
+
+#include "planet-surface/PlanetSurfaceUniforms.slang"
+
+struct ArchetypeFluidBatchUniforms {
+    uint baseVertexOffset;
+    uint reservedZero;
+    uint reservedOne;
+    uint reservedTwo;
+};
+
+struct ArchetypeTranslucentFluidPassUniforms {
+    // xy: viewport origin in target pixels, zw: inverse opaque depth texture dimensions (1 / width, 1 / height).
+    float4 viewportOriginAndInverseDepthSize;
+    // x: nearPlaneMeters, y: farPlaneMeters, z: useLinearHdrOutput (> 0.5), w: hasOpaqueSceneCopies (> 0.5).
+    float4 projectionNearFarAndOutputFlags;
+    // xyz: camera look unit vector in local chart axes, w: reserved.
+    float4 cameraLookChartAndReserved;
+    // x: baseVertexOffset, y: viewportWidthPixels, z: viewportHeightPixels, w: reserved.
+    uint4 viewportSizeAndOffsets;
+};
+
+struct ArchetypeFluidVertexOutput {
+    float4 clipPosition : SV_Position;
+    float3 worldCurvedNormal : TEXCOORD0;
+    float3 materialCoordinatesMeters : TEXCOORD1;
+    float3 surfaceOffsetFromEyeMeters : TEXCOORD2;
+    float3 planetCenteredPosition : TEXCOORD3;
+    // x: fluidDepthMeters, y: fluidTemperatureKelvin, z: fluidMeltFraction, w: surfaceIceCoverFraction.
+    float4 fluidStateChannels : TEXCOORD4;
+    // xyz: opticalAbsorptionRgb [1/m], w: fluidPresenceWeight in [0, 1].
+    float4 opticalAbsorptionAndPresence : TEXCOORD5;
+    // x: coolingCrustSkinFraction, y: flowVelocityMetersPerSecond, z: bedElevationMeters, w: reserved.
+    float4 crustVelocityAndBedElevation : TEXCOORD6;
+};
+
+struct ArchetypeFluidGnomonicProjection {
+    float3 eyeRelativePointMeters;
+    float3 projectedPointMeters;
+    float3 eastTangentUnit;
+    float3 outwardUnit;
+    float3 southTangentUnit;
+};
+
+// Cancellation-free spherical gnomonic chart projection preserving millimeter accuracy across planetary radii.
+ArchetypeFluidGnomonicProjection evaluateArchetypeFluidGnomonicProjection(
+    float2 chartMeters, float elevationMeters, float4 eyeMetersAndRadius
+) {
+    const float planetRadiusMeters = max(eyeMetersAndRadius.w, 1.0);
+    const float2 scaledChart = chartMeters / planetRadiusMeters;
+    const float squaredOffset = dot(scaledChart, scaledChart);
+    const float lengthFactor = sqrt(1.0 + squaredOffset);
+    const float inverseLengthFactor = 1.0 / lengthFactor;
+    const float radialDropFactor = squaredOffset * inverseLengthFactor / (1.0 + lengthFactor);
+    const float3 outwardUnit = float3(scaledChart.x, 1.0, scaledChart.y) * inverseLengthFactor;
+    const float3 eyeRelativePointMeters = float3(
+        (chartMeters.x + scaledChart.x * elevationMeters) * inverseLengthFactor - eyeMetersAndRadius.x,
+        (elevationMeters - eyeMetersAndRadius.y) - (planetRadiusMeters + elevationMeters) * radialDropFactor,
+        (chartMeters.y + scaledChart.y * elevationMeters) * inverseLengthFactor - eyeMetersAndRadius.z);
+    const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - outwardUnit * outwardUnit.x);
+    const float3 southTangentUnit = normalize(cross(eastTangentUnit, outwardUnit));
+
+    ArchetypeFluidGnomonicProjection result;
+    result.eyeRelativePointMeters = eyeRelativePointMeters;
+    result.projectedPointMeters = eyeRelativePointMeters + eyeMetersAndRadius.xyz;
+    result.eastTangentUnit = eastTangentUnit;
+    result.outwardUnit = outwardUnit;
+    result.southTangentUnit = southTangentUnit;
+    return result;
+}
+
+ArchetypeFluidVertexOutput buildArchetypeFluidVertexOutput(
+    float4 chartPositionAndDepthMeters, float4 chartNormalAndTemperatureKelvin,
+    float4 meltIcePresenceAndVelocity, float4 opticalAbsorptionAndCrustSkin, PlanetSurfaceUniforms uniforms
+) {
+    const float2 chartMeters = chartPositionAndDepthMeters.xz;
+    const float fluidElevationMeters = chartPositionAndDepthMeters.y;
+    const float fluidDepthMeters = max(chartPositionAndDepthMeters.w, 0.0);
+    const float3 chartNormalRaw = chartNormalAndTemperatureKelvin.xyz;
+    const float chartNormalLength = length(chartNormalRaw);
+    const float3 chartUnitNormal =
+        chartNormalLength > 1.0e-5 ? (chartNormalRaw / chartNormalLength) : float3(0.0, 1.0, 0.0);
+
+    const float planetRadiusMeters = max(uniforms.eyeMetersAndRadius.w, 1.0);
+    const ArchetypeFluidGnomonicProjection projection =
+        evaluateArchetypeFluidGnomonicProjection(chartMeters, fluidElevationMeters, uniforms.eyeMetersAndRadius);
+    const float3 curvedNormalUnit = normalize(
+        chartUnitNormal.x * projection.eastTangentUnit + chartUnitNormal.y * projection.outwardUnit +
+        chartUnitNormal.z * projection.southTangentUnit);
+
+    ArchetypeFluidVertexOutput output;
+    output.clipPosition = mul(uniforms.viewProjection, float4(projection.eyeRelativePointMeters, 1.0));
+    output.worldCurvedNormal = curvedNormalUnit;
+    output.materialCoordinatesMeters = float3(chartMeters.x, fluidElevationMeters, chartMeters.y);
+    output.surfaceOffsetFromEyeMeters = projection.eyeRelativePointMeters;
+    output.planetCenteredPosition = projection.projectedPointMeters / planetRadiusMeters + float3(0.0, 1.0, 0.0);
+    output.fluidStateChannels = float4(
+        fluidDepthMeters, chartNormalAndTemperatureKelvin.w,
+        saturate(meltIcePresenceAndVelocity.x), saturate(meltIcePresenceAndVelocity.y));
+    output.opticalAbsorptionAndPresence = float4(
+        max(opticalAbsorptionAndCrustSkin.xyz, float3(0.0, 0.0, 0.0)), saturate(meltIcePresenceAndVelocity.z));
+    output.crustVelocityAndBedElevation = float4(
+        saturate(opticalAbsorptionAndCrustSkin.w), max(meltIcePresenceAndVelocity.w, 0.0),
+        fluidElevationMeters - fluidDepthMeters, 0.0);
+    return output;
+}
