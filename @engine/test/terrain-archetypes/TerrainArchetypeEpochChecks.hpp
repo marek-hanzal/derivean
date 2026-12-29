@@ -1,6 +1,7 @@
 #pragma once
 
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
+#include "terrain-archetypes/fn/InternalMoltenCrustSlabField.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
 
 #include <algorithm>
@@ -35,20 +36,24 @@ namespace derivean::engine::test::detail {
     solidifiedContext.surfaceLiquidFraction = 0.0;
     const ArchetypeCompositeSample solidifiedSample = evaluateArchetypeHierarchy(moltenSurfaceQuery, solidifiedContext);
 
-    // Verify real 3D stepped polygonal dark charcoal basalt slabs (+0.95 m+) over recessed blazing molten rifts
-    // (-0.45 m), per-slab age-scaled temperatures (620..920 K at 1650 K bulk), fiery incandescent rifts (>= 1420 K),
-    // and continuous cooling rift closure.
+    // Verify real 3D stepped interlocking polygonal crust slabs (+1.10 m tops, ~75-82% coverage) over recessed blazing
+    // molten rifts (-0.50 m), per-slab age-scaled temperatures across old/mid/young plates strictly cooler than bulk
+    // rifts, proportional scaling at 2,398 K, and continuous cooling rift closure as liquidFraction -> 0.
     core::Vector3Double eastTangent{};
     core::Vector3Double northTangent{};
     core::computeLocalEastNorthTangents(moltenContext.unitDirection, eastTangent, northTangent);
     double minimumSlabReliefMeters = 1.0e9;
     double maximumSlabReliefMeters = -1.0e9;
-    float minimumSlabTemperatureKelvin = 1.0e9f;
+    float minimumSlabTopTemperatureKelvin = 1.0e9f;
+    float maximumSlabTopTemperatureKelvin = 0.0f;
+    float minimumHotRiftTemperatureKelvin = 1.0e9f;
     float maximumSlabTemperatureKelvin = 0.0f;
+    int solidSlabSampleCount = 0;
+    int totalGridSampleCount = 0;
     bool sawCoolDarkSlabTop = false;
     bool sawHotRecessedRift = false;
-    for (int offsetEast = -24; offsetEast <= 24; offsetEast += 2) {
-        for (int offsetNorth = -24; offsetNorth <= 24; offsetNorth += 2) {
+    for (int offsetEast = -42; offsetEast <= 42; offsetEast += 2) {
+        for (int offsetNorth = -42; offsetNorth <= 42; offsetNorth += 2) {
             const core::Vector3Double shiftedDirection = core::normalizeVector(core::addVectors(
                 moltenContext.unitDirection,
                 core::addVectors(core::scaleVector(eastTangent, static_cast<double>(offsetEast) / moltenContext.planetRadiusMeters),
@@ -60,23 +65,44 @@ namespace derivean::engine::test::detail {
             const double reliefMeters = -sample.volume.signedDistanceMeters;
             minimumSlabReliefMeters = std::min(minimumSlabReliefMeters, reliefMeters);
             maximumSlabReliefMeters = std::max(maximumSlabReliefMeters, reliefMeters);
-            minimumSlabTemperatureKelvin = std::min(minimumSlabTemperatureKelvin, sample.volume.temperatureKelvin);
             maximumSlabTemperatureKelvin = std::max(maximumSlabTemperatureKelvin, sample.volume.temperatureKelvin);
-            if (reliefMeters > 0.70 && sample.volume.temperatureKelvin >= 610.0f &&
-                sample.volume.temperatureKelvin <= 930.0f && sample.volume.linearAlbedoRgb.r >= 0.045f &&
-                sample.volume.linearAlbedoRgb.r <= 0.105f && sample.volume.roughness >= 0.64f) {
-                sawCoolDarkSlabTop = true;
+            ++totalGridSampleCount;
+            if (sample.volume.moltenCrustWeight >= 0.5f) {
+                ++solidSlabSampleCount;
             }
-            if (reliefMeters < -0.25 && sample.volume.temperatureKelvin >= 1'420.0f &&
+            if (reliefMeters > 0.75 && sample.volume.moltenCrustWeight >= 0.98f) {
+                minimumSlabTopTemperatureKelvin = std::min(minimumSlabTopTemperatureKelvin, sample.volume.temperatureKelvin);
+                maximumSlabTopTemperatureKelvin = std::max(maximumSlabTopTemperatureKelvin, sample.volume.temperatureKelvin);
+                if (sample.volume.temperatureKelvin >= 760.0f && sample.volume.temperatureKelvin <= 1'165.0f &&
+                    sample.volume.linearAlbedoRgb.r >= 0.050f && sample.volume.linearAlbedoRgb.r <= 0.130f &&
+                    sample.volume.roughness >= 0.42f && sample.volume.roughness <= 0.87f) {
+                    sawCoolDarkSlabTop = true;
+                }
+            }
+            if (reliefMeters < -0.30 && sample.volume.temperatureKelvin >= 1'480.0f &&
                 sample.volume.roughness <= 0.45f) {
+                minimumHotRiftTemperatureKelvin = std::min(minimumHotRiftTemperatureKelvin, sample.volume.temperatureKelvin);
                 sawHotRecessedRift = true;
             }
         }
     }
+    const double solidPlateCoverageFraction =
+        static_cast<double>(solidSlabSampleCount) / static_cast<double>(std::max(totalGridSampleCount, 1));
+    const double oldSlabAtHighBulkKelvin = terrainArchetypes::detail::evaluatePerSlabTopTemperatureKelvin(1.0, 2'398.0);
+    const double midSlabAtHighBulkKelvin = terrainArchetypes::detail::evaluatePerSlabTopTemperatureKelvin(0.5, 2'398.0);
+    const double youngSlabAtHighBulkKelvin =
+        terrainArchetypes::detail::evaluatePerSlabTopTemperatureKelvin(0.0, 2'398.0);
+    const bool highBulkThermalSpreadValid =
+        oldSlabAtHighBulkKelvin >= 1'180.0 && oldSlabAtHighBulkKelvin <= 1'220.0 &&
+        midSlabAtHighBulkKelvin >= 1'420.0 && midSlabAtHighBulkKelvin <= 1'460.0 &&
+        youngSlabAtHighBulkKelvin >= 1'660.0 && youngSlabAtHighBulkKelvin <= 1'700.0 &&
+        oldSlabAtHighBulkKelvin < midSlabAtHighBulkKelvin && midSlabAtHighBulkKelvin < youngSlabAtHighBulkKelvin &&
+        youngSlabAtHighBulkKelvin < 2'398.0;
+
     WorldArchetypeContext coolingCrustContext = moltenContext;
     coolingCrustContext.surfaceLiquidFraction = 0.0;
     float maximumCooledTemperatureKelvin = 0.0f;
-    for (int offsetEast = -16; offsetEast <= 16; offsetEast += 4) {
+    for (int offsetEast = -24; offsetEast <= 24; offsetEast += 4) {
         const core::Vector3Double shiftedDirection = core::normalizeVector(core::addVectors(
             coolingCrustContext.unitDirection,
             core::scaleVector(eastTangent, static_cast<double>(offsetEast) / coolingCrustContext.planetRadiusMeters)));
@@ -95,15 +121,20 @@ namespace derivean::engine::test::detail {
         !moltenHalfBudget.instances.empty() && moltenFullBudget.instances.size() >= moltenHalfBudget.instances.size() &&
         moltenFullBudget.instances.size() <= maximumInstancesPerArchetypeSample && !solidifiedSample.fluid.hasFluid &&
         solidifiedSample.regionalWeights.primaryIdentifier == ArchetypeIdentifier::Fallback && sawCoolDarkSlabTop &&
-        sawHotRecessedRift && (maximumSlabReliefMeters - minimumSlabReliefMeters) >= 1.25 &&
-        minimumSlabTemperatureKelvin <= 760.0f && maximumSlabTemperatureKelvin >= 1'420.0f &&
-        maximumCooledTemperatureKelvin <= 930.0f;
+        sawHotRecessedRift && (maximumSlabReliefMeters - minimumSlabReliefMeters) >= 1.40 &&
+        solidPlateCoverageFraction >= 0.65 && solidPlateCoverageFraction <= 0.88 &&
+        (maximumSlabTopTemperatureKelvin - minimumSlabTopTemperatureKelvin) >= 140.0f &&
+        maximumSlabTopTemperatureKelvin < minimumHotRiftTemperatureKelvin && maximumSlabTemperatureKelvin >= 1'510.0f &&
+        maximumCooledTemperatureKelvin <= 1'165.0f && highBulkThermalSpreadValid;
     if (!moltenValid) {
         std::fprintf(stderr,
                      "[FAIL] TerrainArchetypeTests: MoltenSilicateOcean or DetailBudget check failed "
-                     "(relief=[%.2f, %.2f] m, temp=[%.1f, %.1f] K, cooledMax=%.1f K, darkTop=%d, hotRift=%d)\n",
-                     minimumSlabReliefMeters, maximumSlabReliefMeters, minimumSlabTemperatureKelvin,
-                     maximumSlabTemperatureKelvin, maximumCooledTemperatureKelvin, sawCoolDarkSlabTop ? 1 : 0,
+                     "(relief=[%.2f, %.2f] m, coverage=%.2f, slabTop=[%.1f, %.1f] K, riftMin=%.1f K, max=%.1f K, "
+                     "cooledMax=%.1f K, highBulk=[%.1f, %.1f, %.1f] K, darkTop=%d, hotRift=%d)\n",
+                     minimumSlabReliefMeters, maximumSlabReliefMeters, solidPlateCoverageFraction,
+                     minimumSlabTopTemperatureKelvin, maximumSlabTopTemperatureKelvin, minimumHotRiftTemperatureKelvin,
+                     maximumSlabTemperatureKelvin, maximumCooledTemperatureKelvin, oldSlabAtHighBulkKelvin,
+                     midSlabAtHighBulkKelvin, youngSlabAtHighBulkKelvin, sawCoolDarkSlabTop ? 1 : 0,
                      sawHotRecessedRift ? 1 : 0);
         return false;
     }

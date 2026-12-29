@@ -8,23 +8,27 @@
 float3 resolveUnifiedMagmaRiftRimBounce(
     float primaryInsetMeters, float secondaryInsetMeters, float secondaryCrackActivation, float secondaryVisibility,
     float solidMask, float clampedFootprint, float meltGlowScale, float meanRiftKelvin, float localRiftKelvin,
-    float cliffRimBand, float3 resolvedNormalUnit, float3 wallTangentUnit, float3 resolvedAlbedoRgb
+    float cliffRimBand, float3 resolvedNormalUnit, float3 radialUpUnit, float3 wallTangentUnit,
+    float3 resolvedAlbedoRgb
 ) {
     const float rimBounceDistanceFade = 1.0 - smoothstep(1.2, 6.0, clampedFootprint);
-    const float primaryBounceReach = 1.0 - smoothstep(0.0, 5.5, max(primaryInsetMeters, 0.0));
-    const float secondaryBounceReach =
-        (1.0 - smoothstep(0.0, 2.2, max(secondaryInsetMeters, 0.0))) * secondaryCrackActivation *
-        secondaryVisibility * 0.65;
-    const float rimBounceProximity =
-        saturate(max(primaryBounceReach, secondaryBounceReach)) * solidMask * rimBounceDistanceFade * meltGlowScale;
-    if (rimBounceProximity <= 1.0e-3) {
+    const float activeMask = solidMask * rimBounceDistanceFade * meltGlowScale;
+    if (activeMask <= 1.0e-3) {
         return float3(0.0, 0.0, 0.0);
     }
+    const float primaryBounceReach = 1.0 - smoothstep(0.0, 7.0, max(primaryInsetMeters, 0.0));
+    const float secondaryBounceReach =
+        (1.0 - smoothstep(0.0, 2.4, max(secondaryInsetMeters, 0.0))) * secondaryCrackActivation *
+        secondaryVisibility * 0.70;
+    const float rimBounceProximity = saturate(max(primaryBounceReach, secondaryBounceReach));
     const float bounceSourceKelvin = lerp(meanRiftKelvin, localRiftKelvin, 0.35);
     const float3 riftEmissionRadiance = resolveSurfaceEmissionRadiance(bounceSourceKelvin, float4(0.0, 0.0, 0.0, 0.0));
-    const float wallFacing = saturate(0.30 + 0.70 * dot(resolvedNormalUnit, wallTangentUnit));
-    const float bounceStrength = lerp(1.25, 1.80, cliffRimBand);
-    return resolvedAlbedoRgb * riftEmissionRadiance * (bounceStrength * rimBounceProximity * wallFacing);
+    const float wallFacing = saturate(0.32 + 0.68 * dot(resolvedNormalUnit, wallTangentUnit));
+    const float upwardFacing = saturate(0.30 + 0.70 * dot(resolvedNormalUnit, radialUpUnit));
+    const float bounceStrength = lerp(1.65, 2.50, cliffRimBand);
+    const float directionalRimBounce = bounceStrength * rimBounceProximity * wallFacing;
+    const float overheadVolcanicWrap = 0.24 * upwardFacing * lerp(0.55, 1.0, wallFacing);
+    return resolvedAlbedoRgb * riftEmissionRadiance * (activeMask * (directionalRimBounce + overheadVolcanicWrap));
 }
 
 struct UnifiedMagmaGapConvectionSample {
@@ -59,21 +63,43 @@ float3 resolveMagmaDeltaWorldMeters(
 }
 
 float evaluatePerSlabTopTemperatureKelvin(float slabAgeUnit, float bulkTemperatureKelvin) {
-    const float youngSlabKelvin = min(bulkTemperatureKelvin, clamp(bulkTemperatureKelvin * 0.54, 920.0, 1260.0));
-    const float midSlabKelvin = min(youngSlabKelvin, clamp(bulkTemperatureKelvin * 0.44, 780.0, 1080.0));
-    const float oldSlabKelvin = min(midSlabKelvin, clamp(bulkTemperatureKelvin * 0.34, 620.0, 880.0));
+    const float youngSlabKelvin = min(bulkTemperatureKelvin, clamp(bulkTemperatureKelvin * 0.70, 920.0, 1720.0));
+    const float midSlabKelvin = min(youngSlabKelvin, clamp(bulkTemperatureKelvin * 0.60, 780.0, 1520.0));
+    const float oldSlabKelvin = min(midSlabKelvin, clamp(bulkTemperatureKelvin * 0.50, 620.0, 1340.0));
     const float clampedAgeUnit = saturate(slabAgeUnit);
     return clampedAgeUnit < 0.5 ? lerp(youngSlabKelvin, midSlabKelvin, clampedAgeUnit * 2.0)
                                 : lerp(midSlabKelvin, oldSlabKelvin, (clampedAgeUnit - 0.5) * 2.0);
 }
 
+float evaluateSlabCenterConductionScale(float insetMeters, float marginConductionReachMeters) {
+    return lerp(1.0, 0.94, smoothstep(0.0, marginConductionReachMeters, max(insetMeters, 0.0)));
+}
+
+float evaluateSlabTopWithHairlineVeinsKelvin(
+    float baseSlabTopKelvin, float localRiftKelvin, float bulkTemperatureKelvin, float slabAgeUnit,
+    float secondaryEdgeDistanceMeters, float secondaryVisibility, float fineMicroFade, float meltGlowScale,
+    float clampedFootprint, float roughnessNoiseX, float fineMicroNoiseZ
+) {
+    const float youngPlateFactor = 1.0 - smoothstep(0.0, 0.55, slabAgeUnit);
+    const float hairlineWidthMeters = max(0.32, 1.25 * clampedFootprint);
+    const float warpedSubEdgeMeters = max(0.0, secondaryEdgeDistanceMeters + fineMicroNoiseZ * 0.14 * fineMicroFade);
+    const float hairlineCrackGlow = (1.0 - smoothstep(0.0, hairlineWidthMeters, warpedSubEdgeMeters)) *
+                                    youngPlateFactor * secondaryVisibility * meltGlowScale;
+    const float creviceGlow = smoothstep(-0.48, -0.82, roughnessNoiseX + 0.32 * fineMicroNoiseZ * fineMicroFade) *
+                              youngPlateFactor * fineMicroFade * meltGlowScale * 0.45;
+    const float hairlineTargetKelvin =
+        clamp(bulkTemperatureKelvin * 0.82, baseSlabTopKelvin, max(baseSlabTopKelvin, localRiftKelvin));
+    return lerp(baseSlabTopKelvin, hairlineTargetKelvin, saturate(max(hairlineCrackGlow, creviceGlow)));
+}
+
 float evaluateSlabWallAndTopTemperatureKelvin(
     float slabElevationFactor, float slabTopKelvin, float riftKelvin, float bulkTemperatureKelvin
 ) {
+    const float upperRiftKelvin = max(slabTopKelvin, riftKelvin);
     const float rimLowerLipKelvin =
-        clamp(clamp(bulkTemperatureKelvin * 0.72, 1250.0, 1680.0), slabTopKelvin, riftKelvin);
+        clamp(clamp(bulkTemperatureKelvin * 0.84, 1250.0, 2080.0), slabTopKelvin, upperRiftKelvin);
     const float rimMidWallKelvin =
-        clamp(clamp(bulkTemperatureKelvin * 0.58, 1020.0, 1380.0), slabTopKelvin, rimLowerLipKelvin);
+        clamp(clamp(bulkTemperatureKelvin * 0.72, 1020.0, 1820.0), slabTopKelvin, rimLowerLipKelvin);
     float resolvedKelvin = lerp(riftKelvin, rimLowerLipKelvin, smoothstep(0.02, 0.28, slabElevationFactor));
     resolvedKelvin = lerp(resolvedKelvin, rimMidWallKelvin, smoothstep(0.24, 0.64, slabElevationFactor));
     return lerp(resolvedKelvin, slabTopKelvin, smoothstep(0.58, 0.88, slabElevationFactor));
@@ -89,8 +115,8 @@ float evaluateMeanSlabTopWienKelvin(float bulkTemperatureKelvin) {
 
 float evaluateMeanMoltenChannelWienKelvin(float bulkTemperatureKelvin) {
     const float clotAndBodyWienKelvin =
-        computeUnifiedMagmaWienMeanKelvin(bulkTemperatureKelvin * 0.71, bulkTemperatureKelvin * 0.90, 0.70);
-    return computeUnifiedMagmaWienMeanKelvin(clotAndBodyWienKelvin, bulkTemperatureKelvin, 0.18);
+        computeUnifiedMagmaWienMeanKelvin(bulkTemperatureKelvin * 0.87, bulkTemperatureKelvin * 0.95, 0.78);
+    return computeUnifiedMagmaWienMeanKelvin(clotAndBodyWienKelvin, bulkTemperatureKelvin, 0.22);
 }
 
 float resolveDynamicSlabAgeUnit(uint2 cellHash, float primaryInsetMeters, float elapsedSeconds) {
@@ -123,12 +149,13 @@ UnifiedMagmaGapConvectionSample evaluateUnifiedMagmaGapConvection(
     const float upwellingVeinWeight =
         (1.0 - smoothstep(0.03, 0.24, veinRidgeDistance)) * smoothstep(-0.30, 0.35, primaryConvectionNoise.y);
 
-    const float moltenBodySignal = saturate(0.5 + 0.5 * (0.62 * primaryConvectionNoise.x + 0.38 * secondaryConvectionNoise.y));
-    const float moltenBodyRatio = lerp(0.86, 0.93, moltenBodySignal);
+    const float moltenBodySignal =
+        saturate(0.5 + 0.5 * (0.62 * primaryConvectionNoise.x + 0.38 * secondaryConvectionNoise.y));
+    const float moltenBodyRatio = lerp(0.92, 0.97, moltenBodySignal);
 
     const float skinClotSignal = -0.68 * primaryConvectionNoise.y + 0.32 * secondaryConvectionNoise.z;
-    const float skinClotMask = smoothstep(0.18, 0.58, skinClotSignal) * (1.0 - upwellingVeinWeight);
-    const float skinClotRatio = lerp(0.76, 0.66, saturate((skinClotSignal - 0.18) / 0.55));
+    const float skinClotMask = smoothstep(0.24, 0.64, skinClotSignal) * (1.0 - upwellingVeinWeight);
+    const float skinClotRatio = lerp(0.90, 0.84, saturate((skinClotSignal - 0.24) / 0.55));
 
     float channelTemperatureRatio = lerp(moltenBodyRatio, skinClotRatio, skinClotMask);
     channelTemperatureRatio = lerp(channelTemperatureRatio, 1.00, upwellingVeinWeight);
@@ -149,20 +176,36 @@ UnifiedMagmaGapConvectionSample evaluateUnifiedMagmaGapConvection(
 void accumulateCoarseMagmaScaleContribution(
     int3 anchorCellBase, float3 anchorFractionBase, float3 deltaWorldMeters, int ratioNumerator, int ratioDenominator,
     float cellScaleMeters, uint2 scaleSeed, float wallWidthMeters, float riftHalfWidthMeters, float clampedFootprint,
-    float visibilityWeight, float elapsedSeconds, float bulkTemperatureKelvin, float meanRiftKelvin,
-    float superheatSurvival, inout float accumulatedTemperatureKelvin, inout float accumulatedSolidMask,
-    inout float accumulatedWeight
+    float visibilityWeight, float elapsedSeconds, float bulkTemperatureKelvin, float activeMeanChannelKelvin,
+    float meltGlowScale, float superheatSurvival, inout float accumulatedTemperatureKelvin,
+    inout float accumulatedSolidMask, inout float accumulatedWeight
 ) {
+    const int warpDenominator = max(1, ratioDenominator / 2);
+    const float3 coarseNoise = evaluateUnifiedMagmaVectorNoiseThreeDimensional(
+        anchorCellBase, anchorFractionBase, deltaWorldMeters, ratioNumerator, warpDenominator,
+        cellScaleMeters * 0.5, scaleSeed ^ uint2(0x57415250u, 0x4D4F4C54u));
+    const float3 warpedDeltaWorldMeters = deltaWorldMeters + coarseNoise * (0.039 * cellScaleMeters);
     const UnifiedMagmaVoronoiCellHit coarseHit = evaluateUnifiedMagmaVoronoiCell(
-        anchorCellBase, anchorFractionBase, deltaWorldMeters, ratioNumerator, ratioDenominator, cellScaleMeters,
+        anchorCellBase, anchorFractionBase, warpedDeltaWorldMeters, ratioNumerator, ratioDenominator, cellScaleMeters,
         scaleSeed);
-    const float coarseSlabFactor = smoothstep(0.0, max(wallWidthMeters, 1.35 * clampedFootprint),
-                                              coarseHit.edgeDistanceMeters - riftHalfWidthMeters);
-    const float coarseSlabAgeUnit = resolveDynamicSlabAgeUnit(coarseHit.cellHash, 10.0, elapsedSeconds);
-    const float coarseSlabTopKelvin = evaluatePerSlabTopTemperatureKelvin(coarseSlabAgeUnit, bulkTemperatureKelvin);
+    const float modulatedRiftHalfWidth = riftHalfWidthMeters * (0.78 + 0.44 * (0.5 + 0.5 * coarseNoise.z));
+    const float coarseInsetMeters = coarseHit.edgeDistanceMeters - modulatedRiftHalfWidth;
+    const float coarseSlabFactor = smoothstep(0.0, max(wallWidthMeters, 1.35 * clampedFootprint), coarseInsetMeters);
+    const float coarseSlabAgeUnit =
+        resolveDynamicSlabAgeUnit(coarseHit.cellHash, coarseInsetMeters * (28.0 / cellScaleMeters), elapsedSeconds);
+    const float coarseCenterConductionScale =
+        evaluateSlabCenterConductionScale(coarseInsetMeters, 0.125 * cellScaleMeters);
+    const float coarseTopModulation = lerp(0.97, 1.03, 0.5 + 0.5 * coarseNoise.x);
+    const float coarseSlabTopKelvin = min(
+        bulkTemperatureKelvin,
+        evaluatePerSlabTopTemperatureKelvin(coarseSlabAgeUnit, bulkTemperatureKelvin) * coarseCenterConductionScale *
+            coarseTopModulation);
+    const float activeCoarseRiftKelvin =
+        min(bulkTemperatureKelvin, activeMeanChannelKelvin * lerp(0.95, 1.04, 0.5 + 0.5 * coarseNoise.y));
+    const float modulatedRiftKelvin = lerp(coarseSlabTopKelvin, activeCoarseRiftKelvin, meltGlowScale);
     const float coarseTemperatureKelvin = lerp(
-        meanRiftKelvin,
-        evaluateSlabWallAndTopTemperatureKelvin(coarseSlabFactor, coarseSlabTopKelvin, meanRiftKelvin,
+        modulatedRiftKelvin,
+        evaluateSlabWallAndTopTemperatureKelvin(coarseSlabFactor, coarseSlabTopKelvin, modulatedRiftKelvin,
                                                 bulkTemperatureKelvin),
         superheatSurvival);
     accumulatedTemperatureKelvin += coarseTemperatureKelvin * visibilityWeight;
