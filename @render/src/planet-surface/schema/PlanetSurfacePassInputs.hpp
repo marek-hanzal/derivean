@@ -7,6 +7,10 @@ struct SurfaceRelief;
 } // namespace derivean::engine::surfaceExplorer
 
 namespace derivean::render {
+namespace archetypeFluid {
+class TileFluidRenderer;
+}
+
 namespace device {
 class GraphicsDevice;
 }
@@ -31,7 +35,8 @@ class VolumetricCloudNoiseTextures;
 class VolumetricPlumeRenderer;
 class VolumetricTerrainRenderer;
 
-// Non-owning frame inputs required to record the unified three-band terrain, sky, voxel, plume, and HDR bloom passes.
+// Non-owning frame inputs required to record the unified three-band terrain, per-tile fluid, sky, voxel, plume, and
+// HDR bloom passes.
 struct PlanetSurfacePassInputs {
     const device::GraphicsDevice* graphicsDevice = nullptr;
     SDL_GPUCommandBuffer* commandBuffer = nullptr;
@@ -49,6 +54,7 @@ struct PlanetSurfacePassInputs {
     const VolumetricTerrainRenderer* volumetricTerrainRenderer = nullptr;
     const BreaklineMeshletRenderer* breaklineMeshletRenderer = nullptr;
     const HorizonEnvelopeRenderer* horizonEnvelopeRenderer = nullptr;
+    archetypeFluid::TileFluidRenderer* tileFluidRenderer = nullptr;
     const VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;
     CascadeShadowRenderer* cascadeShadowRenderer = nullptr;
     ScreenSpaceAmbientOcclusion* screenSpaceOcclusion = nullptr;

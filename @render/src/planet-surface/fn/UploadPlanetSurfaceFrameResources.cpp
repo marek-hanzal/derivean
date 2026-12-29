@@ -1,5 +1,6 @@
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
+#include "archetype-fluid/service/TileFluidRenderer.hpp"
 #include "planet-surface/constant/SurfaceUploadBudgetConstants.hpp"
 #include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
 #include "planet-surface/fn/PreparePlanetSurfaceFrame.hpp"
@@ -13,6 +14,7 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 
 namespace derivean::render::world {
@@ -39,6 +41,17 @@ namespace {
     return mixSurfaceChunkHash(hash);
 }
 
+[[nodiscard]] engine::surfaceExplorer::SurfaceChunk decodePackedSurfaceChunk(const glm::vec4& encodedChunk) noexcept {
+    const unsigned encodedEdgeFlags = static_cast<unsigned>(std::lround(encodedChunk.w));
+    return engine::surfaceExplorer::SurfaceChunk{
+        .westMeters = static_cast<int>(std::lround(encodedChunk.x)),
+        .northMeters = static_cast<int>(std::lround(encodedChunk.y)),
+        .edgeMeters = static_cast<int>(std::lround(encodedChunk.z)),
+        .coarseEdges = static_cast<std::uint8_t>(encodedEdgeFlags & 0x0FU),
+        .fineEdges = static_cast<std::uint8_t>((encodedEdgeFlags >> 4U) & 0x0FU),
+    };
+}
+
 } // namespace
 
 bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, std::size_t& uploadedGeometryBytesOut,
@@ -52,6 +65,7 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
     VolumetricTerrainRenderer& volumetricTerrainRenderer = *inputs.volumetricTerrainRenderer;
     BreaklineMeshletRenderer* const breaklineMeshletRenderer = inputs.breaklineMeshletRenderer;
     HorizonEnvelopeRenderer* const horizonEnvelopeRenderer = inputs.horizonEnvelopeRenderer;
+    archetypeFluid::TileFluidRenderer* const tileFluidRenderer = inputs.tileFluidRenderer;
     DynamicSurfaceVoxelRenderer& dynamicVoxelRenderer = *inputs.dynamicVoxelRenderer;
     VolumetricPlumeRenderer& volumetricPlumeRenderer = *inputs.volumetricPlumeRenderer;
 
@@ -122,6 +136,46 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
         return false;
     }
 
+    // 5. Upload per-tile FluidChannel (Band A + Band B only; Band C owns the distant >60 km horizon envelope).
+    if (tileFluidRenderer != nullptr) {
+        geometryState.fluidCandidateChunks.clear();
+        geometryState.fluidCandidateChunks.reserve(geometryState.threeBandPartition.bandAChunks.size() +
+                                                   geometryState.threeBandPartition.bandBChunks.size());
+        for (const glm::vec4& encodedChunk : geometryState.threeBandPartition.bandAChunks) {
+            geometryState.fluidCandidateChunks.push_back(decodePackedSurfaceChunk(encodedChunk));
+        }
+        for (const glm::vec4& encodedChunk : geometryState.threeBandPartition.bandBChunks) {
+            geometryState.fluidCandidateChunks.push_back(decodePackedSurfaceChunk(encodedChunk));
+        }
+        geometryState.bandAOpaqueFluidExcludedBounds.clear();
+        const auto& bandACoveredKeys = volumetricTerrainRenderer.coveredStaticChunkKeys();
+        geometryState.bandAOpaqueFluidExcludedBounds.reserve(bandACoveredKeys.size());
+        for (const SurfaceChunkBoundsKey& boundsKey : bandACoveredKeys) {
+            geometryState.bandAOpaqueFluidExcludedBounds.emplace_back(boundsKey.westMeters, boundsKey.northMeters,
+                                                                      boundsKey.edgeMeters);
+        }
+        const auto fluidUploadStarted = std::chrono::steady_clock::now();
+        if (!tileFluidRenderer->prepareAndUploadFrame(
+                inputs.commandBuffer, geometryState.fluidCandidateChunks, *inputs.explorer, inputs.relief,
+                inputs.radiusMeters, inputs.workQueue, inputs.allowProgressiveChunkStreaming, inputs.landingGeneration,
+                computeRemainingThreeBandBudgetMilliseconds(), geometryState.bandAOpaqueFluidExcludedBounds)) {
+            volumetricTerrainRenderer.finishSubmission(false);
+            if (breaklineMeshletRenderer != nullptr) {
+                breaklineMeshletRenderer->finishSubmission(false);
+            }
+            if (horizonEnvelopeRenderer != nullptr) {
+                horizonEnvelopeRenderer->finishSubmission(false);
+            }
+            tileFluidRenderer->finishSubmission(false);
+            return false;
+        }
+        if (tileFluidRenderer->lastUploadedGeometryBytes() > 0U) {
+            accumulatedGpuUploadMilliseconds +=
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fluidUploadStarted)
+                    .count();
+        }
+    }
+
     const auto dynamicUploadStarted = std::chrono::steady_clock::now();
     if (!dynamicVoxelRenderer.uploadInstances(inputs.commandBuffer, *inputs.explorer, *inputs.explorerView,
                                               inputs.radiusMeters, inputs.drawOptions->dynamicVoxels) ||
@@ -133,6 +187,9 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
         }
         if (horizonEnvelopeRenderer != nullptr) {
             horizonEnvelopeRenderer->finishSubmission(false);
+        }
+        if (tileFluidRenderer != nullptr) {
+            tileFluidRenderer->finishSubmission(false);
         }
         dynamicVoxelRenderer.finishSubmission(false);
         return false;
@@ -151,7 +208,21 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
     if (horizonEnvelopeRenderer != nullptr) {
         uploadedGeometryBytesOut += horizonEnvelopeRenderer->lastUploadedGeometryBytes();
     }
+    if (tileFluidRenderer != nullptr) {
+        uploadedGeometryBytesOut += tileFluidRenderer->lastUploadedGeometryBytes();
+    }
     return true;
+}
+
+[[nodiscard]] engine::surfaceExplorer::SurfaceChunk decodePackedSurfaceChunk(const glm::vec4& encodedChunk) noexcept {
+    const unsigned encodedEdgeFlags = static_cast<unsigned>(std::lround(encodedChunk.w));
+    return engine::surfaceExplorer::SurfaceChunk{
+        .westMeters = static_cast<int>(std::lround(encodedChunk.x)),
+        .northMeters = static_cast<int>(std::lround(encodedChunk.y)),
+        .edgeMeters = static_cast<int>(std::lround(encodedChunk.z)),
+        .coarseEdges = static_cast<std::uint8_t>(encodedEdgeFlags & 0x0FU),
+        .fineEdges = static_cast<std::uint8_t>((encodedEdgeFlags >> 4U) & 0x0FU),
+    };
 }
 
 } // namespace derivean::render::world

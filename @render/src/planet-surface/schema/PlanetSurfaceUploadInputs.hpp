@@ -15,7 +15,12 @@ namespace derivean::core {
 class WorkQueue;
 }
 
-namespace derivean::render::world {
+namespace derivean::render {
+namespace archetypeFluid {
+class TileFluidRenderer;
+}
+
+namespace world {
 
 class BreaklineMeshletRenderer;
 class DynamicSurfaceVoxelRenderer;
@@ -23,7 +28,8 @@ class HorizonEnvelopeRenderer;
 class VolumetricPlumeRenderer;
 class VolumetricTerrainRenderer;
 
-// Bundled non-owning inputs for unified single-owner three-band terrain, dynamic voxel, and plume GPU uploads.
+// Bundled non-owning inputs for unified single-owner three-band terrain, per-tile fluid, dynamic voxel, and plume GPU
+// uploads.
 struct PlanetSurfaceUploadInputs {
     SDL_GPUDevice* device = nullptr;
     SDL_GPUCommandBuffer* commandBuffer = nullptr;
@@ -34,6 +40,7 @@ struct PlanetSurfaceUploadInputs {
     VolumetricTerrainRenderer* volumetricTerrainRenderer = nullptr;
     BreaklineMeshletRenderer* breaklineMeshletRenderer = nullptr;
     HorizonEnvelopeRenderer* horizonEnvelopeRenderer = nullptr;
+    archetypeFluid::TileFluidRenderer* tileFluidRenderer = nullptr;
     DynamicSurfaceVoxelRenderer* dynamicVoxelRenderer = nullptr;
     VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;
     const engine::surfaceExplorer::SurfaceExplorer* explorer = nullptr;
@@ -45,4 +52,5 @@ struct PlanetSurfaceUploadInputs {
     const PlanetSurfaceDrawOptions* drawOptions = nullptr;
 };
 
-} // namespace derivean::render::world
+} // namespace world
+} // namespace derivean::render

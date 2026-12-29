@@ -1,5 +1,6 @@
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
+#include "archetype-fluid/service/TileFluidRenderer.hpp"
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "hdr-bloom/service/HdrBloomPostProcess.hpp"
@@ -71,7 +72,12 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         inputs.breaklineMeshletRenderer != nullptr && inputs.breaklineMeshletRenderer->hasDrawableMeshlets();
     const bool hasHorizonEnvelope =
         inputs.horizonEnvelopeRenderer != nullptr && inputs.horizonEnvelopeRenderer->hasDrawableRing();
-    const bool hasAnyTerrainGeometry = hasVolumetricTerrain || hasBreaklineMeshlets || hasHorizonEnvelope;
+    const bool hasOpaqueFluid =
+        inputs.tileFluidRenderer != nullptr && inputs.tileFluidRenderer->hasDrawableOpaqueFluidTiles();
+    const bool hasTranslucentFluid = inputs.tileFluidRenderer != nullptr && inputs.atmosphereLookupTextures != nullptr &&
+                                     inputs.tileFluidRenderer->hasDrawableTranslucentFluidTiles();
+    const bool hasAnyTerrainGeometry =
+        hasVolumetricTerrain || hasBreaklineMeshlets || hasHorizonEnvelope || hasOpaqueFluid || hasTranslucentFluid;
     if (inputs.skyRenderer != nullptr && skyUniforms.atmosphericShellParameters.x > 0.0f &&
         !inputs.skyRenderer->prepareAtmosphereLayer(inputs.commandBuffer, skyUniforms, *inputs.volumetricCloudNoise,
                                                     skyViewportWidthPixels, skyViewportHeightPixels,
@@ -110,7 +116,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         .texture = inputs.depthTarget,
         .clear_depth = 0.0f,
         .load_op = SDL_GPU_LOADOP_CLEAR,
-        .store_op = hasVolumetricPlumes ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE,
+        .store_op = (hasTranslucentFluid || hasVolumetricPlumes) ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE,
     };
     SDL_GPURenderPass* renderPass =
         SDL_BeginGPURenderPass(inputs.commandBuffer, &colorTargetInformation, 1U, &depthTargetInformation);
@@ -156,6 +162,13 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             preparedFrame.magmaCrustUniforms, inputs.surfaceClipmap, inputs.volumetricCloudNoise,
             inputs.atmosphereLookupTextures, useLinearHdrPipeline);
     }
+    if (hasOpaqueFluid) {
+        inputs.tileFluidRenderer->drawOpaque(
+            renderPass, inputs.commandBuffer, surfaceUniformsWithAmbientMoltenSkin, sharedAtmosphereLookupPointer,
+            preparedFrame.magmaCrustUniforms, cascadeShadowUniforms, inputs.surfaceClipmap, inputs.volumetricCloudNoise,
+            inputs.atmosphereLookupTextures, inputs.cascadeShadowRenderer, inputs.screenSpaceOcclusion,
+            useLinearHdrPipeline);
+    }
     if (hasDynamicVoxels) {
         inputs.dynamicVoxelRenderer->draw(renderPass, inputs.commandBuffer, surfaceUniforms, cascadeShadowUniforms,
                                           inputs.cascadeShadowRenderer, inputs.screenSpaceOcclusion,
@@ -166,6 +179,17 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                                           useLinearHdrPipeline);
     }
     SDL_EndGPURenderPass(renderPass);
+
+    if (hasTranslucentFluid &&
+        !inputs.tileFluidRenderer->drawTranslucentPass(
+            inputs.commandBuffer, useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget,
+            useLinearHdrPipeline ? hdrSceneTextureFormat : inputs.swapchainFormat, inputs.depthTarget,
+            resolvedDepthWidthPixels, resolvedDepthHeightPixels, *inputs.surfaceClipmap, *inputs.volumetricCloudNoise,
+            *inputs.oceanWaveFieldTextures, *inputs.atmosphereLookupTextures, surfaceUniformsWithAmbientMoltenSkin,
+            preparedFrame.explorerView, 0.06f, farPlaneMeters, useLinearHdrPipeline,
+            options.viewport ? &*options.viewport : nullptr)) {
+        return false;
+    }
 
     if (hasVolumetricPlumes &&
         !inputs.volumetricPlumeRenderer->drawPass(

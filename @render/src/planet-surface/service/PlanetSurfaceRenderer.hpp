@@ -1,5 +1,6 @@
 #pragma once
 
+#include "archetype-fluid/service/TileFluidRenderer.hpp"
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 #include "hdr-bloom/service/HdrBloomPostProcess.hpp"
 #include "planet-surface/schema/PlanetSurfaceClockAndExposureState.hpp"
@@ -119,6 +120,10 @@ class PlanetSurfaceRenderer {
         return horizonEnvelopeRenderer_;
     }
 
+    [[nodiscard]] const archetypeFluid::TileFluidRenderer& tileFluidRenderer() const noexcept {
+        return tileFluidRenderer_;
+    }
+
     [[nodiscard]] std::size_t volumetricVisibleBrickCount() const noexcept {
         return volumetricTerrainRenderer_.visibleBrickCount();
     }
@@ -162,7 +167,8 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] bool hasPendingProgressiveChunks() const noexcept {
         return surfaceClipmap_.hasPendingStaggeredReset() || volumetricTerrainRenderer_.hasPendingProgressiveBricks() ||
-               breaklineMeshletRenderer_.hasPendingProgressiveTiles() || horizonEnvelopeRenderer_.hasPendingBuild();
+               breaklineMeshletRenderer_.hasPendingProgressiveTiles() || horizonEnvelopeRenderer_.hasPendingBuild() ||
+               tileFluidRenderer_.hasPendingProgressiveTiles();
     }
 
   private:
@@ -176,6 +182,7 @@ class PlanetSurfaceRenderer {
     VolumetricTerrainRenderer volumetricTerrainRenderer_{};
     BreaklineMeshletRenderer breaklineMeshletRenderer_{};
     HorizonEnvelopeRenderer horizonEnvelopeRenderer_{};
+    archetypeFluid::TileFluidRenderer tileFluidRenderer_{};
     DynamicSurfaceVoxelRenderer dynamicVoxelRenderer_{};
     VolumetricPlumeRenderer volumetricPlumeRenderer_{};
     VolumetricCloudNoiseTextures volumetricCloudNoise_{};

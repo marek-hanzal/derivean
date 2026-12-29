@@ -30,6 +30,10 @@ if __name__ == "__main__":
     render_resources = {
         "shader/" + name: shaders / f"{name}.{extension}"
         for name in (
+            "archetype-fluid/ArchetypeOpaqueFluid.frag",
+            "archetype-fluid/ArchetypeOpaqueFluid.vert",
+            "archetype-fluid/ArchetypeTranslucentFluid.frag",
+            "archetype-fluid/ArchetypeTranslucentFluid.vert",
             "hdr-bloom/HdrBloomComposite.frag",
             "hdr-bloom/HdrBloomDownsample.comp",
             "hdr-bloom/HdrBloomFullscreen.vert",

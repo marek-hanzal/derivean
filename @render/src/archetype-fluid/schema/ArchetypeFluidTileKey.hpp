@@ -56,11 +56,12 @@ struct ArchetypeFluidFrameIdentity {
 
 [[nodiscard]] inline std::uint64_t computeLiveOverlayRevision(
     const engine::surfaceExplorer::SurfaceRelief& relief) noexcept {
-    std::uint64_t revisionHash = relief.revision;
+    // Key off baseRevision + active overlay revisions rather than ambient DayTime relief.revision so ambient ticks
+    // never cause wave-rebuilds of unchanged fluid tiles.
+    std::uint64_t revisionHash = relief.baseRevision;
     const auto mixWord = [&](std::uint64_t value) noexcept {
         revisionHash ^= value + 0x9E3779B97F4A7C15ULL + (revisionHash << 6U) + (revisionHash >> 2U);
     };
-    mixWord(relief.baseRevision);
     if (relief.localFlow) {
         mixWord(relief.localFlow->patchRevision);
     }

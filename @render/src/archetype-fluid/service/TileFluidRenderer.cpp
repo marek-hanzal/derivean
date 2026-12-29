@@ -94,7 +94,7 @@ bool TileFluidRenderer::prepareAndUploadFrame(
     SDL_GPUCommandBuffer* commandBuffer, std::span<const engine::surfaceExplorer::SurfaceChunk> visibleChunks,
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief* relief,
     double radiusMeters, core::WorkQueue* workQueue, bool allowProgressiveStreaming, std::uint64_t landingGeneration,
-    double uploadBudgetMilliseconds) {
+    double uploadBudgetMilliseconds, std::span<const glm::ivec3> excludedOpaqueTileBounds) {
     activeOpaqueTiles_.clear();
     activeTranslucentTiles_.clear();
     activeOpaqueDrawBatches_.clear();
@@ -121,6 +121,17 @@ bool TileFluidRenderer::prepareAndUploadFrame(
         visibleChunks, activeFrameIdentity_, explorer, *relief, radiusMeters, workQueue, allowProgressiveStreaming,
         frameCounter_, initialWarmupCompleted_, tileCache_, requestedKeys_, missingKeys_, activeOpaqueTiles_,
         activeTranslucentTiles_, remainingUnbuiltTileCount_);
+
+    if (!excludedOpaqueTileBounds.empty() && !activeOpaqueTiles_.empty()) {
+        std::erase_if(activeOpaqueTiles_, [&](const std::shared_ptr<const CompiledArchetypeFluidTile>& tile) noexcept {
+            if (!tile) {
+                return true;
+            }
+            const glm::ivec3 bounds{tile->key.westMeters, tile->key.northMeters, tile->key.edgeMeters};
+            return std::find(excludedOpaqueTileBounds.begin(), excludedOpaqueTileBounds.end(), bounds) !=
+                   excludedOpaqueTileBounds.end();
+        });
+    }
 
     const double resolvedBudgetMilliseconds =
         allowProgressiveStreaming

@@ -54,7 +54,7 @@ class TileFluidRenderer final {
         SDL_GPUCommandBuffer* commandBuffer, std::span<const engine::surfaceExplorer::SurfaceChunk> visibleChunks,
         const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief* relief,
         double radiusMeters, core::WorkQueue* workQueue, bool allowProgressiveStreaming, std::uint64_t landingGeneration,
-        double uploadBudgetMilliseconds);
+        double uploadBudgetMilliseconds, std::span<const glm::ivec3> excludedOpaqueTileBounds = {});
 
     [[nodiscard]] bool hasDrawableOpaqueFluidTiles() const noexcept {
         return !activeOpaqueDrawBatches_.empty() && opaqueArena_.vertexStorageBuffer != nullptr &&

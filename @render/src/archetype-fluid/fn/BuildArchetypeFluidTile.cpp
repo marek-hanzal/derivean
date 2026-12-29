@@ -81,12 +81,26 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(const ArchetypeFluidTileKey& 
             detail::SampledFluidNode& node = nodes[detail::fluidGridSlotIndex(eastIndex, southIndex)];
             node.eastMeters = eastMeters;
             node.southMeters = southMeters;
-            node.terrainElevationMeters =
+            const double bedElevationMeters =
                 std::isfinite(continuousElevationMeters) ? continuousElevationMeters : worldContext.elevationMeters;
-            if (fluidSample.hasFluid) {
+            node.terrainElevationMeters = bedElevationMeters;
+            const bool isOpaqueMeltFluid = fluidSample.fluidMeltFraction > archetypeFluidOpaqueMeltThreshold;
+            const auto& ocean = materialSample.oceanSurfaceDecomposition;
+            const bool hasConsolidatedSeaIce =
+                !isOpaqueMeltFluid && ocean.hasWater &&
+                fluidSample.surfaceIceCoverFraction >= archetypeFluidOpaqueConsolidatedIceThreshold;
+            const double resolvedFluidElevationMeters =
+                hasConsolidatedSeaIce
+                    ? (ocean.waterSurfaceReferenceElevationMeters + std::max(0.0, ocean.seaIceFreeboardDeltaMeters))
+                    : fluidSample.fluidSurfaceElevationMeters;
+            // Skip coplanar opaque melt sheets where VolumeChannel already owns the solid/molten crust surface so
+            // Band A/B and TileFluidRenderer never z-fight; emit fluid whenever a true fluid surface sits above bed.
+            const bool emitFluidSurfaceNode =
+                fluidSample.hasFluid && (!isOpaqueMeltFluid || resolvedFluidElevationMeters > bedElevationMeters + 0.05);
+            if (emitFluidSurfaceNode) {
                 anyFluidNode = true;
                 node.hasFluid = true;
-                node.fluidSurfaceElevationMeters = fluidSample.fluidSurfaceElevationMeters;
+                node.fluidSurfaceElevationMeters = resolvedFluidElevationMeters;
                 node.fluidDepthMeters = std::max(0.0, fluidSample.fluidDepthMeters);
                 node.fluidTemperatureKelvin = fluidSample.fluidTemperatureKelvin;
                 node.fluidMeltFraction = std::clamp(fluidSample.fluidMeltFraction, 0.0f, 1.0f);

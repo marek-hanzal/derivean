@@ -24,6 +24,7 @@ void PlanetSurfaceRenderer::release() noexcept {
     volumetricCloudNoise_.release();
     volumetricPlumeRenderer_.release();
     dynamicVoxelRenderer_.release();
+    tileFluidRenderer_.release();
     horizonEnvelopeRenderer_.release();
     breaklineMeshletRenderer_.release();
     volumetricTerrainRenderer_.release();
@@ -59,7 +60,8 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
         !hdrBloom_.initialize(graphicsDevice) || !cascadeShadowRenderer_.initialize(graphicsDevice) ||
         !screenSpaceOcclusion_.initialize(graphicsDevice) || !volumetricTerrainRenderer_.initialize(graphicsDevice) ||
         !breaklineMeshletRenderer_.initialize(graphicsDevice) || !horizonEnvelopeRenderer_.initialize(graphicsDevice) ||
-        !dynamicVoxelRenderer_.initialize(graphicsDevice) || !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
+        !tileFluidRenderer_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice) ||
+        !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
         !volumetricCloudNoise_.initialize(device_, activeWorkQueue) || !oceanWaveFieldTextures_.initialize(device_) ||
         !atmosphereLookupTextures_.initialize(graphicsDevice) ||
         !surfaceDetailTextures_.initialize(device_, activeWorkQueue)) {
@@ -101,6 +103,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .volumetricTerrainRenderer = &volumetricTerrainRenderer_,
         .breaklineMeshletRenderer = &breaklineMeshletRenderer_,
         .horizonEnvelopeRenderer = &horizonEnvelopeRenderer_,
+        .tileFluidRenderer = &tileFluidRenderer_,
         .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
         .explorer = &explorer,
@@ -134,6 +137,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .volumetricTerrainRenderer = &volumetricTerrainRenderer_,
         .breaklineMeshletRenderer = &breaklineMeshletRenderer_,
         .horizonEnvelopeRenderer = &horizonEnvelopeRenderer_,
+        .tileFluidRenderer = &tileFluidRenderer_,
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
         .cascadeShadowRenderer = &cascadeShadowRenderer_,
         .screenSpaceOcclusion = &screenSpaceOcclusion_,
@@ -163,6 +167,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     volumetricTerrainRenderer_.finishSubmission(wasSubmitted);
     breaklineMeshletRenderer_.finishSubmission(wasSubmitted);
     horizonEnvelopeRenderer_.finishSubmission(wasSubmitted);
+    tileFluidRenderer_.finishSubmission(wasSubmitted);
     surfaceClipmap_.finishSubmission(wasSubmitted);
     oceanWaveFieldTextures_.finishSubmission(wasSubmitted);
     atmosphereLookupTextures_.finishSubmission(wasSubmitted);
