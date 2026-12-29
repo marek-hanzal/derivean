@@ -3,6 +3,7 @@
 #include "archetype-fluid/constant/ArchetypeFluidRenderConstants.hpp"
 #include "archetype-fluid/fn/BuildArchetypeFluidTile.hpp"
 #include "archetype-fluid/schema/ArchetypeFluidTileKey.hpp"
+#include "archetype-instances/fn/CompileTileArchetypeInstances.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-volumetric-terrain/fn/BuildVolumetricTerrainBrick.hpp"
@@ -201,6 +202,19 @@ void compileNearFieldDualContouringTile(const TerrainTileBoundsKey& boundsKey,
             compiledOut.fluidTile.hasFluid &&
             compiledOut.fluidTile.passKind != archetypeFluid::ArchetypeFluidPassKind::Empty &&
             !compiledOut.fluidTile.vertices.empty();
+    }
+    if (compiledOut.hasSolidGeometry) {
+        std::vector<archetypeInstances::VolumetricSupportSubDrawRange> supportRanges;
+        supportRanges.reserve(compiledOut.volumetricSolidSubDraws.size());
+        for (const VolumetricSolidSubDraw& subDraw : compiledOut.volumetricSolidSubDraws) {
+            supportRanges.push_back({subDraw.localFirstVertex, subDraw.localFirstIndex, subDraw.triangleIndexCount});
+        }
+        archetypeInstances::compileVolumetricTileArchetypeInstances(
+            boundsKey.westMeters, boundsKey.northMeters, boundsKey.edgeMeters,
+            computeCdlodLodLevelForEdgeMeters(boundsKey.edgeMeters), explorer, relief, planetRadiusMeters,
+            compiledOut.volumetricSolidVertices, compiledOut.volumetricSolidPaddedIndices, supportRanges,
+            compiledOut.archetypeInstances);
+        compiledOut.hasArchetypeInstances = !compiledOut.archetypeInstances.empty();
     }
 }
 

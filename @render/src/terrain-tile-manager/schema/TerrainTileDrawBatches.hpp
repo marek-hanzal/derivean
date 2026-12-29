@@ -1,6 +1,7 @@
 #pragma once
 
 #include "archetype-fluid/schema/TileFluidGpuArenaState.hpp"
+#include "archetype-instances/schema/CompiledTileArchetypeInstances.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -40,6 +41,8 @@ struct TerrainTileDrawBatches {
     std::vector<VolumetricDrawBatch> shadowVolumetricBatches;
     std::vector<archetypeFluid::TileFluidDrawBatch> opaqueFluidBatches;
     std::vector<archetypeFluid::TileFluidDrawBatch> translucentFluidBatches;
+    std::vector<const archetypeInstances::CompiledTileArchetypeInstances*> cameraArchetypeInstanceTiles;
+    std::vector<const archetypeInstances::CompiledTileArchetypeInstances*> shadowOnlyArchetypeInstanceTiles;
 
     std::size_t activeTileCount = 0U;
     std::size_t activeCdlodTileCount = 0U;
@@ -55,6 +58,8 @@ struct TerrainTileDrawBatches {
         shadowVolumetricBatches.clear();
         opaqueFluidBatches.clear();
         translucentFluidBatches.clear();
+        cameraArchetypeInstanceTiles.clear();
+        shadowOnlyArchetypeInstanceTiles.clear();
         activeTileCount = 0U;
         activeCdlodTileCount = 0U;
         activeVolumetricTileCount = 0U;

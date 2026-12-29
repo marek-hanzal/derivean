@@ -81,6 +81,14 @@ class PlanetSurfaceRenderer {
         return terrainTileManager_.activeDrawCallCount();
     }
 
+    [[nodiscard]] std::size_t activeArchetypeInstanceCount() const noexcept {
+        return terrainTileManager_.activeArchetypeInstanceCount();
+    }
+
+    [[nodiscard]] const archetypeInstances::ArchetypeInstanceRenderer& archetypeInstanceRenderer() const noexcept {
+        return terrainTileManager_.archetypeInstanceRenderer();
+    }
+
     [[nodiscard]] double lastTileBakeMilliseconds() const noexcept {
         return terrainTileManager_.lastTileBakeMilliseconds();
     }

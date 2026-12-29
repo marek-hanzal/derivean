@@ -24,6 +24,7 @@ bool verifyCascadeShadowsAndOcclusionGpu(render::device::GraphicsDevice& graphic
 bool verifyVolumetricTerrainGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyStratigraphicShellParityGpu(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyThreeBandTerrainGpu(render::device::GraphicsDevice& graphicsDevice);
+bool verifyArchetypeInstancesGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainVisualAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainFoundationAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevice);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "archetype-fluid/schema/CompiledArchetypeFluidTile.hpp"
+#include "archetype-instances/schema/CompiledTileArchetypeInstances.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainGpuVertex.hpp"
 #include "terrain-tile-manager/schema/CdlodTerrainGpuVertex.hpp"
 #include "terrain-tile-manager/schema/TerrainTileBoundsKey.hpp"
@@ -28,11 +29,13 @@ struct CompiledTerrainTile {
     std::vector<VolumetricSolidSubDraw> volumetricSolidSubDraws;
 
     archetypeFluid::CompiledArchetypeFluidTile fluidTile{};
+    archetypeInstances::CompiledTileArchetypeInstances archetypeInstances{};
 
     glm::vec3 minimumCurvedMeters{0.0f, 0.0f, 0.0f};
     glm::vec3 maximumCurvedMeters{0.0f, 0.0f, 0.0f};
     bool hasSolidGeometry = false;
     bool hasFluidGeometry = false;
+    bool hasArchetypeInstances = false;
     bool hasCurvedBounds = false;
     bool valid = false;
 };

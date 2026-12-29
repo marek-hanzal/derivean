@@ -130,7 +130,7 @@ target("derivean-gpu-tests")
     set_default(false)
     set_warnings("all", "extra")
     add_files("test/**.cpp")
-    remove_files("test/TerrainArchetypeShowcaseMain.cpp")
+    remove_files("test/TerrainArchetypeShowcaseMain.cpp", "test/ArchetypeInstanceTestsMain.cpp")
     add_includedirs("test", "../@simulation/test", "../@engine/test")
     add_deps("derivean-app-core")
     set_targetdir("../.out/app")
@@ -147,6 +147,23 @@ target("derivean-archetype-showcase")
     set_default(false)
     set_warnings("all", "extra")
     add_files("test/TerrainArchetypeShowcaseMain.cpp", "test/TerrainArchetypeShowcaseGpuTests.cpp",
+              "test/runner/fn/ReadGpuImage.cpp")
+    add_includedirs("test", "../@simulation/test", "../@engine/test")
+    add_deps("derivean-app-core")
+    set_targetdir("../.out/app")
+
+    if is_plat("macosx") then
+        add_frameworks("Cocoa", "Metal", "QuartzCore", "IOKit", "CoreVideo")
+        if is_mode("release") then
+            add_ldflags("-Wl,-dead_strip", {force = true})
+        end
+    end
+
+target("derivean-archetype-instance-tests")
+    set_kind("binary")
+    set_default(false)
+    set_warnings("all", "extra")
+    add_files("test/ArchetypeInstanceTestsMain.cpp", "test/ArchetypeInstanceGpuTests.cpp",
               "test/runner/fn/ReadGpuImage.cpp")
     add_includedirs("test", "../@simulation/test", "../@engine/test")
     add_deps("derivean-app-core")

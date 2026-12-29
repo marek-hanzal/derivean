@@ -41,6 +41,7 @@ constexpr GpuContractSuite suites[]{
     {"volumetric-terrain", "volumetricTerrain", runDeviceContract<verifyVolumetricTerrainGpu>},
     {"stratigraphic-shell", "stratigraphicShell", runDeviceContract<verifyStratigraphicShellParityGpu>},
     {"three-band-terrain", "threeBandTerrain", runDeviceContract<verifyThreeBandTerrainGpu>},
+    {"archetype-instances", "archetypeInstances", runDeviceContract<verifyArchetypeInstancesGpu>},
 };
 
 } // namespace

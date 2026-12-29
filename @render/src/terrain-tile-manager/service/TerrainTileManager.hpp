@@ -1,6 +1,7 @@
 #pragma once
 
 #include "archetype-fluid/service/ArchetypeFluidVertexWaveTextures.hpp"
+#include "archetype-instances/service/ArchetypeInstanceRenderer.hpp"
 #include "cascade-shadows/schema/CascadeShadowShaderUniforms.hpp"
 #include "cascade-shadows/schema/SurfaceDepthPassMode.hpp"
 #include "column-hydrosphere/schema/OceanWaveGpuFieldSnapshot.hpp"
@@ -92,18 +93,19 @@ class TerrainTileManager final {
         const bool hasVolumetric = !drawBatches_.cameraVolumetricBatches.empty() &&
                                    gpuArenas_.volumetricArena.vertexStorageBuffer != nullptr &&
                                    gpuArenas_.volumetricArena.indexBuffer != nullptr;
-        return hasCdlod || hasVolumetric;
+        return hasCdlod || hasVolumetric || archetypeInstanceRenderer_.hasCameraSolidInstances();
     }
 
     [[nodiscard]] bool hasShadowCastingTiles() const noexcept {
-        return !drawBatches_.shadowCdlodBatches.empty() || !drawBatches_.shadowVolumetricBatches.empty();
+        return !drawBatches_.shadowCdlodBatches.empty() || !drawBatches_.shadowVolumetricBatches.empty() ||
+               archetypeInstanceRenderer_.hasShadowCastingInstances();
     }
 
     [[nodiscard]] bool hasDrawableOpaqueTiles() const noexcept {
         const bool hasOpaqueFluid = !drawBatches_.opaqueFluidBatches.empty() &&
                                     gpuArenas_.opaqueFluidArena.vertexStorageBuffer != nullptr &&
                                     gpuArenas_.staticFluidIndexState.indexBuffer != nullptr;
-        return hasDrawableDepthSolidTiles() || hasOpaqueFluid;
+        return hasDrawableDepthSolidTiles() || hasOpaqueFluid || archetypeInstanceRenderer_.hasCameraAnyInstances();
     }
 
     [[nodiscard]] bool hasDrawableTranslucentFluidTiles() const noexcept {
@@ -145,7 +147,7 @@ class TerrainTileManager final {
     }
 
     [[nodiscard]] std::size_t lastUploadedGeometryBytes() const noexcept {
-        return gpuArenas_.lastUploadedBytes;
+        return gpuArenas_.lastUploadedBytes + archetypeInstanceRenderer_.lastUploadedBytes();
     }
 
     [[nodiscard]] double lastTileBakeMilliseconds() const noexcept {
@@ -153,7 +155,15 @@ class TerrainTileManager final {
     }
 
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
-        return computeAllocatedTerrainTileGpuBytes(gpuArenas_);
+        return computeAllocatedTerrainTileGpuBytes(gpuArenas_) + archetypeInstanceRenderer_.allocatedGpuBytes();
+    }
+
+    [[nodiscard]] const archetypeInstances::ArchetypeInstanceRenderer& archetypeInstanceRenderer() const noexcept {
+        return archetypeInstanceRenderer_;
+    }
+
+    [[nodiscard]] std::size_t activeArchetypeInstanceCount() const noexcept {
+        return archetypeInstanceRenderer_.cameraVisibleInstanceCount();
     }
 
   private:
@@ -167,6 +177,7 @@ class TerrainTileManager final {
     detail::TerrainTilePipelineAndFallbackState pipelines_{};
     detail::TerrainTileOpaqueSceneCopyState sceneCopyState_{};
     archetypeFluid::ArchetypeFluidVertexWaveTextures vertexWaveTextures_{};
+    archetypeInstances::ArchetypeInstanceRenderer archetypeInstanceRenderer_{};
     TerrainTileFrameIdentity activeFrameIdentity_{};
     CdlodQuadtreeHysteresisState quadtreeHysteresisState_{};
     TerrainTileCpuCacheMap tileCache_;

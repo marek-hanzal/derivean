@@ -2,9 +2,12 @@
 
 #include "archetype-fluid/constant/ArchetypeFluidRenderConstants.hpp"
 #include "archetype-fluid/schema/TileFluidGpuArenaState.hpp"
+#include "archetype-instances/constant/ArchetypeInstanceConstants.hpp"
+#include "archetype-instances/schema/CompiledTileArchetypeInstances.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "terrain-tile-manager/constant/TerrainTileManagerConstants.hpp"
 #include "terrain-tile-manager/schema/CachedTerrainTileEntry.hpp"
+#include "terrain-tile-manager/schema/TerrainTileGpuArenaState.hpp"
 #include "terrain-tile-manager/schema/TerrainTileGpuSlot.hpp"
 
 #include <algorithm>
@@ -156,6 +159,28 @@ inline void buildDynamicStitchedFluidBatches(
             batchesOut.push_back(
                 archetypeFluid::TileFluidDrawBatch{slot->fluidSlot.firstVertex, range.firstIndex, range.indexCount});
         }
+    }
+}
+
+inline void appendResidentTileArchetypeInstancesIfWithinRange(
+    const TerrainTileBoundsKey& boundsKey, glm::dvec2 observerChartMeters, double maximumHorizontalDistanceMeters,
+    const TerrainTileGpuArenaState& gpuArenas,
+    std::vector<const archetypeInstances::CompiledTileArchetypeInstances*>& instanceTilesOut) {
+    if (boundsKey.edgeMeters > 2 * cdlodBaseTileEdgeMeters) {
+        return;
+    }
+    const double minimumEast = static_cast<double>(boundsKey.westMeters);
+    const double minimumSouth = static_cast<double>(boundsKey.northMeters);
+    const double edgeDouble = static_cast<double>(boundsKey.edgeMeters);
+    const double horizontalDistance = computeHorizontalTileDistanceMeters(
+        observerChartMeters, minimumEast, minimumEast + edgeDouble, minimumSouth, minimumSouth + edgeDouble);
+    if (horizontalDistance > maximumHorizontalDistanceMeters) {
+        return;
+    }
+    if (const auto iterator = gpuArenas.residentTilePayloads.find(boundsKey);
+        iterator != gpuArenas.residentTilePayloads.end() && iterator->second &&
+        iterator->second->hasArchetypeInstances && !iterator->second->archetypeInstances.empty()) {
+        instanceTilesOut.push_back(&iterator->second->archetypeInstances);
     }
 }
 

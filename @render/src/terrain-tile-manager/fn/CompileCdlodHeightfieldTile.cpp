@@ -1,5 +1,6 @@
 #include "terrain-tile-manager/fn/CompileCdlodHeightfieldTile.hpp"
 
+#include "archetype-instances/fn/CompileTileArchetypeInstances.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
@@ -214,6 +215,11 @@ void compileCdlodHeightfieldTile(const TerrainTileBoundsKey& boundsKey, const Ar
                                                 compiledOut.maximumCurvedMeters, compiledOut.hasCurvedBounds);
         compiledOut.hasFluidGeometry = compiledOut.fluidTile.hasFluid && !compiledOut.fluidTile.vertices.empty();
     }
+    archetypeInstances::compileCdlodTileArchetypeInstances(
+        boundsKey.westMeters, boundsKey.northMeters, boundsKey.edgeMeters,
+        computeCdlodLodLevelForEdgeMeters(boundsKey.edgeMeters), cdlodTileCellsPerSide, explorer, planetRadiusMeters,
+        interiorContexts, haloFineElevations, haloGridSide, vertexSpacingMeters, compiledOut.archetypeInstances);
+    compiledOut.hasArchetypeInstances = !compiledOut.archetypeInstances.empty();
 }
 
 } // namespace derivean::render::terrainTileManager

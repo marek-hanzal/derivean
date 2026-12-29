@@ -34,6 +34,8 @@ if __name__ == "__main__":
             "archetype-fluid/ArchetypeOpaqueFluid.vert",
             "archetype-fluid/ArchetypeTranslucentFluid.frag",
             "archetype-fluid/ArchetypeTranslucentFluid.vert",
+            "archetype-instances/ArchetypeInstance.frag",
+            "archetype-instances/ArchetypeInstance.vert",
             "hdr-bloom/HdrBloomComposite.frag",
             "hdr-bloom/HdrBloomDownsample.comp",
             "hdr-bloom/HdrBloomFullscreen.vert",

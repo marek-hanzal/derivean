@@ -23,7 +23,7 @@ bool TerrainTileManager::initialize(const device::GraphicsDevice& graphicsDevice
     device_ = graphicsDevice.deviceHandle();
     swapchainFormat_ = graphicsDevice.swapchainFormat();
     if (device_ == nullptr || !pipelines_.initialize(graphicsDevice, device_, swapchainFormat_) ||
-        !vertexWaveTextures_.initialize(device_)) {
+        !vertexWaveTextures_.initialize(device_) || !archetypeInstanceRenderer_.initialize(graphicsDevice)) {
         release();
         return false;
     }
@@ -33,6 +33,7 @@ bool TerrainTileManager::initialize(const device::GraphicsDevice& graphicsDevice
 void TerrainTileManager::release() noexcept {
     sceneCopyState_.release(device_);
     vertexWaveTextures_.release();
+    archetypeInstanceRenderer_.release();
     releaseTerrainTileGpuArenas(device_, gpuArenas_);
     pipelines_.release(device_);
 
@@ -115,6 +116,15 @@ bool TerrainTileManager::prepareAndUploadFrame(
     resolveActiveTerrainDrawBatches(desiredCameraTiles_, desiredShadowOnlyTiles_, explorer, surfaceUniforms,
                                     frameCounter_, gpuArenas_, drawBatches_);
 
+    if (!archetypeInstanceRenderer_.uploadFrameTileInstances(
+            commandBuffer, drawBatches_.cameraArchetypeInstanceTiles, drawBatches_.shadowOnlyArchetypeInstanceTiles,
+            drawBatches_.observerChartMeters, drawBatches_.observerAltitudeMeters)) {
+        finishSubmission(false);
+        return false;
+    }
+    drawBatches_.activeTriangleCount += archetypeInstanceRenderer_.activeTriangleCount();
+    drawBatches_.activeDrawCallCount += archetypeInstanceRenderer_.activeDrawCallCount();
+
     if (!drawBatches_.translucentFluidBatches.empty()) {
         const auto resolveSnapshot = [&]() {
             if (oceanWaveFieldSnapshot != nullptr) {
@@ -141,6 +151,7 @@ void TerrainTileManager::drawDepthOnly(SDL_GPURenderPass* renderPass, SDL_GPUCom
         isShadowCascade ? pipelines_.cdlodShadowDepthPipeline : pipelines_.cdlodPrepassDepthPipeline,
         isShadowCascade ? pipelines_.volumetricShadowDepthPipeline : pipelines_.volumetricPrepassDepthPipeline,
         gpuArenas_, drawBatches_, passUniforms, depthPassMode);
+    archetypeInstanceRenderer_.drawDepthOnly(renderPass, commandBuffer, passUniforms, depthPassMode);
 }
 
 void TerrainTileManager::drawOpaque(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
@@ -169,6 +180,18 @@ void TerrainTileManager::drawOpaque(SDL_GPURenderPass* renderPass, SDL_GPUComman
         drawBatches_, pipelines_.fallbackView(), surfaceUniforms, atmosphereLookupUniforms, magmaCrustUniforms,
         cascadeShadowUniforms, surfaceClipmap, volumetricCloudNoise, atmosphereLookupTextures, cascadeShadowRenderer,
         screenSpaceOcclusion);
+    const auto fluidFallbacks = pipelines_.fallbackView();
+    const archetypeInstances::ArchetypeInstanceFragmentFallbacks instanceFallbacks{
+        .linearClampSampler = fluidFallbacks.linearClampSampler,
+        .nearestClampSampler = fluidFallbacks.nearestClampSampler,
+        .fallbackTexture2d = fluidFallbacks.fallbackColorTexture2d,
+        .fallbackTexture2dArray = fluidFallbacks.fallbackTexture2dArray,
+        .fallbackTexture3d = fluidFallbacks.fallbackTexture3d,
+    };
+    archetypeInstanceRenderer_.drawOpaque(renderPass, commandBuffer, surfaceUniforms, atmosphereLookupUniforms,
+                                          cascadeShadowUniforms, surfaceClipmap, volumetricCloudNoise,
+                                          atmosphereLookupTextures, cascadeShadowRenderer, screenSpaceOcclusion,
+                                          instanceFallbacks, useLinearHdrPipeline, reusePrepassDepth);
 }
 
 bool TerrainTileManager::drawTranslucentFluidPass(const TerrainTileTranslucentPassInputs& passInputs) noexcept {
@@ -184,6 +207,7 @@ bool TerrainTileManager::drawTranslucentFluidPass(const TerrainTileTranslucentPa
 void TerrainTileManager::finishSubmission(bool wasSubmitted) noexcept {
     finishTerrainTileGpuArenaSubmission(gpuArenas_, wasSubmitted);
     vertexWaveTextures_.finishSubmission(wasSubmitted);
+    archetypeInstanceRenderer_.finishSubmission(wasSubmitted);
     pipelines_.fallbackTexturesInitialized =
         pipelines_.fallbackTexturesInitialized || (wasSubmitted && pipelines_.hasPendingFallbackInitialization);
     pipelines_.hasPendingFallbackInitialization = false;

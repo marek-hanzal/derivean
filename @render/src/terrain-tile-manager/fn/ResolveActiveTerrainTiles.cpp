@@ -82,10 +82,8 @@ void resolveActiveTerrainDrawBatches(std::span<const DesiredTerrainTile> desired
                                      std::uint64_t currentFrameNumber, TerrainTileGpuArenaState& gpuArenasInOut,
                                      TerrainTileDrawBatches& drawBatchesOut) {
     drawBatchesOut.clear();
-    drawBatchesOut.observerChartMeters = {
-        static_cast<float>(explorer.chartMeters.x),
-        static_cast<float>(explorer.chartMeters.y),
-    };
+    drawBatchesOut.observerChartMeters = {static_cast<float>(explorer.chartMeters.x),
+                                          static_cast<float>(explorer.chartMeters.y)};
     drawBatchesOut.observerAltitudeMeters = (std::isfinite(explorer.altitudeMeters) && explorer.altitudeMeters > 0.0)
                                                 ? static_cast<float>(explorer.altitudeMeters)
                                                 : 0.0f;
@@ -172,11 +170,16 @@ void resolveActiveTerrainDrawBatches(std::span<const DesiredTerrainTile> desired
                     drawBatchesOut.cameraCdlodBatches.push_back(batch);
                     drawBatchesOut.activeTriangleCount += static_cast<std::size_t>(range.indexCount) / 3U;
                     ++drawBatchesOut.activeDrawCallCount;
+                    detail::appendResidentTileArchetypeInstancesIfWithinRange(
+                        slot->boundsKey, explorer.chartMeters,
+                        archetypeInstances::archetypeInstanceRockFadeEndDistanceMeters, gpuArenasInOut,
+                        drawBatchesOut.cameraArchetypeInstanceTiles);
                 }
             }
         } else if (slot->volumetricSolidSlot.resident) {
             ++drawBatchesOut.activeVolumetricTileCount;
             const bool recordForShadows = emittedShadowBounds.insert(slot->boundsKey).second;
+            bool anyVolumetricSubDrawVisible = false;
             for (const VolumetricSolidSubDraw& subDraw : slot->volumetricSolidSlot.subDraws) {
                 const TerrainTileDrawBatches::VolumetricDrawBatch batch{
                     slot->volumetricSolidSlot.firstVertex + subDraw.localFirstVertex,
@@ -191,7 +194,14 @@ void resolveActiveTerrainDrawBatches(std::span<const DesiredTerrainTile> desired
                     drawBatchesOut.cameraVolumetricBatches.push_back(batch);
                     drawBatchesOut.activeTriangleCount += static_cast<std::size_t>(subDraw.triangleIndexCount) / 3U;
                     ++drawBatchesOut.activeDrawCallCount;
+                    anyVolumetricSubDrawVisible = true;
                 }
+            }
+            if (anyVolumetricSubDrawVisible) {
+                detail::appendResidentTileArchetypeInstancesIfWithinRange(
+                    slot->boundsKey, explorer.chartMeters,
+                    archetypeInstances::archetypeInstanceRockFadeEndDistanceMeters, gpuArenasInOut,
+                    drawBatchesOut.cameraArchetypeInstanceTiles);
             }
         }
     }
@@ -215,6 +225,10 @@ void resolveActiveTerrainDrawBatches(std::span<const DesiredTerrainTile> desired
                     subDraw.minimumCurvedMeters, subDraw.maximumCurvedMeters});
             }
         }
+        detail::appendResidentTileArchetypeInstancesIfWithinRange(
+            shadowSlot->boundsKey, explorer.chartMeters,
+            archetypeInstances::archetypeInstanceShadowOnlyGatherRadiusMeters, gpuArenasInOut,
+            drawBatchesOut.shadowOnlyArchetypeInstanceTiles);
     }
 
     detail::buildDynamicStitchedFluidBatches(finalEmittedCameraTiles, archetypeFluid::ArchetypeFluidPassKind::Opaque,
@@ -225,13 +239,11 @@ void resolveActiveTerrainDrawBatches(std::span<const DesiredTerrainTile> desired
         gpuArenasInOut.staticFluidIndexState.variantRanges, drawBatchesOut.translucentFluidBatches);
     drawBatchesOut.activeFluidTileCount =
         drawBatchesOut.opaqueFluidBatches.size() + drawBatchesOut.translucentFluidBatches.size();
-    for (const auto& fluidBatch : drawBatchesOut.opaqueFluidBatches) {
-        drawBatchesOut.activeTriangleCount += static_cast<std::size_t>(fluidBatch.indexCount) / 3U;
-        ++drawBatchesOut.activeDrawCallCount;
-    }
-    for (const auto& fluidBatch : drawBatchesOut.translucentFluidBatches) {
-        drawBatchesOut.activeTriangleCount += static_cast<std::size_t>(fluidBatch.indexCount) / 3U;
-        ++drawBatchesOut.activeDrawCallCount;
+    for (const auto* fluidList : {&drawBatchesOut.opaqueFluidBatches, &drawBatchesOut.translucentFluidBatches}) {
+        for (const auto& fluidBatch : *fluidList) {
+            drawBatchesOut.activeTriangleCount += static_cast<std::size_t>(fluidBatch.indexCount) / 3U;
+            ++drawBatchesOut.activeDrawCallCount;
+        }
     }
 }
 
