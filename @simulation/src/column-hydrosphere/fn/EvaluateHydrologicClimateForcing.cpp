@@ -29,29 +29,45 @@ namespace {
         stepClimateCache.normalizedPrecipitationWeights.size() != cellCount || subBoilingMask.size() != cellCount) {
         return false;
     }
-    const auto subBoilingSignature = columnClimate::computeActiveOceanMaskSignatureFromMask(subBoilingMask);
-    if (subBoilingSignature.activeCellCount != stepClimateCache.precipitationSubBoilingCellCount ||
-        subBoilingSignature.maskHash != stepClimateCache.precipitationSubBoilingMaskHash) {
-        return false;
+    const bool hasCachedMask = (stepClimateCache.precipitationSubBoilingMask.size() == cellCount);
+    if (!hasCachedMask) {
+        const auto subBoilingSignature = columnClimate::computeActiveOceanMaskSignatureFromMask(subBoilingMask);
+        if (subBoilingSignature.activeCellCount != stepClimateCache.precipitationSubBoilingCellCount ||
+            subBoilingSignature.maskHash != stepClimateCache.precipitationSubBoilingMaskHash) {
+            return false;
+        }
     }
+    // Allow O(N) weight renormalization when newly boiling cells drop out or only a tiny fraction of cells newly cool
+    // below boiling, while invalidating immediately on large sub-boiling mask expansions so newly cooled regions rain.
+    std::uint32_t newlySubBoilingCellCount = 0U;
     world::CompensatedSum activeWeightSum{};
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         if (subBoilingMask[cellIndex] != 0U) {
+            if (hasCachedMask && stepClimateCache.precipitationSubBoilingMask[cellIndex] == 0U) {
+                ++newlySubBoilingCellCount;
+            }
             const double weight = stepClimateCache.normalizedPrecipitationWeights[cellIndex];
             if (weight > 0.0) {
                 world::accumulate(activeWeightSum, weight);
             }
         }
     }
+    if (newlySubBoilingCellCount > 0U &&
+        (newlySubBoilingCellCount * 20U >
+             std::max<std::uint32_t>(stepClimateCache.precipitationSubBoilingCellCount, 1U) ||
+         newlySubBoilingCellCount * 50U > cellCount)) {
+        return false;
+    }
     const double totalActiveWeight = world::combined(activeWeightSum);
     if (!(totalActiveWeight > 0.0) || !std::isfinite(totalActiveWeight)) {
         return false;
     }
+    const double inverseActiveWeight = 1.0 / totalActiveWeight;
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         if (subBoilingMask[cellIndex] != 0U) {
             const double weight = stepClimateCache.normalizedPrecipitationWeights[cellIndex];
             if (weight > 0.0) {
-                routedColumnWaterMassInOut[cellIndex] += globalCondensateMassKilograms * (weight / totalActiveWeight);
+                routedColumnWaterMassInOut[cellIndex] += globalCondensateMassKilograms * (weight * inverseActiveWeight);
             }
         }
     }
@@ -116,18 +132,29 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(
     columnClimate::TwoDimensionalSurfaceWindField& surfaceWindField =
         surfaceWindFieldOut != nullptr ? *surfaceWindFieldOut : fallbackSurfaceWindField;
     if (atmosphereActive) {
-        columnClimate::evaluateTwoDimensionalSurfaceWindInto(columns, surfaceWindField, elapsedSeconds, workQueue,
-                                                             computeStreamfunctionForStepCache);
+        const double meanSurfaceTemperatureKelvin =
+            std::max(planetColumns::computeSolidAngleWeightedMean(columns.grid->cellSolidAnglesSteradians,
+                                                                  columns.surfaceTemperatureKelvin, 288.0, workQueue),
+                     10.0);
+        const auto windOceanSignature =
+            columnClimate::computeActiveOceanMaskSignature(columns, meanSurfaceTemperatureKelvin);
+        if (columnClimate::canReuseCachedSurfaceWind(stepClimateCache, columns, windOceanSignature,
+                                                     meanSurfaceTemperatureKelvin,
+                                                     columns.atmosphere.surfacePressurePascals)) {
+            surfaceWindField = stepClimateCache->surfaceWindField;
+        } else {
+            columnClimate::evaluateTwoDimensionalSurfaceWindInto(columns, surfaceWindField, elapsedSeconds, workQueue,
+                                                                 computeStreamfunctionForStepCache);
+            if (computeStreamfunctionForStepCache && surfaceWindField.windSpeedTenMetersPerSecond.size() == cellCount) {
+                const auto recordedOceanSignature = columnClimate::computeActiveOceanMaskSignature(
+                    columns, surfaceWindField.meanSurfaceTemperatureKelvin);
+                columnClimate::recordCachedSurfaceWind(
+                    *stepClimateCache, columns, surfaceWindField, recordedOceanSignature,
+                    surfaceWindField.meanSurfaceTemperatureKelvin, columns.atmosphere.surfacePressurePascals);
+            }
+        }
     } else {
         columnClimate::clearTwoDimensionalSurfaceWindField(surfaceWindField);
-    }
-    if (computeStreamfunctionForStepCache && atmosphereActive &&
-        surfaceWindField.windSpeedTenMetersPerSecond.size() == cellCount) {
-        const auto windOceanSignature =
-            columnClimate::computeActiveOceanMaskSignature(columns, surfaceWindField.meanSurfaceTemperatureKelvin);
-        columnClimate::recordCachedSurfaceWind(*stepClimateCache, columns, surfaceWindField, windOceanSignature,
-                                               surfaceWindField.meanSurfaceTemperatureKelvin,
-                                               columns.atmosphere.surfacePressurePascals);
     }
 
     thread_local std::vector<double> potentialEvaporationMetersPerSecond;

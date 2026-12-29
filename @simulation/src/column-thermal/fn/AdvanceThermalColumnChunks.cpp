@@ -81,7 +81,7 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
                                                  substepGreenhouseBlanketing, substepInfraredOpticalDepth,
                                                  substepAtmosphericShortwaveAlbedo, substepGlobalEffectiveBondAlbedo,
                                                  substep.durationSeconds, latitudeFactors, terrestrialSnowCoverFraction,
-                                                 hasPrecomputedSurfaceScan, workQueue)
+                                                 hasPrecomputedSurfaceScan, workQueue, stepClimateCache)
             : nullptr;
 
     const double* latitudeFactorData = latitudeFactors.empty() ? nullptr : latitudeFactors.data();
@@ -230,6 +230,7 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
         if (stepClimateCache != nullptr) {
             stepClimateCache->hasSurfaceWindField = false;
             stepClimateCache->hasOceanCirculationField = false;
+            stepClimateCache->hasLateralClimateForcing = false;
         }
         populateThermalClimateCirculationFields(columns, substep.endSeconds, context, workQueue, stepClimateCache);
     }

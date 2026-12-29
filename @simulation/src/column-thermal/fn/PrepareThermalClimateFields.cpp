@@ -8,6 +8,7 @@
 #include "column-climate/schema/LateralClimateHeatTransportInputs.hpp"
 #include "column-thermal/fn/EvaluateMagmaOceanLateralHeatTransport.hpp"
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
+#include "column-thermal/fn/ThermalLateralClimateCacheBridge.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/VoronoiGridGeometryCache.hpp"
 
@@ -98,6 +99,7 @@ void populateThermalClimateCirculationFields(const planetColumns::PlanetColumns&
             stepClimateCache->hasOceanCirculationField = false;
         }
     }
+    restoreCachedLateralClimateForcingIntoContext(columns, oceanSignature, context, stepClimateCache);
 }
 
 void refreshCachedMagmaOceanLateralHeatFlux(const planetColumns::PlanetColumns& columns,
@@ -153,17 +155,25 @@ const columnClimate::LateralClimateThermalForcing* refreshCachedLateralClimateFo
     double solarConstantWattsPerSquareMeter, double substepGreenhouseBlanketing, double substepInfraredOpticalDepth,
     double substepAtmosphericShortwaveAlbedo, double substepGlobalEffectiveBondAlbedo, double substepDurationSeconds,
     std::span<const double> latitudeFactors, std::span<const double> terrestrialSnowCoverFraction,
-    bool hasPrecomputedSurfaceScan, core::WorkQueue* workQueue) {
+    bool hasPrecomputedSurfaceScan, core::WorkQueue* workQueue,
+    columnClimate::StepClimateTransferCache* stepClimateCache) {
     const std::uint32_t count = columns.columnCount();
     const bool steamTransientRegime =
         context.currentMeanSurfaceTemperatureKelvin > postSolidificationSteamResolutionTemperatureKelvin;
     const bool snowFreeWarmRegime = context.currentMinimumSurfaceTemperatureKelvin > 300.0;
-    const double temperatureRefreshThresholdKelvin =
-        steamTransientRegime ? (snowFreeWarmRegime ? 15.0 : 2.0) : (snowFreeWarmRegime ? 4.0 : 0.5);
+    const bool hasAnyCurrentSnowCover = std::any_of(
+        terrestrialSnowCoverFraction.begin(), terrestrialSnowCoverFraction.end(), [](double snowFraction) noexcept {
+            return snowFraction > 0.0;
+        });
+    const bool snowFreeRegime =
+        snowFreeWarmRegime || (!context.cachedLateralHasAnySnowCover && !hasAnyCurrentSnowCover);
+    const double temperatureRefreshThresholdKelvin = steamTransientRegime
+                                                         ? (snowFreeWarmRegime ? 15.0 : 2.0)
+                                                         : (snowFreeWarmRegime ? 4.0 : (snowFreeRegime ? 2.0 : 0.5));
     const double relativeRefreshThreshold =
-        steamTransientRegime ? (snowFreeWarmRegime ? 0.05 : 0.02) : (snowFreeWarmRegime ? 0.015 : 0.005);
+        steamTransientRegime ? (snowFreeWarmRegime ? 0.05 : 0.02) : (snowFreeRegime ? 0.015 : 0.005);
     const double albedoRefreshThreshold =
-        steamTransientRegime ? (snowFreeWarmRegime ? 0.02 : 0.008) : (snowFreeWarmRegime ? 0.006 : 0.002);
+        steamTransientRegime ? (snowFreeWarmRegime ? 0.02 : 0.008) : (snowFreeRegime ? 0.006 : 0.002);
     bool anyLocalSnowCoverShifted = false;
     if (context.hasCachedLateralForcing && terrestrialSnowCoverFraction.size() == count &&
         context.cachedLateralForcing.terrestrialSnowCoverFraction.size() == count) {
@@ -213,22 +223,23 @@ const columnClimate::LateralClimateThermalForcing* refreshCachedLateralClimateFo
             columns, context.surfaceWindField, context.oceanCirculationField, heatInputs, context.cachedLateralForcing,
             workQueue, &context.lateralClimateWorkspace);
         context.hasCachedLateralForcing = true;
-        bool hasAnyCachedSnow = false;
-        for (const double snowFraction : context.cachedLateralForcing.terrestrialSnowCoverFraction) {
-            if (snowFraction > 0.0) {
-                hasAnyCachedSnow = true;
-                break;
-            }
-        }
-        context.cachedLateralHasAnySnowCover = hasAnyCachedSnow;
+        context.cachedLateralHasAnySnowCover = std::any_of(
+            context.cachedLateralForcing.terrestrialSnowCoverFraction.begin(),
+            context.cachedLateralForcing.terrestrialSnowCoverFraction.end(), [](double snowFraction) noexcept {
+                return snowFraction > 0.0;
+            });
         context.cachedLateralMeanTemperatureKelvin = context.currentMeanSurfaceTemperatureKelvin;
         context.cachedLateralGreenhouseFactor = substepGreenhouseBlanketing;
         context.cachedLateralSolarConstantWattsPerSquareMeter = solarConstantWattsPerSquareMeter;
         context.cachedLateralBareBondAlbedo = context.meanBareBondAlbedo;
         context.cachedLateralSubstepDurationSeconds = substepDurationSeconds;
         context.substepsSinceLateralForcingRefresh = 0U;
+        persistCachedLateralClimateForcingToStepCache(columns, context, stepClimateCache);
     } else {
         ++context.substepsSinceLateralForcingRefresh;
+        if (stepClimateCache != nullptr && stepClimateCache->hasLateralClimateForcing) {
+            stepClimateCache->lateralClimateSubstepsSinceRefresh = context.substepsSinceLateralForcingRefresh;
+        }
     }
     return &context.cachedLateralForcing;
 }

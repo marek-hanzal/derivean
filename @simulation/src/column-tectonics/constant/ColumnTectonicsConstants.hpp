@@ -34,16 +34,15 @@ inline constexpr double faultShearZoneViscosityPascalSeconds = 1.0e19;
                       faultShearZoneViscosityPascalSeconds / intactLithosphereViscosityPascalSeconds, 1.0);
 }
 
-// Subduction slab-pull and gentle overriding-plate trench-rollback suction (Turcotte & Schubert 2014 Eq. 6.378;
-// Forsyth & Uyeda 1975; Conrad & Lithgow-Bertelloni 2002, 2004 JGR 109 B10407; Buffett & Rowley 2006; Cloos 1993;
-// Ito & Kennedy 1971): 8% net horizontal surface transmission of raw 500 km slab negative buoyancy (~1.5-2.0e12 N/m
-// on mature oceanic plates, driving ~3-7 cm/yr without exceeding mature plate yield strength), with oceanic
-// eclogitization onset at 18 km (half-width 10 km) so young < 22 km ridges stay strictly positively buoyant.
+// Subduction slab-pull, trench-rollback suction, and viscous Stokes + slab-bending resistance (Turcotte & Schubert
+// 2014 Eq. 6.378; Forsyth & Uyeda 1975; Conrad & Hager 1999; Conrad & Lithgow-Bertelloni 2002, 2004; Buffett 2006;
+// Buffett & Becker 2012; Cloos 1993; Ito & Kennedy 1971): 8% net horizontal transmission of 500 km slab negative
+// buoyancy balanced by channel Stokes drag and hinge bending (2/3) * eta_bend * (H_L / R_bend)^3 * W_trench.
 inline constexpr double referenceSubductedSlabLengthMeters = 500'000.0;
 inline constexpr double slabPullTransmissionEfficiency = 0.08;
-// Effective-channel Stokes slab-hinge viscous drag fraction (50% of Ra^(2/3)-scaled upper-mantle channel Stokes drag):
-// resists runaway Archean/Proterozoic subduction speeds while keeping mature terrestrial trenches at ~4-8 cm/yr.
 inline constexpr double residualSlabHingeStabilityDragFactor = 0.50;
+inline constexpr double slabBendingEffectiveViscosityPascalSeconds = 4.0e22;
+inline constexpr double slabBendingRadiusOfCurvatureMeters = 220'000.0;
 inline constexpr double slabSuctionToSlabPullRatio = 0.22;
 inline constexpr double overridingLidBaseSlabSuctionCouplingFraction = 0.50;
 inline constexpr double minimumOverridingLidThicknessForSuctionMeters = 15'000.0;
@@ -68,10 +67,10 @@ inline constexpr double mantleConvergenceSymmetryVelocityMetersPerSecond = 0.02 
 // JGR 96:651-665) subduction-initiation activation barrier: intact Atlantic-style passive continental margins resist
 // spontaneous 360-degree ring subduction until induced plate convergence ruptures a through-going localized megathrust.
 inline constexpr double slabPullConvergenceReferenceVelocityMetersPerSecond = 0.006 / chronology::secondsPerJulianYear;
-inline constexpr double slabPullDamageInitiationThreshold = 0.08;
-inline constexpr double slabPullDamageFullLocalizationThreshold = 0.42;
+inline constexpr double slabPullDamageInitiationThreshold = 0.12;
+inline constexpr double slabPullDamageFullLocalizationThreshold = 0.46;
 inline constexpr double slabPullYieldInitiationCouplingWeight = 0.75;
-inline constexpr double slabPullMantleConvergenceNucleationWeight = 0.15;
+inline constexpr double slabPullMantleConvergenceNucleationWeight = 0.10;
 inline constexpr double subductionSinkDamageOnsetThreshold = 0.10;
 inline constexpr double subductionSinkDamageFullThreshold = 0.35;
 

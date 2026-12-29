@@ -54,7 +54,8 @@ void refreshCachedMagmaOceanLateralHeatFlux(const planetColumns::PlanetColumns& 
     double solarConstantWattsPerSquareMeter, double substepGreenhouseBlanketing, double substepInfraredOpticalDepth,
     double substepAtmosphericShortwaveAlbedo, double substepGlobalEffectiveBondAlbedo, double substepDurationSeconds,
     std::span<const double> latitudeFactors, std::span<const double> terrestrialSnowCoverFraction,
-    bool hasPrecomputedSurfaceScan, core::WorkQueue* workQueue);
+    bool hasPrecomputedSurfaceScan, core::WorkQueue* workQueue,
+    columnClimate::StepClimateTransferCache* stepClimateCache = nullptr);
 
 void prepareThermalColumnRadiativeInputsInto(const planetColumns::PlanetColumns& columns, double beginSeconds,
                                              double durationSeconds, std::vector<double>& latitudeFactorsOutput,

@@ -119,10 +119,11 @@ void evaluateSlabPullForces(const planetColumns::PlanetColumns& columns,
                     drivingForces.overridingSuctionForce, normal, maximumSingleSuctionForceNewtons);
 
                 if (slabDragStiffnessNewtonsSecondsPerMeterOutput != nullptr) {
-                    // Upper-mantle channel Stokes hinge viscous drag (residualSlabHingeStabilityDragFactor = 0.50 of
-                    // the Ra^(2/3)-scaled effective channel viscosity; see ColumnTectonicsConstants.hpp): resists
-                    // runaway Archean/Proterozoic subduction speeds while keeping mature terrestrial trenches at
-                    // ~4-8 cm/yr and preserving L4..L7 resolution stability without anchoring subducting trenches.
+                    // Upper-mantle channel Stokes hinge drag plus Conrad & Hager (1999) / Buffett (2006) viscous
+                    // slab-hinge bending dissipation C_bend = (2/3) * eta_bend * (H_L / R_bend)^3 * W_trench on the
+                    // subducting plate: scales identically with active trench width W_trench (mesh-independent across
+                    // L4..L7) and regulates Archean/Proterozoic and old-slab trench speeds to Earth-like ~4-12 cm/yr
+                    // without suppressing subduction nucleation or continental arc growth.
                     const double subductingSlabAreaMetersSquared =
                         (loadSelf > 1.0 && subductingPullMagnitude > 0.0)
                             ? (subductingPullMagnitude / (slabPullTransmissionEfficiency * loadSelf * gravity))
@@ -134,14 +135,29 @@ void evaluateSlabPullForces(const planetColumns::PlanetColumns& columns,
                             : 0.0;
                     const double totalSlabAreaMetersSquared =
                         subductingSlabAreaMetersSquared + overridingWedgeAreaMetersSquared;
+                    double totalHingeDragStiffness = 0.0;
                     if (totalSlabAreaMetersSquared > 0.0) {
                         const double mantleViscosity = columnMantle::computeEffectiveChannelViscosityPascalSeconds(
                             columns.mantleTemperatureKelvin[cellIndex]);
-                        (*slabDragStiffnessNewtonsSecondsPerMeterOutput)[cellIndex] =
+                        totalHingeDragStiffness +=
                             residualSlabHingeStabilityDragFactor *
                             (mantleViscosity / columnMantle::asthenosphereChannelThicknessMeters) *
                             totalSlabAreaMetersSquared;
                     }
+                    if (subductingSlabAreaMetersSquared > 0.0 && effectiveSlabLength > 0.0) {
+                        const double subductingTrenchWidthMeters =
+                            subductingSlabAreaMetersSquared / effectiveSlabLength;
+                        const double clampedLithosphereMeters =
+                            std::clamp(columns.lithosphereThicknessMeters[cellIndex], 0.0,
+                                       planetColumns::maximumLithosphereThicknessMeters);
+                        const double thicknessToRadiusRatio =
+                            clampedLithosphereMeters / slabBendingRadiusOfCurvatureMeters;
+                        const double cubedRatio =
+                            thicknessToRadiusRatio * thicknessToRadiusRatio * thicknessToRadiusRatio;
+                        totalHingeDragStiffness += (2.0 / 3.0) * slabBendingEffectiveViscosityPascalSeconds *
+                                                   cubedRatio * subductingTrenchWidthMeters;
+                    }
+                    (*slabDragStiffnessNewtonsSecondsPerMeterOutput)[cellIndex] = totalHingeDragStiffness;
                 }
 
                 const core::Vector3Double totalDrivingForce =

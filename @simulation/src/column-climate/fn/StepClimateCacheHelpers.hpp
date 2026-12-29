@@ -1,6 +1,8 @@
 #pragma once
 
 #include "column-climate/constant/ColumnClimateConstants.hpp"
+#include "column-climate/fn/CommitFloatWarmStartVector.hpp"
+#include "column-climate/fn/OceanMaskSignatureHelpers.hpp"
 #include "column-climate/schema/ActiveOceanMaskSignature.hpp"
 #include "column-climate/schema/StepClimateTransferCache.hpp"
 #include "column-hydrosphere/constant/OceanWindWaveConstants.hpp"
@@ -33,22 +35,6 @@ inline constexpr double stepClimateCacheVegetationDensityToleranceKilogramsPerSq
            stepClimateCacheRelativePressureTolerance * std::max(currentPressurePascals, 1.0);
 }
 
-// Deterministic FNV-1a 64-bit signature of an already-built binary mask (e.g. sub-boiling surface mask).
-[[nodiscard]] inline ActiveOceanMaskSignature computeActiveOceanMaskSignatureFromMask(
-    std::span<const std::uint8_t> binaryMask) noexcept {
-    constexpr std::uint64_t offsetBasis = 14695981039346656037ULL;
-    constexpr std::uint64_t prime = 1099511628211ULL;
-    std::uint64_t hash = offsetBasis;
-    std::uint32_t activeCount = 0U;
-    for (const std::uint8_t flag : binaryMask) {
-        const std::uint8_t bit = flag != 0U ? 1U : 0U;
-        activeCount += bit;
-        hash ^= static_cast<std::uint64_t>(bit);
-        hash *= prime;
-    }
-    return ActiveOceanMaskSignature{.activeCellCount = activeCount, .maskHash = hash};
-}
-
 // Computes the exact active-ocean, wind-exposed open-water, and quantized sea-ice mask signature matching
 // EvaluateTwoDimensionalSurfaceWind and EvaluatePlanetaryOceanCirculation so intra-step cache reuse invalidates
 // immediately whenever even a single ocean cell turns dry, boils, or changes sea-ice cover.
@@ -61,6 +47,7 @@ inline constexpr double stepClimateCacheVegetationDensityToleranceKilogramsPerSq
     std::uint64_t activeIceHash = offsetBasis;
     std::uint32_t activeCount = 0U;
     std::uint32_t openOceanCount = 0U;
+    double activeOceanIceSum = 0.0;
     if (!columns.grid || columns.columnCount() == 0U) {
         return ActiveOceanMaskSignature{
             .activeCellCount = 0U,
@@ -68,6 +55,7 @@ inline constexpr double stepClimateCacheVegetationDensityToleranceKilogramsPerSq
             .openOceanCellCount = 0U,
             .openOceanMaskHash = openOceanHash,
             .activeOceanIceHash = activeIceHash,
+            .meanActiveOceanIceFraction = 0.0,
         };
     }
     const auto& grid = *columns.grid;
@@ -99,6 +87,9 @@ inline constexpr double stepClimateCacheVegetationDensityToleranceKilogramsPerSq
             activeOcean ? static_cast<std::uint8_t>(std::lround(seaIceCover * 50.0)) : 255U;
 
         activeCount += activeBit;
+        if (activeOcean) {
+            activeOceanIceSum += seaIceCover;
+        }
         activeHash ^= static_cast<std::uint64_t>(activeBit);
         activeHash *= prime;
 
@@ -109,12 +100,14 @@ inline constexpr double stepClimateCacheVegetationDensityToleranceKilogramsPerSq
         activeIceHash ^= static_cast<std::uint64_t>(quantizedIce);
         activeIceHash *= prime;
     }
+    const double meanActiveOceanIce = activeCount > 0U ? (activeOceanIceSum / static_cast<double>(activeCount)) : 0.0;
     return ActiveOceanMaskSignature{
         .activeCellCount = activeCount,
         .maskHash = activeHash,
         .openOceanCellCount = openOceanCount,
         .openOceanMaskHash = openOceanHash,
         .activeOceanIceHash = activeIceHash,
+        .meanActiveOceanIceFraction = meanActiveOceanIce,
     };
 }
 
@@ -141,8 +134,7 @@ inline constexpr double stepClimateCacheVegetationDensityToleranceKilogramsPerSq
                                              : (cachedActiveOceanCount - currentSignature.activeCellCount);
     const bool oceanCoverageMatches = (static_cast<std::size_t>(oceanCellDelta) * 50U) <= cellCount;
     const bool openOceanMatches =
-        (currentSignature.openOceanCellCount == stepClimateCache->windOceanSignature.openOceanCellCount) &&
-        (currentSignature.openOceanMaskHash == stepClimateCache->windOceanSignature.openOceanMaskHash);
+        isOceanSeaIceStateWithinTolerance(currentSignature, stepClimateCache->windOceanSignature);
     if (!oceanCoverageMatches || !openOceanMatches ||
         !isStepClimatePressureWithinTolerance(currentSurfacePressurePascals,
                                               stepClimateCache->windSurfacePressurePascals) ||
@@ -154,10 +146,15 @@ inline constexpr double stepClimateCacheVegetationDensityToleranceKilogramsPerSq
     const double* cachedElevation = stepClimateCache->windElevationMeters.data();
     const double* cachedVegetationMass = stepClimateCache->windVegetationCarbonMassKilograms.data();
     const bool biosphereEnabled = columns.parameters.enableBiosphere;
+    const std::size_t maximumShiftedCells = static_cast<std::size_t>(cellCount) / 100U;
+    std::size_t shiftedElevationCells = 0U;
+    std::size_t shiftedVegetationCells = 0U;
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         if (std::abs(columns.elevationMeters[cellIndex] - cachedElevation[cellIndex]) >
             stepClimateCacheElevationToleranceMeters) {
-            return false;
+            if (++shiftedElevationCells > maximumShiftedCells) {
+                return false;
+            }
         }
         if (biosphereEnabled) {
             const double maximumVegetationMassDelta =
@@ -165,7 +162,9 @@ inline constexpr double stepClimateCacheVegetationDensityToleranceKilogramsPerSq
                 std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
             if (std::abs(columns.vegetationCarbonMassKilograms[cellIndex] - cachedVegetationMass[cellIndex]) >
                 maximumVegetationMassDelta) {
-                return false;
+                if (++shiftedVegetationCells > maximumShiftedCells) {
+                    return false;
+                }
             }
         }
     }
@@ -183,7 +182,7 @@ inline constexpr double stepClimateCacheVegetationDensityToleranceKilogramsPerSq
         stepClimateCache->oceanWindGeneration != stepClimateCache->windGeneration) {
         return false;
     }
-    return (currentSignature == stepClimateCache->oceanSignature) &&
+    return isOceanExtentWithinTolerance(currentSignature, stepClimateCache->oceanSignature, cellCount) &&
            isStepClimateTemperatureWithinTolerance(currentMeanSurfaceTemperatureKelvin,
                                                    stepClimateCache->oceanMeanSurfaceTemperatureKelvin) &&
            isStepClimatePressureWithinTolerance(currentSurfacePressurePascals,
@@ -225,25 +224,6 @@ inline void recordCachedOceanCirculation(StepClimateTransferCache& stepClimateCa
     stepClimateCache.oceanSurfacePressurePascals = surfacePressurePascals;
     stepClimateCache.oceanWindGeneration = pairedWithCachedWind ? stepClimateCache.windGeneration : 0U;
     stepClimateCache.hasOceanCirculationField = pairedWithCachedWind && (stepClimateCache.windGeneration > 0U);
-}
-
-// Safely packs a double solver solution into a committed PlanetColumns float warm-start vector, guaranteeing finite
-// values (and non-negativity when clampNonNegative is true) for strict state validation and exact replay parity.
-inline void commitFloatWarmStartVector(std::span<const double> sourceValues, std::vector<float>& targetFloatWarmStart,
-                                       bool clampNonNegative) {
-    const std::size_t cellCount = sourceValues.size();
-    targetFloatWarmStart.resize(cellCount);
-    for (std::size_t index = 0U; index < cellCount; ++index) {
-        const double rawValue = sourceValues[index];
-        float packedValue = 0.0F;
-        if (std::isfinite(rawValue)) {
-            const float narrowed = static_cast<float>(rawValue);
-            if (std::isfinite(narrowed) && (!clampNonNegative || narrowed >= 0.0F)) {
-                packedValue = narrowed;
-            }
-        }
-        targetFloatWarmStart[index] = packedValue;
-    }
 }
 
 } // namespace derivean::simulation::columnClimate

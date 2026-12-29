@@ -55,22 +55,40 @@ inline void clearLateralClimateThermalForcing(LateralClimateThermalForcing& forc
 inline void resetStepClimateTransferCache(StepClimateTransferCache& cache) noexcept {
     clearTwoDimensionalSurfaceWindField(cache.surfaceWindField);
     clearPlanetaryOceanCirculationField(cache.oceanCirculationField);
+    clearLateralClimateThermalForcing(cache.lateralClimateForcing);
     cache.normalizedPrecipitationWeights.clear();
+    cache.precipitationSubBoilingMask.clear();
     cache.windElevationMeters.clear();
     cache.windVegetationCarbonMassKilograms.clear();
     cache.windOceanSignature = ActiveOceanMaskSignature{};
     cache.oceanSignature = ActiveOceanMaskSignature{};
+    cache.lateralClimateOceanSignature = ActiveOceanMaskSignature{};
     cache.windMeanSurfaceTemperatureKelvin = 0.0;
     cache.windSurfacePressurePascals = 0.0;
     cache.oceanMeanSurfaceTemperatureKelvin = 0.0;
     cache.oceanSurfacePressurePascals = 0.0;
+    cache.lateralClimateMeanSurfaceTemperatureKelvin = 0.0;
+    cache.lateralClimateGreenhouseFactor = 1.0;
+    cache.lateralClimateSolarConstantWattsPerSquareMeter = 0.0;
+    cache.lateralClimateBareBondAlbedo = 0.0;
+    cache.lateralClimateSubstepDurationSeconds = 0.0;
+    cache.lateralClimateSurfacePressurePascals = 0.0;
+    cache.lateralClimateTotalSurfaceWaterMassKilograms = 0.0;
     cache.windGeneration = 0U;
     cache.oceanWindGeneration = 0U;
+    cache.lateralClimateWindGeneration = 0U;
+    cache.lateralClimateSubstepsSinceRefresh = 0U;
     cache.precipitationSubBoilingCellCount = 0U;
     cache.precipitationSubBoilingMaskHash = 0U;
     cache.windBiosphereEnabled = false;
     cache.hasSurfaceWindField = false;
     cache.hasOceanCirculationField = false;
+    cache.lateralClimateHasOceanCirculation = false;
+    cache.lateralClimateHasAnySnowCover = false;
+    cache.lateralClimateAtmosphereActive = false;
+    cache.lateralClimateUniformInsolation = false;
+    cache.lateralClimateHasAnyMoltenSurfaceColumn = false;
+    cache.hasLateralClimateForcing = false;
     cache.hasNormalizedPrecipitationWeights = false;
 }
 

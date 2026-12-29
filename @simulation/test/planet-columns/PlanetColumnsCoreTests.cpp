@@ -2969,19 +2969,29 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             }
         }
         const double mantleViscosity = columnMantle::computeEffectiveChannelViscosityPascalSeconds(1600.0);
+        const double mantleDepth =
+            std::max(1000.0, columns->parameters.referenceRadiusMeters - columns->core.radiusMeters);
+        const double effectiveSlabLength =
+            std::min(columnTectonics::referenceSubductedSlabLengthMeters, 0.20 * mantleDepth);
+        const double thicknessToRadiusRatio = 80'000.0 / columnTectonics::slabBendingRadiusOfCurvatureMeters;
+        const double bendingDragPerUnitTrenchWidth =
+            (2.0 / 3.0) * columnTectonics::slabBendingEffectiveViscosityPascalSeconds *
+            (thicknessToRadiusRatio * thicknessToRadiusRatio * thicknessToRadiusRatio);
+        const double stokesDragPerUnitTrenchWidth =
+            columnTectonics::residualSlabHingeStabilityDragFactor *
+            (mantleViscosity / columnMantle::asthenosphereChannelThicknessMeters) * effectiveSlabLength;
         const double analyticalTerminalSpeed =
             (columnTectonics::slabPullTransmissionEfficiency * maximumSlabLoad *
-             columns->parameters.surfaceGravityMetersPerSecondSquared *
-             columnMantle::asthenosphereChannelThicknessMeters) /
-            (columnTectonics::residualSlabHingeStabilityDragFactor * mantleViscosity);
+             columns->parameters.surfaceGravityMetersPerSecondSquared * effectiveSlabLength) /
+            (stokesDragPerUnitTrenchWidth + bendingDragPerUnitTrenchWidth);
         return {peakTerminalSpeed, analyticalTerminalSpeed};
     };
     const auto [terminalLevelThree, analyticalLevelThree] = evaluateTerminalSlabSpeed(3U);
     const auto [terminalLevelFour, analyticalLevelFour] = evaluateTerminalSlabSpeed(4U);
-    requireSimulationNear(failures, "L3 Stokes slab terminal speed", terminalLevelThree, analyticalLevelThree,
+    requireSimulationNear(failures, "L3 Stokes+bending slab terminal speed", terminalLevelThree, analyticalLevelThree,
                           1.0e-12 * analyticalLevelThree, "m/s");
-    requireSimulationNear(failures, "L4 vs L3 resolution-invariant Stokes slab terminal speed", terminalLevelFour,
-                          terminalLevelThree, 1.0e-12 * analyticalLevelFour, "m/s");
+    requireSimulationNear(failures, "L4 vs L3 resolution-invariant Stokes+bending slab terminal speed",
+                          terminalLevelFour, terminalLevelThree, 1.0e-12 * analyticalLevelFour, "m/s");
 
     // 7. Resolution-independent fault-slip plastic damage law (F1; Lavier, Buck & Poliakov 2000): the same physical
     //    fault slip speed v_slip = eps_dot_plastic * d_e produces identical brittleDamage growth on L3 and L4.
