@@ -194,17 +194,21 @@ ArchetypeThreeDimensionalDetailSample evaluateArchetypeThreeDimensionalSurfaceMa
     if (columnCache != nullptr && columnCache->hasCachedMatterParameters &&
         regionalWeights.primaryIdentifier == ArchetypeIdentifier::OrogenicFoldBelt &&
         columnCache->primaryIdentifier == ArchetypeIdentifier::OrogenicFoldBelt) {
-        const auto& rotationBasis = detail::buildGlobalSeededRotationBasis(worldContext.planetSeed);
-        const double dippingCoordinate = queryElevationMeters +
-                                         0.36 * core::computeDotProduct(queryWorldPositionMeters, rotationBasis[0U]) -
-                                         0.18 * core::computeDotProduct(queryWorldPositionMeters, rotationBasis[2U]);
-        const double localFoliation =
-            std::clamp(0.65 * columnCache->matterFieldThree +
-                           0.35 * (0.5 + 0.5 * std::sin(2.0 * std::numbers::pi * (dippingCoordinate / 15.0))),
-                       0.0, 1.0);
+        const double localFoliation = std::clamp(
+            0.78 * columnCache->matterFieldThree +
+                0.22 * (0.5 + 0.5 * detail::evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 34.0,
+                                                                             worldContext.planetSeed ^ 0x464F4C39ULL)),
+            0.0, 1.0);
+        const detail::OrogenicGeomorphologyFactors geomorphology{
+            .talusApronWeight = columnCache->matterFieldOne,
+            .cirqueBowlWeight = columnCache->matterFieldTwo,
+            .foliationPhase = localFoliation,
+            .couloirConcavity = columnCache->matterFieldFour,
+            .buttressExposure = columnCache->matterFieldFive,
+            .structuralBenchMask = columnCache->matterFieldSix,
+        };
         const detail::OrogenicSurfaceMatterResult matter = detail::evaluateOrogenicSurfaceMatter(
-            queryWorldPositionMeters, queryElevationMeters, upwardNormalCosine, columnCache->matterFieldOne,
-            columnCache->matterFieldTwo, localFoliation, worldContext);
+            queryWorldPositionMeters, queryElevationMeters, upwardNormalCosine, geomorphology, worldContext);
         return ArchetypeThreeDimensionalDetailSample{
             .hasMaterialOverride = true,
             .linearAlbedoRgb = matter.linearAlbedoRgb,

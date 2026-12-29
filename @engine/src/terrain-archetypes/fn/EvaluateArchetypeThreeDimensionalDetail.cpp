@@ -13,6 +13,7 @@
 #include "terrain-archetypes/fn/InternalJointedAreniteDetail.hpp"
 #include "terrain-archetypes/fn/InternalJointedAreniteField.hpp"
 #include "terrain-archetypes/fn/InternalJointedAreniteMatter.hpp"
+#include "terrain-archetypes/fn/InternalOrogenicDetail.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicFoldBeltField.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicSurfaceMatter.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionField.hpp"
@@ -124,17 +125,21 @@ ArchetypeThreeDimensionalDetailSample evaluateArchetypeThreeDimensionalSurfaceMa
             detail::computeOrogenicAxisWeights(unitDirection, worldContext.tectonicStrikeWorldUnit, frames);
         const detail::OrogenicReliefPointSample pointSample = detail::evaluateOrogenicReliefPoint(
             unitDirection, worldContext, horizontalFilterWidthMeters, frames, axisWeights);
-        const auto rotationBasis = detail::buildGlobalSeededRotationBasis(worldContext.planetSeed);
-        const double dippingCoordinate = queryElevationMeters +
-                                         0.36 * core::computeDotProduct(queryWorldPositionMeters, rotationBasis[0U]) -
-                                         0.18 * core::computeDotProduct(queryWorldPositionMeters, rotationBasis[2U]);
-        const double localFoliation =
-            std::clamp(0.65 * pointSample.foliationPhase +
-                           0.35 * (0.5 + 0.5 * std::sin(2.0 * std::numbers::pi * (dippingCoordinate / 15.0))),
-                       0.0, 1.0);
+        const double localFoliation = std::clamp(
+            0.78 * pointSample.foliationPhase +
+                0.22 * (0.5 + 0.5 * detail::evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 34.0,
+                                                                             worldContext.planetSeed ^ 0x464F4C39ULL)),
+            0.0, 1.0);
+        const detail::OrogenicGeomorphologyFactors geomorphology{
+            .talusApronWeight = pointSample.talusApronWeight,
+            .cirqueBowlWeight = pointSample.cirqueBowlWeight,
+            .foliationPhase = localFoliation,
+            .couloirConcavity = pointSample.couloirConcavity,
+            .buttressExposure = pointSample.buttressExposure,
+            .structuralBenchMask = pointSample.structuralBenchMask,
+        };
         const detail::OrogenicSurfaceMatterResult matter = detail::evaluateOrogenicSurfaceMatter(
-            queryWorldPositionMeters, queryElevationMeters, upwardNormalCosine, pointSample.talusApronWeight,
-            pointSample.cirqueBowlWeight, localFoliation, worldContext);
+            queryWorldPositionMeters, queryElevationMeters, upwardNormalCosine, geomorphology, worldContext);
         return populateThreeDimensionalDetailSample(matter, 0.0f, matter.snowIceCoverFraction);
     }
     case ArchetypeIdentifier::StratifiedFluvialIncision: {
@@ -144,7 +149,8 @@ ArchetypeThreeDimensionalDetailSample evaluateArchetypeThreeDimensionalSurfaceMa
             unitDirection, worldContext, horizontalFilterWidthMeters, basis, frames);
         const detail::StratifiedIncisionMatterResult matter = detail::evaluateStratifiedIncisionSurfaceMatter(
             queryWorldPositionMeters, queryElevationMeters, upwardNormalCosine,
-            pointSample.caprockElevationOffsetMeters, pointSample.trunkNormalizedCoordinate, worldContext);
+            pointSample.caprockElevationOffsetMeters, pointSample.trunkNormalizedCoordinate, worldContext,
+            pointSample.talusFanWeight, pointSample.verticalFluteMask);
         return populateThreeDimensionalDetailSample(matter, matter.wetnessFraction, 0.0f);
     }
     case ArchetypeIdentifier::GlacialCryosphereTrough: {

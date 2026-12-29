@@ -2,6 +2,7 @@
 
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalRegionalArchetypeScoring.hpp"
+#include "terrain-archetypes/fn/InternalRegionalTransitionSharpening.hpp"
 
 #include <array>
 #include <cstdint>
@@ -98,18 +99,11 @@ RegionalArchetypeWeights evaluateRegionalArchetype(const WorldArchetypeContext& 
 
     const std::array<double, archetypeIdentifierCount> affinities =
         detail::evaluateRegionalArchetypeAffinities(worldContext, debugSettings);
-    double totalAffinity = 0.0;
-    for (const double affinity : affinities) {
-        totalAffinity += affinity;
-    }
-    if (!(totalAffinity > 1.0e-6)) {
-        return result;
-    }
-
-    const double inverseTotal = 1.0 / totalAffinity;
+    const std::array<double, archetypeIdentifierCount> sharpenedWeights =
+        detail::sharpenRegionalArchetypeWeights(affinities, worldContext);
     for (const ArchetypeIdentifier identifier : orderedArchetypeIdentifiers) {
         const std::size_t slotIndex = archetypeIdentifierIndex(identifier);
-        result.weights[slotIndex] = static_cast<float>(affinities[slotIndex] * inverseTotal);
+        result.weights[slotIndex] = static_cast<float>(sharpenedWeights[slotIndex]);
     }
 
     ArchetypeIdentifier bestIdentifier = ArchetypeIdentifier::Fallback;

@@ -157,9 +157,16 @@ namespace derivean::engine::terrainArchetypes::detail {
     const OrogenicMacroEvaluationSample macroSample =
         evaluateOrogenicFoldBeltMacroSample(queryPositionMeters, worldContext, horizontalFilterWidthMeters);
     const double sculptedElevationMeters = baseElevationMeters + macroSample.reliefMeters;
+    const OrogenicGeomorphologyFactors geomorphology{
+        .talusApronWeight = macroSample.talusApronWeight,
+        .cirqueBowlWeight = macroSample.cirqueBowlWeight,
+        .foliationPhase = macroSample.foliationPhase,
+        .couloirConcavity = macroSample.couloirConcavity,
+        .buttressExposure = macroSample.buttressExposure,
+        .structuralBenchMask = macroSample.structuralBenchMask,
+    };
     const OrogenicSurfaceMatterResult surfaceMatter = evaluateOrogenicSurfaceMatter(
-        queryPositionMeters, sculptedElevationMeters, macroSample.macroUpwardNormalCosine, macroSample.talusApronWeight,
-        macroSample.cirqueBowlWeight, macroSample.foliationPhase, worldContext);
+        queryPositionMeters, sculptedElevationMeters, macroSample.macroUpwardNormalCosine, geomorphology, worldContext);
     const double threeDimensionalNyquist =
         1.0 - evaluateHermiteSmoothStep(1.2, 5.5, sanitizeNonNegativeDouble(horizontalFilterWidthMeters));
     const double cliffAmplitudeGate =
@@ -199,7 +206,8 @@ namespace derivean::engine::terrainArchetypes::detail {
     const double sculptedElevationMeters = baseElevationMeters + macroSample.reliefMeters;
     const StratifiedIncisionMatterResult surfaceMatter = evaluateStratifiedIncisionSurfaceMatter(
         queryPositionMeters, sculptedElevationMeters, macroSample.macroUpwardNormalCosine,
-        macroSample.caprockElevationOffsetMeters, macroSample.trunkNormalizedCoordinate, worldContext);
+        macroSample.caprockElevationOffsetMeters, macroSample.trunkNormalizedCoordinate, worldContext,
+        macroSample.talusFanWeight, macroSample.verticalFluteMask);
     const double threeDimensionalNyquist =
         evaluateWavelengthNyquistWeight(14.0, sanitizeNonNegativeDouble(horizontalFilterWidthMeters));
     const double canyonDepthMeters = std::max(0.0, macroSample.caprockElevationOffsetMeters - macroSample.reliefMeters);

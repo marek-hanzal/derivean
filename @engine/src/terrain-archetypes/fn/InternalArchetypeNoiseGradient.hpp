@@ -107,21 +107,21 @@ struct SmoothLatticeNoiseGradientSample {
     const double coordinateAlongX = core::computeDotProduct(queryWorldPositionMeters, rotationBasis[0U]);
     const double coordinateAlongY = core::computeDotProduct(queryWorldPositionMeters, rotationBasis[1U]);
     const double coordinateAlongZ = core::computeDotProduct(queryWorldPositionMeters, rotationBasis[2U]);
-    const double warpOffset = 3.5 * evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 22.0,
+    const double warpOffset = 7.5 * evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 26.0,
                                                                      columnCache.planetSeed ^ 0x4C45444731ULL);
     const double dippingLedgeCoordinate =
         queryElevationMeters + 0.34 * coordinateAlongX - 0.16 * coordinateAlongZ + warpOffset;
-    const double primaryLedgePhase = twoPi * (dippingLedgeCoordinate / 11.0);
-    const double ledgeStep = std::sin(primaryLedgePhase) + 0.36 * std::sin(2.0 * primaryLedgePhase + 0.5);
+    const double primaryLedgePhase = twoPi * (dippingLedgeCoordinate / 24.0);
+    const double ledgeStep = std::sin(primaryLedgePhase) + 0.30 * std::sin(2.0 * primaryLedgePhase + 0.5);
     const double cragCoarse =
         evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 14.0, columnCache.planetSeed ^ 0x4352414731ULL);
     const double cragFine =
         evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 4.8, columnCache.planetSeed ^ 0x4352414732ULL);
     const double buttressMask =
-        0.50 + 0.50 * evaluateSmoothLatticeNoiseSigned(
-                          core::Vector3Double{coordinateAlongZ, coordinateAlongY, coordinateAlongX}, 32.0,
+        0.55 + 0.45 * evaluateSmoothLatticeNoiseSigned(
+                          core::Vector3Double{coordinateAlongZ, coordinateAlongY * 0.25, coordinateAlongX}, 26.0,
                           columnCache.planetSeed ^ 0x5249425331ULL);
-    const double rawDeltaMeters = (1.15 * ledgeStep + 1.35 * cragCoarse + 0.55 * cragFine) * buttressMask;
+    const double rawDeltaMeters = (0.52 * ledgeStep + 1.55 * cragCoarse + 0.65 * cragFine) * buttressMask;
     return columnCache.primaryWeight * std::clamp(rawDeltaMeters, -3.6, 3.6) * columnCache.primaryNyquistWeight *
            surfaceWindow * columnCache.gateOne;
 }
@@ -164,25 +164,25 @@ struct SmoothLatticeNoiseGradientSample {
     const double coordinateAlongZ = core::computeDotProduct(queryWorldPositionMeters, rotationBasis[2U]);
 
     const SmoothLatticeNoiseGradientSample warpSample = evaluateSmoothLatticeNoiseSignedWithGradient(
-        queryWorldPositionMeters, 22.0, columnCache.planetSeed ^ 0x4C45444731ULL);
+        queryWorldPositionMeters, 26.0, columnCache.planetSeed ^ 0x4C45444731ULL);
     const double dippingLedgeCoordinate =
-        queryElevationMeters + 0.34 * coordinateAlongX - 0.16 * coordinateAlongZ + 3.5 * warpSample.value;
-    constexpr double twoPiOverEleven = (2.0 * std::numbers::pi) / 11.0;
-    const double primaryLedgePhase = twoPiOverEleven * dippingLedgeCoordinate;
-    const double ledgeStep = std::sin(primaryLedgePhase) + 0.36 * std::sin(2.0 * primaryLedgePhase + 0.5);
+        queryElevationMeters + 0.34 * coordinateAlongX - 0.16 * coordinateAlongZ + 7.5 * warpSample.value;
+    constexpr double twoPiOverTwentyFour = (2.0 * std::numbers::pi) / 24.0;
+    const double primaryLedgePhase = twoPiOverTwentyFour * dippingLedgeCoordinate;
+    const double ledgeStep = std::sin(primaryLedgePhase) + 0.30 * std::sin(2.0 * primaryLedgePhase + 0.5);
     const double ledgeDerivativeCoordinate =
-        twoPiOverEleven * (std::cos(primaryLedgePhase) + 0.72 * std::cos(2.0 * primaryLedgePhase + 0.5));
+        twoPiOverTwentyFour * (std::cos(primaryLedgePhase) + 0.60 * std::cos(2.0 * primaryLedgePhase + 0.5));
 
     const SmoothLatticeNoiseGradientSample cragCoarseSample = evaluateSmoothLatticeNoiseSignedWithGradient(
         queryWorldPositionMeters, 14.0, columnCache.planetSeed ^ 0x4352414731ULL);
     const SmoothLatticeNoiseGradientSample cragFineSample = evaluateSmoothLatticeNoiseSignedWithGradient(
         queryWorldPositionMeters, 4.8, columnCache.planetSeed ^ 0x4352414732ULL);
     const SmoothLatticeNoiseGradientSample buttressSample = evaluateSmoothLatticeNoiseSignedWithGradient(
-        core::Vector3Double{coordinateAlongZ, coordinateAlongY, coordinateAlongX}, 32.0,
+        core::Vector3Double{coordinateAlongZ, coordinateAlongY * 0.25, coordinateAlongX}, 26.0,
         columnCache.planetSeed ^ 0x5249425331ULL);
-    const double buttressMask = 0.50 + 0.50 * buttressSample.value;
+    const double buttressMask = 0.55 + 0.45 * buttressSample.value;
 
-    const double baseReliefTerm = 1.15 * ledgeStep + 1.35 * cragCoarseSample.value + 0.55 * cragFineSample.value;
+    const double baseReliefTerm = 0.52 * ledgeStep + 1.55 * cragCoarseSample.value + 0.65 * cragFineSample.value;
     const double rawDeltaMeters = baseReliefTerm * buttressMask;
     const double clampedDeltaMeters = std::clamp(rawDeltaMeters, -3.6, 3.6);
     const bool insideClamp = rawDeltaMeters > -3.6 && rawDeltaMeters < 3.6;
@@ -193,20 +193,21 @@ struct SmoothLatticeNoiseGradientSample {
         const core::Vector3Double dippingWorldGradient =
             core::addVectors(core::subtractVectors(core::scaleVector(rotationBasis[0U], 0.34),
                                                    core::scaleVector(rotationBasis[2U], 0.16)),
-                             core::scaleVector(warpSample.gradientPerMeter, 3.5));
+                             core::scaleVector(warpSample.gradientPerMeter, 7.5));
         const core::Vector3Double baseReliefWorldGradient =
-            core::addVectors(core::addVectors(core::scaleVector(dippingWorldGradient, 1.15 * ledgeDerivativeCoordinate),
-                                              core::scaleVector(cragCoarseSample.gradientPerMeter, 1.35)),
-                             core::scaleVector(cragFineSample.gradientPerMeter, 0.55));
+            core::addVectors(core::addVectors(core::scaleVector(dippingWorldGradient, 0.52 * ledgeDerivativeCoordinate),
+                                              core::scaleVector(cragCoarseSample.gradientPerMeter, 1.55)),
+                             core::scaleVector(cragFineSample.gradientPerMeter, 0.65));
         const core::Vector3Double buttressWorldGradient = core::scaleVector(
             core::addVectors(
-                core::addVectors(core::scaleVector(rotationBasis[2U], buttressSample.gradientPerMeter.coordinateX),
-                                 core::scaleVector(rotationBasis[1U], buttressSample.gradientPerMeter.coordinateY)),
+                core::addVectors(
+                    core::scaleVector(rotationBasis[2U], buttressSample.gradientPerMeter.coordinateX),
+                    core::scaleVector(rotationBasis[1U], 0.25 * buttressSample.gradientPerMeter.coordinateY)),
                 core::scaleVector(rotationBasis[0U], buttressSample.gradientPerMeter.coordinateZ)),
-            0.50);
+            0.45);
         rawDeltaWorldGradient = core::addVectors(core::scaleVector(baseReliefWorldGradient, buttressMask),
                                                  core::scaleVector(buttressWorldGradient, baseReliefTerm));
-        rawDeltaDirectElevationDerivative = 1.15 * ledgeDerivativeCoordinate * buttressMask;
+        rawDeltaDirectElevationDerivative = 0.52 * ledgeDerivativeCoordinate * buttressMask;
     }
 
     const double envelopeScale = columnCache.primaryWeight * columnCache.primaryNyquistWeight;

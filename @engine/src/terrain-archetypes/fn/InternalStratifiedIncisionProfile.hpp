@@ -41,26 +41,27 @@ struct StratifiedFaceIncisionSample {
                                                                              double stepCrispness,
                                                                              double totalIncisionDepthMeters) noexcept {
     const double clampedWall = std::clamp(normalizedWallCoordinate, 0.0, 1.0);
-    // 1. Basal crystalline basement gorge walls (u: 0.044 -> 0.155, +148 m; flat continuous channel floor for u <
+    // 1. Basal crystalline basement gorge walls (u: 0.044 -> 0.146, +148 m; flat continuous channel floor for u <
     // 0.044).
-    const double basementLowerRise = 70.0 * evaluateHermiteSmoothStep(0.044, 0.098, clampedWall);
-    const double basementUpperRise = 78.0 * evaluateHermiteSmoothStep(0.102, 0.155, clampedWall);
-    // 2. Broad basal shale terrace bench with crisp lower sandstone brink lip (u: 0.155 -> 0.365, +74 m).
-    const double basalBrinkLipRise = 20.0 * evaluateHermiteSmoothStep(0.155, 0.182, clampedWall);
-    const double broadShaleBenchRise = 54.0 * evaluateHermiteSmoothStep(0.182, 0.365, clampedWall);
-    // 3. Towering sheer middle carbonate escarpment precipice (u: 0.365 -> 0.472, +142 m, ~54-60 deg sheer face).
-    const double majorCarbonateCliffRise = 142.0 * evaluateHermiteSmoothStep(0.368, 0.468, clampedWall);
-    // 4. Three-tier alternating redbed sandstone cliff ledges and dusty shale benches (u: 0.472 -> 0.770, +134 m).
-    const double middleBenchOneRise = 14.0 * evaluateHermiteSmoothStep(0.472, 0.534, clampedWall);
-    const double middleCliffOneRise = 31.0 * evaluateHermiteSmoothStep(0.534, 0.574, clampedWall);
-    const double middleBenchTwoRise = 14.0 * evaluateHermiteSmoothStep(0.574, 0.634, clampedWall);
-    const double middleCliffTwoRise = 31.0 * evaluateHermiteSmoothStep(0.634, 0.674, clampedWall);
-    const double middleBenchThreeRise = 16.0 * evaluateHermiteSmoothStep(0.674, 0.732, clampedWall);
-    const double middleCliffThreeRise = 28.0 * evaluateHermiteSmoothStep(0.732, 0.770, clampedWall);
-    // 5. Upper pale quartz-sandstone & caprock carbonate rim cliffs (u: 0.770 -> 0.902, +87 m).
-    const double upperSandstoneCliffRise = 44.0 * evaluateHermiteSmoothStep(0.770, 0.820, clampedWall);
-    const double upperIntermediateSlopeRise = 14.0 * evaluateHermiteSmoothStep(0.820, 0.860, clampedWall);
-    const double upperCaprockRimCliffRise = 29.0 * evaluateHermiteSmoothStep(0.860, 0.902, clampedWall);
+    const double basementLowerRise = 72.0 * evaluateHermiteSmoothStep(0.044, 0.092, clampedWall);
+    const double basementUpperRise = 76.0 * evaluateHermiteSmoothStep(0.098, 0.146, clampedWall);
+    // 2. Broad basal shale terrace bench with razor-crisp lower sandstone brink lip (u: 0.148 -> 0.370, +74 m).
+    const double basalBrinkLipRise = 22.0 * evaluateHermiteSmoothStep(0.148, 0.168, clampedWall);
+    const double broadShaleBenchRise = 52.0 * evaluateHermiteSmoothStep(0.168, 0.370, clampedWall);
+    // 3. Towering sheer middle carbonate escarpment precipice (u: 0.372 -> 0.448, +144 m, ~62-68 deg sheer face).
+    const double majorCarbonateCliffRise = 144.0 * evaluateHermiteSmoothStep(0.372, 0.448, clampedWall);
+    // 4. Three-tier alternating redbed sandstone cliff ledges and flatter stepped shale benches (u: 0.450 -> 0.766,
+    // +132 m).
+    const double middleBenchOneRise = 11.0 * evaluateHermiteSmoothStep(0.450, 0.532, clampedWall);
+    const double middleCliffOneRise = 34.0 * evaluateHermiteSmoothStep(0.532, 0.558, clampedWall);
+    const double middleBenchTwoRise = 11.0 * evaluateHermiteSmoothStep(0.560, 0.638, clampedWall);
+    const double middleCliffTwoRise = 34.0 * evaluateHermiteSmoothStep(0.638, 0.664, clampedWall);
+    const double middleBenchThreeRise = 12.0 * evaluateHermiteSmoothStep(0.666, 0.740, clampedWall);
+    const double middleCliffThreeRise = 30.0 * evaluateHermiteSmoothStep(0.740, 0.766, clampedWall);
+    // 5. Upper pale quartz-sandstone & caprock carbonate rim cliffs (u: 0.768 -> 0.898, +87 m).
+    const double upperSandstoneCliffRise = 46.0 * evaluateHermiteSmoothStep(0.768, 0.806, clampedWall);
+    const double upperIntermediateSlopeRise = 10.0 * evaluateHermiteSmoothStep(0.808, 0.866, clampedWall);
+    const double upperCaprockRimCliffRise = 31.0 * evaluateHermiteSmoothStep(0.868, 0.898, clampedWall);
 
     const double staircaseHeightMeters =
         basementLowerRise + basementUpperRise + basalBrinkLipRise + broadShaleBenchRise + majorCarbonateCliffRise +

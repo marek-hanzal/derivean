@@ -4,9 +4,7 @@
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
-#include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
-#include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
 #include <algorithm>
@@ -14,9 +12,17 @@
 #include <cstdint>
 #include <glm/common.hpp>
 #include <glm/vec3.hpp>
-#include <numbers>
 
 namespace derivean::engine::terrainArchetypes::detail {
+
+struct OrogenicGeomorphologyFactors {
+    double talusApronWeight = 0.0;
+    double cirqueBowlWeight = 0.0;
+    double foliationPhase = 0.5;
+    double couloirConcavity = 0.0;
+    double buttressExposure = 0.0;
+    double structuralBenchMask = 0.0;
+};
 
 struct OrogenicSurfaceMatterResult {
     glm::vec3 linearAlbedoRgb = fallbackLinearAlbedoRgb;
@@ -30,58 +36,12 @@ struct OrogenicSurfaceMatterResult {
     float secondaryMatterBlend = 0.0f;
 };
 
-// True 3D Band A fractured crystalline rock-cliff buttresses & dipping ledges for Dual Contouring (gated off smooth
-// valley floors so lush alpine meadows stay clean while sheer rock cliffs break into authentic craggy ledges).
-[[nodiscard]] inline double evaluateOrogenicThreeDimensionalSignedDistanceDelta(
-    const core::Vector3Double& queryWorldPositionMeters, double queryElevationMeters,
-    double macroSurfaceElevationMeters, const WorldArchetypeContext& worldContext,
-    double horizontalFilterWidthMeters) noexcept {
-    constexpr double twoPi = 2.0 * std::numbers::pi;
-    const double nyquistWeight =
-        1.0 - evaluateHermiteSmoothStep(1.2, 5.5, sanitizeNonNegativeDouble(horizontalFilterWidthMeters));
-    if (!(nyquistWeight > 1.0e-4)) {
-        return 0.0;
-    }
-    const double surfaceWindow =
-        1.0 - evaluateHermiteSmoothStep(1.5, 6.0, std::abs(queryElevationMeters - macroSurfaceElevationMeters));
-    if (!(surfaceWindow > 1.0e-4)) {
-        return 0.0;
-    }
-    const double baseElevationMeters = sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
-    const double cliffElevationGate =
-        evaluateHermiteSmoothStep(baseElevationMeters - 40.0, baseElevationMeters + 220.0, macroSurfaceElevationMeters);
-    if (!(cliffElevationGate > 1.0e-4)) {
-        return 0.0;
-    }
-    const auto& rotationBasis = buildGlobalSeededRotationBasis(worldContext.planetSeed);
-    const double coordinateAlongX = core::computeDotProduct(queryWorldPositionMeters, rotationBasis[0U]);
-    const double coordinateAlongY = core::computeDotProduct(queryWorldPositionMeters, rotationBasis[1U]);
-    const double coordinateAlongZ = core::computeDotProduct(queryWorldPositionMeters, rotationBasis[2U]);
-    const double warpOffset = 3.5 * evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 22.0,
-                                                                     worldContext.planetSeed ^ 0x4C45444731ULL);
-    const double dippingLedgeCoordinate =
-        queryElevationMeters + 0.34 * coordinateAlongX - 0.16 * coordinateAlongZ + warpOffset;
-    const double primaryLedgePhase = twoPi * (dippingLedgeCoordinate / 11.0);
-    const double ledgeStep = std::sin(primaryLedgePhase) + 0.36 * std::sin(2.0 * primaryLedgePhase + 0.5);
-    const double cragCoarse =
-        evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 14.0, worldContext.planetSeed ^ 0x4352414731ULL);
-    const double cragFine =
-        evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 4.8, worldContext.planetSeed ^ 0x4352414732ULL);
-    const double buttressMask =
-        0.50 + 0.50 * evaluateSmoothLatticeNoiseSigned(
-                          core::Vector3Double{coordinateAlongZ, coordinateAlongY, coordinateAlongX}, 32.0,
-                          worldContext.planetSeed ^ 0x5249425331ULL);
-    const double rawDeltaMeters = (1.15 * ledgeStep + 1.35 * cragCoarse + 0.55 * cragFine) * buttressMask;
-    return std::clamp(rawDeltaMeters, -3.6, 3.6) * nyquistWeight * surfaceWindow * cliffElevationGate;
-}
-
 // Shared Band A/B/C alpine surface matter & optical attribution driven strictly by raw PlanetColumns mineralogy
-// (Kokaly et al. 2017 USGS Spectral Library v7), 6.5 K/km lapse rate, sharp slope snow-shedding (> ~38-40 deg stays
-// stark dark granite/gneiss/Dolomite rock), gravitational talus scree cones, and biosphere-gated alpine valley meadows.
+// (Kokaly et al. 2017 USGS Spectral Library v7), 6.5 K/km lapse rate, channeled snow couloirs contrasting against
+// wind-scoured exposed convex rock buttresses, gravitational talus scree fans, and alpine valley meadows.
 [[nodiscard]] inline OrogenicSurfaceMatterResult evaluateOrogenicSurfaceMatter(
     const core::Vector3Double& queryWorldPositionMeters, double queryElevationMeters, double upwardNormalCosine,
-    double talusApronWeight, double cirqueBowlWeight, double foliationPhase,
-    const WorldArchetypeContext& worldContext) noexcept {
+    const OrogenicGeomorphologyFactors& geomorphology, const WorldArchetypeContext& worldContext) noexcept {
     using namespace surfaceExplorer;
     using namespace surfaceVolumetricTerrain;
 
@@ -89,9 +49,12 @@ struct OrogenicSurfaceMatterResult {
     const double baseTemperatureKelvin =
         sanitizeFiniteDouble(worldContext.surfaceTemperatureKelvin, defaultSurfaceTemperatureKelvin);
     const double clampedUpwardCosine = std::clamp(sanitizeFiniteDouble(upwardNormalCosine, 1.0), -1.0, 1.0);
-    const double clampedFoliation = sanitizeClampedUnitDouble(foliationPhase);
-    const double clampedTalus = sanitizeClampedUnitDouble(talusApronWeight);
-    const double clampedCirque = sanitizeClampedUnitDouble(cirqueBowlWeight);
+    const double clampedFoliation = sanitizeClampedUnitDouble(geomorphology.foliationPhase);
+    const double clampedTalus = sanitizeClampedUnitDouble(geomorphology.talusApronWeight);
+    const double clampedCirque = sanitizeClampedUnitDouble(geomorphology.cirqueBowlWeight);
+    const double clampedCouloir = sanitizeClampedUnitDouble(geomorphology.couloirConcavity);
+    const double clampedButtress = sanitizeClampedUnitDouble(geomorphology.buttressExposure);
+    const double clampedBench = sanitizeClampedUnitDouble(geomorphology.structuralBenchMask);
 
     // 1. 100% data-driven bedrock mineralogy from conserved column composition fractions.
     const double felsicShare = sanitizeClampedUnitDouble(worldContext.felsicFraction);
@@ -113,8 +76,8 @@ struct OrogenicSurfaceMatterResult {
     // Authentic Matterhorn/Swiss Alps dark fractured gneiss & cool crystalline granite (Kokaly et al. 2017 USGS v7)
     // contrasting starkly against dazzling alpine snowpack (0.85 linear) on ledges, saddles, and glacial cirques.
     const float steepRockChiaroscuro =
-        static_cast<float>(0.62 + 0.36 * evaluateHermiteSmoothStep(0.42, 0.85, clampedUpwardCosine));
-    const glm::vec3 deepGneissCreviceRgb = darkFracturedGneissAlbedoRgb * 0.62f;
+        static_cast<float>(0.72 + 0.28 * evaluateHermiteSmoothStep(0.42, 0.85, clampedUpwardCosine));
+    const glm::vec3 deepGneissCreviceRgb = darkFracturedGneissAlbedoRgb * 0.74f;
     const glm::vec3 warmIronVeinRgb = weatheredMaficRegolithAlbedoRgb * 0.88f;
     const float mineralVeinWeight = static_cast<float>(
         0.22 * evaluateHermiteSmoothStep(0.64, 0.94, rockWeatheringNoise) * (1.0 - clampedUpwardCosine));
@@ -131,10 +94,13 @@ struct OrogenicSurfaceMatterResult {
         glm::mix(freshMaficBasaltAlbedoRgb, weatheredMaficRegolithAlbedoRgb * 0.75f, 0.20f + 0.80f * bandFloat) *
         (0.75f + 0.25f * steepRockChiaroscuro);
 
+    const float gullyCreviceDarkening =
+        static_cast<float>(std::clamp(1.0 - 0.24 * clampedCouloir + 0.14 * clampedButtress, 0.72, 1.18));
     const glm::vec3 bedrockAlbedoRgb =
-        sanitizeLinearAlbedoRgb(felsicBedrockRgb * static_cast<float>(normalizedFelsic) +
-                                carbonateBedrockRgb * static_cast<float>(normalizedCarbonate) +
-                                maficBedrockRgb * static_cast<float>(normalizedBasalt));
+        sanitizeLinearAlbedoRgb((felsicBedrockRgb * static_cast<float>(normalizedFelsic) +
+                                 carbonateBedrockRgb * static_cast<float>(normalizedCarbonate) +
+                                 maficBedrockRgb * static_cast<float>(normalizedBasalt)) *
+                                gullyCreviceDarkening);
     const float bedrockRoughness = static_cast<float>(
         normalizedFelsic * std::lerp(0.86, static_cast<double>(felsicGraniteRoughness), clampedFoliation) +
         normalizedCarbonate * static_cast<double>(limestoneBedrockRoughness) +
@@ -188,20 +154,23 @@ struct OrogenicSurfaceMatterResult {
         }
     }
 
-    // 5. Sharp physical alpine snow-shedding: sheer walls > ~52-56 deg (upwardNormalCosine < 0.56) shed snow completely
-    //    to expose stark dark charcoal granite/gneiss cliffs; cirques, ridges, benches & ledges (< ~42 deg) gleam
-    //    white!
+    // 5. Channeled snow couloirs & structural ledges vs wind-scoured convex dark rock buttresses.
     const double windScourPerturbation =
-        0.048 *
+        0.044 *
         evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 46.0, worldContext.planetSeed ^ 0x534E4F5731ULL);
     const double thermalSnowCover = 1.0 - evaluateHermiteSmoothStep(270.8, 274.4, localTemperatureKelvin);
     const double authoritativeSnowSupply =
         evaluateHermiteSmoothStep(10.0, 80.0, sanitizeNonNegativeDouble(worldContext.snowMassKilogramsPerSquareMeter)) *
         (1.0 - evaluateHermiteSmoothStep(273.0, 275.2, localTemperatureKelvin));
     const double snowClimateWeight = std::clamp(std::max(thermalSnowCover, authoritativeSnowSupply), 0.0, 1.0);
-    const double cirqueSnowTrapBoost = 0.09 * clampedCirque;
+    const double sheerWallSnowCutoff = evaluateHermiteSmoothStep(0.505, 0.60, clampedUpwardCosine);
+    const double couloirSnowTrap = 0.24 * clampedCouloir * sheerWallSnowCutoff;
+    const double benchSnowTrap = 0.11 * clampedBench * (1.0 - 0.55 * clampedButtress) * sheerWallSnowCutoff;
+    const double buttressWindScour = -0.14 * clampedButtress;
     const double slopeSnowRetention =
-        evaluateHermiteSmoothStep(0.56, 0.74, clampedUpwardCosine + windScourPerturbation + cirqueSnowTrapBoost);
+        evaluateHermiteSmoothStep(0.55, 0.69,
+                                  clampedUpwardCosine + windScourPerturbation + 0.11 * clampedCirque + couloirSnowTrap +
+                                      benchSnowTrap + buttressWindScour);
     const double snowCover = std::clamp(snowClimateWeight * slopeSnowRetention, 0.0, 1.0);
 
     if (snowCover > 1.0e-3) {

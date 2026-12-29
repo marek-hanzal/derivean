@@ -36,8 +36,8 @@ struct StratifiedIncisionMatterResult {
 // bench -> dark charcoal-slate crystalline basement cut by dipping feldspar granite ribs.
 [[nodiscard]] inline StratifiedIncisionMatterResult evaluateStratifiedIncisionSurfaceMatter(
     const core::Vector3Double& queryWorldPositionMeters, double queryElevationMeters, double upwardNormalCosine,
-    double caprockElevationOffsetMeters, double trunkWallCoordinate,
-    const WorldArchetypeContext& worldContext) noexcept {
+    double caprockElevationOffsetMeters, double trunkWallCoordinate, const WorldArchetypeContext& worldContext,
+    double talusFanWeight = 0.0, double verticalFluteMask = 0.0) noexcept {
     using namespace surfaceExplorer;
     using namespace surfaceVolumetricTerrain;
 
@@ -116,8 +116,10 @@ struct StratifiedIncisionMatterResult {
         glm::mix(aridLimestoneBuffStrataAlbedoRgb, aridSandstoneOchreAlbedoRgb, 0.44f);
     const glm::vec3 basementSchistBaseRgb =
         glm::mix(darkFracturedGneissAlbedoRgb * 0.65f, freshMaficBasaltAlbedoRgb * 1.15f, 0.45f * basaltBasementShare);
-    const double veinPhase =
-        0.5 + 0.5 * std::sin(twoPi * (queryWorldPositionMeters.coordinateX * 0.011 + canonicalDepthMeters * 0.024));
+    const double veinWarp = 22.0 * evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 110.0,
+                                                                    worldContext.planetSeed ^ 0x5645494EULL);
+    const double veinPhase = 0.5 + 0.5 * std::sin(twoPi * ((queryWorldPositionMeters.coordinateX + veinWarp) * 0.011 +
+                                                           canonicalDepthMeters * 0.024));
     const glm::vec3 crystallineBasementRgb = glm::mix(
         basementSchistBaseRgb, warmFeldsparGraniteAlbedoRgb * 0.92f,
         static_cast<float>(evaluateHermiteSmoothStep(0.85, 0.97, veinPhase) * (0.35 + 0.65 * felsicBasementShare)));
@@ -130,14 +132,19 @@ struct StratifiedIncisionMatterResult {
     const float toBasement = static_cast<float>(evaluateHermiteSmoothStep(438.0, 452.0, canonicalDepthMeters));
 
     const float gentleSlopeBlend = static_cast<float>(evaluateHermiteSmoothStep(0.76, 0.94, clampedUpwardCosine));
-    const glm::vec3 redbedBlendedRgb = glm::mix(redbedCliffRgb, redbedShaleSlopeRgb, 0.62f * gentleSlopeBlend);
-    const float cliffBaseTalus =
-        static_cast<float>(evaluateHermiteSmoothStep(356.0, 370.0, canonicalDepthMeters) *
-                           (1.0 - evaluateHermiteSmoothStep(380.0, 412.0, canonicalDepthMeters)) *
-                           evaluateHermiteSmoothStep(0.74, 0.95, clampedUpwardCosine));
-    const glm::vec3 benchWithTalusRgb =
-        glm::mix(basalShaleBenchRgb, glm::mix(crimsonPrecipiceBaseRgb, aridSandstoneOchreAlbedoRgb, 0.5f),
-                 0.60f * cliffBaseTalus);
+    const float coalescingFanWeight = static_cast<float>(sanitizeClampedUnitDouble(talusFanWeight));
+    const float jointFluteIntensity = static_cast<float>(sanitizeClampedUnitDouble(verticalFluteMask));
+    const glm::vec3 fallenTalusClastRgb =
+        glm::mix(crimsonPrecipiceBaseRgb, aridSandstoneOchreAlbedoRgb, static_cast<float>(0.32 + 0.42 * slabMottle));
+    const glm::vec3 redbedBlendedRgb = glm::mix(glm::mix(redbedCliffRgb, redbedShaleSlopeRgb, 0.62f * gentleSlopeBlend),
+                                                fallenTalusClastRgb, 0.48f * coalescingFanWeight * gentleSlopeBlend);
+    const float cliffBaseTalus = static_cast<float>(
+        std::clamp(std::max(evaluateHermiteSmoothStep(354.0, 368.0, canonicalDepthMeters) *
+                                (1.0 - evaluateHermiteSmoothStep(380.0, 416.0, canonicalDepthMeters)) *
+                                evaluateHermiteSmoothStep(0.72, 0.95, clampedUpwardCosine),
+                            static_cast<double>(coalescingFanWeight) * 0.92),
+                   0.0, 1.0));
+    const glm::vec3 benchWithTalusRgb = glm::mix(basalShaleBenchRgb, fallenTalusClastRgb, 0.72f * cliffBaseTalus);
 
     glm::vec3 surfaceAlbedoRgb = upperRimCaprockRgb;
     surfaceAlbedoRgb = glm::mix(surfaceAlbedoRgb, redbedBlendedRgb, toRedbeds);
@@ -148,13 +155,16 @@ struct StratifiedIncisionMatterResult {
 
     const float steepCliffMask = static_cast<float>(1.0 - evaluateHermiteSmoothStep(0.45, 0.78, clampedUpwardCosine));
     const float varnishBandMask =
-        static_cast<float>(evaluateHermiteSmoothStep(18.0, 42.0, canonicalDepthMeters) *
-                           (1.0 - evaluateHermiteSmoothStep(345.0, 370.0, canonicalDepthMeters)));
-    surfaceAlbedoRgb *= (1.0f - 0.28f * steepCliffMask * varnishBandMask *
-                                    static_cast<float>(evaluateHermiteSmoothStep(0.54, 0.88, verticalVarnishNoise))) *
+        static_cast<float>(evaluateHermiteSmoothStep(16.0, 38.0, canonicalDepthMeters) *
+                           (1.0 - evaluateHermiteSmoothStep(348.0, 372.0, canonicalDepthMeters)));
+    const float varnishStreaking = static_cast<float>(evaluateHermiteSmoothStep(0.50, 0.86, verticalVarnishNoise)) *
+                                   (0.72f + 0.58f * jointFluteIntensity);
+    surfaceAlbedoRgb *= (1.0f - std::min(0.42f, 0.28f * steepCliffMask * varnishBandMask * varnishStreaking +
+                                                    0.14f * jointFluteIntensity * steepCliffMask)) *
                         static_cast<float>(0.92 + 0.14 * slabMottle);
     float surfaceRoughness = std::lerp(aridSandstoneOchreRoughness, limestoneBedrockRoughness,
                                        0.5f * (1.0f - toRedbeds) + 0.5f * toPrecipice * (1.0f - toBasalBench));
+    surfaceRoughness = std::lerp(surfaceRoughness, 0.93f, 0.75f * coalescingFanWeight);
     if (toBasement > 0.5f) {
         surfaceRoughness = std::lerp(surfaceRoughness, felsicGraniteRoughness, toBasement);
     }
@@ -179,31 +189,11 @@ struct StratifiedIncisionMatterResult {
     }
 
     // 6. Matter class attribution per stratigraphic tier + biosphere-gated arid pinyon-sagebrush plateau scrub.
-    std::uint8_t primaryClass = volumetricMatterSandstoneSedimentary;
-    std::uint8_t secondaryClass = volumetricMatterCarbonateLimestone;
-    float secondaryBlend = 0.25f;
-    if (canonicalDepthMeters < 88.0) {
-        primaryClass =
-            canonicalDepthMeters < 32.0 ? volumetricMatterCarbonateLimestone : volumetricMatterSandstoneSedimentary;
-        secondaryClass = volumetricMatterSandstoneSedimentary;
-        secondaryBlend = 0.30f;
-    } else if (canonicalDepthMeters < 220.0) {
-        primaryClass = gentleSlopeBlend > 0.55f ? volumetricMatterShaleFine : volumetricMatterSandstoneSedimentary;
-        secondaryClass = volumetricMatterShaleFine;
-        secondaryBlend = 0.40f * gentleSlopeBlend;
-    } else if (canonicalDepthMeters < 358.0) {
-        primaryClass = volumetricMatterCarbonateLimestone;
-        secondaryClass = volumetricMatterSandstoneSedimentary;
-        secondaryBlend = 0.35f;
-    } else if (canonicalDepthMeters < 438.0) {
-        primaryClass = cliffBaseTalus > 0.35f ? volumetricMatterTalusScree : volumetricMatterShaleFine;
-        secondaryClass = volumetricMatterTalusScree;
-        secondaryBlend = cliffBaseTalus;
-    } else {
-        primaryClass = volumetricMatterIgneousGranite;
-        secondaryClass = volumetricMatterMaficCrystalline;
-        secondaryBlend = basaltBasementShare;
-    }
+    const StratifiedIncisionMatterClassAssignment matterClasses = selectStratifiedIncisionTierMatterClasses(
+        canonicalDepthMeters, gentleSlopeBlend, cliffBaseTalus, coalescingFanWeight, basaltBasementShare);
+    std::uint8_t primaryClass = matterClasses.primaryMatterClass;
+    std::uint8_t secondaryClass = matterClasses.secondaryMatterClass;
+    float secondaryBlend = matterClasses.secondaryMatterBlend;
 
     const double vegetationSupply = evaluateHermiteSmoothStep(
         0.04, 0.28, sanitizeNonNegativeDouble(worldContext.vegetationCarbonKilogramsPerSquareMeter));

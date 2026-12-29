@@ -1,0 +1,217 @@
+#pragma once
+
+#include "terrain-archetypes/constant/ArchetypeConstants.hpp"
+#include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
+#include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
+#include "vector/schema/Vector3Double.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+
+namespace derivean::engine::terrainArchetypes::detail {
+
+[[nodiscard]] inline bool isCompetingTerrestrialArchetype(ArchetypeIdentifier identifier) noexcept {
+    return identifier != ArchetypeIdentifier::Fallback && identifier != ArchetypeIdentifier::MoltenSilicateOcean &&
+           identifier != ArchetypeIdentifier::LiquidWaterOcean;
+}
+
+[[nodiscard]] inline double evaluateTerrestrialTopographicAffinityBias(ArchetypeIdentifier identifier,
+                                                                       double structuralReliefWave,
+                                                                       double steepSlopeFraction) noexcept {
+    switch (identifier) {
+    case ArchetypeIdentifier::OrogenicFoldBelt:
+        return 0.115 * structuralReliefWave + 0.035 * steepSlopeFraction;
+    case ArchetypeIdentifier::JointedArenitePillarField:
+        return 0.095 * structuralReliefWave + 0.020 * steepSlopeFraction;
+    case ArchetypeIdentifier::GlacialCryosphereTrough:
+        return 0.065 * structuralReliefWave;
+    case ArchetypeIdentifier::StratifiedFluvialIncision:
+        return -0.090 * structuralReliefWave;
+    case ArchetypeIdentifier::CarbonateCascadeTerrace:
+        return -0.100 * structuralReliefWave;
+    case ArchetypeIdentifier::HumusCanopyFloor:
+        return -0.115 * structuralReliefWave - 0.035 * steepSlopeFraction;
+    default:
+        return 0.0;
+    }
+}
+
+// Sharp height-, slope-, and 3D domain-warped C1 partition-of-unity geological contact competition
+// (inspired by Peytavie et al. 2009 & Genevaux et al. 2013; docs/credits.md): narrows multi-kilometer linear column
+// blends into crisp ~150-400 m natural geological contacts while strictly preserving fluid phase boundaries,
+// zero-fallback coverage, C1 continuity across chunk borders, and deterministic bitwise replay.
+[[nodiscard]] inline std::array<double, archetypeIdentifierCount> sharpenRegionalArchetypeWeights(
+    const std::array<double, archetypeIdentifierCount>& rawAffinities,
+    const WorldArchetypeContext& worldContext) noexcept {
+    std::array<double, archetypeIdentifierCount> linearShares{};
+    double totalAffinity = 0.0;
+    for (const double affinity : rawAffinities) {
+        totalAffinity += std::max(0.0, sanitizeFiniteDouble(affinity, 0.0));
+    }
+    if (!(totalAffinity > 1.0e-6)) {
+        linearShares[archetypeIdentifierIndex(ArchetypeIdentifier::Fallback)] = 1.0;
+        return linearShares;
+    }
+
+    const double inverseTotal = 1.0 / totalAffinity;
+    std::size_t activeSlotCount = 0U;
+    std::size_t activeTerrestrialCount = 0U;
+    double terrestrialShareSum = 0.0;
+    for (const ArchetypeIdentifier identifier : orderedArchetypeIdentifiers) {
+        const std::size_t slotIndex = archetypeIdentifierIndex(identifier);
+        const double share = std::max(0.0, sanitizeFiniteDouble(rawAffinities[slotIndex], 0.0)) * inverseTotal;
+        linearShares[slotIndex] = share;
+        if (share > 1.0e-5) {
+            ++activeSlotCount;
+            if (isCompetingTerrestrialArchetype(identifier)) {
+                ++activeTerrestrialCount;
+                terrestrialShareSum += share;
+            }
+        }
+    }
+    if (activeSlotCount <= 1U) {
+        return linearShares;
+    }
+
+    // Preserve authoritative hydrostatic ocean and molten silicate phase fractions identically.
+    const std::size_t fallbackSlot = archetypeIdentifierIndex(ArchetypeIdentifier::Fallback);
+    const std::size_t moltenSlot = archetypeIdentifierIndex(ArchetypeIdentifier::MoltenSilicateOcean);
+    const std::size_t waterSlot = archetypeIdentifierIndex(ArchetypeIdentifier::LiquidWaterOcean);
+    const double fixedFluidShare = linearShares[moltenSlot] + linearShares[waterSlot];
+    const double nonFluidBudget = std::max(0.0, 1.0 - fixedFluidShare);
+    if (!(nonFluidBudget > 1.0e-6) || !(terrestrialShareSum > 1.0e-6)) {
+        return linearShares;
+    }
+
+    // Smoothly suppress tiny residual Fallback dilution when terrestrial archetypes dominate (> 55% of dry land).
+    const double rawFallbackShare = linearShares[fallbackSlot];
+    const double terrestrialDryFraction = std::clamp(terrestrialShareSum / nonFluidBudget, 0.0, 1.0);
+    const double effectiveFallbackShare =
+        rawFallbackShare * (1.0 - evaluateHermiteSmoothStep(0.55, 0.88, terrestrialDryFraction));
+    const double terrestrialBudget = std::max(0.0, nonFluidBudget - effectiveFallbackShare);
+
+    std::array<double, archetypeIdentifierCount> outputWeights{};
+    outputWeights[moltenSlot] = linearShares[moltenSlot];
+    outputWeights[waterSlot] = linearShares[waterSlot];
+    outputWeights[fallbackSlot] = effectiveFallbackShare;
+
+    if (activeTerrestrialCount <= 1U) {
+        for (const ArchetypeIdentifier identifier : orderedArchetypeIdentifiers) {
+            if (!isCompetingTerrestrialArchetype(identifier)) {
+                continue;
+            }
+            const std::size_t slotIndex = archetypeIdentifierIndex(identifier);
+            if (linearShares[slotIndex] > 1.0e-5) {
+                outputWeights[slotIndex] = terrestrialBudget;
+                break;
+            }
+        }
+        return outputWeights;
+    }
+
+    const core::Vector3Double unitDirection = sanitizeUnitDirectionVector(worldContext.unitDirection);
+    const double planetRadiusMeters =
+        (std::isfinite(worldContext.planetRadiusMeters) && worldContext.planetRadiusMeters > 0.0)
+            ? worldContext.planetRadiusMeters
+            : defaultPlanetRadiusMeters;
+    const core::Vector3Double sphereSurfaceMeters = core::scaleVector(unitDirection, planetRadiusMeters);
+    const std::uint64_t seed = worldContext.planetSeed;
+
+    // Shared mesoscale structural relief wave (1.8 km spurs + 560 m ridges/valleys) guiding elevation/slope affinity.
+    const double structuralReliefWave =
+        0.58 * evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 1'850.0, seed ^ 0x5452414E5331ULL) +
+        0.42 * evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 560.0, seed ^ 0x5452414E5332ULL);
+    const double steepSlopeFraction =
+        evaluateHermiteSmoothStep(0.02, 0.14, sanitizeNonNegativeDouble(worldContext.localSlopeGradient));
+
+    std::array<double, archetypeIdentifierCount> relativeShares{};
+    std::array<double, archetypeIdentifierCount> competitiveScores{};
+    double maximumScore = -1.0e9;
+    const double inverseTerrestrialSum = 1.0 / terrestrialShareSum;
+    for (const ArchetypeIdentifier identifier : orderedArchetypeIdentifiers) {
+        if (!isCompetingTerrestrialArchetype(identifier)) {
+            continue;
+        }
+        const std::size_t slotIndex = archetypeIdentifierIndex(identifier);
+        const double relativeShare = linearShares[slotIndex] * inverseTerrestrialSum;
+        relativeShares[slotIndex] = relativeShare;
+        if (!(relativeShare > 1.0e-5)) {
+            continue;
+        }
+        // Smooth competition envelope: peaks at 1.0 along 50/50 contacts, vanishes cleanly as share -> 0 or 1 so pure
+        // interiors and dominant test classifications can never flip.
+        const double competitionEnvelope = 4.0 * relativeShare * (1.0 - relativeShare);
+        const std::uint64_t slotSalt =
+            mixSplitMix64Bits(seed ^ (static_cast<std::uint64_t>(slotIndex + 1U) * 0x9E3779B97F4A7C15ULL));
+        const double lobeNoise =
+            evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 2'150.0, slotSalt ^ 0x434F4E5431ULL);
+        const double contactWarp =
+            evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 580.0, slotSalt ^ 0x434F4E5432ULL);
+        const double fineContactDetail =
+            evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 210.0, slotSalt ^ 0x434F4E5433ULL);
+        const double organicContactPerturbation = 0.085 * lobeNoise + 0.065 * contactWarp + 0.030 * fineContactDetail;
+        const double topographicBias =
+            evaluateTerrestrialTopographicAffinityBias(identifier, structuralReliefWave, steepSlopeFraction);
+        const double score = relativeShare + competitionEnvelope * (organicContactPerturbation + topographicBias);
+        competitiveScores[slotIndex] = score;
+        maximumScore = std::max(maximumScore, score);
+    }
+
+    // Temperature-controlled C1 Boltzmann competition (beta = 22 -> ~150-350 m natural geological contact width) with
+    // smooth zero-support guard and C1 compact-support tail pruning (< 0.2% snaps cleanly to 0 for single-archetype
+    // shader purity and compilation speed).
+    constexpr double competitionInverseTemperature = 22.0;
+    std::array<double, archetypeIdentifierCount> rawSharpened{};
+    double rawSharpenedSum = 0.0;
+    for (const ArchetypeIdentifier identifier : orderedArchetypeIdentifiers) {
+        if (!isCompetingTerrestrialArchetype(identifier)) {
+            continue;
+        }
+        const std::size_t slotIndex = archetypeIdentifierIndex(identifier);
+        const double relativeShare = relativeShares[slotIndex];
+        if (!(relativeShare > 1.0e-5)) {
+            continue;
+        }
+        const double zeroSupportGuard =
+            evaluateHermiteSmoothStep(0.0, 0.05, relativeShare) * std::pow(relativeShare, 0.80);
+        const double weight =
+            zeroSupportGuard * std::exp(competitionInverseTemperature * (competitiveScores[slotIndex] - maximumScore));
+        rawSharpened[slotIndex] = weight;
+        rawSharpenedSum += weight;
+    }
+
+    if (!(rawSharpenedSum > 1.0e-12)) {
+        return linearShares;
+    }
+    const double inverseRawSum = 1.0 / rawSharpenedSum;
+    double prunedSum = 0.0;
+    for (const ArchetypeIdentifier identifier : orderedArchetypeIdentifiers) {
+        if (!isCompetingTerrestrialArchetype(identifier)) {
+            continue;
+        }
+        const std::size_t slotIndex = archetypeIdentifierIndex(identifier);
+        const double normalized = rawSharpened[slotIndex] * inverseRawSum;
+        const double pruned = normalized * evaluateHermiteSmoothStep(0.002, 0.012, normalized);
+        rawSharpened[slotIndex] = pruned;
+        prunedSum += pruned;
+    }
+    if (!(prunedSum > 1.0e-12)) {
+        return linearShares;
+    }
+    const double scaleToBudget = terrestrialBudget / prunedSum;
+    for (const ArchetypeIdentifier identifier : orderedArchetypeIdentifiers) {
+        if (!isCompetingTerrestrialArchetype(identifier)) {
+            continue;
+        }
+        const std::size_t slotIndex = archetypeIdentifierIndex(identifier);
+        outputWeights[slotIndex] = rawSharpened[slotIndex] * scaleToBudget;
+    }
+    return outputWeights;
+}
+
+} // namespace derivean::engine::terrainArchetypes::detail

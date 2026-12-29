@@ -3,6 +3,7 @@
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
+#include "terrain-archetypes/fn/InternalStratifiedIncisionFlutes.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionProfile.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
@@ -24,6 +25,8 @@ struct StratifiedIncisionPointSample {
     double caprockElevationOffsetMeters = 0.0;
     double channelFloorOffsetMeters = -585.0;
     double trunkNormalizedCoordinate = 1.0;
+    double talusFanWeight = 0.0;
+    double verticalFluteMask = 0.0;
 };
 
 struct StratifiedIncisionMacroSample {
@@ -35,6 +38,8 @@ struct StratifiedIncisionMacroSample {
     double caprockElevationOffsetMeters = 0.0;
     double channelFloorOffsetMeters = -585.0;
     double trunkNormalizedCoordinate = 1.0;
+    double talusFanWeight = 0.0;
+    double verticalFluteMask = 0.0;
 };
 
 [[nodiscard]] inline StratifiedIncisionPointSample evaluateStratifiedIncisionPoint(
@@ -86,34 +91,11 @@ struct StratifiedIncisionMacroSample {
         trunkWall = evaluatePolynomialSmoothMinimum(trunkWall, faceSample.trunkWallCoordinate + fadeLift, 0.12);
     }
 
-    // Angular faceted rock-buttress spurs & V-notched cliff chimneys (Musgrave ridged octaves rotated across global
-    // icosahedral frames) transforming smooth wall contours into sculpted vertical joint architecture.
-    const double wallPerturbationMask = evaluateHermiteSmoothStep(0.040, 0.11, combinedWall) *
-                                        (1.0 - evaluateHermiteSmoothStep(0.86, 0.96, combinedWall));
-    const double nyquistButtressCoarse = evaluateWavelengthNyquistWeight(460.0, horizontalFilterWidthMeters);
-    const double nyquistButtressMedium = evaluateWavelengthNyquistWeight(185.0, horizontalFilterWidthMeters);
-    const double nyquistButtressFine = evaluateWavelengthNyquistWeight(68.0, horizontalFilterWidthMeters);
-    double wallPerturbation = 0.0;
-    if (wallPerturbationMask > 1.0e-4) {
-        if (nyquistButtressCoarse > 1.0e-4) {
-            const double ridgeCoarse =
-                evaluateSharpRidgedOctave(sphereSurfaceMeters, frames[0U], 460.0, 1.55, seed ^ 0x42555431ULL) - 0.45;
-            wallPerturbation += 0.115 * nyquistButtressCoarse * ridgeCoarse;
-        }
-        if (nyquistButtressMedium > 1.0e-4) {
-            const double ridgeMedium =
-                evaluateSharpRidgedOctave(sphereSurfaceMeters, frames[2U], 185.0, 1.70, seed ^ 0x42555432ULL) - 0.45;
-            wallPerturbation += 0.062 * nyquistButtressMedium * ridgeMedium;
-        }
-        if (nyquistButtressFine > 1.0e-4) {
-            const double ridgeFine =
-                evaluateSharpRidgedOctave(sphereSurfaceMeters, frames[4U], 68.0, 1.80, seed ^ 0x42555433ULL) - 0.45;
-            wallPerturbation += 0.024 * nyquistButtressFine * ridgeFine;
-        }
-    }
-    const double flutedWallCoordinate = std::clamp(combinedWall + wallPerturbation * wallPerturbationMask, 0.0, 1.5);
-
     const double vigor = computeStratifiedIncisionVigor(worldContext);
+    const StratifiedIncisionWallSculptSample wallSculpt = evaluateStratifiedIncisionWallSculpting(
+        sphereSurfaceMeters, combinedWall, vigor, horizontalFilterWidthMeters, frames, seed);
+    const double flutedWallCoordinate = std::clamp(combinedWall + wallSculpt.wallCoordinateDelta, 0.0, 1.5);
+
     const double totalIncisionDepthMeters = 585.0 * vigor;
     const double stepCrispness = evaluateWavelengthNyquistWeight(150.0, horizontalFilterWidthMeters);
     const double incisionDepthMeters =
@@ -137,8 +119,8 @@ struct StratifiedIncisionMacroSample {
     // Anchor the incised basal channel floor at baseElevation (0 m) and elevate the flat caprock tableland to
     // +totalIncisionDepthMeters so base-heightfield horizon clipmaps never cast a false shadow roof into the gorge.
     const double caprockTopOffsetMeters = totalIncisionDepthMeters + caprockUndulationMeters;
-    const double reliefMeters =
-        caprockTopOffsetMeters + subtleCuestaBenchMeters + slabMicroReliefMeters - incisionDepthMeters;
+    const double reliefMeters = caprockTopOffsetMeters + subtleCuestaBenchMeters + slabMicroReliefMeters -
+                                incisionDepthMeters + wallSculpt.talusFanDepositMeters;
 
     return StratifiedIncisionPointSample{
         .reliefMeters = reliefMeters,
@@ -147,6 +129,8 @@ struct StratifiedIncisionMacroSample {
         .caprockElevationOffsetMeters = caprockTopOffsetMeters,
         .channelFloorOffsetMeters = caprockUndulationMeters,
         .trunkNormalizedCoordinate = std::clamp(trunkWall, 0.0, 1.0),
+        .talusFanWeight = wallSculpt.talusFanWeight,
+        .verticalFluteMask = wallSculpt.verticalFluteMask,
     };
 }
 
@@ -193,6 +177,8 @@ struct StratifiedIncisionMacroSample {
         .caprockElevationOffsetMeters = center.caprockElevationOffsetMeters,
         .channelFloorOffsetMeters = center.channelFloorOffsetMeters,
         .trunkNormalizedCoordinate = center.trunkNormalizedCoordinate,
+        .talusFanWeight = center.talusFanWeight,
+        .verticalFluteMask = center.verticalFluteMask,
     };
 }
 

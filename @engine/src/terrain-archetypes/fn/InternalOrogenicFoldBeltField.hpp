@@ -1,7 +1,9 @@
 #pragma once
 
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalOrogenicErosionGullies.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
+#include "terrain-archetypes/fn/InternalOrogenicRidgePrimitives.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -11,7 +13,6 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <numbers>
 
 namespace derivean::engine::terrainArchetypes::detail {
 
@@ -21,6 +22,9 @@ struct OrogenicReliefPointSample {
     double cirqueBowlWeight = 0.0;
     double primaryRidgeFraction = 0.0;
     double foliationPhase = 0.5;
+    double couloirConcavity = 0.0;
+    double buttressExposure = 0.0;
+    double structuralBenchMask = 0.0;
 };
 
 struct OrogenicMacroEvaluationSample {
@@ -31,18 +35,10 @@ struct OrogenicMacroEvaluationSample {
     double cirqueBowlWeight = 0.0;
     double primaryRidgeFraction = 0.0;
     double foliationPhase = 0.5;
+    double couloirConcavity = 0.0;
+    double buttressExposure = 0.0;
+    double structuralBenchMask = 0.0;
 };
-
-[[nodiscard]] inline double computeOrogenicReliefVigor(const WorldArchetypeContext& worldContext) noexcept {
-    const double elevationVigor =
-        evaluateHermiteSmoothStep(550.0, 2'200.0, sanitizeFiniteDouble(worldContext.elevationMeters));
-    const double crustalVigor = evaluateHermiteSmoothStep(
-        32'000.0, 48'000.0, sanitizeNonNegativeDouble(worldContext.crustalTotalThicknessMeters));
-    const double deformationVigor =
-        std::max(evaluateHermiteSmoothStep(0.08, 0.45, sanitizeClampedUnitDouble(worldContext.brittleDamage)),
-                 evaluateHermiteSmoothStep(0.01, 0.08, sanitizeNonNegativeDouble(worldContext.localSlopeGradient)));
-    return std::clamp(0.35 + 0.65 * std::max(elevationVigor, 0.55 * crustalVigor + 0.45 * deformationVigor), 0.35, 1.0);
-}
 
 // Continuous interconnected Swiss Alps / Dolomites fold-belt geomorphology: domain-warped asymmetric thrust spines,
 // multi-scale rotated ridged multifractal branching aretes & deep V-valleys (Musgrave et al. 1989; zero washboard
@@ -52,9 +48,7 @@ struct OrogenicMacroEvaluationSample {
     const core::Vector3Double& unitDirection, const WorldArchetypeContext& worldContext,
     double horizontalFilterWidthMeters, const std::array<OrogenicPlanetaryAxisFrame, 6U>& frames,
     const std::array<double, 6U>& axisWeights) noexcept {
-    constexpr double twoPi = 2.0 * std::numbers::pi;
     constexpr double primaryWavelengthMeters = 3'600.0;
-    constexpr double steepScarpFraction = 0.28;
     const double planetRadiusMeters =
         (std::isfinite(worldContext.planetRadiusMeters) && worldContext.planetRadiusMeters > 0.0)
             ? worldContext.planetRadiusMeters
@@ -64,17 +58,8 @@ struct OrogenicMacroEvaluationSample {
     const core::Vector3Double sphereSurfaceMeters = core::scaleVector(unitDirection, planetRadiusMeters);
 
     // 3D planet-fixed multi-scale organic domain warp (breaks all regularity & grid alignment).
-    const double warpPrimaryX = evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 3'800.0, seed ^ 0x5741525031ULL);
-    const double warpPrimaryY = evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 3'800.0, seed ^ 0x5741525032ULL);
-    const double warpPrimaryZ = evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 3'800.0, seed ^ 0x5741525033ULL);
-    const double warpDetailX = evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 1'150.0, seed ^ 0x5741525034ULL);
-    const double warpDetailY = evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 1'150.0, seed ^ 0x5741525035ULL);
-    const double warpDetailZ = evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 1'150.0, seed ^ 0x5741525036ULL);
-    const core::Vector3Double warpedSurfaceMeters{
-        sphereSurfaceMeters.coordinateX + 640.0 * warpPrimaryX + 190.0 * warpDetailX,
-        sphereSurfaceMeters.coordinateY + 640.0 * warpPrimaryY + 190.0 * warpDetailY,
-        sphereSurfaceMeters.coordinateZ + 640.0 * warpPrimaryZ + 190.0 * warpDetailZ,
-    };
+    const OrogenicDomainWarpSample warp = evaluateOrogenicDomainWarp(sphereSurfaceMeters, seed);
+    const core::Vector3Double& warpedSurfaceMeters = warp.warpedSurfaceMeters;
 
     const double nyquistPrimary = evaluateWavelengthNyquistWeight(primaryWavelengthMeters, horizontalFilterWidthMeters);
     const double nyquistRidgeOne = evaluateWavelengthNyquistWeight(1'950.0, horizontalFilterWidthMeters);
@@ -86,32 +71,23 @@ struct OrogenicMacroEvaluationSample {
     const double nyquistCirque = evaluateWavelengthNyquistWeight(1'050.0, horizontalFilterWidthMeters);
 
     // 1. Asymmetric domain-warped continental thrust-sheet fold belt aligned smoothly with tectonicStrikeWorldUnit.
-    double foldSpineFraction = 0.0;
-    double regionalEnvelopeMeters = 0.0;
-    for (std::size_t frameIndex = 0U; frameIndex < 6U; ++frameIndex) {
-        const double weight = axisWeights[frameIndex];
-        if (!(weight > 1.0e-4)) {
-            continue;
-        }
-        const OrogenicPlanetaryAxisFrame& frame = frames[frameIndex];
-        const double crossMeters =
-            planetRadiusMeters *
-            std::asin(std::clamp(core::computeDotProduct(unitDirection, frame.crossRidgeAxis), -1.0, 1.0));
-        const double meanderMeters = 860.0 * warpPrimaryX + 280.0 * warpDetailY;
-        const double foldPhase = wrapUnitIntervalPhase((crossMeters + meanderMeters) / primaryWavelengthMeters);
-        foldSpineFraction += weight * evaluateAsymmetricAreteProfile(foldPhase, steepScarpFraction, 1.62);
-        regionalEnvelopeMeters +=
-            weight * 240.0 * vigor * std::sin(twoPi * (crossMeters / 11'500.0) + frame.phaseOffsetZero);
-    }
+    const OrogenicFoldSpineGradientSample foldSpineSample = evaluateOrogenicFoldSpineWithGradient(
+        unitDirection, planetRadiusMeters, vigor, warp.warpPrimaryX, warp.warpDetailY, frames, axisWeights);
+    const double foldSpineFraction = foldSpineSample.foldSpineFraction;
+    const double regionalEnvelopeMeters = foldSpineSample.regionalEnvelopeMeters;
+    const core::Vector3Double& foldSpineGradient = foldSpineSample.tangentGradientPerMeter;
 
     // 2. Steep razor-edged rotated 3D ridged multifractal spines, branching spurs, and deep V-shaped glacial valleys.
-    const double ridgeOne =
-        nyquistRidgeOne > 1.0e-4
-            ? evaluateSharpRidgedOctave(warpedSurfaceMeters, frames[0U], 1'950.0, 1.78, seed ^ 0x524944474531ULL)
-            : 0.42;
-    const double ridgeTwo = nyquistRidgeTwo > 1.0e-4 ? evaluateSharpRidgedOctave(warpedSurfaceMeters, frames[2U], 920.0,
-                                                                                 1.88, seed ^ 0x524944474532ULL)
-                                                     : 0.42;
+    const OrogenicRidgedGradientSample ridgeOneSample =
+        nyquistRidgeOne > 1.0e-4 ? evaluateSharpRidgedOctaveWithGradient(warpedSurfaceMeters, frames[0U], 1'950.0, 1.78,
+                                                                         seed ^ 0x524944474531ULL)
+                                 : OrogenicRidgedGradientSample{.value = 0.42};
+    const OrogenicRidgedGradientSample ridgeTwoSample =
+        nyquistRidgeTwo > 1.0e-4 ? evaluateSharpRidgedOctaveWithGradient(warpedSurfaceMeters, frames[2U], 920.0, 1.88,
+                                                                         seed ^ 0x524944474532ULL)
+                                 : OrogenicRidgedGradientSample{.value = 0.42};
+    const double ridgeOne = ridgeOneSample.value;
+    const double ridgeTwo = ridgeTwoSample.value;
     const double ridgeThree =
         nyquistRidgeThree > 1.0e-4
             ? evaluateSharpRidgedOctave(warpedSurfaceMeters, frames[4U], 420.0, 1.95, seed ^ 0x524944474533ULL)
@@ -135,9 +111,9 @@ struct OrogenicMacroEvaluationSample {
 
     // 3. Domain-warped Voronoi glacial cirque amphitheaters carving steep rock headwalls & pyramidal horns.
     const core::Vector3Double cirquePositionMeters{
-        sphereSurfaceMeters.coordinateX + 185.0 * warpDetailZ,
-        sphereSurfaceMeters.coordinateY + 185.0 * warpDetailX,
-        sphereSurfaceMeters.coordinateZ + 185.0 * warpDetailY,
+        sphereSurfaceMeters.coordinateX + 185.0 * warp.warpDetailZ,
+        sphereSurfaceMeters.coordinateY + 185.0 * warp.warpDetailX,
+        sphereSurfaceMeters.coordinateZ + 185.0 * warp.warpDetailY,
     };
     const double cirqueBowlRaw =
         nyquistCirque > 1.0e-4 ? evaluateGlacialCirqueBowlFactor(cirquePositionMeters, 1'050.0, seed) : 0.0;
@@ -157,33 +133,55 @@ struct OrogenicMacroEvaluationSample {
                  15.0 * nyquistRidgeSix * hierarchyThree * (ridgeSix - 0.36)) +
         cirqueExcavationMeters;
 
-    // 4. Narrow winding glacial valley trough rounding + coalescing cliff-base talus scree cones (zero flat plateaus).
+    // 4. Narrow winding glacial valley trough rounding, fall-line dendritic gullies/buttresses & scree fans.
     const double narrowValleyTroughMeters = regionalEnvelopeMeters - 520.0 * vigor;
     const double valleyRoundedReliefMeters =
         evaluatePolynomialSmoothMaximum(rawBedrockReliefMeters, narrowValleyTroughMeters, 68.0);
     const double heightAboveTroughMeters = std::max(0.0, valleyRoundedReliefMeters - narrowValleyTroughMeters);
+
+    // Keep fall-line direction anchored smoothly to the macro cordillera (foldSpine + ridgeOne + gentle ridgeTwo) so
+    // sharp secondary arete crests never spin the contour tangent rapidly or form sawtooth fringes.
+    const core::Vector3Double rawMacroGradient = core::scaleVector(
+        core::addVectors(core::addVectors(core::scaleVector(foldSpineGradient, 960.0 * nyquistPrimary),
+                                          core::scaleVector(ridgeOneSample.gradientPerMeter, 840.0 * nyquistRidgeOne)),
+                         core::scaleVector(ridgeTwoSample.gradientPerMeter, 165.0 * nyquistRidgeTwo * hierarchyOne)),
+        vigor);
+    const core::Vector3Double macroTangentGradient = core::subtractVectors(
+        rawMacroGradient, core::scaleVector(unitDirection, core::computeDotProduct(rawMacroGradient, unitDirection)));
+    const OrogenicErosionGullySample gullySample = evaluateOrogenicErosionGullies(
+        unitDirection, sphereSurfaceMeters, warpedSurfaceMeters, macroTangentGradient, massifSkeleton,
+        heightAboveTroughMeters, vigor, horizontalFilterWidthMeters, frames, seed);
+
     const double screeFanNoise =
         0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(warpedSurfaceMeters, 290.0, seed ^ 0x534352454531ULL);
     const double lowerCliffBaseWindow = evaluateHermiteSmoothStep(24.0, 160.0, heightAboveTroughMeters) *
                                         (1.0 - evaluateHermiteSmoothStep(290.0, 640.0, heightAboveTroughMeters));
     const double screeApronDepositMeters =
-        42.0 * vigor * lowerCliffBaseWindow * (0.45 + 0.55 * screeFanNoise) * nyquistRidgeFour;
-    const double finalReliefMeters = valleyRoundedReliefMeters + screeApronDepositMeters;
+        38.0 * vigor * lowerCliffBaseWindow * (0.45 + 0.55 * screeFanNoise) * nyquistRidgeFour;
+    const double finalReliefMeters =
+        valleyRoundedReliefMeters + gullySample.reliefDeltaMeters + screeApronDepositMeters;
     const double talusWeight =
-        std::clamp(lowerCliffBaseWindow * (0.55 + 0.45 * screeFanNoise) * (1.0 - 0.65 * cirqueBowlRaw), 0.0, 1.0);
+        std::clamp(std::max(lowerCliffBaseWindow * (0.50 + 0.50 * screeFanNoise) * (1.0 - 0.60 * cirqueBowlRaw),
+                            0.92 * gullySample.screeChuteFactor),
+                   0.0, 1.0);
 
-    // 5. Dipping structural rock-foliation phase (angled ~24 deg across the massif for crisp banded granite/gneiss).
-    const core::Vector3Double rotatedFoliation = rotatePositionIntoAxisFrame(warpedSurfaceMeters, frames[5U]);
-    const double foliationWave =
-        0.5 + 0.5 * std::sin(twoPi * (rotatedFoliation.coordinateX * 0.0052 + finalReliefMeters * 0.020) +
-                             0.85 * std::sin(twoPi * (rotatedFoliation.coordinateY / 220.0)));
+    // 5. Heavily warped irregular metamorphic foliation (zero horizontal contour barcode scanlines).
+    const double foliationBandNoise =
+        0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(warpedSurfaceMeters, 155.0, seed ^ 0x464F4C4931ULL);
+    const double foliationFineNoise =
+        0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(warpedSurfaceMeters, 52.0, seed ^ 0x464F4C4932ULL);
+    const double foliationWave = std::clamp(
+        0.48 * foliationBandNoise + 0.27 * foliationFineNoise + 0.25 * gullySample.structuralBenchMask, 0.0, 1.0);
 
     return OrogenicReliefPointSample{
         .reliefMeters = finalReliefMeters,
         .talusApronWeight = talusWeight,
         .cirqueBowlWeight = std::clamp(cirqueBowlRaw * cirqueFlankMask, 0.0, 1.0),
         .primaryRidgeFraction = massifSkeleton,
-        .foliationPhase = std::clamp(foliationWave, 0.0, 1.0),
+        .foliationPhase = foliationWave,
+        .couloirConcavity = gullySample.couloirConcavity,
+        .buttressExposure = gullySample.buttressExposure,
+        .structuralBenchMask = gullySample.structuralBenchMask,
     };
 }
 
@@ -228,6 +226,9 @@ struct OrogenicMacroEvaluationSample {
         .cirqueBowlWeight = center.cirqueBowlWeight,
         .primaryRidgeFraction = center.primaryRidgeFraction,
         .foliationPhase = center.foliationPhase,
+        .couloirConcavity = center.couloirConcavity,
+        .buttressExposure = center.buttressExposure,
+        .structuralBenchMask = center.structuralBenchMask,
     };
 }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionProfile.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
@@ -82,6 +83,55 @@ namespace derivean::engine::terrainArchetypes::detail {
     const double rawSignedDeltaMeters =
         (-1.15 * primaryCorniceWave - 0.32 * secondaryLaminaWave + 0.25 * fineBlockFracture) * jointEnvelope;
     return std::clamp(rawSignedDeltaMeters, -2.0, 2.0) * nyquistPrimary * surfaceWindow * cliffHorizonGate;
+}
+
+struct StratifiedIncisionMatterClassAssignment {
+    std::uint8_t primaryMatterClass = surfaceVolumetricTerrain::volumetricMatterSandstoneSedimentary;
+    std::uint8_t secondaryMatterClass = surfaceVolumetricTerrain::volumetricMatterCarbonateLimestone;
+    float secondaryMatterBlend = 0.25f;
+};
+
+[[nodiscard]] inline StratifiedIncisionMatterClassAssignment selectStratifiedIncisionTierMatterClasses(
+    double canonicalDepthMeters, float gentleSlopeBlend, float cliffBaseTalus, float coalescingFanWeight,
+    float basaltBasementShare) noexcept {
+    using namespace surfaceVolumetricTerrain;
+    if (canonicalDepthMeters < 88.0) {
+        return {
+            .primaryMatterClass =
+                canonicalDepthMeters < 32.0 ? volumetricMatterCarbonateLimestone : volumetricMatterSandstoneSedimentary,
+            .secondaryMatterClass = volumetricMatterSandstoneSedimentary,
+            .secondaryMatterBlend = 0.30f,
+        };
+    }
+    if (canonicalDepthMeters < 220.0) {
+        const bool isTalusShelf = coalescingFanWeight > 0.42f && gentleSlopeBlend > 0.45f;
+        return {
+            .primaryMatterClass = isTalusShelf ? volumetricMatterTalusScree
+                                               : (gentleSlopeBlend > 0.55f ? volumetricMatterShaleFine
+                                                                           : volumetricMatterSandstoneSedimentary),
+            .secondaryMatterClass = volumetricMatterShaleFine,
+            .secondaryMatterBlend = std::max(0.40f * gentleSlopeBlend, coalescingFanWeight),
+        };
+    }
+    if (canonicalDepthMeters < 358.0) {
+        return {
+            .primaryMatterClass = volumetricMatterCarbonateLimestone,
+            .secondaryMatterClass = volumetricMatterSandstoneSedimentary,
+            .secondaryMatterBlend = 0.35f,
+        };
+    }
+    if (canonicalDepthMeters < 438.0) {
+        return {
+            .primaryMatterClass = cliffBaseTalus > 0.35f ? volumetricMatterTalusScree : volumetricMatterShaleFine,
+            .secondaryMatterClass = volumetricMatterTalusScree,
+            .secondaryMatterBlend = cliffBaseTalus,
+        };
+    }
+    return {
+        .primaryMatterClass = volumetricMatterIgneousGranite,
+        .secondaryMatterClass = volumetricMatterMaficCrystalline,
+        .secondaryMatterBlend = basaltBasementShare,
+    };
 }
 
 } // namespace derivean::engine::terrainArchetypes::detail

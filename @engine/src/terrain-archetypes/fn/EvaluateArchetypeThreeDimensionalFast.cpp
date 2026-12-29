@@ -57,6 +57,9 @@ ArchetypeThreeDimensionalColumnCache prepareArchetypeThreeDimensionalColumnCache
             cache.matterFieldOne = pointSample.talusApronWeight;
             cache.matterFieldTwo = pointSample.cirqueBowlWeight;
             cache.matterFieldThree = pointSample.foliationPhase;
+            cache.matterFieldFour = pointSample.couloirConcavity;
+            cache.matterFieldFive = pointSample.buttressExposure;
+            cache.matterFieldSix = pointSample.structuralBenchMask;
             cache.hasCachedMatterParameters = true;
         }
         return cache;

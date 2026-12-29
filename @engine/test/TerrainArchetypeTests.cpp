@@ -6,6 +6,7 @@
 #include "terrain-archetypes/TerrainArchetypeCascadeChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeDirectSamplerChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeEpochChecks.hpp"
+#include "terrain-archetypes/TerrainArchetypeErosionAndTransitionChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeForestFloorChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeGlacialChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeLodContextChecks.hpp"
@@ -208,7 +209,8 @@ namespace {
         !detail::verifyGlacialCryosphereTroughArchetype(stepZeroColumns, fourThreadQueue) ||
         !detail::verifyJointedArenitePillarFieldArchetype(stepZeroColumns, fourThreadQueue) ||
         !detail::verifyCarbonateCascadeTerraceArchetype(stepZeroColumns, fourThreadQueue) ||
-        !detail::verifyHumusCanopyFloorArchetype(stepZeroColumns, fourThreadQueue)) {
+        !detail::verifyHumusCanopyFloorArchetype(stepZeroColumns, fourThreadQueue) ||
+        !detail::verifyErodedReliefAndSharpGeologicalTransitions()) {
         return false;
     }
 

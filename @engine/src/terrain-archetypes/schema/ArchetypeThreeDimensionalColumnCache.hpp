@@ -31,6 +31,9 @@ struct ArchetypeThreeDimensionalColumnCache {
     double matterFieldOne = 0.0;
     double matterFieldTwo = 0.0;
     double matterFieldThree = 0.5;
+    double matterFieldFour = 0.0;
+    double matterFieldFive = 0.0;
+    double matterFieldSix = 0.0;
     core::Vector3Double unitDirection{0.0, 1.0, 0.0};
     std::uint64_t planetSeed = 0U;
 };
