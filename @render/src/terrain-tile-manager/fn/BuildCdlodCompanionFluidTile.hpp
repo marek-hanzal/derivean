@@ -2,9 +2,12 @@
 
 #include "archetype-fluid/constant/ArchetypeFluidRenderConstants.hpp"
 #include "archetype-fluid/fn/BuildArchetypeFluidMeshTopology.hpp"
+#include "archetype-fluid/fn/PopulateArchetypeFluidNode.hpp"
 #include "archetype-fluid/schema/CompiledArchetypeFluidTile.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeFluidFast.hpp"
+#include "terrain-archetypes/schema/RegionalArchetypeWeights.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "terrain-tile-manager/schema/TerrainTileBoundsKey.hpp"
 #include "three-band-terrain/fn/InternalBandBReliefAnalysis.hpp"
@@ -23,60 +26,39 @@ namespace derivean::render::terrainTileManager::detail {
 
 inline void populateCdlodCompanionFluidNode(
     const engine::terrainArchetypes::WorldArchetypeContext& context,
-    const engine::surfaceExplorer::SurfaceExplorer& explorer, double eastMeters, double southMeters,
-    std::uint32_t fluidEastIndex, std::uint32_t fluidSouthIndex,
+    const engine::terrainArchetypes::RegionalArchetypeWeights& regionalWeights, double sculptedTerrainElevationMeters,
+    std::int32_t tileEdgeMeters, const engine::surfaceExplorer::SurfaceExplorer& explorer, double eastMeters,
+    double southMeters, std::uint32_t fluidEastIndex, std::uint32_t fluidSouthIndex,
     std::array<archetypeFluid::detail::SampledFluidNode, archetypeFluid::archetypeFluidSurfaceVertexCountPerTile>&
         fluidNodesInOut,
     bool& anyFluidNodeInOut, float& minimumFluidIceCoverInOut) noexcept {
     using namespace engine::terrainArchetypes;
     const std::size_t fluidSlot = archetypeFluid::detail::fluidGridSlotIndex(fluidEastIndex, fluidSouthIndex);
     archetypeFluid::detail::SampledFluidNode& fluidNode = fluidNodesInOut[fluidSlot];
-    fluidNode.eastMeters = eastMeters;
-    fluidNode.southMeters = southMeters;
-    fluidNode.terrainElevationMeters = context.solidSeabedElevationMeters;
-    fluidNode.hasNearbyWaterSurface =
-        context.hasNearbyWaterSurface && std::isfinite(context.waterSurfaceReferenceElevationMeters);
-    fluidNode.waterSurfaceReferenceElevationMeters = fluidNode.hasNearbyWaterSurface
-                                                         ? context.waterSurfaceReferenceElevationMeters
-                                                         : context.solidSeabedElevationMeters;
-
-    const bool hasLiquidWater = context.hasWater && context.waterDepthMeters >= liquidWaterMinimumDepthMeters;
-    if (!hasLiquidWater) {
-        fluidNode.fluidSurfaceElevationMeters = fluidNode.terrainElevationMeters;
-        return;
+    ArchetypeFluidSample fluidSample{.isFallback = regionalWeights.isFallback};
+    if (context.hasWater && context.waterDepthMeters >= liquidWaterMinimumDepthMeters) {
+        fluidSample = ArchetypeFluidSample{
+            .hasFluid = true,
+            .fluidSurfaceElevationMeters = context.waterSurfaceReferenceElevationMeters,
+            .fluidDepthMeters = std::max(0.0, context.waterDepthMeters),
+            .fluidTemperatureKelvin = static_cast<float>(context.surfaceTemperatureKelvin),
+            .fluidMeltFraction = 0.0f,
+            .coolingCrustSkinFraction = 0.0f,
+            .surfaceIceCoverFraction = static_cast<float>(std::clamp(context.surfaceIceFraction, 0.0, 1.0)),
+            .flowVelocityMetersPerSecond = static_cast<float>(std::max(0.0, context.liveFlowVelocityMetersPerSecond)),
+            .opticalAbsorptionRgb = pureLiquidWaterOpticalAbsorptionRgb,
+            .isFallback = false,
+        };
+    } else if (!context.hasWater && regionalWeightsMayCarryTerrestrialChannelFluid(regionalWeights)) {
+        fluidSample = evaluateTerrestrialArchetypeFluidFast(context.worldPositionMeters, context, regionalWeights,
+                                                            archetypeFluid::archetypeFluidCanonicalFilterWidthMeters,
+                                                            tileEdgeMeters);
     }
-
-    const float seaIceFraction = static_cast<float>(std::clamp(context.surfaceIceFraction, 0.0, 1.0));
-    const bool consolidatedIce = seaIceFraction >= archetypeFluid::archetypeFluidOpaqueConsolidatedIceThreshold;
-    fluidNode.hasFluid = true;
-    fluidNode.fluidSurfaceElevationMeters =
-        consolidatedIce
-            ? (context.waterSurfaceReferenceElevationMeters + std::max(0.0, context.seaIceFreeboardDeltaMeters))
-            : context.waterSurfaceReferenceElevationMeters;
-    fluidNode.fluidDepthMeters = std::max(0.0, context.waterDepthMeters);
-    fluidNode.fluidTemperatureKelvin = static_cast<float>(context.surfaceTemperatureKelvin);
-    fluidNode.fluidMeltFraction = 0.0f;
-    fluidNode.coolingCrustSkinFraction = 0.0f;
-    fluidNode.surfaceIceCoverFraction = seaIceFraction;
-    fluidNode.flowVelocityMetersPerSecond = static_cast<float>(std::max(0.0, context.liveFlowVelocityMetersPerSecond));
-    fluidNode.opticalAbsorptionRgb = pureLiquidWaterOpticalAbsorptionRgb;
-    fluidNode.oceanSignificantWaveHeightMeters = std::max(0.0f, context.oceanSignificantWaveHeightMeters);
-    fluidNode.oceanPeakWavePeriodSeconds = std::max(0.0f, context.oceanPeakWavePeriodSeconds);
-
-    const glm::dvec3 waveDirectionWorld{
-        context.oceanDominantWaveDirectionUnit.coordinateX,
-        context.oceanDominantWaveDirectionUnit.coordinateY,
-        context.oceanDominantWaveDirectionUnit.coordinateZ,
-    };
-    const double projectedEast = glm::dot(waveDirectionWorld, explorer.east);
-    const double projectedSouth = glm::dot(waveDirectionWorld, explorer.south);
-    const double projectedLength = std::hypot(projectedEast, projectedSouth);
-    if (projectedLength > 1.0e-6) {
-        fluidNode.dominantWaveDirectionChartEast = static_cast<float>(projectedEast / projectedLength);
-        fluidNode.dominantWaveDirectionChartSouth = static_cast<float>(projectedSouth / projectedLength);
-    }
-    anyFluidNodeInOut = true;
-    minimumFluidIceCoverInOut = std::min(minimumFluidIceCoverInOut, seaIceFraction);
+    float unusedMaximumMeltFraction = 0.0f;
+    archetypeFluid::detail::populateSampledFluidNode(
+        context, fluidSample, context.hasWater ? context.solidSeabedElevationMeters : sculptedTerrainElevationMeters,
+        explorer, eastMeters, southMeters, fluidNode, anyFluidNodeInOut, unusedMaximumMeltFraction,
+        minimumFluidIceCoverInOut);
 }
 
 inline void finalizeCdlodCompanionFluidTile(const TerrainTileBoundsKey& boundsKey, double planetRadiusMeters,

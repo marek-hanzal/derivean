@@ -75,9 +75,9 @@ ArchetypeFluidGnomonicProjection evaluateArchetypeFluidGnomonicProjection(
     return result;
 }
 
-static const uint archetypeFluidGridPointsPerSide = 17u;
-static const uint archetypeFluidCellsPerSide = 16u;
-static const uint archetypeFluidSurfaceVertexCountPerTile = 289u;
+static const uint archetypeFluidGridPointsPerSide = 33u;
+static const uint archetypeFluidCellsPerSide = 32u;
+static const uint archetypeFluidSurfaceVertexCountPerTile = 1089u;
 
 // Maps clockwise perimeter skirt vertex offset (0..63) back to its matching top border grid vertex (0..288)
 // so skirt bottom vertices evaluate bitwise-identical 3D wave displacement and surface elevation as the top edge.

@@ -76,7 +76,10 @@ namespace derivean::engine::terrainArchetypes::detail {
         evaluateCarbonateCascadeCurtainFluteWave(queryWorldPositionMeters, unitDirection, worldContext.planetSeed);
     const double flutedCurtainMeters = -0.44 * fluteWave;
 
-    const double rawSignedDeltaMeters = overhangLipMeters + flutedCurtainMeters;
+    // Attenuate outward travertine drapery bulges along active water-worn spillways so solid rock never pokes through
+    // the falling fluid sheet while dry fluted dam curtains retain full 3D stalactite drapery relief.
+    const double spillwaySmoothingScale = 1.0 - 0.72 * std::clamp(pointSample.spillwayWaterfallMask, 0.0, 1.0);
+    const double rawSignedDeltaMeters = (overhangLipMeters + flutedCurtainMeters) * spillwaySmoothingScale;
     return std::clamp(rawSignedDeltaMeters, -1.35, 1.35) * nyquistBandAGate * surfaceWindow * curtainWallGate;
 }
 

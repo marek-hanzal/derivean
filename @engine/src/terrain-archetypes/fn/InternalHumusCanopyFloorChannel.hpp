@@ -2,6 +2,7 @@
 
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorField.hpp"
+#include "terrain-archetypes/fn/InternalHumusCanopyFloorFluid.hpp"
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorMatter.hpp"
 #include "terrain-archetypes/schema/LocalFeatureArchetypeResult.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
@@ -47,6 +48,7 @@ namespace derivean::engine::terrainArchetypes::detail {
             static_cast<float>(1.55 * threeDimensionalNyquist * bankOrSlumpGate * threeDimensionalGate),
         .isFallbackGrey = false,
     };
+    result.fluid = buildHumusCanopyFloorFluidSample(macroSample.point, worldContext);
     return result;
 }
 

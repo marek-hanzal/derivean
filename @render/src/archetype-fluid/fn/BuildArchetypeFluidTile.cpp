@@ -2,6 +2,7 @@
 
 #include "archetype-fluid/constant/ArchetypeFluidRenderConstants.hpp"
 #include "archetype-fluid/fn/BuildArchetypeFluidMeshTopology.hpp"
+#include "archetype-fluid/fn/PopulateArchetypeFluidNode.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeHierarchy.hpp"
@@ -46,7 +47,7 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(
     fluidOnlyDebugSettings.enableMicroLayer = false;
     fluidOnlyDebugSettings.enableInstanceChannel = false;
 
-    std::array<detail::SampledFluidNode, archetypeFluidSurfaceVertexCountPerTile> nodes{};
+    thread_local std::array<detail::SampledFluidNode, archetypeFluidSurfaceVertexCountPerTile> nodes{};
     std::uint32_t triangleHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
     bool anyFluidNode = false;
     float maximumMeltFraction = 0.0f;
@@ -68,77 +69,15 @@ CompiledArchetypeFluidTile buildArchetypeFluidTile(
             const engine::terrainArchetypes::ArchetypeCompositeSample compositeSample =
                 engine::terrainArchetypes::evaluateArchetypeHierarchy(worldContext.worldPositionMeters, worldContext,
                                                                       liveEvents, lodContext, fluidOnlyDebugSettings);
-            const engine::terrainArchetypes::ArchetypeFluidSample& fluidSample = compositeSample.fluid;
+            const double sculptedElevationMeters =
+                (!worldContext.hasWater && !compositeSample.volume.isFallbackGrey)
+                    ? (worldContext.elevationMeters - compositeSample.volume.signedDistanceMeters)
+                    : worldContext.solidSeabedElevationMeters;
 
             detail::SampledFluidNode& node = nodes[detail::fluidGridSlotIndex(eastIndex, southIndex)];
-            node.eastMeters = eastMeters;
-            node.southMeters = southMeters;
-            const double bedElevationMeters = worldContext.solidSeabedElevationMeters;
-            node.terrainElevationMeters = bedElevationMeters;
-            node.hasNearbyWaterSurface =
-                worldContext.hasNearbyWaterSurface && std::isfinite(worldContext.waterSurfaceReferenceElevationMeters);
-            node.waterSurfaceReferenceElevationMeters =
-                node.hasNearbyWaterSurface ? worldContext.waterSurfaceReferenceElevationMeters : bedElevationMeters;
-
-            const bool isOpaqueMeltFluid = fluidSample.fluidMeltFraction > archetypeFluidOpaqueMeltThreshold;
-            const bool hasConsolidatedSeaIce =
-                !isOpaqueMeltFluid && worldContext.hasWater &&
-                fluidSample.surfaceIceCoverFraction >= archetypeFluidOpaqueConsolidatedIceThreshold;
-            // Anchor liquid ocean surfaces on the wave-free equilibrium reference elevation so adjacent tiles cached
-            // at different times share bitwise-identical base elevations while the vertex shader applies live 3D
-            // JONSWAP waves.
-            const double resolvedFluidElevationMeters =
-                (!isOpaqueMeltFluid && worldContext.hasWater &&
-                 std::isfinite(worldContext.waterSurfaceReferenceElevationMeters))
-                    ? (hasConsolidatedSeaIce ? (worldContext.waterSurfaceReferenceElevationMeters +
-                                                std::max(0.0, worldContext.seaIceFreeboardDeltaMeters))
-                                             : worldContext.waterSurfaceReferenceElevationMeters)
-                    : fluidSample.fluidSurfaceElevationMeters;
-            const double resolvedFluidDepthMeters =
-                (!isOpaqueMeltFluid && worldContext.hasWater && worldContext.waterDepthMeters > 0.0)
-                    ? worldContext.waterDepthMeters
-                    : std::max(0.0, fluidSample.fluidDepthMeters);
-
-            // Skip coplanar opaque melt sheets where VolumeChannel already owns the solid/molten crust surface so
-            // Band A/B and TileFluidRenderer never z-fight; emit fluid whenever a true fluid surface sits above bed.
-            const bool emitFluidSurfaceNode =
-                fluidSample.hasFluid &&
-                (!isOpaqueMeltFluid || resolvedFluidElevationMeters > bedElevationMeters + 0.05);
-            if (emitFluidSurfaceNode) {
-                anyFluidNode = true;
-                node.hasFluid = true;
-                node.fluidSurfaceElevationMeters = resolvedFluidElevationMeters;
-                node.fluidDepthMeters = resolvedFluidDepthMeters;
-                node.fluidTemperatureKelvin = fluidSample.fluidTemperatureKelvin;
-                node.fluidMeltFraction = std::clamp(fluidSample.fluidMeltFraction, 0.0f, 1.0f);
-                node.coolingCrustSkinFraction = std::clamp(fluidSample.coolingCrustSkinFraction, 0.0f, 1.0f);
-                node.surfaceIceCoverFraction = std::clamp(
-                    std::max(fluidSample.surfaceIceCoverFraction, static_cast<float>(worldContext.surfaceIceFraction)),
-                    0.0f, 1.0f);
-                node.flowVelocityMetersPerSecond = std::max(0.0f, fluidSample.flowVelocityMetersPerSecond);
-                node.opticalAbsorptionRgb = fluidSample.opticalAbsorptionRgb;
-                if (!isOpaqueMeltFluid && worldContext.hasWater) {
-                    node.oceanSignificantWaveHeightMeters =
-                        std::max(0.0f, worldContext.oceanSignificantWaveHeightMeters);
-                    node.oceanPeakWavePeriodSeconds = std::max(0.0f, worldContext.oceanPeakWavePeriodSeconds);
-                    const glm::dvec3 worldWaveDirection{
-                        worldContext.oceanDominantWaveDirectionUnit.coordinateX,
-                        worldContext.oceanDominantWaveDirectionUnit.coordinateY,
-                        worldContext.oceanDominantWaveDirectionUnit.coordinateZ,
-                    };
-                    const double projectedEast = glm::dot(worldWaveDirection, explorer.east);
-                    const double projectedSouth = glm::dot(worldWaveDirection, explorer.south);
-                    const double projectedLength = std::hypot(projectedEast, projectedSouth);
-                    if (projectedLength > 1.0e-6) {
-                        node.dominantWaveDirectionChartEast = static_cast<float>(projectedEast / projectedLength);
-                        node.dominantWaveDirectionChartSouth = static_cast<float>(projectedSouth / projectedLength);
-                    }
-                }
-                maximumMeltFraction = std::max(maximumMeltFraction, node.fluidMeltFraction);
-                minimumFluidIceCover = std::min(minimumFluidIceCover, node.surfaceIceCoverFraction);
-            } else {
-                node.fluidSurfaceElevationMeters = node.terrainElevationMeters;
-            }
+            detail::populateSampledFluidNode(worldContext, compositeSample.fluid, sculptedElevationMeters, explorer,
+                                             eastMeters, southMeters, node, anyFluidNode, maximumMeltFraction,
+                                             minimumFluidIceCover);
         }
     }
 

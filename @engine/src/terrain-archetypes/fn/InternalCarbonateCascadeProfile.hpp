@@ -1,6 +1,7 @@
 #pragma once
 
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalCarbonateCascadeFaceFluid.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/schema/Vector3Double.hpp"
@@ -36,6 +37,13 @@ struct CarbonateCascadeFaceSample {
     double poolToneSeed = 0.5;
     double effectiveUpslopeMeters = 0.0;
     double lateralNormalizedDistance = 0.0;
+    double fluidSurfaceElevationOffsetMeters = carbonateCascadeBaseFloorMeters;
+    double fluidDepthMeters = 0.0;
+    double flowVelocityMetersPerSecond = 0.0;
+    double aerationFraction = 0.0;
+    double downhillFaceAcross = 0.0;
+    double downhillFaceAlong = -1.0;
+    bool hasChannelWater = false;
 };
 
 [[nodiscard]] inline double computeCarbonateCascadeVigor(const WorldArchetypeContext& worldContext) noexcept {
@@ -68,8 +76,12 @@ struct CarbonateCascadeFaceSample {
     constexpr double twoPi = 2.0 * std::numbers::pi;
     const double macroWarpMeters =
         175.0 * evaluateSmoothLatticeNoiseSigned(rotatedMacroPosition, 1'450.0, faceSeed ^ 0x5741525031ULL);
-    const double meanderMeters = 265.0 * std::sin(twoPi * (faceAlongMeters / 2'200.0) + 0.65) +
-                                 115.0 * std::sin(twoPi * (faceAlongMeters / 1'050.0) + 2.10) + macroWarpMeters;
+    const double meanderPrimaryPhase = twoPi * (faceAlongMeters / 2'200.0) + 0.65;
+    const double meanderSecondaryPhase = twoPi * (faceAlongMeters / 1'050.0) + 2.10;
+    const double meanderMeters =
+        265.0 * std::sin(meanderPrimaryPhase) + 115.0 * std::sin(meanderSecondaryPhase) + macroWarpMeters;
+    const double meanderSlopeAlong = 265.0 * (twoPi / 2'200.0) * std::cos(meanderPrimaryPhase) +
+                                     115.0 * (twoPi / 1'050.0) * std::cos(meanderSecondaryPhase);
     const double acrossCycle =
         wrapUnitIntervalPhase((faceAcrossMeters - meanderMeters) / carbonateCascadeValleySpacingMeters);
     const double lateralMeters = (acrossCycle - 0.5) * carbonateCascadeValleySpacingMeters;
@@ -122,18 +134,25 @@ struct CarbonateCascadeFaceSample {
         evaluateHermiteSmoothStep(0.32, 0.82, scallopedArch) * evaluateHermiteSmoothStep(0.38, 0.74, spillwayHarmonic);
 
     // Exact 1D travertine gour profile: steep C1 fluted waterfall dam [0.00..0.12], raised rounded chalky-ivory rim
-    // [0.10..0.24] notched gently at spillways, and 100% DEAD-FLAT horizontal mirror turquoise pool [0.25..0.99]!
+    // [0.10..0.24] notched cleanly at spillways (+0.72 m vs +1.18 m dry rim), and gently dished flat rimstone pool
+    // basin [0.22..0.99] holding 0.25..1.60 m stepped pools cleanly behind each dam crest.
     const double stepHeightMeters = carbonateCascadeTierStepHeightMeters * vigor;
     const double wallRiseFraction = evaluateHermiteSmoothStep(0.0, 0.12, tierFraction);
     const double rimRise = evaluateHermiteSmoothStep(0.09, 0.16, tierFraction);
     const double rimFall = 1.0 - evaluateHermiteSmoothStep(0.16, 0.24, tierFraction);
     const double rimBell = rimRise * rimFall;
-    const double rimBumpMeters = (1.18 - 0.36 * baySpillwayIntensity) * rimBell;
+    const double rimBumpMeters = (1.18 - 0.46 * baySpillwayIntensity) * rimBell;
+    const double poolBasinDishMeters =
+        (0.54 +
+         0.10 * (0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(rotatedMesoPosition, 52.0, faceSeed ^ 0x4449534831ULL))) *
+        evaluateHermiteSmoothStep(0.22, 0.46, tierFraction) *
+        (1.0 - evaluateHermiteSmoothStep(0.84, 0.99, tierFraction));
 
     const double continuousMacroElevationMeters =
         carbonateCascadeBaseFloorMeters + (scallopedTierCoordinate + 0.44) * stepHeightMeters;
-    const double detailedSteppedElevationMeters =
-        carbonateCascadeBaseFloorMeters + (tierFloor + wallRiseFraction) * stepHeightMeters + rimBumpMeters;
+    const double detailedSteppedElevationMeters = carbonateCascadeBaseFloorMeters +
+                                                  (tierFloor + wallRiseFraction) * stepHeightMeters + rimBumpMeters -
+                                                  poolBasinDishMeters;
     const double rimCrestElevationOffsetMeters =
         carbonateCascadeBaseFloorMeters + (tierFloor + 1.0) * stepHeightMeters + 1.18;
 
@@ -178,6 +197,11 @@ struct CarbonateCascadeFaceSample {
     const double poolToneSeed =
         0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(rotatedMesoPosition, 115.0, faceSeed ^ 0x544F4E4531ULL);
     const double flutePhase = 0.5 + 0.5 * std::sin(twoPi * 6.0 * bayCoordinateEven);
+    const CarbonateCascadeFaceFluidState fluidState = evaluateCarbonateCascadeFaceFluidState(
+        carbonateCascadeBaseFloorMeters, tierFloor, tierFraction, stepHeightMeters, continuousMacroElevationMeters,
+        detailedSteppedElevationMeters, detailedStepWeight, totalReliefMeters, corridorInteriorMask, nyquistScallops,
+        baySpillwayIntensity, detailedWallMask, detailedSpillwayMask, detailedSplashMask, clampedLateralRatio,
+        watershedPhase, meanderSlopeAlong, lateralMeters, corridorHalfWidthMeters);
 
     return CarbonateCascadeFaceSample{
         .reliefMeters = totalReliefMeters,
@@ -199,6 +223,13 @@ struct CarbonateCascadeFaceSample {
         .poolToneSeed = std::clamp(poolToneSeed, 0.0, 1.0),
         .effectiveUpslopeMeters = effectiveUpslopeMeters,
         .lateralNormalizedDistance = normalizedLateral,
+        .fluidSurfaceElevationOffsetMeters = fluidState.waterElevationOffsetMeters,
+        .fluidDepthMeters = fluidState.fluidDepthMeters,
+        .flowVelocityMetersPerSecond = fluidState.flowVelocityMetersPerSecond,
+        .aerationFraction = fluidState.aerationFraction,
+        .downhillFaceAcross = fluidState.downhillFaceAcross,
+        .downhillFaceAlong = fluidState.downhillFaceAlong,
+        .hasChannelWater = fluidState.hasChannelWater,
     };
 }
 

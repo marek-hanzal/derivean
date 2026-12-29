@@ -6,6 +6,7 @@
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeDetail.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeField.hpp"
+#include "terrain-archetypes/fn/InternalCarbonateCascadeFluid.hpp"
 #include "terrain-archetypes/schema/LocalFeatureArchetypeResult.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -196,29 +197,14 @@ struct CarbonateCascadeMatterResult {
     const CarbonateCascadeMacroSample macroSample =
         evaluateCarbonateCascadeMacroSample(queryPositionMeters, worldContext, horizontalFilterWidthMeters);
     const double sculptedElevationMeters = baseElevationMeters + macroSample.reliefMeters;
-    const CarbonateCascadePointSample pointSample{
-        .reliefMeters = macroSample.reliefMeters,
-        .cascadeFloorElevationOffsetMeters = macroSample.cascadeFloorElevationOffsetMeters,
-        .corridorInteriorMask = macroSample.corridorInteriorMask,
-        .poolWaterMask = macroSample.poolWaterMask,
-        .poolShallowRimFactor = macroSample.poolShallowRimFactor,
-        .travertineRimMask = macroSample.travertineRimMask,
-        .damCurtainWallMask = macroSample.damCurtainWallMask,
-        .spillwayWaterfallMask = macroSample.spillwayWaterfallMask,
-        .waterfallSplashMask = macroSample.waterfallSplashMask,
-        .rimstoneLipElevationOffsetMeters = macroSample.rimstoneLipElevationOffsetMeters,
-        .flutePhase = macroSample.flutePhase,
-        .poolToneSeed = macroSample.poolToneSeed,
-        .effectiveUpslopeMeters = macroSample.effectiveUpslopeMeters,
-        .lateralNormalizedDistance = macroSample.lateralNormalizedDistance,
-    };
-    const CarbonateCascadeMatterResult surfaceMatter = evaluateCarbonateCascadeSurfaceMatter(
-        queryPositionMeters, sculptedElevationMeters, macroSample.macroUpwardNormalCosine, pointSample, worldContext);
+    const CarbonateCascadeMatterResult surfaceMatter =
+        evaluateCarbonateCascadeSurfaceMatter(queryPositionMeters, sculptedElevationMeters,
+                                              macroSample.macroUpwardNormalCosine, macroSample.point, worldContext);
     const double nyquist =
         evaluateWavelengthNyquistWeight(12.5, sanitizeNonNegativeDouble(horizontalFilterWidthMeters));
-    const double curtainGate = evaluateHermiteSmoothStep(0.18, 0.72, macroSample.damCurtainWallMask) *
-                               macroSample.corridorInteriorMask *
-                               (1.0 - evaluateHermiteSmoothStep(0.05, 0.30, macroSample.poolWaterMask));
+    const double curtainGate = evaluateHermiteSmoothStep(0.18, 0.72, macroSample.point.damCurtainWallMask) *
+                               macroSample.point.corridorInteriorMask *
+                               (1.0 - evaluateHermiteSmoothStep(0.05, 0.30, macroSample.point.poolWaterMask));
 
     LocalFeatureArchetypeResult result{};
     result.volume = ArchetypeVolumeSample{
@@ -240,6 +226,7 @@ struct CarbonateCascadeMatterResult {
         .threeDimensionalDetailAmplitudeMeters = static_cast<float>(2.0 * nyquist * curtainGate * threeDimensionalGate),
         .isFallbackGrey = false,
     };
+    result.fluid = buildCarbonateCascadeFluidSample(macroSample.point, worldContext);
     return result;
 }
 

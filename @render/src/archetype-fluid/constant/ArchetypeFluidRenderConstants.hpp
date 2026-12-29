@@ -6,7 +6,7 @@
 
 namespace derivean::render::archetypeFluid {
 
-inline constexpr std::uint32_t archetypeFluidGridPointsPerSide = 17U;
+inline constexpr std::uint32_t archetypeFluidGridPointsPerSide = 33U;
 inline constexpr std::uint32_t archetypeFluidCellsPerSide = archetypeFluidGridPointsPerSide - 1U;
 inline constexpr std::uint32_t archetypeFluidMacroCellsPerSide = archetypeFluidCellsPerSide / 2U;
 inline constexpr std::uint32_t archetypeFluidSurfaceVertexCountPerTile =
@@ -30,9 +30,9 @@ inline constexpr SDL_GPUTextureFormat archetypeFluidHdrColorFormat = SDL_GPU_TEX
 inline constexpr SDL_GPUTextureFormat archetypeFluidDepthCopyFormat = SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT;
 
 inline constexpr std::size_t archetypeFluidMaximumCachedTiles = 6144U;
-inline constexpr std::size_t archetypeFluidMaximumResidentGpuSlots = 4096U;
+inline constexpr std::size_t archetypeFluidMaximumResidentGpuSlots = 2048U;
 inline constexpr std::uint32_t archetypeFluidInitialVertexArenaCount = 524'288U;
-inline constexpr std::uint32_t archetypeFluidMaximumVertexArenaCount = 2'097'152U;
+inline constexpr std::uint32_t archetypeFluidMaximumVertexArenaCount = 4'194'304U;
 
 inline constexpr std::size_t archetypeFluidWarmupBuildBudgetPerFrame = 96U;
 inline constexpr std::size_t archetypeFluidSteadyBuildBudgetPerFrame = 48U;
@@ -47,13 +47,13 @@ inline constexpr float archetypeFluidOpaqueMeltThreshold = 0.01f;
 inline constexpr float archetypeFluidOpaqueConsolidatedIceThreshold = 0.55f;
 inline constexpr float archetypeFluidMinimumPresenceThreshold = 0.01f;
 
-static_assert(archetypeFluidGridPointsPerSide == 17U);
-static_assert(archetypeFluidCellsPerSide == 16U);
-static_assert(archetypeFluidSurfaceVertexCountPerTile == 289U);
-static_assert(archetypeFluidPerimeterSkirtVertexCountPerTile == 64U);
-static_assert(archetypeFluidVertexCountPerTile == 353U);
+static_assert(archetypeFluidGridPointsPerSide == 33U);
+static_assert(archetypeFluidCellsPerSide == 32U);
+static_assert(archetypeFluidSurfaceVertexCountPerTile == 1089U);
+static_assert(archetypeFluidPerimeterSkirtVertexCountPerTile == 128U);
+static_assert(archetypeFluidVertexCountPerTile == 1217U);
 static_assert(archetypeFluidVertexCountPerTile < 65535U);
-static_assert(archetypeFluidMaximumIndexCountPerTile == 1920U);
+static_assert(archetypeFluidMaximumIndexCountPerTile == 6912U);
 static_assert(archetypeFluidCoarseEdgeVariantCount == 16U);
 static_assert(archetypeFluidMaximumResidentGpuSlots * archetypeFluidVertexCountPerTile <=
               archetypeFluidMaximumVertexArenaCount);

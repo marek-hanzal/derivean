@@ -169,7 +169,8 @@ void compileCdlodHeightfieldTile(const TerrainTileBoundsKey& boundsKey, const Ar
         }
     }
 
-    std::array<archetypeFluid::detail::SampledFluidNode, archetypeFluid::archetypeFluidSurfaceVertexCountPerTile>
+    thread_local std::array<archetypeFluid::detail::SampledFluidNode,
+                            archetypeFluid::archetypeFluidSurfaceVertexCountPerTile>
         fluidNodes{};
     bool anyFluidNode = false;
     float minimumFluidIceCover = 1.0f;
@@ -192,9 +193,10 @@ void compileCdlodHeightfieldTile(const TerrainTileBoundsKey& boundsKey, const Ar
             compiledOut.cdlodSolidVertices[slot] = detail::packCdlodHeightfieldVertex(
                 eastMeters, southMeters, fineElevation, coarseElevation, fineNormal, coarseNormal,
                 interiorContexts[slot], interiorWeights[slot], lodContext, planetRadiusMeters, vertexSpacingMeters);
-            if ((eastIndex & 3U) == 0U && (southIndex & 3U) == 0U) {
-                detail::populateCdlodCompanionFluidNode(interiorContexts[slot], explorer, eastMeters, southMeters,
-                                                        eastIndex / 4U, southIndex / 4U, fluidNodes, anyFluidNode,
+            if ((eastIndex & 1U) == 0U && (southIndex & 1U) == 0U) {
+                detail::populateCdlodCompanionFluidNode(interiorContexts[slot], interiorWeights[slot], fineElevation,
+                                                        boundsKey.edgeMeters, explorer, eastMeters, southMeters,
+                                                        eastIndex / 2U, southIndex / 2U, fluidNodes, anyFluidNode,
                                                         minimumFluidIceCover);
             }
         }

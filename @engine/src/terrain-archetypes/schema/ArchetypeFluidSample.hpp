@@ -15,6 +15,8 @@ struct ArchetypeFluidSample {
     float coolingCrustSkinFraction = 0.0f;
     float surfaceIceCoverFraction = 0.0f;
     float flowVelocityMetersPerSecond = 0.0f;
+    glm::vec3 flowDirectionWorldUnit{0.0f, 0.0f, 0.0f};
+    float aerationFraction = 0.0f;
     glm::vec3 opticalAbsorptionRgb{0.0f, 0.0f, 0.0f};
     bool isFallback = false;
 

@@ -15,6 +15,10 @@ namespace derivean::engine::terrainArchetypes::detail {
 struct StratifiedFaceIncisionSample {
     double combinedWallCoordinate = 1.0;
     double trunkWallCoordinate = 1.0;
+    double trunkNarrowingFactor = 0.0;
+    double rapidRiffleSurge = 0.0;
+    double downstreamAxisOne = 0.0;
+    double downstreamAxisTwo = 1.0;
 };
 
 [[nodiscard]] inline double computeStratifiedIncisionVigor(const WorldArchetypeContext& worldContext) noexcept {
@@ -101,16 +105,26 @@ struct StratifiedFaceIncisionSample {
     const double warpFineOne = evaluateSmoothLatticeNoiseSigned(warpedSurfaceMeters, 540.0, faceSeed ^ 0x57525034ULL);
     const double warpFineTwo = evaluateSmoothLatticeNoiseSigned(warpedSurfaceMeters, 480.0, faceSeed ^ 0x57525035ULL);
 
-    const double meanderDisplacementMeters = 1'420.0 * std::sin(twoPi * (axisTwoMeters / 9'800.0) + phaseZero) +
-                                             620.0 * std::sin(twoPi * (axisTwoMeters / 4'500.0) + phaseOne) +
-                                             240.0 * std::sin(twoPi * (axisTwoMeters / 2'100.0) + phaseTwo) +
-                                             480.0 * warpCoarse + 150.0 * warpMediumOne;
+    const double meanderPhaseZero = twoPi * (axisTwoMeters / 9'800.0) + phaseZero;
+    const double meanderPhaseOne = twoPi * (axisTwoMeters / 4'500.0) + phaseOne;
+    const double meanderPhaseTwo = twoPi * (axisTwoMeters / 2'100.0) + phaseTwo;
+    const double meanderDisplacementMeters = 1'420.0 * std::sin(meanderPhaseZero) + 620.0 * std::sin(meanderPhaseOne) +
+                                             240.0 * std::sin(meanderPhaseTwo) + 480.0 * warpCoarse +
+                                             150.0 * warpMediumOne;
+    const double meanderDerivativeAlongAxisTwo = 1'420.0 * (twoPi / 9'800.0) * std::cos(meanderPhaseZero) +
+                                                 620.0 * (twoPi / 4'500.0) * std::cos(meanderPhaseOne) +
+                                                 240.0 * (twoPi / 2'100.0) * std::cos(meanderPhaseTwo);
 
     const double signedTrunkOffsetMeters =
         computeWrappedPeriodicOffsetMeters(axisOneMeters + meanderDisplacementMeters, trunkSpacingMeters);
     const double rawTrunkDistanceMeters = std::abs(signedTrunkOffsetMeters);
     const double trunkHalfWidthMeters = 1'240.0 + 360.0 * warpMediumTwo;
     const double trunkWallCoordinate = rawTrunkDistanceMeters / trunkHalfWidthMeters;
+    const double trunkNarrowingFactor = 1.0 - evaluateHermiteSmoothStep(960.0, 1'480.0, trunkHalfWidthMeters);
+    const double rapidRiffleSurge = evaluateHermiteSmoothStep(
+        0.64, 0.96, 0.5 + 0.5 * std::sin(twoPi * (axisTwoMeters / 165.0) + 2.4 * warpFineOne));
+    const double downstreamAxisOneRaw = -meanderDerivativeAlongAxisTwo;
+    const double downstreamLength = std::hypot(downstreamAxisOneRaw, 1.0);
 
     // Two oblique dendritic tributary sets (+58 deg and -54 deg) monotonically draining downhill into the trunk so
     // intersecting tributaries carve monumental amphitheaters and detach stepped flat-topped outliers cleanly.
@@ -157,6 +171,10 @@ struct StratifiedFaceIncisionSample {
     return StratifiedFaceIncisionSample{
         .combinedWallCoordinate = combinedWall,
         .trunkWallCoordinate = trunkWallCoordinate,
+        .trunkNarrowingFactor = trunkNarrowingFactor,
+        .rapidRiffleSurge = rapidRiffleSurge,
+        .downstreamAxisOne = downstreamAxisOneRaw / downstreamLength,
+        .downstreamAxisTwo = 1.0 / downstreamLength,
     };
 }
 

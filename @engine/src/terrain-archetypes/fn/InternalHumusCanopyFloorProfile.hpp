@@ -1,7 +1,7 @@
 #pragma once
 
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
-#include "terrain-archetypes/fn/InternalHumusCanopyFloorDipoles.hpp"
+#include "terrain-archetypes/fn/InternalHumusCanopyFloorTributaries.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/schema/Vector3Double.hpp"
@@ -37,6 +37,13 @@ struct HumusCanopyFloorFaceSample {
     double swaleMoistureMask = 0.0;
     double aspectCoolnessMask = 0.5;
     double lateralDistanceFromChannelMeters = 0.0;
+    double fluidSurfaceElevationOffsetMeters = humusCanopyFloorChannelFloorBaseMeters;
+    double fluidDepthMeters = 0.0;
+    double flowVelocityMetersPerSecond = 0.0;
+    double aerationFraction = 0.0;
+    double downhillFaceAcross = 0.0;
+    double downhillFaceAlong = -1.0;
+    bool hasChannelWater = false;
 };
 
 [[nodiscard]] inline double computeHumusCanopyFloorVigor(const WorldArchetypeContext& worldContext) noexcept {
@@ -67,9 +74,9 @@ struct HumusCanopyFloorFaceSample {
          0.5) *
         humusCanopyFloorCatchmentSpacingMeters;
 
-    const double rawTriangle =
-        1.0 -
-        2.0 * std::abs(wrapUnitIntervalPhase((faceAlongMeters + 220.0) / humusCanopyFloorWatershedPeriodMeters) - 0.5);
+    const double watershedPhase =
+        wrapUnitIntervalPhase((faceAlongMeters + 220.0) / humusCanopyFloorWatershedPeriodMeters);
+    const double rawTriangle = 1.0 - 2.0 * std::abs(watershedPhase - 0.5);
     const double normalizedUpslope = std::clamp(
         (evaluatePolynomialSmoothMinimum(evaluatePolynomialSmoothMaximum(rawTriangle, 0.08, 0.08), 0.92, 0.08) - 0.08) /
             0.84,
@@ -164,109 +171,43 @@ struct HumusCanopyFloorFaceSample {
     const double mainBankZoneMask = evaluateHermiteSmoothStep(0.01, 0.08, bankCoordinate) *
                                     (1.0 - evaluateHermiteSmoothStep(0.76, 0.94, bankCoordinate));
 
-    // 3. Smooth curving dendritic tributary swale-gullies with headwater seepage channels emerging downslope.
-    const double sideSign = signedChannelLateralMeters >= 0.0 ? 1.0 : -1.0;
-    const double junctionCurvatureFactor = evaluateHermiteSmoothStep(0.0, 105.0, absoluteChannelLateralMeters);
-    const double tributaryWarpPhase = twoPi * (absoluteChannelLateralMeters / 290.0) + 0.85 * sideSign;
-    const double tributaryAlongCoordinate =
-        faceAlongMeters + (sideSign > 0.0 ? 0.0 : 0.5 * humusCanopyFloorTributarySpacingMeters) -
-        0.54 * absoluteChannelLateralMeters * junctionCurvatureFactor + 10.0 * std::sin(tributaryWarpPhase) +
-        8.5 * evaluateSmoothLatticeNoiseSigned(rotatedMesoPosition, 220.0, faceSeed ^ 0x5452494231ULL);
-    const double absoluteTributaryLateralMeters =
-        std::abs((wrapUnitIntervalPhase(tributaryAlongCoordinate / humusCanopyFloorTributarySpacingMeters) - 0.5) *
-                 humusCanopyFloorTributarySpacingMeters) /
-        std::hypot(1.0, -0.54 * junctionCurvatureFactor + 10.0 * (twoPi / 290.0) * std::cos(tributaryWarpPhase));
-    const double tributaryEnvelope =
-        evaluateHermiteSmoothStep(effectiveWaterHalfWidthMeters + 8.0, effectiveWaterHalfWidthMeters + 46.0,
-                                  absoluteChannelLateralMeters) *
-        (1.0 - evaluateHermiteSmoothStep(340.0, 560.0, absoluteChannelLateralMeters));
-    const double effectiveTributaryHalfWidthMeters =
-        std::hypot(2.4 + 1.0 * (1.0 - evaluateHermiteSmoothStep(28.0, 240.0, absoluteChannelLateralMeters)),
-                   0.70 * safeFilterWidthMeters);
-    const double effectiveTributaryBankRunMeters =
-        std::hypot(20.0 + 10.0 * evaluateHermiteSmoothStep(60.0, 340.0, absoluteChannelLateralMeters),
-                   1.55 * safeFilterWidthMeters);
-    const double tributaryBankCoordinate =
-        std::clamp((absoluteTributaryLateralMeters - effectiveTributaryHalfWidthMeters) /
-                       std::max(effectiveTributaryBankRunMeters, 1.0),
-                   0.0, 1.0);
-    const double tributaryIncisedElevationMeters = std::max(
-        channelFloorElevationMeters + 0.35 * evaluateHermiteSmoothStep(24.0, 110.0, absoluteChannelLateralMeters),
-        unincisedLandformMeters -
-            (4.4 + 2.2 * (1.0 - evaluateHermiteSmoothStep(32.0, 290.0, absoluteChannelLateralMeters))) * vigor *
-                tributaryEnvelope * (1.0 - evaluateHermiteSmoothStep(0.0, 1.0, tributaryBankCoordinate)));
-    const double drainageElevationMeters =
-        std::lerp(evaluatePolynomialSmoothMinimum(mainIncisedElevationMeters, tributaryIncisedElevationMeters, 4.5),
-                  channelFloorElevationMeters, mainStreamWaterMask);
-    const double tributaryWallMask =
-        tributaryEnvelope * evaluateHermiteSmoothStep(0.08, 0.28, tributaryBankCoordinate) *
-        (1.0 - evaluateHermiteSmoothStep(0.64, 0.86, tributaryBankCoordinate)) * (1.0 - mainStreamWaterMask) * 0.52;
-    const double tributaryFloorMask =
-        tributaryEnvelope * (1.0 - evaluateHermiteSmoothStep(0.0, 0.18, tributaryBankCoordinate)) *
-        (1.0 - evaluateHermiteSmoothStep(110.0, 250.0, absoluteChannelLateralMeters)) * (1.0 - mainStreamWaterMask);
-
-    // 4. Asymmetric pit-and-mound dipoles + fine 6-16 m organic ground undulations (zero Play-Doh smoothness!).
-    const double combinedCutBankMask = std::clamp(std::max(mainCutBankWallMask, tributaryWallMask), 0.0, 1.0);
-    const double pitAndMoundMask =
-        (1.0 - evaluateHermiteSmoothStep(0.02, 0.28,
-                                         std::max({mainStreamWaterMask, mainGravelBarMask, tributaryFloorMask}))) *
-        (1.0 - evaluateHermiteSmoothStep(0.16, 0.62, combinedCutBankMask));
-    const double nyquistPrimaryDipoles = evaluateWavelengthNyquistWeight(28.0, safeFilterWidthMeters);
-    const double nyquistSecondaryDipoles = evaluateWavelengthNyquistWeight(13.0, safeFilterWidthMeters);
-    const PitAndMoundDipoleSample primaryDipoles =
-        nyquistPrimaryDipoles > 1.0e-4
-            ? evaluatePairedPitAndMoundDipoleField(faceAcrossMeters, faceAlongMeters, 24.0, 0.62, 1.82, 1.06,
-                                                   faceSeed ^ 0x5049544D31ULL)
-            : PitAndMoundDipoleSample{};
-    const PitAndMoundDipoleSample secondaryDipoles =
-        nyquistSecondaryDipoles > 1.0e-4
-            ? evaluatePairedPitAndMoundDipoleField(faceAcrossMeters + 5.7, faceAlongMeters - 4.1, 12.5, 1.08, 0.58,
-                                                   0.36, faceSeed ^ 0x5049544D32ULL)
-            : PitAndMoundDipoleSample{};
-    const double organicMicroUndulationMeters =
-        1.15 * evaluateWavelengthNyquistWeight(44.0, safeFilterWidthMeters) *
-            evaluateSmoothLatticeNoiseSigned(rotatedDetailPosition, 42.0, faceSeed ^ 0x52454C4931ULL) +
-        0.50 * evaluateWavelengthNyquistWeight(16.0, safeFilterWidthMeters) *
-            evaluateSmoothLatticeNoiseSigned(rotatedMesoPosition, 16.0, faceSeed ^ 0x52454C4932ULL) +
-        0.28 * evaluateWavelengthNyquistWeight(7.8, safeFilterWidthMeters) *
-            evaluateSmoothLatticeNoiseSigned(rotatedDetailPosition, 7.8, faceSeed ^ 0x52454C4933ULL);
-    const double totalReliefMeters = std::max(
-        humusCanopyFloorMinimumReliefMeters,
-        drainageElevationMeters + pitAndMoundMask * (nyquistPrimaryDipoles * primaryDipoles.elevationDeltaMeters +
-                                                     nyquistSecondaryDipoles * secondaryDipoles.elevationDeltaMeters +
-                                                     organicMicroUndulationMeters));
-
-    const double detailedMoundMask = std::clamp(
-        primaryDipoles.moundKnollMask + 0.48 * nyquistSecondaryDipoles * secondaryDipoles.moundKnollMask, 0.0, 1.0);
-    const double detailedPitMask = std::clamp(
-        primaryDipoles.cradlePitMask + 0.48 * nyquistSecondaryDipoles * secondaryDipoles.cradlePitMask, 0.0, 1.0);
-    const double macroPatchModulation =
-        0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(rotatedMesoPosition, 76.0, faceSeed ^ 0x4D4F535331ULL);
+    // 3. Dendritic tributary swale-gullies, recessed brook fluid channel, and asymmetric pit-and-mound dipoles.
+    const HumusCanopyFloorTributaryAndMicroState microState = evaluateHumusCanopyFloorTributaryAndFluidState(
+        faceAcrossMeters, faceAlongMeters, signedChannelLateralMeters, absoluteChannelLateralMeters,
+        effectiveWaterHalfWidthMeters, channelFloorElevationMeters, mainIncisedElevationMeters, unincisedLandformMeters,
+        mainStreamWaterMask, mainStreamShallowFactor, mainGravelBarMask, mainCutBankWallMask, mainBankZoneMask,
+        outerBendMask, watershedPhase, valleyCenterlineSlope, channelMeanderSlope, rotatedMesoPosition,
+        rotatedDetailPosition, vigor, safeFilterWidthMeters, faceSeed, humusCanopyFloorMinimumReliefMeters,
+        humusCanopyFloorTributarySpacingMeters);
     return HumusCanopyFloorFaceSample{
-        .reliefMeters = totalReliefMeters,
+        .reliefMeters = microState.totalReliefMeters,
         .channelFloorElevationOffsetMeters = channelFloorElevationMeters,
         .gullyRimElevationOffsetMeters = std::max(channelFloorElevationMeters + 2.0, unincisedLandformMeters),
         .streamWaterMask = std::clamp(mainStreamWaterMask, 0.0, 1.0),
         .streamShallowFactor = std::clamp(mainStreamShallowFactor, 0.0, 1.0),
         .gravelBarMask = std::clamp(mainGravelBarMask, 0.0, 1.0),
-        .tributaryBedMask = std::clamp(tributaryFloorMask, 0.0, 1.0),
-        .cutBankWallMask = combinedCutBankMask,
-        .gullyBankZoneMask = std::clamp(std::max(mainBankZoneMask, tributaryWallMask), 0.0, 1.0),
+        .tributaryBedMask = microState.tributaryBedMask,
+        .cutBankWallMask = microState.combinedCutBankMask,
+        .gullyBankZoneMask = microState.gullyBankZoneMask,
         .outerBendMask = outerBendMask,
-        .moundKnollMask = std::clamp(
-            std::lerp(0.18 + 0.16 * macroPatchModulation, detailedMoundMask, nyquistPrimaryDipoles) * pitAndMoundMask,
-            0.0, 1.0),
-        .cradlePitMask =
-            std::clamp(std::lerp(0.15 + 0.14 * (1.0 - macroPatchModulation), detailedPitMask, nyquistPrimaryDipoles) *
-                           pitAndMoundMask,
+        .moundKnollMask = microState.moundKnollMask,
+        .cradlePitMask = microState.cradlePitMask,
+        .moundSlumpMask = microState.moundSlumpMask,
+        .ridgeHeightFactor =
+            evaluateHermiteSmoothStep(28.0, 145.0, microState.totalReliefMeters - channelFloorElevationMeters),
+        .swaleMoistureMask =
+            std::clamp(std::max(microState.tributaryBedMask,
+                                1.0 - evaluateHermiteSmoothStep(18.0, 95.0, absoluteChannelLateralMeters)),
                        0.0, 1.0),
-        .moundSlumpMask = std::clamp(primaryDipoles.moundSlumpMask * nyquistPrimaryDipoles * pitAndMoundMask, 0.0, 1.0),
-        .ridgeHeightFactor = evaluateHermiteSmoothStep(28.0, 145.0, totalReliefMeters - channelFloorElevationMeters),
-        .swaleMoistureMask = std::clamp(
-            std::max(tributaryFloorMask, 1.0 - evaluateHermiteSmoothStep(18.0, 95.0, absoluteChannelLateralMeters)),
-            0.0, 1.0),
         .aspectCoolnessMask = aspectCoolnessMask,
         .lateralDistanceFromChannelMeters = absoluteChannelLateralMeters,
+        .fluidSurfaceElevationOffsetMeters = microState.fluidSurfaceElevationOffsetMeters,
+        .fluidDepthMeters = microState.fluidDepthMeters,
+        .flowVelocityMetersPerSecond = microState.flowVelocityMetersPerSecond,
+        .aerationFraction = microState.aerationFraction,
+        .downhillFaceAcross = microState.downhillFaceAcross,
+        .downhillFaceAlong = microState.downhillFaceAlong,
+        .hasChannelWater = microState.hasChannelWater,
     };
 }
 

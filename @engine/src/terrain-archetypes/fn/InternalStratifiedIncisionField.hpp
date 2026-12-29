@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <glm/vec3.hpp>
 
 namespace derivean::engine::terrainArchetypes::detail {
 
@@ -27,9 +28,16 @@ struct StratifiedIncisionPointSample {
     double trunkNormalizedCoordinate = 1.0;
     double talusFanWeight = 0.0;
     double verticalFluteMask = 0.0;
+    double fluidSurfaceElevationOffsetMeters = 0.0;
+    double fluidDepthMeters = 0.0;
+    double flowVelocityMetersPerSecond = 0.0;
+    double aerationFraction = 0.0;
+    glm::vec3 downstreamDirectionWorldUnit{0.0f, 0.0f, 0.0f};
+    bool hasChannelWater = false;
 };
 
 struct StratifiedIncisionMacroSample {
+    StratifiedIncisionPointSample point{};
     double reliefMeters = 0.0;
     double macroSlopeGradient = 0.0;
     double macroUpwardNormalCosine = 1.0;
@@ -76,8 +84,14 @@ struct StratifiedIncisionMacroSample {
         {coordinateZero, coordinateOne},
     }};
 
+    const std::array<std::array<std::size_t, 2U>, 3U> faceAxisIndices{{{1U, 2U}, {2U, 0U}, {0U, 1U}}};
+
     double combinedWall = 2.0;
     double trunkWall = 2.0;
+    double dominantTrunkWall = 2.0;
+    double trunkNarrowingFactor = 0.0;
+    double rapidRiffleSurge = 0.0;
+    core::Vector3Double downstreamWorld{0.0, 0.0, 0.0};
     for (std::size_t faceIndex = 0U; faceIndex < 3U; ++faceIndex) {
         if (!(faceGates[faceIndex] > 1.0e-4)) {
             continue;
@@ -86,9 +100,18 @@ struct StratifiedIncisionMacroSample {
             faceCoordinates[faceIndex][0U], faceCoordinates[faceIndex][1U], sphereSurfaceMeters,
             horizontalFilterWidthMeters, seed ^ (static_cast<std::uint64_t>(faceIndex + 1U) * 0x517CC1B727220A95ULL));
         const double fadeLift = 2.2 * (1.0 - faceGates[faceIndex]);
+        const double liftedTrunk = faceSample.trunkWallCoordinate + fadeLift;
+        if (liftedTrunk < dominantTrunkWall) {
+            dominantTrunkWall = liftedTrunk;
+            trunkNarrowingFactor = faceSample.trunkNarrowingFactor;
+            rapidRiffleSurge = faceSample.rapidRiffleSurge;
+            downstreamWorld = core::addVectors(
+                core::scaleVector(basis[faceAxisIndices[faceIndex][0U]], faceSample.downstreamAxisOne),
+                core::scaleVector(basis[faceAxisIndices[faceIndex][1U]], faceSample.downstreamAxisTwo));
+        }
         combinedWall =
             evaluatePolynomialSmoothMinimum(combinedWall, faceSample.combinedWallCoordinate + fadeLift, 0.12);
-        trunkWall = evaluatePolynomialSmoothMinimum(trunkWall, faceSample.trunkWallCoordinate + fadeLift, 0.12);
+        trunkWall = evaluatePolynomialSmoothMinimum(trunkWall, liftedTrunk, 0.12);
     }
 
     const double vigor = computeStratifiedIncisionVigor(worldContext);
@@ -118,9 +141,34 @@ struct StratifiedIncisionMacroSample {
         evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 220.0, seed ^ 0x534C414231ULL);
     // Anchor the incised basal channel floor at baseElevation (0 m) and elevate the flat caprock tableland to
     // +totalIncisionDepthMeters so base-heightfield horizon clipmaps never cast a false shadow roof into the gorge.
+    // Carve an authoritative 1.5..4.5 m submerged axial riverbed inside the inner-gorge channel floor (u < 0.044).
     const double caprockTopOffsetMeters = totalIncisionDepthMeters + caprockUndulationMeters;
+    const double bedUndulation =
+        0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 85.0, seed ^ 0x524956424544ULL);
+    const double thalwegDepthMeters = 2.35 + 1.55 * trunkNarrowingFactor + 0.45 * bedUndulation;
+    const double nyquistRiverbed = evaluateWavelengthNyquistWeight(64.0, horizontalFilterWidthMeters);
+    const double riverbedTroughMeters =
+        thalwegDepthMeters * nyquistRiverbed * (1.0 - evaluateHermiteSmoothStep(0.008, 0.043, trunkWall));
     const double reliefMeters = caprockTopOffsetMeters + subtleCuestaBenchMeters + slabMicroReliefMeters -
-                                incisionDepthMeters + wallSculpt.talusFanDepositMeters;
+                                incisionDepthMeters + wallSculpt.talusFanDepositMeters - riverbedTroughMeters;
+
+    const double waterSurfaceOffsetMeters = caprockUndulationMeters + 0.35;
+    const double rawFluidDepthMeters = waterSurfaceOffsetMeters - reliefMeters;
+    const bool hasChannelWater = (trunkWall < 0.056) && (nyquistRiverbed > 0.25) && (rawFluidDepthMeters > 0.04);
+    const double centerVelocityProfile = 1.0 - evaluateHermiteSmoothStep(0.014, 0.045, trunkWall);
+    const double flowVelocityMetersPerSecond =
+        (1.45 + 0.95 * trunkNarrowingFactor + 0.80 * rapidRiffleSurge) * (0.58 + 0.42 * centerVelocityProfile);
+    const double aerationFraction = std::clamp(
+        rapidRiffleSurge * (0.28 + 0.42 * trunkNarrowingFactor) * (0.25 + 0.75 * centerVelocityProfile), 0.0, 0.65);
+    const core::Vector3Double radialComponent =
+        core::scaleVector(unitDirection, core::computeDotProduct(downstreamWorld, unitDirection));
+    const core::Vector3Double tangentDownstream = core::subtractVectors(downstreamWorld, radialComponent);
+    const double tangentLength = core::computeVectorLength(tangentDownstream);
+    const glm::vec3 downstreamDirectionUnit =
+        tangentLength > 1.0e-9 ? glm::vec3{static_cast<float>(tangentDownstream.coordinateX / tangentLength),
+                                           static_cast<float>(tangentDownstream.coordinateY / tangentLength),
+                                           static_cast<float>(tangentDownstream.coordinateZ / tangentLength)}
+                               : glm::vec3{0.0f, 0.0f, 0.0f};
 
     return StratifiedIncisionPointSample{
         .reliefMeters = reliefMeters,
@@ -131,6 +179,12 @@ struct StratifiedIncisionMacroSample {
         .trunkNormalizedCoordinate = std::clamp(trunkWall, 0.0, 1.0),
         .talusFanWeight = wallSculpt.talusFanWeight,
         .verticalFluteMask = wallSculpt.verticalFluteMask,
+        .fluidSurfaceElevationOffsetMeters = waterSurfaceOffsetMeters,
+        .fluidDepthMeters = hasChannelWater ? std::clamp(rawFluidDepthMeters, 0.04, 4.8) : 0.0,
+        .flowVelocityMetersPerSecond = flowVelocityMetersPerSecond,
+        .aerationFraction = aerationFraction,
+        .downstreamDirectionWorldUnit = downstreamDirectionUnit,
+        .hasChannelWater = hasChannelWater,
     };
 }
 
@@ -169,6 +223,7 @@ struct StratifiedIncisionMacroSample {
                                             (northReliefMeters - center.reliefMeters) / probeStepMeters);
 
     return StratifiedIncisionMacroSample{
+        .point = center,
         .reliefMeters = center.reliefMeters,
         .macroSlopeGradient = slopeGradient,
         .macroUpwardNormalCosine = 1.0 / std::sqrt(1.0 + slopeGradient * slopeGradient),

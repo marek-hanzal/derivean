@@ -14,6 +14,7 @@
 #include "surface-volumetric-terrain/fn/VolumetricTerrainBrickCulling.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricHorizontalFootprintPlan.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeFluidFast.hpp"
 #include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
@@ -86,13 +87,20 @@ void expandCurvedBounds(glm::vec3& minimumCurvedInOut, glm::vec3& maximumCurvedI
                 relief, core::Vector3Double{direction.x, direction.y, direction.z}, planetRadiusMeters, triangleHint,
                 liveEvents);
             sawAnyWaterProbeOut = sawAnyWaterProbeOut || worldContext.hasWater;
-            if (requiresThreeDimensional) {
+            if (requiresThreeDimensional && sawAnyWaterProbeOut) {
                 continue;
             }
             const auto regionalWeights =
                 engine::terrainArchetypes::evaluateRegionalArchetype(worldContext, probeDebugSettings);
+            if (engine::terrainArchetypes::regionalWeightsMayCarryTerrestrialChannelFluid(regionalWeights)) {
+                sawAnyWaterProbeOut = true;
+            }
+            if (requiresThreeDimensional) {
+                continue;
+            }
             const auto localFeature = engine::terrainArchetypes::evaluateLocalFeatureArchetype(
                 worldContext.worldPositionMeters, worldContext, regionalWeights, lodContext, probeDebugSettings);
+            sawAnyWaterProbeOut = sawAnyWaterProbeOut || localFeature.fluid.hasFluid;
             if (localFeature.volume.threeDimensionalDetailAmplitudeMeters >
                 cdlodVolumetricOverhangAmplitudeThresholdMeters) {
                 requiresThreeDimensional = true;

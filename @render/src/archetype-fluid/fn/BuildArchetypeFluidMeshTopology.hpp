@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <glm/geometric.hpp>
@@ -37,7 +38,8 @@ struct SampledFluidNode {
 inline void resolveDryShorelineBorderNodes(
     std::array<SampledFluidNode, archetypeFluidSurfaceVertexCountPerTile>& nodes) noexcept {
     constexpr std::uint32_t gridSide = archetypeFluidGridPointsPerSide;
-    std::array<SampledFluidNode, archetypeFluidSurfaceVertexCountPerTile> resolvedNodes = nodes;
+    thread_local std::array<SampledFluidNode, archetypeFluidSurfaceVertexCountPerTile> resolvedNodes{};
+    resolvedNodes = nodes;
 
     for (std::uint32_t southIndex = 0U; southIndex < gridSide; ++southIndex) {
         for (std::uint32_t eastIndex = 0U; eastIndex < gridSide; ++eastIndex) {
@@ -45,12 +47,28 @@ inline void resolveDryShorelineBorderNodes(
             if (nodes[slot].hasFluid) {
                 continue;
             }
+            SampledFluidNode& target = resolvedNodes[slot];
+            const float existingAbsorptionSum =
+                target.opticalAbsorptionRgb.r + target.opticalAbsorptionRgb.g + target.opticalAbsorptionRgb.b;
+            if (target.hasNearbyWaterSurface) {
+                // Use the exact deterministic local water reference elevation so shared dry shoreline vertices across
+                // adjacent independent tiles agree bit-for-bit without inspecting neighboring tiles.
+                target.fluidSurfaceElevationMeters =
+                    std::min(target.waterSurfaceReferenceElevationMeters, target.terrainElevationMeters);
+                target.fluidDepthMeters = 0.0;
+                target.oceanSignificantWaveHeightMeters = 0.0f;
+                if (existingAbsorptionSum > 1.0e-5f) {
+                    continue;
+                }
+            }
             double elevationSum = 0.0;
             float temperatureSum = 0.0f;
             float meltSum = 0.0f;
             float crustSkinSum = 0.0f;
             float iceSum = 0.0f;
             float velocitySum = 0.0f;
+            float directionEastSum = 0.0f;
+            float directionSouthSum = 0.0f;
             glm::vec3 absorptionSum{0.0f, 0.0f, 0.0f};
             int wetNeighborCount = 0;
 
@@ -76,20 +94,13 @@ inline void resolveDryShorelineBorderNodes(
                     crustSkinSum += neighbor.coolingCrustSkinFraction;
                     iceSum += neighbor.surfaceIceCoverFraction;
                     velocitySum += neighbor.flowVelocityMetersPerSecond;
+                    directionEastSum += neighbor.dominantWaveDirectionChartEast;
+                    directionSouthSum += neighbor.dominantWaveDirectionChartSouth;
                     absorptionSum += neighbor.opticalAbsorptionRgb;
                     ++wetNeighborCount;
                 }
             }
 
-            SampledFluidNode& target = resolvedNodes[slot];
-            if (target.hasNearbyWaterSurface) {
-                // Use the exact equipotential local water reference elevation so shared dry shoreline vertices across
-                // adjacent independent tiles agree bit-for-bit without inspecting neighboring tiles.
-                target.fluidSurfaceElevationMeters =
-                    std::min(target.waterSurfaceReferenceElevationMeters, target.terrainElevationMeters);
-                target.fluidDepthMeters = 0.0;
-                target.oceanSignificantWaveHeightMeters = 0.0f;
-            }
             if (wetNeighborCount > 0) {
                 const double inverseCount = 1.0 / static_cast<double>(wetNeighborCount);
                 const float inverseCountFloat = static_cast<float>(inverseCount);
@@ -105,6 +116,11 @@ inline void resolveDryShorelineBorderNodes(
                 target.flowVelocityMetersPerSecond = velocitySum * inverseCountFloat;
                 target.opticalAbsorptionRgb = absorptionSum * inverseCountFloat;
                 target.oceanSignificantWaveHeightMeters = 0.0f;
+                const float directionLength = std::hypot(directionEastSum, directionSouthSum);
+                if (directionLength > 1.0e-5f) {
+                    target.dominantWaveDirectionChartEast = directionEastSum / directionLength;
+                    target.dominantWaveDirectionChartSouth = directionSouthSum / directionLength;
+                }
             }
         }
     }

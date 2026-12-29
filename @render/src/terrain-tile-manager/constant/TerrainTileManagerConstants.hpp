@@ -74,7 +74,7 @@ inline constexpr std::uint32_t volumetricSolidMaximumIndexCapacity = 16'777'216U
 inline constexpr std::size_t volumetricSolidMaximumResidentTiles = 1'024U;
 
 inline constexpr std::uint32_t fluidInitialVertexCapacity = 524'288U;
-inline constexpr std::uint32_t fluidMaximumVertexCapacity = 2'097'152U;
+inline constexpr std::uint32_t fluidMaximumVertexCapacity = 4'194'304U;
 inline constexpr std::size_t fluidMaximumResidentTiles = 2'048U;
 
 inline constexpr double defaultTerrainTileUploadBudgetMilliseconds =

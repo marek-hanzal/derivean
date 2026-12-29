@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <glm/vec3.hpp>
 
 namespace derivean::engine::terrainArchetypes::detail {
 
@@ -32,25 +33,19 @@ struct CarbonateCascadePointSample {
     double poolToneSeed = 0.5;
     double effectiveUpslopeMeters = 0.0;
     double lateralNormalizedDistance = 0.0;
+    double fluidSurfaceElevationOffsetMeters = carbonateCascadeBaseFloorMeters;
+    double fluidDepthMeters = 0.0;
+    double flowVelocityMetersPerSecond = 0.0;
+    double aerationFraction = 0.0;
+    glm::vec3 downhillDirectionWorldUnit{0.0f, 0.0f, 0.0f};
+    bool hasChannelWater = false;
 };
 
 struct CarbonateCascadeMacroSample {
+    CarbonateCascadePointSample point{};
     double reliefMeters = carbonateCascadeBaseFloorMeters;
-    double cascadeFloorElevationOffsetMeters = carbonateCascadeBaseFloorMeters;
     double macroSlopeGradient = 0.0;
     double macroUpwardNormalCosine = 1.0;
-    double corridorInteriorMask = 0.0;
-    double poolWaterMask = 0.0;
-    double poolShallowRimFactor = 0.0;
-    double travertineRimMask = 0.0;
-    double damCurtainWallMask = 0.0;
-    double spillwayWaterfallMask = 0.0;
-    double waterfallSplashMask = 0.0;
-    double rimstoneLipElevationOffsetMeters = carbonateCascadeBaseFloorMeters;
-    double flutePhase = 0.5;
-    double poolToneSeed = 0.5;
-    double effectiveUpslopeMeters = 0.0;
-    double lateralNormalizedDistance = 0.0;
 };
 
 // Sphere-safe triplanar evaluation of descending karst travertine cascade valleys and overlapping scalloped rimstone
@@ -86,22 +81,14 @@ struct CarbonateCascadeMacroSample {
     }};
     const std::array<std::array<double, 2U>, 3U> faceCoordinates{
         {{coordinateOne, coordinateTwo}, {coordinateTwo, coordinateZero}, {coordinateZero, coordinateOne}}};
+    const std::array<std::array<std::size_t, 2U>, 3U> faceAxisIndices{{{1U, 2U}, {2U, 0U}, {0U, 1U}}};
 
-    double gateSum = 0.0;
-    double reliefMetersSum = 0.0;
-    double floorOffsetSum = 0.0;
-    double corridorMaskSum = 0.0;
-    double poolWaterSum = 0.0;
-    double shallowRimSum = 0.0;
-    double travertineRimSum = 0.0;
-    double damCurtainSum = 0.0;
-    double spillwaySum = 0.0;
-    double splashSum = 0.0;
-    double rimElevationSum = 0.0;
-    double flutePhaseSum = 0.0;
-    double poolToneSum = 0.0;
-    double upslopeSum = 0.0;
-    double lateralRatioSum = 0.0;
+    double gateSum = 0.0, reliefMetersSum = 0.0, floorOffsetSum = 0.0, corridorMaskSum = 0.0;
+    double poolWaterSum = 0.0, shallowRimSum = 0.0, travertineRimSum = 0.0, damCurtainSum = 0.0;
+    double spillwaySum = 0.0, splashSum = 0.0, rimElevationSum = 0.0, flutePhaseSum = 0.0;
+    double poolToneSum = 0.0, upslopeSum = 0.0, lateralRatioSum = 0.0;
+    double fluidElevationSum = 0.0, flowVelocitySum = 0.0, aerationSum = 0.0, channelWaterGateSum = 0.0;
+    core::Vector3Double downhillWorldSum{0.0, 0.0, 0.0};
 
     for (std::size_t faceIndex = 0U; faceIndex < 3U; ++faceIndex) {
         const double gate = faceGates[faceIndex];
@@ -126,14 +113,37 @@ struct CarbonateCascadeMacroSample {
         poolToneSum += gate * faceSample.poolToneSeed;
         upslopeSum += gate * faceSample.effectiveUpslopeMeters;
         lateralRatioSum += gate * faceSample.lateralNormalizedDistance;
+        fluidElevationSum += gate * faceSample.fluidSurfaceElevationOffsetMeters;
+        flowVelocitySum += gate * faceSample.flowVelocityMetersPerSecond;
+        aerationSum += gate * faceSample.aerationFraction;
+        if (faceSample.hasChannelWater) {
+            channelWaterGateSum += gate;
+        }
+        const core::Vector3Double faceDownhillWorld =
+            core::addVectors(core::scaleVector(basis[faceAxisIndices[faceIndex][0U]], faceSample.downhillFaceAcross),
+                             core::scaleVector(basis[faceAxisIndices[faceIndex][1U]], faceSample.downhillFaceAlong));
+        downhillWorldSum = core::addVectors(downhillWorldSum, core::scaleVector(faceDownhillWorld, gate));
     }
 
     if (!(gateSum > 1.0e-6)) {
         return CarbonateCascadePointSample{};
     }
     const double inverseGateSum = 1.0 / gateSum;
+    const double resolvedReliefMeters = std::max(carbonateCascadeMinimumReliefMeters, reliefMetersSum * inverseGateSum);
+    const double resolvedFluidElevationOffsetMeters = fluidElevationSum * inverseGateSum;
+    const double resolvedDepthMeters = resolvedFluidElevationOffsetMeters - resolvedReliefMeters;
+    const bool hasChannelWater = (channelWaterGateSum * inverseGateSum) > 0.35 && resolvedDepthMeters > 0.035;
+    const core::Vector3Double radialComponent =
+        core::scaleVector(unitDirection, core::computeDotProduct(downhillWorldSum, unitDirection));
+    const core::Vector3Double tangentDownhill = core::subtractVectors(downhillWorldSum, radialComponent);
+    const double tangentLength = core::computeVectorLength(tangentDownhill);
+    const glm::vec3 downhillDirectionUnit =
+        tangentLength > 1.0e-9 ? glm::vec3{static_cast<float>(tangentDownhill.coordinateX / tangentLength),
+                                           static_cast<float>(tangentDownhill.coordinateY / tangentLength),
+                                           static_cast<float>(tangentDownhill.coordinateZ / tangentLength)}
+                               : glm::vec3{0.0f, 0.0f, 0.0f};
     return CarbonateCascadePointSample{
-        .reliefMeters = std::max(carbonateCascadeMinimumReliefMeters, reliefMetersSum * inverseGateSum),
+        .reliefMeters = resolvedReliefMeters,
         .cascadeFloorElevationOffsetMeters =
             std::max(carbonateCascadeMinimumReliefMeters, floorOffsetSum * inverseGateSum),
         .corridorInteriorMask = std::clamp(corridorMaskSum * inverseGateSum, 0.0, 1.0),
@@ -149,6 +159,12 @@ struct CarbonateCascadeMacroSample {
         .poolToneSeed = std::clamp(poolToneSum * inverseGateSum, 0.0, 1.0),
         .effectiveUpslopeMeters = std::max(0.0, upslopeSum * inverseGateSum),
         .lateralNormalizedDistance = std::max(0.0, lateralRatioSum * inverseGateSum),
+        .fluidSurfaceElevationOffsetMeters = resolvedFluidElevationOffsetMeters,
+        .fluidDepthMeters = hasChannelWater ? std::clamp(resolvedDepthMeters, 0.035, 1.85) : 0.0,
+        .flowVelocityMetersPerSecond = std::max(0.0, flowVelocitySum * inverseGateSum),
+        .aerationFraction = std::clamp(aerationSum * inverseGateSum, 0.0, 1.0),
+        .downhillDirectionWorldUnit = downhillDirectionUnit,
+        .hasChannelWater = hasChannelWater,
     };
 }
 
@@ -187,22 +203,10 @@ struct CarbonateCascadeMacroSample {
                                             (northReliefMeters - center.reliefMeters) / probeStepMeters);
 
     return CarbonateCascadeMacroSample{
+        .point = center,
         .reliefMeters = center.reliefMeters,
-        .cascadeFloorElevationOffsetMeters = center.cascadeFloorElevationOffsetMeters,
         .macroSlopeGradient = slopeGradient,
         .macroUpwardNormalCosine = 1.0 / std::sqrt(1.0 + slopeGradient * slopeGradient),
-        .corridorInteriorMask = center.corridorInteriorMask,
-        .poolWaterMask = center.poolWaterMask,
-        .poolShallowRimFactor = center.poolShallowRimFactor,
-        .travertineRimMask = center.travertineRimMask,
-        .damCurtainWallMask = center.damCurtainWallMask,
-        .spillwayWaterfallMask = center.spillwayWaterfallMask,
-        .waterfallSplashMask = center.waterfallSplashMask,
-        .rimstoneLipElevationOffsetMeters = center.rimstoneLipElevationOffsetMeters,
-        .flutePhase = center.flutePhase,
-        .poolToneSeed = center.poolToneSeed,
-        .effectiveUpslopeMeters = center.effectiveUpslopeMeters,
-        .lateralNormalizedDistance = center.lateralNormalizedDistance,
     };
 }
 

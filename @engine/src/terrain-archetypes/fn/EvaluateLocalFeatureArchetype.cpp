@@ -171,17 +171,39 @@ LocalFeatureArchetypeResult evaluateLocalFeatureArchetype(const core::Vector3Dou
 
     const std::size_t moltenSlot = archetypeIdentifierIndex(ArchetypeIdentifier::MoltenSilicateOcean);
     const std::size_t waterSlot = archetypeIdentifierIndex(ArchetypeIdentifier::LiquidWaterOcean);
-    const std::size_t stratifiedSlot = archetypeIdentifierIndex(ArchetypeIdentifier::StratifiedFluvialIncision);
     if (debugSettings.enableFluidChannel) {
         if (regionalWeights.weights[moltenSlot] > 0.0f && channelResults[moltenSlot].fluid.hasFluid &&
             regionalWeights.weights[moltenSlot] >= regionalWeights.weights[waterSlot]) {
             output.fluid = channelResults[moltenSlot].fluid;
         } else if (regionalWeights.weights[waterSlot] > 0.0f && channelResults[waterSlot].fluid.hasFluid) {
             output.fluid = channelResults[waterSlot].fluid;
-        } else if (regionalWeights.weights[stratifiedSlot] > 0.0f && channelResults[stratifiedSlot].fluid.hasFluid) {
-            output.fluid = channelResults[stratifiedSlot].fluid;
         } else {
-            output.fluid = ArchetypeFluidSample{.isFallback = regionalWeights.isFallback};
+            ArchetypeFluidSample bestTerrestrialFluid{.isFallback = regionalWeights.isFallback};
+            float bestFluidWeight = 0.0f;
+            float bestReferenceWeight = 0.0f;
+            for (const ArchetypeIdentifier identifier : orderedArchetypeIdentifiers) {
+                if (identifier == ArchetypeIdentifier::Fallback ||
+                    identifier == ArchetypeIdentifier::MoltenSilicateOcean ||
+                    identifier == ArchetypeIdentifier::LiquidWaterOcean) {
+                    continue;
+                }
+                const std::size_t slotIndex = archetypeIdentifierIndex(identifier);
+                const float weight = regionalWeights.weights[slotIndex];
+                if (!(weight > 0.0f)) {
+                    continue;
+                }
+                const ArchetypeFluidSample& candidateFluid = channelResults[slotIndex].fluid;
+                if (candidateFluid.hasFluid && weight > bestFluidWeight) {
+                    bestFluidWeight = weight;
+                    bestTerrestrialFluid = candidateFluid;
+                } else if (bestFluidWeight <= 0.0f && weight > bestReferenceWeight &&
+                           (candidateFluid.opticalAbsorptionRgb.r + candidateFluid.opticalAbsorptionRgb.g +
+                            candidateFluid.opticalAbsorptionRgb.b) > 1.0e-5f) {
+                    bestReferenceWeight = weight;
+                    bestTerrestrialFluid = candidateFluid;
+                }
+            }
+            output.fluid = bestTerrestrialFluid;
         }
     } else {
         output.fluid = ArchetypeFluidSample{.isFallback = regionalWeights.isFallback};

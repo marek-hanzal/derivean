@@ -12,6 +12,7 @@
 #include "terrain-archetypes/fn/InternalOrogenicFoldBeltField.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicSurfaceMatter.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionField.hpp"
+#include "terrain-archetypes/fn/InternalStratifiedIncisionFluid.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionMatter.hpp"
 #include "terrain-archetypes/schema/LocalFeatureArchetypeResult.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
@@ -238,6 +239,7 @@ namespace derivean::engine::terrainArchetypes::detail {
             static_cast<float>(3.0 * threeDimensionalNyquist * cliffWallGate * threeDimensionalGate),
         .isFallbackGrey = false,
     };
+    result.fluid = buildStratifiedIncisionFluidSample(macroSample.point, worldContext);
     return result;
 }
 

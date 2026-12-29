@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <glm/vec3.hpp>
 
 namespace derivean::engine::terrainArchetypes::detail {
 
@@ -38,6 +39,12 @@ struct HumusCanopyFloorPointSample {
     double swaleMoistureMask = 0.0;
     double aspectCoolnessMask = 0.5;
     double lateralDistanceFromChannelMeters = 0.0;
+    double fluidSurfaceElevationOffsetMeters = humusCanopyFloorChannelFloorBaseMeters;
+    double fluidDepthMeters = 0.0;
+    double flowVelocityMetersPerSecond = 0.0;
+    double aerationFraction = 0.0;
+    glm::vec3 downhillDirectionWorldUnit{0.0f, 0.0f, 0.0f};
+    bool hasChannelWater = false;
 };
 
 struct HumusCanopyFloorMacroSample {
@@ -81,6 +88,7 @@ struct HumusCanopyFloorMacroSample {
     }};
     const std::array<std::array<double, 2U>, 3U> faceCoordinates{
         {{coordinateOne, coordinateTwo}, {coordinateTwo, coordinateZero}, {coordinateZero, coordinateOne}}};
+    const std::array<std::array<std::size_t, 2U>, 3U> faceAxisIndices{{{1U, 2U}, {2U, 0U}, {0U, 1U}}};
 
     double gateSum = 0.0;
     double reliefMetersSum = 0.0, channelFloorSum = 0.0, gullyRimSum = 0.0;
@@ -88,6 +96,8 @@ struct HumusCanopyFloorMacroSample {
     double cutBankWallSum = 0.0, gullyBankZoneSum = 0.0, outerBendSum = 0.0;
     double moundKnollSum = 0.0, cradlePitSum = 0.0, moundSlumpSum = 0.0;
     double ridgeHeightSum = 0.0, swaleMoistureSum = 0.0, aspectCoolnessSum = 0.0, lateralDistanceSum = 0.0;
+    double fluidElevationSum = 0.0, flowVelocitySum = 0.0, aerationSum = 0.0, channelWaterGateSum = 0.0;
+    core::Vector3Double downhillWorldSum{0.0, 0.0, 0.0};
 
     for (std::size_t faceIndex = 0U; faceIndex < 3U; ++faceIndex) {
         const double gate = faceGates[faceIndex];
@@ -116,14 +126,37 @@ struct HumusCanopyFloorMacroSample {
         swaleMoistureSum += gate * faceSample.swaleMoistureMask;
         aspectCoolnessSum += gate * faceSample.aspectCoolnessMask;
         lateralDistanceSum += gate * faceSample.lateralDistanceFromChannelMeters;
+        fluidElevationSum += gate * faceSample.fluidSurfaceElevationOffsetMeters;
+        flowVelocitySum += gate * faceSample.flowVelocityMetersPerSecond;
+        aerationSum += gate * faceSample.aerationFraction;
+        if (faceSample.hasChannelWater) {
+            channelWaterGateSum += gate;
+        }
+        const core::Vector3Double faceDownhillWorld =
+            core::addVectors(core::scaleVector(basis[faceAxisIndices[faceIndex][0U]], faceSample.downhillFaceAcross),
+                             core::scaleVector(basis[faceAxisIndices[faceIndex][1U]], faceSample.downhillFaceAlong));
+        downhillWorldSum = core::addVectors(downhillWorldSum, core::scaleVector(faceDownhillWorld, gate));
     }
 
     if (!(gateSum > 1.0e-6)) {
         return HumusCanopyFloorPointSample{};
     }
     const double inverseGateSum = 1.0 / gateSum;
+    const double resolvedReliefMeters = std::max(humusCanopyFloorMinimumReliefMeters, reliefMetersSum * inverseGateSum);
+    const double resolvedFluidElevationOffsetMeters = fluidElevationSum * inverseGateSum;
+    const double resolvedDepthMeters = resolvedFluidElevationOffsetMeters - resolvedReliefMeters;
+    const bool hasChannelWater = (channelWaterGateSum * inverseGateSum) > 0.35 && resolvedDepthMeters > 0.03;
+    const core::Vector3Double radialComponent =
+        core::scaleVector(unitDirection, core::computeDotProduct(downhillWorldSum, unitDirection));
+    const core::Vector3Double tangentDownhill = core::subtractVectors(downhillWorldSum, radialComponent);
+    const double tangentLength = core::computeVectorLength(tangentDownhill);
+    const glm::vec3 downhillDirectionUnit =
+        tangentLength > 1.0e-9 ? glm::vec3{static_cast<float>(tangentDownhill.coordinateX / tangentLength),
+                                           static_cast<float>(tangentDownhill.coordinateY / tangentLength),
+                                           static_cast<float>(tangentDownhill.coordinateZ / tangentLength)}
+                               : glm::vec3{0.0f, 0.0f, 0.0f};
     return HumusCanopyFloorPointSample{
-        .reliefMeters = std::max(humusCanopyFloorMinimumReliefMeters, reliefMetersSum * inverseGateSum),
+        .reliefMeters = resolvedReliefMeters,
         .channelFloorElevationOffsetMeters =
             std::max(humusCanopyFloorMinimumReliefMeters, channelFloorSum * inverseGateSum),
         .gullyRimElevationOffsetMeters = std::max(humusCanopyFloorMinimumReliefMeters, gullyRimSum * inverseGateSum),
@@ -141,6 +174,12 @@ struct HumusCanopyFloorMacroSample {
         .swaleMoistureMask = std::clamp(swaleMoistureSum * inverseGateSum, 0.0, 1.0),
         .aspectCoolnessMask = std::clamp(aspectCoolnessSum * inverseGateSum, 0.0, 1.0),
         .lateralDistanceFromChannelMeters = std::max(0.0, lateralDistanceSum * inverseGateSum),
+        .fluidSurfaceElevationOffsetMeters = resolvedFluidElevationOffsetMeters,
+        .fluidDepthMeters = hasChannelWater ? std::clamp(resolvedDepthMeters, 0.03, 0.85) : 0.0,
+        .flowVelocityMetersPerSecond = std::max(0.0, flowVelocitySum * inverseGateSum),
+        .aerationFraction = std::clamp(aerationSum * inverseGateSum, 0.0, 1.0),
+        .downhillDirectionWorldUnit = downhillDirectionUnit,
+        .hasChannelWater = hasChannelWater,
     };
 }
 
