@@ -179,7 +179,7 @@ bool checkLiveDaytimeEventIdempotenceTests() {
 
 bool checkLiveDaytimeOverlapAndIdempotenceTests() {
     return checkLiveDaytimeOverlapConservationTests() && checkLiveDaytimeEventIdempotenceTests() &&
-           checkLiveDaytimeReviewRegressionTests();
+           checkLiveDaytimeReviewRegressionTests() && checkLiveDaytimeConcurrentCommitRollbackTests();
 }
 
 } // namespace derivean::engine::test

@@ -167,7 +167,8 @@ inline bool sampleVolumetricBrickHermiteGridInto(
         const PreparedVolumetricColumn& startPrepared = preparedColumnsOut[startSlot];
         PreparedVolumetricColumn mixedColumnStorage{};
         const PreparedVolumetricColumn* baseColumnPointer = &startPrepared;
-        const HoistedColumnVerticalProjection* precomputedProjection = &columnProjections[startSlot];
+        const HoistedColumnVerticalProjection* precomputedProjection =
+            hoistedStratifiedColumns[startSlot].fullyStratified ? nullptr : &columnProjections[startSlot];
         if (startX != endX || startZ != endZ) {
             mixedColumnStorage = mixPreparedVolumetricColumns(
                 startPrepared, preparedColumnsOut[static_cast<std::size_t>(endZ) * cornerCount + endX],

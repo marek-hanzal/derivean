@@ -174,8 +174,8 @@ void applySurfaceFlowInfiltrationAndBankImbibition(StratifiedMatterVolume& volum
                               topRequests[columnIndex].requestedFluidMassKilograms);
         }
     }
-    for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
-        for (const auto& request : daytimeWorkspace.bankRequests.chunkEvents[chunkIndex]) {
+    for (const auto& chunkRequests : daytimeWorkspace.bankRequests.activeChunks()) {
+        for (const auto& request : chunkRequests) {
             world::accumulate(totalRequestedByFlowCell[request.sourceFlowCellIndex],
                               request.requestedFluidMassKilograms);
         }
@@ -227,7 +227,7 @@ void applySurfaceFlowInfiltrationAndBankImbibition(StratifiedMatterVolume& volum
                                     request.requestedFluidMassKilograms, totalSurfaceInfiltrated);
         }
     }
-    for (const auto& chunkRequests : daytimeWorkspace.bankRequests.chunkEvents) {
+    for (const auto& chunkRequests : daytimeWorkspace.bankRequests.activeChunks()) {
         for (const auto& request : chunkRequests) {
             applyFlowTransferToSpan(request.sourceFlowCellIndex, request.targetSpanIndex,
                                     request.requestedFluidMassKilograms, totalBankImbibed);

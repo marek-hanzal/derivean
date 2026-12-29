@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -20,16 +21,20 @@ template <typename ElementType> struct FlatChunkedColumnArena {
     std::vector<std::uint32_t> columnElementCounts{};
     std::size_t activeColumnCount = 0U;
     std::size_t activeChunkCount = 0U;
+    std::size_t previousActiveChunkCount = 0U;
 
     void resetForColumns(std::size_t columnCount) {
+        const std::size_t previousChunks = std::max(previousActiveChunkCount, activeChunkCount);
         activeColumnCount = columnCount;
         activeChunkCount = computeDeterministicColumnChunkCount(columnCount);
         if (chunkElements.size() < activeChunkCount) {
             chunkElements.resize(activeChunkCount);
         }
-        for (std::size_t chunkIndex = 0U; chunkIndex < activeChunkCount; ++chunkIndex) {
+        const std::size_t clearLimit = std::min(chunkElements.size(), std::max(activeChunkCount, previousChunks));
+        for (std::size_t chunkIndex = 0U; chunkIndex < clearLimit; ++chunkIndex) {
             chunkElements[chunkIndex].clear();
         }
+        previousActiveChunkCount = activeChunkCount;
         columnElementCounts.resize(columnCount);
     }
 
@@ -38,6 +43,10 @@ template <typename ElementType> struct FlatChunkedColumnArena {
         auto& destination = chunkElements[chunkIndex];
         destination.insert(destination.end(), elements.begin(), elements.end());
     }
+
+    [[nodiscard]] std::span<const std::vector<ElementType>> activeChunks() const noexcept {
+        return {chunkElements.data(), activeChunkCount};
+    }
 };
 
 // Reusable 256-column chunked sparse event lists preserving exact ascending columnIndex order
@@ -45,15 +54,23 @@ template <typename ElementType> struct FlatChunkedColumnArena {
 template <typename ElementType> struct FlatChunkedColumnEvents {
     std::vector<std::vector<ElementType>> chunkEvents{};
     std::size_t activeChunkCount = 0U;
+    std::size_t previousActiveChunkCount = 0U;
 
     void resetForColumns(std::size_t columnCount) {
+        const std::size_t previousChunks = std::max(previousActiveChunkCount, activeChunkCount);
         activeChunkCount = computeDeterministicColumnChunkCount(columnCount);
         if (chunkEvents.size() < activeChunkCount) {
             chunkEvents.resize(activeChunkCount);
         }
-        for (std::size_t chunkIndex = 0U; chunkIndex < activeChunkCount; ++chunkIndex) {
+        const std::size_t clearLimit = std::min(chunkEvents.size(), std::max(activeChunkCount, previousChunks));
+        for (std::size_t chunkIndex = 0U; chunkIndex < clearLimit; ++chunkIndex) {
             chunkEvents[chunkIndex].clear();
         }
+        previousActiveChunkCount = activeChunkCount;
+    }
+
+    [[nodiscard]] std::span<const std::vector<ElementType>> activeChunks() const noexcept {
+        return {chunkEvents.data(), activeChunkCount};
     }
 };
 

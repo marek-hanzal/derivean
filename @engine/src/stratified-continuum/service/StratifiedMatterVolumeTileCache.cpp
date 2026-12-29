@@ -137,6 +137,24 @@ bool StratifiedMatterVolumeTileCache::mutateResidentTile(
         });
 }
 
+void StratifiedMatterVolumeTileCache::publishMutatedTileLocked(SlotList::iterator slotIterator,
+                                                               std::shared_ptr<StratifiedMatterVolumeTile> updatedTile,
+                                                               const StratifiedTileDirtyBounds& dirtyBounds) {
+    slotIterator->tile = std::move(updatedTile);
+    recencyList_.splice(recencyList_.begin(), recencyList_, slotIterator);
+    refreshAggregateBoundsLocked();
+    if (dirtyBounds.hasVisualOrCollisionChange) {
+        const std::uint64_t nextRevision = mutationRevision_.load(std::memory_order_relaxed) + 1U;
+        if (dirtyBounds.fullTileDirty) {
+            mutationFootprintHistory_.recordFullInvalidation(nextRevision);
+        } else {
+            mutationFootprintHistory_.recordLocalizedFootprint(
+                buildStratifiedTileMutationFootprint(*slotIterator->tile, dirtyBounds, nextRevision));
+        }
+        mutationRevision_.store(nextRevision, std::memory_order_release);
+    }
+}
+
 bool StratifiedMatterVolumeTileCache::mutateResidentTileWithDirtyBounds(
     const StratifiedMatterVolumeTileKey& tileKey,
     const std::function<bool(StratifiedMatterVolumeTile&, StratifiedTileDirtyBounds&)>& mutator) {
@@ -145,7 +163,6 @@ bool StratifiedMatterVolumeTileCache::mutateResidentTileWithDirtyBounds(
     }
     for (;;) {
         std::shared_ptr<const StratifiedMatterVolumeTile> snapshotTile;
-        std::uint64_t expectedRevision = 0U;
         {
             const std::lock_guard lock{mutex_};
             const auto iterator = indexMap_.find(tileKey);
@@ -153,7 +170,6 @@ bool StratifiedMatterVolumeTileCache::mutateResidentTileWithDirtyBounds(
                 return false;
             }
             snapshotTile = iterator->second->tile;
-            expectedRevision = snapshotTile->tileRevision;
         }
         // Copy-on-write snapshot mutated outside mutex_ so concurrent rendering and collision readers never stall.
         auto updatedTile = std::make_shared<StratifiedMatterVolumeTile>(*snapshotTile);
@@ -163,32 +179,55 @@ bool StratifiedMatterVolumeTileCache::mutateResidentTileWithDirtyBounds(
         }
         refreshStratifiedTileEnvelope(*updatedTile);
         updatedTile->hasLiveMutation = true;
-        updatedTile->tileRevision = expectedRevision + 1U;
+        updatedTile->tileRevision = snapshotTile->tileRevision + 1U;
         {
             const std::lock_guard lock{mutex_};
             const auto iterator = indexMap_.find(tileKey);
             if (iterator == indexMap_.end() || !iterator->second->tile) {
                 return false;
             }
-            if (iterator->second->tile->tileRevision != expectedRevision) {
+            if (iterator->second->tile != snapshotTile) {
                 continue;
             }
-            iterator->second->tile = std::move(updatedTile);
-            recencyList_.splice(recencyList_.begin(), recencyList_, iterator->second);
-            refreshAggregateBoundsLocked();
-            if (dirtyBounds.hasVisualOrCollisionChange) {
-                const std::uint64_t nextRevision = mutationRevision_.load(std::memory_order_relaxed) + 1U;
-                if (dirtyBounds.fullTileDirty) {
-                    mutationFootprintHistory_.recordFullInvalidation(nextRevision);
-                } else {
-                    mutationFootprintHistory_.recordLocalizedFootprint(
-                        buildStratifiedTileMutationFootprint(*iterator->second->tile, dirtyBounds, nextRevision));
-                }
-                mutationRevision_.store(nextRevision, std::memory_order_release);
-            }
+            publishMutatedTileLocked(iterator->second, std::move(updatedTile), dirtyBounds);
             return true;
         }
     }
+}
+
+bool StratifiedMatterVolumeTileCache::tryCommitSteppedVolumeFromSnapshot(
+    const StratifiedMatterVolumeTileKey& tileKey, const StratifiedMatterVolumeTile* expectedSnapshot,
+    StratifiedMatterVolume&& nextVolume, const StratifiedTileDirtyBounds& dirtyBounds) {
+    if (expectedSnapshot == nullptr) {
+        return false;
+    }
+    const std::lock_guard lock{mutex_};
+    const auto iterator = indexMap_.find(tileKey);
+    if (iterator == indexMap_.end() || iterator->second->tile.get() != expectedSnapshot) {
+        return false;
+    }
+    const StratifiedMatterVolumeTile& sourceTile = *iterator->second->tile;
+    auto updatedTile = std::make_shared<StratifiedMatterVolumeTile>(StratifiedMatterVolumeTile{
+        .key = sourceTile.key,
+        .centerDirectionUnit = sourceTile.centerDirectionUnit,
+        .eastAxisUnit = sourceTile.eastAxisUnit,
+        .northAxisUnit = sourceTile.northAxisUnit,
+        .planetRadiusMeters = sourceTile.planetRadiusMeters,
+        .halfExtentEastMeters = sourceTile.halfExtentEastMeters,
+        .halfExtentNorthMeters = sourceTile.halfExtentNorthMeters,
+        .edgeBlendMarginMeters = sourceTile.edgeBlendMarginMeters,
+        .minimumElevationMeters = sourceTile.minimumElevationMeters,
+        .maximumElevationMeters = sourceTile.maximumElevationMeters,
+        .hasMultiSpanAirGaps = sourceTile.hasMultiSpanAirGaps,
+        .active = sourceTile.active,
+        .hasLiveMutation = true,
+        .tileRevision = sourceTile.tileRevision + 1U,
+        .catalog = sourceTile.catalog,
+        .volume = std::move(nextVolume),
+    });
+    refreshStratifiedTileEnvelope(*updatedTile);
+    publishMutatedTileLocked(iterator->second, std::move(updatedTile), dirtyBounds);
+    return true;
 }
 
 void StratifiedMatterVolumeTileCache::clear() noexcept {

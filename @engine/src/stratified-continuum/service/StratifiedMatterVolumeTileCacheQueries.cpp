@@ -98,6 +98,16 @@ bool StratifiedMatterVolumeTileCache::containsTileKey(const StratifiedMatterVolu
     return indexMap_.contains(tileKey);
 }
 
+bool StratifiedMatterVolumeTileCache::isResidentTileSnapshotCurrent(
+    const StratifiedMatterVolumeTileKey& tileKey, const StratifiedMatterVolumeTile* expectedSnapshot) const noexcept {
+    if (expectedSnapshot == nullptr) {
+        return false;
+    }
+    const std::lock_guard lock{mutex_};
+    const auto iterator = indexMap_.find(tileKey);
+    return iterator != indexMap_.end() && iterator->second->tile.get() == expectedSnapshot;
+}
+
 bool StratifiedMatterVolumeTileCache::hasAnyResidentActiveTile() const noexcept {
     return hasActiveTile_.load(std::memory_order_acquire);
 }

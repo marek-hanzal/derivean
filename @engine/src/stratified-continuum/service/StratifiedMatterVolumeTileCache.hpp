@@ -47,6 +47,14 @@ class StratifiedMatterVolumeTileCache final {
         const StratifiedMatterVolumeTileKey& tileKey,
         const std::function<bool(StratifiedMatterVolumeTile&, StratifiedTileDirtyBounds&)>& mutator);
 
+    [[nodiscard]] bool tryCommitSteppedVolumeFromSnapshot(const StratifiedMatterVolumeTileKey& tileKey,
+                                                          const StratifiedMatterVolumeTile* expectedSnapshot,
+                                                          StratifiedMatterVolume&& nextVolume,
+                                                          const StratifiedTileDirtyBounds& dirtyBounds);
+
+    [[nodiscard]] bool isResidentTileSnapshotCurrent(const StratifiedMatterVolumeTileKey& tileKey,
+                                                     const StratifiedMatterVolumeTile* expectedSnapshot) const noexcept;
+
     [[nodiscard]] bool hasLocalizedDirtyMutationOverlap(std::uint64_t previousRevision, const glm::dvec3& chartEast,
                                                         const glm::dvec3& chartUp, const glm::dvec3& chartSouth,
                                                         double radiusMeters, glm::dvec2 minimumChartMeters,
@@ -86,6 +94,9 @@ class StratifiedMatterVolumeTileCache final {
     using SlotList = std::list<CacheSlot>;
 
     [[nodiscard]] bool storeTileLocked(std::shared_ptr<StratifiedMatterVolumeTile> tile);
+    void publishMutatedTileLocked(SlotList::iterator slotIterator,
+                                  std::shared_ptr<StratifiedMatterVolumeTile> updatedTile,
+                                  const StratifiedTileDirtyBounds& dirtyBounds);
     void refreshAggregateBoundsLocked() noexcept;
 
     std::size_t maximumResidentTiles_ = 32U;

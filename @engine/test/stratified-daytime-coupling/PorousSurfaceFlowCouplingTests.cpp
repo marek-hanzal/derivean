@@ -23,43 +23,36 @@ namespace {
 using namespace derivean::engine::stratifiedContinuum;
 using namespace derivean::engine::stratifiedDaytimeCoupling;
 
+[[nodiscard]] StratifiedColumnSpan buildAqueousSpan(
+    double bottomMeters, double topMeters, std::uint32_t solidRowIndex, double porosityFraction,
+    double cementationFraction, double saturationFraction,
+    const std::array<double, maximumReactiveSoluteSpeciesCount>& solutes,
+    const StratifiedContinuumMaterialCatalog& catalog) {
+    return makeStratifiedColumnSpan(bottomMeters, topMeters, solidRowIndex, porosityFraction, cementationFraction, 0.0,
+                                    293.15, aqueousCarrierFluidRowIndex, saturationFraction, solutes, catalog);
+}
+
 bool verifyBidirectionalInfiltrationAquiferAndSpringClosure() {
     const StratifiedContinuumMaterialCatalog catalog = buildDefaultStratifiedContinuumCatalog();
     const std::array<double, maximumReactiveSoluteSpeciesCount> zeroSolutes{};
     const std::array<double, maximumReactiveSoluteSpeciesCount> highCarbonateSolutes{1.8, 0.25, 0.0, 0.0};
 
-    // 6x1 cross-section:
-    //  col 0: dry porous bank wall [0..4] (receives lateral capillary bank imbibition from flooded channel col 1)
-    //  col 1: flooded channel bed [0..2.5] with mobile water depth 1.2 m (surface at 3.7 m) -> top infiltration + bank
-    //  imbibition col 2..3: elevated perched aquifer [2.0..4.0] over low-permeability seal [0..2.0], saturated with
-    //  supersaturated solute col 4..5: open lower valley floor [0..1.5] receiving spring discharge from exposed outcrop
-    //  wall of col 3!
+    // 6x1 cross-section: dry bank [0], flooded channel [1], perched aquifer [2..3], valley floor [4..5].
     constexpr std::uint32_t eastCount = 6U;
     std::vector<std::vector<StratifiedColumnSpan>> columns(eastCount);
-    columns[0U] = {
-        makeStratifiedColumnSpan(0.0, 2.0, lowPermeabilitySealSolidRowIndex, 0.16, 0.6, 0.0, 293.15,
-                                 aqueousCarrierFluidRowIndex, 0.08, zeroSolutes, catalog),
-        makeStratifiedColumnSpan(2.0, 4.0, permeableGranularSolidRowIndex, 0.30, 0.4, 0.0, 293.15,
-                                 aqueousCarrierFluidRowIndex, 0.05, zeroSolutes, catalog),
-    };
-    columns[1U] = {
-        makeStratifiedColumnSpan(0.0, 1.5, lowPermeabilitySealSolidRowIndex, 0.16, 0.6, 0.0, 293.15,
-                                 aqueousCarrierFluidRowIndex, 0.10, zeroSolutes, catalog),
-        makeStratifiedColumnSpan(1.5, 2.5, permeableGranularSolidRowIndex, 0.30, 0.4, 0.0, 293.15,
-                                 aqueousCarrierFluidRowIndex, 0.15, zeroSolutes, catalog),
-    };
+    columns[0U] = {buildAqueousSpan(0.0, 2.0, lowPermeabilitySealSolidRowIndex, 0.16, 0.6, 0.08, zeroSolutes, catalog),
+                   buildAqueousSpan(2.0, 4.0, permeableGranularSolidRowIndex, 0.30, 0.4, 0.05, zeroSolutes, catalog)};
+    columns[1U] = {buildAqueousSpan(0.0, 1.5, lowPermeabilitySealSolidRowIndex, 0.16, 0.6, 0.10, zeroSolutes, catalog),
+                   buildAqueousSpan(1.5, 2.5, permeableGranularSolidRowIndex, 0.30, 0.4, 0.15, zeroSolutes, catalog)};
     for (std::uint32_t eastIndex = 2U; eastIndex <= 3U; ++eastIndex) {
         columns[eastIndex] = {
-            makeStratifiedColumnSpan(0.0, 2.0, lowPermeabilitySealSolidRowIndex, 0.16, 0.6, 0.0, 293.15,
-                                     aqueousCarrierFluidRowIndex, 0.15, zeroSolutes, catalog),
-            makeStratifiedColumnSpan(2.0, 4.0, permeableGranularSolidRowIndex, 0.32, 0.4, 0.0, 293.15,
-                                     aqueousCarrierFluidRowIndex, 0.96, highCarbonateSolutes, catalog),
+            buildAqueousSpan(0.0, 2.0, lowPermeabilitySealSolidRowIndex, 0.16, 0.6, 0.15, zeroSolutes, catalog),
+            buildAqueousSpan(2.0, 4.0, permeableGranularSolidRowIndex, 0.32, 0.4, 0.96, highCarbonateSolutes, catalog),
         };
     }
     for (std::uint32_t eastIndex = 4U; eastIndex <= 5U; ++eastIndex) {
         columns[eastIndex] = {
-            makeStratifiedColumnSpan(0.0, 1.5, lowPermeabilitySealSolidRowIndex, 0.16, 0.6, 0.0, 293.15,
-                                     aqueousCarrierFluidRowIndex, 0.10, zeroSolutes, catalog),
+            buildAqueousSpan(0.0, 1.5, lowPermeabilitySealSolidRowIndex, 0.16, 0.6, 0.10, zeroSolutes, catalog),
         };
     }
 
@@ -176,13 +169,8 @@ bool verifyFractureMeltSolidificationAndLocalPatchBinding() {
         cell.temperatureKelvin = 293.15;
     }
 
-    std::vector<std::vector<StratifiedColumnSpan>> patchColumns(16U);
-    for (std::size_t columnIndex = 0U; columnIndex < 16U; ++columnIndex) {
-        patchColumns[columnIndex] = {
-            makeStratifiedColumnSpan(0.0, 2.0, permeableGranularSolidRowIndex, 0.28, 0.5, 0.0, 293.15,
-                                     aqueousCarrierFluidRowIndex, 0.05, zeroSolutes, catalog),
-        };
-    }
+    std::vector<std::vector<StratifiedColumnSpan>> patchColumns(
+        16U, {buildAqueousSpan(0.0, 2.0, permeableGranularSolidRowIndex, 0.28, 0.5, 0.05, zeroSolutes, catalog)});
     StratifiedMatterVolume patchVolume =
         buildStratifiedVolumeFromColumnSpans(4U, 4U, 1.0, -2.0, -2.0, 0.0, std::move(patchColumns), catalog);
     CoupledSurfaceFlowTarget patchTarget =
@@ -203,10 +191,55 @@ bool verifyFractureMeltSolidificationAndLocalPatchBinding() {
     return true;
 }
 
+bool verifyShrinkingChunkBankImbibitionWorkspaceSafety() {
+    const StratifiedContinuumMaterialCatalog catalog = buildDefaultStratifiedContinuumCatalog();
+    const std::array<double, maximumReactiveSoluteSpeciesCount> zeroSolutes{};
+    const std::vector<StratifiedColumnSpan> bankSpans{
+        buildAqueousSpan(0.0, 2.0, lowPermeabilitySealSolidRowIndex, 0.16, 0.6, 0.08, zeroSolutes, catalog),
+        buildAqueousSpan(2.0, 4.0, permeableGranularSolidRowIndex, 0.30, 0.4, 0.05, zeroSolutes, catalog),
+    };
+    const std::vector<StratifiedColumnSpan> channelSpans{
+        buildAqueousSpan(0.0, 2.5, permeableGranularSolidRowIndex, 0.30, 0.4, 0.15, zeroSolutes, catalog)};
+    StratifiedDaytimeStepParameters parameters{};
+    parameters.stepDeltaSeconds = 60.0;
+    parameters.enablePorousSurfaceCoupling = true;
+    parameters.enableSubsurfaceContinuumStep = false;
+    parameters.slopeInstability.enableSlopeInstability = false;
+    const auto runBankImbibitionStep = [&](std::uint32_t eastCount, std::uint32_t northCount) {
+        std::vector<std::vector<StratifiedColumnSpan>> columns(static_cast<std::size_t>(eastCount) * northCount,
+                                                               channelSpans);
+        for (std::uint32_t northIndex = 0U; northIndex < northCount; ++northIndex) {
+            columns[static_cast<std::size_t>(northIndex) * eastCount] = bankSpans;
+        }
+        StratifiedMatterVolume volume = buildStratifiedVolumeFromColumnSpans(eastCount, northCount, 1.0, 0.0, 0.0, 0.0,
+                                                                             std::move(columns), catalog);
+        auto flowFixture = daytimeCouplingFixture::buildAlignedAqueousFlowFixture(volume);
+        for (std::uint32_t northIndex = 0U; northIndex < northCount; ++northIndex) {
+            flowFixture.state.cells[static_cast<std::size_t>(northIndex) * eastCount + 1U].mobileDepthMeters = 1.2;
+        }
+        return advanceStratifiedDaytimeCouplingStep(volume, catalog, &flowFixture.target, parameters);
+    };
+    // Run >256 columns (2 chunks) then immediately shrink to 6x1 (1 chunk) on the same thread to catch stale chunks.
+    const StratifiedDaytimeStepReport largeReport = runBankImbibitionStep(32U, 16U);
+    const StratifiedDaytimeStepReport smallReport = runBankImbibitionStep(6U, 1U);
+    if (!(largeReport.stepAccepted && smallReport.stepAccepted &&
+          largeReport.lateralBankImbibedFluidMassKilograms > 1.0 &&
+          smallReport.lateralBankImbibedFluidMassKilograms > 0.05 && largeReport.maximumRelativeMassError < 1.0e-11 &&
+          smallReport.maximumRelativeMassError < 1.0e-11)) {
+        std::printf("porousSurfaceCoupling FAIL: shrinkChunk accepted=%d/%d err=%.3e/%.3e bank=%.3f/%.3f\n",
+                    largeReport.stepAccepted ? 1 : 0, smallReport.stepAccepted ? 1 : 0,
+                    largeReport.maximumRelativeMassError, smallReport.maximumRelativeMassError,
+                    largeReport.lateralBankImbibedFluidMassKilograms, smallReport.lateralBankImbibedFluidMassKilograms);
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 bool checkPorousSurfaceFlowCouplingTests() {
-    return verifyBidirectionalInfiltrationAquiferAndSpringClosure() &&
+    return verifyShrinkingChunkBankImbibitionWorkspaceSafety() &&
+           verifyBidirectionalInfiltrationAquiferAndSpringClosure() &&
            verifyFractureMeltSolidificationAndLocalPatchBinding();
 }
 

@@ -96,6 +96,30 @@ LiveStratifiedDaytimeStepOutcome coupleOverlappingStratifiedTilesWithSurfaceFlow
         if (!report.stepAccepted) {
             continue;
         }
+
+        StratifiedTileDirtyBounds dirtyBounds{};
+        bool committed = false;
+        if (report.dirtyRegionMask.hasAnyDirtyRegion) {
+            dirtyBounds =
+                detail::buildVisualAndCollisionDirtyBounds(tile.volume, workingVolume, report.dirtyRegionMask);
+            committed = tileCache.tryCommitSteppedVolumeFromSnapshot(tile.key, orderedTiles[tileIndex].get(),
+                                                                     std::move(workingVolume), dirtyBounds);
+        } else {
+            committed = tileCache.isResidentTileSnapshotCurrent(tile.key, orderedTiles[tileIndex].get());
+        }
+        if (!committed) {
+            outcome.allTileStepsAccepted = false;
+            continue;
+        }
+        if (report.dirtyRegionMask.hasAnyDirtyRegion) {
+            anyTileHadDirtyRegion = true;
+            if (dirtyBounds.hasVisualOrCollisionChange) {
+                outcome.anyTileMutated = true;
+                ++outcome.mutatedTileCount;
+                outcome.dirtyVolumetricBrickCount += report.dirtyRegionMask.dirtyVolumetricBricks.size();
+            }
+        }
+
         acceptedFlags[tileIndex] = 1U;
         if (tileStepAcceptedFlagsOut != nullptr) {
             (*tileStepAcceptedFlagsOut)[tileIndex] = 1U;
@@ -138,23 +162,6 @@ LiveStratifiedDaytimeStepOutcome coupleOverlappingStratifiedTilesWithSurfaceFlow
         if (report.infiltratedSurfaceFlowFluidMassKilograms > 0.0 ||
             report.lateralBankImbibedFluidMassKilograms > 0.0 || report.springDischargedFluidMassKilograms > 0.0) {
             anyFluidExchangedWithSurfaceFlow = true;
-        }
-
-        if (report.dirtyRegionMask.hasAnyDirtyRegion) {
-            anyTileHadDirtyRegion = true;
-            const StratifiedTileDirtyBounds dirtyBounds =
-                detail::buildVisualAndCollisionDirtyBounds(tile.volume, workingVolume, report.dirtyRegionMask);
-            const bool committed = tileCache.mutateResidentTileWithDirtyBounds(
-                tile.key, [&](StratifiedMatterVolumeTile& mutableTile, StratifiedTileDirtyBounds& boundsOut) {
-                    mutableTile.volume = std::move(workingVolume);
-                    boundsOut = dirtyBounds;
-                    return true;
-                });
-            if (committed && dirtyBounds.hasVisualOrCollisionChange) {
-                outcome.anyTileMutated = true;
-                ++outcome.mutatedTileCount;
-                outcome.dirtyVolumetricBrickCount += report.dirtyRegionMask.dirtyVolumetricBricks.size();
-            }
         }
     }
 
