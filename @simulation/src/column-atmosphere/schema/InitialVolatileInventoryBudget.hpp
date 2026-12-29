@@ -8,9 +8,11 @@ struct InitialVolatileInventoryBudget {
     double totalWaterMassKilograms = 0.0;
     double totalCarbonDioxideMassKilograms = 0.0;
     double totalNitrogenMassKilograms = 0.0;
+    double totalEvaporiteSaltMassKilograms = 0.0;
 
     [[nodiscard]] double totalVolatileMassKilograms() const noexcept {
-        return totalWaterMassKilograms + totalCarbonDioxideMassKilograms + totalNitrogenMassKilograms;
+        return totalWaterMassKilograms + totalCarbonDioxideMassKilograms + totalNitrogenMassKilograms +
+               totalEvaporiteSaltMassKilograms;
     }
 };
 

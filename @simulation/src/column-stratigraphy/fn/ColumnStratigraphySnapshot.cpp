@@ -41,6 +41,13 @@ void copyStratigraphicHorizonLayerRange(const StratigraphicHorizonLayer& source,
                    beginIndex, elementCount);
     copySliceRange(source.dissolvedHaliteSaltsSoluteFraction, destination.dissolvedHaliteSaltsSoluteFraction,
                    beginIndex, elementCount);
+    copySliceRange(source.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter,
+                   destination.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter, beginIndex, elementCount);
+    copySliceRange(source.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter,
+                   destination.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter, beginIndex,
+                   elementCount);
+    copySliceRange(source.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter,
+                   destination.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter, beginIndex, elementCount);
     copySliceRange(source.porosityFraction, destination.porosityFraction, beginIndex, elementCount);
     copySliceRange(source.cementationFraction, destination.cementationFraction, beginIndex, elementCount);
     copySliceRange(source.brittleDamageFraction, destination.brittleDamageFraction, beginIndex, elementCount);

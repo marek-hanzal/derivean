@@ -40,8 +40,18 @@ ColumnAdvectionStratigraphyOutput applyConservativeStratigraphyAdvectionForColum
         if (subductFraction > 0.0) {
             output.subductedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter +=
                 std::max(0.0, sourceUnit.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter) * subductFraction;
+            output.subductedEvaporiteMassPerAreaKilogramsPerSquareMeter +=
+                std::max(0.0, sourceUnit.evaporiteMassPerAreaKilogramsPerSquareMeter) * subductFraction;
             output.subductedPoreFluidMassPerAreaKilogramsPerSquareMeter +=
                 std::max(0.0, sourceUnit.poreFluidMassPerAreaKilogramsPerSquareMeter) * subductFraction;
+            output.subductedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter +=
+                std::max(0.0, sourceUnit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter) * subductFraction;
+            output.subductedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter +=
+                std::max(0.0, sourceUnit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter) *
+                subductFraction;
+            output.subductedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter +=
+                std::max(0.0, sourceUnit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter) *
+                subductFraction;
         }
         const StratigraphicHorizonUnit retainedUnit = scaleStratigraphicUnitForTransfer(
             sourceUnit, retainedBasalt, retainedFelsic, retainedIron, retainedVolatile);

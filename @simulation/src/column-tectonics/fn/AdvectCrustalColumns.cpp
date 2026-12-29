@@ -43,7 +43,10 @@ void CrustalAdvectionWorkspace::resize(std::uint32_t cellCount, std::size_t edge
         chunkActiveLithologyMask.resize(cellChunkCount);
         chunkSubductedVegetationCarbon.resize(cellChunkCount);
         chunkSubductedCarbonateCarbonDioxide.resize(cellChunkCount);
+        chunkSubductedEvaporiteSalt.resize(cellChunkCount);
         chunkSubductedPoreFluid.resize(cellChunkCount);
+        chunkSubductedSurfaceExchange.resize(cellChunkCount);
+        chunkSubductedDeltaVolatileEnergy.resize(cellChunkCount);
         chunkSubductedCoreIronMass.resize(cellChunkCount);
         chunkSubductedCoreIronEnergy.resize(cellChunkCount);
     }

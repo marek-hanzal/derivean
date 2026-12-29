@@ -12,6 +12,15 @@ struct PlanetColumnBalance {
     double basaltMassKilograms = 0.0;
     double felsicMassKilograms = 0.0;
     double crustalPoreFluidMassKilograms = 0.0;
+    double spatialEvaporiteMassKilograms = 0.0;
+    double dissolvedSurfaceSaltMassKilograms = 0.0;
+    double mantleSaltMassKilograms = 0.0;
+    double crustalPoreCarbonateSoluteMassKilograms = 0.0;
+    double crustalPoreSilicaAndIronSoluteMassKilograms = 0.0;
+    double crustalPoreHaliteSoluteMassKilograms = 0.0;
+    double dissolvedSurfaceCarbonateMassKilograms = 0.0;
+    double dissolvedSurfaceSilicaMassKilograms = 0.0;
+    double boundCarbonateCationMassKilograms = 0.0;
     double waterMassKilograms = 0.0;
     double surfaceIceMassKilograms = 0.0;
     double continentalIceMassKilograms = 0.0;
@@ -31,6 +40,7 @@ struct PlanetColumnBalance {
     double totalConservedElementalCarbonMassKilograms = 0.0;
     double totalConservedRedoxOxygenMassKilograms = 0.0;
     double totalConservedNitrogenMassKilograms = 0.0;
+    double totalConservedEvaporiteSaltMassKilograms = 0.0;
     double cumulativeEscapedWaterMassKilograms = 0.0;
     double cumulativeEscapedCarbonDioxideMassKilograms = 0.0;
     double cumulativeEscapedNitrogenMassKilograms = 0.0;

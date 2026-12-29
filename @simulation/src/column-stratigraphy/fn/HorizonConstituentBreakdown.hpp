@@ -22,6 +22,7 @@ struct StratigraphicHorizonConstituentBreakdown {
     double evaporiteMassPerArea = 0.0;
     double surfaceIronMassPerArea = 0.0;
     double poreFluidMassPerArea = 0.0;
+    double dissolvedSoluteMassPerArea = 0.0;
     double totalSolidMassPerArea = 0.0;
     HorizonDominantLithology dominantLithology = HorizonDominantLithology::Empty;
 };
@@ -53,6 +54,32 @@ struct StratigraphicHorizonConstituentBreakdown {
     return static_cast<float>(std::clamp(meanPorosity, 0.0, clampedSurfacePorosity));
 }
 
+// Synchronizes the derived float32 IUPAC solution mass fractions w_k = m_k / (m_water + sum_j m_j) from authoritative
+// double-precision areal solute masses [kg/m^2], guaranteeing 0 <= w_k < 1 and sum_k w_k < 1 whenever m_water > 0.
+inline void syncStratigraphicUnitSoluteFractionsFromMasses(StratigraphicHorizonUnit& unit) noexcept {
+    const double fluid = std::max(0.0, unit.poreFluidMassPerAreaKilogramsPerSquareMeter);
+    const double carbonate = std::max(0.0, unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter);
+    const double silica = std::max(0.0, unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter);
+    const double halite = std::max(0.0, unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter);
+    const double totalSolution = fluid + carbonate + silica + halite;
+    if (fluid > 0.0 && totalSolution > 0.0) {
+        unit.dissolvedCarbonateSoluteFraction = static_cast<float>(carbonate / totalSolution);
+        unit.dissolvedSilicaAndIronSoluteFraction = static_cast<float>(silica / totalSolution);
+        unit.dissolvedHaliteSaltsSoluteFraction = static_cast<float>(halite / totalSolution);
+    } else {
+        unit.dissolvedCarbonateSoluteFraction = 0.0F;
+        unit.dissolvedSilicaAndIronSoluteFraction = 0.0F;
+        unit.dissolvedHaliteSaltsSoluteFraction = 0.0F;
+    }
+}
+
+[[nodiscard]] inline double computeHorizonDissolvedSoluteMassPerAreaKilogramsPerSquareMeter(
+    const StratigraphicHorizonUnit& unit) noexcept {
+    return std::max(0.0, unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter) +
+           std::max(0.0, unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter) +
+           std::max(0.0, unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter);
+}
+
 // Enforces per-unit sub-partition bounds (coarse + fine <= mafic + felsic) and clamps normalized state fractions.
 inline void clampStratigraphicHorizonUnitInPlace(StratigraphicHorizonUnit& unit) noexcept {
     unit.maficSilicateMassPerAreaKilogramsPerSquareMeter =
@@ -69,6 +96,12 @@ inline void clampStratigraphicHorizonUnitInPlace(StratigraphicHorizonUnit& unit)
     unit.surfaceIronMassPerAreaKilogramsPerSquareMeter =
         std::max(0.0, unit.surfaceIronMassPerAreaKilogramsPerSquareMeter);
     unit.poreFluidMassPerAreaKilogramsPerSquareMeter = std::max(0.0, unit.poreFluidMassPerAreaKilogramsPerSquareMeter);
+    unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter =
+        std::max(0.0, unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter);
+    unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter =
+        std::max(0.0, unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter);
+    unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter =
+        std::max(0.0, unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter);
 
     const double totalSilicate =
         unit.maficSilicateMassPerAreaKilogramsPerSquareMeter + unit.felsicSilicateMassPerAreaKilogramsPerSquareMeter;
@@ -88,9 +121,14 @@ inline void clampStratigraphicHorizonUnitInPlace(StratigraphicHorizonUnit& unit)
         }
     }
 
-    unit.dissolvedCarbonateSoluteFraction = std::clamp(unit.dissolvedCarbonateSoluteFraction, 0.0F, 1.0F);
-    unit.dissolvedSilicaAndIronSoluteFraction = std::clamp(unit.dissolvedSilicaAndIronSoluteFraction, 0.0F, 1.0F);
-    unit.dissolvedHaliteSaltsSoluteFraction = std::clamp(unit.dissolvedHaliteSaltsSoluteFraction, 0.0F, 1.0F);
+    const double soluteMassTotal = computeHorizonDissolvedSoluteMassPerAreaKilogramsPerSquareMeter(unit);
+    if (soluteMassTotal > 0.0 || !(unit.poreFluidMassPerAreaKilogramsPerSquareMeter > 0.0)) {
+        syncStratigraphicUnitSoluteFractionsFromMasses(unit);
+    } else {
+        unit.dissolvedCarbonateSoluteFraction = std::clamp(unit.dissolvedCarbonateSoluteFraction, 0.0F, 1.0F);
+        unit.dissolvedSilicaAndIronSoluteFraction = std::clamp(unit.dissolvedSilicaAndIronSoluteFraction, 0.0F, 1.0F);
+        unit.dissolvedHaliteSaltsSoluteFraction = std::clamp(unit.dissolvedHaliteSaltsSoluteFraction, 0.0F, 1.0F);
+    }
     unit.porosityFraction = std::clamp(unit.porosityFraction, 0.0F, maximumStratigraphicPorosityFraction);
     unit.cementationFraction = std::clamp(unit.cementationFraction, 0.0F, 1.0F);
     unit.brittleDamageFraction = std::clamp(unit.brittleDamageFraction, 0.0F, 1.0F);
@@ -129,6 +167,7 @@ inline void clampStratigraphicHorizonUnitInPlace(StratigraphicHorizonUnit& unit)
     breakdown.evaporiteMassPerArea = std::max(0.0, unit.evaporiteMassPerAreaKilogramsPerSquareMeter);
     breakdown.surfaceIronMassPerArea = std::max(0.0, unit.surfaceIronMassPerAreaKilogramsPerSquareMeter);
     breakdown.poreFluidMassPerArea = std::max(0.0, unit.poreFluidMassPerAreaKilogramsPerSquareMeter);
+    breakdown.dissolvedSoluteMassPerArea = computeHorizonDissolvedSoluteMassPerAreaKilogramsPerSquareMeter(unit);
     breakdown.totalSolidMassPerArea = breakdown.silicateMassPerArea + breakdown.carbonateRockMassPerArea +
                                       breakdown.evaporiteMassPerArea + breakdown.surfaceIronMassPerArea;
 

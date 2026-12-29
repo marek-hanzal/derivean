@@ -14,6 +14,7 @@
 #include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
 #include "column-thermal/fn/EvolveColumnThermal.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
+#include "planet-columns/SeedPlanetColumnStratigraphyTestHelper.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"

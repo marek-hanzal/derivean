@@ -13,6 +13,9 @@ struct ColumnStratigraphyDerivedSummary {
     double evaporiteMassPerAreaKilogramsPerSquareMeter = 0.0;
     double surfaceIronMassPerAreaKilogramsPerSquareMeter = 0.0;
     double poreFluidMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
 
     double totalThicknessMeters = 0.0;
     double totalMassPerAreaKilogramsPerSquareMeter = 0.0;
@@ -23,7 +26,7 @@ struct ColumnStratigraphyDerivedSummary {
     double sedimentLithificationFraction = 0.0;
 
     // Compatible crystalline-reference thicknesses [m] for downstream bulk consumers.
-    double basaltReferenceThicknessMeters = 0.0;
+    double maficSilicateReferenceThicknessMeters = 0.0;
     double felsicReferenceThicknessMeters = 0.0;
     double evaporiteReferenceThicknessMeters = 0.0;
 

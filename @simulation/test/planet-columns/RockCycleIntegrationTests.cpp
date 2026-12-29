@@ -6,6 +6,7 @@
 #include "column-impacts/fn/ColumnImpactExcavation.hpp"
 #include "column-tectonics/fn/AdvectCrustalColumns.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
+#include "planet-columns/SeedPlanetColumnStratigraphyTestHelper.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"

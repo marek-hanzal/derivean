@@ -11,6 +11,7 @@
 #include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
 #include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
+#include "planet-columns/SeedPlanetColumnStratigraphyTestHelper.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
@@ -511,7 +512,7 @@ void checkSpatialCarbonateEdificesAndEvaporites(int& failures) {
         inputs.incomingArcFelsicMassKilograms = inputs.felsicChangeKilograms;
         inputs.mantleChangeKilograms = -(inputs.basaltChangeKilograms + inputs.felsicChangeKilograms);
         static_cast<void>(
-            columnTectonics::detail::commitCellDifferentiationColumnState(edificeColumns, 0U, inputs, nullptr));
+            columnTectonics::detail::commitCellDifferentiationColumnState(edificeColumns, 0U, inputs, 0.0, nullptr));
         requireSimulationNear(failures, "Mafic edifice grows by 0.35 * decompression basalt",
                               edificeColumns.maficVolcanicEdificeThicknessMeters[0U], 350.0, 1.0e-9, "m");
         requireSimulationNear(failures, "Felsic edifice grows by 0.15 * incoming subduction arc felsic",
@@ -531,8 +532,8 @@ void checkSpatialCarbonateEdificesAndEvaporites(int& failures) {
         columnTectonics::CellDifferentiationCommitInputs anatexisInputs{};
         anatexisInputs.basaltChangeKilograms = -anatexisFelsicMass;
         anatexisInputs.felsicChangeKilograms = anatexisFelsicMass;
-        static_cast<void>(
-            columnTectonics::detail::commitCellDifferentiationColumnState(edificeColumns, 1U, anatexisInputs, nullptr));
+        static_cast<void>(columnTectonics::detail::commitCellDifferentiationColumnState(edificeColumns, 1U,
+                                                                                        anatexisInputs, 0.0, nullptr));
         requireSimulationNear(failures, "Deep-Moho plutonic anatexis adds 0.0 m to felsic volcanic edifice",
                               edificeColumns.felsicVolcanicEdificeThicknessMeters[1U], 0.0, 1.0e-12, "m");
         requireSimulationNear(failures, "Deep-Moho plutonic anatexis conserves 100% of felsic mass",
@@ -540,13 +541,16 @@ void checkSpatialCarbonateEdificesAndEvaporites(int& failures) {
                               1.0e-6 * anatexisFelsicMass, "kg");
     }
 
-    // 3. Endorheic arid playa grows evaporite salt crust and dissolves exponentially when flooded.
+    // 3. Endorheic arid playa grows evaporite salt crust from conserved surface salt reservoir and dissolves
+    //    exponentially back into that reservoir when flooded (closed salt conservation < 1e-12).
     auto playaPlanet = rockCycle::buildBaseRockCyclePlanet(3U, 298.0, false);
     if (playaPlanet) {
         auto& playaColumns = *playaPlanet;
         const std::uint32_t cellCount = playaColumns.columnCount();
         rockCycle::configureColumnCrustAndThermalState(playaColumns, 0U, 7'000.0, 14'000.0, 400.0, 298.0);
+        playaColumns.atmosphere.dissolvedSurfaceSaltMassKilograms = 1.0e18;
         planetColumns::computeColumnIsostasy(playaColumns);
+        const auto balanceBefore = planetColumns::computePlanetColumnBalance(playaColumns);
         columnHydrosphere::HydrosphereErosionClimateContext aridClimate{};
         aridClimate.subBoilingMask.assign(cellCount, 1U);
         aridClimate.grossPrecipitationMetersPerSecond.assign(cellCount, 0.25 / chronology::secondsPerJulianYear);
@@ -556,15 +560,28 @@ void checkSpatialCarbonateEdificesAndEvaporites(int& failures) {
             .beginSeconds = time::ExactSeconds{0},
             .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(10.0e6 * chronology::secondsPerJulianYear)},
         };
-        static_cast<void>(columnErosion::evolveColumnSurfaceErosion(playaColumns, tenMillionYears, aridClimate, {}));
+        const auto growResult =
+            columnErosion::evolveColumnSurfaceErosion(playaColumns, tenMillionYears, aridClimate, {});
         const double grownEvaporite = playaColumns.evaporiteThicknessMeters[0U];
+        const auto balanceAfterGrowth = planetColumns::computePlanetColumnBalance(playaColumns);
+        const double saltDriftAfterGrowth = std::abs(balanceAfterGrowth.totalConservedEvaporiteSaltMassKilograms -
+                                                     balanceBefore.totalConservedEvaporiteSaltMassKilograms) /
+                                            std::max(balanceBefore.totalConservedEvaporiteSaltMassKilograms, 1.0);
         playaColumns.waterMassKilograms[0U] = 500.0 * playaColumns.grid->cellAreasSquareMeters[0U] * waterDensity;
-        static_cast<void>(columnErosion::evolveColumnSurfaceErosion(playaColumns, tenMillionYears, aridClimate, {}));
+        const auto dissolveResult =
+            columnErosion::evolveColumnSurfaceErosion(playaColumns, tenMillionYears, aridClimate, {});
+        const auto balanceAfterDissolution = planetColumns::computePlanetColumnBalance(playaColumns);
+        const double saltDriftAfterDissolution =
+            std::abs(balanceAfterDissolution.totalConservedEvaporiteSaltMassKilograms -
+                     balanceBefore.totalConservedEvaporiteSaltMassKilograms) /
+            std::max(balanceBefore.totalConservedEvaporiteSaltMassKilograms, 1.0);
         requireSimulationCondition(
             failures,
-            grownEvaporite > 0.5 && grownEvaporite <= planetColumns::maximumEvaporiteThicknessMeters &&
-                playaColumns.evaporiteThicknessMeters[0U] < 0.01 * grownEvaporite,
-            "Endorheic arid playa grows evaporite crust and dissolves exponentially when flooded");
+            growResult.has_value() && dissolveResult.has_value() && grownEvaporite > 0.5 &&
+                playaColumns.evaporiteThicknessMeters[0U] < 0.01 * grownEvaporite && saltDriftAfterGrowth < 1.0e-12 &&
+                saltDriftAfterDissolution < 1.0e-12,
+            "Endorheic arid playa grows evaporite crust from conserved salt reservoir and dissolves back with < 1e-12 "
+            "salt closure");
     }
 }
 

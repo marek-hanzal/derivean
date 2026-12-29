@@ -101,13 +101,21 @@ SingleColumnDecarbonationOutput evolveSingleColumnLayeredDecarbonationAndDehydra
                 if (removedCarbonate > 0.0) {
                     unit.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter =
                         std::max(0.0, unit.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter - removedCarbonate);
+                    // Urey metamorphic decarbonation (CaCO3 + SiO2 -> CaSiO3 + CO2): return the bound CaO cation mass
+                    // stoichiometrically into the horizon's host silicate matrix alongside gas CO2 release.
+                    const double returnedCalciumOxide =
+                        removedCarbonate * stoichiometricCarbonateCationMassPerCarbonDioxideMass;
+                    unit.maficSilicateMassPerAreaKilogramsPerSquareMeter += returnedCalciumOxide;
                     output.decarbonatedCarbonDioxideMassPerAreaKilogramsPerSquareMeter += removedCarbonate;
+                    output.returnedCalciumOxideSilicateMassPerAreaKilogramsPerSquareMeter += returnedCalciumOxide;
                     unitMutated = true;
                 }
             }
         }
 
         if (hasPoreFluid) {
+            const double initialFluid = unit.poreFluidMassPerAreaKilogramsPerSquareMeter;
+            double removedUnitFluid = 0.0;
             const double dehydrationRamp =
                 math::evaluateSmoothStep(localPoreFluidDehydrationLowerTemperatureKelvin,
                                          localPoreFluidDehydrationUpperTemperatureKelvin, horizonTemperature);
@@ -119,7 +127,7 @@ SingleColumnDecarbonationOutput evolveSingleColumnLayeredDecarbonationAndDehydra
                 if (removedFluid > 0.0) {
                     unit.poreFluidMassPerAreaKilogramsPerSquareMeter =
                         std::max(0.0, unit.poreFluidMassPerAreaKilogramsPerSquareMeter - removedFluid);
-                    output.dehydratedPoreFluidMassPerAreaKilogramsPerSquareMeter += removedFluid;
+                    removedUnitFluid += removedFluid;
                     unitMutated = true;
                 }
             }
@@ -132,8 +140,31 @@ SingleColumnDecarbonationOutput evolveSingleColumnLayeredDecarbonationAndDehydra
                                                  updatedProperties.poreFluidCapacityPerAreaKilogramsPerSquareMeter;
                     unit.poreFluidMassPerAreaKilogramsPerSquareMeter =
                         updatedProperties.poreFluidCapacityPerAreaKilogramsPerSquareMeter;
-                    output.dehydratedPoreFluidMassPerAreaKilogramsPerSquareMeter += overflowFluid;
+                    removedUnitFluid += overflowFluid;
                 }
+            }
+            if (removedUnitFluid > 0.0) {
+                output.dehydratedPoreFluidMassPerAreaKilogramsPerSquareMeter += removedUnitFluid;
+                const double soluteReleaseFraction =
+                    (unit.poreFluidMassPerAreaKilogramsPerSquareMeter > 0.0 && initialFluid > 0.0)
+                        ? std::clamp(removedUnitFluid / initialFluid, 0.0, 1.0)
+                        : 1.0;
+                const double removedCarbSolute =
+                    unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter * soluteReleaseFraction;
+                const double removedSilSolute =
+                    unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter * soluteReleaseFraction;
+                const double removedSaltSolute =
+                    unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter * soluteReleaseFraction;
+                unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter =
+                    std::max(0.0, unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter - removedCarbSolute);
+                unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter = std::max(
+                    0.0, unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter - removedSilSolute);
+                unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter = std::max(
+                    0.0, unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter - removedSaltSolute);
+                output.dehydratedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter += removedCarbSolute;
+                output.dehydratedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter += removedSilSolute;
+                output.dehydratedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter += removedSaltSolute;
+                syncStratigraphicUnitSoluteFractionsFromMasses(unit);
             }
         }
 

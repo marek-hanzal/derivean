@@ -133,11 +133,15 @@ void checkThermalBlanketingAndBurialCompactionDewatering(int& failures) {
         sedimentRequest.initialCementationFraction = 0.0F;
         sedimentRequest.subaqueousDeposition = true;
         sedimentRequest.availableUnfrozenSurfaceWaterPerAreaKilogramsPerSquareMeter = 1.0e7;
+        if (columnIndex == 1U) {
+            const double equilibriumSilicaFraction =
+                columnStratigraphy::aqueousPoreSoluteTable[columnStratigraphy::silicaAndIronAqueousSoluteIndex]
+                    .equilibriumSolutionMassFractionAt298Kelvin;
+            sedimentRequest.availableSurfaceSilicaAndIronSolutePerAreaKilogramsPerSquareMeter =
+                1.0e7 * (equilibriumSilicaFraction / (1.0 - equilibriumSilicaFraction));
+        }
         static_cast<void>(columnStratigraphy::depositOntoColumnStratigraphy(state, columnIndex, sedimentRequest));
     }
-    state.layers[1U].dissolvedSilicaAndIronSoluteFraction[2U] = 0.0F;
-    state.layers[1U].dissolvedCarbonateSoluteFraction[2U] = 0.0F;
-    state.layers[1U].dissolvedHaliteSaltsSoluteFraction[2U] = 0.0F;
 
     const auto bareSummary = columnStratigraphy::evaluateColumnStratigraphyDerivedSummary(state, 0U, 400.0);
     const auto blanketedSummary = columnStratigraphy::evaluateColumnStratigraphyDerivedSummary(state, 1U, 400.0);

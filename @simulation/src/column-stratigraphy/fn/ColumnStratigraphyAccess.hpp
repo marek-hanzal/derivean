@@ -23,6 +23,9 @@ inline void resizeStratigraphicHorizonLayer(StratigraphicHorizonLayer& layer, st
     layer.dissolvedCarbonateSoluteFraction.assign(columnCount, 0.0F);
     layer.dissolvedSilicaAndIronSoluteFraction.assign(columnCount, 0.0F);
     layer.dissolvedHaliteSaltsSoluteFraction.assign(columnCount, 0.0F);
+    layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter.assign(columnCount, 0.0);
+    layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter.assign(columnCount, 0.0);
+    layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter.assign(columnCount, 0.0);
 
     layer.porosityFraction.assign(columnCount, 0.0F);
     layer.cementationFraction.assign(columnCount, 1.0F);
@@ -111,6 +114,12 @@ inline void reserveAdditionalStratigraphySlots(ColumnStratigraphyState& state,
         .dissolvedCarbonateSoluteFraction = layer.dissolvedCarbonateSoluteFraction[columnIndex],
         .dissolvedSilicaAndIronSoluteFraction = layer.dissolvedSilicaAndIronSoluteFraction[columnIndex],
         .dissolvedHaliteSaltsSoluteFraction = layer.dissolvedHaliteSaltsSoluteFraction[columnIndex],
+        .dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter =
+            layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex],
+        .dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter =
+            layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex],
+        .dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter =
+            layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex],
         .porosityFraction = layer.porosityFraction[columnIndex],
         .cementationFraction = layer.cementationFraction[columnIndex],
         .brittleDamageFraction = layer.brittleDamageFraction[columnIndex],
@@ -144,6 +153,12 @@ inline void writeStratigraphicHorizonUnit(ColumnStratigraphyState& state, std::s
     layer.dissolvedCarbonateSoluteFraction[columnIndex] = unit.dissolvedCarbonateSoluteFraction;
     layer.dissolvedSilicaAndIronSoluteFraction[columnIndex] = unit.dissolvedSilicaAndIronSoluteFraction;
     layer.dissolvedHaliteSaltsSoluteFraction[columnIndex] = unit.dissolvedHaliteSaltsSoluteFraction;
+    layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+        unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
+    layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+        unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
+    layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+        unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
     layer.porosityFraction[columnIndex] = unit.porosityFraction;
     layer.cementationFraction[columnIndex] = unit.cementationFraction;
     layer.brittleDamageFraction[columnIndex] = unit.brittleDamageFraction;

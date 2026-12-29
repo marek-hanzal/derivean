@@ -16,6 +16,7 @@
 #include "column-impacts/fn/ApplyColumnImpactBasin.hpp"
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
+#include "planet-columns/SeedPlanetColumnStratigraphyTestHelper.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"

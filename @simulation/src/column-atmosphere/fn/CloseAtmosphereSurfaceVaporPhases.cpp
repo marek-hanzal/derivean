@@ -134,7 +134,9 @@ double closeVolatileEnthalpyWithCrust(planetColumns::PlanetColumns& columns, con
     const double targetVolatileEnergy = computeTargetVolatileWithPendingCarbonDioxideJoules(
         atmosphere, clampedSurfaceTemperature, meanMantleTemperature, surface.totalSpatialSurfaceWaterMassKilograms,
         surface.totalSpatialSurfaceIceMassKilograms, pendingAtmosphericCarbonDioxideKilograms,
-        surface.totalSpatialVegetationCarbonMassKilograms, surface.totalCrustalPoreFluidMassKilograms);
+        surface.totalSpatialVegetationCarbonMassKilograms, surface.totalCrustalPoreFluidMassKilograms,
+        surface.totalSpatialEvaporiteMassKilograms, surface.totalCrustalPoreCarbonateSoluteMassKilograms,
+        surface.totalCrustalPoreSilicaSoluteMassKilograms, surface.totalCrustalPoreHaliteSoluteMassKilograms);
     const double rawEnergyIntoCrust = atmosphere.volatileAndAtmosphereInternalEnergyJoules - targetVolatileEnergy;
     const double desiredEnergyIntoCrust =
         rawEnergyIntoCrust > 0.0
@@ -223,7 +225,10 @@ void runCoupledSurfacePhaseClosure(planetColumns::PlanetColumns& columns, Global
             atmosphere, committedSurfaceTemperature, committedMantleTemperature,
             workingSurface.totalSpatialSurfaceWaterMassKilograms, workingSurface.totalSpatialSurfaceIceMassKilograms,
             clampedPendingCarbonDioxide, workingSurface.totalSpatialVegetationCarbonMassKilograms,
-            workingSurface.totalCrustalPoreFluidMassKilograms);
+            workingSurface.totalCrustalPoreFluidMassKilograms, workingSurface.totalSpatialEvaporiteMassKilograms,
+            workingSurface.totalCrustalPoreCarbonateSoluteMassKilograms,
+            workingSurface.totalCrustalPoreSilicaSoluteMassKilograms,
+            workingSurface.totalCrustalPoreHaliteSoluteMassKilograms);
         const double residualEnergy =
             std::abs(atmosphere.volatileAndAtmosphereInternalEnergyJoules - targetVolatileEnergy);
         const double totalVolatileScale =

@@ -4,6 +4,7 @@
 #include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
 #include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
+#include "planet-columns/SeedPlanetColumnStratigraphyTestHelper.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
@@ -61,6 +62,18 @@ template <typename ElementType>
                                  rightLayer.surfaceIronMassPerAreaKilogramsPerSquareMeter) ||
             !vectorsBitwiseEqual(leftLayer.poreFluidMassPerAreaKilogramsPerSquareMeter,
                                  rightLayer.poreFluidMassPerAreaKilogramsPerSquareMeter) ||
+            !vectorsBitwiseEqual(leftLayer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter,
+                                 rightLayer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter) ||
+            !vectorsBitwiseEqual(leftLayer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter,
+                                 rightLayer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter) ||
+            !vectorsBitwiseEqual(leftLayer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter,
+                                 rightLayer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter) ||
+            !vectorsBitwiseEqual(leftLayer.dissolvedCarbonateSoluteFraction,
+                                 rightLayer.dissolvedCarbonateSoluteFraction) ||
+            !vectorsBitwiseEqual(leftLayer.dissolvedSilicaAndIronSoluteFraction,
+                                 rightLayer.dissolvedSilicaAndIronSoluteFraction) ||
+            !vectorsBitwiseEqual(leftLayer.dissolvedHaliteSaltsSoluteFraction,
+                                 rightLayer.dissolvedHaliteSaltsSoluteFraction) ||
             !vectorsBitwiseEqual(leftLayer.porosityFraction, rightLayer.porosityFraction) ||
             !vectorsBitwiseEqual(leftLayer.cementationFraction, rightLayer.cementationFraction) ||
             !vectorsBitwiseEqual(leftLayer.brittleDamageFraction, rightLayer.brittleDamageFraction) ||
@@ -221,5 +234,6 @@ void runColumnStratigraphyAdvectionAndRoutingChecks(int& failures);
 void runColumnStratigraphyIsostasyAndBlanketingChecks(int& failures);
 void runColumnStratigraphyDecarbonationChecks(int& failures);
 void runColumnStratigraphyMechanicsChecks(int& failures);
+void runColumnConservationAuditChecks(int& failures);
 
 } // namespace derivean::simulation::test::columnStratigraphySuite

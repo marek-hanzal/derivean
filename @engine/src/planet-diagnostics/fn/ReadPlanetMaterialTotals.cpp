@@ -13,7 +13,7 @@ namespace {
 [[nodiscard]] std::vector<world::ComponentMass> makeComponentMassList(
     const simulation::planetColumns::PlanetColumnBalance& balance) {
     std::vector<world::ComponentMass> masses;
-    masses.reserve(7U);
+    masses.reserve(8U);
     const double totalIronMass = balance.coreMassKilograms + balance.surfaceIronMassKilograms;
     if (totalIronMass > 0.0) {
         masses.push_back({simulation::thermodynamics::ironComponent, totalIronMass});
@@ -21,13 +21,17 @@ namespace {
     if (balance.mantleMassKilograms > 0.0) {
         masses.push_back({simulation::thermodynamics::forsteriteComponent, balance.mantleMassKilograms});
     }
-    const double totalBasaltAndSilicateVaporMass =
-        balance.basaltMassKilograms + balance.atmosphericSilicateVaporMassKilograms;
+    const double totalBasaltAndSilicateVaporMass = balance.basaltMassKilograms +
+                                                   balance.atmosphericSilicateVaporMassKilograms +
+                                                   balance.boundCarbonateCationMassKilograms;
     if (totalBasaltAndSilicateVaporMass > 0.0) {
         masses.push_back({simulation::thermodynamics::basaltComponent, totalBasaltAndSilicateVaporMass});
     }
-    if (balance.felsicMassKilograms > 0.0) {
-        masses.push_back({simulation::thermodynamics::felsicComponent, balance.felsicMassKilograms});
+    const double totalFelsicAndDissolvedSilicaMass = balance.felsicMassKilograms +
+                                                     balance.dissolvedSurfaceSilicaMassKilograms +
+                                                     balance.crustalPoreSilicaAndIronSoluteMassKilograms;
+    if (totalFelsicAndDissolvedSilicaMass > 0.0) {
+        masses.push_back({simulation::thermodynamics::felsicComponent, totalFelsicAndDissolvedSilicaMass});
     }
     if (balance.totalConservedWaterMassKilograms > 0.0) {
         masses.push_back({simulation::thermodynamics::waterComponent, balance.totalConservedWaterMassKilograms});
@@ -39,6 +43,10 @@ namespace {
     }
     if (balance.totalConservedNitrogenMassKilograms > 0.0) {
         masses.push_back({simulation::thermodynamics::nitrogenComponent, balance.totalConservedNitrogenMassKilograms});
+    }
+    if (balance.totalConservedEvaporiteSaltMassKilograms > 0.0) {
+        masses.push_back(
+            {simulation::thermodynamics::evaporiteComponent, balance.totalConservedEvaporiteSaltMassKilograms});
     }
     return masses;
 }
@@ -70,9 +78,14 @@ PlanetMaterialChange readPlanetMaterialChangeFromBalances(const simulation::plan
                                                         (start.coreMassKilograms + start.surfaceIronMassKilograms)},
         {simulation::thermodynamics::forsteriteComponent, end.mantleMassKilograms - start.mantleMassKilograms},
         {simulation::thermodynamics::basaltComponent,
-         (end.basaltMassKilograms + end.atmosphericSilicateVaporMassKilograms) -
-             (start.basaltMassKilograms + start.atmosphericSilicateVaporMassKilograms)},
-        {simulation::thermodynamics::felsicComponent, end.felsicMassKilograms - start.felsicMassKilograms},
+         (end.basaltMassKilograms + end.atmosphericSilicateVaporMassKilograms + end.boundCarbonateCationMassKilograms) -
+             (start.basaltMassKilograms + start.atmosphericSilicateVaporMassKilograms +
+              start.boundCarbonateCationMassKilograms)},
+        {simulation::thermodynamics::felsicComponent,
+         (end.felsicMassKilograms + end.dissolvedSurfaceSilicaMassKilograms +
+          end.crustalPoreSilicaAndIronSoluteMassKilograms) -
+             (start.felsicMassKilograms + start.dissolvedSurfaceSilicaMassKilograms +
+              start.crustalPoreSilicaAndIronSoluteMassKilograms)},
         {simulation::thermodynamics::waterComponent,
          end.totalConservedWaterMassKilograms - start.totalConservedWaterMassKilograms},
         {simulation::thermodynamics::carbonDioxideComponent,
@@ -80,6 +93,8 @@ PlanetMaterialChange readPlanetMaterialChangeFromBalances(const simulation::plan
              (start.totalConservedElementalCarbonMassKilograms + start.totalConservedRedoxOxygenMassKilograms)},
         {simulation::thermodynamics::nitrogenComponent,
          end.totalConservedNitrogenMassKilograms - start.totalConservedNitrogenMassKilograms},
+        {simulation::thermodynamics::evaporiteComponent,
+         end.totalConservedEvaporiteSaltMassKilograms - start.totalConservedEvaporiteSaltMassKilograms},
     };
     return PlanetMaterialChange{
         .componentMasses = std::move(deltas),

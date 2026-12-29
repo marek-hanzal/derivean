@@ -158,7 +158,7 @@ void depositAccretedProjectileMassOnCell(planetColumns::PlanetColumns& columns, 
         request.surfaceIronMassPerAreaKilogramsPerSquareMeter = ironMass * inverseArea;
         request.initialPorosityFraction = 0.0F;
         request.initialCementationFraction = 1.0F;
-        columnStratigraphy::depositOntoColumnStratigraphy(columns.stratigraphy, cellIndex, request);
+        static_cast<void>(columnStratigraphy::depositOntoColumnStratigraphy(columns.stratigraphy, cellIndex, request));
         planetColumns::refreshColumnDerivedAggregatesFromStratigraphy(columns, cellIndex);
     }
     columns.crustInternalEnergyJoules[cellIndex] += incomingEnthalpyJoules;

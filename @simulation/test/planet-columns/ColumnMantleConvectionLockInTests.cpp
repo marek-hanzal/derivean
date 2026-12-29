@@ -3,6 +3,7 @@
 #include "chronology/constant/JulianTime.hpp"
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
+#include "planet-columns/SeedPlanetColumnStratigraphyTestHelper.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"

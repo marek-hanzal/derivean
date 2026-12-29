@@ -6,15 +6,75 @@
 #include "column-stratigraphy/fn/HorizonPhysicalProperties.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 
 namespace derivean::simulation::columnStratigraphy {
 namespace {
 
+// Draws dissolved solutes from ambient surface reservoirs strictly in proportion to withdrawn subaqueous pore water,
+// capped uniformly by the data-driven geochemical saturation bounds in aqueousPoreSoluteTable (Plummer & Busenberg
+// 1982; Rimstidt & Barnes 1980; Pitzer, Peiper & Busey 1984; docs/credits.md) with zero hardcoded lithology branches.
+void drawAmbientSubaqueousPoreSolutes(const StratigraphicDepositionRequest& request, double drawnWaterPerArea,
+                                      StratigraphicHorizonUnit& incoming,
+                                      StratigraphicDepositionOutput& output) noexcept {
+    const double availableWater = std::max(0.0, request.availableUnfrozenSurfaceWaterPerAreaKilogramsPerSquareMeter);
+    if (!(drawnWaterPerArea > 0.0) || !(availableWater > 0.0)) {
+        return;
+    }
+    const double drawFraction = std::clamp(drawnWaterPerArea / availableWater, 0.0, 1.0);
+    const std::array<double, aqueousPoreSoluteSpeciesCount> availableSolutes{
+        std::max(0.0, request.availableSurfaceCarbonateSolutePerAreaKilogramsPerSquareMeter),
+        std::max(0.0, request.availableSurfaceSilicaAndIronSolutePerAreaKilogramsPerSquareMeter),
+        std::max(0.0, request.availableSurfaceHaliteSaltsSolutePerAreaKilogramsPerSquareMeter),
+    };
+    const std::array<double, aqueousPoreSoluteSpeciesCount> existingSolutes{
+        incoming.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter,
+        incoming.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter,
+        incoming.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter,
+    };
+
+    const double totalWaterAfterDraw = incoming.poreFluidMassPerAreaKilogramsPerSquareMeter;
+    std::array<double, aqueousPoreSoluteSpeciesCount> drawnSolutes{0.0, 0.0, 0.0};
+    double proposedAddedTotal = 0.0;
+    for (std::size_t speciesIndex = 0U; speciesIndex < aqueousPoreSoluteSpeciesCount; ++speciesIndex) {
+        const double maximumFraction = aqueousPoreSoluteTable[speciesIndex].maximumPhysicalSolutionMassFraction;
+        const double maximumSoluteMass =
+            totalWaterAfterDraw * (maximumFraction / std::max(1.0 - maximumFraction, 1.0e-6));
+        const double remainingSpeciesCapacity = std::max(0.0, maximumSoluteMass - existingSolutes[speciesIndex]);
+        const double ambientOffer = availableSolutes[speciesIndex] * drawFraction;
+        drawnSolutes[speciesIndex] = std::min(ambientOffer, remainingSpeciesCapacity);
+        proposedAddedTotal += drawnSolutes[speciesIndex];
+    }
+
+    const double existingTotalSolutes = existingSolutes[0U] + existingSolutes[1U] + existingSolutes[2U];
+    const double maximumCombinedSolutes =
+        totalWaterAfterDraw * (maximumTotalPoreSoluteSolutionMassFraction /
+                               std::max(1.0 - maximumTotalPoreSoluteSolutionMassFraction, 1.0e-6));
+    const double remainingCombinedCapacity = std::max(0.0, maximumCombinedSolutes - existingTotalSolutes);
+    if (proposedAddedTotal > remainingCombinedCapacity && proposedAddedTotal > 0.0) {
+        const double scale = remainingCombinedCapacity / proposedAddedTotal;
+        for (double& speciesDraw : drawnSolutes) {
+            speciesDraw *= scale;
+        }
+    }
+
+    incoming.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter += drawnSolutes[carbonateAqueousSoluteIndex];
+    incoming.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter +=
+        drawnSolutes[silicaAndIronAqueousSoluteIndex];
+    incoming.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter +=
+        drawnSolutes[haliteSaltsAqueousSoluteIndex];
+    output.withdrawnSurfaceCarbonateSolutePerAreaKilogramsPerSquareMeter = drawnSolutes[carbonateAqueousSoluteIndex];
+    output.withdrawnSurfaceSilicaAndIronSolutePerAreaKilogramsPerSquareMeter =
+        drawnSolutes[silicaAndIronAqueousSoluteIndex];
+    output.withdrawnSurfaceHaliteSaltsSolutePerAreaKilogramsPerSquareMeter =
+        drawnSolutes[haliteSaltsAqueousSoluteIndex];
+}
+
 [[nodiscard]] StratigraphicHorizonUnit buildIncomingHorizonUnit(const StratigraphicDepositionRequest& request,
-                                                                double& withdrawnSurfaceWaterPerAreaOut) noexcept {
-    withdrawnSurfaceWaterPerAreaOut = 0.0;
+                                                                StratigraphicDepositionOutput& outputOut) noexcept {
+    outputOut = StratigraphicDepositionOutput{};
     StratigraphicHorizonUnit incoming{};
     incoming.maficSilicateMassPerAreaKilogramsPerSquareMeter =
         std::max(0.0, request.maficSilicateMassPerAreaKilogramsPerSquareMeter);
@@ -32,6 +92,12 @@ namespace {
         std::max(0.0, request.surfaceIronMassPerAreaKilogramsPerSquareMeter);
     incoming.poreFluidMassPerAreaKilogramsPerSquareMeter =
         std::max(0.0, request.incomingPoreFluidMassPerAreaKilogramsPerSquareMeter);
+    incoming.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter =
+        std::max(0.0, request.incomingCarbonateSoluteMassPerAreaKilogramsPerSquareMeter);
+    incoming.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter =
+        std::max(0.0, request.incomingSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter);
+    incoming.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter =
+        std::max(0.0, request.incomingHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter);
     incoming.porosityFraction = std::clamp(request.initialPorosityFraction, 0.0F, maximumStratigraphicPorosityFraction);
     incoming.cementationFraction = std::clamp(request.initialCementationFraction, 0.0F, 1.0F);
     incoming.depositionLocalizationFraction = std::clamp(request.depositionLocalizationFraction, 0.0F, 1.0F);
@@ -49,34 +115,26 @@ namespace {
             const double drawnWater =
                 std::min(request.availableUnfrozenSurfaceWaterPerAreaKilogramsPerSquareMeter, remainingPoreCapacity);
             incoming.poreFluidMassPerAreaKilogramsPerSquareMeter += drawnWater;
-            withdrawnSurfaceWaterPerAreaOut = drawnWater;
-            const auto lithology = properties.dominantLithology;
-            if (lithology == HorizonDominantLithology::Carbonate) {
-                incoming.dissolvedCarbonateSoluteFraction = static_cast<float>(freshSubaqueousCarbonateSoluteFraction);
-            } else if (lithology == HorizonDominantLithology::Evaporite) {
-                incoming.dissolvedHaliteSaltsSoluteFraction = static_cast<float>(freshSubaqueousHaliteSoluteFraction);
-            } else if (lithology == HorizonDominantLithology::CoarseClastic ||
-                       lithology == HorizonDominantLithology::FineClastic) {
-                incoming.dissolvedSilicaAndIronSoluteFraction =
-                    static_cast<float>(freshSubaqueousSilicaIronSoluteFraction);
-            }
+            outputOut.withdrawnSurfaceWaterPerAreaKilogramsPerSquareMeter = drawnWater;
+            drawAmbientSubaqueousPoreSolutes(request, drawnWater, incoming, outputOut);
         }
     }
+    syncStratigraphicUnitSoluteFractionsFromMasses(incoming);
     return incoming;
 }
 
 } // namespace
 
-double depositOntoColumnStratigraphy(ColumnStratigraphyState& state, std::size_t columnIndex,
-                                     const StratigraphicDepositionRequest& request) noexcept {
+StratigraphicDepositionOutput depositOntoColumnStratigraphy(ColumnStratigraphyState& state, std::size_t columnIndex,
+                                                            const StratigraphicDepositionRequest& request) noexcept {
+    StratigraphicDepositionOutput output{};
     if (columnIndex >= state.activeUnitCount.size() || state.layers.empty()) {
-        return 0.0;
+        return output;
     }
-    double withdrawnSurfaceWaterPerArea = 0.0;
-    StratigraphicHorizonUnit incoming = buildIncomingHorizonUnit(request, withdrawnSurfaceWaterPerArea);
+    StratigraphicHorizonUnit incoming = buildIncomingHorizonUnit(request, output);
     const auto incomingProperties = evaluateHorizonMassAndThickness(incoming);
     if (!(incomingProperties.totalBulkMassPerAreaKilogramsPerSquareMeter > 0.0)) {
-        return 0.0;
+        return StratigraphicDepositionOutput{};
     }
 
     const std::uint8_t activeCount = state.activeUnitCount[columnIndex];
@@ -85,7 +143,7 @@ double depositOntoColumnStratigraphy(ColumnStratigraphyState& state, std::size_t
         writeStratigraphicHorizonUnit(state, columnIndex, 0U, incoming);
         state.activeUnitCount[columnIndex] = 1U;
         state.erosionHiatusPending[columnIndex] = 0U;
-        return withdrawnSurfaceWaterPerArea;
+        return output;
     }
 
     const std::uint32_t topIndex = static_cast<std::uint32_t>(activeCount - 1U);
@@ -116,7 +174,7 @@ double depositOntoColumnStratigraphy(ColumnStratigraphyState& state, std::size_t
         if (incomingProperties.bulkThicknessMeters >= minimumDistinctHorizonOpeningThicknessMeters) {
             state.erosionHiatusPending[columnIndex] = 0U;
         }
-        return withdrawnSurfaceWaterPerArea;
+        return output;
     }
 
     incoming.basalUnconformitySharpness =
@@ -137,7 +195,7 @@ double depositOntoColumnStratigraphy(ColumnStratigraphyState& state, std::size_t
                                            false));
     }
     state.erosionHiatusPending[columnIndex] = 0U;
-    return withdrawnSurfaceWaterPerArea;
+    return output;
 }
 
 } // namespace derivean::simulation::columnStratigraphy

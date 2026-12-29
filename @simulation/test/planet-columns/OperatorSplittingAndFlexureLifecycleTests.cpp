@@ -23,6 +23,7 @@
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
 #include "column-thermal/fn/ColumnThermalEvolutionSteps.hpp"
 #include "crustal-impacts/fn/BolideImpactPhysics.hpp"
+#include "planet-columns/SeedPlanetColumnStratigraphyTestHelper.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"

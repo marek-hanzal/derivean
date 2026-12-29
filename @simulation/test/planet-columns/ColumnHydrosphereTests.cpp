@@ -31,6 +31,7 @@
 #include "column-thermal/fn/EvolveColumnThermal.hpp"
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-columns/SeedPlanetColumnStratigraphyTestHelper.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"

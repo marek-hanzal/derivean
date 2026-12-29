@@ -29,10 +29,15 @@ struct SelfRetentionAdvectionFractions {
     double subductedCarbonateAndFluidFraction = 0.0;
 };
 
-// Exact conserved local carbonate CO2 and pore fluid areal densities recycled by edge subduction on this column.
+// Exact conserved local carbonate CO2, evaporite salt, pore fluid, and dissolved pore solute areal densities recycled
+// by convergent-edge subduction on this column [kg/m^2].
 struct ColumnAdvectionStratigraphyOutput {
     double subductedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double subductedEvaporiteMassPerAreaKilogramsPerSquareMeter = 0.0;
     double subductedPoreFluidMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double subductedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double subductedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double subductedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
 };
 
 // Prepares ping-pong stratigraphy storage matching active's columnCount and exact layer count without freeing memory

@@ -30,6 +30,7 @@
 #include "history/schema/HistoryEventRecord.hpp"
 #include "history/service/CausalHistoryLedger.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
+#include "planet-columns/SeedPlanetColumnStratigraphyTestHelper.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEdgeDamage.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"

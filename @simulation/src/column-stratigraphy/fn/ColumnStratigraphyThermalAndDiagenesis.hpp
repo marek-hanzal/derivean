@@ -12,15 +12,25 @@
 namespace derivean::simulation::columnStratigraphy {
 
 // Outputs of one column's burial compaction dewatering and reactive cementation diagenesis step (all areal densities
-// in [kg/m^2]).
+// in [kg/m^2]). Expelled solute masses and precipitated solid masses satisfy exact per-species conservation.
 struct SingleColumnDiagenesisOutput {
     double expelledPoreFluidMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double expelledCarbonateSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double expelledSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double expelledHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double precipitatedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double precipitatedSilicaMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double precipitatedEvaporiteMassPerAreaKilogramsPerSquareMeter = 0.0;
 };
 
 // Outputs of one column's local layered thermal/burial decarbonation and supercritical pore-fluid dehydration step.
 struct SingleColumnDecarbonationOutput {
     double decarbonatedCarbonDioxideMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double returnedCalciumOxideSilicateMassPerAreaKilogramsPerSquareMeter = 0.0;
     double dehydratedPoreFluidMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double dehydratedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double dehydratedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double dehydratedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
 };
 
 // Evaluates the 2-node-consistent serial thermal resistance geotherm and overburden pressure at every active horizon's

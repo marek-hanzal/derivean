@@ -37,6 +37,28 @@ void accumulatePlanetColumnBalanceChunks(const PlanetColumns& columns, std::size
                 world::accumulate(accumulator.felsicMass, columns.felsicMassKilograms[columnIndex]);
                 world::accumulate(accumulator.surfaceIronMass, columns.surfaceIronMassKilograms[columnIndex]);
                 world::accumulate(accumulator.crustalPoreFluidMass, columns.crustalPoreFluidMassKilograms[columnIndex]);
+                const double cellArea = std::max(cellAreas[columnIndex], 0.0);
+                const std::uint32_t activeCount =
+                    std::min(static_cast<std::uint32_t>(columns.stratigraphy.activeUnitCount[columnIndex]),
+                             static_cast<std::uint32_t>(columns.stratigraphy.layers.size()));
+                double columnEvaporitePerArea = 0.0;
+                double columnCarbonateSolutePerArea = 0.0;
+                double columnSilicaSolutePerArea = 0.0;
+                double columnHaliteSolutePerArea = 0.0;
+                for (std::uint32_t unitIndex = 0U; unitIndex < activeCount; ++unitIndex) {
+                    const auto& layer = columns.stratigraphy.layers[unitIndex];
+                    columnEvaporitePerArea += layer.evaporiteMassPerAreaKilogramsPerSquareMeter[columnIndex];
+                    columnCarbonateSolutePerArea +=
+                        layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex];
+                    columnSilicaSolutePerArea +=
+                        layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex];
+                    columnHaliteSolutePerArea +=
+                        layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex];
+                }
+                world::accumulate(accumulator.spatialEvaporiteMass, columnEvaporitePerArea * cellArea);
+                world::accumulate(accumulator.crustalPoreCarbonateSoluteMass, columnCarbonateSolutePerArea * cellArea);
+                world::accumulate(accumulator.crustalPoreSilicaAndIronSoluteMass, columnSilicaSolutePerArea * cellArea);
+                world::accumulate(accumulator.crustalPoreHaliteSoluteMass, columnHaliteSolutePerArea * cellArea);
                 const double solidAngle = solidAngles[columnIndex];
                 const double columnWaterMass = columns.waterMassKilograms[columnIndex];
                 const double columnIceMass = columns.surfaceIceMassKilograms[columnIndex];
@@ -55,7 +77,6 @@ void accumulatePlanetColumnBalanceChunks(const PlanetColumns& columns, std::size
                 }
                 world::accumulate(accumulator.mantleEnergy, columns.mantleInternalEnergyJoules[columnIndex]);
                 world::accumulate(accumulator.crustEnergy, columns.crustInternalEnergyJoules[columnIndex]);
-                const double cellArea = std::max(cellAreas[columnIndex], 0.0);
                 world::accumulate(accumulator.totalAbsoluteBasalHeatPowerWatts,
                                   cellArea * std::abs(columns.basalHeatFluxWattsPerSquareMeter[columnIndex]));
                 world::accumulate(accumulator.totalNetSurfaceHeatPowerWatts,

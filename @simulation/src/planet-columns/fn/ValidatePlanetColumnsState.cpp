@@ -103,10 +103,13 @@ std::expected<void, std::string> validatePlanetColumnsScalarsAndLedgers(const Pl
             !hasColumnCount(layer.poreFluidMassPerAreaKilogramsPerSquareMeter) ||
             !hasColumnCount(layer.dissolvedCarbonateSoluteFraction) ||
             !hasColumnCount(layer.dissolvedSilicaAndIronSoluteFraction) ||
-            !hasColumnCount(layer.dissolvedHaliteSaltsSoluteFraction) || !hasColumnCount(layer.porosityFraction) ||
-            !hasColumnCount(layer.cementationFraction) || !hasColumnCount(layer.brittleDamageFraction) ||
-            !hasColumnCount(layer.fabricCoherenceFraction) || !hasColumnCount(layer.fabricStrikeRadians) ||
-            !hasColumnCount(layer.depositionLocalizationFraction) ||
+            !hasColumnCount(layer.dissolvedHaliteSaltsSoluteFraction) ||
+            !hasColumnCount(layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter) ||
+            !hasColumnCount(layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter) ||
+            !hasColumnCount(layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter) ||
+            !hasColumnCount(layer.porosityFraction) || !hasColumnCount(layer.cementationFraction) ||
+            !hasColumnCount(layer.brittleDamageFraction) || !hasColumnCount(layer.fabricCoherenceFraction) ||
+            !hasColumnCount(layer.fabricStrikeRadians) || !hasColumnCount(layer.depositionLocalizationFraction) ||
             !hasColumnCount(layer.transportSourceAzimuthRadians) || !hasColumnCount(layer.basalUnconformitySharpness) ||
             !hasColumnCount(layer.depositionTimeGigayears) || !hasColumnCount(layer.causalHistoryEventIdentifier)) {
             return std::unexpected("PlanetColumns stratigraphy horizon layer sizes do not match carrier grid");

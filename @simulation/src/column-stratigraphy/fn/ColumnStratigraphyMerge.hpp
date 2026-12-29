@@ -41,23 +41,16 @@ namespace derivean::simulation::columnStratigraphy {
                                                            upperUnit.surfaceIronMassPerAreaKilogramsPerSquareMeter;
     merged.poreFluidMassPerAreaKilogramsPerSquareMeter =
         lowerUnit.poreFluidMassPerAreaKilogramsPerSquareMeter + upperUnit.poreFluidMassPerAreaKilogramsPerSquareMeter;
-
-    const double lowerFluid = std::max(0.0, lowerUnit.poreFluidMassPerAreaKilogramsPerSquareMeter);
-    const double upperFluid = std::max(0.0, upperUnit.poreFluidMassPerAreaKilogramsPerSquareMeter);
-    const double totalFluid = lowerFluid + upperFluid;
-    if (totalFluid > 0.0) {
-        const double lowerFluidWeight = lowerFluid / totalFluid;
-        const double upperFluidWeight = upperFluid / totalFluid;
-        merged.dissolvedCarbonateSoluteFraction =
-            static_cast<float>(lowerFluidWeight * lowerUnit.dissolvedCarbonateSoluteFraction +
-                               upperFluidWeight * upperUnit.dissolvedCarbonateSoluteFraction);
-        merged.dissolvedSilicaAndIronSoluteFraction =
-            static_cast<float>(lowerFluidWeight * lowerUnit.dissolvedSilicaAndIronSoluteFraction +
-                               upperFluidWeight * upperUnit.dissolvedSilicaAndIronSoluteFraction);
-        merged.dissolvedHaliteSaltsSoluteFraction =
-            static_cast<float>(lowerFluidWeight * lowerUnit.dissolvedHaliteSaltsSoluteFraction +
-                               upperFluidWeight * upperUnit.dissolvedHaliteSaltsSoluteFraction);
-    }
+    merged.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter =
+        lowerUnit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter +
+        upperUnit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
+    merged.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter =
+        lowerUnit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter +
+        upperUnit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
+    merged.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter =
+        lowerUnit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter +
+        upperUnit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
+    syncStratigraphicUnitSoluteFractionsFromMasses(merged);
 
     const double totalBulkThickness = lowerSummary.bulkThicknessMeters + upperSummary.bulkThicknessMeters;
     const double totalSolidVolume =
@@ -205,6 +198,13 @@ inline void mergeDeepestCompatibleHorizonPair(ColumnStratigraphyState& state, st
         std::max(0.0, source.surfaceIronMassPerAreaKilogramsPerSquareMeter * ironScale);
     scaled.poreFluidMassPerAreaKilogramsPerSquareMeter =
         std::max(0.0, source.poreFluidMassPerAreaKilogramsPerSquareMeter * volatileScale);
+    scaled.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter =
+        std::max(0.0, source.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter * volatileScale);
+    scaled.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter =
+        std::max(0.0, source.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter * volatileScale);
+    scaled.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter =
+        std::max(0.0, source.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter * volatileScale);
+    syncStratigraphicUnitSoluteFractionsFromMasses(scaled);
     clampStratigraphicHorizonUnitInPlace(scaled);
     return scaled;
 }

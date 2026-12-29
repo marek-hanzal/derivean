@@ -2,8 +2,10 @@
 
 #include "column-atmosphere/fn/SpatialCrustCarbonateTransferPasses.hpp"
 #include "column-atmosphere/fn/SpatialCrustCarbonateWeights.hpp"
+#include "column-atmosphere/fn/TransferUreyCarbonateCation.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/SurfaceSoluteExchangeHelpers.hpp"
 #include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
 #include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 
@@ -12,9 +14,25 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace derivean::simulation::columnAtmosphere {
+namespace {
+
+void commitCarbonateChunkEnergyAndSurfaceExchange(
+    planetColumns::PlanetColumns& columns, std::span<const double> chunkDeltaEnergy,
+    std::span<const planetColumns::SurfaceFluidAndSoluteExchange> chunkSurfaceExchanges) noexcept {
+    const double totalDeltaEnergy = planetColumns::sumDeterministicChunkTotals(chunkDeltaEnergy);
+    if (totalDeltaEnergy != 0.0) {
+        columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules =
+            std::max(0.0, columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules + totalDeltaEnergy);
+    }
+    planetColumns::commitSurfaceFluidAndSoluteExchangeToAtmosphere(
+        columns, planetColumns::sumDeterministicSurfaceExchangeChunks(chunkSurfaceExchanges));
+}
+
+} // namespace
 
 void synchronizeSpatialCrustCarbonatePartition(planetColumns::PlanetColumns& columns,
                                                double weatheredCarbonDioxideMassKilograms,
@@ -33,12 +51,20 @@ void synchronizeSpatialCrustCarbonatePartition(planetColumns::PlanetColumns& col
     if (targetTotal == 0.0) {
         if (currentSpatialTotal > 0.0) {
             const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
-            planetColumns::DeterministicChunkBuffer<double> chunkRunoffSeepage(chunkCount, 0.0);
-            double* chunkRunoffPointer = chunkRunoffSeepage.data();
+            const bool routeToMantle =
+                (subductedCarbonateRecycledMassKilograms > 0.0) && !(thermallyDecarbonatedMassKilograms > 0.0);
+            const double safeEnthalpyPerKilogramCaO =
+                detail::computeSafeCationReturnEnthalpyPerKilogram(columns, currentSpatialTotal, 300.0);
+            planetColumns::DeterministicChunkBuffer<planetColumns::SurfaceFluidAndSoluteExchange> chunkSurfaceExchanges(
+                chunkCount);
+            planetColumns::DeterministicChunkBuffer<double> chunkDeltaEnergy(chunkCount, 0.0);
+            auto* chunkSurfacePointer = chunkSurfaceExchanges.data();
+            double* chunkEnergyPointer = chunkDeltaEnergy.data();
             planetColumns::dispatchDeterministicChunks(
                 cellCount, chunkSize, workQueue,
                 [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-                    world::CompensatedSum localRunoff{};
+                    planetColumns::CompensatedSurfaceFluidAndSoluteExchange localExchange{};
+                    world::CompensatedSum localDeltaEnergy{};
                     constexpr std::size_t tileColumnCount = 64U;
                     for (std::size_t blockBegin = beginIndex; blockBegin < endIndex; blockBegin += tileColumnCount) {
                         const std::size_t blockEnd = std::min(blockBegin + tileColumnCount, endIndex);
@@ -50,9 +76,9 @@ void synchronizeSpatialCrustCarbonatePartition(planetColumns::PlanetColumns& col
                                 continue;
                             }
                             const double cellArea = std::max(grid.cellAreasSquareMeters[index], 1.0);
-                            detail::removeColumnCarbonateMassAndTrackPoreRunoff(
+                            static_cast<void>(detail::removeColumnCarbonateMassAndTrackPoreRunoff(
                                 columns, index, cellArea, columns.crustCarbonateCarbonDioxideMassKilograms[index],
-                                localRunoff);
+                                routeToMantle, safeEnthalpyPerKilogramCaO, localExchange, localDeltaEnergy));
                             mutatedMask |= (1ULL << offset);
                         }
                         if (mutatedMask == 0ULL) {
@@ -62,16 +88,19 @@ void synchronizeSpatialCrustCarbonatePartition(planetColumns::PlanetColumns& col
                                                                                    mutatedMask, sharedDerivedOutputs);
                         for (std::size_t offset = 0U; offset < blockCount; ++offset) {
                             if ((mutatedMask & (1ULL << offset)) != 0ULL) {
-                                planetColumns::clampBiogenicCarbonateToCrustCarbonate(columns, blockBegin + offset);
+                                const std::size_t index = blockBegin + offset;
+                                planetColumns::clampBiogenicCarbonateToCrustCarbonate(columns, index);
+                                if (!routeToMantle) {
+                                    detail::refreshColumnCrustThermalStateAfterCationTransfer(columns, index);
+                                }
                             }
                         }
                     }
-                    chunkRunoffPointer[chunkIndex] = world::combined(localRunoff);
+                    chunkSurfacePointer[chunkIndex] = localExchange.combined();
+                    chunkEnergyPointer[chunkIndex] = world::combined(localDeltaEnergy);
                 });
-            const double totalRunoff = planetColumns::sumDeterministicChunkTotals(chunkRunoffSeepage.span());
-            if (totalRunoff > 0.0) {
-                columns.atmosphere.condensedSurfaceWaterMassKilograms += totalRunoff;
-            }
+            commitCarbonateChunkEnergyAndSurfaceExchange(columns, chunkDeltaEnergy.span(),
+                                                         chunkSurfaceExchanges.span());
         }
         return;
     }
@@ -123,11 +152,23 @@ void synchronizeSpatialCrustCarbonatePartition(planetColumns::PlanetColumns& col
     }
     if (postStepTotal > 0.0 && std::abs(targetTotal - postStepTotal) > 0.0) {
         const double normalizationScale = targetTotal / postStepTotal;
+        const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
+        const double safeEnthalpyPerKilogramCaO =
+            detail::computeSafeCationReturnEnthalpyPerKilogram(columns, std::abs(targetTotal - postStepTotal), 300.0);
+        planetColumns::DeterministicChunkBuffer<planetColumns::SurfaceFluidAndSoluteExchange> chunkSurfaceExchanges(
+            chunkCount);
+        planetColumns::DeterministicChunkBuffer<double> chunkDeltaEnergy(chunkCount, 0.0);
+        auto* chunkSurfacePointer = chunkSurfaceExchanges.data();
+        double* chunkEnergyPointer = chunkDeltaEnergy.data();
         const auto normalizationDerivedOutputs = planetColumns::buildStratigraphyDerivedOutputBuffers(columns);
         planetColumns::dispatchDeterministicChunks(
-            cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            cellCount, chunkSize, workQueue,
+            [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                planetColumns::CompensatedSurfaceFluidAndSoluteExchange localExchange{};
+                world::CompensatedSum localDeltaEnergy{};
                 constexpr std::size_t tileColumnCount = 64U;
                 std::array<double, tileColumnCount> blockPreviousMass{};
+                std::array<double, tileColumnCount> blockDeltaCarbonate{};
                 for (std::size_t blockBegin = beginIndex; blockBegin < endIndex; blockBegin += tileColumnCount) {
                     const std::size_t blockEnd = std::min(blockBegin + tileColumnCount, endIndex);
                     const std::size_t blockCount = blockEnd - blockBegin;
@@ -139,12 +180,33 @@ void synchronizeSpatialCrustCarbonatePartition(planetColumns::PlanetColumns& col
                             continue;
                         }
                         blockPreviousMass[offset] = previousMass;
+                        const double cellArea = std::max(grid.cellAreasSquareMeters[index], 1.0);
                         const std::uint32_t activeCount =
                             std::min(static_cast<std::uint32_t>(columns.stratigraphy.activeUnitCount[index]),
                                      static_cast<std::uint32_t>(columns.stratigraphy.layers.size()));
+                        double updatedPerArea = 0.0;
                         for (std::uint32_t unitIndex = 0U; unitIndex < activeCount; ++unitIndex) {
-                            columns.stratigraphy.layers[unitIndex]
-                                .carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter[index] *= normalizationScale;
+                            double& carbonatePerArea =
+                                columns.stratigraphy.layers[unitIndex]
+                                    .carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter[index];
+                            carbonatePerArea *= normalizationScale;
+                            updatedPerArea += carbonatePerArea;
+                        }
+                        const double deltaCarbonate = updatedPerArea * cellArea - previousMass;
+                        blockDeltaCarbonate[offset] = deltaCarbonate;
+                        if (deltaCarbonate > 0.0) {
+                            const auto debit = detail::debitUreyCarbonateCationFromColumnSilicate(
+                                columns, index, cellArea, deltaCarbonate);
+                            if (debit.deltaVolatileInternalEnergyJoules != 0.0) {
+                                world::accumulate(localDeltaEnergy, debit.deltaVolatileInternalEnergyJoules);
+                            }
+                            localExchange.accumulate(debit.surfaceExchange);
+                        } else if (deltaCarbonate < 0.0) {
+                            const double deltaEnergy = detail::creditUreyCarbonateCationToColumnSilicate(
+                                columns, index, cellArea, -deltaCarbonate, false, safeEnthalpyPerKilogramCaO, false);
+                            if (deltaEnergy != 0.0) {
+                                world::accumulate(localDeltaEnergy, deltaEnergy);
+                            }
                         }
                         mutatedMask |= (1ULL << offset);
                     }
@@ -155,12 +217,19 @@ void synchronizeSpatialCrustCarbonatePartition(planetColumns::PlanetColumns& col
                         columns.stratigraphy, blockBegin, mutatedMask, normalizationDerivedOutputs);
                     for (std::size_t offset = 0U; offset < blockCount; ++offset) {
                         if ((mutatedMask & (1ULL << offset)) != 0ULL) {
-                            planetColumns::scaleBiogenicCarbonateProportionally(columns, blockBegin + offset,
+                            const std::size_t index = blockBegin + offset;
+                            planetColumns::scaleBiogenicCarbonateProportionally(columns, index,
                                                                                 blockPreviousMass[offset]);
+                            if (blockDeltaCarbonate[offset] < 0.0) {
+                                detail::refreshColumnCrustThermalStateAfterCationTransfer(columns, index);
+                            }
                         }
                     }
                 }
+                chunkSurfacePointer[chunkIndex] = localExchange.combined();
+                chunkEnergyPointer[chunkIndex] = world::combined(localDeltaEnergy);
             });
+        commitCarbonateChunkEnergyAndSurfaceExchange(columns, chunkDeltaEnergy.span(), chunkSurfaceExchanges.span());
     } else if (postStepTotal == 0.0 && targetTotal > 0.0) {
         detail::depositSpatialCarbonateMass(columns, targetTotal, reusableWeights, reusableBiogenicFractions, chunkSize,
                                             workQueue);

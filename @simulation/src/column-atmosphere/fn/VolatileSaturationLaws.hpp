@@ -1,5 +1,3 @@
-// Cohesive volatile saturation vapor-pressure and sensible/latent enthalpy catalog (254 lines): owns IAPWS-95 H2O,
-// Murphy & Koop (2005) sublimation, Stewart & Mukhopadhyay rock-vapor, and atmosphere/volatile reservoir heat balance.
 #pragma once
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
@@ -188,67 +186,6 @@ namespace derivean::simulation::columnAtmosphere {
                                                              surfaceGravityMetersPerSecondSquared);
 }
 
-// Exact target sensible internal energy [J] of mantle-dissolved volatile reservoirs at T_mantle.
-[[nodiscard]] inline double computeMantleVolatileTargetEnergyJoules(const PlanetAtmosphereState& state,
-                                                                    double meanMantleTemperatureKelvin) noexcept {
-    const double clampedMantle = std::max(meanMantleTemperatureKelvin, 1.0);
-    const double mantleWaterEnergy =
-        state.mantleWaterMassKilograms * computeMantleDissolvedWaterSpecificEnthalpyJoulesPerKilogram(clampedMantle);
-    const double mantleDryVolatileMass = state.mantleCarbonDioxideMassKilograms + state.mantleNitrogenMassKilograms;
-    const double mantleDryVolatileEnergy =
-        mantleDryVolatileMass * mantleDissolvedVolatileSpecificHeatJoulesPerKilogramKelvin * clampedMantle;
-    return mantleWaterEnergy + mantleDryVolatileEnergy;
-}
-
-// Exact target sensible + latent internal energy [J] of surface-condensed and atmospheric volatile reservoirs at
-// T_surf, subtracting exact Ice Ih latent heat of fusion (Feistel & Wagner 2006: L_f = 333.55 kJ/kg) for frozen
-// surface sea ice so sublimation obeys Hess's law (L_s = L_v + L_f) identically.
-[[nodiscard]] inline double computeSurfaceVolatileTargetEnergyJoules(
-    const PlanetAtmosphereState& state, double meanSurfaceTemperatureKelvin,
-    double spatialSurfaceWaterMassKilograms = 0.0, double spatialSurfaceIceMassKilograms = 0.0,
-    double spatialVegetationCarbonMassKilograms = 0.0, double spatialCrustalPoreFluidMassKilograms = 0.0) noexcept {
-    const double clampedSurface = std::max(meanSurfaceTemperatureKelvin, 1.0);
-    const double carbonateEnergy = state.crustCarbonateCarbonDioxideMassKilograms *
-                                   crustalCarbonateSpecificHeatJoulesPerKilogramKelvin * clampedSurface;
-    const double freeCondensedSurfaceWaterMass =
-        std::max(0.0, state.condensedSurfaceWaterMassKilograms) + std::max(0.0, spatialSurfaceWaterMassKilograms);
-    const double totalCondensedSurfaceWaterMass =
-        freeCondensedSurfaceWaterMass + std::max(0.0, spatialCrustalPoreFluidMassKilograms);
-    const double liquidWaterEnergy =
-        totalCondensedSurfaceWaterMass * computeCondensedWaterSpecificEnthalpyJoulesPerKilogram(clampedSurface);
-    const double clampedIceMass = std::clamp(spatialSurfaceIceMassKilograms, 0.0, freeCondensedSurfaceWaterMass);
-    const double fusionEnthalpyOffset =
-        std::min(clampedIceMass * waterLatentHeatOfFusionJoulesPerKilogram, liquidWaterEnergy);
-    const double condensedWaterEnergy = liquidWaterEnergy - fusionEnthalpyOffset;
-    const double waterVaporEnergy =
-        state.atmosphericWaterVaporMassKilograms * computeWaterVaporSpecificEnthalpyJoulesPerKilogram(clampedSurface);
-    const double carbonDioxideEnergy = state.atmosphericCarbonDioxideMassKilograms *
-                                       carbonDioxideGasSpecificHeatJoulesPerKilogramKelvin * clampedSurface;
-    const double nitrogenEnergy =
-        state.atmosphericNitrogenMassKilograms * nitrogenGasSpecificHeatJoulesPerKilogramKelvin * clampedSurface;
-    const double oxygenEnergy =
-        state.atmosphericOxygenMassKilograms * oxygenGasSpecificHeatJoulesPerKilogramKelvin * clampedSurface;
-    const double crustalOxidizedOxygenEnergy = state.crustalOxidizedOxygenMassKilograms *
-                                               crustalOxidizedOxygenSpecificHeatJoulesPerKilogramKelvin *
-                                               clampedSurface;
-    const double organicCarbonEnergy =
-        (state.buriedOrganicCarbonMassKilograms + std::max(0.0, spatialVegetationCarbonMassKilograms)) *
-        organicCarbonSpecificHeatJoulesPerKilogramKelvin * clampedSurface;
-    const double silicateVaporEnergy = state.atmosphericSilicateVaporMassKilograms *
-                                       computeSilicateVaporSpecificEnthalpyJoulesPerKilogram(clampedSurface);
-    return carbonateEnergy + condensedWaterEnergy + waterVaporEnergy + carbonDioxideEnergy + nitrogenEnergy +
-           oxygenEnergy + crustalOxidizedOxygenEnergy + organicCarbonEnergy + silicateVaporEnergy;
-}
-
-// Target sensible + latent internal energy [J] of all volatile, atmosphere, and organic reservoirs at (T_surf, T_m).
-[[nodiscard]] inline double computeVolatileReservoirTargetEnergyJoules(
-    const PlanetAtmosphereState& state, double meanSurfaceTemperatureKelvin, double meanMantleTemperatureKelvin,
-    double spatialSurfaceWaterMassKilograms = 0.0, double spatialSurfaceIceMassKilograms = 0.0,
-    double spatialVegetationCarbonMassKilograms = 0.0, double spatialCrustalPoreFluidMassKilograms = 0.0) noexcept {
-    return computeMantleVolatileTargetEnergyJoules(state, meanMantleTemperatureKelvin) +
-           computeSurfaceVolatileTargetEnergyJoules(
-               state, meanSurfaceTemperatureKelvin, spatialSurfaceWaterMassKilograms, spatialSurfaceIceMassKilograms,
-               spatialVegetationCarbonMassKilograms, spatialCrustalPoreFluidMassKilograms);
-}
-
 } // namespace derivean::simulation::columnAtmosphere
+
+#include "column-atmosphere/fn/VolatileReservoirEnthalpy.hpp"

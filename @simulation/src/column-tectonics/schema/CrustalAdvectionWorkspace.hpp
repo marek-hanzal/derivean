@@ -10,6 +10,7 @@
 #include "column-tectonics/schema/EdgeSubductionSinkPacket.hpp"
 #include "column-tectonics/schema/PreparedAdvectionEdge.hpp"
 #include "column-tectonics/schema/PreparedCommitEdge.hpp"
+#include "planet-columns/schema/SurfaceFluidAndSoluteExchange.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -43,7 +44,10 @@ struct CrustalAdvectionWorkspace {
     std::vector<std::uint8_t> chunkActiveLithologyMask;
     std::vector<double> chunkSubductedVegetationCarbon;
     std::vector<double> chunkSubductedCarbonateCarbonDioxide;
+    std::vector<double> chunkSubductedEvaporiteSalt;
     std::vector<double> chunkSubductedPoreFluid;
+    std::vector<planetColumns::SurfaceFluidAndSoluteExchange> chunkSubductedSurfaceExchange;
+    std::vector<double> chunkSubductedDeltaVolatileEnergy;
     std::vector<double> chunkSubductedCoreIronMass;
     std::vector<double> chunkSubductedCoreIronEnergy;
     columnStratigraphy::ColumnStratigraphyState preCommitStratigraphy{};

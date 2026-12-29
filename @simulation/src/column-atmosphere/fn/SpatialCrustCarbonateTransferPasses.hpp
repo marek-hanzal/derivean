@@ -1,6 +1,7 @@
 #pragma once
 
 #include "column-atmosphere/fn/SpatialCrustCarbonateWeights.hpp"
+#include "column-atmosphere/fn/TransferUreyCarbonateCation.hpp"
 #include "column-atmosphere/fn/WithdrawSpatialCrustCarbonatePass.hpp"
 #include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
 #include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
@@ -8,6 +9,7 @@
 #include "column-stratigraphy/fn/HorizonPhysicalProperties.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/SurfaceSoluteExchangeHelpers.hpp"
 #include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
 #include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 
@@ -19,15 +21,28 @@
 
 namespace derivean::simulation::columnAtmosphere::detail {
 
-inline void stageCarbonateDepositOntoColumnStratigraphy(planetColumns::PlanetColumns& columns, std::size_t cellIndex,
-                                                        double addedCarbonateKilograms) noexcept {
+inline void stageCarbonateDepositOntoColumnStratigraphy(
+    planetColumns::PlanetColumns& columns, std::size_t cellIndex, double addedCarbonateKilograms,
+    const planetColumns::AmbientSurfaceSoluteRatios& ambientSoluteRatios,
+    planetColumns::CompensatedSurfaceFluidAndSoluteExchange& localExchange,
+    world::CompensatedSum& localDeltaVolatileEnergy) noexcept {
     if (!(addedCarbonateKilograms > 0.0)) {
         return;
     }
     const double cellArea = std::max(columns.grid->cellAreasSquareMeters[cellIndex], 1.0);
     const double inverseArea = 1.0 / cellArea;
+
+    // Debit stoichiometric Urey CaO cation mass from host silicate rock before depositing CaCO3.
+    const auto cationTransfer =
+        debitUreyCarbonateCationFromColumnSilicate(columns, cellIndex, cellArea, addedCarbonateKilograms);
+    if (cationTransfer.deltaVolatileInternalEnergyJoules != 0.0) {
+        world::accumulate(localDeltaVolatileEnergy, cationTransfer.deltaVolatileInternalEnergyJoules);
+    }
+    localExchange.accumulate(cationTransfer.surfaceExchange);
+
     const double unfrozenWaterMass =
         std::max(0.0, columns.waterMassKilograms[cellIndex] - columns.surfaceIceMassKilograms[cellIndex]);
+    const double unfrozenWaterPerArea = unfrozenWaterMass * inverseArea;
     const double carbonatePerArea = addedCarbonateKilograms * inverseArea;
     const double solidCarbonateThicknessMeters =
         (carbonatePerArea * columnStratigraphy::stoichiometricCarbonateMassPerCarbonDioxideMass) /
@@ -39,13 +54,27 @@ inline void stageCarbonateDepositOntoColumnStratigraphy(planetColumns::PlanetCol
         solidCarbonateThicknessMeters);
     request.initialCementationFraction = 0.0F;
     request.subaqueousDeposition = (unfrozenWaterMass > 0.0);
-    request.availableUnfrozenSurfaceWaterPerAreaKilogramsPerSquareMeter = unfrozenWaterMass * inverseArea;
-    const double withdrawnWaterPerArea =
-        columnStratigraphy::depositOntoColumnStratigraphy(columns.stratigraphy, cellIndex, request);
-    if (withdrawnWaterPerArea > 0.0) {
-        planetColumns::withdrawUnfrozenSurfaceWaterForPoreSaturation(columns, cellIndex,
-                                                                     withdrawnWaterPerArea * cellArea);
+    request.availableUnfrozenSurfaceWaterPerAreaKilogramsPerSquareMeter = unfrozenWaterPerArea;
+    request.availableSurfaceCarbonateSolutePerAreaKilogramsPerSquareMeter =
+        unfrozenWaterPerArea * ambientSoluteRatios.carbonateSolutePerWaterMass;
+    request.availableSurfaceSilicaAndIronSolutePerAreaKilogramsPerSquareMeter =
+        unfrozenWaterPerArea * ambientSoluteRatios.silicaSolutePerWaterMass;
+    request.availableSurfaceHaliteSaltsSolutePerAreaKilogramsPerSquareMeter =
+        unfrozenWaterPerArea * ambientSoluteRatios.haliteSaltPerWaterMass;
+    const auto deposition = columnStratigraphy::depositOntoColumnStratigraphy(columns.stratigraphy, cellIndex, request);
+    if (deposition.withdrawnSurfaceWaterPerAreaKilogramsPerSquareMeter > 0.0) {
+        planetColumns::withdrawUnfrozenSurfaceWaterForPoreSaturation(
+            columns, cellIndex, deposition.withdrawnSurfaceWaterPerAreaKilogramsPerSquareMeter * cellArea);
     }
+    localExchange.accumulate(planetColumns::SurfaceFluidAndSoluteExchange{
+        .surfaceRunoffWaterMassKilograms = 0.0,
+        .dissolvedCarbonateSoluteMassKilograms =
+            -deposition.withdrawnSurfaceCarbonateSolutePerAreaKilogramsPerSquareMeter * cellArea,
+        .dissolvedSilicaSoluteMassKilograms =
+            -deposition.withdrawnSurfaceSilicaAndIronSolutePerAreaKilogramsPerSquareMeter * cellArea,
+        .dissolvedHaliteSaltMassKilograms =
+            -deposition.withdrawnSurfaceHaliteSaltsSolutePerAreaKilogramsPerSquareMeter * cellArea,
+    });
 }
 
 inline void finalizeCarbonateBiogenicDepositAtCell(planetColumns::PlanetColumns& columns, std::size_t cellIndex,
@@ -107,12 +136,21 @@ inline void depositSpatialCarbonateMass(planetColumns::PlanetColumns& columns, d
         return;
     }
 
+    const auto ambientSoluteRatios = planetColumns::computeAmbientSurfaceSoluteRatios(columns, workQueue);
     columnStratigraphy::reserveAdditionalStratigraphySlots(columns.stratigraphy, 1U);
     const auto sharedDerivedOutputs = planetColumns::buildStratigraphyDerivedOutputBuffers(columns);
+    planetColumns::DeterministicChunkBuffer<planetColumns::SurfaceFluidAndSoluteExchange> chunkSurfaceExchanges(
+        chunkCount);
+    planetColumns::DeterministicChunkBuffer<double> chunkDeltaVolatileEnergy(chunkCount, 0.0);
+    auto* chunkSurfacePointer = chunkSurfaceExchanges.data();
+    double* chunkEnergyPointer = chunkDeltaVolatileEnergy.data();
+
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum localDeposited{};
+            world::CompensatedSum localDeltaEnergy{};
+            planetColumns::CompensatedSurfaceFluidAndSoluteExchange localExchange{};
             constexpr std::size_t tileColumnCount = 64U;
             std::array<double, tileColumnCount> blockShares{};
             for (std::size_t blockBegin = beginIndex; blockBegin < endIndex; blockBegin += tileColumnCount) {
@@ -127,7 +165,8 @@ inline void depositSpatialCarbonateMass(planetColumns::PlanetColumns& columns, d
                     const double share = massToDepositKilograms * (weights[index] / totalWeight);
                     blockShares[offset] = share;
                     if (share > 0.0) {
-                        stageCarbonateDepositOntoColumnStratigraphy(columns, index, share);
+                        stageCarbonateDepositOntoColumnStratigraphy(columns, index, share, ambientSoluteRatios,
+                                                                    localExchange, localDeltaEnergy);
                         mutatedMask |= (1ULL << offset);
                     }
                     world::accumulate(localDeposited, share);
@@ -146,14 +185,29 @@ inline void depositSpatialCarbonateMass(planetColumns::PlanetColumns& columns, d
                 }
             }
             chunkWeightPointer[chunkIndex] = world::combined(localDeposited);
+            chunkSurfacePointer[chunkIndex] = localExchange.combined();
+            chunkEnergyPointer[chunkIndex] = world::combined(localDeltaEnergy);
         });
+
+    auto totalExchange = planetColumns::sumDeterministicSurfaceExchangeChunks(chunkSurfaceExchanges.span());
+    double totalDeltaEnergy = planetColumns::sumDeterministicChunkTotals(chunkDeltaVolatileEnergy.span());
     const double remainder =
         std::max(0.0, massToDepositKilograms - planetColumns::sumDeterministicChunkTotals(chunkWeightSums.span()));
     if (remainder > 0.0) {
-        stageCarbonateDepositOntoColumnStratigraphy(columns, lastPositive, remainder);
+        world::CompensatedSum remainderEnergy{};
+        planetColumns::CompensatedSurfaceFluidAndSoluteExchange remainderExchange{};
+        stageCarbonateDepositOntoColumnStratigraphy(columns, lastPositive, remainder, ambientSoluteRatios,
+                                                    remainderExchange, remainderEnergy);
         planetColumns::refreshColumnDerivedAggregatesFromStratigraphy(columns, lastPositive);
         finalizeCarbonateBiogenicDepositAtCell(columns, lastPositive, remainder, biogenicFractions[lastPositive]);
+        totalExchange.add(remainderExchange.combined());
+        totalDeltaEnergy += world::combined(remainderEnergy);
     }
+    if (totalDeltaEnergy != 0.0) {
+        columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules =
+            std::max(0.0, columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules + totalDeltaEnergy);
+    }
+    planetColumns::commitSurfaceFluidAndSoluteExchangeToAtmosphere(columns, totalExchange);
 }
 
 } // namespace derivean::simulation::columnAtmosphere::detail

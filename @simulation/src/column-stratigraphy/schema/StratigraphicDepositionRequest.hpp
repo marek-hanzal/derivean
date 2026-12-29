@@ -14,6 +14,9 @@ struct StratigraphicDepositionRequest {
     double evaporiteMassPerAreaKilogramsPerSquareMeter = 0.0;
     double surfaceIronMassPerAreaKilogramsPerSquareMeter = 0.0;
     double incomingPoreFluidMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double incomingCarbonateSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double incomingSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double incomingHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
     float initialPorosityFraction = 0.0F;
     float initialCementationFraction = 0.0F;
     float depositionLocalizationFraction = 0.0F;
@@ -24,6 +27,9 @@ struct StratigraphicDepositionRequest {
     bool forceUnconformityBoundary = false;
     bool subaqueousDeposition = false;
     double availableUnfrozenSurfaceWaterPerAreaKilogramsPerSquareMeter = 0.0;
+    double availableSurfaceCarbonateSolutePerAreaKilogramsPerSquareMeter = 0.0;
+    double availableSurfaceSilicaAndIronSolutePerAreaKilogramsPerSquareMeter = 0.0;
+    double availableSurfaceHaliteSaltsSolutePerAreaKilogramsPerSquareMeter = 0.0;
 };
 
 } // namespace derivean::simulation::columnStratigraphy

@@ -17,6 +17,7 @@
 #include "column-climate/fn/EvaluateTwoDimensionalSurfaceWind.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicPrecipitationWeights.hpp"
 #include "planet-columns/ColumnBiosphereTerrestrialTests.hpp"
+#include "planet-columns/SeedPlanetColumnStratigraphyTestHelper.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"

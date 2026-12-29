@@ -39,6 +39,9 @@ FluvialTransportStepResult evaluateFluvialStreamPowerTransport(
 
     const auto& grid = *columns.grid;
     columnStratigraphy::reserveAdditionalStratigraphySlots(columns.stratigraphy, 1U);
+    std::fill(workspace.evaporitePrecipitationDemandKilograms.begin(),
+              workspace.evaporitePrecipitationDemandKilograms.end(), 0.0);
+    planetColumns::CompensatedSurfaceFluidAndSoluteExchange evaporiteDissolutionExchange{};
     world::CompensatedSum transportedMassSum{};
     for (const std::uint32_t cellIndex : workspace.sortedCellIndices) {
         const double incomingBasalt = workspace.incomingSedimentBasaltKilograms[cellIndex];
@@ -54,10 +57,11 @@ FluvialTransportStepResult evaluateFluvialStreamPowerTransport(
         const double discharge = workspace.runoffDischargeCubicMetersPerSecond[cellIndex];
         const bool isEndorheicSink = (receiver == cellIndex) || (workspace.cellIsLocalTopographicPit[cellIndex] != 0U);
 
-        detail::evolveColumnEvaporiteForFluvialCell(
+        workspace.evaporitePrecipitationDemandKilograms[cellIndex] = detail::evolveColumnEvaporiteDissolutionAndDemand(
             columns, cellIndex, isSubmerged, isEndorheicSink, climateContext.subBoilingMask[cellIndex] != 0U, cellArea,
             discharge, climateContext.grossPrecipitationMetersPerSecond[cellIndex],
-            climateContext.potentialEvaporationMetersPerSecond[cellIndex], durationSeconds);
+            climateContext.potentialEvaporationMetersPerSecond[cellIndex], durationSeconds,
+            evaporiteDissolutionExchange);
 
         if (isSubmerged || receiver == cellIndex) {
             const detail::FluvialSedimentPacket sinkPacket{
@@ -180,6 +184,10 @@ FluvialTransportStepResult evaluateFluvialStreamPowerTransport(
         }
         workspace.runoffDischargeCubicMetersPerSecond[receiver] += discharge;
     }
+
+    planetColumns::commitSurfaceFluidAndSoluteExchangeToAtmosphere(columns, evaporiteDissolutionExchange.combined());
+    detail::commitLimitedEvaporitePrecipitationPass(columns, workspace.evaporitePrecipitationDemandKilograms,
+                                                    cellChunkSize, workQueue);
 
     result.transportedCrustMassKilograms = world::combined(transportedMassSum);
     if (result.transportedCrustMassKilograms > 0.0) {

@@ -21,13 +21,14 @@ struct StagedLayerTile {
     alignas(64) std::array<double, cacheTileColumnCount> evaporite{};
     alignas(64) std::array<double, cacheTileColumnCount> iron{};
     alignas(64) std::array<double, cacheTileColumnCount> poreFluid{};
+    alignas(64) std::array<double, cacheTileColumnCount> dissolvedSolute{};
     alignas(64) std::array<float, cacheTileColumnCount> porosity{};
     alignas(64) std::array<float, cacheTileColumnCount> cementation{};
     alignas(64) std::array<float, cacheTileColumnCount> damage{};
 };
 
 struct StagedDerivedOutputsTile {
-    alignas(64) std::array<double, cacheTileColumnCount> basaltMass{};
+    alignas(64) std::array<double, cacheTileColumnCount> maficSilicateMass{};
     alignas(64) std::array<double, cacheTileColumnCount> felsicMass{};
     alignas(64) std::array<double, cacheTileColumnCount> coarseMass{};
     alignas(64) std::array<double, cacheTileColumnCount> fineMass{};
@@ -36,7 +37,7 @@ struct StagedDerivedOutputsTile {
     alignas(64) std::array<double, cacheTileColumnCount> ironMass{};
     alignas(64) std::array<double, cacheTileColumnCount> poreFluidMass{};
     alignas(64) std::array<double, cacheTileColumnCount> lithification{};
-    alignas(64) std::array<double, cacheTileColumnCount> basaltThickness{};
+    alignas(64) std::array<double, cacheTileColumnCount> maficSilicateThickness{};
     alignas(64) std::array<double, cacheTileColumnCount> felsicThickness{};
     alignas(64) std::array<double, cacheTileColumnCount> totalThickness{};
     alignas(64) std::array<double, cacheTileColumnCount> totalMassPerArea{};
@@ -68,6 +69,12 @@ inline void gatherLayerTile(const StratigraphicLayerReadPointers& layer, std::si
     std::memcpy(tile.evaporite.data(), layer.evaporiteMassPerArea + blockBegin, doubleBytes);
     std::memcpy(tile.iron.data(), layer.surfaceIronMassPerArea + blockBegin, doubleBytes);
     std::memcpy(tile.poreFluid.data(), layer.poreFluidMassPerArea + blockBegin, doubleBytes);
+    for (std::size_t offset = 0U; offset < count; ++offset) {
+        tile.dissolvedSolute[offset] =
+            std::max(0.0, layer.dissolvedCarbonateSoluteMassPerArea[blockBegin + offset]) +
+            std::max(0.0, layer.dissolvedSilicaAndIronSoluteMassPerArea[blockBegin + offset]) +
+            std::max(0.0, layer.dissolvedHaliteSaltsSoluteMassPerArea[blockBegin + offset]);
+    }
     std::memcpy(tile.porosity.data(), layer.porosityFraction + blockBegin, floatBytes);
     std::memcpy(tile.cementation.data(), layer.cementationFraction + blockBegin, floatBytes);
     std::memcpy(tile.damage.data(), layer.brittleDamageFraction + blockBegin, floatBytes);
@@ -78,7 +85,7 @@ inline void scatterDerivedOutputsTile(ColumnStratigraphyState& state,
                                       std::size_t blockBegin, std::size_t count,
                                       const StagedDerivedOutputsTile& outputTile) noexcept {
     const std::size_t doubleBytes = count * sizeof(double);
-    std::memcpy(outputs.basaltMassKilograms + blockBegin, outputTile.basaltMass.data(), doubleBytes);
+    std::memcpy(outputs.maficSilicateMassKilograms + blockBegin, outputTile.maficSilicateMass.data(), doubleBytes);
     std::memcpy(outputs.felsicMassKilograms + blockBegin, outputTile.felsicMass.data(), doubleBytes);
     std::memcpy(outputs.coarseSiliciclasticMassKilograms + blockBegin, outputTile.coarseMass.data(), doubleBytes);
     std::memcpy(outputs.fineSiliciclasticMassKilograms + blockBegin, outputTile.fineMass.data(), doubleBytes);
@@ -88,7 +95,8 @@ inline void scatterDerivedOutputsTile(ColumnStratigraphyState& state,
     std::memcpy(outputs.surfaceIronMassKilograms + blockBegin, outputTile.ironMass.data(), doubleBytes);
     std::memcpy(outputs.crustalPoreFluidMassKilograms + blockBegin, outputTile.poreFluidMass.data(), doubleBytes);
     std::memcpy(outputs.sedimentLithificationFraction + blockBegin, outputTile.lithification.data(), doubleBytes);
-    std::memcpy(outputs.basaltThicknessMeters + blockBegin, outputTile.basaltThickness.data(), doubleBytes);
+    std::memcpy(outputs.maficSilicateThicknessMeters + blockBegin, outputTile.maficSilicateThickness.data(),
+                doubleBytes);
     std::memcpy(outputs.felsicThicknessMeters + blockBegin, outputTile.felsicThickness.data(), doubleBytes);
     std::memcpy(outputs.crustalTotalThicknessMeters + blockBegin, outputTile.totalThickness.data(), doubleBytes);
     std::memcpy(outputs.crustalTotalMassPerAreaKilogramsPerSquareMeter + blockBegin, outputTile.totalMassPerArea.data(),
@@ -103,8 +111,9 @@ inline void scatterDerivedOutputsTile(ColumnStratigraphyState& state,
     if (outputs.soilRegolithMassKilograms != nullptr) {
         double* soil = outputs.soilRegolithMassKilograms + blockBegin;
         for (std::size_t offset = 0U; offset < count; ++offset) {
-            const double maximumSoil = std::max(0.0, (outputTile.basaltMass[offset] + outputTile.felsicMass[offset]) -
-                                                         (outputTile.coarseMass[offset] + outputTile.fineMass[offset]));
+            const double maximumSoil =
+                std::max(0.0, (outputTile.maficSilicateMass[offset] + outputTile.felsicMass[offset]) -
+                                  (outputTile.coarseMass[offset] + outputTile.fineMass[offset]));
             if (soil[offset] > maximumSoil) {
                 soil[offset] = maximumSoil;
             }

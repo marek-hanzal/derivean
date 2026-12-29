@@ -18,7 +18,8 @@ void compactEmptyStratigraphicHorizons(ColumnStratigraphyState& state, std::size
     for (std::uint32_t readIndex = 0U; readIndex < activeCount; ++readIndex) {
         const StratigraphicHorizonUnit unit = readStratigraphicHorizonUnit(state, columnIndex, readIndex);
         const double totalMass = computeHorizonTotalSolidMassPerAreaKilogramsPerSquareMeter(unit) +
-                                 std::max(0.0, unit.poreFluidMassPerAreaKilogramsPerSquareMeter);
+                                 std::max(0.0, unit.poreFluidMassPerAreaKilogramsPerSquareMeter) +
+                                 computeHorizonDissolvedSoluteMassPerAreaKilogramsPerSquareMeter(unit);
         if (totalMass > 0.0) {
             if (writeIndex != readIndex) {
                 writeStratigraphicHorizonUnit(state, columnIndex, writeIndex, unit);
@@ -104,6 +105,14 @@ StratigraphicExcavationResult excavateColumnStratigraphyTopDown(
         const double removedIron =
             excavateSurfaceIron ? (unit.surfaceIronMassPerAreaKilogramsPerSquareMeter * takeFraction) : 0.0;
         const double removedFluid = unit.poreFluidMassPerAreaKilogramsPerSquareMeter * takeFraction;
+        const double remainingFluid = std::max(0.0, unit.poreFluidMassPerAreaKilogramsPerSquareMeter - removedFluid);
+        const double soluteFraction = remainingFluid > 0.0 ? takeFraction : 1.0;
+        const double removedCarbSolute =
+            unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter * soluteFraction;
+        const double removedSilSolute =
+            unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter * soluteFraction;
+        const double removedSaltSolute =
+            unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter * soluteFraction;
 
         unit.maficSilicateMassPerAreaKilogramsPerSquareMeter -= removedMafic;
         unit.felsicSilicateMassPerAreaKilogramsPerSquareMeter -= removedFelsic;
@@ -112,7 +121,14 @@ StratigraphicExcavationResult excavateColumnStratigraphyTopDown(
         unit.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter -= removedCarbonate;
         unit.evaporiteMassPerAreaKilogramsPerSquareMeter -= removedEvaporite;
         unit.surfaceIronMassPerAreaKilogramsPerSquareMeter -= removedIron;
-        unit.poreFluidMassPerAreaKilogramsPerSquareMeter -= removedFluid;
+        unit.poreFluidMassPerAreaKilogramsPerSquareMeter = remainingFluid;
+        unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter =
+            std::max(0.0, unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter - removedCarbSolute);
+        unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter =
+            std::max(0.0, unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter - removedSilSolute);
+        unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter =
+            std::max(0.0, unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter - removedSaltSolute);
+        syncStratigraphicUnitSoluteFractionsFromMasses(unit);
         clampStratigraphicHorizonUnitInPlace(unit);
         writeStratigraphicHorizonUnit(state, columnIndex, unitIndex, unit);
 
@@ -124,6 +140,9 @@ StratigraphicExcavationResult excavateColumnStratigraphyTopDown(
         result.removedEvaporiteMassPerAreaKilogramsPerSquareMeter += removedEvaporite;
         result.removedSurfaceIronMassPerAreaKilogramsPerSquareMeter += removedIron;
         result.liberatedPoreFluidMassPerAreaKilogramsPerSquareMeter += removedFluid;
+        result.liberatedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter += removedCarbSolute;
+        result.liberatedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter += removedSilSolute;
+        result.liberatedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter += removedSaltSolute;
         result.excavatedBulkThicknessMeters += properties.bulkThicknessMeters * takeFraction;
         if (takeFraction >= 1.0 - 1.0e-12) {
             result.strippedAtLeastOneFullUnit = true;
@@ -135,102 +154,6 @@ StratigraphicExcavationResult excavateColumnStratigraphyTopDown(
     }
     compactEmptyStratigraphicHorizons(state, columnIndex);
     return result;
-}
-
-double removeExplicitConstituentsTopDownFromColumnStratigraphy(
-    ColumnStratigraphyState& state, std::size_t columnIndex, double removedMaficPerArea, double removedFelsicPerArea,
-    double removedCoarsePerArea, double removedFinePerArea, double removedCarbonatePerArea,
-    double removedEvaporitePerArea, double removedIronPerArea, bool markErosionHiatus) noexcept {
-    if (columnIndex >= state.activeUnitCount.size()) {
-        return 0.0;
-    }
-    double remainingMafic = std::max(0.0, removedMaficPerArea);
-    double remainingFelsic = std::max(0.0, removedFelsicPerArea);
-    double remainingCoarse = std::max(0.0, removedCoarsePerArea);
-    double remainingFine = std::max(0.0, removedFinePerArea);
-    double remainingCarbonate = std::max(0.0, removedCarbonatePerArea);
-    double remainingEvaporite = std::max(0.0, removedEvaporitePerArea);
-    double remainingIron = std::max(0.0, removedIronPerArea);
-    double liberatedPoreFluidPerArea = 0.0;
-    bool removedAnything = false;
-
-    const std::uint8_t activeCount = state.activeUnitCount[columnIndex];
-    for (int pass = 0; pass < 2; ++pass) {
-        const bool preserveUnremovedClastics = (pass == 0);
-        for (std::uint32_t reverseSlot = activeCount; reverseSlot > 0U; --reverseSlot) {
-            if (!(remainingMafic > 0.0) && !(remainingFelsic > 0.0) && !(remainingCoarse > 0.0) &&
-                !(remainingFine > 0.0) && !(remainingCarbonate > 0.0) && !(remainingEvaporite > 0.0) &&
-                !(remainingIron > 0.0)) {
-                break;
-            }
-            const std::uint32_t unitIndex = reverseSlot - 1U;
-            StratigraphicHorizonUnit unit = readStratigraphicHorizonUnit(state, columnIndex, unitIndex);
-            const double beforeSolidMass = computeHorizonTotalSolidMassPerAreaKilogramsPerSquareMeter(unit);
-            const double takeCoarse = std::min(unit.coarseClasticMassPerAreaKilogramsPerSquareMeter, remainingCoarse);
-            const double takeFine = std::min(unit.fineClasticMassPerAreaKilogramsPerSquareMeter, remainingFine);
-            double takeMafic = std::min(unit.maficSilicateMassPerAreaKilogramsPerSquareMeter, remainingMafic);
-            double takeFelsic = std::min(unit.felsicSilicateMassPerAreaKilogramsPerSquareMeter, remainingFelsic);
-            if (preserveUnremovedClastics && (takeMafic + takeFelsic) > 0.0) {
-                const double unitSilicate = unit.maficSilicateMassPerAreaKilogramsPerSquareMeter +
-                                            unit.felsicSilicateMassPerAreaKilogramsPerSquareMeter;
-                const double retainedUnitClastic =
-                    std::max(0.0, (unit.coarseClasticMassPerAreaKilogramsPerSquareMeter - takeCoarse) +
-                                      (unit.fineClasticMassPerAreaKilogramsPerSquareMeter - takeFine));
-                const double maximumSilicateTakeWithoutCannibalizingClastics =
-                    std::max(0.0, unitSilicate - retainedUnitClastic);
-                const double requestedSilicateTake = takeMafic + takeFelsic;
-                if (requestedSilicateTake > maximumSilicateTakeWithoutCannibalizingClastics) {
-                    const double scale = maximumSilicateTakeWithoutCannibalizingClastics / requestedSilicateTake;
-                    takeMafic *= scale;
-                    takeFelsic *= scale;
-                }
-            }
-            const double takeCarbonate =
-                std::min(unit.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter, remainingCarbonate);
-            const double takeEvaporite = std::min(unit.evaporiteMassPerAreaKilogramsPerSquareMeter, remainingEvaporite);
-            const double takeIron = std::min(unit.surfaceIronMassPerAreaKilogramsPerSquareMeter, remainingIron);
-
-            unit.maficSilicateMassPerAreaKilogramsPerSquareMeter -= takeMafic;
-            unit.felsicSilicateMassPerAreaKilogramsPerSquareMeter -= takeFelsic;
-            unit.coarseClasticMassPerAreaKilogramsPerSquareMeter -= takeCoarse;
-            unit.fineClasticMassPerAreaKilogramsPerSquareMeter -= takeFine;
-            unit.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter -= takeCarbonate;
-            unit.evaporiteMassPerAreaKilogramsPerSquareMeter -= takeEvaporite;
-            unit.surfaceIronMassPerAreaKilogramsPerSquareMeter -= takeIron;
-            remainingMafic = std::max(0.0, remainingMafic - takeMafic);
-            remainingFelsic = std::max(0.0, remainingFelsic - takeFelsic);
-            remainingCoarse = std::max(0.0, remainingCoarse - takeCoarse);
-            remainingFine = std::max(0.0, remainingFine - takeFine);
-            remainingCarbonate = std::max(0.0, remainingCarbonate - takeCarbonate);
-            remainingEvaporite = std::max(0.0, remainingEvaporite - takeEvaporite);
-            remainingIron = std::max(0.0, remainingIron - takeIron);
-
-            const double removedSolid = takeMafic + takeFelsic +
-                                        takeCarbonate * stoichiometricCarbonateMassPerCarbonDioxideMass +
-                                        takeEvaporite + takeIron;
-            if (removedSolid > 0.0) {
-                removedAnything = true;
-                if (beforeSolidMass > 0.0 && unit.poreFluidMassPerAreaKilogramsPerSquareMeter > 0.0) {
-                    const double fluidReleaseFraction = std::clamp(removedSolid / beforeSolidMass, 0.0, 1.0);
-                    const double releasedFluid =
-                        unit.poreFluidMassPerAreaKilogramsPerSquareMeter * fluidReleaseFraction;
-                    unit.poreFluidMassPerAreaKilogramsPerSquareMeter -= releasedFluid;
-                    liberatedPoreFluidPerArea += releasedFluid;
-                }
-            }
-            clampStratigraphicHorizonUnitInPlace(unit);
-            writeStratigraphicHorizonUnit(state, columnIndex, unitIndex, unit);
-        }
-        if (!(remainingMafic > 0.0) && !(remainingFelsic > 0.0)) {
-            break;
-        }
-    }
-
-    if (markErosionHiatus && removedAnything) {
-        state.erosionHiatusPending[columnIndex] = 1U;
-    }
-    compactEmptyStratigraphicHorizons(state, columnIndex);
-    return liberatedPoreFluidPerArea;
 }
 
 } // namespace derivean::simulation::columnStratigraphy

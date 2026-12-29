@@ -9,6 +9,7 @@
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/DepositMetallicIronToCore.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/SurfaceSoluteExchangeHelpers.hpp"
 #include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "rheology/fn/MeltMobility.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
@@ -126,7 +127,8 @@ MetallicDiapirSegregationSummary evolveColumnMetallicDiapirSegregation(planetCol
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
     planetColumns::DeterministicChunkBuffer<double> chunkSegregatedIronMass(chunkCount, 0.0);
     planetColumns::DeterministicChunkBuffer<double> chunkSegregatedIronEnergy(chunkCount, 0.0);
-    planetColumns::DeterministicChunkBuffer<double> chunkLiberatedPoreFluid(chunkCount, 0.0);
+    planetColumns::DeterministicChunkBuffer<planetColumns::SurfaceFluidAndSoluteExchange> chunkSurfaceExchange(
+        chunkCount);
     planetColumns::DeterministicChunkBuffer<std::uint32_t> chunkActiveColumnCount(chunkCount, 0U);
 
     planetColumns::dispatchDeterministicChunks(
@@ -134,7 +136,7 @@ MetallicDiapirSegregationSummary evolveColumnMetallicDiapirSegregation(planetCol
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum localIronMass{};
             world::CompensatedSum localIronEnergy{};
-            world::CompensatedSum localLiberatedPoreFluid{};
+            planetColumns::CompensatedSurfaceFluidAndSoluteExchange localExchange{};
             std::uint32_t localActiveCount = 0U;
             for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
                 const double currentIronMassKilograms = columns.surfaceIronMassKilograms[columnIndex];
@@ -181,14 +183,19 @@ MetallicDiapirSegregationSummary evolveColumnMetallicDiapirSegregation(planetCol
                 const double actualRemovedEnergyJoules = preRemovalCrustEnergyJoules - updatedCrustEnergyJoules;
                 columns.crustInternalEnergyJoules[columnIndex] = updatedCrustEnergyJoules;
 
-                if (liberatedFluidMassKilograms > 0.0) {
-                    if (columns.parameters.enableAtmosphere) {
-                        world::accumulate(localLiberatedPoreFluid, liberatedFluidMassKilograms);
-                    } else {
-                        planetColumns::returnLiberatedPoreFluidToColumn(columns, columnIndex,
-                                                                        liberatedFluidMassKilograms);
-                    }
-                }
+                const double runoff = liberatedFluidMassKilograms > 0.0
+                                          ? planetColumns::returnLiberatedPoreFluidToColumnOrAtmosphereRunoff(
+                                                columns, columnIndex, liberatedFluidMassKilograms)
+                                          : 0.0;
+                localExchange.accumulate(planetColumns::SurfaceFluidAndSoluteExchange{
+                    .surfaceRunoffWaterMassKilograms = runoff,
+                    .dissolvedCarbonateSoluteMassKilograms =
+                        removal.removedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter * cellAreaSquareMeters,
+                    .dissolvedSilicaSoluteMassKilograms =
+                        removal.removedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter * cellAreaSquareMeters,
+                    .dissolvedHaliteSaltMassKilograms =
+                        removal.removedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter * cellAreaSquareMeters,
+                });
 
                 planetColumns::refreshColumnDerivedAggregatesFromStratigraphy(columns, columnIndex);
                 const double updatedFlexuralMassPerArea =
@@ -208,7 +215,7 @@ MetallicDiapirSegregationSummary evolveColumnMetallicDiapirSegregation(planetCol
             }
             chunkSegregatedIronMass[chunkIndex] = world::combined(localIronMass);
             chunkSegregatedIronEnergy[chunkIndex] = world::combined(localIronEnergy);
-            chunkLiberatedPoreFluid[chunkIndex] = world::combined(localLiberatedPoreFluid);
+            chunkSurfaceExchange[chunkIndex] = localExchange.combined();
             chunkActiveColumnCount[chunkIndex] = localActiveCount;
         });
 
@@ -216,8 +223,6 @@ MetallicDiapirSegregationSummary evolveColumnMetallicDiapirSegregation(planetCol
         planetColumns::sumDeterministicChunkTotals(chunkSegregatedIronMass.span());
     const double totalSegregatedIronEnergyJoules =
         planetColumns::sumDeterministicChunkTotals(chunkSegregatedIronEnergy.span());
-    const double totalLiberatedPoreFluidKilograms =
-        planetColumns::sumDeterministicChunkTotals(chunkLiberatedPoreFluid.span());
     std::uint32_t totalActiveColumns = 0U;
     for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
         totalActiveColumns += chunkActiveColumnCount[chunkIndex];
@@ -226,9 +231,8 @@ MetallicDiapirSegregationSummary evolveColumnMetallicDiapirSegregation(planetCol
         planetColumns::depositMetallicIronIntoCoreReservoir(columns, totalSegregatedIronMassKilograms,
                                                             totalSegregatedIronEnergyJoules, true);
     }
-    if (totalLiberatedPoreFluidKilograms > 0.0 && columns.parameters.enableAtmosphere) {
-        columns.atmosphere.condensedSurfaceWaterMassKilograms += totalLiberatedPoreFluidKilograms;
-    }
+    planetColumns::commitSurfaceFluidAndSoluteExchangeToAtmosphere(
+        columns, planetColumns::sumDeterministicSurfaceExchangeChunks(chunkSurfaceExchange.span()));
 
     summary.segregatedCoreIronMassKilograms = totalSegregatedIronMassKilograms;
     summary.segregatedCoreIronEnergyJoules = totalSegregatedIronEnergyJoules;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "planet-columns/schema/SurfaceFluidAndSoluteExchange.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -65,7 +67,10 @@ struct CrustalDifferentiationWorkspace {
     std::vector<double> chunkOverflowRecycled;
     std::vector<double> chunkBuriedVegetationCarbon;
     std::vector<double> chunkRecycledCarbonateCarbonDioxide;
+    std::vector<double> chunkRecycledEvaporiteSalt;
     std::vector<double> chunkRecycledPoreFluid;
+    std::vector<planetColumns::SurfaceFluidAndSoluteExchange> chunkRecycledSurfaceExchange;
+    std::vector<double> chunkDeltaVolatileEnergy;
     std::vector<double> chunkSegregatedCoreIronMass;
     std::vector<double> chunkSegregatedCoreIronEnergy;
 

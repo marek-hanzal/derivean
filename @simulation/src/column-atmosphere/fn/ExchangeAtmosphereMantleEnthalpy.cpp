@@ -46,7 +46,9 @@ void exchangeMantleVolatileEnthalpy(planetColumns::PlanetColumns& columns, Globa
              computeCondensedWaterSpecificEnthalpyJoulesPerKilogram(meanSurfaceTemperatureKelvin)) +
         outgassingResult.subductedMantleReturnNitrogenKilograms *
             (mantleDissolvedVolatileSpecificHeatJoulesPerKilogramKelvin * meanMantleTemperatureKelvin -
-             nitrogenGasSpecificHeatJoulesPerKilogramKelvin * meanSurfaceTemperatureKelvin);
+             nitrogenGasSpecificHeatJoulesPerKilogramKelvin * meanSurfaceTemperatureKelvin) +
+        outgassingResult.volcanicOutgassedSaltKilograms * evaporiteSaltSpecificHeatJoulesPerKilogramKelvin *
+            (meanSurfaceTemperatureKelvin - meanMantleTemperatureKelvin);
 
     double mantleVolatileSensibleIntoMantleJoules = 0.0;
     if (atmosphere.lastEquilibratedMantleTemperatureKelvin > 0.0) {
@@ -59,10 +61,13 @@ void exchangeMantleVolatileEnthalpy(planetColumns::PlanetColumns& columns, Globa
         const double preReactionMantleNitrogenMass =
             std::max(0.0, atmosphere.mantleNitrogenMassKilograms + totalMantleOutgassedNitrogen -
                               outgassingResult.subductedMantleReturnNitrogenKilograms);
+        const double preReactionMantleSaltMass =
+            std::max(0.0, atmosphere.mantleSaltMassKilograms + outgassingResult.volcanicOutgassedSaltKilograms);
         const double preReactionMantleVolatileHeatCapacity =
             preReactionMantleWaterMass * waterVaporSpecificHeatJoulesPerKilogramKelvin +
             (preReactionMantleCarbonDioxideMass + preReactionMantleNitrogenMass) *
-                mantleDissolvedVolatileSpecificHeatJoulesPerKilogramKelvin;
+                mantleDissolvedVolatileSpecificHeatJoulesPerKilogramKelvin +
+            preReactionMantleSaltMass * evaporiteSaltSpecificHeatJoulesPerKilogramKelvin;
         mantleVolatileSensibleIntoMantleJoules =
             preReactionMantleVolatileHeatCapacity *
             (atmosphere.lastEquilibratedMantleTemperatureKelvin - meanMantleTemperatureKelvin);
@@ -71,7 +76,8 @@ void exchangeMantleVolatileEnthalpy(planetColumns::PlanetColumns& columns, Globa
     const double postReactionMantleVolatileHeatCapacity =
         atmosphere.mantleWaterMassKilograms * waterVaporSpecificHeatJoulesPerKilogramKelvin +
         (atmosphere.mantleCarbonDioxideMassKilograms + atmosphere.mantleNitrogenMassKilograms) *
-            mantleDissolvedVolatileSpecificHeatJoulesPerKilogramKelvin;
+            mantleDissolvedVolatileSpecificHeatJoulesPerKilogramKelvin +
+        atmosphere.mantleSaltMassKilograms * evaporiteSaltSpecificHeatJoulesPerKilogramKelvin;
     const double effectiveMantleRockHeatCapacity =
         std::max(workingSurface.totalMantleMassKilograms, 0.0) *
         planetColumns::mantleSpecificHeatCapacityAtTemperatureJoulesPerKilogramKelvin(meanMantleTemperatureKelvin);

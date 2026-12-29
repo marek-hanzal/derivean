@@ -66,11 +66,14 @@ std::expected<double, std::string> verifyConstituentMassStep(const PlanetColumnB
     const double coreDrift = std::abs((afterBalance.coreMassKilograms - beforeBalance.coreMassKilograms) -
                                       (bolideDeltas.coreAccretedMassKilograms + segregatedCoreIronDelta));
     const double ironDrift = std::abs((afterIron - beforeIron) - bolideDeltas.ironAccretedMassKilograms);
-    const double beforeSilicate = beforeBalance.mantleMassKilograms + beforeBalance.basaltMassKilograms +
-                                  beforeBalance.felsicMassKilograms +
-                                  beforeBalance.atmosphericSilicateVaporMassKilograms;
-    const double afterSilicate = afterBalance.mantleMassKilograms + afterBalance.basaltMassKilograms +
-                                 afterBalance.felsicMassKilograms + afterBalance.atmosphericSilicateVaporMassKilograms;
+    const double beforeSilicate =
+        beforeBalance.mantleMassKilograms + beforeBalance.basaltMassKilograms + beforeBalance.felsicMassKilograms +
+        beforeBalance.atmosphericSilicateVaporMassKilograms + beforeBalance.boundCarbonateCationMassKilograms +
+        beforeBalance.dissolvedSurfaceSilicaMassKilograms + beforeBalance.crustalPoreSilicaAndIronSoluteMassKilograms;
+    const double afterSilicate =
+        afterBalance.mantleMassKilograms + afterBalance.basaltMassKilograms + afterBalance.felsicMassKilograms +
+        afterBalance.atmosphericSilicateVaporMassKilograms + afterBalance.boundCarbonateCationMassKilograms +
+        afterBalance.dissolvedSurfaceSilicaMassKilograms + afterBalance.crustalPoreSilicaAndIronSoluteMassKilograms;
     const double silicateDrift = std::abs((afterSilicate - beforeSilicate) + escapedSilicateVaporDelta -
                                           bolideDeltas.silicateAccretedMassKilograms);
     const double waterDrift =
@@ -87,6 +90,8 @@ std::expected<double, std::string> verifyConstituentMassStep(const PlanetColumnB
     const double nitrogenDrift = std::abs(
         (afterBalance.totalConservedNitrogenMassKilograms - beforeBalance.totalConservedNitrogenMassKilograms) +
         escapedNitrogenDelta - bolideNitrogenDelta);
+    const double evaporiteSaltDrift = std::abs(afterBalance.totalConservedEvaporiteSaltMassKilograms -
+                                               beforeBalance.totalConservedEvaporiteSaltMassKilograms);
     const double spatialCarbonateDrift =
         std::abs(afterBalance.spatialCrustCarbonateMassKilograms - afterBalance.crustCarbonateMassKilograms);
     const double spatialCarbonateScale =
@@ -114,13 +119,16 @@ std::expected<double, std::string> verifyConstituentMassStep(const PlanetColumnB
         redoxOxygenDrift > massConservationRelativeTolerance * redoxOxygenScale ||
         nitrogenDrift > massConservationRelativeTolerance *
                             std::max({beforeBalance.totalConservedNitrogenMassKilograms, bolideNitrogenDelta, 1.0}) ||
+        evaporiteSaltDrift >
+            massConservationRelativeTolerance * std::max(beforeBalance.totalConservedEvaporiteSaltMassKilograms, 1.0) ||
         spatialCarbonateDrift > massConservationRelativeTolerance * spatialCarbonateScale ||
         massDriftKilograms > massConservationRelativeTolerance * massScaleKilograms) {
         return std::unexpected(std::format("Constituent mass conservation violated: core={:.3e} iron={:.3e} "
-                                           "silicate={:.3e} water={:.3e} carbon={:.3e} "
-                                           "oxygen={:.3e} n2={:.3e} spatialCarbonate={:.3e} total={:.3e} kg",
+                                           "silicate={:.3e} water={:.3e} carbon={:.3e} oxygen={:.3e} n2={:.3e} "
+                                           "salt={:.3e} spatialCarbonate={:.3e} total={:.3e} kg",
                                            coreDrift, ironDrift, silicateDrift, waterDrift, elementalCarbonDrift,
-                                           redoxOxygenDrift, nitrogenDrift, spatialCarbonateDrift, massDriftKilograms));
+                                           redoxOxygenDrift, nitrogenDrift, evaporiteSaltDrift, spatialCarbonateDrift,
+                                           massDriftKilograms));
     }
     return totalAtmosphericEscapedMassDelta;
 }

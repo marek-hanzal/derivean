@@ -10,6 +10,8 @@
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 
+#include "planet-columns/schema/SurfaceFluidAndSoluteExchange.hpp"
+
 #include <cstddef>
 #include <cstdint>
 
@@ -55,14 +57,26 @@ void computeIncomingArcLimiters(const planetColumns::PlanetColumns& columns,
 struct CellDifferentiationCommitResult {
     double destroyedVegetationCarbonKilograms = 0.0;
     double recycledCarbonateCarbonDioxideKilograms = 0.0;
+    double recycledEvaporiteSaltKilograms = 0.0;
     double recycledPoreFluidMassKilograms = 0.0;
+    double returnedCarbonateCationToMantleKilograms = 0.0;
+    double deltaVolatileInternalEnergyJoules = 0.0;
+    planetColumns::SurfaceFluidAndSoluteExchange surfaceSoluteExchange{};
     double segregatedCoreIronMassKilograms = 0.0;
     double segregatedCoreIronEnergyJoules = 0.0;
 };
 
+void attenuateCellDifferentiationSurfaceOverlays(planetColumns::PlanetColumns& columns, std::uint32_t selfCell,
+                                                 double resurfacingFraction) noexcept;
+
+void applyCellDifferentiationStratigraphyMutations(planetColumns::PlanetColumns& columns, std::uint32_t selfCell,
+                                                   double cellArea, double inverseArea,
+                                                   const CellDifferentiationCommitInputs& commitInputs,
+                                                   CellDifferentiationCommitResult& commitResult) noexcept;
+
 [[nodiscard]] CellDifferentiationCommitResult commitCellDifferentiationColumnState(
     planetColumns::PlanetColumns& columns, std::uint32_t cellIndex, const CellDifferentiationCommitInputs& commitInputs,
-    ColumnSurfaceResurfacingOutput* surfaceResurfacingOut) noexcept;
+    double safeCationEnthalpyPerKilogram, ColumnSurfaceResurfacingOutput* surfaceResurfacingOut) noexcept;
 
 void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& columns,
                                                const planetColumns::CompactColumnGridGeometry& compactGeometry,

@@ -12,6 +12,10 @@ struct ChunkBalanceTotals {
     double felsicMass = 0.0;
     double surfaceIronMass = 0.0;
     double crustalPoreFluidMass = 0.0;
+    double spatialEvaporiteMass = 0.0;
+    double crustalPoreCarbonateSoluteMass = 0.0;
+    double crustalPoreSilicaAndIronSoluteMass = 0.0;
+    double crustalPoreHaliteSoluteMass = 0.0;
     double waterMass = 0.0;
     double surfaceIceMass = 0.0;
     double continentalIceMass = 0.0;

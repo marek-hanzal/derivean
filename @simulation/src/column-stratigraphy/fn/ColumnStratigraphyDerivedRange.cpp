@@ -127,7 +127,7 @@ void evaluateAndWriteColumnStratigraphyDerivedRange(ColumnStratigraphyState& sta
 
                 const double carbonateRock = carbonateCarbonDioxide * stoichiometricCarbonateMassPerCarbonDioxideMass;
                 const double solidMass = silicate + carbonateRock + evaporite + iron;
-                const double totalMass = solidMass + poreFluid;
+                const double totalMass = solidMass + poreFluid + scratch.layerTile.dissolvedSolute[offset];
                 double bulkThickness = 0.0;
                 double thermalResistance = 0.0;
                 if (totalMass > 0.0) {
@@ -168,27 +168,26 @@ void evaluateAndWriteColumnStratigraphyDerivedRange(ColumnStratigraphyState& sta
         for (std::size_t offset = 0U; offset < count; ++offset) {
             const std::uint32_t activeCount = scratch.activeCounts[offset];
             const double cellArea = std::max(scratch.cellAreas[offset], 1.0);
-            const double basaltMass = scratch.sumMafic[offset] * cellArea;
+            const double maficSilicateMass = scratch.sumMafic[offset] * cellArea;
             const double felsicMass = scratch.sumFelsic[offset] * cellArea;
-            const double totalSilicate = basaltMass + felsicMass;
+            const double totalSilicate = maficSilicateMass + felsicMass;
             const double coarseMass = std::min(scratch.sumCoarse[offset] * cellArea, totalSilicate);
             const double fineMass =
                 std::min(scratch.sumFine[offset] * cellArea, std::max(0.0, totalSilicate - coarseMass));
-            scratch.outputTile.basaltMass[offset] = basaltMass;
+            scratch.outputTile.maficSilicateMass[offset] = maficSilicateMass;
             scratch.outputTile.felsicMass[offset] = felsicMass;
             scratch.outputTile.coarseMass[offset] = coarseMass;
             scratch.outputTile.fineMass[offset] = fineMass;
             scratch.outputTile.carbonateMass[offset] = scratch.sumCarbonate[offset] * cellArea;
             scratch.outputTile.evaporiteThickness[offset] =
-                std::clamp(scratch.sumEvaporite[offset] * detail::inverseEvaporiteDensity, 0.0,
-                           outputs.maximumEvaporiteThicknessMeters);
+                std::max(0.0, scratch.sumEvaporite[offset] * detail::inverseEvaporiteDensity);
             scratch.outputTile.ironMass[offset] = scratch.sumIron[offset] * cellArea;
             scratch.outputTile.poreFluidMass[offset] = scratch.sumPoreFluid[offset] * cellArea;
             scratch.outputTile.lithification[offset] =
                 scratch.sumSedimentMass[offset] > 0.0
                     ? std::clamp(scratch.sumWeightedCementation[offset] / scratch.sumSedimentMass[offset], 0.0, 1.0)
                     : 0.0;
-            scratch.outputTile.basaltThickness[offset] = scratch.sumMafic[offset] * detail::inverseMaficDensity;
+            scratch.outputTile.maficSilicateThickness[offset] = scratch.sumMafic[offset] * detail::inverseMaficDensity;
             scratch.outputTile.felsicThickness[offset] = scratch.sumFelsic[offset] * detail::inverseFelsicDensity;
             scratch.outputTile.airyElevation[offset] =
                 scratch.outputTile.totalThickness[offset] -

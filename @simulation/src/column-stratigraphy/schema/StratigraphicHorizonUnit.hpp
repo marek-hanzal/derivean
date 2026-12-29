@@ -17,11 +17,17 @@ struct StratigraphicHorizonUnit {
     double evaporiteMassPerAreaKilogramsPerSquareMeter = 0.0;
     double surfaceIronMassPerAreaKilogramsPerSquareMeter = 0.0;
 
-    // Conserved pore / bound fluid areal mass density [kg/m^2] and reactive solute fractions in [0, 1].
+    // Conserved pore / bound fluid areal mass density [kg/m^2], derived IUPAC solute mass fractions in [0, w_max],
+    // and authoritative double-precision conserved dissolved solute areal mass densities [kg/m^2] (CaCO3(aq),
+    // SiO2(aq), NaCl(aq)). Keeping the float fractions in place preserves downstream @engine subgrid ABI compatibility
+    // while double-precision areal masses eliminate float32 drift across merge, advection, and diagenesis.
     double poreFluidMassPerAreaKilogramsPerSquareMeter = 0.0;
     float dissolvedCarbonateSoluteFraction = 0.0F;
     float dissolvedSilicaAndIronSoluteFraction = 0.0F;
     float dissolvedHaliteSaltsSoluteFraction = 0.0F;
+    double dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
 
     // Physical diagenetic, metamorphic, and mechanical state.
     float porosityFraction = 0.0F;

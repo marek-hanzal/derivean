@@ -17,6 +17,7 @@
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-columns/SeedPlanetColumnStratigraphyTestHelper.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
@@ -538,11 +539,11 @@ void checkSurfaceAccessibleFluidLidAndWarmLowerCrustFastPath(int& failures, core
         .freshRidgeFraction = 0.50,
     };
     static_cast<void>(columnTectonics::detail::commitCellDifferentiationColumnState(differentiationPlanet, coolLandCell,
-                                                                                    ridgeCommitInputs, nullptr));
+                                                                                    ridgeCommitInputs, 0.0, nullptr));
     static_cast<void>(columnTectonics::detail::commitCellDifferentiationColumnState(
-        differentiationPlanet, coolOceanCell, ridgeCommitInputs, nullptr));
+        differentiationPlanet, coolOceanCell, ridgeCommitInputs, 0.0, nullptr));
     static_cast<void>(columnTectonics::detail::commitCellDifferentiationColumnState(
-        differentiationPlanet, moltenSurfaceCell, ridgeCommitInputs, nullptr));
+        differentiationPlanet, moltenSurfaceCell, ridgeCommitInputs, 0.0, nullptr));
     const double coolLandTotalCrustThickness = differentiationPlanet.basaltThicknessMeters[coolLandCell] +
                                                differentiationPlanet.felsicThicknessMeters[coolLandCell];
     requireSimulationCondition(

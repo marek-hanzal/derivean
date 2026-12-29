@@ -1,6 +1,7 @@
 #pragma once
 
 #include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
+#include "column-stratigraphy/schema/ExplicitConstituentRemovalResult.hpp"
 #include "column-stratigraphy/schema/StratigraphicExcavationResult.hpp"
 
 #include <cstddef>
@@ -28,9 +29,9 @@ struct TopDownSilicateCompositionSplit {
     bool excavateSurfaceIron, bool markErosionHiatus = true, double maximumCarbonateRemovalFraction = 1.0) noexcept;
 
 // Excavates explicit target areal masses of (mafic, felsic, surfaceIron, carbonate, evaporite) top-down across exposed
-// horizons (used by fluvial/glacial/coastal/aeolian erosion and impact basin excavation where caller pre-balanced
-// edge/basin conservation transfers), returning exact liberated pore fluid areal mass density [kg/m^2].
-double removeExplicitConstituentsTopDownFromColumnStratigraphy(
+// horizons, returning exact actually-removed constituent masses and liberated pore fluid & solutes [kg/m^2] so no
+// caller can ever credit a destination with more mass than was removed from stratigraphy.
+[[nodiscard]] ExplicitConstituentRemovalResult removeExplicitConstituentsTopDownFromColumnStratigraphy(
     ColumnStratigraphyState& state, std::size_t columnIndex, double removedMaficPerArea, double removedFelsicPerArea,
     double removedCoarsePerArea, double removedFinePerArea, double removedCarbonatePerArea,
     double removedEvaporitePerArea, double removedIronPerArea, bool markErosionHiatus = true) noexcept;
@@ -45,10 +46,15 @@ double withdrawBasalFelsicFromColumnStratigraphy(ColumnStratigraphyState& state,
     const ColumnStratigraphyState& state, std::size_t columnIndex) noexcept;
 
 // Removes delaminated mafic lower-crustal root strictly from basal horizons (unit 0..k), returning exact liberated
-// basal pore fluid, deep-buried carbonate CO2, and any co-segregated metallic iron areal mass densities.
+// basal pore fluid, dissolved solutes, deep-buried carbonate CO2, evaporite salt, and co-segregated metallic iron
+// areal mass densities [kg/m^2].
 struct BasalRemovalVolatileOutput {
     double removedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double removedEvaporiteMassPerAreaKilogramsPerSquareMeter = 0.0;
     double removedPoreFluidMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double removedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double removedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double removedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
     double removedSurfaceIronMassPerAreaKilogramsPerSquareMeter = 0.0;
 };
 

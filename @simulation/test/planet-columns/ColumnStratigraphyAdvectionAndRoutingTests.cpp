@@ -5,6 +5,7 @@
 #include "column-stratigraphy/fn/ColumnStratigraphyAdvection.hpp"
 #include "column-stratigraphy/fn/HorizonPhysicalProperties.hpp"
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
+#include "planet-columns/SeedPlanetColumnStratigraphyTestHelper.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 

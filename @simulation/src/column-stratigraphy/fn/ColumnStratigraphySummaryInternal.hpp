@@ -45,6 +45,10 @@ namespace derivean::simulation::columnStratigraphy::detail {
         const double evaporite = std::max(0.0, layer.evaporiteMassPerArea[columnIndex]);
         const double iron = std::max(0.0, layer.surfaceIronMassPerArea[columnIndex]);
         const double poreFluid = std::max(0.0, layer.poreFluidMassPerArea[columnIndex]);
+        const double dissolvedCarbonate = std::max(0.0, layer.dissolvedCarbonateSoluteMassPerArea[columnIndex]);
+        const double dissolvedSilica = std::max(0.0, layer.dissolvedSilicaAndIronSoluteMassPerArea[columnIndex]);
+        const double dissolvedHalite = std::max(0.0, layer.dissolvedHaliteSaltsSoluteMassPerArea[columnIndex]);
+        const double dissolvedSolute = dissolvedCarbonate + dissolvedSilica + dissolvedHalite;
         const double porosity = std::clamp(static_cast<double>(layer.porosityFraction[columnIndex]), 0.0,
                                            static_cast<double>(maximumStratigraphicPorosityFraction));
 
@@ -56,10 +60,13 @@ namespace derivean::simulation::columnStratigraphy::detail {
         summary.evaporiteMassPerAreaKilogramsPerSquareMeter += evaporite;
         summary.surfaceIronMassPerAreaKilogramsPerSquareMeter += iron;
         summary.poreFluidMassPerAreaKilogramsPerSquareMeter += poreFluid;
+        summary.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter += dissolvedCarbonate;
+        summary.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter += dissolvedSilica;
+        summary.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter += dissolvedHalite;
 
         const double carbonateRock = carbonateCarbonDioxide * stoichiometricCarbonateMassPerCarbonDioxideMass;
         const double solidMass = silicate + carbonateRock + evaporite + iron;
-        const double totalMass = solidMass + poreFluid;
+        const double totalMass = solidMass + poreFluid + dissolvedSolute;
         double bulkThickness = 0.0;
         double thermalResistance = 0.0;
         if (totalMass > 0.0) {
@@ -97,7 +104,8 @@ namespace derivean::simulation::columnStratigraphy::detail {
 
     summary.sedimentLithificationFraction =
         totalSedimentMass > 0.0 ? std::clamp(weightedCementationMass / totalSedimentMass, 0.0, 1.0) : 0.0;
-    summary.basaltReferenceThicknessMeters = summary.maficMassPerAreaKilogramsPerSquareMeter * inverseMaficDensity;
+    summary.maficSilicateReferenceThicknessMeters =
+        summary.maficMassPerAreaKilogramsPerSquareMeter * inverseMaficDensity;
     summary.felsicReferenceThicknessMeters = summary.felsicMassPerAreaKilogramsPerSquareMeter * inverseFelsicDensity;
     summary.evaporiteReferenceThicknessMeters =
         summary.evaporiteMassPerAreaKilogramsPerSquareMeter * inverseEvaporiteDensity;

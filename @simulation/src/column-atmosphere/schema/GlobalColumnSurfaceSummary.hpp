@@ -10,6 +10,10 @@ struct GlobalColumnSurfaceSummary {
     double totalBasaltMassKilograms = 0.0;
     double totalSpatialSurfaceWaterMassKilograms = 0.0;
     double totalCrustalPoreFluidMassKilograms = 0.0;
+    double totalSpatialEvaporiteMassKilograms = 0.0;
+    double totalCrustalPoreCarbonateSoluteMassKilograms = 0.0;
+    double totalCrustalPoreSilicaSoluteMassKilograms = 0.0;
+    double totalCrustalPoreHaliteSoluteMassKilograms = 0.0;
     double totalSpatialSurfaceIceMassKilograms = 0.0;
     double totalSpatialVegetationCarbonMassKilograms = 0.0;
     double totalCrustEnergyJoules = 0.0;

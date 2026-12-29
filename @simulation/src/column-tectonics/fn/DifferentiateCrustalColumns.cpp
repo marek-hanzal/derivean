@@ -64,7 +64,10 @@ void CrustalDifferentiationWorkspace::resize(std::uint32_t cellCount, std::size_
         chunkOverflowRecycled.resize(chunkCount);
         chunkBuriedVegetationCarbon.resize(chunkCount);
         chunkRecycledCarbonateCarbonDioxide.resize(chunkCount);
+        chunkRecycledEvaporiteSalt.resize(chunkCount);
         chunkRecycledPoreFluid.resize(chunkCount);
+        chunkRecycledSurfaceExchange.resize(chunkCount);
+        chunkDeltaVolatileEnergy.resize(chunkCount);
         chunkSegregatedCoreIronMass.resize(chunkCount);
         chunkSegregatedCoreIronEnergy.resize(chunkCount);
     }

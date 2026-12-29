@@ -43,13 +43,6 @@ void refreshColumnDerivedAggregatesFromStratigraphy(PlanetColumns& columns, std:
 // Refreshes all columns' derived 2D arrays deterministically from columns.stratigraphy (1T == NT).
 void refreshAllDerivedColumnAggregatesFromStratigraphy(PlanetColumns& columns, core::WorkQueue* workQueue = nullptr);
 
-// Seeds one column's stratigraphic stack from legacy scalar bulk arrays (for initialization and synthetic test setup),
-// then refreshes its derived 2D aggregate arrays.
-void seedColumnStratigraphyFromBulkScalars(PlanetColumns& columns, std::size_t columnIndex);
-
-// Seeds all columns' stratigraphic stacks from scalar bulk arrays and refreshes derived 2D aggregates.
-void seedPlanetStratigraphyFromBulkScalars(PlanetColumns& columns, core::WorkQueue* workQueue = nullptr);
-
 // Returns pore fluid liberated from crustal horizons onto columnIndex without breaking the glaciated continental-ice
 // invariant (waterMass == 0 && surfaceIceMass > 0) or altering frozen ice mass / fusion latent enthalpy.
 inline void returnLiberatedPoreFluidToColumn(PlanetColumns& columns, std::size_t columnIndex,

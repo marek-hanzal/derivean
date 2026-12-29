@@ -8,6 +8,7 @@ struct AtmosphereOutgassingStepResult {
     double subductedMantleReturnCarbonDioxideKilograms = 0.0;
     double subductedMantleReturnWaterKilograms = 0.0;
     double subductedMantleReturnNitrogenKilograms = 0.0;
+    double volcanicOutgassedSaltKilograms = 0.0;
     double metamorphicDecarbonatedMassKilograms = 0.0;
     double alreadyAppliedSpatialSubductionCarbonateKilograms = 0.0;
     double alreadyAppliedSpatialThermalDecarbonationKilograms = 0.0;

@@ -24,6 +24,7 @@
 #include "column-hydrosphere/fn/RouteBasinFillSpillMerge.hpp"
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
+#include "planet-columns/SeedPlanetColumnStratigraphyTestHelper.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
@@ -1020,7 +1021,7 @@ void checkCarbonateAndContinentalIceIsostasyAndFlexure(int& failures, core::Work
         .freshRidgeFraction = freshRidgeFraction,
     };
     static_cast<void>(columnTectonics::detail::commitCellDifferentiationColumnState(riftedCarbonatePlanet, riftCell,
-                                                                                    ridgeCommitInputs, nullptr));
+                                                                                    ridgeCommitInputs, 0.0, nullptr));
     const double expectedFourComponentRelaxedMassPerArea =
         planetColumns::computeColumnFlexuralCrustMassPerAreaKilogramsPerSquareMeter(riftedCarbonatePlanet, riftCell,
                                                                                     riftInverseArea);

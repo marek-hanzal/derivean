@@ -158,6 +158,8 @@ inline void solveCoupledDaltonMagmaOceanEquilibrium(
             nonCoreMassKilograms * earthReferenceCarbonDioxideMassFractionOfSilicate * clampedScale,
         .totalNitrogenMassKilograms =
             nonCoreMassKilograms * earthReferenceNitrogenMassFractionOfSilicate * clampedScale,
+        .totalEvaporiteSaltMassKilograms =
+            nonCoreMassKilograms * earthReferenceEvaporiteSaltMassFractionOfSilicate * clampedScale,
     };
 }
 
@@ -206,6 +208,9 @@ inline void solveCoupledDaltonMagmaOceanEquilibrium(
     state.mantleCarbonDioxideMassKilograms =
         budget.totalCarbonDioxideMassKilograms - equilibriumAtmosphericCarbonDioxide;
     state.mantleNitrogenMassKilograms = budget.totalNitrogenMassKilograms - equilibriumAtmosphericNitrogen;
+    const double deepMantleSalt = budget.totalEvaporiteSaltMassKilograms * deepMantleSaltRetentionFraction;
+    state.mantleSaltMassKilograms = deepMantleSalt;
+    state.dissolvedSurfaceSaltMassKilograms = std::max(0.0, budget.totalEvaporiteSaltMassKilograms - deepMantleSalt);
 
     state.atmosphericCarbonDioxideMassKilograms = equilibriumAtmosphericCarbonDioxide;
     state.atmosphericNitrogenMassKilograms = equilibriumAtmosphericNitrogen;

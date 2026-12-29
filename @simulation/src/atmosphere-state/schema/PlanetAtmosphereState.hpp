@@ -5,12 +5,16 @@ namespace derivean::simulation::atmosphereState {
 // Authoritative global conserved volatile, atmospheric gas, crustal carbonate, condensed surface water, and escape
 // state carried by PlanetColumns. All reservoirs conserve constituent mass and internal energy atomically per step.
 struct PlanetAtmosphereState {
-    // --- Conserved Interior & Surface-Condensed Volatile Reservoirs [kg] ---
+    // --- Conserved Interior & Surface-Condensed Volatile & Dissolved Salt/Solute Reservoirs [kg] ---
     double mantleWaterMassKilograms = 0.0;
     double mantleCarbonDioxideMassKilograms = 0.0;
     double mantleNitrogenMassKilograms = 0.0;
+    double mantleSaltMassKilograms = 0.0;
     double crustCarbonateCarbonDioxideMassKilograms = 0.0;
     double condensedSurfaceWaterMassKilograms = 0.0;
+    double dissolvedSurfaceSaltMassKilograms = 0.0;
+    double dissolvedSurfaceCarbonateMassKilograms = 0.0;
+    double dissolvedSurfaceSilicaMassKilograms = 0.0;
 
     // --- Conserved Atmospheric Gas Constituents [kg] ---
     double atmosphericWaterVaporMassKilograms = 0.0;
@@ -69,10 +73,12 @@ struct PlanetAtmosphereState {
 
     [[nodiscard]] double totalPlanetaryVolatileMassKilograms() const noexcept {
         return mantleWaterMassKilograms + mantleCarbonDioxideMassKilograms + mantleNitrogenMassKilograms +
-               crustCarbonateCarbonDioxideMassKilograms + condensedSurfaceWaterMassKilograms +
-               buriedOrganicCarbonMassKilograms + crustalOxidizedOxygenMassKilograms +
-               atmosphericWaterVaporMassKilograms + atmosphericCarbonDioxideMassKilograms +
-               atmosphericNitrogenMassKilograms + atmosphericOxygenMassKilograms;
+               mantleSaltMassKilograms + crustCarbonateCarbonDioxideMassKilograms + condensedSurfaceWaterMassKilograms +
+               dissolvedSurfaceSaltMassKilograms + dissolvedSurfaceCarbonateMassKilograms +
+               dissolvedSurfaceSilicaMassKilograms + buriedOrganicCarbonMassKilograms +
+               crustalOxidizedOxygenMassKilograms + atmosphericWaterVaporMassKilograms +
+               atmosphericCarbonDioxideMassKilograms + atmosphericNitrogenMassKilograms +
+               atmosphericOxygenMassKilograms;
     }
 
     bool operator==(const PlanetAtmosphereState&) const = default;

@@ -22,6 +22,14 @@ inline constexpr double carbonMassFractionOfCarbonDioxide =
     elementalCarbonMolarMassKilogramsPerMole / carbonDioxideMolarMassKilogramsPerMole;
 inline constexpr double oxygenMassFractionOfCarbonDioxide =
     oxygenMolarMassKilogramsPerMole / carbonDioxideMolarMassKilogramsPerMole;
+// Stoichiometric calcite CaCO3 = CaO + CO2 molar masses [kg/mol] (IUPAC CIAAW; Morse & Mackenzie 1990).
+inline constexpr double calciumCarbonateMolarMassKilogramsPerMole = 0.1000869;
+inline constexpr double calciumOxideMolarMassKilogramsPerMole =
+    calciumCarbonateMolarMassKilogramsPerMole - carbonDioxideMolarMassKilogramsPerMole;
+inline constexpr double stoichiometricCarbonateMassPerCarbonDioxideMass =
+    calciumCarbonateMolarMassKilogramsPerMole / carbonDioxideMolarMassKilogramsPerMole;
+inline constexpr double stoichiometricCarbonateCationMassPerCarbonDioxideMass =
+    calciumOxideMolarMassKilogramsPerMole / carbonDioxideMolarMassKilogramsPerMole;
 inline constexpr double earthReferenceOxygenPartialPressurePascals = 21'223.0;
 // Congruent SiO2 vapor equivalent (60.0843 g/mol) paired with the Stewart et al. (2019) M-ANEOS forsterite Kirchhoff
 // saturation curve below; partially dissociated magma-ocean rock vapors (SiO + Mg + O2) have a lower mean molar mass
@@ -39,6 +47,9 @@ inline constexpr double crustalOxidizedOxygenSpecificHeatJoulesPerKilogramKelvin
 inline constexpr double organicCarbonSpecificHeatJoulesPerKilogramKelvin = 1200.0;
 inline constexpr double silicateVaporSpecificHeatJoulesPerKilogramKelvin = 1150.0;
 inline constexpr double crustalCarbonateSpecificHeatJoulesPerKilogramKelvin = 900.0;
+// Halite NaCl specific heat capacity at 298.15 K (NIST-JANAF: 50.50 J/(mol*K) / 0.0584428 kg/mol ~ 864 J/(kg*K)).
+inline constexpr double evaporiteSaltSpecificHeatJoulesPerKilogramKelvin = 864.0;
+inline constexpr double dissolvedSilicaSpecificHeatJoulesPerKilogramKelvin = 900.0;
 inline constexpr double mantleDissolvedVolatileSpecificHeatJoulesPerKilogramKelvin = 1260.0;
 // Small endothermic enthalpy of H2O exsolution from hydrous silicate melt (OH- -> supercritical H2O vapor; Silver &
 // Stolper 1989; Zhang 1999) when mantle dissolved water shares the exact same enthalpy zero-point datum as atmospheric
@@ -84,13 +95,20 @@ inline constexpr double maximumSilicateVaporCrustMassFraction = 0.50;
 inline constexpr double earthReferenceWaterMassFractionOfSilicate = 5.50e-4;
 inline constexpr double earthReferenceCarbonDioxideMassFractionOfSilicate = 1.10e-4;
 inline constexpr double earthReferenceNitrogenMassFractionOfSilicate = 1.40e-6;
+// Bulk accessible terrestrial evaporite/oceanic salt mass fraction relative to planetary silicate mass (Hay et al.
+// 2006, Palaeogeogr. Palaeoclimatol. Palaeoecol. 240:3-46; Millero et al. 2008, Deep-Sea Res. I 55:50-72, Reference
+// Salinity S_R = 35.16504 g/kg): ~7.5e19 kg total salt (~5.6e19 kg initial dissolved surface ocean salt + 25% deep
+// mantle/recycled salt reserve).
+inline constexpr double earthReferenceEvaporiteSaltMassFractionOfSilicate = 1.80e-5;
 inline constexpr double earthReferenceOceanMassKilograms = 1.40e21;
+inline constexpr double earthReferenceSeawaterSalinityMassFraction = 0.03516504;
 
 // Deep-mantle solid/interstitial retention floors during magma-ocean crystallization (Elkins-Tanton 2008;
 // Hirschmann et al. 2009): volatiles locked below the crystallizing upper magma ocean feed secular volcanic outgassing.
 inline constexpr double deepMantleWaterRetentionFraction = 0.36;
 inline constexpr double deepMantleCarbonDioxideRetentionFraction = 0.25;
 inline constexpr double deepMantleNitrogenRetentionFraction = 0.16;
+inline constexpr double deepMantleSaltRetentionFraction = 0.25;
 
 // Magma-ocean silicate-melt volatile solubility laws (Dixon et al. 1995; Pan et al. 1991; Libourel et al. 2003;
 // Elkins-Tanton 2008; Bower et al. 2019; docs/credits.md):
@@ -154,6 +172,7 @@ inline constexpr double carbonDioxideIncipientMeltFraction = 0.015;
 inline constexpr double volcanicWaterDegassingFraction = 0.65;
 inline constexpr double volcanicCarbonDioxideDegassingFraction = 0.85;
 inline constexpr double volcanicNitrogenDegassingFraction = 0.80;
+inline constexpr double volcanicSaltDegassingFraction = 0.35;
 inline constexpr double subductionCarbonateArcDecarbonationFraction = 0.45;
 // Only the altered-oceanic-crust / pelagic seafloor portion (~25% of oceanic crust share) is subducted; continental
 // platform/shelf limestones remain preserved on cratons (Plank & Manning 2019 Nature 574).

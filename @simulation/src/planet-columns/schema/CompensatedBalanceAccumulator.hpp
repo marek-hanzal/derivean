@@ -13,6 +13,10 @@ struct CompensatedBalanceAccumulator {
     world::CompensatedSum felsicMass{};
     world::CompensatedSum surfaceIronMass{};
     world::CompensatedSum crustalPoreFluidMass{};
+    world::CompensatedSum spatialEvaporiteMass{};
+    world::CompensatedSum crustalPoreCarbonateSoluteMass{};
+    world::CompensatedSum crustalPoreSilicaAndIronSoluteMass{};
+    world::CompensatedSum crustalPoreHaliteSoluteMass{};
     world::CompensatedSum waterMass{};
     world::CompensatedSum surfaceIceMass{};
     world::CompensatedSum continentalIceMass{};

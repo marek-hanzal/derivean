@@ -121,7 +121,8 @@ void checkAngularUnconformityTopDownExhumationAndBasalSpreading(int& failures) {
     coverRequest.depositionTimeGigayears = 1.2F;
     coverRequest.subaqueousDeposition = true;
     coverRequest.availableUnfrozenSurfaceWaterPerAreaKilogramsPerSquareMeter = 1.0e6;
-    const double drawnFluid = columnStratigraphy::depositOntoColumnStratigraphy(state, 0U, coverRequest);
+    const double drawnFluid = columnStratigraphy::depositOntoColumnStratigraphy(state, 0U, coverRequest)
+                                  .withdrawnSurfaceWaterPerAreaKilogramsPerSquareMeter;
 
     const std::uint8_t unitsAfterDeposition = state.activeUnitCount[0U];
     const auto coverUnit = columnStratigraphy::readStratigraphicHorizonUnit(state, 0U, 2U);

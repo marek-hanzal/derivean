@@ -83,11 +83,11 @@ void checkSingleSourceOfTruthCapacitySixteenAndPoreFluidBalance(int& failures) {
             expectedEvaporitePerArea += evaporitePerArea;
             expectedIronPerArea += ironPerArea;
         }
-        const double withdrawnWaterPerArea =
+        const auto deposition =
             columnStratigraphy::depositOntoColumnStratigraphy(columns.stratigraphy, testColumn, request);
-        if (withdrawnWaterPerArea > 0.0) {
-            planetColumns::withdrawUnfrozenSurfaceWaterForPoreSaturation(columns, testColumn,
-                                                                         withdrawnWaterPerArea * cellArea);
+        if (deposition.withdrawnSurfaceWaterPerAreaKilogramsPerSquareMeter > 0.0) {
+            planetColumns::withdrawUnfrozenSurfaceWaterForPoreSaturation(
+                columns, testColumn, deposition.withdrawnSurfaceWaterPerAreaKilogramsPerSquareMeter * cellArea);
         }
     }
     planetColumns::refreshColumnDerivedAggregatesFromStratigraphy(columns, testColumn);

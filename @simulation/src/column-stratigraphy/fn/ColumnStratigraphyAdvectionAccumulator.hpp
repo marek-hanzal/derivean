@@ -21,15 +21,14 @@ struct WorkingHorizonAccumulator {
     double evaporiteMassPerArea = 0.0;
     double surfaceIronMassPerArea = 0.0;
     double poreFluidMassPerArea = 0.0;
+    double dissolvedCarbonateSoluteMassPerArea = 0.0;
+    double dissolvedSilicaAndIronSoluteMassPerArea = 0.0;
+    double dissolvedHaliteSaltsSoluteMassPerArea = 0.0;
 
     double solidMassSum = 0.0;
     double solidVolumeSum = 0.0;
     double bulkThicknessSum = 0.0;
     double poreFluidWeightSum = 0.0;
-
-    double dissolvedCarbonateWeightedSum = 0.0;
-    double dissolvedSilicaIronWeightedSum = 0.0;
-    double dissolvedHaliteWeightedSum = 0.0;
 
     double cementationWeightedSum = 0.0;
     double brittleDamageWeightedSum = 0.0;
@@ -77,13 +76,13 @@ struct WorkingHorizonAccumulator {
         evaporiteMassPerArea += unit.evaporiteMassPerAreaKilogramsPerSquareMeter;
         surfaceIronMassPerArea += unit.surfaceIronMassPerAreaKilogramsPerSquareMeter;
         poreFluidMassPerArea += unit.poreFluidMassPerAreaKilogramsPerSquareMeter;
+        dissolvedCarbonateSoluteMassPerArea += unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
+        dissolvedSilicaAndIronSoluteMassPerArea += unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
+        dissolvedHaliteSaltsSoluteMassPerArea += unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
 
         const double fluid = std::max(0.0, unit.poreFluidMassPerAreaKilogramsPerSquareMeter);
         if (fluid > 0.0) {
             poreFluidWeightSum += fluid;
-            dissolvedCarbonateWeightedSum += fluid * static_cast<double>(unit.dissolvedCarbonateSoluteFraction);
-            dissolvedSilicaIronWeightedSum += fluid * static_cast<double>(unit.dissolvedSilicaAndIronSoluteFraction);
-            dissolvedHaliteWeightedSum += fluid * static_cast<double>(unit.dissolvedHaliteSaltsSoluteFraction);
         }
 
         solidVolumeSum += summary.solidGrainVolumePerAreaMeters;
@@ -176,15 +175,10 @@ struct WorkingHorizonAccumulator {
         result.evaporiteMassPerAreaKilogramsPerSquareMeter = evaporiteMassPerArea;
         result.surfaceIronMassPerAreaKilogramsPerSquareMeter = surfaceIronMassPerArea;
         result.poreFluidMassPerAreaKilogramsPerSquareMeter = poreFluidMassPerArea;
-
-        if (poreFluidWeightSum > 0.0) {
-            result.dissolvedCarbonateSoluteFraction =
-                static_cast<float>(dissolvedCarbonateWeightedSum / poreFluidWeightSum);
-            result.dissolvedSilicaAndIronSoluteFraction =
-                static_cast<float>(dissolvedSilicaIronWeightedSum / poreFluidWeightSum);
-            result.dissolvedHaliteSaltsSoluteFraction =
-                static_cast<float>(dissolvedHaliteWeightedSum / poreFluidWeightSum);
-        }
+        result.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter = dissolvedCarbonateSoluteMassPerArea;
+        result.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter = dissolvedSilicaAndIronSoluteMassPerArea;
+        result.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter = dissolvedHaliteSaltsSoluteMassPerArea;
+        syncStratigraphicUnitSoluteFractionsFromMasses(result);
 
         if (bulkThicknessSum > 0.0 && solidVolumeSum > 0.0) {
             const double combinedPorosity = std::clamp(1.0 - (solidVolumeSum / bulkThicknessSum), 0.0,

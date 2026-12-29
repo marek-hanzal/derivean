@@ -5,6 +5,7 @@
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 
+#include <array>
 #include <cstdint>
 
 namespace derivean::simulation::columnStratigraphy {
@@ -29,10 +30,15 @@ inline constexpr double poreFluidReferenceDensityKilogramsPerCubicMeter =
     thermodynamics::waterEquationOfState.referenceDensityKilogramsPerCubicMeter /
     (1.0 + thermodynamics::waterEquationOfState.meltingExpansionFraction);
 
-// Exact stoichiometric CaCO3 / CO2 mass ratio (100.0869 / 44.0095; Morse & Mackenzie 1990).
-inline constexpr double calciumCarbonateMolarMassKilogramsPerMole = 0.1000869;
+// Exact stoichiometric CaCO3 = CaO + CO2 mass ratios (100.0869 / 44.0095 and 56.0774 / 44.0095; Morse & Mackenzie
+// 1990).
+inline constexpr double calciumCarbonateMolarMassKilogramsPerMole =
+    atmosphereState::calciumCarbonateMolarMassKilogramsPerMole;
+inline constexpr double calciumOxideMolarMassKilogramsPerMole = atmosphereState::calciumOxideMolarMassKilogramsPerMole;
 inline constexpr double stoichiometricCarbonateMassPerCarbonDioxideMass =
-    calciumCarbonateMolarMassKilogramsPerMole / atmosphereState::carbonDioxideMolarMassKilogramsPerMole;
+    atmosphereState::stoichiometricCarbonateMassPerCarbonDioxideMass;
+inline constexpr double stoichiometricCarbonateCationMassPerCarbonDioxideMass =
+    atmosphereState::stoichiometricCarbonateCationMassPerCarbonDioxideMass;
 
 // Sclater & Christie (1980) Table 1 initial depositional porosities phi_0 and compaction decay constants c [1/m],
 // plus vesicular/fractured extrusive igneous porosity (0.06) and dense intrusive/plutonic basement (0.0).
@@ -70,13 +76,43 @@ inline constexpr double dryPoreThermalConductivityWattsPerMeterKelvin = 0.05;
 inline constexpr double sedimentaryThermalConductivityTemperatureCoefficientPerKelvin = 5.0e-4;
 inline constexpr double minimumHorizonThermalConductivityWattsPerMeterKelvin = 0.25;
 
+// Data-driven aqueous pore-fluid equilibrium solubility and validation bounds at 298.15 K, 1 bar from primary
+// geochemical literature (docs/credits.md):
+// - Slot 0 (Carbonate CaCO3(aq)): Plummer & Busenberg (1982, GCA 46:1011-1040, doi:10.1016/0016-7037(82)90056-4) and
+//   Morse & Mackenzie (1990): ~140 mg/kg marine/soil porewater (pCO2 ~ 10^-2.5 bar); high-pCO2 diagenetic cap 5 g/kg.
+// - Slot 1 (Silica SiO2(aq)): Rimstidt & Barnes (1980, GCA 44:1683-1700, doi:10.1016/0016-7037(80)90220-3): amorphous
+//   silica saturation 1.93e-3 mol/kg = 116 mg/kg at 298.15 K; warm hydrothermal burial cap 5 g/kg (~300 C).
+// - Slot 2 (Halite NaCl(aq)): Pitzer, Peiper & Busey (1984, JPCRD 13:1-102, doi:10.1063/1.555709): saturation 6.146
+//   mol/kg H2O = 0.26427 solution mass fraction at 298.15 K; warm basinal brine cap 0.30.
+struct ConstituentAqueousSolubilityRow {
+    double equilibriumSolutionMassFractionAt298Kelvin = 0.0;
+    double maximumPhysicalSolutionMassFraction = 0.0;
+    double cementationReactivityWeight = 0.0;
+};
+
+inline constexpr std::size_t carbonateAqueousSoluteIndex = 0U;
+inline constexpr std::size_t silicaAndIronAqueousSoluteIndex = 1U;
+inline constexpr std::size_t haliteSaltsAqueousSoluteIndex = 2U;
+inline constexpr std::size_t aqueousPoreSoluteSpeciesCount = 3U;
+
+inline constexpr std::array<ConstituentAqueousSolubilityRow, aqueousPoreSoluteSpeciesCount> aqueousPoreSoluteTable{{
+    {.equilibriumSolutionMassFractionAt298Kelvin = 1.40e-4,
+     .maximumPhysicalSolutionMassFraction = 5.0e-3,
+     .cementationReactivityWeight = 1.0},
+    {.equilibriumSolutionMassFractionAt298Kelvin = 1.16e-4,
+     .maximumPhysicalSolutionMassFraction = 5.0e-3,
+     .cementationReactivityWeight = 1.0},
+    {.equilibriumSolutionMassFractionAt298Kelvin = 0.26427,
+     .maximumPhysicalSolutionMassFraction = 0.30,
+     .cementationReactivityWeight = 0.25},
+}};
+
+inline constexpr double maximumTotalPoreSoluteSolutionMassFraction = 0.31;
+
 // Reactive cementation kinetics coupling Walderhaug (1996) burial/thermal diagenesis with Steefel & Lasaga (1994,
-// Am. J. Sci. 294(5):529-592) pore-fluid solute precipitation acceleration.
+// Am. J. Sci. 294(5):529-592) pore-fluid solute saturation-ratio acceleration.
 inline constexpr double reactiveSoluteCementationAccelerationGain = 2.5;
 inline constexpr double cementationSoluteDepletionFraction = 0.65;
-inline constexpr double freshSubaqueousCarbonateSoluteFraction = 0.35;
-inline constexpr double freshSubaqueousSilicaIronSoluteFraction = 0.25;
-inline constexpr double freshSubaqueousHaliteSoluteFraction = 0.45;
 
 // Local horizon thermal/burial decarbonation (Harker & Tuttle 1956; Kerrick & Connolly 2001; Plank & Manning 2019)
 // and supercritical/metamorphic pore-fluid dehydration bounds.

@@ -27,6 +27,9 @@ struct StratigraphicLayerReadPointers {
     const double* evaporiteMassPerArea = nullptr;
     const double* surfaceIronMassPerArea = nullptr;
     const double* poreFluidMassPerArea = nullptr;
+    const double* dissolvedCarbonateSoluteMassPerArea = nullptr;
+    const double* dissolvedSilicaAndIronSoluteMassPerArea = nullptr;
+    const double* dissolvedHaliteSaltsSoluteMassPerArea = nullptr;
     const float* porosityFraction = nullptr;
     const float* cementationFraction = nullptr;
     const float* brittleDamageFraction = nullptr;
@@ -43,6 +46,11 @@ struct StratigraphicLayerReadPointers {
         .evaporiteMassPerArea = layer.evaporiteMassPerAreaKilogramsPerSquareMeter.data(),
         .surfaceIronMassPerArea = layer.surfaceIronMassPerAreaKilogramsPerSquareMeter.data(),
         .poreFluidMassPerArea = layer.poreFluidMassPerAreaKilogramsPerSquareMeter.data(),
+        .dissolvedCarbonateSoluteMassPerArea = layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter.data(),
+        .dissolvedSilicaAndIronSoluteMassPerArea =
+            layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter.data(),
+        .dissolvedHaliteSaltsSoluteMassPerArea =
+            layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter.data(),
         .porosityFraction = layer.porosityFraction.data(),
         .cementationFraction = layer.cementationFraction.data(),
         .brittleDamageFraction = layer.brittleDamageFraction.data(),
@@ -54,7 +62,10 @@ struct StratigraphicLayerReadPointers {
     ColumnStratigraphyDerivedSummary& summary) noexcept {
     if (layer.porosityFraction[columnIndex] > 0.0F || layer.coarseClasticMassPerArea[columnIndex] > 0.0 ||
         layer.fineClasticMassPerArea[columnIndex] > 0.0 || layer.carbonateCarbonDioxideMassPerArea[columnIndex] > 0.0 ||
-        layer.evaporiteMassPerArea[columnIndex] > 0.0 || layer.poreFluidMassPerArea[columnIndex] > 0.0) {
+        layer.evaporiteMassPerArea[columnIndex] > 0.0 || layer.poreFluidMassPerArea[columnIndex] > 0.0 ||
+        layer.dissolvedCarbonateSoluteMassPerArea[columnIndex] > 0.0 ||
+        layer.dissolvedSilicaAndIronSoluteMassPerArea[columnIndex] > 0.0 ||
+        layer.dissolvedHaliteSaltsSoluteMassPerArea[columnIndex] > 0.0) {
         return false;
     }
     const double mafic = std::max(0.0, layer.maficMassPerArea[columnIndex]);
@@ -64,10 +75,10 @@ struct StratigraphicLayerReadPointers {
     summary.maficMassPerAreaKilogramsPerSquareMeter = mafic;
     summary.felsicMassPerAreaKilogramsPerSquareMeter = felsic;
     summary.surfaceIronMassPerAreaKilogramsPerSquareMeter = iron;
-    summary.basaltReferenceThicknessMeters = mafic * inverseMaficDensity;
+    summary.maficSilicateReferenceThicknessMeters = mafic * inverseMaficDensity;
     summary.felsicReferenceThicknessMeters = felsic * inverseFelsicDensity;
-    const double totalThickness =
-        summary.basaltReferenceThicknessMeters + summary.felsicReferenceThicknessMeters + iron * inverseIronDensity;
+    const double totalThickness = summary.maficSilicateReferenceThicknessMeters +
+                                  summary.felsicReferenceThicknessMeters + iron * inverseIronDensity;
     summary.totalThicknessMeters = totalThickness;
     summary.totalMassPerAreaKilogramsPerSquareMeter = totalMass;
     summary.hydrostaticMomentKilogramsPerMeter = 0.5 * totalThickness * totalMass;

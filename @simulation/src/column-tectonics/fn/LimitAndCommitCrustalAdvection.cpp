@@ -1,5 +1,6 @@
 #include "column-tectonics/fn/CrustalAdvectionStages.hpp"
 
+#include "atmosphere-state/constant/AtmosphereConstants.hpp"
 #include "chronology/constant/JulianTime.hpp"
 #include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
 #include "column-stratigraphy/fn/ColumnStratigraphyAdvection.hpp"
@@ -9,9 +10,11 @@
 #include "column-tectonics/fn/CommitCrustalAdvectionBlock.hpp"
 #include "column-tectonics/fn/DifferentiateCrustalColumns.hpp"
 #include "column-tectonics/fn/GatherCrustalAdvectionTransfers.hpp"
+#include "column-tectonics/fn/RecordSubductedAdvectionVolatiles.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DepositMetallicIronToCore.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/SurfaceSoluteExchangeHelpers.hpp"
 #include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -35,9 +38,8 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
     const double* cellAreasPointer = grid.cellAreasSquareMeters.data();
     const float currentTimeGigayears =
         static_cast<float>(std::max(0.0, elapsedSeconds / (1.0e9 * chronology::secondsPerJulianYear)));
+    const double safeCationEnthalpyPerKilogram = computeSafeSubductionCationEnthalpyPerKilogram(columns);
 
-    // Reserve horizon slots and execute an O(1) zero-copy ping-pong swap between authoritative stratigraphy layers and
-    // preCommitStratigraphy, leaving erosionHiatusPending and exposedSurface intact on columns.stratigraphy.
     columnStratigraphy::reserveAdditionalStratigraphySlots(columns.stratigraphy, 2U);
     columnStratigraphy::preparePingPongStratigraphyBuffers(columns.stratigraphy, workspace.preCommitStratigraphy,
                                                            workspace.spareStratigraphyLayers);
@@ -49,7 +51,10 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum localSubductedVegetationCarbon{};
             world::CompensatedSum localSubductedCarbonateCarbonDioxide{};
+            world::CompensatedSum localSubductedEvaporiteSalt{};
             world::CompensatedSum localSubductedPoreFluid{};
+            planetColumns::CompensatedSurfaceFluidAndSoluteExchange localSubductedSurfaceExchange{};
+            world::CompensatedSum localSubductedDeltaVolatileEnergy{};
             world::CompensatedSum localSubductedCoreIronMass{};
             world::CompensatedSum localSubductedCoreIronEnergy{};
             thread_local CrustalAdvectionCommitTileScratch tile{};
@@ -156,22 +161,10 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
                                 std::span<const columnStratigraphy::IncomingAdvectedStackContribution>(
                                     totals.incomingStratigraphyContributions.data(),
                                     totals.incomingStratigraphyContributionCount));
-                        if (advectionResult.subductedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter > 0.0) {
-                            world::accumulate(
-                                localSubductedCarbonateCarbonDioxide,
-                                advectionResult.subductedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter *
-                                    cellArea);
-                        }
-                        if (advectionResult.subductedPoreFluidMassPerAreaKilogramsPerSquareMeter > 0.0) {
-                            const double subductedFluidMass =
-                                advectionResult.subductedPoreFluidMassPerAreaKilogramsPerSquareMeter * cellArea;
-                            if (columns.parameters.enableAtmosphere) {
-                                world::accumulate(localSubductedPoreFluid, subductedFluidMass);
-                            } else {
-                                planetColumns::returnLiberatedPoreFluidToColumn(columns, columnIndex,
-                                                                                subductedFluidMass);
-                            }
-                        }
+                        recordSubductedAdvectionVolatiles(
+                            columns, columnIndex, cellArea, safeCationEnthalpyPerKilogram, advectionResult, totals,
+                            localSubductedCarbonateCarbonDioxide, localSubductedEvaporiteSalt, localSubductedPoreFluid,
+                            localSubductedSurfaceExchange, localSubductedDeltaVolatileEnergy);
                     } else {
                         columnStratigraphy::copyUnmutatedColumnStratigraphyFromSnapshot(
                             workspace.preCommitStratigraphy, columns.stratigraphy, columnIndex);
@@ -206,7 +199,11 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
             workspace.chunkSubductedVegetationCarbon[chunkIndex] = world::combined(localSubductedVegetationCarbon);
             workspace.chunkSubductedCarbonateCarbonDioxide[chunkIndex] =
                 world::combined(localSubductedCarbonateCarbonDioxide);
+            workspace.chunkSubductedEvaporiteSalt[chunkIndex] = world::combined(localSubductedEvaporiteSalt);
             workspace.chunkSubductedPoreFluid[chunkIndex] = world::combined(localSubductedPoreFluid);
+            workspace.chunkSubductedSurfaceExchange[chunkIndex] = localSubductedSurfaceExchange.combined();
+            workspace.chunkSubductedDeltaVolatileEnergy[chunkIndex] =
+                world::combined(localSubductedDeltaVolatileEnergy);
             workspace.chunkSubductedCoreIronMass[chunkIndex] = world::combined(localSubductedCoreIronMass);
             workspace.chunkSubductedCoreIronEnergy[chunkIndex] = world::combined(localSubductedCoreIronEnergy);
         });
@@ -218,13 +215,19 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
     }
     const double totalSubductedCarbonate =
         planetColumns::sumDeterministicChunkTotals(workspace.chunkSubductedCarbonateCarbonDioxide);
+    const double totalSubductedEvaporiteSalt =
+        planetColumns::sumDeterministicChunkTotals(workspace.chunkSubductedEvaporiteSalt);
     const double totalSubductedPoreFluid =
         planetColumns::sumDeterministicChunkTotals(workspace.chunkSubductedPoreFluid);
-    if (totalSubductedCarbonate > 0.0 || totalSubductedPoreFluid > 0.0) {
-        reconcileTectonicRecycledCarbonateAndPoreFluid(columns, totalSubductedCarbonate, totalSubductedPoreFluid);
-        summary.locallyRecycledCarbonateCarbonDioxideKilograms += totalSubductedCarbonate;
-        summary.locallyRecycledPoreFluidMassKilograms += totalSubductedPoreFluid;
-    }
+    const auto totalSubductedSurfaceExchange =
+        planetColumns::sumDeterministicSurfaceExchangeChunks(workspace.chunkSubductedSurfaceExchange);
+    const double totalSubductedDeltaVolatileEnergy =
+        planetColumns::sumDeterministicChunkTotals(workspace.chunkSubductedDeltaVolatileEnergy);
+    reconcileTectonicRecycledCarbonateAndPoreFluid(columns, totalSubductedCarbonate, totalSubductedPoreFluid,
+                                                   totalSubductedEvaporiteSalt, totalSubductedSurfaceExchange,
+                                                   totalSubductedDeltaVolatileEnergy);
+    summary.locallyRecycledCarbonateCarbonDioxideKilograms += totalSubductedCarbonate;
+    summary.locallyRecycledPoreFluidMassKilograms += totalSubductedPoreFluid;
     const double totalSubductedCoreIronMass =
         planetColumns::sumDeterministicChunkTotals(workspace.chunkSubductedCoreIronMass);
     const double totalSubductedCoreIronEnergy =

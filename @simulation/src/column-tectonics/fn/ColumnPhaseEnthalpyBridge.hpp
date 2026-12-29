@@ -1,10 +1,12 @@
 #pragma once
 
+#include "atmosphere-state/constant/AtmosphereConstants.hpp"
 #include "atmosphere-state/fn/OxidizeOrBuryDestroyedVegetationCarbon.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
+#include "planet-columns/fn/SurfaceSoluteExchangeHelpers.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 
 #include <algorithm>
@@ -106,11 +108,29 @@ inline void reconcileTectonicDestroyedVegetationCarbon(planetColumns::PlanetColu
     }
 }
 
-// Reconciles actual local carbonate CO2 and crustal pore fluid removed from subducted or delaminated stratigraphic
-// horizons back into planetary atmosphere/hydrosphere reservoirs with exact zero mass and enthalpy drift.
-inline void reconcileTectonicRecycledCarbonateAndPoreFluid(planetColumns::PlanetColumns& columns,
-                                                           double recycledCarbonateCarbonDioxideKilograms,
-                                                           double recycledPoreFluidMassKilograms) noexcept {
+// Computes a race-free upper bound [J/kg CaO] for transferring carried carbonate enthalpy into mantle columns during
+// parallel subduction/delamination recycling without ever driving volatileAndAtmosphereInternalEnergyJoules negative.
+[[nodiscard]] inline double computeSafeSubductionCationEnthalpyPerKilogram(
+    const planetColumns::PlanetColumns& columns) noexcept {
+    if (!columns.parameters.enableAtmosphere || !(columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules > 0.0) ||
+        !(columns.atmosphere.crustCarbonateCarbonDioxideMassKilograms > 0.0)) {
+        return 0.0;
+    }
+    const double maximumCalciumOxideMass = columns.atmosphere.crustCarbonateCarbonDioxideMassKilograms *
+                                           atmosphereState::stoichiometricCarbonateCationMassPerCarbonDioxideMass;
+    const double carriedSpecificEnthalpy = atmosphereState::crustalCarbonateSpecificHeatJoulesPerKilogramKelvin * 300.0;
+    const double reservoirCeiling =
+        (0.25 * columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules) / std::max(maximumCalciumOxideMass, 1.0);
+    return std::min(carriedSpecificEnthalpy, reservoirCeiling);
+}
+
+// Reconciles actual local carbonate CO2, evaporite salt, crustal pore fluid, and dissolved solutes removed from
+// subducted or delaminated stratigraphic horizons back into conserved planetary reservoirs with zero mass/energy drift.
+inline void reconcileTectonicRecycledCarbonateAndPoreFluid(
+    planetColumns::PlanetColumns& columns, double recycledCarbonateCarbonDioxideKilograms,
+    double recycledPoreFluidMassKilograms, double recycledEvaporiteSaltKilograms = 0.0,
+    const planetColumns::SurfaceFluidAndSoluteExchange& recycledSurfaceExchange = {},
+    double deltaVolatileInternalEnergyJoules = 0.0) noexcept {
     bool atmosphereGasChanged = false;
     if (recycledCarbonateCarbonDioxideKilograms > 0.0) {
         const double availableCrustCarbonate =
@@ -126,8 +146,16 @@ inline void reconcileTectonicRecycledCarbonateAndPoreFluid(planetColumns::Planet
             columns.atmosphere.mantleCarbonDioxideMassKilograms += transferredCarbonate;
         }
     }
+    if (recycledEvaporiteSaltKilograms > 0.0) {
+        columns.atmosphere.mantleSaltMassKilograms += recycledEvaporiteSaltKilograms;
+    }
     if (recycledPoreFluidMassKilograms > 0.0 && columns.parameters.enableAtmosphere) {
         columns.atmosphere.condensedSurfaceWaterMassKilograms += recycledPoreFluidMassKilograms;
+    }
+    planetColumns::commitSurfaceFluidAndSoluteExchangeToAtmosphere(columns, recycledSurfaceExchange);
+    if (deltaVolatileInternalEnergyJoules != 0.0) {
+        columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules = std::max(
+            0.0, columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules + deltaVolatileInternalEnergyJoules);
     }
     if (atmosphereGasChanged && columns.parameters.enableAtmosphere) {
         refreshAtmosphereHydrostaticStateFromColumns(columns);

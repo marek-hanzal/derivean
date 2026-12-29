@@ -12,6 +12,9 @@ struct StratigraphicExcavationResult {
     double removedEvaporiteMassPerAreaKilogramsPerSquareMeter = 0.0;
     double removedSurfaceIronMassPerAreaKilogramsPerSquareMeter = 0.0;
     double liberatedPoreFluidMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double liberatedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double liberatedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double liberatedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter = 0.0;
     double excavatedBulkThicknessMeters = 0.0;
     bool strippedAtLeastOneFullUnit = false;
 };

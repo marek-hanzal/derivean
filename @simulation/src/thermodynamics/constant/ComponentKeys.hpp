@@ -12,6 +12,7 @@ inline constexpr std::uint32_t sulfurComponent = 7U;
 inline constexpr std::uint32_t waterComponent = 8U;
 inline constexpr std::uint32_t carbonDioxideComponent = 9U;
 inline constexpr std::uint32_t nitrogenComponent = 10U;
+inline constexpr std::uint32_t evaporiteComponent = 11U;
 
 // Conserved chemical families for exact mass conservation across petrologic reactions.
 inline constexpr std::uint32_t metallicChemicalFamily = 1U;

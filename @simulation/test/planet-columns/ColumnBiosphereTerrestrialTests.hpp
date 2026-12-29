@@ -25,6 +25,7 @@
 #include "column-impacts/fn/ColumnImpactExcavation.hpp"
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
+#include "planet-columns/SeedPlanetColumnStratigraphyTestHelper.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"

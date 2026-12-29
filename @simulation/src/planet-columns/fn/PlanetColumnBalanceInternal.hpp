@@ -22,6 +22,8 @@ namespace derivean::simulation::planetColumns::detail {
 [[nodiscard]] std::expected<void, std::string> validateImpactCraterCatalogState(
     const crustalImpacts::ImpactCraterCatalog& catalog, std::size_t cellCount, core::WorkQueue* workQueue);
 
+[[nodiscard]] bool isValidColumnStratigraphyAtIndex(const PlanetColumns& columns, std::size_t columnIndex) noexcept;
+
 [[nodiscard]] bool isValidColumnAtIndex(const PlanetColumns& columns, std::size_t columnIndex) noexcept;
 
 [[nodiscard]] std::expected<void, std::string> validatePlanetAtmosphereState(const PlanetColumns& columns);

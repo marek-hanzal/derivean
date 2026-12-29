@@ -14,11 +14,18 @@ std::expected<void, std::string> validatePlanetAtmosphereState(const PlanetColum
     if (!std::isfinite(atmosphere.mantleWaterMassKilograms) || atmosphere.mantleWaterMassKilograms < 0.0 ||
         !std::isfinite(atmosphere.mantleCarbonDioxideMassKilograms) ||
         atmosphere.mantleCarbonDioxideMassKilograms < 0.0 || !std::isfinite(atmosphere.mantleNitrogenMassKilograms) ||
-        atmosphere.mantleNitrogenMassKilograms < 0.0 ||
+        atmosphere.mantleNitrogenMassKilograms < 0.0 || !std::isfinite(atmosphere.mantleSaltMassKilograms) ||
+        atmosphere.mantleSaltMassKilograms < 0.0 ||
         !std::isfinite(atmosphere.crustCarbonateCarbonDioxideMassKilograms) ||
         atmosphere.crustCarbonateCarbonDioxideMassKilograms < 0.0 ||
         !std::isfinite(atmosphere.condensedSurfaceWaterMassKilograms) ||
         atmosphere.condensedSurfaceWaterMassKilograms < 0.0 ||
+        !std::isfinite(atmosphere.dissolvedSurfaceSaltMassKilograms) ||
+        atmosphere.dissolvedSurfaceSaltMassKilograms < 0.0 ||
+        !std::isfinite(atmosphere.dissolvedSurfaceCarbonateMassKilograms) ||
+        atmosphere.dissolvedSurfaceCarbonateMassKilograms < 0.0 ||
+        !std::isfinite(atmosphere.dissolvedSurfaceSilicaMassKilograms) ||
+        atmosphere.dissolvedSurfaceSilicaMassKilograms < 0.0 ||
         !std::isfinite(atmosphere.atmosphericWaterVaporMassKilograms) ||
         atmosphere.atmosphericWaterVaporMassKilograms < 0.0 ||
         !std::isfinite(atmosphere.atmosphericCarbonDioxideMassKilograms) ||

@@ -203,7 +203,9 @@ BioturbationCreepStepResult evaluateColumnBioturbationCreep(
 
     // 4. Zero-scatter parallel cell gather in exact grid.cellIncidentEdgeIndices order (1T == NT bitwise identical).
     detail::dispatchParallelErosionGatherWithRunoff(
-        columns, cellChunkSize, workQueue, [&](std::uint32_t cellIndex) noexcept -> double {
+        columns, cellChunkSize, workQueue,
+        [&](std::uint32_t cellIndex, const planetColumns::AmbientSurfaceSoluteRatios& ambientSoluteRatios) noexcept
+            -> planetColumns::SurfaceFluidAndSoluteExchange {
             double deltaBasalt = 0.0;
             double deltaFelsic = 0.0;
             double deltaEnergy = 0.0;
@@ -230,7 +232,8 @@ BioturbationCreepStepResult evaluateColumnBioturbationCreep(
                 }
             }
             return detail::commitColumnErosionAndLithologyDeltas(columns, cellIndex, deltaBasalt, deltaFelsic,
-                                                                 deltaEnergy, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, deltaSoil);
+                                                                 deltaEnergy, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, deltaSoil,
+                                                                 ambientSoluteRatios);
         });
     return result;
 }

@@ -12,7 +12,7 @@ namespace derivean::simulation::columnStratigraphy {
 struct ColumnStratigraphyDerivedOutputBuffers {
     const double* cellAreasSquareMeters = nullptr;
     const double* crustTemperaturesKelvin = nullptr;
-    double* basaltMassKilograms = nullptr;
+    double* maficSilicateMassKilograms = nullptr;
     double* felsicMassKilograms = nullptr;
     double* coarseSiliciclasticMassKilograms = nullptr;
     double* fineSiliciclasticMassKilograms = nullptr;
@@ -23,7 +23,7 @@ struct ColumnStratigraphyDerivedOutputBuffers {
     double* sedimentLithificationFraction = nullptr;
     double* soilRegolithMassKilograms = nullptr;
     double* biogenicCarbonateCarbonDioxideMassKilograms = nullptr;
-    double* basaltThicknessMeters = nullptr;
+    double* maficSilicateThicknessMeters = nullptr;
     double* felsicThicknessMeters = nullptr;
     double* crustalTotalThicknessMeters = nullptr;
     double* crustalTotalMassPerAreaKilogramsPerSquareMeter = nullptr;
@@ -31,7 +31,6 @@ struct ColumnStratigraphyDerivedOutputBuffers {
     double* crustalHydrostaticMomentKilogramsPerMeter = nullptr;
     double* crustalThermalResistanceSquareMeterKelvinPerWatt = nullptr;
     double* crustalUpperHalfThermalResistanceSquareMeterKelvinPerWatt = nullptr;
-    double maximumEvaporiteThicknessMeters = 0.0;
     double referenceMantleDensityKilogramsPerCubicMeter = 3'300.0;
 };
 

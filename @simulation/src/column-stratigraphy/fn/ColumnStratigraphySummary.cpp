@@ -66,25 +66,24 @@ void evaluateAndWriteColumnStratigraphyDerivedForColumn(
         outputs.crustTemperaturesKelvin != nullptr ? outputs.crustTemperaturesKelvin[columnIndex] : 300.0;
     const auto summary = evaluateColumnStratigraphyDerivedSummary(state, columnIndex, referenceTemperatureKelvin);
     const double cellArea = std::max(outputs.cellAreasSquareMeters[columnIndex], 1.0);
-    const double basaltMass = summary.maficMassPerAreaKilogramsPerSquareMeter * cellArea;
+    const double maficSilicateMass = summary.maficMassPerAreaKilogramsPerSquareMeter * cellArea;
     const double felsicMass = summary.felsicMassPerAreaKilogramsPerSquareMeter * cellArea;
-    const double totalSilicate = basaltMass + felsicMass;
+    const double totalSilicate = maficSilicateMass + felsicMass;
     const double coarseMass =
         std::min(summary.coarseClasticMassPerAreaKilogramsPerSquareMeter * cellArea, totalSilicate);
     const double fineMass = std::min(summary.fineClasticMassPerAreaKilogramsPerSquareMeter * cellArea,
                                      std::max(0.0, totalSilicate - coarseMass));
     const double carbonateMass = summary.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter * cellArea;
-    outputs.basaltMassKilograms[columnIndex] = basaltMass;
+    outputs.maficSilicateMassKilograms[columnIndex] = maficSilicateMass;
     outputs.felsicMassKilograms[columnIndex] = felsicMass;
     outputs.coarseSiliciclasticMassKilograms[columnIndex] = coarseMass;
     outputs.fineSiliciclasticMassKilograms[columnIndex] = fineMass;
     outputs.crustCarbonateCarbonDioxideMassKilograms[columnIndex] = carbonateMass;
-    outputs.evaporiteThicknessMeters[columnIndex] =
-        std::clamp(summary.evaporiteReferenceThicknessMeters, 0.0, outputs.maximumEvaporiteThicknessMeters);
+    outputs.evaporiteThicknessMeters[columnIndex] = std::max(0.0, summary.evaporiteReferenceThicknessMeters);
     outputs.surfaceIronMassKilograms[columnIndex] = summary.surfaceIronMassPerAreaKilogramsPerSquareMeter * cellArea;
     outputs.crustalPoreFluidMassKilograms[columnIndex] = summary.poreFluidMassPerAreaKilogramsPerSquareMeter * cellArea;
     outputs.sedimentLithificationFraction[columnIndex] = summary.sedimentLithificationFraction;
-    outputs.basaltThicknessMeters[columnIndex] = summary.basaltReferenceThicknessMeters;
+    outputs.maficSilicateThicknessMeters[columnIndex] = summary.maficSilicateReferenceThicknessMeters;
     outputs.felsicThicknessMeters[columnIndex] = summary.felsicReferenceThicknessMeters;
     outputs.crustalTotalThicknessMeters[columnIndex] = summary.totalThicknessMeters;
     outputs.crustalTotalMassPerAreaKilogramsPerSquareMeter[columnIndex] =

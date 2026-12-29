@@ -1,9 +1,11 @@
 #pragma once
 
 #include "column-atmosphere/fn/SpatialCrustCarbonateWeights.hpp"
+#include "column-atmosphere/fn/TransferUreyCarbonateCation.hpp"
 #include "column-stratigraphy/fn/ColumnStratigraphyExcavation.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/SurfaceSoluteExchangeHelpers.hpp"
 #include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
 #include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 
@@ -15,19 +17,38 @@
 
 namespace derivean::simulation::columnAtmosphere::detail {
 
-inline void removeColumnCarbonateMassAndTrackPoreRunoff(planetColumns::PlanetColumns& columns, std::size_t cellIndex,
-                                                        double cellAreaSquareMeters, double removedCarbonateKilograms,
-                                                        world::CompensatedSum& localRunoff) noexcept {
-    const double liberatedFluidPerArea = columnStratigraphy::removeExplicitConstituentsTopDownFromColumnStratigraphy(
+inline double removeColumnCarbonateMassAndTrackPoreRunoff(
+    planetColumns::PlanetColumns& columns, std::size_t cellIndex, double cellAreaSquareMeters,
+    double removedCarbonateKilograms, bool routeCalciumOxideToMantle, double safeEnthalpyPerKilogramCaO,
+    planetColumns::CompensatedSurfaceFluidAndSoluteExchange& localExchange,
+    world::CompensatedSum& localDeltaVolatileEnergy) noexcept {
+    const auto removal = columnStratigraphy::removeExplicitConstituentsTopDownFromColumnStratigraphy(
         columns.stratigraphy, cellIndex, 0.0, 0.0, 0.0, 0.0, removedCarbonateKilograms / cellAreaSquareMeters, 0.0, 0.0,
         false);
-    if (liberatedFluidPerArea > 0.0) {
+    const double actualRemovedCarbonate =
+        removal.removedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter * cellAreaSquareMeters;
+    if (removal.liberatedPoreFluidMassPerAreaKilogramsPerSquareMeter > 0.0) {
         const double runoff = planetColumns::returnLiberatedPoreFluidToColumnOrAtmosphereRunoff(
-            columns, cellIndex, liberatedFluidPerArea * cellAreaSquareMeters);
-        if (runoff > 0.0) {
-            world::accumulate(localRunoff, runoff);
+            columns, cellIndex, removal.liberatedPoreFluidMassPerAreaKilogramsPerSquareMeter * cellAreaSquareMeters);
+        localExchange.accumulate(planetColumns::SurfaceFluidAndSoluteExchange{
+            .surfaceRunoffWaterMassKilograms = runoff,
+            .dissolvedCarbonateSoluteMassKilograms =
+                removal.liberatedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter * cellAreaSquareMeters,
+            .dissolvedSilicaSoluteMassKilograms =
+                removal.liberatedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter * cellAreaSquareMeters,
+            .dissolvedHaliteSaltMassKilograms =
+                removal.liberatedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter * cellAreaSquareMeters,
+        });
+    }
+    if (actualRemovedCarbonate > 0.0) {
+        const double deltaEnergy =
+            creditUreyCarbonateCationToColumnSilicate(columns, cellIndex, cellAreaSquareMeters, actualRemovedCarbonate,
+                                                      routeCalciumOxideToMantle, safeEnthalpyPerKilogramCaO, false);
+        if (deltaEnergy != 0.0) {
+            world::accumulate(localDeltaVolatileEnergy, deltaEnergy);
         }
     }
+    return actualRemovedCarbonate;
 }
 
 inline void withdrawSpatialCarbonateMass(planetColumns::PlanetColumns& columns, double massToWithdrawKilograms,
@@ -66,13 +87,20 @@ inline void withdrawSpatialCarbonateMass(planetColumns::PlanetColumns& columns, 
             if (!(totalWeight > 0.0)) {
                 break;
             }
-            planetColumns::DeterministicChunkBuffer<double> chunkRunoffSeepage(chunkCount, 0.0);
-            double* chunkRunoffPointer = chunkRunoffSeepage.data();
+            const double safeEnthalpyPerKilogramCaO =
+                computeSafeCationReturnEnthalpyPerKilogram(columns, remainingWithdrawal, 300.0);
+            planetColumns::DeterministicChunkBuffer<planetColumns::SurfaceFluidAndSoluteExchange> chunkSurfaceExchanges(
+                chunkCount);
+            planetColumns::DeterministicChunkBuffer<double> chunkDeltaVolatileEnergy(chunkCount, 0.0);
+            auto* chunkSurfacePointer = chunkSurfaceExchanges.data();
+            double* chunkEnergyPointer = chunkDeltaVolatileEnergy.data();
+
             planetColumns::dispatchDeterministicChunks(
                 cellCount, chunkSize, workQueue,
                 [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
                     world::CompensatedSum localWithdrawn{};
-                    world::CompensatedSum localRunoff{};
+                    world::CompensatedSum localDeltaEnergy{};
+                    planetColumns::CompensatedSurfaceFluidAndSoluteExchange localExchange{};
                     constexpr std::size_t tileColumnCount = 64U;
                     std::array<double, tileColumnCount> blockAvailable{};
                     for (std::size_t blockBegin = beginIndex; blockBegin < endIndex; blockBegin += tileColumnCount) {
@@ -92,8 +120,13 @@ inline void withdrawSpatialCarbonateMass(planetColumns::PlanetColumns& columns, 
                             }
                             blockAvailable[offset] = available;
                             const double cellArea = std::max(grid.cellAreasSquareMeters[index], 1.0);
-                            removeColumnCarbonateMassAndTrackPoreRunoff(columns, index, cellArea, removed, localRunoff);
-                            mutatedMask |= (1ULL << offset);
+                            const double actualRemoved = removeColumnCarbonateMassAndTrackPoreRunoff(
+                                columns, index, cellArea, removed, preferSubduction, safeEnthalpyPerKilogramCaO,
+                                localExchange, localDeltaEnergy);
+                            if (actualRemoved > 0.0) {
+                                world::accumulate(localWithdrawn, actualRemoved);
+                                mutatedMask |= (1ULL << offset);
+                            }
                         }
                         if (mutatedMask == 0ULL) {
                             continue;
@@ -105,20 +138,23 @@ inline void withdrawSpatialCarbonateMass(planetColumns::PlanetColumns& columns, 
                                 continue;
                             }
                             const std::size_t index = blockBegin + offset;
-                            const double available = blockAvailable[offset];
-                            planetColumns::scaleBiogenicCarbonateProportionally(columns, index, available);
-                            world::accumulate(
-                                localWithdrawn,
-                                std::max(0.0, available - columns.crustCarbonateCarbonDioxideMassKilograms[index]));
+                            planetColumns::scaleBiogenicCarbonateProportionally(columns, index, blockAvailable[offset]);
+                            if (!preferSubduction) {
+                                refreshColumnCrustThermalStateAfterCationTransfer(columns, index);
+                            }
                         }
                     }
                     chunkSumsPointer[chunkIndex] = world::combined(localWithdrawn);
-                    chunkRunoffPointer[chunkIndex] = world::combined(localRunoff);
+                    chunkSurfacePointer[chunkIndex] = localExchange.combined();
+                    chunkEnergyPointer[chunkIndex] = world::combined(localDeltaEnergy);
                 });
-            const double totalRunoff = planetColumns::sumDeterministicChunkTotals(chunkRunoffSeepage.span());
-            if (totalRunoff > 0.0) {
-                columns.atmosphere.condensedSurfaceWaterMassKilograms += totalRunoff;
+            const double totalDeltaEnergy = planetColumns::sumDeterministicChunkTotals(chunkDeltaVolatileEnergy.span());
+            if (totalDeltaEnergy != 0.0) {
+                columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules =
+                    std::max(0.0, columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules + totalDeltaEnergy);
             }
+            planetColumns::commitSurfaceFluidAndSoluteExchangeToAtmosphere(
+                columns, planetColumns::sumDeterministicSurfaceExchangeChunks(chunkSurfaceExchanges.span()));
             const double withdrawnThisIteration = planetColumns::sumDeterministicChunkTotals(chunkSums.span());
             if (!(withdrawnThisIteration > 0.0)) {
                 break;

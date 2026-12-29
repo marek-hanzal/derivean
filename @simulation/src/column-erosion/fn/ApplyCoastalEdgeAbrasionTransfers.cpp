@@ -175,7 +175,9 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
 
     // 3. Zero-scatter parallel gather in exact grid.cellIncidentEdgeIndices order (1T == NT bitwise identical).
     dispatchParallelErosionGatherWithRunoff(
-        columns, cellChunkSize, workQueue, [&](std::uint32_t cellIndex) noexcept -> double {
+        columns, cellChunkSize, workQueue,
+        [&](std::uint32_t cellIndex, const planetColumns::AmbientSurfaceSoluteRatios& ambientSoluteRatios) noexcept
+            -> planetColumns::SurfaceFluidAndSoluteExchange {
             double deltaBasalt = 0.0;
             double deltaFelsic = 0.0;
             double deltaEnergy = 0.0;
@@ -224,7 +226,7 @@ CoastalAbrasionStepResult applyCoastalEdgeAbrasionTransfers(
             workspace.deltaDepositedSedimentVolumeCubicMeters[cellIndex] = depositedSedimentVolume;
             return commitColumnErosionAndLithologyDeltas(columns, cellIndex, deltaBasalt, deltaFelsic, deltaEnergy,
                                                          deltaCoarse, deltaFine, deltaCarbonate, depositedFreshSediment,
-                                                         erodedRockDepth, 0.0, deltaSoil);
+                                                         erodedRockDepth, 0.0, deltaSoil, ambientSoluteRatios);
         });
     return result;
 }

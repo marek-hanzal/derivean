@@ -11,6 +11,7 @@
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/DepositSurficialStratigraphy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/SurfaceSoluteExchangeHelpers.hpp"
 #include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
 #include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -108,25 +109,26 @@ struct ColumnSilicateErosionGeometry {
         surfacePorosity, 0.0, static_cast<double>(columnStratigraphy::maximumStratigraphicPorosityFraction)));
 }
 
-// Commits strictly conserved silicate mass, crustal internal energy, rock-cycle lithology provenance, and pore fluid
-// exchange directly through authoritative ColumnStratigraphy (top-down excavation + surface deposition with subaqueous
-// pore-space saturation), then refreshes derived 2D aggregates and invertible crustal thermodynamics.
-inline double commitColumnErosionAndLithologyDeltas(
+// Commits strictly conserved silicate mass, crustal internal energy, rock-cycle lithology provenance, and pore fluid &
+// solute exchange directly through authoritative ColumnStratigraphy, then refreshes derived 2D aggregates and
+// invertible crustal thermodynamics.
+[[nodiscard]] inline planetColumns::SurfaceFluidAndSoluteExchange commitColumnErosionAndLithologyDeltas(
     planetColumns::PlanetColumns& columns, std::uint32_t cellIndex, double deltaBasaltKilograms,
     double deltaFelsicKilograms, double deltaCrustEnergyJoules, double deltaCoarseKilograms, double deltaFineKilograms,
     double deltaCarbonateKilograms, double depositedFreshSedimentKilograms, double erodedRockDepthMeters,
-    double addedGlacialErosionDepthMeters = 0.0, double deltaSoilKilograms = 0.0) noexcept {
+    double addedGlacialErosionDepthMeters = 0.0, double deltaSoilKilograms = 0.0,
+    const planetColumns::AmbientSurfaceSoluteRatios& ambientSoluteRatios = {}) noexcept {
+    planetColumns::SurfaceFluidAndSoluteExchange exchange{};
     if (deltaBasaltKilograms == 0.0 && deltaFelsicKilograms == 0.0 && deltaCrustEnergyJoules == 0.0 &&
         deltaCoarseKilograms == 0.0 && deltaFineKilograms == 0.0 && deltaCarbonateKilograms == 0.0 &&
         depositedFreshSedimentKilograms == 0.0 && erodedRockDepthMeters == 0.0 &&
         addedGlacialErosionDepthMeters == 0.0 && deltaSoilKilograms == 0.0) {
-        return 0.0;
+        return exchange;
     }
 
     const double cellArea = std::max(columns.grid->cellAreasSquareMeters[cellIndex], 1.0);
     const double inverseArea = 1.0 / cellArea;
     const double previousCarbonate = columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex];
-    double subaerialRunoffSeepageKilograms = 0.0;
 
     const double removedBasaltPerArea = std::max(0.0, -deltaBasaltKilograms) * inverseArea;
     const double removedFelsicPerArea = std::max(0.0, -deltaFelsicKilograms) * inverseArea;
@@ -135,14 +137,20 @@ inline double commitColumnErosionAndLithologyDeltas(
     const double removedCarbonatePerArea = std::max(0.0, -deltaCarbonateKilograms) * inverseArea;
     if (removedBasaltPerArea > 0.0 || removedFelsicPerArea > 0.0 || removedCoarsePerArea > 0.0 ||
         removedFinePerArea > 0.0 || removedCarbonatePerArea > 0.0) {
-        const double liberatedFluidPerArea =
-            columnStratigraphy::removeExplicitConstituentsTopDownFromColumnStratigraphy(
-                columns.stratigraphy, cellIndex, removedBasaltPerArea, removedFelsicPerArea, removedCoarsePerArea,
-                removedFinePerArea, removedCarbonatePerArea, 0.0, 0.0, erodedRockDepthMeters > 0.0);
-        if (liberatedFluidPerArea > 0.0) {
-            subaerialRunoffSeepageKilograms += planetColumns::returnLiberatedPoreFluidToColumnOrAtmosphereRunoff(
-                columns, cellIndex, liberatedFluidPerArea * cellArea);
+        const auto removal = columnStratigraphy::removeExplicitConstituentsTopDownFromColumnStratigraphy(
+            columns.stratigraphy, cellIndex, removedBasaltPerArea, removedFelsicPerArea, removedCoarsePerArea,
+            removedFinePerArea, removedCarbonatePerArea, 0.0, 0.0, erodedRockDepthMeters > 0.0);
+        if (removal.liberatedPoreFluidMassPerAreaKilogramsPerSquareMeter > 0.0) {
+            exchange.surfaceRunoffWaterMassKilograms +=
+                planetColumns::returnLiberatedPoreFluidToColumnOrAtmosphereRunoff(
+                    columns, cellIndex, removal.liberatedPoreFluidMassPerAreaKilogramsPerSquareMeter * cellArea);
         }
+        exchange.dissolvedCarbonateSoluteMassKilograms +=
+            removal.liberatedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter * cellArea;
+        exchange.dissolvedSilicaSoluteMassKilograms +=
+            removal.liberatedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter * cellArea;
+        exchange.dissolvedHaliteSaltMassKilograms +=
+            removal.liberatedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter * cellArea;
     }
 
     const double addedBasaltPerArea = std::max(0.0, deltaBasaltKilograms) * inverseArea;
@@ -157,9 +165,9 @@ inline double commitColumnErosionAndLithologyDeltas(
             columnStratigraphy::carbonateGrainDensityKilogramsPerCubicMeter;
     const float initialPorosity = computeFreshSedimentInitialPorosityFraction(
         addedCoarsePerArea, addedFinePerArea, addedCarbonatePerArea, depositSolidThicknessMeters);
-    planetColumns::depositSurficialClasticsAndCarbonateIntoColumn(
+    exchange.add(planetColumns::depositSurficialClasticsAndCarbonateIntoColumn(
         columns, cellIndex, cellArea, inverseArea, addedBasaltPerArea, addedFelsicPerArea, addedCoarsePerArea,
-        addedFinePerArea, addedCarbonatePerArea, initialPorosity, true);
+        addedFinePerArea, addedCarbonatePerArea, initialPorosity, true, ambientSoluteRatios));
 
     columns.crustInternalEnergyJoules[cellIndex] =
         std::max(0.0, columns.crustInternalEnergyJoules[cellIndex] + deltaCrustEnergyJoules);
@@ -193,7 +201,7 @@ inline double commitColumnErosionAndLithologyDeltas(
             std::min(planetColumns::maximumGlacialErosionDepthMeters,
                      columns.glacialErosionDepthMeters[cellIndex] + addedGlacialErosionDepthMeters);
     }
-    return subaerialRunoffSeepageKilograms;
+    return exchange;
 }
 
 [[nodiscard]] inline double computeDepositedSedimentVolumeCubicMeters(double coarseKilograms, double fineKilograms,
@@ -216,26 +224,23 @@ inline void dispatchParallelErosionGatherWithRunoff(planetColumns::PlanetColumns
                                                     core::WorkQueue* workQueue,
                                                     CellGatherCallback&& cellGatherCallback) {
     const std::size_t cellCount = columns.columnCount();
+    const auto ambientSoluteRatios = planetColumns::computeAmbientSurfaceSoluteRatios(columns, workQueue);
     columnStratigraphy::reserveAdditionalStratigraphySlots(columns.stratigraphy, 1U);
     const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
-    planetColumns::DeterministicChunkBuffer<double> chunkRunoffSeepage(cellChunkCount, 0.0);
-    double* chunkRunoffPointer = chunkRunoffSeepage.data();
+    planetColumns::DeterministicChunkBuffer<planetColumns::SurfaceFluidAndSoluteExchange> chunkSurfaceExchanges(
+        cellChunkCount);
+    auto* chunkSurfacePointer = chunkSurfaceExchanges.data();
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            world::CompensatedSum localRunoff{};
+            planetColumns::CompensatedSurfaceFluidAndSoluteExchange localExchange{};
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
-                const double runoff = cellGatherCallback(static_cast<std::uint32_t>(index));
-                if (runoff > 0.0) {
-                    world::accumulate(localRunoff, runoff);
-                }
+                localExchange.accumulate(cellGatherCallback(static_cast<std::uint32_t>(index), ambientSoluteRatios));
             }
-            chunkRunoffPointer[chunkIndex] = world::combined(localRunoff);
+            chunkSurfacePointer[chunkIndex] = localExchange.combined();
         });
-    const double totalRunoffSeepage = planetColumns::sumDeterministicChunkTotals(chunkRunoffSeepage.span());
-    if (totalRunoffSeepage > 0.0) {
-        columns.atmosphere.condensedSurfaceWaterMassKilograms += totalRunoffSeepage;
-    }
+    planetColumns::commitSurfaceFluidAndSoluteExchangeToAtmosphere(
+        columns, planetColumns::sumDeterministicSurfaceExchangeChunks(chunkSurfaceExchanges.span()));
 }
 
 } // namespace derivean::simulation::columnErosion::detail

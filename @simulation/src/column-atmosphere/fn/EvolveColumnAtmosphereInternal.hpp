@@ -44,6 +44,12 @@ namespace derivean::simulation::columnAtmosphere::detail {
     double meanSurfaceTemperatureKelvin, double meanMantleTemperatureKelvin, bool applySecularWeatheringAndEscape,
     ColumnAtmosphereStepSummary& summary, core::WorkQueue* workQueue);
 
+void applyLayeredThermalDecarbonationAndDehydration(planetColumns::PlanetColumns& columns,
+                                                    GlobalColumnSurfaceSummary& workingSurface, double durationSeconds,
+                                                    double gravityMetersPerSecondSquared,
+                                                    AtmosphereOutgassingStepResult& outgassingResult,
+                                                    ColumnAtmosphereStepSummary& summary, core::WorkQueue* workQueue);
+
 void exchangeMantleVolatileEnthalpy(planetColumns::PlanetColumns& columns, GlobalColumnSurfaceSummary& workingSurface,
                                     const ColumnAtmosphereStepSummary& summary,
                                     const AtmosphereOutgassingStepResult& outgassingResult,
@@ -53,7 +59,9 @@ void exchangeMantleVolatileEnthalpy(planetColumns::PlanetColumns& columns, Globa
 [[nodiscard]] double computeTargetVolatileWithPendingCarbonDioxideJoules(
     const PlanetAtmosphereState& atmosphere, double surfaceTemperatureKelvin, double mantleTemperatureKelvin,
     double spatialWaterMassKilograms, double spatialIceMassKilograms, double pendingCarbonDioxideKilograms,
-    double spatialVegetationCarbonMassKilograms = 0.0, double spatialCrustalPoreFluidMassKilograms = 0.0) noexcept;
+    double spatialVegetationCarbonMassKilograms = 0.0, double spatialCrustalPoreFluidMassKilograms = 0.0,
+    double spatialEvaporiteMassKilograms = 0.0, double spatialPoreCarbonateSoluteMassKilograms = 0.0,
+    double spatialPoreSilicaSoluteMassKilograms = 0.0, double spatialPoreHaliteSoluteMassKilograms = 0.0) noexcept;
 
 [[nodiscard]] double solveCoupledSurfacePhaseEquilibriumTemperatureKelvin(
     const planetColumns::PlanetColumns& columns, const PlanetAtmosphereState& atmosphere,

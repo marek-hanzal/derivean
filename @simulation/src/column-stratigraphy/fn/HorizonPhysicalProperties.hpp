@@ -26,7 +26,7 @@ struct HorizonMassAndThicknessSummary {
     summary.dominantLithology = breakdown.dominantLithology;
     summary.solidBulkMassPerAreaKilogramsPerSquareMeter = breakdown.totalSolidMassPerArea;
     summary.totalBulkMassPerAreaKilogramsPerSquareMeter =
-        breakdown.totalSolidMassPerArea + breakdown.poreFluidMassPerArea;
+        breakdown.totalSolidMassPerArea + breakdown.poreFluidMassPerArea + breakdown.dissolvedSoluteMassPerArea;
     if (!(summary.totalBulkMassPerAreaKilogramsPerSquareMeter > 0.0)) {
         return summary;
     }
@@ -58,7 +58,7 @@ struct HorizonMassAndThicknessSummary {
     properties.dominantLithology = breakdown.dominantLithology;
     properties.solidBulkMassPerAreaKilogramsPerSquareMeter = breakdown.totalSolidMassPerArea;
     properties.totalBulkMassPerAreaKilogramsPerSquareMeter =
-        breakdown.totalSolidMassPerArea + breakdown.poreFluidMassPerArea;
+        breakdown.totalSolidMassPerArea + breakdown.poreFluidMassPerArea + breakdown.dissolvedSoluteMassPerArea;
     if (!(properties.totalBulkMassPerAreaKilogramsPerSquareMeter > 0.0)) {
         return properties;
     }
