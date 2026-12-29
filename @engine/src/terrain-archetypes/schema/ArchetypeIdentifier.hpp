@@ -16,9 +16,10 @@ enum class ArchetypeIdentifier : std::uint8_t {
     OrogenicFoldBelt = 3U,
     StratifiedFluvialIncision = 4U,
     GlacialCryosphereTrough = 5U,
+    JointedArenitePillarField = 6U,
 };
 
-inline constexpr std::size_t archetypeIdentifierCount = 6U;
+inline constexpr std::size_t archetypeIdentifierCount = 7U;
 
 inline constexpr std::array<ArchetypeIdentifier, archetypeIdentifierCount> orderedArchetypeIdentifiers{{
     ArchetypeIdentifier::Fallback,
@@ -27,6 +28,7 @@ inline constexpr std::array<ArchetypeIdentifier, archetypeIdentifierCount> order
     ArchetypeIdentifier::OrogenicFoldBelt,
     ArchetypeIdentifier::StratifiedFluvialIncision,
     ArchetypeIdentifier::GlacialCryosphereTrough,
+    ArchetypeIdentifier::JointedArenitePillarField,
 }};
 
 [[nodiscard]] constexpr std::size_t archetypeIdentifierIndex(ArchetypeIdentifier identifier) noexcept {
@@ -43,7 +45,8 @@ inline constexpr std::uint32_t allArchetypesEnabledBitmask =
     archetypeIdentifierBitmaskBit(ArchetypeIdentifier::LiquidWaterOcean) |
     archetypeIdentifierBitmaskBit(ArchetypeIdentifier::OrogenicFoldBelt) |
     archetypeIdentifierBitmaskBit(ArchetypeIdentifier::StratifiedFluvialIncision) |
-    archetypeIdentifierBitmaskBit(ArchetypeIdentifier::GlacialCryosphereTrough);
+    archetypeIdentifierBitmaskBit(ArchetypeIdentifier::GlacialCryosphereTrough) |
+    archetypeIdentifierBitmaskBit(ArchetypeIdentifier::JointedArenitePillarField);
 
 [[nodiscard]] constexpr std::string_view archetypeIdentifierStableKey(ArchetypeIdentifier identifier) noexcept {
     switch (identifier) {
@@ -59,6 +62,8 @@ inline constexpr std::uint32_t allArchetypesEnabledBitmask =
         return "stratified-fluvial-incision";
     case ArchetypeIdentifier::GlacialCryosphereTrough:
         return "glacial-cryosphere-trough";
+    case ArchetypeIdentifier::JointedArenitePillarField:
+        return "jointed-arenite-pillar-field";
     }
     return "fallback";
 }
@@ -77,6 +82,8 @@ inline constexpr std::uint32_t allArchetypesEnabledBitmask =
         return "Stratified Canyon";
     case ArchetypeIdentifier::GlacialCryosphereTrough:
         return "Glacial Icefield";
+    case ArchetypeIdentifier::JointedArenitePillarField:
+        return "Rock Pillar Field";
     }
     return "Fallback";
 }

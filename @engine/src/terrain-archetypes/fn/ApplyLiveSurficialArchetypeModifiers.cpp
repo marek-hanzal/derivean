@@ -70,8 +70,11 @@ void applyLiveSurficialArchetypeModifiers(const WorldArchetypeContext& worldCont
         regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::StratifiedFluvialIncision)];
     const float glacialCryosphereWeight =
         regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::GlacialCryosphereTrough)];
+    const float jointedAreniteWeight =
+        regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::JointedArenitePillarField)];
     if (moltenWeight < 0.5f && waterWeight < 0.5f && orogenicWeight < 0.5f && stratifiedIncisionWeight < 0.5f &&
-        glacialCryosphereWeight < 0.5f && temperatureKelvin <= snowFreezingUpperTemperatureKelvin) {
+        glacialCryosphereWeight < 0.5f && jointedAreniteWeight < 0.5f &&
+        temperatureKelvin <= snowFreezingUpperTemperatureKelvin) {
         const double snowThicknessFromMassMeters =
             detail::sanitizeNonNegativeDouble(worldContext.snowMassKilogramsPerSquareMeter) /
             snowPackBulkDensityKilogramsPerCubicMeter;

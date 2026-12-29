@@ -4,6 +4,9 @@
 #include "terrain-archetypes/fn/InternalGlacialCryosphereDetail.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereField.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereMatter.hpp"
+#include "terrain-archetypes/fn/InternalJointedAreniteDetail.hpp"
+#include "terrain-archetypes/fn/InternalJointedAreniteField.hpp"
+#include "terrain-archetypes/fn/InternalJointedAreniteMatter.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicFoldBeltField.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicSurfaceMatter.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionField.hpp"
@@ -50,6 +53,14 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDelta(const core::Vector3D
             regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::GlacialCryosphereTrough)]);
         return glacialWeight *
                detail::evaluateGlacialCryosphereThreeDimensionalSignedDistanceDelta(
+                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters, worldContext,
+                   horizontalFilterWidthMeters);
+    }
+    case ArchetypeIdentifier::JointedArenitePillarField: {
+        const double jointedAreniteWeight = static_cast<double>(
+            regionalWeights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::JointedArenitePillarField)]);
+        return jointedAreniteWeight *
+               detail::evaluateJointedAreniteThreeDimensionalSignedDistanceDelta(
                    queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters, worldContext,
                    horizontalFilterWidthMeters);
     }
@@ -146,6 +157,28 @@ ArchetypeThreeDimensionalDetailSample evaluateArchetypeThreeDimensionalSurfaceMa
         sample.roughness = matter.roughness;
         sample.wetnessFraction = 0.0f;
         sample.snowIceCoverFraction = matter.snowIceCoverFraction;
+        sample.stratigraphicBandPhase = matter.stratigraphicBandPhase;
+        sample.primaryMatterClass = matter.primaryMatterClass;
+        sample.secondaryMatterClass = matter.secondaryMatterClass;
+        sample.secondaryMatterBlend = matter.secondaryMatterBlend;
+        return sample;
+    }
+    case ArchetypeIdentifier::JointedArenitePillarField: {
+        const core::Vector3Double unitDirection = detail::sanitizeUnitDirectionVector(
+            core::finitePosition(queryWorldPositionMeters) && core::computeVectorLength(queryWorldPositionMeters) > 1.0
+                ? queryWorldPositionMeters
+                : worldContext.unitDirection);
+        const auto basis = detail::buildGlobalSeededRotationBasis(worldContext.planetSeed ^ 0x4152454E49544531ULL);
+        const auto frames = detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x4152454E49544532ULL);
+        const detail::JointedArenitePointSample pointSample = detail::evaluateJointedArenitePoint(
+            unitDirection, worldContext, horizontalFilterWidthMeters, basis, frames);
+        const detail::JointedAreniteMatterResult matter = detail::evaluateJointedAreniteSurfaceMatter(
+            queryWorldPositionMeters, queryElevationMeters, upwardNormalCosine, pointSample, worldContext);
+        sample.hasMaterialOverride = true;
+        sample.linearAlbedoRgb = matter.linearAlbedoRgb;
+        sample.roughness = matter.roughness;
+        sample.wetnessFraction = matter.wetnessFraction;
+        sample.snowIceCoverFraction = 0.0f;
         sample.stratigraphicBandPhase = matter.stratigraphicBandPhase;
         sample.primaryMatterClass = matter.primaryMatterClass;
         sample.secondaryMatterClass = matter.secondaryMatterClass;

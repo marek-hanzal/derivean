@@ -7,6 +7,7 @@
 #include "terrain-archetypes/TerrainArchetypeEpochChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeGlacialChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeOrogenicChecks.hpp"
+#include "terrain-archetypes/TerrainArchetypePillarFieldChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeStratifiedIncisionChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
@@ -202,7 +203,8 @@ namespace {
     if (!detail::verifyDirectRawScvtContextSampler(**snapshot) ||
         !detail::verifyOrogenicFoldBeltArchetype(stepZeroColumns, fourThreadQueue) ||
         !detail::verifyStratifiedFluvialIncisionArchetype(stepZeroColumns, fourThreadQueue) ||
-        !detail::verifyGlacialCryosphereTroughArchetype(stepZeroColumns, fourThreadQueue)) {
+        !detail::verifyGlacialCryosphereTroughArchetype(stepZeroColumns, fourThreadQueue) ||
+        !detail::verifyJointedArenitePillarFieldArchetype(stepZeroColumns, fourThreadQueue)) {
         return false;
     }
 

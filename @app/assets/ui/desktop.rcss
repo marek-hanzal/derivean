@@ -120,6 +120,7 @@ button.archetypePin.archetypePinLiquidWaterOcean { border-color: #3fa9f5; backgr
 button.archetypePin.archetypePinOrogenicFoldBelt { border-color: #b8d0e4; background-color: #1a2530ee; color: #eef6ff; }
 button.archetypePin.archetypePinStratifiedFluvialIncision { border-color: #e88652; background-color: #2d160cee; color: #ffe3c4; }
 button.archetypePin.archetypePinGlacialCryosphereTrough { border-color: #56d4ff; background-color: #0a2434ee; color: #dcf7ff; }
+button.archetypePin.archetypePinJointedArenitePillarField { border-color: #e6c278; background-color: #2b2110ee; color: #fff2d0; }
 button.archetypePin.archetypePinFallback { border-color: #d99d4f; background-color: #242b32ee; color: #f2d6a7; }
 button.archetypePin.archetypePinCustom { border-color: #8addca; background-color: #112625ee; color: #d6faf0; }
 button.archetypePin:hover { background-color: #243747f5; color: #ffffff; }
@@ -251,6 +252,7 @@ button.archetypeFilterRow.archetypeFilterFallbackWarning { border-left: 3dp #d98
 .archetypeDot.archetypeDotOrogenicFoldBelt { background-color: #b8d0e4; }
 .archetypeDot.archetypeDotStratifiedFluvialIncision { background-color: #e88652; }
 .archetypeDot.archetypeDotGlacialCryosphereTrough { background-color: #56d4ff; }
+.archetypeDot.archetypeDotJointedArenitePillarField { background-color: #e6c278; }
 .archetypeDot.archetypeDotFallback { background-color: #8b99a6; border: 2dp #e0a352; }
 .archetypeDot.archetypeDotCustom { background-color: #8addca; }
 .archetypeCoverageBadge { font-family: "JetBrains Mono"; font-size: 11dp; color: #c7d6e2; }
@@ -279,6 +281,7 @@ button.archetypeListFocus.chosen { background-color: #193734; border-color: #4a9
 .archetypeBadge.archetypePinOrogenicFoldBelt { border-color: #b8d0e4; background-color: #1a2530; color: #eef6ff; }
 .archetypeBadge.archetypePinStratifiedFluvialIncision { border-color: #e88652; background-color: #2d160c; color: #ffe3c4; }
 .archetypeBadge.archetypePinGlacialCryosphereTrough { border-color: #56d4ff; background-color: #0a2434; color: #dcf7ff; }
+.archetypeBadge.archetypePinJointedArenitePillarField { border-color: #e6c278; background-color: #2b2110; color: #fff2d0; }
 .archetypeBadge.archetypePinFallback { border-color: #d99d4f; background-color: #242b32; color: #f2d6a7; }
 .archetypeItemMeta { font-family: "JetBrains Mono"; font-size: 10dp; color: #9eb1c0; margin-top: 2dp; }
 button.archetypeLandButton {

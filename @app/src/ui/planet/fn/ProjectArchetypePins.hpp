@@ -35,6 +35,8 @@ inline constexpr double minimumArchetypePinHemisphereDotProduct = 0.08;
         return "archetypeDotStratifiedFluvialIncision";
     case engine::terrainArchetypes::ArchetypeIdentifier::GlacialCryosphereTrough:
         return "archetypeDotGlacialCryosphereTrough";
+    case engine::terrainArchetypes::ArchetypeIdentifier::JointedArenitePillarField:
+        return "archetypeDotJointedArenitePillarField";
     }
     return "archetypeDotCustom";
 }
@@ -54,6 +56,8 @@ inline constexpr double minimumArchetypePinHemisphereDotProduct = 0.08;
         return "archetypePinStratifiedFluvialIncision";
     case engine::terrainArchetypes::ArchetypeIdentifier::GlacialCryosphereTrough:
         return "archetypePinGlacialCryosphereTrough";
+    case engine::terrainArchetypes::ArchetypeIdentifier::JointedArenitePillarField:
+        return "archetypePinJointedArenitePillarField";
     }
     return "archetypePinCustom";
 }
@@ -73,6 +77,8 @@ inline constexpr double minimumArchetypePinHemisphereDotProduct = 0.08;
         return "C";
     case engine::terrainArchetypes::ArchetypeIdentifier::GlacialCryosphereTrough:
         return "G";
+    case engine::terrainArchetypes::ArchetypeIdentifier::JointedArenitePillarField:
+        return "P";
     }
     return "A";
 }

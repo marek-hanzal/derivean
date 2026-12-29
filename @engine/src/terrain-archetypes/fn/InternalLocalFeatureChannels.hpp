@@ -4,6 +4,7 @@
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereMatter.hpp"
+#include "terrain-archetypes/fn/InternalJointedAreniteMatter.hpp"
 #include "terrain-archetypes/fn/InternalMoltenCrustSlabField.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicFoldBeltField.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicSurfaceMatter.hpp"
