@@ -1,0 +1,36 @@
+#pragma once
+
+#include <cstdint>
+
+namespace derivean::application::catalog {
+
+enum class CatalogSpecimenGroup : std::uint32_t {
+    IndividualPieces = 0U,
+    LocalLandforms = 1U,
+    MaterialSpecimens = 2U,
+};
+
+enum class CatalogSpecimenKind : std::uint32_t {
+    RockBoulder = 0U,
+    FacetedCliffBlock = 1U,
+    PebbleCobble = 2U,
+    FracturedPrismColumn = 3U,
+    SandstonePillarTower = 4U,
+    PrismaticColumnCluster = 5U,
+    StratifiedCanyonWall = 6U,
+    RockyRidgeArch = 7U,
+    MaterialSphere = 8U,
+    MaterialSlab = 9U,
+    FracturedMaterialBlock = 10U,
+};
+
+inline constexpr std::uint32_t catalogSpecimenCount = 11U;
+
+enum class CatalogLightingPreset : std::uint32_t {
+    Noon = 0U,
+    GoldenHour = 1U,
+    Backlight = 2U,
+    Custom = 3U,
+};
+
+} // namespace derivean::application::catalog

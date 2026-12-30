@@ -1,0 +1,115 @@
+<rml>
+<head>
+    <title>DeRivean Archetype Catalog</title>
+    <link type="text/rcss" href="catalog.rcss"/>
+</head>
+<body>
+    <div id="sidebarPanel">
+        <div id="sidebarHeader">
+            <div class="eyebrow">DERIVEAN LOOKDEV</div>
+            <div id="catalogTitle">Archetype Catalog</div>
+            <div class="caption">Zero-planet production shader turntable</div>
+        </div>
+
+        <div class="sectionGroup">
+            <div class="sectionTitle">INDIVIDUAL PIECES</div>
+            <button id="specimen_rock_boulder" class="specimenButton chosen">Standalone Rock Boulder</button>
+            <button id="specimen_faceted_cliff_block" class="specimenButton">Sharp Faceted Cliff Block</button>
+            <button id="specimen_pebble_cobble" class="specimenButton">Pebble &amp; Cobble Cluster</button>
+            <button id="specimen_fractured_prism_column" class="specimenButton">Fractured Hexagonal Prism</button>
+        </div>
+
+        <div class="sectionGroup">
+            <div class="sectionTitle">LOCAL 3D LANDFORMS</div>
+            <button id="specimen_sandstone_pillar_tower" class="specimenButton">Sandstone Pillar Tower</button>
+            <button id="specimen_prismatic_cluster" class="specimenButton">Prismatic Column Cluster</button>
+            <button id="specimen_stratified_canyon_wall" class="specimenButton">Stratified Canyon Wall</button>
+            <button id="specimen_rocky_ridge_arch" class="specimenButton">Rocky Ridge &amp; Arch</button>
+        </div>
+
+        <div class="sectionGroup">
+            <div class="sectionTitle">MATERIAL SPECIMENS</div>
+            <button id="specimen_material_sphere" class="specimenButton">Material Sphere</button>
+            <button id="specimen_material_slab" class="specimenButton">Flat Material Slab</button>
+            <button id="specimen_fractured_material_block" class="specimenButton">Fractured Material Block</button>
+        </div>
+
+        <div class="sectionGroup">
+            <div class="sectionTitle">LIGHTING &amp; ENVIRONMENT</div>
+            <div class="presetRow">
+                <button id="preset_noon" class="chipButton">Noon</button>
+                <button id="preset_goldenHour" class="chipButton">Golden</button>
+                <button id="preset_backlight" class="chipButton">Backlight</button>
+            </div>
+            <div class="sliderBlock">
+                <div class="sliderHeader">
+                    <div class="sliderLabel">Sun Azimuth</div>
+                    <div id="sunAzimuthValue" class="sliderValue">42°</div>
+                </div>
+                <input type="range" id="sunAzimuthSlider" min="0" max="360" step="1" value="42"/>
+            </div>
+            <div class="sliderBlock">
+                <div class="sliderHeader">
+                    <div class="sliderLabel">Sun Elevation</div>
+                    <div id="sunElevationValue" class="sliderValue">36°</div>
+                </div>
+                <input type="range" id="sunElevationSlider" min="5" max="85" step="1" value="36"/>
+            </div>
+            <div class="sliderBlock">
+                <div class="sliderHeader">
+                    <div class="sliderLabel">Surface Wetness</div>
+                    <div id="surfaceWetnessValue" class="sliderValue">0.00</div>
+                </div>
+                <input type="range" id="surfaceWetnessSlider" min="0" max="100" step="1" value="0"/>
+            </div>
+        </div>
+
+        <div class="sectionGroup">
+            <div class="sectionTitle">MATERIAL OVERRIDE</div>
+            <div class="materialGrid">
+                <button id="material_default" class="chipButton chosen">Preset</button>
+                <button id="material_0" class="chipButton">Granite</button>
+                <button id="material_1" class="chipButton">Sandstone</button>
+                <button id="material_2" class="chipButton">Mafic</button>
+                <button id="material_3" class="chipButton">Limestone</button>
+                <button id="material_4" class="chipButton">Shale</button>
+                <button id="material_5" class="chipButton">Evaporite</button>
+                <button id="material_6" class="chipButton">Talus</button>
+                <button id="material_7" class="chipButton">Clay Soil</button>
+                <button id="material_8" class="chipButton">Sand</button>
+                <button id="material_9" class="chipButton">Turf Moss</button>
+                <button id="material_10" class="chipButton">Snow Firn</button>
+                <button id="material_11" class="chipButton">Blue Ice</button>
+            </div>
+        </div>
+
+        <div class="sectionGroup">
+            <div class="sectionTitle">ACTIONS</div>
+            <div class="actionRow">
+                <button id="action_reload" class="chipButton primary">Reload [R]</button>
+                <button id="action_screenshot" class="chipButton">Shot [S]</button>
+                <button id="action_frame" class="chipButton">Frame [F]</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="stageOverlay">
+        <div id="specimenBadge" class="hudCard">
+            <div id="specimenBadgeTitle">Standalone Rock Boulder</div>
+            <div id="specimenBadgeSubtitle" class="caption">2-6 m embedded polyhedral megablock</div>
+            <div id="specimenBadgeDimensions" class="monoNote">Bounds 6.4 x 4.8 x 6.4 m</div>
+        </div>
+
+        <div id="telemetryBadge" class="hudCard">
+            <div id="telemetryFrameRate" class="monoAccent">-- FPS</div>
+            <div id="telemetryFrameTime" class="monoNote">-- ms/frame</div>
+        </div>
+
+        <div id="toastBanner" class="hidden">
+            <div id="toastBannerText"></div>
+        </div>
+
+        <div id="shortcutBar">Left-Drag Orbit · Right-Drag Pan · Wheel Zoom · F Frame · R Hot-Reload · S Screenshot</div>
+    </div>
+</body>
+</rml>

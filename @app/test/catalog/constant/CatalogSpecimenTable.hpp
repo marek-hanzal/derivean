@@ -1,0 +1,228 @@
+#pragma once
+
+#include "schema/CatalogSpecimenDescriptor.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
+
+#include <array>
+#include <cstddef>
+#include <optional>
+#include <string_view>
+
+namespace derivean::application::catalog {
+
+inline constexpr std::array<CatalogSpecimenDescriptor, catalogSpecimenCount> catalogSpecimenTable{{
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::RockBoulder,
+        .group = CatalogSpecimenGroup::IndividualPieces,
+        .identifier = "rock_boulder",
+        .displayName = "Standalone Rock Boulder",
+        .subtitle = "2-6 m embedded polyhedral megablock",
+        .boundingBoxHalfExtentsMeters = {3.2f, 2.4f, 3.2f},
+        .plinthRadiusMeters = 4.6f,
+        .plinthGridSpacingMeters = 1.0f,
+        .defaultCameraDistanceMeters = 11.4f,
+        .defaultCameraAzimuthDegrees = 38.0f,
+        .defaultCameraElevationDegrees = 23.0f,
+        .defaultTargetHeightMeters = 1.40f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassIgneousGranite,
+        .usesVolumeStackLandform = false,
+    },
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::FacetedCliffBlock,
+        .group = CatalogSpecimenGroup::IndividualPieces,
+        .identifier = "faceted_cliff_block",
+        .displayName = "Sharp Faceted Cliff Block",
+        .subtitle = "7-plane tilted dip/strike cleavage block",
+        .boundingBoxHalfExtentsMeters = {4.2f, 4.0f, 4.2f},
+        .plinthRadiusMeters = 6.2f,
+        .plinthGridSpacingMeters = 1.0f,
+        .defaultCameraDistanceMeters = 16.0f,
+        .defaultCameraAzimuthDegrees = 44.0f,
+        .defaultCameraElevationDegrees = 25.0f,
+        .defaultTargetHeightMeters = 2.65f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassIgneousGranite,
+        .usesVolumeStackLandform = false,
+    },
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::PebbleCobble,
+        .group = CatalogSpecimenGroup::IndividualPieces,
+        .identifier = "pebble_cobble",
+        .displayName = "Pebble & Cobble Cluster",
+        .subtitle = "2x2x2 m micro-clutter closeup specimen",
+        .boundingBoxHalfExtentsMeters = {1.0f, 0.9f, 1.0f},
+        .plinthRadiusMeters = 1.35f,
+        .plinthGridSpacingMeters = 0.25f,
+        .defaultCameraDistanceMeters = 3.25f,
+        .defaultCameraAzimuthDegrees = 36.0f,
+        .defaultCameraElevationDegrees = 28.0f,
+        .defaultTargetHeightMeters = 0.30f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassTalusScree,
+        .usesVolumeStackLandform = false,
+    },
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::FracturedPrismColumn,
+        .group = CatalogSpecimenGroup::IndividualPieces,
+        .identifier = "fractured_prism_column",
+        .displayName = "Fractured Hexagonal Prism",
+        .subtitle = "Single broken cooling column + cap",
+        .boundingBoxHalfExtentsMeters = {2.4f, 3.0f, 2.4f},
+        .plinthRadiusMeters = 3.4f,
+        .plinthGridSpacingMeters = 0.5f,
+        .defaultCameraDistanceMeters = 9.0f,
+        .defaultCameraAzimuthDegrees = 34.0f,
+        .defaultCameraElevationDegrees = 22.0f,
+        .defaultTargetHeightMeters = 1.65f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassMaficCrystalline,
+        .usesVolumeStackLandform = false,
+    },
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::SandstonePillarTower,
+        .group = CatalogSpecimenGroup::LocalLandforms,
+        .identifier = "sandstone_pillar_tower",
+        .displayName = "Sandstone Pillar Tower",
+        .subtitle = "20x24x20 m jointed VolumeStack pillar",
+        .boundingBoxHalfExtentsMeters = {10.0f, 12.0f, 10.0f},
+        .plinthRadiusMeters = 14.8f,
+        .plinthGridSpacingMeters = 2.0f,
+        .defaultCameraDistanceMeters = 39.0f,
+        .defaultCameraAzimuthDegrees = 38.0f,
+        .defaultCameraElevationDegrees = 24.0f,
+        .defaultTargetHeightMeters = 8.8f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassSandstoneSedimentary,
+        .usesVolumeStackLandform = true,
+    },
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::PrismaticColumnCluster,
+        .group = CatalogSpecimenGroup::LocalLandforms,
+        .identifier = "prismatic_cluster",
+        .displayName = "Prismatic Column Cluster",
+        .subtitle = "24x18x24 m Panska skala organ pipes",
+        .boundingBoxHalfExtentsMeters = {12.0f, 9.0f, 12.0f},
+        .plinthRadiusMeters = 17.5f,
+        .plinthGridSpacingMeters = 2.0f,
+        .defaultCameraDistanceMeters = 38.0f,
+        .defaultCameraAzimuthDegrees = 42.0f,
+        .defaultCameraElevationDegrees = 28.0f,
+        .defaultTargetHeightMeters = 5.4f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassMaficCrystalline,
+        .usesVolumeStackLandform = true,
+    },
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::StratifiedCanyonWall,
+        .group = CatalogSpecimenGroup::LocalLandforms,
+        .identifier = "stratified_canyon_wall",
+        .displayName = "Stratified Canyon Wall",
+        .subtitle = "28x20x24 m differential erosion cutout",
+        .boundingBoxHalfExtentsMeters = {14.0f, 10.0f, 12.0f},
+        .plinthRadiusMeters = 19.5f,
+        .plinthGridSpacingMeters = 2.0f,
+        .defaultCameraDistanceMeters = 45.0f,
+        .defaultCameraAzimuthDegrees = 34.0f,
+        .defaultCameraElevationDegrees = 26.0f,
+        .defaultTargetHeightMeters = 7.2f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassSandstoneSedimentary,
+        .usesVolumeStackLandform = true,
+    },
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::RockyRidgeArch,
+        .group = CatalogSpecimenGroup::LocalLandforms,
+        .identifier = "rocky_ridge_arch",
+        .displayName = "Rocky Ridge & Arch",
+        .subtitle = "28x22x20 m fin with natural arch window",
+        .boundingBoxHalfExtentsMeters = {14.0f, 11.0f, 10.0f},
+        .plinthRadiusMeters = 18.5f,
+        .plinthGridSpacingMeters = 2.0f,
+        .defaultCameraDistanceMeters = 42.0f,
+        .defaultCameraAzimuthDegrees = 26.0f,
+        .defaultCameraElevationDegrees = 20.0f,
+        .defaultTargetHeightMeters = 7.5f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassSandstoneSedimentary,
+        .usesVolumeStackLandform = true,
+    },
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::MaterialSphere,
+        .group = CatalogSpecimenGroup::MaterialSpecimens,
+        .identifier = "material_sphere",
+        .displayName = "Material Sphere",
+        .subtitle = "PBR + wetness + slope micro-response",
+        .boundingBoxHalfExtentsMeters = {2.0f, 2.0f, 2.0f},
+        .plinthRadiusMeters = 2.8f,
+        .plinthGridSpacingMeters = 0.5f,
+        .defaultCameraDistanceMeters = 6.0f,
+        .defaultCameraAzimuthDegrees = 38.0f,
+        .defaultCameraElevationDegrees = 20.0f,
+        .defaultTargetHeightMeters = 1.45f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassSandstoneSedimentary,
+        .usesVolumeStackLandform = false,
+    },
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::MaterialSlab,
+        .group = CatalogSpecimenGroup::MaterialSpecimens,
+        .identifier = "material_slab",
+        .displayName = "Flat Material Slab",
+        .subtitle = "Texture tiling & wet puddle pooling",
+        .boundingBoxHalfExtentsMeters = {2.8f, 1.0f, 2.8f},
+        .plinthRadiusMeters = 4.2f,
+        .plinthGridSpacingMeters = 0.5f,
+        .defaultCameraDistanceMeters = 8.8f,
+        .defaultCameraAzimuthDegrees = 40.0f,
+        .defaultCameraElevationDegrees = 36.0f,
+        .defaultTargetHeightMeters = 0.42f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassIgneousGranite,
+        .usesVolumeStackLandform = false,
+    },
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::FracturedMaterialBlock,
+        .group = CatalogSpecimenGroup::MaterialSpecimens,
+        .identifier = "fractured_material_block",
+        .displayName = "Fractured Material Block",
+        .subtitle = "Strata faces + conjugate joints + puddles",
+        .boundingBoxHalfExtentsMeters = {2.4f, 2.4f, 2.4f},
+        .plinthRadiusMeters = 3.8f,
+        .plinthGridSpacingMeters = 0.5f,
+        .defaultCameraDistanceMeters = 9.2f,
+        .defaultCameraAzimuthDegrees = 42.0f,
+        .defaultCameraElevationDegrees = 26.0f,
+        .defaultTargetHeightMeters = 1.65f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassCarbonateLimestone,
+        .usesVolumeStackLandform = false,
+    },
+}};
+
+struct CatalogMaterialChoiceDescriptor {
+    std::uint32_t matterClass = 0U;
+    std::string_view identifier{};
+    std::string_view label{};
+};
+
+inline constexpr std::array<CatalogMaterialChoiceDescriptor, 12U> catalogMaterialChoiceTable{{
+    {engine::surfaceExplorer::surfaceMatterClassIgneousGranite, "granite", "Granite"},
+    {engine::surfaceExplorer::surfaceMatterClassSandstoneSedimentary, "sandstone", "Sandstone"},
+    {engine::surfaceExplorer::surfaceMatterClassMaficCrystalline, "mafic", "Mafic"},
+    {engine::surfaceExplorer::surfaceMatterClassCarbonateLimestone, "limestone", "Limestone"},
+    {engine::surfaceExplorer::surfaceMatterClassShaleFine, "shale", "Shale"},
+    {engine::surfaceExplorer::surfaceMatterClassEvaporiteSalt, "evaporite", "Evaporite"},
+    {engine::surfaceExplorer::surfaceMatterClassTalusScree, "talus", "Talus"},
+    {engine::surfaceExplorer::surfaceMatterClassSoilClayLoam, "soil", "Clay Soil"},
+    {engine::surfaceExplorer::surfaceMatterClassSandAeolian, "sand", "Sand"},
+    {engine::surfaceExplorer::surfaceMatterClassOrganicTurfMoss, "moss", "Turf Moss"},
+    {engine::surfaceExplorer::surfaceMatterClassSnowFirn, "snow", "Snow Firn"},
+    {engine::surfaceExplorer::surfaceMatterClassGlacialBlueIce, "ice", "Blue Ice"},
+}};
+
+[[nodiscard]] inline const CatalogSpecimenDescriptor& lookupCatalogSpecimen(CatalogSpecimenKind kind) noexcept {
+    const auto index = static_cast<std::size_t>(kind);
+    return catalogSpecimenTable[index < catalogSpecimenTable.size() ? index : 0U];
+}
+
+[[nodiscard]] inline std::optional<CatalogSpecimenKind> findCatalogSpecimenByIdentifier(
+    std::string_view identifier) noexcept {
+    for (const CatalogSpecimenDescriptor& descriptor : catalogSpecimenTable) {
+        if (descriptor.identifier == identifier) {
+            return descriptor.kind;
+        }
+    }
+    return std::nullopt;
+}
+
+} // namespace derivean::application::catalog

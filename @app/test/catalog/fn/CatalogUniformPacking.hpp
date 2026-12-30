@@ -1,0 +1,62 @@
+#pragma once
+
+#include "constant/CatalogSpecimenTable.hpp"
+#include "fn/CatalogCameraMath.hpp"
+#include "fn/CatalogLightingMath.hpp"
+#include "fn/CatalogSpecimenRecipes.hpp"
+#include "schema/CatalogTurntableFrameUniforms.hpp"
+#include "surface-chart/constant/SurfaceChartResolution.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace derivean::application::catalog {
+
+[[nodiscard]] inline CatalogTurntableFrameUniforms packCatalogTurntableFrameUniforms(
+    CatalogSpecimenKind specimenKind, const CatalogCameraState& camera, const CatalogLightingState& lighting,
+    float viewportOriginX, float viewportOriginY, float viewportWidthPixels, float viewportHeightPixels) noexcept {
+    const CatalogSpecimenDescriptor& specimen = lookupCatalogSpecimen(specimenKind);
+    const CatalogCameraBasis cameraBasis = computeCatalogCameraBasis(camera);
+    const CatalogStudioLightingRig lightingRig = evaluateCatalogStudioLightingRig(lighting);
+
+    const float safeWidth = std::max(viewportWidthPixels, 1.0f);
+    const float safeHeight = std::max(viewportHeightPixels, 1.0f);
+    const float aspectRatio = safeWidth / safeHeight;
+    const float verticalHalfTangent = std::tan(0.5f * camera.verticalFieldOfViewRadians);
+
+    const bool hasMaterialOverride = lighting.materialOverrideClass != catalogMaterialOverrideDefault;
+    const std::uint32_t activeMatterClass = hasMaterialOverride
+                                                ? std::min<std::uint32_t>(lighting.materialOverrideClass, 11U)
+                                                : specimen.defaultMatterClass;
+    const CatalogMatterOpticalDefaults activeOptics = lookupCatalogMatterOpticalDefaults(activeMatterClass);
+
+    return CatalogTurntableFrameUniforms{
+        .cameraOriginAndVerticalHalfTangent = {cameraBasis.originMeters, verticalHalfTangent},
+        .cameraForwardAndExposureScale = {cameraBasis.forwardUnit, lighting.cameraExposureScale},
+        .cameraRightScaledAndAspectRatio = {cameraBasis.rightUnit * (verticalHalfTangent * aspectRatio), aspectRatio},
+        .cameraUpScaledAndViewportHeightPixels = {cameraBasis.upUnit * verticalHalfTangent, safeHeight},
+        .sunDirectionAndElevationSine = {lightingRig.sunDirectionUnit, lightingRig.sunElevationSine},
+        .sunIrradianceOverPiAndWetness = {lightingRig.sunIrradianceOverPi,
+                                          std::clamp(lighting.surfaceWetness, 0.0f, 1.0f)},
+        .skyZenithIrradianceAndPlinthRadius = {lightingRig.skyZenithIrradiance, specimen.plinthRadiusMeters},
+        .skyHorizonIrradianceAndPlinthGridSpacing = {lightingRig.skyHorizonIrradiance,
+                                                     specimen.plinthGridSpacingMeters},
+        .groundBounceIrradianceAndReserved = {lightingRig.groundBounceIrradiance, 0.0f},
+        .specimenHalfExtentsAndDetailScale = {specimen.boundingBoxHalfExtentsMeters, 1.0f},
+        .specimenCenterOffsetAndBaseElevation = {0.0f, specimen.boundingBoxHalfExtentsMeters.y, 0.0f, 0.0f},
+        .overrideLinearAlbedoAndRoughness = {activeOptics.primaryLinearAlbedoRgb, activeOptics.primaryRoughness},
+        .specimenConfiguration =
+            {
+                static_cast<std::uint32_t>(specimenKind),
+                activeMatterClass,
+                hasMaterialOverride ? 1U : 0U,
+                specimen.usesVolumeStackLandform ? 1U : 0U,
+            },
+        .surfaceGrid = {0U, 0U, static_cast<std::uint32_t>(engine::surfaceExplorer::surfaceCellsPerMeter), 0U},
+        .weatheringAndHazeParameters = {1.0f, 1.0f, 0.0f, 0.0f},
+        .viewportOriginAndSizePixels = {viewportOriginX, viewportOriginY, safeWidth, safeHeight},
+    };
+}
+
+} // namespace derivean::application::catalog
