@@ -3,7 +3,6 @@
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/LongRangeArchetypeAimTeleportTests.hpp"
-#include "surface-explorer/VolumetricAimTeleportTests.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/ApplySurfaceAimTeleport.hpp"
 #include "surface-explorer/fn/InternalSurfaceSupportHelpers.hpp"
@@ -217,7 +216,7 @@ bool checkSurfaceAimTeleport() {
         return false;
     }
 
-    if (!checkVolumetricNearFieldSurfaceAimTeleport() || !checkLongRangeArchetypeSurfaceAimTeleport()) {
+    if (!checkLongRangeArchetypeSurfaceAimTeleport()) {
         return false;
     }
 

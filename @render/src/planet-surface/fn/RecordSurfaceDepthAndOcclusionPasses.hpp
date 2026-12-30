@@ -8,6 +8,7 @@
 #include "planet-surface/schema/PlanetSurfacePreparedFrame.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
+#include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "terrain-tile-manager/service/TerrainTileManager.hpp"
 #include "visibility-buffer/schema/VisibilityChannelBindings.hpp"
@@ -48,7 +49,9 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
     const bool hasTerrainShadowCasters =
         inputs.terrainTileManager != nullptr && inputs.terrainTileManager->hasShadowCastingTiles();
     const bool hasShadowGeometry = hasTerrainShadowCasters || hasDynamicVoxels;
-    const bool hasOpaqueGeometry = hasOpaqueTerrain || hasDynamicVoxels;
+    const bool hasSparseSdfBandA = inputs.sparseSignedDistanceRenderer != nullptr &&
+                                   inputs.sparseSignedDistanceRenderer->isActiveForCurrentFrame();
+    const bool hasOpaqueGeometry = hasOpaqueTerrain || hasDynamicVoxels || hasSparseSdfBandA;
     const bool hasResolvedDepthExtent = resolvedDepthWidthPixels > 0U && resolvedDepthHeightPixels > 0U;
     const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
 
@@ -88,10 +91,12 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
             dynamicVoxelFirstDrawIdentifier =
                 inputs.dynamicVoxelRenderer->collectVisibilityDraws(drawRecords, channelBindings);
         }
-        if (channelBindings.activeChannelMask != 0U && !drawRecords.empty()) {
+        if ((channelBindings.activeChannelMask != 0U && !drawRecords.empty()) || hasSparseSdfBandA) {
             if (!visibilityRenderer.uploadDrawRecords(inputs.commandBuffer, drawRecords)) {
                 return false;
             }
+            const float bandACutoutRadiusMeters =
+                hasSparseSdfBandA ? inputs.sparseSignedDistanceRenderer->activeBandACutoutRadiusMeters() : 0.0f;
             const auto visibilityStarted = std::chrono::steady_clock::now();
             SDL_GPURenderPass* visibilityPass =
                 visibilityRenderer.beginVisibilityRenderPass(inputs.commandBuffer, options.viewport);
@@ -100,7 +105,8 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
             }
             if (hasOpaqueTerrain && inputs.terrainTileManager != nullptr) {
                 inputs.terrainTileManager->drawVisibility(visibilityPass, inputs.commandBuffer, surfaceUniforms,
-                                                          visibilityRenderer.pipelines(), terrainDrawOffsets);
+                                                          visibilityRenderer.pipelines(), terrainDrawOffsets,
+                                                          bandACutoutRadiusMeters);
             }
             if (hasDynamicVoxels && inputs.dynamicVoxelRenderer != nullptr) {
                 inputs.dynamicVoxelRenderer->drawVisibility(
@@ -115,7 +121,14 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
             if (!visibilityRenderer.recordSyncVisibilityDepthPass(inputs.commandBuffer, cameraFrameUniforms)) {
                 return false;
             }
-            // Exact merge point for Phase 2 GPU Sparse SDF Raymarching (#615) and Phase 3 3D Surfels (#616).
+            // Phase 2 (#615) GPU Sparse 3D SDF Compute Raymarching merges directly into visibilityDepthBuffer,
+            // visibilityPayloadTexture (Channel 6), and resolvedSurfaceBuffer BEFORE GTAO and channel resolve!
+            if (hasSparseSdfBandA) {
+                if (!inputs.sparseSignedDistanceRenderer->recordRaymarchVisibilityPass(
+                        inputs.commandBuffer, visibilityRenderer.resources(), cameraFrameUniforms, surfaceUniforms)) {
+                    return false;
+                }
+            }
 
             if (inputs.screenSpaceOcclusion != nullptr) {
                 if (!inputs.screenSpaceOcclusion->computeOcclusionFromVisibilityDepth(
@@ -125,8 +138,8 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
                     return false;
                 }
             }
-            if (!visibilityRenderer.recordResolveVisibilitySurfacePass(inputs.commandBuffer, cameraFrameUniforms,
-                                                                       surfaceUniforms, channelBindings)) {
+            if (!visibilityRenderer.recordResolveVisibilitySurfacePass(
+                    inputs.commandBuffer, cameraFrameUniforms, surfaceUniforms, channelBindings, hasSparseSdfBandA)) {
                 return false;
             }
             visibilityResolvedOut = true;

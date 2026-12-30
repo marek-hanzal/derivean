@@ -1,7 +1,7 @@
 #pragma once
 
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 
 #include <cstdint>
 #include <glm/vec3.hpp>
@@ -20,9 +20,9 @@ struct CryosphereMantleCoverSpecification {
     float compactedIceSecondaryThreshold = 0.12f;
     bool allowPrimaryIceClass = false;
     float primaryIceClassThreshold = 0.38f;
-    std::uint8_t snowMatterClass = surfaceVolumetricTerrain::volumetricMatterSnowFirn;
-    std::uint8_t compactedIceMatterClass = surfaceVolumetricTerrain::volumetricMatterGlacialBlueIce;
-    std::uint8_t underlyingBedrockMatterClass = surfaceVolumetricTerrain::volumetricMatterIgneousGranite;
+    std::uint8_t snowMatterClass = surfaceExplorer::surfaceMatterClassSnowFirn;
+    std::uint8_t compactedIceMatterClass = surfaceExplorer::surfaceMatterClassGlacialBlueIce;
+    std::uint8_t underlyingBedrockMatterClass = surfaceExplorer::surfaceMatterClassIgneousGranite;
 };
 
 } // namespace derivean::engine::terrainArchetypes::detail

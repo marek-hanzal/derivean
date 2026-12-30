@@ -23,6 +23,7 @@ void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
     volumetricCloudNoise_.release();
     volumetricPlumeRenderer_.release();
     dynamicVoxelRenderer_.release();
+    sparseSignedDistanceRenderer_.release();
     terrainTileManager_.release();
     visibilityBufferRenderer_.release();
     screenSpaceOcclusion_.release();
@@ -76,6 +77,7 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
     if (!skyRenderer_.initialize(graphicsDevice) || !surfaceClipmap_.initialize(graphicsDevice) ||
         !cascadeShadowRenderer_.initialize(graphicsDevice) || !screenSpaceOcclusion_.initialize(graphicsDevice) ||
         !visibilityBufferRenderer_.initialize(graphicsDevice) || !terrainTileManager_.initialize(graphicsDevice) ||
+        !sparseSignedDistanceRenderer_.initialize(graphicsDevice) ||
         !dynamicVoxelRenderer_.initialize(graphicsDevice) || !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
         !volumetricCloudNoise_.initialize(device_, activeWorkQueue) || !oceanWaveFieldTextures_.initialize(device_) ||
         !atmosphereLookupTextures_.initialize(graphicsDevice)) {
@@ -118,6 +120,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .landingGeneration = clockAndExposure_.currentLandingGeneration,
         .allowProgressiveChunkStreaming = options.allowProgressiveChunkStreaming,
         .terrainTileManager = &terrainTileManager_,
+        .sparseSignedDistanceRenderer = &sparseSignedDistanceRenderer_,
         .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
         .explorer = &explorer,
@@ -149,6 +152,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .atmosphereLookupTextures = &atmosphereLookupTextures_,
         .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
         .terrainTileManager = &terrainTileManager_,
+        .sparseSignedDistanceRenderer = &sparseSignedDistanceRenderer_,
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
         .cascadeShadowRenderer = &cascadeShadowRenderer_,
         .screenSpaceOcclusion = &screenSpaceOcclusion_,
@@ -180,6 +184,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
         return;
     }
     terrainTileManager_.finishSubmission(wasSubmitted);
+    sparseSignedDistanceRenderer_.finishSubmission(wasSubmitted);
     surfaceClipmap_.finishSubmission(wasSubmitted);
     oceanWaveFieldTextures_.finishSubmission(wasSubmitted);
     atmosphereLookupTextures_.finishSubmission(wasSubmitted);

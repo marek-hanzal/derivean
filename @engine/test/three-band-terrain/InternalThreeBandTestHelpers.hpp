@@ -1,7 +1,5 @@
 #pragma once
 
-#include "analytical-contouring/schema/AnalyticalConvexSolid.hpp"
-
 #include <bit>
 #include <cstdint>
 #include <glm/vec3.hpp>
@@ -42,23 +40,6 @@ struct QuantizedPositionKey {
         .eastBits = encodeFloat(positionMeters.x),
         .elevationBits = encodeFloat(positionMeters.y),
         .southBits = encodeFloat(positionMeters.z),
-    };
-}
-
-[[nodiscard]] inline analyticalContouring::AnalyticalConvexSolid makeAxisAlignedBoxSolid(glm::dvec3 lowerMeters,
-                                                                                         glm::dvec3 upperMeters) {
-    using analyticalContouring::AnalyticalConvexSolid;
-    using analyticalContouring::AnalyticalHalfSpacePlane;
-    return AnalyticalConvexSolid{
-        .boundaryPlanes =
-            {
-                AnalyticalHalfSpacePlane{.anchorPointMeters = upperMeters, .outwardUnitNormal = {1.0, 0.0, 0.0}},
-                AnalyticalHalfSpacePlane{.anchorPointMeters = lowerMeters, .outwardUnitNormal = {-1.0, 0.0, 0.0}},
-                AnalyticalHalfSpacePlane{.anchorPointMeters = upperMeters, .outwardUnitNormal = {0.0, 1.0, 0.0}},
-                AnalyticalHalfSpacePlane{.anchorPointMeters = lowerMeters, .outwardUnitNormal = {0.0, -1.0, 0.0}},
-                AnalyticalHalfSpacePlane{.anchorPointMeters = upperMeters, .outwardUnitNormal = {0.0, 0.0, 1.0}},
-                AnalyticalHalfSpacePlane{.anchorPointMeters = lowerMeters, .outwardUnitNormal = {0.0, 0.0, -1.0}},
-            },
     };
 }
 

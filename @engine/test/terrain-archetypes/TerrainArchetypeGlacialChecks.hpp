@@ -1,7 +1,7 @@
 #pragma once
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
@@ -111,20 +111,20 @@ namespace derivean::engine::test::detail {
             const double reliefDeltaMeters = -firstSample.volume.signedDistanceMeters;
             minimumReliefMeters = std::min(minimumReliefMeters, reliefDeltaMeters);
             maximumReliefMeters = std::max(maximumReliefMeters, reliefDeltaMeters);
-            if (firstSample.volume.primaryMatterClass == surfaceVolumetricTerrain::volumetricMatterSnowFirn &&
+            if (firstSample.volume.primaryMatterClass == surfaceExplorer::surfaceMatterClassSnowFirn &&
                 firstSample.volume.linearAlbedoRgb.r > 0.72f) {
                 sawWhiteSnowpack = true;
             }
-            if (firstSample.volume.primaryMatterClass == surfaceVolumetricTerrain::volumetricMatterGlacialBlueIce &&
+            if (firstSample.volume.primaryMatterClass == surfaceExplorer::surfaceMatterClassGlacialBlueIce &&
                 firstSample.volume.linearAlbedoRgb.b > firstSample.volume.linearAlbedoRgb.r * 1.45f) {
                 sawCrevasseBlueIce = true;
             }
-            if (firstSample.volume.primaryMatterClass == surfaceVolumetricTerrain::volumetricMatterTalusScree &&
+            if (firstSample.volume.primaryMatterClass == surfaceExplorer::surfaceMatterClassTalusScree &&
                 firstSample.volume.linearAlbedoRgb.r < 0.22f && firstSample.volume.roughness > 0.80f) {
                 sawMedialMoraine = true;
             }
-            if ((firstSample.volume.primaryMatterClass == surfaceVolumetricTerrain::volumetricMatterIgneousGranite ||
-                 firstSample.volume.primaryMatterClass == surfaceVolumetricTerrain::volumetricMatterMaficCrystalline) &&
+            if ((firstSample.volume.primaryMatterClass == surfaceExplorer::surfaceMatterClassIgneousGranite ||
+                 firstSample.volume.primaryMatterClass == surfaceExplorer::surfaceMatterClassMaficCrystalline) &&
                 firstSample.volume.linearAlbedoRgb.r < 0.16f && firstSample.volume.snowIceCoverFraction < 0.15f) {
                 sawDarkNunatakRock = true;
             }
@@ -161,12 +161,12 @@ namespace derivean::engine::test::detail {
         probePosition, glacialContext.elevationMeters + 680.0, 0.48, nunatakPoint, glacialContext);
     const bool opticalThreeToneValid =
         snowMatter.linearAlbedoRgb.r > 0.75f &&
-        snowMatter.primaryMatterClass == surfaceVolumetricTerrain::volumetricMatterSnowFirn &&
+        snowMatter.primaryMatterClass == surfaceExplorer::surfaceMatterClassSnowFirn &&
         crevasseMatter.linearAlbedoRgb.b > crevasseMatter.linearAlbedoRgb.r * 2.2f &&
         crevasseMatter.roughness < 0.34f &&
-        crevasseMatter.primaryMatterClass == surfaceVolumetricTerrain::volumetricMatterGlacialBlueIce &&
+        crevasseMatter.primaryMatterClass == surfaceExplorer::surfaceMatterClassGlacialBlueIce &&
         moraineMatter.linearAlbedoRgb.r < 0.18f && moraineMatter.roughness > 0.82f &&
-        moraineMatter.primaryMatterClass == surfaceVolumetricTerrain::volumetricMatterTalusScree &&
+        moraineMatter.primaryMatterClass == surfaceExplorer::surfaceMatterClassTalusScree &&
         nunatakMatter.linearAlbedoRgb.r < 0.15f && nunatakMatter.snowIceCoverFraction < 0.05f &&
         nunatakMatter.bareBedrockExposure == 0.0f;
     if (!opticalThreeToneValid) {
@@ -179,16 +179,12 @@ namespace derivean::engine::test::detail {
         return false;
     }
 
-    // 4. Band A 3D detail bounded smoothly (<= 2.5 m) and cleanly Nyquist-zeroed at coarse Band B filter width.
-    const double coarseDelta = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
-        probePosition, glacialContext.elevationMeters + 80.0, glacialContext.elevationMeters + 80.0, glacialContext,
-        glacialWeights, 12.0);
+    // 4. Surface matter projection for Band B heightfield shading remains active at fine filter widths.
     const ArchetypeThreeDimensionalDetailSample threeDimensionalMatter = evaluateArchetypeThreeDimensionalSurfaceMatter(
         probePosition, glacialContext.elevationMeters + 80.0, glacialContext.elevationMeters + 80.0,
         glacialContext.unitDirection, 0.95, glacialContext, glacialWeights, 0.5);
-    if (!(std::abs(coarseDelta) < 1.0e-6 && threeDimensionalMatter.hasMaterialOverride)) {
-        std::fprintf(stderr,
-                     "[FAIL] TerrainArchetypeTests: GlacialCryosphereTrough Band A 3D detail contract failed\n");
+    if (!threeDimensionalMatter.hasMaterialOverride) {
+        std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: GlacialCryosphereTrough surface matter contract failed\n");
         return false;
     }
 

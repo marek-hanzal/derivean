@@ -1,6 +1,6 @@
 #pragma once
 
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 
 #include <cstdint>
 #include <glm/vec3.hpp>
@@ -23,9 +23,9 @@ struct StratifiedSoilCutBankSpecification {
     glm::vec3 subsoilDarkAlbedoLinear{0.165f, 0.096f, 0.052f};
     glm::vec3 subsoilOchreAlbedoLinear{0.235f, 0.142f, 0.078f};
     glm::vec3 parentBedrockAlbedoLinear{0.22f, 0.22f, 0.22f};
-    std::uint8_t parentBedrockMatterClass = surfaceVolumetricTerrain::volumetricMatterIgneousGranite;
-    std::uint8_t soilMatterClass = surfaceVolumetricTerrain::volumetricMatterSoilClayLoam;
-    std::uint8_t mossMatterClass = surfaceVolumetricTerrain::volumetricMatterOrganicTurfMoss;
+    std::uint8_t parentBedrockMatterClass = surfaceExplorer::surfaceMatterClassIgneousGranite;
+    std::uint8_t soilMatterClass = surfaceExplorer::surfaceMatterClassSoilClayLoam;
+    std::uint8_t mossMatterClass = surfaceExplorer::surfaceMatterClassOrganicTurfMoss;
 };
 
 } // namespace derivean::engine::terrainArchetypes::detail

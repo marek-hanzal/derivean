@@ -1,10 +1,10 @@
 #pragma once
 
 #include "breakline-meshlets/constant/ThreeBandTerrainBoundaryConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
-#include "surface-volumetric-terrain/fn/VolumetricTerrainEligibility.hpp"
+#include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
@@ -48,7 +48,7 @@ inline constexpr double farFieldAimSeaIceFreeboardThreshold = 0.05;
     if (relief == nullptr) {
         return 0.0;
     }
-    if (!surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(relief)) {
+    if (!isPlanetarySurfaceTerrainEligible(relief)) {
         double continuousElevationMeters = 0.0;
         const SurfaceMaterialSample sample = sampleSurfaceReliefWithHint(
             *relief, unitDirection, hintTriangleIndexInOut, &continuousElevationMeters, nullptr, nullptr, true);
@@ -93,9 +93,8 @@ inline constexpr double farFieldAimSeaIceFreeboardThreshold = 0.05;
     double supportElevationMeters = solidElevationMeters;
     if (archetypeContext.hasWater && std::isfinite(archetypeContext.waterSurfaceReferenceElevationMeters)) {
         double fluidSurfaceElevationMeters = archetypeContext.waterSurfaceReferenceElevationMeters;
-        const bool hasSeaIceFreeboard =
-            archetypeContext.seaIceBlendWeight >= surfaceVolumetricTerrain::volumetricConsolidatedSeaIceThreshold ||
-            archetypeContext.surfaceIceFraction > farFieldAimSeaIceFreeboardThreshold;
+        const bool hasSeaIceFreeboard = archetypeContext.seaIceBlendWeight >= surfaceConsolidatedSeaIceThreshold ||
+                                        archetypeContext.surfaceIceFraction > farFieldAimSeaIceFreeboardThreshold;
         if (hasSeaIceFreeboard && std::isfinite(archetypeContext.seaIceFreeboardDeltaMeters)) {
             fluidSurfaceElevationMeters += std::max(0.0, archetypeContext.seaIceFreeboardDeltaMeters);
         }

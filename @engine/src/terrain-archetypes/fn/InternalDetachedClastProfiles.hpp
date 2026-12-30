@@ -1,7 +1,7 @@
 #pragma once
 
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalMicroClutterLattice.hpp"

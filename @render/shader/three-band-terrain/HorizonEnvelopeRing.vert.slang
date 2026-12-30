@@ -1,6 +1,6 @@
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "planet-surface/SurfaceAttributeUnpacking.slang"
-#include "planet-surface/VolumetricTerrainCommon.slang"
+#include "terrain-tile/CdlodTerrainCommon.slang"
 #include "three-band-terrain/BreaklineMeshletCommon.slang"
 
 #ifdef DERIVEAN_DXIL

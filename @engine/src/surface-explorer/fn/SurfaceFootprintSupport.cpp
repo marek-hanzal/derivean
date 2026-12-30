@@ -127,6 +127,23 @@ namespace detail {
 double computeContinuousFootprintMaximumElevationMeters(const SurfaceExplorer& explorer, double radiusMeters,
                                                         const SurfaceRelief& relief,
                                                         double maximumAcceptedElevationMeters) noexcept {
+    if (const auto centerArchetype =
+            evaluatePlanetaryArchetypeGroundElevationMeters(explorer, radiusMeters, relief, explorer.chartMeters)) {
+        double maximumElevationMeters = *centerArchetype <= maximumAcceptedElevationMeters
+                                            ? *centerArchetype
+                                            : -std::numeric_limits<double>::infinity();
+        const double reach = surfaceFootprintReachMeters;
+        constexpr std::array<glm::dvec2, 4U> offsets{{{1.0, 0.0}, {-1.0, 0.0}, {0.0, 1.0}, {0.0, -1.0}}};
+        for (const glm::dvec2& unitOffset : offsets) {
+            if (const auto sample = evaluatePlanetaryArchetypeGroundElevationMeters(
+                    explorer, radiusMeters, relief, explorer.chartMeters + unitOffset * reach)) {
+                if (*sample <= maximumAcceptedElevationMeters) {
+                    maximumElevationMeters = std::max(maximumElevationMeters, *sample);
+                }
+            }
+        }
+        return maximumElevationMeters;
+    }
     if (!hasValidSurfaceChartInputs(radiusMeters, explorer.chartMeters)) {
         const double elevationMeters =
             evaluateContinuousSurfaceElevationMeters(explorer, radiusMeters, relief, explorer.chartMeters);
@@ -147,6 +164,13 @@ double computeContinuousFootprintMaximumElevationMeters(const SurfaceExplorer& e
 
 double fitSurfaceFeetElevationMeters(const SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& relief,
                                      double requestedMeters, const SurfaceRelief* previous) noexcept {
+    if (const auto centerArchetype =
+            evaluatePlanetaryArchetypeGroundElevationMeters(explorer, radiusMeters, relief, explorer.chartMeters)) {
+        const double footprintMaximum =
+            computeContinuousFootprintMaximumElevationMeters(explorer, radiusMeters, relief);
+        return std::max(
+            {requestedMeters, *centerArchetype, std::isfinite(footprintMaximum) ? footprintMaximum : *centerArchetype});
+    }
     if (!hasValidSurfaceChartInputs(radiusMeters, explorer.chartMeters)) {
         const double groundMeters =
             evaluateContinuousSurfaceElevationMeters(explorer, radiusMeters, relief, explorer.chartMeters);

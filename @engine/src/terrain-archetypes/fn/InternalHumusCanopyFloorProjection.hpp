@@ -1,8 +1,7 @@
 #pragma once
 
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
-#include "terrain-archetypes/fn/InternalHumusCanopyFloorDetail.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorField.hpp"
 #include "terrain-archetypes/fn/InternalMatterOpticalProjection.hpp"
 #include "terrain-archetypes/fn/InternalPlanetaryLandformOperators.hpp"
@@ -24,7 +23,6 @@ namespace derivean::engine::terrainArchetypes::detail {
     const core::Vector3Double& queryWorldPositionMeters, double queryElevationMeters, double upwardNormalCosine,
     const HumusCanopyFloorPointSample& pointSample, const WorldArchetypeContext& worldContext) noexcept {
     using namespace surfaceExplorer;
-    using namespace surfaceVolumetricTerrain;
 
     const double baseElevationMeters = sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
     const double localTemperatureKelvin = evaluateLapseRateTemperatureKelvin(worldContext, queryElevationMeters);
@@ -36,7 +34,8 @@ namespace derivean::engine::terrainArchetypes::detail {
         queryWorldPositionMeters, seed, 76.0, 15.0, 5.8, 0x48554D4D31ULL, 0x48554D4D32ULL, 0x48554D4D33ULL);
     const double microTuft =
         0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 2.5, seed ^ 0x48554D4D34ULL);
-    const double rillWave = evaluateHumusCanopyFloorBankRillWave(queryWorldPositionMeters, radialUnitDirection, seed);
+    static_cast<void>(radialUnitDirection);
+    const double rillWave = evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 3.8, seed ^ 0x48554D524931ULL);
     const double subBorealWeight = 1.0 - evaluateHermiteSmoothStep(274.0, 281.0, localTemperatureKelvin);
     const double aridityShift =
         evaluateHermiteSmoothStep(1.10, 1.80, sanitizeFiniteDouble(worldContext.budykoAridityIndex, 0.85));
@@ -87,16 +86,17 @@ namespace derivean::engine::terrainArchetypes::detail {
                            static_cast<float>(0.42 * pointSample.cradlePitMask * (1.0 - noise.fine))) *
                   static_cast<float>(0.84 + 0.16 * noise.medium + 0.12 * noise.fine + 0.08 * microTuft);
 
-    const double depthBelowRimMeters =
-        std::max(0.0, baseElevationMeters + pointSample.gullyRimElevationOffsetMeters - queryElevationMeters +
-                          evaluateHumusCanopyFloorHorizonUndulationMeters(queryWorldPositionMeters, seed));
+    const double depthBelowRimMeters = std::max(
+        0.0, baseElevationMeters + pointSample.gullyRimElevationOffsetMeters - queryElevationMeters +
+                 0.65 * evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 14.0, seed ^ 0x48554D484F31ULL));
     ArchetypeSurfaceMatterSample surface{
         .linearAlbedoRgb = floorAlbedo,
         .roughness = std::lerp(0.94f, 0.88f, static_cast<float>(0.65 * baseLitterWeight + 0.35 * microTuft)),
         .stratigraphicBandPhase = static_cast<float>(std::clamp(depthBelowRimMeters / 10.0, 0.0, 1.0)),
-        .primaryMatterClass = baseLitterWeight > 0.54 ? volumetricMatterSoilClayLoam : volumetricMatterOrganicTurfMoss,
+        .primaryMatterClass =
+            baseLitterWeight > 0.54 ? surfaceMatterClassSoilClayLoam : surfaceMatterClassOrganicTurfMoss,
         .secondaryMatterClass =
-            baseLitterWeight > 0.54 ? volumetricMatterOrganicTurfMoss : volumetricMatterSoilClayLoam,
+            baseLitterWeight > 0.54 ? surfaceMatterClassOrganicTurfMoss : surfaceMatterClassSoilClayLoam,
         .secondaryMatterBlend = static_cast<float>(std::clamp(0.26 + 0.35 * baseLitterWeight, 0.0, 1.0)),
     };
 
@@ -108,13 +108,13 @@ namespace derivean::engine::terrainArchetypes::detail {
     overlayGravitationalDebris(surface, pointSample.moundSlumpMask * evaluateHermiteSmoothStep(0.28, 0.70, noise.fine),
                                glm::mix(humidAlluvialLoamAlbedoRgb * 0.72f, illuvialSubsoilOchreRgb,
                                         static_cast<float>(0.50 + 0.40 * microTuft)),
-                               0.86f, volumetricMatterSoilClayLoam, 0.80, 0.45, false);
+                               0.86f, surfaceMatterClassSoilClayLoam, 0.80, 0.45, false);
     overlayGravitationalDebris(surface,
                                (1.0 - evaluateHermiteSmoothStep(0.84, 0.94, clampedUpwardCosine)) *
                                    (1.0 - pointSample.gullyBankZoneMask) *
                                    evaluateHermiteSmoothStep(0.68, 0.84, 0.55 * noise.medium + 0.45 * noise.fine),
                                glm::mix(parentRockRgb, coolNorthMossRgb, static_cast<float>(0.35 * microTuft)), 0.76f,
-                               volumetricMatterIgneousGranite, 0.82, 0.45, false);
+                               surfaceMatterClassIgneousGranite, 0.82, 0.45, false);
 
     applyStratifiedSoilCutBankOverlay(
         surface,
@@ -138,7 +138,7 @@ namespace derivean::engine::terrainArchetypes::detail {
             .subsoilOchreAlbedoLinear = illuvialSubsoilOchreRgb,
             .parentBedrockAlbedoLinear = parentRockRgb,
             .parentBedrockMatterClass =
-                carbonateShare > 0.50 ? volumetricMatterCarbonateLimestone : volumetricMatterIgneousGranite,
+                carbonateShare > 0.50 ? surfaceMatterClassCarbonateLimestone : surfaceMatterClassIgneousGranite,
         });
 
     overlaySurficialWetZone(
@@ -152,13 +152,13 @@ namespace derivean::engine::terrainArchetypes::detail {
                  static_cast<float>(evaluateHermiteSmoothStep(0.18, 0.84, 0.45 * noise.fine + 0.55 * microTuft))),
         coolNorthMossRgb * 1.25f,
         static_cast<float>(0.75 * (1.0 - gravelBarWeight) * evaluateHermiteSmoothStep(0.32, 0.72, noise.fine)));
-    overlaySurficialWetZone(surface, gravelBarWeight, cobbleRgb, 0.34f, 0.72f, false, true, volumetricMatterTalusScree,
-                            volumetricMatterSoilClayLoam, 0.30f);
+    overlaySurficialWetZone(surface, gravelBarWeight, cobbleRgb, 0.34f, 0.72f, false, true,
+                            surfaceMatterClassTalusScree, surfaceMatterClassSoilClayLoam, 0.30f);
     overlaySurficialWetZone(
         surface, pointSample.streamWaterMask * evaluateHermiteSmoothStep(0.84, 0.96, clampedUpwardCosine),
         glm::mix(glm::vec3{0.056f, 0.138f, 0.114f}, glm::vec3{0.122f, 0.166f, 0.122f},
                  static_cast<float>(std::clamp(0.60 * pointSample.streamShallowFactor + 0.40 * microTuft, 0.0, 1.0))),
-        0.07f, 1.0f, false, true, volumetricMatterTalusScree, volumetricMatterSoilClayLoam, 0.15f);
+        0.07f, 1.0f, false, true, surfaceMatterClassTalusScree, surfaceMatterClassSoilClayLoam, 0.15f);
     finalizeArchetypeSurfaceMatterSample(surface, localTemperatureKelvin, 0.06f, 0.95f);
     return surface;
 }

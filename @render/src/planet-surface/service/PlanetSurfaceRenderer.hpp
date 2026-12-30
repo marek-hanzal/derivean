@@ -12,6 +12,7 @@
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
+#include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 #include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
@@ -60,6 +61,15 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] const terrainTileManager::TerrainTileManager& terrainTileManager() const noexcept {
         return terrainTileManager_;
+    }
+
+    [[nodiscard]] const sparseSdf::SparseSignedDistanceRenderer& sparseSignedDistanceRenderer() const noexcept {
+        return sparseSignedDistanceRenderer_;
+    }
+
+    [[nodiscard]] std::shared_ptr<const engine::surfaceExplorer::LocalSignedDistanceCollisionField>
+    latestCollisionField() const noexcept {
+        return sparseSignedDistanceRenderer_.latestCollisionField();
     }
 
     [[nodiscard]] std::size_t visibleChunkCount() const noexcept {
@@ -173,7 +183,8 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] bool hasPendingProgressiveChunks() const noexcept {
         return surfaceResourcesInitialized_ &&
-               (surfaceClipmap_.hasPendingStaggeredReset() || terrainTileManager_.hasPendingProgressiveTiles());
+               (surfaceClipmap_.hasPendingStaggeredReset() || terrainTileManager_.hasPendingProgressiveTiles() ||
+                sparseSignedDistanceRenderer_.hasPendingProgressiveBricks());
     }
 
   private:
@@ -190,6 +201,7 @@ class PlanetSurfaceRenderer {
     ScreenSpaceAmbientOcclusion screenSpaceOcclusion_{};
     visibilityBuffer::VisibilityBufferRenderer visibilityBufferRenderer_{};
     terrainTileManager::TerrainTileManager terrainTileManager_{};
+    sparseSdf::SparseSignedDistanceRenderer sparseSignedDistanceRenderer_{};
     DynamicSurfaceVoxelRenderer dynamicVoxelRenderer_{};
     VolumetricPlumeRenderer volumetricPlumeRenderer_{};
     VolumetricCloudNoiseTextures volumetricCloudNoise_{};

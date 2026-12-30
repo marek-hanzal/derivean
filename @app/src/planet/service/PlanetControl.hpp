@@ -160,6 +160,13 @@ class PlanetControl final {
         surfaceSession_.renderStatistics = renderStatistics;
     }
 
+    void updateLocalSignedDistanceCollisionField(
+        std::shared_ptr<const engine::surfaceExplorer::LocalSignedDistanceCollisionField> field) noexcept {
+        if (surfaceSession_.surfaceCollision != nullptr) {
+            surfaceSession_.surfaceCollision->setLocalSignedDistanceField(std::move(field));
+        }
+    }
+
     [[nodiscard]] const SurfaceRenderStatistics& surfaceRenderStatistics() const noexcept {
         return surfaceSession_.renderStatistics;
     }

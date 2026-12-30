@@ -14,8 +14,6 @@ namespace derivean::render::terrainTileManager::detail {
 struct TerrainTilePipelineAndFallbackState {
     SDL_GPUGraphicsPipeline* cdlodShadowDepthPipeline = nullptr;
     SDL_GPUGraphicsPipeline* cdlodPrepassDepthPipeline = nullptr;
-    SDL_GPUGraphicsPipeline* volumetricShadowDepthPipeline = nullptr;
-    SDL_GPUGraphicsPipeline* volumetricPrepassDepthPipeline = nullptr;
     SDL_GPUGraphicsPipeline* opaqueFluidShadowDepthPipeline = nullptr;
     SDL_GPUGraphicsPipeline* opaqueFluidPrepassDepthPipeline = nullptr;
     SDL_GPUGraphicsPipeline* translucentFluidHdrPipeline = nullptr;
@@ -42,10 +40,6 @@ struct TerrainTilePipelineAndFallbackState {
             acquireCdlodTerrainDepthPipeline(graphicsDevice, world::SurfaceDepthPassMode::ShadowCascade);
         cdlodPrepassDepthPipeline =
             acquireCdlodTerrainDepthPipeline(graphicsDevice, world::SurfaceDepthPassMode::CameraDepthPrepass);
-        volumetricShadowDepthPipeline =
-            acquireVolumetricTerrainDepthOnlyPipeline(graphicsDevice, world::SurfaceDepthPassMode::ShadowCascade);
-        volumetricPrepassDepthPipeline =
-            acquireVolumetricTerrainDepthOnlyPipeline(graphicsDevice, world::SurfaceDepthPassMode::CameraDepthPrepass);
         opaqueFluidShadowDepthPipeline =
             archetypeFluid::acquireOpaqueFluidDepthPipeline(graphicsDevice, world::SurfaceDepthPassMode::ShadowCascade);
         opaqueFluidPrepassDepthPipeline = archetypeFluid::acquireOpaqueFluidDepthPipeline(
@@ -68,13 +62,12 @@ struct TerrainTilePipelineAndFallbackState {
             archetypeFluid::createFallbackFluidTexture3d(device, archetypeFluid::archetypeFluidHdrColorFormat);
         fallbackTexturesInitialized = hasPendingFallbackInitialization = false;
 
-        const bool initialized =
-            cdlodShadowDepthPipeline != nullptr && cdlodPrepassDepthPipeline != nullptr &&
-            volumetricShadowDepthPipeline != nullptr && volumetricPrepassDepthPipeline != nullptr &&
-            opaqueFluidShadowDepthPipeline != nullptr && opaqueFluidPrepassDepthPipeline != nullptr &&
-            translucentFluidHdrPipeline != nullptr && translucentFluidSdrPipeline != nullptr &&
-            downsampleHdrPipeline != nullptr && fallbackColorTexture2d != nullptr &&
-            fallbackDepthTexture2d != nullptr && fallbackTexture2dArray != nullptr && fallbackTexture3d != nullptr;
+        const bool initialized = cdlodShadowDepthPipeline != nullptr && cdlodPrepassDepthPipeline != nullptr &&
+                                 opaqueFluidShadowDepthPipeline != nullptr &&
+                                 opaqueFluidPrepassDepthPipeline != nullptr && translucentFluidHdrPipeline != nullptr &&
+                                 translucentFluidSdrPipeline != nullptr && downsampleHdrPipeline != nullptr &&
+                                 fallbackColorTexture2d != nullptr && fallbackDepthTexture2d != nullptr &&
+                                 fallbackTexture2dArray != nullptr && fallbackTexture3d != nullptr;
         if (initialized) {
             registerOpaqueFluidDepthPipeline(cdlodShadowDepthPipeline, opaqueFluidShadowDepthPipeline);
             registerOpaqueFluidDepthPipeline(cdlodPrepassDepthPipeline, opaqueFluidPrepassDepthPipeline);

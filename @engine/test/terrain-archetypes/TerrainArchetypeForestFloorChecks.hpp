@@ -1,13 +1,11 @@
 #pragma once
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
-#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 #include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
-#include "terrain-archetypes/fn/InternalHumusCanopyFloorDetail.hpp"
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorField.hpp"
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorProjection.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
@@ -94,8 +92,6 @@ namespace derivean::engine::test::detail {
     core::computeLocalEastNorthTangents(forestContext.unitDirection, eastTangent, northTangent);
     double minimumReliefMeters = std::numeric_limits<double>::infinity();
     double maximumReliefMeters = -std::numeric_limits<double>::infinity();
-    core::Vector3Double foundCutBankDirection = forestContext.unitDirection;
-    core::Vector3Double foundStreamDirection = forestContext.unitDirection;
     double highestCutBankMask = 0.0, highestStreamMask = 0.0, highestGravelBarMask = 0.0;
     double highestMoundMask = 0.0, highestPitMask = 0.0;
     const auto basis = terrainArchetypes::detail::buildGlobalSeededRotationBasis(
@@ -132,11 +128,9 @@ namespace derivean::engine::test::detail {
                 shiftedDirection, forestContext, 0.5, basis, frames);
             if (pointSample.cutBankWallMask > highestCutBankMask && pointSample.streamWaterMask < 0.05) {
                 highestCutBankMask = pointSample.cutBankWallMask;
-                foundCutBankDirection = shiftedDirection;
             }
             if (pointSample.streamWaterMask > highestStreamMask) {
                 highestStreamMask = pointSample.streamWaterMask;
-                foundStreamDirection = shiftedDirection;
             }
             highestGravelBarMask = std::max(highestGravelBarMask, pointSample.gravelBarMask);
             highestMoundMask = std::max(highestMoundMask, pointSample.moundKnollMask);
@@ -149,38 +143,7 @@ namespace derivean::engine::test::detail {
         return false;
     }
 
-    // 3. Band A 3D detail Nyquist & derivative gates: |delta| <= 1.25 m, |d/dy| <= 0.35, zero on stream & Band B.
-    const double cutBankMacroElevation =
-        forestContext.elevationMeters + terrainArchetypes::detail::evaluateHumusCanopyFloorPoint(
-                                            foundCutBankDirection, forestContext, 0.5, basis, frames)
-                                            .reliefMeters;
-    double maximumDetailMagnitude = 0.0, maximumVerticalDerivative = 0.0;
-    for (int offsetStep = -12; offsetStep <= 12; ++offsetStep) {
-        const double queryElevation = cutBankMacroElevation + 0.5 * static_cast<double>(offsetStep);
-        const double deltaCenter = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
-            core::scaleVector(foundCutBankDirection, forestContext.planetRadiusMeters + queryElevation), queryElevation,
-            cutBankMacroElevation, forestContext, forestWeights, 0.5);
-        const double deltaAbove = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
-            core::scaleVector(foundCutBankDirection, forestContext.planetRadiusMeters + queryElevation + 0.25),
-            queryElevation + 0.25, cutBankMacroElevation, forestContext, forestWeights, 0.5);
-        maximumDetailMagnitude = std::max(maximumDetailMagnitude, std::abs(deltaCenter));
-        maximumVerticalDerivative = std::max(maximumVerticalDerivative, std::abs(deltaAbove - deltaCenter) / 0.25);
-    }
-    const double streamElevation =
-        forestContext.elevationMeters + terrainArchetypes::detail::evaluateHumusCanopyFloorPoint(
-                                            foundStreamDirection, forestContext, 0.5, basis, frames)
-                                            .reliefMeters;
-    if (!(maximumDetailMagnitude > 0.08 && maximumDetailMagnitude <= 1.25 && maximumVerticalDerivative <= 0.35 &&
-          std::abs(evaluateArchetypeThreeDimensionalSignedDistanceDelta(
-              core::scaleVector(foundStreamDirection, forestContext.planetRadiusMeters + streamElevation),
-              streamElevation, streamElevation, forestContext, forestWeights, 0.5)) < 1.0e-6 &&
-          std::abs(evaluateArchetypeThreeDimensionalSignedDistanceDelta(
-              core::scaleVector(foundCutBankDirection, forestContext.planetRadiusMeters + cutBankMacroElevation),
-              cutBankMacroElevation, cutBankMacroElevation, forestContext, forestWeights, 6.5)) < 1.0e-6)) {
-        return false;
-    }
-
-    // 4. Optics: matte moss mounds, russet-humus pits, O -> B soil cut-bank contrast, damp gravel bar, mirror brook.
+    // 3. Optics: matte moss mounds, russet-humus pits, O -> B soil cut-bank contrast, damp gravel bar, mirror brook.
     const auto sampleMatter = [&](double offsetMeters, double upwardCosine,
                                   terrainArchetypes::detail::HumusCanopyFloorPointSample pointSample) {
         return terrainArchetypes::detail::projectHumusCanopyFloorSurfaceMatter(
@@ -197,12 +160,12 @@ namespace derivean::engine::test::detail {
     const auto stream = sampleMatter(9.0, 0.99, {.streamWaterMask = 1.0, .streamShallowFactor = 0.20});
     if (!(mound.linearAlbedoRgb.g > mound.linearAlbedoRgb.r && mound.roughness >= 0.88f &&
           mound.wetnessFraction == 0.0f &&
-          mound.primaryMatterClass == surfaceVolumetricTerrain::volumetricMatterOrganicTurfMoss &&
+          mound.primaryMatterClass == surfaceExplorer::surfaceMatterClassOrganicTurfMoss &&
           pit.linearAlbedoRgb.r > pit.linearAlbedoRgb.g && pit.roughness >= 0.86f &&
           horizonB.linearAlbedoRgb.r > horizonO.linearAlbedoRgb.r * 1.8f &&
           horizonB.linearAlbedoRgb.r > horizonB.linearAlbedoRgb.g && gravel.roughness <= 0.38f &&
           gravel.wetnessFraction >= 0.65f && stream.roughness <= 0.08f && stream.wetnessFraction >= 0.95f &&
-          stream.primaryMatterClass != surfaceVolumetricTerrain::volumetricMatterOrganicTurfMoss &&
+          stream.primaryMatterClass != surfaceExplorer::surfaceMatterClassOrganicTurfMoss &&
           mound.bareBedrockExposure == 0.0f)) {
         return false;
     }

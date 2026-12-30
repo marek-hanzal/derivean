@@ -2,8 +2,6 @@
 
 #include "archetype-instances/constant/ArchetypeInstanceConstants.hpp"
 #include "archetype-instances/fn/CompileTileArchetypeInstances.hpp"
-#include "archetype-instances/fn/VolumetricSurfaceSupportBinGrid.hpp"
-#include "surface-volumetric-terrain/schema/VolumetricTerrainGpuVertex.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,6 +12,12 @@
 #include <span>
 
 namespace derivean::render::archetypeInstances::detail {
+
+struct ChartSurfaceSupportSample {
+    double elevationMeters = 0.0;
+    glm::vec3 chartNormalUnit{0.0f, 1.0f, 0.0f};
+    bool valid = false;
+};
 
 [[nodiscard]] inline ChartSurfaceSupportSample sampleCdlodHeightfieldSupport(
     double chartEastMeters, double chartSouthMeters, double originEastMeters, double originSouthMeters,
@@ -54,18 +58,6 @@ namespace derivean::render::archetypeInstances::detail {
         return {};
     }
     return ChartSurfaceSupportSample{.elevationMeters = elevationMeters, .chartNormalUnit = chartNormal, .valid = true};
-}
-
-[[nodiscard]] inline ChartSurfaceSupportSample sampleVolumetricSurfaceSupport(
-    double chartEastMeters, double chartSouthMeters, std::span<const world::VolumetricTerrainGpuVertex> vertices,
-    std::span<const std::uint16_t> paddedIndices, std::span<const VolumetricSupportSubDrawRange> subDraws) noexcept {
-    thread_local VolumetricSurfaceSupportBinGrid cachedGrid{};
-    if (cachedGrid.cachedVertexPointer != vertices.data() || cachedGrid.cachedVertexCount != vertices.size() ||
-        cachedGrid.cachedIndexPointer != paddedIndices.data() || cachedGrid.cachedIndexCount != paddedIndices.size() ||
-        cachedGrid.cachedSubDrawCount != subDraws.size()) {
-        cachedGrid.build(vertices, paddedIndices, subDraws);
-    }
-    return cachedGrid.sample(chartEastMeters, chartSouthMeters);
 }
 
 } // namespace derivean::render::archetypeInstances::detail

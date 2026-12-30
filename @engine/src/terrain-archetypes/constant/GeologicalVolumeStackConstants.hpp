@@ -2,7 +2,7 @@
 
 #include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 
 #include <array>
 #include <cstddef>
@@ -29,7 +29,7 @@ struct GeologicalConstituentPropertyRow {
     float intrinsicBrittleness = 0.50f;
     glm::vec3 linearAlbedoRgb{0.35f, 0.35f, 0.35f};
     float roughness = 0.80f;
-    std::uint8_t volumetricMatterClass = surfaceVolumetricTerrain::volumetricMatterIgneousGranite;
+    std::uint8_t volumetricMatterClass = surfaceExplorer::surfaceMatterClassIgneousGranite;
 };
 
 inline constexpr std::size_t geologicalConstituentIndexCrystallineMafic = 0U;
@@ -51,7 +51,7 @@ inline constexpr std::array<GeologicalConstituentPropertyRow, geologicalConstitu
             .intrinsicBrittleness = 0.78f,
             .linearAlbedoRgb = surfaceExplorer::freshMaficBasaltAlbedoRgb,
             .roughness = surfaceExplorer::freshMaficBasaltRoughness,
-            .volumetricMatterClass = surfaceVolumetricTerrain::volumetricMatterMaficCrystalline,
+            .volumetricMatterClass = surfaceExplorer::surfaceMatterClassMaficCrystalline,
         },
         // 1: Crystalline felsic silicate (granitoid / metamorphic basement).
         {
@@ -61,7 +61,7 @@ inline constexpr std::array<GeologicalConstituentPropertyRow, geologicalConstitu
             .intrinsicBrittleness = 0.82f,
             .linearAlbedoRgb = surfaceExplorer::coolFelsicGraniteAlbedoRgb,
             .roughness = surfaceExplorer::felsicGraniteRoughness,
-            .volumetricMatterClass = surfaceVolumetricTerrain::volumetricMatterIgneousGranite,
+            .volumetricMatterClass = surfaceExplorer::surfaceMatterClassIgneousGranite,
         },
         // 2: Coarse siliciclastic lithology (sandstone / arenite / conglomerate).
         {
@@ -71,7 +71,7 @@ inline constexpr std::array<GeologicalConstituentPropertyRow, geologicalConstitu
             .intrinsicBrittleness = 0.74f,
             .linearAlbedoRgb = surfaceExplorer::aridSandstoneOchreAlbedoRgb,
             .roughness = surfaceExplorer::aridSandstoneOchreRoughness,
-            .volumetricMatterClass = surfaceVolumetricTerrain::volumetricMatterSandstoneSedimentary,
+            .volumetricMatterClass = surfaceExplorer::surfaceMatterClassSandstoneSedimentary,
         },
         // 3: Fine siliciclastic lithology (siltstone / shale / mudstone).
         {
@@ -81,7 +81,7 @@ inline constexpr std::array<GeologicalConstituentPropertyRow, geologicalConstitu
             .intrinsicBrittleness = 0.18f,
             .linearAlbedoRgb = surfaceExplorer::aridVariegatedShaleAlbedoRgb,
             .roughness = surfaceExplorer::sedimentaryShaleRoughness,
-            .volumetricMatterClass = surfaceVolumetricTerrain::volumetricMatterShaleFine,
+            .volumetricMatterClass = surfaceExplorer::surfaceMatterClassShaleFine,
         },
         // 4: Carbonate lithology (limestone / dolostone).
         {
@@ -91,7 +91,7 @@ inline constexpr std::array<GeologicalConstituentPropertyRow, geologicalConstitu
             .intrinsicBrittleness = 0.64f,
             .linearAlbedoRgb = surfaceExplorer::paleLimestoneChalkAlbedoRgb,
             .roughness = surfaceExplorer::limestoneBedrockRoughness,
-            .volumetricMatterClass = surfaceVolumetricTerrain::volumetricMatterCarbonateLimestone,
+            .volumetricMatterClass = surfaceExplorer::surfaceMatterClassCarbonateLimestone,
         },
         // 5: Evaporite lithology (halite / gypsum).
         {
@@ -101,7 +101,7 @@ inline constexpr std::array<GeologicalConstituentPropertyRow, geologicalConstitu
             .intrinsicBrittleness = 0.12f,
             .linearAlbedoRgb = surfaceExplorer::evaporiteSaltPolygonAlbedoRgb,
             .roughness = surfaceExplorer::evaporiteSaltPolygonMaximumRoughness,
-            .volumetricMatterClass = surfaceVolumetricTerrain::volumetricMatterEvaporiteSalt,
+            .volumetricMatterClass = surfaceExplorer::surfaceMatterClassEvaporiteSalt,
         },
         // 6: Surface metallic iron / iron-oxide rich lag.
         {
@@ -111,7 +111,7 @@ inline constexpr std::array<GeologicalConstituentPropertyRow, geologicalConstitu
             .intrinsicBrittleness = 0.56f,
             .linearAlbedoRgb = surfaceExplorer::metallicIronCrustAlbedoRgb,
             .roughness = surfaceExplorer::deflationIronLagRoughness,
-            .volumetricMatterClass = surfaceVolumetricTerrain::volumetricMatterMaficCrystalline,
+            .volumetricMatterClass = surfaceExplorer::surfaceMatterClassMaficCrystalline,
         },
     }};
 

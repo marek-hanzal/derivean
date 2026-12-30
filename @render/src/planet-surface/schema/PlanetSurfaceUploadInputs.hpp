@@ -15,6 +15,10 @@ class WorkQueue;
 }
 
 namespace derivean::render {
+namespace sparseSdf {
+class SparseSignedDistanceRenderer;
+}
+
 namespace terrainTileManager {
 class TerrainTileManager;
 }
@@ -31,6 +35,7 @@ struct PlanetSurfaceUploadInputs {
     std::uint64_t landingGeneration = 0U;
     bool allowProgressiveChunkStreaming = false;
     terrainTileManager::TerrainTileManager* terrainTileManager = nullptr;
+    sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer = nullptr;
     DynamicSurfaceVoxelRenderer* dynamicVoxelRenderer = nullptr;
     VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;
     const engine::surfaceExplorer::SurfaceExplorer* explorer = nullptr;

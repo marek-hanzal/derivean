@@ -1,0 +1,88 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace derivean::render::sparseSdf {
+
+// 9x9x9 corner-aligned R16_FLOAT Sparse 3D SDF Brick Pool constants (360 x 360 x 288 = 71.19 MB VRAM).
+inline constexpr std::uint32_t sparseSdfBrickCoreCells = 8U;
+inline constexpr std::uint32_t sparseSdfBrickAtlasStride = 9U;
+inline constexpr std::uint32_t sparseSdfAtlasBricksX = 40U;
+inline constexpr std::uint32_t sparseSdfAtlasBricksY = 40U;
+inline constexpr std::uint32_t sparseSdfAtlasBricksZ = 32U;
+inline constexpr std::uint32_t sparseSdfAtlasWidthTexels = sparseSdfAtlasBricksX * sparseSdfBrickAtlasStride;
+inline constexpr std::uint32_t sparseSdfAtlasHeightTexels = sparseSdfAtlasBricksY * sparseSdfBrickAtlasStride;
+inline constexpr std::uint32_t sparseSdfAtlasDepthTexels = sparseSdfAtlasBricksZ * sparseSdfBrickAtlasStride;
+inline constexpr std::uint32_t sparseSdfTotalBrickSlotCapacity =
+    sparseSdfAtlasBricksX * sparseSdfAtlasBricksY * sparseSdfAtlasBricksZ;
+
+// Cascaded 4-ring toroidal 3D R32_UINT indirection clipmap packed along Z (40 x 36 x 160 = 0.88 MB VRAM).
+inline constexpr std::uint32_t sparseSdfRingCount = 4U;
+inline constexpr std::uint32_t sparseSdfIndirectionTextureWidth = 40U;
+inline constexpr std::uint32_t sparseSdfIndirectionTextureHeight = 36U;
+inline constexpr std::uint32_t sparseSdfIndirectionZSliceStride = 40U;
+inline constexpr std::uint32_t sparseSdfIndirectionTextureDepth = sparseSdfRingCount * sparseSdfIndirectionZSliceStride;
+
+struct SparseSdfRingConfiguration {
+    std::uint32_t gridDimensionHorizontal = 32U;
+    std::uint32_t gridDimensionVertical = 24U;
+    float brickEdgeMeters = 1.0f;
+};
+
+// Ring 0..3 cover Band A (0..150 m) at 0.125 m / 0.25 m / 0.50 m / 1.00 m voxel resolution.
+inline constexpr std::array<SparseSdfRingConfiguration, sparseSdfRingCount> sparseSdfRingConfigurations{{
+    {.gridDimensionHorizontal = 32U, .gridDimensionVertical = 24U, .brickEdgeMeters = 1.0f},
+    {.gridDimensionHorizontal = 32U, .gridDimensionVertical = 24U, .brickEdgeMeters = 2.0f},
+    {.gridDimensionHorizontal = 32U, .gridDimensionVertical = 24U, .brickEdgeMeters = 4.0f},
+    {.gridDimensionHorizontal = 40U, .gridDimensionVertical = 36U, .brickEdgeMeters = 8.0f},
+}};
+
+inline constexpr std::uint32_t sparseSdfBrickEmptyAirSentinel = 0xFFFFFFFFU;
+inline constexpr std::uint32_t sparseSdfBrickSolidInteriorSentinel = 0xFFFFFFFEU;
+inline constexpr std::uint32_t sparseSdfBrickFallbackCoarserSentinel = 0xFFFFFFFDU;
+
+// 2-ring toroidal 2D ColumnContextClipmap (power-of-two sides for single-cycle bitmask wrap; 4.00 MB VRAM).
+inline constexpr std::uint32_t sparseSdfClipmapRing0Side = 128U;
+inline constexpr float sparseSdfClipmapRing0CellSpacingMeters = 0.5f;
+inline constexpr std::uint32_t sparseSdfClipmapRing1Side = 128U;
+inline constexpr float sparseSdfClipmapRing1CellSpacingMeters = 3.0f;
+inline constexpr std::uint32_t sparseSdfClipmapTotalCellCount =
+    sparseSdfClipmapRing0Side * sparseSdfClipmapRing0Side + sparseSdfClipmapRing1Side * sparseSdfClipmapRing1Side;
+
+inline constexpr std::uint32_t sparseSdfMaximumStackRecipes = 512U;
+inline constexpr std::uint32_t sparseSdfMaximumStratigraphyRecords = 512U;
+inline constexpr std::uint32_t sparseSdfMaximumLiveModificationDeltas = 64U;
+inline constexpr std::uint32_t sparseSdfMaximumHorizons = 16U;
+
+// Band A raymarching outer sphere and Band A<->B CDLOD inner cutout overlap (135..150 m smooth seam).
+inline constexpr float sparseSdfBandACutoutRadiusMeters = 135.0f;
+inline constexpr float sparseSdfBandAOuterRadiusMeters = 150.0f;
+
+// 3-frame CPU free-list quarantine prevents overwriting atlas bricks still referenced by in-flight GPU frames.
+inline constexpr std::uint32_t sparseSdfSlotEvictionQuarantineFrames = 3U;
+
+// Deterministic brick baking budgets (progressive interactive frames vs. cold landing/teleport/showcase warm-fill).
+inline constexpr std::uint32_t sparseSdfProgressiveBrickBakeBudgetPerFrame = 512U;
+inline constexpr std::uint32_t sparseSdfMaximumBakeJobsPerDispatch = 8192U;
+inline constexpr std::uint32_t sparseSdfMaximumIndirectionUpdatesPerDispatch = 65536U;
+
+// Lightweight Jolt collision bubble async prefetch trigger distances (144 KB = 48 x 32 x 48 @ 0.5 m binary16).
+inline constexpr float sparseSdfCollisionBubbleHorizontalPrefetchMeters = 6.0f;
+inline constexpr float sparseSdfCollisionBubbleVerticalPrefetchMeters = 3.5f;
+
+inline constexpr std::uint32_t sparseSdfColumnFlagHasWater = 1U;
+inline constexpr std::uint32_t sparseSdfColumnFlagMoltenPlate = 2U;
+inline constexpr std::uint32_t sparseSdfColumnFlagConsolidatedSeaIce = 4U;
+inline constexpr std::uint32_t sparseSdfColumnFlagLiveDepositedOverride = 8U;
+
+inline constexpr std::size_t sparseSdfMaximumAllowedGpuBytes = 250ULL * 1024ULL * 1024ULL;
+
+static_assert(sparseSdfAtlasWidthTexels == 360U);
+static_assert(sparseSdfAtlasHeightTexels == 360U);
+static_assert(sparseSdfAtlasDepthTexels == 288U);
+static_assert(sparseSdfTotalBrickSlotCapacity == 51200U);
+static_assert(sparseSdfClipmapTotalCellCount == 32768U);
+
+} // namespace derivean::render::sparseSdf

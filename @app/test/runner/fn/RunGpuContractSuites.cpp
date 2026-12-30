@@ -38,7 +38,6 @@ constexpr GpuContractSuite suites[]{
     {"magma-ocean-crust", "magmaOceanCrust", runDeviceContract<verifyMagmaOceanCrustGpu>},
     {"cascade-shadows-and-occlusion", "cascadeShadowsAndOcclusion",
      runDeviceContract<verifyCascadeShadowsAndOcclusionGpu>},
-    {"volumetric-terrain", "volumetricTerrain", runDeviceContract<verifyVolumetricTerrainGpu>},
     {"stratigraphic-shell", "stratigraphicShell", runDeviceContract<verifyStratigraphicShellParityGpu>},
     {"three-band-terrain", "threeBandTerrain", runDeviceContract<verifyThreeBandTerrainGpu>},
     {"archetype-instances", "archetypeInstances", runDeviceContract<verifyArchetypeInstancesGpu>},

@@ -222,17 +222,12 @@ bool checkStratifiedContinuumClearanceAndDeterminism() {
 }
 
 bool checkStratifiedContinuum() {
-    const std::array<std::pair<const char*, bool>, 11U> subSuites{{
+    const std::array<std::pair<const char*, bool>, 6U> subSuites{{
         {"percolation", checkStratifiedContinuumPercolation()},
         {"reactions", checkStratifiedContinuumReactions()},
         {"stressCollapse", checkStratifiedContinuumStressAndCollapse()},
         {"clearanceDet", checkStratifiedContinuumClearanceAndDeterminism()},
         {"review", checkStratifiedContinuumReviewContracts()},
-        {"bridge", checkStratifiedContinuumVolumetricBridge()},
-        {"arch", checkStratifiedContinuumArchNavigation()},
-        {"cache", checkStratifiedContinuumProductionCache()},
-        {"continuity", checkStratifiedContinuumContinuityAndClearance()},
-        {"seam", checkStratifiedContinuumTileSeamAndReconcile()},
         {"authCompile", checkStratifiedContinuumAuthoritativeCompilation()},
     }};
     bool allPassed = true;

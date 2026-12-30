@@ -1,7 +1,7 @@
 #pragma once
 
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 
 #include <cstdint>
 #include <glm/vec3.hpp>
@@ -24,10 +24,10 @@ struct BiosphereMantleCoverSpecification {
     bool allowClassOverride = true;
     double classOverrideThreshold = 0.45;
     double vegetatedClassThreshold = 0.45;
-    std::uint8_t vegetatedMatterClass = surfaceVolumetricTerrain::volumetricMatterOrganicTurfMoss;
-    std::uint8_t vegetatedSecondaryMatterClass = surfaceVolumetricTerrain::volumetricMatterSoilClayLoam;
-    std::uint8_t barrenMatterClass = surfaceVolumetricTerrain::volumetricMatterSandAeolian;
-    std::uint8_t barrenSecondaryMatterClass = surfaceVolumetricTerrain::volumetricMatterTalusScree;
+    std::uint8_t vegetatedMatterClass = surfaceExplorer::surfaceMatterClassOrganicTurfMoss;
+    std::uint8_t vegetatedSecondaryMatterClass = surfaceExplorer::surfaceMatterClassSoilClayLoam;
+    std::uint8_t barrenMatterClass = surfaceExplorer::surfaceMatterClassSandAeolian;
+    std::uint8_t barrenSecondaryMatterClass = surfaceExplorer::surfaceMatterClassTalusScree;
     bool useExplicitSecondaryBlend = false;
     float explicitSecondaryBlend = 0.30f;
 };

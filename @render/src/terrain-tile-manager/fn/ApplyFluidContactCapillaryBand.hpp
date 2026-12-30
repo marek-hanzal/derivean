@@ -4,8 +4,7 @@
 #include "archetype-fluid/schema/CompiledArchetypeFluidTile.hpp"
 #include "planet-surface/fn/PackSurfaceAlbedo.hpp"
 #include "planet-surface/fn/PackSurfaceTemperatureAndAttributes.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainRenderConstants.hpp"
-#include "surface-volumetric-terrain/schema/VolumetricTerrainGpuVertex.hpp"
+#include "planet-surface/fn/PackTerrainVertexAttributes.hpp"
 #include "terrain-tile-manager/schema/CdlodTerrainGpuVertex.hpp"
 #include "terrain-tile-manager/schema/TerrainTileBoundsKey.hpp"
 
@@ -46,18 +45,18 @@ inline constexpr std::int32_t capillaryDilationMaximumTileEdgeMeters = 128;
                                                                       float waterContactProximity) noexcept {
     const std::uint32_t clampedCode =
         static_cast<std::uint32_t>(std::lround(std::clamp(waterContactProximity, 0.0f, 1.0f) * 15.0f)) &
-        world::volumetricFourBitChannelMask;
+        world::terrainMaterialFourBitChannelMask;
     if (clampedCode == 0U) {
         return packedMaterialWord;
     }
     const std::uint32_t existingBits = std::bit_cast<std::uint32_t>(packedMaterialWord);
-    const std::uint32_t existingCode =
-        (existingBits >> world::volumetricWaterContactProximityBitShift) & world::volumetricFourBitChannelMask;
+    const std::uint32_t existingCode = (existingBits >> world::terrainMaterialWaterContactProximityBitShift) &
+                                       world::terrainMaterialFourBitChannelMask;
     const std::uint32_t mergedCode = std::max(existingCode, clampedCode);
     const std::uint32_t clearMask =
-        ~(world::volumetricFourBitChannelMask << world::volumetricWaterContactProximityBitShift);
+        ~(world::terrainMaterialFourBitChannelMask << world::terrainMaterialWaterContactProximityBitShift);
     const std::uint32_t updatedBits =
-        (existingBits & clearMask) | (mergedCode << world::volumetricWaterContactProximityBitShift);
+        (existingBits & clearMask) | (mergedCode << world::terrainMaterialWaterContactProximityBitShift);
     return std::bit_cast<float>(updatedBits);
 }
 
@@ -224,24 +223,6 @@ inline void applyFluidContactCapillaryBandToCdlodVertices(const TerrainTileBound
             waterGrid, boundsKey, vertex.positionAndCoarseElevation.x, vertex.positionAndCoarseElevation.y,
             vertex.positionAndCoarseElevation.z, vertex.packedMatterThermalAndAlbedo.y,
             vertex.packedMatterThermalAndAlbedo.z, vertex.packedMatterThermalAndAlbedo.x);
-    }
-}
-
-inline void applyFluidContactCapillaryBandToVolumetricVertices(
-    const TerrainTileBoundsKey& boundsKey, const archetypeFluid::CompiledArchetypeFluidTile& fluidTile,
-    std::span<world::VolumetricTerrainGpuVertex> vertices) noexcept {
-    if (vertices.empty()) {
-        return;
-    }
-    const DilatedTileWaterSurfaceGrid waterGrid = buildDilatedTileWaterSurfaceGrid(fluidTile, boundsKey.edgeMeters);
-    if (!waterGrid.anyLiquidWater) {
-        return;
-    }
-    for (world::VolumetricTerrainGpuVertex& vertex : vertices) {
-        applyWaterContactProximityToPackedVertex(
-            waterGrid, boundsKey, vertex.positionChartAndPackedMaterial.x, vertex.positionChartAndPackedMaterial.y,
-            vertex.positionChartAndPackedMaterial.z, vertex.octahedralNormalAndThermalAlbedo.z,
-            vertex.octahedralNormalAndThermalAlbedo.w, vertex.positionChartAndPackedMaterial.w);
     }
 }
 

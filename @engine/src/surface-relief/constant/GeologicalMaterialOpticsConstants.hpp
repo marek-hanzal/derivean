@@ -56,6 +56,7 @@ inline constexpr glm::vec3 anoxicAridLateriteDrabAlbedoRgb{0.27f, 0.275f, 0.25f}
 inline constexpr double redbedOxygenationLowerPascals = 50.0;
 inline constexpr double redbedOxygenationUpperPascals = 2'000.0;
 inline constexpr glm::vec3 redbedSandstoneAlbedoRgb{0.48f, 0.20f, 0.11f};
+inline constexpr glm::vec3 ironOxideHematiteBandAlbedoRgb{0.34f, 0.11f, 0.06f};
 inline constexpr glm::vec3 buffQuartzSandstoneAlbedoRgb{0.54f, 0.45f, 0.31f};
 inline constexpr glm::vec3 aridVariegatedShaleAlbedoRgb{0.31f, 0.22f, 0.19f};
 inline constexpr glm::vec3 humidDarkShaleAlbedoRgb{0.14f, 0.145f, 0.15f};

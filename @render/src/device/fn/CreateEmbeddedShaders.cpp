@@ -23,6 +23,7 @@ SDL_GPUShader* createEmbeddedGraphicsShader(SDL_GPUDevice* gpuDevice,
     shaderInformation.code_size = resourceView.byteCount;
     shaderInformation.stage = specification.shaderStage;
     shaderInformation.num_samplers = specification.samplerCount;
+    shaderInformation.num_storage_textures = specification.storageTextureCount;
     shaderInformation.num_storage_buffers = specification.storageBufferCount;
     shaderInformation.num_uniform_buffers = specification.uniformBufferCount;
     shaderInformation.entrypoint =

@@ -3,7 +3,7 @@
 #include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/schema/ArchetypeCachedPointSample.hpp"
@@ -76,7 +76,7 @@ inline void prepareCdlodTileBolideCraterList(
         return context.solidSeabedElevationMeters;
     }
     if (!context.hasGeologicalStackRecipeOverride && primary == ArchetypeIdentifier::LiquidWaterOcean) {
-        return context.hasWater ? engine::surfaceVolumetricTerrain::clampVolumetricSubmergedBedElevationMeters(
+        return context.hasWater ? engine::surfaceExplorer::clampSurfaceSubmergedBedElevationMeters(
                                       context.solidSeabedElevationMeters, context.waterSurfaceReferenceElevationMeters)
                                 : context.solidSeabedElevationMeters;
     }

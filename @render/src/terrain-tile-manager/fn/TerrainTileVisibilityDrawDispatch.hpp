@@ -9,6 +9,7 @@
 #include "visibility-buffer/schema/VisibilityDrawRecord.hpp"
 
 #include <SDL3/SDL_gpu.h>
+#include <bit>
 #include <cstdint>
 #include <vector>
 
@@ -16,7 +17,6 @@ namespace derivean::render::terrainTileManager {
 
 struct TerrainTileVisibilityDrawOffsets {
     std::uint32_t cdlodFirstDrawIdentifier = 0U;
-    std::uint32_t volumetricFirstDrawIdentifier = 0U;
     std::uint32_t opaqueFluidFirstDrawIdentifier = 0U;
     std::uint32_t archetypeInstanceFirstDrawIdentifier = 0U;
 };
@@ -50,23 +50,6 @@ inline void collectTerrainTileVisibilityDraws(const TerrainTileGpuArenaState& gp
         channelBindingsInOut.cdlodIndexBuffer = gpuArenas.staticCdlodIndexState.indexBuffer;
     }
 
-    drawOffsetsOut.volumetricFirstDrawIdentifier = static_cast<std::uint32_t>(drawRecordsInOut.size());
-    if (!drawBatches.cameraVolumetricBatches.empty() && gpuArenas.volumetricArena.vertexStorageBuffer != nullptr &&
-        gpuArenas.volumetricArena.indexBuffer != nullptr) {
-        for (const TerrainTileDrawBatches::VolumetricDrawBatch& batch : drawBatches.cameraVolumetricBatches) {
-            drawRecordsInOut.push_back(visibilityBuffer::VisibilityDrawRecord{
-                .firstVertexOrInstanceOffset = batch.firstVertex,
-                .firstIndexOffset = batch.firstIndex,
-                .channelAndCategoryCode =
-                    static_cast<std::uint32_t>(visibilityBuffer::VisibilityChannelIdentifier::VolumetricTerrain),
-            });
-        }
-        channelBindingsInOut.activeChannelMask |= visibilityBuffer::visibilityChannelBitMask(
-            visibilityBuffer::VisibilityChannelIdentifier::VolumetricTerrain);
-        channelBindingsInOut.volumetricVertexBuffer = gpuArenas.volumetricArena.vertexStorageBuffer;
-        channelBindingsInOut.volumetricIndexBuffer = gpuArenas.volumetricArena.indexBuffer;
-    }
-
     drawOffsetsOut.opaqueFluidFirstDrawIdentifier = static_cast<std::uint32_t>(drawRecordsInOut.size());
     if (!drawBatches.opaqueFluidBatches.empty() && gpuArenas.opaqueFluidArena.vertexStorageBuffer != nullptr &&
         gpuArenas.staticFluidIndexState.indexBuffer != nullptr) {
@@ -90,7 +73,8 @@ inline void recordTerrainTileVisibilityDraws(SDL_GPURenderPass* renderPass, SDL_
                                              const TerrainTileGpuArenaState& gpuArenas,
                                              const TerrainTileDrawBatches& drawBatches,
                                              const world::PlanetSurfaceUniforms& surfaceUniforms,
-                                             const TerrainTileVisibilityDrawOffsets& drawOffsets) noexcept {
+                                             const TerrainTileVisibilityDrawOffsets& drawOffsets,
+                                             float bandACutoutRadiusMeters = 0.0f) noexcept {
     if (visibilityPipelines.cdlodVisibilityPipeline != nullptr && !drawBatches.cameraCdlodBatches.empty() &&
         gpuArenas.cdlodArena.vertexStorageBuffer != nullptr && gpuArenas.staticCdlodIndexState.indexBuffer != nullptr) {
         SDL_BindGPUGraphicsPipeline(renderPass, visibilityPipelines.cdlodVisibilityPipeline);
@@ -99,37 +83,19 @@ inline void recordTerrainTileVisibilityDraws(SDL_GPURenderPass* renderPass, SDL_
         const SDL_GPUBufferBinding indexBinding{gpuArenas.staticCdlodIndexState.indexBuffer, 0U};
         SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
         SDL_PushGPUVertexUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
+        const std::uint32_t encodedCutoutRadius = std::bit_cast<std::uint32_t>(bandACutoutRadiusMeters);
         std::uint32_t drawIdentifier = drawOffsets.cdlodFirstDrawIdentifier;
         for (const TerrainTileDrawBatches::CdlodDrawBatch& batch : drawBatches.cameraCdlodBatches) {
             const visibilityBuffer::VisibilityDrawPushUniforms pushUniforms{
                 .packedChannelAndDrawHeader = visibilityBuffer::packVisibilityChannelHeader(
                     visibilityBuffer::VisibilityChannelIdentifier::CdlodTerrain, drawIdentifier++),
                 .firstVertexOrInstanceOffset = batch.firstVertex,
+                .categoryCodeOrPrimitiveBits = encodedCutoutRadius,
                 .observerAltitudeMeters = drawBatches.observerAltitudeMeters,
                 .morphStartDistanceMeters = batch.morphStartDistanceMeters,
                 .morphEndDistanceMeters = batch.morphEndDistanceMeters,
                 .observerChartEastMeters = drawBatches.observerChartMeters.x,
                 .observerChartSouthMeters = drawBatches.observerChartMeters.y,
-            };
-            SDL_PushGPUVertexUniformData(commandBuffer, 1U, &pushUniforms, sizeof(pushUniforms));
-            SDL_DrawGPUIndexedPrimitives(renderPass, batch.indexCount, 1U, batch.firstIndex, 0, 0U);
-        }
-    }
-
-    if (visibilityPipelines.volumetricVisibilityPipeline != nullptr && !drawBatches.cameraVolumetricBatches.empty() &&
-        gpuArenas.volumetricArena.vertexStorageBuffer != nullptr && gpuArenas.volumetricArena.indexBuffer != nullptr) {
-        SDL_BindGPUGraphicsPipeline(renderPass, visibilityPipelines.volumetricVisibilityPipeline);
-        SDL_GPUBuffer* vertexStorageBuffer = gpuArenas.volumetricArena.vertexStorageBuffer;
-        SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &vertexStorageBuffer, 1U);
-        const SDL_GPUBufferBinding indexBinding{gpuArenas.volumetricArena.indexBuffer, 0U};
-        SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-        SDL_PushGPUVertexUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
-        std::uint32_t drawIdentifier = drawOffsets.volumetricFirstDrawIdentifier;
-        for (const TerrainTileDrawBatches::VolumetricDrawBatch& batch : drawBatches.cameraVolumetricBatches) {
-            const visibilityBuffer::VisibilityDrawPushUniforms pushUniforms{
-                .packedChannelAndDrawHeader = visibilityBuffer::packVisibilityChannelHeader(
-                    visibilityBuffer::VisibilityChannelIdentifier::VolumetricTerrain, drawIdentifier++),
-                .firstVertexOrInstanceOffset = batch.firstVertex,
             };
             SDL_PushGPUVertexUniformData(commandBuffer, 1U, &pushUniforms, sizeof(pushUniforms));
             SDL_DrawGPUIndexedPrimitives(renderPass, batch.indexCount, 1U, batch.firstIndex, 0, 0U);

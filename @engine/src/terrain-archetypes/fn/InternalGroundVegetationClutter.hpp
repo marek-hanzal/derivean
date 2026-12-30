@@ -1,7 +1,7 @@
 #pragma once
 
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/constant/GeologicalVolumeStackConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
@@ -60,7 +60,7 @@ struct GroundVegetationHabitabilitySample {
     const WorldArchetypeContext& worldContext, const RegionalArchetypeWeights& regionalWeights,
     const ArchetypeVolumeSample& volumeSample, const core::Vector3Double& terrainNormalUnit,
     const core::Vector3Double& radialUpUnit, const MicroClutterGeologicalDrive& geologicalDrive = {}) noexcept {
-    using namespace surfaceVolumetricTerrain;
+    using namespace surfaceExplorer;
 
     if (regionalWeights.isFallback || volumeSample.isFallbackGrey) {
         return {};
@@ -83,13 +83,13 @@ struct GroundVegetationHabitabilitySample {
     const double surfaceIce = sanitizeClampedUnitDouble(worldContext.surfaceIceFraction);
     const double wetnessFraction = sanitizeClampedUnitDouble(static_cast<double>(volumeSample.wetnessFraction));
     const bool isExcludedSurface =
-        volumeSample.primaryMatterClass == volumetricMatterSnowFirn ||
-        volumeSample.primaryMatterClass == volumetricMatterGlacialBlueIce ||
-        volumeSample.primaryMatterClass == volumetricMatterMoltenSilicateCrust ||
+        volumeSample.primaryMatterClass == surfaceMatterClassSnowFirn ||
+        volumeSample.primaryMatterClass == surfaceMatterClassGlacialBlueIce ||
+        volumeSample.primaryMatterClass == surfaceMatterClassMoltenSilicateCrust ||
         geologicalDrive.surficialDepositKind == surficialDepositKindSnowMantle ||
         geologicalDrive.surficialDepositKind == surficialDepositKindGlacialIce ||
         (std::clamp(static_cast<double>(volumeSample.roughness), 0.05, 1.0) < 0.36 && wetnessFraction > 0.55) ||
-        (wetnessFraction > 0.65 && volumeSample.primaryMatterClass != volumetricMatterOrganicTurfMoss);
+        (wetnessFraction > 0.65 && volumeSample.primaryMatterClass != surfaceMatterClassOrganicTurfMoss);
     if (sanitizeNonNegativeDouble(worldContext.waterDepthMeters) > groundVegetationMaximumWaterDepthMeters ||
         sanitizeClampedUnitDouble(worldContext.surfaceLiquidFraction) > 0.01 ||
         volumeSample.moltenCrustWeight > 0.01f || snowIceCover >= 0.25 ||
@@ -109,12 +109,12 @@ struct GroundVegetationHabitabilitySample {
                                   groundVegetationMinimumTemperatureKelvin + 3.0, localTemperatureKelvin) *
         (1.0 - evaluateHermiteSmoothStep(groundVegetationMaximumTemperatureKelvin - 8.0,
                                          groundVegetationMaximumTemperatureKelvin, localTemperatureKelvin));
-    const double turfClassWeight = evaluateMatterClassAffinity(volumeSample, volumetricMatterOrganicTurfMoss);
+    const double turfClassWeight = evaluateMatterClassAffinity(volumeSample, surfaceMatterClassOrganicTurfMoss);
     const double soilDepthSignal =
         evaluateHermiteSmoothStep(0.05, 0.30, sanitizeNonNegativeDouble(worldContext.soilThicknessMeters));
     const double substrateGate =
         std::max({turfClassWeight,
-                  0.72 * evaluateMatterClassAffinity(volumeSample, volumetricMatterSoilClayLoam) * soilDepthSignal,
+                  0.72 * evaluateMatterClassAffinity(volumeSample, surfaceMatterClassSoilClayLoam) * soilDepthSignal,
                   0.92 * geologicalDrive.soilMantleWeight});
     const double vegetationCarbon = sanitizeNonNegativeDouble(worldContext.vegetationCarbonKilogramsPerSquareMeter);
     const double biomassGate = evaluateHermiteSmoothStep(0.22, 0.70, vegetationCarbon);

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "dual-contouring/fn/BuildProceduralRockBoulderMesh.hpp"
 #include "planet-surface/schema/DynamicBoulderAtlasData.hpp"
+#include "procedural-rock-mesh/fn/BuildProceduralRockBoulderMesh.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -9,9 +9,8 @@
 
 namespace derivean::render::world {
 
-// Builds the static eight-archetype dual-contoured faceted rock boulder atlas centered at the origin with unit
-// equivalent diameter and 32-degree creased normals (Ju et al. 2002; Schaefer & Warren 2002, TR02-408;
-// docs/credits.md).
+// Builds the static eight-archetype faceted rock boulder atlas centered at the origin with unit equivalent diameter
+// and exact cleavage-plane normals (Sutherland & Hodgman 1974; docs/credits.md).
 [[nodiscard]] inline DynamicBoulderAtlasData buildDynamicBoulderAtlasData() {
     DynamicBoulderAtlasData atlas{};
     atlas.packedVertexWords.reserve(8192U);
@@ -21,8 +20,8 @@ namespace derivean::render::world {
         static_cast<std::size_t>(std::numeric_limits<std::uint16_t>::max());
 
     for (std::uint32_t archetypeIndex = 0U; archetypeIndex < dynamicBoulderArchetypeCount; ++archetypeIndex) {
-        const engine::dualContouring::DualContouringMesh boulderMesh =
-            engine::dualContouring::buildProceduralRockBoulderMesh(archetypeIndex, dynamicBoulderGridResolution);
+        const engine::proceduralRockMesh::ProceduralRockMesh boulderMesh =
+            engine::proceduralRockMesh::buildProceduralRockBoulderMesh(archetypeIndex);
         if (boulderMesh.vertices.empty() || boulderMesh.triangleIndices.empty() ||
             (boulderMesh.triangleIndices.size() % 3U) != 0U) {
             return DynamicBoulderAtlasData{};
@@ -34,7 +33,7 @@ namespace derivean::render::world {
         }
 
         const auto firstIndex = static_cast<std::uint32_t>(atlas.triangleIndices.size());
-        for (const engine::dualContouring::DualContouringVertex& vertex : boulderMesh.vertices) {
+        for (const engine::proceduralRockMesh::ProceduralRockVertex& vertex : boulderMesh.vertices) {
             atlas.packedVertexWords.emplace_back(vertex.positionMeters, vertex.localTextureCoordinates.x);
             atlas.packedVertexWords.emplace_back(vertex.unitNormal, vertex.localTextureCoordinates.y);
         }

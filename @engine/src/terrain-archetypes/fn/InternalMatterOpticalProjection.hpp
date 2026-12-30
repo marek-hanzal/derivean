@@ -89,13 +89,13 @@ inline void overlayBiosphereGroundcover(ArchetypeSurfaceMatterSample& surfaceInO
 }
 
 // Evaluates a uniform Layer 4 wet channel, damp cobble bar, mirror pool, or aerated waterfall foam overlay.
-inline void overlaySurficialWetZone(
-    ArchetypeSurfaceMatterSample& surfaceInOut, double coverWeight, const glm::vec3& surfaceAlbedoLinear,
-    float targetRoughness, float targetWetnessFraction, bool useMaximumWetness = false,
-    bool overrideMatterClasses = false,
-    std::uint8_t primaryMatterClass = surfaceVolumetricTerrain::volumetricMatterTalusScree,
-    std::uint8_t secondaryMatterClass = surfaceVolumetricTerrain::volumetricMatterSoilClayLoam,
-    float secondaryMatterBlend = 0.20f) noexcept {
+inline void overlaySurficialWetZone(ArchetypeSurfaceMatterSample& surfaceInOut, double coverWeight,
+                                    const glm::vec3& surfaceAlbedoLinear, float targetRoughness,
+                                    float targetWetnessFraction, bool useMaximumWetness = false,
+                                    bool overrideMatterClasses = false,
+                                    std::uint8_t primaryMatterClass = surfaceExplorer::surfaceMatterClassTalusScree,
+                                    std::uint8_t secondaryMatterClass = surfaceExplorer::surfaceMatterClassSoilClayLoam,
+                                    float secondaryMatterBlend = 0.20f) noexcept {
     applySurficialWetZoneOverlay(surfaceInOut, SurficialWetZoneSpecification{
                                                    .coverWeight = coverWeight,
                                                    .surfaceAlbedoLinear = surfaceAlbedoLinear,

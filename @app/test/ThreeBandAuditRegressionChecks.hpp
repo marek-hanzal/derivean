@@ -1,6 +1,5 @@
 #pragma once
 
-#include "analytical-contouring/constant/AnalyticalContouringConstants.hpp"
 #include "breakline-meshlets/constant/BreaklineMeshletConstants.hpp"
 #include "breakline-meshlets/constant/ThreeBandTerrainBoundaryConstants.hpp"
 #include "horizon-envelope-pyramid/constant/HorizonEnvelopeConstants.hpp"
@@ -11,7 +10,6 @@
 #include "surface-relief/fn/SphericalTangentFrame.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "three-band-terrain/constant/ThreeBandTerrainRenderConstants.hpp"
 #include "three-band-terrain/fn/BuildBandBMeshletTile.hpp"
 #include "three-band-terrain/fn/PlanVisibleBandBChunks.hpp"
@@ -69,19 +67,15 @@ namespace derivean::application::test {
     const engine::surfaceExplorer::SurfaceRelief& baseRelief,
     const engine::surfaceExplorer::SurfaceRelief& planarRelief, double planetRadiusMeters,
     engine::breaklineMeshlets::CompiledStratigraphicShellBlock& mesoscaleSampleBlockOut) {
-    using namespace engine::analyticalContouring;
     using namespace engine::breaklineMeshlets;
     using namespace engine::horizonEnvelopePyramid;
     using namespace engine::surfaceExplorer;
-    using namespace engine::surfaceVolumetricTerrain;
     using namespace engine::threeBandTerrain;
     using namespace render::stratigraphicShell;
     using namespace render::world;
 
     const double bandAGapMeters =
-        std::max({std::abs(defaultBandAMaximumReachMeters - bandBMinimumDistanceMeters),
-                  std::abs(volumetricTerrainCutoffRadiusMeters - bandBMinimumDistanceMeters),
-                  std::abs(static_cast<double>(defaultBandAMaximumDistanceMeters) - bandBMinimumDistanceMeters)});
+        std::abs(static_cast<double>(defaultBandAMaximumDistanceMeters) - bandBMinimumDistanceMeters);
     const double bandBGapMeters =
         std::max({std::abs(static_cast<double>(defaultBandBNearTransitionEndMeters) - bandBNearTransitionEndMeters),
                   std::abs(static_cast<double>(defaultBandBFarTransitionStartMeters) - bandBFarTransitionStartMeters),

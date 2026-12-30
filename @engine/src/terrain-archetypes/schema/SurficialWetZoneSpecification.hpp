@@ -1,6 +1,6 @@
 #pragma once
 
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 
 #include <cstdint>
 #include <glm/vec3.hpp>
@@ -16,8 +16,8 @@ struct SurficialWetZoneSpecification {
     bool useMaximumWetness = false;
     bool overrideMatterClasses = false;
     double classOverrideThreshold = 0.45;
-    std::uint8_t primaryMatterClass = surfaceVolumetricTerrain::volumetricMatterTalusScree;
-    std::uint8_t secondaryMatterClass = surfaceVolumetricTerrain::volumetricMatterSoilClayLoam;
+    std::uint8_t primaryMatterClass = surfaceExplorer::surfaceMatterClassTalusScree;
+    std::uint8_t secondaryMatterClass = surfaceExplorer::surfaceMatterClassSoilClayLoam;
     float secondaryMatterBlend = 0.20f;
 };
 

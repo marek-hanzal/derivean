@@ -1,14 +1,21 @@
 #include "surface-explorer/fn/InternalSurfaceSupportHelpers.hpp"
 
-#include "surface-explorer/fn/EvaluateVolumetricSurfaceSupport.hpp"
+#include "planet-columns/schema/PlanetColumns.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/CompositeSurfaceReliefOverlays.hpp"
+#include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
+#include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
+#include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
+#include "terrain-archetypes/schema/DirectColumnTriangleCache.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <glm/geometric.hpp>
+#include <optional>
 
 namespace derivean::engine::surfaceExplorer {
 namespace detail {
@@ -89,15 +96,57 @@ glm::dvec3 surfaceGroundDirection(const SurfaceExplorer& explorer, double radius
     return glm::normalize(surfaceDirectionToWorld(explorer, {slope.x, 1.0, slope.y}));
 }
 
+namespace detail {
+
+std::optional<double> evaluatePlanetaryArchetypeGroundElevationMeters(const SurfaceExplorer& explorer,
+                                                                      double radiusMeters, const SurfaceRelief& relief,
+                                                                      glm::dvec2 chartPositionMeters) noexcept {
+    if (!isPlanetarySurfaceTerrainEligible(&relief) ||
+        !detail::hasValidSurfaceChartInputs(radiusMeters, chartPositionMeters)) {
+        return std::nullopt;
+    }
+    using namespace terrainArchetypes;
+    const glm::dvec2 slope = chartPositionMeters / radiusMeters;
+    const glm::dvec3 worldDirection = glm::normalize(surfaceDirectionToWorld(explorer, {slope.x, 1.0, slope.y}));
+    const core::Vector3Double unitDirection{worldDirection.x, worldDirection.y, worldDirection.z};
+    std::uint32_t triangleHint = invalidDelaunayTriangleHint;
+    thread_local DirectColumnTriangleCache localTriangleCache{};
+    ++localTriangleCache.generation;
+    const LiveArchetypeEvents liveEvents{};
+    const WorldArchetypeContext context = sampleWorldArchetypeContextFromPlanetaryReliefDirect(
+        *relief.planetaryCells, unitDirection, radiusMeters, triangleHint, nullptr, nullptr, &relief, liveEvents,
+        &localTriangleCache);
+    if (context.surfaceIceFraction >= surfaceConsolidatedSeaIceThreshold) {
+        return std::nullopt;
+    }
+    constexpr ArchetypeDebugSettings solidSettings{.enableMicroLayer = false, .enableInstanceChannel = false};
+    const RegionalArchetypeWeights weights = evaluateRegionalArchetype(context, solidSettings, false);
+    const auto* stratigraphyState = relief.planetaryCells->processFields.sourceColumns
+                                        ? &relief.planetaryCells->processFields.sourceColumns->stratigraphy
+                                        : nullptr;
+    const ArchetypeLandCornerElevationSample elevationSample = evaluateArchetypeLandCornerElevationSample(
+        context.unitDirection, context, weights, 1.0, 0.5, nullptr, nullptr, stratigraphyState, false);
+    if (!elevationSample.valid) {
+        return std::nullopt;
+    }
+    double topElevationMeters = elevationSample.solidBedElevationMeters;
+    if (context.hasWater && context.waterDepthMeters > 0.0 &&
+        std::isfinite(context.waterSurfaceReferenceElevationMeters)) {
+        topElevationMeters = std::max(topElevationMeters, context.waterSurfaceReferenceElevationMeters);
+    }
+    return std::isfinite(topElevationMeters) ? std::optional<double>{topElevationMeters} : std::nullopt;
+}
+
+} // namespace detail
+
 double readSurfaceExplorerGroundElevationMeters(const SurfaceExplorer& explorer, double radiusMeters,
                                                 const SurfaceRelief* relief) noexcept {
     if (relief == nullptr) {
         return 0.0;
     }
-    std::uint32_t triangleHint = invalidDelaunayTriangleHint;
-    if (const auto volumetricTopMeters = detail::evaluateVolumetricColumnTopSurfaceElevationMeters(
-            explorer, *relief, radiusMeters, explorer.chartMeters, triangleHint)) {
-        return *volumetricTopMeters;
+    if (const auto archetypeGroundMeters = detail::evaluatePlanetaryArchetypeGroundElevationMeters(
+            explorer, radiusMeters, *relief, explorer.chartMeters)) {
+        return *archetypeGroundMeters;
     }
     return detail::evaluateContinuousSurfaceElevationMeters(explorer, radiusMeters, *relief, explorer.chartMeters);
 }

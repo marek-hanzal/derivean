@@ -130,39 +130,10 @@ namespace derivean::engine::test::detail {
         return false;
     }
 
-    // 4. Band A 3D overhanging strata cornices: active on steep Band A cliffs, zero on flat rim and Band B/C filter.
+    // 4. Horizontal color stratification: pale cream rim cliff -> iron-red precipice -> dark crystalline gorge walls.
     const double caprockRimElevationMeters =
         plateauContext.elevationMeters +
         585.0 * terrainArchetypes::detail::computeStratifiedIncisionVigor(plateauContext);
-    double maximumOverhangMagnitude = 0.0;
-    for (int depthOffset = 40; depthOffset <= 300; depthOffset += 3) {
-        const double cliffElevationMeters = caprockRimElevationMeters - static_cast<double>(depthOffset);
-        const core::Vector3Double cliffPosition =
-            core::scaleVector(plateauContext.unitDirection, plateauContext.planetRadiusMeters + cliffElevationMeters);
-        const double deltaMeters = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
-            cliffPosition, cliffElevationMeters, cliffElevationMeters, plateauContext, plateauWeights, 0.5);
-        maximumOverhangMagnitude = std::max(maximumOverhangMagnitude, std::abs(deltaMeters));
-    }
-    const core::Vector3Double rimPosition =
-        core::scaleVector(plateauContext.unitDirection, plateauContext.planetRadiusMeters + caprockRimElevationMeters);
-    const double rimDelta = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
-        rimPosition, caprockRimElevationMeters, caprockRimElevationMeters, plateauContext, plateauWeights, 0.5);
-    const double coarseCliffElevationMeters = caprockRimElevationMeters - 260.0;
-    const core::Vector3Double coarseCliffPosition =
-        core::scaleVector(plateauContext.unitDirection, plateauContext.planetRadiusMeters + coarseCliffElevationMeters);
-    const double coarseBandDelta = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
-        coarseCliffPosition, coarseCliffElevationMeters, coarseCliffElevationMeters, plateauContext, plateauWeights,
-        12.0);
-    if (!(maximumOverhangMagnitude > 1.0 && maximumOverhangMagnitude <= 4.8 && std::abs(rimDelta) < 1.0e-6 &&
-          std::abs(coarseBandDelta) < 1.0e-6)) {
-        std::fprintf(stderr,
-                     "[FAIL] TerrainArchetypeTests: StratifiedFluvialIncision 3D cornice gate failed "
-                     "(max=%.2f rim=%.3f coarse=%.3f)\n",
-                     maximumOverhangMagnitude, rimDelta, coarseBandDelta);
-        return false;
-    }
-
-    // 5. Horizontal color stratification: pale cream rim cliff -> iron-red precipice -> dark crystalline gorge walls.
     const auto sampleHorizonColor = [&](double depthMeters, double upwardCosine) {
         const double elevationMeters = caprockRimElevationMeters - depthMeters;
         const core::Vector3Double position =

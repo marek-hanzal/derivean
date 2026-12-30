@@ -1,19 +1,21 @@
 #include "surface-explorer/LongRangeArchetypeAimTeleportTests.hpp"
 
 #include "surface-chart/fn/TerrainChart.hpp"
+#include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/ApplySurfaceAimTeleport.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/ResolveSurfaceAimTeleport.hpp"
 #include "surface-explorer/fn/SurfaceExplorerFlightStep.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "surface-volumetric-terrain/VolumetricTerrainCoreChecks.hpp"
-#include "surface-volumetric-terrain/VolumetricTerrainTestFixtures.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
+#include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 
 #include <algorithm>
 #include <array>
@@ -22,14 +24,112 @@
 #include <cstdio>
 #include <glm/geometric.hpp>
 #include <limits>
+#include <memory>
 #include <numbers>
+#include <vector>
 
 namespace derivean::engine::test {
 namespace {
 
 using namespace surfaceExplorer;
 using namespace terrainArchetypes;
-using namespace volumetricFixtures;
+
+constexpr double testEarthRadiusMeters = 6'371'000.0;
+
+[[nodiscard]] SurfaceExplorer makeMidLatitudeExplorer() noexcept {
+    SurfaceExplorer explorer = placeSurfaceExplorer(glm::normalize(glm::dvec3{0.60, 0.48, 0.64}));
+    static_cast<void>(alignTerrainChart(explorer, testEarthRadiusMeters));
+    return explorer;
+}
+
+[[nodiscard]] SurfaceRelief buildOrogenicFoldBeltTestRelief(const SurfaceExplorer& explorer, double baseElevationMeters,
+                                                            std::uint64_t revision) {
+    const auto grid =
+        world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(4U, testEarthRadiusMeters);
+    const std::size_t cellCount = grid->totalCellCount;
+    auto planetary = std::make_shared<PlanetarySurfaceRelief>();
+    planetary->grid = grid;
+    planetary->referenceRadiusMeters = testEarthRadiusMeters;
+    planetary->characteristicCellSpacingMeters = 240'000.0;
+    planetary->planetSeed = 777'123ULL;
+    planetary->sourceRunIdentity = 404U;
+    planetary->sourceMatterRevision = revision;
+    planetary->sourceCrustalSurfaceRevision = revision;
+    planetary->interpolateDelaunay = true;
+    planetary->hasPlasticDamage = true;
+    planetary->hasAuthoritativeSurfaceWater = true;
+    planetary->cellElevationsMeters.assign(cellCount, baseElevationMeters);
+    planetary->cellColumns.assign(cellCount, makeSurfaceVoxelColumn(baseElevationMeters));
+    planetary->cellSlopeMagnitudes.assign(cellCount, 0.16f);
+    planetary->cellSurfaceTemperaturesKelvin.assign(cellCount, 276.0f);
+    planetary->cellMatteAlbedoRgb.assign(cellCount, glm::vec3{0.34f, 0.34f, 0.36f});
+    planetary->cellPlasticDamages.assign(cellCount, 0.52f);
+    planetary->cellLiquidMassFractions.assign(cellCount, 0.0f);
+    planetary->cellMobileFluidDepthMeters.assign(cellCount, 0.0f);
+    planetary->cellSolidusTemperaturesKelvin.assign(cellCount, 1'180.0f);
+    planetary->cellLiquidusTemperaturesKelvin.assign(cellCount, 1'480.0f);
+    planetary->cellHasNearbyMoltenFluid.assign(cellCount, 0U);
+    planetary->hydrosphere.cellWaterDepthMeters.assign(cellCount, 0.0f);
+    planetary->hydrosphere.cellWaterSurfaceElevationMeters.assign(cellCount, baseElevationMeters);
+    planetary->hydrosphere.cellSurfaceIceFraction.assign(cellCount, 0.0f);
+    planetary->hydrosphere.cellSeaIceThicknessMeters.assign(cellCount, 0.0f);
+    planetary->hydrosphere.cellOceanSignificantWaveHeightMeters.assign(cellCount, 0.0f);
+    planetary->hydrosphere.cellOceanPeakWavePeriodSeconds.assign(cellCount, 0.0f);
+    planetary->hydrosphere.cellOceanWindDirectionX.assign(cellCount, static_cast<float>(explorer.east.x));
+    planetary->hydrosphere.cellOceanWindDirectionY.assign(cellCount, static_cast<float>(explorer.east.y));
+    planetary->hydrosphere.cellOceanWindDirectionZ.assign(cellCount, static_cast<float>(explorer.east.z));
+    auto& fields = planetary->processFields;
+    fields.valid = true;
+    fields.hasAtmosphere = true;
+    fields.hasSurfaceHydrosphere = true;
+    fields.oxygenPartialPressurePascals = 21'000.0f;
+    fields.deformation.felsicSilicateFraction.assign(cellCount, 0.76f);
+    fields.deformation.crustalThicknessMeters.assign(cellCount, 46'000.0f);
+    fields.deformation.maximumIncidentEdgeDamage.assign(cellCount, 0.52f);
+    fields.deformation.signedConvergencePerSecond.assign(cellCount, -2.5e-15f);
+    fields.deformation.deviatoricShearRatePerSecond.assign(cellCount, 1.0e-15f);
+    fields.deformation.principalStrikeEast.assign(cellCount, 0.35f);
+    fields.deformation.principalStrikeNorth.assign(cellCount, 0.9367f);
+    fields.deformation.scarpPolarityCrossStrike.assign(cellCount, 0.5f);
+    fields.deformation.topographicGradientEast.assign(cellCount, 0.16f);
+    fields.deformation.topographicGradientNorth.assign(cellCount, 0.0f);
+    fields.cellSurfaceIronMassFraction.assign(cellCount, 0.04f);
+    fields.cellBasaltFreshness.assign(cellCount, 0.0f);
+    fields.cellCoarseSiliciclasticThicknessMeters.assign(cellCount, 0.0f);
+    fields.cellFineSiliciclasticThicknessMeters.assign(cellCount, 0.0f);
+    fields.cellCarbonateThicknessMeters.assign(cellCount, 0.35f);
+    fields.cellBiogenicCarbonateThicknessMeters.assign(cellCount, 0.0f);
+    fields.cellEvaporiteThicknessMeters.assign(cellCount, 0.0f);
+    fields.cellSedimentLithificationFraction.assign(cellCount, 0.85f);
+    fields.cellMaficVolcanicEdificeThicknessMeters.assign(cellCount, 0.0f);
+    fields.cellFelsicVolcanicEdificeThicknessMeters.assign(cellCount, 0.0f);
+    fields.cellGlacialErosionDepthMeters.assign(cellCount, 360.0f);
+    fields.cellSoilThicknessMeters.assign(cellCount, 0.25f);
+    fields.cellVegetationBiomassKilogramsPerSquareMeter.assign(cellCount, 0.70f);
+    fields.cellTopographicReliefSlope.assign(cellCount, 0.16f);
+    fields.cellTopographicLaplacianPerMeter.assign(cellCount, 0.0f);
+    fields.cellDrainageAreaRatio.assign(cellCount, 1.0f);
+    fields.drainage.grossPrecipitationMetersPerSecond.assign(cellCount, 2.5e-8f);
+    fields.drainage.budykoAridityIndex.assign(cellCount, 0.85f);
+    fields.drainage.runoffDischargeCubicMetersPerSecond.assign(cellCount, 25.0f);
+    fields.drainage.closedBasinEvaporiteIndex.assign(cellCount, 0.0f);
+    fields.drainage.equilibriumSnowIceFraction.assign(cellCount, 0.35f);
+    fields.drainage.equilibriumGlacierFraction.assign(cellCount, 0.20f);
+    fields.drainage.downhillFlowEast.assign(cellCount, -1.0f);
+    fields.drainage.downhillFlowNorth.assign(cellCount, 0.0f);
+    fields.aeolian.sandAccumulationPotential.assign(cellCount, 0.0f);
+    fields.aeolian.deflationLagPotential.assign(cellCount, 0.0f);
+    fields.aeolian.aerodynamicDragLengthMeters.assign(cellCount, 0.25f);
+    fields.surfaceWind.windSpeedTenMetersPerSecond.assign(cellCount, 6.0f);
+    fields.surfaceWind.windEastMetersPerSecond.assign(cellCount, 6.0f);
+    fields.surfaceWind.windNorthMetersPerSecond.assign(cellCount, 0.0f);
+    refreshPlanetarySurfaceReliefBounds(*planetary);
+    return SurfaceRelief{.planetaryCells = std::move(planetary),
+                         .sourceRunIdentity = 404U,
+                         .sourceMatterRevision = revision,
+                         .baseRevision = revision,
+                         .revision = revision};
+}
 
 struct LocatedArchetypePoint {
     glm::dvec3 unitDirection{0.0, 1.0, 0.0};
@@ -98,19 +198,6 @@ struct ArchetypePeakBandCheck {
     return best;
 }
 
-[[nodiscard]] SurfaceRelief buildOrogenicFoldBeltTestRelief(const SurfaceExplorer& explorer, double baseElevationMeters,
-                                                            std::uint64_t revision) {
-    auto planetary = buildSyntheticVolumetricPlanet(
-        explorer,
-        {.baseElevationMeters = baseElevationMeters, .surfaceTemperatureKelvin = 276.0f, .brittleDamage = 0.42f});
-    const std::size_t cellCount = planetary->grid->totalCellCount;
-    planetary->cellSlopeMagnitudes.assign(cellCount, 0.14f);
-    planetary->processFields.deformation.crustalThicknessMeters.assign(cellCount, 46'000.0f);
-    planetary->processFields.deformation.felsicSilicateFraction.assign(cellCount, 0.78f);
-    refreshPlanetarySurfaceReliefBounds(*planetary);
-    return SurfaceRelief{.planetaryCells = std::move(planetary), .baseRevision = revision, .revision = revision};
-}
-
 [[nodiscard]] bool verifyFlyingPeakBand(const SurfaceExplorer& originExplorer, const SurfaceRelief& relief,
                                         double baseElevationMeters, const ArchetypePeakBandCheck& band,
                                         double& hitDistanceMetersOut, double& landedGroundMetersOut) {
@@ -151,7 +238,7 @@ struct ArchetypePeakBandCheck {
 } // namespace
 
 bool checkLongRangeArchetypeSurfaceAimTeleport() {
-    SurfaceExplorer originExplorer = makeMidLatitudeVolumetricExplorer();
+    SurfaceExplorer originExplorer = makeMidLatitudeExplorer();
     static_cast<void>(alignTerrainChart(originExplorer, testEarthRadiusMeters));
 
     constexpr double baseElevationMeters = 2'150.0;
@@ -211,36 +298,10 @@ bool checkLongRangeArchetypeSurfaceAimTeleport() {
         return false;
     }
 
-    // 4. Tight-headroom near-field surface: gracefully teleports cleanly above the hit rather than silently dropping.
-    auto tightCache = std::make_shared<stratifiedContinuum::StratifiedMatterVolumeTileCache>();
-    tightCache->registerMutableTile(
-        volumetricCoreChecks::buildOverhangTestStratifiedTile(originExplorer, 118.0, 119.20, 122.2));
-    const SurfaceRelief tightRelief{
-        .planetaryCells = buildSyntheticVolumetricPlanet(originExplorer, {.baseElevationMeters = 118.0,
-                                                                          .coarseSiliciclasticMeters = 240.0f,
-                                                                          .fineSiliciclasticMeters = 160.0f,
-                                                                          .lithificationFraction = 0.90f}),
-        .stratifiedContinuumCache = tightCache,
-        .baseRevision = 1U,
-        .revision = 1U};
-    SurfaceExplorer tightWalker = originExplorer;
-    tightWalker.flying = false;
-    tightWalker.chartMeters = {-4.0, 0.0};
-    tightWalker.yawRadians = 0.5 * std::numbers::pi - tightWalker.terrainChartYawOffsetRadians.value_or(0.0);
-    tightWalker.altitudeMeters = (118.6 - eyeHeightMeters) - readSurfaceExplorerGroundElevationMeters(
-                                                                 tightWalker, testEarthRadiusMeters, &tightRelief);
-    tightWalker.pitchRadians = std::atan2(-0.5, 4.0);
-    const auto tightDestination = resolveSurfaceAimTeleport(tightWalker, &tightRelief, testEarthRadiusMeters);
-    if (!tightDestination || !(tightDestination->targetFeetElevationMeters >= 122.2)) {
-        std::fprintf(stderr, "[FAIL] LongRangeArchetypeAim: tight overhang fallback failed\n");
-        return false;
-    }
-
     std::printf("[long-range-archetype-aim] PASS peak5km=%.1fm(d=%.1fm) peak30km=%.1fm(d=%.1fm) "
-                "peak100km=%.1fm(d=%.1fm) valleyWalk=%.1fm superHigh=%.1fm tightFallback=%.2fm\n",
+                "peak100km=%.1fm(d=%.1fm) valleyWalk=%.1fm superHigh=%.1fm\n",
                 peakGroundsMeters[0U], peakDistancesMeters[0U], peakGroundsMeters[1U], peakDistancesMeters[1U],
-                peakGroundsMeters[2U], peakDistancesMeters[2U], valleyGroundMeters, superHighGroundMeters,
-                tightDestination->targetFeetElevationMeters);
+                peakGroundsMeters[2U], peakDistancesMeters[2U], valleyGroundMeters, superHighGroundMeters);
     return true;
 }
 

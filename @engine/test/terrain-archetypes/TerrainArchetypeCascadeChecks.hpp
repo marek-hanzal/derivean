@@ -2,13 +2,11 @@
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
-#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 #include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
-#include "terrain-archetypes/fn/InternalCarbonateCascadeDetail.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeField.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeProjection.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
@@ -95,8 +93,6 @@ namespace derivean::engine::test::detail {
     core::computeLocalEastNorthTangents(cascadeContext.unitDirection, eastTangent, northTangent);
     double minimumReliefMeters = std::numeric_limits<double>::infinity();
     double maximumReliefMeters = -std::numeric_limits<double>::infinity();
-    core::Vector3Double foundCurtainDirection = cascadeContext.unitDirection;
-    core::Vector3Double foundPoolDirection = cascadeContext.unitDirection;
     double highestCurtainMask = 0.0, highestPoolMask = 0.0;
     const auto basis =
         terrainArchetypes::detail::buildGlobalSeededRotationBasis(cascadeContext.planetSeed ^ 0x4341534341444531ULL);
@@ -130,11 +126,9 @@ namespace derivean::engine::test::detail {
                 shiftedDirection, cascadeContext, 0.5, basis, frames);
             if (pointSample.damCurtainWallMask > highestCurtainMask && pointSample.corridorInteriorMask > 0.85) {
                 highestCurtainMask = pointSample.damCurtainWallMask;
-                foundCurtainDirection = shiftedDirection;
             }
             if (pointSample.poolWaterMask > highestPoolMask && pointSample.corridorInteriorMask > 0.85) {
                 highestPoolMask = pointSample.poolWaterMask;
-                foundPoolDirection = shiftedDirection;
             }
         }
     }
@@ -145,39 +139,7 @@ namespace derivean::engine::test::detail {
         return false;
     }
 
-    // 3. Band A 3D fluted curtain Nyquist/derivative gates: |delta| <= 1.7 m, |d/dy| <= 0.38, zero on pools & Band B.
-    const auto curtainSample = terrainArchetypes::detail::evaluateCarbonateCascadePoint(
-        foundCurtainDirection, cascadeContext, 0.5, basis, frames);
-    const double curtainMacroElevation = cascadeContext.elevationMeters + curtainSample.reliefMeters;
-    double maximumDetailMagnitude = 0.0, maximumVerticalDerivative = 0.0;
-    for (int offsetStep = -12; offsetStep <= 12; ++offsetStep) {
-        const double queryElevation = curtainMacroElevation + 0.5 * static_cast<double>(offsetStep);
-        const double deltaCenter = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
-            core::scaleVector(foundCurtainDirection, cascadeContext.planetRadiusMeters + queryElevation),
-            queryElevation, curtainMacroElevation, cascadeContext, cascadeWeights, 0.5);
-        const double deltaAbove = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
-            core::scaleVector(foundCurtainDirection, cascadeContext.planetRadiusMeters + queryElevation + 0.25),
-            queryElevation + 0.25, curtainMacroElevation, cascadeContext, cascadeWeights, 0.5);
-        maximumDetailMagnitude = std::max(maximumDetailMagnitude, std::abs(deltaCenter));
-        maximumVerticalDerivative = std::max(maximumVerticalDerivative, std::abs(deltaAbove - deltaCenter) / 0.25);
-    }
-    const double poolElevation =
-        cascadeContext.elevationMeters +
-        terrainArchetypes::detail::evaluateCarbonateCascadePoint(foundPoolDirection, cascadeContext, 0.5, basis, frames)
-            .reliefMeters;
-    const double poolDetailDelta = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
-        core::scaleVector(foundPoolDirection, cascadeContext.planetRadiusMeters + poolElevation), poolElevation,
-        poolElevation, cascadeContext, cascadeWeights, 0.5);
-    const double coarseDetailDelta = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
-        core::scaleVector(foundCurtainDirection, cascadeContext.planetRadiusMeters + curtainMacroElevation),
-        curtainMacroElevation, curtainMacroElevation, cascadeContext, cascadeWeights, 8.0);
-    if (!(maximumDetailMagnitude > 0.12 && maximumDetailMagnitude <= 1.7 && maximumVerticalDerivative <= 0.38 &&
-          std::abs(poolDetailDelta) < 1.0e-6 && std::abs(coarseDetailDelta) < 1.0e-6)) {
-        std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: CarbonateCascadeTerrace 3D curtain gate failed\n");
-        return false;
-    }
-
-    // 4. Optics: mirror-gloss turquoise pool, chalky ivory travertine lip, mossy vegetated vs bare barren karst wall.
+    // 3. Optics: mirror-gloss turquoise pool, chalky ivory travertine lip, mossy vegetated vs bare barren karst wall.
     const auto poolMatter = terrainArchetypes::detail::projectCarbonateCascadeSurfaceMatter(
         makeRadialQueryPosition(cascadeContext, 45.0), cascadeContext.elevationMeters + 45.0, 0.99,
         {.corridorInteriorMask = 1.0, .poolWaterMask = 1.0, .poolShallowRimFactor = 0.20}, cascadeContext);
@@ -197,10 +159,10 @@ namespace derivean::engine::test::detail {
     if (!(poolMatter.linearAlbedoRgb.b > poolMatter.linearAlbedoRgb.r * 2.2f &&
           poolMatter.linearAlbedoRgb.g > poolMatter.linearAlbedoRgb.r * 2.0f && poolMatter.roughness <= 0.08f &&
           poolMatter.wetnessFraction >= 0.95f && rimMatter.linearAlbedoRgb.r > 0.60f &&
-          rimMatter.primaryMatterClass == surfaceVolumetricTerrain::volumetricMatterCarbonateLimestone &&
-          vegetatedWallMatter.primaryMatterClass == surfaceVolumetricTerrain::volumetricMatterOrganicTurfMoss &&
+          rimMatter.primaryMatterClass == surfaceExplorer::surfaceMatterClassCarbonateLimestone &&
+          vegetatedWallMatter.primaryMatterClass == surfaceExplorer::surfaceMatterClassOrganicTurfMoss &&
           vegetatedWallMatter.linearAlbedoRgb.g > vegetatedWallMatter.linearAlbedoRgb.r &&
-          barrenWallMatter.primaryMatterClass == surfaceVolumetricTerrain::volumetricMatterCarbonateLimestone &&
+          barrenWallMatter.primaryMatterClass == surfaceExplorer::surfaceMatterClassCarbonateLimestone &&
           barrenWallMatter.linearAlbedoRgb.r >= barrenWallMatter.linearAlbedoRgb.g - 0.03f &&
           rimMatter.bareBedrockExposure == 0.0f)) {
         std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: CarbonateCascadeTerrace optics check failed\n");

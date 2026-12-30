@@ -1,8 +1,8 @@
 #include "TerrainArchetypeTests.hpp"
 #include "brittle-discontinuity/BrittleDiscontinuityTests.hpp"
 #include "camera/CameraEngineTests.hpp"
-#include "dual-contouring/DualContouringTests.hpp"
 #include "jolt/JoltLifecycleTests.hpp"
+#include "jolt/LocalSignedDistanceCollisionTests.hpp"
 #include "mesoscale-incision/MesoscaleIncisionTests.hpp"
 #include "planet-poi/PlanetPointOfInterestTests.hpp"
 #include "planet-run/PlanetEngineTests.hpp"
@@ -19,7 +19,6 @@
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 #include "surface-relief/WaveFlowAndCollisionPerformanceContracts.hpp"
 #include "surface-session/SurfaceSessionLifecycleTests.hpp"
-#include "surface-volumetric-terrain/VolumetricTerrainTests.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "three-band-terrain/ThreeBandTerrainTests.hpp"
 #include "work-queue/WorkQueueTests.hpp"
@@ -50,7 +49,8 @@ int main(int argumentCount, char** argumentValues) try {
     const bool camera = !shouldRunSuite("camera") || derivean::engine::test::checkCamera();
     const bool firstJoltCycle = !shouldRunSuite("jolt") || derivean::engine::test::checkJoltLifecycle();
     const bool registration =
-        !shouldRunSuite("jolt") || (firstJoltCycle && derivean::engine::test::checkJoltLifecycle());
+        !shouldRunSuite("jolt") || (firstJoltCycle && derivean::engine::test::checkJoltLifecycle() &&
+                                    derivean::engine::test::checkLocalSignedDistanceCollisionAndRockMeshes());
     const bool queue = !shouldRunSuite("queue") || derivean::engine::test::checkWorkQueue();
     const bool planetEngine = !shouldRunSuite("planet") || derivean::engine::test::checkPlanetEngine();
     const bool unifiedRelief = !shouldRunSuite("unifiedRelief") || derivean::engine::test::checkUnifiedSurfaceRelief();
@@ -58,7 +58,6 @@ int main(int argumentCount, char** argumentValues) try {
         !shouldRunSuite("shorelineSwash") || (derivean::engine::test::checkShorelineSwashOverlayContracts() &&
                                               derivean::engine::test::checkWaveFlowAndCollisionPerformanceContracts());
     const bool pointsOfInterest = !shouldRunSuite("poi") || derivean::engine::test::checkPlanetPointsOfInterest();
-    const bool dualContouring = !shouldRunSuite("dualContouring") || derivean::engine::test::checkDualContouring();
     const bool movement =
         !shouldRunSuite("movement") || derivean::engine::test::checkTwoRegimeMovementAndChartHysteresis();
     const bool runSurfaceAimTeleport =
@@ -66,8 +65,6 @@ int main(int argumentCount, char** argumentValues) try {
     const bool surfaceAimTeleport = !runSurfaceAimTeleport || derivean::engine::test::checkSurfaceAimTeleport();
     const bool causalAttribution =
         !shouldRunSuite("causalAttribution") || derivean::engine::test::checkCausalAttributionAndReliefSharing();
-    const bool volumetricTerrain =
-        !shouldRunSuite("volumetricTerrain") || derivean::engine::test::checkSurfaceVolumetricTerrain();
     const bool regionalLandscape =
         !shouldRunSuite("regionalLandscape") || derivean::engine::test::runRegionalLandscapeTests();
     const bool stratifiedContinuum =
@@ -92,25 +89,23 @@ int main(int argumentCount, char** argumentValues) try {
     const bool planetaryAutopsy =
         !selectedSuites.contains("planetaryAutopsy") || derivean::engine::test::checkPlanetaryAutopsy();
     std::printf("Engine tests | camera=%s jolt=%s queue=%s planet=%s unifiedRelief=%s shorelineSwash=%s poi=%s "
-                "dualContouring=%s movement=%s surfaceAimTeleport=%s causalAttribution=%s volumetricTerrain=%s "
+                "movement=%s surfaceAimTeleport=%s causalAttribution=%s "
                 "regionalLandscape=%s stratifiedContinuum=%s stratifiedDaytimeCoupling=%s surfaceSession=%s "
                 "brittleDiscontinuity=%s mesoscaleIncision=%s stratigraphicSubgrid=%s threeBandTerrain=%s "
                 "terrainArchetypes=%s sandboxPlanet=%s planetaryAutopsy=%s\n",
                 camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
                 planetEngine ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL", shorelineSwash ? "PASS" : "FAIL",
-                pointsOfInterest ? "PASS" : "FAIL", dualContouring ? "PASS" : "FAIL", movement ? "PASS" : "FAIL",
-                surfaceAimTeleport ? "PASS" : "FAIL", causalAttribution ? "PASS" : "FAIL",
-                volumetricTerrain ? "PASS" : "FAIL", regionalLandscape ? "PASS" : "FAIL",
+                pointsOfInterest ? "PASS" : "FAIL", movement ? "PASS" : "FAIL", surfaceAimTeleport ? "PASS" : "FAIL",
+                causalAttribution ? "PASS" : "FAIL", regionalLandscape ? "PASS" : "FAIL",
                 stratifiedContinuum ? "PASS" : "FAIL", stratifiedDaytimeCoupling ? "PASS" : "FAIL",
                 surfaceSession ? "PASS" : "FAIL", brittleDiscontinuity ? "PASS" : "FAIL",
                 mesoscaleIncision ? "PASS" : "FAIL", stratigraphicSubgrid ? "PASS" : "FAIL",
                 threeBandTerrain ? "PASS" : "FAIL", terrainArchetypes ? "PASS" : "FAIL",
                 sandboxPlanet ? "PASS" : "FAIL", planetaryAutopsy ? "PASS" : "FAIL");
     return (camera && registration && queue && planetEngine && unifiedRelief && shorelineSwash && pointsOfInterest &&
-            dualContouring && movement && surfaceAimTeleport && causalAttribution && volumetricTerrain &&
-            regionalLandscape && stratifiedContinuum && stratifiedDaytimeCoupling && surfaceSession &&
-            brittleDiscontinuity && mesoscaleIncision && stratigraphicSubgrid && threeBandTerrain &&
-            terrainArchetypes && sandboxPlanet && planetaryAutopsy)
+            movement && surfaceAimTeleport && causalAttribution && regionalLandscape && stratifiedContinuum &&
+            stratifiedDaytimeCoupling && surfaceSession && brittleDiscontinuity && mesoscaleIncision &&
+            stratigraphicSubgrid && threeBandTerrain && terrainArchetypes && sandboxPlanet && planetaryAutopsy)
                ? 0
                : 1;
 } catch (...) {

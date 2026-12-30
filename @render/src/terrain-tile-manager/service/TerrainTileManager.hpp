@@ -71,7 +71,8 @@ class TerrainTileManager final {
     void drawVisibility(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                         const world::PlanetSurfaceUniforms& surfaceUniforms,
                         const visibilityBuffer::VisibilityBufferPipelineSet& visibilityPipelines,
-                        const TerrainTileVisibilityDrawOffsets& drawOffsets) const noexcept;
+                        const TerrainTileVisibilityDrawOffsets& drawOffsets,
+                        float bandACutoutRadiusMeters = 0.0f) const noexcept;
 
     [[nodiscard]] bool drawTranslucentFluidPass(const TerrainTileTranslucentPassInputs& passInputs) noexcept;
 
@@ -91,15 +92,11 @@ class TerrainTileManager final {
         const bool hasCdlod = !drawBatches_.cameraCdlodBatches.empty() &&
                               gpuArenas_.cdlodArena.vertexStorageBuffer != nullptr &&
                               gpuArenas_.staticCdlodIndexState.indexBuffer != nullptr;
-        const bool hasVolumetric = !drawBatches_.cameraVolumetricBatches.empty() &&
-                                   gpuArenas_.volumetricArena.vertexStorageBuffer != nullptr &&
-                                   gpuArenas_.volumetricArena.indexBuffer != nullptr;
-        return hasCdlod || hasVolumetric || archetypeInstanceRenderer_.hasCameraSolidInstances();
+        return hasCdlod || archetypeInstanceRenderer_.hasCameraSolidInstances();
     }
 
     [[nodiscard]] bool hasShadowCastingTiles() const noexcept {
-        return !drawBatches_.shadowCdlodBatches.empty() || !drawBatches_.shadowVolumetricBatches.empty() ||
-               archetypeInstanceRenderer_.hasShadowCastingInstances();
+        return !drawBatches_.shadowCdlodBatches.empty() || archetypeInstanceRenderer_.hasShadowCastingInstances();
     }
 
     [[nodiscard]] bool hasDrawableOpaqueTiles() const noexcept {

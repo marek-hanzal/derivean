@@ -4,7 +4,7 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "planet-surface/fn/BuildOceanWaveFieldFrameData.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
-#include "surface-volumetric-terrain/fn/PlanVisibleVolumetricChunks.hpp"
+#include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
 #include "terrain-tile-manager/fn/TerrainTileDrawDispatch.hpp"
 #include "terrain-tile-manager/fn/TerrainTileGpuArenas.hpp"
 
@@ -83,8 +83,8 @@ bool TerrainTileManager::prepareAndUploadFrame(
     lastTileBakeMilliseconds_ = 0.0;
     hasPendingNearFieldStratifiedTiles_ = hasDeferredGpuUpload_ = false;
     gpuArenas_.lastUploadedBytes = 0U;
-    if (device_ == nullptr || commandBuffer == nullptr || !world::isVolumetricTerrainEligible(relief) ||
-        !(planetRadiusMeters > 0.0)) {
+    if (device_ == nullptr || commandBuffer == nullptr ||
+        !engine::surfaceExplorer::isPlanetarySurfaceTerrainEligible(relief) || !(planetRadiusMeters > 0.0)) {
         return true;
     }
     if (!archetypeFluid::detail::initializeFluidFallbackTexturesOnce(commandBuffer, pipelines_.fallbackView(),
@@ -142,11 +142,10 @@ void TerrainTileManager::drawDepthOnly(SDL_GPURenderPass* renderPass, SDL_GPUCom
                                        const world::PlanetSurfaceUniforms& passUniforms,
                                        world::SurfaceDepthPassMode depthPassMode) const noexcept {
     const bool isShadowCascade = depthPassMode == world::SurfaceDepthPassMode::ShadowCascade;
-    detail::recordTerrainTileDepthDraws(
-        renderPass, commandBuffer,
-        isShadowCascade ? pipelines_.cdlodShadowDepthPipeline : pipelines_.cdlodPrepassDepthPipeline,
-        isShadowCascade ? pipelines_.volumetricShadowDepthPipeline : pipelines_.volumetricPrepassDepthPipeline,
-        gpuArenas_, drawBatches_, passUniforms, depthPassMode);
+    detail::recordTerrainTileDepthDraws(renderPass, commandBuffer,
+                                        isShadowCascade ? pipelines_.cdlodShadowDepthPipeline
+                                                        : pipelines_.cdlodPrepassDepthPipeline,
+                                        gpuArenas_, drawBatches_, passUniforms, depthPassMode);
     archetypeInstanceRenderer_.drawDepthOnly(renderPass, commandBuffer, passUniforms, depthPassMode);
 }
 
@@ -162,9 +161,10 @@ void TerrainTileManager::collectVisibilityDraws(std::vector<visibilityBuffer::Vi
 void TerrainTileManager::drawVisibility(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                                         const world::PlanetSurfaceUniforms& surfaceUniforms,
                                         const visibilityBuffer::VisibilityBufferPipelineSet& visibilityPipelines,
-                                        const TerrainTileVisibilityDrawOffsets& drawOffsets) const noexcept {
+                                        const TerrainTileVisibilityDrawOffsets& drawOffsets,
+                                        float bandACutoutRadiusMeters) const noexcept {
     detail::recordTerrainTileVisibilityDraws(renderPass, commandBuffer, visibilityPipelines, gpuArenas_, drawBatches_,
-                                             surfaceUniforms, drawOffsets);
+                                             surfaceUniforms, drawOffsets, bandACutoutRadiusMeters);
     archetypeInstanceRenderer_.drawVisibility(renderPass, commandBuffer, surfaceUniforms,
                                               visibilityPipelines.archetypeInstanceSolidVisibilityPipeline,
                                               visibilityPipelines.archetypeInstanceDoubleSidedVisibilityPipeline,

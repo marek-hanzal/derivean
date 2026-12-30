@@ -1,6 +1,6 @@
 #include "terrain-tile-manager/fn/ResolveActiveTerrainTiles.hpp"
 
-#include "surface-volumetric-terrain/fn/VolumetricTerrainBrickCulling.hpp"
+#include "planet-surface/fn/CurvedFrustumCulling.hpp"
 #include "terrain-tile-manager/constant/TerrainTileManagerConstants.hpp"
 #include "terrain-tile-manager/fn/TerrainTileQuadtreeHelpers.hpp"
 
@@ -110,7 +110,7 @@ void resolveActiveTerrainDrawBatches(std::span<const DesiredTerrainTile> desired
 
     std::array<glm::vec4, 6U> cameraPlanes{};
     const std::size_t cameraPlaneCount =
-        world::extractVolumetricClipFrustumPlanes(surfaceUniforms.viewProjection, true, cameraPlanes);
+        world::extractClipFrustumPlanes(surfaceUniforms.viewProjection, true, cameraPlanes);
     const glm::vec3 eyeMeters(surfaceUniforms.eyeMetersAndRadius);
     TerrainTileBoundsSet& emittedShadowBounds = scratch.emittedShadowBounds;
     if (emittedShadowBounds.bucket_count() < finalEmittedCameraTiles.size() + desiredShadowOnlyTiles.size() + 16U) {
@@ -134,8 +134,8 @@ void resolveActiveTerrainDrawBatches(std::span<const DesiredTerrainTile> desired
                     drawBatchesOut.shadowCdlodBatches.push_back(batch);
                 }
                 if (!slot->hasCurvedBounds ||
-                    world::isVolumetricCurvedBoxVisibleInFrustum(slot->minimumCurvedMeters, slot->maximumCurvedMeters,
-                                                                 eyeMeters, cameraPlanes, cameraPlaneCount)) {
+                    world::isCurvedBoxVisibleInFrustum(slot->minimumCurvedMeters, slot->maximumCurvedMeters, eyeMeters,
+                                                       cameraPlanes, cameraPlaneCount)) {
                     drawBatchesOut.cameraCdlodBatches.push_back(batch);
                     drawBatchesOut.activeTriangleCount += static_cast<std::size_t>(range.indexCount) / 3U;
                     ++drawBatchesOut.activeDrawCallCount;
@@ -144,33 +144,6 @@ void resolveActiveTerrainDrawBatches(std::span<const DesiredTerrainTile> desired
                         archetypeInstances::archetypeInstanceRockFadeEndDistanceMeters, gpuArenasInOut,
                         drawBatchesOut.cameraArchetypeInstanceTiles);
                 }
-            }
-        } else if (slot->volumetricSolidSlot.resident) {
-            ++drawBatchesOut.activeVolumetricTileCount;
-            const bool recordForShadows = emittedShadowBounds.insert(slot->boundsKey).second;
-            bool anyVolumetricSubDrawVisible = false;
-            for (const VolumetricSolidSubDraw& subDraw : slot->volumetricSolidSlot.subDraws) {
-                const TerrainTileDrawBatches::VolumetricDrawBatch batch{
-                    slot->volumetricSolidSlot.firstVertex + subDraw.localFirstVertex,
-                    slot->volumetricSolidSlot.firstIndex + subDraw.localFirstIndex, subDraw.triangleIndexCount,
-                    subDraw.minimumCurvedMeters, subDraw.maximumCurvedMeters};
-                if (recordForShadows) {
-                    drawBatchesOut.shadowVolumetricBatches.push_back(batch);
-                }
-                if (world::isVolumetricCurvedBoxVisibleInFrustum(subDraw.minimumCurvedMeters,
-                                                                 subDraw.maximumCurvedMeters, eyeMeters, cameraPlanes,
-                                                                 cameraPlaneCount)) {
-                    drawBatchesOut.cameraVolumetricBatches.push_back(batch);
-                    drawBatchesOut.activeTriangleCount += static_cast<std::size_t>(subDraw.triangleIndexCount) / 3U;
-                    ++drawBatchesOut.activeDrawCallCount;
-                    anyVolumetricSubDrawVisible = true;
-                }
-            }
-            if (anyVolumetricSubDrawVisible) {
-                detail::appendResidentTileArchetypeInstancesIfWithinRange(
-                    slot->boundsKey, explorer.chartMeters,
-                    archetypeInstances::archetypeInstanceRockFadeEndDistanceMeters, gpuArenasInOut,
-                    drawBatchesOut.cameraArchetypeInstanceTiles);
             }
         }
     }
@@ -185,13 +158,6 @@ void resolveActiveTerrainDrawBatches(std::span<const DesiredTerrainTile> desired
             const auto& range = gpuArenasInOut.staticCdlodIndexState.variantRanges[0U];
             if (range.indexCount >= 3U) {
                 drawBatchesOut.shadowCdlodBatches.push_back(detail::makeCdlodDrawBatch(*shadowSlot, range));
-            }
-        } else if (shadowSlot->volumetricSolidSlot.resident) {
-            for (const VolumetricSolidSubDraw& subDraw : shadowSlot->volumetricSolidSlot.subDraws) {
-                drawBatchesOut.shadowVolumetricBatches.push_back(TerrainTileDrawBatches::VolumetricDrawBatch{
-                    shadowSlot->volumetricSolidSlot.firstVertex + subDraw.localFirstVertex,
-                    shadowSlot->volumetricSolidSlot.firstIndex + subDraw.localFirstIndex, subDraw.triangleIndexCount,
-                    subDraw.minimumCurvedMeters, subDraw.maximumCurvedMeters});
             }
         }
         detail::appendResidentTileArchetypeInstancesIfWithinRange(

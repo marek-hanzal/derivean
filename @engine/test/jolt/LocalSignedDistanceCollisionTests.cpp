@@ -1,0 +1,214 @@
+#include "jolt/LocalSignedDistanceCollisionTests.hpp"
+
+#include "jolt/service/JoltLibrary.hpp"
+#include "procedural-rock-mesh/fn/BuildProceduralRockBoulderMesh.hpp"
+#include "surface-chart/fn/TerrainChart.hpp"
+#include "surface-destination/fn/SurfaceDestination.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-player-collision/fn/ExtractSurfaceNetsCollisionMesh.hpp"
+#include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
+#include "surface-player-collision/service/SurfacePlayerCollision.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <glm/geometric.hpp>
+#include <glm/vec3.hpp>
+#include <memory>
+#include <vector>
+
+namespace derivean::engine::test {
+namespace {
+
+using namespace surfaceExplorer;
+
+// Analytical 3D basal arch SDF: flat floor at elevation = 0 m, rock block spanning x in [-3, +3], z in [-6, +6],
+// y in [0, 7] with a 4.0 m tall, 3.6 m wide arched tunnel punched through along X (so player walks underneath along X
+// while solid flanking walls at |z| > 1.8 m block lateral penetration).
+[[nodiscard]] double evaluateAnalyticalArchSignedDistanceMeters(glm::dvec3 chartPointMeters) noexcept {
+    const double floorDistance = chartPointMeters.y;
+    const glm::dvec3 blockCenter{0.0, 3.5, 0.0};
+    const glm::dvec3 blockHalfExtents{3.0, 3.5, 6.0};
+    const glm::dvec3 offset = glm::abs(chartPointMeters - blockCenter) - blockHalfExtents;
+    const double outsideDistance = glm::length(glm::max(offset, glm::dvec3{0.0}));
+    const double insideDistance = std::min(std::max({offset.x, offset.y, offset.z}), 0.0);
+    const double archWallBlockDistance = outsideDistance + insideDistance;
+
+    // Archway tunnel running along X: open for |z| < 1.8 m and y < 4.0 m (rounded top).
+    const double normalizedZ = chartPointMeters.z / 1.85;
+    const double normalizedY = (chartPointMeters.y - 2.15) / 1.95;
+    const double tunnelCrossSection = (std::hypot(normalizedZ, std::max(normalizedY, 0.0)) - 1.0) * 1.85;
+    const double tunnelSpanX = std::abs(chartPointMeters.x) - 3.6;
+    const double tunnelAperture = std::max(tunnelCrossSection, tunnelSpanX);
+
+    const double carvedBlock = std::max(archWallBlockDistance, -tunnelAperture);
+    return std::min(floorDistance, carvedBlock);
+}
+
+[[nodiscard]] std::shared_ptr<LocalSignedDistanceCollisionField> buildAnalyticalArchCollisionField(
+    const SurfaceExplorer& explorer, double planetRadiusMeters) {
+    auto field = std::make_shared<LocalSignedDistanceCollisionField>();
+    field->originChartMeters = {-12.0, -4.0, -12.0};
+    field->chartUp = explorer.up;
+    field->chartEast = explorer.east;
+    field->planetRadiusMeters = planetRadiusMeters;
+    field->voxelSpacingMeters = localCollisionFieldVoxelSpacingMeters;
+    field->samplesX = localCollisionFieldSamplesX;
+    field->samplesY = localCollisionFieldSamplesY;
+    field->samplesZ = localCollisionFieldSamplesZ;
+    field->fieldRevision = 1U;
+    field->signedDistanceHalfValues.resize(localCollisionFieldTotalSampleCount);
+
+    for (std::uint32_t indexZ = 0U; indexZ < field->samplesZ; ++indexZ) {
+        const double southMeters = field->originChartMeters.z + static_cast<double>(indexZ) * field->voxelSpacingMeters;
+        for (std::uint32_t indexY = 0U; indexY < field->samplesY; ++indexY) {
+            const double elevationMeters =
+                field->originChartMeters.y + static_cast<double>(indexY) * field->voxelSpacingMeters;
+            for (std::uint32_t indexX = 0U; indexX < field->samplesX; ++indexX) {
+                const double eastMeters =
+                    field->originChartMeters.x + static_cast<double>(indexX) * field->voxelSpacingMeters;
+                const double distanceMeters =
+                    evaluateAnalyticalArchSignedDistanceMeters({eastMeters, elevationMeters, southMeters});
+                const std::size_t flatIndex =
+                    (static_cast<std::size_t>(indexZ) * field->samplesY + indexY) * field->samplesX + indexX;
+                field->signedDistanceHalfValues[flatIndex] = encodeFloatToBinary16(static_cast<float>(distanceMeters));
+            }
+        }
+    }
+    field->valid = true;
+    return field;
+}
+
+[[nodiscard]] bool verifyBinary16AndTrilinearFieldSampling() noexcept {
+    constexpr double testValues[]{0.0, 0.125, -0.375, 1.5, -4.25, 12.75, -24.5};
+    for (const double value : testValues) {
+        const std::uint16_t encoded = encodeFloatToBinary16(static_cast<float>(value));
+        const float decoded = decodeBinary16ToFloat(encoded);
+        if (!std::isfinite(decoded) || std::abs(static_cast<double>(decoded) - value) > 0.02) {
+            std::fprintf(stderr, "[FAIL] LocalSdfCollision: binary16 roundtrip mismatch for %.4f -> %.4f\n", value,
+                         decoded);
+            return false;
+        }
+    }
+    return true;
+}
+
+[[nodiscard]] bool verifyArchSurfaceNetsAndJoltNavigation() {
+    derivean::engine::jolt::JoltLibrary joltLibrary;
+    constexpr double planetRadiusMeters = 6'371'000.0;
+    SurfaceExplorer explorer = placeSurfaceExplorer({0.0, 1.0, 0.0});
+    static_cast<void>(alignTerrainChart(explorer, planetRadiusMeters));
+    explorer.flying = false;
+    explorer.chartMeters = {-5.0, 0.0};
+    explorer.altitudeMeters = 0.0;
+
+    const auto archField = buildAnalyticalArchCollisionField(explorer, planetRadiusMeters);
+    if (!archField->isReady() || archField->signedDistanceHalfValues.size() * sizeof(std::uint16_t) != 147'456U) {
+        std::fprintf(stderr, "[FAIL] LocalSdfCollision: field byte size mismatch\n");
+        return false;
+    }
+
+    const ExtractedCollisionShapeSummary extractedSummary = buildSurfaceNetsCollisionShape(*archField);
+    if (extractedSummary.shape == nullptr || extractedSummary.vertexCount < 200U ||
+        extractedSummary.triangleCount < 200U) {
+        std::fprintf(stderr, "[FAIL] LocalSdfCollision: Surface Nets extracted insufficient mesh (v=%zu t=%zu)\n",
+                     extractedSummary.vertexCount, extractedSummary.triangleCount);
+        return false;
+    }
+
+    // Walk CharacterVirtual along +X from x = -5.0 m through the 3D overhang arch tunnel (x in [-3, +3], roof y = 4 m)
+    // to x > +3.5 m, verifying the player stays grounded at floor elevation (~0 m) and never snaps onto the y = 7 m
+    // roof!
+    SurfacePlayerCollision collision{};
+    collision.setLocalSignedDistanceField(archField);
+    const SurfaceRelief flatReferenceRelief{};
+
+    glm::dvec3 feetMeters{-5.0, 0.05, 0.0};
+    double verticalVelocity = 0.0;
+    bool walkedThroughCenterUnderRoof = false;
+    for (int stepIndex = 0; stepIndex < 140; ++stepIndex) {
+        explorer.chartMeters = {feetMeters.x, feetMeters.z};
+        const SurfacePlayerCollisionResult step =
+            collision.move(explorer, &flatReferenceRelief, planetRadiusMeters, feetMeters, {4.0, 0.0, 0.0}, 0.0,
+                           verticalVelocity, false, 9.81, 1.0 / 60.0);
+        feetMeters = step.feetMeters;
+        verticalVelocity = step.verticalMetersPerSecond;
+        if (std::abs(feetMeters.x) < 1.0 && feetMeters.y < 0.75) {
+            walkedThroughCenterUnderRoof = true;
+        }
+        if (feetMeters.y > 1.5) {
+            std::fprintf(
+                stderr, "[FAIL] LocalSdfCollision: walker snapped onto overhang roof at step=%d pos=(%.2f,%.2f,%.2f)\n",
+                stepIndex, feetMeters.x, feetMeters.y, feetMeters.z);
+            return false;
+        }
+    }
+    if (!walkedThroughCenterUnderRoof || feetMeters.x < 3.0 || !collision.hasActiveVolumetricTerrainCollision()) {
+        std::fprintf(
+            stderr,
+            "[FAIL] LocalSdfCollision: walker did not traverse under 3D arch (x=%.2f y=%.2f under=%d active=%d)\n",
+            feetMeters.x, feetMeters.y, walkedThroughCenterUnderRoof ? 1 : 0,
+            collision.hasActiveVolumetricTerrainCollision() ? 1 : 0);
+        return false;
+    }
+
+    // Verify solid arch roof ALSO supports a player standing on top (y = 7.0 m)!
+    glm::dvec3 roofFeetMeters{0.0, 7.25, 0.0};
+    double roofVerticalVelocity = 0.0;
+    bool roofGrounded = false;
+    for (int stepIndex = 0; stepIndex < 45; ++stepIndex) {
+        explorer.chartMeters = {roofFeetMeters.x, roofFeetMeters.z};
+        const SurfacePlayerCollisionResult step =
+            collision.move(explorer, &flatReferenceRelief, planetRadiusMeters, roofFeetMeters, {0.0, 0.0, 0.0}, 0.0,
+                           roofVerticalVelocity, false, 9.81, 1.0 / 60.0);
+        roofFeetMeters = step.feetMeters;
+        roofVerticalVelocity = step.verticalMetersPerSecond;
+        roofGrounded = step.onGround;
+    }
+    if (!roofGrounded || roofFeetMeters.y < 6.4 || roofFeetMeters.y > 7.6) {
+        std::fprintf(stderr,
+                     "[FAIL] LocalSdfCollision: roof top did not support standing player (y=%.2f grounded=%d)\n",
+                     roofFeetMeters.y, roofGrounded ? 1 : 0);
+        return false;
+    }
+
+    std::printf("[local-sdf-collision] PASS bytes=147456 mesh=(v=%zu,t=%zu) archWalkEndX=%.2fm roofY=%.2fm\n",
+                extractedSummary.vertexCount, extractedSummary.triangleCount, feetMeters.x, roofFeetMeters.y);
+    return true;
+}
+
+[[nodiscard]] bool verifyProceduralRockBoulderMeshes() {
+    for (std::uint32_t seed = 0U; seed < 8U; ++seed) {
+        const proceduralRockMesh::ProceduralRockMesh mesh = proceduralRockMesh::buildProceduralRockBoulderMesh(seed);
+        if (mesh.vertices.size() < 12U || mesh.triangleIndices.size() < 36U || mesh.triangleIndices.size() % 3U != 0U) {
+            std::fprintf(stderr, "[FAIL] ProceduralRockMesh: seed=%u degenerate mesh\n", seed);
+            return false;
+        }
+        double signedVolumeSix = 0.0;
+        for (std::size_t index = 0U; index < mesh.triangleIndices.size(); index += 3U) {
+            const glm::dvec3 vertexA(mesh.vertices[mesh.triangleIndices[index]].positionMeters);
+            const glm::dvec3 vertexB(mesh.vertices[mesh.triangleIndices[index + 1U]].positionMeters);
+            const glm::dvec3 vertexC(mesh.vertices[mesh.triangleIndices[index + 2U]].positionMeters);
+            signedVolumeSix += glm::dot(vertexA, glm::cross(vertexB, vertexC));
+        }
+        const double volume = signedVolumeSix / 6.0;
+        if (!(volume > 0.25 && volume < 1.25)) {
+            std::fprintf(stderr, "[FAIL] ProceduralRockMesh: seed=%u unexpected normalized volume=%.4f\n", seed,
+                         volume);
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+bool checkLocalSignedDistanceCollisionAndRockMeshes() {
+    return verifyBinary16AndTrilinearFieldSampling() && verifyArchSurfaceNetsAndJoltNavigation() &&
+           verifyProceduralRockBoulderMeshes();
+}
+
+} // namespace derivean::engine::test

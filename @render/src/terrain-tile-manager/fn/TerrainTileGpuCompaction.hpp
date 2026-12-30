@@ -2,7 +2,6 @@
 
 #include "archetype-fluid/constant/ArchetypeFluidRenderConstants.hpp"
 #include "archetype-fluid/schema/ArchetypeFluidGpuVertex.hpp"
-#include "surface-volumetric-terrain/schema/VolumetricTerrainGpuVertex.hpp"
 #include "terrain-tile-manager/constant/TerrainTileManagerConstants.hpp"
 #include "terrain-tile-manager/fn/TerrainTileGpuBufferTransfer.hpp"
 #include "terrain-tile-manager/schema/CachedTerrainTileEntry.hpp"
@@ -26,12 +25,7 @@ using CompiledTilePointer = std::shared_ptr<const CompiledTerrainTile>;
 [[nodiscard]] inline std::size_t estimateTileUploadBytes(const CompiledTerrainTile& tile) noexcept {
     std::size_t byteCount = 0U;
     if (tile.hasSolidGeometry) {
-        if (tile.representationKind == TerrainTileRepresentationKind::CdlodHeightfield) {
-            byteCount += tile.cdlodSolidVertices.size() * sizeof(CdlodTerrainGpuVertex);
-        } else {
-            byteCount += tile.volumetricSolidVertices.size() * sizeof(world::VolumetricTerrainGpuVertex);
-            byteCount += tile.volumetricSolidPaddedIndices.size() * sizeof(std::uint16_t);
-        }
+        byteCount += tile.cdlodSolidVertices.size() * sizeof(CdlodTerrainGpuVertex);
     }
     if (tile.hasFluidGeometry) {
         byteCount += tile.fluidTile.vertices.size() * sizeof(archetypeFluid::ArchetypeFluidGpuVertex);
@@ -50,74 +44,10 @@ template <typename FixedArenaType> inline void snapshotFixedSlotArenaBeforeMutat
     arena.hasPendingMutation = true;
 }
 
-inline void snapshotVolumetricArenaBeforeMutation(TerrainTileGpuArenaState::VolumetricSolidArena& arena) {
-    if (arena.hasPendingMutation) {
-        return;
-    }
-    arena.previousVertexCapacityCount = arena.vertexCapacityCount;
-    arena.previousIndexCapacityCount = arena.indexCapacityCount;
-    arena.previousVertexHighWaterCount = arena.vertexHighWaterCount;
-    arena.previousIndexHighWaterCount = arena.indexHighWaterCount;
-    arena.previousFreeVertexRanges = arena.freeVertexRanges;
-    arena.previousFreeIndexRanges = arena.freeIndexRanges;
-    arena.hasPendingMutation = true;
-}
-
-inline void returnFreeElementRange(std::vector<FreeGpuElementRange>& freeRangesInOut, std::uint32_t firstElement,
-                                   std::uint32_t elementCount) {
-    if (elementCount == 0U) {
-        return;
-    }
-    const auto insertPosition =
-        std::lower_bound(freeRangesInOut.begin(), freeRangesInOut.end(), firstElement,
-                         [](const FreeGpuElementRange& existing, std::uint32_t offset) noexcept {
-                             return existing.firstElement < offset;
-                         });
-    auto inserted = freeRangesInOut.insert(insertPosition, FreeGpuElementRange{firstElement, elementCount});
-    if (inserted != freeRangesInOut.begin()) {
-        const auto previous = std::prev(inserted);
-        if (previous->firstElement + previous->elementCount == inserted->firstElement) {
-            previous->elementCount += inserted->elementCount;
-            inserted = freeRangesInOut.erase(inserted);
-            --inserted;
-        }
-    }
-    const auto next = std::next(inserted);
-    if (next != freeRangesInOut.end() && inserted->firstElement + inserted->elementCount == next->firstElement) {
-        inserted->elementCount += next->elementCount;
-        freeRangesInOut.erase(next);
-    }
-}
-
-[[nodiscard]] inline bool tryAcquireFreeElementRange(std::vector<FreeGpuElementRange>& freeRangesInOut,
-                                                     std::uint32_t requiredCount,
-                                                     std::uint32_t& firstElementOut) noexcept {
-    for (auto iterator = freeRangesInOut.begin(); iterator != freeRangesInOut.end(); ++iterator) {
-        if (iterator->elementCount >= requiredCount) {
-            firstElementOut = iterator->firstElement;
-            if (iterator->elementCount == requiredCount) {
-                freeRangesInOut.erase(iterator);
-            } else {
-                iterator->firstElement += requiredCount;
-                iterator->elementCount -= requiredCount;
-            }
-            return true;
-        }
-    }
-    return false;
-}
-
 inline void recycleResidentSlotSubAllocations(TerrainTileGpuArenaState& arenaState, const TerrainTileGpuSlot& slot) {
     if (slot.cdlodSolidSlot.resident && slot.cdlodSolidSlot.vertexCount == cdlodTileVertexCount) {
         snapshotFixedSlotArenaBeforeMutation(arenaState.cdlodArena);
         arenaState.cdlodArena.freeSlotIndices.push_back(slot.cdlodSolidSlot.firstVertex / cdlodTileVertexCount);
-    }
-    if (slot.volumetricSolidSlot.resident) {
-        snapshotVolumetricArenaBeforeMutation(arenaState.volumetricArena);
-        returnFreeElementRange(arenaState.volumetricArena.freeVertexRanges, slot.volumetricSolidSlot.firstVertex,
-                               slot.volumetricSolidSlot.vertexCount);
-        returnFreeElementRange(arenaState.volumetricArena.freeIndexRanges, slot.volumetricSolidSlot.firstIndex,
-                               slot.volumetricSolidSlot.paddedIndexCount);
     }
     if (slot.fluidSlot.resident && slot.fluidSlot.vertexCount == archetypeFluid::archetypeFluidVertexCountPerTile) {
         auto& fluidArena = (slot.fluidSlot.passKind == archetypeFluid::ArchetypeFluidPassKind::Opaque)

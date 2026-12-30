@@ -1,12 +1,12 @@
 #pragma once
 
 #include "planet-columns/schema/PlanetColumns.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/constant/RegionalArchetypeCompositionTable.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/InternalBedrockLithology.hpp"
-#include "terrain-archetypes/fn/InternalGeologicalBandBProjection.hpp"
 #include "terrain-archetypes/fn/InternalPlanetaryLandformOperators.hpp"
 #include "terrain-archetypes/fn/InternalSurficialHydrologyAndSoilOperators.hpp"
 #include "terrain-archetypes/fn/InternalSurficialSubstrateOperators.hpp"
@@ -65,7 +65,7 @@ struct BandBPackedVertexSnapshot {
 [[nodiscard]] inline bool verifyTerrainArchetypeLayeredCompositionAndBandBTiming(
     const simulation::planetColumns::PlanetColumns& planetColumns, core::WorkQueue& fourThreadQueue) {
     using namespace terrainArchetypes;
-    using namespace surfaceVolumetricTerrain;
+    using namespace surfaceExplorer;
     namespace archetypeDetail = terrainArchetypes::detail;
 
     // 1. Declarative RegionalArchetypeCompositionTable integrity across every ArchetypeIdentifier.
@@ -110,7 +110,7 @@ struct BandBPackedVertexSnapshot {
     const archetypeDetail::BedrockMineralogyShares mineralogy =
         archetypeDetail::extractNormalizedBedrockMineralogy(testContext);
     const double lapseTemperatureKelvin = archetypeDetail::evaluateLapseRateTemperatureKelvin(testContext, 1'800.0);
-    if (mineralogy.dominantVolumetricBedrockClass != volumetricMatterCarbonateLimestone ||
+    if (mineralogy.dominantVolumetricBedrockClass != surfaceMatterClassCarbonateLimestone ||
         std::abs(mineralogy.normalizedFelsic + mineralogy.normalizedMafic + mineralogy.normalizedCarbonate - 1.0) >
             1.0e-9 ||
         std::abs(lapseTemperatureKelvin - 278.5) > 1.0e-6) {
@@ -140,7 +140,7 @@ struct BandBPackedVertexSnapshot {
     archetypeDetail::applyCryosphereSnowIceMantle(
         barrenSurface, archetypeDetail::CryosphereMantleCoverSpecification{
                            .coverWeight = 0.85,
-                           .underlyingBedrockMatterClass = volumetricMatterCarbonateLimestone,
+                           .underlyingBedrockMatterClass = surfaceMatterClassCarbonateLimestone,
                        });
     archetypeDetail::applySurficialWetZoneOverlay(vegetatedSurface,
                                                   archetypeDetail::SurficialWetZoneSpecification{
@@ -150,7 +150,7 @@ struct BandBPackedVertexSnapshot {
                                                       .targetWetnessFraction = 1.0f,
                                                   });
     if (!(vegetatedSurface.wetnessFraction >= 0.90f && vegetatedSurface.roughness <= 0.12f &&
-          barrenSurface.primaryMatterClass == volumetricMatterSnowFirn &&
+          barrenSurface.primaryMatterClass == surfaceMatterClassSnowFirn &&
           barrenSurface.snowIceCoverFraction >= 0.80f)) {
         std::fprintf(stderr, "[FAIL] LayeredComposition: Layer 4 shared surficial operator invariants failed\n");
         return false;
@@ -202,12 +202,19 @@ struct BandBPackedVertexSnapshot {
         };
         const core::Vector3Double worldPosition =
             core::scaleVector(unitDirection, canyonContext.planetRadiusMeters + corner.solidBedElevationMeters);
-        static_cast<void>(archetypeDetail::applyBandBGeologicalSurfaceMatterToVertex(
-            worldPosition, corner.solidBedElevationMeters, glm::vec3{0.08f, 0.99f, 0.05f}, canyonContext, canyonWeights,
-            vertexSpacingMeters, &cachedPoint, &planetColumns.stratigraphy, snapshot.albedoLinear, snapshot.roughness,
-            snapshot.wetness, snapshot.snowCover, snapshot.temperatureKelvin, snapshot.stratigraphicBandPhase,
-            snapshot.primaryMatterClass, snapshot.secondaryMatterClass, snapshot.secondaryMatterBlend, &eastTangent,
-            &southTangent));
+        const ArchetypeThreeDimensionalDetailSample surfaceMatter =
+            evaluateArchetypeThreeDimensionalSurfaceMatterFromCachedPoint(
+                worldPosition, corner.solidBedElevationMeters, corner.solidBedElevationMeters, unitDirection, 0.99,
+                canyonContext, canyonWeights, vertexSpacingMeters, cachedPoint);
+        snapshot.albedoLinear = surfaceMatter.linearAlbedoRgb;
+        snapshot.roughness = surfaceMatter.roughness;
+        snapshot.wetness = surfaceMatter.wetnessFraction;
+        snapshot.snowCover = surfaceMatter.snowIceCoverFraction;
+        snapshot.temperatureKelvin = static_cast<float>(canyonContext.surfaceTemperatureKelvin);
+        snapshot.stratigraphicBandPhase = surfaceMatter.stratigraphicBandPhase;
+        snapshot.primaryMatterClass = surfaceMatter.primaryMatterClass;
+        snapshot.secondaryMatterClass = surfaceMatter.secondaryMatterClass;
+        snapshot.secondaryMatterBlend = surfaceMatter.secondaryMatterBlend;
         return snapshot;
     };
 

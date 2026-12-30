@@ -132,42 +132,6 @@ void compileCdlodTileArchetypeInstances(
         compiledOut);
 }
 
-void compileVolumetricTileArchetypeInstances(
-    std::int32_t tileWestMeters, std::int32_t tileNorthMeters, std::int32_t tileEdgeMeters, std::uint32_t tileLodLevel,
-    const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief& relief,
-    double planetRadiusMeters, std::span<const world::VolumetricTerrainGpuVertex> volumetricVertices,
-    std::span<const std::uint16_t> volumetricPaddedIndices,
-    std::span<const VolumetricSupportSubDrawRange> volumetricSubDraws, CompiledTileArchetypeInstances& compiledOut) {
-    compiledOut.clear();
-    if (tileLodLevel > engine::terrainArchetypes::microClutterMaximumLodLevel || tileEdgeMeters <= 0 ||
-        !(planetRadiusMeters > 0.0) || volumetricVertices.empty() || volumetricSubDraws.empty() ||
-        !relief.planetaryCells || !relief.planetaryCells->grid) {
-        return;
-    }
-
-    const auto tileBounds =
-        buildChartMicroClutterBounds(tileWestMeters, tileNorthMeters, tileEdgeMeters, explorer, planetRadiusMeters);
-    const auto lodContext = buildTileClutterLodContext(tileEdgeMeters, tileLodLevel);
-    constexpr engine::terrainArchetypes::ArchetypeDebugSettings clutterSettings{.enableFluidChannel = false};
-    const std::vector<engine::terrainArchetypes::ArchetypeInstanceRecord> scatteredRecords =
-        engine::terrainArchetypes::evaluateMicroClutterTileInstances(tileBounds, relief, lodContext, {},
-                                                                     clutterSettings);
-    if (scatteredRecords.empty()) {
-        return;
-    }
-
-    thread_local detail::VolumetricSurfaceSupportBinGrid supportBinGrid{};
-    supportBinGrid.build(volumetricVertices, volumetricPaddedIndices, volumetricSubDraws,
-                         static_cast<float>(tileWestMeters), static_cast<float>(tileNorthMeters),
-                         static_cast<float>(tileEdgeMeters));
-    seatAndPackScatteredTileRecords(
-        scatteredRecords, explorer, planetRadiusMeters,
-        [&](double chartEastMeters, double chartSouthMeters) noexcept {
-            return supportBinGrid.sample(chartEastMeters, chartSouthMeters);
-        },
-        compiledOut);
-}
-
 void packExplicitArchetypeInstanceRecords(
     std::span<const engine::terrainArchetypes::ArchetypeInstanceRecord> sourceRecords,
     const engine::surfaceExplorer::SurfaceExplorer& explorer, double planetRadiusMeters,

@@ -3,7 +3,7 @@
 #include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "surface-volumetric-terrain/schema/VolumetricTerrainCacheRevision.hpp"
+#include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
 
 #include <bit>
 #include <cstdint>
@@ -40,20 +40,18 @@ struct TerrainTileFrameIdentity {
 };
 
 [[nodiscard]] inline std::uint64_t computeTerrainTileLiveOverlayRevision(
-    const engine::surfaceVolumetricTerrain::VolumetricTerrainCacheRevision& volumetricRevision) noexcept {
-    std::uint64_t hash = world::mixSurfaceChunkHash(volumetricRevision.reliefBaseRevision);
+    const engine::surfaceExplorer::SurfaceTerrainCacheRevision& cacheRevision) noexcept {
+    std::uint64_t hash = world::mixSurfaceChunkHash(cacheRevision.reliefBaseRevision);
     const auto mixWord = [&](std::uint64_t value) noexcept {
         hash ^= world::mixSurfaceChunkHash(value + hash);
     };
-    mixWord(volumetricRevision.sourceCrustalSurfaceRevision);
-    mixWord(volumetricRevision.liveBolideLedgerRevision);
-    mixWord(volumetricRevision.liveBolideThermalBucketRevision);
-    mixWord(volumetricRevision.liveSeismicLedgerRevision);
-    mixWord(volumetricRevision.liveSeismicThermalBucketRevision);
-    mixWord(volumetricRevision.localFlowPatchRevision);
-    mixWord(volumetricRevision.localWaterFlowDrawdownSignature);
-    mixWord(volumetricRevision.localWaterFlowSeaIceWaveSignature);
-    mixWord(volumetricRevision.stratifiedContinuumRevision);
+    mixWord(cacheRevision.sourceCrustalSurfaceRevision);
+    mixWord(cacheRevision.liveBolideLedgerRevision);
+    mixWord(cacheRevision.liveBolideThermalBucketRevision);
+    mixWord(cacheRevision.liveSeismicLedgerRevision);
+    mixWord(cacheRevision.liveSeismicThermalBucketRevision);
+    mixWord(cacheRevision.localFlowPatchRevision);
+    mixWord(cacheRevision.stratifiedContinuumRevision);
     return world::mixSurfaceChunkHash(hash);
 }
 
@@ -84,13 +82,13 @@ struct TerrainTileFrameIdentity {
 [[nodiscard]] inline TerrainTileFrameIdentity makeTerrainTileFrameIdentity(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief& relief,
     double planetRadiusMeters, std::uint64_t landingGeneration) noexcept {
-    const auto volumetricRevision = engine::surfaceVolumetricTerrain::buildVolumetricTerrainCacheRevision(relief, 0U);
+    const auto cacheRevision = engine::surfaceExplorer::buildSurfaceTerrainCacheRevision(relief, 0U);
     return TerrainTileFrameIdentity{
         .initialized = true,
         .planetSeed = relief.planetaryCells ? relief.planetaryCells->planetSeed : 0U,
-        .sourceRunIdentity = volumetricRevision.sourceRunIdentity,
-        .sourceMatterRevision = volumetricRevision.sourceMatterRevision,
-        .liveOverlayRevision = computeTerrainTileLiveOverlayRevision(volumetricRevision),
+        .sourceRunIdentity = cacheRevision.sourceRunIdentity,
+        .sourceMatterRevision = cacheRevision.sourceMatterRevision,
+        .liveOverlayRevision = computeTerrainTileLiveOverlayRevision(cacheRevision),
         .landingGeneration = landingGeneration,
         .chartIdentityHash =
             computeTerrainTileChartIdentityHash(explorer, relief, planetRadiusMeters, landingGeneration),

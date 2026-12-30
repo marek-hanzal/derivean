@@ -1,6 +1,5 @@
 #include "three-band-terrain/ThreeBandTerrainTests.hpp"
 
-#include "analytical-contouring/constant/AnalyticalContouringConstants.hpp"
 #include "breakline-meshlets/constant/BreaklineMeshletConstants.hpp"
 #include "breakline-meshlets/constant/ThreeBandTerrainBoundaryConstants.hpp"
 #include "breakline-meshlets/fn/CompileBreaklineMeshlet.hpp"
@@ -8,7 +7,6 @@
 #include "horizon-envelope-pyramid/fn/BuildCurvedHorizonRingMesh.hpp"
 #include "horizon-envelope-pyramid/fn/BuildHorizonEnvelopePyramid.hpp"
 #include "horizon-envelope-pyramid/fn/EvaluateSphericalCurvature.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -195,14 +193,10 @@ using namespace derivean::engine::horizonEnvelopePyramid;
 }
 
 [[nodiscard]] bool verifyCanonicalThreeBandBoundaryDefaults() noexcept {
-    using namespace derivean::engine::analyticalContouring;
-    using namespace derivean::engine::surfaceVolumetricTerrain;
     using namespace derivean::engine::threeBandTerrain;
     const CompiledStratigraphicShellBlock defaultShell{};
     const HorizonEnvelopePyramidSpecification defaultPyramid{};
     const bool bandAMatches =
-        defaultBandAMaximumReachMeters == volumetricTerrainCutoffRadiusMeters &&
-        defaultBandAMaximumReachMeters == canonicalBandAMaximumDistanceMeters &&
         static_cast<double>(defaultBandAMaximumDistanceMeters) == canonicalBandAMaximumDistanceMeters &&
         defaultShell.shellDepthAndTransitionMeters.y == defaultBandAMaximumDistanceMeters;
     const bool bandBMatches =

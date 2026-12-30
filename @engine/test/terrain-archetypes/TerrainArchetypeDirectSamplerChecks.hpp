@@ -182,9 +182,6 @@ namespace derivean::engine::test::detail {
     const double fineNyquistBandA = terrainArchetypes::detail::evaluateWavelengthNyquistWeight(4.0, 0.25);
     const double fineNyquistBandB = terrainArchetypes::detail::evaluateWavelengthNyquistWeight(4.0, 16.0);
     const double macroNyquistBandC = terrainArchetypes::detail::evaluateWavelengthNyquistWeight(2'000.0, 250.0);
-    const double eraOneDetailDelta = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
-        directProvenance.worldPositionMeters, directProvenance.elevationMeters, directProvenance.elevationMeters,
-        directProvenance, dryArchetype.regionalWeights, 0.25);
     const ArchetypeThreeDimensionalDetailSample eraOneMatter = evaluateArchetypeThreeDimensionalSurfaceMatter(
         directProvenance.worldPositionMeters, directProvenance.elevationMeters, directProvenance.elevationMeters,
         directProvenance.unitDirection, 1.0, directProvenance, dryArchetype.regionalWeights, 0.25);
@@ -204,7 +201,7 @@ namespace derivean::engine::test::detail {
         std::abs(directProvenance.runoffDischargeCubicMetersPerSecond - 85.0) < 1.0e-4 &&
         std::abs(directProvenance.signedConvergencePerSecond - 3.5e-16) < 1.0e-20 && directStrikeDot < 1.0e-12 &&
         std::abs(core::computeVectorLength(directProvenance.tectonicStrikeWorldUnit) - 1.0) < 1.0e-12 &&
-        fineNyquistBandA == 1.0 && fineNyquistBandB == 0.0 && macroNyquistBandC == 1.0 && eraOneDetailDelta == 0.0 &&
+        fineNyquistBandA == 1.0 && fineNyquistBandB == 0.0 && macroNyquistBandC == 1.0 &&
         !eraOneMatter.hasMaterialOverride;
     if (!provenanceValid) {
         std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: raw provenance, strike, or Nyquist contract failed\n");

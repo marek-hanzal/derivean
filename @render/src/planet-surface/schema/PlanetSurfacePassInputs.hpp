@@ -11,6 +11,10 @@ namespace device {
 class GraphicsDevice;
 }
 
+namespace sparseSdf {
+class SparseSignedDistanceRenderer;
+}
+
 namespace terrainTileManager {
 class TerrainTileManager;
 }
@@ -51,6 +55,7 @@ struct PlanetSurfacePassInputs {
     AtmosphereLookupTextures* atmosphereLookupTextures = nullptr;
     const DynamicSurfaceVoxelRenderer* dynamicVoxelRenderer = nullptr;
     terrainTileManager::TerrainTileManager* terrainTileManager = nullptr;
+    sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer = nullptr;
     const VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;
     CascadeShadowRenderer* cascadeShadowRenderer = nullptr;
     ScreenSpaceAmbientOcclusion* screenSpaceOcclusion = nullptr;

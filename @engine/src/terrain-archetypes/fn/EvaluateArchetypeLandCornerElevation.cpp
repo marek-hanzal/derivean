@@ -6,7 +6,7 @@
 #include "terrain-archetypes/fn/InternalBolideImpactField.hpp"
 #include "terrain-archetypes/fn/InternalBolideTileCraterCache.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeField.hpp"
-#include "terrain-archetypes/fn/InternalGeologicalBandBProjection.hpp"
+#include "terrain-archetypes/fn/InternalGeologicalColumnMacroCoupling.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereField.hpp"
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorField.hpp"
 #include "terrain-archetypes/fn/InternalJointedAreniteField.hpp"
@@ -14,6 +14,7 @@
 #include "terrain-archetypes/fn/InternalOrogenicFoldBeltField.hpp"
 #include "terrain-archetypes/fn/InternalPlanetaryLandformOperators.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionField.hpp"
+#include "terrain-archetypes/fn/ResolveArchetypeGeologicalStackRecipe.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -219,13 +220,28 @@ ArchetypeLandCornerElevationSample evaluateArchetypeLandCornerElevationSample(
         reliefSum += static_cast<double>(weight) * channelRelief;
         amplitudeSum += weight * channelAmplitude;
     }
+    static_cast<void>(stratigraphyState);
+    static_cast<void>(applyBandBGeologicalProjection);
     const double depositedMeters = detail::sanitizeNonNegativeDouble(worldContext.liveDepositedThicknessMeters);
-    double solidBedElevationMeters = baseElevation + reliefSum + depositedMeters;
+    const double solidBedElevationMeters = baseElevation + reliefSum + depositedMeters;
     float threeDimensionalDetailAmplitudeMeters = std::max(0.0f, amplitudeSum);
-    if (applyBandBGeologicalProjection) {
-        detail::applyBandBGeologicalSurfaceProjectionToCornerSample(
-            unitDirection, worldContext, regionalWeights, safeFilter, stratigraphyState, solidBedElevationMeters,
-            threeDimensionalDetailAmplitudeMeters, primaryPointSink, cachedPointOut);
+    const ResolvedGeologicalStackRecipe resolved =
+        resolveArchetypeGeologicalStackRecipe(regionalWeights.primaryIdentifier, worldContext, regionalWeights);
+    if (resolved.active && resolved.activeWeight > 1.0e-5f) {
+        const GeologicalColumnMacroCoupling macroCoupling =
+            detail::extractGeologicalColumnMacroCoupling(*primaryPointSink, solidBedElevationMeters, baseElevation);
+        const double stackOverhangAmplitudeMeters =
+            (detail::sanitizeNonNegativeDouble(resolved.recipe.hardLedgeProtrusionMeters) +
+             detail::sanitizeNonNegativeDouble(resolved.recipe.softLayerRecessDepthMeters) +
+             detail::sanitizeNonNegativeDouble(resolved.recipe.precipitateTerraceLipOverhangMeters)) *
+            detail::evaluateThreeDimensionalFilterGate(safeFilter) * static_cast<double>(resolved.activeWeight);
+        threeDimensionalDetailAmplitudeMeters = std::max(
+            threeDimensionalDetailAmplitudeMeters, static_cast<float>(std::max(0.0, stackOverhangAmplitudeMeters)));
+        if (cachedPointOut != nullptr) {
+            cachedPointOut->hasGeologicalFieldSample = true;
+            cachedPointOut->geologicalStackWeight = resolved.activeWeight;
+            cachedPointOut->geologicalColumnMacroCoupling = macroCoupling;
+        }
     }
     return ArchetypeLandCornerElevationSample{
         .solidBedElevationMeters = solidBedElevationMeters,

@@ -12,7 +12,6 @@ namespace derivean::render::visibilityBuffer {
 
 struct VisibilityBufferPipelineSet {
     SDL_GPUGraphicsPipeline* cdlodVisibilityPipeline = nullptr;
-    SDL_GPUGraphicsPipeline* volumetricVisibilityPipeline = nullptr;
     SDL_GPUGraphicsPipeline* archetypeInstanceSolidVisibilityPipeline = nullptr;
     SDL_GPUGraphicsPipeline* archetypeInstanceDoubleSidedVisibilityPipeline = nullptr;
     SDL_GPUGraphicsPipeline* opaqueFluidVisibilityPipeline = nullptr;
@@ -20,7 +19,6 @@ struct VisibilityBufferPipelineSet {
 
     SDL_GPUComputePipeline* syncVisibilityDepthPipeline = nullptr;
     SDL_GPUComputePipeline* resolveCdlodPipeline = nullptr;
-    SDL_GPUComputePipeline* resolveVolumetricPipeline = nullptr;
     SDL_GPUComputePipeline* resolveArchetypeInstancePipeline = nullptr;
     SDL_GPUComputePipeline* resolveOpaqueFluidPipeline = nullptr;
     SDL_GPUComputePipeline* resolveDynamicVoxelPipeline = nullptr;
@@ -31,15 +29,13 @@ struct VisibilityBufferPipelineSet {
     SDL_GPUGraphicsPipeline* deferredShadingFullSdrPipeline = nullptr;
 
     [[nodiscard]] bool isComplete() const noexcept {
-        return cdlodVisibilityPipeline != nullptr && volumetricVisibilityPipeline != nullptr &&
-               archetypeInstanceSolidVisibilityPipeline != nullptr &&
+        return cdlodVisibilityPipeline != nullptr && archetypeInstanceSolidVisibilityPipeline != nullptr &&
                archetypeInstanceDoubleSidedVisibilityPipeline != nullptr && opaqueFluidVisibilityPipeline != nullptr &&
                dynamicVoxelVisibilityPipeline != nullptr && syncVisibilityDepthPipeline != nullptr &&
-               resolveCdlodPipeline != nullptr && resolveVolumetricPipeline != nullptr &&
-               resolveArchetypeInstancePipeline != nullptr && resolveOpaqueFluidPipeline != nullptr &&
-               resolveDynamicVoxelPipeline != nullptr && deferredShadingFastFroxelHdrPipeline != nullptr &&
-               deferredShadingFastFroxelSdrPipeline != nullptr && deferredShadingFullHdrPipeline != nullptr &&
-               deferredShadingFullSdrPipeline != nullptr;
+               resolveCdlodPipeline != nullptr && resolveArchetypeInstancePipeline != nullptr &&
+               resolveOpaqueFluidPipeline != nullptr && resolveDynamicVoxelPipeline != nullptr &&
+               deferredShadingFastFroxelHdrPipeline != nullptr && deferredShadingFastFroxelSdrPipeline != nullptr &&
+               deferredShadingFullHdrPipeline != nullptr && deferredShadingFullSdrPipeline != nullptr;
     }
 };
 
@@ -73,8 +69,9 @@ struct VisibilityBufferPipelineSet {
     const device::ShaderLoadSpecification fragmentSpecification{
         .resourcePath = fragmentResourcePath,
         .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-        .samplerCount = 10U,
-        .storageBufferCount = 2U,
+        .samplerCount = 11U,
+        .storageTextureCount = 1U,
+        .storageBufferCount = 3U,
         .uniformBufferCount = fragmentUniformBufferCount,
     };
     return world::acquireSurfaceDepthGraphicsPipeline(graphicsDevice, cacheIdentifier, colorTargetFormat,
@@ -90,10 +87,7 @@ struct VisibilityBufferPipelineSet {
     VisibilityBufferPipelineSet pipelines{};
     pipelines.cdlodVisibilityPipeline = acquireVisibilityRasterPipeline(
         graphicsDevice, "visibility-buffer-cdlod", "shader/visibility-buffer/CdlodVisibility.vert", 1U,
-        "shader/visibility-buffer/VisibilityWrite.frag", SDL_GPU_CULLMODE_BACK);
-    pipelines.volumetricVisibilityPipeline = acquireVisibilityRasterPipeline(
-        graphicsDevice, "visibility-buffer-volumetric", "shader/visibility-buffer/VolumetricVisibility.vert", 1U,
-        "shader/visibility-buffer/VisibilityWrite.frag", SDL_GPU_CULLMODE_BACK);
+        "shader/visibility-buffer/CdlodVisibility.frag", SDL_GPU_CULLMODE_BACK);
     pipelines.archetypeInstanceSolidVisibilityPipeline = acquireVisibilityRasterPipeline(
         graphicsDevice, "visibility-buffer-instance-solid", "shader/visibility-buffer/ArchetypeInstanceVisibility.vert",
         2U, "shader/visibility-buffer/VisibilityWriteInstanced.frag", SDL_GPU_CULLMODE_BACK);
@@ -120,16 +114,6 @@ struct VisibilityBufferPipelineSet {
     });
     pipelines.resolveCdlodPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/visibility-buffer/ResolveCdlodVisibility.comp",
-        .readOnlyStorageBufferCount = 4U,
-        .readWriteStorageBufferCount = 1U,
-        .readOnlyStorageTextureCount = 1U,
-        .uniformBufferCount = 2U,
-        .threadCountX = visibilityComputeThreadGroupSize,
-        .threadCountY = visibilityComputeThreadGroupSize,
-        .threadCountZ = 1U,
-    });
-    pipelines.resolveVolumetricPipeline = graphicsDevice.acquireCachedComputePipeline({
-        .resourcePath = "shader/visibility-buffer/ResolveVolumetricVisibility.comp",
         .readOnlyStorageBufferCount = 4U,
         .readWriteStorageBufferCount = 1U,
         .readOnlyStorageTextureCount = 1U,

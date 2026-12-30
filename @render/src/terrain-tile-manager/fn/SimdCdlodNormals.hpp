@@ -1,7 +1,7 @@
 #pragma once
 
 #include "planet-surface/fn/PackSurfaceAlbedo.hpp"
-#include "surface-volumetric-terrain/fn/PackVolumetricTerrainGpuVertices.hpp"
+#include "planet-surface/fn/PackTerrainVertexAttributes.hpp"
 #include "terrain-tile-manager/constant/TerrainTileManagerConstants.hpp"
 #include "terrain-tile-manager/fn/InternalCdlodElevationHelpers.hpp"
 #include "terrain-tile-manager/fn/PackCdlodHeightfieldVertex.hpp"

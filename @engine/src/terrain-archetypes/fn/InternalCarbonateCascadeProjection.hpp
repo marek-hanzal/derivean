@@ -1,8 +1,7 @@
 #pragma once
 
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
-#include "terrain-archetypes/fn/InternalCarbonateCascadeDetail.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeField.hpp"
 #include "terrain-archetypes/fn/InternalMatterOpticalProjection.hpp"
 #include "terrain-archetypes/fn/InternalPlanetaryLandformOperators.hpp"
@@ -25,7 +24,6 @@ namespace derivean::engine::terrainArchetypes::detail {
     const core::Vector3Double& queryWorldPositionMeters, double queryElevationMeters, double upwardNormalCosine,
     const CarbonateCascadePointSample& pointSample, const WorldArchetypeContext& worldContext) noexcept {
     using namespace surfaceExplorer;
-    using namespace surfaceVolumetricTerrain;
 
     const double localTemperatureKelvin = evaluateLapseRateTemperatureKelvin(worldContext, queryElevationMeters);
     const double clampedUpwardCosine = std::clamp(sanitizeFiniteDouble(upwardNormalCosine, 1.0), -1.0, 1.0);
@@ -34,8 +32,8 @@ namespace derivean::engine::terrainArchetypes::detail {
         resolveQuerySurfaceUnitDirection(queryWorldPositionMeters, worldContext);
     const MultiScaleSurfaceNoiseSample noise = sampleThreeScaleSurfaceNoise(
         queryWorldPositionMeters, seed, 58.0, 16.0, 4.5, 0x43414D415431ULL, 0x43414D415432ULL, 0x43414D415433ULL);
-    const double fluteWave =
-        evaluateCarbonateCascadeCurtainFluteWave(queryWorldPositionMeters, radialUnitDirection, seed);
+    static_cast<void>(radialUnitDirection);
+    const double fluteWave = evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 4.2, seed ^ 0x4341464C5531ULL);
     const double vegetationCover = evaluateBiosphereSupplyFraction(worldContext, 0.05, 0.32);
 
     const double hillsideSlopeMask = evaluateHermiteSmoothStep(0.46, 0.72, clampedUpwardCosine);
@@ -46,8 +44,8 @@ namespace derivean::engine::terrainArchetypes::detail {
                      weatheredKarstLimestoneAlbedoRgb, static_cast<float>(0.25 + 0.35 * noise.medium)),
         .roughness = limestoneBedrockRoughness,
         .stratigraphicBandPhase = static_cast<float>(std::clamp(0.5 + 0.42 * fluteWave, 0.0, 1.0)),
-        .primaryMatterClass = volumetricMatterCarbonateLimestone,
-        .secondaryMatterClass = volumetricMatterSoilClayLoam,
+        .primaryMatterClass = surfaceMatterClassCarbonateLimestone,
+        .secondaryMatterClass = surfaceMatterClassSoilClayLoam,
         .secondaryMatterBlend = static_cast<float>(std::clamp(0.24 + 0.22 * (1.0 - hillsideSlopeMask), 0.0, 1.0)),
     };
     const glm::vec3 karstForestRgb =
@@ -58,7 +56,7 @@ namespace derivean::engine::terrainArchetypes::detail {
                  static_cast<float>(
                      0.28 + 0.42 * evaluateHermiteSmoothStep(0.28, 0.78, 0.65 * noise.medium + 0.35 * noise.fine)));
     overlayBiosphereGroundcover(surface, hillsideSlopeMask, vegetationCover, karstForestRgb,
-                                vegetationGroundcoverRoughness, volumetricMatterCarbonateLimestone, 1.0, 0.50, true,
+                                vegetationGroundcoverRoughness, surfaceMatterClassCarbonateLimestone, 1.0, 0.50, true,
                                 true, surface.secondaryMatterBlend);
     surface.linearAlbedoRgb *= static_cast<float>(0.86 + 0.18 * noise.medium + 0.08 * noise.fine);
 
@@ -91,14 +89,14 @@ namespace derivean::engine::terrainArchetypes::detail {
     overlayBiosphereGroundcover(travertineSurface, shoulderMossBase, vegetationCover,
                                 glm::mix(tundraMossLichenAlbedoRgb * 0.88f, humidMeadowGrassAlbedoRgb * 0.90f,
                                          static_cast<float>(0.40 + 0.45 * noise.coarse)),
-                                0.85f, volumetricMatterCarbonateLimestone, 0.72, 0.45, false);
+                                0.85f, surfaceMatterClassCarbonateLimestone, 0.72, 0.45, false);
     surface.linearAlbedoRgb =
         glm::mix(surface.linearAlbedoRgb, travertineSurface.linearAlbedoRgb, static_cast<float>(travertineWeight));
     surface.roughness = std::lerp(surface.roughness, travertineSurface.roughness, static_cast<float>(travertineWeight));
     surface.wetnessFraction = static_cast<float>(std::lerp(0.14, 0.48, wallCurtainRatio) * travertineWeight);
     if (travertineWeight > 0.45) {
-        surface.primaryMatterClass = volumetricMatterCarbonateLimestone;
-        surface.secondaryMatterClass = volumetricMatterEvaporiteSalt;
+        surface.primaryMatterClass = surfaceMatterClassCarbonateLimestone;
+        surface.secondaryMatterClass = surfaceMatterClassEvaporiteSalt;
         surface.secondaryMatterBlend =
             static_cast<float>(std::clamp(0.18 + 0.28 * pointSample.travertineRimMask, 0.0, 1.0));
     }
@@ -108,7 +106,7 @@ namespace derivean::engine::terrainArchetypes::detail {
     overlaySurficialWetZone(
         surface, pointSample.poolWaterMask * evaluateHermiteSmoothStep(0.82, 0.95, clampedUpwardCosine),
         glm::mix(glm::vec3{0.055f, 0.37f, 0.44f}, glm::vec3{0.16f, 0.57f, 0.59f}, static_cast<float>(poolShallowMix)),
-        0.06f, 1.0f, false, true, volumetricMatterCarbonateLimestone, volumetricMatterEvaporiteSalt, 0.25f);
+        0.06f, 1.0f, false, true, surfaceMatterClassCarbonateLimestone, surfaceMatterClassEvaporiteSalt, 0.25f);
     const double cascadeFoamWeight =
         std::clamp(std::max(pointSample.spillwayWaterfallMask * (0.72 + 0.28 * fluteRidgeFactor),
                             0.86 * pointSample.waterfallSplashMask),

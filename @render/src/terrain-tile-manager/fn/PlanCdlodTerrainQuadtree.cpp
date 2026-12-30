@@ -1,8 +1,8 @@
 #include "terrain-tile-manager/fn/PlanCdlodTerrainQuadtree.hpp"
 
+#include "planet-surface/fn/CurvedFrustumCulling.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
-#include "surface-volumetric-terrain/fn/VolumetricTerrainBrickCulling.hpp"
 #include "terrain-tile-manager/constant/TerrainTileManagerConstants.hpp"
 #include "terrain-tile-manager/fn/BuildShadowCasterFrustum.hpp"
 #include "terrain-tile-manager/fn/InternalCdlodQuadtreeTraversal.hpp"
@@ -104,7 +104,7 @@ void planCdlodTerrainQuadtree(const engine::surfaceExplorer::SurfaceExplorer& ex
 
     std::array<glm::vec4, 6U> cameraPlanes{};
     const std::size_t cameraPlaneCount =
-        world::extractVolumetricClipFrustumPlanes(surfaceUniforms.viewProjection, true, cameraPlanes);
+        world::extractClipFrustumPlanes(surfaceUniforms.viewProjection, true, cameraPlanes);
     const detail::DirectionalShadowCasterFrustum outerShadowFrustum =
         detail::buildOuterShadowCasterFrustum(explorer, surfaceUniforms);
     const glm::vec3 eyeMeters(surfaceUniforms.eyeMetersAndRadius);
@@ -151,8 +151,8 @@ void planCdlodTerrainQuadtree(const engine::surfaceExplorer::SurfaceExplorer& ex
                 minimumEast, minimumEast + edgeDouble, minimumSouth, minimumSouth + edgeDouble,
                 planetaryMinimumElevation, planetaryMaximumElevation, planetRadiusMeters, minimumCurved, maximumCurved);
         }
-        const bool isCameraVisible = world::isVolumetricCurvedBoxVisibleInFrustum(
-            minimumCurved, maximumCurved, eyeMeters, cameraPlanes, cameraPlaneCount);
+        const bool isCameraVisible =
+            world::isCurvedBoxVisibleInFrustum(minimumCurved, maximumCurved, eyeMeters, cameraPlanes, cameraPlaneCount);
         const double distanceThreeDimensional = std::hypot(horizontalDistance, observerAltitude);
         if (isCameraVisible) {
             desiredCameraTilesOut.push_back(DesiredTerrainTile{
@@ -166,9 +166,8 @@ void planCdlodTerrainQuadtree(const engine::surfaceExplorer::SurfaceExplorer& ex
         } else if (outerShadowFrustum.active && boundsKey.edgeMeters <= cdlodShadowCasterMaximumEdgeMeters &&
                    (horizontalDistance < cdlodShadowCasterCutoffRadiusMeters ||
                     (horizontalDistance < cdlodFarShadowCasterCutoffRadiusMeters &&
-                     world::isVolumetricCurvedBoxVisibleInFrustum(minimumCurved, maximumCurved, eyeMeters,
-                                                                  outerShadowFrustum.planes,
-                                                                  outerShadowFrustum.planeCount)))) {
+                     world::isCurvedBoxVisibleInFrustum(minimumCurved, maximumCurved, eyeMeters,
+                                                        outerShadowFrustum.planes, outerShadowFrustum.planeCount)))) {
             desiredShadowOnlyTilesOut.push_back(DesiredTerrainTile{
                 .boundsKey = boundsKey,
                 .lodContext = buildTileLodContext(boundsKey.edgeMeters, distanceThreeDimensional),

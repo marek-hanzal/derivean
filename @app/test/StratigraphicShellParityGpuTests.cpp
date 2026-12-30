@@ -1,9 +1,6 @@
 #include "GpuContractTests.hpp"
 #include "StratigraphicShellGpuDispatchHelper.hpp"
 
-#include "analytical-contouring/fn/BuildAnalyticalHermiteGrid.hpp"
-#include "analytical-contouring/fn/EvaluateAnalyticalStratifiedField.hpp"
-#include "analytical-contouring/fn/SolveAnalyticalPlaneQuadric.hpp"
 #include "breakline-meshlets/fn/CompileBreaklineMeshlet.hpp"
 #include "breakline-meshlets/schema/CompiledStratigraphicShellBlock.hpp"
 #include "stratigraphic-shell/fn/EvaluateStratigraphicShellRaymarch.hpp"
@@ -23,7 +20,6 @@
 namespace derivean::application::test {
 namespace {
 
-using namespace derivean::engine::analyticalContouring;
 using namespace derivean::engine::breaklineMeshlets;
 using namespace derivean::render::stratigraphicShell;
 
@@ -181,17 +177,13 @@ bool verifyStratigraphicShellParityGpu(const render::device::GraphicsDevice& gra
         }
     }
 
-    const AnalyticalStratifiedField bandAField =
-        buildStratifiedWallAnalyticalField(baseBlock, {0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, 24.0, 32.0);
     double maximumBandParityErrorMeters = 0.0;
     const std::array<float, 4U> expectedRecessionsMeters{0.0f, 2.0f, 6.0f, 0.0f};
     bool horizontalHitsValid = true;
     for (std::size_t index = 0U; index < 4U; ++index) {
         const glm::vec3 hitPosition = glm::vec3{gpuResults[index].hitPositionAndDisplacedDepthMeters};
-        const double signedDistanceError =
-            std::abs(evaluateAnalyticalStratifiedSignedDistanceMeters(bandAField, glm::dvec3(hitPosition)));
         const double recessionError = std::abs(static_cast<double>(hitPosition.x) + expectedRecessionsMeters[index]);
-        maximumBandParityErrorMeters = std::max({maximumBandParityErrorMeters, signedDistanceError, recessionError});
+        maximumBandParityErrorMeters = std::max(maximumBandParityErrorMeters, recessionError);
         horizontalHitsValid = horizontalHitsValid && gpuResults[index].hitValid == 1U &&
                               gpuResults[index].hitHorizonIndex == index &&
                               glm::dot(glm::vec3{gpuResults[index].surfaceNormalAndShadowVisibility},

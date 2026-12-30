@@ -1,4 +1,4 @@
-// Cohesion note (316 lines): Single Fullscreen Deferred Surface Shading Pass shared across two specialized PSOs
+// Cohesion note (364 lines): Single Fullscreen Deferred Surface Shading Pass shared across two specialized PSOs
 // (DeferredSurfaceShadingFastFroxel.frag.slang and DeferredSurfaceShadingFull.frag.slang).
 // Evaluates PBR, triplanar microstructure, #604 weathering, capillary wetness, 4-cascade shadows, 18-step clipmap
 // horizon shadows, clipmap GI bounce, GTAO, and froxel aerial perspective EXACTLY ONCE per visible opaque pixel
@@ -6,6 +6,7 @@
 #pragma once
 
 #include "planet-surface/SurfaceFragmentLightingCommon.slang"
+#include "sparse-sdf/SparseSdfRaymarchCommon.slang"
 #include "visibility-buffer/DeferredSurfaceChannelShading.slang"
 #include "visibility-buffer/DeferredTerrainMatterShading.slang"
 
@@ -14,14 +15,16 @@
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms : register(b1, space3);
 ConstantBuffer<CascadeShadowShaderUniforms> cascadeShadowUniforms : register(b2, space3);
-ByteAddressBuffer visibilityDepthBuffer : register(t10, space2);
-ByteAddressBuffer resolvedSurfaceBuffer : register(t11, space2);
+ByteAddressBuffer visibilityDepthBuffer : register(t12, space2);
+ByteAddressBuffer resolvedSurfaceBuffer : register(t13, space2);
+ByteAddressBuffer sparseSdfGridStateBuffer : register(t14, space2);
 #else
 ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
 ConstantBuffer<CascadeShadowShaderUniforms> cascadeShadowUniforms;
 StructuredBuffer<uint> visibilityDepthBuffer;
 StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
+StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
 #endif
 #else
 #include "planet-surface/SurfaceFragmentUniformBindings.slang"
@@ -30,11 +33,13 @@ StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
 [[vk::binding(4, 2)]] Sampler3D volumetricCloudDetailTexture : register(t4, space2) : register(s4, space2);
 
 #ifdef DERIVEAN_DXIL
-ByteAddressBuffer visibilityDepthBuffer : register(t10, space2);
-ByteAddressBuffer resolvedSurfaceBuffer : register(t11, space2);
+ByteAddressBuffer visibilityDepthBuffer : register(t12, space2);
+ByteAddressBuffer resolvedSurfaceBuffer : register(t13, space2);
+ByteAddressBuffer sparseSdfGridStateBuffer : register(t14, space2);
 #else
 StructuredBuffer<uint> visibilityDepthBuffer;
 StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
+StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
 #endif
 #endif
 
@@ -43,6 +48,8 @@ StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
 [[vk::binding(7, 2)]] Sampler2D atmosphereDirectTransmittanceTexture : register(t7, space2) : register(s7, space2);
 [[vk::binding(8, 2)]] Sampler2DArray cascadeShadowDepthArray : register(t8, space2) : register(s8, space2);
 [[vk::binding(9, 2)]] Sampler2D screenSpaceAmbientOcclusionTexture : register(t9, space2) : register(s9, space2);
+[[vk::binding(10, 2)]] Sampler3D sparseSdfBrickAtlas : register(t10, space2) : register(s10, space2);
+[[vk::binding(11, 2)]] Texture3D<uint> sparseSdfIndirectionClipmap : register(t11, space2);
 
 struct DeferredFullscreenFragmentInput {
     float4 clipPosition : SV_Position;
@@ -69,6 +76,14 @@ ResolvedSurfaceSample loadDeferredResolvedSurfaceSample(uint pixelLinearIndex) {
     return resolvedSurfaceBuffer.Load<ResolvedSurfaceSample>(pixelLinearIndex * 48u);
 #else
     return resolvedSurfaceBuffer[pixelLinearIndex];
+#endif
+}
+
+SparseSdfGridUniforms loadDeferredSparseSdfGridUniforms() {
+#ifdef DERIVEAN_DXIL
+    return sparseSdfGridStateBuffer.Load<SparseSdfGridUniforms>(0u);
+#else
+    return sparseSdfGridStateBuffer[0u];
 #endif
 }
 
@@ -127,14 +142,41 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
     const float solarEclipseVisibility = solarContext.solarEclipseVisibility;
 #endif
     const float rawSolarFacing = dot(surfaceNormalUnit, sunDirectionUnit);
+    const SparseSdfGridUniforms sparseSdfGrid = loadDeferredSparseSdfGridUniforms();
+    const bool sparseSdfConeActive =
+        (sparseSdfGrid.clipmapDimensionsAndCounts.w & 1u) != 0u && eyeDistanceMeters < 125.0;
+    const float3 localEastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - radialUpUnit * radialUpUnit.x);
+    const float3 localSouthTangentUnit = cross(localEastTangentUnit, radialUpUnit);
+    const float3 surfaceNormalChartUnit = float3(
+        dot(surfaceNormalUnit, localEastTangentUnit), dot(surfaceNormalUnit, radialUpUnit),
+        dot(surfaceNormalUnit, localSouthTangentUnit));
+    const float3 sunDirectionChartUnit = float3(
+        dot(sunDirectionUnit, localEastTangentUnit), dot(sunDirectionUnit, radialUpUnit),
+        dot(sunDirectionUnit, localSouthTangentUnit));
+
     float directSolarVisibility = horizonFraction * solarEclipseVisibility;
     if (directSolarVisibility > 0.0 && (rawSolarFacing > -0.06 || isVegetationTuft)) {
-        directSolarVisibility *= evaluateSurfaceDirectionalShadowVisibility(
-            cascadeShadowDepthArray, cascadeShadowUniforms, uniforms, chartPositionMeters, surfaceElevationMeters,
-            surfaceElevationMeters, radialUpUnit, surfaceOffsetFromEyeMeters, shadowEvaluationNormalUnit,
+        // For Band A Sparse SDF pixels, bias the 2.5D CDLOD macro cascade shadow query slightly outward along up+sun so
+        // coarse 2.5D heightfield triangles never self-shadow 3D-carved recesses/overhangs/crevasses, while tall
+        // distant ridges (>5 m) still cast full 4.8 km macro shadows and 3D SDF cone tracing supplies exact 0..64 m shadows!
+        const bool isSparseSdfSurface = channelIdentifier == visibilityChannelSparseSignedDistanceField;
+        const float macroCascadeBiasMeters = (isSparseSdfSurface && sparseSdfConeActive) ? 2.5 : 0.0;
+        const float3 macroShadowSurfaceOffset =
+            surfaceOffsetFromEyeMeters + (radialUpUnit + sunDirectionUnit) * macroCascadeBiasMeters;
+        const float macroShadowElevationMeters = surfaceElevationMeters + macroCascadeBiasMeters;
+        float directionalShadowVisibility = evaluateSurfaceDirectionalShadowVisibility(
+            cascadeShadowDepthArray, cascadeShadowUniforms, uniforms, chartPositionMeters, macroShadowElevationMeters,
+            macroShadowElevationMeters, radialUpUnit, macroShadowSurfaceOffset, shadowEvaluationNormalUnit,
             sunDirectionUnit, input.clipPosition.xy, planetRadiusMeters, uniforms.localObserverAndSolarRadiusRadians.w,
             clipmapOuterFadeWeight, baseClipmapRingIndex, horizonShadowStartDistanceMeters, 1.0,
             atmospherePressureScale);
+        if (sparseSdfConeActive) {
+            const float sdfSoftShadowVisibility = evaluateSparseSdfConeSoftShadow(
+                sparseSdfGrid, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, materialCoordinatesMeters,
+                surfaceNormalChartUnit, sunDirectionChartUnit, eyeDistanceMeters);
+            directionalShadowVisibility = min(directionalShadowVisibility, sdfSoftShadowVisibility);
+        }
+        directSolarVisibility *= directionalShadowVisibility;
     }
     const float sunlight = directSolarVisibility * saturate(rawSolarFacing);
     const float atmosphericPresence = smoothstep(0.0, 0.25, atmospherePressureScale);
@@ -227,8 +269,14 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
     const SurfaceFlashlightLightSample flashlightSample = evaluateSurfaceFlashlightLightSample(
         surfaceOffsetFromEyeMeters, uniforms.flashlightOriginOffsetAndRangeMeters, uniforms.flashlightDirectionAndPower,
         uniforms.flashlightConeAndReferenceDistance);
-    const float screenSpaceOcclusion = sampleScreenSpaceAmbientOcclusion(
+    float screenSpaceOcclusion = sampleScreenSpaceAmbientOcclusion(
         screenSpaceAmbientOcclusionTexture, cascadeShadowUniforms, input.clipPosition.xy);
+    if (sparseSdfConeActive) {
+        const float sdfConeOcclusion = evaluateSparseSdfConeAmbientOcclusion(
+            sparseSdfGrid, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, materialCoordinatesMeters,
+            surfaceNormalChartUnit, eyeDistanceMeters);
+        screenSpaceOcclusion = min(screenSpaceOcclusion, sdfConeOcclusion);
+    }
 
     float3 reflectedRadiance = float3(0.0, 0.0, 0.0);
     float3 directEmissionRadiance = float3(0.0, 0.0, 0.0);

@@ -49,6 +49,7 @@ namespace derivean::application {
         commands, screen, depthTarget, scene.skyTextures, frame.surface.explorer, emptyChunkStream, surfaceRadiusMeters,
         static_cast<float>(frame.aspectRatio), frame.spaceSky, frame.surface.relief.get(), options);
     if (drawn) {
+        scene.planet.updateLocalSignedDistanceCollisionField(scene.surfaceRenderer.latestCollisionField());
         const auto& tileManager = scene.surfaceRenderer.terrainTileManager();
         scene.planet.recordSurfaceRenderStats(SurfaceRenderStatistics{
             .visibleChunkCount = tileManager.activeTileCount(),

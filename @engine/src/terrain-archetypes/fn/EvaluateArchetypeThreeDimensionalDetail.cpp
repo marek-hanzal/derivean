@@ -1,6 +1,5 @@
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 
-#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeSurfaceMatterDispatch.hpp"
 #include "terrain-archetypes/fn/InternalBolideImpactField.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeField.hpp"
@@ -12,21 +11,6 @@
 #include "terrain-archetypes/fn/InternalStratifiedIncisionField.hpp"
 
 namespace derivean::engine::terrainArchetypes {
-
-double evaluateArchetypeThreeDimensionalSignedDistanceDelta(const core::Vector3Double& queryWorldPositionMeters,
-                                                            double queryElevationMeters,
-                                                            double macroSurfaceElevationMeters,
-                                                            const WorldArchetypeContext& worldContext,
-                                                            const RegionalArchetypeWeights& regionalWeights,
-                                                            double horizontalFilterWidthMeters) noexcept {
-    const core::Vector3Double unitDirection =
-        detail::resolveQuerySurfaceUnitDirection(queryWorldPositionMeters, worldContext);
-    const ArchetypeThreeDimensionalColumnCache columnCache =
-        prepareArchetypeThreeDimensionalColumnCache(unitDirection, macroSurfaceElevationMeters, worldContext,
-                                                    regionalWeights, horizontalFilterWidthMeters, false, nullptr);
-    return evaluateArchetypeThreeDimensionalSignedDistanceDeltaCached(queryWorldPositionMeters, queryElevationMeters,
-                                                                      macroSurfaceElevationMeters, columnCache);
-}
 
 ArchetypeThreeDimensionalDetailSample evaluateArchetypeThreeDimensionalSurfaceMatter(
     const core::Vector3Double& queryWorldPositionMeters, double queryElevationMeters,

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 
 #include <cstdint>
 #include <glm/vec3.hpp>
@@ -15,8 +15,8 @@ struct DebrisMantleCoverSpecification {
     float debrisRoughness = 0.90f;
     bool allowClassOverride = true;
     double classOverrideThreshold = 0.45;
-    std::uint8_t debrisMatterClass = surfaceVolumetricTerrain::volumetricMatterTalusScree;
-    std::uint8_t secondaryMatterClass = surfaceVolumetricTerrain::volumetricMatterIgneousGranite;
+    std::uint8_t debrisMatterClass = surfaceExplorer::surfaceMatterClassTalusScree;
+    std::uint8_t secondaryMatterClass = surfaceExplorer::surfaceMatterClassIgneousGranite;
     bool useExplicitSecondaryBlend = false;
     float explicitSecondaryBlend = 0.35f;
     bool suppressSnowIceCover = false;

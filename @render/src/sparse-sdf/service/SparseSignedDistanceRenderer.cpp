@@ -1,0 +1,463 @@
+// Cohesive RAII GPU service (463 lines): owns persistent 9x9x9 R16_FLOAT Sparse SDF Brick Pool (cycle=false),
+// 4-ring R32_UINT indirection clipmaps (cycle=false), toroidal 2D ColumnContextClipmap, compute raymarching into
+// Unified Visibility Buffer Channel 6, and async 144 KB Jolt collision bubble readback.
+#include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
+
+#include "device/service/GraphicsDevice.hpp"
+#include "sparse-sdf/fn/SparseSdfGpuTransfer.hpp"
+#include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
+
+#include <array>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+
+namespace derivean::render::sparseSdf {
+namespace {
+
+void releaseBuffer(SDL_GPUDevice* device, SDL_GPUBuffer*& buffer) noexcept {
+    if (device != nullptr && buffer != nullptr) {
+        SDL_ReleaseGPUBuffer(device, buffer);
+    }
+    buffer = nullptr;
+}
+
+void releaseTransfer(SDL_GPUDevice* device, SDL_GPUTransferBuffer*& transfer) noexcept {
+    if (device != nullptr && transfer != nullptr) {
+        SDL_ReleaseGPUTransferBuffer(device, transfer);
+    }
+    transfer = nullptr;
+}
+
+void releaseTexture(SDL_GPUDevice* device, SDL_GPUTexture*& texture) noexcept {
+    if (device != nullptr && texture != nullptr) {
+        SDL_ReleaseGPUTexture(device, texture);
+    }
+    texture = nullptr;
+}
+
+} // namespace
+
+SparseSignedDistanceRenderer::~SparseSignedDistanceRenderer() {
+    release();
+}
+
+bool SparseSignedDistanceRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
+    if (device_ != nullptr) {
+        return supported_;
+    }
+    device_ = graphicsDevice.deviceHandle();
+    linearClampSampler_ = graphicsDevice.linearClampSampler();
+    if (device_ == nullptr || linearClampSampler_ == nullptr) {
+        release();
+        return false;
+    }
+
+    constexpr SDL_GPUTextureUsageFlags atlasUsage =
+        SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+    constexpr SDL_GPUTextureUsageFlags indirectionUsage = SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ |
+                                                          SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ |
+                                                          SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+    if (!SDL_GPUTextureSupportsFormat(device_, SDL_GPU_TEXTUREFORMAT_R16_FLOAT, SDL_GPU_TEXTURETYPE_3D, atlasUsage) ||
+        !SDL_GPUTextureSupportsFormat(device_, SDL_GPU_TEXTUREFORMAT_R32_UINT, SDL_GPU_TEXTURETYPE_3D,
+                                      indirectionUsage)) {
+        std::fprintf(stderr, "[sparse-sdf] GPU device lacks 3D R16_FLOAT or R32_UINT storage texture support.\n");
+        release();
+        return false;
+    }
+
+    const SDL_GPUTextureCreateInfo atlasInfo{
+        .type = SDL_GPU_TEXTURETYPE_3D,
+        .format = SDL_GPU_TEXTUREFORMAT_R16_FLOAT,
+        .usage = atlasUsage,
+        .width = sparseSdfAtlasWidthTexels,
+        .height = sparseSdfAtlasHeightTexels,
+        .layer_count_or_depth = sparseSdfAtlasDepthTexels,
+        .num_levels = 1U,
+        .sample_count = SDL_GPU_SAMPLECOUNT_1,
+        .props = 0U,
+    };
+    const SDL_GPUTextureCreateInfo indirectionInfo{
+        .type = SDL_GPU_TEXTURETYPE_3D,
+        .format = SDL_GPU_TEXTUREFORMAT_R32_UINT,
+        .usage = indirectionUsage,
+        .width = sparseSdfIndirectionTextureWidth,
+        .height = sparseSdfIndirectionTextureHeight,
+        .layer_count_or_depth = sparseSdfIndirectionTextureDepth,
+        .num_levels = 1U,
+        .sample_count = SDL_GPU_SAMPLECOUNT_1,
+        .props = 0U,
+    };
+    brickAtlasTexture_ = SDL_CreateGPUTexture(device_, &atlasInfo);
+    indirectionClipmapTexture_ = SDL_CreateGPUTexture(device_, &indirectionInfo);
+
+    constexpr std::uint32_t clipmapBytes =
+        sparseSdfClipmapTotalCellCount * static_cast<std::uint32_t>(sizeof(GpuColumnContextCell));
+    constexpr std::uint32_t recipesBytes =
+        sparseSdfMaximumStackRecipes * static_cast<std::uint32_t>(sizeof(GpuGeologicalStackRecipe));
+    constexpr std::uint32_t strataBytes =
+        sparseSdfMaximumStratigraphyRecords * static_cast<std::uint32_t>(sizeof(GpuColumnStratigraphyRecord));
+    constexpr std::uint32_t deltasBytes =
+        sparseSdfMaximumLiveModificationDeltas * static_cast<std::uint32_t>(sizeof(GpuLiveModificationDelta));
+    constexpr std::uint32_t gridStateBytes = static_cast<std::uint32_t>(sizeof(SparseSdfGridUniforms));
+    constexpr std::uint32_t indirectionUpdatesBytes =
+        sparseSdfMaximumIndirectionUpdatesPerDispatch * static_cast<std::uint32_t>(sizeof(SparseSdfIndirectionUpdate));
+    constexpr std::uint32_t bakeJobsBytes =
+        sparseSdfMaximumBakeJobsPerDispatch * static_cast<std::uint32_t>(sizeof(SparseSdfBrickBakeJob));
+    constexpr std::uint32_t tablesTransferBytes = std::max({recipesBytes, strataBytes, deltasBytes, gridStateBytes});
+
+    const auto makeBuffer = [&](SDL_GPUBufferUsageFlags usage, std::uint32_t bytes) noexcept {
+        const SDL_GPUBufferCreateInfo info{usage, bytes, 0U};
+        return SDL_CreateGPUBuffer(device_, &info);
+    };
+    const auto makeUpload = [&](std::uint32_t bytes) noexcept {
+        const SDL_GPUTransferBufferCreateInfo info{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, bytes, 0U};
+        return SDL_CreateGPUTransferBuffer(device_, &info);
+    };
+    columnContextClipmapBuffer_ = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, clipmapBytes);
+    stackRecipesBuffer_ = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, recipesBytes);
+    stratigraphyRecordsBuffer_ = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, strataBytes);
+    liveModificationDeltasBuffer_ = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, deltasBytes);
+    gridStateStorageBuffer_ = makeBuffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, gridStateBytes);
+    indirectionUpdatesBuffer_ = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, indirectionUpdatesBytes);
+    bakeJobsBuffer_ = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, bakeJobsBytes);
+
+    clipmapTransferBuffer_ = makeUpload(clipmapBytes);
+    tablesTransferBuffer_ = makeUpload(tablesTransferBytes);
+    indirectionTransferBuffer_ = makeUpload(indirectionUpdatesBytes);
+    bakeJobsTransferBuffer_ = makeUpload(bakeJobsBytes);
+
+    updateIndirectionPipeline_ = graphicsDevice.acquireCachedComputePipeline({
+        .resourcePath = "shader/sparse-sdf/UpdateSparseSdfIndirection.comp",
+        .readOnlyStorageBufferCount = 1U,
+        .readWriteStorageTextureCount = 1U,
+        .uniformBufferCount = 1U,
+        .threadCountX = 64U,
+        .threadCountY = 1U,
+        .threadCountZ = 1U,
+    });
+    bakeBricksPipeline_ = graphicsDevice.acquireCachedComputePipeline({
+        .resourcePath = "shader/sparse-sdf/BakeSparseSdfBricks.comp",
+        .readOnlyStorageBufferCount = 5U,
+        .readWriteStorageTextureCount = 1U,
+        .uniformBufferCount = 2U,
+        .threadCountX = 9U,
+        .threadCountY = 9U,
+        .threadCountZ = 1U,
+    });
+    evaluateCollisionBubblePipeline_ = graphicsDevice.acquireCachedComputePipeline({
+        .resourcePath = "shader/sparse-sdf/EvaluateCollisionBubbleSdf.comp",
+        .readOnlyStorageBufferCount = 4U,
+        .readWriteStorageBufferCount = 1U,
+        .uniformBufferCount = 2U,
+        .threadCountX = 8U,
+        .threadCountY = 8U,
+        .threadCountZ = 1U,
+    });
+    raymarchVisibilityPipeline_ = graphicsDevice.acquireCachedComputePipeline({
+        .resourcePath = "shader/sparse-sdf/RaymarchSparseSdfVisibility.comp",
+        .readOnlyStorageBufferCount = 3U,
+        .readWriteStorageBufferCount = 2U,
+        .readOnlyStorageTextureCount = 1U,
+        .readWriteStorageTextureCount = 1U,
+        .uniformBufferCount = 3U,
+        .threadCountX = 8U,
+        .threadCountY = 8U,
+        .threadCountZ = 1U,
+        .samplerCount = 1U,
+    });
+
+    const bool allAllocated = brickAtlasTexture_ != nullptr && indirectionClipmapTexture_ != nullptr &&
+                              columnContextClipmapBuffer_ != nullptr && stackRecipesBuffer_ != nullptr &&
+                              stratigraphyRecordsBuffer_ != nullptr && liveModificationDeltasBuffer_ != nullptr &&
+                              gridStateStorageBuffer_ != nullptr && indirectionUpdatesBuffer_ != nullptr &&
+                              bakeJobsBuffer_ != nullptr && clipmapTransferBuffer_ != nullptr &&
+                              tablesTransferBuffer_ != nullptr && indirectionTransferBuffer_ != nullptr &&
+                              bakeJobsTransferBuffer_ != nullptr && updateIndirectionPipeline_ != nullptr &&
+                              bakeBricksPipeline_ != nullptr && evaluateCollisionBubblePipeline_ != nullptr &&
+                              raymarchVisibilityPipeline_ != nullptr &&
+                              collisionBubbleController_.initialize(device_, evaluateCollisionBubblePipeline_);
+    if (!allAllocated) {
+        release();
+        return false;
+    }
+
+    constexpr std::size_t atlasBytes = static_cast<std::size_t>(sparseSdfAtlasWidthTexels) *
+                                       sparseSdfAtlasHeightTexels * sparseSdfAtlasDepthTexels * 2ULL;
+    constexpr std::size_t indirectionBytes = static_cast<std::size_t>(sparseSdfIndirectionTextureWidth) *
+                                             sparseSdfIndirectionTextureHeight * sparseSdfIndirectionTextureDepth *
+                                             4ULL;
+    allocatedGpuBytes_ = atlasBytes + indirectionBytes + clipmapBytes + recipesBytes + strataBytes + deltasBytes +
+                         gridStateBytes + indirectionUpdatesBytes + bakeJobsBytes;
+    supported_ = true;
+    return true;
+}
+
+void SparseSignedDistanceRenderer::release() noexcept {
+    collisionBubbleController_.release();
+    releaseTexture(device_, brickAtlasTexture_);
+    releaseTexture(device_, indirectionClipmapTexture_);
+    releaseBuffer(device_, columnContextClipmapBuffer_);
+    releaseBuffer(device_, stackRecipesBuffer_);
+    releaseBuffer(device_, stratigraphyRecordsBuffer_);
+    releaseBuffer(device_, liveModificationDeltasBuffer_);
+    releaseBuffer(device_, gridStateStorageBuffer_);
+    releaseBuffer(device_, indirectionUpdatesBuffer_);
+    releaseBuffer(device_, bakeJobsBuffer_);
+    releaseTransfer(device_, clipmapTransferBuffer_);
+    releaseTransfer(device_, tablesTransferBuffer_);
+    releaseTransfer(device_, indirectionTransferBuffer_);
+    releaseTransfer(device_, bakeJobsTransferBuffer_);
+    device_ = nullptr;
+    linearClampSampler_ = nullptr;
+    updateIndirectionPipeline_ = bakeBricksPipeline_ = evaluateCollisionBubblePipeline_ = raymarchVisibilityPipeline_ =
+        nullptr;
+    supported_ = activeForCurrentFrame_ = false;
+    activeFrameIdentity_ = {};
+    clipmapUpdater_.reset();
+    brickAllocator_.reset();
+    frameCounter_ = allocatedGpuBytes_ = lastUploadedBytes_ = lastBakedBrickCount_ = 0U;
+    lastBakeEncodeMilliseconds_ = lastRaymarchEncodeMilliseconds_ = 0.0;
+}
+
+bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* commandBuffer,
+                                                       const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                                       const engine::surfaceExplorer::SurfaceRelief* relief,
+                                                       double planetRadiusMeters,
+                                                       const world::PlanetSurfaceUniforms& surfaceUniforms,
+                                                       core::WorkQueue* workQueue, bool allowProgressiveStreaming,
+                                                       std::uint64_t landingGeneration) {
+    activeForCurrentFrame_ = false;
+    lastUploadedBytes_ = 0U;
+    lastBakedBrickCount_ = 0U;
+    lastBakeEncodeMilliseconds_ = 0.0;
+    if (!supported_ || commandBuffer == nullptr ||
+        !engine::surfaceExplorer::isPlanetarySurfaceTerrainEligible(relief) || !(planetRadiusMeters > 0.0)) {
+        return true;
+    }
+
+    // Above 270 m altitude over local relief, observer is well clear of Band A -> let Band B/C CDLOD render 100%.
+    if (explorer.altitudeMeters > sparseSdfBandAOuterRadiusMeters + 120.0) {
+        return true;
+    }
+
+    const auto started = std::chrono::steady_clock::now();
+    ++frameCounter_;
+    collisionBubbleController_.pollCompletedReadbacks();
+
+    const terrainTileManager::TerrainTileFrameIdentity nextIdentity =
+        terrainTileManager::makeTerrainTileFrameIdentity(explorer, *relief, planetRadiusMeters, landingGeneration);
+    const bool identityChanged = !activeFrameIdentity_.initialized || nextIdentity != activeFrameIdentity_;
+    if (identityChanged) {
+        activeFrameIdentity_ = nextIdentity;
+        collisionBubbleController_.invalidate();
+    }
+
+    bool tablesChanged = false;
+    bool liveDeltasChanged = false;
+    clipmapUpdater_.updateForObserver(explorer, *relief, planetRadiusMeters, workQueue, identityChanged,
+                                      scratchDirtySpans_, tablesChanged, liveDeltasChanged);
+
+    const float groundElevation = clipmapUpdater_.sampleCenterSurfaceElevationMeters(
+        static_cast<float>(explorer.chartMeters.x), static_cast<float>(explorer.chartMeters.y));
+    // Reconstruct exact chart coordinates of the camera eye matching reconstructChartCoordinatesFromEyeRelative
+    // bit-for-bit.
+    const double safeRadius = std::max(static_cast<double>(surfaceUniforms.eyeMetersAndRadius.w), 1.0);
+    const double projectedX = static_cast<double>(surfaceUniforms.eyeMetersAndRadius.x);
+    const double projectedY = static_cast<double>(surfaceUniforms.eyeMetersAndRadius.y);
+    const double projectedZ = static_cast<double>(surfaceUniforms.eyeMetersAndRadius.z);
+    const double radialDenominator = std::max(safeRadius + projectedY, 1.0);
+    const double scaledX = projectedX / radialDenominator;
+    const double scaledZ = projectedZ / radialDenominator;
+    const double squaredOffset = scaledX * scaledX + scaledZ * scaledZ;
+    const double lengthFactor = std::sqrt(1.0 + squaredOffset);
+    const double radialDropFactor = squaredOffset / (lengthFactor * (1.0 + lengthFactor));
+    const double eyeElevationMeters =
+        (projectedY + safeRadius * radialDropFactor) / std::max(1.0 - radialDropFactor, 1.0e-4);
+    const glm::vec3 observerChartMeters{
+        static_cast<float>(scaledX * safeRadius),
+        static_cast<float>(eyeElevationMeters),
+        static_cast<float>(scaledZ * safeRadius),
+    };
+
+    brickAllocator_.planFrameBrickStreaming(observerChartMeters, groundElevation, clipmapUpdater_, frameCounter_,
+                                            identityChanged || liveDeltasChanged, allowProgressiveStreaming,
+                                            scratchIndirectionUpdates_, scratchBakeJobs_);
+
+    // Build exact world-locked planet anchor (int3 whole meters + float3 fractional meters) for zero noise swimming.
+    const glm::dvec3 anchorWorldMeters = explorer.up * planetRadiusMeters;
+    const glm::dvec3 anchorWholeDouble = glm::floor(anchorWorldMeters);
+    const glm::ivec3 anchorWhole{static_cast<std::int32_t>(anchorWholeDouble.x),
+                                 static_cast<std::int32_t>(anchorWholeDouble.y),
+                                 static_cast<std::int32_t>(anchorWholeDouble.z)};
+    const glm::vec3 anchorFraction{static_cast<float>(anchorWorldMeters.x - anchorWholeDouble.x),
+                                   static_cast<float>(anchorWorldMeters.y - anchorWholeDouble.y),
+                                   static_cast<float>(anchorWorldMeters.z - anchorWholeDouble.z)};
+    const std::uint64_t seed = relief->planetaryCells ? relief->planetaryCells->planetSeed : 0U;
+
+    const auto& innerRing = clipmapUpdater_.ring0();
+    const auto& outerRing = clipmapUpdater_.ring1();
+    const std::uint32_t innerWrapX = static_cast<std::uint32_t>(innerRing.originCellX) & (innerRing.gridSide - 1U);
+    const std::uint32_t innerWrapZ = static_cast<std::uint32_t>(innerRing.originCellZ) & (innerRing.gridSide - 1U);
+    const std::uint32_t outerWrapX = static_cast<std::uint32_t>(outerRing.originCellX) & (outerRing.gridSide - 1U);
+    const std::uint32_t outerWrapZ = static_cast<std::uint32_t>(outerRing.originCellZ) & (outerRing.gridSide - 1U);
+    const std::uint32_t packedRingSides = (innerRing.gridSide & 0xFFFFU) | ((outerRing.gridSide & 0xFFFFU) << 16U);
+    const std::uint32_t packedRingWraps = (innerWrapX & 0xFFU) | ((innerWrapZ & 0xFFU) << 8U) |
+                                          ((outerWrapX & 0xFFU) << 16U) | ((outerWrapZ & 0xFFU) << 24U);
+    const auto& ringOrigins = brickAllocator_.ringOrigins();
+    activeGridUniforms_ = SparseSdfGridUniforms{
+        .anchorWorldWholeMetersAndSeedLow = {anchorWhole.x, anchorWhole.y, anchorWhole.z,
+                                             static_cast<std::int32_t>(seed & 0xFFFFFFFFULL)},
+        .anchorWorldFractionAndSeedHigh = {anchorFraction.x, anchorFraction.y, anchorFraction.z,
+                                           std::bit_cast<float>(static_cast<std::uint32_t>(seed >> 32U))},
+        .chartEastWorldAndRadius = {static_cast<float>(explorer.east.x), static_cast<float>(explorer.east.y),
+                                    static_cast<float>(explorer.east.z), static_cast<float>(planetRadiusMeters)},
+        .chartUpWorldAndBandACutout = {static_cast<float>(explorer.up.x), static_cast<float>(explorer.up.y),
+                                       static_cast<float>(explorer.up.z), sparseSdfBandACutoutRadiusMeters},
+        .chartSouthWorldAndBandAOuter = {static_cast<float>(explorer.south.x), static_cast<float>(explorer.south.y),
+                                         static_cast<float>(explorer.south.z), sparseSdfBandAOuterRadiusMeters},
+        .observerChartAndElapsedSeconds = {observerChartMeters.x, observerChartMeters.y, observerChartMeters.z,
+                                           surfaceUniforms.solarIrradianceAndLightingOptions.y},
+        .clipmapRing0OriginAndCellSpacing = {static_cast<float>(innerRing.originCellX) * innerRing.cellSpacingMeters,
+                                             static_cast<float>(innerRing.originCellZ) * innerRing.cellSpacingMeters,
+                                             innerRing.cellSpacingMeters, 0.0f},
+        .clipmapRing1OriginAndCellSpacing = {static_cast<float>(outerRing.originCellX) * outerRing.cellSpacingMeters,
+                                             static_cast<float>(outerRing.originCellZ) * outerRing.cellSpacingMeters,
+                                             outerRing.cellSpacingMeters, 0.0f},
+        .clipmapDimensionsAndCounts = {packedRingSides, packedRingWraps,
+                                       static_cast<std::uint32_t>(clipmapUpdater_.liveModificationDeltas().size()), 1U},
+        .ringBrickOrigin0AndEdge = {ringOrigins[0U].x, ringOrigins[0U].y, ringOrigins[0U].z,
+                                    std::bit_cast<std::int32_t>(sparseSdfRingConfigurations[0U].brickEdgeMeters)},
+        .ringBrickOrigin1AndEdge = {ringOrigins[1U].x, ringOrigins[1U].y, ringOrigins[1U].z,
+                                    std::bit_cast<std::int32_t>(sparseSdfRingConfigurations[1U].brickEdgeMeters)},
+        .ringBrickOrigin2AndEdge = {ringOrigins[2U].x, ringOrigins[2U].y, ringOrigins[2U].z,
+                                    std::bit_cast<std::int32_t>(sparseSdfRingConfigurations[2U].brickEdgeMeters)},
+        .ringBrickOrigin3AndEdge = {ringOrigins[3U].x, ringOrigins[3U].y, ringOrigins[3U].z,
+                                    std::bit_cast<std::int32_t>(sparseSdfRingConfigurations[3U].brickEdgeMeters)},
+        .ringGridDimensions01 = {sparseSdfRingConfigurations[0U].gridDimensionHorizontal,
+                                 sparseSdfRingConfigurations[0U].gridDimensionVertical,
+                                 sparseSdfRingConfigurations[1U].gridDimensionHorizontal,
+                                 sparseSdfRingConfigurations[1U].gridDimensionVertical},
+        .ringGridDimensions23 = {sparseSdfRingConfigurations[2U].gridDimensionHorizontal,
+                                 sparseSdfRingConfigurations[2U].gridDimensionVertical,
+                                 sparseSdfRingConfigurations[3U].gridDimensionHorizontal,
+                                 sparseSdfRingConfigurations[3U].gridDimensionVertical},
+        .atlasGridDimensionsAndReserved = {sparseSdfAtlasBricksX, sparseSdfAtlasBricksY, sparseSdfAtlasBricksZ,
+                                           sparseSdfIndirectionZSliceStride},
+    };
+
+    if (!detail::uploadDirtyColumnContextSpans(device_, commandBuffer, clipmapTransferBuffer_,
+                                               columnContextClipmapBuffer_, clipmapUpdater_.cpuCells(),
+                                               scratchDirtySpans_, lastUploadedBytes_)) {
+        return false;
+    }
+    if (tablesChanged) {
+        const auto recipes = clipmapUpdater_.stackRecipes();
+        const auto strata = clipmapUpdater_.stratigraphyRecords();
+        const auto recipesBytes = static_cast<std::uint32_t>(recipes.size() * sizeof(GpuGeologicalStackRecipe));
+        const auto strataBytes = static_cast<std::uint32_t>(strata.size() * sizeof(GpuColumnStratigraphyRecord));
+        if (!detail::uploadContiguousBufferViaTransfer(device_, commandBuffer, tablesTransferBuffer_,
+                                                       stackRecipesBuffer_, 0U, recipes.data(), recipesBytes, true) ||
+            !detail::uploadContiguousBufferViaTransfer(device_, commandBuffer, tablesTransferBuffer_,
+                                                       stratigraphyRecordsBuffer_, 0U, strata.data(), strataBytes,
+                                                       true)) {
+            return false;
+        }
+        lastUploadedBytes_ += recipesBytes + strataBytes;
+    }
+    if (liveDeltasChanged && !clipmapUpdater_.liveModificationDeltas().empty()) {
+        const auto deltas = clipmapUpdater_.liveModificationDeltas();
+        const auto deltasBytes = static_cast<std::uint32_t>(deltas.size() * sizeof(GpuLiveModificationDelta));
+        if (!detail::uploadContiguousBufferViaTransfer(device_, commandBuffer, tablesTransferBuffer_,
+                                                       liveModificationDeltasBuffer_, 0U, deltas.data(), deltasBytes,
+                                                       true)) {
+            return false;
+        }
+        lastUploadedBytes_ += deltasBytes;
+    }
+    if (!detail::uploadContiguousBufferViaTransfer(device_, commandBuffer, tablesTransferBuffer_,
+                                                   gridStateStorageBuffer_, 0U, &activeGridUniforms_,
+                                                   static_cast<std::uint32_t>(sizeof(activeGridUniforms_)), true)) {
+        return false;
+    }
+    if (!detail::recordIndirectionUpdateDispatches(device_, commandBuffer, updateIndirectionPipeline_,
+                                                   indirectionClipmapTexture_, indirectionUpdatesBuffer_,
+                                                   indirectionTransferBuffer_, scratchIndirectionUpdates_) ||
+        !detail::recordBrickBakeDispatches(device_, commandBuffer, bakeBricksPipeline_, brickAtlasTexture_,
+                                           bakeJobsBuffer_, bakeJobsTransferBuffer_, columnContextClipmapBuffer_,
+                                           stackRecipesBuffer_, stratigraphyRecordsBuffer_,
+                                           liveModificationDeltasBuffer_, activeGridUniforms_, scratchBakeJobs_)) {
+        return false;
+    }
+
+    lastBakedBrickCount_ = static_cast<std::uint32_t>(scratchBakeJobs_.size());
+    activeForCurrentFrame_ = true;
+    collisionBubbleController_.requestRefreshIfNeeded(observerChartMeters, explorer.up, explorer.east,
+                                                      planetRadiusMeters, nextIdentity.liveOverlayRevision,
+                                                      !allowProgressiveStreaming);
+    lastBakeEncodeMilliseconds_ =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    return true;
+}
+
+bool SparseSignedDistanceRenderer::recordRaymarchVisibilityPass(
+    SDL_GPUCommandBuffer* commandBuffer, const visibilityBuffer::VisibilityBufferResources& visibilityResources,
+    const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
+    const world::PlanetSurfaceUniforms& surfaceUniforms) noexcept {
+    lastRaymarchEncodeMilliseconds_ = 0.0;
+    if (!activeForCurrentFrame_ || commandBuffer == nullptr || raymarchVisibilityPipeline_ == nullptr ||
+        visibilityResources.visibilityPayloadTexture == nullptr ||
+        visibilityResources.visibilityDepthBuffer == nullptr || visibilityResources.resolvedSurfaceBuffer == nullptr) {
+        return true;
+    }
+    const auto started = std::chrono::steady_clock::now();
+    // visibilityPayloadTexture and visibilityDepthBuffer preserve Pass A/B data (cycle=false); resolvedSurfaceBuffer
+    // cycles fresh here (cycle=true) and Pass D channel resolvers subsequently bind resolvedSurfaceBuffer cycle=false!
+    const SDL_GPUStorageTextureReadWriteBinding payloadBinding{
+        .texture = visibilityResources.visibilityPayloadTexture,
+        .mip_level = 0U,
+        .layer = 0U,
+        .cycle = false,
+    };
+    const std::array<SDL_GPUStorageBufferReadWriteBinding, 2U> readWriteBufferBindings{{
+        {.buffer = visibilityResources.visibilityDepthBuffer, .cycle = false},
+        {.buffer = visibilityResources.resolvedSurfaceBuffer, .cycle = true},
+    }};
+    SDL_GPUComputePass* computePass =
+        SDL_BeginGPUComputePass(commandBuffer, &payloadBinding, 1U, readWriteBufferBindings.data(), 2U);
+    if (computePass == nullptr) {
+        return false;
+    }
+
+    const SDL_GPUTextureSamplerBinding atlasSamplerBinding{brickAtlasTexture_, linearClampSampler_};
+    const std::array<SDL_GPUBuffer*, 3U> readOnlyBuffers{columnContextClipmapBuffer_, stackRecipesBuffer_,
+                                                         stratigraphyRecordsBuffer_};
+    SDL_BindGPUComputePipeline(computePass, raymarchVisibilityPipeline_);
+    SDL_BindGPUComputeSamplers(computePass, 0U, &atlasSamplerBinding, 1U);
+    SDL_BindGPUComputeStorageTextures(computePass, 0U, &indirectionClipmapTexture_, 1U);
+    SDL_BindGPUComputeStorageBuffers(computePass, 0U, readOnlyBuffers.data(), 3U);
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
+    SDL_PushGPUComputeUniformData(commandBuffer, 1U, &surfaceUniforms, sizeof(surfaceUniforms));
+    SDL_PushGPUComputeUniformData(commandBuffer, 2U, &activeGridUniforms_, sizeof(activeGridUniforms_));
+
+    const std::uint32_t groupCountX = (cameraFrameUniforms.viewportExtentAndReserved.x + 7U) / 8U;
+    const std::uint32_t groupCountY = (cameraFrameUniforms.viewportExtentAndReserved.y + 7U) / 8U;
+    SDL_DispatchGPUCompute(computePass, groupCountX, groupCountY, 1U);
+    SDL_EndGPUComputePass(computePass);
+    lastRaymarchEncodeMilliseconds_ =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    return true;
+}
+
+void SparseSignedDistanceRenderer::finishSubmission(bool wasSubmitted) noexcept {
+    if (wasSubmitted && activeForCurrentFrame_) {
+        collisionBubbleController_.dispatchQueuedReadbackAfterSubmit(activeGridUniforms_, columnContextClipmapBuffer_,
+                                                                     stackRecipesBuffer_, stratigraphyRecordsBuffer_,
+                                                                     liveModificationDeltasBuffer_);
+    } else if (!wasSubmitted) {
+        activeForCurrentFrame_ = false;
+    }
+}
+
+} // namespace derivean::render::sparseSdf

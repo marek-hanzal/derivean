@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
 #include "surface-player-collision/schema/SurfacePlayerCollisionResult.hpp"
 
 #include <cstdint>
@@ -14,7 +15,8 @@ namespace derivean::engine::surfaceExplorer {
 struct SurfaceExplorer;
 struct SurfaceRelief;
 
-// Owns the Jolt CharacterVirtual cylinder and the streamed patch or 3D volumetric brick collision geometry.
+// Owns the Jolt CharacterVirtual cylinder and either the GPU-downloaded 144 KiB local signed-distance Surface Nets
+// collision mesh or the 2.5D SurfaceRelief fallback collision patch.
 class SurfacePlayerCollision {
   public:
     SurfacePlayerCollision();
@@ -23,6 +25,8 @@ class SurfacePlayerCollision {
     SurfacePlayerCollision& operator=(const SurfacePlayerCollision&) = delete;
 
     void invalidateTerrain() noexcept;
+    void setLocalSignedDistanceField(std::shared_ptr<const LocalSignedDistanceCollisionField> field) noexcept;
+    [[nodiscard]] std::shared_ptr<const LocalSignedDistanceCollisionField> localSignedDistanceField() const noexcept;
     void deactivateVolumetricTerrainCollision() noexcept;
     [[nodiscard]] bool hasActiveVolumetricTerrainCollision() const noexcept;
     [[nodiscard]] std::uint64_t terrainRebuildCount() const noexcept;

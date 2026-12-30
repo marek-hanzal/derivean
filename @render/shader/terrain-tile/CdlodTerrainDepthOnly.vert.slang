@@ -1,4 +1,4 @@
-#include "planet-surface/VolumetricTerrainCommon.slang"
+#include "terrain-tile/CdlodTerrainCommon.slang"
 
 struct CdlodTerrainBatchUniforms {
     uint baseVertexOffset;

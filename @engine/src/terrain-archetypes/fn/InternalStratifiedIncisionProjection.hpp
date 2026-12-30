@@ -1,9 +1,8 @@
 #pragma once
 
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/fn/InternalMatterOpticalProjection.hpp"
-#include "terrain-archetypes/fn/InternalStratifiedIncisionOverhangs.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionProfile.hpp"
 #include "terrain-archetypes/schema/ArchetypeSurfaceMatterSample.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
@@ -25,7 +24,6 @@ namespace derivean::engine::terrainArchetypes::detail {
     double caprockElevationOffsetMeters, double trunkWallCoordinate, const WorldArchetypeContext& worldContext,
     double talusFanWeight = 0.0, double verticalFluteMask = 0.0) noexcept {
     using namespace surfaceExplorer;
-    using namespace surfaceVolumetricTerrain;
 
     const double baseCaprockMeters = sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
     const double localTemperatureKelvin = evaluateLapseRateTemperatureKelvin(worldContext, queryElevationMeters);
@@ -33,7 +31,8 @@ namespace derivean::engine::terrainArchetypes::detail {
     const double vigor = computeStratifiedIncisionVigor(worldContext);
     const double canonicalDepthMeters =
         std::max(0.0, (baseCaprockMeters + caprockElevationOffsetMeters +
-                       evaluateStratifiedBeddingDipOffsetMeters(queryWorldPositionMeters, worldContext.planetSeed) -
+                       14.0 * evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 240.0,
+                                                               worldContext.planetSeed ^ 0x535452444950ULL) -
                        queryElevationMeters) *
                           (585.0 / std::max(585.0 * vigor, 1.0)));
 
@@ -82,7 +81,7 @@ namespace derivean::engine::terrainArchetypes::detail {
         static_cast<float>(
             0.34 * evaluateHermiteSmoothStep(0.68, 0.92, 0.5 + 0.5 * std::sin(twoPi * (canonicalDepthMeters / 34.0)))));
     const glm::vec3 crimsonBaseRgb = glm::mix(
-        volumetricIronOxideHematiteBandAlbedoRgb,
+        ironOxideHematiteBandAlbedoRgb,
         glm::mix(redbedSandstoneAlbedoRgb, aridSandstoneOchreAlbedoRgb, 0.22f + 0.10f * carbonateInfluence), 0.44f);
     const glm::vec3 crimsonPrecipiceRgb =
         glm::mix(crimsonBaseRgb, aridLimestoneBuffStrataAlbedoRgb * 0.90f,
@@ -139,15 +138,34 @@ namespace derivean::engine::terrainArchetypes::detail {
     if (toBasement > 0.5f) {
         strataRoughness = std::lerp(strataRoughness, felsicGraniteRoughness, toBasement);
     }
-    const StratifiedIncisionMatterClassAssignment matterClasses = selectStratifiedIncisionTierMatterClasses(
-        canonicalDepthMeters, gentleSlopeBlend, cliffBaseTalus, fanWeight, basaltShare);
+    std::uint8_t primaryMatterClass = surfaceMatterClassSandstoneSedimentary;
+    std::uint8_t secondaryMatterClass = surfaceMatterClassShaleFine;
+    float secondaryMatterBlend = 0.22f;
+    if (canonicalDepthMeters > 438.0) {
+        primaryMatterClass =
+            basaltShare > 0.50f ? surfaceMatterClassMaficCrystalline : surfaceMatterClassIgneousGranite;
+        secondaryMatterClass = surfaceMatterClassIgneousGranite;
+        secondaryMatterBlend = 0.25f;
+    } else if (cliffBaseTalus > 0.45f || fanWeight > 0.45f) {
+        primaryMatterClass = surfaceMatterClassTalusScree;
+        secondaryMatterClass = surfaceMatterClassSandstoneSedimentary;
+        secondaryMatterBlend = 0.35f;
+    } else if (canonicalDepthMeters < 84.0) {
+        primaryMatterClass = surfaceMatterClassCarbonateLimestone;
+        secondaryMatterClass = surfaceMatterClassSandstoneSedimentary;
+        secondaryMatterBlend = 0.30f;
+    } else if (gentleSlopeBlend > 0.55f) {
+        primaryMatterClass = surfaceMatterClassShaleFine;
+        secondaryMatterClass = surfaceMatterClassSandstoneSedimentary;
+        secondaryMatterBlend = 0.35f;
+    }
     ArchetypeSurfaceMatterSample surface{
         .linearAlbedoRgb = strataAlbedo,
         .roughness = strataRoughness,
         .stratigraphicBandPhase = bedPhaseFloat,
-        .primaryMatterClass = matterClasses.primaryMatterClass,
-        .secondaryMatterClass = matterClasses.secondaryMatterClass,
-        .secondaryMatterBlend = matterClasses.secondaryMatterBlend,
+        .primaryMatterClass = primaryMatterClass,
+        .secondaryMatterClass = secondaryMatterClass,
+        .secondaryMatterBlend = secondaryMatterBlend,
     };
 
     applySteepWallWeatheringOverlay(
@@ -192,7 +210,7 @@ namespace derivean::engine::terrainArchetypes::detail {
         evaluateBiosphereSupplyFraction(worldContext, 0.04, 0.28),
         glm::mix(borealConiferCanopyAlbedoRgb * 1.35f, semiAridSteppeGrassAlbedoRgb * 0.85f,
                  static_cast<float>(evaluateHermiteSmoothStep(0.30, 0.80, noise.medium))),
-        vegetationGroundcoverRoughness, volumetricMatterCarbonateLimestone);
+        vegetationGroundcoverRoughness, surfaceMatterClassCarbonateLimestone);
     finalizeArchetypeSurfaceMatterSample(surface, localTemperatureKelvin, 0.09f, 0.96f);
     return surface;
 }

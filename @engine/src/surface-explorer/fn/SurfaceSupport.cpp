@@ -1,15 +1,11 @@
 #include "surface-explorer/fn/SurfaceSupport.hpp"
 
-#include "stratified-continuum/fn/EnsureNearFieldStratifiedTiles.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
-#include "surface-explorer/fn/EvaluateVolumetricSurfaceSupport.hpp"
 #include "surface-explorer/fn/InternalSurfaceSupportHelpers.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/fn/SurfaceExplorerSmoothing.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
-#include "surface-volumetric-terrain/fn/InternalVolumetricGeologicalStackGate.hpp"
-#include "surface-volumetric-terrain/fn/VolumetricTerrainEligibility.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -42,12 +38,7 @@ void placeFeet(SurfaceExplorer& explorer, double supportElevationMeters, double 
 
 [[nodiscard]] double sampleAuthoritativeSupportElevationMeters(const SurfaceExplorer& explorer, double radiusMeters,
                                                                const SurfaceRelief& relief) noexcept {
-    std::uint32_t triangleHint = invalidDelaunayTriangleHint;
-    if (const auto volumetricTopMeters = detail::evaluateVolumetricColumnTopSurfaceElevationMeters(
-            explorer, relief, radiusMeters, explorer.chartMeters, triangleHint)) {
-        return *volumetricTopMeters;
-    }
-    return detail::evaluateContinuousSurfaceElevationMeters(explorer, radiusMeters, relief, explorer.chartMeters);
+    return readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, &relief);
 }
 
 } // namespace
@@ -57,12 +48,8 @@ void settleSurfaceLanding(SurfaceExplorer& explorer, double radiusMeters, const 
         alignTerrainChart(explorer, radiusMeters);
     }
     const double supportElevationMeters = sampleAuthoritativeSupportElevationMeters(explorer, radiusMeters, relief);
-    const auto volumetricFootprintMaximum =
-        detail::evaluateVolumetricFootprintMaximumElevationMeters(explorer, relief, radiusMeters, explorer.chartMeters);
     const double footprintMaximumElevationMeters =
-        volumetricFootprintMaximum.has_value()
-            ? *volumetricFootprintMaximum
-            : detail::computeContinuousFootprintMaximumElevationMeters(explorer, radiusMeters, relief);
+        detail::computeContinuousFootprintMaximumElevationMeters(explorer, radiusMeters, relief);
     const double landingElevationMeters = std::isfinite(footprintMaximumElevationMeters)
                                               ? std::max(supportElevationMeters, footprintMaximumElevationMeters)
                                               : supportElevationMeters;
@@ -77,61 +64,23 @@ void settleSurfaceLanding(SurfaceExplorer& explorer, double radiusMeters, const 
 
 void reconcileSurfaceSupport(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& previous,
                              const SurfaceRelief& next, core::WorkQueue* workQueue) noexcept {
+    static_cast<void>(workQueue);
     const auto previousExplorer = explorer;
     const double beforeElevationMeters = sampleAuthoritativeSupportElevationMeters(explorer, radiusMeters, previous);
     const bool chartChanged = hasPlanetarySurfaceRelief(&next) && alignTerrainChart(explorer, radiusMeters);
     if (chartChanged) {
         rotateSurfaceExplorerHorizontalVelocity(previousExplorer, explorer);
     }
-    const glm::dvec3 observerDirectionUnit = surfaceGroundDirection(explorer, radiusMeters);
-    if (!surfaceVolumetricTerrain::isGeologicalVolumeStackActiveAtDirection(&next, observerDirectionUnit,
-                                                                            radiusMeters)) {
-        static_cast<void>(stratifiedContinuum::ensureNearFieldStratifiedMatterVolumeTiles(&next, observerDirectionUnit,
-                                                                                          radiusMeters, workQueue));
-    }
     const double afterElevationMeters = sampleAuthoritativeSupportElevationMeters(explorer, radiusMeters, next);
     const double feetMeters = hasActiveAbsoluteFlightElevation(explorer)
                                   ? explorer.absoluteFlightElevationMeters
                                   : (beforeElevationMeters + explorer.altitudeMeters);
-    if (surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(&next) &&
-        (explorer.insideSurfaceGap || feetMeters < afterElevationMeters - surfacePlayerContactToleranceMeters) &&
-        detail::hasOpenVolumetricCavityAtFeet(explorer, next, radiusMeters, explorer.chartMeters, feetMeters,
-                                              afterElevationMeters)) {
-        explorer.altitudeMeters = feetMeters - afterElevationMeters;
-        explorer.insideSurfaceGap = explorer.altitudeMeters < -surfacePlayerContactToleranceMeters;
-        if (explorer.flying) {
-            explorer.absoluteFlightElevationMeters = feetMeters;
-            explorer.synchronizedFlightAltitudeMeters = explorer.altitudeMeters;
-            explorer.hasAbsoluteFlightElevation = true;
-        } else {
-            explorer.hasAbsoluteFlightElevation = false;
-            explorer.absoluteFlightElevationMeters = 0.0;
-            explorer.synchronizedFlightAltitudeMeters = 0.0;
-        }
-        clampSurfaceExplorerVisualOffsets(explorer, radiusMeters, &next);
-        return;
-    }
     const bool grounded =
         !explorer.flying && explorer.altitudeMeters == 0.0 && explorer.radialVelocityMetersPerSecond == 0.0;
     const double requestedMeters = grounded ? afterElevationMeters : std::max(afterElevationMeters, feetMeters);
-    const double fittedMeters = [&]() noexcept -> double {
-        if (const auto volumetricFootprintMaximum = detail::evaluateVolumetricFootprintMaximumElevationMeters(
-                explorer, next, radiusMeters, explorer.chartMeters)) {
-            if (requestedMeters == feetMeters && !chartChanged && *volumetricFootprintMaximum > requestedMeters) {
-                const auto previousFootprintMaximum = detail::evaluateVolumetricFootprintMaximumElevationMeters(
-                    previousExplorer, previous, radiusMeters, previousExplorer.chartMeters);
-                if (previousFootprintMaximum.has_value() &&
-                    std::abs(*volumetricFootprintMaximum - *previousFootprintMaximum) <=
-                        surfacePlayerContactToleranceMeters) {
-                    return requestedMeters;
-                }
-            }
-            return std::max(requestedMeters, *volumetricFootprintMaximum);
-        }
-        return detail::fitSurfaceFeetElevationMeters(explorer, radiusMeters, next, requestedMeters,
-                                                     requestedMeters == feetMeters && !chartChanged ? &previous
-                                                                                                    : nullptr);
-    }();
+    const double fittedMeters =
+        detail::fitSurfaceFeetElevationMeters(explorer, radiusMeters, next, requestedMeters,
+                                              requestedMeters == feetMeters && !chartChanged ? &previous : nullptr);
     if (fittedMeters != feetMeters || beforeElevationMeters != afterElevationMeters || explorer.insideSurfaceGap) {
         placeFeet(explorer, afterElevationMeters, feetMeters, fittedMeters);
         if (!grounded || std::abs(fittedMeters - feetMeters) > maximumStepSmoothingTriggerMeters) {
@@ -148,14 +97,8 @@ void reconcileSurfaceSupport(SurfaceExplorer& explorer, double radiusMeters, con
 void applySurfaceContact(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief* relief,
                          double feetElevationMeters, bool refitFootprint, bool allowNonBlockingGroundSample) noexcept {
     double supportElevationMeters = 0.0;
-    bool usedVolumetricSupport = false;
     if (relief != nullptr) {
-        std::uint32_t triangleHint = invalidDelaunayTriangleHint;
-        if (const auto volumetricTopMeters = detail::evaluateVolumetricColumnTopSurfaceElevationMeters(
-                explorer, *relief, radiusMeters, explorer.chartMeters, triangleHint)) {
-            supportElevationMeters = *volumetricTopMeters;
-            usedVolumetricSupport = true;
-        } else if (allowNonBlockingGroundSample && !refitFootprint) {
+        if (allowNonBlockingGroundSample && !refitFootprint) {
             const regionalCrustCascade::RegionalCascadeSamplingOptions nonBlockingOptions{
                 .anchorDistanceMeters = 0.0,
                 .forceAuthoritativeStageB = false,
@@ -164,37 +107,13 @@ void applySurfaceContact(SurfaceExplorer& explorer, double radiusMeters, const S
             supportElevationMeters = detail::evaluateContinuousSurfaceElevationMeters(
                 explorer, radiusMeters, *relief, explorer.chartMeters, &nonBlockingOptions);
         } else {
-            supportElevationMeters =
-                detail::evaluateContinuousSurfaceElevationMeters(explorer, radiusMeters, *relief, explorer.chartMeters);
+            supportElevationMeters = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief);
         }
-    }
-    if (usedVolumetricSupport && relief != nullptr &&
-        feetElevationMeters < supportElevationMeters - surfacePlayerContactToleranceMeters &&
-        detail::hasOpenVolumetricCavityAtFeet(explorer, *relief, radiusMeters, explorer.chartMeters,
-                                              feetElevationMeters, supportElevationMeters)) {
-        explorer.altitudeMeters = feetElevationMeters - supportElevationMeters;
-        explorer.insideSurfaceGap = true;
-        if (explorer.flying) {
-            explorer.absoluteFlightElevationMeters = feetElevationMeters;
-            explorer.synchronizedFlightAltitudeMeters = explorer.altitudeMeters;
-            explorer.hasAbsoluteFlightElevation = true;
-        } else {
-            explorer.hasAbsoluteFlightElevation = false;
-            explorer.absoluteFlightElevationMeters = 0.0;
-            explorer.synchronizedFlightAltitudeMeters = 0.0;
-        }
-        return;
     }
     double fittedMeters = feetElevationMeters;
     if (refitFootprint && relief != nullptr) {
-        if (usedVolumetricSupport) {
-            if (const auto volumetricFootprintMaximum = detail::evaluateVolumetricFootprintMaximumElevationMeters(
-                    explorer, *relief, radiusMeters, explorer.chartMeters)) {
-                fittedMeters = std::max(feetElevationMeters, *volumetricFootprintMaximum);
-            }
-        } else {
-            fittedMeters = fitSurfaceFootprintMeters(explorer, radiusMeters, *relief, feetElevationMeters);
-        }
+        fittedMeters = std::max(fitSurfaceFootprintMeters(explorer, radiusMeters, *relief, feetElevationMeters),
+                                supportElevationMeters);
     }
     placeFeet(explorer, supportElevationMeters, feetElevationMeters, fittedMeters);
 }

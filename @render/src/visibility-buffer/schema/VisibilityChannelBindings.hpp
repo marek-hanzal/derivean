@@ -11,8 +11,6 @@ struct VisibilityChannelBindings {
     std::uint32_t activeChannelMask = 0U;
     SDL_GPUBuffer* cdlodVertexBuffer = nullptr;
     SDL_GPUBuffer* cdlodIndexBuffer = nullptr;
-    SDL_GPUBuffer* volumetricVertexBuffer = nullptr;
-    SDL_GPUBuffer* volumetricIndexBuffer = nullptr;
     SDL_GPUBuffer* archetypeInstanceRecordBuffer = nullptr;
     SDL_GPUBuffer* archetypeInstanceVertexBuffer = nullptr;
     SDL_GPUBuffer* archetypeInstanceIndexBuffer = nullptr;

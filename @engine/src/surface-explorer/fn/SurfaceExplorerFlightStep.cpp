@@ -1,12 +1,8 @@
 #include "surface-explorer/fn/SurfaceExplorerFlightStep.hpp"
 
-#include "stratified-continuum/fn/EnsureNearFieldStratifiedTiles.hpp"
 #include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
-#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
-#include "surface-explorer/fn/EvaluateVolumetricMultiSpanClearance.hpp"
-#include "surface-explorer/fn/EvaluateVolumetricSurfaceSupport.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/fn/SurfaceExplorerSmoothing.hpp"
@@ -15,8 +11,7 @@
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
-#include "surface-volumetric-terrain/fn/InternalVolumetricGeologicalStackGate.hpp"
-#include "surface-volumetric-terrain/fn/VolumetricTerrainEligibility.hpp"
+#include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -34,8 +29,6 @@ double maximumReliefElevationMeters(const SurfaceRelief* relief) noexcept {
     if (relief->planetaryCells && hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
         const auto& planetary = *relief->planetaryCells;
         maximumElevation = planetary.maximumTopLayer * surfaceVoxelHeightMeters;
-        // Include conservative regional Stage A/B peak and crater rim envelope so free-air flight never
-        // skips terrain clearance checks above elevated regional relief.
         const bool hasRegionalMargins = planetary.hasImpactCraters;
         const bool hasActiveLandforms =
             planetary.processFields.valid && planetary.processFields.hasActiveMultiscaleLandforms;
@@ -44,9 +37,9 @@ double maximumReliefElevationMeters(const SurfaceRelief* relief) noexcept {
         } else if (planetary.hasSolidifiedBasaltCrust) {
             maximumElevation += 12.0;
         }
-        if (surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(relief)) {
-            constexpr double volumetricMaximumOverhangAndSnowMarginMeters = 24.0;
-            maximumElevation += volumetricMaximumOverhangAndSnowMarginMeters;
+        if (isPlanetarySurfaceTerrainEligible(relief)) {
+            constexpr double sparseSignedDistanceOverhangMarginMeters = 24.0;
+            maximumElevation += sparseSignedDistanceOverhangMarginMeters;
         }
     }
     if (relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow)) {
@@ -137,60 +130,10 @@ void advanceSurfaceExplorerFlightSubstep(SurfaceExplorer& explorer, const Surfac
 
     const double safeMaximumAltitudeMeters = std::max(0.0, maximumAltitudeMeters);
     const double minimumClearanceMeters = std::min(flightMinimumGroundClearanceMeters, safeMaximumAltitudeMeters);
-    const double playerHeightDoubleMeters = static_cast<double>(surfacePlayerHeightMeters);
-    double supportElevationMeters = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief);
-    double minimumFeetElevationMeters = supportElevationMeters + minimumClearanceMeters;
-    double maximumFeetElevationMeters =
+    const double supportElevationMeters = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief);
+    const double minimumFeetElevationMeters = supportElevationMeters + minimumClearanceMeters;
+    const double maximumFeetElevationMeters =
         std::max(supportElevationMeters + safeMaximumAltitudeMeters, minimumFeetElevationMeters);
-
-    bool hasVolumeStackAtObserver = false;
-    if (relief != nullptr && feetElevationMeters <= freeAirFloorElevationMeters &&
-        surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(relief)) {
-        const glm::dvec3 observerDirectionUnit = surfaceGroundDirection(explorer, radiusMeters);
-        hasVolumeStackAtObserver = surfaceVolumetricTerrain::isGeologicalVolumeStackActiveAtDirection(
-            relief, observerDirectionUnit, radiusMeters);
-        if (!hasVolumeStackAtObserver) {
-            static_cast<void>(stratifiedContinuum::ensureNearFieldStratifiedMatterVolumeTiles(
-                relief, observerDirectionUnit, radiusMeters, nullptr));
-        }
-    }
-    const bool hasResidentStratifiedTiles = relief != nullptr && relief->stratifiedContinuumCache != nullptr &&
-                                            relief->stratifiedContinuumCache->hasAnyResidentActiveTile();
-    if (relief != nullptr && feetElevationMeters <= freeAirFloorElevationMeters &&
-        surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(relief) &&
-        (hasResidentStratifiedTiles || hasVolumeStackAtObserver || previousExplorer.insideSurfaceGap ||
-         feetElevationMeters <= supportElevationMeters + 2.0)) {
-        auto clearance = detail::evaluateVolumetricFootprintAirClearanceAtElevation(
-            explorer, *relief, radiusMeters, explorer.chartMeters, feetElevationMeters, playerHeightDoubleMeters);
-        const bool lateralWallBlockedUnderArch =
-            previousExplorer.insideSurfaceGap && clearance.has_value() &&
-            (!clearance->isInsideUnobstructedAirGap ||
-             (!clearance->isBelowHighestRoof && clearance->localFloorElevationMeters > feetElevationMeters + 1.5));
-        if (lateralWallBlockedUnderArch) {
-            explorer = previousExplorer;
-            explorer.horizontalVelocityMetersPerSecond = {0.0, 0.0};
-            explorer.radialVelocityMetersPerSecond = verticalVelocity;
-            supportElevationMeters = readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief);
-            clearance = detail::evaluateVolumetricFootprintAirClearanceAtElevation(
-                explorer, *relief, radiusMeters, explorer.chartMeters, feetElevationMeters, playerHeightDoubleMeters);
-        }
-        if (clearance.has_value()) {
-            if (clearance->isBelowHighestRoof) {
-                minimumFeetElevationMeters = clearance->localFloorElevationMeters + minimumClearanceMeters;
-                maximumFeetElevationMeters =
-                    clearance->hasLocalCeiling
-                        ? std::max(minimumFeetElevationMeters,
-                                   clearance->localCeilingElevationMeters - playerHeightDoubleMeters)
-                        : std::max(supportElevationMeters + safeMaximumAltitudeMeters, minimumFeetElevationMeters);
-            } else {
-                const double floorElevationMeters =
-                    std::max(supportElevationMeters, clearance->localFloorElevationMeters);
-                minimumFeetElevationMeters = floorElevationMeters + minimumClearanceMeters;
-                maximumFeetElevationMeters =
-                    std::max(supportElevationMeters + safeMaximumAltitudeMeters, minimumFeetElevationMeters);
-            }
-        }
-    }
 
     const double candidateFeetElevationMeters = feetElevationMeters + verticalVelocity * stepSeconds;
     const double resolvedFeetElevationMeters =
@@ -201,13 +144,10 @@ void advanceSurfaceExplorerFlightSubstep(SurfaceExplorer& explorer, const Surfac
         explorer.radialVelocityMetersPerSecond = std::min(0.0, explorer.radialVelocityMetersPerSecond);
     }
 
-    explorer.insideSurfaceGap =
-        resolvedFeetElevationMeters < supportElevationMeters - surfacePlayerContactToleranceMeters;
+    explorer.insideSurfaceGap = false;
     explorer.grounded = false;
     explorer.altitudeMeters =
-        explorer.insideSurfaceGap
-            ? (resolvedFeetElevationMeters - supportElevationMeters)
-            : std::clamp(resolvedFeetElevationMeters - supportElevationMeters, 0.0, maximumAltitudeMeters);
+        std::clamp(resolvedFeetElevationMeters - supportElevationMeters, 0.0, maximumAltitudeMeters);
     synchronizeFlightElevationState(explorer, resolvedFeetElevationMeters, maximumAltitudeMeters);
     resetSurfaceExplorerVisualOffsets(explorer);
     explorer.lastObservedFlightVelocityMetersPerSecond = explorer.horizontalVelocityMetersPerSecond;

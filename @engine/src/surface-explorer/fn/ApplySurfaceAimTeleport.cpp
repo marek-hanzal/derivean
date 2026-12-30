@@ -3,14 +3,13 @@
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
-#include "surface-explorer/fn/EvaluateVolumetricSurfaceSupport.hpp"
 #include "surface-explorer/fn/InternalSurfaceSupportHelpers.hpp"
 #include "surface-explorer/fn/SurfaceExplorerFlightStep.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/fn/SurfaceExplorerSmoothing.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
-#include "surface-volumetric-terrain/fn/VolumetricTerrainEligibility.hpp"
+#include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -22,7 +21,7 @@ namespace {
 constexpr double walkLandingClearanceMeters = 0.35;
 constexpr double minimumFlightTeleportClearanceMeters = 4.0;
 constexpr double longRangeTeleportReanchorMeters = 5'000.0;
-constexpr double minimumSignedVolumetricWalkAltitudeMeters = -256.0;
+constexpr double minimumSignedWalkAltitudeMeters = -256.0;
 
 [[nodiscard]] double computeFlightTeleportClearanceMeters(const SurfaceExplorer& explorer) noexcept {
     const double safeAltitudeMeters = std::clamp(explorer.altitudeMeters, 0.0, maximumSurfaceAltitudeMeters);
@@ -30,10 +29,6 @@ constexpr double minimumSignedVolumetricWalkAltitudeMeters = -256.0;
     return std::clamp(safeAltitudeMeters * cosinePitch * cosinePitch * cosinePitch,
                       minimumFlightTeleportClearanceMeters,
                       std::max(minimumFlightTeleportClearanceMeters, safeAltitudeMeters));
-}
-
-[[nodiscard]] bool hasSignedVolumetricWalkTerrain(const SurfaceRelief* relief) noexcept {
-    return surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(relief);
 }
 
 } // namespace
@@ -72,23 +67,14 @@ SurfaceAimTeleportDestination finalizeSurfaceAimTeleportDestination(const Surfac
 
     const double groundMeters = readSurfaceExplorerGroundElevationMeters(destinationExplorer, radiusMeters, relief);
     double footprintMaximumMeters = groundMeters;
-    bool usedVolumetricFootprint = false;
     if (relief != nullptr) {
-        if (const auto volumetricFootprintMaximum = detail::evaluateVolumetricFootprintMaximumElevationMeters(
-                destinationExplorer, *relief, radiusMeters, destinationExplorer.chartMeters)) {
-            footprintMaximumMeters = *volumetricFootprintMaximum;
-            usedVolumetricFootprint = true;
-        } else {
-            const double sampledFootprintMaximum =
-                detail::computeContinuousFootprintMaximumElevationMeters(destinationExplorer, radiusMeters, *relief);
-            if (std::isfinite(sampledFootprintMaximum)) {
-                footprintMaximumMeters = sampledFootprintMaximum;
-            }
+        const double sampledFootprintMaximum =
+            detail::computeContinuousFootprintMaximumElevationMeters(destinationExplorer, radiusMeters, *relief);
+        if (std::isfinite(sampledFootprintMaximum)) {
+            footprintMaximumMeters = sampledFootprintMaximum;
         }
     }
-    const double hitSupportMeters = usedVolumetricFootprint
-                                        ? std::max(groundMeters, footprintMaximumMeters)
-                                        : std::max({groundMeters, footprintMaximumMeters, sampledSupportMeters});
+    const double hitSupportMeters = std::max({groundMeters, footprintMaximumMeters, sampledSupportMeters});
 
     const double clearanceAboveSupportMeters =
         explorer.flying ? computeFlightTeleportClearanceMeters(explorer) : walkLandingClearanceMeters;
@@ -129,7 +115,7 @@ SurfaceAimTeleportDestination finalizeVolumetricSurfaceAimTeleportDestination(
         targetFeetElevationMeters = groundMeters + targetAltitudeMeters;
     } else {
         targetAltitudeMeters =
-            std::clamp(targetAltitudeMeters, minimumSignedVolumetricWalkAltitudeMeters, maximumSurfaceAltitudeMeters);
+            std::clamp(targetAltitudeMeters, minimumSignedWalkAltitudeMeters, maximumSurfaceAltitudeMeters);
         targetFeetElevationMeters = groundMeters + targetAltitudeMeters;
     }
 
@@ -154,14 +140,13 @@ SurfaceExplorer applySurfaceAimTeleport(const SurfaceExplorer& explorer,
     relocated.lastObservedFlightVelocityMetersPerSecond = {0.0, 0.0};
     resetSurfaceExplorerMotionState(relocated);
     relocated.grounded = false;
-    const bool allowSignedVolumetricWalk = !relocated.flying && hasSignedVolumetricWalkTerrain(relief);
-    const double minimumAltitudeMeters = allowSignedVolumetricWalk ? minimumSignedVolumetricWalkAltitudeMeters : 0.0;
+    const bool allowSignedWalk = !relocated.flying && isPlanetarySurfaceTerrainEligible(relief);
+    const double minimumAltitudeMeters = allowSignedWalk ? minimumSignedWalkAltitudeMeters : 0.0;
     relocated.altitudeMeters =
         std::isfinite(destination.targetAltitudeMeters)
             ? std::clamp(destination.targetAltitudeMeters, minimumAltitudeMeters, maximumSurfaceAltitudeMeters)
             : 0.0;
-    relocated.insideSurfaceGap =
-        allowSignedVolumetricWalk && relocated.altitudeMeters < -surfacePlayerContactToleranceMeters;
+    relocated.insideSurfaceGap = allowSignedWalk && relocated.altitudeMeters < -surfacePlayerContactToleranceMeters;
     if (relocated.flying) {
         synchronizeFlightElevationState(relocated, destination.targetFeetElevationMeters, maximumSurfaceAltitudeMeters);
     } else {

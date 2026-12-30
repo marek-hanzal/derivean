@@ -3,9 +3,8 @@
 #include "archetype-fluid/schema/ArchetypeFluidPassUniforms.hpp"
 #include "archetype-fluid/schema/TileFluidGpuArenaState.hpp"
 #include "cascade-shadows/schema/SurfaceDepthPassMode.hpp"
+#include "planet-surface/fn/CurvedFrustumCulling.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
-#include "surface-volumetric-terrain/fn/VolumetricTerrainBrickCulling.hpp"
-#include "surface-volumetric-terrain/schema/VolumetricTerrainBatchUniforms.hpp"
 #include "terrain-tile-manager/fn/AcquireCdlodTerrainPipelines.hpp"
 #include "terrain-tile-manager/schema/CdlodTerrainBatchUniforms.hpp"
 #include "terrain-tile-manager/schema/TerrainTileDrawBatches.hpp"
@@ -43,12 +42,6 @@ namespace detail {
             return false;
         }
     }
-    for (const TerrainTileDrawBatches::VolumetricDrawBatch& batch : drawBatches.cameraVolumetricBatches) {
-        if (!curvedBoxFitsInsideDistanceSquared(batch.minimumCurvedMeters, batch.maximumCurvedMeters, eyeMeters,
-                                                maximumDistanceSquared)) {
-            return false;
-        }
-    }
     return true;
 }
 
@@ -65,8 +58,8 @@ inline void issueCdlodDepthIndexedDraws(SDL_GPURenderPass* renderPass, SDL_GPUCo
     std::array<glm::vec4, 6U> frustumPlanes{};
     std::size_t planeCount = 0U;
     if (filterAgainstPassFrustum) {
-        planeCount = world::extractVolumetricClipFrustumPlanes(passUniforms.viewProjection, includeLowerDepthPlane,
-                                                               frustumPlanes);
+        planeCount =
+            world::extractClipFrustumPlanes(passUniforms.viewProjection, includeLowerDepthPlane, frustumPlanes);
     }
     const glm::vec3 eyeMeters(passUniforms.eyeMetersAndRadius);
 
@@ -78,8 +71,8 @@ inline void issueCdlodDepthIndexedDraws(SDL_GPURenderPass* renderPass, SDL_GPUCo
 
     for (const TerrainTileDrawBatches::CdlodDrawBatch& batch : batches) {
         if (filterAgainstPassFrustum && batch.hasCurvedBounds &&
-            !world::isVolumetricCurvedBoxVisibleInFrustum(batch.minimumCurvedMeters, batch.maximumCurvedMeters,
-                                                          eyeMeters, frustumPlanes, planeCount)) {
+            !world::isCurvedBoxVisibleInFrustum(batch.minimumCurvedMeters, batch.maximumCurvedMeters, eyeMeters,
+                                                frustumPlanes, planeCount)) {
             continue;
         }
         const CdlodTerrainBatchUniforms batchUniforms{
@@ -90,40 +83,6 @@ inline void issueCdlodDepthIndexedDraws(SDL_GPURenderPass* renderPass, SDL_GPUCo
             .observerChartEastMeters = drawBatches.observerChartMeters.x,
             .observerChartSouthMeters = drawBatches.observerChartMeters.y,
         };
-        SDL_PushGPUVertexUniformData(commandBuffer, 1U, &batchUniforms, sizeof(batchUniforms));
-        SDL_DrawGPUIndexedPrimitives(renderPass, batch.indexCount, 1U, batch.firstIndex, 0, 0U);
-    }
-}
-
-inline void issueVolumetricDepthIndexedDraws(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-                                             const TerrainTileGpuArenaState::VolumetricSolidArena& volumetricArena,
-                                             const world::PlanetSurfaceUniforms& passUniforms,
-                                             std::span<const TerrainTileDrawBatches::VolumetricDrawBatch> batches,
-                                             bool filterAgainstPassFrustum, bool includeLowerDepthPlane) noexcept {
-    if (batches.empty() || volumetricArena.vertexStorageBuffer == nullptr || volumetricArena.indexBuffer == nullptr) {
-        return;
-    }
-    std::array<glm::vec4, 6U> frustumPlanes{};
-    std::size_t planeCount = 0U;
-    if (filterAgainstPassFrustum) {
-        planeCount = world::extractVolumetricClipFrustumPlanes(passUniforms.viewProjection, includeLowerDepthPlane,
-                                                               frustumPlanes);
-    }
-    const glm::vec3 eyeMeters(passUniforms.eyeMetersAndRadius);
-
-    SDL_GPUBuffer* vertexStorageBuffer = volumetricArena.vertexStorageBuffer;
-    SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &vertexStorageBuffer, 1U);
-    const SDL_GPUBufferBinding indexBinding{volumetricArena.indexBuffer, 0U};
-    SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-    SDL_PushGPUVertexUniformData(commandBuffer, 0U, &passUniforms, sizeof(passUniforms));
-
-    for (const TerrainTileDrawBatches::VolumetricDrawBatch& batch : batches) {
-        if (filterAgainstPassFrustum &&
-            !world::isVolumetricCurvedBoxVisibleInFrustum(batch.minimumCurvedMeters, batch.maximumCurvedMeters,
-                                                          eyeMeters, frustumPlanes, planeCount)) {
-            continue;
-        }
-        const world::VolumetricTerrainBatchUniforms batchUniforms{.baseVertexOffset = batch.firstVertex};
         SDL_PushGPUVertexUniformData(commandBuffer, 1U, &batchUniforms, sizeof(batchUniforms));
         SDL_DrawGPUIndexedPrimitives(renderPass, batch.indexCount, 1U, batch.firstIndex, 0, 0U);
     }
@@ -154,7 +113,6 @@ inline void issueOpaqueFluidDepthDraws(SDL_GPURenderPass* renderPass, SDL_GPUCom
 
 inline void recordTerrainTileDepthDraws(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                                         SDL_GPUGraphicsPipeline* cdlodDepthPipeline,
-                                        SDL_GPUGraphicsPipeline* volumetricDepthPipeline,
                                         const TerrainTileGpuArenaState& gpuArenas,
                                         const TerrainTileDrawBatches& drawBatches,
                                         const world::PlanetSurfaceUniforms& passUniforms,
@@ -169,17 +127,6 @@ inline void recordTerrainTileDepthDraws(SDL_GPURenderPass* renderPass, SDL_GPUCo
             issueCdlodDepthIndexedDraws(renderPass, commandBuffer, gpuArenas.cdlodArena,
                                         gpuArenas.staticCdlodIndexState.indexBuffer, passUniforms, drawBatches,
                                         cdlodSlots, isShadowCascade, false);
-        }
-    }
-    if (volumetricDepthPipeline != nullptr) {
-        const auto volumetricSlots =
-            isShadowCascade
-                ? std::span<const TerrainTileDrawBatches::VolumetricDrawBatch>{drawBatches.shadowVolumetricBatches}
-                : std::span<const TerrainTileDrawBatches::VolumetricDrawBatch>{drawBatches.cameraVolumetricBatches};
-        if (!volumetricSlots.empty()) {
-            SDL_BindGPUGraphicsPipeline(renderPass, volumetricDepthPipeline);
-            issueVolumetricDepthIndexedDraws(renderPass, commandBuffer, gpuArenas.volumetricArena, passUniforms,
-                                             volumetricSlots, isShadowCascade, false);
         }
     }
     if (!drawBatches.opaqueFluidBatches.empty()) {

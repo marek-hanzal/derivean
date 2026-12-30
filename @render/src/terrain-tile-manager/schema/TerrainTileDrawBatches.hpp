@@ -50,21 +50,11 @@ struct TerrainTileDrawBatches {
         bool hasCurvedBounds = false;
     };
 
-    struct VolumetricDrawBatch {
-        std::uint32_t firstVertex = 0U;
-        std::uint32_t firstIndex = 0U;
-        std::uint32_t indexCount = 0U;
-        glm::vec3 minimumCurvedMeters{0.0f, 0.0f, 0.0f};
-        glm::vec3 maximumCurvedMeters{0.0f, 0.0f, 0.0f};
-    };
-
     glm::vec2 observerChartMeters{0.0f, 0.0f};
     float observerAltitudeMeters = 0.0f;
 
     std::vector<CdlodDrawBatch> cameraCdlodBatches;
     std::vector<CdlodDrawBatch> shadowCdlodBatches;
-    std::vector<VolumetricDrawBatch> cameraVolumetricBatches;
-    std::vector<VolumetricDrawBatch> shadowVolumetricBatches;
     std::vector<archetypeFluid::TileFluidDrawBatch> opaqueFluidBatches;
     std::vector<archetypeFluid::TileFluidDrawBatch> translucentFluidBatches;
     std::vector<const archetypeInstances::CompiledTileArchetypeInstances*> cameraArchetypeInstanceTiles;
@@ -81,8 +71,6 @@ struct TerrainTileDrawBatches {
     void clear() noexcept {
         cameraCdlodBatches.clear();
         shadowCdlodBatches.clear();
-        cameraVolumetricBatches.clear();
-        shadowVolumetricBatches.clear();
         opaqueFluidBatches.clear();
         translucentFluidBatches.clear();
         cameraArchetypeInstanceTiles.clear();

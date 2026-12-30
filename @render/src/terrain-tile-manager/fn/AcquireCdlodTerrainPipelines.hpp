@@ -19,24 +19,10 @@ inline constexpr device::ShaderLoadSpecification cdlodTerrainDepthOnlyVertexSpec
     .uniformBufferCount = 2U,
 };
 
-inline constexpr device::ShaderLoadSpecification volumetricTerrainDepthOnlyVertexSpecification{
-    .resourcePath = "shader/planet-surface/VolumetricTerrainDepthOnly.vert",
-    .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-    .storageBufferCount = 1U,
-    .uniformBufferCount = 2U,
-};
-
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireCdlodTerrainDepthPipeline(
     const device::GraphicsDevice& graphicsDevice, world::SurfaceDepthPassMode depthPassMode) {
     return world::acquireDepthOnlySurfacePipeline(graphicsDevice, "terrain-tile-cdlod-minimal",
                                                   cdlodTerrainDepthOnlyVertexSpecification, depthPassMode,
-                                                  SDL_GPU_CULLMODE_BACK);
-}
-
-[[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireVolumetricTerrainDepthOnlyPipeline(
-    const device::GraphicsDevice& graphicsDevice, world::SurfaceDepthPassMode depthPassMode) {
-    return world::acquireDepthOnlySurfacePipeline(graphicsDevice, "planet-surface-volumetric-terrain-minimal",
-                                                  volumetricTerrainDepthOnlyVertexSpecification, depthPassMode,
                                                   SDL_GPU_CULLMODE_BACK);
 }
 

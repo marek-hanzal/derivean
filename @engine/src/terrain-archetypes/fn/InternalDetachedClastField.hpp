@@ -1,7 +1,7 @@
 #pragma once
 
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalDetachedClastCluster.hpp"
@@ -33,7 +33,7 @@ namespace derivean::engine::terrainArchetypes::detail {
     const ArchetypeVolumeSample& volumeSample, const core::Vector3Double& terrainNormalUnit,
     const core::Vector3Double& radialUpUnit, const MicroClutterGeologicalDrive& geologicalDrive,
     std::uint64_t variantHashBits) noexcept {
-    using namespace surfaceVolumetricTerrain;
+    using namespace surfaceExplorer;
 
     if (regionalWeights.isFallback || volumeSample.isFallbackGrey) {
         return {};
@@ -64,16 +64,16 @@ namespace derivean::engine::terrainArchetypes::detail {
     const double slopeGradient =
         computeTerrainSlopeGradient(terrainNormalUnit, radialUpUnit, worldContext.localSlopeGradient);
 
-    const double talusMatter = std::max(evaluateMatterClassAffinity(volumeSample, volumetricMatterTalusScree),
+    const double talusMatter = std::max(evaluateMatterClassAffinity(volumeSample, surfaceMatterClassTalusScree),
                                         geologicalDrive.talusCoverWeight);
-    const double carbonateMatter = evaluateMatterClassAffinity(volumeSample, volumetricMatterCarbonateLimestone);
+    const double carbonateMatter = evaluateMatterClassAffinity(volumeSample, surfaceMatterClassCarbonateLimestone);
     const double bedrockMatter =
-        std::max({evaluateMatterClassAffinity(volumeSample, volumetricMatterIgneousGranite),
-                  evaluateMatterClassAffinity(volumeSample, volumetricMatterSandstoneSedimentary),
-                  evaluateMatterClassAffinity(volumeSample, volumetricMatterMaficCrystalline), carbonateMatter,
-                  evaluateMatterClassAffinity(volumeSample, volumetricMatterShaleFine)});
-    const bool isCryospherePrimary = volumeSample.primaryMatterClass == volumetricMatterSnowFirn ||
-                                     volumeSample.primaryMatterClass == volumetricMatterGlacialBlueIce ||
+        std::max({evaluateMatterClassAffinity(volumeSample, surfaceMatterClassIgneousGranite),
+                  evaluateMatterClassAffinity(volumeSample, surfaceMatterClassSandstoneSedimentary),
+                  evaluateMatterClassAffinity(volumeSample, surfaceMatterClassMaficCrystalline), carbonateMatter,
+                  evaluateMatterClassAffinity(volumeSample, surfaceMatterClassShaleFine)});
+    const bool isCryospherePrimary = volumeSample.primaryMatterClass == surfaceMatterClassSnowFirn ||
+                                     volumeSample.primaryMatterClass == surfaceMatterClassGlacialBlueIce ||
                                      geologicalDrive.surficialDepositKind == surficialDepositKindSnowMantle ||
                                      geologicalDrive.surficialDepositKind == surficialDepositKindGlacialIce;
 
@@ -88,7 +88,8 @@ namespace derivean::engine::terrainArchetypes::detail {
         const double liveFlowSignal = evaluateHermiteSmoothStep(
             0.05, 0.35, sanitizeNonNegativeDouble(worldContext.liveFlowVelocityMetersPerSecond));
         const double nonTurfGuard =
-            (volumeSample.primaryMatterClass == volumetricMatterOrganicTurfMoss && wetnessFraction < 0.70) ? 0.0 : 1.0;
+            (volumeSample.primaryMatterClass == surfaceMatterClassOrganicTurfMoss && wetnessFraction < 0.70) ? 0.0
+                                                                                                             : 1.0;
         riverBoulderDensity = landWeight * gentleBankGate * nonTurfGuard *
                               std::max({wetChannelSignal, wetCobbleBarSignal, liveFlowSignal}) * 0.88;
     }

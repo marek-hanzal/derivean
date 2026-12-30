@@ -20,11 +20,4 @@ namespace derivean::render::terrainTileManager::detail {
     std::unordered_map<TerrainTileBoundsKey, TerrainTileGpuSlot::CdlodSolidSlot, TerrainTileBoundsKeyHash>&
         stagedSlotsOut);
 
-[[nodiscard]] bool stageVolumetricTilesIntoFreeRangeArena(
-    SDL_GPUDevice* device, CoalescedGpuUploadStreamer& streamer, TerrainTileGpuArenaState& arenaState,
-    std::span<const CompiledTilePointer> incomingTiles, const TerrainTileBoundsSet& incomingBounds,
-    const TerrainTileBoundsSet& hotBounds,
-    std::unordered_map<TerrainTileBoundsKey, TerrainTileGpuSlot::VolumetricSolidSlot, TerrainTileBoundsKeyHash>&
-        stagedSlotsOut);
-
 } // namespace derivean::render::terrainTileManager::detail

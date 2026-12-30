@@ -1,7 +1,7 @@
 #pragma once
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeHierarchy.hpp"
@@ -164,19 +164,14 @@ namespace derivean::engine::test::detail {
                                                        .distanceToObserverMeters = 524'288.0,
                                                        .horizontalFilterWidthMeters = 4'096.0,
                                                        .metersPerPixel = 480.0});
-    const double nearThreeDimensionalDelta = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
-        rimWorldPosition, rimElevationMeters, rimElevationMeters, impactContext, impactWeights, 0.25);
-    const double farThreeDimensionalDelta = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
-        rimWorldPosition, rimElevationMeters, rimElevationMeters, impactContext, impactWeights, 4.0);
     if (!(nearRimSample.volume.threeDimensionalDetailAmplitudeMeters > 0.10f &&
           lodThreeRimSample.volume.threeDimensionalDetailAmplitudeMeters == 0.0f &&
-          farComposite.volume.threeDimensionalDetailAmplitudeMeters == 0.0f && farComposite.instances.empty() &&
-          std::abs(nearThreeDimensionalDelta) <= 1.85 && std::abs(farThreeDimensionalDelta) < 1.0e-6)) {
+          farComposite.volume.threeDimensionalDetailAmplitudeMeters == 0.0f && farComposite.instances.empty())) {
         std::fprintf(stderr,
                      "[FAIL] TerrainArchetypeTests: BolideImpactField LOD self-gating failed "
-                     "(nearAmp=%.2f lod3Amp=%.2f farDelta=%.4f)\n",
+                     "(nearAmp=%.2f lod3Amp=%.2f)\n",
                      nearRimSample.volume.threeDimensionalDetailAmplitudeMeters,
-                     lodThreeRimSample.volume.threeDimensionalDetailAmplitudeMeters, farThreeDimensionalDelta);
+                     lodThreeRimSample.volume.threeDimensionalDetailAmplitudeMeters);
         return false;
     }
 
@@ -203,7 +198,7 @@ namespace derivean::engine::test::detail {
         rimWorldPosition, rimElevationMeters, 0.55, {.rimScarpMask = 0.95}, makeCompositionContext(0.04, 0.06, 0.90));
 
     if (!(rimBedrock.linearAlbedoRgb.r > floorRegolith.linearAlbedoRgb.r &&
-          chuteTalus.primaryMatterClass == surfaceVolumetricTerrain::volumetricMatterTalusScree &&
+          chuteTalus.primaryMatterClass == surfaceExplorer::surfaceMatterClassTalusScree &&
           carbonateBedrock.linearAlbedoRgb.r > felsicBedrock.linearAlbedoRgb.r &&
           felsicBedrock.linearAlbedoRgb.r > maficBedrock.linearAlbedoRgb.r)) {
         std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: BolideImpactField mineralogy optics ordering failed\n");

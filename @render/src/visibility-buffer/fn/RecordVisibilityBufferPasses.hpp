@@ -4,6 +4,7 @@
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
+#include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
 #include "visibility-buffer/fn/AcquireVisibilityBufferPipelines.hpp"
@@ -28,6 +29,7 @@ inline void bindDeferredShadingSamplers(SDL_GPURenderPass* renderPass,
                                         const world::AtmosphereLookupTextures* atmosphereLookupTextures,
                                         const world::CascadeShadowRenderer* cascadeShadowRenderer,
                                         const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
+                                        const sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer,
                                         const VisibilityFallbackTextures& fallbacks, SDL_GPUSampler* linearClampSampler,
                                         SDL_GPUSampler* nearestClampSampler) noexcept {
     if (surfaceClipmap != nullptr) {
@@ -71,6 +73,17 @@ inline void bindDeferredShadingSamplers(SDL_GPURenderPass* renderPass,
         const SDL_GPUTextureSamplerBinding fallbackOcclusion{fallbacks.fallbackColorTexture2d, linearClampSampler};
         SDL_BindGPUFragmentSamplers(renderPass, 9U, &fallbackOcclusion, 1U);
     }
+    const bool hasSparseSdfAtlas = sparseSignedDistanceRenderer != nullptr &&
+                                   sparseSignedDistanceRenderer->isActiveForCurrentFrame() &&
+                                   sparseSignedDistanceRenderer->brickAtlasTexture() != nullptr &&
+                                   sparseSignedDistanceRenderer->indirectionClipmapTexture() != nullptr;
+    const SDL_GPUTextureSamplerBinding sparseSdfAtlasBinding{
+        hasSparseSdfAtlas ? sparseSignedDistanceRenderer->brickAtlasTexture() : fallbacks.fallbackTexture3d,
+        linearClampSampler};
+    SDL_BindGPUFragmentSamplers(renderPass, 10U, &sparseSdfAtlasBinding, 1U);
+    SDL_GPUTexture* indirectionTexture = hasSparseSdfAtlas ? sparseSignedDistanceRenderer->indirectionClipmapTexture()
+                                                           : fallbacks.fallbackIndirectionTexture3d;
+    SDL_BindGPUFragmentStorageTextures(renderPass, 0U, &indirectionTexture, 1U);
 }
 
 inline void dispatchResolveChannel(SDL_GPUComputePass* computePass, SDL_GPUComputePipeline* pipeline,
@@ -98,15 +111,6 @@ inline void dispatchActiveVisibilityChannelResolves(SDL_GPUComputePass* computeP
                                                      channelBindings.cdlodIndexBuffer};
         dispatchResolveChannel(computePass, pipelines.resolveCdlodPipeline, resources.visibilityPayloadTexture, buffers,
                                groupCountX, groupCountY);
-    }
-    if ((channelBindings.activeChannelMask &
-         visibilityChannelBitMask(VisibilityChannelIdentifier::VolumetricTerrain)) != 0U &&
-        channelBindings.volumetricVertexBuffer != nullptr && channelBindings.volumetricIndexBuffer != nullptr) {
-        const std::array<SDL_GPUBuffer*, 4U> buffers{resources.visibilityDepthBuffer, drawRecordStorageBuffer,
-                                                     channelBindings.volumetricVertexBuffer,
-                                                     channelBindings.volumetricIndexBuffer};
-        dispatchResolveChannel(computePass, pipelines.resolveVolumetricPipeline, resources.visibilityPayloadTexture,
-                               buffers, groupCountX, groupCountY);
     }
     if ((channelBindings.activeChannelMask &
          visibilityChannelBitMask(VisibilityChannelIdentifier::ArchetypeInstance)) != 0U &&

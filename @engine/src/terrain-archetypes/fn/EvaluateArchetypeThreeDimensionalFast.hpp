@@ -2,7 +2,6 @@
 
 #include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
 #include "terrain-archetypes/schema/ArchetypeCachedPointSample.hpp"
-#include "terrain-archetypes/schema/ArchetypeThreeDimensionalColumnCache.hpp"
 #include "terrain-archetypes/schema/ArchetypeThreeDimensionalDetailSample.hpp"
 #include "terrain-archetypes/schema/PreparedBolideTileCraterList.hpp"
 #include "terrain-archetypes/schema/RegionalArchetypeWeights.hpp"
@@ -33,42 +32,20 @@ void prepareBolideTileCraterList(const core::Vector3Double& tileCenterUnit, doub
                                  double planetRadiusMeters, double minimumFilterWidthMeters, std::uint64_t planetSeed,
                                  PreparedBolideTileCraterList& listOut) noexcept;
 
-// Precomputes horizontal 2D land-archetype gates once per brick column so 19 Y-levels and edge normals avoid repeats.
-[[nodiscard]] ArchetypeThreeDimensionalColumnCache prepareArchetypeThreeDimensionalColumnCache(
-    const core::Vector3Double& surfaceDirectionUnit, double macroSurfaceElevationMeters,
-    const WorldArchetypeContext& worldContext, const RegionalArchetypeWeights& regionalWeights,
-    double horizontalFilterWidthMeters, bool populateMatterParameters = false,
-    const PreparedBolideTileCraterList* preparedBolideCraters = nullptr) noexcept;
+struct ArchetypeLandCornerElevationSample {
+    double solidBedElevationMeters = 0.0;
+    float threeDimensionalDetailAmplitudeMeters = 0.0f;
+    bool valid = false;
+};
 
-// Fast cached signed-distance delta [m] matching evaluateArchetypeThreeDimensionalSignedDistanceDelta().
-[[nodiscard]] double evaluateArchetypeThreeDimensionalSignedDistanceDeltaCached(
-    const core::Vector3Double& queryWorldPositionMeters, double queryElevationMeters,
-    double macroSurfaceElevationMeters, const ArchetypeThreeDimensionalColumnCache& columnCache) noexcept;
-
-// Fast total chart-space signed-distance gradient (east, elevation, south) using exact analytical derivatives on
-// OrogenicFoldBelt and column-cached 2D gates on all other regional land archetypes.
-[[nodiscard]] core::Vector3Double evaluateArchetypeThreeDimensionalChartGradientCached(
-    const core::Vector3Double& planetFixedSurfaceMeters, double queryElevationMeters,
-    double macroSurfaceElevationMeters, double macroGradientEast, double macroGradientSouth, double cosineSlope,
-    const core::Vector3Double& chartEastUnit, const core::Vector3Double& surfaceDirectionUnit,
-    const core::Vector3Double& chartSouthUnit, double normalStepMeters,
-    const ArchetypeThreeDimensionalColumnCache& columnCache) noexcept;
-
-// Fast cached vertex surface-matter evaluation reusing precomputed macro point parameters when available.
-[[nodiscard]] ArchetypeThreeDimensionalDetailSample evaluateArchetypeThreeDimensionalSurfaceMatterCached(
-    const core::Vector3Double& queryWorldPositionMeters, double queryElevationMeters,
-    double macroSurfaceElevationMeters, const core::Vector3Double& outwardUnitNormalWorld, double upwardNormalCosine,
-    const WorldArchetypeContext& worldContext, const RegionalArchetypeWeights& regionalWeights,
-    double horizontalFilterWidthMeters, const ArchetypeThreeDimensionalColumnCache* columnCache = nullptr) noexcept;
-
-// Fast single-point macro elevation evaluator for exact 19x19 Band A coarse-brick corners and CDLOD tiles (zero
-// 3-tap finite slopes), optionally capturing the dominant archetype PointSample and using a pre-gathered bolide list.
+// Fast single-point macro 2.5D elevation evaluator for Band B/C CDLOD tiles and ColumnContextClipmap CPU sampling.
+// True 3D VolumeStack SDF evaluation lives exclusively in Slang compute shaders (@render/shader/sparse-sdf/).
 [[nodiscard]] ArchetypeLandCornerElevationSample evaluateArchetypeLandCornerElevationSample(
     const core::Vector3Double& surfaceDirectionUnit, const WorldArchetypeContext& worldContext,
     const RegionalArchetypeWeights& regionalWeights, double clampedDetailBudget, double horizontalFilterWidthMeters,
     ArchetypeCachedPointSample* cachedPointOut = nullptr,
     const PreparedBolideTileCraterList* preparedBolideCraters = nullptr,
     const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState = nullptr,
-    bool applyBandBGeologicalProjection = true) noexcept;
+    bool applyBandBGeologicalProjection = false) noexcept;
 
 } // namespace derivean::engine::terrainArchetypes

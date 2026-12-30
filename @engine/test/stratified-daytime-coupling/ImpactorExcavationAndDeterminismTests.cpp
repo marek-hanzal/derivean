@@ -67,7 +67,6 @@ bool verifySelectiveDirtyRegionBudgetAndBitwiseDeterminism() {
     const auto startClock = std::chrono::steady_clock::now();
     const StratifiedDaytimeStepReport budgetReport =
         advanceStratifiedDaytimeCouplingStep(largeVolume, catalog, nullptr, budgetParameters);
-    const auto brickKeys = collectOverlappingVolumetricBrickKeys(budgetReport.dirtyRegionMask, 4U, 0.25);
     const double elapsedMilliseconds =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startClock).count();
 
@@ -86,14 +85,14 @@ bool verifySelectiveDirtyRegionBudgetAndBitwiseDeterminism() {
           budgetReport.dirtyRegionMask.hasAnyDirtyRegion && budgetReport.dirtyRegionMask.dirtyColumnFraction > 0.0 &&
           budgetReport.dirtyRegionMask.dirtyColumnFraction < 0.08 &&
           !budgetReport.dirtyRegionMask.dirtyVolumetricBricks.empty() &&
-          !budgetReport.dirtyRegionMask.dirtyCollisionTiles.empty() && !brickKeys.empty() &&
+          !budgetReport.dirtyRegionMask.dirtyCollisionTiles.empty() &&
           elapsedMilliseconds < maximumElapsedMilliseconds)) {
-        std::printf("dirtyBudget FAIL: accepted=%d error=%.3e dirtyFraction=%.4f bricks=%zu tiles=%zu keys=%zu "
+        std::printf("dirtyBudget FAIL: accepted=%d error=%.3e dirtyFraction=%.4f bricks=%zu tiles=%zu "
                     "elapsed=%.3fms\n",
                     budgetReport.stepAccepted ? 1 : 0, budgetReport.maximumRelativeMassError,
                     budgetReport.dirtyRegionMask.dirtyColumnFraction,
                     budgetReport.dirtyRegionMask.dirtyVolumetricBricks.size(),
-                    budgetReport.dirtyRegionMask.dirtyCollisionTiles.size(), brickKeys.size(), elapsedMilliseconds);
+                    budgetReport.dirtyRegionMask.dirtyCollisionTiles.size(), elapsedMilliseconds);
         return false;
     }
 
@@ -207,10 +206,9 @@ bool checkStratifiedDaytimeCoupling() {
     const bool coseismicAeolian = checkCoseismicAndAeolianCausalityTests();
     const bool impactorLeaching = checkImpactorExcavationTests();
     const bool budgetDeterminism = checkDirtyRegionBudgetAndDeterminismTests();
-    const bool reviewContracts =
-        checkMultiFluidAndBoundaryContractTests() && checkMultiSpanArchAndDirectionalSeismicTests() &&
-        checkLiveDaytimeOverlapAndIdempotenceTests() && checkLiveDaytimeBrickAndCollisionTests() &&
-        checkLiveDaytimeRouteIndependenceAndArchiveTests();
+    const bool reviewContracts = checkMultiFluidAndBoundaryContractTests() &&
+                                 checkMultiSpanArchAndDirectionalSeismicTests() &&
+                                 checkLiveDaytimeRouteIndependenceAndArchiveTests();
     const bool allPassed =
         porousFlow && iversonLandslide && coseismicAeolian && impactorLeaching && budgetDeterminism && reviewContracts;
     std::printf(

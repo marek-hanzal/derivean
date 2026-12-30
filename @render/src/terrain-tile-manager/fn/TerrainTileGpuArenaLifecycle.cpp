@@ -2,7 +2,6 @@
 
 #include "archetype-fluid/fn/TileFluidGpuArenaTransfer.hpp"
 #include "archetype-fluid/schema/ArchetypeFluidGpuVertex.hpp"
-#include "surface-volumetric-terrain/schema/VolumetricTerrainGpuVertex.hpp"
 #include "terrain-tile-manager/fn/BuildCdlodStitchedIndices.hpp"
 #include "terrain-tile-manager/schema/CdlodTerrainGpuVertex.hpp"
 
@@ -38,37 +37,6 @@ void commitOrRollbackFixedSlotArena(SDL_GPUDevice* device, FixedArenaType& arena
     arena.hasPendingMutation = false;
 }
 
-void commitOrRollbackVolumetricArena(SDL_GPUDevice* device, TerrainTileGpuArenaState::VolumetricSolidArena& arena,
-                                     bool wasSubmitted) noexcept {
-    if (!arena.hasPendingMutation) {
-        return;
-    }
-    if (wasSubmitted) {
-        releaseBufferIfNonNull(device, arena.retiredVertexStorageBuffer);
-        releaseBufferIfNonNull(device, arena.retiredIndexBuffer);
-    } else {
-        if (arena.retiredVertexStorageBuffer != nullptr) {
-            releaseBufferIfNonNull(device, arena.vertexStorageBuffer);
-            arena.vertexStorageBuffer = arena.retiredVertexStorageBuffer;
-            arena.retiredVertexStorageBuffer = nullptr;
-        }
-        if (arena.retiredIndexBuffer != nullptr) {
-            releaseBufferIfNonNull(device, arena.indexBuffer);
-            arena.indexBuffer = arena.retiredIndexBuffer;
-            arena.retiredIndexBuffer = nullptr;
-        }
-        arena.vertexCapacityCount = arena.previousVertexCapacityCount;
-        arena.indexCapacityCount = arena.previousIndexCapacityCount;
-        arena.vertexHighWaterCount = arena.previousVertexHighWaterCount;
-        arena.indexHighWaterCount = arena.previousIndexHighWaterCount;
-        arena.freeVertexRanges = arena.previousFreeVertexRanges;
-        arena.freeIndexRanges = arena.previousFreeIndexRanges;
-    }
-    arena.previousFreeVertexRanges.clear();
-    arena.previousFreeIndexRanges.clear();
-    arena.hasPendingMutation = false;
-}
-
 } // namespace
 
 void releaseTerrainTileGpuArenas(SDL_GPUDevice* device, TerrainTileGpuArenaState& arenaState) noexcept {
@@ -85,10 +53,6 @@ void releaseTerrainTileGpuArenas(SDL_GPUDevice* device, TerrainTileGpuArenaState
     arenaState.deferredReleaseBuffers.clear();
     releaseBufferIfNonNull(resolvedDevice, arenaState.cdlodArena.vertexStorageBuffer);
     releaseBufferIfNonNull(resolvedDevice, arenaState.cdlodArena.retiredVertexStorageBuffer);
-    releaseBufferIfNonNull(resolvedDevice, arenaState.volumetricArena.vertexStorageBuffer);
-    releaseBufferIfNonNull(resolvedDevice, arenaState.volumetricArena.retiredVertexStorageBuffer);
-    releaseBufferIfNonNull(resolvedDevice, arenaState.volumetricArena.indexBuffer);
-    releaseBufferIfNonNull(resolvedDevice, arenaState.volumetricArena.retiredIndexBuffer);
     releaseBufferIfNonNull(resolvedDevice, arenaState.opaqueFluidArena.vertexStorageBuffer);
     releaseBufferIfNonNull(resolvedDevice, arenaState.opaqueFluidArena.retiredVertexStorageBuffer);
     releaseBufferIfNonNull(resolvedDevice, arenaState.translucentFluidArena.vertexStorageBuffer);
@@ -103,8 +67,6 @@ void invalidateTerrainTileGpuArenas(TerrainTileGpuArenaState& arenaState) noexce
     }
     arenaState.deferredReleaseBuffers.clear();
     releaseBufferIfNonNull(device, arenaState.cdlodArena.retiredVertexStorageBuffer);
-    releaseBufferIfNonNull(device, arenaState.volumetricArena.retiredVertexStorageBuffer);
-    releaseBufferIfNonNull(device, arenaState.volumetricArena.retiredIndexBuffer);
     releaseBufferIfNonNull(device, arenaState.opaqueFluidArena.retiredVertexStorageBuffer);
     releaseBufferIfNonNull(device, arenaState.translucentFluidArena.retiredVertexStorageBuffer);
 
@@ -117,13 +79,6 @@ void invalidateTerrainTileGpuArenas(TerrainTileGpuArenaState& arenaState) noexce
     arenaState.cdlodArena.freeSlotIndices.clear();
     arenaState.cdlodArena.previousFreeSlotIndices.clear();
     arenaState.cdlodArena.hasPendingMutation = false;
-
-    arenaState.volumetricArena.vertexHighWaterCount = arenaState.volumetricArena.indexHighWaterCount = 0U;
-    arenaState.volumetricArena.freeVertexRanges.clear();
-    arenaState.volumetricArena.freeIndexRanges.clear();
-    arenaState.volumetricArena.previousFreeVertexRanges.clear();
-    arenaState.volumetricArena.previousFreeIndexRanges.clear();
-    arenaState.volumetricArena.hasPendingMutation = false;
 
     arenaState.opaqueFluidArena.allocatedSlotCount = 0U;
     arenaState.opaqueFluidArena.freeSlotIndices.clear();
@@ -139,9 +94,6 @@ void invalidateTerrainTileGpuArenas(TerrainTileGpuArenaState& arenaState) noexce
 
 std::size_t computeAllocatedTerrainTileGpuBytes(const TerrainTileGpuArenaState& arenaState) noexcept {
     return static_cast<std::size_t>(arenaState.cdlodArena.vertexCapacityCount) * sizeof(CdlodTerrainGpuVertex) +
-           static_cast<std::size_t>(arenaState.volumetricArena.vertexCapacityCount) *
-               sizeof(world::VolumetricTerrainGpuVertex) +
-           static_cast<std::size_t>(arenaState.volumetricArena.indexCapacityCount) * sizeof(std::uint16_t) +
            static_cast<std::size_t>(arenaState.opaqueFluidArena.vertexCapacityCount) *
                sizeof(archetypeFluid::ArchetypeFluidGpuVertex) +
            static_cast<std::size_t>(arenaState.translucentFluidArena.vertexCapacityCount) *
@@ -165,7 +117,6 @@ void finishTerrainTileGpuArenaSubmission(TerrainTileGpuArenaState& arenaState, b
     }
     arenaState.deferredReleaseBuffers.clear();
     commitOrRollbackFixedSlotArena(device, arenaState.cdlodArena, wasSubmitted);
-    commitOrRollbackVolumetricArena(device, arenaState.volumetricArena, wasSubmitted);
     commitOrRollbackFixedSlotArena(device, arenaState.opaqueFluidArena, wasSubmitted);
     commitOrRollbackFixedSlotArena(device, arenaState.translucentFluidArena, wasSubmitted);
 

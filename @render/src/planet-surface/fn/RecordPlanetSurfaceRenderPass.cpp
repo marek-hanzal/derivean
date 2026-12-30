@@ -179,7 +179,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             renderPass, inputs.commandBuffer, cameraFrameUniforms, surfaceUniforms, sharedAtmosphereLookupPointer,
             preparedFrame.magmaCrustUniforms, cascadeShadowUniforms, inputs.surfaceClipmap, inputs.volumetricCloudNoise,
             inputs.atmosphereLookupTextures, inputs.cascadeShadowRenderer, inputs.screenSpaceOcclusion,
-            useLinearHdrPipeline, useFastFroxelPipeline);
+            inputs.sparseSignedDistanceRenderer, useLinearHdrPipeline, useFastFroxelPipeline);
     }
     if (inputs.skyRenderer != nullptr) {
         inputs.skyRenderer->drawComposite(renderPass, inputs.commandBuffer, skyUniforms, *inputs.skyTextures,

@@ -3,15 +3,14 @@
 #include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
 #include "planet-surface/fn/PackSurfaceAlbedo.hpp"
 #include "planet-surface/fn/PackSurfaceTemperatureAndAttributes.hpp"
+#include "planet-surface/fn/PackTerrainVertexAttributes.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/schema/SurfaceOpticalProperties.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
-#include "surface-volumetric-terrain/fn/PackVolumetricTerrainGpuVertices.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/ApplyLiveSurficialArchetypeModifiers.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
-#include "terrain-archetypes/fn/InternalGeologicalBandBProjection.hpp"
 #include "terrain-archetypes/schema/ArchetypeCachedPointSample.hpp"
 #include "terrain-archetypes/schema/ArchetypeLodContext.hpp"
 #include "terrain-archetypes/schema/PreparedBolideTileCraterList.hpp"
@@ -105,21 +104,18 @@ inline void interpolateCdlodCoarseMorphTarget(std::uint32_t eastIndex, std::uint
     float temperatureKelvin = static_cast<float>(context.surfaceTemperatureKelvin);
     float stratigraphicBandPhase = 0.5f;
     float stratigraphicHeightOffsetMeters = 0.0f;
-    std::uint8_t primaryMatterClass = engine::surfaceVolumetricTerrain::volumetricMatterIgneousGranite;
-    std::uint8_t secondaryMatterClass = engine::surfaceVolumetricTerrain::volumetricMatterIgneousGranite;
+    std::uint8_t primaryMatterClass = engine::surfaceExplorer::surfaceMatterClassIgneousGranite;
+    std::uint8_t secondaryMatterClass = engine::surfaceExplorer::surfaceMatterClassIgneousGranite;
     float secondaryMatterBlend = 0.0f;
     bool authoritativeMoltenPlate = false;
-    const bool fullGeologicalStackOverride =
-        cachedPoint != nullptr && cachedPoint->hasGeologicalFieldSample && cachedPoint->geologicalStackWeight >= 0.999f;
 
     if (!weights.isFallback && primary == ArchetypeIdentifier::MoltenSilicateOcean) {
         linearAlbedoRgb = chilledSilicateCrustAlbedoRgb;
         roughness = chilledSilicateCrustRoughness;
         authoritativeMoltenPlate = true;
-        primaryMatterClass = engine::surfaceVolumetricTerrain::volumetricMatterMoltenSilicateCrust;
-        secondaryMatterClass = engine::surfaceVolumetricTerrain::volumetricMatterMaficCrystalline;
-    } else if (!fullGeologicalStackOverride && !weights.isFallback &&
-               primary == ArchetypeIdentifier::LiquidWaterOcean && primaryWeight > 0.995f) {
+        primaryMatterClass = engine::surfaceExplorer::surfaceMatterClassMoltenSilicateCrust;
+        secondaryMatterClass = engine::surfaceExplorer::surfaceMatterClassMaficCrystalline;
+    } else if (!weights.isFallback && primary == ArchetypeIdentifier::LiquidWaterOcean && primaryWeight > 0.995f) {
         const glm::vec3 drySeabedAlbedoRgb = engine::terrainArchetypes::detail::evaluateDataDrivenLithologyAlbedoRgb(
             context.basaltFraction, context.felsicFraction, context.carbonateFraction,
             context.biogenicCarbonateFraction);
@@ -144,8 +140,7 @@ inline void interpolateCdlodCoarseMorphTarget(std::uint32_t eastIndex, std::uint
         snowIceCover = volumeSample.snowIceCoverFraction;
         temperatureKelvin = volumeSample.temperatureKelvin;
         stratigraphicBandPhase = volumeSample.stratigraphicBandPhase;
-    } else if (!fullGeologicalStackOverride && !weights.isFallback && isCdlodSculptedLandArchetype(primary) &&
-               primaryWeight > 0.995f) {
+    } else if (!weights.isFallback && isCdlodSculptedLandArchetype(primary) && primaryWeight > 0.995f) {
         const core::Vector3Double worldPosition =
             core::scaleVector(context.unitDirection, planetRadiusMeters + fineElevation);
         const double upwardCosine = std::clamp(static_cast<double>(fineNormal.y), -1.0, 1.0);
@@ -180,7 +175,7 @@ inline void interpolateCdlodCoarseMorphTarget(std::uint32_t eastIndex, std::uint
         primaryMatterClass = volumeSample.primaryMatterClass;
         secondaryMatterClass = volumeSample.secondaryMatterClass;
         secondaryMatterBlend = volumeSample.secondaryMatterBlend;
-    } else if (!fullGeologicalStackOverride && !weights.isFallback) {
+    } else if (!weights.isFallback) {
         const core::Vector3Double worldPosition =
             core::scaleVector(context.unitDirection, planetRadiusMeters + fineElevation);
         const double upwardCosine = std::clamp(static_cast<double>(fineNormal.y), -1.0, 1.0);
@@ -198,23 +193,13 @@ inline void interpolateCdlodCoarseMorphTarget(std::uint32_t eastIndex, std::uint
         secondaryMatterBlend = blendedVolume.secondaryMatterBlend;
     }
 
-    if (!authoritativeMoltenPlate) {
-        const core::Vector3Double worldPosition =
-            core::scaleVector(context.unitDirection, planetRadiusMeters + fineElevation);
-        const auto geologicalOverlay = engine::terrainArchetypes::detail::applyBandBGeologicalSurfaceMatterToVertex(
-            worldPosition, fineElevation, fineNormal, context, weights, vertexSpacingMeters, cachedPoint,
-            stratigraphyState, linearAlbedoRgb, roughness, wetness, snowIceCover, temperatureKelvin,
-            stratigraphicBandPhase, primaryMatterClass, secondaryMatterClass, secondaryMatterBlend);
-        if (geologicalOverlay.active) {
-            stratigraphicHeightOffsetMeters = geologicalOverlay.stratigraphicHeightOffsetMeters;
-        }
-    }
+    // Band B/C CDLOD uses macro 2.5D constituent optics until Issue #617 migrates distant terrain to GPU Meshlets.
 
     const engine::surfaceExplorer::SurfaceOpticalProperties opticalProperties{
         .roughness = roughness,
         .wetness = wetness,
         .exposedBedrockStrata =
-            primaryMatterClass <= engine::surfaceVolumetricTerrain::volumetricMatterEvaporiteSalt ? 1.0f : 0.0f,
+            primaryMatterClass <= engine::surfaceExplorer::surfaceMatterClassEvaporiteSalt ? 1.0f : 0.0f,
         .snowIceCover = snowIceCover,
         .mineralGrainScale = 0.5f,
     };
@@ -224,9 +209,10 @@ inline void interpolateCdlodCoarseMorphTarget(std::uint32_t eastIndex, std::uint
                                                   static_cast<float>(context.waterSurfaceReferenceElevationMeters),
                                                   temperatureKelvin, snowIceCover, authoritativeMoltenPlate)
             : 0.0f;
+    static_cast<void>(stratigraphyState);
     const float packedMaterialWord =
-        world::packVolumetricTerrainMaterialWord(1.0f, primaryMatterClass, secondaryMatterClass, secondaryMatterBlend,
-                                                 stratigraphicBandPhase, coastalWaterContactProximity);
+        world::packTerrainMaterialWord(1.0f, primaryMatterClass, secondaryMatterClass, secondaryMatterBlend,
+                                       stratigraphicBandPhase, coastalWaterContactProximity);
     const float packedTemperatureWord = world::packSurfaceTemperatureAndAttributesToSafeFloat(
         temperatureKelvin, opticalProperties, authoritativeMoltenPlate);
     const float packedAlbedoWord = world::packSurfaceMatteAlbedoToSafeFloat(linearAlbedoRgb, 0.0f, snowIceCover);

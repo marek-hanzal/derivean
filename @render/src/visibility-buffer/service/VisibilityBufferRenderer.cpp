@@ -1,4 +1,4 @@
-// Cohesive RAII GPU service (255 lines): owns portable 32-bit Visibility Buffer targets, draw-metadata upload,
+// Cohesive RAII GPU service (264 lines): owns portable 32-bit Visibility Buffer targets, draw-metadata upload,
 // analytical compute resolve dispatch, and deferred fullscreen shading pipelines for unified opaque rendering.
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 
@@ -78,7 +78,7 @@ bool VisibilityBufferRenderer::uploadDrawRecords(SDL_GPUCommandBuffer* commandBu
     if (device_ == nullptr || commandBuffer == nullptr) {
         return false;
     }
-    if (!fallbackTextures_.initializeOnce(commandBuffer)) {
+    if (!fallbackTextures_.initializeOnce(device_, commandBuffer)) {
         return false;
     }
     const std::uint32_t recordCount =
@@ -172,7 +172,8 @@ bool VisibilityBufferRenderer::recordSyncVisibilityDepthPass(
 
 bool VisibilityBufferRenderer::recordResolveVisibilitySurfacePass(
     SDL_GPUCommandBuffer* commandBuffer, const VisibilityCameraFrameUniforms& cameraFrameUniforms,
-    const world::PlanetSurfaceUniforms& surfaceUniforms, const VisibilityChannelBindings& channelBindings) noexcept {
+    const world::PlanetSurfaceUniforms& surfaceUniforms, const VisibilityChannelBindings& channelBindings,
+    bool preservePreResolvedSamples) noexcept {
     lastResolvePassEncodeMilliseconds_ = 0.0;
     if (device_ == nullptr || commandBuffer == nullptr || resources_.visibilityPayloadTexture == nullptr ||
         resources_.visibilityDepthBuffer == nullptr || resources_.resolvedSurfaceBuffer == nullptr) {
@@ -183,7 +184,9 @@ bool VisibilityBufferRenderer::recordResolveVisibilitySurfacePass(
         return true;
     }
     const auto started = std::chrono::steady_clock::now();
-    const SDL_GPUStorageBufferReadWriteBinding resolvedWriteBinding{resources_.resolvedSurfaceBuffer, true, 0U, 0U, 0U};
+    // Preserve Channel 6 (Sparse SDF) pre-resolved samples by binding cycle=false when Sparse SDF ran earlier.
+    const SDL_GPUStorageBufferReadWriteBinding resolvedWriteBinding{resources_.resolvedSurfaceBuffer,
+                                                                    !preservePreResolvedSamples, 0U, 0U, 0U};
     SDL_GPUComputePass* computePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &resolvedWriteBinding, 1U);
     if (computePass == nullptr) {
         return false;
@@ -212,7 +215,8 @@ void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
     const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
     const world::AtmosphereLookupTextures* atmosphereLookupTextures,
     const world::CascadeShadowRenderer* cascadeShadowRenderer,
-    const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion, bool useLinearHdrPipeline,
+    const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
+    const sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer, bool useLinearHdrPipeline,
     bool useFastFroxelPipeline) const noexcept {
     lastDeferredShadingEncodeMilliseconds_ = 0.0;
     if (renderPass == nullptr || commandBuffer == nullptr || resources_.visibilityDepthBuffer == nullptr ||
@@ -230,11 +234,16 @@ void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
     const auto started = std::chrono::steady_clock::now();
     SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
     detail::bindDeferredShadingSamplers(renderPass, surfaceClipmap, volumetricCloudNoise, atmosphereLookupTextures,
-                                        cascadeShadowRenderer, screenSpaceOcclusion, fallbackTextures_,
-                                        linearClampSampler_, nearestClampSampler_);
-    const std::array<SDL_GPUBuffer*, 2U> fragmentStorageBuffers{resources_.visibilityDepthBuffer,
-                                                                resources_.resolvedSurfaceBuffer};
-    SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, fragmentStorageBuffers.data(), 2U);
+                                        cascadeShadowRenderer, screenSpaceOcclusion, sparseSignedDistanceRenderer,
+                                        fallbackTextures_, linearClampSampler_, nearestClampSampler_);
+    SDL_GPUBuffer* sparseSdfGridStateBuffer =
+        (sparseSignedDistanceRenderer != nullptr && sparseSignedDistanceRenderer->isActiveForCurrentFrame() &&
+         sparseSignedDistanceRenderer->gridStateStorageBuffer() != nullptr)
+            ? sparseSignedDistanceRenderer->gridStateStorageBuffer()
+            : fallbackTextures_.fallbackSparseSdfGridStateBuffer;
+    const std::array<SDL_GPUBuffer*, 3U> fragmentStorageBuffers{
+        resources_.visibilityDepthBuffer, resources_.resolvedSurfaceBuffer, sparseSdfGridStateBuffer};
+    SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, fragmentStorageBuffers.data(), 3U);
 
     const world::AtmosphereLookupSamplingUniforms resolvedLookup =
         atmosphereLookupUniforms != nullptr ? *atmosphereLookupUniforms : world::AtmosphereLookupSamplingUniforms{};

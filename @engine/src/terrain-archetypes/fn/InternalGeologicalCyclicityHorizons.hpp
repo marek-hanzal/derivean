@@ -79,12 +79,11 @@ inline void populateConservedCyclicFallbackHorizons(const WorldArchetypeContext&
             // Hematite/goethite aridity oxidation tinting on subaerial siliciclastic/carbonate horizons (Rye & Holland
             // 1998; Kokaly et al. 2017): warm sunlit buff caprock -> oxidized redbed terracotta -> crimson precipice.
             if (row.oxidationTintWeight > 1.0e-3f) {
-                const glm::vec3 oxidizedTargetRgb =
-                    row.carbonateShare > 0.25
-                        ? glm::mix(surfaceVolumetricTerrain::volumetricIronOxideHematiteBandAlbedoRgb,
-                                   surfaceExplorer::redbedSandstoneAlbedoRgb, 0.50f)
-                        : glm::mix(surfaceExplorer::aridSandstoneOchreAlbedoRgb,
-                                   surfaceExplorer::redbedSandstoneAlbedoRgb, 0.62f);
+                const glm::vec3 oxidizedTargetRgb = row.carbonateShare > 0.25
+                                                        ? glm::mix(surfaceExplorer::ironOxideHematiteBandAlbedoRgb,
+                                                                   surfaceExplorer::redbedSandstoneAlbedoRgb, 0.50f)
+                                                        : glm::mix(surfaceExplorer::aridSandstoneOchreAlbedoRgb,
+                                                                   surfaceExplorer::redbedSandstoneAlbedoRgb, 0.62f);
                 const float tintBlend = static_cast<float>(
                     std::clamp(static_cast<double>(row.oxidationTintWeight) * aridityOxidation * 0.72, 0.0, 0.72));
                 horizon.linearAlbedoRgb =

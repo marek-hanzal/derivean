@@ -4,11 +4,9 @@
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
+#include "surface-player-collision/fn/RefreshLocalSignedDistanceCollisionBody.hpp"
 #include "surface-player-collision/fn/RefreshSurfaceCollisionPatchBody.hpp"
-#include "surface-player-collision/fn/RefreshVolumetricTerrainCollisionBody.hpp"
-#include "surface-player-collision/fn/RefreshVolumetricWaterSurfaceCollisionBody.hpp"
 #include "surface-player-collision/fn/StepJoltSurfaceCharacter.hpp"
-#include "surface-player-collision/schema/VolumetricWaterSurfaceCollisionState.hpp"
 #include "surface-player-collision/service/JoltSurfaceWorldLayers.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 
@@ -18,6 +16,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <utility>
 
 namespace derivean::engine::surfaceExplorer {
 
@@ -28,10 +27,9 @@ struct SurfacePlayerCollision::Resources {
     JPH::PhysicsSystem world;
     JPH::Ref<JPH::CharacterVirtual> character;
     JPH::BodyID terrainBody;
-    JPH::BodyID waterSurfaceBody;
     SurfaceCollisionPatchState patchState;
-    VolumetricTerrainCollisionState volumetricState;
-    VolumetricWaterSurfaceCollisionState waterSurfaceState;
+    LocalSignedDistanceCollisionBodyState signedDistanceState;
+    std::shared_ptr<const LocalSignedDistanceCollisionField> pendingSignedDistanceField;
     std::uint64_t completedTerrainRebuildCount = 0U;
     bool invalidated = true;
 
@@ -51,11 +49,6 @@ struct SurfacePlayerCollision::Resources {
             bodies.DestroyBody(terrainBody);
             terrainBody = JPH::BodyID{};
         }
-        if (!waterSurfaceBody.IsInvalid()) {
-            bodies.RemoveBody(waterSurfaceBody);
-            bodies.DestroyBody(waterSurfaceBody);
-            waterSurfaceBody = JPH::BodyID{};
-        }
     }
 };
 
@@ -67,21 +60,27 @@ SurfacePlayerCollision::~SurfacePlayerCollision() = default;
 void SurfacePlayerCollision::invalidateTerrain() noexcept {
     resources_->invalidated = true;
     resources_->patchState.valid = false;
-    resources_->volumetricState.valid = false;
-    resources_->waterSurfaceState.valid = false;
-    resources_->volumetricState.brickCache.invalidate();
-    resources_->volumetricState.brickShapeCache.clear();
+    resources_->signedDistanceState.active = false;
+    resources_->signedDistanceState.cachedShape = nullptr;
+}
+
+void SurfacePlayerCollision::setLocalSignedDistanceField(
+    std::shared_ptr<const LocalSignedDistanceCollisionField> field) noexcept {
+    resources_->pendingSignedDistanceField = std::move(field);
+}
+
+std::shared_ptr<const LocalSignedDistanceCollisionField> SurfacePlayerCollision::localSignedDistanceField()
+    const noexcept {
+    return resources_->pendingSignedDistanceField;
 }
 
 void SurfacePlayerCollision::deactivateVolumetricTerrainCollision() noexcept {
-    deactivateVolumetricTerrainCollisionBody(resources_->volumetricState, resources_->world, resources_->terrainBody,
-                                             resources_->invalidated);
-    deactivateVolumetricWaterSurfaceCollisionBody(resources_->waterSurfaceState, resources_->world,
-                                                  resources_->waterSurfaceBody);
+    deactivateLocalSignedDistanceCollisionBody(resources_->signedDistanceState, resources_->world,
+                                               resources_->terrainBody, resources_->invalidated);
 }
 
 bool SurfacePlayerCollision::hasActiveVolumetricTerrainCollision() const noexcept {
-    return resources_->volumetricState.active;
+    return resources_->signedDistanceState.active;
 }
 
 std::uint64_t SurfacePlayerCollision::terrainRebuildCount() const noexcept {
@@ -92,34 +91,20 @@ SurfacePlayerCollisionResult SurfacePlayerCollision::move(
     const SurfaceExplorer& explorer, const SurfaceRelief* relief, double radiusMeters, glm::dvec3 feetMeters,
     glm::dvec3 horizontalMetersPerSecond, double flightPitchMetersPerSecond, double verticalMetersPerSecond,
     bool jumping, double gravityMetersPerSecondSquared, double seconds, core::WorkQueue* workQueue) {
+    static_cast<void>(workQueue);
     auto& resources = *resources_;
-    if (explorer.flying && hasVolumetricTerrainPlanet(relief)) {
-        deactivateVolumetricTerrainCollision();
-        return SurfacePlayerCollisionResult{
-            .feetMeters = {feetMeters.x + horizontalMetersPerSecond.x * seconds,
-                           feetMeters.y + (verticalMetersPerSecond + flightPitchMetersPerSecond) * seconds,
-                           feetMeters.z + horizontalMetersPerSecond.z * seconds},
-            .verticalMetersPerSecond = 0.0,
-            .onGround = false,
-            .startedOnGround = false,
-            .impactSpeedMetersPerSecond = 0.0,
-            .hitCeiling = false,
-        };
-    }
-    if (shouldUseVolumetricTerrainCollision(explorer, relief, radiusMeters, feetMeters)) {
+    if (canUseLocalSignedDistanceCollisionField(explorer, resources.pendingSignedDistanceField, radiusMeters,
+                                                feetMeters)) {
         resources.patchState.valid = false;
-        const bool terrainRebuilt = refreshVolumetricTerrainCollisionBody(
-            resources.volumetricState, resources.world, resources.allocator, resources.terrainBody,
-            resources.invalidated, explorer, *relief, radiusMeters, feetMeters, workQueue);
-        const bool waterSurfaceRebuilt = refreshVolumetricWaterSurfaceCollisionBody(
-            resources.waterSurfaceState, resources.world, resources.waterSurfaceBody, explorer, *relief, radiusMeters,
-            feetMeters);
-        if (terrainRebuilt || waterSurfaceRebuilt) {
+        if (refreshLocalSignedDistanceCollisionBody(resources.signedDistanceState, resources.world,
+                                                    resources.terrainBody, resources.invalidated,
+                                                    resources.pendingSignedDistanceField)) {
             ++resources.completedTerrainRebuildCount;
             resources.world.OptimizeBroadPhase();
         }
     } else {
-        deactivateVolumetricTerrainCollision();
+        deactivateLocalSignedDistanceCollisionBody(resources.signedDistanceState, resources.world,
+                                                   resources.terrainBody, resources.invalidated);
         refreshSurfaceCollisionPatchBody(resources.patchState, resources.world, resources.allocator,
                                          resources.terrainBody, resources.completedTerrainRebuildCount,
                                          resources.invalidated, explorer, relief, radiusMeters, feetMeters);

@@ -1,14 +1,12 @@
 #pragma once
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
-#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 #include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/InternalBolideAndAreniteProjections.hpp"
-#include "terrain-archetypes/fn/InternalJointedAreniteDetail.hpp"
 #include "terrain-archetypes/fn/InternalJointedAreniteField.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -119,51 +117,21 @@ namespace derivean::engine::test::detail {
         return false;
     }
 
-    // 3. Band A 3D overhanging ironstone cornice gate: bounded (<= 2.2 m, |d/dy| <= 0.42), zero on floor & Band B.
-    double maximumOverhangMagnitudeMeters = 0.0;
-    double maximumVerticalDerivative = 0.0;
-    for (int heightStep = 14; heightStep <= 74; ++heightStep) {
-        const double shaftElevationMeters = pillarContext.elevationMeters + 10.0 + static_cast<double>(heightStep);
-        const core::Vector3Double shaftPosition =
-            core::scaleVector(pillarContext.unitDirection, pillarContext.planetRadiusMeters + shaftElevationMeters);
-        const double deltaCenter = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
-            shaftPosition, shaftElevationMeters, shaftElevationMeters, pillarContext, pillarWeights, 0.5);
-        const double deltaAbove = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
-            core::scaleVector(pillarContext.unitDirection,
-                              pillarContext.planetRadiusMeters + shaftElevationMeters + 0.25),
-            shaftElevationMeters + 0.25, shaftElevationMeters, pillarContext, pillarWeights, 0.5);
-        maximumOverhangMagnitudeMeters = std::max(maximumOverhangMagnitudeMeters, std::abs(deltaCenter));
-        maximumVerticalDerivative = std::max(maximumVerticalDerivative, std::abs(deltaAbove - deltaCenter) / 0.25);
-    }
-    const double floorDelta = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
-        makeRadialQueryPosition(pillarContext, 9.0), pillarContext.elevationMeters + 9.0,
-        pillarContext.elevationMeters + 9.0, pillarContext, pillarWeights, 0.5);
-    const double coarseDelta = evaluateArchetypeThreeDimensionalSignedDistanceDelta(
-        makeRadialQueryPosition(pillarContext, 44.0), pillarContext.elevationMeters + 44.0,
-        pillarContext.elevationMeters + 44.0, pillarContext, pillarWeights, 12.0);
-    if (!(maximumOverhangMagnitudeMeters > 0.55 && maximumOverhangMagnitudeMeters <= 2.2 &&
-          maximumVerticalDerivative <= 0.42 && std::abs(floorDelta) < 1.0e-6 && std::abs(coarseDelta) < 1.0e-6)) {
-        std::fprintf(stderr,
-                     "[FAIL] TerrainArchetypeTests: JointedArenitePillarField 3D cornice gate failed "
-                     "(max=%.2f dDy=%.3f floor=%.3f coarse=%.3f)\n",
-                     maximumOverhangMagnitudeMeters, maximumVerticalDerivative, floorDelta, coarseDelta);
-        return false;
-    }
-
-    // 4. Sandstone shaft, rusty ironstone ledge, mossy chasm floor, and barren-world desert quartz sand fallback.
+    // 3. Sandstone shaft, rusty ironstone ledge, mossy chasm floor, and barren-world desert quartz sand fallback.
     const terrainArchetypes::detail::JointedArenitePointSample shaftPoint{
         .chasmFloorElevationOffsetMeters = 10.0, .heightAboveChasmFloorMeters = 36.0, .pillarWallMask = 1.0};
-    double bestIronstoneHeight = 36.0, bestSandstoneHeight = 36.0, maxStrataWave = -10.0, bestNeutralAbsWave = 10.0;
+    double bestIronstoneHeight = 36.0, bestSandstoneHeight = 36.0;
+    float maxPhase = -10.0f, brightestSandstoneGreen = -1.0f;
     for (int heightMeters = 18; heightMeters <= 56; ++heightMeters) {
-        const double wave = terrainArchetypes::detail::evaluateJointedAreniteIronstoneStrataWave(
-            static_cast<double>(heightMeters), makeRadialQueryPosition(pillarContext, 10.0 + heightMeters),
-            pillarContext.planetSeed);
-        if (wave > maxStrataWave) {
-            maxStrataWave = wave;
+        const auto probeMatter = terrainArchetypes::detail::projectJointedAreniteSurfaceMatter(
+            makeRadialQueryPosition(pillarContext, 10.0 + heightMeters),
+            pillarContext.elevationMeters + 10.0 + heightMeters, 0.28, shaftPoint, pillarContext);
+        if (probeMatter.stratigraphicBandPhase > maxPhase) {
+            maxPhase = probeMatter.stratigraphicBandPhase;
             bestIronstoneHeight = static_cast<double>(heightMeters);
         }
-        if (std::abs(wave) < bestNeutralAbsWave) {
-            bestNeutralAbsWave = std::abs(wave);
+        if (probeMatter.stratigraphicBandPhase < 0.45f && probeMatter.linearAlbedoRgb.g > brightestSandstoneGreen) {
+            brightestSandstoneGreen = probeMatter.linearAlbedoRgb.g;
             bestSandstoneHeight = static_cast<double>(heightMeters);
         }
     }
@@ -183,14 +151,14 @@ namespace derivean::engine::test::detail {
     const auto barrenFloorMatter = terrainArchetypes::detail::projectJointedAreniteSurfaceMatter(
         makeRadialQueryPosition(barrenContext, 10.0), barrenContext.elevationMeters + 10.0, 0.98, floorPoint,
         barrenContext);
-    if (!(sandstoneMatter.primaryMatterClass == surfaceVolumetricTerrain::volumetricMatterSandstoneSedimentary &&
+    if (!(sandstoneMatter.primaryMatterClass == surfaceExplorer::surfaceMatterClassSandstoneSedimentary &&
           sandstoneMatter.linearAlbedoRgb.r > sandstoneMatter.linearAlbedoRgb.b + 0.045f &&
           ironstoneMatter.linearAlbedoRgb.g < sandstoneMatter.linearAlbedoRgb.g - 0.03f &&
           ironstoneMatter.linearAlbedoRgb.r * sandstoneMatter.linearAlbedoRgb.b >
               sandstoneMatter.linearAlbedoRgb.r * ironstoneMatter.linearAlbedoRgb.b * 1.15f &&
-          mossyFloorMatter.primaryMatterClass == surfaceVolumetricTerrain::volumetricMatterOrganicTurfMoss &&
+          mossyFloorMatter.primaryMatterClass == surfaceExplorer::surfaceMatterClassOrganicTurfMoss &&
           mossyFloorMatter.linearAlbedoRgb.g > mossyFloorMatter.linearAlbedoRgb.r &&
-          barrenFloorMatter.primaryMatterClass == surfaceVolumetricTerrain::volumetricMatterSandAeolian &&
+          barrenFloorMatter.primaryMatterClass == surfaceExplorer::surfaceMatterClassSandAeolian &&
           barrenFloorMatter.linearAlbedoRgb.r > barrenFloorMatter.linearAlbedoRgb.g &&
           sandstoneMatter.bareBedrockExposure == 0.0f)) {
         std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: JointedArenitePillarField optics check failed\n");

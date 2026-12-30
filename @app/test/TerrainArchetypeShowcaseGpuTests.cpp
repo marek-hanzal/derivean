@@ -113,15 +113,27 @@ bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevi
         const PatchColorStatistics skyStatistics =
             image ? measureSurfacePatchColor(*image, 128, 24, 1024, 140) : PatchColorStatistics{};
         const auto& tileManager = surfaceRenderer.terrainTileManager();
+        const auto& sparseSdfRenderer = surfaceRenderer.sparseSignedDistanceRenderer();
+        const bool sdfVramWithinBudget =
+            sparseSdfRenderer.allocatedGpuBytes() <= render::sparseSdf::sparseSdfMaximumAllowedGpuBytes;
+        const bool collisionReadbackOk =
+            !sparseSdfRenderer.isActiveForCurrentFrame() ||
+            (sparseSdfRenderer.latestCollisionField() != nullptr && sparseSdfRenderer.latestCollisionField()->valid);
         const bool posePassed = saved && tileManager.activeTileCount() > 0U && tileManager.activeTriangleCount() > 0U &&
-                                groundStatistics.meanLuminance > 4.0 && skyStatistics.meanLuminance > 4.0;
+                                tileManager.activeVolumetricTileCount() == 0U && sdfVramWithinBudget &&
+                                collisionReadbackOk && groundStatistics.meanLuminance > 4.0 &&
+                                skyStatistics.meanLuminance > 4.0;
         std::printf("[archetype-showcase] archetype=%s pose=%s saved=%s tiles=%zu (cdlod=%zu,vol=%zu,fluid=%zu) "
+                    "sdf=(active=%d,bricks=%u,vram=%.2fMB,bake=%.2fms,ray=%.2fms,bubble=%d) "
                     "tris=%zu draws=%zu bake=%.2fms encode=%.2fms vram=%.2fMB lum=(sky=%.1f,ground=%.1f) pass=%d\n",
                     archetypeName.c_str(), pose.suffix, outputPath.string().c_str(), tileManager.activeTileCount(),
                     tileManager.activeCdlodTileCount(), tileManager.activeVolumetricTileCount(),
-                    tileManager.activeFluidTileCount(), tileManager.activeTriangleCount(),
-                    tileManager.activeDrawCallCount(), tileManager.lastTileBakeMilliseconds(),
-                    surfaceRenderer.lastGpuEncodeMilliseconds(),
+                    tileManager.activeFluidTileCount(), sparseSdfRenderer.isActiveForCurrentFrame() ? 1 : 0,
+                    sparseSdfRenderer.activeBrickCount(),
+                    static_cast<double>(sparseSdfRenderer.allocatedGpuBytes()) / (1024.0 * 1024.0),
+                    sparseSdfRenderer.lastBakeEncodeMilliseconds(), sparseSdfRenderer.lastRaymarchEncodeMilliseconds(),
+                    collisionReadbackOk ? 1 : 0, tileManager.activeTriangleCount(), tileManager.activeDrawCallCount(),
+                    tileManager.lastTileBakeMilliseconds(), surfaceRenderer.lastGpuEncodeMilliseconds(),
                     static_cast<double>(tileManager.allocatedGpuBytes()) / (1024.0 * 1024.0),
                     skyStatistics.meanLuminance, groundStatistics.meanLuminance, posePassed ? 1 : 0);
         passed &= posePassed;

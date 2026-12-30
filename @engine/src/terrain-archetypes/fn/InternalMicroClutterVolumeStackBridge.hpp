@@ -1,18 +1,16 @@
 #pragma once
 
 #include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/constant/GeologicalVolumeStackConstants.hpp"
-#include "terrain-archetypes/fn/EvaluateGeologicalVolumeStack.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalGeologicalColumnMacroCoupling.hpp"
 #include "terrain-archetypes/fn/InternalMicroClutterLattice.hpp"
 #include "terrain-archetypes/fn/PrepareGeologicalColumnStack.hpp"
 #include "terrain-archetypes/fn/ResolveArchetypeGeologicalStackRecipe.hpp"
 #include "terrain-archetypes/schema/ArchetypeCachedPointSample.hpp"
-#include "terrain-archetypes/schema/ArchetypeLodContext.hpp"
 #include "terrain-archetypes/schema/ArchetypeVolumeSample.hpp"
-#include "terrain-archetypes/schema/GeologicalFieldSample.hpp"
 #include "terrain-archetypes/schema/RegionalArchetypeWeights.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -23,7 +21,8 @@
 
 namespace derivean::engine::terrainArchetypes::detail {
 
-// Pass 4/5 VolumeStack summary wired directly into Layer 4 InstanceChannel clustering and sheltered vegetation.
+// Lightweight macro geological drive wired into Layer 4 InstanceChannel clustering and sheltered vegetation
+// (zero C++ 3D VolumeStack mirror; full 3D VolumeStack lives exclusively in Slang compute shaders).
 struct MicroClutterGeologicalDrive {
     double fractureProximity = 0.0;
     double mantleCoverWeight = 0.0;
@@ -56,6 +55,8 @@ struct MicroClutterGeologicalDrive {
     const WorldArchetypeContext& worldContext, const RegionalArchetypeWeights& regionalWeights,
     const ArchetypeVolumeSample& volumeSample, const ArchetypeCachedPointSample* cachedPoint = nullptr,
     const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState = nullptr) noexcept {
+    static_cast<void>(surfacePositionMeters);
+    static_cast<void>(stratigraphyState);
     if (volumeSample.fractureProximity > 0.0f || volumeSample.mantleCoverWeight > 0.0f ||
         volumeSample.surficialDepositKind != surficialDepositKindNone) {
         return packMicroClutterDriveFromFields(static_cast<double>(volumeSample.fractureProximity),
@@ -69,40 +70,50 @@ struct MicroClutterGeologicalDrive {
         return {};
     }
 
-    OwnedGeologicalColumnStack preparedColumn = prepareGeologicalColumnStack(worldContext, stratigraphyState);
-    const double radialLengthMeters =
-        core::finitePosition(surfacePositionMeters) ? core::computeVectorLength(surfacePositionMeters) : 0.0;
-    const double solidElevationMeters = radialLengthMeters > 1.0
-                                            ? (radialLengthMeters - preparedColumn.columnStack.planetRadiusMeters)
-                                            : preparedColumn.columnStack.baseMacroElevationMeters;
-    if (cachedPoint != nullptr) {
-        applyGeologicalColumnMacroCoupling(
-            extractGeologicalColumnMacroCoupling(*cachedPoint, solidElevationMeters, worldContext.elevationMeters),
-            preparedColumn.columnStack);
-    } else {
-        preparedColumn.columnStack.localMacroReliefMeters =
-            static_cast<float>(solidElevationMeters - preparedColumn.columnStack.baseMacroElevationMeters);
-        preparedColumn.columnStack.localCryosphereIceMask =
-            static_cast<float>(sanitizeClampedUnitDouble(static_cast<double>(volumeSample.snowIceCoverFraction)));
-        preparedColumn.columnStack.localSurfaceFluidWetness =
-            static_cast<float>(sanitizeClampedUnitDouble(static_cast<double>(volumeSample.wetnessFraction)));
-        preparedColumn.columnStack.localSurfaceDebrisCoverFraction =
-            volumeSample.primaryMatterClass == surfaceVolumetricTerrain::volumetricMatterTalusScree ? 1.0f : 0.0f;
+    const double weight = std::clamp(static_cast<double>(resolved.activeWeight), 0.0, 1.0);
+    const double upwardCosine =
+        std::clamp(core::computeDotProduct(sanitizeUnitDirectionVector(terrainNormalUnit),
+                                           sanitizeUnitDirectionVector(worldContext.unitDirection)),
+                   -1.0, 1.0);
+    const double slopeGradient =
+        upwardCosine > 1.0e-4 ? (std::sqrt(std::max(0.0, 1.0 - upwardCosine * upwardCosine)) / upwardCosine) : 100.0;
+    const double brittleDamage = sanitizeClampedUnitDouble(worldContext.brittleDamage);
+    const double fractureDrive =
+        resolved.recipe.conjugateJointSetCount > 0U && resolved.recipe.fractureApertureMeters > 1.0e-4
+            ? std::clamp((0.35 + 0.65 * brittleDamage) * evaluateHermiteSmoothStep(0.25, 0.85, slopeGradient), 0.0, 1.0)
+            : 0.0;
+
+    GeologicalColumnMacroCoupling coupling{};
+    if (cachedPoint != nullptr && cachedPoint->valid) {
+        coupling = extractGeologicalColumnMacroCoupling(*cachedPoint, worldContext.elevationMeters,
+                                                        worldContext.elevationMeters);
     }
 
-    const ArchetypeLodContext fineClutterLod{
-        .lodLevel = 0U,
-        .tileEdgeMeters = 16.0,
-        .distanceToObserverMeters = 0.0,
-        .horizontalFilterWidthMeters = 0.25,
-        .metersPerPixel = 0.02,
-    };
-    const GeologicalFieldSample projected = evaluateGeologicalSurfaceProjection(
-        surfacePositionMeters, terrainNormalUnit, preparedColumn.columnStack, resolved.recipe, fineClutterLod);
-    const double weight = std::clamp(static_cast<double>(resolved.activeWeight), 0.0, 1.0);
-    return packMicroClutterDriveFromFields(static_cast<double>(projected.fractureProximity) * weight,
-                                           static_cast<double>(projected.mantleCoverWeight) * weight,
-                                           projected.surficialDepositKind);
+    const double snowCover =
+        std::max(sanitizeClampedUnitDouble(static_cast<double>(volumeSample.snowIceCoverFraction)),
+                 evaluateHermiteSmoothStep(0.05, 0.35,
+                                           sanitizeNonNegativeDouble(worldContext.snowMassKilogramsPerSquareMeter) /
+                                               snowPackBulkDensityKilogramsPerCubicMeter));
+    const double soilCover =
+        evaluateHermiteSmoothStep(0.02, 0.25, sanitizeNonNegativeDouble(worldContext.soilThicknessMeters)) *
+        (1.0 - evaluateHermiteSmoothStep(0.35, 1.10, slopeGradient)) * coupling.localSoilMantleRetentionFactor;
+    const double talusCover =
+        std::max(coupling.localSurfaceDebrisCoverFraction,
+                 volumeSample.primaryMatterClass == surfaceExplorer::surfaceMatterClassTalusScree ? 0.85 : 0.0);
+
+    std::uint8_t depositKind = surficialDepositKindNone;
+    double mantleCover = 0.0;
+    if (snowCover >= soilCover && snowCover >= talusCover && snowCover > 0.10) {
+        depositKind = surficialDepositKindSnowMantle;
+        mantleCover = snowCover;
+    } else if (soilCover >= talusCover && soilCover > 0.10) {
+        depositKind = surficialDepositKindSoilMantle;
+        mantleCover = soilCover;
+    } else if (talusCover > 0.10) {
+        depositKind = surficialDepositKindTalus;
+        mantleCover = talusCover;
+    }
+    return packMicroClutterDriveFromFields(fractureDrive * weight, mantleCover * weight, depositKind);
 }
 
 // Evaluates O(1) sheltered micro-pocket weight [0..1] combining organic terrain hollow pockets and leeward boulder

@@ -35,10 +35,6 @@ inline constexpr double cdlodMergeHysteresisScale = 1.25;
 inline constexpr double cdlodMorphStartFraction = 0.65;
 inline constexpr double cdlodMorphEndFraction = 0.95;
 
-// Near-field 3D Dual Contouring hybrid gate: strictly LOD 0..1 (edge <= 32 m, 0..256 m) where active overhangs exist.
-inline constexpr std::uint32_t cdlodMaximumVolumetricHybridLodLevel = 1U;
-inline constexpr std::int32_t cdlodMaximumVolumetricHybridEdgeMeters = 32;
-inline constexpr float cdlodVolumetricOverhangAmplitudeThresholdMeters = 0.20f;
 inline constexpr double cdlodShadowCasterCutoffRadiusMeters = 256.0;
 inline constexpr double cdlodFarShadowCasterCutoffRadiusMeters = 4'800.0;
 inline constexpr std::int32_t cdlodShadowCasterMaximumEdgeMeters = 2'048;
@@ -61,20 +57,14 @@ inline constexpr std::uint32_t terrainTileWarmupBuildBudgetPerFrame = 64U;
 inline constexpr std::uint32_t terrainTileSteadyBuildBudgetPerFrame = 32U;
 inline constexpr std::size_t terrainTileMaximumCachedCount = 2'048U;
 
-// O(1) fixed-slot free-list GPU arena capacities (CDLOD 4,225 verts/slot, Fluid 1,217 verts/slot) + coalesced
-// free-range VolumetricDualContouring arena + shared <= 4 MiB upload staging buffer.
+// O(1) fixed-slot free-list GPU arena capacities (CDLOD 4,225 verts/slot, Fluid 1,217 verts/slot) + shared <= 4 MiB
+// upload staging buffer.
 inline constexpr std::uint32_t cdlodSolidInitialSlotCapacity = 256U;
 inline constexpr std::uint32_t cdlodSolidSlotGrowthStep = 256U;
 inline constexpr std::size_t cdlodSolidMaximumResidentTiles = 2'048U;
 inline constexpr std::uint32_t cdlodSolidInitialVertexCapacity = cdlodSolidInitialSlotCapacity * cdlodTileVertexCount;
 inline constexpr std::uint32_t cdlodSolidMaximumVertexCapacity =
     static_cast<std::uint32_t>(cdlodSolidMaximumResidentTiles) * cdlodTileVertexCount;
-
-inline constexpr std::uint32_t volumetricSolidInitialVertexCapacity = 131'072U;
-inline constexpr std::uint32_t volumetricSolidMaximumVertexCapacity = 4'194'304U;
-inline constexpr std::uint32_t volumetricSolidInitialIndexCapacity = 524'288U;
-inline constexpr std::uint32_t volumetricSolidMaximumIndexCapacity = 16'777'216U;
-inline constexpr std::size_t volumetricSolidMaximumResidentTiles = 1'024U;
 
 inline constexpr std::uint32_t fluidInitialSlotCapacity = 64U;
 inline constexpr std::uint32_t fluidSlotGrowthStep = 128U;

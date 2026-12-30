@@ -2,10 +2,10 @@
 
 #include "cascade-shadows/constant/CascadeShadowSettings.hpp"
 #include "cascade-shadows/fn/DirectionalShadowMatrixHelpers.hpp"
+#include "planet-surface/fn/CurvedFrustumCulling.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
-#include "surface-volumetric-terrain/fn/VolumetricTerrainBrickCulling.hpp"
 
 #include <array>
 #include <cmath>
@@ -63,7 +63,7 @@ struct DirectionalShadowCasterFrustum {
     const glm::mat4 lightViewProjection = world::buildEyeRelativeLightOrthographicMatrix(
         lightRightUnit, lightUpUnit, lightBackUnit, eyeRelativeOffsets, conservativeHalfExtentMeters,
         nearTowardLightMeters, depthRangeMeters);
-    frustum.planeCount = world::extractVolumetricClipFrustumPlanes(lightViewProjection, false, frustum.planes);
+    frustum.planeCount = world::extractClipFrustumPlanes(lightViewProjection, false, frustum.planes);
     frustum.active = true;
     return frustum;
 }

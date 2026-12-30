@@ -3,13 +3,11 @@
 #include "surface-chart/fn/EquiangularChartAnchor.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
-#include "surface-explorer/fn/ResolveVolumetricWalkResumeEscape.hpp"
 #include "surface-explorer/fn/SurfaceExplorerFlightStep.hpp"
 #include "surface-explorer/fn/SurfaceExplorerSmoothing.hpp"
 #include "surface-explorer/fn/SurfaceSupport.hpp"
 #include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
-#include "surface-player-collision/fn/RefreshVolumetricTerrainCollisionBody.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 
 #include <algorithm>
@@ -19,8 +17,8 @@
 namespace derivean::engine::surfaceExplorer {
 namespace {
 
-void applyVolumetricSurfaceContact(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief* relief,
-                                   double feetElevationMeters) noexcept {
+void applySignedDistanceSurfaceContact(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief* relief,
+                                       double feetElevationMeters) noexcept {
     const double supportElevationMeters =
         relief != nullptr ? readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) : 0.0;
     explorer.insideSurfaceGap = feetElevationMeters < supportElevationMeters - surfacePlayerContactToleranceMeters;
@@ -33,7 +31,7 @@ void applyVolumetricSurfaceContact(SurfaceExplorer& explorer, double radiusMeter
 bool resolveSurfaceStep(const SurfaceExplorer& explorer, SurfaceExplorer& candidate, double radiusMeters,
                         const SurfaceRelief* relief, double startFeetMeters, bool jumping,
                         glm::dvec2 horizontalVelocityMetersPerSecond, const SurfacePlayerCollisionResult& resolved,
-                        bool volumetricCollisionActive) noexcept {
+                        bool signedDistanceCollisionActive) noexcept {
     candidate = explorer;
     candidate.chartMeters = {resolved.feetMeters.x, resolved.feetMeters.z};
     candidate.radialVelocityMetersPerSecond = resolved.verticalMetersPerSecond;
@@ -42,7 +40,7 @@ bool resolveSurfaceStep(const SurfaceExplorer& explorer, SurfaceExplorer& candid
     if (changed) {
         rotateSurfaceExplorerHorizontalVelocity(explorer, candidate);
     }
-    const bool crossing = !volumetricCollisionActive && changed && hasPlanetarySurfaceRelief(relief);
+    const bool crossing = !signedDistanceCollisionActive && changed && hasPlanetarySurfaceRelief(relief);
     double feet = resolved.feetMeters.y;
     if (crossing) {
         const double fitted = fitSurfaceFootprintMeters(candidate, radiusMeters, *relief, feet);
@@ -61,8 +59,8 @@ bool resolveSurfaceStep(const SurfaceExplorer& explorer, SurfaceExplorer& candid
             feet = fitted;
         }
     }
-    if (volumetricCollisionActive) {
-        applyVolumetricSurfaceContact(candidate, radiusMeters, relief, feet);
+    if (signedDistanceCollisionActive) {
+        applySignedDistanceSurfaceContact(candidate, radiusMeters, relief, feet);
     } else {
         applySurfaceContact(candidate, radiusMeters, relief, feet, changed && !crossing);
     }
@@ -101,9 +99,8 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
                                     ? previous.absoluteFlightElevationMeters
                                     : (readSurfaceExplorerGroundElevationMeters(previous, radiusMeters, relief) +
                                        previous.altitudeMeters);
-            if (shouldUseVolumetricTerrainCollision(explorer, relief, radiusMeters,
-                                                    {explorer.chartMeters.x, feet, explorer.chartMeters.y})) {
-                applyVolumetricSurfaceContact(explorer, radiusMeters, relief, feet);
+            if (collision.hasActiveVolumetricTerrainCollision()) {
+                applySignedDistanceSurfaceContact(explorer, radiusMeters, relief, feet);
             } else {
                 applySurfaceContact(explorer, radiusMeters, relief, feet, !explorer.flying);
             }
@@ -115,29 +112,13 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
     }
     const double freeAirFloorElevationMeters = maximumReliefElevationMeters(relief) + 4.0;
     for (double remaining = seconds; remaining > 0.0;) {
-        const double feetElevationMeters =
-            hasActiveAbsoluteFlightElevation(explorer)
-                ? explorer.absoluteFlightElevationMeters
-                : (readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) + explorer.altitudeMeters);
-        if (explorer.flying && !hasActiveAbsoluteFlightElevation(explorer)) {
-            synchronizeFlightElevationState(explorer, feetElevationMeters, maximumAltitudeMeters);
-        }
-        if (!explorer.flying && !collision.hasActiveVolumetricTerrainCollision() &&
-            shouldUseVolumetricTerrainCollision(
-                explorer, relief, radiusMeters,
-                {explorer.chartMeters.x, feetElevationMeters, explorer.chartMeters.y})) {
-            double escapedFeetElevationMeters = feetElevationMeters;
-            if (detail::resolveVolumetricWalkResumeEscape(explorer, *relief, radiusMeters,
-                                                          escapedFeetElevationMeters)) {
-                applyVolumetricSurfaceContact(explorer, radiusMeters, relief, escapedFeetElevationMeters);
-                explorer.radialVelocityMetersPerSecond = 0.0;
-                explorer.horizontalVelocityMetersPerSecond = {0.0, 0.0};
-            }
-        }
         const double resolvedFeetElevationMeters =
             hasActiveAbsoluteFlightElevation(explorer)
                 ? explorer.absoluteFlightElevationMeters
                 : (readSurfaceExplorerGroundElevationMeters(explorer, radiusMeters, relief) + explorer.altitudeMeters);
+        if (explorer.flying && !hasActiveAbsoluteFlightElevation(explorer)) {
+            synchronizeFlightElevationState(explorer, resolvedFeetElevationMeters, maximumAltitudeMeters);
+        }
         const auto view = readSurfaceExplorerView(explorer, radiusMeters);
         const auto forward = explorer.flying ? view.look : glm::normalize(glm::cross(view.radialUp, view.right));
         const double inputScale = std::max(1.0, std::hypot(motion.forward, motion.lateral));
@@ -211,9 +192,9 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
         const bool chartChanged =
             candidate.surfaceGridOriginCells != explorer.surfaceGridOriginCells || candidate.up != explorer.up;
         const glm::dvec2 previousChartMeters = explorer.chartMeters;
-        const bool volumetricCollisionActive = collision.hasActiveVolumetricTerrainCollision();
+        const bool signedDistanceCollisionActive = collision.hasActiveVolumetricTerrainCollision();
         explorer = candidate;
-        if (volumetricCollisionActive) {
+        if (signedDistanceCollisionActive) {
             explorer.altitudeMeters = std::min(explorer.altitudeMeters, maximumAltitudeMeters);
         } else {
             explorer.altitudeMeters =

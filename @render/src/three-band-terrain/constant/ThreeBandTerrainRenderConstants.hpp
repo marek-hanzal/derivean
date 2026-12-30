@@ -1,7 +1,7 @@
 #pragma once
 
 #include "breakline-meshlets/constant/ThreeBandTerrainBoundaryConstants.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -9,10 +9,7 @@
 namespace derivean::render::world {
 
 // Band A -> Band B -> Band C transition distances reference the single canonical @engine owner
-// (ThreeBandTerrainBoundaryConstants.hpp) and stay in compile-time lockstep with VolumetricTerrainConstants.
-static_assert(engine::threeBandTerrain::canonicalBandAMaximumDistanceMeters ==
-              engine::surfaceVolumetricTerrain::volumetricTerrainCutoffRadiusMeters);
-
+// (ThreeBandTerrainBoundaryConstants.hpp).
 inline constexpr double bandAMaximumDistanceMeters = engine::threeBandTerrain::canonicalBandAMaximumDistanceMeters;
 inline constexpr double bandBMinimumDistanceMeters = engine::threeBandTerrain::canonicalBandAMaximumDistanceMeters;
 inline constexpr double bandBNearTransitionEndMeters = engine::threeBandTerrain::canonicalBandBNearTransitionEndMeters;

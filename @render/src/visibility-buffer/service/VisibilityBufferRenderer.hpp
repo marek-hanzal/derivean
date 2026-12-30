@@ -24,6 +24,10 @@ namespace device {
 class GraphicsDevice;
 } // namespace device
 
+namespace sparseSdf {
+class SparseSignedDistanceRenderer;
+} // namespace sparseSdf
+
 namespace world {
 class AtmosphereLookupTextures;
 class CascadeShadowRenderer;
@@ -67,7 +71,8 @@ class VisibilityBufferRenderer final {
     [[nodiscard]] bool recordResolveVisibilitySurfacePass(SDL_GPUCommandBuffer* commandBuffer,
                                                           const VisibilityCameraFrameUniforms& cameraFrameUniforms,
                                                           const world::PlanetSurfaceUniforms& surfaceUniforms,
-                                                          const VisibilityChannelBindings& channelBindings) noexcept;
+                                                          const VisibilityChannelBindings& channelBindings,
+                                                          bool preservePreResolvedSamples = false) noexcept;
 
     void recordDeferredSurfaceShadingDraw(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                                           const VisibilityCameraFrameUniforms& cameraFrameUniforms,
@@ -80,6 +85,7 @@ class VisibilityBufferRenderer final {
                                           const world::AtmosphereLookupTextures* atmosphereLookupTextures,
                                           const world::CascadeShadowRenderer* cascadeShadowRenderer,
                                           const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
+                                          const sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer,
                                           bool useLinearHdrPipeline, bool useFastFroxelPipeline) const noexcept;
 
     [[nodiscard]] const VisibilityBufferPipelineSet& pipelines() const noexcept {

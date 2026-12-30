@@ -1,6 +1,6 @@
 #pragma once
 
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 
 #include <cstdint>
 
@@ -11,7 +11,7 @@ struct BedrockMineralogyShares {
     double normalizedFelsic = 0.55;
     double normalizedMafic = 0.30;
     double normalizedCarbonate = 0.15;
-    std::uint8_t dominantVolumetricBedrockClass = surfaceVolumetricTerrain::volumetricMatterIgneousGranite;
+    std::uint8_t dominantVolumetricBedrockClass = surfaceExplorer::surfaceMatterClassIgneousGranite;
 };
 
 } // namespace derivean::engine::terrainArchetypes::detail

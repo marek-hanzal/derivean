@@ -10,6 +10,7 @@
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <limits>
+#include <optional>
 
 namespace derivean::engine::surfaceExplorer::detail {
 
@@ -51,6 +52,12 @@ inline constexpr int surfaceFootprintWidthCells = 2 * surfaceFootprintExtentCell
 [[nodiscard]] double evaluateContinuousSurfaceElevationMeters(
     const SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& relief, glm::dvec2 chartPositionMeters,
     const regionalCrustCascade::RegionalCascadeSamplingOptions* cascadeOptions = nullptr) noexcept;
+
+// Evaluates sculpted planetary land-archetype elevation when an active land archetype applies; returns nullopt on
+// oceans, magma lakes, or flat reference relief so callers fall back to continuous heightfield corners.
+[[nodiscard]] std::optional<double> evaluatePlanetaryArchetypeGroundElevationMeters(
+    const SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief& relief,
+    glm::dvec2 chartPositionMeters) noexcept;
 
 // Evaluates the highest continuous heightfield point across the explorer's circular footprint whose elevation does not
 // exceed maximumAcceptedElevationMeters.

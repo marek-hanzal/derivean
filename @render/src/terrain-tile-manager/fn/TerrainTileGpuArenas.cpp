@@ -21,9 +21,8 @@ namespace derivean::render::terrainTileManager {
 namespace {
 
 [[nodiscard]] bool hasAnyPendingSubmission(const TerrainTileGpuArenaState& arenaState) noexcept {
-    return arenaState.cdlodArena.hasPendingMutation || arenaState.volumetricArena.hasPendingMutation ||
-           arenaState.opaqueFluidArena.hasPendingMutation || arenaState.translucentFluidArena.hasPendingMutation ||
-           !arenaState.pendingSlotMutations.empty();
+    return arenaState.cdlodArena.hasPendingMutation || arenaState.opaqueFluidArena.hasPendingMutation ||
+           arenaState.translucentFluidArena.hasPendingMutation || !arenaState.pendingSlotMutations.empty();
 }
 
 void installOrReplaceResidentSlot(TerrainTileGpuArenaState& arenaState, const CompiledTerrainTile& tile,
@@ -136,15 +135,12 @@ bool uploadTerrainTilesToGpuArenas(SDL_GPUDevice* device, SDL_GPUCommandBuffer* 
     TerrainTileBoundsSet incomingBounds;
     incomingBounds.reserve(selectedTiles.size() * 2U + 16U);
     std::vector<detail::CompiledTilePointer> incomingCdlod;
-    std::vector<detail::CompiledTilePointer> incomingVolumetric;
     std::vector<detail::CompiledTilePointer> incomingOpaqueFluid;
     std::vector<detail::CompiledTilePointer> incomingTranslucentFluid;
     for (const detail::CompiledTilePointer& tile : selectedTiles) {
         incomingBounds.insert(tile->boundsKey);
         if (tile->hasSolidGeometry) {
-            (tile->representationKind == TerrainTileRepresentationKind::CdlodHeightfield ? incomingCdlod
-                                                                                         : incomingVolumetric)
-                .push_back(tile);
+            incomingCdlod.push_back(tile);
         }
         if (tile->hasFluidGeometry) {
             if (tile->fluidTile.passKind == archetypeFluid::ArchetypeFluidPassKind::Opaque) {
@@ -156,14 +152,10 @@ bool uploadTerrainTilesToGpuArenas(SDL_GPUDevice* device, SDL_GPUCommandBuffer* 
     }
 
     std::unordered_map<TerrainTileBoundsKey, TerrainTileGpuSlot::CdlodSolidSlot, TerrainTileBoundsKeyHash> stagedCdlod;
-    std::unordered_map<TerrainTileBoundsKey, TerrainTileGpuSlot::VolumetricSolidSlot, TerrainTileBoundsKeyHash>
-        stagedVolumetric;
     std::unordered_map<TerrainTileBoundsKey, TerrainTileGpuSlot::FluidSlot, TerrainTileBoundsKeyHash> stagedFluid;
     detail::CoalescedGpuUploadStreamer streamer(device, commandBuffer, arenaState);
     if (!detail::stageCdlodTilesIntoFixedSlotArena(device, streamer, arenaState, incomingCdlod, incomingBounds,
                                                    hotBounds, stagedCdlod) ||
-        !detail::stageVolumetricTilesIntoFreeRangeArena(device, streamer, arenaState, incomingVolumetric,
-                                                        incomingBounds, hotBounds, stagedVolumetric) ||
         !detail::stageFluidTilesIntoFixedSlotArena(device, streamer, arenaState, arenaState.opaqueFluidArena,
                                                    archetypeFluid::ArchetypeFluidPassKind::Opaque, incomingOpaqueFluid,
                                                    incomingBounds, hotBounds, stagedFluid) ||
@@ -187,15 +179,9 @@ bool uploadTerrainTilesToGpuArenas(SDL_GPUDevice* device, SDL_GPUCommandBuffer* 
         };
         bool solidComplete = !tile->hasSolidGeometry;
         if (tile->hasSolidGeometry) {
-            if (tile->representationKind == TerrainTileRepresentationKind::CdlodHeightfield) {
-                if (const auto iterator = stagedCdlod.find(tile->boundsKey); iterator != stagedCdlod.end()) {
-                    slot.cdlodSolidSlot = iterator->second;
-                    solidComplete = slot.cdlodSolidSlot.resident;
-                }
-            } else if (const auto iterator = stagedVolumetric.find(tile->boundsKey);
-                       iterator != stagedVolumetric.end()) {
-                slot.volumetricSolidSlot = std::move(iterator->second);
-                solidComplete = slot.volumetricSolidSlot.resident;
+            if (const auto iterator = stagedCdlod.find(tile->boundsKey); iterator != stagedCdlod.end()) {
+                slot.cdlodSolidSlot = iterator->second;
+                solidComplete = slot.cdlodSolidSlot.resident;
             }
         }
         bool fluidComplete = !tile->hasFluidGeometry;

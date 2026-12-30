@@ -8,11 +8,6 @@ namespace derivean::engine::test {
 [[nodiscard]] bool checkStratifiedContinuumClearanceAndDeterminism();
 [[nodiscard]] bool checkStratifiedContinuumReviewContracts();
 [[nodiscard]] bool checkStratifiedContinuumTalusContracts();
-[[nodiscard]] bool checkStratifiedContinuumVolumetricBridge();
-[[nodiscard]] bool checkStratifiedContinuumArchNavigation();
-[[nodiscard]] bool checkStratifiedContinuumProductionCache();
-[[nodiscard]] bool checkStratifiedContinuumContinuityAndClearance();
-[[nodiscard]] bool checkStratifiedContinuumTileSeamAndReconcile();
 [[nodiscard]] bool checkStratifiedContinuumAuthoritativeCompilation();
 [[nodiscard]] bool checkStratifiedContinuumMixtureAndDrain();
 [[nodiscard]] bool checkStratifiedContinuum();

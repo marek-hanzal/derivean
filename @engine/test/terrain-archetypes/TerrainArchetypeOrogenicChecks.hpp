@@ -1,6 +1,6 @@
 #pragma once
 
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
@@ -133,14 +133,14 @@ namespace derivean::engine::test::detail {
         warmValleyPosition, warmValleyElevationMeters, warmValleyElevationMeters, alpineContext.unitDirection, 0.96,
         barrenContext, alpineWeights, 0.5);
 
-    const bool matterValid =
-        sheerCliffMatter.hasMaterialOverride && snowyLedgeMatter.hasMaterialOverride &&
-        sheerCliffMatter.snowIceCoverFraction < 0.01f && snowyLedgeMatter.snowIceCoverFraction > 0.85f &&
-        snowyLedgeMatter.linearAlbedoRgb.r > sheerCliffMatter.linearAlbedoRgb.r + 0.35f &&
-        dolomitesCliff.linearAlbedoRgb.r > sheerCliffMatter.linearAlbedoRgb.r &&
-        sheerCliffMatter.linearAlbedoRgb.r > basaltCliff.linearAlbedoRgb.r &&
-        vegetatedValley.linearAlbedoRgb.g > vegetatedValley.linearAlbedoRgb.r &&
-        barrenValley.primaryMatterClass != surfaceVolumetricTerrain::volumetricMatterOrganicTurfMoss;
+    const bool matterValid = sheerCliffMatter.hasMaterialOverride && snowyLedgeMatter.hasMaterialOverride &&
+                             sheerCliffMatter.snowIceCoverFraction < 0.01f &&
+                             snowyLedgeMatter.snowIceCoverFraction > 0.85f &&
+                             snowyLedgeMatter.linearAlbedoRgb.r > sheerCliffMatter.linearAlbedoRgb.r + 0.35f &&
+                             dolomitesCliff.linearAlbedoRgb.r > sheerCliffMatter.linearAlbedoRgb.r &&
+                             sheerCliffMatter.linearAlbedoRgb.r > basaltCliff.linearAlbedoRgb.r &&
+                             vegetatedValley.linearAlbedoRgb.g > vegetatedValley.linearAlbedoRgb.r &&
+                             barrenValley.primaryMatterClass != surfaceExplorer::surfaceMatterClassOrganicTurfMoss;
     if (!matterValid) {
         std::fprintf(stderr,
                      "[FAIL] TerrainArchetypeTests: OrogenicFoldBelt snow-shedding or mineralogy check failed "

@@ -3,6 +3,7 @@
 #include "planet-surface/constant/SurfaceUploadBudgetConstants.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
+#include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 #include "terrain-tile-manager/service/TerrainTileManager.hpp"
 
 #include <chrono>
@@ -32,6 +33,17 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
         return false;
     }
 
+    if (inputs.sparseSignedDistanceRenderer != nullptr) {
+        if (!inputs.sparseSignedDistanceRenderer->prepareAndBakeFrame(
+                inputs.commandBuffer, *inputs.explorer, inputs.relief, inputs.radiusMeters, *inputs.surfaceUniforms,
+                inputs.workQueue, inputs.allowProgressiveChunkStreaming, inputs.landingGeneration)) {
+            terrainTileManager.finishSubmission(false);
+            inputs.sparseSignedDistanceRenderer->finishSubmission(false);
+            return false;
+        }
+        accumulatedGpuUploadMilliseconds += inputs.sparseSignedDistanceRenderer->lastBakeEncodeMilliseconds();
+    }
+
     const auto dynamicUploadStarted = std::chrono::steady_clock::now();
     if (!dynamicVoxelRenderer.uploadInstances(inputs.commandBuffer, *inputs.explorer, *inputs.explorerView,
                                               inputs.radiusMeters, inputs.drawOptions->dynamicVoxels) ||
@@ -48,7 +60,10 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
     if (uploadedGpuMillisecondsOut != nullptr) {
         *uploadedGpuMillisecondsOut = accumulatedGpuUploadMilliseconds;
     }
-    uploadedGeometryBytesOut = terrainTileManager.lastUploadedGeometryBytes();
+    uploadedGeometryBytesOut =
+        terrainTileManager.lastUploadedGeometryBytes() + (inputs.sparseSignedDistanceRenderer != nullptr
+                                                              ? inputs.sparseSignedDistanceRenderer->lastUploadedBytes()
+                                                              : 0U);
     return true;
 }
 

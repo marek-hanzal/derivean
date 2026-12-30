@@ -3,7 +3,7 @@
 #pragma once
 
 #include "planet-surface/SurfaceWeatheringFields.slang"
-#include "planet-surface/VolumetricTerrainCommon.slang"
+#include "terrain-tile/CdlodTerrainCommon.slang"
 #include "visibility-buffer/VisibilityBarycentricCommon.slang"
 
 struct DecodedTerrainResolveVertex {
@@ -23,7 +23,7 @@ DecodedTerrainResolveVertex buildDecodedTerrainResolveVertex(
     uint materialBits, float packedTemperatureWord, float packedAlbedoWord, float stratigraphicHeightOffsetMeters,
     float fractureProximity
 ) {
-    const VolumetricTerrainVertexOutput packed = buildVolumetricTerrainVertexOutput(
+    const CdlodTerrainResolveOutput packed = buildCdlodTerrainResolveOutput(
         uniforms, chartMeters, elevationMeters, unitNormalChart, materialBits, packedTemperatureWord, packedAlbedoWord,
         stratigraphicHeightOffsetMeters, fractureProximity);
 

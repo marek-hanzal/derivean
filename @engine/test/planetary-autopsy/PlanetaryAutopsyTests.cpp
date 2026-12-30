@@ -158,20 +158,12 @@ void printSeedAutopsyReport(const SeedAutopsyReport& report) {
     const bool mapsExported = exportPlanetaryAutopsyMaps(columns, planetary, reportOut, outputDirectory, &workQueue);
     printSeedAutopsyReport(reportOut);
 
-    const auto& terrain = reportOut.threeBandTerrain;
     const bool finiteMetrics = std::isfinite(reportOut.hypsometry.ashmanBimodalityIndex) &&
                                std::isfinite(reportOut.continents.coastlineFractalDimension) &&
                                std::isfinite(reportOut.coherence.mountainBeltMeanCoherence);
-    const bool threeBandClean =
-        terrain.bandASmoothVertexCount >= 32U && terrain.bandASmoothTransectSampleCount >= 32U &&
-        terrain.bandAContourTerraceStepCount == 0U && terrain.bandAVoxelStairCount == 0U &&
-        terrain.bandASmoothSlopeMaximumResidualMeters < 0.15 && terrain.bandASecondDifferencePeriodicPeakRatio < 12.0 &&
-        terrain.bandABThreeKilometerSeamMaximumGapMeters < 0.50 &&
-        terrain.bandBCSixtyFiveKilometerSeamMaximumGapMeters < 0.05;
-    if (!mapsExported || !finiteMetrics || !threeBandClean) {
-        std::fprintf(stderr, "[planetary-autopsy] FAIL Seed %llu (maps=%d finite=%d 3band=%d)\n",
-                     static_cast<unsigned long long>(seed), mapsExported ? 1 : 0, finiteMetrics ? 1 : 0,
-                     threeBandClean ? 1 : 0);
+    if (!mapsExported || !finiteMetrics) {
+        std::fprintf(stderr, "[planetary-autopsy] FAIL Seed %llu (maps=%d finite=%d)\n",
+                     static_cast<unsigned long long>(seed), mapsExported ? 1 : 0, finiteMetrics ? 1 : 0);
         return false;
     }
     return true;

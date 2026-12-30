@@ -2,7 +2,7 @@
 
 #include "device/service/GraphicsDevice.hpp"
 #include "hdr-bloom/constant/HdrBloomSettings.hpp"
-#include "surface-volumetric-terrain/fn/PlanVisibleVolumetricChunks.hpp"
+#include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
 #include "three-band-terrain/constant/ThreeBandTerrainRenderConstants.hpp"
 #include "three-band-terrain/fn/AcquireThreeBandTerrainPipelines.hpp"
 #include "three-band-terrain/fn/InternalHorizonEnvelopeGpuDispatch.hpp"
@@ -99,7 +99,8 @@ bool HorizonEnvelopeRenderer::prepareAndUploadFrame(
     lastUploadedGeometryBytes_ = 0U;
     hasPendingUpload_ = pendingBufferMutation_ = deferredGpuUploadPending_ = false;
     activeState_ = committedState_;
-    if (device_ == nullptr || commandBuffer == nullptr || !isVolumetricTerrainEligible(relief)) {
+    if (device_ == nullptr || commandBuffer == nullptr ||
+        !engine::surfaceExplorer::isPlanetarySurfaceTerrainEligible(relief)) {
         activeState_.indexCount = 0U;
         coveredStaticChunkKeys_.clear();
         return true;

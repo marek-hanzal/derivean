@@ -2,7 +2,7 @@
 
 #include "device/service/GraphicsDevice.hpp"
 #include "hdr-bloom/constant/HdrBloomSettings.hpp"
-#include "surface-volumetric-terrain/fn/PlanVisibleVolumetricChunks.hpp"
+#include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
 #include "three-band-terrain/constant/ThreeBandTerrainRenderConstants.hpp"
 #include "three-band-terrain/fn/AcquireThreeBandTerrainPipelines.hpp"
 #include "three-band-terrain/fn/InternalThreeBandLiveOverlayOverlap.hpp"
@@ -115,8 +115,8 @@ bool BreaklineMeshletRenderer::prepareAndUploadFrame(
         coveredStaticChunkKeys_.clear();
         coveredKeysMatchLastUpload_ = false;
     };
-    if (device_ == nullptr || commandBuffer == nullptr || !isVolumetricTerrainEligible(relief) ||
-        candidateBandBChunks.empty()) {
+    if (device_ == nullptr || commandBuffer == nullptr ||
+        !engine::surfaceExplorer::isPlanetarySurfaceTerrainEligible(relief) || candidateBandBChunks.empty()) {
         clearActiveCoverage();
         return true;
     }

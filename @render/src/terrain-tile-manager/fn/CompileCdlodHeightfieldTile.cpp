@@ -1,6 +1,7 @@
 #include "terrain-tile-manager/fn/CompileCdlodHeightfieldTile.hpp"
 
 #include "archetype-instances/fn/CompileTileArchetypeInstances.hpp"
+#include "planet-columns/schema/PlanetColumns.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"

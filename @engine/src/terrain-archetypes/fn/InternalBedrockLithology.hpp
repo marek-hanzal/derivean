@@ -1,6 +1,6 @@
 #pragma once
 
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/schema/BedrockLithologyOpticsRecipe.hpp"
@@ -20,8 +20,8 @@ inline constexpr double standardAtmosphericLapseRateKelvinPerMeter = 0.0065;
 [[nodiscard]] inline BedrockMineralogyShares extractNormalizedBedrockMineralogy(
     const WorldArchetypeContext& worldContext, double fallbackFelsic = 0.55, double fallbackMafic = 0.30,
     double fallbackCarbonate = 0.15,
-    std::uint8_t tieBreakDominantClass = surfaceVolumetricTerrain::volumetricMatterIgneousGranite) noexcept {
-    using namespace surfaceVolumetricTerrain;
+    std::uint8_t tieBreakDominantClass = surfaceExplorer::surfaceMatterClassIgneousGranite) noexcept {
+    using namespace surfaceExplorer;
 
     const double rawFelsic = sanitizeClampedUnitDouble(worldContext.felsicFraction);
     const double rawMafic = sanitizeClampedUnitDouble(worldContext.basaltFraction);
@@ -47,19 +47,19 @@ inline constexpr double standardAtmosphericLapseRateKelvinPerMeter = 0.0065;
     }
 
     std::uint8_t dominantClass = tieBreakDominantClass;
-    if (tieBreakDominantClass == volumetricMatterMaficCrystalline) {
+    if (tieBreakDominantClass == surfaceMatterClassMaficCrystalline) {
         if (normalizedCarbonate >= normalizedFelsic && normalizedCarbonate >= normalizedMafic) {
-            dominantClass = volumetricMatterCarbonateLimestone;
+            dominantClass = surfaceMatterClassCarbonateLimestone;
         } else if (normalizedFelsic >= normalizedMafic && normalizedFelsic >= normalizedCarbonate) {
-            dominantClass = volumetricMatterIgneousGranite;
+            dominantClass = surfaceMatterClassIgneousGranite;
         }
     } else {
         if (normalizedCarbonate >= normalizedFelsic && normalizedCarbonate >= normalizedMafic) {
-            dominantClass = volumetricMatterCarbonateLimestone;
+            dominantClass = surfaceMatterClassCarbonateLimestone;
         } else if (normalizedMafic >= normalizedFelsic && normalizedMafic >= normalizedCarbonate) {
-            dominantClass = volumetricMatterMaficCrystalline;
+            dominantClass = surfaceMatterClassMaficCrystalline;
         } else {
-            dominantClass = volumetricMatterIgneousGranite;
+            dominantClass = surfaceMatterClassIgneousGranite;
         }
     }
 

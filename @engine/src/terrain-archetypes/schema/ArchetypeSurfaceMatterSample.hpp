@@ -1,6 +1,6 @@
 #pragma once
 
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 
 #include <cstdint>
@@ -18,8 +18,8 @@ struct ArchetypeSurfaceMatterSample {
     float snowIceCoverFraction = 0.0f;
     float bareBedrockExposure = 0.0f;
     float stratigraphicBandPhase = 0.5f;
-    std::uint8_t primaryMatterClass = surfaceVolumetricTerrain::volumetricMatterIgneousGranite;
-    std::uint8_t secondaryMatterClass = surfaceVolumetricTerrain::volumetricMatterIgneousGranite;
+    std::uint8_t primaryMatterClass = surfaceExplorer::surfaceMatterClassIgneousGranite;
+    std::uint8_t secondaryMatterClass = surfaceExplorer::surfaceMatterClassIgneousGranite;
     float secondaryMatterBlend = 0.0f;
 };
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/TerrainArchetypeMicroClutterSandboxChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
@@ -26,7 +26,7 @@ namespace derivean::engine::test::detail {
 
 [[nodiscard]] inline bool verifyTerrainArchetypeMicroClutter(core::WorkQueue& fourThreadQueue) {
     using namespace terrainArchetypes;
-    using namespace surfaceVolumetricTerrain;
+    using namespace surfaceExplorer;
 
     const ArchetypeLodContext nearLod{0U, 16.0, 24.0, 0.25, 0.04};
     const ArchetypeLodContext pastGrassCutoffLod{1U, 32.0, 85.0, 0.50, 0.14};
@@ -133,32 +133,32 @@ namespace derivean::engine::test::detail {
     const ArchetypeVolumeSample talusVolume{.linearAlbedoRgb = {0.22f, 0.23f, 0.24f},
                                             .roughness = 0.89f,
                                             .temperatureKelvin = 273.0f,
-                                            .primaryMatterClass = volumetricMatterTalusScree,
+                                            .primaryMatterClass = surfaceMatterClassTalusScree,
                                             .isFallbackGrey = false};
     ArchetypeVolumeSample moraineVolume = talusVolume;
     moraineVolume.temperatureKelvin = 254.0f;
     const ArchetypeVolumeSample glacialIceVolume{.linearAlbedoRgb = {0.84f, 0.86f, 0.90f},
                                                  .roughness = 0.52f,
                                                  .temperatureKelvin = 254.0f,
-                                                 .primaryMatterClass = volumetricMatterSnowFirn,
+                                                 .primaryMatterClass = surfaceMatterClassSnowFirn,
                                                  .snowIceCoverFraction = 1.0f,
                                                  .isFallbackGrey = false};
     const ArchetypeVolumeSample wetPoolVolume{.linearAlbedoRgb = {0.14f, 0.45f, 0.48f},
                                               .roughness = 0.14f,
                                               .temperatureKelvin = 291.5f,
                                               .wetnessFraction = 0.92f,
-                                              .primaryMatterClass = volumetricMatterCarbonateLimestone,
+                                              .primaryMatterClass = surfaceMatterClassCarbonateLimestone,
                                               .isFallbackGrey = false};
     const ArchetypeVolumeSample wetBrookVolume{.linearAlbedoRgb = {0.15f, 0.14f, 0.12f},
                                                .roughness = 0.28f,
                                                .temperatureKelvin = 285.0f,
                                                .wetnessFraction = 0.82f,
-                                               .primaryMatterClass = volumetricMatterTalusScree,
+                                               .primaryMatterClass = surfaceMatterClassTalusScree,
                                                .isFallbackGrey = false};
     const ArchetypeVolumeSample meadowVolume{.linearAlbedoRgb = {0.08f, 0.15f, 0.05f},
                                              .roughness = 0.91f,
                                              .temperatureKelvin = 285.0f,
-                                             .primaryMatterClass = volumetricMatterOrganicTurfMoss,
+                                             .primaryMatterClass = surfaceMatterClassOrganicTurfMoss,
                                              .isFallbackGrey = false};
     ArchetypeVolumeSample aridScrubVolume = meadowVolume;
     aridScrubVolume.temperatureKelvin = 301.5f;

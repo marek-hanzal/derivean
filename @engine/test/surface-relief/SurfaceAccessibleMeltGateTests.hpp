@@ -20,8 +20,8 @@
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 #include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 #include "surface-relief/fn/SurfaceAccessibleMeltFraction.hpp"
+#include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
 #include "surface-session/fn/SampleSurfaceExplorerGroundReadings.hpp"
-#include "surface-volumetric-terrain/fn/VolumetricTerrainEligibility.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -320,7 +320,7 @@ namespace detail {
         !coolReliefData.relief.processFields.hasActiveMultiscaleLandforms ||
         !coolReliefData.relief.processFields.regionalLandscapeCache || coolReliefData.hasAnyPartialMelt ||
         coolReliefData.relief.hasAuthoritativeMoltenSurface || !coolReliefData.relief.cellLiquidMassFractions.empty() ||
-        !surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(coolRelief.get())) {
+        !surfaceExplorer::isPlanetarySurfaceTerrainEligible(coolRelief.get())) {
         std::fprintf(stderr,
                      "[FAIL] SurfaceAccessibleMeltGateTests: cool continental planet disabled multiscale landforms "
                      "(activeLandforms=%d hasPartialMelt=%d hasMolten=%d)\n",

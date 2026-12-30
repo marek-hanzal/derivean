@@ -10,14 +10,7 @@
 
 namespace derivean::engine::terrainArchetypes {
 
-// Evaluates Band A true 3D Dual Contouring signed-distance perturbation [m] (negative expands solid outward into
-// overhangs/ledges/pillars; positive carves inward into crevasses/undercuts).
-[[nodiscard]] double evaluateArchetypeThreeDimensionalSignedDistanceDelta(
-    const core::Vector3Double& queryWorldPositionMeters, double queryElevationMeters,
-    double macroSurfaceElevationMeters, const WorldArchetypeContext& worldContext,
-    const RegionalArchetypeWeights& regionalWeights, double horizontalFilterWidthMeters) noexcept;
-
-// Evaluates Band A true 3D outward-normal-gated surface matter attribution for an extracted vertex.
+// Evaluates 2.5D outward-normal-gated surface matter attribution for Band B/C CDLOD and ColumnContextClipmap fallback.
 [[nodiscard]] ArchetypeThreeDimensionalDetailSample evaluateArchetypeThreeDimensionalSurfaceMatter(
     const core::Vector3Double& queryWorldPositionMeters, double queryElevationMeters,
     double macroSurfaceElevationMeters, const core::Vector3Double& outwardUnitNormalWorld, double upwardNormalCosine,
@@ -32,9 +25,7 @@ namespace derivean::engine::terrainArchetypes {
     const WorldArchetypeContext& worldContext, const RegionalArchetypeWeights& regionalWeights,
     double horizontalFilterWidthMeters, const ArchetypeCachedPointSample& cachedPoint) noexcept;
 
-// Single-tap blended surface matter evaluator for multi-archetype CDLOD transition vertices using the already-computed
-// heightfield elevation and normal (zero 3-tap finite-difference slopes) while reusing cached Pass-1 PointSample and
-// prepared bolide crater lists when available.
+// Single-tap blended surface matter evaluator for multi-archetype Band B/C heightfield vertices.
 [[nodiscard]] ArchetypeVolumeSample evaluateBlendedArchetypeSurfaceMatterFromHeightfield(
     const core::Vector3Double& queryWorldPositionMeters, double fineElevationMeters, double upwardNormalCosine,
     const WorldArchetypeContext& worldContext, const RegionalArchetypeWeights& regionalWeights,

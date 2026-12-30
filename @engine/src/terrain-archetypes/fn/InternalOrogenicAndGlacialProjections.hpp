@@ -1,7 +1,7 @@
 #pragma once
 
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereField.hpp"
 #include "terrain-archetypes/fn/InternalMatterOpticalProjection.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicFoldBeltField.hpp"
@@ -25,7 +25,7 @@ namespace derivean::engine::terrainArchetypes::detail {
     const OrogenicReliefPointSample& pointSample, const WorldArchetypeContext& worldContext,
     bool applyFineFoliationPerturbation = false) noexcept {
     using namespace surfaceExplorer;
-    using namespace surfaceVolumetricTerrain;
+    using namespace surfaceExplorer;
 
     const double clampedUpwardCosine = std::clamp(sanitizeFiniteDouble(upwardNormalCosine, 1.0), -1.0, 1.0);
     const double rawFoliation = sanitizeClampedUnitDouble(pointSample.foliationPhase);
@@ -99,7 +99,7 @@ namespace derivean::engine::terrainArchetypes::detail {
             evaluateHermiteSmoothStep(0.72, 0.86, clampedUpwardCosine),
         evaluateBiosphereSupplyFraction(worldContext, 0.05, 0.45),
         glm::mix(tundraMossLichenAlbedoRgb, humidMeadowGrassAlbedoRgb, meadowLushness), vegetationGroundcoverRoughness,
-        talusCover > 0.35 ? volumetricMatterTalusScree : mineralogy.dominantVolumetricBedrockClass);
+        talusCover > 0.35 ? surfaceMatterClassTalusScree : mineralogy.dominantVolumetricBedrockClass);
 
     const double windScour = 0.044 * evaluateSmoothLatticeNoiseSigned(queryWorldPositionMeters, 46.0,
                                                                       worldContext.planetSeed ^ 0x534E4F5731ULL);
@@ -129,7 +129,7 @@ namespace derivean::engine::terrainArchetypes::detail {
     const core::Vector3Double& queryWorldPositionMeters, double queryElevationMeters, double upwardNormalCosine,
     const GlacialCryospherePointSample& pointSample, const WorldArchetypeContext& worldContext) noexcept {
     using namespace surfaceExplorer;
-    using namespace surfaceVolumetricTerrain;
+    using namespace surfaceExplorer;
 
     const double baseElevationMeters = sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
     const double clampedUpwardCosine = std::clamp(sanitizeFiniteDouble(upwardNormalCosine, 1.0), -1.0, 1.0);
@@ -213,7 +213,8 @@ namespace derivean::engine::terrainArchetypes::detail {
                             0.95 * pointSample.wallRockTrimlineMask * trimlineShed),
                    0.0, 1.0);
     applySteepSlopeRockExposureOverlay(surface, rockExposure, nunatakBedrockRgb, 0.82f,
-                                       mineralogy.dominantVolumetricBedrockClass, volumetricMatterSnowFirn, 0.45, true);
+                                       mineralogy.dominantVolumetricBedrockClass, surfaceMatterClassSnowFirn, 0.45,
+                                       true);
     finalizeArchetypeSurfaceMatterSample(surface, localTemperatureKelvin, 0.16f, 0.96f);
     return surface;
 }

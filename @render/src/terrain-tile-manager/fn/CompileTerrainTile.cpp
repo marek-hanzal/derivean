@@ -1,157 +1,8 @@
 #include "terrain-tile-manager/fn/CompileTerrainTile.hpp"
 
-#include "archetype-fluid/constant/ArchetypeFluidRenderConstants.hpp"
-#include "archetype-fluid/fn/BuildArchetypeFluidTile.hpp"
-#include "archetype-fluid/schema/ArchetypeFluidTileKey.hpp"
-#include "archetype-instances/fn/CompileTileArchetypeInstances.hpp"
-#include "surface-volumetric-terrain/fn/BuildVolumetricTerrainBrick.hpp"
-#include "surface-volumetric-terrain/fn/PackVolumetricTerrainGpuVertices.hpp"
-#include "surface-volumetric-terrain/fn/PlanVolumetricTerrainBricks.hpp"
-#include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
-#include "surface-volumetric-terrain/fn/VolumetricTerrainBrickCulling.hpp"
-#include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
-#include "terrain-tile-manager/constant/TerrainTileManagerConstants.hpp"
-#include "terrain-tile-manager/fn/ApplyFluidContactCapillaryBand.hpp"
 #include "terrain-tile-manager/fn/CompileCdlodHeightfieldTile.hpp"
-#include "terrain-tile-manager/fn/InternalNearFieldVolumetricProbe.hpp"
-
-#include <algorithm>
-#include <cstdint>
-#include <glm/common.hpp>
-#include <vector>
 
 namespace derivean::render::terrainTileManager {
-namespace {
-
-void expandCurvedBounds(glm::vec3& minimumCurvedInOut, glm::vec3& maximumCurvedInOut, bool& hasBoundsInOut,
-                        glm::vec3 candidateMinimum, glm::vec3 candidateMaximum) noexcept {
-    if (!hasBoundsInOut) {
-        minimumCurvedInOut = candidateMinimum;
-        maximumCurvedInOut = candidateMaximum;
-        hasBoundsInOut = true;
-        return;
-    }
-    minimumCurvedInOut = glm::min(minimumCurvedInOut, candidateMinimum);
-    maximumCurvedInOut = glm::max(maximumCurvedInOut, candidateMaximum);
-}
-
-void compileNearFieldDualContouringTile(const TerrainTileBoundsKey& boundsKey,
-                                        const TerrainTileContentRevision& contentRevision,
-                                        const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                        const engine::surfaceExplorer::SurfaceRelief& relief, double planetRadiusMeters,
-                                        bool sawAnyWaterProbe, CompiledTerrainTile& compiledOut) {
-    using namespace engine::surfaceVolumetricTerrain;
-
-    const auto& planetary = *relief.planetaryCells;
-    // Subdivide 16/32/64 m near-field overhang tiles into 2x2 sub-bricks of 8/16/32 m (0.5/1.0/2.0 m 3D voxels) with
-    // verified F1 [0, edge] zero-overhang perimeter alignment.
-    const std::int32_t subEdgeMeters =
-        std::max(boundsKey.edgeMeters / 2, static_cast<std::int32_t>(volumetricMinimumBrickEdgeMeters));
-    const auto subEdgeUnsigned = static_cast<std::uint32_t>(subEdgeMeters);
-    bool ownsConsolidatedSeaIce = false;
-
-    std::vector<world::VolumetricTerrainGpuVertex> slabVertices;
-    std::vector<std::uint16_t> slabPaddedIndices;
-    for (std::int32_t southSub = 0; southSub < 2; ++southSub) {
-        for (std::int32_t eastSub = 0; eastSub < 2; ++eastSub) {
-            const std::int32_t subWest = boundsKey.westMeters + eastSub * subEdgeMeters;
-            const std::int32_t subNorth = boundsKey.northMeters + southSub * subEdgeMeters;
-            const VolumetricTerrainColumnGrid columnGrid = sampleVolumetricTerrainColumnGrid(
-                explorer, planetary, planetRadiusMeters, subWest, subNorth, subEdgeUnsigned, &relief);
-            if (!columnGrid.valid) {
-                continue;
-            }
-            ownsConsolidatedSeaIce = ownsConsolidatedSeaIce || columnGrid.hasPlanetaryConsolidatedSeaIce ||
-                                     std::ranges::any_of(columnGrid.anchorColumns, [](const auto& anchor) noexcept {
-                                         return anchor.consolidatedSeaIce;
-                                     });
-            const std::vector<VolumetricTerrainBrickKey> slabKeys =
-                planVolumetricTerrainBricksFromColumnGrid(columnGrid, 0U);
-            for (const VolumetricTerrainBrickKey& slabKey : slabKeys) {
-                const VolumetricTerrainBrickMesh brickMesh =
-                    buildVolumetricTerrainBrickMesh(columnGrid, slabKey, false);
-                if (!brickMesh.valid || brickMesh.empty || brickMesh.vertices.empty() ||
-                    brickMesh.triangleIndices.empty()) {
-                    continue;
-                }
-                std::uint32_t slabTriangleIndexCount = 0U;
-                if (!world::packVolumetricTerrainBrickMesh(brickMesh, slabVertices, slabPaddedIndices,
-                                                           slabTriangleIndexCount) ||
-                    slabVertices.empty() || slabTriangleIndexCount < 3U) {
-                    continue;
-                }
-                glm::vec3 slabMinimumCurved{0.0f};
-                glm::vec3 slabMaximumCurved{0.0f};
-                world::computeVolumetricBrickCurvedBounds(slabKey, brickMesh.minimumElevationMeters,
-                                                          brickMesh.maximumElevationMeters, planetRadiusMeters,
-                                                          slabMinimumCurved, slabMaximumCurved);
-                const auto localFirstVertex = static_cast<std::uint32_t>(compiledOut.volumetricSolidVertices.size());
-                const auto localFirstIndex =
-                    static_cast<std::uint32_t>(compiledOut.volumetricSolidPaddedIndices.size());
-                compiledOut.volumetricSolidVertices.insert(compiledOut.volumetricSolidVertices.end(),
-                                                           slabVertices.begin(), slabVertices.end());
-                compiledOut.volumetricSolidPaddedIndices.insert(compiledOut.volumetricSolidPaddedIndices.end(),
-                                                                slabPaddedIndices.begin(), slabPaddedIndices.end());
-                compiledOut.volumetricSolidSubDraws.push_back(VolumetricSolidSubDraw{
-                    .localFirstVertex = localFirstVertex,
-                    .localFirstIndex = localFirstIndex,
-                    .triangleIndexCount = slabTriangleIndexCount,
-                    .minimumCurvedMeters = slabMinimumCurved,
-                    .maximumCurvedMeters = slabMaximumCurved,
-                });
-                expandCurvedBounds(compiledOut.minimumCurvedMeters, compiledOut.maximumCurvedMeters,
-                                   compiledOut.hasCurvedBounds, slabMinimumCurved, slabMaximumCurved);
-            }
-        }
-    }
-
-    compiledOut.hasSolidGeometry = !compiledOut.volumetricSolidSubDraws.empty();
-    compiledOut.representationKind = TerrainTileRepresentationKind::VolumetricDualContouring;
-
-    if (sawAnyWaterProbe) {
-        const archetypeFluid::ArchetypeFluidTileKey fluidKey{
-            .westMeters = boundsKey.westMeters,
-            .northMeters = boundsKey.northMeters,
-            .edgeMeters = boundsKey.edgeMeters,
-            .sourceMatterRevision = contentRevision.sourceMatterRevision,
-            .liveOverlayRevision = contentRevision.liveOverlayRevision,
-        };
-        compiledOut.fluidTile = archetypeFluid::buildArchetypeFluidTile(fluidKey, explorer, relief, planetRadiusMeters);
-        const bool excludeOpaqueSeaIceFluid =
-            compiledOut.hasSolidGeometry &&
-            compiledOut.fluidTile.passKind == archetypeFluid::ArchetypeFluidPassKind::Opaque &&
-            (ownsConsolidatedSeaIce || compiledOut.fluidTile.minimumIceCoverFraction >=
-                                           archetypeFluid::archetypeFluidOpaqueConsolidatedIceThreshold);
-        if (excludeOpaqueSeaIceFluid) {
-            compiledOut.fluidTile.vertices.clear();
-            compiledOut.fluidTile.passKind = archetypeFluid::ArchetypeFluidPassKind::Empty;
-            compiledOut.fluidTile.hasFluid = false;
-        }
-        compiledOut.hasFluidGeometry =
-            compiledOut.fluidTile.hasFluid &&
-            compiledOut.fluidTile.passKind != archetypeFluid::ArchetypeFluidPassKind::Empty &&
-            !compiledOut.fluidTile.vertices.empty();
-        if (compiledOut.hasFluidGeometry && compiledOut.hasSolidGeometry) {
-            detail::applyFluidContactCapillaryBandToVolumetricVertices(boundsKey, compiledOut.fluidTile,
-                                                                       compiledOut.volumetricSolidVertices);
-        }
-    }
-    if (compiledOut.hasSolidGeometry) {
-        std::vector<archetypeInstances::VolumetricSupportSubDrawRange> supportRanges;
-        supportRanges.reserve(compiledOut.volumetricSolidSubDraws.size());
-        for (const VolumetricSolidSubDraw& subDraw : compiledOut.volumetricSolidSubDraws) {
-            supportRanges.push_back({subDraw.localFirstVertex, subDraw.localFirstIndex, subDraw.triangleIndexCount});
-        }
-        archetypeInstances::compileVolumetricTileArchetypeInstances(
-            boundsKey.westMeters, boundsKey.northMeters, boundsKey.edgeMeters,
-            computeCdlodLodLevelForEdgeMeters(boundsKey.edgeMeters), explorer, relief, planetRadiusMeters,
-            compiledOut.volumetricSolidVertices, compiledOut.volumetricSolidPaddedIndices, supportRanges,
-            compiledOut.archetypeInstances);
-        compiledOut.hasArchetypeInstances = !compiledOut.archetypeInstances.empty();
-    }
-}
-
-} // namespace
 
 CompiledTerrainTile compileTerrainTile(const TerrainTileBoundsKey& boundsKey,
                                        const TerrainTileContentRevision& contentRevision,
@@ -168,14 +19,9 @@ CompiledTerrainTile compileTerrainTile(const TerrainTileBoundsKey& boundsKey,
         return compiled;
     }
 
-    bool sawAnyWaterProbe = false;
-    if (detail::tileRequiresNearFieldDualContouring(boundsKey, lodContext, explorer, relief, planetRadiusMeters,
-                                                    sawAnyWaterProbe)) {
-        compileNearFieldDualContouringTile(boundsKey, contentRevision, explorer, relief, planetRadiusMeters,
-                                           sawAnyWaterProbe, compiled);
-    } else {
-        compileCdlodHeightfieldTile(boundsKey, lodContext, explorer, relief, planetRadiusMeters, compiled);
-    }
+    // Band A (0..150 m) 3D volumetric terrain is evaluated exclusively on GPU by SparseSignedDistanceRenderer;
+    // TerrainTileManager compiles strictly CDLOD heightfield tiles, companion fluids, and micro-clutter instances.
+    compileCdlodHeightfieldTile(boundsKey, lodContext, explorer, relief, planetRadiusMeters, compiled);
     compiled.valid = true;
     return compiled;
 }

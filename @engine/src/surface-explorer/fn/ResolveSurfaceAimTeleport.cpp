@@ -2,14 +2,12 @@
 
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/ApplySurfaceAimTeleport.hpp"
-#include "surface-explorer/fn/NearFieldVolumetricAimRaycast.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SampleFarFieldAimSupportElevation.hpp"
 #include "surface-explorer/fn/SurfaceExplorerFlightStep.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
-#include "surface-volumetric-terrain/fn/VolumetricTerrainEligibility.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -19,21 +17,20 @@
 namespace derivean::engine::surfaceExplorer {
 namespace {
 
-constexpr double minimumRayDistanceMeters = 4.0;
+constexpr double minimumRayDistanceMeters = 1.5;
 constexpr double maximumRayMarchSpanMeters = 250'000.0;
 constexpr double outerReliefEnvelopeFloorMeters = 25'000.0;
 constexpr double archetypePeakEnvelopeMarginMeters = 3'000.0;
-constexpr double minimumRayStepFloorMeters = 4.0;
+constexpr double minimumRayStepFloorMeters = 1.0;
 constexpr double minimumRayStepRangeRatio = 0.004;
 constexpr double minimumRayStepCeilingMeters = 200.0;
-constexpr double closeReliefMaximumRayStepFloorMeters = 24.0;
+constexpr double closeReliefMaximumRayStepFloorMeters = 16.0;
 constexpr double closeReliefMaximumRayStepRangeRatio = 0.015;
 constexpr double closeReliefMaximumRayStepCeilingMeters = 320.0;
 constexpr double highAltitudeMaximumRayStepMeters = 1'600.0;
 constexpr double highAltitudeClearanceThresholdMeters = 3'000.0;
 constexpr int maximumRayMarchSteps = 2'400;
 constexpr int bisectionIterationCount = 10;
-constexpr double nearFieldOverlayPaddingMeters = 4.0;
 
 struct RayMarchSample {
     glm::dvec3 unitDirection{0.0, 1.0, 0.0};
@@ -64,32 +61,6 @@ struct RayMarchSample {
            farDistanceMetersOut > minimumRayDistanceMeters;
 }
 
-[[nodiscard]] bool shouldUseNearFieldVolumetricAimRaycast(const SurfaceExplorer& explorer, const SurfaceRelief& relief,
-                                                          double radiusMeters, glm::dvec3 eyeRadialUnit,
-                                                          glm::dvec3 lookWorldUnit, double eyeElevationMeters,
-                                                          double nearFieldStartMeters,
-                                                          double nearFieldEndMeters) noexcept {
-    const double eyeRadialMeters = radiusMeters + eyeElevationMeters;
-    const auto projectRayEndpointToChart = [&](double distanceMeters) noexcept -> glm::dvec2 {
-        const glm::dvec3 directionUnit =
-            glm::normalize(eyeRadialUnit * eyeRadialMeters + lookWorldUnit * distanceMeters);
-        const double projectionUp = glm::dot(directionUnit, explorer.up);
-        if (!std::isfinite(projectionUp) || projectionUp <= 0.1) {
-            return explorer.chartMeters;
-        }
-        return {radiusMeters * (glm::dot(directionUnit, explorer.east) / projectionUp),
-                radiusMeters * (glm::dot(directionUnit, explorer.south) / projectionUp)};
-    };
-    const glm::dvec2 startChart = projectRayEndpointToChart(nearFieldStartMeters);
-    const glm::dvec2 endChart = projectRayEndpointToChart(nearFieldEndMeters);
-    const glm::dvec2 minimumChartMeters{std::min(startChart.x, endChart.x) - nearFieldOverlayPaddingMeters,
-                                        std::min(startChart.y, endChart.y) - nearFieldOverlayPaddingMeters};
-    const glm::dvec2 maximumChartMeters{std::max(startChart.x, endChart.x) + nearFieldOverlayPaddingMeters,
-                                        std::max(startChart.y, endChart.y) + nearFieldOverlayPaddingMeters};
-    return !surfaceVolumetricTerrain::footprintTouchesConsolidatedSeaIce(
-        explorer, *relief.planetaryCells, radiusMeters, minimumChartMeters, maximumChartMeters, 0.25, &relief);
-}
-
 } // namespace
 
 std::optional<SurfaceAimTeleportDestination> resolveSurfaceAimTeleport(const SurfaceExplorer& explorer,
@@ -115,36 +86,8 @@ std::optional<SurfaceAimTeleportDestination> resolveSurfaceAimTeleport(const Sur
         return std::nullopt;
     }
 
-    double startDistanceMeters = std::max(minimumRayDistanceMeters, nearDistanceMeters);
+    const double startDistanceMeters = std::max(minimumRayDistanceMeters, nearDistanceMeters);
     const double endDistanceMeters = std::min(farDistanceMeters, startDistanceMeters + maximumRayMarchSpanMeters);
-    if (surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(relief)) {
-        const double nearFieldStartMeters =
-            std::max(detail::nearFieldVolumetricMinimumRayDistanceMeters, nearDistanceMeters);
-        const double nearFieldEndMeters =
-            std::min(farDistanceMeters, detail::nearFieldVolumetricMaximumRayDistanceMeters);
-        if (nearFieldStartMeters <= nearFieldEndMeters &&
-            shouldUseNearFieldVolumetricAimRaycast(explorer, *relief, radiusMeters, eyeRadialUnit, lookWorldUnit,
-                                                   eyeElevationMeters, nearFieldStartMeters, nearFieldEndMeters)) {
-            bool blockedWithoutValidLanding = false;
-            double reachedNearFieldDistanceMeters = nearFieldStartMeters;
-            if (const auto volumetricHit = detail::resolveNearFieldVolumetricAimHit(
-                    explorer, *relief, radiusMeters, eyeRadialUnit, lookWorldUnit, eyeElevationMeters,
-                    nearFieldStartMeters, nearFieldEndMeters, &blockedWithoutValidLanding, outerReliefMeters,
-                    &reachedNearFieldDistanceMeters)) {
-                return finalizeVolumetricSurfaceAimTeleportDestination(
-                    explorer, relief, radiusMeters, volumetricHit->hitDirectionUnit,
-                    volumetricHit->walkTargetDirectionUnit, volumetricHit->hitSurfaceElevationMeters,
-                    volumetricHit->walkTargetFeetElevationMeters, volumetricHit->rayHitDistanceMeters);
-            }
-            if (blockedWithoutValidLanding) {
-                return std::nullopt;
-            }
-            startDistanceMeters = std::max(startDistanceMeters, reachedNearFieldDistanceMeters);
-            if (startDistanceMeters >= endDistanceMeters) {
-                return std::nullopt;
-            }
-        }
-    }
     std::uint32_t hintTriangleIndex = invalidDelaunayTriangleHint;
     const auto evaluateRaySample = [&](double distanceMeters) noexcept -> RayMarchSample {
         const double deltaRadiusSquared = eyeElevationMeters * (2.0 * radiusMeters + eyeElevationMeters) +

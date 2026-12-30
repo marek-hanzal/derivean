@@ -1,4 +1,4 @@
-#include "planet-surface/VolumetricTerrainCommon.slang"
+#include "terrain-tile/CdlodTerrainCommon.slang"
 #include "visibility-buffer/VisibilityBufferCommon.slang"
 
 #ifdef DERIVEAN_DXIL
@@ -22,6 +22,8 @@ float4 loadCdlodVisibilityVertexWord(uint wordIndex) {
 struct CdlodVisibilityVertexOutput {
     precise float4 clipPosition : SV_Position;
     nointerpolation uint packedChannelAndDrawHeader : TEXCOORD0;
+    float3 eyeRelativePointMeters : TEXCOORD1;
+    nointerpolation float bandACutoutRadiusMeters : TEXCOORD2;
 };
 
 [shader("vertex")]
@@ -55,5 +57,7 @@ CdlodVisibilityVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
     CdlodVisibilityVertexOutput output;
     output.clipPosition = mul(uniforms.viewProjection, float4(eyeRelativePointMeters, 1.0));
     output.packedChannelAndDrawHeader = drawUniforms.packedChannelAndDrawHeader;
+    output.eyeRelativePointMeters = eyeRelativePointMeters;
+    output.bandACutoutRadiusMeters = asfloat(drawUniforms.categoryCodeOrPrimitiveBits);
     return output;
 }

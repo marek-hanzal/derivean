@@ -6,9 +6,8 @@
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
-#include "surface-volumetric-terrain/fn/PlanVisibleVolumetricChunks.hpp"
 #include "three-band-terrain/constant/ThreeBandTerrainRenderConstants.hpp"
 #include "three-band-terrain/fn/BuildBandBMeshletTile.hpp"
 
@@ -122,8 +121,11 @@ inline void planVisibleBandBMeshletChunks(std::span<const glm::vec4> candidateBa
         const double maximumEast = minimumEast + static_cast<double>(edgeMeters);
         const double minimumSouth = static_cast<double>(northMeters);
         const double maximumSouth = minimumSouth + static_cast<double>(edgeMeters);
-        const double distanceMeters = computeHorizontalChunkDistanceMeters(observerChartMeters, minimumEast,
-                                                                           maximumEast, minimumSouth, maximumSouth);
+        const double deltaEast =
+            std::max({minimumEast - observerChartMeters.x, 0.0, observerChartMeters.x - maximumEast});
+        const double deltaSouth =
+            std::max({minimumSouth - observerChartMeters.y, 0.0, observerChartMeters.y - maximumSouth});
+        const double distanceMeters = std::hypot(deltaEast, deltaSouth);
         const auto coarseEdgesMask =
             static_cast<std::uint8_t>(static_cast<unsigned>(std::lround(chunkHeader.w)) & 0x0FU);
         plannedChunksOut.push_back(PlannedBandBMeshletChunk{{boundsKey, coarseEdgesMask}, distanceMeters});
