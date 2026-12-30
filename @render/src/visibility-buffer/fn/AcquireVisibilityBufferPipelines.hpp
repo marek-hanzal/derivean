@@ -63,7 +63,7 @@ struct VisibilityBufferPipelineSet {
     const device::ShaderLoadSpecification fragmentSpecification{
         .resourcePath = fragmentResourcePath,
         .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-        .samplerCount = 11U,
+        .samplerCount = 13U,
         .storageTextureCount = 1U,
         .storageBufferCount = 3U,
         .uniformBufferCount = fragmentUniformBufferCount,
@@ -136,16 +136,16 @@ struct VisibilityBufferPipelineSet {
 
     pipelines.deferredShadingFastFroxelHdrPipeline =
         acquireDeferredSurfaceShadingPipeline(graphicsDevice, "visibility-buffer-deferred-fast-froxel", hdrFormat,
-                                              "shader/visibility-buffer/DeferredSurfaceShadingFastFroxel.frag", 3U);
+                                              "shader/visibility-buffer/DeferredSurfaceShadingFastFroxel.frag", 4U);
     pipelines.deferredShadingFastFroxelSdrPipeline =
         acquireDeferredSurfaceShadingPipeline(graphicsDevice, "visibility-buffer-deferred-fast-froxel", swapchainFormat,
-                                              "shader/visibility-buffer/DeferredSurfaceShadingFastFroxel.frag", 3U);
+                                              "shader/visibility-buffer/DeferredSurfaceShadingFastFroxel.frag", 4U);
     pipelines.deferredShadingFullHdrPipeline =
         acquireDeferredSurfaceShadingPipeline(graphicsDevice, "visibility-buffer-deferred-full", hdrFormat,
-                                              "shader/visibility-buffer/DeferredSurfaceShadingFull.frag", 3U);
+                                              "shader/visibility-buffer/DeferredSurfaceShadingFull.frag", 4U);
     pipelines.deferredShadingFullSdrPipeline =
         acquireDeferredSurfaceShadingPipeline(graphicsDevice, "visibility-buffer-deferred-full", swapchainFormat,
-                                              "shader/visibility-buffer/DeferredSurfaceShadingFull.frag", 3U);
+                                              "shader/visibility-buffer/DeferredSurfaceShadingFull.frag", 4U);
 
     return pipelines;
 }

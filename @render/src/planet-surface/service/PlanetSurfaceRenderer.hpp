@@ -13,6 +13,7 @@
 #include "planet-surface/service/PlanetSurfaceSkyRenderer.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
+#include "procedural-pbr-cache/service/ProceduralPbrTextureCache.hpp"
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
@@ -91,6 +92,10 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] std::size_t temporalAntialiasingAllocatedGpuBytes() const noexcept {
         return temporalAntialiasingRenderer_.allocatedGpuBytes();
+    }
+
+    [[nodiscard]] const proceduralPbrCache::ProceduralPbrTextureCache& proceduralPbrTextureCache() const noexcept {
+        return proceduralPbrTextureCache_;
     }
 
     [[nodiscard]] std::shared_ptr<const engine::surfaceExplorer::LocalSignedDistanceCollisionField>
@@ -205,7 +210,8 @@ class PlanetSurfaceRenderer {
     [[nodiscard]] bool hasPendingProgressiveChunks() const noexcept {
         return surfaceResourcesInitialized_ && (surfaceClipmap_.hasPendingStaggeredReset() ||
                                                 sparseSignedDistanceRenderer_.hasPendingProgressiveBricks() ||
-                                                sparseSignedDistanceRenderer_.hasPendingProgressiveClipmapRings());
+                                                sparseSignedDistanceRenderer_.hasPendingProgressiveClipmapRings() ||
+                                                proceduralPbrTextureCache_.hasPendingProgressiveBakes());
     }
 
   private:
@@ -226,6 +232,7 @@ class PlanetSurfaceRenderer {
     gpuMeshlets::GpuTerrainMeshletRenderer gpuTerrainMeshletRenderer_{};
     gpuFluid::GpuFluidRenderer gpuFluidRenderer_{};
     gpuSurfels::GpuSurfelRenderer gpuSurfelRenderer_{};
+    proceduralPbrCache::ProceduralPbrTextureCache proceduralPbrTextureCache_{};
     DynamicSurfaceVoxelRenderer dynamicVoxelRenderer_{};
     VolumetricPlumeRenderer volumetricPlumeRenderer_{};
     VolumetricCloudNoiseTextures volumetricCloudNoise_{};

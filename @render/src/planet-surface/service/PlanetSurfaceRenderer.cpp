@@ -23,6 +23,7 @@ void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
     volumetricCloudNoise_.release();
     volumetricPlumeRenderer_.release();
     dynamicVoxelRenderer_.release();
+    proceduralPbrTextureCache_.release();
     gpuSurfelRenderer_.release();
     gpuFluidRenderer_.release();
     gpuTerrainMeshletRenderer_.release();
@@ -83,8 +84,8 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
         !temporalAntialiasingRenderer_.initialize(graphicsDevice) ||
         !sparseSignedDistanceRenderer_.initialize(graphicsDevice) ||
         !gpuTerrainMeshletRenderer_.initialize(graphicsDevice) || !gpuFluidRenderer_.initialize(graphicsDevice) ||
-        !gpuSurfelRenderer_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice) ||
-        !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
+        !gpuSurfelRenderer_.initialize(graphicsDevice) || !proceduralPbrTextureCache_.initialize(graphicsDevice) ||
+        !dynamicVoxelRenderer_.initialize(graphicsDevice) || !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
         !volumetricCloudNoise_.initialize(device_, activeWorkQueue) || !oceanWaveFieldTextures_.initialize(device_) ||
         !atmosphereLookupTextures_.initialize(graphicsDevice)) {
         releaseSurfaceResources();
@@ -126,6 +127,14 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     if (!updatePlanetSurfaceClipmapAndWeathering(commands, explorer, radiusMeters, relief, options,
                                                  sparseSignedDistanceRenderer_, surfaceClipmap_, clockAndExposure_,
                                                  preparedFrame)) {
+        finishSubmission(false);
+        return false;
+    }
+
+    // 2b. On-demand LRU procedural PBR texture cache bake (<= 0.5 ms per dirty slot, <= 64 MB VRAM).
+    if (!proceduralPbrTextureCache_.prepareFrame(commands, explorer, radiusMeters, relief,
+                                                 preparedFrame.surfaceUniforms,
+                                                 options.allowProgressiveChunkStreaming)) {
         finishSubmission(false);
         return false;
     }
@@ -175,6 +184,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .gpuFluidRenderer = &gpuFluidRenderer_,
         .gpuSurfelRenderer = &gpuSurfelRenderer_,
         .sparseSignedDistanceRenderer = &sparseSignedDistanceRenderer_,
+        .proceduralPbrTextureCache = &proceduralPbrTextureCache_,
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
         .cascadeShadowRenderer = &cascadeShadowRenderer_,
         .screenSpaceOcclusion = &screenSpaceOcclusion_,
@@ -209,6 +219,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     gpuTerrainMeshletRenderer_.finishSubmission(wasSubmitted);
     gpuFluidRenderer_.finishSubmission(wasSubmitted);
     gpuSurfelRenderer_.finishSubmission(wasSubmitted);
+    proceduralPbrTextureCache_.finishSubmission(wasSubmitted);
     sparseSignedDistanceRenderer_.finishSubmission(wasSubmitted);
     surfaceClipmap_.finishSubmission(wasSubmitted);
     oceanWaveFieldTextures_.finishSubmission(wasSubmitted);

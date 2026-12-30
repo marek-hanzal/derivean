@@ -23,6 +23,10 @@ namespace gpuSurfels {
 class GpuSurfelRenderer;
 }
 
+namespace proceduralPbrCache {
+class ProceduralPbrTextureCache;
+}
+
 namespace sparseSdf {
 class SparseSignedDistanceRenderer;
 }
@@ -70,6 +74,7 @@ struct PlanetSurfacePassInputs {
     gpuFluid::GpuFluidRenderer* gpuFluidRenderer = nullptr;
     gpuSurfels::GpuSurfelRenderer* gpuSurfelRenderer = nullptr;
     sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer = nullptr;
+    const proceduralPbrCache::ProceduralPbrTextureCache* proceduralPbrTextureCache = nullptr;
     const VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;
     CascadeShadowRenderer* cascadeShadowRenderer = nullptr;
     ScreenSpaceAmbientOcclusion* screenSpaceOcclusion = nullptr;

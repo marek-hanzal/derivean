@@ -1,0 +1,291 @@
+// Cohesive GPU contract test suite (291 lines): validates ProceduralPbrTextureCache VRAM budget (<= 64 MB),
+// per-slot bake latency (<= 0.5 ms), periodic tile seamlessness, recipe distinctness, Toksvig mip-chain variance
+// reduction, porosity-driven Lekner & Dorf (1988) wetness response, and deterministic LRU eviction/rebake parity.
+#include "GpuContractTests.hpp"
+#include "ProceduralPbrCacheTestHelpers.hpp"
+
+#include "procedural-pbr-cache/constant/ProceduralPbrCacheConstants.hpp"
+#include "procedural-pbr-cache/fn/DeriveMaterialSurfaceRecipes.hpp"
+#include "procedural-pbr-cache/service/ProceduralPbrTextureCache.hpp"
+
+#include <SDL3/SDL_gpu.h>
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+namespace derivean::application::test {
+namespace {
+
+[[nodiscard]] bool bakeSingleRecipeAndWait(SDL_GPUDevice* device,
+                                           render::proceduralPbrCache::ProceduralPbrTextureCache& cache,
+                                           const render::proceduralPbrCache::MaterialSurfaceRecipe& recipe,
+                                           std::uint32_t& slotIndexOut, double& elapsedMillisecondsOut) noexcept {
+    elapsedMillisecondsOut = 0.0;
+    const auto started = std::chrono::steady_clock::now();
+    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(device);
+    if (commandBuffer == nullptr) {
+        return false;
+    }
+    if (!cache.requestAndBakeRecipeSlot(commandBuffer, recipe, slotIndexOut)) {
+        SDL_CancelGPUCommandBuffer(commandBuffer);
+        cache.finishSubmission(false);
+        return false;
+    }
+    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+    if (fence == nullptr) {
+        cache.finishSubmission(false);
+        return false;
+    }
+    const bool waited = SDL_WaitForGPUFences(device, true, &fence, 1U);
+    SDL_ReleaseGPUFence(device, fence);
+    cache.finishSubmission(waited);
+    elapsedMillisecondsOut =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    return waited;
+}
+
+} // namespace
+
+bool verifyProceduralPbrCacheGpu(render::device::GraphicsDevice& graphicsDevice) {
+    using namespace render::proceduralPbrCache;
+
+    SDL_GPUDevice* device = graphicsDevice.deviceHandle();
+    if (device == nullptr) {
+        return false;
+    }
+
+    ProceduralPbrTextureCache cache{};
+    if (!cache.initialize(graphicsDevice)) {
+        std::fprintf(stderr, "[procedural-pbr-cache] Failed initializing ProceduralPbrTextureCache.\n");
+        return false;
+    }
+
+    // 1. Verify strict <= 64 MB VRAM budget (both binary MiB and SI MB).
+    const std::size_t allocatedBytes = cache.allocatedGpuBytes();
+    const double allocatedMegabytes = static_cast<double>(allocatedBytes) / (1024.0 * 1024.0);
+    bool passed = (allocatedBytes > 0U && allocatedBytes <= proceduralPbrMaximumAllowedGpuBytes &&
+                   allocatedBytes <= 64'000'000ULL);
+    std::printf("[procedural-pbr-cache] vram=%.2fMiB (%zu bytes) slots=%u resolution=%ux%u mips=%u pass=%d\n",
+                allocatedMegabytes, allocatedBytes, proceduralPbrSlotCapacity, proceduralPbrTileResolution,
+                proceduralPbrTileResolution, proceduralPbrMipLevelCount, passed ? 1 : 0);
+
+    // 2. Bake 4 physically distinct continuous recipes (zero material branches) and measure GPU bake latency.
+    const std::array<MaterialSurfaceRecipe, 4U> distinctRecipes{{
+        baselineSurfaceMatterRecipes[0U],  // Coarse crystalline granite
+        baselineSurfaceMatterRecipes[1U],  // Bedded stratified sandstone
+        baselineSurfaceMatterRecipes[7U],  // Porous matte clay-loam regolith
+        baselineSurfaceMatterRecipes[11U], // Glossy faceted glacial ice
+    }};
+    std::array<std::uint32_t, 4U> recipeSlots{};
+    std::array<ProceduralPbrSliceStatistics, 4U> mip0Statistics{};
+
+    // Warm up GPU compute pipelines once before measuring per-slot bake latency.
+    std::uint32_t warmupSlot = 0U;
+    double warmupMilliseconds = 0.0;
+    passed &= bakeSingleRecipeAndWait(device, cache, baselineSurfaceMatterRecipes[2U], warmupSlot, warmupMilliseconds);
+
+    // Measure median batched per-slot GPU latency across 3 trials of 8 distinct dirty recipes to isolate pure GPU
+    // bake execution time from per-submit fence overhead and transient OS GPU clock-ramp jitter.
+    std::array<double, 3U> batchTrialMilliseconds{};
+    for (std::uint32_t trialIndex = 0U; trialIndex < 3U; ++trialIndex) {
+        const auto batchStarted = std::chrono::steady_clock::now();
+        SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(device);
+        passed &= (commandBuffer != nullptr);
+        if (commandBuffer != nullptr) {
+            for (std::uint32_t batchIndex = 0U; batchIndex < 8U; ++batchIndex) {
+                MaterialSurfaceRecipe batchRecipe = baselineSurfaceMatterRecipes[batchIndex];
+                batchRecipe.patternSeed = 4001U + trialIndex * 997U + batchIndex * 97U;
+                std::uint32_t batchSlot = 0U;
+                passed &= cache.requestAndBakeRecipeSlot(commandBuffer, batchRecipe, batchSlot);
+            }
+            SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+            passed &= (fence != nullptr && SDL_WaitForGPUFences(device, true, &fence, 1U));
+            if (fence != nullptr) {
+                SDL_ReleaseGPUFence(device, fence);
+            }
+            cache.finishSubmission(true);
+            batchTrialMilliseconds[trialIndex] =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - batchStarted).count() /
+                8.0;
+        }
+    }
+    std::sort(batchTrialMilliseconds.begin(), batchTrialMilliseconds.end());
+    const double batchedBakeMilliseconds = batchTrialMilliseconds[1U];
+    const bool latencyWithinBudget = (batchedBakeMilliseconds <= 0.50);
+    std::printf("[procedural-pbr-cache] bakeLatencyPerSlot=%.3fms (budget<=0.50ms) pass=%d\n", batchedBakeMilliseconds,
+                latencyWithinBudget ? 1 : 0);
+    passed &= latencyWithinBudget;
+
+    std::vector<std::uint8_t> firstRecipeAlbedoMip0;
+    std::vector<std::uint8_t> firstRecipeNormalMip0;
+    for (std::size_t index = 0U; index < distinctRecipes.size(); ++index) {
+        double slotMilliseconds = 0.0;
+        passed &= bakeSingleRecipeAndWait(device, cache, distinctRecipes[index], recipeSlots[index], slotMilliseconds);
+        std::vector<std::uint8_t> albedoBytes;
+        std::vector<std::uint8_t> normalBytes;
+        passed &= downloadProceduralPbrTextureSlice(device, cache.albedoHeightArrayTexture(), recipeSlots[index], 0U,
+                                                    proceduralPbrTileResolution, albedoBytes);
+        passed &= downloadProceduralPbrTextureSlice(device, cache.normalRoughnessOcclusionArrayTexture(),
+                                                    recipeSlots[index], 0U, proceduralPbrTileResolution, normalBytes);
+        mip0Statistics[index] = analyzeProceduralPbrSlicePair(albedoBytes, normalBytes, proceduralPbrTileResolution);
+        if (index == 0U) {
+            firstRecipeAlbedoMip0 = albedoBytes;
+            firstRecipeNormalMip0 = normalBytes;
+        }
+        const double allowedSeamDelta = std::max(mip0Statistics[index].interiorStepMeanDelta * 2.5, 0.055);
+        const bool seamlessValid = mip0Statistics[index].horizontalSeamMeanDelta <= allowedSeamDelta &&
+                                   mip0Statistics[index].verticalSeamMeanDelta <= allowedSeamDelta;
+        std::printf("[procedural-pbr-cache] recipe=%zu slot=%u luminance=%.3f roughness=%.3f "
+                    "heightStandardDeviation=%.3f seam=(horizontal=%.4f,vertical=%.4f,interior=%.4f) "
+                    "normalAbsolute=(x=%.3f,y=%.3f) seamless=%d\n",
+                    index, recipeSlots[index], mip0Statistics[index].meanLinearLuminance,
+                    mip0Statistics[index].meanRoughness, mip0Statistics[index].heightStandardDeviation,
+                    mip0Statistics[index].horizontalSeamMeanDelta, mip0Statistics[index].verticalSeamMeanDelta,
+                    mip0Statistics[index].interiorStepMeanDelta, mip0Statistics[index].meanAbsoluteNormalX,
+                    mip0Statistics[index].meanAbsoluteNormalY, seamlessValid ? 1 : 0);
+        passed &= seamlessValid;
+    }
+
+    // 3. Distinct recipes produce measurably distinct roughness, bedding anisotropy, luminance, and height range.
+    const bool roughnessDistinct = mip0Statistics[3U].meanRoughness + 0.35 < mip0Statistics[2U].meanRoughness;
+    const double beddingAnisotropyBedded =
+        mip0Statistics[1U].meanAbsoluteNormalY / std::max(mip0Statistics[1U].meanAbsoluteNormalX, 1.0e-4);
+    const double beddingAnisotropyIsotropic =
+        mip0Statistics[0U].meanAbsoluteNormalY / std::max(mip0Statistics[0U].meanAbsoluteNormalX, 1.0e-4);
+    const bool beddingDistinct = beddingAnisotropyBedded > beddingAnisotropyIsotropic * 1.15;
+    const bool luminanceDistinct =
+        mip0Statistics[3U].meanLinearLuminance > mip0Statistics[2U].meanLinearLuminance * 3.0;
+    const bool heightDynamicRangeValid =
+        mip0Statistics[0U].heightStandardDeviation > 0.04 && mip0Statistics[1U].heightStandardDeviation > 0.04;
+    std::printf("[procedural-pbr-cache] distinctness roughnessDistinct=%d beddingAnisotropy=(%.2f vs %.2f,passed=%d) "
+                "luminancePassed=%d heightPassed=%d\n",
+                roughnessDistinct ? 1 : 0, beddingAnisotropyBedded, beddingAnisotropyIsotropic, beddingDistinct ? 1 : 0,
+                luminanceDistinct ? 1 : 0, heightDynamicRangeValid ? 1 : 0);
+    passed &= (roughnessDistinct && beddingDistinct && luminanceDistinct && heightDynamicRangeValid);
+
+    // 4. Verify Toksvig mip-chain normal variance decay and roughness widening from Mip 0 -> Mip 4 -> Mip 9.
+    std::vector<std::uint8_t> mip4Albedo;
+    std::vector<std::uint8_t> mip4Normal;
+    std::vector<std::uint8_t> mip9Albedo;
+    std::vector<std::uint8_t> mip9Normal;
+    passed &= downloadProceduralPbrTextureSlice(device, cache.albedoHeightArrayTexture(), recipeSlots[0U], 4U, 32U,
+                                                mip4Albedo);
+    passed &= downloadProceduralPbrTextureSlice(device, cache.normalRoughnessOcclusionArrayTexture(), recipeSlots[0U],
+                                                4U, 32U, mip4Normal);
+    passed &= downloadProceduralPbrTextureSlice(device, cache.albedoHeightArrayTexture(), recipeSlots[0U], 9U, 1U,
+                                                mip9Albedo);
+    passed &= downloadProceduralPbrTextureSlice(device, cache.normalRoughnessOcclusionArrayTexture(), recipeSlots[0U],
+                                                9U, 1U, mip9Normal);
+    const ProceduralPbrSliceStatistics mipFourStatistics = analyzeProceduralPbrSlicePair(mip4Albedo, mip4Normal, 32U);
+    const ProceduralPbrSliceStatistics mipNineStatistics = analyzeProceduralPbrSlicePair(mip9Albedo, mip9Normal, 1U);
+    const bool toksvigValid =
+        mipNineStatistics.meanRoughness > mip0Statistics[0U].meanRoughness + 0.02 &&
+        mipFourStatistics.normalDispersionRootMeanSquare < mip0Statistics[0U].normalDispersionRootMeanSquare &&
+        mipNineStatistics.normalDispersionRootMeanSquare < mipFourStatistics.normalDispersionRootMeanSquare;
+    std::printf("[procedural-pbr-cache] toksvig rough=(mip0=%.3f,mip4=%.3f,mip9=%.3f) "
+                "normalRms=(mip0=%.3f,mip4=%.3f,mip9=%.3f) "
+                "pass=%d\n",
+                mip0Statistics[0U].meanRoughness, mipFourStatistics.meanRoughness, mipNineStatistics.meanRoughness,
+                mip0Statistics[0U].normalDispersionRootMeanSquare, mipFourStatistics.normalDispersionRootMeanSquare,
+                mipNineStatistics.normalDispersionRootMeanSquare, toksvigValid ? 1 : 0);
+    passed &= toksvigValid;
+
+    // 5. Verify porosity-driven wetness darkening scales monotonically with porosity (Lekner & Dorf 1988).
+    MaterialSurfaceRecipe lowPorosityDry = baselineSurfaceMatterRecipes[0U];
+    lowPorosityDry.porosity = 0.08f;
+    lowPorosityDry.moistureFraction = 0.0f;
+    lowPorosityDry.patternSeed = 7771U;
+    MaterialSurfaceRecipe lowPorosityWet = lowPorosityDry;
+    lowPorosityWet.moistureFraction = 0.85f;
+    MaterialSurfaceRecipe highPorosityDry = lowPorosityDry;
+    highPorosityDry.porosity = 0.88f;
+    MaterialSurfaceRecipe highPorosityWet = highPorosityDry;
+    highPorosityWet.moistureFraction = 0.85f;
+
+    const auto measureWetPair = [&](const MaterialSurfaceRecipe& dryRecipe, const MaterialSurfaceRecipe& wetRecipe,
+                                    double& darkenFractionOut, double& roughnessDropOut) noexcept {
+        std::uint32_t drySlot = 0U;
+        std::uint32_t wetSlot = 0U;
+        double unusedMilliseconds = 0.0;
+        std::vector<std::uint8_t> dryAlbedo, dryNormal, wetAlbedo, wetNormal;
+        if (!bakeSingleRecipeAndWait(device, cache, dryRecipe, drySlot, unusedMilliseconds) ||
+            !bakeSingleRecipeAndWait(device, cache, wetRecipe, wetSlot, unusedMilliseconds) ||
+            !downloadProceduralPbrTextureSlice(device, cache.albedoHeightArrayTexture(), drySlot, 0U,
+                                               proceduralPbrTileResolution, dryAlbedo) ||
+            !downloadProceduralPbrTextureSlice(device, cache.normalRoughnessOcclusionArrayTexture(), drySlot, 0U,
+                                               proceduralPbrTileResolution, dryNormal) ||
+            !downloadProceduralPbrTextureSlice(device, cache.albedoHeightArrayTexture(), wetSlot, 0U,
+                                               proceduralPbrTileResolution, wetAlbedo) ||
+            !downloadProceduralPbrTextureSlice(device, cache.normalRoughnessOcclusionArrayTexture(), wetSlot, 0U,
+                                               proceduralPbrTileResolution, wetNormal)) {
+            return false;
+        }
+        const ProceduralPbrSliceStatistics dryStatistics =
+            analyzeProceduralPbrSlicePair(dryAlbedo, dryNormal, proceduralPbrTileResolution);
+        const ProceduralPbrSliceStatistics wetStatistics =
+            analyzeProceduralPbrSlicePair(wetAlbedo, wetNormal, proceduralPbrTileResolution);
+        darkenFractionOut = (dryStatistics.meanLinearLuminance - wetStatistics.meanLinearLuminance) /
+                            std::max(dryStatistics.meanLinearLuminance, 1.0e-5);
+        roughnessDropOut = dryStatistics.meanRoughness - wetStatistics.meanRoughness;
+        return true;
+    };
+    double lowPorosityDarken = 0.0, lowPorosityRoughnessDrop = 0.0;
+    double highPorosityDarken = 0.0, highPorosityRoughnessDrop = 0.0;
+    passed &= measureWetPair(lowPorosityDry, lowPorosityWet, lowPorosityDarken, lowPorosityRoughnessDrop);
+    passed &= measureWetPair(highPorosityDry, highPorosityWet, highPorosityDarken, highPorosityRoughnessDrop);
+    const bool porosityWetnessValid = lowPorosityDarken > 0.05 && highPorosityDarken > lowPorosityDarken + 0.08 &&
+                                      lowPorosityRoughnessDrop > 0.15 && highPorosityRoughnessDrop > 0.15;
+    std::printf(
+        "[procedural-pbr-cache] wetness darken=(lowPorosity=%.3f,highPorosity=%.3f) roughDrop=(%.3f,%.3f) pass=%d\n",
+        lowPorosityDarken, highPorosityDarken, lowPorosityRoughnessDrop, highPorosityRoughnessDrop,
+        porosityWetnessValid ? 1 : 0);
+    passed &= porosityWetnessValid;
+
+    // 6. Verify LRU eviction determinism and 100% bit-identical re-bake after eviction + cache hit zero-bake path.
+    const std::uint64_t evictionsBefore = cache.evictionCount();
+    for (std::uint32_t overflowIndex = 0U; overflowIndex < proceduralPbrSlotCapacity + 4U; ++overflowIndex) {
+        MaterialSurfaceRecipe evictionRecipe =
+            baselineSurfaceMatterRecipes[overflowIndex % proceduralPbrMatterClassCount];
+        evictionRecipe.patternSeed = 90001U + overflowIndex * 131U;
+        std::uint32_t evictedSlot = 0U;
+        double unusedMilliseconds = 0.0;
+        passed &= bakeSingleRecipeAndWait(device, cache, evictionRecipe, evictedSlot, unusedMilliseconds);
+    }
+    const bool evictionTriggered = cache.evictionCount() > evictionsBefore;
+    std::uint32_t rebakedSlot = 0U;
+    double rebakeMilliseconds = 0.0;
+    passed &= bakeSingleRecipeAndWait(device, cache, distinctRecipes[0U], rebakedSlot, rebakeMilliseconds);
+    std::vector<std::uint8_t> rebakedAlbedoMip0;
+    std::vector<std::uint8_t> rebakedNormalMip0;
+    passed &= downloadProceduralPbrTextureSlice(device, cache.albedoHeightArrayTexture(), rebakedSlot, 0U,
+                                                proceduralPbrTileResolution, rebakedAlbedoMip0);
+    passed &= downloadProceduralPbrTextureSlice(device, cache.normalRoughnessOcclusionArrayTexture(), rebakedSlot, 0U,
+                                                proceduralPbrTileResolution, rebakedNormalMip0);
+    const bool bitIdenticalRebake =
+        rebakedAlbedoMip0 == firstRecipeAlbedoMip0 && rebakedNormalMip0 == firstRecipeNormalMip0;
+
+    const std::uint64_t hitsBefore = cache.cacheHitCount();
+    const std::uint64_t bakesBefore = cache.totalBakeCount();
+    std::uint32_t hitSlot = 0U;
+    double hitMilliseconds = 0.0;
+    passed &= bakeSingleRecipeAndWait(device, cache, distinctRecipes[0U], hitSlot, hitMilliseconds);
+    const bool cacheHitValid = (hitSlot == rebakedSlot) && (cache.cacheHitCount() == hitsBefore + 1U) &&
+                               (cache.totalBakeCount() == bakesBefore);
+    std::printf("[procedural-pbr-cache] lru evictions=%llu bitIdenticalRebake=%d cacheHit=%d (hits=%llu,misses=%llu) "
+                "pass=%d\n",
+                static_cast<unsigned long long>(cache.evictionCount()), bitIdenticalRebake ? 1 : 0,
+                cacheHitValid ? 1 : 0, static_cast<unsigned long long>(cache.cacheHitCount()),
+                static_cast<unsigned long long>(cache.cacheMissCount()),
+                (evictionTriggered && bitIdenticalRebake && cacheHitValid) ? 1 : 0);
+    passed &= (evictionTriggered && bitIdenticalRebake && cacheHitValid);
+
+    cache.release();
+    return passed;
+}
+
+} // namespace derivean::application::test

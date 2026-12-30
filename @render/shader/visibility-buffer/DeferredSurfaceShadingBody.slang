@@ -4,23 +4,25 @@
 // GTAO, and froxel aerial perspective EXACTLY ONCE per visible opaque pixel and exports reversed-Z depth via SV_Depth.
 #pragma once
 
+#include "procedural-pbr-cache/ProceduralPbrCacheTypes.slang"
 #include "sparse-sdf/SparseSdfSharedTypes.slang"
 #include "visibility-buffer/DeferredSurfaceChannelShading.slang"
 #include "visibility-buffer/DeferredSurfaceLightingSetup.slang"
-#include "visibility-buffer/DeferredTerrainMatterShading.slang"
 
 #ifdef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms : register(b1, space3);
 ConstantBuffer<CascadeShadowShaderUniforms> cascadeShadowUniforms : register(b2, space3);
-ByteAddressBuffer visibilityDepthBuffer : register(t12, space2);
-ByteAddressBuffer resolvedSurfaceBuffer : register(t13, space2);
-ByteAddressBuffer sparseSdfGridStateBuffer : register(t14, space2);
+ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms : register(b3, space3);
+ByteAddressBuffer visibilityDepthBuffer : register(t14, space2);
+ByteAddressBuffer resolvedSurfaceBuffer : register(t15, space2);
+ByteAddressBuffer sparseSdfGridStateBuffer : register(t16, space2);
 #else
 ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
 ConstantBuffer<CascadeShadowShaderUniforms> cascadeShadowUniforms;
+ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms;
 StructuredBuffer<uint> visibilityDepthBuffer;
 StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
 StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
@@ -32,10 +34,12 @@ StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
 [[vk::binding(4, 2)]] Sampler3D volumetricCloudDetailTexture : register(t4, space2) : register(s4, space2);
 
 #ifdef DERIVEAN_DXIL
-ByteAddressBuffer visibilityDepthBuffer : register(t12, space2);
-ByteAddressBuffer resolvedSurfaceBuffer : register(t13, space2);
-ByteAddressBuffer sparseSdfGridStateBuffer : register(t14, space2);
+ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms : register(b3, space3);
+ByteAddressBuffer visibilityDepthBuffer : register(t14, space2);
+ByteAddressBuffer resolvedSurfaceBuffer : register(t15, space2);
+ByteAddressBuffer sparseSdfGridStateBuffer : register(t16, space2);
 #else
+ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms;
 StructuredBuffer<uint> visibilityDepthBuffer;
 StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
 StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
@@ -48,7 +52,11 @@ StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
 [[vk::binding(8, 2)]] Sampler2DArray cascadeShadowDepthArray : register(t8, space2) : register(s8, space2);
 [[vk::binding(9, 2)]] Sampler2D screenSpaceAmbientOcclusionTexture : register(t9, space2) : register(s9, space2);
 [[vk::binding(10, 2)]] Sampler3D sparseSdfBrickAtlas : register(t10, space2) : register(s10, space2);
-[[vk::binding(11, 2)]] Texture3D<uint> sparseSdfIndirectionClipmap : register(t11, space2);
+[[vk::binding(11, 2)]] Sampler2DArray proceduralPbrAlbedoHeightArray : register(t11, space2) : register(s11, space2);
+[[vk::binding(12, 2)]] Sampler2DArray proceduralPbrNormalRoughnessOcclusionArray : register(t12, space2) : register(s12, space2);
+[[vk::binding(13, 2)]] Texture3D<uint> sparseSdfIndirectionClipmap : register(t13, space2);
+
+#include "visibility-buffer/DeferredTerrainMatterShading.slang"
 
 struct DeferredFullscreenFragmentInput {
     float4 clipPosition : SV_Position;

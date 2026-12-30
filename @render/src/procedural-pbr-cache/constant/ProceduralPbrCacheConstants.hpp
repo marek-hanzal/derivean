@@ -1,0 +1,31 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+namespace derivean::render::proceduralPbrCache {
+
+inline constexpr std::uint32_t proceduralPbrTileResolution = 512U;
+inline constexpr std::uint32_t proceduralPbrMipLevelCount = 10U;
+// 22 full-mip 512x512 RGBA8_UNORM pairs (Albedo+Height and Normal+Roughness+AO) = 58.67 MiB + 0.52 MiB mip scratch
+// buffers = 59.19 MiB (62.05 MB), strictly <= 64 MB under both binary MiB and SI MB accounting while holding all 13
+// continuous surface matter classes plus 9 active regional/moisture/weathering variants before LRU eviction.
+inline constexpr std::uint32_t proceduralPbrSlotCapacity = 22U;
+inline constexpr std::uint32_t proceduralPbrMatterClassCount = 13U;
+inline constexpr std::uint32_t proceduralPbrUniformRowCapacity = 16U;
+inline constexpr std::uint32_t proceduralPbrBakeThreadGroupSize = 8U;
+inline constexpr std::uint32_t proceduralPbrMaximumProgressiveBakesPerFrame = 4U;
+
+// Exact sum of texels per 512x512 slice across all 10 mip levels: 512^2 + 256^2 + ... + 1^2 = 349,525.
+inline constexpr std::uint32_t proceduralPbrFullMipChainTexelsPerSlice = 349'525U;
+inline constexpr std::uint32_t proceduralPbrMipTwoExtent = proceduralPbrTileResolution >> 2U;
+inline constexpr std::uint32_t proceduralPbrMipFiveExtent = proceduralPbrTileResolution >> 5U;
+inline constexpr std::uint32_t proceduralPbrScratchTexelByteStride = 32U;
+inline constexpr std::uint32_t proceduralPbrScratchBufferABytes =
+    proceduralPbrMipTwoExtent * proceduralPbrMipTwoExtent * proceduralPbrScratchTexelByteStride;
+inline constexpr std::uint32_t proceduralPbrScratchBufferBBytes =
+    proceduralPbrMipFiveExtent * proceduralPbrMipFiveExtent * proceduralPbrScratchTexelByteStride;
+inline constexpr std::size_t proceduralPbrMaximumAllowedGpuBytes = 64ULL * 1024ULL * 1024ULL;
+inline constexpr std::uint32_t proceduralPbrInvalidSlotIndex = 0xFFFFFFFFU;
+
+} // namespace derivean::render::proceduralPbrCache

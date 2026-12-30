@@ -20,6 +20,7 @@
 #include <glm/geometric.hpp>
 #include <glm/vec4.hpp>
 #include <limits>
+#include <optional>
 
 namespace derivean::render::world {
 
@@ -141,6 +142,23 @@ inline bool evaluateSmoothLocalClipmapReliefBounds(const sparseSdf::ColumnContex
     return true;
 }
 
+[[nodiscard]] inline std::optional<engine::terrainArchetypes::WorldArchetypeContext>
+sampleObserverWorldArchetypeContext(const engine::surfaceExplorer::SurfaceExplorer& explorer, double planetRadiusMeters,
+                                    const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
+    if (relief == nullptr || !relief->planetaryCells ||
+        !engine::surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
+        return std::nullopt;
+    }
+
+    const double safeRadiusMeters = std::max(planetRadiusMeters, 1.0);
+    const glm::dvec3 observerDirectionWorld = glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(
+        explorer, {explorer.chartMeters.x / safeRadiusMeters, 1.0, explorer.chartMeters.y / safeRadiusMeters}));
+    std::uint32_t triangleHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+    return engine::terrainArchetypes::sampleWorldArchetypeContextDirect(
+        *relief, core::Vector3Double{observerDirectionWorld.x, observerDirectionWorld.y, observerDirectionWorld.z},
+        safeRadiusMeters, triangleHint);
+}
+
 // Evaluates per-frame regional weathering moisture/aridity and height-stratified valley haze parameters from
 // authoritative SurfaceRelief climate fields and the unified ColumnContextClipmap:
 //   x: climaticMoisture [0..1] (0 in arid desert or vacuum, ~1 in humid temperate basins),
@@ -153,19 +171,12 @@ inline bool evaluateSmoothLocalClipmapReliefBounds(const sparseSdf::ColumnContex
     const sparseSdf::ColumnContextClipmapState* columnContextClipmap,
     CachedSurfaceWeatheringReliefBounds* cachedReliefBounds = nullptr,
     std::uint32_t mutatedSolidRingMask = 0xFFFFFFFFU) noexcept {
-    if (relief == nullptr || !relief->planetaryCells ||
-        !engine::surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
+    const std::optional<engine::terrainArchetypes::WorldArchetypeContext> archetypeContextOptional =
+        sampleObserverWorldArchetypeContext(explorer, planetRadiusMeters, relief);
+    if (!archetypeContextOptional.has_value()) {
         return glm::vec4{0.0f, 0.0f, 0.0f, 0.0f};
     }
-
-    const double safeRadiusMeters = std::max(planetRadiusMeters, 1.0);
-    const glm::dvec3 observerDirectionWorld = glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(
-        explorer, {explorer.chartMeters.x / safeRadiusMeters, 1.0, explorer.chartMeters.y / safeRadiusMeters}));
-    std::uint32_t triangleHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
-    const engine::terrainArchetypes::WorldArchetypeContext archetypeContext =
-        engine::terrainArchetypes::sampleWorldArchetypeContextDirect(
-            *relief, core::Vector3Double{observerDirectionWorld.x, observerDirectionWorld.y, observerDirectionWorld.z},
-            safeRadiusMeters, triangleHint);
+    const engine::terrainArchetypes::WorldArchetypeContext& archetypeContext = *archetypeContextOptional;
 
     const float atmosphericGate = static_cast<float>(
         simulation::math::evaluateSmoothStep(0.0, 0.25, static_cast<double>(atmospherePressureScale)));

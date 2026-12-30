@@ -3,6 +3,7 @@
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
+#include "procedural-pbr-cache/service/ProceduralPbrTextureCache.hpp"
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
@@ -30,6 +31,7 @@ inline void bindDeferredShadingSamplers(SDL_GPURenderPass* renderPass,
                                         const world::CascadeShadowRenderer* cascadeShadowRenderer,
                                         const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
                                         const sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer,
+                                        const proceduralPbrCache::ProceduralPbrTextureCache* proceduralPbrTextureCache,
                                         const VisibilityFallbackTextures& fallbacks, SDL_GPUSampler* linearClampSampler,
                                         SDL_GPUSampler* nearestClampSampler) noexcept {
     if (surfaceClipmap != nullptr) {
@@ -81,6 +83,15 @@ inline void bindDeferredShadingSamplers(SDL_GPURenderPass* renderPass,
         hasSparseSdfAtlas ? sparseSignedDistanceRenderer->brickAtlasTexture() : fallbacks.fallbackTexture3d,
         linearClampSampler};
     SDL_BindGPUFragmentSamplers(renderPass, 10U, &sparseSdfAtlasBinding, 1U);
+    if (proceduralPbrTextureCache != nullptr && proceduralPbrTextureCache->isInitialized()) {
+        proceduralPbrTextureCache->bindFragmentSamplers(renderPass, 11U);
+    } else {
+        const std::array<SDL_GPUTextureSamplerBinding, 2U> fallbackProceduralPbr{{
+            {fallbacks.fallbackTexture2dArray, linearClampSampler},
+            {fallbacks.fallbackTexture2dArray, linearClampSampler},
+        }};
+        SDL_BindGPUFragmentSamplers(renderPass, 11U, fallbackProceduralPbr.data(), 2U);
+    }
     SDL_GPUTexture* indirectionTexture = hasSparseSdfAtlas ? sparseSignedDistanceRenderer->indirectionClipmapTexture()
                                                            : fallbacks.fallbackIndirectionTexture3d;
     SDL_BindGPUFragmentStorageTextures(renderPass, 0U, &indirectionTexture, 1U);

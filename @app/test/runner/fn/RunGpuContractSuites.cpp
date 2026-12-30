@@ -39,6 +39,7 @@ constexpr GpuContractSuite suites[]{
      runDeviceContract<verifyCascadeShadowsAndOcclusionGpu>},
     {"gpu-surfels", "gpuSurfels", runDeviceContract<verifyGpuSurfelRasterizerGpu>},
     {"temporal-antialiasing", "temporalAntialiasing", runDeviceContract<verifyTemporalAntialiasingGpu>},
+    {"procedural-pbr-cache", "proceduralPbrCache", runDeviceContract<verifyProceduralPbrCacheGpu>},
 };
 
 } // namespace
