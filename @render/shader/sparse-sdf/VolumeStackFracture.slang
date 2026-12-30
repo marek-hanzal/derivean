@@ -143,7 +143,8 @@ FractureBreakupResult evaluateFractureBreakupFromCache3D(
     result.blockMineralTintBias = 0.0;
 
     const float fractureAperture = max(recipe.pass4FracturePrimary.w, 0.0);
-    const float activeWeight = saturate(columnContext.gatesAndExposure.z) * bandACarvingEnvelope;
+    const float columnarAttenuation = 1.0 - smoothstep(0.15, 0.55, saturate(recipe.pass4ColumnarCooling.x));
+    const float activeWeight = saturate(columnContext.gatesAndExposure.z) * bandACarvingEnvelope * columnarAttenuation;
     const float nearSurfaceMask = 1.0 - smoothstep(2.5, 9.0, abs(currentSignedDistanceMeters));
     if (cache.jointSetCount > 0u && fractureAperture > 1.0e-4 && activeWeight > 1.0e-4 && nearSurfaceMask > 1.0e-4) {
         const float damage = saturate(columnContext.tectonicAndClimate.y);
@@ -197,7 +198,7 @@ FractureBreakupResult evaluateFractureBreakupFromCache3D(
 
     const PrismaticAndMegablockResult pass4BResult = evaluatePrismaticAndMegablockPass4B(
         grid, chartPointMeters, result.signedDistanceMeters, columnContext, recipe, bandACarvingEnvelope,
-        terrainGradientXZ, cache.prismaticAndMegablockCache);
+        offsetFromCenterMeters, terrainGradientXZ, cache.prismaticAndMegablockCache);
     result.signedDistanceMeters = pass4BResult.signedDistanceMeters;
     result.fractureProximity = saturate(max(result.fractureProximity, pass4BResult.creviceProximity));
     result.exposedBlockRockMask = pass4BResult.exposedBlockRockMask;

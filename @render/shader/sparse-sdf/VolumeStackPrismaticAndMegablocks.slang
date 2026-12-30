@@ -7,7 +7,7 @@
 
 struct PrismaticAndMegablockCenterCache {
     bool useCachedCells;
-    float2 columnarFanTiltXZ;
+    ColumnarCoolingFanWarpCache columnarFanWarpCache;
     FacetedCliffBlockCache facetedCliffCache;
     SurfaceCellPair2D heroMegablockCells;
     SurfaceCellPair2D companionBoulderCells;
@@ -87,7 +87,7 @@ PrismaticAndMegablockCenterCache preparePrismaticAndMegablockCenterCache3D(
     GpuGeologicalStackRecipe recipe, bool captureWinningCells) {
     PrismaticAndMegablockCenterCache cache;
     cache.useCachedCells = false;
-    cache.columnarFanTiltXZ = float2(0.0, 0.0);
+    cache.columnarFanWarpCache = makeEmptyColumnarCoolingFanWarpCache();
     cache.facetedCliffCache = makeEmptyFacetedCliffBlockCache();
     cache.heroMegablockCells = makeEmptySurfaceCellPair2D();
     cache.companionBoulderCells = makeEmptySurfaceCellPair2D();
@@ -95,7 +95,7 @@ PrismaticAndMegablockCenterCache preparePrismaticAndMegablockCenterCache3D(
 
     const float columnarWeight = saturate(recipe.pass4ColumnarCooling.x);
     if (columnarWeight > 1.0e-3) {
-        cache.columnarFanTiltXZ = evaluateColumnarCoolingFanTiltXZ(grid, chartPointMeters, columnContext, recipe);
+        cache.columnarFanWarpCache = evaluateColumnarCoolingFanWarpCache(grid, chartPointMeters, recipe);
     }
     if (!captureWinningCells || saturate(columnContext.macroCoupling.x) >= 0.95) {
         cache.useCachedCells = captureWinningCells;
@@ -140,7 +140,7 @@ PrismaticAndMegablockCenterCache preparePrismaticAndMegablockCenterCache3D(
 PrismaticAndMegablockResult evaluatePrismaticAndMegablockPass4B(
     SparseSdfGridUniforms grid, float3 chartPointMeters, float currentSignedDistanceMeters,
     GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe, float bandACarvingEnvelope,
-    float2 terrainGradientXZ, PrismaticAndMegablockCenterCache cache) {
+    float3 offsetFromCenterMeters, float2 terrainGradientXZ, PrismaticAndMegablockCenterCache cache) {
     PrismaticAndMegablockResult result;
     result.signedDistanceMeters = currentSignedDistanceMeters;
     result.creviceProximity = 0.0;
@@ -178,9 +178,9 @@ PrismaticAndMegablockResult evaluatePrismaticAndMegablockPass4B(
             float columnAlbedoModulation = 1.0;
             float columnMineralTint = 0.0;
             sculptedDistanceMeters = evaluateColumnarCoolingJoints3D(
-                grid, chartPointMeters, sculptedDistanceMeters, columnContext, recipe, cache.columnarFanTiltXZ,
-                terrainGradientXZ, activeColumnarWeight, columnarCrevice, exposedColumnMask, columnAlbedoModulation,
-                columnMineralTint);
+                grid, chartPointMeters, sculptedDistanceMeters, columnContext, recipe, cache.columnarFanWarpCache,
+                offsetFromCenterMeters, terrainGradientXZ, activeColumnarWeight, columnarCrevice, exposedColumnMask,
+                columnAlbedoModulation, columnMineralTint);
             result.creviceProximity = max(result.creviceProximity, columnarCrevice);
             result.exposedBlockRockMask = max(result.exposedBlockRockMask, exposedColumnMask);
             result.blockAlbedoModulation = columnAlbedoModulation;

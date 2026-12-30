@@ -1,7 +1,8 @@
-// VolumeStack Pass 4b (Part 1): World-locked slender 5-6-sided prismatic cooling columns with exact 1-Lipschitz flat
-// perpendicular stepped hexagonal crowns, hairline cooling joints, staggered horizontal cross-fractures, composable
-// mechanical-weathering bevel, and per-column mineral variation (Aydin & DeGraff 1988; Goehring & Morris 2008;
-// Hetényi et al. 2012; Quilez 2013 Voronoi/sdHexPrism; docs/credits.md).
+// Cohesive VolumeStack Pass 4b (Part 1, 280 lines): single-owner world-locked slender 5-6-sided prismatic cooling
+// columns with bounded-displacement Jacobian-safe 3D cooling-fan warp, exact 1-Lipschitz flat perpendicular stepped
+// hexagonal crowns, hairline cooling joints, staggered horizontal cross-fractures, composable mechanical-weathering
+// bevel, and per-column mineral variation (Aydin & DeGraff 1988; Goehring & Morris 2008; Hetényi et al. 2012;
+// Quilez 2013 Voronoi/sdHexPrism; docs/credits.md).
 #pragma once
 
 #include "sparse-sdf/SparseSdfSharedTypes.slang"
@@ -41,18 +42,42 @@ float2 computeWorldLockedCoolingPlaneUnits(SparseSdfGridUniforms grid, float2 sh
                   anchorSouthCycles + localSouthMeters * inverseSpacing);
 }
 
-// Smoothly fanning radial cooling-gradient tilt evaluated at macro elevation so columns remain straight prisms.
-float2 evaluateColumnarCoolingFanTiltXZ(SparseSdfGridUniforms grid, float3 chartPointMeters,
-                                        GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe) {
+struct ColumnarCoolingFanWarpCache {
+    float2 centerDisplacementXZ;
+    float3 displacementGradientEast;
+    float3 displacementGradientSouth;
+};
+
+ColumnarCoolingFanWarpCache makeEmptyColumnarCoolingFanWarpCache() {
+    ColumnarCoolingFanWarpCache warpCache;
+    warpCache.centerDisplacementXZ = float2(0.0, 0.0);
+    warpCache.displacementGradientEast = float3(0.0, 0.0, 0.0);
+    warpCache.displacementGradientSouth = float3(0.0, 0.0, 0.0);
+    return warpCache;
+}
+
+// Bounded-displacement 3D world-locked cooling-fan warp with analytical chart-space Jacobian (Hetényi et al. 2012).
+// Keeps ||grad_xz(warp)|| << 1 at all planetary elevations with zero caustic folding and zero elevation-clamp kink.
+ColumnarCoolingFanWarpCache evaluateColumnarCoolingFanWarpCache(SparseSdfGridUniforms grid, float3 chartPointMeters,
+                                                                GpuGeologicalStackRecipe recipe) {
+    ColumnarCoolingFanWarpCache warpCache = makeEmptyColumnarCoolingFanWarpCache();
     const float fanTiltStrength = saturate(recipe.pass4ColumnarCooling.z);
     if (fanTiltStrength <= 1.0e-4) {
-        return float2(0.0, 0.0);
+        return warpCache;
     }
-    const float maximumTiltSlope = fanTiltStrength * 0.44;
-    const float3 fanSamplePoint = float3(chartPointMeters.x, columnContext.elevationAndWater.y, chartPointMeters.z);
-    const float tiltEast = evaluateWorldLockedNoiseSigned(grid, fanSamplePoint, 54.0, 0x50524931u) * maximumTiltSlope;
-    const float tiltSouth = evaluateWorldLockedNoiseSigned(grid, fanSamplePoint, 54.0, 0x50524932u) * maximumTiltSlope;
-    return float2(tiltEast, tiltSouth);
+    const float fanWavelengthMeters = 64.0;
+    const float fanDisplacementAmplitudeMeters = fanTiltStrength * 11.5;
+    float3 rawValues;
+    float3 rawGradientEast;
+    float3 unusedGradientY;
+    float3 rawGradientSouth;
+    evaluateWorldLockedNoiseTripleValueAndGradientChart(grid, chartPointMeters, fanWavelengthMeters, 0x50524931u, 0u,
+                                                        0x50524932u, false, rawValues, rawGradientEast, unusedGradientY,
+                                                        rawGradientSouth);
+    warpCache.centerDisplacementXZ = float2(rawValues.x, rawValues.z) * fanDisplacementAmplitudeMeters;
+    warpCache.displacementGradientEast = rawGradientEast * fanDisplacementAmplitudeMeters;
+    warpCache.displacementGradientSouth = rawGradientSouth * fanDisplacementAmplitudeMeters;
+    return warpCache;
 }
 
 float2 computeHexagonalSeedCenterUnits(int2 cellCoordinate, uint planetSeed) {
@@ -104,8 +129,8 @@ float evaluateExactPerpendicularCrownMeters(int2 cellCoordinate, float2 deltaShe
 
 float evaluateColumnarCoolingJoints3D(SparseSdfGridUniforms grid, float3 chartPointMeters,
                                       float currentSignedDistanceMeters, GpuColumnContextCell columnContext,
-                                      GpuGeologicalStackRecipe recipe, float2 columnAxisTiltXZ,
-                                      float2 terrainGradientXZ, float activeWeight,
+                                      GpuGeologicalStackRecipe recipe, ColumnarCoolingFanWarpCache fanWarpCache,
+                                      float3 offsetFromCenterMeters, float2 terrainGradientXZ, float activeWeight,
                                       out float jointCreviceProximityOut, out float exposedColumnMaskOut,
                                       out float blockAlbedoModulationOut, out float blockMineralTintBiasOut) {
     jointCreviceProximityOut = 0.0;
@@ -119,10 +144,15 @@ float evaluateColumnarCoolingJoints3D(SparseSdfGridUniforms grid, float3 chartPo
     const float cellRadiusMeters = clamp(recipe.pass4ColumnarCooling.y, 0.25, 1.10);
     const float cellSpacingMeters = cellRadiusMeters * 1.94;
     const float stepSpacingMeters = clamp(recipe.pass4ColumnarCooling.w, 0.65, 2.8);
+    const float2 fanDisplacementXZ =
+        fanWarpCache.centerDisplacementXZ +
+        float2(dot(fanWarpCache.displacementGradientEast, offsetFromCenterMeters),
+               dot(fanWarpCache.displacementGradientSouth, offsetFromCenterMeters));
+    const float2 columnAxisTiltXZ = clamp(
+        -float2(fanWarpCache.displacementGradientEast.y, fanWarpCache.displacementGradientSouth.y),
+        float2(-0.55, -0.55), float2(0.55, 0.55));
     const float cosineTilt = rsqrt(1.0 + dot(columnAxisTiltXZ, columnAxisTiltXZ));
-    const float macroElevationMeters = columnContext.elevationAndWater.y;
-    const float heightAboveMacroMeters = clamp(chartPointMeters.y - macroElevationMeters, -8192.0, 8192.0);
-    const float2 shearedChartXZ = chartPointMeters.xz - columnAxisTiltXZ * heightAboveMacroMeters;
+    const float2 shearedChartXZ = chartPointMeters.xz + fanDisplacementXZ;
     const float2 coolingCoordinate = computeWorldLockedCoolingPlaneUnits(grid, shearedChartXZ, cellSpacingMeters);
 
     const float hexagonalRowHeight = 0.8660254;
@@ -179,11 +209,14 @@ float evaluateColumnarCoolingJoints3D(SparseSdfGridUniforms grid, float3 chartPo
             const float2 edgeAxisUnits = neighborDeltaUnits - winningDeltaUnits;
             const float edgeAxisLength = max(length(edgeAxisUnits), 1.0e-5);
             const float2 edgeNormalUnit = edgeAxisUnits / edgeAxisLength;
-            const float edgeDotTilt = dot(edgeNormalUnit, columnAxisTiltXZ);
-            const float wallCosineFactor = rsqrt(1.0 + edgeDotTilt * edgeDotTilt);
+            const float3 bisectorGradientChart =
+                float3(edgeNormalUnit.x, 0.0, edgeNormalUnit.y) +
+                edgeNormalUnit.x * fanWarpCache.displacementGradientEast +
+                edgeNormalUnit.y * fanWarpCache.displacementGradientSouth;
+            const float wallInverseGradientLength = rsqrt(max(dot(bisectorGradientChart, bisectorGradientChart), 0.25));
             const float bisectorDistanceMeters =
                 dot(0.5 * (winningDeltaUnits + neighborDeltaUnits), edgeNormalUnit) * cellSpacingMeters *
-                wallCosineFactor;
+                wallInverseGradientLength;
             minimumEdgeDistanceMeters = min(minimumEdgeDistanceMeters, bisectorDistanceMeters);
 
             float unusedNeighborAxialDepth = 0.0;

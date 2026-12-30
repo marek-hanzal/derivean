@@ -25,8 +25,9 @@ DifferentialErosionResult evaluateDifferentialErosion3D(SparseSdfGridUniforms gr
     result.ledgeProtrusionWeight = 0.0;
     result.archWallWeight = 0.0;
 
-    const float carvingGate =
-        saturate(columnContext.gatesAndExposure.y) * saturate(columnContext.gatesAndExposure.z) * bandACarvingEnvelope;
+    const float columnarAttenuation = 1.0 - smoothstep(0.15, 0.55, saturate(recipe.pass4ColumnarCooling.x));
+    const float carvingGate = saturate(columnContext.gatesAndExposure.y) * saturate(columnContext.gatesAndExposure.z) *
+                              bandACarvingEnvelope * columnarAttenuation;
     if (carvingGate <= 1.0e-4) {
         return result;
     }
