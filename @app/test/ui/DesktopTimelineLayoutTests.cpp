@@ -1,5 +1,6 @@
-// Cohesive timeline layout anchor-invariance and unified compact planetary age formatting test (~340 lines).
+// Cohesive timeline layout anchor-invariance, progress/ETA visibility, and planetary age formatting test (392 lines).
 #include "chronology/constant/JulianTime.hpp"
+#include "ui/DeepTimeProgressEstimatorTests.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
 
@@ -19,6 +20,7 @@ struct TimelineAnchors {
     ElementBounds step{};
     ElementBounds age{};
     ElementBounds progress{};
+    ElementBounds generationProgress{};
     ElementBounds destination{};
     ElementBounds playback{};
 };
@@ -31,12 +33,14 @@ TimelineAnchors measureTimelineAnchors(ui::DiagnosticHud& desktop) {
         .step = readElementBoundsLogical(desktop, "step"),
         .age = readElementBoundsLogical(desktop, "age"),
         .progress = readElementBoundsLogical(desktop, "progress"),
+        .generationProgress = readElementBoundsLogical(desktop, "generationProgress"),
         .destination = readElementBoundsLogical(desktop, "destination"),
         .playback = readElementBoundsLogical(desktop, "playback"),
     };
 }
 
-bool anchorsMatchExactly(const TimelineAnchors& reference, const TimelineAnchors& candidate, const char* stateLabel) {
+bool anchorsMatchExactly(const TimelineAnchors& reference, const TimelineAnchors& candidate, const char* stateLabel,
+                         bool checkGenerationProgress = true) {
     const float oneDelta = std::abs(candidate.stepOne.left - reference.stepOne.left);
     const float modeDelta = std::abs(candidate.timeMode.left - reference.timeMode.left);
     const float modeWidthDelta = std::abs(candidate.timeMode.width - reference.timeMode.width);
@@ -45,16 +49,28 @@ bool anchorsMatchExactly(const TimelineAnchors& reference, const TimelineAnchors
     const float stepDelta = std::abs(candidate.step.left - reference.step.left);
     const float ageDelta = std::abs(candidate.age.left - reference.age.left);
     const float progressDelta = std::abs(candidate.progress.left - reference.progress.left);
+    const float progressWidthDelta =
+        checkGenerationProgress ? std::abs(candidate.progress.width - reference.progress.width) : 0.0f;
+    const float estimateLeftDelta =
+        checkGenerationProgress ? std::abs(candidate.generationProgress.left - reference.generationProgress.left)
+                                : 0.0f;
+    const float estimateWidthDelta =
+        checkGenerationProgress ? std::abs(candidate.generationProgress.width - reference.generationProgress.width)
+                                : 0.0f;
+    const float destinationLeftDelta = std::abs(candidate.destination.left - reference.destination.left);
     const float playbackLeftDelta = std::abs(candidate.playback.left - reference.playback.left);
     const float playbackWidthDelta = std::abs(candidate.playback.width - reference.playback.width);
     if (oneDelta > 1.0e-4f || modeDelta > 1.0e-4f || modeWidthDelta > 1.0e-4f || fastDelta > 1.0e-4f ||
         fastWidthDelta > 1.0e-4f || stepDelta > 1.0e-4f || ageDelta > 1.0e-4f || progressDelta > 1.0e-4f ||
-        playbackLeftDelta > 1.0e-4f || playbackWidthDelta > 1.0e-4f) {
+        progressWidthDelta > 1.0e-4f || estimateLeftDelta > 1.0e-4f || estimateWidthDelta > 1.0e-4f ||
+        destinationLeftDelta > 1.0e-4f || playbackLeftDelta > 1.0e-4f || playbackWidthDelta > 1.0e-4f) {
         std::fprintf(stderr,
                      "[timeline-layout-test] Horizontal jump in %s: dOne=%.4f dMode=%.4f dModeW=%.4f dFast=%.4f "
-                     "dFastW=%.4f dStep=%.4f dAge=%.4f dProgress=%.4f dPlaybackX=%.4f dPlaybackW=%.4f\n",
+                     "dFastW=%.4f dStep=%.4f dAge=%.4f dProgress=%.4f dProgressW=%.4f dEstimateX=%.4f dEstimateW=%.4f "
+                     "dDestX=%.4f dPlaybackX=%.4f dPlaybackW=%.4f\n",
                      stateLabel, oneDelta, modeDelta, modeWidthDelta, fastDelta, fastWidthDelta, stepDelta, ageDelta,
-                     progressDelta, playbackLeftDelta, playbackWidthDelta);
+                     progressDelta, progressWidthDelta, estimateLeftDelta, estimateWidthDelta, destinationLeftDelta,
+                     playbackLeftDelta, playbackWidthDelta);
         return false;
     }
     return true;
@@ -77,10 +93,12 @@ bool verifyDayTimeToggleInvariance(render::device::GraphicsDevice& graphics, ui:
         return false;
     }
     const auto entered = scene.planet.read();
+    auto* generationProgressElement = desktop.document()->GetElementById("generationProgress");
     if (!entered.snapshot || entered.snapshot->sample->time.mode != simulation::time::TimeMode::DayTime ||
         desktop.document()->GetElementById("timeMode")->GetInnerRML() != "Deep Time" ||
-        desktop.document()->GetElementById("two")->GetInnerRML() != "+1h" ||
-        !anchorsMatchExactly(baseline, measureTimelineAnchors(desktop), "DayTimePaused")) {
+        desktop.document()->GetElementById("two")->GetInnerRML() != "+1h" || !generationProgressElement ||
+        generationProgressElement->IsVisible(true) ||
+        !anchorsMatchExactly(baseline, measureTimelineAnchors(desktop), "DayTimePaused", false)) {
         return false;
     }
     if (!clickTimelineAndWait(graphics, desktop, scene, "two")) {
@@ -89,8 +107,8 @@ bool verifyDayTimeToggleInvariance(render::device::GraphicsDevice& graphics, ui:
     const std::string ageText = desktop.document()->GetElementById("age")->GetInnerRML();
     if (scene.planet.read().snapshot->sample->time.elapsedSeconds !=
             entered.snapshot->sample->time.elapsedSeconds + simulation::time::ExactSeconds{3600} ||
-        ageText != (expectedSettledAge + " +1h 00m") ||
-        !anchorsMatchExactly(baseline, measureTimelineAnchors(desktop), "DayTimePlusHour")) {
+        ageText != (expectedSettledAge + " +1h 00m") || generationProgressElement->IsVisible(true) ||
+        !anchorsMatchExactly(baseline, measureTimelineAnchors(desktop), "DayTimePlusHour", false)) {
         return false;
     }
     if (!clickTimelineAndWait(graphics, desktop, scene, "timeMode")) {
@@ -99,6 +117,7 @@ bool verifyDayTimeToggleInvariance(render::device::GraphicsDevice& graphics, ui:
     return scene.planet.read().snapshot->sample->time.mode == simulation::time::TimeMode::DeepTime &&
            desktop.document()->GetElementById("timeMode")->GetInnerRML() == "Day Time" &&
            desktop.document()->GetElementById("two")->GetInnerRML() == "+2" &&
+           generationProgressElement->IsVisible(true) && generationProgressElement->GetInnerRML() == "100%" &&
            anchorsMatchExactly(baseline, measureTimelineAnchors(desktop), "ReturnedToDeepTime");
 }
 
@@ -165,31 +184,38 @@ bool verifyTimelineAtResolution(render::device::GraphicsDevice& graphics, int wi
     }
     auto* playbackElement = desktop.document()->GetElementById("playback");
     auto* stepElement = desktop.document()->GetElementById("step");
+    auto* generationProgressElement = desktop.document()->GetElementById("generationProgress");
     if (desktop.document()->GetElementById("phaseBadge") != nullptr ||
         desktop.document()->GetElementById("runTo") != nullptr || !playbackElement ||
         !playbackElement->IsVisible(true) || !playbackElement->IsClassSet("inactive") ||
         playbackElement->IsClassSet("primary") || playbackElement->GetInnerRML() != "Run" || !stepElement ||
-        stepElement->GetInnerRML() != "0 / 4568") {
+        stepElement->GetInnerRML() != "0 / 4568" || !generationProgressElement ||
+        !generationProgressElement->IsVisible(true) || generationProgressElement->GetInnerRML() != "0.0%") {
         std::fprintf(stderr,
                      "[timeline-layout-test] Expected streamlined timeline (no #phaseBadge/#runTo, step='0 / 4568', "
-                     "inactive 'Run' #playback at Step 0).\n");
+                     "generationProgress='0.0%%', inactive 'Run' #playback at Step 0).\n");
         scene.releaseRenderResources();
         return false;
     }
     const TimelineAnchors baseline = measureTimelineAnchors(desktop);
     const bool targetVisible = desktop.document()->GetElementById("targetControls")->IsVisible(true);
-    const bool progressOverlapsTarget =
-        targetVisible && (baseline.progress.left + baseline.progress.width > baseline.destination.left + 0.5f);
+    const bool progressOverlapsEstimate =
+        baseline.progress.left + baseline.progress.width > baseline.generationProgress.left + 0.5f;
+    const bool estimateOverlapsTarget =
+        targetVisible &&
+        (baseline.generationProgress.left + baseline.generationProgress.width > baseline.destination.left + 0.5f);
     const bool playbackOverflowsViewport =
         targetVisible && (baseline.playback.left + baseline.playback.width > static_cast<float>(widthPixels) + 0.5f);
     const bool playbackToRightOfDestination = baseline.playback.left > baseline.destination.left + 1.0f;
     if (std::abs(baseline.playback.width - expectedPlaybackWidth) > 0.5f || baseline.progress.width < 12.0f ||
-        progressOverlapsTarget || playbackOverflowsViewport || !playbackToRightOfDestination) {
+        baseline.generationProgress.width < 80.0f || progressOverlapsEstimate || estimateOverlapsTarget ||
+        playbackOverflowsViewport || !playbackToRightOfDestination) {
         std::fprintf(stderr,
                      "[timeline-layout-test] Unexpected fixed widths or overflow at %dx%d: playback=%.2f "
-                     "progress=[%.1f, %.1f] destX=%.1f playbackRight=%.1f\n",
+                     "progress=[%.1f, %.1f] estimate=[%.1f, %.1f] destX=%.1f playbackRight=%.1f\n",
                      widthPixels, heightPixels, baseline.playback.width, baseline.progress.left,
-                     baseline.progress.left + baseline.progress.width, baseline.destination.left,
+                     baseline.progress.left + baseline.progress.width, baseline.generationProgress.left,
+                     baseline.generationProgress.left + baseline.generationProgress.width, baseline.destination.left,
                      baseline.playback.left + baseline.playback.width);
         scene.releaseRenderResources();
         return false;
@@ -206,28 +232,35 @@ bool verifyTimelineAtResolution(render::device::GraphicsDevice& graphics, int wi
         return false;
     }
     const TimelineAnchors runningAnchors = measureTimelineAnchors(desktop);
-    const bool runningStatePassed = playbackElement->IsVisible(true) && playbackElement->IsClassSet("primary") &&
-                                    !playbackElement->IsClassSet("inactive") &&
-                                    playbackElement->GetInnerRML() == "Pause" &&
-                                    anchorsMatchExactly(baseline, runningAnchors, "Running");
+    const std::string runningProgressText = generationProgressElement->GetInnerRML();
+    const bool runningStatePassed =
+        playbackElement->IsVisible(true) && playbackElement->IsClassSet("primary") &&
+        !playbackElement->IsClassSet("inactive") && playbackElement->GetInnerRML() == "Pause" &&
+        generationProgressElement->IsVisible(true) && runningProgressText.find('%') != std::string::npos &&
+        runningProgressText.find("·") != std::string::npos && anchorsMatchExactly(baseline, runningAnchors, "Running");
 
-    // Pause before target -> verify active Run and 0.0 px horizontal shift.
+    // Pause before target -> verify active Run, percentage-only display (no ETA), and 0.0 px horizontal shift.
     if (!scene.planet.pause() || !waitPlanetReady(scene.planet) || !drawTestFrame(graphics, desktop, scene)) {
         scene.releaseRenderResources();
         return false;
     }
     const TimelineAnchors pausedBelowTargetAnchors = measureTimelineAnchors(desktop);
+    const std::string pausedProgressText = generationProgressElement->GetInnerRML();
     const bool pausedBelowTargetPassed = playbackElement->IsVisible(true) && playbackElement->IsClassSet("primary") &&
                                          playbackElement->GetInnerRML() == "Run" &&
+                                         generationProgressElement->IsVisible(true) && !pausedProgressText.empty() &&
+                                         pausedProgressText.back() == '%' &&
+                                         pausedProgressText.find("·") == std::string::npos &&
                                          anchorsMatchExactly(baseline, pausedBelowTargetAnchors, "PausedBelowTarget");
 
-    // Ensure we reach at least Step 15 (15 000 000 yr) and settle in Paused state.
-    const std::uint64_t currentStep = scene.planet.read().snapshot->sample->time.step;
-    if (currentStep < 15U) {
-        if (!scene.planet.runTo(15U) || !waitReachedStep(scene.planet, 15U)) {
-            scene.releaseRenderResources();
-            return false;
-        }
+    // Ensure we reach at least Step 15 (15 000 000 yr) and settle cleanly at the active targetStep in Paused state.
+    const auto postPauseStatus = scene.planet.read();
+    const std::uint64_t currentStep = postPauseStatus.snapshot->sample->time.step;
+    const std::uint64_t completionTarget =
+        currentStep < 15U ? 15U : std::min<std::uint64_t>(currentStep + 1U, postPauseStatus.configuration.stepCount);
+    if (!scene.planet.runTo(completionTarget) || !waitReachedStep(scene.planet, completionTarget)) {
+        scene.releaseRenderResources();
+        return false;
     }
     PresentedFrame stepFifteenFrame;
     if (drawDesktop(graphics, desktop, &stepFifteenFrame, &scene) != DesktopFrameResult::Complete) {
@@ -239,10 +272,22 @@ bool verifyTimelineAtResolution(render::device::GraphicsDevice& graphics, int wi
     const std::string expectedSettledAge =
         ui::ageLabel(engine::planetRun::ExactYears{static_cast<std::int64_t>(settledStep) * 1'000'000LL});
     const std::string stepFifteenAgeText = desktop.document()->GetElementById("age")->GetInnerRML();
-    const bool stepFifteenPassed = settledStep >= 15U && stepFifteenAgeText == expectedSettledAge &&
-                                   anchorsMatchExactly(baseline, stepFifteenAnchors, "PausedStep15");
+    const bool stepFifteenPassed =
+        settledStep >= 15U && stepFifteenAgeText == expectedSettledAge && generationProgressElement->IsVisible(true) &&
+        generationProgressElement->GetInnerRML() == "100%" && generationProgressElement->IsClassSet("completed") &&
+        anchorsMatchExactly(baseline, stepFifteenAnchors, "PausedStep15");
     const bool dayTimeTogglePassed =
         verifyDayTimeToggleInvariance(graphics, desktop, scene, baseline, expectedSettledAge);
+
+    // Sandbox planets hide #generationProgress cleanly without disturbing timeline anchors.
+    bool sandboxHiddenPassed = true;
+    if (scene.planet.start(makeFastSandboxTestConfiguration(2U)) && waitPlanetReady(scene.planet) &&
+        drawTestFrame(graphics, desktop, scene)) {
+        sandboxHiddenPassed = !generationProgressElement->IsVisible(true) &&
+                              anchorsMatchExactly(baseline, measureTimelineAnchors(desktop), "SandboxHidden", false);
+    } else {
+        sandboxHiddenPassed = false;
+    }
 
     if (captureComparison) {
         if (const char* captureDirectory = std::getenv("DERIVEAN_CAPTURE_OPTICS_DIR");
@@ -259,10 +304,13 @@ bool verifyTimelineAtResolution(render::device::GraphicsDevice& graphics, int wi
         }
     }
 
-    const bool resolutionPassed =
-        runningStatePassed && pausedBelowTargetPassed && stepFifteenPassed && dayTimeTogglePassed;
-    std::printf("[timeline-layout-test] %dx%d oneX=%.1f progressX=%.1f playbackX=%.1f shift=0.0px passed=%d\n",
-                widthPixels, heightPixels, baseline.stepOne.left, baseline.progress.left, baseline.playback.left,
+    const bool resolutionPassed = runningStatePassed && pausedBelowTargetPassed && stepFifteenPassed &&
+                                  dayTimeTogglePassed && sandboxHiddenPassed;
+    std::printf("[timeline-layout-test] %dx%d oneX=%.1f progress=[%.1f,%.1f] estimate=[%.1f,%.1f] playbackX=%.1f "
+                "shift=0.0px passed=%d\n",
+                widthPixels, heightPixels, baseline.stepOne.left, baseline.progress.left,
+                baseline.progress.left + baseline.progress.width, baseline.generationProgress.left,
+                baseline.generationProgress.left + baseline.generationProgress.width, baseline.playback.left,
                 resolutionPassed ? 1 : 0);
     scene.releaseRenderResources();
     return resolutionPassed;
@@ -315,7 +363,7 @@ bool verifyCompactPlanetaryAgeFormatting() {
 } // namespace
 
 bool verifyTimelineLayoutInvariance(render::device::GraphicsDevice& graphicsDevice) {
-    if (!verifyCompactPlanetaryAgeFormatting()) {
+    if (!verifyDeepTimeProgressEstimatorContracts() || !verifyCompactPlanetaryAgeFormatting()) {
         return false;
     }
     bool desktopPassed = false;

@@ -136,6 +136,7 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     if (runChanged) {
         visibility.displayedRun = status.runIdentity;
         visibility.displayedTarget.reset();
+        deepTimeProgressEstimate_ = {};
         element(*document_, "details").SetScrollTop(0);
         noticeBanner_.feedback.clear();
         noticeBanner_.feedbackDeadlineNanoseconds.reset();
@@ -215,7 +216,8 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         field(document, "destination").SetValue(std::to_string(status.targetStep));
         visibility.displayedTarget = status.targetStep;
     }
-    displayTimeline(document, frame, visibility.interactive);
+    const double monotonicNowSeconds = static_cast<double>(SDL_GetTicksNS()) * 1.0e-9;
+    displayTimeline(document, frame, visibility.interactive, deepTimeProgressEstimate_, monotonicNowSeconds);
     displaySurfaceLandingControls(document, frame);
     if (!available) {
         updatePlanetaryClockPill(document, frame, false);

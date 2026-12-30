@@ -2,6 +2,7 @@
 
 #include "planet/fn/PlanetViewport.hpp"
 #include "surface-explorer/schema/SurfaceMotion.hpp"
+#include "ui/planet/schema/DeepTimeProgressEstimateState.hpp"
 #include "ui/schema/HudMapOverlayState.hpp"
 #include "ui/schema/HudNoticeBannerState.hpp"
 #include "ui/schema/HudPanelVisibilityState.hpp"
@@ -200,6 +201,7 @@ class DiagnosticHud final : public Rml::EventListener {
     HudMapOverlayState mapOverlay_{};
     HudPointerInputState pointerInput_{};
     HudNoticeBannerState noticeBanner_{};
+    DeepTimeProgressEstimateState deepTimeProgressEstimate_{};
 
     SDL_Window* window_ = nullptr;
     PlanetControl* planet_ = nullptr;

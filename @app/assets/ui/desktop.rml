@@ -167,6 +167,7 @@
             <div id="ageSeparator" class="timelineSeparator">·</div>
             <div id="age" class="number warm"></div>
             <div id="progress"><div id="elapsed"></div></div>
+            <div id="generationProgress" class="number"></div>
         </div>
         <div id="targetDivider" class="timelineDivider"></div>
         <div id="targetControls" class="line">
