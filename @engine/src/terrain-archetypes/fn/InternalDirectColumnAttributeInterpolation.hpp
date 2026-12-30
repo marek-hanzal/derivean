@@ -42,7 +42,7 @@ inline void populateDirectColumnScalarsFromCachedEntry(const DirectColumnTriangl
         double lithificationSum = 0.0;
         double glacialErosionSum = 0.0;
         double vegetationCarbonSum = 0.0;
-        double volcanicEdificeSum = 0.0;
+        double extrusiveEdificeSum = 0.0;
         double strainRateSum = 0.0;
         double signedConvergenceSum = 0.0;
         double heatFluxSum = 0.0;
@@ -69,7 +69,7 @@ inline void populateDirectColumnScalarsFromCachedEntry(const DirectColumnTriangl
             lithificationSum += weight * scalars.sedimentLithificationFraction;
             glacialErosionSum += weight * scalars.glacialErosionDepthMeters;
             vegetationCarbonSum += weight * scalars.vegetationCarbonKilogramsPerSquareMeter;
-            volcanicEdificeSum += weight * scalars.volcanicEdificeThicknessMeters;
+            extrusiveEdificeSum += weight * scalars.extrusiveEdificeThicknessMeters;
             strainRateSum += weight * scalars.strainRatePerSecond;
             if (!entry.hasValidProcessFields) {
                 signedConvergenceSum += weight * scalars.signedConvergencePerSecond;
@@ -94,7 +94,7 @@ inline void populateDirectColumnScalarsFromCachedEntry(const DirectColumnTriangl
         contextInOut.sedimentLithificationFraction = std::clamp(lithificationSum, 0.0, 1.0);
         contextInOut.glacialErosionDepthMeters = std::max(0.0, glacialErosionSum);
         contextInOut.vegetationCarbonKilogramsPerSquareMeter = std::max(0.0, vegetationCarbonSum);
-        contextInOut.volcanicEdificeThicknessMeters = std::max(0.0, volcanicEdificeSum);
+        contextInOut.extrusiveEdificeThicknessMeters = std::max(0.0, extrusiveEdificeSum);
         contextInOut.strainRatePerSecond = std::max(0.0, strainRateSum);
         if (!entry.hasValidProcessFields) {
             contextInOut.signedConvergencePerSecond = sanitizeFiniteDouble(signedConvergenceSum, 0.0);
@@ -205,7 +205,7 @@ inline void populateDirectColumnScalarsFromCachedEntry(const DirectColumnTriangl
             contextInOut.vegetationCarbonKilogramsPerSquareMeter =
                 sanitizeNonNegativeDouble(static_cast<double>(blendFloat(
                     &DirectColumnTriangleCache::ProcessCornerScalars::vegetationBiomassKilogramsPerSquareMeter)));
-            contextInOut.volcanicEdificeThicknessMeters =
+            contextInOut.extrusiveEdificeThicknessMeters =
                 sanitizeNonNegativeDouble(static_cast<double>(blendFloat(
                     &DirectColumnTriangleCache::ProcessCornerScalars::maficVolcanicEdificeThicknessMeters))) +
                 sanitizeNonNegativeDouble(static_cast<double>(blendFloat(

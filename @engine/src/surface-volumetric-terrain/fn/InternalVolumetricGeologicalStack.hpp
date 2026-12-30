@@ -1,14 +1,10 @@
 #pragma once
 
-#include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
-#include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricBrickStackCache.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricColumnGridStacks.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnContext.hpp"
-#include "surface-volumetric-terrain/schema/VolumetricTerrainColumnGrid.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainMatterSample.hpp"
 #include "terrain-archetypes/fn/EvaluateGeologicalVolumeStack.hpp"
-#include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
-#include "terrain-archetypes/fn/InternalGeologicalColumnMacroCoupling.hpp"
-#include "terrain-archetypes/fn/PrepareGeologicalColumnStack.hpp"
 #include "terrain-archetypes/schema/ArchetypeLodContext.hpp"
 #include "terrain-archetypes/schema/GeologicalFieldSample.hpp"
 #include "terrain-archetypes/schema/GeologicalStackRecipe.hpp"
@@ -17,97 +13,18 @@
 #include "vector/schema/Vector3Double.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
 
-namespace derivean::engine::surfaceVolumetricTerrain {
-
-[[nodiscard]] inline terrainArchetypes::PreparedGeologicalColumnStack prepareVolumetricGeologicalColumnStack(
-    const VolumetricTerrainColumnContext& column,
-    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState = nullptr) noexcept {
-    terrainArchetypes::PreparedGeologicalColumnStack preparedStack =
-        terrainArchetypes::prepareGeologicalColumnStack(column.archetypeWorldContext, stratigraphyState);
-    terrainArchetypes::detail::applyGeologicalColumnMacroCoupling(column.geologicalColumnMacroCoupling, preparedStack);
-    return preparedStack;
-}
-
-inline void prepareVolumetricColumnGridGeologicalStacks(
-    VolumetricTerrainColumnGrid& columnGridInOut,
-    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState = nullptr) {
-    columnGridInOut.hasActiveGeologicalVolumeStack = false;
-    columnGridInOut.cornerGeologicalColumnStacks.clear();
-    if (!columnGridInOut.valid || columnGridInOut.cornerColumns.empty()) {
-        return;
-    }
-    const bool anyActiveCorner = std::any_of(
-        columnGridInOut.cornerColumns.begin(), columnGridInOut.cornerColumns.end(), [](const auto& corner) noexcept {
-            return corner.hasGeologicalStackRecipe && corner.geologicalStackRecipeWeight > 1.0e-5f &&
-                   !corner.overriddenByLiveSurfaceEdit && !corner.hasAuthoritativeMoltenSurface;
-        });
-    if (!anyActiveCorner) {
-        return;
-    }
-    columnGridInOut.hasActiveGeologicalVolumeStack = true;
-    columnGridInOut.cornerGeologicalColumnStacks.resize(columnGridInOut.cornerColumns.size());
-    for (std::size_t slot = 0U; slot < columnGridInOut.cornerColumns.size(); ++slot) {
-        const VolumetricTerrainColumnContext& corner = columnGridInOut.cornerColumns[slot];
-        if (corner.hasGeologicalStackRecipe && corner.geologicalStackRecipeWeight > 1.0e-5f) {
-            columnGridInOut.cornerGeologicalColumnStacks[slot] =
-                prepareVolumetricGeologicalColumnStack(corner, stratigraphyState);
-        }
-    }
-}
-
-namespace detail {
-
-[[nodiscard]] inline terrainArchetypes::ArchetypeLodContext makeVolumetricGeologicalLodContext(
-    double horizontalFilterWidthMeters) noexcept {
-    const double safeFilter = std::max(horizontalFilterWidthMeters, 0.25);
-    const std::uint32_t level = safeFilter <= 0.5 ? 0U : (safeFilter <= 1.0 ? 1U : (safeFilter <= 2.0 ? 2U : 3U));
-    return {level, safeFilter * 64.0, 0.0, safeFilter, 0.05};
-}
-
-struct GeologicalStackVerticalExtent {
-    double undercutMeters = 0.5;
-    double overhangMeters = 0.5;
-};
-
-[[nodiscard]] inline GeologicalStackVerticalExtent computeGeologicalVolumeStackVerticalExtentMeters(
-    const terrainArchetypes::GeologicalStackRecipe& recipe, double horizontalFilterWidthMeters, double cosineSlope,
-    double solidBedElevationMeters = 0.0, double baseMacroElevationMeters = 0.0) noexcept {
-    const auto& sanitize = terrainArchetypes::detail::sanitizeNonNegativeDouble;
-    const double threeDimensionalGate =
-        terrainArchetypes::detail::evaluateThreeDimensionalFilterGate(horizontalFilterWidthMeters);
-    const double softRecess = sanitize(recipe.softLayerRecessDepthMeters);
-    const double rimstoneLip = sanitize(recipe.carbonateRimstoneLipOverhangMeters);
-    const double mantleThickness =
-        sanitize(recipe.talusDepositThicknessMeters) + sanitize(recipe.soilMantleCapThicknessMeters) +
-        sanitize(recipe.soilMantleLipOverhangMeters) + sanitize(recipe.snowAccumulationThicknessMeters) +
-        sanitize(recipe.cryosphereIceMantleThicknessMeters);
-    const double envelopeCeilingMeters = std::max(sanitize(recipe.overhangEnvelopeVerticalMeters), 4.0);
-    const double heightAboveArchSillMeters =
-        solidBedElevationMeters - (baseMacroElevationMeters + sanitize(recipe.basalArchFloorClearanceMeters));
-    const double archUndercutExtentMeters =
-        (sanitize(recipe.basalArchApertureHeightMeters) > 0.5 && heightAboveArchSillMeters > 10.0)
-            ? std::clamp(heightAboveArchSillMeters + 2.0, 0.0, 44.0) * threeDimensionalGate
-            : 0.0;
-    const double inverseCosineSlope = 1.0 / std::max(cosineSlope, 0.25);
-    const double undercutSignedDistanceMeters = (1.68 * softRecess + rimstoneLip + 1.0) * threeDimensionalGate;
-    const double overhangSignedDistanceMeters =
-        (1.25 * sanitize(recipe.hardLedgeProtrusionMeters) + rimstoneLip) * threeDimensionalGate + mantleThickness;
-    return {0.50 + std::max(std::min(undercutSignedDistanceMeters * inverseCosineSlope, envelopeCeilingMeters + 4.0),
-                            archUndercutExtentMeters),
-            0.50 + std::min(overhangSignedDistanceMeters * inverseCosineSlope, envelopeCeilingMeters + 6.0)};
-}
+namespace derivean::engine::surfaceVolumetricTerrain::detail {
 
 [[nodiscard]] inline core::Vector3Double computeVolumetricMacroWorldGradientUnit(
     const glm::dvec3& surfaceDirectionUnit, const glm::dvec3& chartEastUnit, const glm::dvec3& chartSouthUnit,
     double macroGradientEast, double macroGradientSouth, double /*cosineSlope*/) noexcept {
-    // Project chart slope strictly orthogonal to surfaceDirectionUnit so distant chart rebases never leak radial tilt.
     const glm::dvec3 rawSlopeWorld = macroGradientEast * chartEastUnit + macroGradientSouth * chartSouthUnit;
     const glm::dvec3 tangentSlopeWorld =
         rawSlopeWorld - glm::dot(rawSlopeWorld, surfaceDirectionUnit) * surfaceDirectionUnit;
@@ -140,36 +57,58 @@ struct GeologicalStackVerticalExtent {
     double macroGradientEast, double macroGradientSouth, double cosineSlope,
     const terrainArchetypes::PreparedGeologicalColumnStack& preparedColumn,
     const terrainArchetypes::GeologicalStackRecipe& recipe, double blendWeight, double horizontalFilterWidthMeters,
-    double normalStepMeters) noexcept {
+    double normalStepMeters, VolumetricBrickGeologicalStackCache* brickStackCache = nullptr,
+    const terrainArchetypes::detail::PreparedColumnVolumeStackInvariants* precomputedInvariants = nullptr,
+    std::size_t precomputedColumnSlot = volumetricBrickColumnSlotCount) noexcept {
     const core::Vector3Double baseWorldGradientUnit = computeVolumetricMacroWorldGradientUnit(
         surfaceDirectionUnit, chartEastUnit, chartSouthUnit, macroGradientEast, macroGradientSouth, cosineSlope);
-    const terrainArchetypes::ArchetypeLodContext lodContext =
-        makeVolumetricGeologicalLodContext(horizontalFilterWidthMeters);
-
-    const auto sampleTotalSignedDistance = [&](double offsetEast, double offsetElevation,
-                                               double offsetSouth) noexcept -> double {
-        const double shiftedElevation = queryElevationMeters + offsetElevation;
-        const glm::dvec3 shiftedWorld = planetFixedSurfaceMeters + offsetEast * chartEastUnit +
-                                        offsetSouth * chartSouthUnit + shiftedElevation * surfaceDirectionUnit;
+    const std::array<glm::dvec3, 4U> tapOffsets{{
+        {normalStepMeters, -normalStepMeters, -normalStepMeters},
+        {-normalStepMeters, -normalStepMeters, normalStepMeters},
+        {-normalStepMeters, normalStepMeters, -normalStepMeters},
+        {normalStepMeters, normalStepMeters, normalStepMeters},
+    }};
+    std::array<core::Vector3Double, 4U> tapPositions{};
+    std::array<double, 4U> tapBaseDistances{};
+    for (std::size_t tapIndex = 0U; tapIndex < 4U; ++tapIndex) {
+        const glm::dvec3& offset = tapOffsets[tapIndex];
+        const double shiftedElevation = queryElevationMeters + offset.y;
+        const glm::dvec3 shiftedWorld = planetFixedSurfaceMeters + offset.x * chartEastUnit +
+                                        offset.z * chartSouthUnit + shiftedElevation * surfaceDirectionUnit;
         const double shiftedBed =
-            solidBedElevationMeters + offsetEast * macroGradientEast + offsetSouth * macroGradientSouth;
-        const double baseSignedDistance = (shiftedElevation - shiftedBed) * cosineSlope;
-        const double stackSignedDistance = terrainArchetypes::evaluateGeologicalVolumeStackSignedDistanceMeters(
-            core::Vector3Double{shiftedWorld.x, shiftedWorld.y, shiftedWorld.z}, baseSignedDistance,
-            baseWorldGradientUnit, preparedColumn, recipe, lodContext);
-        return blendWeight >= 0.999 ? stackSignedDistance
-                                    : std::lerp(baseSignedDistance, stackSignedDistance, blendWeight);
-    };
-
-    // Exact 4-tap tetrahedral central difference (O(h^2) accuracy with 33% fewer VolumeStack evaluations than 6-tap).
-    const double distanceZero = sampleTotalSignedDistance(normalStepMeters, -normalStepMeters, -normalStepMeters);
-    const double distanceOne = sampleTotalSignedDistance(-normalStepMeters, -normalStepMeters, normalStepMeters);
-    const double distanceTwo = sampleTotalSignedDistance(-normalStepMeters, normalStepMeters, -normalStepMeters);
-    const double distanceThree = sampleTotalSignedDistance(normalStepMeters, normalStepMeters, normalStepMeters);
+            solidBedElevationMeters + offset.x * macroGradientEast + offset.z * macroGradientSouth;
+        tapPositions[tapIndex] = {shiftedWorld.x, shiftedWorld.y, shiftedWorld.z};
+        tapBaseDistances[tapIndex] = (shiftedElevation - shiftedBed) * cosineSlope;
+    }
+    std::array<double, 4U> stackDistances{};
+    if (brickStackCache != nullptr) {
+        const auto* slotEntry = brickStackCache->findColumnRecipeEntry(precomputedColumnSlot);
+        const auto& recipeEntry = slotEntry != nullptr
+                                      ? *slotEntry
+                                      : brickStackCache->acquireRecipeEntry(recipe, horizontalFilterWidthMeters);
+        const double upwardNormal =
+            std::clamp(core::computeDotProduct(baseWorldGradientUnit, preparedColumn.radialUpUnit), -1.0, 1.0);
+        const double horizontalNormal = std::sqrt(std::max(0.0, 1.0 - upwardNormal * upwardNormal));
+        terrainArchetypes::evaluateGeologicalVolumeStackSignedDistanceBatch4Prepared(
+            tapPositions, tapBaseDistances, baseWorldGradientUnit, upwardNormal, horizontalNormal, preparedColumn,
+            recipeEntry.constants, recipeEntry.lodContext, &brickStackCache->latticeCache, stackDistances,
+            precomputedInvariants);
+    } else {
+        const terrainArchetypes::ArchetypeLodContext lodContext =
+            makeVolumetricGeologicalLodContext(horizontalFilterWidthMeters);
+        terrainArchetypes::evaluateGeologicalVolumeStackSignedDistanceBatch4(
+            tapPositions, tapBaseDistances, baseWorldGradientUnit, preparedColumn, recipe, lodContext, stackDistances);
+    }
+    std::array<double, 4U> blendedDistances{};
+    for (std::size_t tapIndex = 0U; tapIndex < 4U; ++tapIndex) {
+        blendedDistances[tapIndex] = blendWeight >= 0.999
+                                         ? stackDistances[tapIndex]
+                                         : std::lerp(tapBaseDistances[tapIndex], stackDistances[tapIndex], blendWeight);
+    }
     return glm::dvec3{
-        distanceZero - distanceOne - distanceTwo + distanceThree,
-        -distanceZero - distanceOne + distanceTwo + distanceThree,
-        -distanceZero + distanceOne - distanceTwo + distanceThree,
+        blendedDistances[0U] - blendedDistances[1U] - blendedDistances[2U] + blendedDistances[3U],
+        -blendedDistances[0U] - blendedDistances[1U] + blendedDistances[2U] + blendedDistances[3U],
+        -blendedDistances[0U] + blendedDistances[1U] - blendedDistances[2U] + blendedDistances[3U],
     };
 }
 
@@ -179,32 +118,48 @@ inline void applyVolumetricGeologicalStackSurfaceMatter(
     double macroGradientSouth, double cosineSlope, const glm::dvec3& pointChartMeters,
     const glm::dvec3& outwardUnitNormal, const terrainArchetypes::PreparedGeologicalColumnStack& preparedColumn,
     const terrainArchetypes::GeologicalStackRecipe& recipe, double blendWeight,
-    VolumetricTerrainMatterSample& sampleInOut) noexcept {
+    VolumetricTerrainMatterSample& sampleInOut, VolumetricBrickGeologicalStackCache* brickStackCache = nullptr,
+    const terrainArchetypes::detail::PreparedColumnVolumeStackInvariants* precomputedInvariants = nullptr,
+    std::size_t precomputedColumnSlot = volumetricBrickColumnSlotCount) noexcept {
     const glm::dvec3 queryWorld = planetFixedSurfaceMeters + surfaceDirectionUnit * pointChartMeters.y;
     const core::Vector3Double worldPosition{queryWorld.x, queryWorld.y, queryWorld.z};
     const double baseSignedDistance = (pointChartMeters.y - macroSurfaceElevationMeters) * cosineSlope;
     const core::Vector3Double baseWorldGradientUnit =
         computeVolumetricMacroWorldGradientUnit(surfaceDirectionUnit, column.chartEastUnit, column.chartSouthUnit,
                                                 macroGradientEast, macroGradientSouth, cosineSlope);
-    const terrainArchetypes::ArchetypeLodContext lodContext =
-        makeVolumetricGeologicalLodContext(column.voxelFilterWidthMeters);
-
-    const terrainArchetypes::GeologicalFieldSample fieldSample = terrainArchetypes::evaluateGeologicalVolumeStack3D(
-        worldPosition, baseSignedDistance, baseWorldGradientUnit, preparedColumn, recipe, lodContext);
-
-    const bool overhangCeilingExposed =
-        outwardUnitNormal.y < -0.05 &&
-        fieldSample.surficialDepositKind != terrainArchetypes::surficialDepositKindNone &&
-        fieldSample.surficialDepositKind != terrainArchetypes::surficialDepositKindGlacialIce;
-    terrainArchetypes::GeologicalFieldSample resolvedField = fieldSample;
-    if (overhangCeilingExposed) {
-        terrainArchetypes::GeologicalStackRecipe bareBedrockRecipe = recipe;
-        bareBedrockRecipe.talusDepositThicknessMeters = 0.0;
-        bareBedrockRecipe.soilMantleCapThicknessMeters = 0.0;
-        bareBedrockRecipe.soilMantleLipOverhangMeters = 0.0;
-        bareBedrockRecipe.snowAccumulationThicknessMeters = 0.0;
-        resolvedField = terrainArchetypes::evaluateGeologicalVolumeStack3D(
-            worldPosition, baseSignedDistance, baseWorldGradientUnit, preparedColumn, bareBedrockRecipe, lodContext);
+    const bool suppressNonIceMantle = outwardUnitNormal.y < -0.05;
+    terrainArchetypes::GeologicalFieldSample resolvedField{};
+    if (brickStackCache != nullptr) {
+        const auto* slotEntry = brickStackCache->findColumnRecipeEntry(precomputedColumnSlot);
+        const auto& recipeEntry = slotEntry != nullptr
+                                      ? *slotEntry
+                                      : brickStackCache->acquireRecipeEntry(recipe, column.voxelFilterWidthMeters);
+        const double upwardNormal =
+            std::clamp(core::computeDotProduct(baseWorldGradientUnit, preparedColumn.radialUpUnit), -1.0, 1.0);
+        const double horizontalNormal = std::sqrt(std::max(0.0, 1.0 - upwardNormal * upwardNormal));
+        const double radialLengthMeters = preparedColumn.planetRadiusMeters + pointChartMeters.y;
+        const core::Vector3Double sphereMeters{
+            surfaceDirectionUnit.x * preparedColumn.planetRadiusMeters,
+            surfaceDirectionUnit.y * preparedColumn.planetRadiusMeters,
+            surfaceDirectionUnit.z * preparedColumn.planetRadiusMeters,
+        };
+        terrainArchetypes::detail::PreparedColumnVolumeStackInvariants vertexInvariants{};
+        const terrainArchetypes::detail::PreparedColumnVolumeStackInvariants* activeInvariants = precomputedInvariants;
+        if (activeInvariants == nullptr) {
+            vertexInvariants = terrainArchetypes::detail::prepareColumnVolumeStackInvariants(
+                preparedColumn, recipeEntry.constants, &sphereMeters);
+            activeInvariants = &vertexInvariants;
+        }
+        resolvedField = terrainArchetypes::evaluateGeologicalVolumeStack3DPrepared(
+            worldPosition, radialLengthMeters, sphereMeters, baseSignedDistance, baseWorldGradientUnit, upwardNormal,
+            horizontalNormal, preparedColumn, recipeEntry.constants, recipeEntry.lodContext,
+            &brickStackCache->latticeCache, activeInvariants, suppressNonIceMantle);
+    } else {
+        const terrainArchetypes::ArchetypeLodContext lodContext =
+            makeVolumetricGeologicalLodContext(column.voxelFilterWidthMeters);
+        resolvedField = terrainArchetypes::evaluateGeologicalVolumeStack3D(worldPosition, baseSignedDistance,
+                                                                           baseWorldGradientUnit, preparedColumn,
+                                                                           recipe, lodContext, suppressNonIceMantle);
     }
 
     const float weight = static_cast<float>(std::clamp(blendWeight, 0.0, 1.0));
@@ -212,13 +167,20 @@ inline void applyVolumetricGeologicalStackSurfaceMatter(
     sampleInOut.signedDistanceMeters =
         fullOverride ? resolvedField.signedDistanceMeters
                      : std::lerp(sampleInOut.signedDistanceMeters, resolvedField.signedDistanceMeters, blendWeight);
+    sampleInOut.stratigraphicBandPhase =
+        fullOverride ? resolvedField.stratigraphicBandPhase
+                     : std::lerp(sampleInOut.stratigraphicBandPhase, resolvedField.stratigraphicBandPhase, weight);
     sampleInOut.stratigraphicHeightOffsetMeters =
         static_cast<float>(resolvedField.stratigraphicHeightMeters - pointChartMeters.y) * weight;
-    sampleInOut.fractureProximity = resolvedField.fractureProximity * weight;
-    sampleInOut.layerHardness = std::lerp(0.5f, resolvedField.layerHardness, weight);
-    sampleInOut.mantleCoverWeight = resolvedField.mantleCoverWeight * weight;
-    sampleInOut.dominantHorizonIndex = resolvedField.dominantHorizonIndex;
-    sampleInOut.authoritativeMoltenPlate = false;
+    sampleInOut.fractureProximity =
+        fullOverride ? resolvedField.fractureProximity
+                     : std::lerp(sampleInOut.fractureProximity, resolvedField.fractureProximity, weight);
+    sampleInOut.layerHardness = fullOverride
+                                    ? resolvedField.layerHardness
+                                    : std::lerp(sampleInOut.layerHardness, resolvedField.layerHardness, weight);
+    sampleInOut.mantleCoverWeight =
+        fullOverride ? resolvedField.mantleCoverWeight
+                     : std::lerp(sampleInOut.mantleCoverWeight, resolvedField.mantleCoverWeight, weight);
     sampleInOut.mineralogyAlbedoRgb =
         fullOverride ? resolvedField.linearAlbedoRgb
                      : glm::mix(sampleInOut.mineralogyAlbedoRgb, resolvedField.linearAlbedoRgb, weight);
@@ -226,9 +188,6 @@ inline void applyVolumetricGeologicalStackSurfaceMatter(
         fullOverride ? resolvedField.roughness : std::lerp(sampleInOut.roughness, resolvedField.roughness, weight);
     sampleInOut.wetness =
         fullOverride ? resolvedField.wetness : std::lerp(sampleInOut.wetness, resolvedField.wetness, weight);
-    sampleInOut.stratigraphicBandPhase =
-        fullOverride ? resolvedField.stratigraphicBandPhase
-                     : std::lerp(sampleInOut.stratigraphicBandPhase, resolvedField.stratigraphicBandPhase, weight);
     sampleInOut.surfaceTemperatureKelvin =
         fullOverride ? resolvedField.temperatureKelvin
                      : std::lerp(sampleInOut.surfaceTemperatureKelvin, resolvedField.temperatureKelvin, weight);
@@ -236,8 +195,9 @@ inline void applyVolumetricGeologicalStackSurfaceMatter(
         sampleInOut.primaryMatterClass = resolvedField.primaryMatterClass;
         sampleInOut.secondaryMatterClass = resolvedField.secondaryMatterClass;
         sampleInOut.secondaryMatterBlend = resolvedField.secondaryMatterBlend;
+        sampleInOut.dominantHorizonIndex = resolvedField.dominantHorizonIndex;
     }
+    sampleInOut.authoritativeMoltenPlate = false;
 }
 
-} // namespace detail
-} // namespace derivean::engine::surfaceVolumetricTerrain
+} // namespace derivean::engine::surfaceVolumetricTerrain::detail

@@ -52,10 +52,11 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     // columns so Band A evaluates MoltenSilicateOcean at the exact live cooled temperature matching Band B without
     // double-applying bolide/seismic ledgers or disturbing submerged coastal water overlays.
     const core::Vector3Double directionUnitCore{directionUnit.x, directionUnit.y, directionUnit.z};
+    terrainArchetypes::DirectDelaunayLocationResult directLocated{};
     terrainArchetypes::WorldArchetypeContext archetypeContext =
         terrainArchetypes::sampleWorldArchetypeContextFromPlanetaryReliefDirect(
             planetary, directionUnitCore, radiusMeters, triangleHintInOut, singleTriangleRegion, regionalImpactCraters,
-            nullptr, {}, triangleCache);
+            nullptr, {}, triangleCache, &directLocated);
     bool appliedDirectNonWaterFlowToArchetype = false;
     if (liveRelief != nullptr && liveRelief->localFlow &&
         surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*liveRelief->localFlow) && !archetypeContext.hasWater &&
@@ -72,15 +73,18 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
             liveRelief->localFlow->fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water;
     }
 
-    if (planetary.processFields.valid && planetary.processFields.columnCount() == planetary.grid->totalCellCount) {
-        const auto located = surfaceExplorer::locatePlanetaryDelaunayTriangleWithHint(
-            planetary, directionUnit, triangleHintInOut, true, singleTriangleRegion);
-        if (located.cachedProcessCorners != nullptr) {
+    surfaceExplorer::SurfaceProcessPointSample processPoint{};
+    if (planetary.processFields.valid && planetary.processFields.columnCount() == planetary.grid->totalCellCount &&
+        directLocated.valid) {
+        const bool reuseSingleTriangleProcessCorners = singleTriangleRegion != nullptr && singleTriangleRegion->valid &&
+                                                       singleTriangleRegion->hasProcessSamples &&
+                                                       triangleHintInOut == singleTriangleRegion->triangleIndex;
+        if (reuseSingleTriangleProcessCorners) {
             const auto& directions = planetary.grid->cellDirections;
             std::array<glm::dvec3, 3U> cornerDirections{};
             bool allDirectionsValid = true;
             for (std::size_t cornerSlot = 0U; cornerSlot < 3U; ++cornerSlot) {
-                const std::uint32_t cellIndex = located.vertexCellIndices[cornerSlot];
+                const std::uint32_t cellIndex = directLocated.vertexCellIndices[cornerSlot];
                 if (cellIndex >= directions.size()) {
                     allDirectionsValid = false;
                     break;
@@ -88,13 +92,13 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
                 cornerDirections[cornerSlot] = {directions[cellIndex].coordinateX, directions[cellIndex].coordinateY,
                                                 directions[cellIndex].coordinateZ};
             }
-            context.processPoint = surfaceExplorer::interpolateSurfaceProcessCornerSamples(
-                *located.cachedProcessCorners, located.barycentricWeights, true,
+            processPoint = surfaceExplorer::interpolateSurfaceProcessCornerSamples(
+                singleTriangleRegion->vertexProcessSamples, directLocated.barycentricWeights, true,
                 allDirectionsValid ? &cornerDirections : nullptr, allDirectionsValid ? &directionUnit : nullptr);
         } else {
-            context.processPoint = surfaceExplorer::interpolateSurfaceProcessPoint(
-                planetary.processFields, planetary.cellPlasticDamages, located.vertexCellIndices,
-                located.barycentricWeights, true, planetary.grid->cellDirections, &directionUnit);
+            processPoint = surfaceExplorer::interpolateSurfaceProcessPoint(
+                planetary.processFields, planetary.cellPlasticDamages, directLocated.vertexCellIndices,
+                directLocated.barycentricWeights, true, planetary.grid->cellDirections, &directionUnit);
         }
     }
 
@@ -140,21 +144,21 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
         (planetary.hasAuthoritativeMoltenSurface && moltenActivity > 0.05) || context.moltenSuppressionWeight < 0.5;
 
     context.brittleDamage = std::clamp(archetypeContext.brittleDamage, 0.0, 1.0);
-    context.macroSlopeMagnitude = std::max(
-        {0.0, archetypeContext.localSlopeGradient, static_cast<double>(context.processPoint.macroSlopeMagnitude)});
+    context.macroSlopeMagnitude =
+        std::max({0.0, archetypeContext.localSlopeGradient, static_cast<double>(processPoint.macroSlopeMagnitude)});
 
     context.stratigraphyContext =
-        surfaceExplorer::detail::stratigraphy::buildSedimentaryStratigraphyContext(context.processPoint);
-    const double signedScarpPolarity = std::clamp<double>(context.processPoint.scarpPolarityCrossStrike, -1.0, 1.0);
+        surfaceExplorer::detail::stratigraphy::buildSedimentaryStratigraphyContext(processPoint);
+    const double signedScarpPolarity = std::clamp<double>(processPoint.scarpPolarityCrossStrike, -1.0, 1.0);
     const double deformationTilt =
         0.04 + 0.24 * context.brittleDamage + 0.14 * std::min(context.macroSlopeMagnitude, 1.0);
-    context.beddingDipRadians = signedScarpPolarity * std::clamp(deformationTilt, 0.02, 0.48);
+    const double beddingDipRadians = signedScarpPolarity * std::clamp(deformationTilt, 0.02, 0.48);
     const double competentShare =
         std::clamp(context.stratigraphyContext.sandstoneShare + context.stratigraphyContext.carbonateShare, 0.0, 1.0);
-    context.rockResistanceScale = std::clamp(
-        0.35 + 0.45 * competentShare + 0.20 * static_cast<double>(context.processPoint.felsicSilicateFraction) -
-            0.25 * context.stratigraphyContext.shaleShare,
-        0.15, 0.95);
+    context.rockResistanceScale =
+        std::clamp(0.35 + 0.45 * competentShare + 0.20 * static_cast<double>(processPoint.felsicSilicateFraction) -
+                       0.25 * context.stratigraphyContext.shaleShare,
+                   0.15, 0.95);
 
     context.soilThicknessMeters =
         (context.hasWater || context.hasAuthoritativeMoltenSurface)
@@ -169,14 +173,14 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
             std::clamp(std::max<double>(archetypeContext.snowMassKilogramsPerSquareMeter /
                                             (terrainArchetypes::snowCapFullOpticalThicknessMeters *
                                              terrainArchetypes::snowPackBulkDensityKilogramsPerCubicMeter),
-                                        context.processPoint.equilibriumSnowIceFraction),
+                                        processPoint.equilibriumSnowIceFraction),
                        0.0, 1.0);
         if (snowFraction > 0.04) {
             context.snowBlanketThicknessMeters =
                 volumetricSnowMinimumThicknessMeters +
                 (volumetricSnowMaximumThicknessMeters - volumetricSnowMinimumThicknessMeters) * snowFraction;
         }
-        const double glacierFraction = std::clamp<double>(context.processPoint.equilibriumGlacierFraction, 0.0, 1.0);
+        const double glacierFraction = std::clamp<double>(processPoint.equilibriumGlacierFraction, 0.0, 1.0);
         if (glacierFraction > 0.06) {
             context.glacialBlueIceThicknessMeters =
                 volumetricGlacialIceMinimumThicknessMeters +
@@ -188,8 +192,8 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     glm::dvec3 sphereEast{};
     glm::dvec3 sphereNorth{};
     surfaceExplorer::detail::computeSphericalEastNorthAxes(directionUnit, sphereEast, sphereNorth);
-    const double rawStrikeEast = static_cast<double>(context.processPoint.principalStrikeEast);
-    const double rawStrikeNorth = static_cast<double>(context.processPoint.principalStrikeNorth);
+    const double rawStrikeEast = static_cast<double>(processPoint.principalStrikeEast);
+    const double rawStrikeNorth = static_cast<double>(processPoint.principalStrikeNorth);
     const double rawStrikeLength = std::hypot(rawStrikeEast, rawStrikeNorth);
     const glm::dvec3 worldStrikeUnit =
         (std::isfinite(rawStrikeLength) && rawStrikeLength > 1.0e-8)
@@ -203,7 +207,7 @@ VolumetricTerrainColumnContext sampleVolumetricTerrainColumn(
     const double foldEnvelope =
         tectonicDrive * (0.25 + 0.75 * context.stratigraphyContext.sedimentaryStratigraphyWeight);
     const detail::SphericalStrikeDipFoldOffsets structuralOffsets = detail::evaluateSphericalStrikeDipAndFoldOffsets(
-        directionUnit, radiusMeters, worldStrikeUnit, crossStrikeUnit, context.beddingDipRadians, signedScarpPolarity,
+        directionUnit, radiusMeters, worldStrikeUnit, crossStrikeUnit, beddingDipRadians, signedScarpPolarity,
         foldEnvelope, context.planetSeed);
     context.beddingDipOffsetMeters = structuralOffsets.beddingDipOffsetMeters;
     context.tectonicFoldWarpMeters = structuralOffsets.tectonicFoldWarpMeters;

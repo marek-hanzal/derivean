@@ -1,3 +1,5 @@
+// Cohesive owner (255 lines): quadtree volumetric brick planning, active envelope range checks, and collision brick
+// selection.
 #include "surface-volumetric-terrain/fn/PlanVolumetricTerrainBricks.hpp"
 
 #include "stratified-continuum/fn/EnsureNearFieldStratifiedTiles.hpp"
@@ -5,6 +7,7 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricArchetypeEvaluation.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricGeologicalStackGate.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlayFootprints.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricRegionalCoupling.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
@@ -175,8 +178,11 @@ std::vector<VolumetricTerrainBrickKey> planVolumetricTerrainBricks(
     if (!planetary.grid || !(radiusMeters > 0.0) || chunkStream.chunks.empty()) {
         return brickKeys;
     }
-    static_cast<void>(stratifiedContinuum::ensureNearFieldStratifiedMatterVolumeTiles(
-        liveRelief, surfaceExplorer::surfaceGroundDirection(explorer, radiusMeters), radiusMeters, nullptr));
+    const glm::dvec3 observerDirectionUnit = surfaceExplorer::surfaceGroundDirection(explorer, radiusMeters);
+    if (!isGeologicalVolumeStackActiveAtDirection(liveRelief, observerDirectionUnit, radiusMeters)) {
+        static_cast<void>(stratifiedContinuum::ensureNearFieldStratifiedMatterVolumeTiles(
+            liveRelief, observerDirectionUnit, radiusMeters, nullptr));
+    }
     brickKeys.reserve(chunkStream.chunks.size() * 2U);
     std::uint32_t triangleHint = surfaceExplorer::invalidDelaunayTriangleHint;
 

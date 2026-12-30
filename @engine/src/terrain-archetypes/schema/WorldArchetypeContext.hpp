@@ -47,7 +47,7 @@ struct WorldArchetypeContext {
     double sedimentLithificationFraction = 0.0;
     double glacialErosionDepthMeters = 0.0;
     double vegetationCarbonKilogramsPerSquareMeter = 0.0;
-    double volcanicEdificeThicknessMeters = 0.0;
+    double extrusiveEdificeThicknessMeters = 0.0;
     double signedConvergencePerSecond = 0.0;
     double budykoAridityIndex = 1.0;
     double runoffDischargeCubicMetersPerSecond = 0.0;
@@ -55,7 +55,7 @@ struct WorldArchetypeContext {
     double lithosphereFabricStrength = 0.0;
     core::Vector3Double prevailingWindWorldVectorMetersPerSecond{0.0, 0.0, 0.0};
     bool hasGeologicalStackRecipeOverride = false;
-    GeologicalStackRecipe geologicalStackRecipeOverride{};
+    const GeologicalStackRecipe* geologicalStackRecipeOverride = nullptr;
     double livePrecipitationRateMetersPerSecond = 0.0;
     double liveDepositedThicknessMeters = 0.0;
     double liveThermalFluxWattsPerSquareMeter = 0.0;
@@ -67,7 +67,56 @@ struct WorldArchetypeContext {
     std::uint64_t sourceRevision = 0U;
     std::uint32_t columnIndex = 0U;
 
-    bool operator==(const WorldArchetypeContext&) const = default;
+    [[nodiscard]] bool operator==(const WorldArchetypeContext& other) const noexcept {
+        const bool recipesEqual =
+            (geologicalStackRecipeOverride == other.geologicalStackRecipeOverride) ||
+            (geologicalStackRecipeOverride != nullptr && other.geologicalStackRecipeOverride != nullptr &&
+             *geologicalStackRecipeOverride == *other.geologicalStackRecipeOverride);
+        return unitDirection == other.unitDirection && worldPositionMeters == other.worldPositionMeters &&
+               planetRadiusMeters == other.planetRadiusMeters && elevationMeters == other.elevationMeters &&
+               solidSeabedElevationMeters == other.solidSeabedElevationMeters &&
+               surfaceTemperatureKelvin == other.surfaceTemperatureKelvin &&
+               surfaceLiquidFraction == other.surfaceLiquidFraction && waterDepthMeters == other.waterDepthMeters &&
+               waterSurfaceReferenceElevationMeters == other.waterSurfaceReferenceElevationMeters &&
+               surfaceIceFraction == other.surfaceIceFraction &&
+               seaIceFreeboardDeltaMeters == other.seaIceFreeboardDeltaMeters &&
+               seaIceBlendWeight == other.seaIceBlendWeight &&
+               oceanSignificantWaveHeightMeters == other.oceanSignificantWaveHeightMeters &&
+               oceanPeakWavePeriodSeconds == other.oceanPeakWavePeriodSeconds &&
+               oceanDominantWaveDirectionUnit == other.oceanDominantWaveDirectionUnit && hasWater == other.hasWater &&
+               hasNearbyWaterSurface == other.hasNearbyWaterSurface &&
+               snowMassKilogramsPerSquareMeter == other.snowMassKilogramsPerSquareMeter &&
+               soilThicknessMeters == other.soilThicknessMeters && poreMoistureFraction == other.poreMoistureFraction &&
+               lithosphereThicknessMeters == other.lithosphereThicknessMeters &&
+               crustalTotalThicknessMeters == other.crustalTotalThicknessMeters &&
+               basaltFraction == other.basaltFraction && felsicFraction == other.felsicFraction &&
+               carbonateFraction == other.carbonateFraction &&
+               biogenicCarbonateFraction == other.biogenicCarbonateFraction && brittleDamage == other.brittleDamage &&
+               strainRatePerSecond == other.strainRatePerSecond && localSlopeGradient == other.localSlopeGradient &&
+               coarseSiliciclasticThicknessMeters == other.coarseSiliciclasticThicknessMeters &&
+               fineSiliciclasticThicknessMeters == other.fineSiliciclasticThicknessMeters &&
+               carbonateThicknessMeters == other.carbonateThicknessMeters &&
+               evaporiteThicknessMeters == other.evaporiteThicknessMeters &&
+               sedimentLithificationFraction == other.sedimentLithificationFraction &&
+               glacialErosionDepthMeters == other.glacialErosionDepthMeters &&
+               vegetationCarbonKilogramsPerSquareMeter == other.vegetationCarbonKilogramsPerSquareMeter &&
+               extrusiveEdificeThicknessMeters == other.extrusiveEdificeThicknessMeters &&
+               signedConvergencePerSecond == other.signedConvergencePerSecond &&
+               budykoAridityIndex == other.budykoAridityIndex &&
+               runoffDischargeCubicMetersPerSecond == other.runoffDischargeCubicMetersPerSecond &&
+               tectonicStrikeWorldUnit == other.tectonicStrikeWorldUnit &&
+               lithosphereFabricStrength == other.lithosphereFabricStrength &&
+               prevailingWindWorldVectorMetersPerSecond == other.prevailingWindWorldVectorMetersPerSecond &&
+               hasGeologicalStackRecipeOverride == other.hasGeologicalStackRecipeOverride && recipesEqual &&
+               livePrecipitationRateMetersPerSecond == other.livePrecipitationRateMetersPerSecond &&
+               liveDepositedThicknessMeters == other.liveDepositedThicknessMeters &&
+               liveThermalFluxWattsPerSquareMeter == other.liveThermalFluxWattsPerSquareMeter &&
+               liveFlowVelocityMetersPerSecond == other.liveFlowVelocityMetersPerSecond &&
+               hasLiveDepositedMaterialOverride == other.hasLiveDepositedMaterialOverride &&
+               liveDepositedLinearAlbedoRgb == other.liveDepositedLinearAlbedoRgb &&
+               liveDepositedRoughness == other.liveDepositedRoughness && planetSeed == other.planetSeed &&
+               sourceRevision == other.sourceRevision && columnIndex == other.columnIndex;
+    }
 };
 
 } // namespace derivean::engine::terrainArchetypes

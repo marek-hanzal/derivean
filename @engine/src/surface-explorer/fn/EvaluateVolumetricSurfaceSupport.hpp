@@ -6,6 +6,7 @@
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricColumnPrepare.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricGeologicalStack.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStrataSculpting.hpp"
 #include "surface-volumetric-terrain/fn/VolumetricTerrainEligibility.hpp"
 
@@ -36,10 +37,25 @@ namespace derivean::engine::surfaceExplorer::detail {
         return std::nullopt;
     }
 
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState =
+        (relief.planetaryCells && relief.planetaryCells->processFields.sourceColumns)
+            ? &relief.planetaryCells->processFields.sourceColumns->stratigraphy
+            : nullptr;
+    terrainArchetypes::OwnedGeologicalColumnStack ownedGeologicalStack{};
+    const terrainArchetypes::PreparedGeologicalColumnStack* geologicalStackPointer = nullptr;
+    if (column.hasGeologicalStackRecipe && column.geologicalStackRecipeWeight > 1.0e-5f &&
+        !column.overriddenByLiveSurfaceEdit && !column.hasAuthoritativeMoltenSurface) {
+        ownedGeologicalStack =
+            surfaceVolumetricTerrain::prepareVolumetricGeologicalColumnStack(column, stratigraphyState);
+        geologicalStackPointer = &ownedGeologicalStack.columnStack;
+    }
     const surfaceVolumetricTerrain::detail::PreparedVolumetricColumn prepared =
-        surfaceVolumetricTerrain::detail::prepareVolumetricColumn(column);
+        surfaceVolumetricTerrain::detail::prepareVolumetricColumn(column, geologicalStackPointer);
     double topSolidElevationMeters = column.solidBedElevationMeters;
-    const bool hasActiveSculpting = prepared.stratifiedContinuumTileCount > 0U ||
+    const bool hasActiveVolumeStack = prepared.geologicalColumnStack != nullptr &&
+                                      prepared.geologicalStackRecipe != nullptr &&
+                                      prepared.geologicalStackWeight > 1.0e-5;
+    const bool hasActiveSculpting = hasActiveVolumeStack || prepared.stratifiedContinuumTileCount > 0U ||
                                     (prepared.hasThreeDimensionalLandArchetype &&
                                      prepared.archetypeThreeDimensionalDetailAmplitudeMeters > 1.0e-5) ||
                                     (prepared.sculptingWeight > 1.0e-6 &&
@@ -47,9 +63,8 @@ namespace derivean::engine::surfaceExplorer::detail {
                                       prepared.snowThicknessScaleMeters > 1.0e-5));
     if (hasActiveSculpting) {
         const auto samplePreparedDistanceMeters = [&](double elevationMeters) noexcept -> double {
-            return surfaceVolumetricTerrain::detail::evaluatePreparedVolumetricLayers(
-                       prepared, {chartPositionMeters.x, elevationMeters, chartPositionMeters.y}, false)
-                .signedDistanceMeters;
+            return surfaceVolumetricTerrain::detail::evaluatePreparedVolumetricSignedDistanceMeters(
+                column, prepared, {chartPositionMeters.x, elevationMeters, chartPositionMeters.y});
         };
         double scanTopMeters = column.solidBedElevationMeters + prepared.activeOverhangExtentMeters + 0.50;
         double scanBottomMeters = column.solidBedElevationMeters - prepared.activeUndercutExtentMeters - 0.50;
@@ -156,11 +171,16 @@ namespace derivean::engine::surfaceExplorer::detail {
     constexpr std::array<double, 6U> bodyProbeFractions{{0.0, 0.2, 0.4, 0.6, 0.8, 1.0}};
     constexpr double lowerBodyProbeOffsetMeters = 0.10;
     const double probeSpanMeters = std::max(playerHeightDoubleMeters - lowerBodyProbeOffsetMeters, 0.25);
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState =
+        (relief.planetaryCells && relief.planetaryCells->processFields.sourceColumns)
+            ? &relief.planetaryCells->processFields.sourceColumns->stratigraphy
+            : nullptr;
     for (const double fraction : bodyProbeFractions) {
         const double probeElevationMeters =
             feetElevationMeters + lowerBodyProbeOffsetMeters + fraction * probeSpanMeters;
         if (evaluateCombinedVolumetricAimSignedDistanceMeters(
-                column, {chartPositionMeters.x, probeElevationMeters, chartPositionMeters.y}) <= 0.0) {
+                column, {chartPositionMeters.x, probeElevationMeters, chartPositionMeters.y}, nullptr,
+                stratigraphyState) <= 0.0) {
             return false;
         }
     }

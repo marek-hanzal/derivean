@@ -1,15 +1,20 @@
+// Cohesive owner (297 lines): 19^3 brick Hermite grid sampling, stride-2 active-shell refinement, and edge crossing
+// generation.
 #pragma once
 
 #include "dual-contouring/schema/DualContouringGridSpecification.hpp"
 #include "dual-contouring/schema/HermiteSampledGrid.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricBrickColumnHoist.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricBrickGridHelpers.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricEdgeNormals.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricGeologicalStack.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricSignedDistanceFast.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedHoist.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnGrid.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
+#include "terrain-archetypes/fn/InternalGeologicalColumnInvariants.hpp"
 #include "terrain-archetypes/schema/ArchetypeThreeDimensionalColumnCache.hpp"
 
 #include <algorithm>
@@ -17,12 +22,15 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
+#include <vector>
 
 namespace derivean::engine::surfaceVolumetricTerrain::detail {
 
-// Column-hoisted 18x18x18 Hermite scalar-field sampler populating a reusable scratch HermiteSampledGrid, a 19x19
-// prepared column array, and a float AO lookup copy for sub-0.5 ms brick bakes with 0.0 m seam precision.
+// Column-hoisted 18x18x18 Hermite scalar-field sampler with phase-locked stride-2 active-shell refinement on pure
+// VolumeStack bricks, smooth-interior central-difference edge normals, brick-wide recipe + 3D lattice caches, and
+// O(activeEdges) defensive validity clearing on reused thread-local scratch grids.
 inline bool sampleVolumetricBrickHermiteGridInto(
     const VolumetricTerrainColumnGrid& columnGrid, const VolumetricTerrainBrickKey& key,
     dualContouring::HermiteSampledGrid& sampledGridInOut,
@@ -30,7 +38,8 @@ inline bool sampleVolumetricBrickHermiteGridInto(
     std::array<float, volumetricTotalSampledCorners>& cornerDistancesFloatOut,
     std::array<terrainArchetypes::ArchetypeThreeDimensionalColumnCache, volumetricHorizontalCornerTotal>&
         columnArchetypeCachesOut,
-    const terrainArchetypes::PreparedBolideTileCraterList* preparedBolideCraters = nullptr) {
+    const terrainArchetypes::PreparedBolideTileCraterList* preparedBolideCraters = nullptr,
+    bool geometryOnlyForCollision = false, VolumetricBrickGeologicalStackCache* brickStackCacheOut = nullptr) {
     using namespace dualContouring;
 
     const double spacingMeters = columnGrid.voxelSpacingMeters;
@@ -60,7 +69,7 @@ inline bool sampleVolumetricBrickHermiteGridInto(
 
     thread_local std::array<HoistedColumnVerticalProjection, volumetricHorizontalCornerTotal> columnProjections;
     thread_local std::array<HoistedStratifiedColumnBlend, volumetricHorizontalCornerTotal> hoistedStratifiedColumns;
-    thread_local std::array<terrainArchetypes::PreparedGeologicalColumnStack, volumetricHorizontalCornerTotal>
+    thread_local std::array<terrainArchetypes::OwnedGeologicalColumnStack, volumetricHorizontalCornerTotal>
         fallbackGeologicalStacks;
     const VolumetricBrickHoistedSummary hoistedSummary =
         prepareVolumetricBrickHoistedColumns(columnGrid, preparedColumnsOut, columnArchetypeCachesOut,
@@ -86,64 +95,106 @@ inline bool sampleVolumetricBrickHermiteGridInto(
     bool hasSolidCorner = false;
     bool hasAirCorner = false;
     const double extraShellPadMeters = 2.4 * spacingMeters;
+    const double envelopePaddingMeters = 3.0 * spacingMeters;
     constexpr std::size_t strideY = cornerCount;
     constexpr std::size_t strideZ = volumetricHorizontalCornerTotal;
     double* cornerDistanceData = sampledGridInOut.cornerSignedDistancesMeters.data();
     float* cornerDistanceFloatData = cornerDistancesFloatOut.data();
-    for (std::uint32_t cornerZ = 0U; cornerZ < cornerCount; ++cornerZ) {
-        const std::size_t sliceOffset = static_cast<std::size_t>(cornerZ) * strideZ;
-        for (std::uint32_t cornerX = 0U; cornerX < cornerCount; ++cornerX) {
-            const std::size_t slot = static_cast<std::size_t>(cornerZ) * cornerCount + cornerX;
-            const PreparedVolumetricColumn& prepared = preparedColumnsOut[slot];
-            const HoistedColumnVerticalProjection& projection = columnProjections[slot];
-            const HoistedStratifiedColumnBlend& hoistedStratified = hoistedStratifiedColumns[slot];
-            const bool hasActiveVolumeStack = prepared.geologicalColumnStack != nullptr &&
-                                              prepared.geologicalStackRecipe != nullptr &&
-                                              prepared.geologicalStackWeight > 1.0e-5;
-            const bool hasLandThreeDimensionalDetail = !hasActiveVolumeStack &&
-                                                       prepared.hasThreeDimensionalLandArchetype &&
-                                                       prepared.archetypeThreeDimensionalDetailAmplitudeMeters > 1.0e-5;
-            const double minimumActiveY =
-                prepared.solidBedElevationMeters - prepared.activeUndercutExtentMeters - extraShellPadMeters;
-            const double maximumActiveY =
-                prepared.solidBedElevationMeters + prepared.activeOverhangExtentMeters + extraShellPadMeters;
-            terrainArchetypes::ArchetypeThreeDimensionalColumnCache& archetypeCache = columnArchetypeCachesOut[slot];
-            if (hasLandThreeDimensionalDetail && !hoistedStratified.fullyStratified &&
-                brickMaximumCornerY >= minimumActiveY && brickMinimumCornerY <= maximumActiveY) {
-                archetypeCache = terrainArchetypes::prepareArchetypeThreeDimensionalColumnCache(
-                    {prepared.surfaceDirectionUnit.x, prepared.surfaceDirectionUnit.y, prepared.surfaceDirectionUnit.z},
-                    prepared.solidBedElevationMeters, prepared.archetypeWorldContext, prepared.archetypeRegionalWeights,
-                    prepared.archetypeHorizontalFilterWidthMeters, false, preparedBolideCraters);
-            }
-            const bool activeLandThreeDimensionalDetail =
-                hasLandThreeDimensionalDetail && archetypeCache.hasActiveThreeDimensionalDetail;
-            const bool flatBypass = !hasActiveVolumeStack && prepared.sculptingWeight <= 1.0e-6 &&
-                                    !activeLandThreeDimensionalDetail && prepared.stratifiedContinuumTileCount == 0U;
 
-            const double envelopePaddingMeters = 3.0 * spacingMeters;
-            for (std::uint32_t cornerY = 0U; cornerY < cornerCount; ++cornerY) {
-                const HoistedElevationAngleBasis& level = elevationLevels[cornerY];
-                double signedDistanceMeters = 0.0;
-                if (hoistedStratified.fullyStratified) {
-                    signedDistanceMeters = hoistedStratified.evaluateBlendedTileDistanceMeters(level.elevationMeters);
-                } else {
-                    const double macroDistanceMeters = evaluateHoistedVolumetricColumnMacroDistanceFast(
-                        prepared, projection, level, archetypeCache, activeLandThreeDimensionalDetail, flatBypass,
-                        minimumActiveY, maximumActiveY, envelopePaddingMeters);
-                    signedDistanceMeters =
-                        hoistedStratified.activeTileCount > 0U
-                            ? ((1.0 - hoistedStratified.macroBlend) * macroDistanceMeters +
-                               hoistedStratified.macroBlend *
-                                   hoistedStratified.evaluateBlendedTileDistanceMeters(level.elevationMeters))
-                            : macroDistanceMeters;
+    VolumetricBrickGeologicalStackCache localStackCache{};
+    VolumetricBrickGeologicalStackCache& activeStackCache =
+        brickStackCacheOut != nullptr ? *brickStackCacheOut : localStackCache;
+    activeStackCache.resetForBrick();
+
+    thread_local VolumetricBrickCornerMetadata cornerMetadata{};
+    prepareVolumetricBrickCornerMetadata(preparedColumnsOut, hoistedStratifiedColumns, columnArchetypeCachesOut,
+                                         preparedBolideCraters, geometryOnlyForCollision, brickMinimumCornerY,
+                                         brickMaximumCornerY, extraShellPadMeters, activeStackCache, cornerMetadata);
+
+    const auto evaluateCornerExact = [&](std::uint32_t cornerX, std::uint32_t cornerY,
+                                         std::uint32_t cornerZ) noexcept -> double {
+        const std::size_t slot = static_cast<std::size_t>(cornerZ) * cornerCount + cornerX;
+        const std::uint8_t flags = cornerMetadata.columnFlags[slot];
+        const PreparedVolumetricColumn& prepared = preparedColumnsOut[slot];
+        const HoistedElevationAngleBasis& level = elevationLevels[cornerY];
+        if ((flags & 1U) != 0U || (geometryOnlyForCollision && cornerY == cornerCount - 1U)) {
+            return (level.elevationMeters - prepared.solidBedElevationMeters) * prepared.cosineSlope;
+        }
+        const HoistedStratifiedColumnBlend& hoistedStratified = hoistedStratifiedColumns[slot];
+        if (hoistedStratified.fullyStratified) {
+            return hoistedStratified.evaluateBlendedTileDistanceMeters(level.elevationMeters);
+        }
+        const auto* recipeEntry = activeStackCache.findColumnRecipeEntry(slot);
+        const terrainArchetypes::detail::PreparedColumnVolumeStackInvariants* invariantsPointer =
+            activeStackCache.columnInvariantsValid[slot] != 0U ? &activeStackCache.columnInvariants[slot] : nullptr;
+        const double macroDistanceMeters = evaluateHoistedVolumetricColumnMacroDistanceFast(
+            prepared, columnProjections[slot], level, columnArchetypeCachesOut[slot], (flags & 4U) != 0U,
+            (flags & 8U) != 0U, cornerMetadata.columnMinimumActiveY[slot], cornerMetadata.columnMaximumActiveY[slot],
+            envelopePaddingMeters, recipeEntry != nullptr ? &recipeEntry->constants : nullptr,
+            recipeEntry != nullptr ? &recipeEntry->lodContext : nullptr,
+            recipeEntry != nullptr ? &activeStackCache.latticeCache : nullptr, invariantsPointer,
+            cornerMetadata.columnBaseRadials[slot],
+            recipeEntry != nullptr ? &cornerMetadata.columnSpheres[slot] : nullptr);
+        return hoistedStratified.activeTileCount > 0U
+                   ? ((1.0 - hoistedStratified.macroBlend) * macroDistanceMeters +
+                      hoistedStratified.macroBlend *
+                          hoistedStratified.evaluateBlendedTileDistanceMeters(level.elevationMeters))
+                   : macroDistanceMeters;
+    };
+
+    const auto recordCorner = [&](std::size_t linearIndex, double signedDistanceMeters) noexcept {
+        cornerDistanceData[linearIndex] = signedDistanceMeters;
+        cornerDistanceFloatData[linearIndex] = static_cast<float>(signedDistanceMeters);
+        const bool isSolid = isSignedDistanceSolid(signedDistanceMeters);
+        cornerSolidMask[linearIndex] = isSolid ? 1U : 0U;
+        hasSolidCorner = hasSolidCorner || isSolid;
+        hasAirCorner = hasAirCorner || !isSolid;
+    };
+
+    // Phase-locked stride-2 active-shell evaluation on pure VolumeStack bricks: evaluate 10^3 even corners first,
+    // then refine only odd corners whose minimal bounding even corners straddle or lie near the zero isosurface.
+    const bool useStrideTwoActiveShell = columnGrid.hasActiveGeologicalVolumeStack && !hoistedSummary.anyStratifiedTile;
+    if (useStrideTwoActiveShell) {
+        const double activeShellThresholdMeters = cornerMetadata.anyColumnHasBasalArch
+                                                      ? std::max(3.0 * spacingMeters, 0.75)
+                                                      : std::max(2.2 * spacingMeters, 0.55);
+        for (std::uint32_t cornerZ = 0U; cornerZ < cornerCount; cornerZ += 2U) {
+            const std::size_t sliceOffset = static_cast<std::size_t>(cornerZ) * strideZ;
+            for (std::uint32_t cornerX = 0U; cornerX < cornerCount; cornerX += 2U) {
+                for (std::uint32_t cornerY = 0U; cornerY < cornerCount; cornerY += 2U) {
+                    recordCorner(sliceOffset + static_cast<std::size_t>(cornerY) * strideY + cornerX,
+                                 evaluateCornerExact(cornerX, cornerY, cornerZ));
                 }
-                const std::size_t linearIndex = sliceOffset + static_cast<std::size_t>(cornerY) * strideY + cornerX;
-                cornerDistanceData[linearIndex] = signedDistanceMeters;
-                cornerDistanceFloatData[linearIndex] = static_cast<float>(signedDistanceMeters);
-                const bool isSolid = isSignedDistanceSolid(signedDistanceMeters);
-                cornerSolidMask[linearIndex] = isSolid ? 1U : 0U;
-                hasSolidCorner = hasSolidCorner || isSolid;
-                hasAirCorner = hasAirCorner || !isSolid;
+            }
+        }
+        for (std::uint32_t cornerZ = 0U; cornerZ < cornerCount; ++cornerZ) {
+            const std::size_t sliceOffset = static_cast<std::size_t>(cornerZ) * strideZ;
+            const bool planeEighteenZ = cornerZ == cornerCount - 1U;
+            for (std::uint32_t cornerX = 0U; cornerX < cornerCount; ++cornerX) {
+                const bool evenXZ = ((cornerX | cornerZ) & 1U) == 0U;
+                const bool planeEighteenXZ = planeEighteenZ || (cornerX == cornerCount - 1U);
+                for (std::uint32_t cornerY = evenXZ ? 1U : 0U; cornerY < cornerCount; cornerY += (evenXZ ? 2U : 1U)) {
+                    // Dual Contouring only contours cells 0..16 (corners 0..17); even corners on plane 18 were
+                    // evaluated above for brick-seam stride-2 symmetry, while odd corners on plane 18 only feed AO.
+                    const bool forceInterpolatePlaneEighteen = planeEighteenXZ || (cornerY == cornerCount - 1U);
+                    double distanceMeters = 0.0;
+                    if (!tryInterpolateInactiveStrideTwoCorner(cornerDistanceData, cornerX, cornerY, cornerZ,
+                                                               activeShellThresholdMeters, distanceMeters,
+                                                               forceInterpolatePlaneEighteen)) {
+                        distanceMeters = evaluateCornerExact(cornerX, cornerY, cornerZ);
+                    }
+                    recordCorner(sliceOffset + static_cast<std::size_t>(cornerY) * strideY + cornerX, distanceMeters);
+                }
+            }
+        }
+    } else {
+        for (std::uint32_t cornerZ = 0U; cornerZ < cornerCount; ++cornerZ) {
+            const std::size_t sliceOffset = static_cast<std::size_t>(cornerZ) * strideZ;
+            for (std::uint32_t cornerX = 0U; cornerX < cornerCount; ++cornerX) {
+                for (std::uint32_t cornerY = 0U; cornerY < cornerCount; ++cornerY) {
+                    recordCorner(sliceOffset + static_cast<std::size_t>(cornerY) * strideY + cornerX,
+                                 evaluateCornerExact(cornerX, cornerY, cornerZ));
+                }
             }
         }
     }
@@ -151,9 +202,9 @@ inline bool sampleVolumetricBrickHermiteGridInto(
     if (!hasSolidCorner || !hasAirCorner) {
         return false;
     }
-    sampledGridInOut.edgeCrossingsAlongX.resize(computeEdgeAlongXCount(specification));
-    sampledGridInOut.edgeCrossingsAlongY.resize(computeEdgeAlongYCount(specification));
-    sampledGridInOut.edgeCrossingsAlongZ.resize(computeEdgeAlongZCount(specification));
+
+    thread_local BrickHermiteDirtyEdgeTracker dirtyEdgeTracker{};
+    dirtyEdgeTracker.prepareAndClear(sampledGridInOut, specification);
     const double normalStepMeters =
         std::clamp(spacingMeters * volumetricNormalFiniteDifferenceFraction,
                    volumetricMinimumNormalFiniteDifferenceMeters, volumetricMaximumNormalFiniteDifferenceMeters);
@@ -170,25 +221,41 @@ inline bool sampleVolumetricBrickHermiteGridInto(
         glm::dvec3 crossingMeters = startMeters + crossingFraction * (endMeters - startMeters);
         const std::size_t startSlot = static_cast<std::size_t>(startZ) * cornerCount + startX;
         const PreparedVolumetricColumn& startPrepared = preparedColumnsOut[startSlot];
+        if (useStrideTwoActiveShell && startPrepared.geologicalColumnStack != nullptr &&
+            startPrepared.stratifiedContinuumTileCount == 0U) {
+            glm::dvec3 smoothGridNormal{};
+            if (tryEvaluateSmoothInteriorGridNormal(cornerDistanceData, startX, startY, startZ, endX, endY, endZ,
+                                                    crossingFraction, spacingMeters, smoothGridNormal)) {
+                return HermiteEdgeCrossing{
+                    .positionMeters = crossingMeters, .unitNormal = smoothGridNormal, .valid = true};
+            }
+        }
         PreparedVolumetricColumn mixedColumnStorage{};
         const PreparedVolumetricColumn* baseColumnPointer = &startPrepared;
         const HoistedColumnVerticalProjection* precomputedProjection =
             hoistedStratifiedColumns[startSlot].fullyStratified ? nullptr : &columnProjections[startSlot];
         const terrainArchetypes::ArchetypeThreeDimensionalColumnCache* archetypeCachePointer =
             columnArchetypeCachesOut[startSlot].initialized ? &columnArchetypeCachesOut[startSlot] : nullptr;
+        std::size_t dominantSlot = startSlot;
         if (startX != endX || startZ != endZ) {
             const std::size_t endSlot = static_cast<std::size_t>(endZ) * cornerCount + endX;
             mixedColumnStorage =
                 mixPreparedVolumetricColumns(startPrepared, preparedColumnsOut[endSlot], crossingFraction);
             baseColumnPointer = &mixedColumnStorage;
             precomputedProjection = nullptr;
-            const std::size_t dominantSlot = crossingFraction < 0.5 ? startSlot : endSlot;
+            dominantSlot = crossingFraction < 0.5 ? startSlot : endSlot;
             archetypeCachePointer =
                 columnArchetypeCachesOut[dominantSlot].initialized ? &columnArchetypeCachesOut[dominantSlot] : nullptr;
         }
+        const bool matchesDominantStack =
+            activeStackCache.columnInvariantsValid[dominantSlot] != 0U &&
+            baseColumnPointer->geologicalColumnStack == preparedColumnsOut[dominantSlot].geologicalColumnStack;
+        const terrainArchetypes::detail::PreparedColumnVolumeStackInvariants* edgeInvariants =
+            matchesDominantStack ? &activeStackCache.columnInvariants[dominantSlot] : nullptr;
+        const std::size_t edgeRecipeColumnSlot = matchesDominantStack ? dominantSlot : volumetricBrickColumnSlotCount;
         const glm::dvec3 unitNormal = evaluateVolumetricEdgeCrossingNormal(
             columnGrid, *baseColumnPointer, crossingMeters, startMeters, endMeters, startDistance, normalStepMeters,
-            precomputedProjection, archetypeCachePointer);
+            precomputedProjection, archetypeCachePointer, &activeStackCache, edgeInvariants, edgeRecipeColumnSlot);
         return HermiteEdgeCrossing{.positionMeters = crossingMeters, .unitNormal = unitNormal, .valid = true};
     };
 
@@ -201,22 +268,28 @@ inline bool sampleVolumetricBrickHermiteGridInto(
                 const std::size_t baseIndex = rowOffset + cornerX;
                 const std::uint8_t baseSolid = cornerSolidMask[baseIndex];
                 if (cornerX < activeCellLimit && baseSolid != cornerSolidMask[baseIndex + 1U]) {
-                    sampledGridInOut
-                        .edgeCrossingsAlongX[computeEdgeAlongXLinearIndex(specification, cornerX, cornerY, cornerZ)] =
+                    const std::size_t edgeIndex =
+                        computeEdgeAlongXLinearIndex(specification, cornerX, cornerY, cornerZ);
+                    sampledGridInOut.edgeCrossingsAlongX[edgeIndex] =
                         sampleSignChangingEdge(cornerX, cornerY, cornerZ, cornerX + 1U, cornerY, cornerZ,
                                                cornerDistanceData[baseIndex], cornerDistanceData[baseIndex + 1U]);
+                    dirtyEdgeTracker.alongX.push_back(edgeIndex);
                 }
                 if (cornerY < activeCellLimit && baseSolid != cornerSolidMask[baseIndex + strideY]) {
-                    sampledGridInOut
-                        .edgeCrossingsAlongY[computeEdgeAlongYLinearIndex(specification, cornerX, cornerY, cornerZ)] =
+                    const std::size_t edgeIndex =
+                        computeEdgeAlongYLinearIndex(specification, cornerX, cornerY, cornerZ);
+                    sampledGridInOut.edgeCrossingsAlongY[edgeIndex] =
                         sampleSignChangingEdge(cornerX, cornerY, cornerZ, cornerX, cornerY + 1U, cornerZ,
                                                cornerDistanceData[baseIndex], cornerDistanceData[baseIndex + strideY]);
+                    dirtyEdgeTracker.alongY.push_back(edgeIndex);
                 }
                 if (cornerZ < activeCellLimit && baseSolid != cornerSolidMask[baseIndex + strideZ]) {
-                    sampledGridInOut
-                        .edgeCrossingsAlongZ[computeEdgeAlongZLinearIndex(specification, cornerX, cornerY, cornerZ)] =
+                    const std::size_t edgeIndex =
+                        computeEdgeAlongZLinearIndex(specification, cornerX, cornerY, cornerZ);
+                    sampledGridInOut.edgeCrossingsAlongZ[edgeIndex] =
                         sampleSignChangingEdge(cornerX, cornerY, cornerZ, cornerX, cornerY, cornerZ + 1U,
                                                cornerDistanceData[baseIndex], cornerDistanceData[baseIndex + strideZ]);
+                    dirtyEdgeTracker.alongZ.push_back(edgeIndex);
                 }
             }
         }

@@ -121,7 +121,8 @@ bool verifyProductionStreamingAndRevisionReset() {
     explorer.south = glm::normalize(glm::cross(explorer.east, explorer.up));
     static_cast<void>(alignTerrainChart(explorer, radiusMeters));
 
-    // Verify production volumetric brick streaming + Jolt collision auto-compile active tiles with zero test wiring.
+    // P0.5 contract: production volumetric brick streaming + Jolt collision on active 3D VolumeStack highlands
+    // stream VolumeStack bricks directly without auto-compiling legacy v4/v5 regional stratified heightfield tiles.
     SurfaceChunkStream stream{};
     updateSurfaceChunkStream(stream, {0.0, 0.0}, 2.0);
     const auto plannedKeys =
@@ -132,33 +133,14 @@ bool verifyProductionStreamingAndRevisionReset() {
         explorer, *relief->planetaryCells, radiusMeters, revision,
         std::span<const VolumetricTerrainBrickKey>{plannedKeys.data(), std::min<std::size_t>(plannedKeys.size(), 8U)},
         &workQueue, 8U, nullptr, relief.get());
-    const auto residentTile = relief->stratifiedContinuumCache->findResidentTileCoveringDirection(highlandCenter);
-    if (!residentTile || !residentTile->active || relief->stratifiedContinuumCache->mutationRevision() < 1U ||
-        visibleBricks.empty()) {
-        std::printf("stratifiedContinuum FAIL: production path (hasCache=%d molten=%d planned=%zu bricks=%zu rev=%llu "
-                    "tile=%d active=%d)\n",
-                    static_cast<int>(relief->planetaryCells->processFields.regionalLandscapeCache != nullptr),
-                    static_cast<int>(relief->planetaryCells->hasAuthoritativeMoltenSurface), plannedKeys.size(),
-                    visibleBricks.size(),
-                    static_cast<unsigned long long>(relief->stratifiedContinuumCache->mutationRevision()),
-                    static_cast<int>(residentTile != nullptr), static_cast<int>(residentTile && residentTile->active));
+    if (relief->stratifiedContinuumCache->hasAnyResidentActiveTile() || visibleBricks.empty()) {
+        std::printf("stratifiedContinuum FAIL: P0.5 VolumeStack path leaked legacy tile or built 0 bricks "
+                    "(bricks=%zu resident=%zu)\n",
+                    visibleBricks.size(), relief->stratifiedContinuumCache->residentTileCount());
         return false;
     }
 
-    // Verify VolumetricTerrainBrickCache::requestVisibleBricks also auto-compiles directly on a stale revision.
-    const auto freshBrickRelief = prepareSurfaceRelief(snapshot);
-    VolumetricTerrainBrickCache directBrickCache{64U};
-    const VolumetricTerrainCacheRevision staleRevision = buildVolumetricTerrainCacheRevision(*freshBrickRelief, 1U);
-    const auto directBricks = directBrickCache.requestVisibleBricks(
-        explorer, *freshBrickRelief->planetaryCells, radiusMeters, staleRevision,
-        std::span<const VolumetricTerrainBrickKey>{plannedKeys.data(), std::min<std::size_t>(plannedKeys.size(), 4U)},
-        &workQueue, 4U, nullptr, freshBrickRelief.get());
-    if (!freshBrickRelief->stratifiedContinuumCache->hasAnyResidentActiveTile() || directBricks.empty()) {
-        std::printf("stratifiedContinuum FAIL: requestVisibleBricks did not auto-compile on stale revision\n");
-        return false;
-    }
-
-    // Verify Jolt WALK collision path also auto-compiles on a fresh cache independently.
+    // Verify Jolt WALK collision path also runs cleanly on VolumeStack without waking legacy regional tiles.
     const auto freshCollisionRelief = prepareSurfaceRelief(snapshot);
     SurfacePlayerCollision collision{};
     SurfaceExplorer walker = explorer;
@@ -166,8 +148,16 @@ bool verifyProductionStreamingAndRevisionReset() {
     walker.altitudeMeters = 0.2;
     advanceSurfaceExplorer(collision, walker, SurfaceMotion{}, radiusMeters, 9.81, maximumSurfaceAltitudeMeters,
                            1.0 / 30.0, freshCollisionRelief.get());
-    if (!freshCollisionRelief->stratifiedContinuumCache->hasAnyResidentActiveTile()) {
-        std::printf("stratifiedContinuum FAIL: production Jolt collision path did not auto-populate stratified tile\n");
+    if (freshCollisionRelief->stratifiedContinuumCache->hasAnyResidentActiveTile()) {
+        std::printf("stratifiedContinuum FAIL: P0.5 Jolt WALK collision woke legacy regional tile on VolumeStack\n");
+        return false;
+    }
+
+    // Populate a tile directly on relief so we verify [P1]-2: advancing columns.revision resets to a fresh empty cache.
+    static_cast<void>(relief->stratifiedContinuumCache->acquireOrCompileTile(*relief->planetaryCells, highlandCenter,
+                                                                             radiusMeters, {}));
+    if (!relief->stratifiedContinuumCache->hasAnyResidentActiveTile()) {
+        std::printf("stratifiedContinuum FAIL: direct acquireOrCompileTile failed on highland snapshot\n");
         return false;
     }
 

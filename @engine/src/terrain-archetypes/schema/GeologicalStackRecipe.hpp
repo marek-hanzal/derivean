@@ -51,7 +51,7 @@ struct GeologicalStackRecipe {
     double basalArchSpanWidthMeters = 0.0;
     double basalArchCellSpacingMeters = 0.0;
     double basalArchFloorClearanceMeters = 0.0;
-    double carbonateRimstoneLipOverhangMeters = 0.0;
+    double precipitateTerraceLipOverhangMeters = 0.0;
 
     // Pass 4: Conjugate 3D brittle fracture planes and block separation.
     std::uint32_t conjugateJointSetCount = 2U;

@@ -32,7 +32,7 @@ struct DirectColumnTriangleCache {
         double sedimentLithificationFraction = 0.0;
         double glacialErosionDepthMeters = 0.0;
         double vegetationCarbonKilogramsPerSquareMeter = 0.0;
-        double volcanicEdificeThicknessMeters = 0.0;
+        double extrusiveEdificeThicknessMeters = 0.0;
         double strainRatePerSecond = 0.0;
         double signedConvergencePerSecond = 0.0;
         double lithosphereFabric = 0.0;

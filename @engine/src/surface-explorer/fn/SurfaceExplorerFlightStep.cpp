@@ -15,6 +15,7 @@
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricGeologicalStackGate.hpp"
 #include "surface-volumetric-terrain/fn/VolumetricTerrainEligibility.hpp"
 
 #include <algorithm>
@@ -142,16 +143,22 @@ void advanceSurfaceExplorerFlightSubstep(SurfaceExplorer& explorer, const Surfac
     double maximumFeetElevationMeters =
         std::max(supportElevationMeters + safeMaximumAltitudeMeters, minimumFeetElevationMeters);
 
+    bool hasVolumeStackAtObserver = false;
     if (relief != nullptr && feetElevationMeters <= freeAirFloorElevationMeters &&
         surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(relief)) {
-        static_cast<void>(stratifiedContinuum::ensureNearFieldStratifiedMatterVolumeTiles(
-            relief, surfaceGroundDirection(explorer, radiusMeters), radiusMeters, nullptr));
+        const glm::dvec3 observerDirectionUnit = surfaceGroundDirection(explorer, radiusMeters);
+        hasVolumeStackAtObserver = surfaceVolumetricTerrain::isGeologicalVolumeStackActiveAtDirection(
+            relief, observerDirectionUnit, radiusMeters);
+        if (!hasVolumeStackAtObserver) {
+            static_cast<void>(stratifiedContinuum::ensureNearFieldStratifiedMatterVolumeTiles(
+                relief, observerDirectionUnit, radiusMeters, nullptr));
+        }
     }
     const bool hasResidentStratifiedTiles = relief != nullptr && relief->stratifiedContinuumCache != nullptr &&
                                             relief->stratifiedContinuumCache->hasAnyResidentActiveTile();
     if (relief != nullptr && feetElevationMeters <= freeAirFloorElevationMeters &&
         surfaceVolumetricTerrain::isVolumetricTerrainPlanetEligible(relief) &&
-        (hasResidentStratifiedTiles || previousExplorer.insideSurfaceGap ||
+        (hasResidentStratifiedTiles || hasVolumeStackAtObserver || previousExplorer.insideSurfaceGap ||
          feetElevationMeters <= supportElevationMeters + 2.0)) {
         auto clearance = detail::evaluateVolumetricFootprintAirClearanceAtElevation(
             explorer, *relief, radiusMeters, explorer.chartMeters, feetElevationMeters, playerHeightDoubleMeters);

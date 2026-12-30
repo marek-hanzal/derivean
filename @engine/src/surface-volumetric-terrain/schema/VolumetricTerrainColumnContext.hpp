@@ -4,7 +4,6 @@
 #include "surface-relief/fn/InternalSedimentaryStratigraphyProfile.hpp"
 #include "surface-relief/schema/SurfaceMaterialLayerStack.hpp"
 #include "surface-relief/schema/SurfaceOpticalProperties.hpp"
-#include "surface-relief/schema/SurfaceProcessPointSample.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
 #include "terrain-archetypes/schema/GeologicalColumnMacroCoupling.hpp"
@@ -36,7 +35,6 @@ struct VolumetricTerrainColumnContext {
     glm::vec3 dryBedAlbedoRgb{0.18f, 0.16f, 0.14f};
     surfaceExplorer::SurfaceMaterialLayerStack layerStack{};
     surfaceExplorer::SurfaceOpticalProperties opticalProperties{};
-    surfaceExplorer::SurfaceProcessPointSample processPoint{};
     surfaceExplorer::detail::stratigraphy::SedimentaryStratigraphyContext stratigraphyContext{};
     bool hasAuthoritativeMoltenSurface = false;
     bool overriddenByLiveSurfaceEdit = false;
@@ -51,7 +49,6 @@ struct VolumetricTerrainColumnContext {
     double soilThicknessMeters = 0.0;
     double snowBlanketThicknessMeters = 0.0;
     double glacialBlueIceThicknessMeters = 0.0;
-    double beddingDipRadians = 0.0;
     double beddingDipOffsetMeters = 0.0;
     double brittleDamage = 0.0;
     double rockResistanceScale = 0.5;
@@ -59,15 +56,6 @@ struct VolumetricTerrainColumnContext {
     double sculptingLevelOfDetailWeight = 1.0;
     double voxelFilterWidthMeters = 0.25;
     double moltenSuppressionWeight = 1.0;
-    float regionalSedimentaryBedResistance = 0.5f;
-    float regionalCanyonWallExposure = 0.0f;
-    float regionalExposedBedrockBoost = 0.0f;
-    float regionalFaultFractureWeight = 0.0f;
-    float regionalValleyChannelWeight = 0.0f;
-    float regionalSedimentAlluviumDepthMeters = 0.0f;
-    float regionalTalusDepthMeters = 0.0f;
-    bool usedRegionalLandscapeSolver = false;
-    bool hasAuthoritativeMesoscaleStratigraphy = false;
     stratifiedContinuum::StratifiedTileOverlapSet stratifiedContinuumTiles{};
     std::uint64_t planetSeed = 0U;
     terrainArchetypes::ArchetypeIdentifier primaryArchetype = terrainArchetypes::ArchetypeIdentifier::Fallback;
@@ -79,7 +67,6 @@ struct VolumetricTerrainColumnContext {
     float archetypeTemperatureKelvin = 288.15f;
     float archetypeMoltenCrustWeight = 0.0f;
     float archetypeWetnessFraction = 0.0f;
-    float archetypeSnowIceCoverFraction = 0.0f;
     std::uint8_t archetypePrimaryMatterClass = 0U;
     std::uint8_t archetypeSecondaryMatterClass = 0U;
     float archetypeSecondaryMatterBlend = 0.0f;

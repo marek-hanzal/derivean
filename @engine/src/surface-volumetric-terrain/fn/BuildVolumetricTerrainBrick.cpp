@@ -1,3 +1,5 @@
+// Cohesive owner (261 lines): end-to-end 3D volumetric brick extraction, matter attribution, baked AO, and boundary
+// sealing.
 #include "surface-volumetric-terrain/fn/BuildVolumetricTerrainBrick.hpp"
 
 #include "dual-contouring/fn/ExtractDualContouringMesh.hpp"
@@ -49,19 +51,24 @@ VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const VolumetricTerra
     thread_local std::array<terrainArchetypes::ArchetypeThreeDimensionalColumnCache, horizontalCornerTotal>
         scratchArchetypeColumnCaches{};
     thread_local terrainArchetypes::PreparedBolideTileCraterList scratchBrickBolideCraters{};
+    thread_local detail::VolumetricBrickGeologicalStackCache scratchBrickStackCache{};
     scratchBrickBolideCraters.valid = false;
     const std::size_t centerCornerSlot = static_cast<std::size_t>(cornerCount / 2U) * cornerCount + (cornerCount / 2U);
     if (centerCornerSlot < columnGrid.cornerColumns.size()) {
         const auto& centerColumn = columnGrid.cornerColumns[centerCornerSlot];
-        bool anyBolideCorner =
-            centerColumn.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::BolideImpactField &&
-            !centerColumn.isArchetypeFallbackGrey;
-        for (std::size_t slot = 0U; !anyBolideCorner && slot < columnGrid.cornerColumns.size(); ++slot) {
-            anyBolideCorner = columnGrid.cornerColumns[slot].primaryArchetype ==
-                                  terrainArchetypes::ArchetypeIdentifier::BolideImpactField &&
-                              !columnGrid.cornerColumns[slot].isArchetypeFallbackGrey;
+        const auto cornerNeedsLegacyBolideList = [](const VolumetricTerrainColumnContext& corner) noexcept {
+            const bool fullVolumeStack = corner.hasGeologicalStackRecipe &&
+                                         corner.geologicalStackRecipeWeight >= 0.999f &&
+                                         !corner.overriddenByLiveSurfaceEdit && !corner.hasAuthoritativeMoltenSurface;
+            return !fullVolumeStack &&
+                   corner.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::BolideImpactField &&
+                   !corner.isArchetypeFallbackGrey;
+        };
+        bool anyLegacyBolideCorner = cornerNeedsLegacyBolideList(centerColumn);
+        for (std::size_t slot = 0U; !anyLegacyBolideCorner && slot < columnGrid.cornerColumns.size(); ++slot) {
+            anyLegacyBolideCorner = cornerNeedsLegacyBolideList(columnGrid.cornerColumns[slot]);
         }
-        if (anyBolideCorner) {
+        if (anyLegacyBolideCorner) {
             const double halfDiagonalMeters =
                 0.75 * static_cast<double>(columnGrid.brickEdgeMeters) + 4.0 * columnGrid.voxelSpacingMeters + 2.0;
             terrainArchetypes::prepareBolideTileCraterList(
@@ -74,9 +81,9 @@ VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const VolumetricTerra
     }
     const auto* activeBolideCraters = scratchBrickBolideCraters.valid ? &scratchBrickBolideCraters : nullptr;
 
-    if (!detail::sampleVolumetricBrickHermiteGridInto(columnGrid, key, scratchHermiteGrid, scratchPreparedColumns,
-                                                      scratchCornerDistancesFloat, scratchArchetypeColumnCaches,
-                                                      activeBolideCraters)) {
+    if (!detail::sampleVolumetricBrickHermiteGridInto(
+            columnGrid, key, scratchHermiteGrid, scratchPreparedColumns, scratchCornerDistancesFloat,
+            scratchArchetypeColumnCaches, activeBolideCraters, geometryOnlyForCollision, &scratchBrickStackCache)) {
         return brickMesh;
     }
 
@@ -130,18 +137,21 @@ VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const VolumetricTerra
         const detail::PreparedVolumetricColumn& preparedZeroOne = scratchPreparedColumns[upperRowOffset];
         const detail::PreparedVolumetricColumn& preparedOneOne = scratchPreparedColumns[upperRowOffset + 1U];
         detail::PreparedVolumetricColumn prepared = scratchPreparedColumns[nearestSlot];
-        detail::mergeStratifiedTilePointers(prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount,
-                                            preparedZeroZero.stratifiedContinuumTiles,
-                                            preparedZeroZero.stratifiedContinuumTileCount);
-        detail::mergeStratifiedTilePointers(prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount,
-                                            preparedOneZero.stratifiedContinuumTiles,
-                                            preparedOneZero.stratifiedContinuumTileCount);
-        detail::mergeStratifiedTilePointers(prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount,
-                                            preparedZeroOne.stratifiedContinuumTiles,
-                                            preparedZeroOne.stratifiedContinuumTileCount);
-        detail::mergeStratifiedTilePointers(prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount,
-                                            preparedOneOne.stratifiedContinuumTiles,
-                                            preparedOneOne.stratifiedContinuumTileCount);
+        if ((preparedZeroZero.stratifiedContinuumTileCount | preparedOneZero.stratifiedContinuumTileCount |
+             preparedZeroOne.stratifiedContinuumTileCount | preparedOneOne.stratifiedContinuumTileCount) != 0U) {
+            detail::mergeStratifiedTilePointers(
+                prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount,
+                preparedZeroZero.stratifiedContinuumTiles, preparedZeroZero.stratifiedContinuumTileCount);
+            detail::mergeStratifiedTilePointers(
+                prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount,
+                preparedOneZero.stratifiedContinuumTiles, preparedOneZero.stratifiedContinuumTileCount);
+            detail::mergeStratifiedTilePointers(
+                prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount,
+                preparedZeroOne.stratifiedContinuumTiles, preparedZeroOne.stratifiedContinuumTileCount);
+            detail::mergeStratifiedTilePointers(
+                prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount,
+                preparedOneOne.stratifiedContinuumTiles, preparedOneOne.stratifiedContinuumTileCount);
+        }
         prepared.planetFixedSurfaceMeters = weightZeroZero * preparedZeroZero.planetFixedSurfaceMeters +
                                             weightOneZero * preparedOneZero.planetFixedSurfaceMeters +
                                             weightZeroOne * preparedZeroOne.planetFixedSurfaceMeters +
@@ -158,35 +168,47 @@ VolumetricTerrainBrickMesh buildVolumetricTerrainBrickMesh(const VolumetricTerra
                                            weightOneZero * preparedOneZero.solidBedElevationMeters +
                                            weightZeroOne * preparedZeroOne.solidBedElevationMeters +
                                            weightOneOne * preparedOneOne.solidBedElevationMeters;
-        prepared.beddingDipOffsetMeters = weightZeroZero * preparedZeroZero.beddingDipOffsetMeters +
-                                          weightOneZero * preparedOneZero.beddingDipOffsetMeters +
-                                          weightZeroOne * preparedZeroOne.beddingDipOffsetMeters +
-                                          weightOneOne * preparedOneOne.beddingDipOffsetMeters;
-        prepared.tectonicFoldWarpMeters = weightZeroZero * preparedZeroZero.tectonicFoldWarpMeters +
-                                          weightOneZero * preparedOneZero.tectonicFoldWarpMeters +
-                                          weightZeroOne * preparedZeroOne.tectonicFoldWarpMeters +
-                                          weightOneOne * preparedOneOne.tectonicFoldWarpMeters;
-
         const VolumetricTerrainColumnContext& nearestCornerColumn = columnGrid.cornerColumns[nearestSlot];
+        const bool fullVolumeStackVertex =
+            prepared.geologicalColumnStack != nullptr && prepared.geologicalStackRecipe != nullptr &&
+            prepared.geologicalStackWeight >= 0.999 && !nearestCornerColumn.overriddenByLiveSurfaceEdit &&
+            !nearestCornerColumn.hasAuthoritativeMoltenSurface;
+        if (!fullVolumeStackVertex) {
+            prepared.beddingDipOffsetMeters = weightZeroZero * preparedZeroZero.beddingDipOffsetMeters +
+                                              weightOneZero * preparedOneZero.beddingDipOffsetMeters +
+                                              weightZeroOne * preparedZeroOne.beddingDipOffsetMeters +
+                                              weightOneOne * preparedOneOne.beddingDipOffsetMeters;
+            prepared.tectonicFoldWarpMeters = weightZeroZero * preparedZeroZero.tectonicFoldWarpMeters +
+                                              weightOneZero * preparedOneZero.tectonicFoldWarpMeters +
+                                              weightZeroOne * preparedZeroOne.tectonicFoldWarpMeters +
+                                              weightOneOne * preparedOneOne.tectonicFoldWarpMeters;
+        }
         terrainArchetypes::ArchetypeThreeDimensionalColumnCache& nearestArchetypeCache =
             scratchArchetypeColumnCaches[nearestSlot];
-        if (nearestCornerColumn.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::OrogenicFoldBelt &&
+        if (!fullVolumeStackVertex &&
+            nearestCornerColumn.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::OrogenicFoldBelt &&
             !nearestCornerColumn.isArchetypeFallbackGrey && !nearestArchetypeCache.hasCachedMatterParameters) {
             nearestArchetypeCache = terrainArchetypes::prepareArchetypeThreeDimensionalColumnCache(
                 {nearestCornerColumn.surfaceDirectionUnit.x, nearestCornerColumn.surfaceDirectionUnit.y,
                  nearestCornerColumn.surfaceDirectionUnit.z},
                 nearestCornerColumn.solidBedElevationMeters, nearestCornerColumn.archetypeWorldContext,
                 nearestCornerColumn.archetypeRegionalWeights, nearestCornerColumn.voxelFilterWidthMeters, true);
-        } else if (activeBolideCraters != nullptr &&
+        } else if (!fullVolumeStackVertex && activeBolideCraters != nullptr &&
                    nearestCornerColumn.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::BolideImpactField &&
                    !nearestCornerColumn.isArchetypeFallbackGrey) {
             nearestArchetypeCache.preparedBolideCraters = activeBolideCraters;
         }
         const bool passArchetypeCache =
-            nearestArchetypeCache.hasCachedMatterParameters || nearestArchetypeCache.preparedBolideCraters != nullptr;
+            !fullVolumeStackVertex &&
+            (nearestArchetypeCache.hasCachedMatterParameters || nearestArchetypeCache.preparedBolideCraters != nullptr);
+        const terrainArchetypes::detail::PreparedColumnVolumeStackInvariants* vertexInvariants =
+            scratchBrickStackCache.columnInvariantsValid[nearestSlot] != 0U
+                ? &scratchBrickStackCache.columnInvariants[nearestSlot]
+                : nullptr;
         const VolumetricTerrainMatterSample matter =
             evaluateVolumetricTerrainMatterPrepared(nearestCornerColumn, prepared, positionMeters, unitNormal,
-                                                    passArchetypeCache ? &nearestArchetypeCache : nullptr, false);
+                                                    passArchetypeCache ? &nearestArchetypeCache : nullptr, false,
+                                                    &scratchBrickStackCache, vertexInvariants, nearestSlot);
         const float bakedOcclusion = detail::evaluateBakedVolumetricAmbientOcclusionFast(
             scratchCornerDistancesFloat.data(), scratchHermiteGrid.specification, rawVertex.positionMeters,
             rawVertex.unitNormal);

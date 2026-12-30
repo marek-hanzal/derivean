@@ -9,6 +9,10 @@
 #include "surface-volumetric-terrain/fn/InternalVolumetricTerrainNoise.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
+#include "terrain-archetypes/fn/EvaluateGeologicalVolumeStack.hpp"
+#include "terrain-archetypes/fn/InternalGeologicalColumnInvariants.hpp"
+#include "terrain-archetypes/fn/InternalGeologicalDomainWarp3D.hpp"
+#include "terrain-archetypes/fn/InternalGeologicalRecipeConstants.hpp"
 #include "terrain-archetypes/schema/ArchetypeThreeDimensionalColumnCache.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
@@ -49,6 +53,8 @@ struct HoistedColumnVerticalProjection {
     double talusPhaseTwoCosine = 1.0;
     double constantSurfaceShiftMeters = 0.0;
     core::Vector3Double macroWorldGradientUnit{0.0, 1.0, 0.0};
+    double macroUpwardNormalComponent = 1.0;
+    double macroHorizontalNormalComponent = 0.0;
 };
 
 [[nodiscard]] inline HoistedColumnVerticalProjection buildHoistedColumnVerticalProjection(
@@ -58,11 +64,21 @@ struct HoistedColumnVerticalProjection {
         prepared.glacierEffectiveThicknessMeters > 0.02
             ? (prepared.glacierEffectiveThicknessMeters * std::max(0.25, prepared.cosineSlope))
             : 0.0;
+    const core::Vector3Double macroWorldGradientUnit = computeVolumetricMacroWorldGradientUnit(
+        prepared.surfaceDirectionUnit, chartEastUnit, chartSouthUnit, prepared.macroGradientEast,
+        prepared.macroGradientSouth, prepared.cosineSlope);
+    const core::Vector3Double radialUpUnit =
+        prepared.geologicalColumnStack != nullptr
+            ? prepared.geologicalColumnStack->radialUpUnit
+            : core::Vector3Double{prepared.surfaceDirectionUnit.x, prepared.surfaceDirectionUnit.y,
+                                  prepared.surfaceDirectionUnit.z};
+    const double upwardNormal = std::clamp(core::computeDotProduct(macroWorldGradientUnit, radialUpUnit), -1.0, 1.0);
+    const double horizontalNormal = std::sqrt(std::max(0.0, 1.0 - upwardNormal * upwardNormal));
     HoistedColumnVerticalProjection projection{
         .constantSurfaceShiftMeters = -glacierShiftMeters,
-        .macroWorldGradientUnit = computeVolumetricMacroWorldGradientUnit(
-            prepared.surfaceDirectionUnit, chartEastUnit, chartSouthUnit, prepared.macroGradientEast,
-            prepared.macroGradientSouth, prepared.cosineSlope),
+        .macroWorldGradientUnit = macroWorldGradientUnit,
+        .macroUpwardNormalComponent = upwardNormal,
+        .macroHorizontalNormalComponent = horizontalNormal,
     };
     if (prepared.sculptingWeight <= 1.0e-6) {
         return projection;
@@ -81,20 +97,19 @@ struct HoistedColumnVerticalProjection {
     return projection;
 }
 
-// Pure macro scalar signed distance evaluator without stratified continuum tile blending so callers with hoisted
-// stratified column blends can combine macro and tile distances without repeating 19x sphere projections.
 [[nodiscard]] inline double evaluatePreparedVolumetricMacroSignedDistanceFast(
     const PreparedVolumetricColumn& prepared, const HoistedColumnVerticalProjection& projection,
     const HoistedElevationAngleBasis& level) noexcept {
     const double elevationOffsetMeters = level.elevationMeters - prepared.solidBedElevationMeters;
     if (prepared.hasThreeDimensionalLandArchetype) {
         double signedDistance = elevationOffsetMeters * prepared.cosineSlope;
-        if (prepared.archetypeThreeDimensionalDetailAmplitudeMeters > 1.0e-5) {
+        if (prepared.archetypeThreeDimensionalDetailAmplitudeMeters > 1.0e-5 &&
+            prepared.archetypeWorldContext != nullptr && prepared.archetypeRegionalWeights != nullptr) {
             const glm::dvec3 queryWorld =
                 prepared.planetFixedSurfaceMeters + prepared.surfaceDirectionUnit * level.elevationMeters;
             signedDistance += terrainArchetypes::evaluateArchetypeThreeDimensionalSignedDistanceDelta(
                 core::Vector3Double{queryWorld.x, queryWorld.y, queryWorld.z}, level.elevationMeters,
-                prepared.solidBedElevationMeters, prepared.archetypeWorldContext, prepared.archetypeRegionalWeights,
+                prepared.solidBedElevationMeters, *prepared.archetypeWorldContext, *prepared.archetypeRegionalWeights,
                 prepared.archetypeHorizontalFilterWidthMeters);
         }
         return signedDistance;
@@ -135,8 +150,6 @@ struct HoistedColumnVerticalProjection {
     return signedDistance;
 }
 
-// Fast scalar-only signed distance evaluator matching evaluatePreparedVolumetricLayers().signedDistanceMeters without
-// allocating or evaluating per-corner periodic trigonometry during the 19^3 Dual Contouring corner sweep.
 [[nodiscard]] inline double evaluatePreparedVolumetricSignedDistanceFast(
     const PreparedVolumetricColumn& prepared, const HoistedColumnVerticalProjection& projection,
     const HoistedElevationAngleBasis& level) noexcept {
@@ -146,14 +159,19 @@ struct HoistedColumnVerticalProjection {
                                                   level.elevationMeters, macroSignedDistance);
 }
 
-// Fast scalar-only column macro distance using precomputed 2D archetype caches and exact zero-crossing + AO stencil
-// envelope skipping (outside |base| > maxDelta + 3*h, sign and adjacent AO probes are guaranteed unaffected).
+// Fast scalar-only column macro distance reusing hoisted recipe constants, Y-column warp lattice cache, and exact
+// zero-crossing + AO stencil envelope skipping.
 [[nodiscard]] inline double evaluateHoistedVolumetricColumnMacroDistanceFast(
     const PreparedVolumetricColumn& prepared, const HoistedColumnVerticalProjection& projection,
     const HoistedElevationAngleBasis& level,
     const terrainArchetypes::ArchetypeThreeDimensionalColumnCache& archetypeCache,
     bool activeLandThreeDimensionalDetail, bool flatBypass, double minimumActiveY, double maximumActiveY,
-    double envelopePaddingMeters) noexcept {
+    double envelopePaddingMeters,
+    const terrainArchetypes::detail::PreparedGeologicalRecipeConstants* hoistedRecipeConstants = nullptr,
+    const terrainArchetypes::ArchetypeLodContext* hoistedLodContext = nullptr,
+    terrainArchetypes::detail::GeologicalDomainWarpLatticeCache* brickLatticeCache = nullptr,
+    const terrainArchetypes::detail::PreparedColumnVolumeStackInvariants* columnInvariants = nullptr,
+    double precomputedBaseRadialMeters = 0.0, const core::Vector3Double* precomputedSphereMeters = nullptr) noexcept {
     const double elevationMeters = level.elevationMeters;
     const double elevationOffset = elevationMeters - prepared.solidBedElevationMeters;
     if (flatBypass) {
@@ -167,10 +185,31 @@ struct HoistedColumnVerticalProjection {
         prepared.geologicalStackWeight > 1.0e-5) {
         const glm::dvec3 queryWorld =
             prepared.planetFixedSurfaceMeters + prepared.surfaceDirectionUnit * elevationMeters;
+        const core::Vector3Double worldPosition{queryWorld.x, queryWorld.y, queryWorld.z};
+        if (hoistedRecipeConstants != nullptr && hoistedLodContext != nullptr) {
+            const double radialLengthMeters = precomputedBaseRadialMeters > 1.0
+                                                  ? (precomputedBaseRadialMeters + elevationMeters)
+                                                  : core::computeVectorLength(worldPosition);
+            const core::Vector3Double sphereMeters =
+                precomputedSphereMeters != nullptr
+                    ? *precomputedSphereMeters
+                    : (radialLengthMeters > 1.0
+                           ? core::scaleVector(worldPosition,
+                                               prepared.geologicalColumnStack->planetRadiusMeters / radialLengthMeters)
+                           : core::Vector3Double{0.0, 0.0, 0.0});
+            const double stackDistance = terrainArchetypes::evaluateGeologicalVolumeStackSignedDistancePrepared(
+                worldPosition, radialLengthMeters, sphereMeters, slopedDistance, projection.macroWorldGradientUnit,
+                projection.macroUpwardNormalComponent, projection.macroHorizontalNormalComponent,
+                *prepared.geologicalColumnStack, *hoistedRecipeConstants, *hoistedLodContext, brickLatticeCache,
+                columnInvariants);
+            return prepared.geologicalStackWeight >= 0.999
+                       ? stackDistance
+                       : std::lerp(slopedDistance, stackDistance, prepared.geologicalStackWeight);
+        }
         return evaluateVolumetricGeologicalStackSignedDistanceMeters(
-            core::Vector3Double{queryWorld.x, queryWorld.y, queryWorld.z}, slopedDistance,
-            projection.macroWorldGradientUnit, *prepared.geologicalColumnStack, *prepared.geologicalStackRecipe,
-            prepared.geologicalStackWeight, prepared.archetypeHorizontalFilterWidthMeters);
+            worldPosition, slopedDistance, projection.macroWorldGradientUnit, *prepared.geologicalColumnStack,
+            *prepared.geologicalStackRecipe, prepared.geologicalStackWeight,
+            prepared.archetypeHorizontalFilterWidthMeters);
     }
     if (activeLandThreeDimensionalDetail) {
         const double windowWeight = 1.0 - simulation::math::evaluateSmoothStep(archetypeCache.surfaceWindowInnerMeters,

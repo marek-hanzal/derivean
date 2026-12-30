@@ -229,9 +229,7 @@ namespace derivean::engine::terrainArchetypes::detail {
     const double clampedBasalt = sanitizeClampedUnitDouble(basaltFraction);
     const double clampedFelsic = sanitizeClampedUnitDouble(felsicFraction);
     const double clampedCarbonate = sanitizeClampedUnitDouble(carbonateFraction);
-    const double clampedBiogenic =
-        std::min(sanitizeClampedUnitDouble(biogenicCarbonateFraction),
-                 std::max(clampedCarbonate, sanitizeClampedUnitDouble(biogenicCarbonateFraction)));
+    const double clampedBiogenic = std::min(sanitizeClampedUnitDouble(biogenicCarbonateFraction), clampedCarbonate);
     const double nonBiogenicCarbonate = std::max(0.0, clampedCarbonate - clampedBiogenic);
     const double totalWeight = clampedBasalt + clampedFelsic + nonBiogenicCarbonate + clampedBiogenic;
     if (!(totalWeight > 1.0e-6)) {

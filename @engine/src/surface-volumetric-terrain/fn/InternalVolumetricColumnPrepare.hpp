@@ -1,6 +1,9 @@
+// Cohesive owner (266 lines): compact PreparedVolumetricColumn schema, preparation, and safe null-checked linear
+// mixing.
 #pragma once
 
 #include "math/fn/Smoothstep.hpp"
+#include "stratified-continuum/schema/StratifiedMatterVolumeTileKey.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricArchetypeEvaluation.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricGeologicalStack.hpp"
@@ -21,7 +24,7 @@
 namespace derivean::engine::surfaceVolumetricTerrain::detail {
 
 // Compact column-hoisted 3D sculpting state precomputed once per planet-fixed column to eliminate redundant per-Y
-// smoothstep and slope recomputation during 18^3 Dual Contouring brick sampling.
+// smoothstep and slope recomputation while holding non-owning pointers into the live VolumetricTerrainColumnContext.
 struct PreparedVolumetricColumn {
     glm::dvec3 planetFixedSurfaceMeters{0.0, 0.0, 0.0};
     glm::dvec3 surfaceDirectionUnit{0.0, 1.0, 0.0};
@@ -44,18 +47,18 @@ struct PreparedVolumetricColumn {
     double activeUndercutExtentMeters = 0.5;
     double activeOverhangExtentMeters = 0.5;
     double sculptingWeight = 1.0;
-    bool isArchetypeFallbackGrey = false;
-    bool hasThreeDimensionalLandArchetype = false;
     double archetypeHorizontalFilterWidthMeters = 0.25;
     double archetypeThreeDimensionalDetailAmplitudeMeters = 0.0;
+    double geologicalStackWeight = 0.0;
     const terrainArchetypes::GeologicalStackRecipe* geologicalStackRecipe = nullptr;
     const terrainArchetypes::PreparedGeologicalColumnStack* geologicalColumnStack = nullptr;
-    double geologicalStackWeight = 0.0;
-    terrainArchetypes::WorldArchetypeContext archetypeWorldContext{};
-    terrainArchetypes::RegionalArchetypeWeights archetypeRegionalWeights{};
+    const terrainArchetypes::WorldArchetypeContext* archetypeWorldContext = nullptr;
+    const terrainArchetypes::RegionalArchetypeWeights* archetypeRegionalWeights = nullptr;
     StratifiedTilePointerArray stratifiedContinuumTiles{};
-    std::uint8_t stratifiedContinuumTileCount = 0U;
     std::uint64_t planetSeed = volumetricDefaultPlanetSeed;
+    std::uint8_t stratifiedContinuumTileCount = 0U;
+    bool isArchetypeFallbackGrey = false;
+    bool hasThreeDimensionalLandArchetype = false;
 };
 
 [[nodiscard]] inline PreparedVolumetricColumn prepareVolumetricColumn(
@@ -65,12 +68,6 @@ struct PreparedVolumetricColumn {
     prepared.planetFixedSurfaceMeters = column.planetFixedSurfaceMeters;
     prepared.surfaceDirectionUnit = column.surfaceDirectionUnit;
     prepared.solidBedElevationMeters = column.solidBedElevationMeters;
-    for (std::uint8_t index = 0U; index < column.stratifiedContinuumTiles.tileCount; ++index) {
-        const auto& tile = column.stratifiedContinuumTiles.tiles[index];
-        if (tile && tile->active) {
-            prepared.stratifiedContinuumTiles[prepared.stratifiedContinuumTileCount++] = tile.get();
-        }
-    }
     prepared.macroGradientEast = column.macroGradientEast;
     prepared.macroGradientSouth = column.macroGradientSouth;
     const double abyssalSculptSuppression =
@@ -89,18 +86,35 @@ struct PreparedVolumetricColumn {
     prepared.sineSlope = horizontalSlope * prepared.cosineSlope;
     prepared.planetSeed = column.planetSeed != 0U ? column.planetSeed : volumetricDefaultPlanetSeed;
 
-    if (column.hasGeologicalStackRecipe && column.geologicalStackRecipeWeight > 1.0e-5f &&
-        preparedGeologicalStack != nullptr && !column.overriddenByLiveSurfaceEdit &&
-        !column.hasAuthoritativeMoltenSurface) {
+    const bool hasActiveVolumeStack = column.hasGeologicalStackRecipe && column.geologicalStackRecipeWeight > 1.0e-5f &&
+                                      preparedGeologicalStack != nullptr && !column.overriddenByLiveSurfaceEdit &&
+                                      !column.hasAuthoritativeMoltenSurface;
+    // On active 3D VolumeStack columns, ignore legacy v4/v5 auto-compiled RegionalLandscapeCache stratified tiles so
+    // they cannot punch holes into VolumeStack arches/cliffs, while preserving explicit and live-mutated cavity tiles.
+    for (std::uint8_t index = 0U; index < column.stratifiedContinuumTiles.tileCount; ++index) {
+        const auto& tile = column.stratifiedContinuumTiles.tiles[index];
+        if (!tile || !tile->active) {
+            continue;
+        }
+        if (hasActiveVolumeStack &&
+            tile->key.cubeFaceIndex != stratifiedContinuum::explicitStratifiedTileCubeFaceIndex &&
+            !tile->hasLiveMutation) {
+            continue;
+        }
+        prepared.stratifiedContinuumTiles[prepared.stratifiedContinuumTileCount++] = tile.get();
+    }
+
+    if (hasActiveVolumeStack) {
         prepared.sculptingWeight = 0.0;
         prepared.geologicalStackRecipe = &column.geologicalStackRecipe;
         prepared.geologicalColumnStack = preparedGeologicalStack;
         prepared.geologicalStackWeight = std::clamp(static_cast<double>(column.geologicalStackRecipeWeight), 0.0, 1.0);
-        prepared.archetypeWorldContext = column.archetypeWorldContext;
-        prepared.archetypeRegionalWeights = column.archetypeRegionalWeights;
+        prepared.archetypeWorldContext = &column.archetypeWorldContext;
+        prepared.archetypeRegionalWeights = &column.archetypeRegionalWeights;
         prepared.archetypeHorizontalFilterWidthMeters = std::max(column.voxelFilterWidthMeters, 0.25);
         const GeologicalStackVerticalExtent stackExtent = computeGeologicalVolumeStackVerticalExtentMeters(
-            column.geologicalStackRecipe, prepared.archetypeHorizontalFilterWidthMeters, prepared.cosineSlope);
+            column.geologicalStackRecipe, prepared.archetypeHorizontalFilterWidthMeters, prepared.cosineSlope,
+            prepared.solidBedElevationMeters, preparedGeologicalStack->baseMacroElevationMeters);
         prepared.activeUndercutExtentMeters = stackExtent.undercutMeters;
         prepared.activeOverhangExtentMeters = stackExtent.overhangMeters;
         expandColumnExtentsForStratifiedTiles(prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount,
@@ -111,8 +125,8 @@ struct PreparedVolumetricColumn {
 
     if (prepared.hasThreeDimensionalLandArchetype) {
         prepared.sculptingWeight = 0.0;
-        prepared.archetypeWorldContext = column.archetypeWorldContext;
-        prepared.archetypeRegionalWeights = column.archetypeRegionalWeights;
+        prepared.archetypeWorldContext = &column.archetypeWorldContext;
+        prepared.archetypeRegionalWeights = &column.archetypeRegionalWeights;
         prepared.archetypeHorizontalFilterWidthMeters = std::max(column.voxelFilterWidthMeters, 0.25);
         prepared.archetypeThreeDimensionalDetailAmplitudeMeters =
             std::max(0.0, static_cast<double>(column.archetypeThreeDimensionalDetailAmplitudeMeters));
@@ -140,8 +154,6 @@ struct PreparedVolumetricColumn {
                        liveEditSculptSuppression * archetypeSculptingSuppression,
                    0.0, 1.0);
 
-    // Keep material soil thickness independent of LOD sculpting weight so soil/vegetation shading stays seamless
-    // across the 64 m -> 128 m LOD boundary and 1,536 m heightfield handoff.
     const double soilSlopeRetention =
         1.0 - simulation::math::evaluateSmoothStep(volumetricSoilSheddingLowerSlope, volumetricSoilSheddingUpperSlope,
                                                    horizontalSlope);
@@ -182,6 +194,10 @@ struct PreparedVolumetricColumn {
     return prepared;
 }
 
+// Disallow binding PreparedVolumetricColumn pointers to a temporary rvalue VolumetricTerrainColumnContext.
+PreparedVolumetricColumn prepareVolumetricColumn(
+    const VolumetricTerrainColumnContext&&, const terrainArchetypes::PreparedGeologicalColumnStack* = nullptr) = delete;
+
 [[nodiscard]] inline PreparedVolumetricColumn mixPreparedVolumetricColumns(const PreparedVolumetricColumn& first,
                                                                            const PreparedVolumetricColumn& second,
                                                                            double fraction) noexcept {
@@ -219,6 +235,25 @@ struct PreparedVolumetricColumn {
     output.archetypeThreeDimensionalDetailAmplitudeMeters = std::max(
         first.archetypeThreeDimensionalDetailAmplitudeMeters, second.archetypeThreeDimensionalDetailAmplitudeMeters);
     output.geologicalStackWeight = mixScalar(first.geologicalStackWeight, second.geologicalStackWeight);
+    // Guarantee non-null geologicalColumnStack and geologicalStackRecipe whenever geologicalStackWeight > 0 (e.g. when
+    // straddling an active VolumeStack column and a live-edited column where the dominant side is null).
+    if (output.geologicalStackWeight > 1.0e-5) {
+        if (output.geologicalColumnStack == nullptr || output.geologicalStackRecipe == nullptr) {
+            const PreparedVolumetricColumn& alternate = fraction < 0.5 ? second : first;
+            if (alternate.geologicalColumnStack != nullptr && alternate.geologicalStackRecipe != nullptr) {
+                output.geologicalColumnStack = alternate.geologicalColumnStack;
+                output.geologicalStackRecipe = alternate.geologicalStackRecipe;
+            } else {
+                output.geologicalStackWeight = 0.0;
+                output.geologicalColumnStack = nullptr;
+                output.geologicalStackRecipe = nullptr;
+            }
+        }
+    } else {
+        output.geologicalStackWeight = 0.0;
+        output.geologicalColumnStack = nullptr;
+        output.geologicalStackRecipe = nullptr;
+    }
     output.activeUndercutExtentMeters = std::max(first.activeUndercutExtentMeters, second.activeUndercutExtentMeters);
     output.activeOverhangExtentMeters = std::max(first.activeOverhangExtentMeters, second.activeOverhangExtentMeters);
     mergeStratifiedTilePointers(output.stratifiedContinuumTiles, output.stratifiedContinuumTileCount,

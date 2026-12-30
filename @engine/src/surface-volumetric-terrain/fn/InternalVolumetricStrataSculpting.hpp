@@ -49,12 +49,13 @@ struct VolumetricTerrainLayerBreakdown {
     }
     if (prepared.hasThreeDimensionalLandArchetype) {
         double signedDistance = elevationOffsetMeters * prepared.cosineSlope;
-        if (prepared.archetypeThreeDimensionalDetailAmplitudeMeters > 1.0e-5) {
+        if (prepared.archetypeThreeDimensionalDetailAmplitudeMeters > 1.0e-5 &&
+            prepared.archetypeWorldContext != nullptr && prepared.archetypeRegionalWeights != nullptr) {
             const glm::dvec3 queryWorld =
                 prepared.planetFixedSurfaceMeters + prepared.surfaceDirectionUnit * elevationMeters;
             signedDistance += terrainArchetypes::evaluateArchetypeThreeDimensionalSignedDistanceDelta(
                 core::Vector3Double{queryWorld.x, queryWorld.y, queryWorld.z}, elevationMeters,
-                prepared.solidBedElevationMeters, prepared.archetypeWorldContext, prepared.archetypeRegionalWeights,
+                prepared.solidBedElevationMeters, *prepared.archetypeWorldContext, *prepared.archetypeRegionalWeights,
                 prepared.archetypeHorizontalFilterWidthMeters);
         }
         layers.signedDistanceMeters = blendSignedDistanceWithStratifiedTiles(
@@ -113,6 +114,31 @@ struct VolumetricTerrainLayerBreakdown {
     const VolumetricTerrainColumnContext& column, glm::dvec3 pointChartMeters) noexcept {
     const PreparedVolumetricColumn prepared = prepareVolumetricColumn(column);
     return evaluatePreparedVolumetricLayers(prepared, pointChartMeters);
+}
+
+// Unified prepared-column signed distance query routing active 3D VolumeStack columns through the exact 5-pass stack
+// (with stratified tile blending) so player foot support, multi-span arch air-clearance, and Jolt collision agree.
+[[nodiscard]] inline double evaluatePreparedVolumetricSignedDistanceMeters(const VolumetricTerrainColumnContext& column,
+                                                                           const PreparedVolumetricColumn& prepared,
+                                                                           glm::dvec3 pointChartMeters) noexcept {
+    if (prepared.geologicalColumnStack != nullptr && prepared.geologicalStackRecipe != nullptr &&
+        prepared.geologicalStackWeight > 1.0e-5) {
+        const core::Vector3Double macroGradientUnit = computeVolumetricMacroWorldGradientUnit(
+            prepared.surfaceDirectionUnit, column.chartEastUnit, column.chartSouthUnit, prepared.macroGradientEast,
+            prepared.macroGradientSouth, prepared.cosineSlope);
+        const double baseSignedDistance =
+            (pointChartMeters.y - prepared.solidBedElevationMeters) * prepared.cosineSlope;
+        const glm::dvec3 queryWorld =
+            prepared.planetFixedSurfaceMeters + prepared.surfaceDirectionUnit * pointChartMeters.y;
+        const double stackDistance = evaluateVolumetricGeologicalStackSignedDistanceMeters(
+            core::Vector3Double{queryWorld.x, queryWorld.y, queryWorld.z}, baseSignedDistance, macroGradientUnit,
+            *prepared.geologicalColumnStack, *prepared.geologicalStackRecipe, prepared.geologicalStackWeight,
+            prepared.archetypeHorizontalFilterWidthMeters);
+        return blendSignedDistanceWithStratifiedTiles(prepared.stratifiedContinuumTiles,
+                                                      prepared.stratifiedContinuumTileCount,
+                                                      prepared.surfaceDirectionUnit, pointChartMeters.y, stackDistance);
+    }
+    return evaluatePreparedVolumetricLayers(prepared, pointChartMeters, false).signedDistanceMeters;
 }
 
 } // namespace derivean::engine::surfaceVolumetricTerrain::detail

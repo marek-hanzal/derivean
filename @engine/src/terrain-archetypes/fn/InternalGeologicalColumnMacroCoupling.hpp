@@ -90,13 +90,18 @@ namespace derivean::engine::terrainArchetypes::detail {
 inline void applyGeologicalColumnMacroCoupling(const GeologicalColumnMacroCoupling& coupling,
                                                PreparedGeologicalColumnStack& stackInOut) noexcept {
     stackInOut.localMacroReliefMeters = sanitizeFiniteDouble(coupling.localMacroReliefMeters, 0.0);
-    stackInOut.localSurfaceFluidMask = sanitizeClampedUnitDouble(coupling.localSurfaceFluidMask);
-    stackInOut.localSurfaceFluidWetness = sanitizeClampedUnitDouble(coupling.localSurfaceFluidWetness);
-    stackInOut.localSurfaceDebrisCoverFraction = sanitizeClampedUnitDouble(coupling.localSurfaceDebrisCoverFraction);
-    stackInOut.localCryosphereIceMask = sanitizeClampedUnitDouble(coupling.localCryosphereIceMask);
-    stackInOut.localCryosphereCrevasseStrain = sanitizeClampedUnitDouble(coupling.localCryosphereCrevasseStrain);
-    stackInOut.localSoilMantleRetentionFactor = sanitizeClampedUnitDouble(coupling.localSoilMantleRetentionFactor);
-    stackInOut.localDifferentialCarvingGate = sanitizeClampedUnitDouble(coupling.localDifferentialCarvingGate);
+    stackInOut.localSurfaceFluidMask = static_cast<float>(sanitizeClampedUnitDouble(coupling.localSurfaceFluidMask));
+    stackInOut.localSurfaceFluidWetness =
+        static_cast<float>(sanitizeClampedUnitDouble(coupling.localSurfaceFluidWetness));
+    stackInOut.localSurfaceDebrisCoverFraction =
+        static_cast<float>(sanitizeClampedUnitDouble(coupling.localSurfaceDebrisCoverFraction));
+    stackInOut.localCryosphereIceMask = static_cast<float>(sanitizeClampedUnitDouble(coupling.localCryosphereIceMask));
+    stackInOut.localCryosphereCrevasseStrain =
+        static_cast<float>(sanitizeClampedUnitDouble(coupling.localCryosphereCrevasseStrain));
+    stackInOut.localSoilMantleRetentionFactor =
+        static_cast<float>(sanitizeClampedUnitDouble(coupling.localSoilMantleRetentionFactor));
+    stackInOut.localDifferentialCarvingGate =
+        static_cast<float>(sanitizeClampedUnitDouble(coupling.localDifferentialCarvingGate));
 }
 
 [[nodiscard]] inline GeologicalColumnMacroCoupling blendGeologicalColumnMacroCouplings(

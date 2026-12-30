@@ -37,7 +37,7 @@ struct ColumnLithologyProvenance {
     double sedimentLithificationFraction = 0.0;
     double glacialErosionDepthMeters = 0.0;
     double vegetationCarbonKilogramsPerSquareMeter = 0.0;
-    double volcanicEdificeThicknessMeters = 0.0;
+    double extrusiveEdificeThicknessMeters = 0.0;
 };
 
 [[nodiscard]] inline ColumnLithologyProvenance readColumnLithologyProvenance(
@@ -76,7 +76,7 @@ struct ColumnLithologyProvenance {
     provenance.vegetationCarbonKilogramsPerSquareMeter =
         sanitizeNonNegativeDouble(readColumnScalarOrDefault(columns.vegetationCarbonMassKilograms, columnIndex, 0.0)) *
         inverseCellArea;
-    provenance.volcanicEdificeThicknessMeters =
+    provenance.extrusiveEdificeThicknessMeters =
         sanitizeNonNegativeDouble(
             readColumnScalarOrDefault(columns.maficVolcanicEdificeThicknessMeters, columnIndex, 0.0)) +
         sanitizeNonNegativeDouble(

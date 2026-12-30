@@ -5,7 +5,7 @@
 #include "terrain-archetypes/constant/InternalGeologicalCyclicityTables.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalGeologicalConstituentMixture.hpp"
-#include "terrain-archetypes/schema/PreparedGeologicalColumnStack.hpp"
+#include "terrain-archetypes/schema/SharedColumnHorizonProfile.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 
 #include <algorithm>
@@ -16,20 +16,20 @@
 
 namespace derivean::engine::terrainArchetypes::detail {
 
-inline void appendPreparedHorizonBounded(PreparedGeologicalColumnStack& stackOut,
+inline void appendPreparedHorizonBounded(SharedColumnHorizonProfile& profileOut,
                                          const PreparedGeologicalHorizon& horizon) noexcept {
-    if (stackOut.horizonCount >= maximumPreparedGeologicalHorizons) {
+    if (profileOut.horizonCount >= maximumPreparedGeologicalHorizons) {
         return;
     }
-    stackOut.horizons[stackOut.horizonCount] = horizon;
-    ++stackOut.horizonCount;
+    profileOut.horizons[profileOut.horizonCount] = horizon;
+    ++profileOut.horizonCount;
 }
 
 // Populates conserved alternating sedimentary cycles + crystalline basement (with metamorphic banding when crystalline
 // rock dominates) strictly from column constituent thicknesses and oxidation climate (Kokaly et al. 2017; Rye &
 // Holland 1998; docs/credits.md).
 inline void populateConservedCyclicFallbackHorizons(const WorldArchetypeContext& worldContext,
-                                                    PreparedGeologicalColumnStack& stackOut) noexcept {
+                                                    SharedColumnHorizonProfile& profileOut) noexcept {
     const double evaporiteMeters = sanitizeNonNegativeDouble(worldContext.evaporiteThicknessMeters);
     const double carbonateMeters = sanitizeNonNegativeDouble(worldContext.carbonateThicknessMeters);
     const double coarseMeters = sanitizeNonNegativeDouble(worldContext.coarseSiliciclasticThicknessMeters);
@@ -53,7 +53,7 @@ inline void populateConservedCyclicFallbackHorizons(const WorldArchetypeContext&
             const double layerThicknessMeters =
                 layerCoarseMeters + layerFineMeters + layerCarbonateMeters + layerEvaporiteMeters;
             if (!(layerThicknessMeters >= geologicalStackMinimumHorizonThicknessMeters) ||
-                stackOut.horizonCount + 1U >= maximumPreparedGeologicalHorizons) {
+                profileOut.horizonCount + 1U >= maximumPreparedGeologicalHorizons) {
                 continue;
             }
             GeologicalConstituentMassArray masses{};
@@ -95,7 +95,7 @@ inline void populateConservedCyclicFallbackHorizons(const WorldArchetypeContext&
                 horizon.linearAlbedoRgb = sanitizeLinearAlbedoRgb(
                     glm::mix(horizon.linearAlbedoRgb, surfaceExplorer::buffQuartzSandstoneAlbedoRgb * 0.86f, 0.52f));
             }
-            appendPreparedHorizonBounded(stackOut, horizon);
+            appendPreparedHorizonBounded(profileOut, horizon);
             currentDepthMeters += layerThicknessMeters;
             ++syntheticIndex;
         }
@@ -121,16 +121,16 @@ inline void populateConservedCyclicFallbackHorizons(const WorldArchetypeContext&
             const double effectiveMinimumMeters =
                 totalSedimentMeters < 2.0 ? 1.5 : geologicalStackMinimumHorizonThicknessMeters;
             if (!(thicknessMeters >= effectiveMinimumMeters) ||
-                stackOut.horizonCount >= maximumPreparedGeologicalHorizons) {
+                profileOut.horizonCount >= maximumPreparedGeologicalHorizons) {
                 return;
             }
             GeologicalConstituentMassArray masses{};
             masses[constituentIndex] =
                 thicknessMeters *
                 geologicalConstituentPropertyTable[constituentIndex].grainDensityKilogramsPerCubicMeter;
-            appendPreparedHorizonBounded(stackOut, evaluateHorizonFromConstituentMasses(
-                                                       masses, currentDepthMeters, thicknessMeters, porosityFraction,
-                                                       cementationFraction, damage, syntheticIndex, 0.25f));
+            appendPreparedHorizonBounded(profileOut, evaluateHorizonFromConstituentMasses(
+                                                         masses, currentDepthMeters, thicknessMeters, porosityFraction,
+                                                         cementationFraction, damage, syntheticIndex, 0.25f));
             currentDepthMeters += thicknessMeters;
             ++syntheticIndex;
         };
@@ -153,13 +153,13 @@ inline void populateConservedCyclicFallbackHorizons(const WorldArchetypeContext&
     const double basementThicknessMeters =
         std::max(geologicalStackDefaultBasementThicknessMeters,
                  sanitizeNonNegativeDouble(worldContext.crustalTotalThicknessMeters) +
-                     sanitizeNonNegativeDouble(worldContext.volcanicEdificeThicknessMeters));
+                     sanitizeNonNegativeDouble(worldContext.extrusiveEdificeThicknessMeters));
 
     // When crystalline rock is exposed at the surface (e.g. thickened deformed orogenic belts), partition the upper
     // ~1,040 m into 12 uneven alternating metamorphic gneiss/amphibolite/carbonate-nappe slabs conserving exact column
     // ratios so steep 48 deg dipping strata (///\\) read crisply across full mountain walls.
-    if (totalSedimentMeters < 2.0 && stackOut.horizonCount == 0U &&
-        stackOut.horizonCount + 12U < maximumPreparedGeologicalHorizons) {
+    if (totalSedimentMeters < 2.0 && profileOut.horizonCount == 0U &&
+        profileOut.horizonCount + 12U < maximumPreparedGeologicalHorizons) {
         const std::array<double, 12U> bandThicknessMeters{
             {72.0, 96.0, 64.0, 112.0, 78.0, 92.0, 68.0, 108.0, 82.0, 98.0, 74.0, 96.0}};
         const std::array<double, 12U> maficBiasFactor{
@@ -190,7 +190,7 @@ inline void populateConservedCyclicFallbackHorizons(const WorldArchetypeContext&
                     glm::mix(bandHorizon.linearAlbedoRgb, surfaceExplorer::paleLimestoneChalkAlbedoRgb * 0.70f, 0.22f));
                 bandHorizon.hardness = std::clamp(bandHorizon.hardness * 1.05f, 0.72f, 0.95f);
             }
-            appendPreparedHorizonBounded(stackOut, bandHorizon);
+            appendPreparedHorizonBounded(profileOut, bandHorizon);
             currentDepthMeters += bandThicknessMeters[bandIndex];
             allocatedBasementMeters += bandThicknessMeters[bandIndex];
             ++syntheticIndex;
@@ -200,9 +200,9 @@ inline void populateConservedCyclicFallbackHorizons(const WorldArchetypeContext&
         GeologicalConstituentMassArray deepBasementMasses{};
         deepBasementMasses[geologicalConstituentIndexCrystallineMafic] = normalizedMafic * remainingBasementMeters;
         deepBasementMasses[geologicalConstituentIndexCrystallineFelsic] = normalizedFelsic * remainingBasementMeters;
-        appendPreparedHorizonBounded(stackOut, evaluateHorizonFromConstituentMasses(
-                                                   deepBasementMasses, currentDepthMeters, remainingBasementMeters,
-                                                   0.02, 1.0, damage, syntheticIndex, 0.80f));
+        appendPreparedHorizonBounded(profileOut, evaluateHorizonFromConstituentMasses(
+                                                     deepBasementMasses, currentDepthMeters, remainingBasementMeters,
+                                                     0.02, 1.0, damage, syntheticIndex, 0.80f));
         return;
     }
 
@@ -215,7 +215,7 @@ inline void populateConservedCyclicFallbackHorizons(const WorldArchetypeContext&
         basementHorizon.linearAlbedoRgb = sanitizeLinearAlbedoRgb(
             glm::mix(basementHorizon.linearAlbedoRgb, surfaceExplorer::darkFracturedGneissAlbedoRgb * 0.72f, 0.55f));
     }
-    appendPreparedHorizonBounded(stackOut, basementHorizon);
+    appendPreparedHorizonBounded(profileOut, basementHorizon);
 }
 
 } // namespace derivean::engine::terrainArchetypes::detail

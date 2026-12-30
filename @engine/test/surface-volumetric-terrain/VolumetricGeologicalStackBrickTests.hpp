@@ -1,5 +1,7 @@
 #pragma once
 
+#include "surface-explorer/fn/EvaluateVolumetricMultiSpanClearance.hpp"
+#include "surface-explorer/fn/EvaluateVolumetricSurfaceSupport.hpp"
 #include "surface-player-collision/fn/BuildVolumetricTerrainCollisionShape.hpp"
 #include "surface-volumetric-terrain/VolumetricTerrainTestFixtures.hpp"
 #include "surface-volumetric-terrain/fn/BuildVolumetricTerrainBrick.hpp"
@@ -66,11 +68,12 @@ struct VolumeStackBrickAuditMetrics {
     for (VolumetricTerrainColumnContext& corner : columnGrid.cornerColumns) {
         corner.archetypeWorldContext.elevationMeters = baseElevationMeters + 6.0;
         corner.archetypeWorldContext.hasGeologicalStackRecipeOverride = true;
-        corner.archetypeWorldContext.geologicalStackRecipeOverride = recipe;
+        corner.archetypeWorldContext.geologicalStackRecipeOverride = &recipe;
         corner.archetypeWorldContext.lithosphereFabricStrength = 0.85;
         corner.hasGeologicalStackRecipe = true;
         corner.geologicalStackRecipeWeight = 1.0f;
         corner.geologicalStackRecipe = recipe;
+        corner.geologicalColumnMacroCoupling = {};
     }
     prepareVolumetricColumnGridGeologicalStacks(columnGrid, nullptr);
     columnGrid.minimumEnvelopeElevationMeters = std::numeric_limits<double>::infinity();
@@ -207,6 +210,68 @@ struct VolumeStackBrickAuditMetrics {
     if (!escarpmentPassed || !pillarPassed || !foldedPassed) {
         std::fprintf(stderr, "[FAIL] VolumetricGeologicalStackBrickTests failed (escarpment=%d pillars=%d folded=%d)\n",
                      escarpmentPassed ? 1 : 0, pillarPassed ? 1 : 0, foldedPassed ? 1 : 0);
+        return false;
+    }
+
+    // P0.6 regression: verify VolumeStack multi-span overhang air clearance and surface footing agree with the
+    // 3D VolumeStack SDF even when zero legacy StratifiedContinuum tiles exist.
+    const auto explorer = volumetricFixtures::makeMidLatitudeVolumetricExplorer();
+    const auto escarpmentPlanet = volumetricFixtures::buildSyntheticVolumetricPlanet(
+        explorer, volumetricFixtures::SyntheticVolumetricPlanetConfiguration{
+                      .baseElevationMeters = 440.0,
+                      .eastSlopeGradient = 1.65,
+                      .coarseSiliciclasticMeters = 200.0f,
+                      .fineSiliciclasticMeters = 140.0f,
+                      .carbonateMeters = 60.0f,
+                      .lithificationFraction = 0.92f,
+                      .brittleDamage = 0.55f,
+                      .soilThicknessMeters = 0.15f,
+                      .vegetationBiomass = 0.05f,
+                      .budykoAridityIndex = 6.5f,
+                      .runoffDischargeCubicMetersPerSecond = 0.8f,
+                      .principalStrikeEast = 0.0f,
+                      .principalStrikeNorth = 1.0f,
+                      .hasActiveMultiscaleLandforms = true,
+                  });
+    surfaceExplorer::SurfaceRelief escarpmentRelief{};
+    escarpmentRelief.planetaryCells = escarpmentPlanet;
+    bool detectedMultiSpanOverhangCeiling = false;
+    bool detectedVolumeStackSupportOffset = false;
+    std::uint32_t triangleHint = surfaceExplorer::invalidDelaunayTriangleHint;
+    for (int sampleSouth = -16; sampleSouth <= 16 && !detectedMultiSpanOverhangCeiling; sampleSouth += 4) {
+        for (int sampleEast = -16; sampleEast <= 16 && !detectedMultiSpanOverhangCeiling; sampleEast += 2) {
+            const glm::dvec2 chartPosition{static_cast<double>(sampleEast), static_cast<double>(sampleSouth)};
+            const double approximateBedElevation = 440.0 + 1.65 * chartPosition.x;
+            const auto supportElevation = surfaceExplorer::detail::evaluateVolumetricColumnTopSurfaceElevationMeters(
+                explorer, escarpmentRelief, volumetricFixtures::testEarthRadiusMeters, chartPosition, triangleHint);
+            if (!supportElevation.has_value() || !std::isfinite(*supportElevation)) {
+                continue;
+            }
+            if (std::abs(*supportElevation - approximateBedElevation) > 0.02) {
+                detectedVolumeStackSupportOffset = true;
+            }
+            for (double verticalOffset = -8.0; verticalOffset <= -0.5; verticalOffset += 1.0) {
+                const auto clearance = surfaceExplorer::detail::evaluateVolumetricColumnAirClearanceAtElevation(
+                    explorer, escarpmentRelief, volumetricFixtures::testEarthRadiusMeters, chartPosition,
+                    *supportElevation + verticalOffset, 0.4, triangleHint);
+                if (clearance.has_value() && clearance->hasLocalCeiling && clearance->isBelowHighestRoof) {
+                    detectedMultiSpanOverhangCeiling = true;
+                    break;
+                }
+            }
+        }
+    }
+    if (!detectedMultiSpanOverhangCeiling || !detectedVolumeStackSupportOffset) {
+        const auto diagColumn = surfaceExplorer::detail::sampleVolumetricColumnWithSlopeGradient(
+            explorer, *escarpmentPlanet, volumetricFixtures::testEarthRadiusMeters, {0.0, 0.0}, triangleHint,
+            &escarpmentRelief);
+        std::fprintf(stderr,
+                     "[FAIL] VolumetricGeologicalStackBrickTests P0.6 clearance/support failed (ceiling=%d support=%d "
+                     "primary=%u hasStack=%d weight=%.2f slope=%.2f softRecess=%.2f)\n",
+                     detectedMultiSpanOverhangCeiling ? 1 : 0, detectedVolumeStackSupportOffset ? 1 : 0,
+                     static_cast<unsigned>(diagColumn.primaryArchetype), diagColumn.hasGeologicalStackRecipe ? 1 : 0,
+                     diagColumn.geologicalStackRecipeWeight, diagColumn.macroSlopeMagnitude,
+                     diagColumn.geologicalStackRecipe.softLayerRecessDepthMeters);
         return false;
     }
     return true;

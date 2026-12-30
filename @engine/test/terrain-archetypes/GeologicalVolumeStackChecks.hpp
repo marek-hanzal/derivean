@@ -4,6 +4,7 @@
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "terrain-archetypes/ClusteredPowerLawClutterChecks.hpp"
 #include "terrain-archetypes/FlagshipVolumeStackArchetypeChecks.hpp"
+#include "terrain-archetypes/GeologicalVolumeStackRegressionChecks.hpp"
 #include "terrain-archetypes/GeologicalVolumeStackSeamChecks.hpp"
 #include "terrain-archetypes/GeologicalVolumeStackSurfaceChecks.hpp"
 #include "terrain-archetypes/GeologicalVolumeStackTestHelpers.hpp"
@@ -57,8 +58,9 @@ namespace derivean::engine::test::detail {
         multiHorizonColumns.stratigraphy.activeUnitCount[0U] = 3U;
     }
 
-    const PreparedGeologicalColumnStack preparedColumn =
+    const OwnedGeologicalColumnStack ownedColumn =
         prepareGeologicalColumnStackFromPlanetColumn(multiHorizonColumns, 0U);
+    const PreparedGeologicalColumnStack& preparedColumn = ownedColumn.columnStack;
     const GeologicalStackRecipe recipe = foldedThrustBedrockRecipe;
     const ArchetypeLodContext lodContext{};
     const core::Vector3Double cliffNormal =
@@ -94,9 +96,9 @@ namespace derivean::engine::test::detail {
 
     const double singleMilliseconds = std::chrono::duration<double, std::milli>(singleEnd - singleStart).count();
     const double parallelMilliseconds = std::chrono::duration<double, std::milli>(parallelEnd - parallelStart).count();
-    std::fprintf(stdout,
-                 "[INFO] GeologicalVolumeStack 19^3 brick (6,859 nodes): 1T=%.3f ms, 4T=%.3f ms (horizons=%u)\n",
-                 singleMilliseconds, parallelMilliseconds, static_cast<unsigned>(preparedColumn.horizonCount));
+    std::fprintf(
+        stdout, "[INFO] GeologicalVolumeStack 19^3 brick (6,859 nodes): 1T=%.3f ms, 4T=%.3f ms (horizons=%u)\n",
+        singleMilliseconds, parallelMilliseconds, static_cast<unsigned>(ownedColumn.horizonProfile.horizonCount));
 
     for (std::size_t linearIndex = 0U; linearIndex < totalNodes; ++linearIndex) {
         if (!areGeologicalFieldSamplesBitwiseEqual(singleThreadSamples[linearIndex], fourThreadSamples[linearIndex]) ||
@@ -105,13 +107,13 @@ namespace derivean::engine::test::detail {
             return false;
         }
     }
-    return preparedColumn.horizonCount == 3U &&
-           preparedColumn.horizons[0U].hardness > preparedColumn.horizons[1U].hardness;
+    return ownedColumn.horizonProfile.horizonCount == 3U &&
+           ownedColumn.horizonProfile.horizons[0U].hardness > ownedColumn.horizonProfile.horizons[1U].hardness;
 }
 
 [[nodiscard]] inline bool verifyVolumeStackTrueThreeDimensionalOverhang() {
     using namespace terrainArchetypes;
-    const PreparedGeologicalColumnStack column = makeStratifiedOverhangColumnFixture();
+    const OwnedGeologicalColumnStack column = makeStratifiedOverhangColumnFixture();
     GeologicalStackRecipe recipe = stratifiedEscarpmentRecipe;
     recipe.beddingTiltDegrees = 0.0;
     recipe.foldAmplitudeMeters = 0.0;
@@ -159,7 +161,7 @@ namespace derivean::engine::test::detail {
 
 [[nodiscard]] inline bool verifyVolumeStackFaultThrowAndFolding() {
     using namespace terrainArchetypes;
-    const PreparedGeologicalColumnStack column = makeStratifiedOverhangColumnFixture();
+    const OwnedGeologicalColumnStack column = makeStratifiedOverhangColumnFixture();
 
     GeologicalStackRecipe flatRecipe{};
     flatRecipe.beddingTiltDegrees = 0.0;
@@ -220,7 +222,7 @@ namespace derivean::engine::test::detail {
            verifyVolumeStackBandABSeamParity(fourThreadQueue) &&
            verifyFlagshipArchetypeVolumeStackMigration(fourThreadQueue) &&
            verifyRemainingArchetypesVolumeStackMigration(fourThreadQueue) &&
-           verifyClusteredPowerLawClutterAndShelteredGrass();
+           verifyGeologicalVolumeStackP0Regressions() && verifyClusteredPowerLawClutterAndShelteredGrass();
 }
 
 } // namespace derivean::engine::test::detail

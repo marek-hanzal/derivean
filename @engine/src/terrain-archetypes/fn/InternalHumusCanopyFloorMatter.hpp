@@ -75,14 +75,13 @@ struct HumusCanopyFloorMatterResult {
                           static_cast<float>(0.25 + 0.55 * microTuftNoise)),
                  tundraMossLichenAlbedoRgb * 0.92f, static_cast<float>(0.74 * subBorealWeight));
     const glm::vec3 espressoHumusRgb = organicHumusSoilAlbedoRgb * 0.72f;
-    const glm::vec3 temperateLitterDuffRgb =
-        glm::mix(espressoHumusRgb, glm::vec3{0.238f, 0.128f, 0.056f},
-                 static_cast<float>(0.36 + 0.54 * evaluateHermiteSmoothStep(
-                                                      0.22, 0.78, 0.55 * finePatchNoise + 0.45 * microTuftNoise)));
-    const glm::vec3 litterDuffAlbedoRgb = glm::mix(temperateLitterDuffRgb,
-                                                   glm::mix(espressoHumusRgb, borealConiferCanopyAlbedoRgb * 1.42f,
-                                                            static_cast<float>(0.45 + 0.35 * mesoPatchNoise)),
-                                                   static_cast<float>(subBorealWeight));
+    const float litterBlend = static_cast<float>(
+        0.36 + 0.54 * evaluateHermiteSmoothStep(0.22, 0.78, 0.55 * finePatchNoise + 0.45 * microTuftNoise));
+    const glm::vec3 litterDuffAlbedoRgb =
+        glm::mix(glm::mix(espressoHumusRgb, glm::vec3{0.238f, 0.128f, 0.056f}, litterBlend),
+                 glm::mix(espressoHumusRgb, borealConiferCanopyAlbedoRgb * 1.42f,
+                          static_cast<float>(0.45 + 0.35 * mesoPatchNoise)),
+                 static_cast<float>(subBorealWeight));
     const glm::vec3 sunlitClearingRgb = glm::mix(glm::vec3{0.112f, 0.165f, 0.050f}, glm::vec3{0.192f, 0.164f, 0.068f},
                                                  static_cast<float>(0.35 + 0.32 * aridityShift));
 
@@ -124,10 +123,9 @@ struct HumusCanopyFloorMatterResult {
     const double moundSlumpExposure =
         std::clamp(pointSample.moundSlumpMask * evaluateHermiteSmoothStep(0.28, 0.70, finePatchNoise), 0.0, 1.0);
     if (moundSlumpExposure > 1.0e-3) {
-        surfaceAlbedoRgb = glm::mix(surfaceAlbedoRgb,
-                                    glm::mix(humidAlluvialLoamAlbedoRgb * 0.72f, illuvialSubsoilOchreRgb,
-                                             static_cast<float>(0.50 + 0.40 * microTuftNoise)),
-                                    static_cast<float>(0.80 * moundSlumpExposure));
+        const glm::vec3 slumpRgb = glm::mix(humidAlluvialLoamAlbedoRgb * 0.72f, illuvialSubsoilOchreRgb,
+                                            static_cast<float>(0.50 + 0.40 * microTuftNoise));
+        surfaceAlbedoRgb = glm::mix(surfaceAlbedoRgb, slumpRgb, static_cast<float>(0.80 * moundSlumpExposure));
         surfaceRoughness = std::lerp(surfaceRoughness, 0.86f, static_cast<float>(moundSlumpExposure));
     }
     const double carbonateShare = sanitizeClampedUnitDouble(worldContext.carbonateFraction);
@@ -145,8 +143,7 @@ struct HumusCanopyFloorMatterResult {
         surfaceRoughness = std::lerp(surfaceRoughness, 0.76f, static_cast<float>(slopeBoulderExposure));
     }
 
-    // 2. Stratified soil cut-banks (O -> A -> B -> C horizons) with overhanging moss tongues, rain rills & bank
-    // seepage.
+    // 2. Stratified soil cut-banks (O -> A -> B -> C horizons) with overhanging moss tongues & bank seepage.
     const double cutBankWeight = std::clamp(
         std::max((1.0 - evaluateHermiteSmoothStep(0.75, 0.91, clampedUpwardCosine)) * pointSample.gullyBankZoneMask,
                  0.78 * pointSample.cutBankWallMask),
@@ -179,15 +176,13 @@ struct HumusCanopyFloorMatterResult {
             1.0 - 0.26 * (1.0 - evaluateHermiteSmoothStep(
                                     0.3, 2.4, std::max(0.0, queryElevationMeters - channelElevationMeters)));
         cutBankAlbedoRgb *= static_cast<float>(seepageDarkening * (0.84 + 0.22 * (0.5 + 0.5 * rillWave)));
-        float cutBankRoughness = std::lerp(0.92f, 0.84f, static_cast<float>(blendAToB));
-
         const double bedrockOutcropMask =
             evaluateHermiteSmoothStep(6.0, 8.6, depthBelowRimMeters) *
             evaluateHermiteSmoothStep(0.40, 0.78, pointSample.outerBendMask) *
             evaluateHermiteSmoothStep(0.45, 0.76, 0.55 * mesoPatchNoise + 0.45 * finePatchNoise);
         cutBankAlbedoRgb = glm::mix(cutBankAlbedoRgb, weatheredParentRockRgb, static_cast<float>(bedrockOutcropMask));
-        cutBankRoughness = std::lerp(cutBankRoughness, 0.74f, static_cast<float>(bedrockOutcropMask));
-
+        const float cutBankRoughness = std::lerp(std::lerp(0.92f, 0.84f, static_cast<float>(blendAToB)), 0.74f,
+                                                 static_cast<float>(bedrockOutcropMask));
         surfaceAlbedoRgb = glm::mix(surfaceAlbedoRgb, cutBankAlbedoRgb, static_cast<float>(cutBankWeight));
         surfaceRoughness = std::lerp(surfaceRoughness, cutBankRoughness, static_cast<float>(cutBankWeight));
         if (cutBankWeight > 0.45) {
@@ -199,7 +194,7 @@ struct HumusCanopyFloorMatterResult {
         }
     }
 
-    // 3. Narrow damp mossy tributary seepage creeks & mottled wet slate/umber cobble point bars with mossy fringes.
+    // 3. Narrow damp mossy tributary creeks, mottled cobble point bars, and shaded woodland headwater streams.
     const double tributaryBedWeight =
         std::clamp(pointSample.tributaryBedMask * (1.0 - pointSample.streamWaterMask), 0.0, 1.0);
     if (tributaryBedWeight > 1.0e-3) {
@@ -227,8 +222,6 @@ struct HumusCanopyFloorMatterResult {
             secondaryBlend = 0.30f;
         }
     }
-
-    // 4. Mirror-flat shaded woodland headwater stream surface brightening slightly over shallow pebble riffles.
     const double streamWaterWeight =
         std::clamp(pointSample.streamWaterMask * evaluateHermiteSmoothStep(0.84, 0.96, clampedUpwardCosine), 0.0, 1.0);
     if (streamWaterWeight > 1.0e-3) {

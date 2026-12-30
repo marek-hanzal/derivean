@@ -16,13 +16,16 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 
 namespace derivean::engine::terrainArchetypes {
 namespace {
 
+constexpr std::uint32_t minimumAuthoritativeMultiHorizonUnits = 3U;
+
 void populateHorizonsFromStratigraphyState(
     const simulation::columnStratigraphy::ColumnStratigraphyState& stratigraphyState, std::uint32_t columnIndex,
-    PreparedGeologicalColumnStack& stackOut) noexcept {
+    SharedColumnHorizonProfile& profileOut) noexcept {
     const std::size_t index = static_cast<std::size_t>(columnIndex);
     if (index >= stratigraphyState.activeUnitCount.size() || stratigraphyState.layers.empty()) {
         return;
@@ -30,6 +33,11 @@ void populateHorizonsFromStratigraphyState(
     const std::uint32_t activeCount = std::min(static_cast<std::uint32_t>(stratigraphyState.activeUnitCount[index]),
                                                std::min(static_cast<std::uint32_t>(stratigraphyState.layers.size()),
                                                         static_cast<std::uint32_t>(maximumPreparedGeologicalHorizons)));
+    // Homogenized 1-2 unit columns (such as Sandbox Showcase or unstratified basement+cover columns) defer to the
+    // conserved cyclic multi-horizon builder so layered escarpments and folded belts retain full vertical bedding.
+    if (activeCount < minimumAuthoritativeMultiHorizonUnits) {
+        return;
+    }
     double currentDepthMeters = 0.0;
     for (std::uint32_t reverseOffset = 0U; reverseOffset < activeCount; ++reverseOffset) {
         const std::uint32_t unitIndexFromMoho = (activeCount - 1U) - reverseOffset;
@@ -47,7 +55,7 @@ void populateHorizonsFromStratigraphyState(
             breakdown.surfaceIronMassPerArea,
         };
         detail::appendPreparedHorizonBounded(
-            stackOut,
+            profileOut,
             detail::evaluateHorizonFromConstituentMasses(
                 masses, currentDepthMeters, massSummary.bulkThicknessMeters, static_cast<double>(unit.porosityFraction),
                 static_cast<double>(unit.cementationFraction), static_cast<double>(unit.brittleDamageFraction),
@@ -58,10 +66,24 @@ void populateHorizonsFromStratigraphyState(
 
 } // namespace
 
-PreparedGeologicalColumnStack prepareGeologicalColumnStack(
+SharedColumnHorizonProfile prepareColumnHorizonProfile(
     const WorldArchetypeContext& worldContext,
     const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState) noexcept {
+    SharedColumnHorizonProfile profile{};
+    if (stratigraphyState != nullptr) {
+        populateHorizonsFromStratigraphyState(*stratigraphyState, worldContext.columnIndex, profile);
+    }
+    if (profile.horizonCount == 0U) {
+        detail::populateConservedCyclicFallbackHorizons(worldContext, profile);
+    }
+    return profile;
+}
+
+PreparedGeologicalColumnStack prepareGeologicalColumnStackWithHorizons(
+    const WorldArchetypeContext& worldContext, const SharedColumnHorizonProfile* sharedHorizonProfile) noexcept {
+    constexpr double twoPi = 2.0 * std::numbers::pi;
     PreparedGeologicalColumnStack prepared{};
+    prepared.horizonProfile = sharedHorizonProfile;
     prepared.radialUpUnit = detail::sanitizeUnitDirectionVector(worldContext.unitDirection);
     prepared.strikeAxisUnit =
         detail::orthonormalizeTangentUnitVector(prepared.radialUpUnit, worldContext.tectonicStrikeWorldUnit);
@@ -79,12 +101,11 @@ PreparedGeologicalColumnStack prepareGeologicalColumnStack(
         dipWeightSum += dipSelection.bindings[slot].weight;
     }
     if (dipWeightSum > 1.0e-12) {
+        const double inverseWeightSum = 1.0 / dipWeightSum;
         for (std::uint8_t slot = 0U; slot < prepared.constantDipAxisCount; ++slot) {
-            prepared.constantDipAxisWeights[slot] /= dipWeightSum;
+            prepared.constantDipAxisWeights[slot] *= inverseWeightSum;
         }
     }
-    prepared.fabricAnisotropyAxisUnit = prepared.strikeAxisUnit;
-    prepared.fabricCrossAxisUnit = prepared.dipAxisUnit;
 
     const core::Vector3Double rawWindVector = worldContext.prevailingWindWorldVectorMetersPerSecond;
     const core::Vector3Double tangentWindVector =
@@ -95,14 +116,13 @@ PreparedGeologicalColumnStack prepareGeologicalColumnStack(
             : core::Vector3Double{0.0, 0.0, 0.0};
     const double tangentWindSpeedMetersPerSecond = core::computeVectorLength(tangentWindVector);
     if (std::isfinite(tangentWindSpeedMetersPerSecond) && tangentWindSpeedMetersPerSecond > 1.0e-4) {
-        prepared.prevailingWindSpeedMetersPerSecond = std::min(tangentWindSpeedMetersPerSecond, 120.0);
+        const double clampedWindSpeed = std::min(tangentWindSpeedMetersPerSecond, 120.0);
         prepared.prevailingWindAxisUnit = core::scaleVector(tangentWindVector, 1.0 / tangentWindSpeedMetersPerSecond);
         prepared.windAnisotropyStrength =
-            detail::evaluateHermiteSmoothStep(1.5, 14.0, prepared.prevailingWindSpeedMetersPerSecond);
+            static_cast<float>(detail::evaluateHermiteSmoothStep(1.5, 14.0, clampedWindSpeed));
     } else {
-        prepared.prevailingWindSpeedMetersPerSecond = 0.0;
         prepared.prevailingWindAxisUnit = prepared.strikeAxisUnit;
-        prepared.windAnisotropyStrength = 0.0;
+        prepared.windAnisotropyStrength = 0.0f;
     }
     prepared.windCrossAxisUnit = detail::sanitizeUnitDirectionVector(
         core::computeCrossProduct(prepared.radialUpUnit, prepared.prevailingWindAxisUnit));
@@ -110,25 +130,30 @@ PreparedGeologicalColumnStack prepareGeologicalColumnStack(
     prepared.planetRadiusMeters =
         worldContext.planetRadiusMeters > 1.0 ? worldContext.planetRadiusMeters : defaultPlanetRadiusMeters;
     prepared.baseMacroElevationMeters = detail::sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
-    prepared.effectiveStrainIntensity = std::clamp(detail::sanitizeNonNegativeDouble(worldContext.strainRatePerSecond) /
-                                                       geologicalStackReferenceStrainRatePerSecond,
-                                                   0.0, geologicalStackMaximumNormalizedStrain);
+    const double strainIntensity = std::clamp(detail::sanitizeNonNegativeDouble(worldContext.strainRatePerSecond) /
+                                                  geologicalStackReferenceStrainRatePerSecond,
+                                              0.0, geologicalStackMaximumNormalizedStrain);
+    prepared.effectiveStrainIntensity = static_cast<float>(strainIntensity);
     prepared.signedConvergenceDirection =
-        detail::sanitizeFiniteDouble(worldContext.signedConvergencePerSecond, 0.0) < -1.0e-18 ? -1.0 : 1.0;
-    prepared.effectiveBrittleDamage = detail::sanitizeClampedUnitDouble(worldContext.brittleDamage);
+        detail::sanitizeFiniteDouble(worldContext.signedConvergencePerSecond, 0.0) < -1.0e-18 ? -1.0f : 1.0f;
+    const double brittleDamage = detail::sanitizeClampedUnitDouble(worldContext.brittleDamage);
+    prepared.effectiveBrittleDamage = static_cast<float>(brittleDamage);
     const double explicitFabricStrength = detail::sanitizeClampedUnitDouble(worldContext.lithosphereFabricStrength);
-    const double strainDrivenFabricStrength =
-        detail::evaluateHermiteSmoothStep(0.15, 1.5, prepared.effectiveStrainIntensity) * 0.65;
+    const double strainDrivenFabricStrength = detail::evaluateHermiteSmoothStep(0.15, 1.5, strainIntensity) * 0.65;
     prepared.fabricAnisotropyStrength =
-        std::clamp(std::max(explicitFabricStrength, strainDrivenFabricStrength), 0.0, 1.0);
-    prepared.localSlopeGradient = detail::sanitizeNonNegativeDouble(worldContext.localSlopeGradient);
-    prepared.soilThicknessMeters = detail::sanitizeNonNegativeDouble(worldContext.soilThicknessMeters);
-    prepared.poreMoistureFraction = detail::sanitizeClampedUnitDouble(worldContext.poreMoistureFraction);
+        static_cast<float>(std::clamp(std::max(explicitFabricStrength, strainDrivenFabricStrength), 0.0, 1.0));
+    const double slopeGradient = detail::sanitizeNonNegativeDouble(worldContext.localSlopeGradient);
+    prepared.localSlopeGradient = static_cast<float>(slopeGradient);
+    prepared.soilThicknessMeters =
+        static_cast<float>(detail::sanitizeNonNegativeDouble(worldContext.soilThicknessMeters));
+    const double poreMoisture = detail::sanitizeClampedUnitDouble(worldContext.poreMoistureFraction);
+    prepared.poreMoistureFraction = static_cast<float>(poreMoisture);
 
     const double precipitationWetness = detail::evaluateHermiteSmoothStep(
         0.0, livePrecipitationFullWetnessRateMetersPerSecond,
         detail::sanitizeNonNegativeDouble(worldContext.livePrecipitationRateMetersPerSecond));
-    prepared.liveWetnessFraction = std::clamp(std::max(precipitationWetness, prepared.poreMoistureFraction), 0.0, 1.0);
+    prepared.liveWetnessFraction =
+        static_cast<float>(std::clamp(std::max(precipitationWetness, poreMoisture), 0.0, 1.0));
 
     const double snowFromMassMeters = detail::sanitizeNonNegativeDouble(worldContext.snowMassKilogramsPerSquareMeter) /
                                       snowPackBulkDensityKilogramsPerCubicMeter;
@@ -137,37 +162,43 @@ PreparedGeologicalColumnStack prepareGeologicalColumnStack(
             ? (detail::sanitizeClampedUnitDouble(worldContext.surfaceIceFraction) *
                terrestrialIceCapThicknessScaleMeters)
             : 0.0;
-    prepared.snowThicknessMeters =
-        std::clamp(std::max(snowFromMassMeters, terrestrialIceMeters), 0.0, maximumSnowCapThicknessMeters);
-    prepared.glacialErosionDepthMeters = detail::sanitizeNonNegativeDouble(worldContext.glacialErosionDepthMeters);
+    prepared.snowThicknessMeters = static_cast<float>(
+        std::clamp(std::max(snowFromMassMeters, terrestrialIceMeters), 0.0, maximumSnowCapThicknessMeters));
+    const double glacialDepthMeters = detail::sanitizeNonNegativeDouble(worldContext.glacialErosionDepthMeters);
+    prepared.glacialErosionDepthMeters = static_cast<float>(glacialDepthMeters);
 
-    prepared.vegetationCoverFactor = detail::evaluateHermiteSmoothStep(
+    prepared.vegetationCoverFactor = static_cast<float>(detail::evaluateHermiteSmoothStep(
         0.05, geologicalStackVegetationFullCarbonKilogramsPerSquareMeter,
-        detail::sanitizeNonNegativeDouble(worldContext.vegetationCarbonKilogramsPerSquareMeter));
+        detail::sanitizeNonNegativeDouble(worldContext.vegetationCarbonKilogramsPerSquareMeter)));
     const double rawTemperatureKelvin =
         detail::sanitizeFiniteDouble(worldContext.surfaceTemperatureKelvin, defaultSurfaceTemperatureKelvin);
     prepared.surfaceTemperatureKelvin =
-        rawTemperatureKelvin > 0.0 ? rawTemperatureKelvin : defaultSurfaceTemperatureKelvin;
+        static_cast<float>(rawTemperatureKelvin > 0.0 ? rawTemperatureKelvin : defaultSurfaceTemperatureKelvin);
 
-    const double slopeExposure = detail::evaluateHermiteSmoothStep(0.15, 0.85, prepared.localSlopeGradient);
+    const double slopeExposure = detail::evaluateHermiteSmoothStep(0.15, 0.85, slopeGradient);
     const double fluvialExposure = detail::evaluateHermiteSmoothStep(
         1.0, 120.0, detail::sanitizeNonNegativeDouble(worldContext.runoffDischargeCubicMetersPerSecond));
-    const double glacialExposure = detail::evaluateHermiteSmoothStep(0.5, 40.0, prepared.glacialErosionDepthMeters);
-    prepared.erosionExposureIntensity = std::clamp(
-        std::max({slopeExposure, fluvialExposure, glacialExposure, 0.60 * prepared.effectiveBrittleDamage}), 0.0, 1.0);
+    const double glacialExposure = detail::evaluateHermiteSmoothStep(0.5, 40.0, glacialDepthMeters);
+    prepared.erosionExposureIntensity = static_cast<float>(
+        std::clamp(std::max({slopeExposure, fluvialExposure, glacialExposure, 0.60 * brittleDamage}), 0.0, 1.0));
     prepared.planetSeed = worldContext.planetSeed;
-    prepared.columnIndex = worldContext.columnIndex;
-
-    if (stratigraphyState != nullptr) {
-        populateHorizonsFromStratigraphyState(*stratigraphyState, worldContext.columnIndex, prepared);
-    }
-    if (prepared.horizonCount == 0U) {
-        detail::populateConservedCyclicFallbackHorizons(worldContext, prepared);
-    }
+    prepared.strataSeed = detail::mixSplitMix64Bits(worldContext.planetSeed ^ 0x53545241544132ULL);
+    prepared.strataPhasePrimary = twoPi * detail::convertBitsToUnitDouble(prepared.strataSeed);
+    prepared.strataPhaseSecondary =
+        twoPi * detail::convertBitsToUnitDouble(detail::mixSplitMix64Bits(prepared.strataSeed));
     return prepared;
 }
 
-PreparedGeologicalColumnStack prepareGeologicalColumnStackFromPlanetColumn(
+OwnedGeologicalColumnStack prepareGeologicalColumnStack(
+    const WorldArchetypeContext& worldContext,
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState) noexcept {
+    OwnedGeologicalColumnStack owned{};
+    owned.horizonProfile = prepareColumnHorizonProfile(worldContext, stratigraphyState);
+    owned.columnStack = prepareGeologicalColumnStackWithHorizons(worldContext, &owned.horizonProfile);
+    return owned;
+}
+
+OwnedGeologicalColumnStack prepareGeologicalColumnStackFromPlanetColumn(
     const simulation::planetColumns::PlanetColumns& columns, std::uint32_t columnIndex,
     const LiveArchetypeEvents& liveEvents) noexcept {
     const WorldArchetypeContext worldContext =

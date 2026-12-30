@@ -1,3 +1,5 @@
+// Cohesive owner (259 lines): single-pass crease-angle vertex splitting and degenerate-triangle-safe smooth normal
+// welding.
 #include "dual-contouring/fn/ComputeCreasedMeshNormals.hpp"
 
 #include <algorithm>
@@ -83,6 +85,21 @@ DualContouringMesh computeCreasedMeshNormals(const std::vector<glm::dvec3>& shar
         const std::uint32_t vertexIndexTwo = sharedTriangleIndices[inputTriangleIndex * 3U + 2U];
         if (vertexIndexZero >= sharedVertexCount || vertexIndexOne >= sharedVertexCount ||
             vertexIndexTwo >= sharedVertexCount) {
+            continue;
+        }
+        // Skip zero-area degenerate triangles whose corners collapse to identical float3 positions (e.g. when a flat
+        // surface sits on an exact cell plane and two neighboring cells clamp to the same face point).
+        const glm::vec3 positionZeroFloat{static_cast<float>(sharedVertexPositionsMeters[vertexIndexZero].x),
+                                          static_cast<float>(sharedVertexPositionsMeters[vertexIndexZero].y),
+                                          static_cast<float>(sharedVertexPositionsMeters[vertexIndexZero].z)};
+        const glm::vec3 positionOneFloat{static_cast<float>(sharedVertexPositionsMeters[vertexIndexOne].x),
+                                         static_cast<float>(sharedVertexPositionsMeters[vertexIndexOne].y),
+                                         static_cast<float>(sharedVertexPositionsMeters[vertexIndexOne].z)};
+        const glm::vec3 positionTwoFloat{static_cast<float>(sharedVertexPositionsMeters[vertexIndexTwo].x),
+                                         static_cast<float>(sharedVertexPositionsMeters[vertexIndexTwo].y),
+                                         static_cast<float>(sharedVertexPositionsMeters[vertexIndexTwo].z)};
+        if (positionZeroFloat == positionOneFloat || positionOneFloat == positionTwoFloat ||
+            positionTwoFloat == positionZeroFloat) {
             continue;
         }
         const glm::dvec3 crossProduct =

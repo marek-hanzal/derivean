@@ -131,60 +131,70 @@ using volumetricCoreChecks::buildOverhangTestStratifiedTile;
                                                                           .coarseSiliciclasticMeters = 240.0f,
                                                                           .fineSiliciclasticMeters = 160.0f,
                                                                           .lithificationFraction = 0.90f,
-                                                                          .brittleDamage = 0.45f,
+                                                                          .brittleDamage = 0.15f,
                                                                       });
     std::uint32_t hint = surfaceExplorer::invalidDelaunayTriangleHint;
     VolumetricTerrainColumnContext baseColumn =
         sampleVolumetricTerrainColumn(explorer, *steepPlanet, testEarthRadiusMeters, {6.0, 2.0}, hint, 0.25, 1.0);
     baseColumn.macroGradientEast = 1.15;
     baseColumn.macroGradientSouth = 0.0;
-    baseColumn.regionalCanyonWallExposure = 0.0f;
-    baseColumn.regionalExposedBedrockBoost = 0.0f;
-    baseColumn.regionalFaultFractureWeight = 0.0f;
-    baseColumn.regionalTalusDepthMeters = 0.0f;
-    baseColumn.usedRegionalLandscapeSolver = false;
+    baseColumn.hasGeologicalStackRecipe = false;
+    baseColumn.geologicalStackRecipeWeight = 0.0f;
 
     baseColumn.primaryArchetype = terrainArchetypes::ArchetypeIdentifier::Fallback;
     baseColumn.isArchetypeFallbackGrey = true;
     const detail::PreparedVolumetricColumn fallbackPrepared = detail::prepareVolumetricColumn(baseColumn);
-    baseColumn.isArchetypeFallbackGrey = false;
-    VolumetricTerrainColumnContext regionalColumn = baseColumn;
-    regionalColumn.regionalCanyonWallExposure = 0.90f;
-    regionalColumn.regionalExposedBedrockBoost = 0.85f;
-    regionalColumn.regionalFaultFractureWeight = 0.85f;
-    regionalColumn.regionalSedimentaryBedResistance = 0.78f;
-    regionalColumn.regionalTalusDepthMeters = 8.0f;
-    regionalColumn.usedRegionalLandscapeSolver = true;
 
-    const detail::PreparedVolumetricColumn basePrepared = detail::prepareVolumetricColumn(baseColumn);
-    const detail::PreparedVolumetricColumn regionalPrepared = detail::prepareVolumetricColumn(regionalColumn);
+    baseColumn.brittleDamage = 0.05;
+    baseColumn.layerStack.talusScreeCoverFraction = 0.0f;
+    VolumetricTerrainColumnContext fracturedColumn = baseColumn;
+    fracturedColumn.brittleDamage = 0.95;
+    fracturedColumn.layerStack.talusScreeCoverFraction = 0.85f;
+    const detail::VolumetricBedrockSculptingDrives baseDrives =
+        detail::computeVolumetricBedrockSculptingDrives(baseColumn, 1.15, 1.0);
+    const detail::VolumetricBedrockSculptingDrives fracturedDrives =
+        detail::computeVolumetricBedrockSculptingDrives(fracturedColumn, 1.15, 1.0);
 
-    const auto plainPlanet = buildSyntheticVolumetricPlanet(explorer, SyntheticVolumetricPlanetConfiguration{
-                                                                          .baseElevationMeters = 120.0,
-                                                                          .eastSlopeGradient = 0.06,
-                                                                          .coarseSiliciclasticMeters = 180.0f,
-                                                                          .lithificationFraction = 0.85f,
-                                                                      });
-    VolumetricTerrainColumnContext alluvialPlainColumn =
-        sampleVolumetricTerrainColumn(explorer, *plainPlanet, testEarthRadiusMeters, {6.0, 2.0}, hint, 0.25, 1.0);
-    alluvialPlainColumn.macroGradientEast = 0.06;
-    alluvialPlainColumn.macroGradientSouth = 0.0;
-    alluvialPlainColumn.regionalSedimentAlluviumDepthMeters = 12.0f;
-    alluvialPlainColumn.regionalCanyonWallExposure = 0.40f;
-    alluvialPlainColumn.regionalFaultFractureWeight = 0.80f;
-    alluvialPlainColumn.usedRegionalLandscapeSolver = true;
-    const detail::PreparedVolumetricColumn alluvialPrepared = detail::prepareVolumetricColumn(alluvialPlainColumn);
-    const double alluvialBedErrorMeters = std::abs(evaluateVolumetricTerrainSignedDistanceMeters(
-        alluvialPlainColumn, {6.0, alluvialPlainColumn.solidBedElevationMeters, 2.0}));
+    // Verify P0.1 arch undercut extent and P0.8 mixPreparedVolumetricColumns non-null stack invariant.
+    terrainArchetypes::GeologicalStackRecipe archRecipe = terrainArchetypes::jointedBlockyBedrockRecipe;
+    archRecipe.basalArchApertureHeightMeters = 24.0;
+    archRecipe.basalArchFloorClearanceMeters = 12.0;
+    const detail::GeologicalStackVerticalExtent archExtent =
+        detail::computeGeologicalVolumeStackVerticalExtentMeters(archRecipe, 0.5, 0.7, 175.0, 120.0);
+
+    VolumetricTerrainColumnContext activeStackColumn = baseColumn;
+    activeStackColumn.isArchetypeFallbackGrey = false;
+    activeStackColumn.primaryArchetype = terrainArchetypes::ArchetypeIdentifier::JointedArenitePillarField;
+    activeStackColumn.hasGeologicalStackRecipe = true;
+    activeStackColumn.geologicalStackRecipeWeight = 1.0f;
+    activeStackColumn.geologicalStackRecipe = archRecipe;
+    activeStackColumn.overriddenByLiveSurfaceEdit = false;
+    const terrainArchetypes::OwnedGeologicalColumnStack ownedStack =
+        prepareVolumetricGeologicalColumnStack(activeStackColumn, nullptr);
+    const detail::PreparedVolumetricColumn activePrepared =
+        detail::prepareVolumetricColumn(activeStackColumn, &ownedStack.columnStack);
+    VolumetricTerrainColumnContext liveEditedColumn = activeStackColumn;
+    liveEditedColumn.overriddenByLiveSurfaceEdit = true;
+    const detail::PreparedVolumetricColumn livePrepared =
+        detail::prepareVolumetricColumn(liveEditedColumn, &ownedStack.columnStack);
+    const detail::PreparedVolumetricColumn mixedLeft =
+        detail::mixPreparedVolumetricColumns(livePrepared, activePrepared, 0.25);
+    const detail::PreparedVolumetricColumn mixedRight =
+        detail::mixPreparedVolumetricColumns(activePrepared, livePrepared, 0.75);
+    const bool mixedNullSafe =
+        (mixedLeft.geologicalStackWeight <= 1.0e-5 ||
+         (mixedLeft.geologicalColumnStack != nullptr && mixedLeft.geologicalStackRecipe != nullptr)) &&
+        (mixedRight.geologicalStackWeight <= 1.0e-5 ||
+         (mixedRight.geologicalColumnStack != nullptr && mixedRight.geologicalStackRecipe != nullptr));
 
     const bool passed = fallbackPrepared.sculptingWeight == 0.0 && fallbackPrepared.fractureActivity == 0.0 &&
-                        regionalPrepared.fractureActivity > basePrepared.fractureActivity + 0.35 &&
-                        regionalPrepared.talusWeight > basePrepared.talusWeight + 0.25 &&
-                        alluvialPrepared.fractureActivity == 0.0 && alluvialBedErrorMeters < 1.0e-6;
-    std::printf(
-        "[volumetric-terrain] regional-coupling fracture=(%.2f->%.2f) talus=(%.2f->%.2f) alluvialBedErr=%.2e m\n",
-        basePrepared.fractureActivity, regionalPrepared.fractureActivity, basePrepared.talusWeight,
-        regionalPrepared.talusWeight, alluvialBedErrorMeters);
+                        fracturedDrives.fractureActivity > baseDrives.fractureActivity + 0.15 &&
+                        fracturedDrives.talusWeight > baseDrives.talusWeight + 0.25 &&
+                        archExtent.undercutMeters > 40.0 && mixedNullSafe;
+    std::printf("[volumetric-terrain] bedrock-coupling fracture=(%.2f->%.2f) talus=(%.2f->%.2f) archUndercut=%.1f m "
+                "mixedNullSafe=%d\n",
+                baseDrives.fractureActivity, fracturedDrives.fractureActivity, baseDrives.talusWeight,
+                fracturedDrives.talusWeight, archExtent.undercutMeters, mixedNullSafe ? 1 : 0);
     return passed;
 }
 

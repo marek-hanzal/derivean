@@ -8,6 +8,7 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/fn/SurfaceExplorerSmoothing.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricGeologicalStackGate.hpp"
 #include "surface-volumetric-terrain/fn/VolumetricTerrainEligibility.hpp"
 
 #include <algorithm>
@@ -82,8 +83,12 @@ void reconcileSurfaceSupport(SurfaceExplorer& explorer, double radiusMeters, con
     if (chartChanged) {
         rotateSurfaceExplorerHorizontalVelocity(previousExplorer, explorer);
     }
-    static_cast<void>(stratifiedContinuum::ensureNearFieldStratifiedMatterVolumeTiles(
-        &next, surfaceGroundDirection(explorer, radiusMeters), radiusMeters, workQueue));
+    const glm::dvec3 observerDirectionUnit = surfaceGroundDirection(explorer, radiusMeters);
+    if (!surfaceVolumetricTerrain::isGeologicalVolumeStackActiveAtDirection(&next, observerDirectionUnit,
+                                                                            radiusMeters)) {
+        static_cast<void>(stratifiedContinuum::ensureNearFieldStratifiedMatterVolumeTiles(&next, observerDirectionUnit,
+                                                                                          radiusMeters, workQueue));
+    }
     const double afterElevationMeters = sampleAuthoritativeSupportElevationMeters(explorer, radiusMeters, next);
     const double feetMeters = hasActiveAbsoluteFlightElevation(explorer)
                                   ? explorer.absoluteFlightElevationMeters

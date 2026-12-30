@@ -55,50 +55,56 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
     const auto& contextOneZero = anchor10.archetypeWorldContext;
     const auto& contextZeroOne = anchor01.archetypeWorldContext;
     const auto& contextOneOne = anchor11.archetypeWorldContext;
+    const auto blendMember = [&](double terrainArchetypes::WorldArchetypeContext::* memberPointer) noexcept {
+        return blendDouble(contextZeroZero.*memberPointer, contextOneZero.*memberPointer, contextZeroOne.*memberPointer,
+                           contextOneOne.*memberPointer);
+    };
+
     context.unitDirection = {exactDirectionUnit.x, exactDirectionUnit.y, exactDirectionUnit.z};
-    context.elevationMeters = blendDouble(contextZeroZero.elevationMeters, contextOneZero.elevationMeters,
-                                          contextZeroOne.elevationMeters, contextOneOne.elevationMeters);
+    context.elevationMeters = blendMember(&terrainArchetypes::WorldArchetypeContext::elevationMeters);
     context.solidSeabedElevationMeters =
-        blendDouble(contextZeroZero.solidSeabedElevationMeters, contextOneZero.solidSeabedElevationMeters,
-                    contextZeroOne.solidSeabedElevationMeters, contextOneOne.solidSeabedElevationMeters);
+        blendMember(&terrainArchetypes::WorldArchetypeContext::solidSeabedElevationMeters);
     context.worldPositionMeters =
         core::scaleVector(context.unitDirection, radiusMeters + context.solidSeabedElevationMeters);
-    context.surfaceTemperatureKelvin =
-        blendDouble(contextZeroZero.surfaceTemperatureKelvin, contextOneZero.surfaceTemperatureKelvin,
-                    contextZeroOne.surfaceTemperatureKelvin, contextOneOne.surfaceTemperatureKelvin);
-    context.localSlopeGradient = blendDouble(contextZeroZero.localSlopeGradient, contextOneZero.localSlopeGradient,
-                                             contextZeroOne.localSlopeGradient, contextOneOne.localSlopeGradient);
-    context.brittleDamage = blendDouble(contextZeroZero.brittleDamage, contextOneZero.brittleDamage,
-                                        contextZeroOne.brittleDamage, contextOneOne.brittleDamage);
+    context.surfaceTemperatureKelvin = blendMember(&terrainArchetypes::WorldArchetypeContext::surfaceTemperatureKelvin);
+    context.localSlopeGradient = blendMember(&terrainArchetypes::WorldArchetypeContext::localSlopeGradient);
+    context.brittleDamage = blendMember(&terrainArchetypes::WorldArchetypeContext::brittleDamage);
     context.crustalTotalThicknessMeters =
-        blendDouble(contextZeroZero.crustalTotalThicknessMeters, contextOneZero.crustalTotalThicknessMeters,
-                    contextZeroOne.crustalTotalThicknessMeters, contextOneOne.crustalTotalThicknessMeters);
-    context.vegetationCarbonKilogramsPerSquareMeter = blendDouble(
-        contextZeroZero.vegetationCarbonKilogramsPerSquareMeter, contextOneZero.vegetationCarbonKilogramsPerSquareMeter,
-        contextZeroOne.vegetationCarbonKilogramsPerSquareMeter, contextOneOne.vegetationCarbonKilogramsPerSquareMeter);
+        blendMember(&terrainArchetypes::WorldArchetypeContext::crustalTotalThicknessMeters);
+    context.soilThicknessMeters = blendMember(&terrainArchetypes::WorldArchetypeContext::soilThicknessMeters);
+    context.coarseSiliciclasticThicknessMeters =
+        blendMember(&terrainArchetypes::WorldArchetypeContext::coarseSiliciclasticThicknessMeters);
+    context.fineSiliciclasticThicknessMeters =
+        blendMember(&terrainArchetypes::WorldArchetypeContext::fineSiliciclasticThicknessMeters);
+    context.carbonateThicknessMeters = blendMember(&terrainArchetypes::WorldArchetypeContext::carbonateThicknessMeters);
+    context.evaporiteThicknessMeters = blendMember(&terrainArchetypes::WorldArchetypeContext::evaporiteThicknessMeters);
+    context.sedimentLithificationFraction =
+        blendMember(&terrainArchetypes::WorldArchetypeContext::sedimentLithificationFraction);
+    context.glacialErosionDepthMeters =
+        blendMember(&terrainArchetypes::WorldArchetypeContext::glacialErosionDepthMeters);
+    context.extrusiveEdificeThicknessMeters =
+        blendMember(&terrainArchetypes::WorldArchetypeContext::extrusiveEdificeThicknessMeters);
+    context.strainRatePerSecond = blendMember(&terrainArchetypes::WorldArchetypeContext::strainRatePerSecond);
+    context.signedConvergencePerSecond =
+        blendMember(&terrainArchetypes::WorldArchetypeContext::signedConvergencePerSecond);
+    context.surfaceIceFraction = blendMember(&terrainArchetypes::WorldArchetypeContext::surfaceIceFraction);
+    context.vegetationCarbonKilogramsPerSquareMeter =
+        blendMember(&terrainArchetypes::WorldArchetypeContext::vegetationCarbonKilogramsPerSquareMeter);
     context.snowMassKilogramsPerSquareMeter =
-        blendDouble(contextZeroZero.snowMassKilogramsPerSquareMeter, contextOneZero.snowMassKilogramsPerSquareMeter,
-                    contextZeroOne.snowMassKilogramsPerSquareMeter, contextOneOne.snowMassKilogramsPerSquareMeter);
-    context.poreMoistureFraction =
-        blendDouble(contextZeroZero.poreMoistureFraction, contextOneZero.poreMoistureFraction,
-                    contextZeroOne.poreMoistureFraction, contextOneOne.poreMoistureFraction);
-    context.runoffDischargeCubicMetersPerSecond = blendDouble(
-        contextZeroZero.runoffDischargeCubicMetersPerSecond, contextOneZero.runoffDischargeCubicMetersPerSecond,
-        contextZeroOne.runoffDischargeCubicMetersPerSecond, contextOneOne.runoffDischargeCubicMetersPerSecond);
-    context.budykoAridityIndex = blendDouble(contextZeroZero.budykoAridityIndex, contextOneZero.budykoAridityIndex,
-                                             contextZeroOne.budykoAridityIndex, contextOneOne.budykoAridityIndex);
-    context.basaltFraction = blendDouble(contextZeroZero.basaltFraction, contextOneZero.basaltFraction,
-                                         contextZeroOne.basaltFraction, contextOneOne.basaltFraction);
-    context.felsicFraction = blendDouble(contextZeroZero.felsicFraction, contextOneZero.felsicFraction,
-                                         contextZeroOne.felsicFraction, contextOneOne.felsicFraction);
-    context.carbonateFraction = blendDouble(contextZeroZero.carbonateFraction, contextOneZero.carbonateFraction,
-                                            contextZeroOne.carbonateFraction, contextOneOne.carbonateFraction);
+        blendMember(&terrainArchetypes::WorldArchetypeContext::snowMassKilogramsPerSquareMeter);
+    context.poreMoistureFraction = blendMember(&terrainArchetypes::WorldArchetypeContext::poreMoistureFraction);
+    context.runoffDischargeCubicMetersPerSecond =
+        blendMember(&terrainArchetypes::WorldArchetypeContext::runoffDischargeCubicMetersPerSecond);
+    context.budykoAridityIndex = blendMember(&terrainArchetypes::WorldArchetypeContext::budykoAridityIndex);
+    context.basaltFraction = blendMember(&terrainArchetypes::WorldArchetypeContext::basaltFraction);
+    context.felsicFraction = blendMember(&terrainArchetypes::WorldArchetypeContext::felsicFraction);
+    context.carbonateFraction = blendMember(&terrainArchetypes::WorldArchetypeContext::carbonateFraction);
     context.biogenicCarbonateFraction =
-        blendDouble(contextZeroZero.biogenicCarbonateFraction, contextOneZero.biogenicCarbonateFraction,
-                    contextZeroOne.biogenicCarbonateFraction, contextOneOne.biogenicCarbonateFraction);
+        blendMember(&terrainArchetypes::WorldArchetypeContext::biogenicCarbonateFraction);
     context.lithosphereFabricStrength =
-        blendDouble(contextZeroZero.lithosphereFabricStrength, contextOneZero.lithosphereFabricStrength,
-                    contextZeroOne.lithosphereFabricStrength, contextOneOne.lithosphereFabricStrength);
+        blendMember(&terrainArchetypes::WorldArchetypeContext::lithosphereFabricStrength);
+    context.livePrecipitationRateMetersPerSecond =
+        blendMember(&terrainArchetypes::WorldArchetypeContext::livePrecipitationRateMetersPerSecond);
     context.prevailingWindWorldVectorMetersPerSecond = {
         blendDouble(contextZeroZero.prevailingWindWorldVectorMetersPerSecond.coordinateX,
                     contextOneZero.prevailingWindWorldVectorMetersPerSecond.coordinateX,
@@ -113,6 +119,29 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
                     contextZeroOne.prevailingWindWorldVectorMetersPerSecond.coordinateZ,
                     contextOneOne.prevailingWindWorldVectorMetersPerSecond.coordinateZ),
     };
+
+    // Hemisphere-aligned nematic strike vector interpolation prevents antipodal sign cancellation across tile seams.
+    const core::Vector3Double referenceStrike = dominantAnchor.archetypeWorldContext.tectonicStrikeWorldUnit;
+    const auto alignStrike = [&](const core::Vector3Double& candidate) noexcept -> core::Vector3Double {
+        return core::computeDotProduct(candidate, referenceStrike) < 0.0 ? core::scaleVector(candidate, -1.0)
+                                                                         : candidate;
+    };
+    const core::Vector3Double strikeZeroZero = alignStrike(contextZeroZero.tectonicStrikeWorldUnit);
+    const core::Vector3Double strikeOneZero = alignStrike(contextOneZero.tectonicStrikeWorldUnit);
+    const core::Vector3Double strikeZeroOne = alignStrike(contextZeroOne.tectonicStrikeWorldUnit);
+    const core::Vector3Double strikeOneOne = alignStrike(contextOneOne.tectonicStrikeWorldUnit);
+    const core::Vector3Double blendedStrike{
+        blendDouble(strikeZeroZero.coordinateX, strikeOneZero.coordinateX, strikeZeroOne.coordinateX,
+                    strikeOneOne.coordinateX),
+        blendDouble(strikeZeroZero.coordinateY, strikeOneZero.coordinateY, strikeZeroOne.coordinateY,
+                    strikeOneOne.coordinateY),
+        blendDouble(strikeZeroZero.coordinateZ, strikeOneZero.coordinateZ, strikeZeroOne.coordinateZ,
+                    strikeOneOne.coordinateZ),
+    };
+    const double blendedStrikeLength = core::computeVectorLength(blendedStrike);
+    if (std::isfinite(blendedStrikeLength) && blendedStrikeLength > 1.0e-9) {
+        context.tectonicStrikeWorldUnit = core::scaleVector(blendedStrike, 1.0 / blendedStrikeLength);
+    }
 
     blendedWeightsOut = dominantAnchor.archetypeRegionalWeights;
     float maximumWeight = -1.0f;

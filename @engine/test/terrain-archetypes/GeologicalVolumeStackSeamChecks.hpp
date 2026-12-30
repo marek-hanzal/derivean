@@ -47,7 +47,7 @@ namespace derivean::engine::test::detail {
     seamContext.brittleDamage = 0.40;
     seamContext.planetSeed = 601999ULL;
     seamContext.hasGeologicalStackRecipeOverride = true;
-    seamContext.geologicalStackRecipeOverride = foldedThrustBedrockRecipe;
+    seamContext.geologicalStackRecipeOverride = &foldedThrustBedrockRecipe;
 
     RegionalArchetypeWeights fallbackWeights{};
     fallbackWeights.primaryIdentifier = ArchetypeIdentifier::Fallback;
@@ -123,7 +123,8 @@ namespace derivean::engine::test::detail {
         localContext.unitDirection = core::normalizeVector(
             core::addVectors(seamContext.unitDirection,
                              core::scaleVector(eastTangent, offsetEastMeters / seamContext.planetRadiusMeters)));
-        const PreparedGeologicalColumnStack columnStack = prepareGeologicalColumnStack(localContext);
+        const OwnedGeologicalColumnStack ownedColumnStack = prepareGeologicalColumnStack(localContext);
+        const PreparedGeologicalColumnStack& columnStack = ownedColumnStack.columnStack;
         const double cosineSlope =
             1.0 / std::sqrt(1.0 + localContext.localSlopeGradient * localContext.localSlopeGradient);
         const double sineSlope = localContext.localSlopeGradient * cosineSlope;

@@ -64,7 +64,7 @@ namespace derivean::engine::terrainArchetypes::detail {
     corner.sedimentLithificationFraction = provenance.sedimentLithificationFraction;
     corner.glacialErosionDepthMeters = provenance.glacialErosionDepthMeters;
     corner.vegetationCarbonKilogramsPerSquareMeter = provenance.vegetationCarbonKilogramsPerSquareMeter;
-    corner.volcanicEdificeThicknessMeters = provenance.volcanicEdificeThicknessMeters;
+    corner.extrusiveEdificeThicknessMeters = provenance.extrusiveEdificeThicknessMeters;
 
     corner.strainRatePerSecond = std::abs(readColumnScalarOrDefault(columns.strainRatePerSecond, cellIndex, 0.0));
     if (computeFallbackSignedConvergence) {

@@ -7,6 +7,7 @@
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricGeologicalStackGate.hpp"
 #include "surface-volumetric-terrain/fn/VolumetricTerrainEligibility.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainCacheRevision.hpp"
@@ -124,8 +125,12 @@ collectVolumetricCollisionBrickKeys(glm::ivec3 centerBrickCoordinates) {
         state.brickShapeCache.clear();
     }
 
-    static_cast<void>(stratifiedContinuum::ensureNearFieldStratifiedMatterVolumeTiles(
-        &relief, surfaceGroundDirection(explorer, radiusMeters), radiusMeters, workQueue));
+    const glm::dvec3 observerDirectionUnit = surfaceGroundDirection(explorer, radiusMeters);
+    if (!surfaceVolumetricTerrain::isGeologicalVolumeStackActiveAtDirection(&relief, observerDirectionUnit,
+                                                                            radiusMeters)) {
+        static_cast<void>(stratifiedContinuum::ensureNearFieldStratifiedMatterVolumeTiles(
+            &relief, observerDirectionUnit, radiusMeters, workQueue));
+    }
     const surfaceVolumetricTerrain::VolumetricTerrainCacheRevision nextCacheRevision =
         surfaceVolumetricTerrain::buildVolumetricTerrainCacheRevision(relief, state.chartReanchorEpoch);
     if (state.active && !frameOrPlanetChanged && state.centerBrickCoordinates == centerBrickCoordinates &&

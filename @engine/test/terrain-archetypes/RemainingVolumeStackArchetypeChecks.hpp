@@ -86,10 +86,10 @@ namespace derivean::engine::test::detail {
     const ResolvedGeologicalStackRecipe impactRecipe =
         resolveArchetypeGeologicalStackRecipe(ArchetypeIdentifier::BolideImpactField, impactContext,
                                               makeSingleArchetypeWeight(ArchetypeIdentifier::BolideImpactField));
-    PreparedGeologicalColumnStack rimColumn = prepareGeologicalColumnStack(impactContext);
-    PreparedGeologicalColumnStack plainColumn = rimColumn;
-    rimColumn.localMacroReliefMeters = 95.0;
-    plainColumn.localMacroReliefMeters = 45.0;
+    OwnedGeologicalColumnStack rimColumn = prepareGeologicalColumnStack(impactContext);
+    OwnedGeologicalColumnStack plainColumn = rimColumn;
+    rimColumn.columnStack.localMacroReliefMeters = 95.0f;
+    plainColumn.columnStack.localMacroReliefMeters = 45.0f;
     if (!(warpStratigraphicSpace3D(impactContext.worldPositionMeters, plainColumn, impactRecipe.recipe)
                   .stratigraphicHeightMeters -
               warpStratigraphicSpace3D(impactContext.worldPositionMeters, rimColumn, impactRecipe.recipe)
@@ -105,16 +105,17 @@ namespace derivean::engine::test::detail {
     const ResolvedGeologicalStackRecipe glacierRecipe =
         resolveArchetypeGeologicalStackRecipe(ArchetypeIdentifier::GlacialCryosphereTrough, glacierContext,
                                               makeSingleArchetypeWeight(ArchetypeIdentifier::GlacialCryosphereTrough));
-    PreparedGeologicalColumnStack iceColumn = prepareGeologicalColumnStack(glacierContext);
-    iceColumn.localCryosphereIceMask = 1.0;
-    iceColumn.localCryosphereCrevasseStrain = 0.85;
-    const GeologicalFieldSample crevasseSample = evaluateGeologicalVolumeStack3D(
-        glacierContext.worldPositionMeters, 0.0, iceColumn.radialUpUnit, iceColumn, glacierRecipe.recipe, fineLod);
-    PreparedGeologicalColumnStack moraineColumn = iceColumn;
-    moraineColumn.localCryosphereIceMask = 0.0;
-    moraineColumn.localSurfaceDebrisCoverFraction = 1.0;
+    OwnedGeologicalColumnStack iceColumn = prepareGeologicalColumnStack(glacierContext);
+    iceColumn.columnStack.localCryosphereIceMask = 1.0f;
+    iceColumn.columnStack.localCryosphereCrevasseStrain = 0.85f;
+    const GeologicalFieldSample crevasseSample =
+        evaluateGeologicalVolumeStack3D(glacierContext.worldPositionMeters, 0.0, iceColumn.columnStack.radialUpUnit,
+                                        iceColumn, glacierRecipe.recipe, fineLod);
+    OwnedGeologicalColumnStack moraineColumn = iceColumn;
+    moraineColumn.columnStack.localCryosphereIceMask = 0.0f;
+    moraineColumn.columnStack.localSurfaceDebrisCoverFraction = 1.0f;
     const GeologicalFieldSample moraineSample =
-        evaluateGeologicalVolumeStack3D(glacierContext.worldPositionMeters, 0.0, moraineColumn.radialUpUnit,
+        evaluateGeologicalVolumeStack3D(glacierContext.worldPositionMeters, 0.0, moraineColumn.columnStack.radialUpUnit,
                                         moraineColumn, glacierRecipe.recipe, fineLod);
     if (crevasseSample.surficialDepositKind != surficialDepositKindGlacialIce || !(crevasseSample.roughness < 0.45f) ||
         moraineSample.surficialDepositKind != surficialDepositKindTalus) {
@@ -127,11 +128,12 @@ namespace derivean::engine::test::detail {
     const ResolvedGeologicalStackRecipe cascadeRecipe =
         resolveArchetypeGeologicalStackRecipe(ArchetypeIdentifier::CarbonateCascadeTerrace, cascadeContext,
                                               makeSingleArchetypeWeight(ArchetypeIdentifier::CarbonateCascadeTerrace));
-    PreparedGeologicalColumnStack poolColumn = prepareGeologicalColumnStack(cascadeContext);
-    poolColumn.localSurfaceFluidMask = 1.0;
-    poolColumn.localSurfaceFluidWetness = 1.0;
-    if (!(std::abs(evaluateGeologicalSurfaceProjection(cascadeContext.worldPositionMeters, poolColumn.radialUpUnit,
-                                                       poolColumn, cascadeRecipe.recipe, fineLod)
+    OwnedGeologicalColumnStack poolColumn = prepareGeologicalColumnStack(cascadeContext);
+    poolColumn.columnStack.localSurfaceFluidMask = 1.0f;
+    poolColumn.columnStack.localSurfaceFluidWetness = 1.0f;
+    if (!(std::abs(evaluateGeologicalSurfaceProjection(cascadeContext.worldPositionMeters,
+                                                       poolColumn.columnStack.radialUpUnit, poolColumn,
+                                                       cascadeRecipe.recipe, fineLod)
                        .signedDistanceMeters) < 1.0e-6)) {
         return false;
     }
@@ -141,16 +143,18 @@ namespace derivean::engine::test::detail {
     const ResolvedGeologicalStackRecipe forestRecipe =
         resolveArchetypeGeologicalStackRecipe(ArchetypeIdentifier::HumusCanopyFloor, forestContext,
                                               makeSingleArchetypeWeight(ArchetypeIdentifier::HumusCanopyFloor));
-    PreparedGeologicalColumnStack bankColumn = prepareGeologicalColumnStack(forestContext);
-    const core::Vector3Double bankNormal = core::normalizeVector(core::addVectors(
-        core::scaleVector(bankColumn.radialUpUnit, 0.92), core::scaleVector(bankColumn.dipAxisUnit, 0.39)));
+    OwnedGeologicalColumnStack bankColumn = prepareGeologicalColumnStack(forestContext);
+    const core::Vector3Double bankNormal =
+        core::normalizeVector(core::addVectors(core::scaleVector(bankColumn.columnStack.radialUpUnit, 0.92),
+                                               core::scaleVector(bankColumn.columnStack.dipAxisUnit, 0.39)));
     const GeologicalFieldSample bankProjection = evaluateGeologicalSurfaceProjection(
         forestContext.worldPositionMeters, bankNormal, bankColumn, forestRecipe.recipe, fineLod);
-    PreparedGeologicalColumnStack brookColumn = bankColumn;
-    brookColumn.localSurfaceFluidMask = 1.0;
-    brookColumn.localSurfaceFluidWetness = 1.0;
-    const GeologicalFieldSample brookProjection = evaluateGeologicalSurfaceProjection(
-        forestContext.worldPositionMeters, brookColumn.radialUpUnit, brookColumn, forestRecipe.recipe, fineLod);
+    OwnedGeologicalColumnStack brookColumn = bankColumn;
+    brookColumn.columnStack.localSurfaceFluidMask = 1.0f;
+    brookColumn.columnStack.localSurfaceFluidWetness = 1.0f;
+    const GeologicalFieldSample brookProjection =
+        evaluateGeologicalSurfaceProjection(forestContext.worldPositionMeters, brookColumn.columnStack.radialUpUnit,
+                                            brookColumn, forestRecipe.recipe, fineLod);
     return bankProjection.surficialDepositKind == surficialDepositKindSoilMantle &&
            bankProjection.mantleCoverWeight > 0.5f && std::abs(brookProjection.signedDistanceMeters) < 1.0e-6;
 }
@@ -188,7 +192,8 @@ namespace derivean::engine::test::detail {
                 ArchetypeCachedPointSample cachedPoint{};
                 const auto rawBase = evaluateArchetypeLandCornerElevationSample(
                     local.unitDirection, local, weights, 1.0, 2.0, &cachedPoint, nullptr, nullptr, false);
-                PreparedGeologicalColumnStack column = prepareGeologicalColumnStack(local);
+                OwnedGeologicalColumnStack ownedColumn = prepareGeologicalColumnStack(local);
+                PreparedGeologicalColumnStack& column = ownedColumn.columnStack;
                 terrainArchetypes::detail::applyGeologicalColumnMacroCoupling(
                     terrainArchetypes::detail::extractGeologicalColumnMacroCoupling(
                         cachedPoint, rawBase.solidBedElevationMeters, local.elevationMeters),

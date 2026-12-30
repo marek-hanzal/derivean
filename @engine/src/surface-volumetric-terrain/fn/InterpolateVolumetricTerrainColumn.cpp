@@ -151,23 +151,6 @@ VolumetricTerrainColumnContext interpolateVolumetricTerrainColumn(const Volumetr
     detail::blendAnchorWaterAndSeaIceState({&corner00, &corner10, &corner01, &corner11},
                                            {stencil.weight00, stencil.weight10, stencil.weight01, stencil.weight11},
                                            output);
-    output.processPoint.soilThicknessMeters =
-        stencil.blendFloat(corner00.processPoint.soilThicknessMeters, corner10.processPoint.soilThicknessMeters,
-                           corner01.processPoint.soilThicknessMeters, corner11.processPoint.soilThicknessMeters);
-    output.processPoint.budykoAridityIndex =
-        stencil.blendFloat(corner00.processPoint.budykoAridityIndex, corner10.processPoint.budykoAridityIndex,
-                           corner01.processPoint.budykoAridityIndex, corner11.processPoint.budykoAridityIndex);
-    output.processPoint.runoffDischargeCubicMetersPerSecond =
-        stencil.blendFloat(corner00.processPoint.runoffDischargeCubicMetersPerSecond,
-                           corner10.processPoint.runoffDischargeCubicMetersPerSecond,
-                           corner01.processPoint.runoffDischargeCubicMetersPerSecond,
-                           corner11.processPoint.runoffDischargeCubicMetersPerSecond);
-    output.processPoint.topographicLaplacianPerMeter = stencil.blendFloat(
-        corner00.processPoint.topographicLaplacianPerMeter, corner10.processPoint.topographicLaplacianPerMeter,
-        corner01.processPoint.topographicLaplacianPerMeter, corner11.processPoint.topographicLaplacianPerMeter);
-    output.processPoint.sandAccumulationPotential = stencil.blendFloat(
-        corner00.processPoint.sandAccumulationPotential, corner10.processPoint.sandAccumulationPotential,
-        corner01.processPoint.sandAccumulationPotential, corner11.processPoint.sandAccumulationPotential);
     output.stratigraphyContext.sedimentaryStratigraphyWeight =
         stencil.blend(corner00.stratigraphyContext.sedimentaryStratigraphyWeight,
                       corner10.stratigraphyContext.sedimentaryStratigraphyWeight,
@@ -181,8 +164,6 @@ VolumetricTerrainColumnContext interpolateVolumetricTerrainColumn(const Volumetr
     output.glacialBlueIceThicknessMeters =
         stencil.blend(corner00.glacialBlueIceThicknessMeters, corner10.glacialBlueIceThicknessMeters,
                       corner01.glacialBlueIceThicknessMeters, corner11.glacialBlueIceThicknessMeters);
-    output.beddingDipRadians = stencil.blend(corner00.beddingDipRadians, corner10.beddingDipRadians,
-                                             corner01.beddingDipRadians, corner11.beddingDipRadians);
     output.beddingDipOffsetMeters = stencil.blend(corner00.beddingDipOffsetMeters, corner10.beddingDipOffsetMeters,
                                                   corner01.beddingDipOffsetMeters, corner11.beddingDipOffsetMeters);
     output.brittleDamage =
@@ -193,30 +174,6 @@ VolumetricTerrainColumnContext interpolateVolumetricTerrainColumn(const Volumetr
                                                   corner01.tectonicFoldWarpMeters, corner11.tectonicFoldWarpMeters);
     output.moltenSuppressionWeight = stencil.blend(corner00.moltenSuppressionWeight, corner10.moltenSuppressionWeight,
                                                    corner01.moltenSuppressionWeight, corner11.moltenSuppressionWeight);
-    output.regionalSedimentaryBedResistance =
-        stencil.blendFloat(corner00.regionalSedimentaryBedResistance, corner10.regionalSedimentaryBedResistance,
-                           corner01.regionalSedimentaryBedResistance, corner11.regionalSedimentaryBedResistance);
-    output.regionalCanyonWallExposure =
-        stencil.blendFloat(corner00.regionalCanyonWallExposure, corner10.regionalCanyonWallExposure,
-                           corner01.regionalCanyonWallExposure, corner11.regionalCanyonWallExposure);
-    output.regionalExposedBedrockBoost =
-        stencil.blendFloat(corner00.regionalExposedBedrockBoost, corner10.regionalExposedBedrockBoost,
-                           corner01.regionalExposedBedrockBoost, corner11.regionalExposedBedrockBoost);
-    output.regionalFaultFractureWeight =
-        stencil.blendFloat(corner00.regionalFaultFractureWeight, corner10.regionalFaultFractureWeight,
-                           corner01.regionalFaultFractureWeight, corner11.regionalFaultFractureWeight);
-    output.regionalValleyChannelWeight =
-        stencil.blendFloat(corner00.regionalValleyChannelWeight, corner10.regionalValleyChannelWeight,
-                           corner01.regionalValleyChannelWeight, corner11.regionalValleyChannelWeight);
-    output.regionalSedimentAlluviumDepthMeters =
-        stencil.blendFloat(corner00.regionalSedimentAlluviumDepthMeters, corner10.regionalSedimentAlluviumDepthMeters,
-                           corner01.regionalSedimentAlluviumDepthMeters, corner11.regionalSedimentAlluviumDepthMeters);
-    output.regionalTalusDepthMeters =
-        stencil.blendFloat(corner00.regionalTalusDepthMeters, corner10.regionalTalusDepthMeters,
-                           corner01.regionalTalusDepthMeters, corner11.regionalTalusDepthMeters);
-    output.hasAuthoritativeMesoscaleStratigraphy =
-        corner00.hasAuthoritativeMesoscaleStratigraphy || corner10.hasAuthoritativeMesoscaleStratigraphy ||
-        corner01.hasAuthoritativeMesoscaleStratigraphy || corner11.hasAuthoritativeMesoscaleStratigraphy;
     output.sculptingLevelOfDetailWeight = columnGrid.sculptingLevelOfDetailWeight;
     detail::blendInterpolatedColumnArchetypeFields(
         {&corner00, &corner10, &corner01, &corner11},

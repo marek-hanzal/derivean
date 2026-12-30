@@ -128,14 +128,20 @@ std::vector<ArchetypeInstanceRecord> evaluateMicroClutterTileInstances(const Mic
     std::vector<ArchetypeInstanceRecord> instances;
     const double safeRadiusMeters = detail::resolveTilePlanetRadiusMeters(tileBounds);
     const std::uint64_t planetSeed = relief.planetaryCells ? relief.planetaryCells->planetSeed : 0U;
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState =
+        (relief.planetaryCells && relief.planetaryCells->processFields.sourceColumns)
+            ? &relief.planetaryCells->processFields.sourceColumns->stratigraphy
+            : nullptr;
     std::uint32_t triangleHint = std::numeric_limits<std::uint32_t>::max();
+    thread_local DirectColumnTriangleCache triangleCache{};
+    ++triangleCache.generation;
     detail::scatterMicroClutterTileInstances(
         tileBounds, planetSeed, lodContext, debugSettings,
         [&](const core::Vector3Double& candidateDirection) noexcept {
             return sampleWorldArchetypeContextDirect(relief, candidateDirection, safeRadiusMeters, triangleHint,
-                                                     liveEvents);
+                                                     liveEvents, &triangleCache);
         },
-        instances);
+        instances, stratigraphyState);
     return instances;
 }
 

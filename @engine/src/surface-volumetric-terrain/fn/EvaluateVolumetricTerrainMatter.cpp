@@ -4,7 +4,6 @@
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricArchetypeEvaluation.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricGeologicalStack.hpp"
-#include "surface-volumetric-terrain/fn/InternalVolumetricLegacySurfaceMatter.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricMineralogyAlbedo.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStrataSculpting.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStratifiedCoupling.hpp"
@@ -14,27 +13,16 @@
 
 namespace derivean::engine::surfaceVolumetricTerrain {
 
-double evaluateVolumetricTerrainSignedDistanceMeters(const VolumetricTerrainColumnContext& column,
-                                                     glm::dvec3 pointChartMeters) noexcept {
+double evaluateVolumetricTerrainSignedDistanceMeters(
+    const VolumetricTerrainColumnContext& column, glm::dvec3 pointChartMeters,
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState) noexcept {
     if (column.hasGeologicalStackRecipe && column.geologicalStackRecipeWeight > 1.0e-5f &&
         !column.overriddenByLiveSurfaceEdit && !column.hasAuthoritativeMoltenSurface) {
-        const terrainArchetypes::PreparedGeologicalColumnStack preparedStack =
-            prepareVolumetricGeologicalColumnStack(column);
-        const detail::PreparedVolumetricColumn prepared = detail::prepareVolumetricColumn(column, &preparedStack);
-        const core::Vector3Double macroGradientUnit = detail::computeVolumetricMacroWorldGradientUnit(
-            prepared.surfaceDirectionUnit, column.chartEastUnit, column.chartSouthUnit, prepared.macroGradientEast,
-            prepared.macroGradientSouth, prepared.cosineSlope);
-        const double baseSignedDistance =
-            (pointChartMeters.y - prepared.solidBedElevationMeters) * prepared.cosineSlope;
-        const glm::dvec3 queryWorld =
-            prepared.planetFixedSurfaceMeters + prepared.surfaceDirectionUnit * pointChartMeters.y;
-        const double stackDistance = detail::evaluateVolumetricGeologicalStackSignedDistanceMeters(
-            core::Vector3Double{queryWorld.x, queryWorld.y, queryWorld.z}, baseSignedDistance, macroGradientUnit,
-            preparedStack, column.geologicalStackRecipe, prepared.geologicalStackWeight,
-            prepared.archetypeHorizontalFilterWidthMeters);
-        return detail::blendSignedDistanceWithStratifiedTiles(
-            prepared.stratifiedContinuumTiles, prepared.stratifiedContinuumTileCount, prepared.surfaceDirectionUnit,
-            pointChartMeters.y, stackDistance);
+        const terrainArchetypes::OwnedGeologicalColumnStack preparedStack =
+            prepareVolumetricGeologicalColumnStack(column, stratigraphyState);
+        const detail::PreparedVolumetricColumn prepared =
+            detail::prepareVolumetricColumn(column, &preparedStack.columnStack);
+        return detail::evaluatePreparedVolumetricSignedDistanceMeters(column, prepared, pointChartMeters);
     }
     return detail::evaluateVolumetricTerrainLayers(column, pointChartMeters).signedDistanceMeters;
 }
@@ -42,8 +30,10 @@ double evaluateVolumetricTerrainSignedDistanceMeters(const VolumetricTerrainColu
 VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
     const VolumetricTerrainColumnContext& column, const detail::PreparedVolumetricColumn& prepared,
     glm::dvec3 pointChartMeters, glm::dvec3 outwardUnitNormal,
-    const terrainArchetypes::ArchetypeThreeDimensionalColumnCache* archetypeColumnCache,
-    bool evaluateSignedDistance) noexcept {
+    const terrainArchetypes::ArchetypeThreeDimensionalColumnCache* archetypeColumnCache, bool evaluateSignedDistance,
+    detail::VolumetricBrickGeologicalStackCache* brickStackCache,
+    const terrainArchetypes::detail::PreparedColumnVolumeStackInvariants* columnInvariants,
+    std::size_t precomputedColumnSlot) noexcept {
     VolumetricTerrainMatterSample sample{};
     if (!column.overriddenByLiveSurfaceEdit && !column.hasAuthoritativeMoltenSurface &&
         column.moltenSuppressionWeight >= 0.5 && prepared.geologicalColumnStack != nullptr &&
@@ -58,7 +48,7 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
             column, prepared.planetFixedSurfaceMeters, prepared.surfaceDirectionUnit, prepared.solidBedElevationMeters,
             prepared.macroGradientEast, prepared.macroGradientSouth, prepared.cosineSlope, pointChartMeters,
             outwardUnitNormal, *prepared.geologicalColumnStack, *prepared.geologicalStackRecipe,
-            prepared.geologicalStackWeight, sample);
+            prepared.geologicalStackWeight, sample, brickStackCache, columnInvariants, precomputedColumnSlot);
         if (prepared.stratifiedContinuumTileCount > 0U && (!column.hasWater || column.consolidatedSeaIce)) {
             detail::applyStratifiedTileMaterialAttribution(prepared.stratifiedContinuumTiles,
                                                            prepared.stratifiedContinuumTileCount,
@@ -82,11 +72,7 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
 
     const detail::VolumetricTerrainLayerBreakdown layers =
         detail::evaluatePreparedVolumetricLayers(prepared, pointChartMeters, true);
-    const double horizontalSlope = std::hypot(column.macroGradientEast, column.macroGradientSouth);
     const std::uint8_t bedrockClass = detail::resolveBedrockMatterClass(column, layers.bedResistance);
-    const glm::vec3 bedrockAlbedo = detail::computeStratifiedBedrockAlbedoRgb(
-        column, bedrockClass, layers.bedResistance, layers.stratigraphicBandPhase, horizontalSlope);
-
     sample.signedDistanceMeters = layers.signedDistanceMeters;
     sample.stratigraphicBandPhase = static_cast<float>(layers.stratigraphicBandPhase);
     sample.surfaceTemperatureKelvin = column.surfaceTemperatureKelvin;
@@ -99,7 +85,7 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
     sample.roughness = detail::resolveBedrockRoughness(bedrockClass, column.opticalProperties.roughness);
     sample.primaryMatterClass = bedrockClass;
     sample.secondaryMatterClass = bedrockClass;
-    sample.mineralogyAlbedoRgb = bedrockAlbedo;
+    sample.mineralogyAlbedoRgb = column.matteAlbedoRgb;
 
     if (column.overriddenByLiveSurfaceEdit) {
         const bool retainedCryosphereSurface =
@@ -120,6 +106,11 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
         sample.roughness = terrainArchetypes::fallbackSurfaceRoughness;
         sample.surfaceTemperatureKelvin = column.archetypeTemperatureKelvin;
         sample.authoritativeMoltenPlate = false;
+        if (prepared.stratifiedContinuumTileCount > 0U && (!column.hasWater || column.consolidatedSeaIce)) {
+            detail::applyStratifiedTileMaterialAttribution(prepared.stratifiedContinuumTiles,
+                                                           prepared.stratifiedContinuumTileCount,
+                                                           prepared.surfaceDirectionUnit, pointChartMeters.y, sample);
+        }
         return sample;
     }
     if (column.primaryArchetype == terrainArchetypes::ArchetypeIdentifier::MoltenSilicateOcean ||
@@ -145,40 +136,26 @@ VolumetricTerrainMatterSample evaluateVolumetricTerrainMatterPrepared(
         sample.authoritativeMoltenPlate = false;
         return sample;
     }
-    if (detail::isLandArchetypeIdentifier(column.primaryArchetype)) {
-        detail::applyLandArchetypeSurfaceMatter(column, prepared.planetFixedSurfaceMeters,
-                                                prepared.surfaceDirectionUnit, prepared.solidBedElevationMeters,
-                                                pointChartMeters, outwardUnitNormal, sample, archetypeColumnCache);
-        if (prepared.stratifiedContinuumTileCount > 0U && (!column.hasWater || column.consolidatedSeaIce)) {
-            detail::applyStratifiedTileMaterialAttribution(prepared.stratifiedContinuumTiles,
-                                                           prepared.stratifiedContinuumTileCount,
-                                                           prepared.surfaceDirectionUnit, pointChartMeters.y, sample);
-        }
-        return sample;
-    }
-    if (prepared.stratifiedContinuumTileCount > 0U && !column.overriddenByLiveSurfaceEdit &&
-        !column.hasAuthoritativeMoltenSurface && (!column.hasWater || column.consolidatedSeaIce)) {
+
+    detail::applyLandArchetypeSurfaceMatter(column, prepared.planetFixedSurfaceMeters, prepared.surfaceDirectionUnit,
+                                            prepared.solidBedElevationMeters, pointChartMeters, outwardUnitNormal,
+                                            sample, archetypeColumnCache);
+    if (prepared.stratifiedContinuumTileCount > 0U && (!column.hasWater || column.consolidatedSeaIce)) {
         detail::applyStratifiedTileMaterialAttribution(prepared.stratifiedContinuumTiles,
                                                        prepared.stratifiedContinuumTileCount,
                                                        prepared.surfaceDirectionUnit, pointChartMeters.y, sample);
-        return sample;
     }
-    if (column.hasWater && !column.consolidatedSeaIce) {
-        return sample;
-    }
-
-    detail::applyLegacyVolumetricSurficialMatter(column, prepared, layers, pointChartMeters, outwardUnitNormal,
-                                                 bedrockClass, bedrockAlbedo, horizontalSlope, sample);
     return sample;
 }
 
-VolumetricTerrainMatterSample evaluateVolumetricTerrainMatter(const VolumetricTerrainColumnContext& column,
-                                                              glm::dvec3 pointChartMeters,
-                                                              glm::dvec3 outwardUnitNormal) noexcept {
+VolumetricTerrainMatterSample evaluateVolumetricTerrainMatter(
+    const VolumetricTerrainColumnContext& column, glm::dvec3 pointChartMeters, glm::dvec3 outwardUnitNormal,
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState) noexcept {
     if (column.hasGeologicalStackRecipe && column.geologicalStackRecipeWeight > 1.0e-5f) {
-        const terrainArchetypes::PreparedGeologicalColumnStack preparedStack =
-            prepareVolumetricGeologicalColumnStack(column);
-        const detail::PreparedVolumetricColumn prepared = detail::prepareVolumetricColumn(column, &preparedStack);
+        const terrainArchetypes::OwnedGeologicalColumnStack preparedStack =
+            prepareVolumetricGeologicalColumnStack(column, stratigraphyState);
+        const detail::PreparedVolumetricColumn prepared =
+            detail::prepareVolumetricColumn(column, &preparedStack.columnStack);
         return evaluateVolumetricTerrainMatterPrepared(column, prepared, pointChartMeters, outwardUnitNormal);
     }
     const detail::PreparedVolumetricColumn prepared = detail::prepareVolumetricColumn(column);

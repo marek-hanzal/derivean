@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/constant/GeologicalVolumeStackConstants.hpp"
 #include "terrain-archetypes/fn/EvaluateGeologicalVolumeStack.hpp"
@@ -53,7 +54,8 @@ struct MicroClutterGeologicalDrive {
 [[nodiscard]] inline MicroClutterGeologicalDrive evaluateMicroClutterGeologicalDrive(
     const core::Vector3Double& surfacePositionMeters, const core::Vector3Double& terrainNormalUnit,
     const WorldArchetypeContext& worldContext, const RegionalArchetypeWeights& regionalWeights,
-    const ArchetypeVolumeSample& volumeSample, const ArchetypeCachedPointSample* cachedPoint = nullptr) noexcept {
+    const ArchetypeVolumeSample& volumeSample, const ArchetypeCachedPointSample* cachedPoint = nullptr,
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState = nullptr) noexcept {
     if (volumeSample.fractureProximity > 0.0f || volumeSample.mantleCoverWeight > 0.0f ||
         volumeSample.surficialDepositKind != surficialDepositKindNone) {
         return packMicroClutterDriveFromFields(static_cast<double>(volumeSample.fractureProximity),
@@ -67,24 +69,25 @@ struct MicroClutterGeologicalDrive {
         return {};
     }
 
-    PreparedGeologicalColumnStack preparedColumn = prepareGeologicalColumnStack(worldContext);
+    OwnedGeologicalColumnStack preparedColumn = prepareGeologicalColumnStack(worldContext, stratigraphyState);
     const double radialLengthMeters =
         core::finitePosition(surfacePositionMeters) ? core::computeVectorLength(surfacePositionMeters) : 0.0;
     const double solidElevationMeters = radialLengthMeters > 1.0
-                                            ? (radialLengthMeters - preparedColumn.planetRadiusMeters)
-                                            : preparedColumn.baseMacroElevationMeters;
+                                            ? (radialLengthMeters - preparedColumn.columnStack.planetRadiusMeters)
+                                            : preparedColumn.columnStack.baseMacroElevationMeters;
     if (cachedPoint != nullptr) {
         applyGeologicalColumnMacroCoupling(
             extractGeologicalColumnMacroCoupling(*cachedPoint, solidElevationMeters, worldContext.elevationMeters),
-            preparedColumn);
+            preparedColumn.columnStack);
     } else {
-        preparedColumn.localMacroReliefMeters = solidElevationMeters - preparedColumn.baseMacroElevationMeters;
-        preparedColumn.localCryosphereIceMask =
-            sanitizeClampedUnitDouble(static_cast<double>(volumeSample.snowIceCoverFraction));
-        preparedColumn.localSurfaceFluidWetness =
-            sanitizeClampedUnitDouble(static_cast<double>(volumeSample.wetnessFraction));
-        preparedColumn.localSurfaceDebrisCoverFraction =
-            volumeSample.primaryMatterClass == surfaceVolumetricTerrain::volumetricMatterTalusScree ? 1.0 : 0.0;
+        preparedColumn.columnStack.localMacroReliefMeters =
+            static_cast<float>(solidElevationMeters - preparedColumn.columnStack.baseMacroElevationMeters);
+        preparedColumn.columnStack.localCryosphereIceMask =
+            static_cast<float>(sanitizeClampedUnitDouble(static_cast<double>(volumeSample.snowIceCoverFraction)));
+        preparedColumn.columnStack.localSurfaceFluidWetness =
+            static_cast<float>(sanitizeClampedUnitDouble(static_cast<double>(volumeSample.wetnessFraction)));
+        preparedColumn.columnStack.localSurfaceDebrisCoverFraction =
+            volumeSample.primaryMatterClass == surfaceVolumetricTerrain::volumetricMatterTalusScree ? 1.0f : 0.0f;
     }
 
     const ArchetypeLodContext fineClutterLod{
@@ -95,7 +98,7 @@ struct MicroClutterGeologicalDrive {
         .metersPerPixel = 0.02,
     };
     const GeologicalFieldSample projected = evaluateGeologicalSurfaceProjection(
-        surfacePositionMeters, terrainNormalUnit, preparedColumn, resolved.recipe, fineClutterLod);
+        surfacePositionMeters, terrainNormalUnit, preparedColumn.columnStack, resolved.recipe, fineClutterLod);
     const double weight = std::clamp(static_cast<double>(resolved.activeWeight), 0.0, 1.0);
     return packMicroClutterDriveFromFields(static_cast<double>(projected.fractureProximity) * weight,
                                            static_cast<double>(projected.mantleCoverWeight) * weight,

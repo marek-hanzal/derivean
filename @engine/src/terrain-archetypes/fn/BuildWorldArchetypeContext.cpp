@@ -62,7 +62,7 @@ void populateColumnLithologyProvenance(const simulation::planetColumns::PlanetCo
     contextOut.sedimentLithificationFraction = provenance.sedimentLithificationFraction;
     contextOut.glacialErosionDepthMeters = provenance.glacialErosionDepthMeters;
     contextOut.vegetationCarbonKilogramsPerSquareMeter = provenance.vegetationCarbonKilogramsPerSquareMeter;
-    contextOut.volcanicEdificeThicknessMeters = provenance.volcanicEdificeThicknessMeters;
+    contextOut.extrusiveEdificeThicknessMeters = provenance.extrusiveEdificeThicknessMeters;
 }
 
 } // namespace

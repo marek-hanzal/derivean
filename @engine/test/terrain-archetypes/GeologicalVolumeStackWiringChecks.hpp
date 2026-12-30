@@ -42,15 +42,18 @@ namespace derivean::engine::test::detail {
     anisotropicContext.brittleDamage = 0.65;
     anisotropicContext.planetSeed = 6012026ULL;
 
-    const PreparedGeologicalColumnStack strongAnisotropyColumn = prepareGeologicalColumnStack(anisotropicContext);
+    const OwnedGeologicalColumnStack strongAnisotropyOwned = prepareGeologicalColumnStack(anisotropicContext);
+    const PreparedGeologicalColumnStack& strongAnisotropyColumn = strongAnisotropyOwned.columnStack;
     WorldArchetypeContext calmIsotropicContext = anisotropicContext;
     calmIsotropicContext.lithosphereFabricStrength = 0.0;
     calmIsotropicContext.prevailingWindWorldVectorMetersPerSecond = core::Vector3Double{0.0, 0.0, 0.0};
-    const PreparedGeologicalColumnStack calmIsotropicColumn = prepareGeologicalColumnStack(calmIsotropicContext);
+    const OwnedGeologicalColumnStack calmIsotropicOwned = prepareGeologicalColumnStack(calmIsotropicContext);
+    const PreparedGeologicalColumnStack& calmIsotropicColumn = calmIsotropicOwned.columnStack;
 
     WorldArchetypeContext reversedWindContext = anisotropicContext;
     reversedWindContext.prevailingWindWorldVectorMetersPerSecond = core::Vector3Double{-12.0, 0.0, -4.0};
-    const PreparedGeologicalColumnStack reversedWindColumn = prepareGeologicalColumnStack(reversedWindContext);
+    const OwnedGeologicalColumnStack reversedWindOwned = prepareGeologicalColumnStack(reversedWindContext);
+    const PreparedGeologicalColumnStack& reversedWindColumn = reversedWindOwned.columnStack;
 
     GeologicalStackRecipe nonPeriodicFoldRecipe = foldedThrustBedrockRecipe;
     nonPeriodicFoldRecipe.beddingTiltDegrees = 0.0;

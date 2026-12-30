@@ -51,7 +51,10 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
     const VolumetricTerrainColumnGrid& columnGrid, const PreparedVolumetricColumn& baseColumn,
     glm::dvec3& crossingMetersInOut, glm::dvec3 startMeters, glm::dvec3 endMeters, double startDistance,
     double normalStepMeters, const HoistedColumnVerticalProjection* precomputedProjection = nullptr,
-    const terrainArchetypes::ArchetypeThreeDimensionalColumnCache* archetypeColumnCache = nullptr) noexcept {
+    const terrainArchetypes::ArchetypeThreeDimensionalColumnCache* archetypeColumnCache = nullptr,
+    VolumetricBrickGeologicalStackCache* brickStackCache = nullptr,
+    const terrainArchetypes::detail::PreparedColumnVolumeStackInvariants* precomputedInvariants = nullptr,
+    std::size_t precomputedColumnSlot = volumetricBrickColumnSlotCount) noexcept {
     glm::dvec3 analyticalNormal{};
     if (tryResolveAnalyticalStratifiedEdgeCrossing(columnGrid, baseColumn, startMeters, endMeters, startDistance,
                                                    crossingMetersInOut, analyticalNormal)) {
@@ -116,8 +119,8 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
         const HoistedElevationAngleBasis crossingLevel = buildHoistedElevationAngleBasis(crossingMetersInOut.y);
         const auto sampleHorizontal = [&](double offsetEast, double offsetSouth) noexcept {
             const glm::dvec2 point{crossingMetersInOut.x + offsetEast, crossingMetersInOut.z + offsetSouth};
-            PreparedVolumetricColumn neighbor =
-                prepareVolumetricColumn(interpolateVolumetricTerrainColumn(columnGrid, point));
+            const VolumetricTerrainColumnContext neighborColumn = interpolateVolumetricTerrainColumn(columnGrid, point);
+            PreparedVolumetricColumn neighbor = prepareVolumetricColumn(neighborColumn);
             mergeStratifiedTilePointers(neighbor.stratifiedContinuumTiles, neighbor.stratifiedContinuumTileCount,
                                         baseColumn.stratifiedContinuumTiles, baseColumn.stratifiedContinuumTileCount);
             return evaluatePreparedVolumetricSignedDistanceFast(
@@ -139,17 +142,19 @@ namespace derivean::engine::surfaceVolumetricTerrain::detail {
             columnGrid.chartSouthUnit, crossingMetersInOut.y, baseColumn.solidBedElevationMeters,
             baseColumn.macroGradientEast, baseColumn.macroGradientSouth, baseColumn.cosineSlope,
             *baseColumn.geologicalColumnStack, *baseColumn.geologicalStackRecipe, baseColumn.geologicalStackWeight,
-            baseColumn.archetypeHorizontalFilterWidthMeters, normalStepMeters);
+            baseColumn.archetypeHorizontalFilterWidthMeters, normalStepMeters, brickStackCache, precomputedInvariants,
+            precomputedColumnSlot);
     } else if (baseColumn.hasThreeDimensionalLandArchetype &&
-               baseColumn.archetypeThreeDimensionalDetailAmplitudeMeters > 1.0e-5) {
+               baseColumn.archetypeThreeDimensionalDetailAmplitudeMeters > 1.0e-5 &&
+               baseColumn.archetypeWorldContext != nullptr && baseColumn.archetypeRegionalWeights != nullptr) {
         terrainArchetypes::ArchetypeThreeDimensionalColumnCache localCache{};
         const bool hasExternalCache = archetypeColumnCache != nullptr && archetypeColumnCache->initialized;
         if (!hasExternalCache) {
             localCache = terrainArchetypes::prepareArchetypeThreeDimensionalColumnCache(
                 {baseColumn.surfaceDirectionUnit.x, baseColumn.surfaceDirectionUnit.y,
                  baseColumn.surfaceDirectionUnit.z},
-                baseColumn.solidBedElevationMeters, baseColumn.archetypeWorldContext,
-                baseColumn.archetypeRegionalWeights, baseColumn.archetypeHorizontalFilterWidthMeters, false);
+                baseColumn.solidBedElevationMeters, *baseColumn.archetypeWorldContext,
+                *baseColumn.archetypeRegionalWeights, baseColumn.archetypeHorizontalFilterWidthMeters, false);
         }
         const auto& activeCache = hasExternalCache ? *archetypeColumnCache : localCache;
         const core::Vector3Double chartGradient =

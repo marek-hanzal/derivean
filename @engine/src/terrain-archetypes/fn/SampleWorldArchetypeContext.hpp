@@ -9,9 +9,17 @@
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
+#include <array>
 #include <cstdint>
 
 namespace derivean::engine::terrainArchetypes {
+
+struct DirectDelaunayLocationResult {
+    std::uint32_t nearestCellIndex = 0U;
+    std::array<std::uint32_t, 3U> vertexCellIndices{};
+    std::array<double, 3U> barycentricWeights{};
+    bool valid = false;
+};
 
 // Directly locates the SCVT Delaunay triangle via VoronoiSphereGrid walk (with hint), barycentrically interpolates
 // raw PlanetarySurfaceRelief / PlanetColumns physical scalars, applies authoritative ImpactCraterCatalog elevation
@@ -32,6 +40,6 @@ namespace derivean::engine::terrainArchetypes {
     const surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion = nullptr,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters = nullptr,
     const surfaceExplorer::SurfaceRelief* liveRelief = nullptr, const LiveArchetypeEvents& liveEvents = {},
-    DirectColumnTriangleCache* triangleCache = nullptr) noexcept;
+    DirectColumnTriangleCache* triangleCache = nullptr, DirectDelaunayLocationResult* locatedOut = nullptr) noexcept;
 
 } // namespace derivean::engine::terrainArchetypes

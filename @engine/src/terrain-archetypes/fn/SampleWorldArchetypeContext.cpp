@@ -24,12 +24,6 @@
 namespace derivean::engine::terrainArchetypes {
 namespace {
 
-struct DirectDelaunayLocationResult {
-    std::uint32_t nearestCellIndex = 0U;
-    std::array<std::uint32_t, 3U> vertexCellIndices{};
-    std::array<double, 3U> barycentricWeights{};
-};
-
 [[nodiscard]] DirectDelaunayLocationResult locateDirectDelaunayBarycentric(
     const surfaceExplorer::PlanetarySurfaceRelief& planetary, const core::Vector3Double& unitDirection,
     std::uint32_t& delaunayTriangleHintInOut,
@@ -50,6 +44,7 @@ struct DirectDelaunayLocationResult {
                 .vertexCellIndices = singleTriangleRegion->vertexCellIndices,
                 .barycentricWeights = {clampedWeightZero * inverseWeightSum, clampedWeightOne * inverseWeightSum,
                                        clampedWeightTwo * inverseWeightSum},
+                .valid = true,
             };
         }
     }
@@ -60,6 +55,7 @@ struct DirectDelaunayLocationResult {
         .nearestCellIndex = located.nearestCellIndex,
         .vertexCellIndices = located.vertexCellIndices,
         .barycentricWeights = located.barycentricWeights,
+        .valid = true,
     };
 }
 
@@ -71,7 +67,7 @@ WorldArchetypeContext sampleWorldArchetypeContextFromPlanetaryReliefDirect(
     const surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters,
     const surfaceExplorer::SurfaceRelief* liveRelief, const LiveArchetypeEvents& liveEvents,
-    DirectColumnTriangleCache* triangleCache) noexcept {
+    DirectColumnTriangleCache* triangleCache, DirectDelaunayLocationResult* locatedOut) noexcept {
     WorldArchetypeContext context{};
     const core::Vector3Double unitDirection = detail::sanitizeUnitDirectionVector(surfaceDirectionUnit);
     const double resolvedRadiusMeters =
@@ -93,6 +89,9 @@ WorldArchetypeContext sampleWorldArchetypeContextFromPlanetaryReliefDirect(
 
     const DirectDelaunayLocationResult located =
         locateDirectDelaunayBarycentric(planetary, unitDirection, delaunayTriangleHintInOut, singleTriangleRegion);
+    if (locatedOut != nullptr) {
+        *locatedOut = located;
+    }
 
     const std::array<std::uint32_t, 3U> vertexCellIndices =
         planetary.interpolateDelaunay

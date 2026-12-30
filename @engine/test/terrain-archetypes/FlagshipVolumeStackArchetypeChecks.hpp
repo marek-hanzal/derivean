@@ -90,7 +90,8 @@ namespace derivean::engine::test::detail {
     const terrainArchetypes::WorldArchetypeContext& pillarContext,
     const terrainArchetypes::GeologicalStackRecipe& pillarRecipe) noexcept {
     using namespace terrainArchetypes;
-    const PreparedGeologicalColumnStack column = prepareGeologicalColumnStack(pillarContext);
+    const OwnedGeologicalColumnStack ownedColumn = prepareGeologicalColumnStack(pillarContext);
+    const PreparedGeologicalColumnStack& column = ownedColumn.columnStack;
     const core::Vector3Double cliffNormal = core::normalizeVector(
         core::addVectors(core::scaleVector(column.radialUpUnit, 0.25), core::scaleVector(column.dipAxisUnit, 0.97)));
     const ArchetypeLodContext fineLevelOfDetail{0U, 16.0, 0.0, 0.5, 0.05};
@@ -160,11 +161,12 @@ namespace derivean::engine::test::detail {
         if (!resolved.active || !(resolved.activeWeight > 0.99f)) {
             return false;
         }
-        const PreparedGeologicalColumnStack column = prepareGeologicalColumnStack(baseContext);
+        const OwnedGeologicalColumnStack ownedColumn = prepareGeologicalColumnStack(baseContext);
+        const PreparedGeologicalColumnStack& column = ownedColumn.columnStack;
         if (identifier == ArchetypeIdentifier::StratifiedFluvialIncision) {
-            for (std::uint32_t index = 0U; index + 1U < column.horizonCount; ++index) {
+            for (std::uint32_t index = 0U; index + 1U < ownedColumn.horizonProfile.horizonCount; ++index) {
                 ++canyonSedimentaryHorizonCount;
-                canyonConservedSedimentMeters += column.horizons[index].thicknessMeters;
+                canyonConservedSedimentMeters += ownedColumn.horizonProfile.horizons[index].thicknessMeters;
             }
             if (canyonSedimentaryHorizonCount < 6U || canyonSedimentaryHorizonCount > 10U ||
                 std::abs(canyonConservedSedimentMeters - 395.0) > 1.0e-5) {
@@ -178,13 +180,14 @@ namespace derivean::engine::test::detail {
             const double magnitude = core::computeVectorLength(warp.stratigraphicGradientWorld);
             const double horizontal = std::sqrt(std::max(0.0, magnitude * magnitude - vertical * vertical));
             orogenicDipAngleDegrees = std::atan2(horizontal, std::max(vertical, 1.0e-6)) * (180.0 / std::numbers::pi);
-            if (column.horizonCount < 12U || !(orogenicDipAngleDegrees >= 30.0 && orogenicDipAngleDegrees <= 85.0)) {
+            if (ownedColumn.horizonProfile.horizonCount < 12U ||
+                !(orogenicDipAngleDegrees >= 30.0 && orogenicDipAngleDegrees <= 85.0)) {
                 return false;
             }
         } else {
             sandstoneFlyThroughArchVerified =
                 verifyFlagshipMultiValuedSandstoneArchSignedDistance(baseContext, resolved.recipe);
-            if (!sandstoneFlyThroughArchVerified || column.horizonCount < 5U) {
+            if (!sandstoneFlyThroughArchVerified || ownedColumn.horizonProfile.horizonCount < 5U) {
                 return false;
             }
         }
@@ -208,7 +211,8 @@ namespace derivean::engine::test::detail {
             if (index == 12U) {
                 const auto rawBase = evaluateArchetypeLandCornerElevationSample(
                     local.unitDirection, local, weights, 1.0, 2.0, nullptr, nullptr, nullptr, false);
-                const PreparedGeologicalColumnStack localColumn = prepareGeologicalColumnStack(local);
+                const OwnedGeologicalColumnStack localOwned = prepareGeologicalColumnStack(local);
+                const PreparedGeologicalColumnStack& localColumn = localOwned.columnStack;
                 const double cosineSlope = 1.0 / std::sqrt(1.0 + local.localSlopeGradient * local.localSlopeGradient);
                 const core::Vector3Double macroNormal = core::normalizeVector(core::addVectors(
                     core::scaleVector(localColumn.radialUpUnit, cosineSlope),

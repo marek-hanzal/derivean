@@ -2,6 +2,7 @@
 
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalGeologicalPlanetaryFrame.hpp"
+#include "terrain-archetypes/fn/InternalGeologicalRecipeConstants.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
 #include "terrain-archetypes/schema/ArchetypeLodContext.hpp"
 #include "terrain-archetypes/schema/GeologicalStackRecipe.hpp"
@@ -21,34 +22,20 @@ namespace derivean::engine::terrainArchetypes::detail {
 // Evaluates stress-locked parabolic 3D basal arch/window cavities carved through weak unloaded lower horizons beneath
 // thick competent caprock lintels (Bruthans et al. 2014; Peytavie et al. 2009; docs/credits.md). Strictly gated to
 // Band A (suppressOverhangUndercut == false) with lintel headroom protection so Band B outer elevations stay seamless.
-[[nodiscard]] inline double applyBasalArchApertureCarving3D(
-    const core::Vector3Double& worldPositionMeters, double currentSignedDistanceMeters, double baseSignedDistanceMeters,
-    double upwardNormalComponent, const StratigraphicWarpSample& warpSample,
-    const PreparedGeologicalColumnStack& preparedColumn, const GeologicalStackRecipe& recipe,
-    const ArchetypeLodContext& lodContext, bool suppressOverhangUndercut) noexcept {
-    if (suppressOverhangUndercut) {
-        return currentSignedDistanceMeters;
-    }
-    const double archHeightMeters = sanitizeNonNegativeDouble(recipe.basalArchApertureHeightMeters);
-    const double archSpanWidthMeters = sanitizeNonNegativeDouble(recipe.basalArchSpanWidthMeters);
-    const double cellSpacingMeters = sanitizeNonNegativeDouble(recipe.basalArchCellSpacingMeters);
-    if (!(archHeightMeters > 0.5) || !(archSpanWidthMeters > 1.0) || !(cellSpacingMeters > 4.0)) {
+[[nodiscard]] inline double applyBasalArchApertureCarving3DPrepared(
+    const core::Vector3Double& worldPositionMeters, double radialLengthMeters, const core::Vector3Double& sphereMeters,
+    double currentSignedDistanceMeters, double baseSignedDistanceMeters, double upwardNormalComponent,
+    const StratigraphicWarpSample& warpSample, const PreparedGeologicalColumnStack& preparedColumn,
+    const PreparedGeologicalRecipeConstants& constants, bool suppressOverhangUndercut) noexcept {
+    if (suppressOverhangUndercut || !constants.hasBasalArch) {
         return currentSignedDistanceMeters;
     }
 
-    const double lodGate = evaluateThreeDimensionalLodGate(lodContext) *
-                           evaluateWavelengthNyquistWeight(archSpanWidthMeters, lodContext.horizontalFilterWidthMeters);
-    if (!(lodGate > 1.0e-5)) {
-        return currentSignedDistanceMeters;
-    }
-
-    const double radialLengthMeters =
-        core::finitePosition(worldPositionMeters) ? core::computeVectorLength(worldPositionMeters) : 0.0;
     const double relativeElevationMeters =
         (radialLengthMeters - preparedColumn.planetRadiusMeters) - preparedColumn.baseMacroElevationMeters;
-    const double floorClearanceMeters = sanitizeNonNegativeDouble(recipe.basalArchFloorClearanceMeters);
-    const double verticalAboveSillMeters = relativeElevationMeters - floorClearanceMeters;
-    if (verticalAboveSillMeters < -3.0 || verticalAboveSillMeters > archHeightMeters + 4.0) {
+    const double verticalAboveSillMeters = relativeElevationMeters - constants.archFloorClearanceMeters;
+    if (verticalAboveSillMeters < constants.minimumArchSillMeters ||
+        verticalAboveSillMeters > constants.maximumArchSillMeters) {
         return currentSignedDistanceMeters;
     }
 
@@ -62,8 +49,6 @@ namespace derivean::engine::terrainArchetypes::detail {
         return currentSignedDistanceMeters;
     }
 
-    const core::Vector3Double sphereMeters =
-        projectPositionOntoReferenceSphereMeters(worldPositionMeters, preparedColumn.planetRadiusMeters);
     const core::Vector3Double unitDirection = radialLengthMeters > 1.0
                                                   ? core::scaleVector(worldPositionMeters, 1.0 / radialLengthMeters)
                                                   : preparedColumn.radialUpUnit;
@@ -87,8 +72,15 @@ namespace derivean::engine::terrainArchetypes::detail {
 
     const double organicWarpMeters =
         0.35 * core::computeDotProduct(warpSample.domainWarpWorldOffsetMeters, preparedColumn.strikeAxisUnit);
-    const double verticalWarpMeters = 0.25 * warpSample.domainWarpWorldOffsetMeters.coordinateY;
+    // Project warp along local radialUpUnit so arches deform radially at every latitude (equator to poles).
+    const double verticalWarpMeters =
+        0.25 * core::computeDotProduct(warpSample.domainWarpWorldOffsetMeters, preparedColumn.radialUpUnit);
     double bestCarvedSignedDistanceMeters = currentSignedDistanceMeters;
+
+    const double cellSpacingMeters = constants.archCellSpacingMeters;
+    const double inverseCellSpacing = 1.0 / cellSpacingMeters;
+    const double archSpanWidthMeters = constants.archSpanWidthMeters;
+    const double archHeightMeters = constants.archHeightMeters;
 
     for (std::size_t faceIndex = 0U; faceIndex < 3U; ++faceIndex) {
         const double faceGate = faceGates[faceIndex];
@@ -97,9 +89,8 @@ namespace derivean::engine::terrainArchetypes::detail {
         }
         const double primaryCoordinate = faceCoordinates[faceIndex][0U] + organicWarpMeters;
         const double secondaryCoordinate = faceCoordinates[faceIndex][1U] - organicWarpMeters;
-        const std::int64_t cellPrimary = static_cast<std::int64_t>(std::floor(primaryCoordinate / cellSpacingMeters));
-        const std::int64_t cellSecondary =
-            static_cast<std::int64_t>(std::floor(secondaryCoordinate / cellSpacingMeters));
+        const auto cellPrimary = static_cast<std::int64_t>(std::floor(primaryCoordinate * inverseCellSpacing));
+        const auto cellSecondary = static_cast<std::int64_t>(std::floor(secondaryCoordinate * inverseCellSpacing));
 
         const std::uint64_t faceSeed =
             preparedColumn.planetSeed ^ (static_cast<std::uint64_t>(faceIndex + 1U) * 0x4152434843454C33ULL);
@@ -130,7 +121,6 @@ namespace derivean::engine::terrainArchetypes::detail {
         if (std::abs(normalizedTransverse) > 1.35) {
             continue;
         }
-        // Parabolic stress-trajectory vault: ceiling curves down smoothly into sturdy side abutments.
         const double archVaultCeilingMeters =
             effectiveArchHeightMeters * std::max(0.0, 1.0 - 0.92 * normalizedTransverse * normalizedTransverse);
         const double localHeightMeters = verticalAboveSillMeters + verticalWarpMeters;
@@ -140,14 +130,13 @@ namespace derivean::engine::terrainArchetypes::detail {
         const double tunnelLengthHalfSpanMeters = 0.48 * cellSpacingMeters;
         const double tunnelEndDistanceMeters = std::abs(alongTunnelMeters) - tunnelLengthHalfSpanMeters;
 
-        // Smooth intersection of tunnel half-spaces: negative inside open arch air, positive outside in solid rock.
         const double crossSectionInteriorDistanceMeters = evaluatePolynomialSmoothMaximum(
             evaluatePolynomialSmoothMaximum(floorBarrierDistanceMeters, vaultCeilingDistanceMeters, 1.4),
             abutmentWallDistanceMeters, 1.4);
         const double tunnelInteriorDistanceMeters =
             evaluatePolynomialSmoothMaximum(crossSectionInteriorDistanceMeters, tunnelEndDistanceMeters, 2.0);
         const double carvedAirSignedDistanceMeters =
-            -tunnelInteriorDistanceMeters * faceGate * lintelSafetyGate * lodGate;
+            -tunnelInteriorDistanceMeters * faceGate * lintelSafetyGate * constants.archLodGate;
         if (carvedAirSignedDistanceMeters > bestCarvedSignedDistanceMeters - 2.0) {
             bestCarvedSignedDistanceMeters =
                 evaluatePolynomialSmoothMaximum(bestCarvedSignedDistanceMeters, carvedAirSignedDistanceMeters, 1.15);

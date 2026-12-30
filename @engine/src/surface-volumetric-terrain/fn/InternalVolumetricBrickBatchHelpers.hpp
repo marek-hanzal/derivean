@@ -6,6 +6,7 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-volumetric-terrain/fn/BuildVolumetricTerrainBrick.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricGeologicalStackGate.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricLiveOverlayFootprints.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
@@ -45,6 +46,9 @@ struct BakedVolumetricBrickBatchResult {
         return effectiveRevision;
     }
     const glm::dvec3 observerDirectionUnit = surfaceExplorer::surfaceGroundDirection(explorer, radiusMeters);
+    if (isGeologicalVolumeStackActiveAtDirection(liveRelief, observerDirectionUnit, radiusMeters)) {
+        return effectiveRevision;
+    }
     if (stratifiedContinuum::ensureNearFieldStratifiedMatterVolumeTiles(liveRelief, observerDirectionUnit, radiusMeters,
                                                                         workQueue)) {
         effectiveRevision.stratifiedContinuumRevision = std::max(

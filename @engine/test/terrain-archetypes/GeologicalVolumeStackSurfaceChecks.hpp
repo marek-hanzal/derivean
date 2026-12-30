@@ -15,8 +15,8 @@ namespace derivean::engine::test::detail {
 
 [[nodiscard]] inline bool verifyVolumeStackBrittleConjugateFractures() {
     using namespace terrainArchetypes;
-    const PreparedGeologicalColumnStack brittleColumn = makeUniformCompetenceColumnFixture(0.84f, 0.88f);
-    const PreparedGeologicalColumnStack ductileColumn = makeUniformCompetenceColumnFixture(0.24f, 0.12f);
+    const OwnedGeologicalColumnStack brittleColumn = makeUniformCompetenceColumnFixture(0.84f, 0.88f);
+    const OwnedGeologicalColumnStack ductileColumn = makeUniformCompetenceColumnFixture(0.24f, 0.12f);
     GeologicalStackRecipe recipe = jointedBlockyBedrockRecipe;
     recipe.beddingTiltDegrees = 0.0;
     recipe.foldAmplitudeMeters = 0.0;
@@ -77,8 +77,8 @@ namespace derivean::engine::test::detail {
     constexpr double degreesToRadians = std::numbers::pi / 180.0;
 
     // 5a: ~35 deg talus repose wedge beneath a 65 deg cliff face.
-    PreparedGeologicalColumnStack cliffColumn = makeUniformCompetenceColumnFixture(0.85f, 0.80f);
-    cliffColumn.localSlopeGradient = 2.2;
+    OwnedGeologicalColumnStack cliffColumn = makeUniformCompetenceColumnFixture(0.85f, 0.80f);
+    cliffColumn.columnStack.localSlopeGradient = 2.2f;
     GeologicalStackRecipe talusRecipe{};
     talusRecipe.softLayerRecessDepthMeters = 0.0;
     talusRecipe.hardLedgeProtrusionMeters = 0.0;
@@ -117,20 +117,20 @@ namespace derivean::engine::test::detail {
     const double measuredTalusSlope = std::abs(talusHeightTwo - talusHeightOne) / 2.0;
 
     // 5b & 5c: 3D soil cap adds positive thickness; zero snow at 300 K vs positive snow at 260 K.
-    PreparedGeologicalColumnStack moistColumn = makeUniformCompetenceColumnFixture(0.60f, 0.50f);
-    moistColumn.soilThicknessMeters = 0.80;
-    moistColumn.poreMoistureFraction = 0.75;
-    moistColumn.vegetationCoverFactor = 0.70;
-    moistColumn.snowThicknessMeters = 0.85;
-    moistColumn.surfaceTemperatureKelvin = 300.0;
-    PreparedGeologicalColumnStack bareDryColumn = moistColumn;
-    bareDryColumn.soilThicknessMeters = 0.0;
-    bareDryColumn.snowThicknessMeters = 0.0;
-    PreparedGeologicalColumnStack coldSnowColumn = bareDryColumn;
-    coldSnowColumn.snowThicknessMeters = 0.85;
-    coldSnowColumn.surfaceTemperatureKelvin = 260.0;
-    PreparedGeologicalColumnStack warmSoilOnlyColumn = moistColumn;
-    warmSoilOnlyColumn.snowThicknessMeters = 0.0;
+    OwnedGeologicalColumnStack moistColumn = makeUniformCompetenceColumnFixture(0.60f, 0.50f);
+    moistColumn.columnStack.soilThicknessMeters = 0.80f;
+    moistColumn.columnStack.poreMoistureFraction = 0.75f;
+    moistColumn.columnStack.vegetationCoverFactor = 0.70f;
+    moistColumn.columnStack.snowThicknessMeters = 0.85f;
+    moistColumn.columnStack.surfaceTemperatureKelvin = 300.0f;
+    OwnedGeologicalColumnStack bareDryColumn = moistColumn;
+    bareDryColumn.columnStack.soilThicknessMeters = 0.0f;
+    bareDryColumn.columnStack.snowThicknessMeters = 0.0f;
+    OwnedGeologicalColumnStack coldSnowColumn = bareDryColumn;
+    coldSnowColumn.columnStack.snowThicknessMeters = 0.85f;
+    coldSnowColumn.columnStack.surfaceTemperatureKelvin = 260.0f;
+    OwnedGeologicalColumnStack warmSoilOnlyColumn = moistColumn;
+    warmSoilOnlyColumn.columnStack.snowThicknessMeters = 0.0f;
 
     const core::Vector3Double gentleSlopeNormal = core::normalizeVector(core::Vector3Double{0.20, 1.0, 0.0});
     const core::Vector3Double surfacePosition = makeColumnLocalWorldPosition(moistColumn, 0.0, 0.0, 0.0);
@@ -144,7 +144,7 @@ namespace derivean::engine::test::detail {
         surfacePosition, 0.0, gentleSlopeNormal, coldSnowColumn, mantledHillslopeRecipe, ArchetypeLodContext{});
 
     // 6: Coarse LOD (horizontalFilterWidthMeters = 200 m) disables sub-grid overhangs while preserving s(x, y, z).
-    const PreparedGeologicalColumnStack overhangColumn = makeStratifiedOverhangColumnFixture();
+    const OwnedGeologicalColumnStack overhangColumn = makeStratifiedOverhangColumnFixture();
     GeologicalStackRecipe nyquistRecipe = stratifiedEscarpmentRecipe;
     nyquistRecipe.talusDepositThicknessMeters = 0.0;
     nyquistRecipe.soilMantleCapThicknessMeters = 0.0;

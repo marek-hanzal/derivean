@@ -185,8 +185,9 @@ bool verifySeamlessEquatorialTileOverlapAndPostRevisionCavityReconcile() {
     deepExplorer.flying = false;
     deepExplorer.grounded = true;
     reconcileSurfaceSupport(deepExplorer, radiusMeters, *relief, *nextRelief);
-    if (!nextRelief->stratifiedContinuumCache->hasAnyResidentActiveTile()) {
-        std::printf("stratifiedContinuum FAIL: post-revision reconcile did not recompile near-field tile\n");
+    if (nextRelief->stratifiedContinuumCache->hasAnyResidentActiveTile()) {
+        std::printf(
+            "stratifiedContinuum FAIL: P0.5 post-revision reconcile woke legacy regional tile on VolumeStack\n");
         return false;
     }
 

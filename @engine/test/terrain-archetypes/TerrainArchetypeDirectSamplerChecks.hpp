@@ -197,7 +197,7 @@ namespace derivean::engine::test::detail {
         std::abs(columnProvenance.sedimentLithificationFraction - 0.72) < 1.0e-6 &&
         std::abs(columnProvenance.glacialErosionDepthMeters - 190.0) < 1.0e-6 &&
         std::abs(columnProvenance.vegetationCarbonKilogramsPerSquareMeter - 12.5) < 1.0e-6 &&
-        std::abs(columnProvenance.volcanicEdificeThicknessMeters - 500.0) < 1.0e-6 && columnStrikeDot < 1.0e-12 &&
+        std::abs(columnProvenance.extrusiveEdificeThicknessMeters - 500.0) < 1.0e-6 && columnStrikeDot < 1.0e-12 &&
         std::abs(core::computeVectorLength(columnProvenance.tectonicStrikeWorldUnit) - 1.0) < 1.0e-12 &&
         std::abs(directProvenance.coarseSiliciclasticThicknessMeters - 140.0) < 1.0e-5 &&
         std::abs(directProvenance.budykoAridityIndex - 2.4) < 1.0e-4 &&

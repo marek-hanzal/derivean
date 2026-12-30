@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
@@ -32,21 +33,23 @@ inline constexpr std::uint64_t microClutterVegetationStreamSeedSalt = 0x56454754
 [[nodiscard]] inline double evaluateSculptedSurfaceElevationMeters(
     const core::Vector3Double& unitDirection, const WorldArchetypeContext& worldContext,
     const RegionalArchetypeWeights& regionalWeights, double horizontalFilterWidthMeters,
-    ArchetypeCachedPointSample* cachedPointOut = nullptr) noexcept {
+    ArchetypeCachedPointSample* cachedPointOut = nullptr,
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState = nullptr) noexcept {
     if (regionalWeights.isFallback || regionalWeights.primaryIdentifier == ArchetypeIdentifier::LiquidWaterOcean ||
         regionalWeights.primaryIdentifier == ArchetypeIdentifier::MoltenSilicateOcean) {
         return worldContext.elevationMeters;
     }
     const ArchetypeLandCornerElevationSample sample = evaluateArchetypeLandCornerElevationSample(
-        unitDirection, worldContext, regionalWeights, 1.0, horizontalFilterWidthMeters, cachedPointOut);
+        unitDirection, worldContext, regionalWeights, 1.0, horizontalFilterWidthMeters, cachedPointOut, nullptr,
+        stratigraphyState, true);
     return sample.valid ? sample.solidBedElevationMeters : worldContext.elevationMeters;
 }
 
-[[nodiscard]] inline core::Vector3Double evaluateSculptedTerrainNormal(const core::Vector3Double& candidateDirection,
-                                                                       double sculptedElevationMeters,
-                                                                       const WorldArchetypeContext& worldContext,
-                                                                       const RegionalArchetypeWeights& regionalWeights,
-                                                                       double horizontalFilterWidthMeters) noexcept {
+[[nodiscard]] inline core::Vector3Double evaluateSculptedTerrainNormal(
+    const core::Vector3Double& candidateDirection, double sculptedElevationMeters,
+    const WorldArchetypeContext& worldContext, const RegionalArchetypeWeights& regionalWeights,
+    double horizontalFilterWidthMeters,
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState = nullptr) noexcept {
     if (regionalWeights.isFallback || regionalWeights.primaryIdentifier == ArchetypeIdentifier::LiquidWaterOcean ||
         regionalWeights.primaryIdentifier == ArchetypeIdentifier::MoltenSilicateOcean) {
         return candidateDirection;
@@ -63,10 +66,10 @@ inline constexpr std::uint64_t microClutterVegetationStreamSeedSalt = 0x56454754
         core::addVectors(candidateDirection, core::scaleVector(eastTangent, stepMeters / planetRadiusMeters)));
     const core::Vector3Double northDirection = sanitizeUnitDirectionVector(
         core::addVectors(candidateDirection, core::scaleVector(northTangent, stepMeters / planetRadiusMeters)));
-    const double eastElevation = evaluateSculptedSurfaceElevationMeters(eastDirection, worldContext, regionalWeights,
-                                                                        horizontalFilterWidthMeters);
-    const double northElevation = evaluateSculptedSurfaceElevationMeters(northDirection, worldContext, regionalWeights,
-                                                                         horizontalFilterWidthMeters);
+    const double eastElevation = evaluateSculptedSurfaceElevationMeters(
+        eastDirection, worldContext, regionalWeights, horizontalFilterWidthMeters, nullptr, stratigraphyState);
+    const double northElevation = evaluateSculptedSurfaceElevationMeters(
+        northDirection, worldContext, regionalWeights, horizontalFilterWidthMeters, nullptr, stratigraphyState);
     const double gradientEast = (eastElevation - sculptedElevationMeters) / stepMeters;
     const double gradientNorth = (northElevation - sculptedElevationMeters) / stepMeters;
     return sanitizeUnitDirectionVector(
@@ -96,28 +99,29 @@ struct MicroClutterAnchorSurfaceState {
 [[nodiscard]] inline MicroClutterAnchorSurfaceState evaluateMicroClutterAnchorSurfaceState(
     const core::Vector3Double& anchorDirection, const WorldArchetypeContext& localContext,
     const RegionalArchetypeWeights& regionalWeights, const ArchetypeLodContext& lodContext,
-    const ArchetypeDebugSettings& volumeOnlySettings, double safeRadiusMeters, double safeFilterMeters) noexcept {
+    const ArchetypeDebugSettings& volumeOnlySettings, double safeRadiusMeters, double safeFilterMeters,
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState = nullptr) noexcept {
     MicroClutterAnchorSurfaceState state{};
     state.localFeature = evaluateLocalFeatureArchetype(localContext.worldPositionMeters, localContext, regionalWeights,
                                                        lodContext, volumeOnlySettings);
     ArchetypeCachedPointSample anchorCachedPoint{};
-    state.anchorElevationMeters = evaluateSculptedSurfaceElevationMeters(anchorDirection, localContext, regionalWeights,
-                                                                         safeFilterMeters, &anchorCachedPoint);
+    state.anchorElevationMeters = evaluateSculptedSurfaceElevationMeters(
+        anchorDirection, localContext, regionalWeights, safeFilterMeters, &anchorCachedPoint, stratigraphyState);
     state.anchorSurfaceMeters = core::scaleVector(anchorDirection, safeRadiusMeters + state.anchorElevationMeters);
     state.terrainNormalUnit = evaluateSculptedTerrainNormal(anchorDirection, state.anchorElevationMeters, localContext,
-                                                            regionalWeights, safeFilterMeters);
-    state.geologicalDrive =
-        evaluateMicroClutterGeologicalDrive(state.anchorSurfaceMeters, state.terrainNormalUnit, localContext,
-                                            regionalWeights, state.localFeature.volume, &anchorCachedPoint);
+                                                            regionalWeights, safeFilterMeters, stratigraphyState);
+    state.geologicalDrive = evaluateMicroClutterGeologicalDrive(
+        state.anchorSurfaceMeters, state.terrainNormalUnit, localContext, regionalWeights, state.localFeature.volume,
+        &anchorCachedPoint, stratigraphyState);
     return state;
 }
 
 template <typename SampleContextCallback>
-void scatterMicroClutterTileInstances(const MicroClutterTileBounds& tileBounds, std::uint64_t planetSeed,
-                                      const ArchetypeLodContext& lodContext,
-                                      const ArchetypeDebugSettings& debugSettings,
-                                      SampleContextCallback&& sampleWorldContext,
-                                      std::vector<ArchetypeInstanceRecord>& instancesOut) {
+void scatterMicroClutterTileInstances(
+    const MicroClutterTileBounds& tileBounds, std::uint64_t planetSeed, const ArchetypeLodContext& lodContext,
+    const ArchetypeDebugSettings& debugSettings, SampleContextCallback&& sampleWorldContext,
+    std::vector<ArchetypeInstanceRecord>& instancesOut,
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState = nullptr) {
     if (!debugSettings.enableMicroLayer || !debugSettings.enableInstanceChannel || debugSettings.forceFallbackMode ||
         !(tileBounds.edgeMeters > 0.0)) {
         return;
@@ -154,7 +158,7 @@ void scatterMicroClutterTileInstances(const MicroClutterTileBounds& tileBounds, 
                 }
                 const MicroClutterAnchorSurfaceState surfaceState = evaluateMicroClutterAnchorSurfaceState(
                     anchor.unitDirection, localContext, regionalWeights, lodContext, volumeOnlySettings,
-                    safeRadiusMeters, safeFilterMeters);
+                    safeRadiusMeters, safeFilterMeters, stratigraphyState);
                 const DetachedClastCandidateProfile profile = evaluateDetachedClastProfile(
                     localContext, regionalWeights, surfaceState.localFeature.volume, surfaceState.terrainNormalUnit,
                     anchor.unitDirection, surfaceState.geologicalDrive,
@@ -171,9 +175,9 @@ void scatterMicroClutterTileInstances(const MicroClutterTileBounds& tileBounds, 
                     const double memberElevation =
                         index == 0U
                             ? surfaceState.anchorElevationMeters
-                            : evaluateSculptedSurfaceElevationMeters(members[index].unitDirection,
-                                                                     sampleWorldContext(members[index].unitDirection),
-                                                                     regionalWeights, safeFilterMeters);
+                            : evaluateSculptedSurfaceElevationMeters(
+                                  members[index].unitDirection, sampleWorldContext(members[index].unitDirection),
+                                  regionalWeights, safeFilterMeters, nullptr, stratigraphyState);
                     instancesOut.push_back(buildDetachedClastMemberRecord(
                         members[index],
                         core::scaleVector(members[index].unitDirection, safeRadiusMeters + memberElevation),
@@ -205,7 +209,7 @@ void scatterMicroClutterTileInstances(const MicroClutterTileBounds& tileBounds, 
                 }
                 const MicroClutterAnchorSurfaceState surfaceState = evaluateMicroClutterAnchorSurfaceState(
                     anchor.unitDirection, localContext, regionalWeights, lodContext, volumeOnlySettings,
-                    safeRadiusMeters, safeFilterMeters);
+                    safeRadiusMeters, safeFilterMeters, stratigraphyState);
                 const GroundVegetationHabitabilitySample habitability = evaluateGroundVegetationHabitability(
                     localContext, regionalWeights, surfaceState.localFeature.volume, surfaceState.terrainNormalUnit,
                     anchor.unitDirection, surfaceState.geologicalDrive);
@@ -219,11 +223,10 @@ void scatterMicroClutterTileInstances(const MicroClutterTileBounds& tileBounds, 
                         continue;
                     }
                     const double memberElevation =
-                        index == 0U
-                            ? surfaceState.anchorElevationMeters
-                            : evaluateSculptedSurfaceElevationMeters(tufts[index].unitDirection,
-                                                                     sampleWorldContext(tufts[index].unitDirection),
-                                                                     regionalWeights, safeFilterMeters);
+                        index == 0U ? surfaceState.anchorElevationMeters
+                                    : evaluateSculptedSurfaceElevationMeters(
+                                          tufts[index].unitDirection, sampleWorldContext(tufts[index].unitDirection),
+                                          regionalWeights, safeFilterMeters, nullptr, stratigraphyState);
                     instancesOut.push_back(buildGroundVegetationTuftRecord(
                         tufts[index], core::scaleVector(tufts[index].unitDirection, safeRadiusMeters + memberElevation),
                         surfaceState.terrainNormalUnit, surfaceState.localFeature.volume, habitability));

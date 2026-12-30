@@ -55,19 +55,20 @@ namespace derivean::engine::test::detail {
            std::isfinite(sample.stratigraphicBandPhase) && std::isfinite(sample.temperatureKelvin);
 }
 
-[[nodiscard]] inline terrainArchetypes::PreparedGeologicalColumnStack makeStratifiedOverhangColumnFixture() noexcept {
+[[nodiscard]] inline terrainArchetypes::OwnedGeologicalColumnStack makeStratifiedOverhangColumnFixture() noexcept {
     using namespace terrainArchetypes;
-    PreparedGeologicalColumnStack column{};
+    OwnedGeologicalColumnStack owned{};
+    PreparedGeologicalColumnStack& column = owned.columnStack;
     column.radialUpUnit = core::Vector3Double{0.0, 1.0, 0.0};
     column.strikeAxisUnit = core::Vector3Double{0.0, 0.0, 1.0};
     column.dipAxisUnit = core::Vector3Double{1.0, 0.0, 0.0};
     column.planetRadiusMeters = defaultPlanetRadiusMeters;
     column.baseMacroElevationMeters = 100.0;
-    column.surfaceTemperatureKelvin = 292.0;
-    column.localSlopeGradient = 1.0;
+    column.surfaceTemperatureKelvin = 292.0f;
+    column.localSlopeGradient = 1.0f;
     column.planetSeed = 1337U;
-    column.horizonCount = 3U;
-    column.horizons[0U] = PreparedGeologicalHorizon{
+    owned.horizonProfile.horizonCount = 3U;
+    owned.horizonProfile.horizons[0U] = PreparedGeologicalHorizon{
         .horizonTopDepthMeters = 0.0,
         .thicknessMeters = 6.0,
         .hardness = 0.94f,
@@ -78,7 +79,7 @@ namespace derivean::engine::test::detail {
         .sourceHorizonIndex = 2U,
         .basalUnconformitySharpness = 0.90f,
     };
-    column.horizons[1U] = PreparedGeologicalHorizon{
+    owned.horizonProfile.horizons[1U] = PreparedGeologicalHorizon{
         .horizonTopDepthMeters = 6.0,
         .thicknessMeters = 8.0,
         .hardness = 0.12f,
@@ -89,7 +90,7 @@ namespace derivean::engine::test::detail {
         .sourceHorizonIndex = 1U,
         .basalUnconformitySharpness = 0.85f,
     };
-    column.horizons[2U] = PreparedGeologicalHorizon{
+    owned.horizonProfile.horizons[2U] = PreparedGeologicalHorizon{
         .horizonTopDepthMeters = 14.0,
         .thicknessMeters = 2'000.0,
         .hardness = 0.88f,
@@ -100,18 +101,19 @@ namespace derivean::engine::test::detail {
         .sourceHorizonIndex = 0U,
         .basalUnconformitySharpness = 0.90f,
     };
-    return column;
+    column.horizonProfile = &owned.horizonProfile;
+    return owned;
 }
 
-[[nodiscard]] inline terrainArchetypes::PreparedGeologicalColumnStack makeUniformCompetenceColumnFixture(
+[[nodiscard]] inline terrainArchetypes::OwnedGeologicalColumnStack makeUniformCompetenceColumnFixture(
     float hardness, float brittleness) noexcept {
-    terrainArchetypes::PreparedGeologicalColumnStack column = makeStratifiedOverhangColumnFixture();
-    column.horizonCount = 1U;
-    column.horizons[0U].horizonTopDepthMeters = 0.0;
-    column.horizons[0U].thicknessMeters = 2'000.0;
-    column.horizons[0U].hardness = hardness;
-    column.horizons[0U].brittleness = brittleness;
-    return column;
+    terrainArchetypes::OwnedGeologicalColumnStack owned = makeStratifiedOverhangColumnFixture();
+    owned.horizonProfile.horizonCount = 1U;
+    owned.horizonProfile.horizons[0U].horizonTopDepthMeters = 0.0;
+    owned.horizonProfile.horizons[0U].thicknessMeters = 2'000.0;
+    owned.horizonProfile.horizons[0U].hardness = hardness;
+    owned.horizonProfile.horizons[0U].brittleness = brittleness;
+    return owned;
 }
 
 [[nodiscard]] inline core::Vector3Double makeColumnLocalWorldPosition(

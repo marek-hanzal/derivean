@@ -9,6 +9,7 @@
 #include "surface-volumetric-terrain/fn/BuildVolumetricTerrainBrick.hpp"
 #include "surface-volumetric-terrain/fn/EvaluateVolumetricTerrainMatter.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricColumnPrepare.hpp"
+#include "surface-volumetric-terrain/fn/PlanVolumetricTerrainBricks.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainCacheRevision.hpp"
 #include "surface-volumetric-terrain/service/VolumetricTerrainBrickCache.hpp"
@@ -104,6 +105,24 @@ bool verifySmoothDippingHillsideHasZeroContourTerraceStairs() {
         .revision = 1U,
     };
 
+    // P0.5 contract: on active VolumeStack hillsides, an unmutated regional tile must not override VolumeStack SDF;
+    // once explicitly live-mutated, the stratified continuum tile seamlessly blends without contour stair-stepping.
+    {
+        std::uint32_t probeHint = invalidDelaunayTriangleHint;
+        const VolumetricTerrainColumnContext probeColumn =
+            sampleVolumetricTerrainColumn(explorer, *hillsidePlanetary, testEarthRadiusMeters, {0.0, 0.0}, probeHint,
+                                          0.25, 1.0, nullptr, nullptr, &relief, true);
+        const auto probeStack = prepareVolumetricGeologicalColumnStack(probeColumn, nullptr);
+        const auto probePrepared = surfaceVolumetricTerrain::detail::prepareVolumetricColumn(
+            probeColumn, probeColumn.hasGeologicalStackRecipe ? &probeStack.columnStack : nullptr);
+        if (probeColumn.hasGeologicalStackRecipe && probePrepared.stratifiedContinuumTileCount != 0U) {
+            std::printf("stratifiedContinuum FAIL: P0.5 unmutated regional tile leaked onto active VolumeStack\n");
+            return false;
+        }
+    }
+    static_cast<void>(cache->mutateResidentTile(quadTile->key, [](StratifiedMatterVolumeTile&) {
+    }));
+
     // Sample 32 sub-cell positions (0.25 m step = 8 m span) across the compiled dipping slope and verify:
     // (1) legacy 1D wave-table contour embossing is 0.0, (2) zero contour stair-stepping oscillations,
     // (3) strictly monotonic smooth slope matching the underlying linear elevation gradient.
@@ -195,12 +214,20 @@ bool verifyCompiledOutcropBrickMaterialAndSelectiveCacheEviction() {
     };
     VolumetricTerrainBrickCache brickCache{64U};
     const VolumetricTerrainCacheRevision revisionBefore = buildVolumetricTerrainCacheRevision(relief, 1U);
-    const VolumetricTerrainBrickKey overlappingKey{
+    const VolumetricTerrainColumnGrid escarpmentGrid =
+        sampleVolumetricTerrainColumnGrid(explorer, *escarpmentPlanetary, testEarthRadiusMeters, 0, 0, 4U, &relief);
+    VolumetricTerrainBrickKey overlappingKey{
         .originEastMeters = 0,
         .originElevationMeters = 120,
         .originSouthMeters = 0,
         .brickEdgeMeters = 4U,
     };
+    for (const VolumetricTerrainBrickKey& candidateKey : planVolumetricTerrainBricksFromColumnGrid(escarpmentGrid)) {
+        if (!buildVolumetricTerrainBrickMesh(escarpmentGrid, candidateKey).empty) {
+            overlappingKey = candidateKey;
+            break;
+        }
+    }
     const VolumetricTerrainBrickKey distantKey{
         .originEastMeters = 160,
         .originElevationMeters = 256,

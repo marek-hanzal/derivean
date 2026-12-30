@@ -114,6 +114,17 @@ struct ConstantPlanetaryAxisSelection {
     for (std::size_t slot = 0U; slot < selection.count; ++slot) {
         selection.bindings[slot].weight *= inverseWeightSum;
     }
+    // Stable descending sort by weight so bindings[0] is guaranteed argmax(weight) and 4->3 truncation never drops a
+    // higher-weight axis.
+    for (std::size_t outerIndex = 0U; outerIndex < selection.count; ++outerIndex) {
+        for (std::size_t innerIndex = 0U; innerIndex + 1U < selection.count - outerIndex; ++innerIndex) {
+            if (selection.bindings[innerIndex].weight < selection.bindings[innerIndex + 1U].weight) {
+                const ConstantPlanetaryAxisBinding temporary = selection.bindings[innerIndex];
+                selection.bindings[innerIndex] = selection.bindings[innerIndex + 1U];
+                selection.bindings[innerIndex + 1U] = temporary;
+            }
+        }
+    }
     return selection;
 }
 

@@ -133,7 +133,7 @@ inline constexpr GeologicalStackRecipe precipitatedCarbonateTerraceRecipe{
     .hardLedgeProtrusionMeters = 0.65,
     .overhangEnvelopeVerticalMeters = 8.0,
     .gullyIncisionScaleMeters = 14.0,
-    .carbonateRimstoneLipOverhangMeters = 0.55,
+    .precipitateTerraceLipOverhangMeters = 0.55,
     .conjugateJointSetCount = 2U,
     .primaryJointSpacingMeters = 14.0,
     .secondaryJointSpacingMeters = 20.0,

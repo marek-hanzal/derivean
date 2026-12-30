@@ -1,3 +1,4 @@
+// Cohesive owner (257 lines): rank-1 planar shortcut and truncated-SVD/Jacobi QEF solver with cell-box ray clamping.
 #include "dual-contouring/fn/SolveQuadricErrorFunction.hpp"
 
 #include "dual-contouring/fn/InternalJacobiEigenDecomposition.hpp"
@@ -131,25 +132,72 @@ QuadricSolution solveQuadricErrorFunction(const QuadricErrorFunction& quadricErr
     const glm::dvec3 shiftedRightHandSide =
         quadricErrorFunction.projectionVector - multiplyCovarianceMatrix(quadricErrorFunction, massPointLocalMeters);
 
-    const detail::SymmetricEigenDecomposition decomposition =
-        detail::decomposeSymmetricCovariance(quadricErrorFunction);
-    const double maximumEigenvalue =
-        std::max({0.0, decomposition.eigenvalues[0], decomposition.eigenvalues[1], decomposition.eigenvalues[2]});
     const double sanitizedThreshold =
         (std::isfinite(relativeSingularValueThreshold) && relativeSingularValueThreshold >= 0.0)
             ? relativeSingularValueThreshold
             : defaultQuadricRelativeSingularValueThreshold;
-    const double eigenvalueCutoff =
-        std::max(sanitizedThreshold * sanitizedThreshold * maximumEigenvalue, minimumQuadricEigenvalueFloor);
+    const double thresholdSquared = sanitizedThreshold * sanitizedThreshold;
 
     glm::dvec3 localOffsetMeters{};
     std::uint8_t effectiveRank = 0U;
-    for (std::size_t modeIndex = 0U; modeIndex < 3U; ++modeIndex) {
-        const double eigenvalue = decomposition.eigenvalues[modeIndex];
-        if (eigenvalue > eigenvalueCutoff) {
-            const glm::dvec3 eigenvector = decomposition.eigenvectors[modeIndex];
-            localOffsetMeters += (glm::dot(eigenvector, shiftedRightHandSide) / eigenvalue) * eigenvector;
-            ++effectiveRank;
+    bool usedPlanarRankOneShortcut = false;
+
+    // Exact rank-1 planar fast path: for positive-semidefinite A, trace(A) - lambda1 = lambda2 + lambda3 >= lambda2.
+    // Two power iterations + eigenvector residual check mathematically certify rank-1 planar cells without Jacobi.
+    const double matrixTrace =
+        quadricErrorFunction.covarianceXX + quadricErrorFunction.covarianceYY + quadricErrorFunction.covarianceZZ;
+    if (std::isfinite(matrixTrace) && matrixTrace > minimumQuadricEigenvalueFloor) {
+        glm::dvec3 seedColumn{};
+        if (quadricErrorFunction.covarianceXX >= quadricErrorFunction.covarianceYY &&
+            quadricErrorFunction.covarianceXX >= quadricErrorFunction.covarianceZZ) {
+            seedColumn = {quadricErrorFunction.covarianceXX, quadricErrorFunction.covarianceXY,
+                          quadricErrorFunction.covarianceXZ};
+        } else if (quadricErrorFunction.covarianceYY >= quadricErrorFunction.covarianceZZ) {
+            seedColumn = {quadricErrorFunction.covarianceXY, quadricErrorFunction.covarianceYY,
+                          quadricErrorFunction.covarianceYZ};
+        } else {
+            seedColumn = {quadricErrorFunction.covarianceXZ, quadricErrorFunction.covarianceYZ,
+                          quadricErrorFunction.covarianceZZ};
+        }
+        const double seedLengthSquared = glm::dot(seedColumn, seedColumn);
+        if (seedLengthSquared > 1.0e-24) {
+            glm::dvec3 candidateEigenvector = seedColumn / std::sqrt(seedLengthSquared);
+            const glm::dvec3 firstProduct = multiplyCovarianceMatrix(quadricErrorFunction, candidateEigenvector);
+            const double firstLengthSquared = glm::dot(firstProduct, firstProduct);
+            if (firstLengthSquared > 1.0e-24) {
+                candidateEigenvector = firstProduct / std::sqrt(firstLengthSquared);
+                const glm::dvec3 secondProduct = multiplyCovarianceMatrix(quadricErrorFunction, candidateEigenvector);
+                const double rayleighEigenvalue = glm::dot(candidateEigenvector, secondProduct);
+                const glm::dvec3 eigenResidual = secondProduct - rayleighEigenvalue * candidateEigenvector;
+                const double eigenvalueCutoff =
+                    std::max(thresholdSquared * rayleighEigenvalue, minimumQuadricEigenvalueFloor);
+                const double remainingTraceBound = matrixTrace - rayleighEigenvalue;
+                if (rayleighEigenvalue > eigenvalueCutoff && remainingTraceBound >= -1.0e-12 * matrixTrace &&
+                    remainingTraceBound <= 0.90 * eigenvalueCutoff &&
+                    glm::dot(eigenResidual, eigenResidual) <= 1.0e-22 * rayleighEigenvalue * rayleighEigenvalue) {
+                    localOffsetMeters = (glm::dot(candidateEigenvector, shiftedRightHandSide) / rayleighEigenvalue) *
+                                        candidateEigenvector;
+                    effectiveRank = 1U;
+                    usedPlanarRankOneShortcut = true;
+                }
+            }
+        }
+    }
+
+    if (!usedPlanarRankOneShortcut) {
+        const detail::SymmetricEigenDecomposition decomposition =
+            detail::decomposeSymmetricCovariance(quadricErrorFunction);
+        const double maximumEigenvalue =
+            std::max({0.0, decomposition.eigenvalues[0], decomposition.eigenvalues[1], decomposition.eigenvalues[2]});
+        const double eigenvalueCutoff = std::max(thresholdSquared * maximumEigenvalue, minimumQuadricEigenvalueFloor);
+
+        for (std::size_t modeIndex = 0U; modeIndex < 3U; ++modeIndex) {
+            const double eigenvalue = decomposition.eigenvalues[modeIndex];
+            if (eigenvalue > eigenvalueCutoff) {
+                const glm::dvec3 eigenvector = decomposition.eigenvectors[modeIndex];
+                localOffsetMeters += (glm::dot(eigenvector, shiftedRightHandSide) / eigenvalue) * eigenvector;
+                ++effectiveRank;
+            }
         }
     }
 

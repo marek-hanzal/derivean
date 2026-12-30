@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/fn/CompositeSurfaceReliefOverlays.hpp"
@@ -78,7 +79,8 @@ namespace derivean::engine::surfaceExplorer::detail {
                 planetary, directionCore, radiusMeters, triangleHintInOut, nullptr, nullptr, liveRelief);
         const terrainArchetypes::ArchetypeLandCornerElevationSample cornerSample =
             terrainArchetypes::evaluateArchetypeLandCornerElevationSample(
-                neighborContext.unitDirection, neighborContext, column.archetypeRegionalWeights, 1.0, 0.25);
+                neighborContext.unitDirection, neighborContext, column.archetypeRegionalWeights, 1.0, 0.25, nullptr,
+                nullptr, nullptr, false);
         return (cornerSample.valid && std::isfinite(cornerSample.solidBedElevationMeters))
                    ? cornerSample.solidBedElevationMeters
                    : neighborContext.solidSeabedElevationMeters;
@@ -100,9 +102,10 @@ namespace derivean::engine::surfaceExplorer::detail {
 
 [[nodiscard]] inline double evaluateCombinedVolumetricAimSignedDistanceMeters(
     const surfaceVolumetricTerrain::VolumetricTerrainColumnContext& column, glm::dvec3 chartPointMeters,
-    bool* hitOpenWaterOut = nullptr) noexcept {
-    double signedDistanceMeters =
-        surfaceVolumetricTerrain::evaluateVolumetricTerrainSignedDistanceMeters(column, chartPointMeters);
+    bool* hitOpenWaterOut = nullptr,
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState = nullptr) noexcept {
+    double signedDistanceMeters = surfaceVolumetricTerrain::evaluateVolumetricTerrainSignedDistanceMeters(
+        column, chartPointMeters, stratigraphyState);
     bool hitOpenWater = false;
     if (column.hasWater && !column.consolidatedSeaIce && std::isfinite(column.waterSurfaceElevationMeters)) {
         const double waterSignedDistanceMeters = chartPointMeters.y - column.waterSurfaceElevationMeters;

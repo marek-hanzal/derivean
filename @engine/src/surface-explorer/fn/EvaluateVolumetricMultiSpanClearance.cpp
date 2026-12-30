@@ -1,3 +1,5 @@
+// Cohesive owner (266 lines): column and 8-point footprint multi-span air-clearance scanning over VolumeStack and
+// stratified tiles.
 #include "surface-explorer/fn/EvaluateVolumetricMultiSpanClearance.hpp"
 
 #include "stratified-continuum/fn/EvaluateStratifiedMatterVolumeTile.hpp"
@@ -5,6 +7,7 @@
 #include "surface-explorer/fn/SampleVolumetricAimColumn.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricColumnPrepare.hpp"
+#include "surface-volumetric-terrain/fn/InternalVolumetricGeologicalStack.hpp"
 #include "surface-volumetric-terrain/fn/InternalVolumetricStrataSculpting.hpp"
 #include "surface-volumetric-terrain/fn/VolumetricTerrainEligibility.hpp"
 
@@ -71,8 +74,20 @@ std::optional<VolumetricMultiSpanAirClearance> evaluateVolumetricColumnAirCleara
     const double boundedHeightMeters = std::max(observerHeightMeters, 0.25);
     const bool hasOpenWaterSurface =
         column.hasWater && !column.consolidatedSeaIce && std::isfinite(column.waterSurfaceElevationMeters);
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState =
+        (relief.planetaryCells && relief.planetaryCells->processFields.sourceColumns)
+            ? &relief.planetaryCells->processFields.sourceColumns->stratigraphy
+            : nullptr;
+    terrainArchetypes::OwnedGeologicalColumnStack ownedGeologicalStack{};
+    const terrainArchetypes::PreparedGeologicalColumnStack* geologicalStackPointer = nullptr;
+    if (column.hasGeologicalStackRecipe && column.geologicalStackRecipeWeight > 1.0e-5f &&
+        !column.overriddenByLiveSurfaceEdit && !column.hasAuthoritativeMoltenSurface) {
+        ownedGeologicalStack =
+            surfaceVolumetricTerrain::prepareVolumetricGeologicalColumnStack(column, stratigraphyState);
+        geologicalStackPointer = &ownedGeologicalStack.columnStack;
+    }
     const surfaceVolumetricTerrain::detail::PreparedVolumetricColumn prepared =
-        surfaceVolumetricTerrain::detail::prepareVolumetricColumn(column);
+        surfaceVolumetricTerrain::detail::prepareVolumetricColumn(column, geologicalStackPointer);
 
     if (prepared.stratifiedContinuumTileCount == 1U && prepared.stratifiedContinuumTiles[0U] != nullptr) {
         double perimeterBlendWeight = 0.0;
@@ -93,7 +108,10 @@ std::optional<VolumetricMultiSpanAirClearance> evaluateVolumetricColumnAirCleara
         }
     }
 
-    const bool hasActiveSculpting = prepared.stratifiedContinuumTileCount > 0U ||
+    const bool hasActiveVolumeStack = prepared.geologicalColumnStack != nullptr &&
+                                      prepared.geologicalStackRecipe != nullptr &&
+                                      prepared.geologicalStackWeight > 1.0e-5;
+    const bool hasActiveSculpting = hasActiveVolumeStack || prepared.stratifiedContinuumTileCount > 0U ||
                                     (prepared.hasThreeDimensionalLandArchetype &&
                                      prepared.archetypeThreeDimensionalDetailAmplitudeMeters > 1.0e-5) ||
                                     (prepared.sculptingWeight > 1.0e-6 &&
@@ -108,10 +126,8 @@ std::optional<VolumetricMultiSpanAirClearance> evaluateVolumetricColumnAirCleara
     }
 
     const auto sampleDistance = [&](double elevationMeters) noexcept -> double {
-        const double signedDistance =
-            surfaceVolumetricTerrain::detail::evaluatePreparedVolumetricLayers(
-                prepared, {chartPositionMeters.x, elevationMeters, chartPositionMeters.y}, false)
-                .signedDistanceMeters;
+        const double signedDistance = surfaceVolumetricTerrain::detail::evaluatePreparedVolumetricSignedDistanceMeters(
+            column, prepared, {chartPositionMeters.x, elevationMeters, chartPositionMeters.y});
         return hasOpenWaterSurface ? std::min(signedDistance, elevationMeters - column.waterSurfaceElevationMeters)
                                    : signedDistance;
     };

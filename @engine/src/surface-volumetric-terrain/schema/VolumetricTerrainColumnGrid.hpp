@@ -1,8 +1,10 @@
 #pragma once
 
+#include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
 #include "surface-volumetric-terrain/constant/VolumetricTerrainConstants.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainColumnContext.hpp"
 #include "terrain-archetypes/schema/PreparedGeologicalColumnStack.hpp"
+#include "terrain-archetypes/schema/SharedColumnHorizonProfile.hpp"
 
 #include <cstdint>
 #include <glm/vec2.hpp>
@@ -29,7 +31,10 @@ struct VolumetricTerrainColumnGrid {
     glm::dvec3 chartSouthUnit{0.0, 0.0, 1.0};
     std::vector<VolumetricTerrainColumnContext> anchorColumns;
     std::vector<VolumetricTerrainColumnContext> cornerColumns;
+    std::vector<terrainArchetypes::SharedColumnHorizonProfile> uniqueHorizonProfiles;
+    std::vector<std::uint16_t> cornerHorizonProfileIndices;
     std::vector<terrainArchetypes::PreparedGeologicalColumnStack> cornerGeologicalColumnStacks;
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState = nullptr;
     bool hasActiveGeologicalVolumeStack = false;
     double minimumSolidBedElevationMeters = std::numeric_limits<double>::infinity();
     double maximumSolidBedElevationMeters = -std::numeric_limits<double>::infinity();

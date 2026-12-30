@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dual-contouring/fn/InternalPinchedFaceResolution.hpp"
+#include "dual-contouring/fn/InternalPinchedPolygonTriangulation.hpp"
 #include "dual-contouring/fn/SolveQuadricErrorFunction.hpp"
 #include "dual-contouring/schema/QuadricErrorFunction.hpp"
 
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
+#include <limits>
 #include <vector>
 
 namespace derivean::engine::dualContouring::detail {
@@ -128,6 +130,7 @@ inline void emitOrientedDualQuad(const std::array<QuadCellEndpoint, 4>& rawEndpo
         std::array<std::uint32_t, 8> polygonVertices{};
         std::size_t polygonVertexCount = 0U;
         std::size_t fanPivotIndex = 0U;
+        std::uint8_t midpointVertexBitmask = 0U;
         bool hasSubdividedSide = false;
         for (std::size_t sideIndex = 0U; sideIndex < 4U; ++sideIndex) {
             polygonVertices[polygonVertexCount++] = vertexIndices[sideIndex];
@@ -138,36 +141,26 @@ inline void emitOrientedDualQuad(const std::array<QuadCellEndpoint, 4>& rawEndpo
                     fanPivotIndex = polygonVertexCount;
                     hasSubdividedSide = true;
                 }
+                midpointVertexBitmask |= static_cast<std::uint8_t>(1U << polygonVertexCount);
                 polygonVertices[polygonVertexCount++] = midpointVertexIndex;
             }
         }
         if (hasSubdividedSide) {
-            const std::uint32_t pivotVertex = polygonVertices[fanPivotIndex];
-            for (std::size_t stepIndex = 1U; stepIndex + 1U < polygonVertexCount; ++stepIndex) {
-                const std::uint32_t firstVertex = polygonVertices[(fanPivotIndex + stepIndex) % polygonVertexCount];
-                const std::uint32_t secondVertex =
-                    polygonVertices[(fanPivotIndex + stepIndex + 1U) % polygonVertexCount];
-                sharedTriangleIndices.insert(sharedTriangleIndices.end(), {pivotVertex, firstVertex, secondVertex});
-            }
+            emitSubdividedPinchedPolygon(polygonVertices, polygonVertexCount, fanPivotIndex, midpointVertexBitmask,
+                                         sharedVertexPositionsMeters, sharedTriangleIndices);
             ++emittedQuadCount;
             return;
         }
     }
 
     if (chooseFirstQuadDiagonal(positionsMeters, cellQuadrics)) {
-        sharedTriangleIndices.push_back(vertexIndices[0]);
-        sharedTriangleIndices.push_back(vertexIndices[1]);
-        sharedTriangleIndices.push_back(vertexIndices[2]);
-        sharedTriangleIndices.push_back(vertexIndices[0]);
-        sharedTriangleIndices.push_back(vertexIndices[2]);
-        sharedTriangleIndices.push_back(vertexIndices[3]);
+        sharedTriangleIndices.insert(sharedTriangleIndices.end(),
+                                     {vertexIndices[0], vertexIndices[1], vertexIndices[2], vertexIndices[0],
+                                      vertexIndices[2], vertexIndices[3]});
     } else {
-        sharedTriangleIndices.push_back(vertexIndices[0]);
-        sharedTriangleIndices.push_back(vertexIndices[1]);
-        sharedTriangleIndices.push_back(vertexIndices[3]);
-        sharedTriangleIndices.push_back(vertexIndices[1]);
-        sharedTriangleIndices.push_back(vertexIndices[2]);
-        sharedTriangleIndices.push_back(vertexIndices[3]);
+        sharedTriangleIndices.insert(sharedTriangleIndices.end(),
+                                     {vertexIndices[0], vertexIndices[1], vertexIndices[3], vertexIndices[1],
+                                      vertexIndices[2], vertexIndices[3]});
     }
     ++emittedQuadCount;
 }
