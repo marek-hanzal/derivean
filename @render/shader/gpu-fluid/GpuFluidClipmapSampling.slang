@@ -13,6 +13,7 @@ struct FluidClipmapCellSample {
     float4 fluidChannels;
     float4 fluidOpticsAndVelocity;
     float4 fluidWaveAndFlow;
+    float terrestrialFluidFraction;
     uint columnFlags;
 };
 
@@ -40,6 +41,7 @@ FluidClipmapCellSample loadFluidClipmapFields(ColumnContextClipmapBuffer clipmap
     sample.fluidChannels = unpackFluidChannelsUnorm8x4(clipmapBuffer[cellIndex].packedFluidChannels);
     sample.columnFlags = (clipmapBuffer[cellIndex].packedMetadata >> 24u) & 0xFFu;
 #endif
+    sample.terrestrialFluidFraction = ((sample.columnFlags & sparseSdfColumnFlagIsTerrestrialFluid) != 0u) ? 1.0 : 0.0;
     return sample;
 }
 
@@ -130,6 +132,10 @@ FluidClipmapCellSample blendFluidClipmapFields(ColumnContextClipmapBuffer clipma
         cell01.fluidOpticsAndVelocity * fluidWeight01 + cell11.fluidOpticsAndVelocity * fluidWeight11;
     result.fluidWaveAndFlow = cell00.fluidWaveAndFlow * fluidWeight00 + cell10.fluidWaveAndFlow * fluidWeight10 +
                               cell01.fluidWaveAndFlow * fluidWeight01 + cell11.fluidWaveAndFlow * fluidWeight11;
+    result.terrestrialFluidFraction = cell00.terrestrialFluidFraction * fluidWeight00 +
+                                      cell10.terrestrialFluidFraction * fluidWeight10 +
+                                      cell01.terrestrialFluidFraction * fluidWeight01 +
+                                      cell11.terrestrialFluidFraction * fluidWeight11;
     const bool eastHalf = corners.bilinearFraction.x >= 0.5;
     const bool southHalf = corners.bilinearFraction.y >= 0.5;
     result.columnFlags = southHalf ? (eastHalf ? cell11.columnFlags : cell01.columnFlags)
@@ -157,6 +163,8 @@ FluidClipmapCellSample sampleFluidClipmapCell(SparseSdfGridUniforms gridUniforms
         fineCell.fluidOpticsAndVelocity =
             lerp(fineCell.fluidOpticsAndVelocity, coarseCell.fluidOpticsAndVelocity, weight);
         fineCell.fluidWaveAndFlow = lerp(fineCell.fluidWaveAndFlow, coarseCell.fluidWaveAndFlow, weight);
+        fineCell.terrestrialFluidFraction =
+            lerp(fineCell.terrestrialFluidFraction, coarseCell.terrestrialFluidFraction, weight);
         fineCell.columnFlags = weight < 0.5 ? fineCell.columnFlags : coarseCell.columnFlags;
     }
     return fineCell;
@@ -207,15 +215,4 @@ float evaluateClipmapWaveShelterFromColumnContext(SparseSdfGridUniforms gridUnif
     const float rightExposure = evaluateSingleClipmapWaveShelterRayFromColumnContext(
         gridUniforms, clipmapBuffer, chartPositionMeters, obstacleThresholdElevationMeters, upwindRight);
     return 0.50 * centerExposure + 0.25 * leftExposure + 0.25 * rightExposure;
-}
-
-bool trySampleActiveFluidNeighborElevation(SparseSdfGridUniforms gridUniforms,
-                                           ColumnContextClipmapBuffer clipmapBuffer, float2 chartPositionMeters,
-                                           out float fluidElevationMetersOut, out uint columnFlagsOut) {
-    const FluidClipmapCellSample cell = sampleFluidClipmapCell(gridUniforms, clipmapBuffer, chartPositionMeters);
-    const bool hasFluid =
-        cell.fluidChannels.w > 0.015 || ((cell.columnFlags & sparseSdfColumnFlagHasActiveFluidSurface) != 0u);
-    fluidElevationMetersOut = cell.fluidSurfaceElevationMeters;
-    columnFlagsOut = cell.columnFlags;
-    return hasFluid;
 }

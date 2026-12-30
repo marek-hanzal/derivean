@@ -63,6 +63,7 @@
 #include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
+#include "surface-relief/fn/ResolveHydrosphereWetBasin.hpp"
 #include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
@@ -6344,6 +6345,95 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
     return true;
 }
 
+[[nodiscard]] bool checkCoastalPondedLakeBackwaterContinuity() {
+    using namespace surfaceExplorer;
+    constexpr double safeRadiusMeters = 6'371'000.0;
+    const std::array<std::uint32_t, 3U> triangleVertices{0U, 1U, 2U};
+
+    SurfaceHydrosphereReliefFields coastalFields{};
+    coastalFields.cellWaterDepthMeters = {40.0f, 0.0f, 0.0f};
+    coastalFields.cellWaterSurfaceElevationMeters = {0.0, 25.0, 25.0};
+
+    // 1. Dry Delaunay edge continuity: nearbyWaterWeight must remain strictly 0.0 for wetWeightSum <= 0.08 so a
+    //    ponded lake straddling a dry triangle edge has an exact 0.000 m seam.
+    for (const double dryEdgeWetWeight : {0.01, 0.075, 0.08}) {
+        const std::array<double, 3U> edgeWeights{dryEdgeWetWeight, 0.50, 0.50 - dryEdgeWetWeight};
+        double bedElevationMeters = 1.0;
+        OceanAndSeaIceSurfaceDecomposition decomposition{};
+        applyOceanAndSeaIceSurfaceOverlay(coastalFields, triangleVertices, edgeWeights, glm::dvec3{1.0, 0.0, 0.0},
+                                          safeRadiusMeters, 42U, 288.0, bedElevationMeters, nullptr, 0.25,
+                                          &decomposition);
+        if (decomposition.nearbyWaterWeight != 0.0) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: nearbyWaterWeight leaked at dry Delaunay edge "
+                         "(wetWeightSum=%.4f nearbyWaterWeight=%.6f)\n",
+                         dryEdgeWetWeight, decomposition.nearbyWaterWeight);
+            return false;
+        }
+        applyRegionalPondedWaterSurfaceOverlay(2.5, 288.0, bedElevationMeters, nullptr, &decomposition, nullptr);
+        if (std::abs(bedElevationMeters - 3.5) > 1.0e-12) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: regional lake distorted at dry Delaunay edge "
+                         "(wetWeightSum=%.4f elevation=%.6f expected=3.5)\n",
+                         dryEdgeWetWeight, bedElevationMeters);
+            return false;
+        }
+    }
+
+    // 2. Smooth interior ramp and flat horizontal ponded lake level regardless of local bed depth (zero concave bowl).
+    const std::array<double, 3U> coastalWeights{0.35, 0.35, 0.30};
+    const auto evaluateCoastalLakeSurfaceMeters = [&](double solidBedMeters, double naturalLakeSurfaceMeters,
+                                                      bool& hasWaterOut, double& nearbyWeightOut) noexcept {
+        double surfaceElevationMeters = solidBedMeters;
+        OceanAndSeaIceSurfaceDecomposition decomposition{};
+        applyOceanAndSeaIceSurfaceOverlay(coastalFields, triangleVertices, coastalWeights, glm::dvec3{1.0, 0.0, 0.0},
+                                          safeRadiusMeters, 42U, 288.0, surfaceElevationMeters, nullptr, 0.25,
+                                          &decomposition);
+        nearbyWeightOut = decomposition.nearbyWaterWeight;
+        const double regionalWaterDepthMeters = std::max(0.0, naturalLakeSurfaceMeters - surfaceElevationMeters);
+        applyRegionalPondedWaterSurfaceOverlay(regionalWaterDepthMeters, 288.0, surfaceElevationMeters, nullptr,
+                                               &decomposition, nullptr);
+        hasWaterOut = decomposition.hasWater;
+        return surfaceElevationMeters;
+    };
+
+    bool deepHasWater = false;
+    bool midHasWater = false;
+    bool shallowHasWater = false;
+    bool dryRimHasWater = false;
+    double deepNearbyWeight = 0.0;
+    double midNearbyWeight = 0.0;
+    double shallowNearbyWeight = 0.0;
+    double dryRimNearbyWeight = 0.0;
+    const double deepLakeLevel = evaluateCoastalLakeSurfaceMeters(0.5, 3.5, deepHasWater, deepNearbyWeight);
+    const double midLakeLevel = evaluateCoastalLakeSurfaceMeters(1.5, 3.5, midHasWater, midNearbyWeight);
+    const double shallowLakeLevel = evaluateCoastalLakeSurfaceMeters(2.2, 3.5, shallowHasWater, shallowNearbyWeight);
+    const double dryRimLevel = evaluateCoastalLakeSurfaceMeters(3.3, 3.5, dryRimHasWater, dryRimNearbyWeight);
+
+    double perchedLakeElevation = 450.0;
+    OceanAndSeaIceSurfaceDecomposition perchedDecomposition{};
+    applyOceanAndSeaIceSurfaceOverlay(coastalFields, triangleVertices, {0.50, 0.25, 0.25}, glm::dvec3{1.0, 0.0, 0.0},
+                                      safeRadiusMeters, 42U, 288.0, perchedLakeElevation, nullptr, 0.25,
+                                      &perchedDecomposition);
+    const double fullNearbyWeight = perchedDecomposition.nearbyWaterWeight;
+    applyRegionalPondedWaterSurfaceOverlay(25.0, 288.0, perchedLakeElevation, nullptr, &perchedDecomposition, nullptr);
+
+    if (!(deepNearbyWeight > 0.70 && deepNearbyWeight < 0.95) || std::abs(fullNearbyWeight - 1.0) > 1.0e-12 ||
+        !deepHasWater || !midHasWater || !shallowHasWater || dryRimHasWater ||
+        !(deepLakeLevel > 2.2 && deepLakeLevel < 3.5) || std::abs(deepLakeLevel - midLakeLevel) > 1.0e-12 ||
+        std::abs(midLakeLevel - shallowLakeLevel) > 1.0e-12 || std::abs(dryRimLevel - 3.3) > 1.0e-12 ||
+        std::abs(perchedLakeElevation - 475.0) > 1.0e-12) {
+        std::fprintf(
+            stderr,
+            "[FAIL] UnifiedSurfaceReliefTests: coastal ponded lake horizontal level / ramp check failed "
+            "(nearby=%.4f fullNearby=%.4f deep=%.6f mid=%.6f shallow=%.6f rim=%.6f rimWater=%d perched=%.3f)\n",
+            deepNearbyWeight, fullNearbyWeight, deepLakeLevel, midLakeLevel, shallowLakeLevel, dryRimLevel,
+            dryRimHasWater ? 1 : 0, perchedLakeElevation);
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 bool checkUnifiedSurfaceRelief() {
@@ -6384,7 +6474,7 @@ bool checkUnifiedSurfaceRelief() {
         std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: non-deterministic elevation sampling\n");
         return false;
     }
-    if (!checkSeismicFissureMeanderPinchAndLipFeathering()) {
+    if (!checkSeismicFissureMeanderPinchAndLipFeathering() || !checkCoastalPondedLakeBackwaterContinuity()) {
         return false;
     }
     return checkImpactCraterSamplerParityAndReconciliation(**snapshot) &&

@@ -1,5 +1,5 @@
 // Cohesive authoritative surface water overlay owner: equipotential ocean shoreline, polygonal Voronoi sea-ice floes,
-// M1/M2 estuary backwater curve relaxation, and Priority-Flood mesoscale ponded water/ice surfaces (292 lines).
+// M1/M2 estuary backwater curve relaxation, and Priority-Flood mesoscale ponded water/ice surfaces (295 lines).
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
@@ -65,6 +65,7 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
     const std::array<double, 3U>& activeBasinWeights = wetBasin.activeBasinWeights;
     if (decompositionOut != nullptr) {
         decompositionOut->waterSurfaceReferenceElevationMeters = localWaterSurfaceElevationMeters;
+        decompositionOut->nearbyWaterWeight = wetBasin.nearbyWaterWeight;
         decompositionOut->hasNearbyWaterSurface = true;
     }
     const double wetCornerIceFraction = wetBasin.wetCornerIceFraction;
@@ -222,10 +223,11 @@ void applyRegionalPondedWaterSurfaceOverlay(double regionalWaterDepthMeters, dou
     const glm::vec3 dryBedAlbedoRgb = matteAlbedoRgbInOut != nullptr ? *matteAlbedoRgbInOut : glm::vec3{0.0f};
     double clampedWaterDepthMeters = std::min(regionalWaterDepthMeters, 1.0e4);
     if (decompositionInOut != nullptr && decompositionInOut->hasNearbyWaterSurface &&
+        decompositionInOut->nearbyWaterWeight > 0.0 &&
         std::isfinite(decompositionInOut->waterSurfaceReferenceElevationMeters)) {
         const double relaxedElevationMeters = detail::evaluateGraduallyVariedBackwaterSurfaceElevationMeters(
             solidBedElevationMeters, solidBedElevationMeters + clampedWaterDepthMeters,
-            decompositionInOut->waterSurfaceReferenceElevationMeters);
+            decompositionInOut->waterSurfaceReferenceElevationMeters, decompositionInOut->nearbyWaterWeight);
         clampedWaterDepthMeters = std::max(0.0, relaxedElevationMeters - solidBedElevationMeters);
         if (!(clampedWaterDepthMeters > 1.0e-6)) {
             return;
@@ -258,6 +260,7 @@ void applyRegionalPondedWaterSurfaceOverlay(double regionalWaterDepthMeters, dou
         decompositionInOut->waterSurfaceReferenceElevationMeters = waterSurfaceElevationMeters;
         decompositionInOut->seabedWetnessFraction = static_cast<float>(seabedWetnessFraction);
         decompositionInOut->hasWater = true;
+        decompositionInOut->nearbyWaterWeight = std::max(decompositionInOut->nearbyWaterWeight, 1.0);
         decompositionInOut->hasNearbyWaterSurface = true;
         decompositionInOut->seaIceFreeboardDeltaMeters = 0.0;
         decompositionInOut->seaIceDraftMeters = iceDraftMeters;

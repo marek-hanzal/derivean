@@ -68,6 +68,7 @@ namespace {
             .effectiveWaterDepthMeters = waterDepthMeters,
             .planetaryWaterDepthMeters = waterDepthMeters,
             .waterSurfaceReferenceElevationMeters = elevationMetersOut,
+            .nearbyWaterWeight = 1.0,
             .seaIceDraftMeters = seaIceDraftMeters,
             .seaIceBlendWeight = static_cast<float>(clampedIceFraction),
             .seaIceConcentrationFraction = static_cast<float>(clampedIceFraction),

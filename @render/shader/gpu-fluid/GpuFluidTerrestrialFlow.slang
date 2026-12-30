@@ -153,20 +153,23 @@ float3 evaluateCustomSpectrumWaterColumnRadiance(
 // open-basin breaking whitecaps with zero binary regime seam across estuaries.
 float3 applyUnifiedTranslucentFluidFoam(
     float3 basePreFogRadianceRgb, float fluidPresence, float baseSurfaceSlopeCosine, float flowSpeedMetersPerSecond,
-    float crustOrAerationChannel, float channelFlowRegimeWeight, float localWaveExposure,
-    float verticalWaveDisplacementMeters, float waveSteepnessSignal, float effectiveWaveHeightMeters,
-    float resolvedDepthMeters, float iceCoverFraction, uint3 surfaceGrid, float2 chartPositionMeters,
-    float metersPerVoxelCell, float eyeDistanceMeters, float elapsedFlowSeconds, float elapsedWaveSeconds,
-    float2 dominantDirectionChartUnit, float2 flowVelocityChartMetersPerSecond, float3 fluidNormalUnit,
-    float3 baseNormalUnit, float3 sunDirectionUnit, float3 airIncidentIrradianceRgb, float4 flowDynamicsChannels
+    float crustOrAerationChannel, float channelFlowRegimeWeight, float terrestrialFluidFraction,
+    float localWaveExposure, float verticalWaveDisplacementMeters, float waveSteepnessSignal,
+    float effectiveWaveHeightMeters, float resolvedDepthMeters, float iceCoverFraction, uint3 surfaceGrid,
+    float2 chartPositionMeters, float metersPerVoxelCell, float eyeDistanceMeters, float elapsedFlowSeconds,
+    float elapsedWaveSeconds, float2 dominantDirectionChartUnit, float2 flowVelocityChartMetersPerSecond,
+    float3 fluidNormalUnit, float3 baseNormalUnit, float3 sunDirectionUnit, float3 airIncidentIrradianceRgb,
+    float4 flowDynamicsChannels
 ) {
     float3 radianceRgb = basePreFogRadianceRgb;
-    if (channelFlowRegimeWeight > 1.0e-3) {
+    const float clampedTerrestrialFraction = saturate(terrestrialFluidFraction);
+    const float terrestrialFoamWeight = saturate(channelFlowRegimeWeight) * clampedTerrestrialFraction;
+    if (terrestrialFoamWeight > 1.0e-3) {
         const TerrestrialWhitewaterSample whitewater = evaluateTerrestrialCascadeWhitewater(
             fluidPresence, baseSurfaceSlopeCosine, flowSpeedMetersPerSecond, crustOrAerationChannel, surfaceGrid,
             chartPositionMeters, metersPerVoxelCell, eyeDistanceMeters, elapsedFlowSeconds, dominantDirectionChartUnit,
             resolvedDepthMeters, flowDynamicsChannels.x, flowDynamicsChannels.y, flowDynamicsChannels.z,
-            channelFlowRegimeWeight);
+            terrestrialFoamWeight);
         if (whitewater.foamCoverage > 1.0e-4) {
             const float foamDirectionalModulation = 0.78 + 0.22 * saturate(dot(fluidNormalUnit, sunDirectionUnit));
             radianceRgb = lerp(radianceRgb,
@@ -174,11 +177,11 @@ float3 applyUnifiedTranslucentFluidFoam(
                                whitewater.foamCoverage);
         }
     }
-    const float openOceanFoamWeight = saturate(max(localWaveExposure, 1.0 - channelFlowRegimeWeight));
+    const float openOceanFoamWeight = saturate(max(localWaveExposure, 1.0 - clampedTerrestrialFraction));
     if (openOceanFoamWeight > 1.0e-3) {
         const float normalCosine = saturate(dot(fluidNormalUnit, baseNormalUnit));
         const float resolvedNormalTilt = sqrt(max(1.0 - normalCosine * normalCosine, 0.0));
-        const float authoritativeBreakingFoam = crustOrAerationChannel * (1.0 - channelFlowRegimeWeight);
+        const float authoritativeBreakingFoam = crustOrAerationChannel * (1.0 - clampedTerrestrialFraction);
         const float breakingWhitecapFraction = max(
             authoritativeBreakingFoam,
             evaluateFluidBreakingWhitecapFraction(

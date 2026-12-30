@@ -85,6 +85,7 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
         uniforms, chartPositionMeters, stillWaterElevationMeters, baseLocalWaveExposure,
         input.dominantWaveDirectionAndEstuary.xy, dominantWindChartUnit);
     const float estuaryPlumeTurbidity = saturate(input.dominantWaveDirectionAndEstuary.z);
+    const float terrestrialFluidFraction = saturate(input.dominantWaveDirectionAndEstuary.w);
     const float4 flowDynamicsChannels = saturate(input.flowDynamicsChannels);
 
     // Clear the legacy local-flow SWE suppression disk so GPU JONSWAP swell, chop, and capillary waves run seamlessly
@@ -96,14 +97,17 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
     const float flowSpeedMetersPerSecond = max(input.crustVelocityAndBedElevation.y, 0.0);
     const float crustOrAerationChannel = saturate(input.crustVelocityAndBedElevation.x);
     const float baseSurfaceSlopeCosine = saturate(dot(baseNormalUnit, radialUpUnit));
-    // Continuous unified wave-regime weight: attenuates river currents smoothly as open-basin wave exposure rises.
-    const float flowVelocityDrive = smoothstep(0.04, 0.42, flowSpeedMetersPerSecond);
-    const float slopeChuteDrive = 1.0 - smoothstep(0.76, 0.96, baseSurfaceSlopeCosine);
+    // Gate terrestrial channel-flow regime strictly by continuous terrestrialFluidFraction (plus soft offshore
+    // estuary outflow plume momentum) so non-terrestrial SWE orbital/swash velocities on shallow beaches never
+    // trigger river cascade whitewater or suppress authoritative SWE breaking foam.
+    const float terrestrialChannelGate = saturate(max(terrestrialFluidFraction, estuaryPlumeTurbidity * 0.35));
+    const float flowVelocityDrive = smoothstep(0.04, 0.42, flowSpeedMetersPerSecond) * terrestrialChannelGate;
+    const float slopeChuteDrive = (1.0 - smoothstep(0.76, 0.96, baseSurfaceSlopeCosine)) * terrestrialFluidFraction;
     const float terrestrialAerationDrive =
-        crustOrAerationChannel * (1.0 - smoothstep(0.02, 0.35, effectiveWaveHeightMeters));
+        crustOrAerationChannel * terrestrialFluidFraction * (1.0 - smoothstep(0.02, 0.35, effectiveWaveHeightMeters));
     const float channelFlowRegimeWeight = saturate(
         max(max(flowVelocityDrive, slopeChuteDrive),
-            max(terrestrialAerationDrive, max(flowDynamicsChannels.x, flowDynamicsChannels.z))) *
+            max(terrestrialAerationDrive, max(flowDynamicsChannels.x, flowDynamicsChannels.z) * terrestrialFluidFraction)) *
         (1.0 - 0.78 * smoothstep(0.30, 0.90, localWaveExposure)));
 
     float unresolvedWaveSlopeVariance = 0.0015;
@@ -197,11 +201,11 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
 
     preFogRadiance = applyUnifiedTranslucentFluidFoam(
         preFogRadiance, fluidPresence, baseSurfaceSlopeCosine, flowSpeedMetersPerSecond, crustOrAerationChannel,
-        channelFlowRegimeWeight, localWaveExposure, verticalWaveDisplacementMeters, waveSteepnessSignal,
-        effectiveWaveHeightMeters, resolvedDepthMeters, iceCoverFraction, uniforms.surfaceGrid.xyz, chartPositionMeters,
-        metersPerVoxelCell, eyeDistanceMeters, elapsedFlowSeconds, elapsedWaveSeconds, dominantWindChartUnit,
-        flowVelocityChartMetersPerSecond, fluidNormalUnit, baseNormalUnit, lighting.sunDirectionUnit,
-        columnLighting.airIncidentIrradianceRgb, flowDynamicsChannels);
+        channelFlowRegimeWeight, terrestrialFluidFraction, localWaveExposure, verticalWaveDisplacementMeters,
+        waveSteepnessSignal, effectiveWaveHeightMeters, resolvedDepthMeters, iceCoverFraction, uniforms.surfaceGrid.xyz,
+        chartPositionMeters, metersPerVoxelCell, eyeDistanceMeters, elapsedFlowSeconds, elapsedWaveSeconds,
+        dominantWindChartUnit, flowVelocityChartMetersPerSecond, fluidNormalUnit, baseNormalUnit,
+        lighting.sunDirectionUnit, columnLighting.airIncidentIrradianceRgb, flowDynamicsChannels);
 
     const float pancakeIceCoverage =
         evaluateMarginalSeaIceFloeCoverage(iceCoverFraction, uniforms.surfaceGrid.xyz, chartPositionMeters, eyeDistanceMeters);

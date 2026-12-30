@@ -1,5 +1,5 @@
 // Cohesive single-owner causal surface attribution builder combining macro PlanetColumns, regional + 16 m mesoscale
-// stratified landforms, geological optics, impact craters, ocean/lake hydrosphere, and biosphere readings (257 lines).
+// stratified landforms, geological optics, impact craters, ocean/lake hydrosphere, and biosphere readings (262 lines).
 #include "planet-view/fn/BuildSurfaceCausalAttribution.hpp"
 
 #include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
@@ -119,6 +119,11 @@ std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(const plan
             localElevationMeters);
         if (regionalLakeDepthMeters > 0.0) {
             surfaceExplorer::OceanAndSeaIceSurfaceDecomposition lakeDecomposition{};
+            if (wetBasin.valid) {
+                lakeDecomposition.waterSurfaceReferenceElevationMeters = wetBasin.localWaterSurfaceElevationMeters;
+                lakeDecomposition.nearbyWaterWeight = wetBasin.nearbyWaterWeight;
+                lakeDecomposition.hasNearbyWaterSurface = true;
+            }
             surfaceExplorer::applyRegionalPondedWaterSurfaceOverlay(regionalLakeDepthMeters, skinTemperatureKelvin,
                                                                     localElevationMeters, &matteAlbedoRgb,
                                                                     &lakeDecomposition, &opticalProperties);

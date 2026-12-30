@@ -57,6 +57,7 @@ inline void applyRawHydrosphereSurfaceOverlay(const SurfaceHydrosphereReliefFiel
     const double rawWaterDepthMeters = localWaterSurfaceElevationMeters - elevationMetersInOut;
     if (decompositionOut != nullptr) {
         decompositionOut->waterSurfaceReferenceElevationMeters = localWaterSurfaceElevationMeters;
+        decompositionOut->nearbyWaterWeight = wetBasin.nearbyWaterWeight;
         decompositionOut->hasNearbyWaterSurface = true;
     }
     if (!(rawWaterDepthMeters > 0.0)) {

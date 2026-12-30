@@ -1,10 +1,15 @@
 #include "GpuContractTests.hpp"
 
 #include "GpuMeshletsHiZFluidTestHelpers.hpp"
+#include "TerrainArchetypeShowcaseFixtures.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
+#include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/ResolveHydrosphereWetBasin.hpp"
+#include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
+#include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -293,12 +298,20 @@ namespace {
                                                             const render::world::PlanetSurfaceDrawOptions& options) {
     using namespace engine::surfaceExplorer;
 
-    // 1. Verify C++ M1/M2 backwater curve continuity & monotonicity across coastal transitions while preserving
-    //    disconnected high perched lakes and Delaunay edge C^0 continuity.
-    const double mouthElevation = detail::evaluateGraduallyVariedBackwaterSurfaceElevationMeters(0.0, 1.8, 0.0, 6.0);
-    const double midBackwater = detail::evaluateGraduallyVariedBackwaterSurfaceElevationMeters(2.0, 3.8, 0.0, 6.0);
-    const double inlandElevation = detail::evaluateGraduallyVariedBackwaterSurfaceElevationMeters(8.0, 9.8, 0.0, 6.0);
-    const double perchedLake = detail::evaluateGraduallyVariedBackwaterSurfaceElevationMeters(450.0, 475.0, 0.0, 6.0);
+    // 1. Verify C++ horizontal M1/M2 backwater curve continuity, flat horizontal lake surface across varying bed
+    //    depths, zero Delaunay edge seam for wetWeightSum <= 0.08, and preservation of perched inland lakes.
+    const double nearMouthElevation =
+        detail::evaluateGraduallyVariedBackwaterSurfaceElevationMeters(0.0, 0.25, 0.0, 1.0, 6.0);
+    const double midBackwaterDeepBed =
+        detail::evaluateGraduallyVariedBackwaterSurfaceElevationMeters(0.5, 3.5, 0.0, 0.85, 6.0);
+    const double midBackwaterShallowBed =
+        detail::evaluateGraduallyVariedBackwaterSurfaceElevationMeters(2.0, 3.5, 0.0, 0.85, 6.0);
+    const double dryEdgeZeroWeight =
+        detail::evaluateGraduallyVariedBackwaterSurfaceElevationMeters(0.5, 3.5, 0.0, 0.0, 6.0);
+    const double inlandElevation =
+        detail::evaluateGraduallyVariedBackwaterSurfaceElevationMeters(8.0, 9.8, 0.0, 1.0, 6.0);
+    const double perchedLake =
+        detail::evaluateGraduallyVariedBackwaterSurfaceElevationMeters(450.0, 475.0, 0.0, 1.0, 6.0);
 
     SurfaceHydrosphereReliefFields estuaryFields{};
     estuaryFields.cellWaterDepthMeters = {40.0f, 3.0f, 0.0f};
@@ -307,6 +320,8 @@ namespace {
         detail::resolveHydrosphereWetBasin(estuaryFields, {0U, 1U, 2U}, {0.75, 0.25, 0.0}, false);
     const auto basinRiverSide =
         detail::resolveHydrosphereWetBasin(estuaryFields, {0U, 1U, 2U}, {0.25, 0.75, 0.0}, false);
+    const auto dryEdgeBasin =
+        detail::resolveHydrosphereWetBasin(estuaryFields, {0U, 2U, 2U}, {0.075, 0.50, 0.425}, false);
     const auto edgeTriangleA =
         detail::resolveHydrosphereWetBasin(estuaryFields, {0U, 1U, 2U}, {0.50, 0.50, 0.0}, false);
     estuaryFields.cellWaterDepthMeters[2U] = 10.0f;
@@ -314,83 +329,161 @@ namespace {
     const auto edgeTriangleB =
         detail::resolveHydrosphereWetBasin(estuaryFields, {0U, 1U, 2U}, {0.50, 0.50, 0.0}, false);
 
-    double coastalRegionalElevation = 1.5;
-    OceanAndSeaIceSurfaceDecomposition coastalDecomposition{};
-    coastalDecomposition.hasNearbyWaterSurface = true;
-    coastalDecomposition.waterSurfaceReferenceElevationMeters = 0.0;
-    applyRegionalPondedWaterSurfaceOverlay(2.0, 288.0, coastalRegionalElevation, nullptr, &coastalDecomposition,
+    double coastalRegionalDeepElevation = 0.5;
+    double coastalRegionalShallowElevation = 1.8;
+    OceanAndSeaIceSurfaceDecomposition deepDecomposition{};
+    deepDecomposition.hasNearbyWaterSurface = true;
+    deepDecomposition.nearbyWaterWeight = 0.85;
+    deepDecomposition.waterSurfaceReferenceElevationMeters = 0.0;
+    OceanAndSeaIceSurfaceDecomposition shallowDecomposition = deepDecomposition;
+    applyRegionalPondedWaterSurfaceOverlay(3.0, 288.0, coastalRegionalDeepElevation, nullptr, &deepDecomposition,
+                                           nullptr);
+    applyRegionalPondedWaterSurfaceOverlay(1.7, 288.0, coastalRegionalShallowElevation, nullptr, &shallowDecomposition,
                                            nullptr);
 
     const bool backwaterMathValid =
-        std::abs(mouthElevation - 0.0) < 1.0e-9 && midBackwater > 2.0 && midBackwater < 3.8 &&
-        std::abs(inlandElevation - 9.8) < 1.0e-9 && std::abs(perchedLake - 475.0) < 1.0e-9 && basinMouthSide.valid &&
-        basinRiverSide.valid && basinMouthSide.localWaterSurfaceElevationMeters < 0.20 &&
+        nearMouthElevation >= 0.0 && nearMouthElevation < 0.01 && midBackwaterDeepBed > 2.0 &&
+        midBackwaterDeepBed < 3.5 && std::abs(midBackwaterDeepBed - midBackwaterShallowBed) < 1.0e-12 &&
+        std::abs(dryEdgeZeroWeight - 3.5) < 1.0e-12 && std::abs(inlandElevation - 9.8) < 1.0e-9 &&
+        std::abs(perchedLake - 475.0) < 1.0e-9 && basinMouthSide.valid && basinRiverSide.valid &&
+        basinMouthSide.localWaterSurfaceElevationMeters < 0.20 &&
         basinMouthSide.localWaterSurfaceElevationMeters < basinRiverSide.localWaterSurfaceElevationMeters &&
+        dryEdgeBasin.valid && dryEdgeBasin.nearbyWaterWeight == 0.0 &&
         std::abs(edgeTriangleA.localWaterSurfaceElevationMeters - edgeTriangleB.localWaterSurfaceElevationMeters) <
             1.0e-12 &&
-        coastalRegionalElevation > 1.5 && coastalRegionalElevation < 3.5;
+        coastalRegionalDeepElevation > 2.0 && coastalRegionalDeepElevation < 3.5 &&
+        std::abs(coastalRegionalDeepElevation - coastalRegionalShallowElevation) < 1.0e-12;
 
-    // 2. Verify GPU SDF flowmap, boulder obstacle deflection, and river-mouth estuary rendering determinism & finite
-    //    pixel output on a synthetic meandering flowing river with an emerged boulder entering an open coastal basin.
-    const auto anchorExplorer = makeTestSurfaceExplorer(true, 18.0, 0.5 * std::numbers::pi, -0.34);
-    SurfaceRelief estuaryRelief = buildFluidClassificationRelief(7629U, false);
-    if (estuaryRelief.planetaryCells != nullptr) {
-        auto planetary = std::make_shared<PlanetarySurfaceRelief>(*estuaryRelief.planetaryCells);
-        const std::size_t cellCount = planetary->cellElevationsMeters.size();
-        planetary->cellElevationsMeters.assign(cellCount, -2.0);
-        planetary->cellColumns.assign(cellCount, makeSurfaceVoxelColumn(-2.0));
-        planetary->cellSurfaceTemperaturesKelvin.assign(cellCount, 289.0f);
-        planetary->hydrosphere.cellWaterDepthMeters.assign(cellCount, 0.0f);
-        planetary->hydrosphere.cellWaterSurfaceElevationMeters.assign(cellCount, -2.0);
-        planetary->hydrosphere.cellSurfaceIceFraction.assign(cellCount, 0.0f);
-        planetary->hydrosphere.cellSeaIceThicknessMeters.assign(cellCount, 0.0f);
-        refreshPlanetarySurfaceReliefBounds(*planetary);
-        estuaryRelief.planetaryCells = std::move(planetary);
-    }
-    auto patch = std::make_shared<LocalSurfaceFlowSnapshot>();
-    patch->centerDirectionUnit = anchorExplorer.up;
-    patch->eastAxisUnit = anchorExplorer.east;
-    patch->southAxisUnit = anchorExplorer.south;
-    patch->planetRadiusMeters = gpuMeshletsTestPlanetRadiusMeters;
-    patch->cellSpacingMeters = 1.0;
-    patch->gridSideCells = 64U;
-    patch->halfExtentMeters = 32.0;
-    patch->edgeBlendMarginMeters = 3.0;
-    patch->minimumNormalDot = std::cos(80.0 / gpuMeshletsTestPlanetRadiusMeters);
-    patch->patchRevision = 7629U;
-    patch->fluidKind = SurfaceFlowFluidKind::Water;
-    patch->hasActiveMobileFlow = true;
-    const std::size_t cellTotal = 64U * 64U;
-    patch->surfaceElevationMeters.resize(cellTotal, 2.5);
-    patch->temperatureKelvin.resize(cellTotal, 289.0f);
-    patch->liquidMassFraction.resize(cellTotal, 0.0f);
-    patch->mobileDepthMeters.resize(cellTotal, 0.0f);
-    patch->accretedBedThicknessMeters.resize(cellTotal, 0.0f);
-    patch->matteAlbedoRgb.resize(cellTotal, {0.28f, 0.25f, 0.20f});
-    for (std::uint32_t row = 0U; row < 64U; ++row) {
-        const double southMeters = (static_cast<double>(row) + 0.5) - 32.0;
-        for (std::uint32_t column = 0U; column < 64U; ++column) {
-            const double eastMeters = (static_cast<double>(column) + 0.5) - 32.0;
-            const std::size_t index = static_cast<std::size_t>(row) * 64U + column;
-            const double meanderCenterSouth = 4.5 * std::sin(eastMeters * 0.14);
-            const double lateralMeters = std::abs(southMeters - meanderCenterSouth);
-            const double boulderDistance = std::hypot(eastMeters - 6.0, southMeters - meanderCenterSouth);
-            if (eastMeters >= 16.0) {
-                patch->surfaceElevationMeters[index] = 0.0;
-                patch->mobileDepthMeters[index] = 2.0f;
-            } else if (lateralMeters < 5.5 && boulderDistance > 1.8) {
-                const double channelRamp = std::max(0.0, (16.0 - eastMeters) * 0.04);
-                patch->surfaceElevationMeters[index] = channelRamp;
-                patch->mobileDepthMeters[index] = static_cast<float>(1.25 * (1.0 - (lateralMeters / 5.5) * 0.70));
-            } else if (boulderDistance <= 1.8) {
-                patch->surfaceElevationMeters[index] = 1.6;
-                patch->mobileDepthMeters[index] = 0.0f;
+    // 2. Build an authentic coastal HumusCanopyFloor terrestrial river pouring directly into an open liquid ocean
+    //    basin so ColumnContextClipmap populates BOTH real isTerrestrialFluid river cells (non-zero flow velocity)
+    //    AND adjacent open-ocean wave cells within the rendered estuary viewport.
+    const auto baseExplorer = makeTestSurfaceExplorer(true, 18.0, 0.5 * std::numbers::pi, -0.30);
+    auto forestFixture = buildShowcaseReliefForArchetype("forest", baseExplorer);
+    SurfaceRelief estuaryRelief = std::move(forestFixture.relief);
+    auto planetary = std::const_pointer_cast<PlanetarySurfaceRelief>(estuaryRelief.planetaryCells);
+    const auto& grid = *planetary->grid;
+    const std::size_t cellCount = grid.totalCellCount;
+    const auto& gullyPose = forestFixture.poses.front();
+    // Locate an exact active terrestrial river column directly via ColumnContextClipmap before placing the coastline
+    // 6 m downstream along its true flow vector so the river pours straight into the open ocean basin.
+    glm::dvec2 riverPointChart = gullyPose.chartMeters;
+    glm::dvec2 alongStreamUnit =
+        glm::normalize(glm::dvec2{std::sin(gullyPose.yawRadians), -std::cos(gullyPose.yawRadians)});
+    {
+        std::uint32_t probeHint = invalidDelaunayTriangleHint;
+        engine::terrainArchetypes::DirectColumnTriangleCache probeCache{};
+        float bestSpeed = -1.0f;
+        for (int southOffset = -60; southOffset <= 60; southOffset += 4) {
+            for (int eastOffset = -60; eastOffset <= 60; eastOffset += 4) {
+                const glm::dvec2 candidateChart = gullyPose.chartMeters + glm::dvec2{static_cast<double>(eastOffset),
+                                                                                     static_cast<double>(southOffset)};
+                const auto sampled = render::sparseSdf::sampleColumnContextClipmapCell(
+                    candidateChart.x, candidateChart.y, 1.0f, baseExplorer, estuaryRelief,
+                    gpuMeshletsTestPlanetRadiusMeters, true, nullptr, probeHint, probeCache, {}, true);
+                const std::uint32_t flags = (sampled.cell.packedMetadata >> 24U) & 0xFFU;
+                const bool isActiveTerrestrial =
+                    (flags & render::sparseSdf::sparseSdfColumnFlagHasActiveFluidSurface) != 0U &&
+                    (flags & render::sparseSdf::sparseSdfColumnFlagIsTerrestrialFluid) != 0U;
+                if (isActiveTerrestrial && sampled.cell.fluidOpticsAndVelocity.w > bestSpeed) {
+                    bestSpeed = sampled.cell.fluidOpticsAndVelocity.w;
+                    riverPointChart = candidateChart;
+                    const glm::dvec2 flowChart{sampled.cell.fluidWaveAndFlow.z, sampled.cell.fluidWaveAndFlow.w};
+                    if (glm::length(flowChart) > 1.0e-4) {
+                        alongStreamUnit = glm::normalize(flowChart);
+                    }
+                }
             }
         }
     }
-    patch->minimumElevationMeters = -2.0;
-    patch->maximumElevationMeters = 2.5;
-    estuaryRelief.localFlow = std::move(patch);
+    const glm::dvec2 mouthChart = riverPointChart + alongStreamUnit * 6.0;
+    const auto chartToDirection = [&](glm::dvec2 chartMeters) noexcept {
+        return glm::normalize(baseExplorer.up +
+                              baseExplorer.east * (chartMeters.x / gpuMeshletsTestPlanetRadiusMeters) +
+                              baseExplorer.south * (chartMeters.y / gpuMeshletsTestPlanetRadiusMeters));
+    };
+    const glm::dvec3 mouthDirection = chartToDirection(mouthChart);
+    const glm::dvec3 offshoreAxisWorld =
+        glm::normalize(baseExplorer.east * alongStreamUnit.x + baseExplorer.south * alongStreamUnit.y);
+
+    // Tilt the coastal shelf linearly along the brook axis with exact zero barycentric elevation right at mouthChart,
+    // so upstream cells remain terrestrial river (isTerrestrialFluid == true) and downstream cells submerge into
+    // open wave-bearing ocean at 0.0 m.
+    std::vector<double> rawTiltedElevations(cellCount, 0.0);
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& cellCore = grid.cellDirections[cellIndex];
+        const glm::dvec3 cellDirection{cellCore.coordinateX, cellCore.coordinateY, cellCore.coordinateZ};
+        const double signedOffshoreMeters =
+            glm::dot(cellDirection - mouthDirection, offshoreAxisWorld) * gpuMeshletsTestPlanetRadiusMeters;
+        rawTiltedElevations[cellIndex] = -0.04 * signedOffshoreMeters;
+    }
+    std::uint32_t mouthHint = invalidDelaunayTriangleHint;
+    const auto mouthLocation = world::voronoiSphere::locateDelaunayBarycentricWithHint(
+        grid, core::Vector3Double{mouthDirection.x, mouthDirection.y, mouthDirection.z}, mouthHint);
+    const double mouthElevationOffset =
+        mouthLocation.barycentricWeights[0U] * rawTiltedElevations[mouthLocation.vertexCellIndices[0U]] +
+        mouthLocation.barycentricWeights[1U] * rawTiltedElevations[mouthLocation.vertexCellIndices[1U]] +
+        mouthLocation.barycentricWeights[2U] * rawTiltedElevations[mouthLocation.vertexCellIndices[2U]];
+    auto mutableColumns =
+        std::const_pointer_cast<simulation::planetColumns::PlanetColumns>(planetary->processFields.sourceColumns);
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double elevationMeters = rawTiltedElevations[cellIndex] - mouthElevationOffset;
+        planetary->cellElevationsMeters[cellIndex] = elevationMeters;
+        planetary->cellColumns[cellIndex] = makeSurfaceVoxelColumn(elevationMeters);
+        if (mutableColumns != nullptr) {
+            mutableColumns->elevationMeters[cellIndex] = elevationMeters;
+        }
+        if (elevationMeters < 0.0) {
+            planetary->hydrosphere.cellWaterDepthMeters[cellIndex] = static_cast<float>(-elevationMeters);
+            planetary->hydrosphere.cellWaterSurfaceElevationMeters[cellIndex] = 0.0;
+            planetary->hydrosphere.cellOceanSignificantWaveHeightMeters[cellIndex] = 1.15f;
+            planetary->hydrosphere.cellOceanPeakWavePeriodSeconds[cellIndex] = 7.5f;
+        } else {
+            planetary->hydrosphere.cellWaterDepthMeters[cellIndex] = 0.0f;
+            planetary->hydrosphere.cellWaterSurfaceElevationMeters[cellIndex] = elevationMeters;
+            planetary->hydrosphere.cellOceanSignificantWaveHeightMeters[cellIndex] = 0.0f;
+            planetary->hydrosphere.cellOceanPeakWavePeriodSeconds[cellIndex] = 0.0f;
+        }
+    }
+    refreshPlanetarySurfaceReliefBounds(*planetary);
+    estuaryRelief.sourceMatterRevision = 7629U;
+    estuaryRelief.baseRevision = 7629U;
+    estuaryRelief.revision = 7629U;
+
+    const glm::dvec2 cameraChart = mouthChart - alongStreamUnit * 20.0;
+    const double lookYawRadians = std::atan2(alongStreamUnit.x, -alongStreamUnit.y);
+    const auto estuaryExplorer =
+        makeTestSurfaceExplorer(true, 16.0, lookYawRadians, -0.34, {cameraChart.x, cameraChart.y});
+
+    // Verify directly via ColumnContextClipmap sampling that the viewport contains BOTH active terrestrial flowing
+    // river columns (isTerrestrialFluid == true, speed > 0.1 m/s) AND active open-ocean wave columns.
+    std::uint32_t terrestrialRiverCellCount = 0U;
+    std::uint32_t openOceanCellCount = 0U;
+    float maximumTerrestrialFlowSpeed = 0.0f;
+    {
+        std::uint32_t triangleHint = invalidDelaunayTriangleHint;
+        engine::terrainArchetypes::DirectColumnTriangleCache triangleCache{};
+        for (int alongStep = -32; alongStep <= 32; alongStep += 2) {
+            for (int acrossStep = -18; acrossStep <= 18; acrossStep += 2) {
+                const glm::dvec2 probeWorldChart =
+                    mouthChart + alongStreamUnit * static_cast<double>(alongStep) +
+                    glm::dvec2{-alongStreamUnit.y, alongStreamUnit.x} * static_cast<double>(acrossStep);
+                const auto sampled = render::sparseSdf::sampleColumnContextClipmapCell(
+                    probeWorldChart.x, probeWorldChart.y, 1.0f, estuaryExplorer, estuaryRelief,
+                    gpuMeshletsTestPlanetRadiusMeters, true, nullptr, triangleHint, triangleCache, {}, true);
+                const std::uint32_t flags = (sampled.cell.packedMetadata >> 24U) & 0xFFU;
+                if ((flags & render::sparseSdf::sparseSdfColumnFlagHasActiveFluidSurface) == 0U) {
+                    continue;
+                }
+                if ((flags & render::sparseSdf::sparseSdfColumnFlagIsTerrestrialFluid) != 0U) {
+                    ++terrestrialRiverCellCount;
+                    maximumTerrestrialFlowSpeed =
+                        std::max(maximumTerrestrialFlowSpeed, sampled.cell.fluidOpticsAndVelocity.w);
+                } else if (sampled.cell.fluidWaveAndFlow.x > 0.05f) {
+                    ++openOceanCellCount;
+                }
+            }
+        }
+    }
 
     render::world::PlanetSurfaceRenderer rendererOne;
     render::world::PlanetSurfaceRenderer rendererTwo;
@@ -399,9 +492,9 @@ namespace {
         rendererTwo.release();
         return false;
     }
-    const auto frameOne = renderSurfaceAtResolution(graphicsDevice, rendererOne, skyTextures, anchorExplorer,
+    const auto frameOne = renderSurfaceAtResolution(graphicsDevice, rendererOne, skyTextures, estuaryExplorer,
                                                     estuaryRelief, skyLayout, options, 320U, 200U);
-    const auto frameTwo = renderSurfaceAtResolution(graphicsDevice, rendererTwo, skyTextures, anchorExplorer,
+    const auto frameTwo = renderSurfaceAtResolution(graphicsDevice, rendererTwo, skyTextures, estuaryExplorer,
                                                     estuaryRelief, skyLayout, options, 320U, 200U);
     const bool hasTranslucentFluid = rendererOne.gpuFluidRenderer().hasDrawableTranslucentFluid() &&
                                      rendererTwo.gpuFluidRenderer().hasDrawableTranslucentFluid();
@@ -412,13 +505,17 @@ namespace {
     rendererOne.release();
     rendererTwo.release();
 
-    const bool gpuRenderValid = frameOne != nullptr && frameTwo != nullptr && hasTranslucentFluid &&
-                                std::isfinite(riverPatch.meanLuminance) && riverPatch.meanLuminance > 15.0 &&
-                                replayComparison.meanAbsoluteChannelDifference < 0.5 &&
-                                replayComparison.largeDivergencePixelCount == 0U;
-    std::printf("  [gpu-629] river-flow-estuary backwaterMath=%d translucent=%d riverLum=%.1f replayDiff=%.4f\n",
-                backwaterMathValid ? 1 : 0, hasTranslucentFluid ? 1 : 0, riverPatch.meanLuminance,
-                replayComparison.meanAbsoluteChannelDifference);
+    const bool exercisedTerrestrialEstuary =
+        terrestrialRiverCellCount > 0U && openOceanCellCount > 0U && maximumTerrestrialFlowSpeed > 0.1f;
+    const bool gpuRenderValid =
+        exercisedTerrestrialEstuary && frameOne != nullptr && frameTwo != nullptr && hasTranslucentFluid &&
+        std::isfinite(riverPatch.meanLuminance) && riverPatch.meanLuminance > 15.0 &&
+        replayComparison.meanAbsoluteChannelDifference == 0.0 && replayComparison.largeDivergencePixelCount == 0U;
+    std::printf(
+        "  [gpu-629] river-flow-estuary backwaterMath=%d riverCells=%u oceanCells=%u maxSpeed=%.2f translucent=%d "
+        "riverLum=%.1f replayDiff=%.4f\n",
+        backwaterMathValid ? 1 : 0, terrestrialRiverCellCount, openOceanCellCount, maximumTerrestrialFlowSpeed,
+        hasTranslucentFluid ? 1 : 0, riverPatch.meanLuminance, replayComparison.meanAbsoluteChannelDifference);
     return backwaterMathValid && gpuRenderValid;
 }
 

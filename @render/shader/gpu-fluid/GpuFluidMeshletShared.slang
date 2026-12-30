@@ -25,7 +25,8 @@ struct GpuFluidMeshletVertex {
     // z: unorm8x4(meltFraction, iceCoverFraction, fluidPresence, coolingCrustOrAeration),
     // w: f16x2(oceanSignificantWaveHeightMeters, oceanPeakWavePeriodSeconds).
     uint4 packedNormalThermalAndState;
-    // x: f16x2(opticalAbsorption.rg), y: f16x2(opticalAbsorption.b, estuaryPlumeTurbidity),
+    // x: f16x2(opticalAbsorption.rg),
+    // y: f16(opticalAbsorption.b) | unorm8(estuaryPlumeTurbidity) << 16 | unorm8(terrestrialFluidFraction) << 24,
     // z: f16x2(dominantWaveDirectionChart.xy),
     // w: unorm8x4(obstaclePillowFoam, downstreamWakeCalm, confluenceShearFactor, bendOuterThalwegFactor).
     uint4 packedOpticsAndWaveDirection;
@@ -35,8 +36,12 @@ GpuFluidMeshletVertex packGpuFluidMeshletVertex(
     float4 chartPositionAndDepthMeters, float3 chartNormalUnit, float temperatureKelvin, float meltFraction,
     float iceCoverFraction, float fluidPresence, float flowVelocityMetersPerSecond, float3 opticalAbsorptionRgb,
     float coolingCrustOrAeration, float4 oceanWaveStateAndDirectionChart,
-    float4 flowDynamicsChannels = float4(0.0, 0.0, 0.0, 0.5), float estuaryPlumeTurbidity = 0.0
+    float4 flowDynamicsChannels = float4(0.0, 0.0, 0.0, 0.5), float estuaryPlumeTurbidity = 0.0,
+    float terrestrialFluidFraction = 0.0
 ) {
+    const uint halfAbsorptionBlue = f32tof16(clamp(opticalAbsorptionRgb.z, -65000.0, 65000.0)) & 0xFFFFu;
+    const uint quantizedPlume = uint(round(saturate(estuaryPlumeTurbidity) * 255.0)) & 0xFFu;
+    const uint quantizedTerrestrial = uint(round(saturate(terrestrialFluidFraction) * 255.0)) & 0xFFu;
     GpuFluidMeshletVertex vertex;
     vertex.chartPositionAndDepthMeters = chartPositionAndDepthMeters;
     vertex.packedNormalThermalAndState = uint4(
@@ -46,7 +51,7 @@ GpuFluidMeshletVertex packGpuFluidMeshletVertex(
         packHalf2Words(oceanWaveStateAndDirectionChart.xy));
     vertex.packedOpticsAndWaveDirection = uint4(
         packHalf2Words(opticalAbsorptionRgb.xy),
-        packHalf2Words(float2(opticalAbsorptionRgb.z, saturate(estuaryPlumeTurbidity))),
+        halfAbsorptionBlue | (quantizedPlume << 16u) | (quantizedTerrestrial << 24u),
         packHalf2Words(oceanWaveStateAndDirectionChart.zw),
         packUnorm8x4Words(flowDynamicsChannels));
     return vertex;
@@ -62,21 +67,22 @@ void unpackGpuFluidMeshletVertexAttributes(
     const float4 stateChannels = unpackUnorm8x4Words(vertex.packedNormalThermalAndState.z);
     const float2 waveHeightAndPeriod = unpackHalf2Words(vertex.packedNormalThermalAndState.w);
     const float2 absorptionRedGreen = unpackHalf2Words(vertex.packedOpticsAndWaveDirection.x);
-    const float2 absorptionBlueAndPlume = unpackHalf2Words(vertex.packedOpticsAndWaveDirection.y);
+    const float absorptionBlue = f16tof32(vertex.packedOpticsAndWaveDirection.y & 0xFFFFu);
     const float2 waveDirection = unpackHalf2Words(vertex.packedOpticsAndWaveDirection.z);
 
     chartNormalAndTemperatureKelvinOut = float4(chartNormalUnit, temperatureAndVelocity.x);
     meltIcePresenceAndVelocityOut = float4(stateChannels.x, stateChannels.y, stateChannels.z, temperatureAndVelocity.y);
     opticalAbsorptionAndCrustSkinOut =
-        float4(absorptionRedGreen.x, absorptionRedGreen.y, absorptionBlueAndPlume.x, stateChannels.w);
+        float4(absorptionRedGreen.x, absorptionRedGreen.y, absorptionBlue, stateChannels.w);
     oceanWaveStateAndDirectionChartOut =
         float4(waveHeightAndPeriod.x, waveHeightAndPeriod.y, waveDirection.x, waveDirection.y);
 }
 
 void unpackGpuFluidMeshletFlowDynamics(GpuFluidMeshletVertex vertex, out float4 flowDynamicsChannelsOut,
-                                       out float estuaryPlumeTurbidityOut) {
+                                       out float estuaryPlumeTurbidityOut, out float terrestrialFluidFractionOut) {
     flowDynamicsChannelsOut = unpackUnorm8x4Words(vertex.packedOpticsAndWaveDirection.w);
-    estuaryPlumeTurbidityOut = saturate(unpackHalf2Words(vertex.packedOpticsAndWaveDirection.y).y);
+    estuaryPlumeTurbidityOut = float((vertex.packedOpticsAndWaveDirection.y >> 16u) & 0xFFu) * (1.0 / 255.0);
+    terrestrialFluidFractionOut = float((vertex.packedOpticsAndWaveDirection.y >> 24u) & 0xFFu) * (1.0 / 255.0);
 }
 
 float unpackGpuFluidMeshletPresence(GpuFluidMeshletVertex vertex) {

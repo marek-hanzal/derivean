@@ -61,9 +61,10 @@ ArchetypeFluidVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID,
     float4 oceanWaveStateAndDirectionChart;
     float4 flowDynamicsChannels;
     float estuaryPlumeTurbidity;
+    float terrestrialFluidFraction;
     unpackGpuFluidMeshletVertexAttributes(vertex, chartNormalAndTemperatureKelvin, meltIcePresenceAndVelocity,
                                           opticalAbsorptionAndCrustSkin, oceanWaveStateAndDirectionChart);
-    unpackGpuFluidMeshletFlowDynamics(vertex, flowDynamicsChannels, estuaryPlumeTurbidity);
+    unpackGpuFluidMeshletFlowDynamics(vertex, flowDynamicsChannels, estuaryPlumeTurbidity, terrestrialFluidFraction);
     return buildDisplacedTranslucentFluidVertexOutput(
         oceanWaveSwellFieldTexture,
         oceanWaveChopFieldTexture,
@@ -75,5 +76,6 @@ ArchetypeFluidVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID,
         uniforms,
         skirtDropMeters,
         flowDynamicsChannels,
-        estuaryPlumeTurbidity);
+        estuaryPlumeTurbidity,
+        terrestrialFluidFraction);
 }

@@ -31,18 +31,18 @@ float2 normalizeFluidChartVectorOrFallback(float2 rawVector, float2 fallbackUnit
 }
 
 FluidEstuaryAccumulator makeInitialFluidEstuaryAccumulator(FluidClipmapCellSample centerCell,
-                                                           float2 centerRawDirectionUnit, float centerPresence,
-                                                           bool centerIsTerrestrialFluid) {
+                                                           float2 centerRawDirectionUnit, float centerPresence) {
     const float centerRawSpeed = max(centerCell.fluidOpticsAndVelocity.w, 0.0);
+    const float centerTerrestrialFraction = saturate(centerCell.terrestrialFluidFraction);
+    const float riverWeight = centerPresence * centerTerrestrialFraction;
+    const float basinWeight = centerPresence * (1.0 - centerTerrestrialFraction);
     FluidEstuaryAccumulator estuary;
-    estuary.openBasinWeight = centerIsTerrestrialFluid ? 0.0 : centerPresence;
-    estuary.openBasinElevationSum = centerIsTerrestrialFluid ? 0.0 : (centerCell.fluidSurfaceElevationMeters * centerPresence);
-    estuary.riverPresenceSum = centerIsTerrestrialFluid ? centerPresence : 0.0;
-    estuary.riverSpeedWeightedSum = centerIsTerrestrialFluid ? (centerRawSpeed * centerPresence) : 0.0;
-    estuary.riverOutflowVelocitySum =
-        centerIsTerrestrialFluid ? (centerRawDirectionUnit * centerRawSpeed * centerPresence) : float2(0.0, 0.0);
-    estuary.riverAbsorptionSum =
-        centerIsTerrestrialFluid ? (centerCell.fluidOpticsAndVelocity.xyz * centerPresence) : float3(0.0, 0.0, 0.0);
+    estuary.openBasinWeight = basinWeight;
+    estuary.openBasinElevationSum = centerCell.fluidSurfaceElevationMeters * basinWeight;
+    estuary.riverPresenceSum = riverWeight;
+    estuary.riverSpeedWeightedSum = centerRawSpeed * riverWeight;
+    estuary.riverOutflowVelocitySum = centerRawDirectionUnit * (centerRawSpeed * riverWeight);
+    estuary.riverAbsorptionSum = centerCell.fluidOpticsAndVelocity.xyz * riverWeight;
     estuary.riverCentroidOffsetSum = float2(0.0, 0.0);
     estuary.totalFluidWeight = centerPresence;
     return estuary;
@@ -60,79 +60,114 @@ void accumulateFluidEstuaryNeighbor(FluidClipmapCellSample neighbor, float2 offs
         return;
     }
     const float safePresence = max(tapPresence, 0.02);
+    const float tapTerrestrialFraction = saturate(neighbor.terrestrialFluidFraction);
+    const float riverWeight = safePresence * tapTerrestrialFraction;
+    const float basinWeight = safePresence * (1.0 - tapTerrestrialFraction);
     accumulatorInOut.totalFluidWeight += safePresence;
-    if ((neighbor.columnFlags & sparseSdfColumnFlagIsTerrestrialFluid) != 0u) {
+    if (riverWeight > 1.0e-5) {
         const float tapSpeed = max(neighbor.fluidOpticsAndVelocity.w, 0.0);
         const float2 tapDirectionUnit =
             normalizeFluidChartVectorOrFallback(neighbor.fluidWaveAndFlow.zw, fallbackDirectionUnit);
-        accumulatorInOut.riverPresenceSum += safePresence;
-        accumulatorInOut.riverSpeedWeightedSum += tapSpeed * safePresence;
-        accumulatorInOut.riverOutflowVelocitySum += tapDirectionUnit * (tapSpeed * safePresence);
-        accumulatorInOut.riverAbsorptionSum += neighbor.fluidOpticsAndVelocity.xyz * safePresence;
-        accumulatorInOut.riverCentroidOffsetSum += offsetUnit * (safePresence * max(tapSpeed, 0.10));
-    } else {
-        accumulatorInOut.openBasinWeight += safePresence;
-        accumulatorInOut.openBasinElevationSum += neighbor.fluidSurfaceElevationMeters * safePresence;
+        accumulatorInOut.riverPresenceSum += riverWeight;
+        accumulatorInOut.riverSpeedWeightedSum += tapSpeed * riverWeight;
+        accumulatorInOut.riverOutflowVelocitySum += tapDirectionUnit * (tapSpeed * riverWeight);
+        accumulatorInOut.riverAbsorptionSum += neighbor.fluidOpticsAndVelocity.xyz * riverWeight;
+        accumulatorInOut.riverCentroidOffsetSum += offsetUnit * (riverWeight * max(tapSpeed, 0.10));
+    }
+    if (basinWeight > 1.0e-5) {
+        accumulatorInOut.openBasinWeight += basinWeight;
+        accumulatorInOut.openBasinElevationSum += neighbor.fluidSurfaceElevationMeters * basinWeight;
+    }
+}
+
+void accumulateFarEstuaryProbes(SparseSdfGridUniforms gridUniforms, ColumnContextClipmapBuffer clipmapBuffer,
+                                float2 chartPositionMeters, float vertexSpacingMeters, float2 centerRawDirectionUnit,
+                                inout FluidEstuaryAccumulator estuaryInOut) {
+    static const float2 cardinalOffsets[4] = {
+        float2(1.0, 0.0), float2(0.0, 1.0), float2(-1.0, 0.0), float2(0.0, -1.0),
+    };
+    static const float2 diagonalOffsets[4] = {
+        float2(0.70710678, 0.70710678), float2(-0.70710678, 0.70710678),
+        float2(-0.70710678, -0.70710678), float2(0.70710678, -0.70710678),
+    };
+    const float estuaryProbeRadiusMeters = max(vertexSpacingMeters * 7.0, 9.0);
+    const float midProbeRadiusMeters = 0.5 * estuaryProbeRadiusMeters;
+    [unroll]
+    for (int probeIndex = 0; probeIndex < 4; ++probeIndex) {
+        const float2 midOffsetUnit = diagonalOffsets[probeIndex];
+        const FluidClipmapCellSample midNeighbor = sampleFluidClipmapCell(
+            gridUniforms, clipmapBuffer, chartPositionMeters + midOffsetUnit * midProbeRadiusMeters);
+        accumulateFluidEstuaryNeighbor(midNeighbor, midOffsetUnit, centerRawDirectionUnit, estuaryInOut);
+
+        const float2 farOffsetUnit = cardinalOffsets[probeIndex];
+        const FluidClipmapCellSample farNeighbor = sampleFluidClipmapCell(
+            gridUniforms, clipmapBuffer, chartPositionMeters + farOffsetUnit * estuaryProbeRadiusMeters);
+        accumulateFluidEstuaryNeighbor(farNeighbor, farOffsetUnit, centerRawDirectionUnit, estuaryInOut);
     }
 }
 
 FluidEstuaryTransitionResult resolveEstuaryBackwaterAndPlume(
-    SparseSdfGridUniforms gridUniforms, ColumnContextClipmapBuffer clipmapBuffer, float2 chartPositionMeters,
-    float vertexSpacingMeters, float centerElevationMeters, float centerBedMeters, float3 centerAbsorptionRgb,
-    float2 centerRawDirectionUnit, float2 resolvedFlowUnit, float resolvedSpeed, bool centerIsTerrestrialFluid,
-    inout FluidEstuaryAccumulator estuaryInOut
+    float centerElevationMeters, float centerBedMeters, float3 centerAbsorptionRgb, float2 centerRawDirectionUnit,
+    float2 resolvedFlowUnit, float resolvedSpeed, float centerTerrestrialFraction, FluidEstuaryAccumulator estuary
 ) {
-    static const float2 cardinalOffsets[4] = {
-        float2(1.0, 0.0), float2(0.0, 1.0), float2(-1.0, 0.0), float2(0.0, -1.0),
-    };
-    const float estuaryProbeRadiusMeters = max(vertexSpacingMeters * 7.0, 9.0);
-    [unroll]
-    for (int cardinalIndex = 0; cardinalIndex < 4; ++cardinalIndex) {
-        const float2 offsetUnit = cardinalOffsets[cardinalIndex];
-        const FluidClipmapCellSample farNeighbor = sampleFluidClipmapCell(
-            gridUniforms, clipmapBuffer, chartPositionMeters + offsetUnit * estuaryProbeRadiusMeters);
-        accumulateFluidEstuaryNeighbor(farNeighbor, offsetUnit, centerRawDirectionUnit, estuaryInOut);
-    }
+    const float clampedTerrestrialFraction = saturate(centerTerrestrialFraction);
+    const float openBasinFraction = saturate(estuary.openBasinWeight / max(estuary.totalFluidWeight, 1.0e-4));
+    const float riverFraction = saturate(estuary.riverPresenceSum / max(estuary.totalFluidWeight, 1.0e-4));
+    const float safeRiverPresence = max(estuary.riverPresenceSum, 1.0e-4);
+    const float meanMouthSpeed = estuary.riverSpeedWeightedSum / safeRiverPresence;
+    const float2 riverOutflowUnit =
+        normalizeFluidChartVectorOrFallback(estuary.riverOutflowVelocitySum, resolvedFlowUnit);
+
+    const bool hasOpenBasinSupport = estuary.openBasinWeight > 1.0e-4;
+    const float receivingElevationMeters =
+        hasOpenBasinSupport ? (estuary.openBasinElevationSum / estuary.openBasinWeight) : centerElevationMeters;
+    const float backwaterHeadGate =
+        1.0 - smoothstep(3.5, 6.0, abs(centerElevationMeters - receivingElevationMeters));
+    const float backwaterWeight =
+        hasOpenBasinSupport
+            ? (max(smoothstep(0.03, 0.28, openBasinFraction), 1.0 - clampedTerrestrialFraction) * backwaterHeadGate)
+            : 0.0;
+    const float elevationRelaxWeight = backwaterWeight * smoothstep(0.0, 0.01, clampedTerrestrialFraction);
+
+    const float openBasinWaveExposureScale = 1.0 - 0.68 * smoothstep(0.12, 0.82, riverFraction);
+    const float terrestrialWaveExposureScale = saturate(backwaterWeight) * openBasinWaveExposureScale;
+    const float terrestrialSpeed = resolvedSpeed * (1.0 - 0.62 * backwaterWeight);
+    const float terrestrialPlumeTurbidity =
+        saturate(smoothstep(0.12, 0.90, meanMouthSpeed) * backwaterWeight * 0.80);
+
+    const bool hasRiverSupport = estuary.riverPresenceSum > 1.0e-4;
+    const float2 awayFromRiverUnit =
+        normalizeFluidChartVectorOrFallback(-estuary.riverCentroidOffsetSum, riverOutflowUnit);
+    const float jetElongation = smoothstep(-0.30, 0.85, dot(awayFromRiverUnit, riverOutflowUnit));
+    const float openBasinPlumeTurbidity =
+        hasRiverSupport ? saturate(smoothstep(0.02, 0.68, riverFraction) * smoothstep(0.12, 1.25, meanMouthSpeed) *
+                                   (0.35 + 0.65 * jetElongation))
+                        : 0.0;
+    const float3 openBasinAbsorptionRgb =
+        hasRiverSupport
+            ? lerp(centerAbsorptionRgb, estuary.riverAbsorptionSum / safeRiverPresence, openBasinPlumeTurbidity * 0.72)
+            : centerAbsorptionRgb;
+    const float openBasinSpeed =
+        hasRiverSupport ? max(resolvedSpeed, meanMouthSpeed * openBasinPlumeTurbidity * 0.55) : resolvedSpeed;
+    const float2 openBasinDirectionUnit =
+        hasRiverSupport
+            ? normalizeFluidChartVectorOrFallback(
+                  lerp(centerRawDirectionUnit, riverOutflowUnit, openBasinPlumeTurbidity * 0.85),
+                  centerRawDirectionUnit)
+            : centerRawDirectionUnit;
 
     FluidEstuaryTransitionResult transition;
-    transition.relaxedFluidElevationMeters = centerElevationMeters;
-    transition.resolvedFlowSpeedMetersPerSecond = resolvedSpeed;
-    transition.resolvedFlowDirectionChartUnit = resolvedFlowUnit;
-    transition.waveExposureScale = 1.0;
-    transition.blendedOpticalAbsorptionRgb = centerAbsorptionRgb;
-    transition.estuaryPlumeTurbidity = 0.0;
-
-    const float openBasinFraction = saturate(estuaryInOut.openBasinWeight / max(estuaryInOut.totalFluidWeight, 1.0e-4));
-    const float riverFraction = saturate(estuaryInOut.riverPresenceSum / max(estuaryInOut.totalFluidWeight, 1.0e-4));
-    const float safeRiverPresence = max(estuaryInOut.riverPresenceSum, 1.0e-4);
-    const float meanMouthSpeed = estuaryInOut.riverSpeedWeightedSum / safeRiverPresence;
-    const float2 riverOutflowUnit =
-        normalizeFluidChartVectorOrFallback(estuaryInOut.riverOutflowVelocitySum, resolvedFlowUnit);
-
-    if (centerIsTerrestrialFluid && estuaryInOut.openBasinWeight > 1.0e-3) {
-        const float receivingElevationMeters = estuaryInOut.openBasinElevationSum / estuaryInOut.openBasinWeight;
-        const float backwaterWeight =
-            smoothstep(0.05, 0.72, openBasinFraction) *
-            (1.0 - smoothstep(3.5, 6.0, abs(centerElevationMeters - receivingElevationMeters)));
-        transition.relaxedFluidElevationMeters =
-            lerp(centerElevationMeters, max(receivingElevationMeters, centerBedMeters + 0.02), backwaterWeight);
-        transition.resolvedFlowSpeedMetersPerSecond = resolvedSpeed * (1.0 - 0.62 * backwaterWeight);
-        transition.estuaryPlumeTurbidity = saturate(smoothstep(0.12, 0.90, meanMouthSpeed) * backwaterWeight * 0.80);
-        transition.waveExposureScale = saturate(backwaterWeight);
-    } else if (!centerIsTerrestrialFluid && estuaryInOut.riverPresenceSum > 1.0e-3) {
-        const float2 awayFromRiverUnit =
-            normalizeFluidChartVectorOrFallback(-estuaryInOut.riverCentroidOffsetSum, riverOutflowUnit);
-        const float jetElongation = smoothstep(-0.30, 0.85, dot(awayFromRiverUnit, riverOutflowUnit));
-        const float plumeTurbidity = saturate(smoothstep(0.02, 0.68, riverFraction) *
-                                              smoothstep(0.12, 1.25, meanMouthSpeed) * (0.35 + 0.65 * jetElongation));
-        transition.estuaryPlumeTurbidity = plumeTurbidity;
-        transition.blendedOpticalAbsorptionRgb =
-            lerp(centerAbsorptionRgb, estuaryInOut.riverAbsorptionSum / safeRiverPresence, plumeTurbidity * 0.72);
-        transition.resolvedFlowSpeedMetersPerSecond = max(resolvedSpeed, meanMouthSpeed * plumeTurbidity * 0.55);
-        transition.resolvedFlowDirectionChartUnit = normalizeFluidChartVectorOrFallback(
-            lerp(centerRawDirectionUnit, riverOutflowUnit, plumeTurbidity * 0.85), centerRawDirectionUnit);
-        transition.waveExposureScale = 1.0 - 0.68 * smoothstep(0.12, 0.82, riverFraction);
-    }
+    transition.relaxedFluidElevationMeters =
+        lerp(centerElevationMeters, max(receivingElevationMeters, centerBedMeters + 0.02), elevationRelaxWeight);
+    transition.resolvedFlowSpeedMetersPerSecond = lerp(openBasinSpeed, terrestrialSpeed, clampedTerrestrialFraction);
+    transition.resolvedFlowDirectionChartUnit = normalizeFluidChartVectorOrFallback(
+        lerp(openBasinDirectionUnit, resolvedFlowUnit, clampedTerrestrialFraction), resolvedFlowUnit);
+    transition.waveExposureScale =
+        lerp(openBasinWaveExposureScale, terrestrialWaveExposureScale, clampedTerrestrialFraction);
+    transition.blendedOpticalAbsorptionRgb =
+        lerp(openBasinAbsorptionRgb, centerAbsorptionRgb, clampedTerrestrialFraction);
+    transition.estuaryPlumeTurbidity =
+        lerp(openBasinPlumeTurbidity, terrestrialPlumeTurbidity, clampedTerrestrialFraction);
     return transition;
 }
 
@@ -141,7 +176,7 @@ FluidEstuaryTransitionResult resolveEstuaryBackwaterAndPlume(
 // tucked cleanly beneath solidBed - 0.05 m with unchanged presence so elevated cascade lips never drape dry cliffs.
 void resolveDryShorelineBankVertex(float bedElevationMeters, float currentFluidElevationMeters,
                                    float currentPresence, float wetElevationSum, float wetWeightSum,
-                                   bool neighborIsTerrestrial, out float resolvedElevationOut,
+                                   float neighborTerrestrialFraction, out float resolvedElevationOut,
                                    out float resolvedPresenceOut) {
     resolvedPresenceOut = currentPresence;
     if (wetWeightSum <= 0.0) {
@@ -149,12 +184,9 @@ void resolveDryShorelineBankVertex(float bedElevationMeters, float currentFluidE
         return;
     }
     const float targetElevationMeters = wetElevationSum / wetWeightSum;
-    if (!neighborIsTerrestrial) {
-        resolvedElevationOut = targetElevationMeters;
-        return;
-    }
     const float bedMinusTargetMeters = bedElevationMeters - targetElevationMeters;
-    const float cliffDropTuck = 1.0 - smoothstep(-0.08, 0.02, bedMinusTargetMeters);
+    const float cliffDropTuck =
+        (1.0 - smoothstep(-0.08, 0.02, bedMinusTargetMeters)) * saturate(neighborTerrestrialFraction);
     resolvedElevationOut =
         lerp(targetElevationMeters, min(targetElevationMeters, bedElevationMeters - 0.05), cliffDropTuck);
 }

@@ -13,6 +13,9 @@ struct OceanAndSeaIceSurfaceDecomposition {
     // effectiveWaterDepthMeters over deep ocean.
     double planetaryWaterDepthMeters = 0.0;
     double waterSurfaceReferenceElevationMeters = 0.0;
+    // C^0-continuous proximity weight in [0, 1] derived from wetWeightSum (strictly 0.0 at dry Delaunay edges
+    // where wetWeightSum <= 0.08) so coastal backwater relaxation has zero discontinuity across triangle boundaries.
+    double nearbyWaterWeight = 0.0;
     double liquidWaveDisplacementMeters = 0.0;
     double seaIceFreeboardDeltaMeters = 0.0;
     double seaIceDraftMeters = 0.0;
