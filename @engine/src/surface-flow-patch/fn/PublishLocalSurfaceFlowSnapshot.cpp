@@ -6,7 +6,7 @@
 #include "surface-flow-patch/fn/SampleOwnerTileOverlay.hpp"
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
-#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
+#include "surface-relief/fn/DerivePlanetarySurfacePatternSeed.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -44,7 +44,7 @@ std::shared_ptr<surfaceExplorer::LocalSurfaceFlowSnapshot> allocateLocalSurfaceF
     snapshot->ambientSkinLiquidusKelvin = 0.0;
     snapshot->ambientSkinPercolationThreshold = 0.40;
     snapshot->sessionElapsedSeconds = std::max(0.0, patch.localElapsedSeconds);
-    snapshot->worldCrustSeed = surfaceExplorer::derivePlanetaryBasaltCrustSeed(patch.planetSeed);
+    snapshot->worldCrustSeed = surfaceExplorer::derivePlanetarySurfacePatternSeed(patch.planetSeed);
     patch.patchRevision = explicitPatchRevision != 0U ? explicitPatchRevision : (patch.patchRevision + 1U);
     snapshot->patchRevision = patch.patchRevision;
     snapshot->fluidKind = patch.fluidKind;

@@ -1,7 +1,7 @@
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
-#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
+#include "surface-relief/fn/SmoothSurfaceRamp.hpp"
 #include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 
 #include <algorithm>

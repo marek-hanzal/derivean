@@ -21,7 +21,7 @@ namespace derivean::render::world {
 // Creates the performance-core worker queue sized for ColumnContextClipmap updates and near-field clutter streaming.
 [[nodiscard]] std::unique_ptr<core::WorkQueue> createPlanetSurfaceWorkQueue();
 
-// Evaluates frame timings, explorer view, adapted physical exposure, base surface/sky/magma uniforms, and ocean wave
+// Evaluates frame timings, explorer view, adapted physical exposure, base surface and sky uniforms, and ocean wave
 // field textures before updating the unified ColumnContextClipmap.
 [[nodiscard]] bool preparePlanetSurfaceFrame(
     SDL_GPUCommandBuffer* commandBuffer, const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,

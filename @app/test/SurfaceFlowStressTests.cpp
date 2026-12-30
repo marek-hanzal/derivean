@@ -1,10 +1,11 @@
-// Cohesive headless Metal surface-flow stress benchmark (815 lines): verifies 60 consecutive pure-physics dynamic
+// Cohesive headless Metal surface-flow stress benchmark (775 lines): verifies 60 consecutive pure-physics dynamic
 // 0.125 m liquid ocean wave frames (real tidal + topographic slope flow, remesh, GPU encode, Jolt refresh, >= 60 FPS),
 // single-frame thermal discontinuity, circular C^2 patch-perimeter continuity, camera-independent A -> B (400 m) -> A
 // and leave/re-enter 3D persistence (exact 0.0000 m RMS), world-fixed recentering across 128 m flight, Alt 250 m
 // seamless aerial view, zero-flow dry solid crust, and incomplete Deep Time 3D landing lock refusal.
 #include "GpuContractTests.hpp"
 
+#include "SunlitDeepLiquidOceanSite.hpp"
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
@@ -144,47 +145,6 @@ struct ImageRegionStatistics {
         const double temperatureScore = wantHottest ? temperature : -temperature;
         const double score = temperatureScore + 180.0 * std::clamp(sunDot, -0.1, 0.75);
         if (sunDot > 0.15 && score > bestScore) {
-            bestScore = score;
-            bestDirection = direction;
-        }
-    }
-    return bestDirection;
-}
-
-[[nodiscard]] core::Vector3Double findSunlitDeepLiquidWaterSite(const engine::planetRun::Snapshot& snapshot,
-                                                                glm::dvec3 sunDirectionUnit) {
-    const auto& grid = *snapshot.surfaceGrid();
-    const auto* columns = snapshot.columns();
-    core::Vector3Double bestDirection = grid.cellDirections.front();
-    double bestScore = -1.0e9;
-    const auto isDeepOpenWaterColumn = [&](std::uint32_t columnIndex) {
-        const auto flowColumn = engine::surfaceFlowPatch::readAuthoritativeFlowColumnData(snapshot, columnIndex);
-        if (!(flowColumn.availableLiquidDepthMeters > 40.0) ||
-            flowColumn.fluidKind != engine::surfaceExplorer::SurfaceFlowFluidKind::Water) {
-            return false;
-        }
-        if (columns != nullptr && columnIndex < columns->surfaceIceFraction.size() &&
-            columns->surfaceIceFraction[columnIndex] > 0.02) {
-            return false;
-        }
-        return true;
-    };
-    for (std::uint32_t column = 0U; column < grid.totalCellCount; ++column) {
-        if (!isDeepOpenWaterColumn(column)) {
-            continue;
-        }
-        bool allNeighborsDeepWater = true;
-        for (const std::uint32_t neighbor : grid.cellNeighborIndices[column]) {
-            if (!isDeepOpenWaterColumn(neighbor)) {
-                allNeighborsDeepWater = false;
-                break;
-            }
-        }
-        const auto& direction = grid.cellDirections[column];
-        const double sunDot = direction.coordinateX * sunDirectionUnit.x + direction.coordinateY * sunDirectionUnit.y +
-                              direction.coordinateZ * sunDirectionUnit.z;
-        const double score = (allNeighborsDeepWater ? 1000.0 : 0.0) + sunDot * 100.0;
-        if (sunDot > 0.25 && score > bestScore) {
             bestScore = score;
             bestDirection = direction;
         }
@@ -417,7 +377,7 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
         }
         const auto sunVector = (*preparedOrbital)->spaceSky.sunDirectionAndIrradianceScale;
         const glm::dvec3 sunDirectionUnit = glm::normalize(glm::dvec3{sunVector.x, sunVector.y, sunVector.z});
-        core::Vector3Double oceanSite = findSunlitDeepLiquidWaterSite(*snapshot, sunDirectionUnit);
+        core::Vector3Double oceanSite = findSunlitDeepLiquidOceanSite(*snapshot, sunDirectionUnit);
         // Anchor on the center tile of the enclosing canonical 3 x 3 domain (<= 181 m shift inside the same Voronoi
         // column) so perimeter continuity and single-tile east flight are independent of planet radius mod 384 m.
         {

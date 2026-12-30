@@ -1,5 +1,5 @@
 // Analytical Visibility Buffer Channel 4 compute resolve for GPU Opaque Fluid Meshlets (3 readonly storage buffers,
-// ZERO ddx/ddy): reads meshletIndex directly from payload.x and resolves molten-crust / consolidated sea-ice samples.
+// ZERO ddx/ddy): reads meshletIndex directly from payload.x and resolves consolidated sea-ice samples.
 #include "gpu-fluid/GpuFluidCommon.slang"
 #include "gpu-fluid/GpuFluidMeshletShared.slang"
 #include "visibility-buffer/VisibilityBarycentricCommon.slang"

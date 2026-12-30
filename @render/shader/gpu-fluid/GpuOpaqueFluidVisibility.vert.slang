@@ -1,4 +1,4 @@
-// Single-command indirect Visibility Buffer vertex shader for GPU Opaque Fluid Meshlets (molten crust / sea ice).
+// Single-command indirect Visibility Buffer vertex shader for GPU Opaque Fluid Meshlets (consolidated sea ice).
 #include "gpu-fluid/GpuFluidCommon.slang"
 #include "gpu-fluid/GpuFluidMeshletShared.slang"
 #include "planet-surface/PlanetSurfaceUniforms.slang"

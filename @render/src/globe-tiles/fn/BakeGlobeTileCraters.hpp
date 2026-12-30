@@ -10,7 +10,7 @@
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/EvaluateImpactCraterOpticalOverlay.hpp"
 #include "surface-relief/fn/EvaluateMultiscaleLandformRelief.hpp"
-#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
+#include "surface-relief/fn/EvaluateSolidifiedCoolingPlateRelief.hpp"
 #include "surface-relief/schema/SurfaceOpticalProperties.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
@@ -139,7 +139,7 @@ inline void applyGuardedGlobeTileBasaltAndCraters(
     }
     if (relief.hasSolidifiedBasaltCrust && !skipAbyssalBasaltCrust) {
         const glm::vec3 preBasaltAlbedoRgb = matteAlbedoRgbInOut;
-        engine::surfaceExplorer::applySolidifiedBasaltCrustOverlay(
+        engine::surfaceExplorer::applySolidifiedCoolingPlateOverlay(
             relief.cellSolidifiedBasaltCrustWeight, vertexCellIndices, barycentricWeights, unitDirection,
             safeRadiusMeters, relief.planetSeed, elevationMetersInOut, &matteAlbedoRgbInOut, texelSpacingMeters,
             relief.cellLiquidMassFractions);

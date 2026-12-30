@@ -3,7 +3,7 @@
 #include "surface-relief/fn/ApplyAuthoritativeImpactCraterOverlay.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/EvaluateMultiscaleLandformRelief.hpp"
-#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
+#include "surface-relief/fn/EvaluateSolidifiedCoolingPlateRelief.hpp"
 #include "surface-relief/schema/ImpactCraterOpticalState.hpp"
 #include "surface-relief/schema/SurfaceOpticalProperties.hpp"
 
@@ -75,10 +75,10 @@ inline void applyGuardedAuthoritativeBasaltAndCraters(
     }
     if (relief.hasSolidifiedBasaltCrust && !skipAbyssalBasaltCrust) {
         const glm::vec3 preBasaltAlbedo = albedoInOut != nullptr ? *albedoInOut : glm::vec3{0.0f};
-        applySolidifiedBasaltCrustOverlay(relief.cellSolidifiedBasaltCrustWeight, vertexCellIndices, barycentricWeights,
-                                          surfaceDirectionUnit, planetRadiusMeters, relief.planetSeed,
-                                          elevationMetersInOut, albedoInOut, filterWidthMeters,
-                                          relief.cellLiquidMassFractions);
+        applySolidifiedCoolingPlateOverlay(relief.cellSolidifiedBasaltCrustWeight, vertexCellIndices,
+                                           barycentricWeights, surfaceDirectionUnit, planetRadiusMeters,
+                                           relief.planetSeed, elevationMetersInOut, albedoInOut, filterWidthMeters,
+                                           relief.cellLiquidMassFractions);
         if (albedoInOut != nullptr && sampledOpticalProperties != nullptr &&
             sampledOpticalProperties->snowIceCover > 0.0f) {
             *albedoInOut = glm::mix(*albedoInOut, preBasaltAlbedo, sampledOpticalProperties->snowIceCover);

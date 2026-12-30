@@ -1,7 +1,9 @@
-#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
+#include "surface-relief/fn/EvaluateSolidifiedCoolingPlateRelief.hpp"
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "surface-relief/fn/DerivePlanetarySurfacePatternSeed.hpp"
 #include "surface-relief/fn/EvaluateWarpedVoronoiPlate3d.hpp"
+#include "surface-relief/fn/SmoothSurfaceRamp.hpp"
 
 #include <algorithm>
 #include <array>
@@ -13,7 +15,7 @@
 namespace derivean::engine::surfaceExplorer {
 namespace {
 
-struct SolidifiedBasaltScaleDescriptor {
+struct SolidifiedCoolingPlateScaleDescriptor {
     double cellSizeMeters;
     double riftHalfWidthMeters;
     double reliefAmplitudeMeters;
@@ -21,10 +23,10 @@ struct SolidifiedBasaltScaleDescriptor {
     std::uint64_t seedSalt;
 };
 
-// Reuses deterministic 3D warped Voronoi plate seed salts to synthesize stepped flood-basalt lava-flow terraces with
-// sharp angular flow-front ledges, buckled pressure rims, and deeply recessed polygonal cooling joints (Hon et al.
-// 1994; Keszthelyi & Denlinger 1996; Goehring, Mahadevan & Morris 2009, PNAS 106(2):387-392; docs/credits.md).
-constexpr std::array<SolidifiedBasaltScaleDescriptor, 4U> solidifiedBasaltScaleCascade{{
+// Reuses deterministic 3D warped Voronoi plate seed salts to synthesize stepped cooling-plate flow terraces with sharp
+// angular flow-front ledges, buckled pressure rims, and deeply recessed polygonal contraction joints (Hon et al. 1994;
+// Keszthelyi & Denlinger 1996; Goehring, Mahadevan & Morris 2009, PNAS 106(2):387-392; docs/credits.md).
+constexpr std::array<SolidifiedCoolingPlateScaleDescriptor, 4U> solidifiedCoolingPlateScaleCascade{{
     {10.5, 0.28, 0.42, 0.55, 0x33F1A2B4C5D6E701ULL},
     {25.0, 0.68, 1.00, 0.70, 0x1A2B3C4D5E6F7081ULL},
     {150.0, 3.60, 2.60, 0.45, 0x9E8D7C6B5A493827ULL},
@@ -33,10 +35,11 @@ constexpr std::array<SolidifiedBasaltScaleDescriptor, 4U> solidifiedBasaltScaleC
 
 } // namespace
 
-SolidifiedBasaltCrustSample evaluateSolidifiedBasaltCrust(glm::dvec3 surfaceDirectionUnit, double planetRadiusMeters,
-                                                          std::uint64_t worldCrustSeed, double solidifiedWeight,
-                                                          glm::vec3 baseMatteAlbedoRgb, double filterWidthMeters,
-                                                          bool elevationOnly) noexcept {
+SolidifiedBasaltCrustSample evaluateSolidifiedCoolingPlateRelief(glm::dvec3 surfaceDirectionUnit,
+                                                                 double planetRadiusMeters,
+                                                                 std::uint64_t worldCrustSeed, double solidifiedWeight,
+                                                                 glm::vec3 baseMatteAlbedoRgb, double filterWidthMeters,
+                                                                 bool elevationOnly) noexcept {
     SolidifiedBasaltCrustSample result{0.0, baseMatteAlbedoRgb};
     const double clampedWeight = std::clamp(solidifiedWeight, 0.0, 1.0);
     if (!(clampedWeight > 1.0e-4)) {
@@ -58,7 +61,7 @@ SolidifiedBasaltCrustSample evaluateSolidifiedBasaltCrust(glm::dvec3 surfaceDire
     double slabToneAccumulation = 0.0;
     double albedoWeightSum = 0.0;
 
-    for (const SolidifiedBasaltScaleDescriptor& descriptor : solidifiedBasaltScaleCascade) {
+    for (const SolidifiedCoolingPlateScaleDescriptor& descriptor : solidifiedCoolingPlateScaleCascade) {
         const detail::WarpedVoronoiPlateHit hit =
             detail::evaluateWarpedVoronoiPlate3d(worldMeters, descriptor.cellSizeMeters, seed ^ descriptor.seedSalt);
         const double riftHalfWidth = descriptor.riftHalfWidthMeters * hit.widthModulation;
@@ -78,8 +81,8 @@ SolidifiedBasaltCrustSample evaluateSolidifiedBasaltCrust(glm::dvec3 surfaceDire
         const double flowFrontWeight =
             smoothSurfaceRamp(hit.edgeDistanceMeters, riftHalfWidth, riftHalfWidth + 0.055 * descriptor.cellSizeMeters);
 
-        // Stepped flood-basalt lava-flow terrace tiering (3 soft-quantized stacked flow sheets derived monotonically
-        // from plateThicknessBias) paired with sharp angular flow-front edges and deeper polygonal cooling joints
+        // Stepped cooling-plate flow-terrace tiering (3 soft-quantized stacked flow sheets derived monotonically from
+        // plateThicknessBias) paired with sharp angular flow-front edges and deeper polygonal contraction joints
         // (Goehring et al. 2009).
         const double normalizedThickness = std::clamp(0.5 * (hit.plateThicknessBias + 1.0), 0.0, 1.0);
         const double scaledTier = 3.0 * normalizedThickness;
@@ -92,7 +95,7 @@ SolidifiedBasaltCrustSample evaluateSolidifiedBasaltCrust(glm::dvec3 surfaceDire
 
         // Near-zero-mean stepped trap morphology ([-11.49 m, +7.76 m] worst-case envelope across 4 scales, strictly
         // within the +12 m flight safety ceiling): stacked flow lobes + buckled pressure rims - deep polygonal
-        // cooling joints.
+        // contraction joints.
         const double normalizedRelief = (0.32 * flowFrontWeight + 0.34 * buckledRim +
                                          flowFrontWeight * (0.34 * terraceStep + 0.10 * hit.surfaceRoughness)) -
                                         0.64 * resolvedRift - 0.12 * coolingJointNotch - 0.31;
@@ -122,32 +125,32 @@ SolidifiedBasaltCrustSample evaluateSolidifiedBasaltCrust(glm::dvec3 surfaceDire
         const double rimFactor = 1.0 - 0.18 * std::clamp(rimExposureAccumulation, 0.0, 1.0);
         const float modulatedScale =
             static_cast<float>(std::clamp((1.0 + slabToneDelta) * seamFactor * rimFactor, 0.42, 1.22));
-        const glm::vec3 frozenBasaltAlbedo =
+        const glm::vec3 cooledPlateAlbedo =
             glm::clamp(baseMatteAlbedoRgb * modulatedScale, glm::vec3{0.015f}, glm::vec3{0.95f});
-        result.matteAlbedoRgb = glm::mix(baseMatteAlbedoRgb, frozenBasaltAlbedo, static_cast<float>(clampedWeight));
+        result.matteAlbedoRgb = glm::mix(baseMatteAlbedoRgb, cooledPlateAlbedo, static_cast<float>(clampedWeight));
     }
     return result;
 }
 
-void applySolidifiedBasaltCrustOverlay(std::span<const float> cellSolidifiedBasaltCrustWeight,
-                                       const std::array<std::uint32_t, 3U>& vertexCellIndices,
-                                       const std::array<double, 3U>& barycentricWeights,
-                                       glm::dvec3 surfaceDirectionUnit, double planetRadiusMeters,
-                                       std::uint64_t planetSeed, double& elevationMetersInOut,
-                                       glm::vec3* matteAlbedoRgbInOut, double filterWidthMeters,
-                                       std::span<const float> cellLiquidMassFractions) noexcept {
-    if (cellSolidifiedBasaltCrustWeight.empty()) {
+void applySolidifiedCoolingPlateOverlay(std::span<const float> cellSolidifiedPlateWeight,
+                                        const std::array<std::uint32_t, 3U>& vertexCellIndices,
+                                        const std::array<double, 3U>& barycentricWeights,
+                                        glm::dvec3 surfaceDirectionUnit, double planetRadiusMeters,
+                                        std::uint64_t planetSeed, double& elevationMetersInOut,
+                                        glm::vec3* matteAlbedoRgbInOut, double filterWidthMeters,
+                                        std::span<const float> cellLiquidMassFractions) noexcept {
+    if (cellSolidifiedPlateWeight.empty()) {
         return;
     }
-    const std::size_t cellCount = cellSolidifiedBasaltCrustWeight.size();
+    const std::size_t cellCount = cellSolidifiedPlateWeight.size();
     if (vertexCellIndices[0U] >= cellCount || vertexCellIndices[1U] >= cellCount ||
         vertexCellIndices[2U] >= cellCount) {
         return;
     }
     const double retentionWeight =
-        barycentricWeights[0U] * static_cast<double>(cellSolidifiedBasaltCrustWeight[vertexCellIndices[0U]]) +
-        barycentricWeights[1U] * static_cast<double>(cellSolidifiedBasaltCrustWeight[vertexCellIndices[1U]]) +
-        barycentricWeights[2U] * static_cast<double>(cellSolidifiedBasaltCrustWeight[vertexCellIndices[2U]]);
+        barycentricWeights[0U] * static_cast<double>(cellSolidifiedPlateWeight[vertexCellIndices[0U]]) +
+        barycentricWeights[1U] * static_cast<double>(cellSolidifiedPlateWeight[vertexCellIndices[1U]]) +
+        barycentricWeights[2U] * static_cast<double>(cellSolidifiedPlateWeight[vertexCellIndices[2U]]);
     if (!(retentionWeight > 1.0e-4)) {
         return;
     }
@@ -170,8 +173,8 @@ void applySolidifiedBasaltCrustOverlay(std::span<const float> cellSolidifiedBasa
     const bool elevationOnly = (matteAlbedoRgbInOut == nullptr);
     const glm::vec3 baseAlbedo =
         matteAlbedoRgbInOut != nullptr ? *matteAlbedoRgbInOut : glm::vec3{0.052f, 0.048f, 0.045f};
-    const SolidifiedBasaltCrustSample frozenSample = evaluateSolidifiedBasaltCrust(
-        surfaceDirectionUnit, planetRadiusMeters, derivePlanetaryBasaltCrustSeed(planetSeed), solidifiedWeight,
+    const SolidifiedBasaltCrustSample frozenSample = evaluateSolidifiedCoolingPlateRelief(
+        surfaceDirectionUnit, planetRadiusMeters, derivePlanetarySurfacePatternSeed(planetSeed), solidifiedWeight,
         baseAlbedo, filterWidthMeters, elevationOnly);
     elevationMetersInOut += frozenSample.elevationDeltaMeters;
     if (matteAlbedoRgbInOut != nullptr) {

@@ -3,7 +3,7 @@
 #include "column-hydrosphere/fn/EvaluateDispersiveOceanWaveSurface.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
-#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
+#include "surface-relief/fn/DerivePlanetarySurfacePatternSeed.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -114,7 +114,7 @@ bool evaluateBoundedPatchOceanWaveCellSample(const LocalSurfaceFlowPatch& patch,
                                               patch.oceanWaveForcing.dominantWaveDirectionUnit.y,
                                               patch.oceanWaveForcing.dominantWaveDirectionUnit.z},
                 .elapsedSeconds = elapsedSeconds,
-                .planetSeed = surfaceExplorer::derivePlanetaryBasaltCrustSeed(patch.planetSeed),
+                .planetSeed = surfaceExplorer::derivePlanetarySurfacePatternSeed(patch.planetSeed),
                 .filterWidthMeters = resolvedGridFilterWidthMeters,
                 .seaIceConcentrationFraction = patch.oceanWaveForcing.seaIceConcentrationFraction,
                 .seaIceThicknessMeters = patch.oceanWaveForcing.seaIceThicknessMeters,

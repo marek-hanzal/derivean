@@ -37,7 +37,8 @@ struct PlanetSurfaceDrawOptions {
     // Optional explicit depth target dimensions for offscreen passes whose depth texture is not device-owned.
     std::uint32_t depthTargetWidthPixels = 0U;
     std::uint32_t depthTargetHeightPixels = 0U;
-    // Authoritative live surface playback clock [seconds] forwarded to deterministic GPU molten-crust convection.
+    // Authoritative live surface playback clock [seconds] forwarded to deterministic GPU surface fluid & wave
+    // animation.
     double liveSurfaceElapsedSeconds = 0.0;
 };
 

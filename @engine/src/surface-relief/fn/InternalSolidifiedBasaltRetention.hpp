@@ -6,7 +6,7 @@
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
-#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
+#include "surface-relief/fn/SmoothSurfaceRamp.hpp"
 
 #include <algorithm>
 #include <cmath>

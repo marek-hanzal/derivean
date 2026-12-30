@@ -1,7 +1,9 @@
+// Cohesive coastal, aeolian, and solidified cooling-plate relief regression checks (1065 lines): verifies coastal wave
+// abrasion, dune morphodynamics, shoreline swash optics, and LOD-invariant stepped cooling-plate relief envelopes.
 #pragma once
 
 #include "surface-relief/fn/EvaluateCoastalAndAeolianRelief.hpp"
-#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
+#include "surface-relief/fn/EvaluateSolidifiedCoolingPlateRelief.hpp"
 
 #include <algorithm>
 #include <array>
@@ -918,9 +920,9 @@ namespace derivean::engine::test {
         const glm::dvec3 point =
             glm::normalize(probe + frame.eastUnit * (static_cast<double>(index) * 2.5 / radiusMeters) +
                            frame.northUnit * (static_cast<double>(index % 17) * 4.0 / radiusMeters));
-        const auto fine = surfaceExplorer::evaluateSolidifiedBasaltCrust(point, radiusMeters, 42U, 1.0,
-                                                                         glm::vec3{0.08f, 0.075f, 0.072f}, 0.25, false);
-        const auto coarse = surfaceExplorer::evaluateSolidifiedBasaltCrust(
+        const auto fine = surfaceExplorer::evaluateSolidifiedCoolingPlateRelief(
+            point, radiusMeters, 42U, 1.0, glm::vec3{0.08f, 0.075f, 0.072f}, 0.25, false);
+        const auto coarse = surfaceExplorer::evaluateSolidifiedCoolingPlateRelief(
             point, radiusMeters, 42U, 1.0, glm::vec3{0.08f, 0.075f, 0.072f}, 512.0, true);
         if (fine.elevationDeltaMeters != coarse.elevationDeltaMeters) {
             std::fprintf(stderr, "[FAIL] CoastalAndAeolianTests: stepped basalt LOD elevation mismatch\n");

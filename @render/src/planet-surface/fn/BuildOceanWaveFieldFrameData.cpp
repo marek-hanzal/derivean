@@ -7,8 +7,8 @@
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/DerivePlanetarySurfacePatternSeed.hpp"
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
-#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
 #include <algorithm>
@@ -106,7 +106,7 @@ OceanWaveFieldFrameData buildOceanWaveFieldFrameData(const SurfaceExplorer& expl
     const std::uint64_t authoritativeWaveSeed =
         (authoritativeFlow != nullptr && authoritativeFlow->worldCrustSeed != 0U)
             ? authoritativeFlow->worldCrustSeed
-            : derivePlanetaryBasaltCrustSeed(planetary.planetSeed);
+            : derivePlanetarySurfacePatternSeed(planetary.planetSeed);
     const simulation::columnHydrosphere::DispersiveOceanWaveQuery waveQuery{
         .surfaceDirectionUnit = {selectedDirectionWorld.x, selectedDirectionWorld.y, selectedDirectionWorld.z},
         .planetRadiusMeters = (activeWaterFlow != nullptr && activeWaterFlow->planetRadiusMeters > 0.0)

@@ -1,8 +1,8 @@
 #include "surface-relief/fn/EvaluateObstacleAwareWaterWaveOverlay.hpp"
 
 #include "column-hydrosphere/fn/EvaluateDispersiveOceanWaveSurface.hpp"
-#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
+#include "surface-relief/fn/SmoothSurfaceRamp.hpp"
 
 #include <algorithm>
 #include <cmath>

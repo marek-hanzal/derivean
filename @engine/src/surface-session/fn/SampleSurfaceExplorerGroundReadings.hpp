@@ -3,8 +3,8 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
-#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/fn/SmoothSurfaceRamp.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-session/schema/SurfaceExplorerGroundReadings.hpp"
 
