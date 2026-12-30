@@ -198,6 +198,7 @@ bool CatalogTurntableRenderer::applyHotReload(const CatalogShaderCompileOutcome&
         }
         resolveLandformPipeline_ = nextResolve;
         activeResolveLandformBytecode_ = compileOutcome.resolveLandformBytecode;
+        bakedVolumeValid_ = false;
     }
     if (nextResolveColumns != nullptr) {
         if (resolveColumnsPipeline_ != nullptr) {

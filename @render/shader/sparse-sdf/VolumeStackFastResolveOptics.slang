@@ -103,17 +103,25 @@ FractureBreakupResult evaluateFastDistantFractureOptics(SparseSdfGridUniforms gr
             }
             const float edgeApproximateMeters =
                 0.5 * (sqrt(secondClosestSquared) - sqrt(closestSquared)) * cellSpacingMeters;
-            const float jointHalfWidthMeters = clamp(cellRadiusMeters * 0.030, 0.010, 0.022);
-            const float hairlineJointMask = 1.0 - smoothstep(0.0, jointHalfWidthMeters * 4.0, edgeApproximateMeters);
+            const float jointHalfWidthMeters = clamp(cellRadiusMeters * 0.028, 0.011, 0.018);
+            const float hairlineJointMask = 1.0 - smoothstep(0.0, jointHalfWidthMeters * 3.6, edgeApproximateMeters);
             const float columnAlbedoHash =
                 hashPrismaticCellUnitFloat(int3(winningCell.x, 67, winningCell.y), planetSeed ^ 0x414C4231u);
+            const float columnTintHash =
+                hashPrismaticCellUnitFloat(int3(winningCell.x, 71, winningCell.y), planetSeed ^ 0x54494E54u);
+            const float columnFreshnessHash =
+                hashPrismaticCellUnitFloat(int3(winningCell.x, 83, winningCell.y), planetSeed ^ 0x46525348u);
             const float crownTopMask = smoothstep(0.62, 0.88, hitChartNormalUnit.y);
-            result.fractureProximity = max(result.fractureProximity, hairlineJointMask * activeColumnarWeight * 0.68);
-            result.exposedBlockRockMask = max(result.exposedBlockRockMask, activeColumnarWeight);
-            result.blockAlbedoModulation =
-                lerp(1.0, lerp(0.92, 1.32, columnAlbedoHash) * lerp(1.0, 1.24, crownTopMask), activeColumnarWeight);
+            const float weatheredCrownBoost = lerp(1.0, lerp(1.03, 1.14, columnFreshnessHash), crownTopMask);
+            const float creviceDarkening = lerp(1.0, 0.78, hairlineJointMask * 0.42);
+            result.fractureProximity = max(result.fractureProximity, hairlineJointMask * activeColumnarWeight * 0.82);
+            result.exposedBlockRockMask =
+                max(result.exposedBlockRockMask, activeColumnarWeight * lerp(0.28, 1.0, columnFreshnessHash));
+            result.blockAlbedoModulation = lerp(
+                1.0, lerp(0.78, 1.32, columnAlbedoHash) * weatheredCrownBoost * creviceDarkening, activeColumnarWeight);
             result.blockMineralTintBias =
-                (lerp(-0.48, 0.28, columnAlbedoHash) + 0.52 * crownTopMask + 0.34 * hairlineJointMask) *
+                (lerp(-0.85, 0.75, columnTintHash) + 0.30 * crownTopMask * columnFreshnessHash -
+                 0.25 * hairlineJointMask) *
                 activeColumnarWeight;
         }
     }

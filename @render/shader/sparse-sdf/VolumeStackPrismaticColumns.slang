@@ -1,4 +1,4 @@
-// Cohesive VolumeStack Pass 4b (Part 1, 513 lines): single-owner world-locked slender 5-6-sided prismatic cooling
+// Cohesive VolumeStack Pass 4b (Part 1, 518 lines): single-owner world-locked slender 5-6-sided prismatic cooling
 // columns with bounded-displacement Jacobian-safe 3D cooling-fan warp, exact 1-Lipschitz flat perpendicular stepped
 // hexagonal crowns, crisp 2-4 cm interlocking cooling joints with solid recessed joint floor (zero corner holes and
 // zero smooth-min welding), irregular tilted V-notch transverse cross-fractures with subtle per-drum lateral steps,
@@ -144,6 +144,19 @@ float evaluateColumnarBisectorScaleMeters(float2 edgeNormalUnit, float cellSpaci
         edgeNormalUnit.x * fanWarpCache.displacementGradientEast +
         edgeNormalUnit.y * fanWarpCache.displacementGradientSouth;
     return cellSpacingMeters * rsqrt(max(dot(bisectorGradientChart, bisectorGradientChart), 0.25));
+}
+
+int2 computeCounterClockwiseHexagonalNeighborOffset(int2 centerCell, uint neighborIndex) {
+    const int diagonalColumnShift = (centerCell.y & 1) != 0 ? 0 : -1;
+    const int2 hexagonalNeighborOffsets[6] = {
+        int2(1, 0),
+        int2(diagonalColumnShift + 1, 1),
+        int2(diagonalColumnShift, 1),
+        int2(-1, 0),
+        int2(diagonalColumnShift, -1),
+        int2(diagonalColumnShift + 1, -1),
+    };
+    return hexagonalNeighborOffsets[neighborIndex];
 }
 
 float evaluateColumnarNeighborFlankSignedDistanceMeters(float2 coolingCoordinate, float2 neighborCenterUnits,
@@ -369,20 +382,12 @@ float evaluateColumnarCoolingJoints3D(SparseSdfGridUniforms grid, float3 chartPo
 
     // 6 counter-clockwise hexagonal neighbors around winningCell so (neighborIndex - 1) and (neighborIndex + 1)
     // directly supply each neighbor prism's flanking wall planes for exact corner clipping at 3-column junctions.
-    const int diagonalColumnShift = (winningCell.y & 1) != 0 ? 0 : -1;
-    const int2 hexagonalNeighborOffsets[6] = {
-        int2(1, 0),
-        int2(diagonalColumnShift + 1, 1),
-        int2(diagonalColumnShift, 1),
-        int2(-1, 0),
-        int2(diagonalColumnShift, -1),
-        int2(diagonalColumnShift + 1, -1),
-    };
     int2 neighborCells[6];
     float2 neighborCentersUnits[6];
     [unroll]
     for (uint neighborIndex = 0u; neighborIndex < 6u; ++neighborIndex) {
-        neighborCells[neighborIndex] = winningCell + hexagonalNeighborOffsets[neighborIndex];
+        neighborCells[neighborIndex] =
+            winningCell + computeCounterClockwiseHexagonalNeighborOffset(winningCell, neighborIndex);
         neighborCentersUnits[neighborIndex] =
             computeHexagonalSeedCenterUnits(neighborCells[neighborIndex], planetSeed);
     }
