@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <glm/vec3.hpp>
 #include <memory>
+#include <stop_token>
 
 namespace derivean::core {
 class WorkQueue;
@@ -29,6 +30,6 @@ void initializeLocalSurfaceFlowPatch(
     std::uint64_t explicitPatchRevision = 0U, bool publishInitialSnapshot = true, bool populateBaseOverlay = true,
     const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler = nullptr,
     core::WorkQueue* workQueue = nullptr, bool initializeWithAmbientOceanWaves = true,
-    bool allowDryScaffoldInitialization = false);
+    bool allowDryScaffoldInitialization = false, std::stop_token cancellation = {});
 
 } // namespace derivean::engine::surfaceFlowPatch

@@ -26,6 +26,7 @@ namespace detail {
 [[nodiscard]] bool verifyGuardedLiveHazardsWhileBoundaryComputing();
 [[nodiscard]] bool verifyTwoThreadRunControllerHazardStress();
 [[nodiscard]] bool verifyNonBlockingAsynchronousTimeTransitionsAndUtilityQueue();
+[[nodiscard]] bool verifySurfaceFlowCancellationAndMesoscaleFilterContract();
 
 } // namespace detail
 

@@ -37,7 +37,10 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
     LocalSurfaceFlowPatch& patch, const simulation::time::SimulationClock& liveClock, double deltaSeconds,
     simulation::surfaceFlow::SurfaceFlowWorkspace* externalWorkspace, core::WorkQueue* workQueue,
     simulation::surfaceFlow::SurfaceFlowState* rollbackStateBuffer, std::uint64_t explicitPatchRevision,
-    bool publishSnapshot) {
+    bool publishSnapshot, std::stop_token cancellation) {
+    if (cancellation.stop_requested()) {
+        return std::unexpected("Local surface-flow step cancelled");
+    }
     if (!patch.hasActiveMobileFlow || !std::isfinite(deltaSeconds) || !(deltaSeconds > 0.0)) {
         return simulation::surfaceFlow::SurfaceFlowLedger{
             .availableLiquidDepthMeters = patch.meanAvailableLiquidDepthMeters,
@@ -93,6 +96,10 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
 
     const bool isCanonicalSubstep = substepSeconds == defaultLocalFlowMaximumSubstepSeconds;
     for (int substep = 0; substep < substepCount; ++substep) {
+        if (cancellation.stop_requested()) {
+            restoreRollbackState();
+            return std::unexpected("Local surface-flow step cancelled");
+        }
         if (isCanonicalSubstep) {
             ++patch.completedCanonicalSubsteps;
             patch.localElapsedSeconds =
@@ -107,8 +114,9 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
         if (useCoupledRadiativeSkin) {
             capturePreStepThermalSkinSnapshot(patch, preStepSkinSnapshot);
         }
-        auto ledger = simulation::surfaceFlow::evolveSurfaceFlow(*patch.sharedGraph, patch.state, substepSeconds,
-                                                                 hydrodynamicConfiguration, workspace, {}, workQueue);
+        auto ledger =
+            simulation::surfaceFlow::evolveSurfaceFlow(*patch.sharedGraph, patch.state, substepSeconds,
+                                                       hydrodynamicConfiguration, workspace, cancellation, workQueue);
         if (!ledger) {
             restoreRollbackState();
             return std::unexpected(std::move(ledger.error()));

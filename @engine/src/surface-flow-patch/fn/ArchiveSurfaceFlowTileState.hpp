@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <expected>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -37,14 +38,16 @@ namespace derivean::engine::surfaceFlowPatch {
 [[nodiscard]] bool restoreArchivedSurfaceFlowTile(
     LocalSurfaceFlowPatch& patch, const ArchivedSurfaceFlowTileState& archivedState,
     const planetRun::Snapshot& planetSnapshot, core::WorkQueue* workQueue = nullptr, bool populateBaseOverlay = true,
-    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler = nullptr);
+    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler = nullptr,
+    std::stop_token cancellation = {});
 
 // Acquires tileKey in store.tiles, restoring from store.archivedTiles if archived or initializing fresh at baseClock.
 [[nodiscard]] std::expected<LocalSurfaceFlowPatch*, std::string> acquireOrRestoreSurfaceFlowTileEntry(
     PersistentSurfaceFlowStore& store, const planetRun::Snapshot& planetSnapshot,
     const WorldSurfaceFlowTileKey& tileKey, const simulation::time::SimulationClock& baseClock,
     double planetRadiusMeters, core::WorkQueue* workQueue, bool& newlyInsertedInOut, bool populateBaseOverlay = true,
-    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler = nullptr);
+    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler = nullptr,
+    std::stop_token cancellation = {});
 
 // Acquires or restores all tiles in domainKeys into store.tiles using one shared authoritative elevation sampler
 // (initializing missing tiles in parallel on workQueue when available while inserting in deterministic key order).
@@ -52,7 +55,7 @@ namespace derivean::engine::surfaceFlowPatch {
     PersistentSurfaceFlowStore& store, const planetRun::Snapshot& planetSnapshot,
     std::span<const WorldSurfaceFlowTileKey> domainKeys, const WorldSurfaceFlowTileKey& primaryTileKey,
     const simulation::time::SimulationClock& baseClock, double planetRadiusMeters, core::WorkQueue* workQueue,
-    bool& newlyInsertedInOut);
+    bool& newlyInsertedInOut, std::stop_token cancellation = {});
 
 // Atomically validates and archives a prepared domain's active tiles, seam discharges, and histories into store.
 [[nodiscard]] std::expected<ArchivedSurfaceFlowDomainBundle, std::string> archivePreparedSurfaceFlowDomainIntoStore(

@@ -30,15 +30,17 @@ MultiscaleLandformEvaluation evaluateActiveMultiscaleLandformRelief(const Multis
     if (inputs.processFields->regionalLandscapeCache && inputs.processFields->regionalLandscapeCache->isValid()) {
         const regionalLandscape::RegionalLandscapeSample regional =
             inputs.processFields->regionalLandscapeCache->sample(
-                inputs.surfaceDirectionUnit, regionalLandscape::RegionalLandscapeQueryContext{
-                                                 .processFields = inputs.processFields,
-                                                 .hydrosphere = inputs.hydrosphere,
-                                                 .cellPlasticDamages = inputs.cellPlasticDamages,
-                                                 .cellLiquidMassFractions = inputs.cellLiquidMassFractions,
-                                                 .hasAuthoritativeSurfaceWater = inputs.hasAuthoritativeSurfaceWater,
-                                                 .filterWidthMeters = inputs.filterWidthMeters,
-                                                 .mesoscaleFilterWidthMeters = inputs.mesoscaleFilterWidthMeters,
-                                             });
+                inputs.surfaceDirectionUnit,
+                regionalLandscape::RegionalLandscapeQueryContext{
+                    .processFields = inputs.processFields,
+                    .hydrosphere = inputs.hydrosphere,
+                    .cellPlasticDamages = inputs.cellPlasticDamages,
+                    .cellLiquidMassFractions = inputs.cellLiquidMassFractions,
+                    .hasAuthoritativeSurfaceWater = inputs.hasAuthoritativeSurfaceWater,
+                    .filterWidthMeters = inputs.filterWidthMeters,
+                    .mesoscaleFilterWidthMeters = inputs.mesoscaleFilterWidthMeters,
+                    .enableMesoscaleStratifiedRefinement = inputs.enableMesoscaleStratifiedRefinement,
+                });
         if (!regional.applied && inputs.filterWidthMeters >= 7'500.0) {
             return {};
         }

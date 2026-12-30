@@ -52,8 +52,9 @@ std::expected<void, std::string> advancePrivateDomainTilesToTarget(
         const std::uint64_t batchSubsteps =
             std::min(dynamicTargetSubsteps - currentSubsteps, cancellableCatchUpBatchSubsteps);
         const double batchSeconds = static_cast<double>(batchSubsteps) * defaultLocalFlowMaximumSubstepSeconds;
-        auto stepped = stepCoupledSurfaceFlowTiles(
-            privateStore, activeDomainTiles, activeDomainTiles.front()->lastSimulationClock, batchSeconds, workQueue);
+        auto stepped =
+            stepCoupledSurfaceFlowTiles(privateStore, activeDomainTiles, activeDomainTiles.front()->lastSimulationClock,
+                                        batchSeconds, workQueue, false, cancellation);
         if (!stepped) {
             return std::unexpected(std::move(stepped.error()));
         }

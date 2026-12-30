@@ -11,6 +11,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <thread>
 #include <vector>
 
@@ -60,6 +61,7 @@ class GlobeTileBakeWorker final {
     std::optional<GlobeTileKey> inFlightTileKey_;
     std::uint64_t inFlightGeneration_ = 0U;
     std::vector<BakedGlobeTileData> completedTiles_;
+    std::stop_source activeJobStopSource_{};
     std::jthread coordinatorThread_;
 };
 

@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <map>
+#include <stop_token>
 
 namespace derivean::core {
 class WorkQueue;
@@ -24,6 +25,6 @@ bool populateNeighborhoodBaseOverlay(
     LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot,
     std::map<std::uint32_t, AuthoritativeFlowColumnData>& columnCache,
     const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler = nullptr,
-    core::WorkQueue* workQueue = nullptr);
+    core::WorkQueue* workQueue = nullptr, std::stop_token cancellation = {});
 
 } // namespace derivean::engine::surfaceFlowPatch

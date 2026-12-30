@@ -19,7 +19,9 @@ GlobeTileBakeWorker::~GlobeTileBakeWorker() {
         pendingQueue_.clear();
         completedTiles_.clear();
         activeRelief_.reset();
+        activeJobStopSource_.request_stop();
     }
+    coordinatorThread_.request_stop();
     wakeCondition_.notify_all();
     idleCondition_.notify_all();
 }
@@ -32,6 +34,7 @@ std::uint64_t GlobeTileBakeWorker::resetForRelief(
         const std::lock_guard lock(mutex_);
         ++activeGeneration_;
         nextGeneration = activeGeneration_;
+        activeJobStopSource_.request_stop();
         activeRelief_ = std::move(authoritativeRelief);
         activeSourceRevision_ = sourceRevision;
         activeMeanSurfaceRadiusMeters_ = meanSurfaceRadiusMeters;
@@ -103,6 +106,7 @@ void GlobeTileBakeWorker::runCoordinatorLoop() {
         std::uint64_t jobSourceRevision = 0U;
         double jobRadiusMeters = 6.371e6;
         std::shared_ptr<const engine::surfaceExplorer::AuthoritativeCrustalReliefData> jobRelief;
+        std::stop_token jobStopToken{};
         {
             std::unique_lock lock(mutex_);
             wakeCondition_.wait(lock, [&]() noexcept {
@@ -119,20 +123,22 @@ void GlobeTileBakeWorker::runCoordinatorLoop() {
             jobSourceRevision = activeSourceRevision_;
             jobRadiusMeters = activeMeanSurfaceRadiusMeters_;
             jobRelief = activeRelief_;
+            activeJobStopSource_ = std::stop_source{};
+            jobStopToken = activeJobStopSource_.get_token();
         }
 
         BakedGlobeTileData bakedTile{};
         {
             const auto utilityWorkQueueLease = engine::workerPool::tryAcquireSharedUtilityWorkQueueLease();
             bakedTile = bakeGlobeTile(*jobRelief, nextTileKey, jobSourceRevision, jobRadiusMeters,
-                                      utilityWorkQueueLease.workQueue());
+                                      utilityWorkQueueLease.workQueue(), jobStopToken);
         }
 
         {
             const std::lock_guard lock(mutex_);
             inFlightTileKey_.reset();
             inFlightGeneration_ = 0U;
-            if (!stopRequested_ && jobGeneration == activeGeneration_) {
+            if (!stopRequested_ && !jobStopToken.stop_requested() && jobGeneration == activeGeneration_) {
                 completedTiles_.push_back(std::move(bakedTile));
             }
             if (pendingQueue_.empty()) {

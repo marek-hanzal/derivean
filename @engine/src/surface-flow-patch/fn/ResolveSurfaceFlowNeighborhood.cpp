@@ -129,9 +129,10 @@ std::vector<WetNeighborDomainTarget> collectWetNeighborDomainKeysFromBaseOverlay
 std::vector<WetNeighborDomainTarget> detectWetMooreNeighborDomainsForDryPatch(const PersistentSurfaceFlowStore& store,
                                                                               LocalSurfaceFlowPatch& dryPatch,
                                                                               const planetRun::Snapshot& planetSnapshot,
-                                                                              double planetRadiusMeters) {
+                                                                              double planetRadiusMeters,
+                                                                              std::stop_token cancellation) {
     std::map<WorldSurfaceFlowTileKey, WorldSurfaceFlowTileKey> wetDomains;
-    if (!dryPatch.usesCubeFaceLattice || !(planetRadiusMeters > 0.0)) {
+    if (cancellation.stop_requested() || !dryPatch.usesCubeFaceLattice || !(planetRadiusMeters > 0.0)) {
         return {};
     }
 
@@ -150,7 +151,6 @@ std::vector<WetNeighborDomainTarget> detectWetMooreNeighborDomainsForDryPatch(co
     if (dryPatch.neighborhoodFluidProbeCompleted || planetSnapshot.surfaceGrid() == nullptr) {
         return packSortedDomainTargets(wetDomains);
     }
-    dryPatch.neighborhoodFluidProbeCompleted = true;
 
     const auto authoritativeElevation = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(planetSnapshot);
     std::map<std::uint32_t, AuthoritativeFlowColumnData> columnCache;
@@ -161,25 +161,23 @@ std::vector<WetNeighborDomainTarget> detectWetMooreNeighborDomainsForDryPatch(co
                               dryPatch.southAxisUnit * (southMeters / planetRadiusMeters));
     };
 
-    bool anyPotentialFluidNearby = false;
-    if (!anyPotentialFluidNearby) {
-        constexpr std::array<glm::dvec2, 5U> cornerProbesMeters{
-            {{0.0, 0.0}, {-124.0, -124.0}, {124.0, -124.0}, {-124.0, 124.0}, {124.0, 124.0}}};
-        for (const glm::dvec2 offsetMeters : cornerProbesMeters) {
-            const AuthoritativeFlowColumnData sampled = sampleAuthoritativeFlowColumnAtDirection(
-                planetSnapshot, directionAtOffset(offsetMeters.x, offsetMeters.y), hint, columnCache);
-            if (sampled.valid &&
-                sampled.availableLiquidDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters) {
-                anyPotentialFluidNearby = true;
-                break;
-            }
-        }
-    }
-    if (!anyPotentialFluidNearby) {
+    const auto hasPotentialFluidAtCorner = [&](const glm::dvec2 offsetMeters) noexcept {
+        const AuthoritativeFlowColumnData sampled = sampleAuthoritativeFlowColumnAtDirection(
+            planetSnapshot, directionAtOffset(offsetMeters.x, offsetMeters.y), hint, columnCache);
+        return sampled.valid &&
+               sampled.availableLiquidDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters;
+    };
+    constexpr std::array<glm::dvec2, 5U> cornerProbesMeters{
+        {{0.0, 0.0}, {-124.0, -124.0}, {124.0, -124.0}, {-124.0, 124.0}, {124.0, 124.0}}};
+    if (!std::ranges::any_of(cornerProbesMeters, hasPotentialFluidAtCorner)) {
+        dryPatch.neighborhoodFluidProbeCompleted = true;
         return packSortedDomainTargets(wetDomains);
     }
 
     for (int southStep = -12; southStep <= 12; ++southStep) {
+        if (cancellation.stop_requested()) {
+            return {};
+        }
         const double localSouth = static_cast<double>(southStep) * 10.0;
         for (int eastStep = -12; eastStep <= 12; ++eastStep) {
             const double localEast = static_cast<double>(eastStep) * 10.0;
@@ -204,6 +202,7 @@ std::vector<WetNeighborDomainTarget> detectWetMooreNeighborDomainsForDryPatch(co
             }
         }
     }
+    dryPatch.neighborhoodFluidProbeCompleted = true;
     return packSortedDomainTargets(wetDomains);
 }
 

@@ -22,10 +22,14 @@ constexpr std::uint32_t baseOverlayParallelRowsPerStrip = 8U;
     const LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot,
     const surfaceExplorer::UnifiedAuthoritativeElevationSampler& authoritativeElevation,
     std::map<std::uint32_t, AuthoritativeFlowColumnData>& localColumnCache, std::uint32_t snapshotSide, double spacing,
-    double halfExtent, std::uint32_t beginRow, std::uint32_t endRow, LocalSurfaceFlowBaseOverlayCache& overlayOut) {
+    double halfExtent, std::uint32_t beginRow, std::uint32_t endRow, LocalSurfaceFlowBaseOverlayCache& overlayOut,
+    const std::stop_token& cancellation) {
     std::uint32_t hint = std::numeric_limits<std::uint32_t>::max();
     std::uint32_t authoritativeElevationHint = std::numeric_limits<std::uint32_t>::max();
     for (std::uint32_t row = beginRow; row < endRow; ++row) {
+        if (cancellation.stop_requested()) {
+            return false;
+        }
         const double localSouth = (static_cast<double>(row) + 0.5) * spacing - halfExtent;
         for (std::uint32_t column = 0U; column < snapshotSide; ++column) {
             const double localEast = (static_cast<double>(column) + 0.5) * spacing - halfExtent;
@@ -78,7 +82,12 @@ constexpr std::uint32_t baseOverlayParallelRowsPerStrip = 8U;
 bool populateNeighborhoodBaseOverlay(
     LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot,
     std::map<std::uint32_t, AuthoritativeFlowColumnData>& columnCache,
-    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler, core::WorkQueue* workQueue) {
+    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler, core::WorkQueue* workQueue,
+    std::stop_token cancellation) {
+    if (cancellation.stop_requested()) {
+        patch.neighborhoodBaseOverlay = {};
+        return false;
+    }
     if (planetSnapshot.surfaceGrid() == nullptr || !(patch.planetRadiusMeters > 0.0)) {
         return false;
     }
@@ -107,7 +116,8 @@ bool populateNeighborhoodBaseOverlay(
         (snapshotSide + baseOverlayParallelRowsPerStrip - 1U) / baseOverlayParallelRowsPerStrip;
     if (workQueue == nullptr || workQueue->threadCount() <= 1U || stripCount <= 1U) {
         if (!populateNeighborhoodBaseOverlayRowRange(patch, planetSnapshot, authoritativeElevation, columnCache,
-                                                     snapshotSide, spacing, halfExtent, 0U, snapshotSide, overlay)) {
+                                                     snapshotSide, spacing, halfExtent, 0U, snapshotSide, overlay,
+                                                     cancellation)) {
             overlay = {};
             return false;
         }
@@ -116,14 +126,17 @@ bool populateNeighborhoodBaseOverlay(
 
     std::vector<std::uint8_t> stripSucceeded(stripCount, 0U);
     workQueue->runBatch(stripCount, [&](std::size_t stripIndex) {
+        if (cancellation.stop_requested()) {
+            return;
+        }
         const std::uint32_t beginRow = static_cast<std::uint32_t>(stripIndex * baseOverlayParallelRowsPerStrip);
         const std::uint32_t endRow = std::min(snapshotSide, beginRow + baseOverlayParallelRowsPerStrip);
         std::map<std::uint32_t, AuthoritativeFlowColumnData> localColumnCache = columnCache;
-        stripSucceeded[stripIndex] =
-            populateNeighborhoodBaseOverlayRowRange(patch, planetSnapshot, authoritativeElevation, localColumnCache,
-                                                    snapshotSide, spacing, halfExtent, beginRow, endRow, overlay)
-                ? 1U
-                : 0U;
+        stripSucceeded[stripIndex] = populateNeighborhoodBaseOverlayRowRange(
+                                         patch, planetSnapshot, authoritativeElevation, localColumnCache, snapshotSide,
+                                         spacing, halfExtent, beginRow, endRow, overlay, cancellation)
+                                         ? 1U
+                                         : 0U;
     });
     for (const std::uint8_t succeeded : stripSucceeded) {
         if (succeeded == 0U) {

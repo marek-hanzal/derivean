@@ -22,7 +22,8 @@ bool populateInitialLocalSurfaceFlowPatchCells(
     LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot,
     const surfaceExplorer::UnifiedAuthoritativeElevationSampler& authoritativeElevation,
     std::map<std::uint32_t, AuthoritativeFlowColumnData>& columnCache, bool isCanonicalWorldTile,
-    double tileStrideMeters, double halfExtentMeters, bool allowDryScaffoldInitialization) {
+    double tileStrideMeters, double halfExtentMeters, bool allowDryScaffoldInitialization,
+    std::stop_token cancellation) {
     const std::uint32_t side = patch.gridSideCells;
     const std::size_t cellCount = static_cast<std::size_t>(side) * static_cast<std::size_t>(side);
     const double spacing = patch.cellSpacingMeters;
@@ -56,6 +57,10 @@ bool populateInitialLocalSurfaceFlowPatchCells(
         waterAlbedoSum{};
 
     for (std::uint32_t row = 0U; row < side; ++row) {
+        if (cancellation.stop_requested()) {
+            resetPatchToInactive(patch);
+            return false;
+        }
         const double localSouth = (static_cast<double>(row) + 0.5) * spacing - halfExtentMeters;
         for (std::uint32_t column = 0U; column < side; ++column) {
             const double localEast = (static_cast<double>(column) + 0.5) * spacing - halfExtentMeters;

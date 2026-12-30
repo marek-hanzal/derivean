@@ -29,9 +29,9 @@ namespace {
             return std::unexpected("Surface-flow domain catch-up cancelled");
         }
         const auto adjacentKeys = resolveCanonicalDomainTileKeys(target.representativeTileKey, radiusMeters);
-        auto adjacentEntries = acquireOrRestoreSurfaceFlowDomainEntries(privateStore, planetSnapshot, adjacentKeys,
-                                                                        WorldSurfaceFlowTileKey{}, baseClock,
-                                                                        radiusMeters, workQueue, unusedInserted);
+        auto adjacentEntries = acquireOrRestoreSurfaceFlowDomainEntries(
+            privateStore, planetSnapshot, adjacentKeys, WorldSurfaceFlowTileKey{}, baseClock, radiusMeters, workQueue,
+            unusedInserted, cancellation);
         if (!adjacentEntries) {
             return std::unexpected(std::move(adjacentEntries.error()));
         }
@@ -96,14 +96,18 @@ std::expected<PreparedSurfaceFlowDomain, std::string> buildAndCatchUpSurfaceFlow
     }
 
     bool unusedInserted = false;
-    auto primaryTile = acquireOrRestoreSurfaceFlowTileEntry(privateStore, planetSnapshot, tileKey, baseClock,
-                                                            radiusMeters, workQueue, unusedInserted);
+    auto primaryTile =
+        acquireOrRestoreSurfaceFlowTileEntry(privateStore, planetSnapshot, tileKey, baseClock, radiusMeters, workQueue,
+                                             unusedInserted, true, nullptr, cancellation);
     if (!primaryTile) {
         return std::unexpected(std::move(primaryTile.error()));
     }
     if (!(*primaryTile)->hasActiveMobileFlow) {
-        const auto wetNeighborDomains =
-            detectWetMooreNeighborDomainsForDryPatch(privateStore, **primaryTile, planetSnapshot, radiusMeters);
+        const auto wetNeighborDomains = detectWetMooreNeighborDomainsForDryPatch(
+            privateStore, **primaryTile, planetSnapshot, radiusMeters, cancellation);
+        if (cancellation.stop_requested()) {
+            return std::unexpected("Surface-flow domain catch-up cancelled");
+        }
         double frozenTargetSeconds = safeTargetSeconds;
         if (latestTargetSessionElapsedSeconds != nullptr) {
             const double liveSeconds = latestTargetSessionElapsedSeconds->load(std::memory_order_acquire);
@@ -125,8 +129,11 @@ std::expected<PreparedSurfaceFlowDomain, std::string> buildAndCatchUpSurfaceFlow
             primaryPatch.lastSimulationClock = (*referenceWetTile)->lastSimulationClock;
             if (primaryPatch.neighborhoodBaseOverlay.surfaceElevationMeters.empty()) {
                 std::map<std::uint32_t, AuthoritativeFlowColumnData> columnCache;
-                static_cast<void>(
-                    populateNeighborhoodBaseOverlay(primaryPatch, planetSnapshot, columnCache, nullptr, workQueue));
+                static_cast<void>(populateNeighborhoodBaseOverlay(primaryPatch, planetSnapshot, columnCache, nullptr,
+                                                                  workQueue, cancellation));
+                if (cancellation.stop_requested()) {
+                    return std::unexpected("Surface-flow domain catch-up cancelled");
+                }
             }
         } else {
             primaryPatch.hasActiveNeighborhoodFlow = false;
@@ -141,8 +148,9 @@ std::expected<PreparedSurfaceFlowDomain, std::string> buildAndCatchUpSurfaceFlow
     if (cancellation.stop_requested()) {
         return std::unexpected("Surface-flow domain catch-up cancelled");
     }
-    auto domainEntries = acquireOrRestoreSurfaceFlowDomainEntries(privateStore, planetSnapshot, domainKeys, tileKey,
-                                                                  baseClock, radiusMeters, workQueue, unusedInserted);
+    auto domainEntries =
+        acquireOrRestoreSurfaceFlowDomainEntries(privateStore, planetSnapshot, domainKeys, tileKey, baseClock,
+                                                 radiusMeters, workQueue, unusedInserted, cancellation);
     if (!domainEntries) {
         return std::unexpected(std::move(domainEntries.error()));
     }
@@ -180,7 +188,10 @@ std::expected<PreparedSurfaceFlowDomain, std::string> buildAndCatchUpSurfaceFlow
                     return std::unexpected("Surface-flow domain catch-up cancelled");
                 }
                 static_cast<void>(populateNeighborhoodBaseOverlay(*targetPatch, planetSnapshot, columnCache,
-                                                                  &sharedElevationSampler, workQueue));
+                                                                  &sharedElevationSampler, workQueue, cancellation));
+                if (cancellation.stop_requested()) {
+                    return std::unexpected("Surface-flow domain catch-up cancelled");
+                }
             }
         }
     }

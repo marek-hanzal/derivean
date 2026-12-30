@@ -5,6 +5,7 @@
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 
 #include <cstdint>
+#include <stop_token>
 
 namespace derivean::core {
 class WorkQueue;
@@ -16,6 +17,7 @@ namespace derivean::render::world {
 // Nyquist-filtered impact craters + Pope-Fry orbital ocean & Perovich sea-ice) across a 128x128 cubed-sphere tile.
 [[nodiscard]] BakedGlobeTileData bakeGlobeTile(
     const engine::surfaceExplorer::AuthoritativeCrustalReliefData& authoritativeRelief, const GlobeTileKey& tileKey,
-    std::uint64_t sourceRevision, double meanSurfaceRadiusMeters, core::WorkQueue* workQueue = nullptr);
+    std::uint64_t sourceRevision, double meanSurfaceRadiusMeters, core::WorkQueue* workQueue = nullptr,
+    std::stop_token cancellation = {});
 
 } // namespace derivean::render::world

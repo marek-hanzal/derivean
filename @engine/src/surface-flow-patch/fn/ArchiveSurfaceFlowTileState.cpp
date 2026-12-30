@@ -72,11 +72,12 @@ ArchivedSurfaceFlowTileState archiveLocalSurfaceFlowPatch(const LocalSurfaceFlow
     return archived;
 }
 
-bool restoreArchivedSurfaceFlowTile(
-    LocalSurfaceFlowPatch& patch, const ArchivedSurfaceFlowTileState& archivedState,
-    const planetRun::Snapshot& planetSnapshot, core::WorkQueue* workQueue, bool populateBaseOverlay,
-    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler) {
-    if (!planetSnapshot.sample || !planetSnapshot.columns()) {
+bool restoreArchivedSurfaceFlowTile(LocalSurfaceFlowPatch& patch, const ArchivedSurfaceFlowTileState& archivedState,
+                                    const planetRun::Snapshot& planetSnapshot, core::WorkQueue* workQueue,
+                                    bool populateBaseOverlay,
+                                    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler,
+                                    std::stop_token cancellation) {
+    if (cancellation.stop_requested() || !planetSnapshot.sample || !planetSnapshot.columns()) {
         return false;
     }
     const double radiusMeters = planetSnapshot.reference.meanSurfaceRadiusMeters;
@@ -88,7 +89,10 @@ bool restoreArchivedSurfaceFlowTile(
     patch.enableAstronomicalForcing = archivedState.enableAstronomicalForcing;
     patch.enableOpenBoundaryOceanWaves = archivedState.enableOpenBoundaryOceanWaves;
     initializeLocalSurfaceFlowPatch(patch, planetSnapshot, canonicalCenter, baseClock, nullptr, 0U, false,
-                                    populateBaseOverlay, sharedElevationSampler, workQueue, false, true);
+                                    populateBaseOverlay, sharedElevationSampler, workQueue, false, true, cancellation);
+    if (cancellation.stop_requested()) {
+        return false;
+    }
 
     const std::size_t expectedCells = patch.state.cells.size();
     const std::size_t expectedEdges = patch.state.edgeUnitDischargesSquareMetersPerSecond.size();

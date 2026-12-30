@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <span>
+#include <stop_token>
 #include <vector>
 
 namespace derivean::engine::planetRun {
@@ -42,7 +43,7 @@ struct WetNeighborDomainTarget {
 // Fast-paths O(1) on cold solid continents with zero cascade melt and zero liquid Voronoi columns.
 [[nodiscard]] std::vector<WetNeighborDomainTarget> detectWetMooreNeighborDomainsForDryPatch(
     const PersistentSurfaceFlowStore& store, LocalSurfaceFlowPatch& dryPatch, const planetRun::Snapshot& planetSnapshot,
-    double planetRadiusMeters);
+    double planetRadiusMeters, std::stop_token cancellation = {});
 
 // Collects all distinct canonical wet-tile groups in store.tiles overlapping activePatch's 3 x 3 Moore
 // neighborhood that share activePatch's canonical substep clock.

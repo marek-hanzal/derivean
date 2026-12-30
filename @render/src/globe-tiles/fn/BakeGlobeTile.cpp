@@ -1,5 +1,5 @@
 // Cohesive cubed-sphere globe-tile baker evaluating authoritative multiscale relief, geological optics, craters,
-// macro ocean/sea-ice, regional ponded lakes, and orbital water reflectance into packed atlas textures (258 lines).
+// macro ocean/sea-ice, regional ponded lakes, and orbital water reflectance into packed atlas textures (280 lines).
 #include "globe-tiles/fn/BakeGlobeTile.hpp"
 
 #include "globe-tiles/constant/GlobeTileSettings.hpp"
@@ -91,6 +91,8 @@ constexpr std::uint32_t bakeRowsPerStrip = globeTileTotalTexelsPerSide / bakeStr
                 .cachedProcessCorners = &cachedProcessCorners,
                 .cellDirections = std::span<const core::Vector3Double>(surfaceGrid.cellDirections),
                 .filterWidthMeters = texelSpacingMeters,
+                // Orbital globe tiles stay on the ~500 m regional relief tier (zero 16 m mesoscale PDE tile solves).
+                .enableMesoscaleStratifiedRefinement = false,
             },
             elevationMeters, &resolvedProcessSample, &hasResolvedProcessSample);
         engine::surfaceExplorer::applyGeologicalSurfaceOpticsOverlay(
@@ -169,10 +171,14 @@ constexpr std::uint32_t bakeRowsPerStrip = globeTileTotalTexelsPerSide / bakeStr
 
 BakedGlobeTileData bakeGlobeTile(const engine::surfaceExplorer::AuthoritativeCrustalReliefData& authoritativeRelief,
                                  const GlobeTileKey& tileKey, std::uint64_t sourceRevision,
-                                 double meanSurfaceRadiusMeters, core::WorkQueue* workQueue) {
+                                 double meanSurfaceRadiusMeters, core::WorkQueue* workQueue,
+                                 std::stop_token cancellation) {
     BakedGlobeTileData bakedTile{};
     bakedTile.key = tileKey;
     bakedTile.sourceRevision = sourceRevision;
+    if (cancellation.stop_requested()) {
+        return bakedTile;
+    }
     const double safeRadiusMeters = meanSurfaceRadiusMeters > 1.0 ? meanSurfaceRadiusMeters : 6.371e6;
     const double texelSpacingMeters = computeGlobeTileTexelSpacingMeters(tileKey.levelOfDetail, safeRadiusMeters);
     bakedTile.texelSpacingMeters = static_cast<float>(texelSpacingMeters);
@@ -204,6 +210,9 @@ BakedGlobeTileData bakeGlobeTile(const engine::surfaceExplorer::AuthoritativeCru
     const double resolvedFloeWeight = smoothUnitStep(400.0, 80.0, texelSpacingMeters);
 
     const auto evaluateStrip = [&](std::size_t stripIndex) noexcept {
+        if (cancellation.stop_requested()) {
+            return;
+        }
         std::uint32_t hintTriangleIndex = std::numeric_limits<std::uint32_t>::max();
         std::uint32_t cachedProcessTriangleIndex = std::numeric_limits<std::uint32_t>::max();
         std::array<engine::surfaceExplorer::SurfaceProcessPointSample, 3U> cachedProcessCorners{};
@@ -212,8 +221,14 @@ BakedGlobeTileData bakeGlobeTile(const engine::surfaceExplorer::AuthoritativeCru
         const std::uint32_t startRow = static_cast<std::uint32_t>(stripIndex) * bakeRowsPerStrip;
         const std::uint32_t endRow = startRow + bakeRowsPerStrip;
         for (std::uint32_t texelRow = startRow; texelRow < endRow; ++texelRow) {
+            if (cancellation.stop_requested()) {
+                return;
+            }
             const std::size_t rowOffset = static_cast<std::size_t>(texelRow) * globeTileTotalTexelsPerSide;
             for (std::uint32_t texelColumn = 0U; texelColumn < globeTileTotalTexelsPerSide; ++texelColumn) {
+                if ((texelColumn & 15U) == 0U && cancellation.stop_requested()) {
+                    return;
+                }
                 const glm::dvec3 unitDirection = computeGlobeTileTexelUnitDirection(tileKey, texelColumn, texelRow);
                 const UnpackedGlobeTexelSample sample = evaluateGlobeTileTexel(
                     authoritativeRelief, surfaceGrid, unitDirection, safeRadiusMeters, texelSpacingMeters,
@@ -240,6 +255,13 @@ BakedGlobeTileData bakeGlobeTile(const engine::surfaceExplorer::AuthoritativeCru
         for (std::size_t stripIndex = 0U; stripIndex < bakeStripCount; ++stripIndex) {
             evaluateStrip(stripIndex);
         }
+    }
+
+    if (cancellation.stop_requested()) {
+        return BakedGlobeTileData{
+            .key = tileKey,
+            .sourceRevision = sourceRevision,
+        };
     }
 
     double globalMinimumElevation = std::numeric_limits<double>::infinity();

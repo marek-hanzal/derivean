@@ -27,7 +27,11 @@ namespace {
 
 [[nodiscard]] std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepConnectedCoupledDomainTiles(
     PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
-    const simulation::time::SimulationClock& startClock, double deltaSeconds, core::WorkQueue* workQueue) {
+    const simulation::time::SimulationClock& startClock, double deltaSeconds, core::WorkQueue* workQueue,
+    const std::stop_token& cancellation) {
+    if (cancellation.stop_requested()) {
+        return std::unexpected("Surface-flow domain catch-up cancelled");
+    }
     if (auto assembled = assembleCoupledSurfaceFlowDomain(store, coupledTiles, startClock, workQueue); !assembled) {
         return std::unexpected(std::move(assembled.error()));
     }
@@ -72,6 +76,9 @@ namespace {
     std::vector<simulation::surfaceFlow::SurfaceFlowLedger> currentTileLedgers;
 
     for (int substep = 0; substep < substepCount; ++substep) {
+        if (cancellation.stop_requested()) {
+            return std::unexpected("Surface-flow domain catch-up cancelled");
+        }
         runningCanonicalSubstep += isCanonicalSubstep ? 1U : 0U;
         runningElapsedSeconds =
             isCanonicalSubstep ? (static_cast<double>(runningCanonicalSubstep) * defaultLocalFlowMaximumSubstepSeconds)
@@ -110,8 +117,9 @@ namespace {
         applyCoupledDomainAstronomicalForcing(coupledTiles, layout, graph, coupledState, forcing,
                                               tileConsumedDeferredBorderMasks, workQueue, runningElapsedSeconds);
 
-        auto hydrodynamicLedger = simulation::surfaceFlow::evolveSurfaceFlow(
-            graph, coupledState, substepSeconds, hydrodynamicConfiguration, store.sharedWorkspace, {}, workQueue);
+        auto hydrodynamicLedger =
+            simulation::surfaceFlow::evolveSurfaceFlow(graph, coupledState, substepSeconds, hydrodynamicConfiguration,
+                                                       store.sharedWorkspace, cancellation, workQueue);
         if (!hydrodynamicLedger) {
             return std::unexpected(std::move(hydrodynamicLedger.error()));
         }
@@ -165,6 +173,10 @@ namespace {
         return std::unexpected(std::move(stagedOuter.error()));
     }
 
+    if (cancellation.stop_requested()) {
+        return std::unexpected("Surface-flow domain catch-up cancelled");
+    }
+
     commitCoupledSurfaceFlowStepToStore(store, coupledTiles, layout, runningCanonicalSubstep, runningElapsedSeconds,
                                         stepClock, tileReceivedExternalInputCumulative, perTileSubstepLedgers,
                                         stagedPhysicalApplySubsteps, stagedSeamHistories, pendingDeferredOuterRecords,
@@ -177,7 +189,10 @@ namespace {
 std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepCoupledSurfaceFlowTiles(
     PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
     const simulation::time::SimulationClock& startClock, double deltaSeconds, core::WorkQueue* workQueue,
-    bool externalInputsAlreadyChecked) {
+    bool externalInputsAlreadyChecked, std::stop_token cancellation) {
+    if (cancellation.stop_requested()) {
+        return std::unexpected("Surface-flow domain catch-up cancelled");
+    }
     if (coupledTiles.empty() || !std::isfinite(deltaSeconds) || !(deltaSeconds > 0.0)) {
         return simulation::surfaceFlow::SurfaceFlowLedger{};
     }
@@ -190,22 +205,28 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepCoupl
     if (coupledTiles.size() == 1U) {
         store.coupledStateBufferResident = false;
         return stepLocalSurfaceFlowPatch(*coupledTiles.front(), canonicalStartClock, deltaSeconds,
-                                         &store.sharedWorkspace, workQueue, &store.sharedRollbackState, 0U, false);
+                                         &store.sharedWorkspace, workQueue, &store.sharedRollbackState, 0U, false,
+                                         cancellation);
     }
     const auto components = partitionPermeableConnectedComponents(coupledTiles);
     if (components.size() == 1U) {
-        return stepConnectedCoupledDomainTiles(store, components.front(), canonicalStartClock, deltaSeconds, workQueue);
+        return stepConnectedCoupledDomainTiles(store, components.front(), canonicalStartClock, deltaSeconds, workQueue,
+                                               cancellation);
     }
     store.coupledStateBufferResident = false;
     std::vector<simulation::surfaceFlow::SurfaceFlowLedger> componentLedgers;
     componentLedgers.reserve(components.size());
     std::uint32_t totalIterations = 0U;
     for (const auto& component : components) {
-        auto stepped =
-            component.size() == 1U
-                ? stepLocalSurfaceFlowPatch(*component.front(), canonicalStartClock, deltaSeconds,
-                                            &store.sharedWorkspace, workQueue, &store.sharedRollbackState, 0U, false)
-                : stepConnectedCoupledDomainTiles(store, component, canonicalStartClock, deltaSeconds, workQueue);
+        if (cancellation.stop_requested()) {
+            return std::unexpected("Surface-flow domain catch-up cancelled");
+        }
+        auto stepped = component.size() == 1U
+                           ? stepLocalSurfaceFlowPatch(*component.front(), canonicalStartClock, deltaSeconds,
+                                                       &store.sharedWorkspace, workQueue, &store.sharedRollbackState,
+                                                       0U, false, cancellation)
+                           : stepConnectedCoupledDomainTiles(store, component, canonicalStartClock, deltaSeconds,
+                                                             workQueue, cancellation);
         if (!stepped) {
             return std::unexpected(std::move(stepped.error()));
         }

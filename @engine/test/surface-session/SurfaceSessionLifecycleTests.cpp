@@ -224,7 +224,8 @@ bool checkSurfaceSessionLifecycleAndConcurrency() {
            detail::verifyWatchBolideClockTransitionNoOvershoot() &&
            detail::verifyGuardedLiveHazardsWhileBoundaryComputing() &&
            detail::verifyTwoThreadRunControllerHazardStress() &&
-           detail::verifyNonBlockingAsynchronousTimeTransitionsAndUtilityQueue();
+           detail::verifyNonBlockingAsynchronousTimeTransitionsAndUtilityQueue() &&
+           detail::verifySurfaceFlowCancellationAndMesoscaleFilterContract();
 }
 
 } // namespace derivean::engine::test

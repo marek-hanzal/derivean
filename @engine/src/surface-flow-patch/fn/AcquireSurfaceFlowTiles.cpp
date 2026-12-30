@@ -47,14 +47,20 @@ std::expected<LocalSurfaceFlowPatch*, std::string> acquireOrRestoreSurfaceFlowTi
     PersistentSurfaceFlowStore& store, const planetRun::Snapshot& planetSnapshot,
     const WorldSurfaceFlowTileKey& tileKey, const simulation::time::SimulationClock& baseClock,
     double planetRadiusMeters, core::WorkQueue* workQueue, bool& newlyInsertedInOut, bool populateBaseOverlay,
-    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler) {
+    const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler, std::stop_token cancellation) {
+    if (cancellation.stop_requested()) {
+        return std::unexpected("Surface-flow domain catch-up cancelled");
+    }
     if (const auto existingIterator = store.tiles.find(tileKey); existingIterator != store.tiles.end()) {
         auto& existingPatch = existingIterator->second.patch;
         if (populateBaseOverlay && existingPatch.hasActiveMobileFlow && existingPatch.usesCubeFaceLattice &&
             existingPatch.neighborhoodBaseOverlay.surfaceElevationMeters.empty()) {
             std::map<std::uint32_t, AuthoritativeFlowColumnData> columnCache;
             static_cast<void>(populateNeighborhoodBaseOverlay(existingPatch, planetSnapshot, columnCache,
-                                                              sharedElevationSampler, workQueue));
+                                                              sharedElevationSampler, workQueue, cancellation));
+            if (cancellation.stop_requested()) {
+                return std::unexpected("Surface-flow domain catch-up cancelled");
+            }
         }
         return &existingPatch;
     }
@@ -63,7 +69,10 @@ std::expected<LocalSurfaceFlowPatch*, std::string> acquireOrRestoreSurfaceFlowTi
     if (const auto archivedIterator = store.archivedTiles.find(tileKey);
         archivedIterator != store.archivedTiles.end()) {
         if (!restoreArchivedSurfaceFlowTile(newEntry.patch, archivedIterator->second, planetSnapshot, workQueue,
-                                            populateBaseOverlay, sharedElevationSampler)) {
+                                            populateBaseOverlay, sharedElevationSampler, cancellation)) {
+            if (cancellation.stop_requested()) {
+                return std::unexpected("Surface-flow domain catch-up cancelled");
+            }
             return std::unexpected("Failed to restore archived local surface-flow tile state");
         }
         synchronizeTilePhysicalApplyWatermarksOnAcquire(store, tileKey, &archivedIterator->second);
@@ -73,7 +82,10 @@ std::expected<LocalSurfaceFlowPatch*, std::string> acquireOrRestoreSurfaceFlowTi
         newEntry.patch.enableAstronomicalForcing = store.enableAstronomicalForcing;
         initializeLocalSurfaceFlowPatch(newEntry.patch, planetSnapshot, canonicalCenter, baseClock, nullptr, 0U, false,
                                         populateBaseOverlay, sharedElevationSampler, workQueue,
-                                        store.initializeWithAmbientOceanWaves);
+                                        store.initializeWithAmbientOceanWaves, false, cancellation);
+        if (cancellation.stop_requested()) {
+            return std::unexpected("Surface-flow domain catch-up cancelled");
+        }
         newEntry.patch.localElapsedSeconds = 0.0;
         newEntry.patch.completedCanonicalSubsteps = 0U;
         synchronizeTilePhysicalApplyWatermarksOnAcquire(store, tileKey, nullptr);
@@ -87,7 +99,11 @@ std::expected<std::vector<LocalSurfaceFlowPatch*>, std::string> acquireOrRestore
     PersistentSurfaceFlowStore& store, const planetRun::Snapshot& planetSnapshot,
     std::span<const WorldSurfaceFlowTileKey> domainKeys, const WorldSurfaceFlowTileKey& primaryTileKey,
     const simulation::time::SimulationClock& baseClock, double planetRadiusMeters, core::WorkQueue* workQueue,
-    bool& newlyInsertedInOut) {
+    bool& newlyInsertedInOut, std::stop_token cancellation) {
+    if (cancellation.stop_requested()) {
+        return std::unexpected("Surface-flow domain catch-up cancelled");
+    }
+
     struct PendingBuildTask {
         WorldSurfaceFlowTileKey tileKey{};
         const ArchivedSurfaceFlowTileState* archivedState = nullptr;
@@ -124,32 +140,44 @@ std::expected<std::vector<LocalSurfaceFlowPatch*>, std::string> acquireOrRestore
             auto& primaryPatch = store.tiles.at(primaryTileKey).patch;
             std::map<std::uint32_t, AuthoritativeFlowColumnData> columnCache;
             static_cast<void>(populateNeighborhoodBaseOverlay(primaryPatch, planetSnapshot, columnCache,
-                                                              &sharedElevationSampler, workQueue));
+                                                              &sharedElevationSampler, workQueue, cancellation));
+            if (cancellation.stop_requested()) {
+                return std::unexpected("Surface-flow domain catch-up cancelled");
+            }
         }
         const auto buildTask = [&](std::size_t taskIndex) {
+            if (cancellation.stop_requested()) {
+                return;
+            }
             PendingBuildTask& task = pendingTasks[taskIndex];
             task.builtEntry.patch.tileKey = task.tileKey;
             if (task.archivedState != nullptr) {
                 task.succeeded =
                     restoreArchivedSurfaceFlowTile(task.builtEntry.patch, *task.archivedState, planetSnapshot, nullptr,
-                                                   task.populateBaseOverlay, &sharedElevationSampler);
+                                                   task.populateBaseOverlay, &sharedElevationSampler, cancellation);
             } else {
                 const glm::dvec3 canonicalCenter =
                     computeWorldSurfaceFlowTileCenterDirection(task.tileKey, planetRadiusMeters);
                 task.builtEntry.patch.enableAstronomicalForcing = store.enableAstronomicalForcing;
                 initializeLocalSurfaceFlowPatch(task.builtEntry.patch, planetSnapshot, canonicalCenter, baseClock,
                                                 nullptr, 0U, false, task.populateBaseOverlay, &sharedElevationSampler,
-                                                nullptr, store.initializeWithAmbientOceanWaves);
+                                                nullptr, store.initializeWithAmbientOceanWaves, false, cancellation);
                 task.builtEntry.patch.localElapsedSeconds = 0.0;
                 task.builtEntry.patch.completedCanonicalSubsteps = 0U;
             }
         };
         if (workQueue == nullptr || pendingTasks.size() <= 1U) {
             for (std::size_t taskIndex = 0U; taskIndex < pendingTasks.size(); ++taskIndex) {
+                if (cancellation.stop_requested()) {
+                    return std::unexpected("Surface-flow domain catch-up cancelled");
+                }
                 buildTask(taskIndex);
             }
         } else {
             workQueue->runBatch(pendingTasks.size(), buildTask);
+        }
+        if (cancellation.stop_requested()) {
+            return std::unexpected("Surface-flow domain catch-up cancelled");
         }
         for (PendingBuildTask& task : pendingTasks) {
             if (!task.succeeded) {

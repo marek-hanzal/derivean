@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <map>
+#include <stop_token>
 
 namespace derivean::engine::surfaceFlowPatch {
 
@@ -20,6 +21,7 @@ void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept;
     LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot,
     const surfaceExplorer::UnifiedAuthoritativeElevationSampler& authoritativeElevation,
     std::map<std::uint32_t, AuthoritativeFlowColumnData>& columnCache, bool isCanonicalWorldTile,
-    double tileStrideMeters, double halfExtentMeters, bool allowDryScaffoldInitialization = false);
+    double tileStrideMeters, double halfExtentMeters, bool allowDryScaffoldInitialization = false,
+    std::stop_token cancellation = {});
 
 } // namespace derivean::engine::surfaceFlowPatch

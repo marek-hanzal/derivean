@@ -32,8 +32,11 @@ void initializeLocalSurfaceFlowPatch(
     std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowGraph> sharedGraph, std::uint64_t explicitPatchRevision,
     bool publishInitialSnapshot, bool populateBaseOverlay,
     const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler, core::WorkQueue* workQueue,
-    bool initializeWithAmbientOceanWaves, bool allowDryScaffoldInitialization) {
+    bool initializeWithAmbientOceanWaves, bool allowDryScaffoldInitialization, std::stop_token cancellation) {
     resetPatchToInactive(patch);
+    if (cancellation.stop_requested()) {
+        return;
+    }
     const auto* columns = planetSnapshot.columns();
     if (columns == nullptr || !columns->grid) {
         return;
@@ -133,7 +136,7 @@ void initializeLocalSurfaceFlowPatch(
 
     if (!populateInitialLocalSurfaceFlowPatchCells(patch, planetSnapshot, authoritativeElevation, columnCache,
                                                    isCanonicalWorldTile, tileStrideMeters, halfExtent,
-                                                   allowDryScaffoldInitialization)) {
+                                                   allowDryScaffoldInitialization, cancellation)) {
         return;
     }
 
@@ -162,8 +165,12 @@ void initializeLocalSurfaceFlowPatch(
     }
     markCommittedTileStateDigest(patch);
     if (isCanonicalWorldTile && populateBaseOverlay && patch.hasActiveMobileFlow) {
-        static_cast<void>(
-            populateNeighborhoodBaseOverlay(patch, planetSnapshot, columnCache, &authoritativeElevation, workQueue));
+        static_cast<void>(populateNeighborhoodBaseOverlay(patch, planetSnapshot, columnCache, &authoritativeElevation,
+                                                          workQueue, cancellation));
+        if (cancellation.stop_requested()) {
+            resetPatchToInactive(patch);
+            return;
+        }
     }
     if (publishInitialSnapshot && patch.hasActiveMobileFlow) {
         patch.snapshot = publishLocalSurfaceFlowSnapshot(patch, explicitPatchRevision);
