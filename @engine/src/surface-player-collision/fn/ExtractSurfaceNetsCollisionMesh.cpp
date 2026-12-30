@@ -85,12 +85,29 @@ ExtractedCollisionShapeSummary buildSurfaceNetsCollisionShape(const LocalSignedD
         return summary;
     }
 
-    const std::uint32_t cellsX = field.samplesX - 1U;
-    const std::uint32_t cellsY = field.samplesY - 1U;
+    const std::uint32_t samplesX = field.samplesX;
+    const std::uint32_t samplesY = field.samplesY;
+    const std::uint32_t cellsX = samplesX - 1U;
+    const std::uint32_t cellsY = samplesY - 1U;
     const std::uint32_t cellsZ = field.samplesZ - 1U;
     const float spacing = static_cast<float>(field.voxelSpacingMeters);
+    const std::size_t sampleCount = field.expectedSampleCount();
     const std::size_t cellCount =
         static_cast<std::size_t>(cellsX) * static_cast<std::size_t>(cellsY) * static_cast<std::size_t>(cellsZ);
+
+    // Decode all binary16 grid values once into contiguous float storage (11x fewer decodes across Surface Nets).
+    std::vector<float> decodedDistances(sampleCount);
+    for (std::size_t sampleIndex = 0U; sampleIndex < sampleCount; ++sampleIndex) {
+        decodedDistances[sampleIndex] = decodeBinary16ToFloat(field.signedDistanceHalfValues[sampleIndex]);
+    }
+    const auto readCornerDistance = [&decodedDistances, samplesX, samplesY](std::uint32_t indexX, std::uint32_t indexY,
+                                                                            std::uint32_t indexZ) noexcept -> float {
+        const std::size_t flatIndex =
+            (static_cast<std::size_t>(indexZ) * static_cast<std::size_t>(samplesY) + static_cast<std::size_t>(indexY)) *
+                static_cast<std::size_t>(samplesX) +
+            static_cast<std::size_t>(indexX);
+        return decodedDistances[flatIndex];
+    };
 
     std::vector<std::uint32_t> cellVertexIndices(cellCount, invalidCellVertexIndex);
     JPH::VertexList vertices;
@@ -110,8 +127,7 @@ ExtractedCollisionShapeSummary buildSurfaceNetsCollisionShape(const LocalSignedD
                 std::uint32_t solidMask = 0U;
                 for (std::uint32_t cornerIndex = 0U; cornerIndex < 8U; ++cornerIndex) {
                     const auto& offset = cubeCornerOffsets[cornerIndex];
-                    const float value =
-                        field.sampleGridCornerMeters(cellX + offset[0U], cellY + offset[1U], cellZ + offset[2U]);
+                    const float value = readCornerDistance(cellX + offset[0U], cellY + offset[1U], cellZ + offset[2U]);
                     cornerValues[cornerIndex] = value;
                     if (value <= 0.0f) {
                         solidMask |= (1U << cornerIndex);
@@ -166,11 +182,11 @@ ExtractedCollisionShapeSummary buildSurfaceNetsCollisionShape(const LocalSignedD
     for (std::uint32_t gridZ = 1U; gridZ < cellsZ; ++gridZ) {
         for (std::uint32_t gridY = 1U; gridY < cellsY; ++gridY) {
             for (std::uint32_t gridX = 1U; gridX < cellsX; ++gridX) {
-                const bool centerSolid = field.sampleGridCornerMeters(gridX, gridY, gridZ) <= 0.0f;
+                const bool centerSolid = readCornerDistance(gridX, gridY, gridZ) <= 0.0f;
 
                 // X-aligned edge from (gridX, gridY, gridZ) to (gridX + 1, gridY, gridZ): outward normal +X when
                 // centerSolid is true.
-                const bool plusXSolid = field.sampleGridCornerMeters(gridX + 1U, gridY, gridZ) <= 0.0f;
+                const bool plusXSolid = readCornerDistance(gridX + 1U, gridY, gridZ) <= 0.0f;
                 if (centerSolid != plusXSolid) {
                     appendCollisionQuad(vertices, cellVertexIndices[cellFlatIndex(gridX, gridY - 1U, gridZ - 1U)],
                                         cellVertexIndices[cellFlatIndex(gridX, gridY, gridZ - 1U)],
@@ -181,7 +197,7 @@ ExtractedCollisionShapeSummary buildSurfaceNetsCollisionShape(const LocalSignedD
 
                 // Y-aligned edge from (gridX, gridY, gridZ) to (gridX, gridY + 1, gridZ): outward normal +Y when
                 // centerSolid is true.
-                const bool plusYSolid = field.sampleGridCornerMeters(gridX, gridY + 1U, gridZ) <= 0.0f;
+                const bool plusYSolid = readCornerDistance(gridX, gridY + 1U, gridZ) <= 0.0f;
                 if (centerSolid != plusYSolid) {
                     appendCollisionQuad(vertices, cellVertexIndices[cellFlatIndex(gridX - 1U, gridY, gridZ - 1U)],
                                         cellVertexIndices[cellFlatIndex(gridX - 1U, gridY, gridZ)],
@@ -192,7 +208,7 @@ ExtractedCollisionShapeSummary buildSurfaceNetsCollisionShape(const LocalSignedD
 
                 // Z-aligned edge from (gridX, gridY, gridZ) to (gridX, gridY, gridZ + 1): outward normal +Z when
                 // centerSolid is true.
-                const bool plusZSolid = field.sampleGridCornerMeters(gridX, gridY, gridZ + 1U) <= 0.0f;
+                const bool plusZSolid = readCornerDistance(gridX, gridY, gridZ + 1U) <= 0.0f;
                 if (centerSolid != plusZSolid) {
                     appendCollisionQuad(vertices, cellVertexIndices[cellFlatIndex(gridX - 1U, gridY - 1U, gridZ)],
                                         cellVertexIndices[cellFlatIndex(gridX, gridY - 1U, gridZ)],

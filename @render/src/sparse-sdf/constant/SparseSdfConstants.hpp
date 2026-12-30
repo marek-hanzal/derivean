@@ -106,9 +106,11 @@ inline constexpr std::uint32_t sparseSdfProgressiveBrickBakeBudgetPerFrame = 512
 inline constexpr std::uint32_t sparseSdfMaximumBakeJobsPerDispatch = 8192U;
 inline constexpr std::uint32_t sparseSdfMaximumIndirectionUpdatesPerDispatch = 65536U;
 
-// Lightweight Jolt collision bubble async prefetch trigger distances (144 KB = 48 x 32 x 48 @ 0.5 m binary16).
+// Lightweight Jolt collision bubble async prefetch trigger distances (288 KiB = 48 x 64 x 48 @ 0.5 m binary16)
+// and near-terrain flight warm-up altitude so toggling FLY -> WALK starts with a valid 3D SDF field on Frame 0.
 inline constexpr float sparseSdfCollisionBubbleHorizontalPrefetchMeters = 4.5f;
-inline constexpr float sparseSdfCollisionBubbleVerticalPrefetchMeters = 2.0f;
+inline constexpr float sparseSdfCollisionBubbleVerticalPrefetchMeters = 2.5f;
+inline constexpr double sparseSdfCollisionBubbleFlightWarmupAltitudeMeters = 120.0;
 
 inline constexpr std::uint32_t sparseSdfColumnFlagHasWater = 1U;
 inline constexpr std::uint32_t sparseSdfColumnFlagMoltenPlate = 2U;

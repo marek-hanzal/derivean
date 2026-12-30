@@ -1,3 +1,5 @@
+// Cohesive GPU Sparse 3D SDF renderer service (258 lines): coordinates toroidal ColumnContextClipmap updates,
+// 4-ring brick atlas baking, raymarch visibility dispatch, and 288 KiB collision bubble readback lifecycle.
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -109,7 +111,7 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
     if (identityChanged || localFlowPatchChanged) {
         activeFrameIdentity_ = nextIdentity;
         if (identityChanged) {
-            collisionBubbleController_.invalidate();
+            collisionBubbleController_.invalidate(samePlanetChartReanchor);
         }
     }
     frameIdentityChangedThisFrame_ = identityChanged;
@@ -195,6 +197,12 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
         }
         lastBakedBrickCount_ = static_cast<std::uint32_t>(scratchBakeJobs_.size());
         activeForCurrentFrame_ = bandAActive;
+    }
+    const bool shouldMaintainCollisionBubble =
+        planetaryTerrainEligible && (clipmapState_.pendingFullRebuildRingMask & 3U) == 0U &&
+        (!explorer.flying || bandAEligible ||
+         explorer.altitudeMeters <= sparseSdfCollisionBubbleFlightWarmupAltitudeMeters);
+    if (shouldMaintainCollisionBubble) {
         const auto latestField = collisionBubbleController_.latestCollisionField();
         const detail::CollisionBubbleRefreshRequest bubbleRequest = detail::planCollisionBubbleRefreshRequest(
             explorer, relief, observerChartMeters, planetRadiusMeters, nextIdentity.sourceMatterRevision,

@@ -15,8 +15,8 @@ namespace derivean::engine::surfaceExplorer {
 struct SurfaceExplorer;
 struct SurfaceRelief;
 
-// Owns the Jolt CharacterVirtual cylinder and either the GPU-downloaded 144 KiB local signed-distance Surface Nets
-// collision mesh or the 2.5D SurfaceRelief fallback collision patch.
+// Owns the Jolt CharacterVirtual cylinder and either the GPU-downloaded 288 KiB local signed-distance Surface Nets
+// collision mesh or the 2.5D SurfaceRelief fallback collision patch (headless/non-GPU runs only).
 class SurfacePlayerCollision {
   public:
     SurfacePlayerCollision();
@@ -25,6 +25,8 @@ class SurfacePlayerCollision {
     SurfacePlayerCollision& operator=(const SurfacePlayerCollision&) = delete;
 
     void invalidateTerrain() noexcept;
+    void setAuthoritativeGpuCollisionMode(bool enabled) noexcept;
+    [[nodiscard]] bool authoritativeGpuCollisionMode() const noexcept;
     void setLocalSignedDistanceField(std::shared_ptr<const LocalSignedDistanceCollisionField> field) noexcept;
     [[nodiscard]] std::shared_ptr<const LocalSignedDistanceCollisionField> localSignedDistanceField() const noexcept;
     void deactivateVolumetricTerrainCollision() noexcept;

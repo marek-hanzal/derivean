@@ -12,10 +12,10 @@
 
 namespace derivean::engine::surfaceExplorer {
 
-// Compact 48 x 32 x 48 @ 0.5 m (73,728 binary16 samples = 144 KiB) GPU-evaluated signed-distance collision bubble
-// covering 24 x 16 x 24 m around the walking player with zero C++ VolumeStack mirror.
+// Compact 48 x 64 x 48 @ 0.5 m (147,456 binary16 samples = 288 KiB) GPU-evaluated signed-distance collision bubble
+// covering 23.5 x 31.5 x 23.5 m around the player with zero C++ VolumeStack mirror.
 inline constexpr std::uint32_t localCollisionFieldSamplesX = 48U;
-inline constexpr std::uint32_t localCollisionFieldSamplesY = 32U;
+inline constexpr std::uint32_t localCollisionFieldSamplesY = 64U;
 inline constexpr std::uint32_t localCollisionFieldSamplesZ = 48U;
 inline constexpr std::uint32_t localCollisionFieldTotalSampleCount =
     localCollisionFieldSamplesX * localCollisionFieldSamplesY * localCollisionFieldSamplesZ;
@@ -30,8 +30,9 @@ inline constexpr double localCollisionFieldExtentSouthMeters =
     static_cast<double>(localCollisionFieldSamplesZ - 1U) * localCollisionFieldVoxelSpacingMeters;
 inline constexpr double localCollisionFieldPrefetchTriggerMeters = 4.5;
 
-static_assert(localCollisionFieldTotalSampleCount == 73'728U);
-static_assert(localCollisionFieldByteSize == 147'456U);
+static_assert(localCollisionFieldSamplesX % 2U == 0U);
+static_assert(localCollisionFieldTotalSampleCount == 147'456U);
+static_assert(localCollisionFieldByteSize == 294'912U);
 
 // Exact IEEE-754 binary16 <-> binary32 conversion (zero hardware F16C assumption, 100% portable C++23).
 [[nodiscard]] inline float decodeBinary16ToFloat(std::uint16_t halfBits) noexcept {
@@ -76,6 +77,11 @@ static_assert(localCollisionFieldByteSize == 147'456U);
     return static_cast<std::uint16_t>(signBit | (static_cast<std::uint32_t>(exponent) << 10U) | rounded);
 }
 
+struct SignedDistanceGradientSample {
+    double signedDistanceMeters = 1.0;
+    glm::dvec3 gradient{0.0, 1.0, 0.0};
+};
+
 struct LocalSignedDistanceCollisionField {
     glm::dvec3 originChartMeters{0.0, 0.0, 0.0};
     glm::dvec3 chartUp{0.0, 1.0, 0.0};
@@ -89,6 +95,7 @@ struct LocalSignedDistanceCollisionField {
     std::uint64_t sourceMatterRevision = 0U;
     std::uint64_t liveOverlayRevision = 0U;
     std::vector<std::uint16_t> signedDistanceHalfValues;
+    bool authoritativeGpuVolumetricField = false;
     bool valid = false;
 
     [[nodiscard]] std::size_t expectedSampleCount() const noexcept {
@@ -118,6 +125,30 @@ struct LocalSignedDistanceCollisionField {
                liveOverlayRevision == expectedLiveOverlayRevision;
     }
 
+    [[nodiscard]] glm::dvec3 transformChartPointToFieldFrame(glm::dvec3 chartPointMeters,
+                                                             const glm::dvec3& sourceChartUp,
+                                                             const glm::dvec3& sourceChartEast,
+                                                             const glm::dvec3& sourceChartSouth) const noexcept {
+        if (glm::dot(chartUp, sourceChartUp) >= 1.0 - 1.0e-12 &&
+            glm::dot(chartEast, sourceChartEast) >= 1.0 - 1.0e-12) {
+            return chartPointMeters;
+        }
+        const double safeRadiusMeters = planetRadiusMeters > 1.0 ? planetRadiusMeters : 6'371'000.0;
+        const glm::dvec3 worldDirection =
+            glm::normalize(sourceChartUp + sourceChartEast * (chartPointMeters.x / safeRadiusMeters) +
+                           sourceChartSouth * (chartPointMeters.z / safeRadiusMeters));
+        const double denominator = glm::dot(worldDirection, chartUp);
+        if (denominator <= 1.0e-6) {
+            return {1.0e30, chartPointMeters.y, 1.0e30};
+        }
+        const glm::dvec3 fieldChartSouth = glm::cross(chartEast, chartUp);
+        return {
+            safeRadiusMeters * glm::dot(worldDirection, chartEast) / denominator,
+            chartPointMeters.y,
+            safeRadiusMeters * glm::dot(worldDirection, fieldChartSouth) / denominator,
+        };
+    }
+
     [[nodiscard]] float sampleGridCornerMeters(std::uint32_t indexX, std::uint32_t indexY,
                                                std::uint32_t indexZ) const noexcept {
         const std::size_t flatIndex =
@@ -140,9 +171,10 @@ struct LocalSignedDistanceCollisionField {
                local.z <= maximumSouth - marginMeters;
     }
 
-    [[nodiscard]] double sampleSignedDistanceMeters(glm::dvec3 chartPointMeters) const noexcept {
+    [[nodiscard]] SignedDistanceGradientSample sampleSignedDistanceAndGradientMeters(
+        glm::dvec3 chartPointMeters) const noexcept {
         if (!isReady()) {
-            return 1.0;
+            return {};
         }
         const glm::dvec3 gridCoordinate = (chartPointMeters - originChartMeters) / voxelSpacingMeters;
         const double clampedX = std::clamp(gridCoordinate.x, 0.0, static_cast<double>(samplesX - 1U) - 1.0e-6);
@@ -168,7 +200,24 @@ struct LocalSignedDistanceCollisionField {
         const double x10 = std::lerp(value010, value110, fractionX);
         const double x01 = std::lerp(value001, value101, fractionX);
         const double x11 = std::lerp(value011, value111, fractionX);
-        return std::lerp(std::lerp(x00, x10, fractionY), std::lerp(x01, x11, fractionY), fractionZ);
+        const double y0 = std::lerp(x00, x10, fractionY);
+        const double y1 = std::lerp(x01, x11, fractionY);
+
+        const double inverseSpacing = 1.0 / voxelSpacingMeters;
+        const double derivativeX =
+            std::lerp(std::lerp(value100 - value000, value110 - value010, fractionY),
+                      std::lerp(value101 - value001, value111 - value011, fractionY), fractionZ) *
+            inverseSpacing;
+        const double derivativeY = std::lerp(x10 - x00, x11 - x01, fractionZ) * inverseSpacing;
+        const double derivativeZ = (y1 - y0) * inverseSpacing;
+        return SignedDistanceGradientSample{
+            .signedDistanceMeters = std::lerp(y0, y1, fractionZ),
+            .gradient = {derivativeX, derivativeY, derivativeZ},
+        };
+    }
+
+    [[nodiscard]] double sampleSignedDistanceMeters(glm::dvec3 chartPointMeters) const noexcept {
+        return sampleSignedDistanceAndGradientMeters(chartPointMeters).signedDistanceMeters;
     }
 };
 

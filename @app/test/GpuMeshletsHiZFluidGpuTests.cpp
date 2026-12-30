@@ -5,6 +5,7 @@
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
+#include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/ResolveHydrosphereWetBasin.hpp"
@@ -519,6 +520,139 @@ namespace {
     return backwaterMathValid && gpuRenderValid;
 }
 
+[[nodiscard]] bool verifyCollisionBubbleGpuReadbackEvenOddParity(
+    render::device::GraphicsDevice& graphicsDevice, const render::world::SpaceSkyTextures& skyTextures,
+    const engine::surfaceExplorer::SurfaceRelief& ruggedRelief, const render::world::SpaceSkyLayout& skyLayout,
+    const render::world::PlanetSurfaceDrawOptions& options) {
+    render::world::PlanetSurfaceRenderer rendererA;
+    render::world::PlanetSurfaceRenderer rendererB;
+    if (!rendererA.initialize(graphicsDevice) || !rendererB.initialize(graphicsDevice)) {
+        rendererA.release();
+        rendererB.release();
+        return false;
+    }
+
+    // 1. Render two synchronous bubbles shifted by exactly +0.5 m (1 voxel = odd-parity X shift!) over sloped rugged
+    //    terrain so every overlapping world sample is evaluated as an EVEN X column in one bubble (low 16 bits) and an
+    //    ODD X column in the other bubble (high 16 bits) — proving zero write-only |= UB corruption!
+    const auto walkingExplorerA = makeTestSurfaceExplorer(false, 0.0, 0.5 * std::numbers::pi, -0.15, {68.0, 0.0});
+    const auto walkingExplorerB = makeTestSurfaceExplorer(false, 0.0, 0.5 * std::numbers::pi, -0.15, {68.5, 0.0});
+    render::world::PlanetSurfaceDrawOptions syncOptions = options;
+    syncOptions.allowProgressiveChunkStreaming = false;
+    const auto frameA = renderSurfaceAtResolution(graphicsDevice, rendererA, skyTextures, walkingExplorerA,
+                                                  ruggedRelief, skyLayout, syncOptions, 320U, 200U);
+    const auto frameB = renderSurfaceAtResolution(graphicsDevice, rendererB, skyTextures, walkingExplorerB,
+                                                  ruggedRelief, skyLayout, syncOptions, 320U, 200U);
+    const auto bubbleA = rendererA.sparseSignedDistanceRenderer().latestCollisionField();
+    const auto bubbleB = rendererB.sparseSignedDistanceRenderer().latestCollisionField();
+
+    bool layoutAndFiniteValid = frameA != nullptr && frameB != nullptr && bubbleA != nullptr && bubbleB != nullptr &&
+                                bubbleA->isReady() && bubbleB->isReady() && bubbleA->authoritativeGpuVolumetricField &&
+                                bubbleB->authoritativeGpuVolumetricField &&
+                                bubbleA->samplesX == engine::surfaceExplorer::localCollisionFieldSamplesX &&
+                                bubbleA->samplesY == engine::surfaceExplorer::localCollisionFieldSamplesY &&
+                                bubbleA->samplesZ == engine::surfaceExplorer::localCollisionFieldSamplesZ &&
+                                bubbleB->samplesX == bubbleA->samplesX && bubbleB->samplesY == bubbleA->samplesY &&
+                                bubbleB->samplesZ == bubbleA->samplesZ;
+    bool hasSolidSamples = false;
+    bool hasAirSamples = false;
+    double evenVerticalDeltaSum = 0.0;
+    double oddVerticalDeltaSum = 0.0;
+    std::size_t evenVerticalCount = 0U;
+    std::size_t oddVerticalCount = 0U;
+    double maximumEvenOddParityMismatchMeters = 999.0;
+    std::size_t comparedOverlapSamples = 0U;
+    int originShiftX = 0;
+
+    if (layoutAndFiniteValid) {
+        const double spacingMeters = bubbleA->voxelSpacingMeters;
+        originShiftX = static_cast<int>(
+            std::llround((bubbleB->originChartMeters.x - bubbleA->originChartMeters.x) / spacingMeters));
+        const int originShiftY = static_cast<int>(
+            std::llround((bubbleB->originChartMeters.y - bubbleA->originChartMeters.y) / spacingMeters));
+        const int originShiftZ = static_cast<int>(
+            std::llround((bubbleB->originChartMeters.z - bubbleA->originChartMeters.z) / spacingMeters));
+        maximumEvenOddParityMismatchMeters = 0.0;
+
+        for (std::uint32_t indexZ = 0U; indexZ < bubbleA->samplesZ; ++indexZ) {
+            for (std::uint32_t indexY = 0U; indexY < bubbleA->samplesY; ++indexY) {
+                for (std::uint32_t indexX = 0U; indexX < bubbleA->samplesX; ++indexX) {
+                    const float valueA = bubbleA->sampleGridCornerMeters(indexX, indexY, indexZ);
+                    const float valueB = bubbleB->sampleGridCornerMeters(indexX, indexY, indexZ);
+                    if (!std::isfinite(valueA) || !std::isfinite(valueB)) {
+                        layoutAndFiniteValid = false;
+                        break;
+                    }
+                    hasSolidSamples |= (valueA < -0.25f);
+                    hasAirSamples |= (valueA > 0.25f);
+                    if (indexY + 1U < bubbleA->samplesY) {
+                        const float aboveMeters = bubbleA->sampleGridCornerMeters(indexX, indexY + 1U, indexZ);
+                        const double verticalDeltaMeters =
+                            static_cast<double>(aboveMeters) - static_cast<double>(valueA);
+                        if ((indexX & 1U) == 1U) {
+                            oddVerticalDeltaSum += verticalDeltaMeters;
+                            ++oddVerticalCount;
+                        } else {
+                            evenVerticalDeltaSum += verticalDeltaMeters;
+                            ++evenVerticalCount;
+                        }
+                    }
+                    const int mappedX = static_cast<int>(indexX) - originShiftX;
+                    const int mappedY = static_cast<int>(indexY) - originShiftY;
+                    const int mappedZ = static_cast<int>(indexZ) - originShiftZ;
+                    if (mappedX >= 0 && mappedX < static_cast<int>(bubbleB->samplesX) && mappedY >= 0 &&
+                        mappedY < static_cast<int>(bubbleB->samplesY) && mappedZ >= 0 &&
+                        mappedZ < static_cast<int>(bubbleB->samplesZ)) {
+                        const float overlappingB = bubbleB->sampleGridCornerMeters(static_cast<std::uint32_t>(mappedX),
+                                                                                   static_cast<std::uint32_t>(mappedY),
+                                                                                   static_cast<std::uint32_t>(mappedZ));
+                        maximumEvenOddParityMismatchMeters =
+                            std::max(maximumEvenOddParityMismatchMeters,
+                                     std::abs(static_cast<double>(valueA) - static_cast<double>(overlappingB)));
+                        ++comparedOverlapSamples;
+                    }
+                }
+            }
+        }
+    }
+    const double evenMeanVerticalDelta =
+        evenVerticalCount > 0U ? (evenVerticalDeltaSum / static_cast<double>(evenVerticalCount)) : 0.0;
+    const double oddMeanVerticalDelta =
+        oddVerticalCount > 0U ? (oddVerticalDeltaSum / static_cast<double>(oddVerticalCount)) : 0.0;
+
+    // 2. Verify near-terrain FLY mode pre-warms a live 3D GPU collision bubble immediately on Frame 1.
+    render::world::PlanetSurfaceRenderer flightRenderer;
+    bool flightWarmupReady = false;
+    if (flightRenderer.initialize(graphicsDevice)) {
+        render::world::PlanetSurfaceDrawOptions progressiveOptions = options;
+        progressiveOptions.allowProgressiveChunkStreaming = true;
+        const auto flightExplorer = makeTestSurfaceExplorer(true, 18.0, 0.5 * std::numbers::pi, -0.20, {68.0, 0.0});
+        const auto flightFrame = renderSurfaceAtResolution(graphicsDevice, flightRenderer, skyTextures, flightExplorer,
+                                                           ruggedRelief, skyLayout, progressiveOptions, 320U, 200U);
+        const auto flightBubble = flightRenderer.sparseSignedDistanceRenderer().latestCollisionField();
+        flightWarmupReady = flightFrame != nullptr && flightBubble != nullptr && flightBubble->isReady() &&
+                            flightBubble->authoritativeGpuVolumetricField &&
+                            flightBubble->samplesY == engine::surfaceExplorer::localCollisionFieldSamplesY;
+        flightRenderer.release();
+    }
+
+    rendererA.release();
+    rendererB.release();
+
+    const bool evenOddParityValid = hasSolidSamples && hasAirSamples && (std::abs(originShiftX) % 2 == 1) &&
+                                    comparedOverlapSamples > 50'000U && maximumEvenOddParityMismatchMeters < 0.05 &&
+                                    evenMeanVerticalDelta > 0.20 && oddMeanVerticalDelta > 0.20 &&
+                                    std::abs(oddMeanVerticalDelta - evenMeanVerticalDelta) < 0.05;
+    const bool passed = layoutAndFiniteValid && evenOddParityValid && flightWarmupReady;
+    std::printf(
+        "  [gpu-636] collision-bubble-parity valid=%d solid=%d air=%d shiftX=%d overlap=%zu maxParityDiff=%.4fm "
+        "dY=(even=%.3f,odd=%.3f) flightWarm=%d\n",
+        layoutAndFiniteValid ? 1 : 0, hasSolidSamples ? 1 : 0, hasAirSamples ? 1 : 0, originShiftX,
+        comparedOverlapSamples, maximumEvenOddParityMismatchMeters, evenMeanVerticalDelta, oddMeanVerticalDelta,
+        flightWarmupReady ? 1 : 0);
+    return passed;
+}
+
 } // namespace
 
 bool verifyGpuMeshletsHiZFluidGpu(render::device::GraphicsDevice& graphicsDevice) {
@@ -541,6 +675,8 @@ bool verifyGpuMeshletsHiZFluidGpu(render::device::GraphicsDevice& graphicsDevice
     passed &= verifyGpuFluidSeaIceClassification(graphicsDevice, skyTextures, sunlitSky, options);
     passed &= verifyGpuFluidFlowMapAndEstuaryBackwater(graphicsDevice, skyTextures, sunlitSky, options);
     passed &= verifyClipmapNullGuardAndNonPlanetaryFixture(graphicsDevice, skyTextures, options);
+    passed &=
+        verifyCollisionBubbleGpuReadbackEvenOddParity(graphicsDevice, skyTextures, ruggedRelief, sunlitSky, options);
 
     skyTextures.release();
     return passed;

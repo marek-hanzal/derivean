@@ -1,5 +1,5 @@
-// Cohesive local SDF collision and procedural rock mesh test suite (632 lines): verifies binary16 trilinear SDF
-// sampling, Surface Nets arch navigation, revision invalidation, empty-bubble/2.5D fallback, and rock clasts.
+// Cohesive local SDF collision and procedural rock mesh test suite: verifies binary16 trilinear SDF sampling, Surface
+// Nets arch navigation, revision invalidation, live-GPU retention/reprojection, SDF depenetration, and rock clasts.
 #include "jolt/LocalSignedDistanceCollisionTests.hpp"
 
 #include "jolt/service/JoltLibrary.hpp"
@@ -128,7 +128,8 @@ using namespace surfaceExplorer;
 
     const SurfaceRelief flatReferenceRelief{};
     const auto archField = buildAnalyticalArchCollisionField(explorer, planetRadiusMeters, &flatReferenceRelief);
-    if (!archField->isReady() || archField->signedDistanceHalfValues.size() * sizeof(std::uint16_t) != 147'456U) {
+    if (!archField->isReady() ||
+        archField->signedDistanceHalfValues.size() * sizeof(std::uint16_t) != localCollisionFieldByteSize) {
         std::fprintf(stderr, "[FAIL] LocalSdfCollision: field byte size mismatch\n");
         return false;
     }
@@ -196,8 +197,9 @@ using namespace surfaceExplorer;
         return false;
     }
 
-    std::printf("[local-sdf-collision] PASS bytes=147456 mesh=(v=%zu,t=%zu) archWalkEndX=%.2fm roofY=%.2fm\n",
-                extractedSummary.vertexCount, extractedSummary.triangleCount, feetMeters.x, roofFeetMeters.y);
+    std::printf("[local-sdf-collision] PASS bytes=%zu mesh=(v=%zu,t=%zu) archWalkEndX=%.2fm roofY=%.2fm\n",
+                localCollisionFieldByteSize, extractedSummary.vertexCount, extractedSummary.triangleCount, feetMeters.x,
+                roofFeetMeters.y);
     return true;
 }
 
@@ -623,10 +625,291 @@ using namespace surfaceExplorer;
     return true;
 }
 
+[[nodiscard]] std::shared_ptr<LocalSignedDistanceCollisionField> buildThinBridgeCollisionField(
+    const SurfaceExplorer& explorer, double planetRadiusMeters, const SurfaceRelief* relief = nullptr) {
+    const auto [sourceMatterRevision, liveOverlayRevision] = computeSurfaceCollisionRevisionPair(relief);
+    auto field = std::make_shared<LocalSignedDistanceCollisionField>();
+    field->originChartMeters = {-12.0, -4.0, -12.0};
+    field->chartUp = explorer.up;
+    field->chartEast = explorer.east;
+    field->planetRadiusMeters = planetRadiusMeters;
+    field->voxelSpacingMeters = localCollisionFieldVoxelSpacingMeters;
+    field->samplesX = localCollisionFieldSamplesX;
+    field->samplesY = localCollisionFieldSamplesY;
+    field->samplesZ = localCollisionFieldSamplesZ;
+    field->fieldRevision = 11U;
+    field->sourceMatterRevision = sourceMatterRevision;
+    field->liveOverlayRevision = liveOverlayRevision;
+    field->authoritativeGpuVolumetricField = true;
+    field->signedDistanceHalfValues.resize(localCollisionFieldTotalSampleCount);
+
+    for (std::uint32_t indexZ = 0U; indexZ < field->samplesZ; ++indexZ) {
+        const double southMeters = field->originChartMeters.z + static_cast<double>(indexZ) * field->voxelSpacingMeters;
+        for (std::uint32_t indexY = 0U; indexY < field->samplesY; ++indexY) {
+            const double elevationMeters =
+                field->originChartMeters.y + static_cast<double>(indexY) * field->voxelSpacingMeters;
+            for (std::uint32_t indexX = 0U; indexX < field->samplesX; ++indexX) {
+                const double eastMeters =
+                    field->originChartMeters.x + static_cast<double>(indexX) * field->voxelSpacingMeters;
+                const double floorDistance = elevationMeters;
+                const glm::dvec3 bridgeOffset =
+                    glm::abs(glm::dvec3{eastMeters, elevationMeters, southMeters} - glm::dvec3{0.0, 6.25, 0.0}) -
+                    glm::dvec3{4.0, 0.75, 4.0};
+                const double bridgeDistance = glm::length(glm::max(bridgeOffset, glm::dvec3{0.0})) +
+                                              std::min(std::max({bridgeOffset.x, bridgeOffset.y, bridgeOffset.z}), 0.0);
+                const std::size_t flatIndex =
+                    (static_cast<std::size_t>(indexZ) * field->samplesY + indexY) * field->samplesX + indexX;
+                field->signedDistanceHalfValues[flatIndex] =
+                    encodeFloatToBinary16(static_cast<float>(std::min(floorDistance, bridgeDistance)));
+            }
+        }
+    }
+    field->valid = true;
+    return field;
+}
+
+[[nodiscard]] bool verifyLiveGpuFlyToWalkAndNoTwoPointFiveDFallback() {
+    derivean::engine::jolt::JoltLibrary joltLibrary;
+    constexpr double planetRadiusMeters = 6'371'000.0;
+    SurfaceExplorer explorer = placeSurfaceExplorer({0.0, 1.0, 0.0});
+    static_cast<void>(alignTerrainChart(explorer, planetRadiusMeters));
+    explorer.flying = true;
+    explorer.chartMeters = {0.0, 0.0};
+    explorer.altitudeMeters = 7.25;
+
+    auto grid = world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(2U, planetRadiusMeters);
+    const std::size_t cellCount = grid->totalCellCount;
+    std::vector<double> canyonRimElevations(cellCount, 40.0);
+    auto planetary = std::make_shared<PlanetarySurfaceRelief>(
+        buildPlanetarySurfaceRelief(grid, planetRadiusMeters, canyonRimElevations, {}, {}, true));
+    planetary->sourceMatterRevision = 17U;
+    const SurfaceRelief planetaryRelief{
+        .reference = makeSurfaceVoxelColumn(40.0),
+        .planetaryCells = planetary,
+        .sourceMatterRevision = 17U,
+        .baseRevision = 17U,
+        .revision = 17U,
+    };
+
+    // 1. Pre-warmed 3D GPU field during FLY -> instant WALK on Frame 0 with zero 2.5D fallback.
+    auto archField = buildAnalyticalArchCollisionField(explorer, planetRadiusMeters, &planetaryRelief);
+    archField->authoritativeGpuVolumetricField = true;
+    SurfacePlayerCollision collision{};
+    collision.setLocalSignedDistanceField(archField);
+    collision.deactivateVolumetricTerrainCollision();
+    if (!collision.authoritativeGpuCollisionMode()) {
+        std::fprintf(stderr, "[FAIL] LocalSdfCollision: GPU field did not latch authoritative GPU collision mode\n");
+        return false;
+    }
+
+    explorer.flying = false;
+    glm::dvec3 roofFeetMeters{0.0, 7.25, 0.0};
+    double roofVerticalVelocity = 0.0;
+    bool roofGrounded = false;
+    for (int stepIndex = 0; stepIndex < 45; ++stepIndex) {
+        const SurfacePlayerCollisionResult step =
+            collision.move(explorer, &planetaryRelief, planetRadiusMeters, roofFeetMeters, {0.0, 0.0, 0.0}, 0.0,
+                           roofVerticalVelocity, false, 9.81, 1.0 / 60.0);
+        if (!collision.hasActiveVolumetricTerrainCollision()) {
+            std::fprintf(stderr, "[FAIL] LocalSdfCollision: FLY->WALK dropped volumetric collision at step %d\n",
+                         stepIndex);
+            return false;
+        }
+        roofFeetMeters = step.feetMeters;
+        roofVerticalVelocity = step.verticalMetersPerSecond;
+        roofGrounded = step.onGround;
+    }
+    if (!roofGrounded || roofFeetMeters.y < 6.5 || roofFeetMeters.y > 7.5) {
+        std::fprintf(stderr, "[FAIL] LocalSdfCollision: FLY->WALK failed to stand on 3D arch roof (y=%.2fm)\n",
+                     roofFeetMeters.y);
+        return false;
+    }
+
+    // 2. Benign liveOverlayRevision tick retains 3D collider while fresh readback is in flight (zero 2.5D drop).
+    SurfaceRelief tickedOverlayRelief = planetaryRelief;
+    tickedOverlayRelief.baseRevision = 99U;
+    const SurfacePlayerCollisionResult overlayStep =
+        collision.move(explorer, &tickedOverlayRelief, planetRadiusMeters, roofFeetMeters, {0.0, 0.0, 0.0}, 0.0, 0.0,
+                       false, 9.81, 1.0 / 60.0);
+    if (!collision.hasActiveVolumetricTerrainCollision() || !overlayStep.onGround ||
+        std::abs(overlayStep.feetMeters.y - roofFeetMeters.y) > 0.1) {
+        std::fprintf(stderr,
+                     "[FAIL] LocalSdfCollision: benign overlay revision tick dropped 3D collider (active=%d y=%.2fm)\n",
+                     collision.hasActiveVolumetricTerrainCollision() ? 1 : 0, overlayStep.feetMeters.y);
+        return false;
+    }
+
+    // 3. Same-planet chart re-anchor retains and rigidly reprojects the 3D collider with zero rebuilds!
+    const std::uint64_t rebuildsBeforeReanchor = collision.terrainRebuildCount();
+    const glm::dvec3 playerWorldDirection =
+        glm::normalize(explorer.up + explorer.east * (roofFeetMeters.x / planetRadiusMeters) +
+                       explorer.south * (roofFeetMeters.z / planetRadiusMeters));
+    SurfaceExplorer reanchoredExplorer = explorer;
+    const double shiftAngleRadians = 200.0 / planetRadiusMeters;
+    reanchoredExplorer.up =
+        glm::normalize(explorer.up * std::cos(shiftAngleRadians) + explorer.east * std::sin(shiftAngleRadians));
+    const double basisTwistRadians = 0.52;
+    const glm::dvec3 tangentEast =
+        glm::normalize(explorer.east - glm::dot(explorer.east, reanchoredExplorer.up) * reanchoredExplorer.up);
+    const glm::dvec3 tangentSouth = glm::cross(tangentEast, reanchoredExplorer.up);
+    reanchoredExplorer.east =
+        glm::normalize(tangentEast * std::cos(basisTwistRadians) + tangentSouth * std::sin(basisTwistRadians));
+    reanchoredExplorer.south = glm::cross(reanchoredExplorer.east, reanchoredExplorer.up);
+    const double reanchorDenominator = glm::dot(playerWorldDirection, reanchoredExplorer.up);
+    glm::dvec3 reanchoredFeetMeters{
+        planetRadiusMeters * glm::dot(playerWorldDirection, reanchoredExplorer.east) / reanchorDenominator,
+        roofFeetMeters.y,
+        planetRadiusMeters * glm::dot(playerWorldDirection, reanchoredExplorer.south) / reanchorDenominator,
+    };
+    const SurfacePlayerCollisionResult reanchorStep =
+        collision.move(reanchoredExplorer, &planetaryRelief, planetRadiusMeters, reanchoredFeetMeters, {0.0, 0.0, 0.0},
+                       0.0, 0.0, false, 9.81, 1.0 / 60.0);
+    if (!collision.hasActiveVolumetricTerrainCollision() || !reanchorStep.onGround ||
+        std::abs(reanchorStep.feetMeters.y - roofFeetMeters.y) > 0.15 ||
+        collision.terrainRebuildCount() != rebuildsBeforeReanchor) {
+        std::fprintf(stderr,
+                     "[FAIL] LocalSdfCollision: chart re-anchor retention failed (active=%d grounded=%d y=%.2fm "
+                     "rebuilds=%llu->%llu)\n",
+                     collision.hasActiveVolumetricTerrainCollision() ? 1 : 0, reanchorStep.onGround ? 1 : 0,
+                     reanchorStep.feetMeters.y, static_cast<unsigned long long>(rebuildsBeforeReanchor),
+                     static_cast<unsigned long long>(collision.terrainRebuildCount()));
+        return false;
+    }
+
+    // 4. All-air live GPU bubble over a deep 3D canyon falls freely past the 40 m 2.5D relief without mid-air snagging!
+    auto allAirCanyonField = std::make_shared<LocalSignedDistanceCollisionField>();
+    allAirCanyonField->originChartMeters = {-12.0, 24.0, -12.0};
+    allAirCanyonField->chartUp = explorer.up;
+    allAirCanyonField->chartEast = explorer.east;
+    allAirCanyonField->planetRadiusMeters = planetRadiusMeters;
+    allAirCanyonField->voxelSpacingMeters = localCollisionFieldVoxelSpacingMeters;
+    allAirCanyonField->samplesX = localCollisionFieldSamplesX;
+    allAirCanyonField->samplesY = localCollisionFieldSamplesY;
+    allAirCanyonField->samplesZ = localCollisionFieldSamplesZ;
+    allAirCanyonField->fieldRevision = 20U;
+    allAirCanyonField->sourceMatterRevision = planetaryRelief.sourceMatterRevision;
+    allAirCanyonField->liveOverlayRevision = computeSurfaceCollisionRevisionPair(&planetaryRelief).second;
+    allAirCanyonField->authoritativeGpuVolumetricField = true;
+    allAirCanyonField->signedDistanceHalfValues.assign(localCollisionFieldTotalSampleCount,
+                                                       encodeFloatToBinary16(12.0f));
+    allAirCanyonField->valid = true;
+    collision.setLocalSignedDistanceField(allAirCanyonField);
+    glm::dvec3 canyonFeetMeters{0.0, 42.0, 0.0};
+    double canyonVerticalVelocity = -2.0;
+    for (int stepIndex = 0; stepIndex < 45; ++stepIndex) {
+        const SurfacePlayerCollisionResult step =
+            collision.move(explorer, &planetaryRelief, planetRadiusMeters, canyonFeetMeters, {0.0, 0.0, 0.0}, 0.0,
+                           canyonVerticalVelocity, false, 9.81, 1.0 / 60.0);
+        if (!collision.hasActiveVolumetricTerrainCollision() || step.onGround) {
+            std::fprintf(stderr,
+                         "[FAIL] LocalSdfCollision: all-air 3D canyon bubble snagged on 2.5D floor at y=%.2fm\n",
+                         step.feetMeters.y);
+            return false;
+        }
+        canyonFeetMeters = step.feetMeters;
+        canyonVerticalVelocity = step.verticalMetersPerSecond;
+    }
+    if (canyonFeetMeters.y >= 39.0) {
+        std::fprintf(stderr, "[FAIL] LocalSdfCollision: player did not fall past 40m 2.5D relief (y=%.2fm)\n",
+                     canyonFeetMeters.y);
+        return false;
+    }
+
+    // 5. Missing coverage in live GPU mode holds safely for 1 frame instead of dropping to mismatched 2.5D relief!
+    const glm::dvec3 highSpireFeetMeters{0.0, 90.0, 0.0};
+    explorer.grounded = true;
+    const SurfacePlayerCollisionResult holdStep =
+        collision.move(explorer, &planetaryRelief, planetRadiusMeters, highSpireFeetMeters, {3.0, 0.0, 0.0}, 0.0, -5.0,
+                       false, 9.81, 1.0 / 60.0);
+    if (!collision.hasActiveVolumetricTerrainCollision() ||
+        glm::length(holdStep.feetMeters - highSpireFeetMeters) > 1.0e-9 || holdStep.verticalMetersPerSecond != 0.0) {
+        std::fprintf(stderr,
+                     "[FAIL] LocalSdfCollision: missing-coverage live GPU hold guard failed (active=%d y=%.2fm)\n",
+                     collision.hasActiveVolumetricTerrainCollision() ? 1 : 0, holdStep.feetMeters.y);
+        return false;
+    }
+    return true;
+}
+
+[[nodiscard]] bool verifySignedDistanceDepenetrationAndHighSpeedFallCatch() {
+    derivean::engine::jolt::JoltLibrary joltLibrary;
+    constexpr double planetRadiusMeters = 6'371'000.0;
+    SurfaceExplorer explorer = placeSurfaceExplorer({0.0, 1.0, 0.0});
+    static_cast<void>(alignTerrainChart(explorer, planetRadiusMeters));
+    explorer.flying = false;
+    explorer.chartMeters = {-5.0, 0.0};
+    const SurfaceRelief flatReferenceRelief{};
+
+    // 1. Depenetration from below a single-sided Surface Nets floor (sdf = -0.35 m) pushes player cleanly back onto
+    //    y >= 0 with onGround = true and zero downward velocity instead of falling into the void!
+    auto archField = buildAnalyticalArchCollisionField(explorer, planetRadiusMeters, &flatReferenceRelief);
+    archField->authoritativeGpuVolumetricField = true;
+    SurfacePlayerCollision collision{};
+    collision.setLocalSignedDistanceField(archField);
+    glm::dvec3 embeddedFeetMeters{-5.0, -0.35, 0.0};
+    const SurfacePlayerCollisionResult recoveredStep =
+        collision.move(explorer, &flatReferenceRelief, planetRadiusMeters, embeddedFeetMeters, {0.0, 0.0, 0.0}, 0.0,
+                       -4.0, false, 9.81, 1.0 / 60.0);
+    if (!recoveredStep.onGround || recoveredStep.feetMeters.y < -0.01 || recoveredStep.feetMeters.y > 0.20 ||
+        recoveredStep.verticalMetersPerSecond != 0.0) {
+        std::fprintf(stderr,
+                     "[FAIL] LocalSdfCollision: single-sided floor depenetration failed (grounded=%d y=%.3fm v=%.2f)\n",
+                     recoveredStep.onGround ? 1 : 0, recoveredStep.feetMeters.y, recoveredStep.verticalMetersPerSecond);
+        return false;
+    }
+    glm::dvec3 settledFeet = recoveredStep.feetMeters;
+    double settledVelocity = recoveredStep.verticalMetersPerSecond;
+    for (int stepIndex = 0; stepIndex < 30; ++stepIndex) {
+        const SurfacePlayerCollisionResult step =
+            collision.move(explorer, &flatReferenceRelief, planetRadiusMeters, settledFeet, {0.0, 0.0, 0.0}, 0.0,
+                           settledVelocity, false, 9.81, 1.0 / 60.0);
+        settledFeet = step.feetMeters;
+        settledVelocity = step.verticalMetersPerSecond;
+    }
+    if (settledFeet.y < -0.05 || settledFeet.y > 0.25) {
+        std::fprintf(stderr, "[FAIL] LocalSdfCollision: depenetrated player drifted after recovery (y=%.3fm)\n",
+                     settledFeet.y);
+        return false;
+    }
+
+    // 2. High-speed fall (-45 m/s over 0.05 s = 2.25 m step) onto a thin 1.5 m rock bridge catches cleanly on top!
+    const auto thinBridgeField = buildThinBridgeCollisionField(explorer, planetRadiusMeters, &flatReferenceRelief);
+    SurfacePlayerCollision bridgeCollision{};
+    bridgeCollision.setLocalSignedDistanceField(thinBridgeField);
+    const SurfacePlayerCollisionResult highSpeedLanding =
+        bridgeCollision.move(explorer, &flatReferenceRelief, planetRadiusMeters, {0.0, 7.45, 0.0}, {0.0, 0.0, 0.0}, 0.0,
+                             -45.0, false, 9.81, 0.05);
+    if (!highSpeedLanding.onGround || highSpeedLanding.feetMeters.y < 6.8 || highSpeedLanding.feetMeters.y > 7.3 ||
+        highSpeedLanding.verticalMetersPerSecond != 0.0) {
+        std::fprintf(
+            stderr, "[FAIL] LocalSdfCollision: high-speed fall tunneled thin 3D bridge (grounded=%d y=%.3fm v=%.2f)\n",
+            highSpeedLanding.onGround ? 1 : 0, highSpeedLanding.feetMeters.y, highSpeedLanding.verticalMetersPerSecond);
+        return false;
+    }
+
+    // 3. Head penetration into the 3D arch ceiling (y = 4.0 m, roof at y = 7.0 m) pushes DOWN along -Y, NEVER lifting
+    //    the player onto the arch roof!
+    const SurfacePlayerCollisionResult ceilingBonk =
+        collision.move(explorer, &flatReferenceRelief, planetRadiusMeters, {0.0, 2.55, 0.0}, {0.0, 0.0, 0.0}, 0.0, 4.0,
+                       false, 9.81, 1.0 / 60.0);
+    if (!ceilingBonk.hitCeiling || ceilingBonk.verticalMetersPerSecond > 0.0 || ceilingBonk.feetMeters.y > 2.45) {
+        std::fprintf(stderr,
+                     "[FAIL] LocalSdfCollision: arch ceiling depenetration pushed wrong way (ceiling=%d y=%.3fm "
+                     "v=%.2f)\n",
+                     ceilingBonk.hitCeiling ? 1 : 0, ceilingBonk.feetMeters.y, ceilingBonk.verticalMetersPerSecond);
+        return false;
+    }
+    std::printf("[local-sdf-collision] PASS depenetration=(recoveredY=%.3fm bridgeLandingY=%.3fm ceilingY=%.3fm)\n",
+                recoveredStep.feetMeters.y, highSpeedLanding.feetMeters.y, ceilingBonk.feetMeters.y);
+    return true;
+}
+
 bool checkLocalSignedDistanceCollisionAndRockMeshes() {
     return verifyBinary16AndTrilinearFieldSampling() && verifyArchSurfaceNetsAndJoltNavigation() &&
            verifyInvalidationAndChartFrameIdentityRejection() && verifyLocalFlowCollisionOverlayRevisionCoupling() &&
-           verifyZeroCrossingFreeBubbleAndSculptedFallbackParity() && verifyProceduralRockBoulderMeshes();
+           verifyZeroCrossingFreeBubbleAndSculptedFallbackParity() &&
+           verifyLiveGpuFlyToWalkAndNoTwoPointFiveDFallback() &&
+           verifySignedDistanceDepenetrationAndHighSpeedFallCatch() && verifyProceduralRockBoulderMeshes();
 }
 
 } // namespace derivean::engine::test

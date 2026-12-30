@@ -4,9 +4,9 @@
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 #include "surface-player-collision/fn/EvaluateLocalFlowCollisionInvalidation.hpp"
 #include "surface-player-collision/fn/ExtractSurfaceNetsCollisionMesh.hpp"
+#include "surface-player-collision/fn/ResolveLocalSignedDistanceFieldTransform.hpp"
 #include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
 
 #include <Jolt/Jolt.h>
 
@@ -16,7 +16,6 @@
 
 #include <cmath>
 #include <cstdint>
-#include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
 #include <memory>
 #include <stdexcept>
@@ -25,9 +24,12 @@ namespace derivean::engine::surfaceExplorer {
 
 struct LocalSignedDistanceCollisionBodyState {
     std::shared_ptr<const LocalSignedDistanceCollisionField> activeField;
+    LocalSignedDistanceFieldChartTransform activeTransform{};
     JPH::ShapeRefC cachedShape;
     glm::dvec3 cachedOriginChartMeters{0.0, 0.0, 0.0};
+    double cachedRotationAroundUpRadians = 0.0;
     std::uint64_t cachedFieldRevision = 0U;
+    bool hasSurfaceMesh = false;
     bool active = false;
 };
 
@@ -53,8 +55,10 @@ inline void deactivateLocalSignedDistanceCollisionBody(LocalSignedDistanceCollis
                                                        bool& invalidated) noexcept {
     if (!state.active) {
         state.activeField.reset();
+        state.activeTransform = {};
         state.cachedShape = nullptr;
         state.cachedFieldRevision = 0U;
+        state.hasSurfaceMesh = false;
         return;
     }
     if (!terrainBody.IsInvalid()) {
@@ -64,42 +68,90 @@ inline void deactivateLocalSignedDistanceCollisionBody(LocalSignedDistanceCollis
         terrainBody = JPH::BodyID{};
     }
     state.activeField.reset();
+    state.activeTransform = {};
     state.cachedShape = nullptr;
+    state.cachedOriginChartMeters = {0.0, 0.0, 0.0};
+    state.cachedRotationAroundUpRadians = 0.0;
     state.cachedFieldRevision = 0U;
+    state.hasSurfaceMesh = false;
     state.active = false;
     invalidated = true;
 }
 
-// Returns true when a valid static Jolt mesh body backs `field` (either already resident or newly extracted).
-// Returns false when `field` contains zero extracted triangles (all-solid or all-air bubble) so the caller cleanly
-// falls back to the authoritative 2.5D collider instead of leaving the player without floor support.
+// Returns true when volumetric 3D SDF collision owns this step (either via an active static Jolt Surface Nets mesh
+// or an authoritative live-GPU zero-crossing-free all-air/all-solid bubble). Returns false in headless/non-GPU mode
+// when zero triangles were extracted so headless CPU checks retain 2.5D relief support.
 [[nodiscard]] inline bool refreshLocalSignedDistanceCollisionBody(
     LocalSignedDistanceCollisionBodyState& state, JPH::PhysicsSystem& world, JPH::BodyID& terrainBody,
-    bool& invalidated, const std::shared_ptr<const LocalSignedDistanceCollisionField>& field, bool& rebuiltOut) {
+    bool& invalidated, const std::shared_ptr<const LocalSignedDistanceCollisionField>& field,
+    const LocalSignedDistanceFieldChartTransform& chartTransform, bool preserveVolumetricOwnershipWhenEmpty,
+    bool& rebuiltOut) {
     rebuiltOut = false;
-    if (!field || !field->isReady()) {
+    if (!field || !field->isReady() || !chartTransform.valid) {
         return false;
     }
-    const bool alreadyResident = state.active && !invalidated && state.activeField == field &&
-                                 state.cachedFieldRevision == field->fieldRevision &&
-                                 state.cachedOriginChartMeters == field->originChartMeters && !terrainBody.IsInvalid();
-    if (alreadyResident) {
+    const bool sameFieldResident =
+        state.active && !invalidated && state.activeField == field && state.cachedFieldRevision == field->fieldRevision;
+    const bool samePose =
+        state.cachedOriginChartMeters == chartTransform.bodyOriginChartMeters &&
+        std::abs(state.cachedRotationAroundUpRadians - chartTransform.bodyRotationAroundUpRadians) <= 1.0e-12;
+    if (sameFieldResident && samePose && (!state.hasSurfaceMesh || !terrainBody.IsInvalid())) {
+        state.activeTransform = chartTransform;
+        return true;
+    }
+    if (sameFieldResident && state.hasSurfaceMesh && state.cachedShape != nullptr && !terrainBody.IsInvalid()) {
+        const JPH::RVec3 nextPosition{chartTransform.bodyOriginChartMeters.x, chartTransform.bodyOriginChartMeters.y,
+                                      chartTransform.bodyOriginChartMeters.z};
+        const JPH::Quat nextRotation =
+            chartTransform.isIdentity
+                ? JPH::Quat::sIdentity()
+                : JPH::Quat::sRotation(JPH::Vec3::sAxisY(),
+                                       static_cast<float>(chartTransform.bodyRotationAroundUpRadians));
+        world.GetBodyInterface().SetPositionAndRotation(terrainBody, nextPosition, nextRotation,
+                                                        JPH::EActivation::DontActivate);
+        state.activeTransform = chartTransform;
+        state.cachedOriginChartMeters = chartTransform.bodyOriginChartMeters;
+        state.cachedRotationAroundUpRadians = chartTransform.bodyRotationAroundUpRadians;
         return true;
     }
 
     const ExtractedCollisionShapeSummary extracted = buildSurfaceNetsCollisionShape(*field);
     if (!extracted.shape) {
-        deactivateLocalSignedDistanceCollisionBody(state, world, terrainBody, invalidated);
-        return false;
+        if (!preserveVolumetricOwnershipWhenEmpty) {
+            deactivateLocalSignedDistanceCollisionBody(state, world, terrainBody, invalidated);
+            return false;
+        }
+        if (!terrainBody.IsInvalid()) {
+            auto& bodyInterface = world.GetBodyInterface();
+            bodyInterface.RemoveBody(terrainBody);
+            bodyInterface.DestroyBody(terrainBody);
+            terrainBody = JPH::BodyID{};
+        }
+        state.activeField = field;
+        state.activeTransform = chartTransform;
+        state.cachedShape = nullptr;
+        state.cachedOriginChartMeters = chartTransform.bodyOriginChartMeters;
+        state.cachedRotationAroundUpRadians = chartTransform.bodyRotationAroundUpRadians;
+        state.cachedFieldRevision = field->fieldRevision;
+        state.hasSurfaceMesh = false;
+        state.active = true;
+        invalidated = false;
+        return true;
     }
-    const JPH::BodyCreationSettings settings(
-        extracted.shape, JPH::RVec3{field->originChartMeters.x, field->originChartMeters.y, field->originChartMeters.z},
-        JPH::Quat::sIdentity(), JPH::EMotionType::Static, 0);
+
+    const JPH::Quat bodyRotation =
+        chartTransform.isIdentity
+            ? JPH::Quat::sIdentity()
+            : JPH::Quat::sRotation(JPH::Vec3::sAxisY(), static_cast<float>(chartTransform.bodyRotationAroundUpRadians));
+    const JPH::BodyCreationSettings settings(extracted.shape,
+                                             JPH::RVec3{chartTransform.bodyOriginChartMeters.x,
+                                                        chartTransform.bodyOriginChartMeters.y,
+                                                        chartTransform.bodyOriginChartMeters.z},
+                                             bodyRotation, JPH::EMotionType::Static, 0);
     const JPH::BodyID nextBody = world.GetBodyInterface().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
     if (nextBody.IsInvalid()) {
         throw std::runtime_error("Jolt local signed-distance collision body capacity exhausted");
     }
-
     if (!terrainBody.IsInvalid()) {
         auto& bodyInterface = world.GetBodyInterface();
         bodyInterface.RemoveBody(terrainBody);
@@ -107,9 +159,12 @@ inline void deactivateLocalSignedDistanceCollisionBody(LocalSignedDistanceCollis
     }
     terrainBody = nextBody;
     state.activeField = field;
+    state.activeTransform = chartTransform;
     state.cachedShape = extracted.shape;
-    state.cachedOriginChartMeters = field->originChartMeters;
+    state.cachedOriginChartMeters = chartTransform.bodyOriginChartMeters;
+    state.cachedRotationAroundUpRadians = chartTransform.bodyRotationAroundUpRadians;
     state.cachedFieldRevision = field->fieldRevision;
+    state.hasSurfaceMesh = true;
     state.active = true;
     invalidated = false;
     rebuiltOut = true;

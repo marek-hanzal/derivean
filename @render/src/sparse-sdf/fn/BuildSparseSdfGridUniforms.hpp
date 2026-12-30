@@ -147,17 +147,38 @@ struct CollisionBubbleRefreshRequest {
         observerChartMeters.y - static_cast<float>(engine::surfaceExplorer::eyeHeightMeters);
     const float verticalLookaheadMeters =
         explorer.flying ? 0.0f
-                        : std::clamp(0.15f * static_cast<float>(explorer.radialVelocityMetersPerSecond), -3.0f, 1.5f);
-    const glm::vec3 collisionBubbleCenterMeters =
-        explorer.flying ? observerChartMeters
-                        : glm::vec3{observerChartMeters.x, playerFeetElevationMeters + 0.85f + verticalLookaheadMeters,
-                                    observerChartMeters.z};
+                        : std::clamp(0.35f * static_cast<float>(explorer.radialVelocityMetersPerSecond), -9.0f, 3.0f);
+    const glm::dvec2 velocityReferenceMetersPerSecond = explorer.flying
+                                                            ? explorer.lastObservedFlightVelocityMetersPerSecond
+                                                            : explorer.horizontalVelocityMetersPerSecond;
+    const double horizontalSpeedMetersPerSecond =
+        std::hypot(velocityReferenceMetersPerSecond.x, velocityReferenceMetersPerSecond.y);
+    const double maximumHorizontalLookaheadMeters = explorer.flying ? 3.5 : 2.5;
+    const double rawHorizontalLookaheadMeters = 0.15 * horizontalSpeedMetersPerSecond;
+    const double horizontalLookaheadScale =
+        horizontalSpeedMetersPerSecond > 1.0e-4
+            ? (std::min(rawHorizontalLookaheadMeters, maximumHorizontalLookaheadMeters) /
+               horizontalSpeedMetersPerSecond)
+            : 0.0;
+    const glm::vec3 collisionBubbleCenterMeters{
+        observerChartMeters.x + static_cast<float>(velocityReferenceMetersPerSecond.x * horizontalLookaheadScale),
+        playerFeetElevationMeters + 0.85f + verticalLookaheadMeters,
+        observerChartMeters.z + static_cast<float>(velocityReferenceMetersPerSecond.y * horizontalLookaheadScale),
+    };
     const glm::dvec3 playerFeetChartMeters{static_cast<double>(observerChartMeters.x),
                                            static_cast<double>(playerFeetElevationMeters),
                                            static_cast<double>(observerChartMeters.z)};
+    const bool nearTerrainInFlight =
+        explorer.flying && explorer.altitudeMeters <= sparseSdfCollisionBubbleFlightWarmupAltitudeMeters;
+    // Pre-warm the exact walking collision overlay revision while flying near terrain so toggling FLY -> WALK matches
+    // on Frame 0 with zero revision rejection or 2.5D fallback.
+    engine::surfaceExplorer::SurfaceExplorer revisionExplorer = explorer;
+    if (nearTerrainInFlight) {
+        revisionExplorer.flying = false;
+    }
     const std::uint64_t collisionOverlayRevision =
         engine::surfaceExplorer::computeLocalSignedDistanceCollisionOverlayRevision(
-            explorer, relief, planetRadiusMeters, playerFeetChartMeters, liveOverlayRevision);
+            revisionExplorer, relief, planetRadiusMeters, playerFeetChartMeters, liveOverlayRevision);
     const glm::dvec3 playerHeadChartMeters =
         playerFeetChartMeters +
         glm::dvec3{0.0, static_cast<double>(engine::surfaceExplorer::surfacePlayerClearanceMeters), 0.0};
@@ -166,11 +187,14 @@ struct CollisionBubbleRefreshRequest {
                                                                      sourceMatterRevision, collisionOverlayRevision) &&
                                          latestField->containsChartPoint(playerFeetChartMeters, 1.5) &&
                                          latestField->containsChartPoint(playerHeadChartMeters, 1.0);
+    const bool needsInitialFlightBubble = explorer.flying && (latestField == nullptr || !latestField->isReady()) &&
+                                          explorer.altitudeMeters <= sparseSdfBandAOuterRadiusMeters + 120.0;
     return CollisionBubbleRefreshRequest{
         .centerChartMeters = collisionBubbleCenterMeters,
         .collisionOverlayRevision = collisionOverlayRevision,
-        .requireImmediateSync =
-            !explorer.flying && (!allowProgressiveStreaming || identityChanged || !latestFieldCoversPlayer),
+        .requireImmediateSync = !allowProgressiveStreaming ||
+                                (!explorer.flying && (identityChanged || !latestFieldCoversPlayer)) ||
+                                needsInitialFlightBubble,
     };
 }
 

@@ -1,4 +1,4 @@
-// Cohesive double-buffered async GPU->CPU 144 KiB collision bubble service (276 lines): owns SDL_GPU storage, download
+// Cohesive double-buffered async GPU->CPU 288 KiB collision bubble service (284 lines): owns SDL_GPU storage, download
 // transfer, and fence handles, dispatches EvaluateCollisionBubbleSdf.comp, and discards pre-invalidation readbacks.
 #include "sparse-sdf/service/CollisionBubbleReadbackController.hpp"
 
@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <exception>
+#include <glm/geometric.hpp>
 
 namespace derivean::render::sparseSdf {
 namespace {
@@ -87,9 +88,11 @@ void CollisionBubbleReadbackController::release() noexcept {
     minimumValidRevision_ = 0U;
 }
 
-void CollisionBubbleReadbackController::invalidate() noexcept {
+void CollisionBubbleReadbackController::invalidate(bool preserveLatestField) noexcept {
     minimumValidRevision_ = nextRevisionNumber_;
-    latestField_.reset();
+    if (!preserveLatestField) {
+        latestField_.reset();
+    }
     hasDispatchedAny_ = false;
     hasQueuedDispatch_ = false;
     queuedBlockingSync_ = false;
@@ -117,6 +120,7 @@ void CollisionBubbleReadbackController::harvestCompletedSlot(ReadbackSlot& slot)
                 field->liveOverlayRevision = slot.liveOverlayRevision;
                 field->signedDistanceHalfValues.resize(localCollisionFieldTotalSampleCount);
                 std::memcpy(field->signedDistanceHalfValues.data(), mapped, localCollisionFieldByteSize);
+                field->authoritativeGpuVolumetricField = true;
                 field->valid = true;
                 if (!latestField_ || field->fieldRevision >= latestField_->fieldRevision) {
                     latestField_ = std::move(field);
@@ -152,6 +156,8 @@ void CollisionBubbleReadbackController::requestRefreshIfNeeded(glm::vec3 bubbleC
         return;
     }
     const bool needsInitial = !hasDispatchedAny_ || !latestField_ || !latestField_->valid;
+    const bool chartFrameChanged = glm::dot(chartUp, lastDispatchedChartUp_) < 1.0 - 1.0e-12 ||
+                                   glm::dot(chartEast, lastDispatchedChartEast_) < 1.0 - 1.0e-12;
     const bool revisionChanged = sourceMatterRevision != lastDispatchedSourceMatterRevision_ ||
                                  liveOverlayRevision != lastDispatchedLiveOverlayRevision_;
     const float horizontalDrift = std::hypot(bubbleCenterChartMeters.x - lastDispatchedCenterMeters_.x,
@@ -159,7 +165,7 @@ void CollisionBubbleReadbackController::requestRefreshIfNeeded(glm::vec3 bubbleC
     const float verticalDrift = std::abs(bubbleCenterChartMeters.y - lastDispatchedCenterMeters_.y);
     const bool driftedEnough = horizontalDrift >= sparseSdfCollisionBubbleHorizontalPrefetchMeters ||
                                verticalDrift >= sparseSdfCollisionBubbleVerticalPrefetchMeters;
-    if (needsInitial || revisionChanged || driftedEnough || requireImmediateBlockingSync) {
+    if (needsInitial || chartFrameChanged || revisionChanged || driftedEnough || requireImmediateBlockingSync) {
         hasQueuedDispatch_ = true;
         queuedCenterMeters_ = bubbleCenterChartMeters;
         queuedChartUp_ = chartUp;
@@ -226,8 +232,8 @@ void CollisionBubbleReadbackController::dispatchQueuedReadbackAfterSubmit(
                                      static_cast<std::uint32_t>(readOnlyBuffers.size()));
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &gridUniforms, sizeof(gridUniforms));
     SDL_PushGPUComputeUniformData(commandBuffer, 1U, &bubbleUniforms, sizeof(bubbleUniforms));
-    // Threadgroup (8, 8, 1); each thread.x evaluates 2 adjacent X samples -> (48/2)/8 = 3, 48/8 = 6 groups.
-    constexpr std::uint32_t groupCountX = ((localCollisionFieldSamplesX / 2U) + 7U) / 8U;
+    // Threadgroup (8, 8, 1); each thread evaluates one (x, z) column and packs even/odd X pairs in groupshared memory.
+    constexpr std::uint32_t groupCountX = (localCollisionFieldSamplesX + 7U) / 8U;
     constexpr std::uint32_t groupCountZ = (localCollisionFieldSamplesZ + 7U) / 8U;
     SDL_DispatchGPUCompute(computePass, groupCountX, groupCountZ, 1U);
     SDL_EndGPUComputePass(computePass);
@@ -260,6 +266,8 @@ void CollisionBubbleReadbackController::dispatchQueuedReadbackAfterSubmit(
     nextSlotIndex_ = (nextSlotIndex_ + 1U) % slotCount;
 
     lastDispatchedCenterMeters_ = queuedCenterMeters_;
+    lastDispatchedChartUp_ = queuedChartUp_;
+    lastDispatchedChartEast_ = queuedChartEast_;
     lastDispatchedSourceMatterRevision_ = queuedSourceMatterRevision_;
     lastDispatchedLiveOverlayRevision_ = queuedLiveOverlayRevision_;
     hasDispatchedAny_ = true;
