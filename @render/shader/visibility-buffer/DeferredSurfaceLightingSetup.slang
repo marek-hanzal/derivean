@@ -4,7 +4,6 @@
 #pragma once
 
 #include "planet-surface/SurfaceFragmentLightingCommon.slang"
-#include "sparse-sdf/SparseSdfConeTracing.slang"
 #include "visibility-buffer/VisibilityBufferCommon.slang"
 
 struct DeferredSurfaceLightingContext {
@@ -21,13 +20,13 @@ struct DeferredSurfaceLightingContext {
 
 DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     PlanetSurfaceUniforms uniforms, AtmosphereLookupSamplingUniforms atmosphereLookupUniforms,
-    CascadeShadowShaderUniforms cascadeShadowUniforms, SparseSdfGridUniforms sparseSdfGrid,
-    Sampler2D atmosphereDirectTransmittanceTexture, Sampler2DArray cascadeShadowDepthArray,
-    Sampler2D screenSpaceAmbientOcclusionTexture, Sampler3D sparseSdfBrickAtlas,
-    Texture3D<uint> sparseSdfIndirectionClipmap, uint channelIdentifier, bool isThreeDimensionalSurfel,
-    bool isDynamicVoxel, bool isVegetationTuft, float2 screenPositionPixels, float3 surfacePointMeters,
-    float3 surfaceOffsetFromEyeMeters, float surfaceRadiusMeters, float planetRadiusMeters, float3 radialUpUnit,
-    float3 planetCenteredPosition, float3 surfaceNormalUnit, float3 materialCoordinatesMeters, float eyeDistanceMeters
+    CascadeShadowShaderUniforms cascadeShadowUniforms, bool sparseSdfBandAActive, float precomputedSparseSdfConeShadow,
+    float precomputedSparseSdfConeOcclusion, Sampler2D atmosphereDirectTransmittanceTexture,
+    Sampler2DArray cascadeShadowDepthArray, Sampler2D screenSpaceAmbientOcclusionTexture, uint channelIdentifier,
+    bool isThreeDimensionalSurfel, bool isDynamicVoxel, bool isVegetationTuft, float2 screenPositionPixels,
+    float3 surfacePointMeters, float3 surfaceOffsetFromEyeMeters, float surfaceRadiusMeters, float planetRadiusMeters,
+    float3 radialUpUnit, float3 planetCenteredPosition, float3 surfaceNormalUnit, float3 materialCoordinatesMeters,
+    float eyeDistanceMeters
 ) {
     const float2 chartPositionMeters = materialCoordinatesMeters.xz;
     const float surfaceElevationMeters = materialCoordinatesMeters.y;
@@ -49,25 +48,16 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     const float solarEclipseVisibility = solarContext.solarEclipseVisibility;
 #endif
     const float rawSolarFacing = dot(surfaceNormalUnit, sunDirectionUnit);
-    const bool sparseSdfConeActive =
-        (sparseSdfGrid.clipmapDimensionsAndCounts.w & 1u) != 0u && eyeDistanceMeters < 128.0;
-    const float3 localEastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - radialUpUnit * radialUpUnit.x);
-    const float3 localSouthTangentUnit = cross(localEastTangentUnit, radialUpUnit);
-    const float3 surfaceNormalChartUnit = float3(
-        dot(surfaceNormalUnit, localEastTangentUnit), dot(surfaceNormalUnit, radialUpUnit),
-        dot(surfaceNormalUnit, localSouthTangentUnit));
-    const float3 sunDirectionChartUnit = float3(
-        dot(sunDirectionUnit, localEastTangentUnit), dot(sunDirectionUnit, radialUpUnit),
-        dot(sunDirectionUnit, localSouthTangentUnit));
+    const bool sparseSdfConeActive = sparseSdfBandAActive && eyeDistanceMeters < 44.0;
 
     float directSolarVisibility = horizonFraction * solarEclipseVisibility;
     if (directSolarVisibility > 0.0 && (rawSolarFacing > -0.06 || isVegetationTuft)) {
         // For Band A Sparse SDF & 3D Surfel pixels, bias the 2.5D macro cascade shadow query slightly outward along
         // up+sun so coarse heightfield triangles never self-shadow 3D-carved recesses/overhangs/crevasses, while tall
-        // distant ridges (>5 m) still cast full 4.8 km macro shadows and 3D SDF cone tracing supplies exact 0..64 m shadows!
+        // distant ridges (>5 m) still cast full 4.8 km macro shadows and half-res SDF cone tracing supplies 0..44 m shadows!
         const bool isSparseSdfOrSurfelSurface =
             channelIdentifier == visibilityChannelSparseSignedDistanceField || isThreeDimensionalSurfel;
-        const float sdfConeBiasFade = sparseSdfConeActive ? (1.0 - smoothstep(95.0, 128.0, eyeDistanceMeters)) : 0.0;
+        const float sdfConeBiasFade = sparseSdfConeActive ? (1.0 - smoothstep(28.0, 44.0, eyeDistanceMeters)) : 0.0;
         const float macroCascadeBiasMeters = isSparseSdfOrSurfelSurface ? (2.5 * sdfConeBiasFade) : 0.0;
         const float3 macroShadowSurfaceOffset =
             surfaceOffsetFromEyeMeters + (radialUpUnit + sunDirectionUnit) * macroCascadeBiasMeters;
@@ -78,11 +68,8 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
             sunDirectionUnit, screenPositionPixels, planetRadiusMeters, uniforms.localObserverAndSolarRadiusRadians.w,
             clipmapOuterFadeWeight, baseClipmapRingIndex, horizonShadowStartDistanceMeters, 1.0,
             atmospherePressureScale);
-        if (sparseSdfConeActive && directionalShadowVisibility > 1.0e-3) {
-            const float sdfSoftShadowVisibility = evaluateSparseSdfConeSoftShadow(
-                sparseSdfGrid, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, materialCoordinatesMeters,
-                surfaceNormalChartUnit, sunDirectionChartUnit, eyeDistanceMeters);
-            directionalShadowVisibility = min(directionalShadowVisibility, sdfSoftShadowVisibility);
+        if (sparseSdfConeActive && directionalShadowVisibility > 1.0e-3 && (rawSolarFacing > 0.0 || isVegetationTuft)) {
+            directionalShadowVisibility = min(directionalShadowVisibility, precomputedSparseSdfConeShadow);
         }
         directSolarVisibility *= directionalShadowVisibility;
     }
@@ -174,10 +161,7 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     float screenSpaceOcclusion = sampleScreenSpaceAmbientOcclusion(
         screenSpaceAmbientOcclusionTexture, cascadeShadowUniforms, screenPositionPixels);
     if (sparseSdfConeActive) {
-        const float sdfConeOcclusion = evaluateSparseSdfConeAmbientOcclusion(
-            sparseSdfGrid, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, materialCoordinatesMeters,
-            surfaceNormalChartUnit, eyeDistanceMeters);
-        screenSpaceOcclusion = min(screenSpaceOcclusion, sdfConeOcclusion);
+        screenSpaceOcclusion = min(screenSpaceOcclusion, precomputedSparseSdfConeOcclusion);
     }
 
     DeferredSurfaceLightingContext context;

@@ -45,6 +45,25 @@ float2 computeSurfaceStaggeredHexCenterUnits(int2 cellCoordinate, uint seedSalt)
                   (float(cellCoordinate.y) + 0.5) * hexagonalRowHeight + jitterSouth);
 }
 
+void computeMegablockOrientationFrame(int2 cellCoordinate, uint seedSalt, out float3 primaryAxisUnitOut,
+                                      out float3 secondaryAxisUnitOut, out float3 tertiaryAxisUnitOut,
+                                      out float aspectHashOut) {
+    const float azimuthRadians =
+        hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 53, cellCoordinate.y), seedSalt ^ 0x35u) * 6.2831853;
+    const float pitchSlope =
+        (hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 59, cellCoordinate.y), seedSalt ^ 0x36u) - 0.5) * 0.72;
+    const float rollSlope =
+        (hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 61, cellCoordinate.y), seedSalt ^ 0x37u) - 0.5) * 0.68;
+    float sineAzimuth;
+    float cosineAzimuth;
+    sincos(azimuthRadians, sineAzimuth, cosineAzimuth);
+    primaryAxisUnitOut = normalize(float3(cosineAzimuth * pitchSlope, 1.0, sineAzimuth * pitchSlope));
+    secondaryAxisUnitOut =
+        buildSafeOrthonormalTangent(primaryAxisUnitOut, float3(-sineAzimuth, rollSlope * 0.40, cosineAzimuth));
+    tertiaryAxisUnitOut = normalize(cross(primaryAxisUnitOut, secondaryAxisUnitOut));
+    aspectHashOut = hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 67, cellCoordinate.y), seedSalt ^ 0x38u);
+}
+
 // Evaluates a single surface-anchored broad 2-10 m convex polyhedral rock megablock (38-58% embedded, continuous C^0).
 float evaluateSurfaceAnchoredMegablockCellMeters(int2 cellCoordinate, float2 planeCoordinateUnits,
                                                  float cellSpacingMeters, float heightAboveGroundMeters,
@@ -58,6 +77,12 @@ float evaluateSurfaceAnchoredMegablockCellMeters(int2 cellCoordinate, float2 pla
     }
     const float2 centerUnits = computeSurfaceStaggeredHexCenterUnits(cellCoordinate, seedSalt);
     const float2 horizontalOffsetMeters = (planeCoordinateUnits - centerUnits) * cellSpacingMeters;
+    // Fast 2D squared-radius reject before sizeHash/pow/embedHash/sqrt (culls 7-8 of 9 cells in 4 FLOPs!).
+    const float maxPossibleRadiusMeters = min(maximumRadiusMeters, cellSpacingMeters * 0.44);
+    const float maxHorizontalReachMeters = maxPossibleRadiusMeters * 1.95 + 1.4;
+    if (dot(horizontalOffsetMeters, horizontalOffsetMeters) > maxHorizontalReachMeters * maxHorizontalReachMeters) {
+        return 1.0e5;
+    }
 
     const float sizeHash =
         hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 43, cellCoordinate.y), seedSalt ^ 0x33u);
@@ -80,22 +105,12 @@ float evaluateSurfaceAnchoredMegablockCellMeters(int2 cellCoordinate, float2 pla
         return (radialDistanceMeters - boundingRadiusMeters) * cosineSlope;
     }
 
-    const float azimuthRadians =
-        hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 53, cellCoordinate.y), seedSalt ^ 0x35u) * 6.2831853;
-    const float pitchSlope =
-        (hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 59, cellCoordinate.y), seedSalt ^ 0x36u) - 0.5) * 0.72;
-    const float rollSlope =
-        (hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 61, cellCoordinate.y), seedSalt ^ 0x37u) - 0.5) * 0.68;
-    float sineAzimuth;
-    float cosineAzimuth;
-    sincos(azimuthRadians, sineAzimuth, cosineAzimuth);
-    const float3 primaryAxisUnit = normalize(float3(cosineAzimuth * pitchSlope, 1.0, sineAzimuth * pitchSlope));
-    const float3 secondaryAxisUnit =
-        buildSafeOrthonormalTangent(primaryAxisUnit, float3(-sineAzimuth, rollSlope * 0.40, cosineAzimuth));
-    const float3 tertiaryAxisUnit = normalize(cross(primaryAxisUnit, secondaryAxisUnit));
-
-    const float aspectHash =
-        hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 67, cellCoordinate.y), seedSalt ^ 0x38u);
+    float3 primaryAxisUnit;
+    float3 secondaryAxisUnit;
+    float3 tertiaryAxisUnit;
+    float aspectHash;
+    computeMegablockOrientationFrame(cellCoordinate, seedSalt, primaryAxisUnit, secondaryAxisUnit, tertiaryAxisUnit,
+                                     aspectHash);
     const float3 halfExtentsMeters =
         float3(verticalHalfExtentMeters, radiusMeters * lerp(0.84, 1.04, aspectHash),
                radiusMeters * lerp(0.68, 0.92, 1.0 - aspectHash));
@@ -130,6 +145,9 @@ float evaluateSurfaceAnchoredCollapsedSegmentCellMeters(int2 cellCoordinate, flo
     }
     const float2 centerUnits = computeSurfaceStaggeredHexCenterUnits(cellCoordinate, seedSalt ^ 0x17u);
     const float2 horizontalOffsetMeters = (planeCoordinateUnits - centerUnits) * cellSpacingMeters;
+    if (dot(horizontalOffsetMeters, horizontalOffsetMeters) > 24.0) {
+        return 1.0e5;
+    }
 
     const float apothemRadiusMeters = clamp(
         columnRadiusMeters * lerp(0.62, 0.90,

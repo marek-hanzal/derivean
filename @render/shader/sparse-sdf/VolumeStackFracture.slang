@@ -1,5 +1,5 @@
-// VolumeStack Pass 4: Conjugate 3D brittle joint sets, block facet breakup, and sharp V-slot crevice carving,
-// with precomputed world-space joint plane basis & segment-break caching for Band A 4-tap tetrahedron normal taps.
+// Cohesive VolumeStack Pass 4 (253 lines): conjugate 3D brittle joint sets, block facet breakup, and sharp V-slot
+// crevice carving, with precomputed world-space joint plane basis & segment-break caching for Band A normal taps.
 #pragma once
 
 #include "sparse-sdf/VolumeStackHorizons.slang"
@@ -130,6 +130,30 @@ FractureCenterCache prepareFractureCenterCache3D(SparseSdfGridUniforms grid, flo
         grid, chartPointMeters, emptyContext, recipe, warpSample, computeGradient, false);
 }
 
+float evaluateConjugateFractureGate(float currentSignedDistanceMeters, GpuColumnContextCell columnContext,
+                                    GpuGeologicalStackRecipe recipe, StratigraphicWarpSample warpSample,
+                                    StratigraphicHorizonSample horizonSample, float bandACarvingEnvelope) {
+    const float columnarAttenuation = 1.0 - smoothstep(0.15, 0.55, saturate(recipe.pass4ColumnarCooling.x));
+    const float activeWeight = saturate(columnContext.gatesAndExposure.z) * bandACarvingEnvelope * columnarAttenuation;
+    const float nearSurfaceMask = 1.0 - smoothstep(2.5, 9.0, abs(currentSignedDistanceMeters));
+    if (activeWeight <= 1.0e-4 || nearSurfaceMask <= 1.0e-4) {
+        return 0.0;
+    }
+    const float damage = saturate(columnContext.tectonicAndClimate.y);
+    const float effectiveBrittleness =
+        saturate(horizonSample.brittleness * (0.45 + 0.55 * damage) + 0.20 * warpSample.faultProximity);
+    const float breakupThreshold = saturate(recipe.pass4And5Talus.x);
+    const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
+    // Suppress vertical joint slits completely on gentle soil-capped hilltops (slope < 0.35) while retaining crisp
+    // fractures on steep cliff walls and subtle joints on barren rocky flats.
+    const float soilMantleMask =
+        smoothstep(0.02, 0.15, max(recipe.pass5Soil.y, 0.0)) * saturate(columnContext.gatesAndExposure.x);
+    const float exposedRockSlopeGate = lerp(lerp(0.14, 0.0, soilMantleMask), 1.0, smoothstep(0.35, 0.80, slopeGradient));
+    return smoothstep(breakupThreshold * 0.45, breakupThreshold + 0.30, effectiveBrittleness) *
+           lerp(0.35, 1.0, saturate(columnContext.gatesAndExposure.y)) * exposedRockSlopeGate * activeWeight *
+           nearSurfaceMask;
+}
+
 FractureBreakupResult evaluateFractureBreakupFromCache3D(
     SparseSdfGridUniforms grid, float3 chartPointMeters, float currentSignedDistanceMeters,
     GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe, StratigraphicWarpSample warpSample,
@@ -143,25 +167,10 @@ FractureBreakupResult evaluateFractureBreakupFromCache3D(
     result.blockMineralTintBias = 0.0;
 
     const float fractureAperture = max(recipe.pass4FracturePrimary.w, 0.0);
-    const float columnarAttenuation = 1.0 - smoothstep(0.15, 0.55, saturate(recipe.pass4ColumnarCooling.x));
-    const float activeWeight = saturate(columnContext.gatesAndExposure.z) * bandACarvingEnvelope * columnarAttenuation;
-    const float nearSurfaceMask = 1.0 - smoothstep(2.5, 9.0, abs(currentSignedDistanceMeters));
-    if (cache.jointSetCount > 0u && fractureAperture > 1.0e-4 && activeWeight > 1.0e-4 && nearSurfaceMask > 1.0e-4) {
-        const float damage = saturate(columnContext.tectonicAndClimate.y);
-        const float effectiveBrittleness =
-            saturate(horizonSample.brittleness * (0.45 + 0.55 * damage) + 0.20 * warpSample.faultProximity);
-        const float breakupThreshold = saturate(recipe.pass4And5Talus.x);
+    if (cache.jointSetCount > 0u && fractureAperture > 1.0e-4) {
+        const float fractureGate = evaluateConjugateFractureGate(
+            currentSignedDistanceMeters, columnContext, recipe, warpSample, horizonSample, bandACarvingEnvelope);
         const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
-        // Suppress vertical joint slits completely on gentle soil-capped hilltops (slope < 0.35) while retaining crisp
-        // fractures on steep cliff walls and subtle joints on barren rocky flats.
-        const float soilMantleMask =
-            smoothstep(0.02, 0.15, max(recipe.pass5Soil.y, 0.0)) * saturate(columnContext.gatesAndExposure.x);
-        const float gentleFlatRockFloor = lerp(0.14, 0.0, soilMantleMask);
-        const float exposedRockSlopeGate = lerp(gentleFlatRockFloor, 1.0, smoothstep(0.35, 0.80, slopeGradient));
-        const float fractureGate =
-            smoothstep(breakupThreshold * 0.45, breakupThreshold + 0.30, effectiveBrittleness) *
-            lerp(0.35, 1.0, saturate(columnContext.gatesAndExposure.y)) * exposedRockSlopeGate * activeWeight *
-            nearSurfaceMask;
         if (fractureGate > 1.0e-4) {
             const float3 warpedPoint = warpSample.warpedChartPointMeters;
             const float3 localWorldPointMeters =

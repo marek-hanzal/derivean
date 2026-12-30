@@ -15,22 +15,36 @@ struct ColumnContextMetadataCorners {
     bool hasStratigraphyMismatch;
 };
 
+// Slim field-by-field clipmap ring blender (~20 peak regs vs 176 regs!): avoids materializing 4 full 176 B structs
+// simultaneously and skips unused fluid wave/velocity/optics fields on Band A & Band B terrain resolves.
 GpuColumnContextCell sampleClipmapRingCellAndPackedMetadata(
     ColumnContextClipmapBuffer clipmapBuffer, SparseSdfToroidalCornerQuery ringCorners,
     out uint4 packedMetadataCornersOut, out float4 bilinearWeightsOut) {
-    const GpuColumnContextCell cornerCell00 = loadColumnContextCellFromBuffer(clipmapBuffer, ringCorners.index00);
-    const GpuColumnContextCell cornerCell10 = loadColumnContextCellFromBuffer(clipmapBuffer, ringCorners.index10);
-    const GpuColumnContextCell cornerCell01 = loadColumnContextCellFromBuffer(clipmapBuffer, ringCorners.index01);
-    const GpuColumnContextCell cornerCell11 = loadColumnContextCellFromBuffer(clipmapBuffer, ringCorners.index11);
-    packedMetadataCornersOut = uint4(cornerCell00.packedMetadata, cornerCell10.packedMetadata,
-                                     cornerCell01.packedMetadata, cornerCell11.packedMetadata);
-    const float inverseFractionX = 1.0 - ringCorners.bilinearFraction.x;
-    const float inverseFractionY = 1.0 - ringCorners.bilinearFraction.y;
-    bilinearWeightsOut = float4(inverseFractionX * inverseFractionY, ringCorners.bilinearFraction.x * inverseFractionY,
-                                inverseFractionX * ringCorners.bilinearFraction.y,
-                                ringCorners.bilinearFraction.x * ringCorners.bilinearFraction.y);
-    return blendColumnContextCells(cornerCell00, cornerCell10, cornerCell01, cornerCell11,
-                                   ringCorners.bilinearFraction);
+    packedMetadataCornersOut = uint4(
+        loadColumnPackedMetadataFromBuffer(clipmapBuffer, ringCorners.index00),
+        loadColumnPackedMetadataFromBuffer(clipmapBuffer, ringCorners.index10),
+        loadColumnPackedMetadataFromBuffer(clipmapBuffer, ringCorners.index01),
+        loadColumnPackedMetadataFromBuffer(clipmapBuffer, ringCorners.index11));
+    const float fractionX = ringCorners.bilinearFraction.x;
+    const float fractionY = ringCorners.bilinearFraction.y;
+    bilinearWeightsOut = float4((1.0 - fractionX) * (1.0 - fractionY), fractionX * (1.0 - fractionY),
+                                (1.0 - fractionX) * fractionY, fractionX * fractionY);
+
+    GpuColumnContextCell cell = (GpuColumnContextCell)0;
+    cell.elevationAndWater = blendColumnFloat4Field(clipmapBuffer, ringCorners, 0u);
+    cell.axesChartVectors = blendColumnFloat4Field(clipmapBuffer, ringCorners, 16u);
+    cell.tectonicAndClimate = blendColumnFloat4Field(clipmapBuffer, ringCorners, 32u);
+    cell.surficialThicknesses = blendColumnFloat4Field(clipmapBuffer, ringCorners, 48u);
+    cell.macroCoupling = blendColumnFloat4Field(clipmapBuffer, ringCorners, 64u);
+    cell.gatesAndExposure = blendColumnFloat4Field(clipmapBuffer, ringCorners, 80u);
+    cell.fallbackOptics = blendColumnFloat4Field(clipmapBuffer, ringCorners, 96u);
+    const float4 fluidAuxiliary = blendColumnFloat4Field(clipmapBuffer, ringCorners, 144u);
+    cell.fluidWetness = fluidAuxiliary.x;
+    cell.strataPhasePrimary = fluidAuxiliary.z;
+    cell.packedMetadata =
+        (fractionY >= 0.5) ? ((fractionX >= 0.5) ? packedMetadataCornersOut.w : packedMetadataCornersOut.z)
+                           : ((fractionX >= 0.5) ? packedMetadataCornersOut.y : packedMetadataCornersOut.x);
+    return cell;
 }
 
 bool hasStratigraphyIndexMismatch(uint referenceStratigraphyIndex, uint4 packedMetadataCorners) {

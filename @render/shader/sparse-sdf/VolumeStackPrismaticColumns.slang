@@ -1,4 +1,4 @@
-// Cohesive VolumeStack Pass 4b (Part 1, 280 lines): single-owner world-locked slender 5-6-sided prismatic cooling
+// Cohesive VolumeStack Pass 4b (Part 1, 302 lines): single-owner world-locked slender 5-6-sided prismatic cooling
 // columns with bounded-displacement Jacobian-safe 3D cooling-fan warp, exact 1-Lipschitz flat perpendicular stepped
 // hexagonal crowns, hairline cooling joints, staggered horizontal cross-fractures, composable mechanical-weathering
 // bevel, and per-column mineral variation (Aydin & DeGraff 1988; Goehring & Morris 2008; Hetényi et al. 2012;
@@ -102,10 +102,10 @@ float evaluateChamferedPrismIntersectionMeters(float wallMeters, float capMeters
 }
 
 // Analytically exact flat crown plane perpendicular to the tilted column axis (grad == columnAxisUnit, ||grad|| == 1).
-float evaluateExactPerpendicularCrownMeters(int2 cellCoordinate, float2 deltaShearedMeters, float3 chartPointMeters,
-                                            float solidBedElevationMeters, float2 terrainGradientXZ,
-                                            float stepSpacingMeters, float2 columnAxisTiltXZ, float cosineTilt,
-                                            uint planetSeed, out float axialDepthBelowCrownMetersOut) {
+float evaluateCachedPerpendicularCrownMeters(float tierOffsetMeters, float2 deltaShearedMeters, float3 chartPointMeters,
+                                             float solidBedElevationMeters, float2 terrainGradientXZ,
+                                             float2 columnAxisTiltXZ, float cosineTilt,
+                                             out float axialDepthBelowCrownMetersOut) {
     const float tiltDotGradient = dot(columnAxisTiltXZ, terrainGradientXZ);
     const float safeDenominator = clamp(1.0 - tiltDotGradient, 0.45, 2.20);
     const float2 horizontalOffsetAtBedMeters =
@@ -114,17 +114,48 @@ float evaluateExactPerpendicularCrownMeters(int2 cellCoordinate, float2 deltaShe
         solidBedElevationMeters + dot(horizontalOffsetAtBedMeters, terrainGradientXZ) / safeDenominator;
     const float crownGroundMeters =
         clamp(rawCrownGroundMeters, solidBedElevationMeters - 3.6, solidBedElevationMeters + 3.6);
-
-    const float tierHash =
-        hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 37, cellCoordinate.y), planetSeed ^ 0x53544550u);
-    const float crownElevationMeters =
-        crownGroundMeters + (floor(tierHash * 6.0) * 0.20 - 0.24) * stepSpacingMeters * 1.85;
+    const float crownElevationMeters = crownGroundMeters + tierOffsetMeters;
     const float tiltScaleSquared = 1.0 + dot(columnAxisTiltXZ, columnAxisTiltXZ);
     const float crownSignedDistanceMeters =
         ((chartPointMeters.y - crownElevationMeters) * tiltScaleSquared - dot(deltaShearedMeters, columnAxisTiltXZ)) *
         cosineTilt;
     axialDepthBelowCrownMetersOut = max(-crownSignedDistanceMeters, 0.0);
     return crownSignedDistanceMeters;
+}
+
+float evaluateExactPerpendicularCrownMeters(int2 cellCoordinate, float2 deltaShearedMeters, float3 chartPointMeters,
+                                            float solidBedElevationMeters, float2 terrainGradientXZ,
+                                            float stepSpacingMeters, float2 columnAxisTiltXZ, float cosineTilt,
+                                            uint planetSeed, out float axialDepthBelowCrownMetersOut) {
+    const float tierHash =
+        hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 37, cellCoordinate.y), planetSeed ^ 0x53544550u);
+    const float tierOffsetMeters = (floor(tierHash * 6.0) * 0.20 - 0.24) * stepSpacingMeters * 1.85;
+    return evaluateCachedPerpendicularCrownMeters(
+        tierOffsetMeters, deltaShearedMeters, chartPointMeters, solidBedElevationMeters, terrainGradientXZ,
+        columnAxisTiltXZ, cosineTilt, axialDepthBelowCrownMetersOut);
+}
+
+float finalizeColumnarCoolingOpticsAndDistance(float colonnadeMeters, float currentSignedDistanceMeters,
+                                               float activeWeight, float jointHalfWidthMeters,
+                                               float closestEdgeDistanceMeters, int2 visualCell, float capMinusWall,
+                                               uint planetSeed, out float jointCreviceProximityOut,
+                                               out float exposedColumnMaskOut, out float blockAlbedoModulationOut,
+                                               out float blockMineralTintBiasOut) {
+    const float watertightColonnadeMeters = min(colonnadeMeters, currentSignedDistanceMeters + 2.25);
+    const float nearSurfaceFade = 1.0 - smoothstep(5.0, 10.0, abs(currentSignedDistanceMeters));
+    const float effectiveWeight = activeWeight * nearSurfaceFade;
+    const float hairlineJointMask = 1.0 - smoothstep(0.0, jointHalfWidthMeters * 3.0, closestEdgeDistanceMeters);
+    jointCreviceProximityOut = hairlineJointMask * effectiveWeight * 0.68;
+    exposedColumnMaskOut = effectiveWeight;
+
+    const float columnAlbedoHash =
+        hashPrismaticCellUnitFloat(int3(visualCell.x, 67, visualCell.y), planetSeed ^ 0x414C4231u);
+    const float crownTopMask = smoothstep(-0.04, 0.015, capMinusWall);
+    blockAlbedoModulationOut =
+        lerp(1.0, lerp(0.92, 1.32, columnAlbedoHash) * lerp(1.0, 1.24, crownTopMask), effectiveWeight);
+    blockMineralTintBiasOut =
+        (lerp(-0.48, 0.28, columnAlbedoHash) + 0.52 * crownTopMask + 0.34 * hairlineJointMask) * effectiveWeight;
+    return lerp(currentSignedDistanceMeters, watertightColonnadeMeters, effectiveWeight);
 }
 
 float evaluateColumnarCoolingJoints3D(SparseSdfGridUniforms grid, float3 chartPointMeters,
@@ -194,44 +225,46 @@ float evaluateColumnarCoolingJoints3D(SparseSdfGridUniforms grid, float3 chartPo
     int2 closestVisualCell = winningCell;
     float closestVisualCapMinusWall = 0.0;
 
-    // Loop strictly around winningCell so 100% of all 5-6 polygonal Voronoi bisectors are always captured.
+    // Evaluate strictly the 6 true staggered-hex Voronoi neighbors of winningCell (skips 2 impossible diagonal corners
+    // at distance sqrt(3) > 1.41 under +-0.16 jitter) so 100% of all 5-6 polygonal bisectors are captured with -25% ALU.
+    const int diagonalColumnShift = (winningCell.y & 1) != 0 ? 0 : -1;
+    const int2 hexNeighborOffsets[6] = {
+        int2(-1, 0),
+        int2(1, 0),
+        int2(diagonalColumnShift, -1),
+        int2(diagonalColumnShift + 1, -1),
+        int2(diagonalColumnShift, 1),
+        int2(diagonalColumnShift + 1, 1),
+    };
     [unroll]
-    for (int rowOffset = -1; rowOffset <= 1; ++rowOffset) {
-        const int neighborRow = winningCell.y + rowOffset;
-        [unroll]
-        for (int columnOffset = -1; columnOffset <= 1; ++columnOffset) {
-            const int2 neighborCell = int2(winningCell.x + columnOffset, neighborRow);
-            if (neighborCell.x == winningCell.x && neighborCell.y == winningCell.y) {
-                continue;
-            }
-            const float2 neighborCenterUnits = computeHexagonalSeedCenterUnits(neighborCell, planetSeed);
-            const float2 neighborDeltaUnits = neighborCenterUnits - coolingCoordinate;
-            const float2 edgeAxisUnits = neighborDeltaUnits - winningDeltaUnits;
-            const float edgeAxisLength = max(length(edgeAxisUnits), 1.0e-5);
-            const float2 edgeNormalUnit = edgeAxisUnits / edgeAxisLength;
-            const float3 bisectorGradientChart =
-                float3(edgeNormalUnit.x, 0.0, edgeNormalUnit.y) +
-                edgeNormalUnit.x * fanWarpCache.displacementGradientEast +
-                edgeNormalUnit.y * fanWarpCache.displacementGradientSouth;
-            const float wallInverseGradientLength = rsqrt(max(dot(bisectorGradientChart, bisectorGradientChart), 0.25));
-            const float bisectorDistanceMeters =
-                dot(0.5 * (winningDeltaUnits + neighborDeltaUnits), edgeNormalUnit) * cellSpacingMeters *
-                wallInverseGradientLength;
-            minimumEdgeDistanceMeters = min(minimumEdgeDistanceMeters, bisectorDistanceMeters);
+    for (uint neighborIndex = 0u; neighborIndex < 6u; ++neighborIndex) {
+        const int2 neighborCell = winningCell + hexNeighborOffsets[neighborIndex];
+        const float2 neighborCenterUnits = computeHexagonalSeedCenterUnits(neighborCell, planetSeed);
+        const float2 neighborDeltaUnits = neighborCenterUnits - coolingCoordinate;
+        const float2 edgeAxisUnits = neighborDeltaUnits - winningDeltaUnits;
+        const float edgeAxisLength = max(length(edgeAxisUnits), 1.0e-5);
+        const float2 edgeNormalUnit = edgeAxisUnits / edgeAxisLength;
+        const float3 bisectorGradientChart =
+            float3(edgeNormalUnit.x, 0.0, edgeNormalUnit.y) +
+            edgeNormalUnit.x * fanWarpCache.displacementGradientEast +
+            edgeNormalUnit.y * fanWarpCache.displacementGradientSouth;
+        const float wallInverseGradientLength = rsqrt(max(dot(bisectorGradientChart, bisectorGradientChart), 0.25));
+        const float bisectorDistanceMeters =
+            dot(0.5 * (winningDeltaUnits + neighborDeltaUnits), edgeNormalUnit) * cellSpacingMeters *
+            wallInverseGradientLength;
+        minimumEdgeDistanceMeters = min(minimumEdgeDistanceMeters, bisectorDistanceMeters);
 
-            float unusedNeighborAxialDepth = 0.0;
-            const float neighborCapMeters = evaluateExactPerpendicularCrownMeters(
-                neighborCell, neighborDeltaUnits * cellSpacingMeters, chartPointMeters, solidBedElevationMeters,
-                terrainGradientXZ, stepSpacingMeters, columnAxisTiltXZ, cosineTilt, planetSeed,
-                unusedNeighborAxialDepth);
-            const float neighborWallMeters = bisectorDistanceMeters + jointHalfWidthMeters;
-            const float neighborPrismMeters =
-                evaluateChamferedPrismIntersectionMeters(neighborWallMeters, neighborCapMeters, columnEdgeBevelMeters);
-            if (neighborPrismMeters < minimumNeighborPrismMeters) {
-                minimumNeighborPrismMeters = neighborPrismMeters;
-                closestVisualCell = neighborCell;
-                closestVisualCapMinusWall = neighborCapMeters - neighborWallMeters;
-            }
+        float unusedNeighborAxialDepth = 0.0;
+        const float neighborCapMeters = evaluateExactPerpendicularCrownMeters(
+            neighborCell, neighborDeltaUnits * cellSpacingMeters, chartPointMeters, solidBedElevationMeters,
+            terrainGradientXZ, stepSpacingMeters, columnAxisTiltXZ, cosineTilt, planetSeed, unusedNeighborAxialDepth);
+        const float neighborWallMeters = bisectorDistanceMeters + jointHalfWidthMeters;
+        const float neighborPrismMeters =
+            evaluateChamferedPrismIntersectionMeters(neighborWallMeters, neighborCapMeters, columnEdgeBevelMeters);
+        if (neighborPrismMeters < minimumNeighborPrismMeters) {
+            minimumNeighborPrismMeters = neighborPrismMeters;
+            closestVisualCell = neighborCell;
+            closestVisualCapMinusWall = neighborCapMeters - neighborWallMeters;
         }
     }
 
@@ -262,19 +295,8 @@ float evaluateColumnarCoolingJoints3D(SparseSdfGridUniforms grid, float3 chartPo
         capMinusWall = closestVisualCapMinusWall;
     }
 
-    const float watertightColonnadeMeters = min(colonnadeMeters, currentSignedDistanceMeters + 2.25);
-    const float nearSurfaceFade = 1.0 - smoothstep(5.0, 10.0, abs(currentSignedDistanceMeters));
-    const float effectiveWeight = activeWeight * nearSurfaceFade;
-    const float hairlineJointMask = 1.0 - smoothstep(0.0, jointHalfWidthMeters * 3.0, minimumEdgeDistanceMeters);
-    jointCreviceProximityOut = hairlineJointMask * effectiveWeight * 0.68;
-    exposedColumnMaskOut = effectiveWeight;
-
-    const float columnAlbedoHash =
-        hashPrismaticCellUnitFloat(int3(visualCell.x, 67, visualCell.y), planetSeed ^ 0x414C4231u);
-    const float crownTopMask = smoothstep(-0.04, 0.015, capMinusWall);
-    blockAlbedoModulationOut =
-        lerp(1.0, lerp(0.92, 1.32, columnAlbedoHash) * lerp(1.0, 1.24, crownTopMask), effectiveWeight);
-    blockMineralTintBiasOut =
-        (lerp(-0.48, 0.28, columnAlbedoHash) + 0.52 * crownTopMask + 0.34 * hairlineJointMask) * effectiveWeight;
-    return lerp(currentSignedDistanceMeters, watertightColonnadeMeters, effectiveWeight);
+    return finalizeColumnarCoolingOpticsAndDistance(
+        colonnadeMeters, currentSignedDistanceMeters, activeWeight, jointHalfWidthMeters, minimumEdgeDistanceMeters,
+        visualCell, capMinusWall, planetSeed, jointCreviceProximityOut, exposedColumnMaskOut,
+        blockAlbedoModulationOut, blockMineralTintBiasOut);
 }

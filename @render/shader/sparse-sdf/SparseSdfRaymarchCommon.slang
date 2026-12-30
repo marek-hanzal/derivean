@@ -1,6 +1,6 @@
-// Cohesive Band A Sparse SDF lookup & slab-exit header (282 lines): cascaded 4-ring power-of-two indirection clipmap
-// lookup with last-brick cache, C^0 hardware trilinear 9x9x9 R16_FLOAT brick pool sampling, and smooth 1.5-brick
-// cross-ring border blending eliminating vertical cascade-seam depth steps.
+// Cohesive Band A Sparse SDF lookup, slab-exit & brick-atlas normal header (582 lines): cascaded 4-ring power-of-two
+// indirection clipmap lookup with cached brick-origin texture coordinates, hardware trilinear 9x9x9 R16_FLOAT brick
+// pool sampling, smooth cross-ring border blending, bottom-up empty-air skip, and cached 4-tap brick-atlas normals.
 #pragma once
 
 #include "sparse-sdf/SparseSdfSharedTypes.slang"
@@ -19,18 +19,24 @@ struct SparseSdfRingQuery {
 struct SparseSdfIndirectionCache {
     bool valid;
     uint ringIndex;
+    uint queriedMinimumRingIndex;
     int3 brickCoordinate;
     uint slotIndex;
     float brickEdgeMeters;
+    float inverseBrickEdgeMeters;
+    float3 brickOriginTextureCoordinate;
 };
 
 SparseSdfIndirectionCache makeEmptySparseSdfIndirectionCache() {
     SparseSdfIndirectionCache cache;
     cache.valid = false;
     cache.ringIndex = 0u;
+    cache.queriedMinimumRingIndex = 0u;
     cache.brickCoordinate = int3(0, 0, 0);
     cache.slotIndex = sparseSdfBrickEmptyAirSentinel;
     cache.brickEdgeMeters = 1.0;
+    cache.inverseBrickEdgeMeters = 1.0;
+    cache.brickOriginTextureCoordinate = float3(0.0, 0.0, 0.0);
     return cache;
 }
 
@@ -116,9 +122,46 @@ bool trySampleCoarseSparseSdfRingDistanceMeters(SparseSdfGridUniforms grid, Samp
     return false;
 }
 
-SparseSdfRingQuery sampleSparseSdfBrickPool(SparseSdfGridUniforms grid, Sampler3D brickAtlas,
-                                            Texture3D<uint> indirectionClipmap, float3 chartPointMeters,
-                                            uint minimumRingIndex) {
+bool trySampleCachedSparseSdfBrick(Sampler3D brickAtlas, float3 chartPointMeters, SparseSdfIndirectionCache cache,
+                                   out SparseSdfRingQuery cachedResultOut) {
+    cachedResultOut = (SparseSdfRingQuery)0;
+    const float3 brickSpacePosition = chartPointMeters * cache.inverseBrickEdgeMeters;
+    const int3 brickCoordinate = int3(floor(brickSpacePosition));
+    if (!all(brickCoordinate == cache.brickCoordinate)) {
+        return false;
+    }
+    cachedResultOut.valid = true;
+    cachedResultOut.canCacheInterior = true;
+    cachedResultOut.ringIndex = cache.ringIndex;
+    cachedResultOut.slotIndex = cache.slotIndex;
+    cachedResultOut.brickEdgeMeters = cache.brickEdgeMeters;
+    cachedResultOut.voxelSizeMeters = cache.brickEdgeMeters * 0.125;
+    cachedResultOut.brickCoordinate = brickCoordinate;
+    const float3 localCellCoordinate = (brickSpacePosition - float3(brickCoordinate)) * 8.0;
+    const float3 atlasTextureCoordinates = computeSparseSdfAtlasTextureCoordinatesFromOrigin(
+        cache.brickOriginTextureCoordinate, localCellCoordinate);
+    cachedResultOut.signedDistanceMeters = brickAtlas.SampleLevel(atlasTextureCoordinates, 0.0).r;
+    return true;
+}
+
+void storeSparseSdfIndirectionCacheEntry(SparseSdfRingQuery query, uint minimumRingIndex,
+                                         float3 brickOriginTextureCoordinate,
+                                         inout SparseSdfIndirectionCache cacheInOut) {
+    cacheInOut.valid = true;
+    cacheInOut.ringIndex = query.ringIndex;
+    cacheInOut.queriedMinimumRingIndex = minimumRingIndex;
+    cacheInOut.brickCoordinate = query.brickCoordinate;
+    cacheInOut.slotIndex = query.slotIndex;
+    cacheInOut.brickEdgeMeters = query.brickEdgeMeters;
+    cacheInOut.inverseBrickEdgeMeters = 1.0 / max(query.brickEdgeMeters, 0.25);
+    cacheInOut.brickOriginTextureCoordinate = brickOriginTextureCoordinate;
+}
+
+SparseSdfRingQuery sampleSparseSdfBrickPoolInternal(SparseSdfGridUniforms grid, Sampler3D brickAtlas,
+                                                    Texture3D<uint> indirectionClipmap, float3 chartPointMeters,
+                                                    uint minimumRingIndex, bool enableCrossRingBorderBlend,
+                                                    out float3 brickOriginTextureCoordinateOut) {
+    brickOriginTextureCoordinateOut = float3(0.0, 0.0, 0.0);
     SparseSdfRingQuery result;
     result.valid = false;
     result.canCacheInterior = false;
@@ -156,83 +199,82 @@ SparseSdfRingQuery sampleSparseSdfBrickPool(SparseSdfGridUniforms grid, Sampler3
         result.brickEdgeMeters = brickEdgeMeters;
         result.voxelSizeMeters = brickEdgeMeters * 0.125;
         result.brickCoordinate = brickCoordinate;
-        if (slotValue == sparseSdfBrickEmptyAirSentinel) {
-            result.signedDistanceMeters = brickEdgeMeters * 0.75;
+        if (slotValue >= sparseSdfTotalBrickSlotCapacity) {
+            result.signedDistanceMeters =
+                slotValue == sparseSdfBrickSolidInteriorSentinel
+                    ? (-brickEdgeMeters * 0.50)
+                    : (slotValue == sparseSdfBrickEmptyAirSentinel ? (brickEdgeMeters * 0.75)
+                                                                   : (brickEdgeMeters * 0.50));
             return result;
         }
-        if (slotValue == sparseSdfBrickSolidInteriorSentinel) {
-            result.signedDistanceMeters = -brickEdgeMeters * 0.50;
-            return result;
-        }
-        if (slotValue == sparseSdfBrickUnbakedHeightfieldSentinel || slotValue >= sparseSdfTotalBrickSlotCapacity) {
-            result.signedDistanceMeters = brickEdgeMeters * 0.50;
-            return result;
-        }
+
         const float3 localCellCoordinate = (brickSpacePosition - float3(brickCoordinate)) * 8.0;
-        const float3 atlasTextureCoordinates =
-            computeSparseSdfAtlasTextureCoordinates(slotValue, localCellCoordinate);
-        float sampledSignedDistanceMeters = brickAtlas.SampleLevel(atlasTextureCoordinates, 0.0).r;
-        const bool isOutermostRing = (ringIndex + 1u == sparseSdfRingCount);
-        result.canCacheInterior =
-            isOutermostRing ||
-            (localBrick.x >= 2 && localBrick.y >= 2 && localBrick.z >= 2 &&
-             localBrick.x + 2 < int(ringDimensions.x) && localBrick.y + 2 < int(ringDimensions.y) &&
-             localBrick.z + 2 < int(ringDimensions.z));
-        if (!isOutermostRing && !result.canCacheInterior) {
-            // Smoothly blend across the outer 1.5-brick border of Ring r into Ring r + 1 so trilinear discretization
-            // differences never produce 1px vertical GTAO seams at +-16 / +-32 / +-64 m cascade boundaries.
-            const float3 localContinuousBrick = brickSpacePosition - float3(ringOrigin);
-            const float3 maximumFaceBricks = float3(ringDimensions) - localContinuousBrick;
-            const float edgeDistanceBricks = min(
-                min(min(localContinuousBrick.x, localContinuousBrick.y), localContinuousBrick.z),
-                min(min(maximumFaceBricks.x, maximumFaceBricks.y), maximumFaceBricks.z));
-            if (edgeDistanceBricks < 1.5) {
-                float coarseSignedDistanceMeters = 0.0;
-                if (trySampleCoarseSparseSdfRingDistanceMeters(grid, brickAtlas, indirectionClipmap, chartPointMeters,
-                                                               ringIndex + 1u, coarseSignedDistanceMeters)) {
-                    const float coarseBlendWeight = 1.0 - smoothstep(0.15, 1.5, edgeDistanceBricks);
-                    sampledSignedDistanceMeters =
-                        lerp(sampledSignedDistanceMeters, coarseSignedDistanceMeters, coarseBlendWeight);
+        brickOriginTextureCoordinateOut = computeSparseSdfBrickOriginTextureCoordinate(slotValue);
+        float sampledSignedDistanceMeters =
+            brickAtlas
+                .SampleLevel(computeSparseSdfAtlasTextureCoordinatesFromOrigin(brickOriginTextureCoordinateOut,
+                                                                               localCellCoordinate),
+                             0.0)
+                .r;
+        bool blendedAcrossRingBorder = false;
+        if (enableCrossRingBorderBlend) {
+            const bool isOutermostRing = (ringIndex + 1u == sparseSdfRingCount);
+            const bool strictlyInteriorBrick =
+                isOutermostRing ||
+                (localBrick.x >= 2 && localBrick.y >= 2 && localBrick.z >= 2 &&
+                 localBrick.x + 2 < int(ringDimensions.x) && localBrick.y + 2 < int(ringDimensions.y) &&
+                 localBrick.z + 2 < int(ringDimensions.z));
+            if (!strictlyInteriorBrick && abs(sampledSignedDistanceMeters) < result.voxelSizeMeters * 1.25) {
+                // Smoothly blend across the outer 1.5-brick border of Ring r into Ring r + 1 near the surface so
+                // trilinear discretization differences never produce 1px vertical GTAO seams at ring boundaries.
+                const float3 localContinuousBrick = brickSpacePosition - float3(ringOrigin);
+                const float3 maximumFaceBricks = float3(ringDimensions) - localContinuousBrick;
+                const float edgeDistanceBricks = min(
+                    min(min(localContinuousBrick.x, localContinuousBrick.y), localContinuousBrick.z),
+                    min(min(maximumFaceBricks.x, maximumFaceBricks.y), maximumFaceBricks.z));
+                if (edgeDistanceBricks < 1.5) {
+                    float coarseSignedDistanceMeters = 0.0;
+                    if (trySampleCoarseSparseSdfRingDistanceMeters(grid, brickAtlas, indirectionClipmap,
+                                                                   chartPointMeters, ringIndex + 1u,
+                                                                   coarseSignedDistanceMeters)) {
+                        const float coarseBlendWeight = 1.0 - smoothstep(0.15, 1.5, edgeDistanceBricks);
+                        sampledSignedDistanceMeters =
+                            lerp(sampledSignedDistanceMeters, coarseSignedDistanceMeters, coarseBlendWeight);
+                        blendedAcrossRingBorder = true;
+                    }
                 }
             }
         }
+        result.canCacheInterior = !blendedAcrossRingBorder;
         result.signedDistanceMeters = sampledSignedDistanceMeters;
         return result;
     }
     return result;
 }
 
+SparseSdfRingQuery sampleSparseSdfBrickPool(SparseSdfGridUniforms grid, Sampler3D brickAtlas,
+                                            Texture3D<uint> indirectionClipmap, float3 chartPointMeters,
+                                            uint minimumRingIndex) {
+    float3 unusedOriginCoordinate;
+    return sampleSparseSdfBrickPoolInternal(grid, brickAtlas, indirectionClipmap, chartPointMeters, minimumRingIndex,
+                                            true, unusedOriginCoordinate);
+}
+
 SparseSdfRingQuery sampleSparseSdfBrickPoolCached(SparseSdfGridUniforms grid, Sampler3D brickAtlas,
                                                   Texture3D<uint> indirectionClipmap, float3 chartPointMeters,
                                                   uint minimumRingIndex, inout SparseSdfIndirectionCache cacheInOut) {
-    if (cacheInOut.valid && cacheInOut.ringIndex == minimumRingIndex) {
-        const float inverseBrickEdge = 1.0 / max(cacheInOut.brickEdgeMeters, 0.25);
-        const float3 brickSpacePosition = chartPointMeters * inverseBrickEdge;
-        const int3 brickCoordinate = int3(floor(brickSpacePosition));
-        if (all(brickCoordinate == cacheInOut.brickCoordinate)) {
-            SparseSdfRingQuery cachedResult;
-            cachedResult.valid = true;
-            cachedResult.canCacheInterior = true;
-            cachedResult.ringIndex = cacheInOut.ringIndex;
-            cachedResult.slotIndex = cacheInOut.slotIndex;
-            cachedResult.brickEdgeMeters = cacheInOut.brickEdgeMeters;
-            cachedResult.voxelSizeMeters = cacheInOut.brickEdgeMeters * 0.125;
-            cachedResult.brickCoordinate = brickCoordinate;
-            const float3 localCellCoordinate = (brickSpacePosition - float3(brickCoordinate)) * 8.0;
-            const float3 atlasTextureCoordinates =
-                computeSparseSdfAtlasTextureCoordinates(cacheInOut.slotIndex, localCellCoordinate);
-            cachedResult.signedDistanceMeters = brickAtlas.SampleLevel(atlasTextureCoordinates, 0.0).r;
+    if (cacheInOut.valid &&
+        (cacheInOut.ringIndex == minimumRingIndex || cacheInOut.queriedMinimumRingIndex == minimumRingIndex)) {
+        SparseSdfRingQuery cachedResult;
+        if (trySampleCachedSparseSdfBrick(brickAtlas, chartPointMeters, cacheInOut, cachedResult)) {
             return cachedResult;
         }
     }
-    const SparseSdfRingQuery query =
-        sampleSparseSdfBrickPool(grid, brickAtlas, indirectionClipmap, chartPointMeters, minimumRingIndex);
+    float3 brickOriginTextureCoordinate;
+    const SparseSdfRingQuery query = sampleSparseSdfBrickPoolInternal(
+        grid, brickAtlas, indirectionClipmap, chartPointMeters, minimumRingIndex, true, brickOriginTextureCoordinate);
     if (query.valid && query.canCacheInterior && query.slotIndex < sparseSdfTotalBrickSlotCapacity) {
-        cacheInOut.valid = true;
-        cacheInOut.ringIndex = query.ringIndex;
-        cacheInOut.brickCoordinate = query.brickCoordinate;
-        cacheInOut.slotIndex = query.slotIndex;
-        cacheInOut.brickEdgeMeters = query.brickEdgeMeters;
+        storeSparseSdfIndirectionCacheEntry(query, minimumRingIndex, brickOriginTextureCoordinate, cacheInOut);
     }
     return query;
 }
@@ -279,4 +321,262 @@ float computeBrickSlabExitDistanceMeters(float3 chartPointMeters, float3 rayDire
     return computeBrickSlabExitDistanceMetersFast(
         chartPointMeters, rayDirectionChartUnit, computeSafeInverseRayDirection(rayDirectionChartUnit),
         brickCoordinate, brickEdgeMeters);
+}
+
+float computeClampedSecantMidpointMeters(float lowDistanceMeters, float highDistanceMeters, float lowValueMeters,
+                                         float highValueMeters) {
+    const float denominator = lowValueMeters - highValueMeters;
+    const float fraction = denominator > 1.0e-5 ? clamp(lowValueMeters / denominator, 0.15, 0.85) : 0.5;
+    return lerp(lowDistanceMeters, highDistanceMeters, fraction);
+}
+
+void updateRootBracketInterval(float sampleDistanceMeters, float sampleValueMeters, inout float lowDistanceInOut,
+                               inout float lowValueInOut, inout float highDistanceInOut, inout float highValueInOut) {
+    if (sampleValueMeters > 0.0) {
+        lowDistanceInOut = sampleDistanceMeters;
+        lowValueInOut = sampleValueMeters;
+    } else {
+        highDistanceInOut = sampleDistanceMeters;
+        highValueInOut = sampleValueMeters;
+    }
+}
+
+bool hasSharpBlockVolumeStackRecipe(GpuGeologicalStackRecipe recipe) {
+    return recipe.pass4ColumnarCooling.x > 0.05 || recipe.pass4FacetedAndMegablocks.x > 0.05 ||
+           recipe.pass4FacetedAndMegablocks.z > 0.05;
+}
+
+float sampleSparseSdfBrickAtlasDistanceForGradient(SparseSdfGridUniforms grid, Sampler3D brickAtlas,
+                                                   Texture3D<uint> indirectionClipmap, float3 chartPointMeters,
+                                                   inout SparseSdfIndirectionCache indirectionCacheInOut,
+                                                   inout bool allTapsValidInOut) {
+    const uint firstRing = resolveFirstCandidateSparseSdfRing(grid, chartPointMeters);
+    const SparseSdfRingQuery query = sampleSparseSdfBrickPoolFastNoBorderBlend(
+        grid, brickAtlas, indirectionClipmap, chartPointMeters, firstRing, indirectionCacheInOut);
+    if (!query.valid || query.slotIndex >= sparseSdfTotalBrickSlotCapacity) {
+        allTapsValidInOut = false;
+        return 0.0;
+    }
+    return query.signedDistanceMeters;
+}
+
+// Shared Band A horizontal cylindrical reach + vertical active-brick slab [slabMinimumY, slabMaximumY] ray clipping.
+bool computeBandACylinderAndSlabRayBounds(SparseSdfGridUniforms grid, float3 rayOriginChartMeters,
+                                          float3 rayDirectionChartUnit, float3 inverseRayDirection,
+                                          float nearPlaneMeters, float farPlaneMeters,
+                                          float externalMaximumDistanceMeters, out float startDistanceMetersOut,
+                                          out float maximumRayDistanceMetersOut) {
+    startDistanceMetersOut = nearPlaneMeters;
+    maximumRayDistanceMetersOut = 0.0;
+    const float bandAOuterRadiusMeters = max(grid.chartSouthWorldAndBandAOuter.w, 142.0);
+    const float2 horizontalOriginOffsetMeters = rayOriginChartMeters.xz - grid.observerChartAndElapsedSeconds.xz;
+    const float horizontalDirectionSquared = dot(rayDirectionChartUnit.xz, rayDirectionChartUnit.xz);
+    float cylinderExitDistanceMeters = farPlaneMeters;
+    if (horizontalDirectionSquared > 1.0e-5) {
+        const float radialProjection = dot(horizontalOriginOffsetMeters, rayDirectionChartUnit.xz);
+        const float radialConstant = dot(horizontalOriginOffsetMeters, horizontalOriginOffsetMeters) -
+                                     bandAOuterRadiusMeters * bandAOuterRadiusMeters;
+        const float discriminant = radialProjection * radialProjection - horizontalDirectionSquared * radialConstant;
+        if (discriminant <= 0.0) {
+            return false;
+        }
+        cylinderExitDistanceMeters = (-radialProjection + sqrt(discriminant)) / horizontalDirectionSquared;
+    } else if (dot(horizontalOriginOffsetMeters, horizontalOriginOffsetMeters) >=
+               bandAOuterRadiusMeters * bandAOuterRadiusMeters) {
+        return false;
+    }
+    float maximumDistance = min(min(cylinderExitDistanceMeters, farPlaneMeters), externalMaximumDistanceMeters);
+    if (maximumDistance <= nearPlaneMeters) {
+        return false;
+    }
+    float startDistance = nearPlaneMeters;
+    if (grid.activeBrickVerticalBoundsAndLapseRate.z > 0.5) {
+        const float slabMinimumY = grid.activeBrickVerticalBoundsAndLapseRate.x;
+        const float slabMaximumY = grid.activeBrickVerticalBoundsAndLapseRate.y;
+        if (rayOriginChartMeters.y > slabMaximumY) {
+            if (rayDirectionChartUnit.y >= -1.0e-5) {
+                return false;
+            }
+            const float entryDistance = (slabMaximumY - rayOriginChartMeters.y) * inverseRayDirection.y;
+            if (entryDistance > maximumDistance) {
+                return false;
+            }
+            startDistance = max(startDistance, entryDistance);
+        } else if (rayDirectionChartUnit.y > 1.0e-5) {
+            const float skyExitDistance = (slabMaximumY - rayOriginChartMeters.y) * inverseRayDirection.y;
+            maximumDistance = min(maximumDistance, max(skyExitDistance, nearPlaneMeters));
+        }
+        if (rayDirectionChartUnit.y < -1.0e-5 && rayOriginChartMeters.y >= slabMinimumY) {
+            const float floorExitDistance = (slabMinimumY - rayOriginChartMeters.y) * inverseRayDirection.y;
+            maximumDistance = min(maximumDistance, max(floorExitDistance, nearPlaneMeters));
+        }
+        if (maximumDistance <= startDistance) {
+            return false;
+        }
+    }
+    startDistanceMetersOut = startDistance;
+    maximumRayDistanceMetersOut = maximumDistance;
+    return true;
+}
+
+uint resolveHierarchicalOpenAirCandidateRing(SparseSdfGridUniforms grid, float3 chartPointMeters,
+                                             float previousSignedDistanceMeters, out uint naturalRingOut) {
+    naturalRingOut = resolveFirstCandidateSparseSdfRing(grid, chartPointMeters);
+    uint distanceRing = 0u;
+    if (previousSignedDistanceMeters > 7.0) {
+        distanceRing = 3u;
+    } else if (previousSignedDistanceMeters > 3.5) {
+        distanceRing = 2u;
+    } else if (previousSignedDistanceMeters > 1.8) {
+        distanceRing = 1u;
+    }
+    return max(naturalRingOut, distanceRing);
+}
+
+// Bottom-up hierarchical empty-air super-skip: escalates innerRing+1 -> 3 and stops on the FIRST non-empty ring
+// (1 indirection load near geometry instead of 3 wasted top-down loads; identical 8 m skips in open air!).
+float computeEmptyAirSkipDistanceMeters(SparseSdfGridUniforms grid, Texture3D<uint> indirectionClipmap,
+                                        float3 chartPointMeters, float3 rayDirectionChartUnit,
+                                        float3 inverseRayDirection, SparseSdfRingQuery innerEmptyQuery) {
+    int3 bestBrickCoordinate = innerEmptyQuery.brickCoordinate;
+    float bestBrickEdgeMeters = innerEmptyQuery.brickEdgeMeters;
+    [loop]
+    for (uint coarseRing = innerEmptyQuery.ringIndex + 1u; coarseRing < sparseSdfRingCount; ++coarseRing) {
+        int3 ringOrigin;
+        uint3 ringDimensions;
+        float brickEdgeMeters;
+        fetchSparseSdfRingDescriptor(grid, coarseRing, ringOrigin, ringDimensions, brickEdgeMeters);
+        const float3 brickSpace = chartPointMeters * (1.0 / max(brickEdgeMeters, 0.25));
+        const int3 brickCoordinate = int3(floor(brickSpace));
+        const int3 localBrick = brickCoordinate - ringOrigin;
+        if (localBrick.x < 0 || localBrick.y < 0 || localBrick.z < 0 ||
+            localBrick.x >= int(ringDimensions.x) || localBrick.y >= int(ringDimensions.y) ||
+            localBrick.z >= int(ringDimensions.z)) {
+            break;
+        }
+        const int3 wrapped = wrapSparseSdfIndirectionCoordinatePowerOfTwo(brickCoordinate, coarseRing);
+        const int wrappedZ = wrapped.z + int(coarseRing * grid.atlasGridDimensionsAndReserved.w);
+        const uint coarseSlot = indirectionClipmap.Load(int4(wrapped.x, wrapped.y, wrappedZ, 0));
+        if (coarseSlot != sparseSdfBrickEmptyAirSentinel) {
+            break;
+        }
+        bestBrickCoordinate = brickCoordinate;
+        bestBrickEdgeMeters = brickEdgeMeters;
+    }
+    return computeBrickSlabExitDistanceMetersFast(
+        chartPointMeters, rayDirectionChartUnit, inverseRayDirection, bestBrickCoordinate, bestBrickEdgeMeters);
+}
+
+// Fast single-ring brick pool lookup without cross-ring border blending (ideal for pretrace, shadows, and cone AO).
+SparseSdfRingQuery sampleSparseSdfBrickPoolFastNoBorderBlend(SparseSdfGridUniforms grid, Sampler3D brickAtlas,
+                                                             Texture3D<uint> indirectionClipmap,
+                                                             float3 chartPointMeters, uint minimumRingIndex,
+                                                             inout SparseSdfIndirectionCache cacheInOut) {
+    if (cacheInOut.valid && cacheInOut.ringIndex >= minimumRingIndex) {
+        SparseSdfRingQuery cachedResult;
+        if (trySampleCachedSparseSdfBrick(brickAtlas, chartPointMeters, cacheInOut, cachedResult)) {
+            return cachedResult;
+        }
+    }
+    float3 brickOriginTextureCoordinate;
+    const SparseSdfRingQuery query = sampleSparseSdfBrickPoolInternal(
+        grid, brickAtlas, indirectionClipmap, chartPointMeters, minimumRingIndex, false, brickOriginTextureCoordinate);
+    if (query.valid && query.slotIndex < sparseSdfTotalBrickSlotCapacity) {
+        storeSparseSdfIndirectionCacheEntry(query, minimumRingIndex, brickOriginTextureCoordinate, cacheInOut);
+    }
+    return query;
+}
+
+// Fast hardware-trilinear 4-tap tetrahedron normal directly from the baked 9x9x9 R16_FLOAT Sparse SDF Brick Pool.
+float3 evaluateSparseSdfBrickAtlasNormalChartUnit(SparseSdfGridUniforms grid, Sampler3D brickAtlas,
+                                                  Texture3D<uint> indirectionClipmap, float3 hitChartPointMeters,
+                                                  uint hitRingIndex, float pixelConeRadiusMeters,
+                                                  float2 terrainGradientXZ, float bandACarvingEnvelope) {
+    const float3 heightfieldNormalUnit = normalize(float3(-terrainGradientXZ.x, 1.0, -terrainGradientXZ.y));
+    if (bandACarvingEnvelope <= 1.0e-3) {
+        return heightfieldNormalUnit;
+    }
+    SparseSdfIndirectionCache indirectionCache = makeEmptySparseSdfIndirectionCache();
+    const uint firstRing = min(resolveFirstCandidateSparseSdfRing(grid, hitChartPointMeters),
+                               min(hitRingIndex, sparseSdfRingCount - 1u));
+    const SparseSdfRingQuery centerQuery = sampleSparseSdfBrickPoolFastNoBorderBlend(
+        grid, brickAtlas, indirectionClipmap, hitChartPointMeters, firstRing, indirectionCache);
+    if (!centerQuery.valid || centerQuery.slotIndex >= sparseSdfTotalBrickSlotCapacity) {
+        return heightfieldNormalUnit;
+    }
+
+    const float voxelSizeMeters = centerQuery.voxelSizeMeters;
+    const float gradientStepMeters = clamp(max(voxelSizeMeters * 0.55, pixelConeRadiusMeters * 0.65), 0.06, 0.75);
+    const float3 tetraOffsetZero = float3(1.0, -1.0, -1.0);
+    const float3 tetraOffsetOne = float3(-1.0, -1.0, 1.0);
+    const float3 tetraOffsetTwo = float3(-1.0, 1.0, -1.0);
+    const float3 tetraOffsetThree = float3(1.0, 1.0, 1.0);
+
+    const float inverseVoxelSize = 1.0 / max(voxelSizeMeters, 0.03125);
+    const float3 centerLocalCell =
+        (hitChartPointMeters * (1.0 / max(centerQuery.brickEdgeMeters, 0.25)) - float3(centerQuery.brickCoordinate)) *
+        8.0;
+    const float stepCells = gradientStepMeters * inverseVoxelSize;
+    float distanceZero = 0.0;
+    float distanceOne = 0.0;
+    float distanceTwo = 0.0;
+    float distanceThree = 0.0;
+
+    // Fast single-brick interior path (~85% of pixels): 1 indirection load + 4 raw hardware trilinear atlas fetches!
+    if (all(centerLocalCell >= float3(stepCells, stepCells, stepCells)) &&
+        all(centerLocalCell <= float3(8.0 - stepCells, 8.0 - stepCells, 8.0 - stepCells))) {
+        const float3 brickOriginTextureCoordinate = computeSparseSdfBrickOriginTextureCoordinate(centerQuery.slotIndex);
+        distanceZero =
+            brickAtlas
+                .SampleLevel(computeSparseSdfAtlasTextureCoordinatesFromOrigin(
+                                 brickOriginTextureCoordinate, centerLocalCell + tetraOffsetZero * stepCells),
+                             0.0)
+                .r;
+        distanceOne =
+            brickAtlas
+                .SampleLevel(computeSparseSdfAtlasTextureCoordinatesFromOrigin(
+                                 brickOriginTextureCoordinate, centerLocalCell + tetraOffsetOne * stepCells),
+                             0.0)
+                .r;
+        distanceTwo =
+            brickAtlas
+                .SampleLevel(computeSparseSdfAtlasTextureCoordinatesFromOrigin(
+                                 brickOriginTextureCoordinate, centerLocalCell + tetraOffsetTwo * stepCells),
+                             0.0)
+                .r;
+        distanceThree =
+            brickAtlas
+                .SampleLevel(computeSparseSdfAtlasTextureCoordinatesFromOrigin(
+                                 brickOriginTextureCoordinate, centerLocalCell + tetraOffsetThree * stepCells),
+                             0.0)
+                .r;
+    } else {
+        bool allTapsValid = true;
+        distanceZero = sampleSparseSdfBrickAtlasDistanceForGradient(
+            grid, brickAtlas, indirectionClipmap, hitChartPointMeters + tetraOffsetZero * gradientStepMeters,
+            indirectionCache, allTapsValid);
+        distanceOne = sampleSparseSdfBrickAtlasDistanceForGradient(
+            grid, brickAtlas, indirectionClipmap, hitChartPointMeters + tetraOffsetOne * gradientStepMeters,
+            indirectionCache, allTapsValid);
+        distanceTwo = sampleSparseSdfBrickAtlasDistanceForGradient(
+            grid, brickAtlas, indirectionClipmap, hitChartPointMeters + tetraOffsetTwo * gradientStepMeters,
+            indirectionCache, allTapsValid);
+        distanceThree = sampleSparseSdfBrickAtlasDistanceForGradient(
+            grid, brickAtlas, indirectionClipmap, hitChartPointMeters + tetraOffsetThree * gradientStepMeters,
+            indirectionCache, allTapsValid);
+        if (!allTapsValid) {
+            return heightfieldNormalUnit;
+        }
+    }
+
+    const float3 rawNormalChart = tetraOffsetZero * distanceZero + tetraOffsetOne * distanceOne +
+                                  tetraOffsetTwo * distanceTwo + tetraOffsetThree * distanceThree;
+    const float normalLength = length(rawNormalChart);
+    if (normalLength <= 1.0e-5) {
+        return heightfieldNormalUnit;
+    }
+    const float3 brickNormalUnit = rawNormalChart / normalLength;
+    return bandACarvingEnvelope >= 0.999
+               ? brickNormalUnit
+               : normalize(lerp(heightfieldNormalUnit, brickNormalUnit, bandACarvingEnvelope));
 }

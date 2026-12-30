@@ -1,17 +1,20 @@
-// Band A (0..150 m) GPU Sparse 3D SDF Compute Resolve Pass 2 for #614 Unified Visibility Buffer Channel 6:
-// runs strictly on Channel 6 hit pixels (sky & Band B/C exit on instruction 1 clearing resolvedSurfaceBuffer channel
-// tag for Channel 7 3D Surfels), reusing Pass 1's analytical domain-warp Jacobian, Pass 2's cached center horizon
-// bracket, Pass 3/5 slow modulators, and Pass 4 precomputed world joint planes across all 4 tetrahedron normal taps.
+// Band A (0..142 m) Unified GPU Sparse 3D SDF Compute Resolve Pass 2 for Unified Visibility Buffer Channel 6:
+// clears non-Channel-6 tags (for Channel 7 3D Surfels), consumes Pass 1c precomputed sharp chart normal + Pass 4b
+// optical scalars on close-range sharp features (or verified smooth close turf), and resolves all other Band A pixels
+// via fast 4-tap hardware trilinear brick-atlas normals + single-point optics.
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
+#include "sparse-sdf/SparseSdfRaymarchCommon.slang"
 #include "sparse-sdf/VolumeStackCornerHorizonBlend.slang"
-#include "sparse-sdf/VolumeStackEvaluate.slang"
+#include "sparse-sdf/VolumeStackFastResolveOptics.slang"
 #include "visibility-buffer/VisibilityBarycentricCommon.slang"
 
 #ifdef DERIVEAN_DXIL
-Texture2D<uint2> visibilityPayloadTexture : register(t0, space0);
-ByteAddressBuffer columnContextClipmap : register(t1, space0);
-ByteAddressBuffer stackRecipes : register(t2, space0);
-ByteAddressBuffer stratigraphyRecords : register(t3, space0);
+Sampler3D sparseSdfBrickAtlas : register(t0, space0) : register(s0, space0);
+Texture2D<uint2> visibilityPayloadTexture : register(t1, space0);
+Texture3D<uint> sparseSdfIndirectionClipmap : register(t2, space0);
+ByteAddressBuffer columnContextClipmap : register(t3, space0);
+ByteAddressBuffer stackRecipes : register(t4, space0);
+ByteAddressBuffer stratigraphyRecords : register(t5, space0);
 RWStructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer : register(u0, space1);
 ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame : register(b0, space2);
 ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms : register(b1, space2);
@@ -24,15 +27,10 @@ StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
 StructuredBuffer<GpuGeologicalStackRecipe> stackRecipes;
 StructuredBuffer<GpuColumnStratigraphyRecord> stratigraphyRecords;
 RWStructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
+Sampler3D sparseSdfBrickAtlas;
 Texture2D<uint2> visibilityPayloadTexture;
+Texture3D<uint> sparseSdfIndirectionClipmap;
 #endif
-
-GpuColumnContextCell withLocalResolveElevationAndSlope(GpuColumnContextCell baseContext, float2 elevationAndSlope) {
-    GpuColumnContextCell localizedContext = baseContext;
-    localizedContext.elevationAndWater.x = elevationAndSlope.x;
-    localizedContext.elevationAndWater.w = elevationAndSlope.y;
-    return localizedContext;
-}
 
 [numthreads(8, 8, 1)]
 [shader("compute")]
@@ -50,8 +48,20 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         return;
     }
 
+    uint precomputedSharpTag = 0u;
+    uint4 precomputedSharpWord0 = uint4(0u, 0u, 0u, 0u);
+    if ((dispatch.payload.x & sparseSdfPayloadSharpAnalyticalFlag) != 0u) {
+        precomputedSharpWord0 = resolvedSurfaceBuffer[pixelLinearIndex].word0;
+        precomputedSharpTag = precomputedSharpWord0.w;
+    }
+    const bool hasPrecomputedSharp = (precomputedSharpTag == sparseSdfSharpPrecomputeValidTag);
+    const bool verifiedSmoothCloseTurf = (precomputedSharpTag == sparseSdfSharpPrecomputeSmoothTurfTag);
+
     const uint2 pixelCoordinate = dispatch.pixelCoordinate;
     const float rayDistanceMeters = asfloat(dispatch.payload.y);
+    const uint hitRingIndex = dispatch.payload.x & sparseSdfPayloadRingMask;
+    const bool hitUsedHeightfieldFallback = (dispatch.payload.x & sparseSdfPayloadHeightfieldFallbackFlag) != 0u;
+
     const VisibilityPixelRayFrame rayFrame = computeVisibilityPixelRayFrame(pixelCoordinate, cameraFrame);
     float3 rayOriginChartMeters;
     float3 rayDirectionChartUnit;
@@ -73,74 +83,101 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         pixelConeRadiusMeters, metadataCorners, recipe, stratigraphyIndex);
 
     const float hitBandACarvingEnvelope = computeBandACarvingEnvelope(gridUniforms, hitChartPointMeters);
-    const float2 terrainGradientXZ = sampleColumnElevationGradientXZ(
-        gridUniforms, columnContextClipmap, hitChartPointMeters.xz, columnContext.elevationAndWater.x);
-    const bool hasSharpBlockRecipe =
-        (recipe.pass4ColumnarCooling.x > 0.05 || recipe.pass4FacetedAndMegablocks.x > 0.05 ||
-         recipe.pass4FacetedAndMegablocks.z > 0.05) &&
-        rayDistanceMeters < 52.0;
-    const float sdfFilterWidthMeters = hasSharpBlockRecipe ? min(pixelConeRadiusMeters, 0.012) : pixelConeRadiusMeters;
+    const float stackWeight = saturate(columnContext.gatesAndExposure.z);
+    const bool usePureHeightfieldNormal = hitUsedHeightfieldFallback || stackWeight <= 1.0e-3;
+    float3 hitChartNormalUnit = float3(0.0, 1.0, 0.0);
+    if (hasPrecomputedSharp) {
+        hitChartNormalUnit = unpackOctahedralUnitNormalSnorm16(precomputedSharpWord0.x);
+    } else {
+        // Inside 100 m (carvingEnvelope >= 0.999) on sculpted brick hits, terrainGradientXZ is dead -> skip loads!
+        const bool needsTerrainGradient = usePureHeightfieldNormal || hitBandACarvingEnvelope < 0.999;
+        const float2 terrainGradientXZ =
+            needsTerrainGradient
+                ? sampleColumnElevationGradientXZ(gridUniforms, columnContextClipmap, hitChartPointMeters.xz,
+                                                  columnContext.elevationAndWater.x)
+                : float2(0.0, 0.0);
+        hitChartNormalUnit =
+            usePureHeightfieldNormal
+                ? normalize(float3(-terrainGradientXZ.x, 1.0, -terrainGradientXZ.y))
+                : evaluateSparseSdfBrickAtlasNormalChartUnit(
+                      gridUniforms, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, hitChartPointMeters, hitRingIndex,
+                      pixelConeRadiusMeters, terrainGradientXZ, hitBandACarvingEnvelope);
+    }
 
-    StratigraphicHorizonSample centerHorizonSample;
-    const VolumeStackTetrahedronCache centerCache = prepareVolumeStackTetrahedronCache(
-        gridUniforms, hitChartPointMeters, columnContext, recipe, stratigraphyRecords, stratigraphyIndex,
-        sdfFilterWidthMeters, hitBandACarvingEnvelope, centerHorizonSample);
+    const float solidBedElevationMeters = columnContext.elevationAndWater.x;
+    const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
+    const float baseSignedDistanceMeters =
+        (hitChartPointMeters.y - solidBedElevationMeters) * rsqrt(1.0 + slopeGradient * slopeGradient);
+
+    const bool erosionPotentiallyActive =
+        saturate(recipe.pass4ColumnarCooling.x) < 0.55 && slopeGradient > 0.24 &&
+        (recipe.pass2And3Carving.z > 1.0e-3 || recipe.pass2And3Carving.w > 1.0e-3 ||
+         recipe.pass3ArchAndPrecipitate.z > 1.0e-3 || recipe.pass3OverhangAndArch.z > 0.5);
+    const uint horizonCount = loadStratigraphyHorizonCount(stratigraphyRecords, stratigraphyIndex);
+    // Single-horizon un-carved crystalline bedrock has zero fine stratigraphic bedding transitions -> Nyquist-gate
+    // sub-meter micro/meso domain warp noises cleanly without altering lighting gradients or sedimentary strata!
+    const float warpFilterWidthMeters =
+        (!erosionPotentiallyActive && horizonCount <= 1u && recipe.pass2Horizons.w <= 0.05)
+            ? max(pixelConeRadiusMeters, 3.0)
+            : pixelConeRadiusMeters;
+
+    const bool needsHorizontalWarp =
+        erosionPotentiallyActive || abs(recipe.pass1TiltAndFold.x) > 1.0e-4 || abs(recipe.pass1TiltAndFold.z) > 1.0e-4 ||
+        abs(recipe.pass1FaultAndStrain.w) > 1.0e-3 ||
+        (!hasPrecomputedSharp && !verifiedSmoothCloseTurf && recipe.pass3ArchAndPrecipitate.w >= 0.5 &&
+         recipe.pass4FracturePrimary.w > 1.0e-4);
+    const StratigraphicWarpSample centerWarpSample =
+        needsHorizontalWarp
+            ? evaluateStratigraphicWarp3D(gridUniforms, hitChartPointMeters, columnContext, recipe,
+                                          warpFilterWidthMeters)
+            : evaluateStratigraphicWarpVerticalOnly3D(gridUniforms, hitChartPointMeters, columnContext, recipe,
+                                                      warpFilterWidthMeters);
+    StratigraphicHorizonSample centerHorizonSample = evaluateStratigraphicHorizons3D(
+        stratigraphyRecords, stratigraphyIndex, columnContext, recipe,
+        centerWarpSample.stratigraphicDepthBelowReferenceMeters, pixelConeRadiusMeters, true);
     centerHorizonSample = blendStratigraphicHorizonSampleAcrossMetadataCorners(
-        stratigraphyRecords, columnContext, recipe,
-        centerCache.centerWarpSample.stratigraphicDepthBelowReferenceMeters, pixelConeRadiusMeters, metadataCorners,
-        centerHorizonSample);
+        stratigraphyRecords, columnContext, recipe, centerWarpSample.stratigraphicDepthBelowReferenceMeters,
+        pixelConeRadiusMeters, metadataCorners, centerHorizonSample);
 
-    const float gradientStepMeters = hasSharpBlockRecipe
-                                         ? clamp(pixelConeRadiusMeters * 0.45, 0.004, 0.028)
-                                         : clamp(max(pixelConeRadiusMeters * 1.35, 0.08), 0.08, 0.55);
-    const float3 tetraOffsetZero = float3(1.0, -1.0, -1.0);
-    const float3 tetraOffsetOne = float3(-1.0, -1.0, 1.0);
-    const float3 tetraOffsetTwo = float3(-1.0, 1.0, -1.0);
-    const float3 tetraOffsetThree = float3(1.0, 1.0, 1.0);
-    const float3 offsetZero = tetraOffsetZero * gradientStepMeters;
-    const float3 offsetOne = tetraOffsetOne * gradientStepMeters;
-    const float3 offsetTwo = tetraOffsetTwo * gradientStepMeters;
-    const float3 offsetThree = tetraOffsetThree * gradientStepMeters;
-    const float3 samplePointZero = hitChartPointMeters + offsetZero;
-    const float3 samplePointOne = hitChartPointMeters + offsetOne;
-    const float3 samplePointTwo = hitChartPointMeters + offsetTwo;
-    const float3 samplePointThree = hitChartPointMeters + offsetThree;
+    DifferentialErosionResult erosionResult;
+    erosionResult.signedDistanceMeters = baseSignedDistanceMeters;
+    erosionResult.undercutRecessWeight = 0.0;
+    erosionResult.ledgeProtrusionWeight = 0.0;
+    erosionResult.archWallWeight = 0.0;
+    if (erosionPotentiallyActive) {
+        erosionResult = evaluateDifferentialErosion3D(
+            gridUniforms, hitChartPointMeters, baseSignedDistanceMeters, columnContext, recipe, centerWarpSample,
+            centerHorizonSample, hitBandACarvingEnvelope);
+    }
 
-    const float sampleDistanceZero = evaluateVolumeStackSignedDistanceFromCenterCache(
-        gridUniforms, samplePointZero, offsetZero, centerCache,
-        withLocalResolveElevationAndSlope(
-            columnContext, sampleColumnElevationAndSlope(gridUniforms, columnContextClipmap, samplePointZero.xz)),
-        recipe, stratigraphyRecords, stratigraphyIndex, sdfFilterWidthMeters, hitBandACarvingEnvelope,
-        terrainGradientXZ);
-    const float sampleDistanceOne = evaluateVolumeStackSignedDistanceFromCenterCache(
-        gridUniforms, samplePointOne, offsetOne, centerCache,
-        withLocalResolveElevationAndSlope(
-            columnContext, sampleColumnElevationAndSlope(gridUniforms, columnContextClipmap, samplePointOne.xz)),
-        recipe, stratigraphyRecords, stratigraphyIndex, sdfFilterWidthMeters, hitBandACarvingEnvelope,
-        terrainGradientXZ);
-    const float sampleDistanceTwo = evaluateVolumeStackSignedDistanceFromCenterCache(
-        gridUniforms, samplePointTwo, offsetTwo, centerCache,
-        withLocalResolveElevationAndSlope(
-            columnContext, sampleColumnElevationAndSlope(gridUniforms, columnContextClipmap, samplePointTwo.xz)),
-        recipe, stratigraphyRecords, stratigraphyIndex, sdfFilterWidthMeters, hitBandACarvingEnvelope,
-        terrainGradientXZ);
-    const float sampleDistanceThree = evaluateVolumeStackSignedDistanceFromCenterCache(
-        gridUniforms, samplePointThree, offsetThree, centerCache,
-        withLocalResolveElevationAndSlope(
-            columnContext, sampleColumnElevationAndSlope(gridUniforms, columnContextClipmap, samplePointThree.xz)),
-        recipe, stratigraphyRecords, stratigraphyIndex, sdfFilterWidthMeters, hitBandACarvingEnvelope,
-        terrainGradientXZ);
+    FractureBreakupResult fractureResult;
+    if (hasPrecomputedSharp) {
+        const float4 unpackedSharpOptics = unpackUnorm8x4Words(precomputedSharpWord0.y);
+        fractureResult.signedDistanceMeters = asfloat(precomputedSharpWord0.z);
+        fractureResult.fractureProximity =
+            max(unpackedSharpOptics.x, centerWarpSample.faultProximity * hitBandACarvingEnvelope);
+        fractureResult.exposedBlockRockMask = unpackedSharpOptics.y;
+        fractureResult.blockAlbedoModulation = 0.5 + unpackedSharpOptics.z * 1.5;
+        fractureResult.blockMineralTintBias = unpackedSharpOptics.w * 2.0 - 1.0;
+    } else if (verifiedSmoothCloseTurf) {
+        fractureResult.signedDistanceMeters = erosionResult.signedDistanceMeters;
+        fractureResult.fractureProximity = centerWarpSample.faultProximity * hitBandACarvingEnvelope;
+        fractureResult.exposedBlockRockMask = 0.0;
+        fractureResult.blockAlbedoModulation = 1.0;
+        fractureResult.blockMineralTintBias = 0.0;
+    } else {
+        fractureResult = evaluateFastDistantFractureOptics(
+            gridUniforms, hitChartPointMeters, hitChartNormalUnit, baseSignedDistanceMeters,
+            erosionResult.signedDistanceMeters, columnContext, recipe, centerWarpSample, centerHorizonSample,
+            hitBandACarvingEnvelope);
+    }
 
-    const float3 rawNormalChart = tetraOffsetZero * sampleDistanceZero + tetraOffsetOne * sampleDistanceOne +
-                                  tetraOffsetTwo * sampleDistanceTwo + tetraOffsetThree * sampleDistanceThree;
-    const float normalLength = length(rawNormalChart);
-    const float3 hitChartNormalUnit = normalLength > 1.0e-5 ? (rawNormalChart / normalLength) : float3(0.0, 1.0, 0.0);
+    const SurficialMantleResult mantleResult = evaluateSurficialMantle3D(
+        gridUniforms, hitChartPointMeters, fractureResult.signedDistanceMeters, baseSignedDistanceMeters, columnContext,
+        recipe, centerHorizonSample, erosionResult, fractureResult, hitBandACarvingEnvelope, true);
 
-    float centerDistanceMeters = 0.0;
-    const ResolvedSurfaceSample resolvedSample = evaluateVolumeStackSurfaceSampleFromCenterCache(
+    resolvedSurfaceBuffer[pixelLinearIndex] = packResolvedVolumeStackSurfaceSample(
         gridUniforms, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, pixelConeRadiusMeters, 0.0,
-        columnContext, recipe, centerCache, centerHorizonSample, hitBandACarvingEnvelope, centerDistanceMeters,
-        visibilityChannelSparseSignedDistanceField, terrainGradientXZ);
-
-    resolvedSurfaceBuffer[pixelLinearIndex] = resolvedSample;
+        columnContext, centerWarpSample, centerHorizonSample, erosionResult, fractureResult, mantleResult,
+        visibilityChannelSparseSignedDistanceField);
 }

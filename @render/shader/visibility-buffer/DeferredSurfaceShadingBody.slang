@@ -4,6 +4,7 @@
 // GTAO, and froxel aerial perspective EXACTLY ONCE per visible opaque pixel and exports reversed-Z depth via SV_Depth.
 #pragma once
 
+#include "sparse-sdf/SparseSdfSharedTypes.slang"
 #include "visibility-buffer/DeferredSurfaceChannelShading.slang"
 #include "visibility-buffer/DeferredSurfaceLightingSetup.slang"
 #include "visibility-buffer/DeferredTerrainMatterShading.slang"
@@ -77,11 +78,12 @@ ResolvedSurfaceSample loadDeferredResolvedSurfaceSample(uint pixelLinearIndex) {
 #endif
 }
 
-SparseSdfGridUniforms loadDeferredSparseSdfGridUniforms() {
+uint loadDeferredSparseSdfGridFlags() {
 #ifdef DERIVEAN_DXIL
-    return sparseSdfGridStateBuffer.Load<SparseSdfGridUniforms>(0u);
+    // Byte offset of SparseSdfGridUniforms.clipmapDimensionsAndCounts.w = 6*16 + 7*16 + 12 = 220.
+    return sparseSdfGridStateBuffer.Load(220u);
 #else
-    return sparseSdfGridStateBuffer[0u];
+    return sparseSdfGridStateBuffer[0u].clipmapDimensionsAndCounts.w;
 #endif
 }
 
@@ -120,13 +122,20 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
     const bool isThreeDimensionalSurfel = channelIdentifier == visibilityChannelThreeDimensionalSurfel;
     const bool isDynamicVoxel = channelIdentifier == visibilityChannelDynamicSurfaceVoxel;
     const bool isVegetationTuft = isThreeDimensionalSurfel && (((sample.word0.z >> 24u) & 0xFFu) > 127u);
-    const SparseSdfGridUniforms sparseSdfGrid = loadDeferredSparseSdfGridUniforms();
+    const bool sparseSdfBandAActive = (loadDeferredSparseSdfGridFlags() & 1u) != 0u;
+    const bool hasPackedConeLighting =
+        channelIdentifier == visibilityChannelSparseSignedDistanceField || isThreeDimensionalSurfel;
+    const float precomputedConeShadow =
+        hasPackedConeLighting ? (1.0 - float((sample.word1.z >> 16u) & 0xFFu) * (1.0 / 255.0)) : 1.0;
+    const float precomputedConeOcclusion =
+        hasPackedConeLighting ? (1.0 - float((sample.word1.z >> 24u) & 0xFFu) * (1.0 / 255.0)) : 1.0;
     const DeferredSurfaceLightingContext lighting = evaluateDeferredSurfaceLightingContext(
-        uniforms, atmosphereLookupUniforms, cascadeShadowUniforms, sparseSdfGrid, atmosphereDirectTransmittanceTexture,
-        cascadeShadowDepthArray, screenSpaceAmbientOcclusionTexture, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap,
-        channelIdentifier, isThreeDimensionalSurfel, isDynamicVoxel, isVegetationTuft, input.clipPosition.xy,
-        surfacePointMeters, surfaceOffsetFromEyeMeters, surfaceRadiusMeters, planetRadiusMeters, radialUpUnit,
-        planetCenteredPosition, surfaceNormalUnit, materialCoordinatesMeters, eyeDistanceMeters);
+        uniforms, atmosphereLookupUniforms, cascadeShadowUniforms, sparseSdfBandAActive, precomputedConeShadow,
+        precomputedConeOcclusion, atmosphereDirectTransmittanceTexture, cascadeShadowDepthArray,
+        screenSpaceAmbientOcclusionTexture, channelIdentifier, isThreeDimensionalSurfel, isDynamicVoxel,
+        isVegetationTuft, input.clipPosition.xy, surfacePointMeters, surfaceOffsetFromEyeMeters, surfaceRadiusMeters,
+        planetRadiusMeters, radialUpUnit, planetCenteredPosition, surfaceNormalUnit, materialCoordinatesMeters,
+        eyeDistanceMeters);
 
     float3 reflectedRadiance = float3(0.0, 0.0, 0.0);
     float3 directEmissionRadiance = float3(0.0, 0.0, 0.0);

@@ -91,6 +91,61 @@ FacetedCliffBlockCache captureFacetedCliffBlockCache3D(SparseSdfGridUniforms gri
     return cache;
 }
 
+float evaluateSingleFacetedCliffBlockCellMeters(int3 cellCoordinate, float3 cleavageCoordinate, float3 spacingMeters,
+                                                float currentSignedDistanceMeters, float blockDepthRangeMeters,
+                                                float jointHalfWidthMeters, float safeBevelMeters, uint planetSeed,
+                                                out float maximumInteriorFaceOut) {
+    const float3 cellOffsetUnits = cleavageCoordinate - (float3(cellCoordinate) + float3(0.5, 0.5, 0.5));
+    const float3 localOffsetMeters = cellOffsetUnits * spacingMeters;
+    const float3 faceDistancesMeters =
+        (abs(cellOffsetUnits) - float3(0.5, 0.5, 0.5)) * spacingMeters + jointHalfWidthMeters;
+
+    const float3 exteriorFaces = max(faceDistancesMeters, float3(0.0, 0.0, 0.0));
+    const float maximumInteriorFace = max(faceDistancesMeters.x, max(faceDistancesMeters.y, faceDistancesMeters.z));
+    maximumInteriorFaceOut = maximumInteriorFace;
+    float polyhedronMeters = length(exteriorFaces) + min(maximumInteriorFace, 0.0);
+
+    // Deterministic 7th oblique corner-spall plane trims one wedge corner per rock block.
+    const uint cellHashBits = hashSparseSdfInteger(
+        uint(cellCoordinate.x) ^ (uint(cellCoordinate.y) * 374761393u) ^
+        (uint(cellCoordinate.z) * 668265263u) ^ planetSeed ^ 0x46414331u);
+    const float spallUnit = float(cellHashBits & 0xFFFFu) * (1.0 / 65535.0);
+    if (spallUnit > 0.22) {
+        const float signX = (cellHashBits & 0x10000u) != 0u ? 1.0 : -1.0;
+        const float signY = (cellHashBits & 0x20000u) != 0u ? 1.0 : -1.0;
+        const float signZ = (cellHashBits & 0x40000u) != 0u ? 1.0 : -1.0;
+        const float spallProjectionMeters =
+            (signX * localOffsetMeters.x + signY * localOffsetMeters.y + signZ * localOffsetMeters.z) * 0.57735027;
+        const float spallLimitMeters =
+            (spacingMeters.x + spacingMeters.y + spacingMeters.z) * 0.165 * lerp(0.84, 1.14, spallUnit);
+        polyhedronMeters =
+            polynomialSmoothMax(polyhedronMeters, spallProjectionMeters - spallLimitMeters, safeBevelMeters);
+    }
+
+    // Continuous stepped cleavage depth across rock blocks (protruding slabs + recessed sockets, L <= 1.25).
+    const float detachHash = hashPrismaticCellUnitFloat(cellCoordinate, planetSeed ^ 0x46414332u);
+    const float blockFrontOffsetMeters = lerp(0.55, -0.92, detachHash) * blockDepthRangeMeters;
+    const float blockFrontMeters = currentSignedDistanceMeters + blockFrontOffsetMeters;
+    return polynomialSmoothMax(polyhedronMeters, blockFrontMeters, safeBevelMeters);
+}
+
+float3 computeFacetedCleavageCoordinateUnits(SparseSdfGridUniforms grid, float3 chartPointMeters,
+                                             FacetedCliffBlockCache cleavage) {
+    const float3 warpedPointChart = chartPointMeters + cleavage.macroWarpChartMeters;
+    const float3 localWorldPoint =
+        grid.anchorWorldFractionAndSeedHigh.xyz +
+        warpedPointChart.x * grid.chartEastWorldAndRadius.xyz +
+        warpedPointChart.y * grid.chartUpWorldAndBandACutout.xyz +
+        warpedPointChart.z * grid.chartSouthWorldAndBandAOuter.xyz;
+    return float3(
+        cleavage.axisZero.anchorCycles +
+            dot(localWorldPoint, cleavage.axisZero.worldNormalUnit) * cleavage.axisZero.inverseSpacingMeters,
+        cleavage.axisOne.anchorCycles +
+            dot(localWorldPoint, cleavage.axisOne.worldNormalUnit) * cleavage.axisOne.inverseSpacingMeters,
+        cleavage.axisTwo.anchorCycles +
+            dot(localWorldPoint, cleavage.axisTwo.worldNormalUnit) * cleavage.axisTwo.inverseSpacingMeters);
+}
+
 float evaluateFacetedCliffBlocks3D(SparseSdfGridUniforms grid, float3 chartPointMeters,
                                    float currentSignedDistanceMeters, GpuColumnContextCell columnContext,
                                    float blockScaleMeters, float edgeBevelMeters, float facetedGate, uint planetSeed,
@@ -102,22 +157,9 @@ float evaluateFacetedCliffBlocks3D(SparseSdfGridUniforms grid, float3 chartPoint
         cleavage = captureFacetedCliffBlockCache3D(grid, chartPointMeters, columnContext, blockScaleMeters);
     }
 
-    const float3 warpedPointChart = chartPointMeters + cleavage.macroWarpChartMeters;
-    const float3 localWorldPoint =
-        grid.anchorWorldFractionAndSeedHigh.xyz +
-        warpedPointChart.x * grid.chartEastWorldAndRadius.xyz +
-        warpedPointChart.y * grid.chartUpWorldAndBandACutout.xyz +
-        warpedPointChart.z * grid.chartSouthWorldAndBandAOuter.xyz;
-
     const float3 spacingMeters =
         float3(cleavage.axisZero.spacingMeters, cleavage.axisOne.spacingMeters, cleavage.axisTwo.spacingMeters);
-    const float3 cleavageCoordinate = float3(
-        cleavage.axisZero.anchorCycles + dot(localWorldPoint, cleavage.axisZero.worldNormalUnit) *
-                                             cleavage.axisZero.inverseSpacingMeters,
-        cleavage.axisOne.anchorCycles + dot(localWorldPoint, cleavage.axisOne.worldNormalUnit) *
-                                            cleavage.axisOne.inverseSpacingMeters,
-        cleavage.axisTwo.anchorCycles + dot(localWorldPoint, cleavage.axisTwo.worldNormalUnit) *
-                                            cleavage.axisTwo.inverseSpacingMeters);
+    const float3 cleavageCoordinate = computeFacetedCleavageCoordinateUnits(grid, chartPointMeters, cleavage);
 
     // Exact 2x2x2 corner-centered neighborhood covers 100% of adjacent faces across all 3 skewed cleavage plane sets.
     const int3 cornerCell = int3(floor(cleavageCoordinate - float3(0.5, 0.5, 0.5)));
@@ -138,40 +180,10 @@ float evaluateFacetedCliffBlocks3D(SparseSdfGridUniforms grid, float3 chartPoint
             [unroll]
             for (int offsetX = 0; offsetX <= 1; ++offsetX) {
                 const int3 cellCoordinate = cornerCell + int3(offsetX, offsetY, offsetZ);
-                const float3 cellOffsetUnits = cleavageCoordinate - (float3(cellCoordinate) + float3(0.5, 0.5, 0.5));
-                const float3 localOffsetMeters = cellOffsetUnits * spacingMeters;
-                const float3 faceDistancesMeters =
-                    (abs(cellOffsetUnits) - float3(0.5, 0.5, 0.5)) * spacingMeters + jointHalfWidthMeters;
-
-                const float3 exteriorFaces = max(faceDistancesMeters, float3(0.0, 0.0, 0.0));
-                const float maximumInteriorFace =
-                    max(faceDistancesMeters.x, max(faceDistancesMeters.y, faceDistancesMeters.z));
-                float polyhedronMeters = length(exteriorFaces) + min(maximumInteriorFace, 0.0);
-
-                // Deterministic 7th oblique corner-spall plane trims one wedge corner per rock block.
-                const uint cellHashBits = hashSparseSdfInteger(
-                    uint(cellCoordinate.x) ^ (uint(cellCoordinate.y) * 374761393u) ^
-                    (uint(cellCoordinate.z) * 668265263u) ^ planetSeed ^ 0x46414331u);
-                const float spallUnit = float(cellHashBits & 0xFFFFu) * (1.0 / 65535.0);
-                if (spallUnit > 0.22) {
-                    const float signX = (cellHashBits & 0x10000u) != 0u ? 1.0 : -1.0;
-                    const float signY = (cellHashBits & 0x20000u) != 0u ? 1.0 : -1.0;
-                    const float signZ = (cellHashBits & 0x40000u) != 0u ? 1.0 : -1.0;
-                    const float spallProjectionMeters =
-                        (signX * localOffsetMeters.x + signY * localOffsetMeters.y + signZ * localOffsetMeters.z) *
-                        0.57735027;
-                    const float spallLimitMeters =
-                        (spacingMeters.x + spacingMeters.y + spacingMeters.z) * 0.165 * lerp(0.84, 1.14, spallUnit);
-                    polyhedronMeters =
-                        polynomialSmoothMax(polyhedronMeters, spallProjectionMeters - spallLimitMeters, safeBevelMeters);
-                }
-
-                // Continuous stepped cleavage depth across rock blocks (protruding slabs + recessed sockets, L <= 1.25).
-                const float detachHash = hashPrismaticCellUnitFloat(cellCoordinate, planetSeed ^ 0x46414332u);
-                const float blockFrontOffsetMeters = lerp(0.55, -0.92, detachHash) * blockDepthRangeMeters;
-                const float blockFrontMeters = currentSignedDistanceMeters + blockFrontOffsetMeters;
-                const float blockDistanceMeters =
-                    polynomialSmoothMax(polyhedronMeters, blockFrontMeters, safeBevelMeters);
+                float maximumInteriorFace = 1.0e6;
+                const float blockDistanceMeters = evaluateSingleFacetedCliffBlockCellMeters(
+                    cellCoordinate, cleavageCoordinate, spacingMeters, currentSignedDistanceMeters,
+                    blockDepthRangeMeters, jointHalfWidthMeters, safeBevelMeters, planetSeed, maximumInteriorFace);
                 if (blockDistanceMeters < minimumBlockDistanceMeters) {
                     minimumBlockDistanceMeters = blockDistanceMeters;
                     winningBlockCell = cellCoordinate;

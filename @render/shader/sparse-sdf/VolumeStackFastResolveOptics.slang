@@ -1,0 +1,212 @@
+// Lightweight Band A Fast-Resolve optical helpers (<= 165 lines): evaluates single-point Pass 4a/4b optical masks
+// (columnar cell albedo, distant megablock protrusion mask, faceted block tint) and packs ResolvedSurfaceSample without
+// linking Pass 4b Voronoi neighbor loops, 2x2x2 polyhedron loops, 18-cell megablock loops, or 4-tap VolumeStack SDFs.
+#pragma once
+
+#include "planet-surface/PlanetChartProjectionCommon.slang"
+#include "sparse-sdf/VolumeStackMantle.slang"
+#include "visibility-buffer/VisibilityBufferCommon.slang"
+
+FractureBreakupResult evaluateFastDistantFractureOptics(SparseSdfGridUniforms grid, float3 hitChartPointMeters,
+                                                        float3 hitChartNormalUnit, float baseSignedDistanceMeters,
+                                                        float erodedSignedDistanceMeters,
+                                                        GpuColumnContextCell columnContext,
+                                                        GpuGeologicalStackRecipe recipe,
+                                                        StratigraphicWarpSample warpSample,
+                                                        StratigraphicHorizonSample horizonSample,
+                                                        float bandACarvingEnvelope) {
+    FractureBreakupResult result;
+    result.signedDistanceMeters = erodedSignedDistanceMeters;
+    result.fractureProximity = warpSample.faultProximity * bandACarvingEnvelope;
+    result.exposedBlockRockMask = 0.0;
+    result.blockAlbedoModulation = 1.0;
+    result.blockMineralTintBias = 0.0;
+
+    // 1. Lightweight single-point Pass 4a conjugate joint proximity (no gradients, no Pass 4b SDF loops).
+    const uint jointSetCount = uint(round(max(recipe.pass3ArchAndPrecipitate.w, 0.0)));
+    const float fractureAperture = max(recipe.pass4FracturePrimary.w, 0.0);
+    const float columnarWeight = saturate(recipe.pass4ColumnarCooling.x);
+    if (jointSetCount > 0u && fractureAperture > 1.0e-4) {
+        const float fractureGate = evaluateConjugateFractureGate(
+            erodedSignedDistanceMeters, columnContext, recipe, warpSample, horizonSample, bandACarvingEnvelope);
+        if (fractureGate > 1.0e-4) {
+            const float jointDipRadians = clamp(recipe.pass4FracturePrimary.z, 0.35, 1.56);
+            float sineDip;
+            float cosineDip;
+            sincos(jointDipRadians, sineDip, cosineDip);
+            const float3 warpedPoint = warpSample.warpedChartPointMeters;
+            const float3 localWorldPointMeters =
+                grid.anchorWorldFractionAndSeedHigh.xyz +
+                warpedPoint.x * grid.chartEastWorldAndRadius.xyz +
+                warpedPoint.y * grid.chartUpWorldAndBandACutout.xyz +
+                warpedPoint.z * grid.chartSouthWorldAndBandAOuter.xyz;
+            const float bevelMeters = max(recipe.pass4And5Talus.y, 0.02);
+            const PrecomputedJointPlaneAxis planeZero = buildPrecomputedJointPlaneAxis(
+                grid, normalize(warpSample.dipChartUnit * sineDip + float3(0.0, cosineDip, 0.0)),
+                recipe.pass4FracturePrimary.x);
+            float proximity = 0.0;
+            const float creviceDepth = evaluatePrecomputedJointPlaneCreviceDepth(
+                localWorldPointMeters, planeZero, fractureAperture, bevelMeters, proximity);
+            if (creviceDepth > 0.0) {
+                result.fractureProximity = saturate(max(result.fractureProximity, proximity * fractureGate));
+            }
+        }
+    }
+
+    // 2. Fast distant Pass 4b optical parity (zero Loop-2 neighbors, zero 2x2x2 polyhedra, zero 18-cell megablocks).
+    const float dryActiveWeight =
+        saturate(columnContext.gatesAndExposure.z) * bandACarvingEnvelope * (1.0 - saturate(columnContext.macroCoupling.x));
+    if (dryActiveWeight <= 1.0e-3) {
+        return result;
+    }
+    const uint planetSeed =
+        uint(grid.anchorWorldWholeMetersAndSeedLow.w) ^ asuint(grid.anchorWorldFractionAndSeedHigh.w);
+    const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
+
+    if (columnarWeight > 1.0e-3) {
+        const float activeColumnarWeight = columnarWeight * dryActiveWeight * smoothstep(0.06, 0.24, slopeGradient);
+        if (activeColumnarWeight > 1.0e-3) {
+            const float cellRadiusMeters = clamp(recipe.pass4ColumnarCooling.y, 0.25, 1.10);
+            const float cellSpacingMeters = cellRadiusMeters * 1.94;
+            const float fanTiltStrength = saturate(recipe.pass4ColumnarCooling.z);
+            float2 fanDisplacementXZ = float2(0.0, 0.0);
+            if (fanTiltStrength > 1.0e-4) {
+                const float3 rawValues = evaluateWorldLockedNoiseSignedTriple(
+                    grid, hitChartPointMeters, 64.0, 0x50524931u, 0u, 0x50524932u, false);
+                fanDisplacementXZ = float2(rawValues.x, rawValues.z) * (fanTiltStrength * 11.5);
+            }
+            const float2 coolingCoordinate = computeWorldLockedCoolingPlaneUnits(
+                grid, hitChartPointMeters.xz + fanDisplacementXZ, cellSpacingMeters);
+            const int baseRow = int(floor(coolingCoordinate.y / 0.8660254));
+            const float baseOddShift = (baseRow & 1) != 0 ? 0.5 : 0.0;
+            const int baseColumn = int(floor(coolingCoordinate.x - baseOddShift));
+            int2 winningCell = int2(baseColumn, baseRow);
+            float closestSquared = 1.0e9;
+            float secondClosestSquared = 1.0e9;
+            [unroll]
+            for (int rowOffset = -1; rowOffset <= 1; ++rowOffset) {
+                const int candidateRow = baseRow + rowOffset;
+                [unroll]
+                for (int columnOffset = -1; columnOffset <= 1; ++columnOffset) {
+                    const int2 candidateCell = int2(baseColumn + columnOffset, candidateRow);
+                    const float2 deltaUnits =
+                        computeHexagonalSeedCenterUnits(candidateCell, planetSeed) - coolingCoordinate;
+                    const float distanceSquared = dot(deltaUnits, deltaUnits);
+                    if (distanceSquared < closestSquared) {
+                        secondClosestSquared = closestSquared;
+                        closestSquared = distanceSquared;
+                        winningCell = candidateCell;
+                    } else if (distanceSquared < secondClosestSquared) {
+                        secondClosestSquared = distanceSquared;
+                    }
+                }
+            }
+            const float edgeApproxMeters = 0.5 * (sqrt(secondClosestSquared) - sqrt(closestSquared)) * cellSpacingMeters;
+            const float jointHalfWidthMeters = clamp(cellRadiusMeters * 0.030, 0.010, 0.022);
+            const float hairlineJointMask = 1.0 - smoothstep(0.0, jointHalfWidthMeters * 4.0, edgeApproxMeters);
+            const float columnAlbedoHash =
+                hashPrismaticCellUnitFloat(int3(winningCell.x, 67, winningCell.y), planetSeed ^ 0x414C4231u);
+            const float crownTopMask = smoothstep(0.62, 0.88, hitChartNormalUnit.y);
+            result.fractureProximity = max(result.fractureProximity, hairlineJointMask * activeColumnarWeight * 0.68);
+            result.exposedBlockRockMask = max(result.exposedBlockRockMask, activeColumnarWeight);
+            result.blockAlbedoModulation =
+                lerp(1.0, lerp(0.92, 1.32, columnAlbedoHash) * lerp(1.0, 1.24, crownTopMask), activeColumnarWeight);
+            result.blockMineralTintBias =
+                (lerp(-0.48, 0.28, columnAlbedoHash) + 0.52 * crownTopMask + 0.34 * hairlineJointMask) *
+                activeColumnarWeight;
+        }
+    }
+
+    const float iceColdGate = 1.0 - smoothstep(270.0, 276.0, columnContext.tectonicAndClimate.z);
+    const float activeGlacialIceMask =
+        smoothstep(0.05, 0.55, max(recipe.pass5Cryosphere.y, 0.0) * saturate(columnContext.macroCoupling.z)) *
+        iceColdGate;
+    const float facetedGate = saturate(recipe.pass4FacetedAndMegablocks.x) * (1.0 - 0.85 * columnarWeight) *
+                              smoothstep(0.40, 0.82, slopeGradient) * (1.0 - 0.75 * activeGlacialIceMask) *
+                              dryActiveWeight;
+    if (facetedGate > 1.0e-3) {
+        const float blockScaleMeters = clamp(recipe.pass4FacetedAndMegablocks.y, 2.2, 9.0);
+        const int3 approxCell = int3(floor(hitChartPointMeters / blockScaleMeters));
+        const float blockHash = hashPrismaticCellUnitFloat(approxCell, planetSeed ^ 0x46414335u);
+        result.exposedBlockRockMask = max(result.exposedBlockRockMask, facetedGate * 0.85);
+        result.blockAlbedoModulation = lerp(result.blockAlbedoModulation, lerp(0.88, 1.14, blockHash), facetedGate);
+        result.blockMineralTintBias = lerp(result.blockMineralTintBias, lerp(-0.28, 0.28, blockHash), facetedGate);
+    }
+
+    const float megablockWeight = saturate(recipe.pass4FacetedAndMegablocks.z) * (1.0 - 0.75 * columnarWeight);
+    const float megablockGate =
+        megablockWeight * (1.0 - smoothstep(0.82, 1.12, slopeGradient)) * (1.0 - 0.85 * activeGlacialIceMask) *
+        dryActiveWeight;
+    if (megablockGate > 1.0e-3) {
+        // At any baked surface hit (SDF == 0), a protruding embedded megablock sits above soilCapThickness or presents
+        // steep rock flanks relative to the underlying gentle slope -> 100% loop-free distant rock/turf classification!
+        const float soilCapThickness =
+            min(max(recipe.pass5Soil.y, 0.0), max(columnContext.surficialThicknesses.x, 0.0) + 0.25);
+        const float protrusionMask =
+            smoothstep(soilCapThickness + 0.04, soilCapThickness + 0.24, baseSignedDistanceMeters);
+        const float flankMask =
+            smoothstep(0.88, 0.62, hitChartNormalUnit.y) * smoothstep(0.0, 0.12, baseSignedDistanceMeters);
+        const float blockDominance = max(protrusionMask, flankMask) * smoothstep(0.02, 0.34, megablockGate);
+        result.signedDistanceMeters = min(result.signedDistanceMeters, lerp(result.signedDistanceMeters, 0.0, blockDominance));
+        result.exposedBlockRockMask = max(result.exposedBlockRockMask, blockDominance);
+        result.blockAlbedoModulation = lerp(result.blockAlbedoModulation, 1.08, blockDominance);
+        result.blockMineralTintBias = lerp(result.blockMineralTintBias, -0.14, blockDominance);
+    }
+    return result;
+}
+
+ResolvedSurfaceSample packResolvedVolumeStackSurfaceSample(
+    SparseSdfGridUniforms grid, float3 hitChartPointMeters, float3 hitChartNormalUnit, float3 hitOutwardUnit,
+    float pixelConeRadiusMeters, float analyticalScaledCurvature, GpuColumnContextCell columnContext,
+    StratigraphicWarpSample centerWarpSample, StratigraphicHorizonSample centerHorizonSample,
+    DifferentialErosionResult erosionResult, FractureBreakupResult fractureResult, SurficialMantleResult mantleResult,
+    uint outputChannelIdentifier) {
+    const uint columnFlags = (columnContext.packedMetadata >> 24u) & 0xFFu;
+    const float moltenPlateFlag = (columnFlags & sparseSdfColumnFlagMoltenPlate) != 0u ? 1.0 : 0.0;
+    const float lapseRateKelvinPerMeter = max(grid.activeBrickVerticalBoundsAndLapseRate.w, 0.0);
+    const float temperatureKelvin = max(
+        columnContext.tectonicAndClimate.z -
+            lapseRateKelvinPerMeter * (hitChartPointMeters.y - columnContext.elevationAndWater.y),
+        50.0);
+
+    float waterContactProximity = 0.0;
+    if ((columnFlags & sparseSdfColumnFlagHasWater) != 0u && moltenPlateFlag < 0.5 &&
+        temperatureKelvin >= 272.5 && mantleResult.snowIceCover < 0.65) {
+        const float heightAboveWater = max(hitChartPointMeters.y - columnContext.elevationAndWater.z, 0.0);
+        waterContactProximity = saturate(1.0 - heightAboveWater / 6.0);
+    }
+
+    const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - hitOutwardUnit * hitOutwardUnit.x);
+    const float3 southTangentUnit = normalize(cross(eastTangentUnit, hitOutwardUnit));
+    const float3 worldCurvedNormalUnit = normalize(
+        hitChartNormalUnit.x * eastTangentUnit + hitChartNormalUnit.y * hitOutwardUnit +
+        hitChartNormalUnit.z * southTangentUnit);
+
+    const float safeConeRadius = max(pixelConeRadiusMeters, 1.0e-3);
+    const float horizontalFootprintMeters = clamp(safeConeRadius / max(abs(hitChartNormalUnit.y), 0.18), 1.0e-3, 64.0);
+    const float verticalFootprintMeters =
+        clamp(safeConeRadius / max(length(hitChartNormalUnit.xz), 0.18), 1.0e-3, 64.0);
+
+    const float bakedCreviceOcclusion =
+        clamp(1.0 - 0.08 * fractureResult.fractureProximity - 0.06 * erosionResult.undercutRecessWeight -
+                  0.05 * erosionResult.archWallWeight,
+              0.86, 1.0);
+    const uint packedMatterClasses =
+        (mantleResult.primaryMatterClass & 0xFu) | ((mantleResult.secondaryMatterClass & 0xFu) << 4u) |
+        ((uint(round(saturate(mantleResult.secondaryMatterBlend) * 255.0)) & 0xFFu) << 8u);
+
+    ResolvedSurfaceSample sample;
+    sample.word0 = uint4(
+        packOctahedralUnitNormalSnorm16(worldCurvedNormalUnit),
+        packGamma2AlbedoAndOcclusionUnorm8x4(mantleResult.linearAlbedoRgb, bakedCreviceOcclusion),
+        packUnorm8x4Words(float4(mantleResult.roughness, mantleResult.wetness,
+                                 centerHorizonSample.stratigraphicBandPhase, waterContactProximity)),
+        packResolvedSampleTemperatureAndChannel(temperatureKelvin, fractureResult.fractureProximity,
+                                                moltenPlateFlag > 0.5, outputChannelIdentifier));
+    sample.word1 = uint4(
+        packHalf2Words(float2(horizontalFootprintMeters, verticalFootprintMeters)),
+        packHalf2Words(float2(centerWarpSample.stratigraphicHeightOffsetMeters, analyticalScaledCurvature)),
+        packedMatterClasses,
+        packSignedVectorAndUnorm8(centerWarpSample.stratigraphicGradientChart, 1.25, centerWarpSample.dipExposure));
+    return sample;
+}

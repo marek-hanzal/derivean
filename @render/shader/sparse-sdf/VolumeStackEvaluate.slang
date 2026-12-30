@@ -4,9 +4,7 @@
 // scree exact), plus single-hit full optical surface evaluation into ResolvedSurfaceSample.
 #pragma once
 
-#include "planet-surface/PlanetChartProjectionCommon.slang"
-#include "sparse-sdf/VolumeStackMantle.slang"
-#include "visibility-buffer/VisibilityBufferCommon.slang"
+#include "sparse-sdf/VolumeStackFastResolveOptics.slang"
 
 bool tryComputeVolumeStackBaseDistanceAndGate(float3 chartPointMeters, GpuColumnContextCell columnContext,
                                               GpuGeologicalStackRecipe recipe, float bandACarvingEnvelope,
@@ -147,60 +145,10 @@ ResolvedSurfaceSample evaluateVolumeStackSurfaceSampleFromCenterCache(
         float3(0.0, 0.0, 0.0), true);
     centerSignedDistanceMetersOut =
         lerp(baseSignedDistanceMeters, mantleResult.signedDistanceMeters, saturate(columnContext.gatesAndExposure.z));
-
-    const uint columnFlags = (columnContext.packedMetadata >> 24u) & 0xFFu;
-    const float moltenPlateFlag = (columnFlags & sparseSdfColumnFlagMoltenPlate) != 0u ? 1.0 : 0.0;
-    const float lapseRateKelvinPerMeter = max(grid.activeBrickVerticalBoundsAndLapseRate.w, 0.0);
-    const float temperatureKelvin = max(
-        columnContext.tectonicAndClimate.z -
-            lapseRateKelvinPerMeter * (hitChartPointMeters.y - columnContext.elevationAndWater.y),
-        50.0);
-
-    float waterContactProximity = 0.0;
-    if ((columnFlags & sparseSdfColumnFlagHasWater) != 0u && moltenPlateFlag < 0.5 &&
-        temperatureKelvin >= 272.5 && mantleResult.snowIceCover < 0.65) {
-        const float heightAboveWater = max(hitChartPointMeters.y - columnContext.elevationAndWater.z, 0.0);
-        waterContactProximity = saturate(1.0 - heightAboveWater / 6.0);
-    }
-
-    const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - hitOutwardUnit * hitOutwardUnit.x);
-    const float3 southTangentUnit = normalize(cross(eastTangentUnit, hitOutwardUnit));
-    const float3 worldCurvedNormalUnit = normalize(
-        hitChartNormalUnit.x * eastTangentUnit +
-        hitChartNormalUnit.y * hitOutwardUnit +
-        hitChartNormalUnit.z * southTangentUnit);
-
-    // Analytical ray-cone footprint (zero screen-space ddx/ddy derivatives).
-    const float safeConeRadius = max(pixelConeRadiusMeters, 1.0e-3);
-    const float normalUpAbs = max(abs(hitChartNormalUnit.y), 0.18);
-    const float horizontalFootprintMeters = clamp(safeConeRadius / normalUpAbs, 1.0e-3, 64.0);
-    const float verticalFootprintMeters = clamp(safeConeRadius / max(length(hitChartNormalUnit.xz), 0.18), 1.0e-3, 64.0);
-
-    const float bakedCreviceOcclusion =
-        clamp(1.0 - 0.08 * fractureResult.fractureProximity - 0.06 * erosionResult.undercutRecessWeight -
-                  0.05 * erosionResult.archWallWeight,
-              0.86, 1.0);
-
-    const uint packedMatterClasses =
-        (mantleResult.primaryMatterClass & 0xFu) |
-        ((mantleResult.secondaryMatterClass & 0xFu) << 4u) |
-        ((uint(round(saturate(mantleResult.secondaryMatterBlend) * 255.0)) & 0xFFu) << 8u);
-
-    ResolvedSurfaceSample sample;
-    sample.word0 = uint4(
-        packOctahedralUnitNormalSnorm16(worldCurvedNormalUnit),
-        packGamma2AlbedoAndOcclusionUnorm8x4(mantleResult.linearAlbedoRgb, bakedCreviceOcclusion),
-        packUnorm8x4Words(float4(mantleResult.roughness, mantleResult.wetness,
-                                 centerHorizonSample.stratigraphicBandPhase, waterContactProximity)),
-        packResolvedSampleTemperatureAndChannel(temperatureKelvin, fractureResult.fractureProximity,
-                                                moltenPlateFlag > 0.5, outputChannelIdentifier));
-    sample.word1 = uint4(
-        packHalf2Words(float2(horizontalFootprintMeters, verticalFootprintMeters)),
-        packHalf2Words(float2(centerCache.centerWarpSample.stratigraphicHeightOffsetMeters, analyticalScaledCurvature)),
-        packedMatterClasses,
-        packSignedVectorAndUnorm8(centerCache.centerWarpSample.stratigraphicGradientChart, 1.25,
-                                  centerCache.centerWarpSample.dipExposure));
-    return sample;
+    return packResolvedVolumeStackSurfaceSample(
+        grid, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, pixelConeRadiusMeters, analyticalScaledCurvature,
+        columnContext, centerCache.centerWarpSample, centerHorizonSample, erosionResult, fractureResult, mantleResult,
+        outputChannelIdentifier);
 }
 
 // Single-hit full 5-pass optical surface evaluation packing a complete 32-byte Unified Visibility ResolvedSurfaceSample.

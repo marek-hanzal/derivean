@@ -1,5 +1,5 @@
-// Shared 16-byte std140 GPU schemas for the unified 7-ring ColumnContextClipmap (0.5 m .. 1,048 km),
-// 9x9x9 R16_FLOAT brick atlas UV mapping, Band A carving envelope, and polynomial smooth min/max (Quilez 2013).
+// Cohesive shared 16-byte std140 GPU schemas (270 lines) for the unified 7-ring ColumnContextClipmap
+// (0.5 m .. 1,048 km), 9x9x9 R16_FLOAT brick atlas mapping, Band A carving envelope, and smooth min/max (Quilez 2013).
 #pragma once
 
 static const uint sparseSdfBrickCoreCells = 8u;
@@ -28,6 +28,27 @@ static const uint sparseSdfColumnFlagHasHighEmission = 128u;
 
 static const uint sparseSdfColumnContextCellByteStride = 176u;
 static const uint sparseSdfGeologicalStackRecipeByteStride = 240u;
+
+static const uint sparseSdfGridFlagHasColumnarRecipes = 4u;
+static const uint sparseSdfGridFlagHasFacetedRecipes = 8u;
+static const uint sparseSdfPayloadRingMask = 0xFFu;
+static const uint sparseSdfPayloadHeightfieldFallbackFlag = 1u << 8u;
+static const uint sparseSdfPayloadSharpAnalyticalFlag = 1u << 9u;
+static const uint sparseSdfPayloadBackgroundWasSkyFlag = 1u << 10u;
+static const float sparseSdfSharpAnalyticalCutoffMeters = 28.0;
+static const float sparseSdfSharpAnalyticalCrossfadeStartMeters = 20.0;
+static const float sparseSdfConePretraceMissDistanceMeters = 1.0e9;
+static const uint sparseSdfMaximumSharpTileCountPerKind = 131072u;
+static const uint sparseSdfSharpPrecomputeValidTag = 1u;
+static const uint sparseSdfSharpPrecomputeSmoothTurfTag = 2u;
+
+// Compact 16-byte std140 record for an active 8x8 screen tile needing close-range sharp analytical refinement/resolve.
+struct SparseSdfSharpTileRecord {
+    uint packedTileCoordinate;
+    uint reservedFlags;
+    uint pixelMaskLow;
+    uint pixelMaskHigh;
+};
 
 // Matches C++ SparseSdfGridUniforms (352 bytes, 22 x 16B std140).
 struct SparseSdfGridUniforms {
@@ -122,7 +143,7 @@ struct CollisionBubbleUniforms {
     uint4 gridDimensionsAndReserved;
 };
 
-float3 computeSparseSdfAtlasTextureCoordinates(uint slotIndex, float3 localCellCoordinate) {
+float3 computeSparseSdfBrickOriginTextureCoordinate(uint slotIndex) {
     const uint slotX = slotIndex % sparseSdfAtlasBricksX;
     const uint slotY = (slotIndex / sparseSdfAtlasBricksX) % sparseSdfAtlasBricksY;
     const uint slotZ = slotIndex / (sparseSdfAtlasBricksX * sparseSdfAtlasBricksY);
@@ -130,11 +151,24 @@ float3 computeSparseSdfAtlasTextureCoordinates(uint slotIndex, float3 localCellC
         float(slotX * sparseSdfBrickAtlasStride),
         float(slotY * sparseSdfBrickAtlasStride),
         float(slotZ * sparseSdfBrickAtlasStride));
-    const float3 clampedLocal = clamp(localCellCoordinate, float3(0.0, 0.0, 0.0), float3(8.0, 8.0, 8.0));
-    return (brickOriginTexels + float3(0.5, 0.5, 0.5) + clampedLocal) *
+    return (brickOriginTexels + float3(0.5, 0.5, 0.5)) *
            float3(1.0 / float(sparseSdfAtlasBricksX * sparseSdfBrickAtlasStride),
                   1.0 / float(sparseSdfAtlasBricksY * sparseSdfBrickAtlasStride),
                   1.0 / float(sparseSdfAtlasBricksZ * sparseSdfBrickAtlasStride));
+}
+
+float3 computeSparseSdfAtlasTextureCoordinatesFromOrigin(float3 brickOriginTextureCoordinate,
+                                                         float3 localCellCoordinate) {
+    const float3 clampedLocal = clamp(localCellCoordinate, float3(0.0, 0.0, 0.0), float3(8.0, 8.0, 8.0));
+    return brickOriginTextureCoordinate +
+           clampedLocal * float3(1.0 / float(sparseSdfAtlasBricksX * sparseSdfBrickAtlasStride),
+                                 1.0 / float(sparseSdfAtlasBricksY * sparseSdfBrickAtlasStride),
+                                 1.0 / float(sparseSdfAtlasBricksZ * sparseSdfBrickAtlasStride));
+}
+
+float3 computeSparseSdfAtlasTextureCoordinates(uint slotIndex, float3 localCellCoordinate) {
+    return computeSparseSdfAtlasTextureCoordinatesFromOrigin(
+        computeSparseSdfBrickOriginTextureCoordinate(slotIndex), localCellCoordinate);
 }
 
 // Smoothly attenuates non-monotonic 3D overhangs/undercuts to 0.0 across horizontal [100..130 m] (strictly BEFORE the
@@ -166,12 +200,10 @@ float polynomialSmoothMax(float valueA, float valueB, float blendRadius) {
 #include "sparse-sdf/SparseSdfClipmapBlending.slang"
 #include "sparse-sdf/WorldLockedLatticeNoise3D.slang"
 
-// Exact 32-bit integer-modular world-locked lattice reduction (0.1 m wavelength resolution) immune to Metal/DXIL
-// fast-math algebraic reassociation of float32 Veltkamp splits across 1.0 m world integer boundaries.
-void computeExactWorldLockedLatticeCoordinates(SparseSdfGridUniforms grid, float3 chartPointMeters,
-                                               float wavelengthMeters, out int3 latticeCellOut,
-                                               out float3 latticeFractionOut) {
-    const int scaleTenths = max(int(round(max(wavelengthMeters, 0.1) * 10.0)), 1);
+// Exact 32-bit integer-modular world-locked lattice reduction with compile-time-friendly scaleTenths.
+void computeExactWorldLockedLatticeCoordinatesFixedTenths(SparseSdfGridUniforms grid, float3 chartPointMeters,
+                                                          int scaleTenths, out int3 latticeCellOut,
+                                                          out float3 latticeFractionOut) {
     const float exactScaleMeters = float(scaleTenths) * 0.1;
     const float3 chartDeltaWorld =
         chartPointMeters.x * grid.chartEastWorldAndRadius.xyz +
@@ -196,15 +228,29 @@ void computeExactWorldLockedLatticeCoordinates(SparseSdfGridUniforms grid, float
     latticeFractionOut = saturate(normalizedPosition - cellAdjustment);
 }
 
-float evaluateExactWorldLockedNoiseSigned(SparseSdfGridUniforms grid, float3 chartPointMeters, float wavelengthMeters,
-                                          uint seedSalt) {
+void computeExactWorldLockedLatticeCoordinates(SparseSdfGridUniforms grid, float3 chartPointMeters,
+                                               float wavelengthMeters, out int3 latticeCellOut,
+                                               out float3 latticeFractionOut) {
+    const int scaleTenths = max(int(round(max(wavelengthMeters, 0.1) * 10.0)), 1);
+    computeExactWorldLockedLatticeCoordinatesFixedTenths(grid, chartPointMeters, scaleTenths, latticeCellOut,
+                                                         latticeFractionOut);
+}
+
+float evaluateExactWorldLockedNoiseSignedFixedTenths(SparseSdfGridUniforms grid, float3 chartPointMeters,
+                                                     int scaleTenths, uint seedSalt) {
     int3 baseCell;
     float3 fraction;
-    computeExactWorldLockedLatticeCoordinates(grid, chartPointMeters, wavelengthMeters, baseCell, fraction);
+    computeExactWorldLockedLatticeCoordinatesFixedTenths(grid, chartPointMeters, scaleTenths, baseCell, fraction);
     const uint combinedSeed = seedSalt ^ uint(grid.anchorWorldWholeMetersAndSeedLow.w) ^
                               asuint(grid.anchorWorldFractionAndSeedHigh.w);
     const float3 quinticWeights = fraction * fraction * fraction * (fraction * (fraction * 6.0 - 15.0) + 10.0);
     return evaluateFactoredLatticeNoiseSigned(baseCell, quinticWeights, combinedSeed);
+}
+
+float evaluateExactWorldLockedNoiseSigned(SparseSdfGridUniforms grid, float3 chartPointMeters, float wavelengthMeters,
+                                          uint seedSalt) {
+    return evaluateExactWorldLockedNoiseSignedFixedTenths(
+        grid, chartPointMeters, max(int(round(max(wavelengthMeters, 0.1) * 10.0)), 1), seedSalt);
 }
 
 float4 evaluateExactWorldLockedNoiseValueAndGradientChart(SparseSdfGridUniforms grid, float3 chartPointMeters,

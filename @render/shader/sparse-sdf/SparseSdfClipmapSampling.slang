@@ -1,6 +1,5 @@
-// Shared unified 7-ring toroidal 2D ColumnContextClipmap bilinear sampler with 8-cell C^1 cross-ring boundary
-// blending and centralized buffer load/sample helpers shared across Band A Sparse SDF, Band B/C GPU Meshlets,
-// GPU Fluid, 3D Surfels, and GPU SurfaceLightingClipmap bake.
+// Cohesive unified 7-ring toroidal 2D ColumnContextClipmap bilinear sampler (412 lines) with 8-cell C^1 cross-ring
+// boundary blending, slim field-by-field loads, and centralized helpers shared across Band A/B/C, fluid, and surfels.
 #pragma once
 
 #include "sparse-sdf/SparseSdfSharedTypes.slang"
@@ -113,6 +112,197 @@ float2 loadColumnElevationAndSlopeFromBuffer(ColumnContextClipmapBuffer clipmapB
     const float4 elevationAndWater = clipmapBuffer[cellIndex].elevationAndWater;
 #endif
     return float2(elevationAndWater.x, elevationAndWater.w);
+}
+
+uint loadColumnPackedMetadataFromBuffer(ColumnContextClipmapBuffer clipmapBuffer, uint cellIndex) {
+#ifdef DERIVEAN_DXIL
+    return clipmapBuffer.Load(cellIndex * sparseSdfColumnContextCellByteStride + 164u);
+#else
+    return clipmapBuffer[cellIndex].packedMetadata;
+#endif
+}
+
+// Returns 0 = none, 1 = columnar cooling prisms, 2 = faceted cliffs / embedded megablocks (slope-culled!).
+uint loadRecipeSharpFeatureKindForSlope(GeologicalStackRecipeBuffer recipeBuffer, uint recipeIndex,
+                                        float slopeGradient) {
+#ifdef DERIVEAN_DXIL
+    const uint baseOffset = recipeIndex * sparseSdfGeologicalStackRecipeByteStride;
+    const float4 pass4ColumnarCooling = asfloat(recipeBuffer.Load4(baseOffset + 208u));
+    const float4 pass4FacetedAndMegablocks = asfloat(recipeBuffer.Load4(baseOffset + 224u));
+#else
+    const float4 pass4ColumnarCooling = recipeBuffer[recipeIndex].pass4ColumnarCooling;
+    const float4 pass4FacetedAndMegablocks = recipeBuffer[recipeIndex].pass4FacetedAndMegablocks;
+#endif
+    if (pass4ColumnarCooling.x > 0.15) {
+        return slopeGradient > 0.03 ? 1u : 0u;
+    }
+    const bool hasMegablocks = pass4FacetedAndMegablocks.z > 0.05;
+    const bool hasFaceted = pass4FacetedAndMegablocks.x > 0.05;
+    if (hasMegablocks || (hasFaceted && slopeGradient > 0.34)) {
+        return 2u;
+    }
+    return 0u;
+}
+
+uint sampleNearestColumnMetadataAndSlopeCloseRange(SparseSdfGridUniforms grid, ColumnContextClipmapBuffer clipmapBuffer,
+                                                   float2 chartXZ, out float slopeGradientOut) {
+    uint nearestCellIndex = 0u;
+    const uint ringSide = max(grid.clipmapDimensionsAndCounts.x, 2u);
+    const uint activeMinimumValidRing = (grid.clipmapDimensionsAndCounts.w >> 8u) & 0xFu;
+    bool resolvedRingZero = false;
+    if (activeMinimumValidRing == 0u) {
+        const float4 ringDescriptor = grid.clipmapRingOriginsAndSpacing[0];
+        const float2 local = (chartXZ - ringDescriptor.xy) / max(ringDescriptor.z, 0.05);
+        if (local.x >= 0.0 && local.y >= 0.0 && local.x < float(ringSide - 1u) && local.y < float(ringSide - 1u)) {
+            const uint mask = ringSide - 1u;
+            const uint packedWrap = asuint(ringDescriptor.w);
+            const uint2 wrapOrigin = uint2(packedWrap & 0xFFFFu, (packedWrap >> 16u) & 0xFFFFu);
+            const uint2 wrapped = (uint2(int2(floor(local + float2(0.5, 0.5)))) + wrapOrigin) & mask;
+            nearestCellIndex = wrapped.y * ringSide + wrapped.x;
+            resolvedRingZero = true;
+        }
+    }
+    if (!resolvedRingZero) {
+        SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCorners(grid, chartXZ);
+        if (corners.coarseRingBlendWeight >= 0.5) {
+            corners = resolveToroidalClipmapCornersForExactRing(grid, chartXZ, corners.ringIndex + 1u);
+        }
+        const bool eastHalf = corners.bilinearFraction.x >= 0.5;
+        const bool southHalf = corners.bilinearFraction.y >= 0.5;
+        nearestCellIndex =
+            southHalf ? (eastHalf ? corners.index11 : corners.index01) : (eastHalf ? corners.index10 : corners.index00);
+    }
+    slopeGradientOut = max(loadColumnElevationAndSlopeFromBuffer(clipmapBuffer, nearestCellIndex).y, 0.0);
+    return loadColumnPackedMetadataFromBuffer(clipmapBuffer, nearestCellIndex);
+}
+
+float4 loadColumnFloat4Field(ColumnContextClipmapBuffer clipmapBuffer, uint cellIndex, uint byteOffset) {
+#ifdef DERIVEAN_DXIL
+    return asfloat(clipmapBuffer.Load4(cellIndex * sparseSdfColumnContextCellByteStride + byteOffset));
+#else
+    if (byteOffset == 0u) {
+        return clipmapBuffer[cellIndex].elevationAndWater;
+    }
+    if (byteOffset == 16u) {
+        return clipmapBuffer[cellIndex].axesChartVectors;
+    }
+    if (byteOffset == 32u) {
+        return clipmapBuffer[cellIndex].tectonicAndClimate;
+    }
+    if (byteOffset == 48u) {
+        return clipmapBuffer[cellIndex].surficialThicknesses;
+    }
+    if (byteOffset == 64u) {
+        return clipmapBuffer[cellIndex].macroCoupling;
+    }
+    if (byteOffset == 80u) {
+        return clipmapBuffer[cellIndex].gatesAndExposure;
+    }
+    if (byteOffset == 96u) {
+        return clipmapBuffer[cellIndex].fallbackOptics;
+    }
+    return float4(clipmapBuffer[cellIndex].fluidWetness, clipmapBuffer[cellIndex].waterDepthMeters,
+                  clipmapBuffer[cellIndex].strataPhasePrimary, clipmapBuffer[cellIndex].fluidTemperatureKelvin);
+#endif
+}
+
+float4 blendColumnFloat4Field(ColumnContextClipmapBuffer clipmapBuffer, SparseSdfToroidalCornerQuery corners,
+                              uint byteOffset) {
+    const float weight00 = (1.0 - corners.bilinearFraction.x) * (1.0 - corners.bilinearFraction.y);
+    const float weight10 = corners.bilinearFraction.x * (1.0 - corners.bilinearFraction.y);
+    const float weight01 = (1.0 - corners.bilinearFraction.x) * corners.bilinearFraction.y;
+    const float weight11 = corners.bilinearFraction.x * corners.bilinearFraction.y;
+    return loadColumnFloat4Field(clipmapBuffer, corners.index00, byteOffset) * weight00 +
+           loadColumnFloat4Field(clipmapBuffer, corners.index10, byteOffset) * weight10 +
+           loadColumnFloat4Field(clipmapBuffer, corners.index01, byteOffset) * weight01 +
+           loadColumnFloat4Field(clipmapBuffer, corners.index11, byteOffset) * weight11;
+}
+
+// Slim field-by-field terrain-only clipmap sampler for Pass 1c sharp refiners (~16 peak registers vs 176!) that
+// skips unused fluid fields and computes analytical bilinear terrainGradientXZ with zero extra loads.
+GpuColumnContextCell sampleSlimColumnGeometryContextAndGradient(SparseSdfGridUniforms grid,
+                                                                ColumnContextClipmapBuffer clipmapBuffer,
+                                                                float2 chartXZ, out float2 terrainGradientXZOut) {
+    const SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCorners(grid, chartXZ);
+    const float4 elevationCorner00 = loadColumnFloat4Field(clipmapBuffer, corners.index00, 0u);
+    const float4 elevationCorner10 = loadColumnFloat4Field(clipmapBuffer, corners.index10, 0u);
+    const float4 elevationCorner01 = loadColumnFloat4Field(clipmapBuffer, corners.index01, 0u);
+    const float4 elevationCorner11 = loadColumnFloat4Field(clipmapBuffer, corners.index11, 0u);
+    const float fractionX = corners.bilinearFraction.x;
+    const float fractionY = corners.bilinearFraction.y;
+    const float weight00 = (1.0 - fractionX) * (1.0 - fractionY);
+    const float weight10 = fractionX * (1.0 - fractionY);
+    const float weight01 = (1.0 - fractionX) * fractionY;
+    const float weight11 = fractionX * fractionY;
+    const float inverseSpacing = 1.0 / max(grid.clipmapRingOriginsAndSpacing[corners.ringIndex].z, 0.05);
+    terrainGradientXZOut =
+        float2(lerp(elevationCorner10.x - elevationCorner00.x, elevationCorner11.x - elevationCorner01.x, fractionY) *
+                   inverseSpacing,
+               lerp(elevationCorner01.x - elevationCorner00.x, elevationCorner11.x - elevationCorner10.x, fractionX) *
+                   inverseSpacing);
+
+    GpuColumnContextCell cell = (GpuColumnContextCell)0;
+    cell.elevationAndWater = elevationCorner00 * weight00 + elevationCorner10 * weight10 +
+                             elevationCorner01 * weight01 + elevationCorner11 * weight11;
+    cell.axesChartVectors = blendColumnFloat4Field(clipmapBuffer, corners, 16u);
+    cell.tectonicAndClimate = blendColumnFloat4Field(clipmapBuffer, corners, 32u);
+    cell.surficialThicknesses = blendColumnFloat4Field(clipmapBuffer, corners, 48u);
+    cell.macroCoupling = blendColumnFloat4Field(clipmapBuffer, corners, 64u);
+    cell.gatesAndExposure = blendColumnFloat4Field(clipmapBuffer, corners, 80u);
+    const float4 fluidAuxiliary = blendColumnFloat4Field(clipmapBuffer, corners, 144u);
+    cell.fluidWetness = fluidAuxiliary.x;
+    cell.strataPhasePrimary = fluidAuxiliary.z;
+    const uint nearestIndex =
+        (fractionY >= 0.5) ? ((fractionX >= 0.5) ? corners.index11 : corners.index01)
+                           : ((fractionX >= 0.5) ? corners.index10 : corners.index00);
+    cell.packedMetadata = loadColumnPackedMetadataFromBuffer(clipmapBuffer, nearestIndex);
+
+    if (corners.coarseRingBlendWeight > 1.0e-4) {
+        const SparseSdfToroidalCornerQuery coarse =
+            resolveToroidalClipmapCornersForExactRing(grid, chartXZ, corners.ringIndex + 1u);
+        const float coarseWeight = saturate(corners.coarseRingBlendWeight);
+        const float4 coarseElevationCorner00 = loadColumnFloat4Field(clipmapBuffer, coarse.index00, 0u);
+        const float4 coarseElevationCorner10 = loadColumnFloat4Field(clipmapBuffer, coarse.index10, 0u);
+        const float4 coarseElevationCorner01 = loadColumnFloat4Field(clipmapBuffer, coarse.index01, 0u);
+        const float4 coarseElevationCorner11 = loadColumnFloat4Field(clipmapBuffer, coarse.index11, 0u);
+        const float coarseFractionX = coarse.bilinearFraction.x;
+        const float coarseFractionY = coarse.bilinearFraction.y;
+        const float coarseInverseSpacing = 1.0 / max(grid.clipmapRingOriginsAndSpacing[coarse.ringIndex].z, 0.05);
+        const float2 coarseGradient =
+            float2(lerp(coarseElevationCorner10.x - coarseElevationCorner00.x,
+                        coarseElevationCorner11.x - coarseElevationCorner01.x, coarseFractionY) *
+                       coarseInverseSpacing,
+                   lerp(coarseElevationCorner01.x - coarseElevationCorner00.x,
+                        coarseElevationCorner11.x - coarseElevationCorner10.x, coarseFractionX) *
+                       coarseInverseSpacing);
+        terrainGradientXZOut = lerp(terrainGradientXZOut, coarseGradient, coarseWeight);
+        const float4 coarseElevationAndWater =
+            coarseElevationCorner00 * ((1.0 - coarseFractionX) * (1.0 - coarseFractionY)) +
+            coarseElevationCorner10 * (coarseFractionX * (1.0 - coarseFractionY)) +
+            coarseElevationCorner01 * ((1.0 - coarseFractionX) * coarseFractionY) +
+            coarseElevationCorner11 * (coarseFractionX * coarseFractionY);
+        cell.elevationAndWater = lerp(cell.elevationAndWater, coarseElevationAndWater, coarseWeight);
+        cell.axesChartVectors =
+            lerp(cell.axesChartVectors, blendColumnFloat4Field(clipmapBuffer, coarse, 16u), coarseWeight);
+        cell.tectonicAndClimate =
+            lerp(cell.tectonicAndClimate, blendColumnFloat4Field(clipmapBuffer, coarse, 32u), coarseWeight);
+        cell.surficialThicknesses =
+            lerp(cell.surficialThicknesses, blendColumnFloat4Field(clipmapBuffer, coarse, 48u), coarseWeight);
+        cell.macroCoupling =
+            lerp(cell.macroCoupling, blendColumnFloat4Field(clipmapBuffer, coarse, 64u), coarseWeight);
+        cell.gatesAndExposure =
+            lerp(cell.gatesAndExposure, blendColumnFloat4Field(clipmapBuffer, coarse, 80u), coarseWeight);
+        const float4 coarseFluidAuxiliary = blendColumnFloat4Field(clipmapBuffer, coarse, 144u);
+        cell.fluidWetness = lerp(cell.fluidWetness, coarseFluidAuxiliary.x, coarseWeight);
+        cell.strataPhasePrimary = lerp(cell.strataPhasePrimary, coarseFluidAuxiliary.z, coarseWeight);
+        if (coarseWeight >= 0.5) {
+            const uint coarseNearest =
+                (coarseFractionY >= 0.5) ? ((coarseFractionX >= 0.5) ? coarse.index11 : coarse.index01)
+                                         : ((coarseFractionX >= 0.5) ? coarse.index10 : coarse.index00);
+            cell.packedMetadata = loadColumnPackedMetadataFromBuffer(clipmapBuffer, coarseNearest);
+        }
+    }
+    return cell;
 }
 
 float2 accumulateWetFluidSupportCorners(GpuColumnContextCell cell00, GpuColumnContextCell cell10,

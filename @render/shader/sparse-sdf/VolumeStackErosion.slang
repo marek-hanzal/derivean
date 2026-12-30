@@ -47,24 +47,30 @@ DifferentialErosionResult evaluateDifferentialErosion3D(SparseSdfGridUniforms gr
     // spires.
     const float steepSlopeAttenuation = min(1.0, 1.55 * rsqrt(1.0 + slopeGradient * slopeGradient));
 
-    // Wind & fabric directional erosion modulation (stronger undercuts on exposed flanks).
-    const float2 windVector = columnContext.axesChartVectors.zw;
-    const float windStrength = saturate(length(windVector) * max(recipe.pass1Anisotropy.w, 0.0));
-    const float gullyScale = max(recipe.pass3OverhangAndArch.y, 2.0);
-    const float gullyVariation =
-        0.65 + 0.35 * evaluateExactWorldLockedNoiseSigned(grid, warpSample.warpedChartPointMeters, gullyScale, 0xA19273u);
-    const float windBoost =
-        1.0 + 0.35 * windStrength *
-                  (0.5 + 0.5 * evaluateExactWorldLockedNoiseSigned(grid, warpSample.warpedChartPointMeters,
-                                                                   gullyScale * 0.55, 0xB2A384u));
-
-    // Soft-bed inward undercut recess vs. hard-bed outward caprock protrusion.
+    // Soft-bed inward undercut recess vs. hard-bed outward caprock protrusion (gate 3D noises strictly when active!).
     const float softBedFactor = 1.0 - smoothstep(0.24, 0.52, horizonSample.hardness);
     const float hardBedFactor = smoothstep(0.58, 0.84, horizonSample.hardness);
-    const float recessDepthMeters = max(recipe.pass2And3Carving.z, 0.0) * softBedFactor * cliffWallGate *
-                                    exposureGain * gullyVariation * windBoost * steepSlopeAttenuation;
-    const float protrusionMeters = max(recipe.pass2And3Carving.w, 0.0) * hardBedFactor * cliffWallGate *
-                                   exposureGain * gullyVariation * steepSlopeAttenuation;
+    const float rawRecessAmplitude = max(recipe.pass2And3Carving.z, 0.0) * softBedFactor * cliffWallGate;
+    const float rawProtrusionAmplitude = max(recipe.pass2And3Carving.w, 0.0) * hardBedFactor * cliffWallGate;
+    float recessDepthMeters = 0.0;
+    float protrusionMeters = 0.0;
+    if (rawRecessAmplitude > 1.0e-4 || rawProtrusionAmplitude > 1.0e-4) {
+        const float2 windVector = columnContext.axesChartVectors.zw;
+        const float windStrength = saturate(length(windVector) * max(recipe.pass1Anisotropy.w, 0.0));
+        const float gullyScale = max(recipe.pass3OverhangAndArch.y, 2.0);
+        const float gullyVariation =
+            0.65 +
+            0.35 * evaluateExactWorldLockedNoiseSigned(grid, warpSample.warpedChartPointMeters, gullyScale, 0xA19273u);
+        const float windBoost =
+            windStrength > 1.0e-4
+                ? (1.0 + 0.35 * windStrength *
+                             (0.5 + 0.5 * evaluateExactWorldLockedNoiseSigned(grid, warpSample.warpedChartPointMeters,
+                                                                              gullyScale * 0.55, 0xB2A384u)))
+                : 1.0;
+        const float commonGain = exposureGain * gullyVariation * windBoost * steepSlopeAttenuation;
+        recessDepthMeters = rawRecessAmplitude * commonGain;
+        protrusionMeters = rawProtrusionAmplitude * commonGain;
+    }
 
     // Precipitate terrace lip overhang (mineral rim curtains over active cascade ledges).
     float precipitateLipMeters = 0.0;
@@ -138,4 +144,82 @@ DifferentialErosionResult evaluateDifferentialErosion3D(SparseSdfGridUniforms gr
 
     result.signedDistanceMeters = sculptedDistance;
     return result;
+}
+
+struct DifferentialErosionSlowCache {
+    bool active;
+    float gullyWindMultiplier;
+    float fluteNoise;
+};
+
+DifferentialErosionSlowCache captureDifferentialErosionSlowCache3D(SparseSdfGridUniforms grid, float3 chartPointMeters,
+                                                                   GpuColumnContextCell columnContext,
+                                                                   GpuGeologicalStackRecipe recipe,
+                                                                   StratigraphicWarpSample warpSample,
+                                                                   float bandACarvingEnvelope) {
+    DifferentialErosionSlowCache cache;
+    cache.active = false;
+    cache.gullyWindMultiplier = 1.0;
+    cache.fluteNoise = 0.65;
+    const float columnarAttenuation = 1.0 - smoothstep(0.15, 0.55, saturate(recipe.pass4ColumnarCooling.x));
+    const float carvingGate = saturate(columnContext.gatesAndExposure.y) * saturate(columnContext.gatesAndExposure.z) *
+                              bandACarvingEnvelope * columnarAttenuation;
+    if (carvingGate <= 1.0e-4) {
+        return cache;
+    }
+    cache.active = true;
+    const float2 windVector = columnContext.axesChartVectors.zw;
+    const float windStrength = saturate(length(windVector) * max(recipe.pass1Anisotropy.w, 0.0));
+    const float gullyScale = max(recipe.pass3OverhangAndArch.y, 2.0);
+    const float gullyVariation =
+        0.65 + 0.35 * evaluateExactWorldLockedNoiseSigned(grid, warpSample.warpedChartPointMeters, gullyScale, 0xA19273u);
+    const float windBoost =
+        1.0 + 0.35 * windStrength *
+                  (0.5 + 0.5 * evaluateExactWorldLockedNoiseSigned(grid, warpSample.warpedChartPointMeters,
+                                                                   gullyScale * 0.55, 0xB2A384u));
+    cache.gullyWindMultiplier = gullyVariation * windBoost;
+    if (max(recipe.pass3ArchAndPrecipitate.z, 0.0) > 1.0e-3) {
+        cache.fluteNoise =
+            0.65 + 0.35 * evaluateExactWorldLockedNoiseSigned(grid, chartPointMeters, 2.8, 0xC3B495u);
+    }
+    return cache;
+}
+
+float evaluateDifferentialErosionDistanceFromSlowCache3D(float3 chartPointMeters, float baseSignedDistanceMeters,
+                                                         GpuColumnContextCell columnContext,
+                                                         GpuGeologicalStackRecipe recipe,
+                                                         StratigraphicHorizonSample horizonSample,
+                                                         float bandACarvingEnvelope,
+                                                         DifferentialErosionSlowCache slowCache) {
+    if (!slowCache.active) {
+        return baseSignedDistanceMeters;
+    }
+    const float columnarAttenuation = 1.0 - smoothstep(0.15, 0.55, saturate(recipe.pass4ColumnarCooling.x));
+    const float carvingGate = saturate(columnContext.gatesAndExposure.y) * saturate(columnContext.gatesAndExposure.z) *
+                              bandACarvingEnvelope * columnarAttenuation;
+    const float overhangEnvelope = max(recipe.pass3OverhangAndArch.x, 1.0);
+    const float verticalEnvelope =
+        1.0 - smoothstep(overhangEnvelope * 0.60, overhangEnvelope * 1.35, abs(baseSignedDistanceMeters));
+    if (verticalEnvelope <= 1.0e-4) {
+        return baseSignedDistanceMeters;
+    }
+    const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
+    const float cliffWallGate = smoothstep(0.24, 0.72, slopeGradient);
+    const float exposureGain = lerp(0.45, 1.0, saturate(columnContext.gatesAndExposure.w));
+    const float steepSlopeAttenuation = min(1.0, 1.55 * rsqrt(1.0 + slopeGradient * slopeGradient));
+    const float softBedFactor = 1.0 - smoothstep(0.24, 0.52, horizonSample.hardness);
+    const float hardBedFactor = smoothstep(0.58, 0.84, horizonSample.hardness);
+    const float commonGain = cliffWallGate * exposureGain * slowCache.gullyWindMultiplier * steepSlopeAttenuation;
+    const float recessDepthMeters = max(recipe.pass2And3Carving.z, 0.0) * softBedFactor * commonGain;
+    const float protrusionMeters = max(recipe.pass2And3Carving.w, 0.0) * hardBedFactor * commonGain;
+    float precipitateLipMeters = 0.0;
+    const float maximumLipOverhang = max(recipe.pass3ArchAndPrecipitate.z, 0.0);
+    if (maximumLipOverhang > 1.0e-3) {
+        const float heightOffset = chartPointMeters.y - columnContext.elevationAndWater.x;
+        precipitateLipMeters =
+            maximumLipOverhang * exp(-heightOffset * heightOffset * 1.45) * slowCache.fluteNoise * cliffWallGate *
+            steepSlopeAttenuation;
+    }
+    return baseSignedDistanceMeters +
+           (recessDepthMeters - protrusionMeters - precipitateLipMeters) * carvingGate * verticalEnvelope;
 }

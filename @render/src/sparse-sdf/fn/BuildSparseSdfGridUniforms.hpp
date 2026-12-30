@@ -90,7 +90,20 @@ namespace derivean::render::sparseSdf::detail {
             hasAtmosphere, explicitLapseRate,
             static_cast<double>(surfaceUniforms.solarIrradianceAndLightingOptions.z)));
 
+    bool hasColumnarRecipes = false;
+    bool hasFacetedRecipes = false;
+    if (bandAActive) {
+        for (const GpuGeologicalStackRecipe& recipe : clipmapState.gpuRecipes) {
+            if (recipe.pass4ColumnarCooling.x > 0.15f) {
+                hasColumnarRecipes = true;
+            } else if (recipe.pass4FacetedAndMegablocks.x > 0.05f || recipe.pass4FacetedAndMegablocks.z > 0.05f) {
+                hasFacetedRecipes = true;
+            }
+        }
+    }
     const std::uint32_t gridFlags = sparseSdfGridFlagClipmapValid | (bandAActive ? sparseSdfGridFlagBandAActive : 0U) |
+                                    (hasColumnarRecipes ? sparseSdfGridFlagHasColumnarRecipes : 0U) |
+                                    (hasFacetedRecipes ? sparseSdfGridFlagHasFacetedRecipes : 0U) |
                                     ((clipmapState.minimumValidRingIndex & 0xFU) << 8U);
     float slabMinimumElevationMeters = brickPoolState.activeBricksMinimumElevationMeters - 24.0f;
     float slabMaximumElevationMeters = brickPoolState.activeBricksMaximumElevationMeters + 24.0f;

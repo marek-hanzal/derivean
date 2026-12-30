@@ -1,4 +1,4 @@
-// Cohesive GPU Sparse 3D SDF renderer service (258 lines): coordinates toroidal ColumnContextClipmap updates,
+// Cohesive GPU Sparse 3D SDF renderer service (259 lines): coordinates toroidal ColumnContextClipmap updates,
 // 4-ring brick atlas baking, raymarch visibility dispatch, and 288 KiB collision bubble readback lifecycle.
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 
@@ -227,8 +227,9 @@ bool SparseSignedDistanceRenderer::recordRaymarchVisibilityPass(
         return true;
     }
     const auto started = std::chrono::steady_clock::now();
-    if (!detail::recordSparseSdfVisibilityPasses(commandBuffer, gpuResources_, linearClampSampler_, visibilityResources,
-                                                 cameraFrameUniforms, surfaceUniforms, activeGridUniforms_)) {
+    if (!detail::recordSparseSdfVisibilityPasses(device_, commandBuffer, gpuResources_, linearClampSampler_,
+                                                 visibilityResources, cameraFrameUniforms, surfaceUniforms,
+                                                 activeGridUniforms_)) {
         return false;
     }
     lastRaymarchEncodeMilliseconds_ =

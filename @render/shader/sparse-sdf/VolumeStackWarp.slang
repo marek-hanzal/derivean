@@ -1,4 +1,4 @@
-// Cohesive VolumeStack Pass 1 (285 lines): anisotropic 3D stratigraphic domain warp with optional analytical
+// Cohesive VolumeStack Pass 1 (383 lines): anisotropic 3D stratigraphic domain warp with optional analytical
 // chain-rule Jacobian for zero-noise tetrahedron normal taps, dipping homocline/limb bedding tilt, asymmetric
 // overturned folds with strike plunge, smooth harmonic strata undulation, and radial uplift strata bending.
 #pragma once
@@ -275,11 +275,109 @@ StratigraphicWarpSample evaluateStratigraphicWarpWithJacobian3D(SparseSdfGridUni
                                        columnContext, recipe, filterWidthMeters);
 }
 
+// Value-only stratigraphic warp offset (zero analytical Jacobian gradient code linked into fast resolve shaders).
+float3 evaluateStratigraphicWarpOffsetOnly3D(SparseSdfGridUniforms grid, float3 chartPointMeters,
+                                             GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe,
+                                             float filterWidthMeters) {
+    const float2 rawStrike = columnContext.axesChartVectors.xy;
+    const float strikeLength = length(rawStrike);
+    const float2 strikeHorizontal = strikeLength > 1.0e-4 ? (rawStrike / strikeLength) : float2(1.0, 0.0);
+    const float3 strikeUnit = float3(strikeHorizontal.x, 0.0, strikeHorizontal.y);
+    const float fabricStrength =
+        saturate(columnContext.tectonicAndClimate.w * max(recipe.pass1Anisotropy.z, 0.0));
+    const float verticalCoupling = saturate(recipe.pass1Anisotropy.y);
+    const bool evaluateVerticalWarp = verticalCoupling > 1.0e-4;
+
+    float3 warpOffsetMeters = float3(0.0, 0.0, 0.0);
+    const float macroAmplitude = recipe.pass1UpliftAndMacroWarp.w *
+                                 evaluateNyquistGate(recipe.pass1WarpMesoMicro.x, filterWidthMeters);
+    if (macroAmplitude > 1.0e-4) {
+        const float3 macroAnisotropyScale = float3(1.0, 1.0, 1.0) - 0.35 * fabricStrength * abs(strikeUnit);
+        const float3 macroValues = evaluateWorldLockedNoiseSignedTriple(
+            grid, chartPointMeters * macroAnisotropyScale, max(recipe.pass1WarpMesoMicro.x, 1.0), 0x11A3B1u, 0x22C5D3u,
+            0x33E7F5u, evaluateVerticalWarp);
+        warpOffsetMeters += float3(macroValues.x, macroValues.y * verticalCoupling, macroValues.z) * macroAmplitude;
+    }
+
+    const float mesoAmplitude = recipe.pass1WarpMesoMicro.y *
+                                evaluateNyquistGate(recipe.pass1WarpMesoMicro.z, filterWidthMeters);
+    if (mesoAmplitude > 1.0e-4) {
+        const float3 mesoValues = evaluateWorldLockedNoiseSignedTriple(
+            grid, chartPointMeters + warpOffsetMeters * 0.65, max(recipe.pass1WarpMesoMicro.z, 0.5), 0x44A119u,
+            0x55B22Bu, 0x66C33Du, evaluateVerticalWarp);
+        warpOffsetMeters += float3(mesoValues.x, mesoValues.y * verticalCoupling, mesoValues.z) * mesoAmplitude;
+    }
+
+    const float microAmplitude = recipe.pass1WarpMesoMicro.w *
+                                 evaluateNyquistGate(recipe.pass1Anisotropy.x, filterWidthMeters);
+    if (microAmplitude > 1.0e-4) {
+        const float3 microValues = evaluateWorldLockedNoiseSignedTriple(
+            grid, chartPointMeters + warpOffsetMeters, max(recipe.pass1Anisotropy.x, 0.25), 0x77D44Fu, 0x88E561u,
+            0x99F673u, evaluateVerticalWarp);
+        warpOffsetMeters += float3(microValues.x, microValues.y * verticalCoupling, microValues.z) * microAmplitude;
+    }
+    return warpOffsetMeters;
+}
+
 StratigraphicWarpSample evaluateStratigraphicWarp3D(SparseSdfGridUniforms grid, float3 chartPointMeters,
                                                     GpuColumnContextCell columnContext,
                                                     GpuGeologicalStackRecipe recipe, float filterWidthMeters) {
-    const StratigraphicWarpJacobian warpJacobian = evaluateStratigraphicWarpOffsetAndOptionalJacobian3D(
-        grid, chartPointMeters, columnContext, recipe, filterWidthMeters, false);
-    return finalizeStratigraphicWarp3D(grid, chartPointMeters, warpJacobian.centerWarpOffsetMeters, warpJacobian,
+    StratigraphicWarpJacobian zeroJacobian;
+    zeroJacobian.centerWarpOffsetMeters =
+        evaluateStratigraphicWarpOffsetOnly3D(grid, chartPointMeters, columnContext, recipe, filterWidthMeters);
+    zeroJacobian.gradientRowX = float3(0.0, 0.0, 0.0);
+    zeroJacobian.gradientRowY = float3(0.0, 0.0, 0.0);
+    zeroJacobian.gradientRowZ = float3(0.0, 0.0, 0.0);
+    return finalizeStratigraphicWarp3D(grid, chartPointMeters, zeroJacobian.centerWarpOffsetMeters, zeroJacobian,
+                                       columnContext, recipe, filterWidthMeters);
+}
+
+// Vertical-only stratigraphic warp for resolve/erosion paths when horizontal tilt/fold/fault/joints are inactive:
+// skips 6 of 9 world-locked 3D lattice noises (or all 9 when verticalCoupling == 0) with identical vertical depth!
+StratigraphicWarpSample evaluateStratigraphicWarpVerticalOnly3D(SparseSdfGridUniforms grid, float3 chartPointMeters,
+                                                                GpuColumnContextCell columnContext,
+                                                                GpuGeologicalStackRecipe recipe,
+                                                                float filterWidthMeters) {
+    const float verticalCoupling = saturate(recipe.pass1Anisotropy.y);
+    float verticalWarpMeters = 0.0;
+    if (verticalCoupling > 1.0e-4) {
+        const float2 rawStrike = columnContext.axesChartVectors.xy;
+        const float strikeLength = length(rawStrike);
+        const float2 strikeHorizontal = strikeLength > 1.0e-4 ? (rawStrike / strikeLength) : float2(1.0, 0.0);
+        const float3 strikeUnit = float3(strikeHorizontal.x, 0.0, strikeHorizontal.y);
+        const float fabricStrength =
+            saturate(columnContext.tectonicAndClimate.w * max(recipe.pass1Anisotropy.z, 0.0));
+        const float macroAmplitude = recipe.pass1UpliftAndMacroWarp.w *
+                                     evaluateNyquistGate(recipe.pass1WarpMesoMicro.x, filterWidthMeters);
+        if (macroAmplitude > 1.0e-4) {
+            const float3 macroAnisotropyScale = float3(1.0, 1.0, 1.0) - 0.35 * fabricStrength * abs(strikeUnit);
+            verticalWarpMeters +=
+                evaluateWorldLockedNoiseSigned(grid, chartPointMeters * macroAnisotropyScale,
+                                               max(recipe.pass1WarpMesoMicro.x, 1.0), 0x22C5D3u) *
+                (verticalCoupling * macroAmplitude);
+        }
+        const float mesoAmplitude = recipe.pass1WarpMesoMicro.y *
+                                    evaluateNyquistGate(recipe.pass1WarpMesoMicro.z, filterWidthMeters);
+        if (mesoAmplitude > 1.0e-4) {
+            verticalWarpMeters +=
+                evaluateWorldLockedNoiseSigned(grid, chartPointMeters + float3(0.0, verticalWarpMeters * 0.65, 0.0),
+                                               max(recipe.pass1WarpMesoMicro.z, 0.5), 0x55B22Bu) *
+                (verticalCoupling * mesoAmplitude);
+        }
+        const float microAmplitude = recipe.pass1WarpMesoMicro.w *
+                                     evaluateNyquistGate(recipe.pass1Anisotropy.x, filterWidthMeters);
+        if (microAmplitude > 1.0e-4) {
+            verticalWarpMeters +=
+                evaluateWorldLockedNoiseSigned(grid, chartPointMeters + float3(0.0, verticalWarpMeters, 0.0),
+                                               max(recipe.pass1Anisotropy.x, 0.25), 0x88E561u) *
+                (verticalCoupling * microAmplitude);
+        }
+    }
+    StratigraphicWarpJacobian zeroJacobian;
+    zeroJacobian.centerWarpOffsetMeters = float3(0.0, verticalWarpMeters, 0.0);
+    zeroJacobian.gradientRowX = float3(0.0, 0.0, 0.0);
+    zeroJacobian.gradientRowY = float3(0.0, 0.0, 0.0);
+    zeroJacobian.gradientRowZ = float3(0.0, 0.0, 0.0);
+    return finalizeStratigraphicWarp3D(grid, chartPointMeters, zeroJacobian.centerWarpOffsetMeters, zeroJacobian,
                                        columnContext, recipe, filterWidthMeters);
 }
