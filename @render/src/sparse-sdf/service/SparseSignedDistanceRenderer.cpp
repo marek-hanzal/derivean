@@ -191,11 +191,12 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
         activeForCurrentFrame_ = bandAActive;
         const auto latestField = collisionBubbleController_.latestCollisionField();
         const detail::CollisionBubbleRefreshRequest bubbleRequest = detail::planCollisionBubbleRefreshRequest(
-            explorer, observerChartMeters, planetRadiusMeters, nextIdentity.sourceMatterRevision,
+            explorer, relief, observerChartMeters, planetRadiusMeters, nextIdentity.sourceMatterRevision,
             nextIdentity.liveOverlayRevision, allowProgressiveStreaming, identityChanged, latestField.get());
-        collisionBubbleController_.requestRefreshIfNeeded(
-            bubbleRequest.centerChartMeters, explorer.up, explorer.east, planetRadiusMeters,
-            nextIdentity.sourceMatterRevision, nextIdentity.liveOverlayRevision, bubbleRequest.requireImmediateSync);
+        collisionBubbleController_.requestRefreshIfNeeded(bubbleRequest.centerChartMeters, explorer.up, explorer.east,
+                                                          planetRadiusMeters, nextIdentity.sourceMatterRevision,
+                                                          bubbleRequest.collisionOverlayRevision,
+                                                          bubbleRequest.requireImmediateSync);
     }
 
     lastBakeEncodeMilliseconds_ =

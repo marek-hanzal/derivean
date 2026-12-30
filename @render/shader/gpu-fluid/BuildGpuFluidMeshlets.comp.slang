@@ -240,7 +240,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     sharedThreadMinimumProjected[linearThread] = threadMinimumProjected;
     sharedThreadMaximumProjected[linearThread] = threadMaximumProjected;
     sharedThreadMaximumWaveHeight[linearThread] = threadMaximumWaveHeight;
-    GroupMemoryBarrierWithGroupSync();
+    AllMemoryBarrierWithGroupSync();
 
     // Pass 5: Write 32 watertight downward perimeter skirt vertices.
     const float skirtDropMeters = clamp(meshletEdgeMeters * 0.035, 0.25, 220.0);

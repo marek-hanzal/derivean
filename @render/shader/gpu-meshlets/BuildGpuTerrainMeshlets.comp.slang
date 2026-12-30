@@ -198,7 +198,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         vertex.chartNormalAndSlope = float4(chartNormalUnit, resolvedSlope);
         meshletVertices[baseVertexOffset + vertexSlot] = vertex;
     }
-    GroupMemoryBarrierWithGroupSync();
+    AllMemoryBarrierWithGroupSync();
 
     // Pass 4: Write 32 watertight downward perimeter skirt vertices (copying exact border coordinates & normals).
     const float skirtDropMeters = clamp(meshletEdgeMeters * 0.045, 0.45, 450.0);

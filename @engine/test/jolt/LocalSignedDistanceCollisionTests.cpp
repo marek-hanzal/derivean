@@ -1,4 +1,4 @@
-// Cohesive local SDF collision and procedural rock mesh test suite (522 lines): verifies binary16 trilinear SDF
+// Cohesive local SDF collision and procedural rock mesh test suite (632 lines): verifies binary16 trilinear SDF
 // sampling, Surface Nets arch navigation, revision invalidation, empty-bubble/2.5D fallback, and rock clasts.
 #include "jolt/LocalSignedDistanceCollisionTests.hpp"
 
@@ -9,6 +9,7 @@
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-player-collision/fn/EvaluateLocalFlowCollisionInvalidation.hpp"
 #include "surface-player-collision/fn/ExtractSurfaceNetsCollisionMesh.hpp"
 #include "surface-player-collision/fn/RefreshLocalSignedDistanceCollisionBody.hpp"
 #include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
@@ -338,6 +339,115 @@ using namespace surfaceExplorer;
     return true;
 }
 
+[[nodiscard]] bool verifyLocalFlowCollisionOverlayRevisionCoupling() {
+    constexpr double planetRadiusMeters = 6'371'000.0;
+    SurfaceExplorer explorer = placeSurfaceExplorer({0.0, 1.0, 0.0});
+    static_cast<void>(alignTerrainChart(explorer, planetRadiusMeters));
+    explorer.flying = false;
+    explorer.chartMeters = {0.0, 0.0};
+    explorer.altitudeMeters = 0.0;
+
+    const glm::dvec3 surfFeetMeters{0.0, 0.05, 0.0};
+    const glm::dvec3 highDryFeetMeters{0.0, 25.0, 0.0};
+
+    SurfaceRelief relief{};
+    const auto baseCollisionPair = computeSurfaceCollisionRevisionPair(&relief);
+    const auto initialPair =
+        computeLocalSignedDistanceCollisionRevisionPair(explorer, &relief, planetRadiusMeters, surfFeetMeters);
+    if (initialPair != baseCollisionPair) {
+        std::fprintf(stderr, "[FAIL] LocalSdfCollision: baseline collision revision diverged without localFlow\n");
+        return false;
+    }
+
+    auto makeLocalFlow = [&](SurfaceFlowFluidKind fluidKind, std::uint64_t patchRevision, bool ambientOnly) {
+        constexpr std::uint32_t sideCells = 4U;
+        constexpr std::size_t cellCount = static_cast<std::size_t>(sideCells) * static_cast<std::size_t>(sideCells);
+        auto snapshot = std::make_shared<LocalSurfaceFlowSnapshot>();
+        snapshot->centerDirectionUnit = explorer.up;
+        snapshot->eastAxisUnit = explorer.east;
+        snapshot->southAxisUnit = explorer.south;
+        snapshot->planetRadiusMeters = planetRadiusMeters;
+        snapshot->minimumNormalDot = 0.99;
+        snapshot->gridSideCells = sideCells;
+        snapshot->cellSpacingMeters = 2.0;
+        snapshot->halfExtentMeters = 4.0;
+        snapshot->patchRevision = patchRevision;
+        snapshot->fluidKind = fluidKind;
+        snapshot->hasActiveMobileFlow = true;
+        snapshot->ambientOnly = ambientOnly;
+        snapshot->surfaceElevationMeters.assign(cellCount, 0.0);
+        snapshot->temperatureKelvin.assign(cellCount, fluidKind == SurfaceFlowFluidKind::Water ? 288.0f : 1450.0f);
+        snapshot->matteAlbedoRgb.assign(cellCount, {0.2f, 0.2f, 0.2f});
+        snapshot->mobileDepthMeters.assign(cellCount, 1.0f);
+        return snapshot;
+    };
+
+    // Active !ambientOnly water flow near feet must change ONLY the collision overlay revision on patchRevision steps
+    // while leaving the base solid/clipmap liveOverlayRevision untouched.
+    relief.localFlow = makeLocalFlow(SurfaceFlowFluidKind::Water, 1U, false);
+    const auto waterStepOne =
+        computeLocalSignedDistanceCollisionRevisionPair(explorer, &relief, planetRadiusMeters, surfFeetMeters);
+    if (waterStepOne.second == baseCollisionPair.second ||
+        computeSurfaceCollisionRevisionPair(&relief).second != baseCollisionPair.second) {
+        std::fprintf(stderr,
+                     "[FAIL] LocalSdfCollision: active !ambientOnly water flow did not isolate collision revision\n");
+        return false;
+    }
+
+    auto coupledField = buildAnalyticalArchCollisionField(explorer, planetRadiusMeters, &relief);
+    coupledField->liveOverlayRevision = waterStepOne.second;
+    if (!canUseLocalSignedDistanceCollisionField(explorer, &relief, coupledField, planetRadiusMeters, surfFeetMeters)) {
+        std::fprintf(stderr, "[FAIL] LocalSdfCollision: matching active local-flow collision field was rejected\n");
+        return false;
+    }
+
+    relief.localFlow = makeLocalFlow(SurfaceFlowFluidKind::Water, 2U, false);
+    const auto waterStepTwo =
+        computeLocalSignedDistanceCollisionRevisionPair(explorer, &relief, planetRadiusMeters, surfFeetMeters);
+    if (waterStepTwo.second == baseCollisionPair.second || waterStepTwo.second == waterStepOne.second ||
+        canUseLocalSignedDistanceCollisionField(explorer, &relief, coupledField, planetRadiusMeters, surfFeetMeters)) {
+        std::fprintf(stderr, "[FAIL] LocalSdfCollision: incrementing !ambientOnly water patchRevision did not "
+                             "invalidate collision bubble\n");
+        return false;
+    }
+
+    // When doesLocalSurfaceFlowAffectSolidCollision == false (feet 25 m above water), revision stays at base.
+    const auto farAboveWaterPair =
+        computeLocalSignedDistanceCollisionRevisionPair(explorer, &relief, planetRadiusMeters, highDryFeetMeters);
+    if (farAboveWaterPair.second != baseCollisionPair.second) {
+        std::fprintf(stderr,
+                     "[FAIL] LocalSdfCollision: non-affecting water flow unexpectedly mutated collision revision\n");
+        return false;
+    }
+
+    // When ambientOnly == true, incrementing patchRevision must keep collision overlay revision unchanged.
+    relief.localFlow = makeLocalFlow(SurfaceFlowFluidKind::Water, 3U, true);
+    const auto ambientWaterPair =
+        computeLocalSignedDistanceCollisionRevisionPair(explorer, &relief, planetRadiusMeters, surfFeetMeters);
+    if (ambientWaterPair.second != baseCollisionPair.second) {
+        std::fprintf(stderr, "[FAIL] LocalSdfCollision: ambientOnly water flow unexpectedly mutated collision "
+                             "revision\n");
+        return false;
+    }
+
+    // Active !ambientOnly non-water flow affects solid collision everywhere; ambientOnly stays at base.
+    relief.localFlow = makeLocalFlow(SurfaceFlowFluidKind::Magma, 1U, false);
+    const auto moltenStepOne =
+        computeLocalSignedDistanceCollisionRevisionPair(explorer, &relief, planetRadiusMeters, highDryFeetMeters);
+    relief.localFlow = makeLocalFlow(SurfaceFlowFluidKind::Magma, 2U, false);
+    const auto moltenStepTwo =
+        computeLocalSignedDistanceCollisionRevisionPair(explorer, &relief, planetRadiusMeters, highDryFeetMeters);
+    relief.localFlow = makeLocalFlow(SurfaceFlowFluidKind::Magma, 3U, true);
+    const auto ambientMoltenPair =
+        computeLocalSignedDistanceCollisionRevisionPair(explorer, &relief, planetRadiusMeters, highDryFeetMeters);
+    if (moltenStepOne.second == baseCollisionPair.second || moltenStepTwo.second == moltenStepOne.second ||
+        ambientMoltenPair.second != baseCollisionPair.second) {
+        std::fprintf(stderr, "[FAIL] LocalSdfCollision: molten local-flow collision revision gating mismatch\n");
+        return false;
+    }
+    return true;
+}
+
 [[nodiscard]] bool verifyProceduralRockBoulderMeshes() {
     for (std::uint32_t seed = 0U; seed < 8U; ++seed) {
         const proceduralRockMesh::ProceduralRockMesh mesh = proceduralRockMesh::buildProceduralRockBoulderMesh(seed);
@@ -515,7 +625,7 @@ using namespace surfaceExplorer;
 
 bool checkLocalSignedDistanceCollisionAndRockMeshes() {
     return verifyBinary16AndTrilinearFieldSampling() && verifyArchSurfaceNetsAndJoltNavigation() &&
-           verifyInvalidationAndChartFrameIdentityRejection() &&
+           verifyInvalidationAndChartFrameIdentityRejection() && verifyLocalFlowCollisionOverlayRevisionCoupling() &&
            verifyZeroCrossingFreeBubbleAndSculptedFallbackParity() && verifyProceduralRockBoulderMeshes();
 }
 

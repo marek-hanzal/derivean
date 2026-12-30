@@ -8,6 +8,7 @@
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
+#include "surface-player-collision/fn/EvaluateLocalFlowCollisionInvalidation.hpp"
 #include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
@@ -133,13 +134,14 @@ namespace derivean::render::sparseSdf::detail {
 
 struct CollisionBubbleRefreshRequest {
     glm::vec3 centerChartMeters{0.0f, 0.0f, 0.0f};
+    std::uint64_t collisionOverlayRevision = 0U;
     bool requireImmediateSync = false;
 };
 
 [[nodiscard]] inline CollisionBubbleRefreshRequest planCollisionBubbleRefreshRequest(
-    const engine::surfaceExplorer::SurfaceExplorer& explorer, const glm::vec3& observerChartMeters,
-    double planetRadiusMeters, std::uint64_t sourceMatterRevision, std::uint64_t liveOverlayRevision,
-    bool allowProgressiveStreaming, bool identityChanged,
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief* relief,
+    const glm::vec3& observerChartMeters, double planetRadiusMeters, std::uint64_t sourceMatterRevision,
+    std::uint64_t liveOverlayRevision, bool allowProgressiveStreaming, bool identityChanged,
     const engine::surfaceExplorer::LocalSignedDistanceCollisionField* latestField) noexcept {
     const float playerFeetElevationMeters =
         observerChartMeters.y - static_cast<float>(engine::surfaceExplorer::eyeHeightMeters);
@@ -153,16 +155,20 @@ struct CollisionBubbleRefreshRequest {
     const glm::dvec3 playerFeetChartMeters{static_cast<double>(observerChartMeters.x),
                                            static_cast<double>(playerFeetElevationMeters),
                                            static_cast<double>(observerChartMeters.z)};
+    const std::uint64_t collisionOverlayRevision =
+        engine::surfaceExplorer::computeLocalSignedDistanceCollisionOverlayRevision(
+            explorer, relief, planetRadiusMeters, playerFeetChartMeters, liveOverlayRevision);
     const glm::dvec3 playerHeadChartMeters =
         playerFeetChartMeters +
         glm::dvec3{0.0, static_cast<double>(engine::surfaceExplorer::surfacePlayerClearanceMeters), 0.0};
     const bool latestFieldCoversPlayer = latestField != nullptr &&
                                          latestField->matchesContext(explorer.up, explorer.east, planetRadiusMeters,
-                                                                     sourceMatterRevision, liveOverlayRevision) &&
+                                                                     sourceMatterRevision, collisionOverlayRevision) &&
                                          latestField->containsChartPoint(playerFeetChartMeters, 1.5) &&
                                          latestField->containsChartPoint(playerHeadChartMeters, 1.0);
     return CollisionBubbleRefreshRequest{
         .centerChartMeters = collisionBubbleCenterMeters,
+        .collisionOverlayRevision = collisionOverlayRevision,
         .requireImmediateSync =
             !explorer.flying && (!allowProgressiveStreaming || identityChanged || !latestFieldCoversPlayer),
     };

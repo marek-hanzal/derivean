@@ -2,6 +2,7 @@
 
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
+#include "surface-player-collision/fn/EvaluateLocalFlowCollisionInvalidation.hpp"
 #include "surface-player-collision/fn/ExtractSurfaceNetsCollisionMesh.hpp"
 #include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
@@ -37,10 +38,10 @@ struct LocalSignedDistanceCollisionBodyState {
     if (explorer.flying || !field || !field->isReady()) {
         return false;
     }
-    const auto [expectedSourceMatterRevision, expectedLiveOverlayRevision] =
-        computeSurfaceCollisionRevisionPair(relief);
+    const auto [expectedSourceMatterRevision, expectedCollisionOverlayRevision] =
+        computeLocalSignedDistanceCollisionRevisionPair(explorer, relief, radiusMeters, feetMeters);
     if (!field->matchesContext(explorer.up, explorer.east, radiusMeters, expectedSourceMatterRevision,
-                               expectedLiveOverlayRevision)) {
+                               expectedCollisionOverlayRevision)) {
         return false;
     }
     const glm::dvec3 headMeters = feetMeters + glm::dvec3{0.0, static_cast<double>(surfacePlayerClearanceMeters), 0.0};

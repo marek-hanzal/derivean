@@ -7,6 +7,7 @@
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
+#include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -116,6 +117,32 @@ inline constexpr float minimumActiveWaterMobileDepthMeters = 1.0e-3f;
                                          ocean.seaIceFreeboardDeltaMeters > 0.0 || ocean.seaIceBlendWeight > 0.0f;
     return hasFloatingSeaIceNearby &&
            std::abs(feetMeters.y - planetarySurfaceElevationMeters) <= seaIceCollisionProximityMeters;
+}
+
+// Mixes active !ambientOnly local-flow patchRevision into the collision-bubble overlay revision ONLY when the flow
+// affects solid collision at the player's location, leaving SurfaceFrameIdentity::liveOverlayRevision unchanged so
+// dirty-rect clipmap updates stay intact.
+[[nodiscard]] inline std::uint64_t computeLocalSignedDistanceCollisionOverlayRevision(
+    const SurfaceExplorer& explorer, const SurfaceRelief* relief, double radiusMeters, glm::dvec3 feetMeters,
+    std::uint64_t baseLiveOverlayRevision) noexcept {
+    if (relief == nullptr || !relief->localFlow || !hasValidLocalSurfaceFlowSnapshot(*relief->localFlow) ||
+        relief->localFlow->ambientOnly) {
+        return baseLiveOverlayRevision;
+    }
+    const LocalSurfaceFlowSnapshot* activeFlow = relief->localFlow.get();
+    if (!doesLocalSurfaceFlowAffectSolidCollision(explorer, relief, activeFlow, radiusMeters, feetMeters)) {
+        return baseLiveOverlayRevision;
+    }
+    const std::uint64_t flowRevision = std::max<std::uint64_t>(activeFlow->patchRevision, 1U);
+    return mixSurfaceRevisionHashWord(baseLiveOverlayRevision ^
+                                      mixSurfaceRevisionHashWord(flowRevision + baseLiveOverlayRevision));
+}
+
+[[nodiscard]] inline std::pair<std::uint64_t, std::uint64_t> computeLocalSignedDistanceCollisionRevisionPair(
+    const SurfaceExplorer& explorer, const SurfaceRelief* relief, double radiusMeters, glm::dvec3 feetMeters) noexcept {
+    const auto [sourceMatterRevision, baseLiveOverlayRevision] = computeSurfaceCollisionRevisionPair(relief);
+    return {sourceMatterRevision, computeLocalSignedDistanceCollisionOverlayRevision(
+                                      explorer, relief, radiusMeters, feetMeters, baseLiveOverlayRevision)};
 }
 
 } // namespace derivean::engine::surfaceExplorer

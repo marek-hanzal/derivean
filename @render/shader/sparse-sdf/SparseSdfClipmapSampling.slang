@@ -115,25 +115,63 @@ float2 loadColumnElevationAndSlopeFromBuffer(ColumnContextClipmapBuffer clipmapB
     return float2(elevationAndWater.x, elevationAndWater.w);
 }
 
-GpuColumnContextCell sampleColumnContextCell(SparseSdfGridUniforms grid, ColumnContextClipmapBuffer clipmapBuffer,
-                                             float2 chartXZ) {
+float2 accumulateWetFluidSupportCorners(GpuColumnContextCell cell00, GpuColumnContextCell cell10,
+                                        GpuColumnContextCell cell01, GpuColumnContextCell cell11,
+                                        float2 bilinearFraction) {
+    const float weight00 = (1.0 - bilinearFraction.x) * (1.0 - bilinearFraction.y) *
+                           unpackFluidChannelsUnorm8x4(cell00.packedFluidChannels).w;
+    const float weight10 = bilinearFraction.x * (1.0 - bilinearFraction.y) *
+                           unpackFluidChannelsUnorm8x4(cell10.packedFluidChannels).w;
+    const float weight01 = (1.0 - bilinearFraction.x) * bilinearFraction.y *
+                           unpackFluidChannelsUnorm8x4(cell01.packedFluidChannels).w;
+    const float weight11 = bilinearFraction.x * bilinearFraction.y *
+                           unpackFluidChannelsUnorm8x4(cell11.packedFluidChannels).w;
+    const float presenceSum = weight00 + weight10 + weight01 + weight11;
+    const float weightedElevationSum = cell00.elevationAndWater.z * weight00 + cell10.elevationAndWater.z * weight10 +
+                                       cell01.elevationAndWater.z * weight01 + cell11.elevationAndWater.z * weight11;
+    return float2(weightedElevationSum, presenceSum);
+}
+
+GpuColumnContextCell sampleColumnContextCellWithFluidSupport(SparseSdfGridUniforms grid,
+                                                             ColumnContextClipmapBuffer clipmapBuffer, float2 chartXZ,
+                                                             out float fluidSupportElevationMetersOut,
+                                                             out float fluidPresenceWeightOut) {
     const SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCorners(grid, chartXZ);
-    GpuColumnContextCell fineCell = blendColumnContextCells(
-        loadColumnContextCellFromBuffer(clipmapBuffer, corners.index00),
-        loadColumnContextCellFromBuffer(clipmapBuffer, corners.index10),
-        loadColumnContextCellFromBuffer(clipmapBuffer, corners.index01),
-        loadColumnContextCellFromBuffer(clipmapBuffer, corners.index11), corners.bilinearFraction);
+    const GpuColumnContextCell cell00 = loadColumnContextCellFromBuffer(clipmapBuffer, corners.index00);
+    const GpuColumnContextCell cell10 = loadColumnContextCellFromBuffer(clipmapBuffer, corners.index10);
+    const GpuColumnContextCell cell01 = loadColumnContextCellFromBuffer(clipmapBuffer, corners.index01);
+    const GpuColumnContextCell cell11 = loadColumnContextCellFromBuffer(clipmapBuffer, corners.index11);
+    GpuColumnContextCell fineCell = blendColumnContextCells(cell00, cell10, cell01, cell11, corners.bilinearFraction);
+    float2 fluidSupportAccumulation =
+        accumulateWetFluidSupportCorners(cell00, cell10, cell01, cell11, corners.bilinearFraction);
     if (corners.coarseRingBlendWeight > 1.0e-4) {
         const SparseSdfToroidalCornerQuery coarseCorners =
             resolveToroidalClipmapCornersForExactRing(grid, chartXZ, corners.ringIndex + 1u);
+        const GpuColumnContextCell coarseCell00 = loadColumnContextCellFromBuffer(clipmapBuffer, coarseCorners.index00);
+        const GpuColumnContextCell coarseCell10 = loadColumnContextCellFromBuffer(clipmapBuffer, coarseCorners.index10);
+        const GpuColumnContextCell coarseCell01 = loadColumnContextCellFromBuffer(clipmapBuffer, coarseCorners.index01);
+        const GpuColumnContextCell coarseCell11 = loadColumnContextCellFromBuffer(clipmapBuffer, coarseCorners.index11);
         const GpuColumnContextCell coarseCell = blendColumnContextCells(
-            loadColumnContextCellFromBuffer(clipmapBuffer, coarseCorners.index00),
-            loadColumnContextCellFromBuffer(clipmapBuffer, coarseCorners.index10),
-            loadColumnContextCellFromBuffer(clipmapBuffer, coarseCorners.index01),
-            loadColumnContextCellFromBuffer(clipmapBuffer, coarseCorners.index11), coarseCorners.bilinearFraction);
-        fineCell = lerpColumnContextCells(fineCell, coarseCell, corners.coarseRingBlendWeight);
+            coarseCell00, coarseCell10, coarseCell01, coarseCell11, coarseCorners.bilinearFraction);
+        const float coarseWeight = saturate(corners.coarseRingBlendWeight);
+        fineCell = lerpColumnContextCells(fineCell, coarseCell, coarseWeight);
+        const float2 coarseFluidAccumulation = accumulateWetFluidSupportCorners(
+            coarseCell00, coarseCell10, coarseCell01, coarseCell11, coarseCorners.bilinearFraction);
+        fluidSupportAccumulation = lerp(fluidSupportAccumulation, coarseFluidAccumulation, coarseWeight);
     }
+    fluidPresenceWeightOut = fluidSupportAccumulation.y;
+    fluidSupportElevationMetersOut =
+        fluidSupportAccumulation.y > 1.0e-4 ? (fluidSupportAccumulation.x / fluidSupportAccumulation.y)
+                                            : fineCell.elevationAndWater.x;
     return fineCell;
+}
+
+GpuColumnContextCell sampleColumnContextCell(SparseSdfGridUniforms grid, ColumnContextClipmapBuffer clipmapBuffer,
+                                             float2 chartXZ) {
+    float unusedFluidSupportElevationMeters = 0.0;
+    float unusedFluidPresenceWeight = 0.0;
+    return sampleColumnContextCellWithFluidSupport(grid, clipmapBuffer, chartXZ, unusedFluidSupportElevationMeters,
+                                                   unusedFluidPresenceWeight);
 }
 
 float2 blendColumnElevationAndSlopeCorners(ColumnContextClipmapBuffer clipmapBuffer,
