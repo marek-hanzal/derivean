@@ -53,6 +53,10 @@ namespace derivean::render::world {
         atlas.totalVertexCount += static_cast<std::uint32_t>(boulderMesh.vertices.size());
         atlas.totalTriangleCount += indexCount / 3U;
     }
+    // Keep the static 16-bit index buffer 4-byte aligned for compute visibility attribute resolution.
+    if ((atlas.triangleIndices.size() & 1U) != 0U) {
+        atlas.triangleIndices.push_back(0U);
+    }
 
     return atlas;
 }

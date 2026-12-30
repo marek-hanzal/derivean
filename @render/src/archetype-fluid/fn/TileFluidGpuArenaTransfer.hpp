@@ -31,7 +31,8 @@ namespace derivean::render::archetypeFluid::detail {
         return false;
     }
     if (indexState.indexBuffer == nullptr) {
-        const SDL_GPUBufferCreateInfo indexDescription{SDL_GPU_BUFFERUSAGE_INDEX, byteCount, 0U};
+        const SDL_GPUBufferCreateInfo indexDescription{
+            SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, byteCount, 0U};
         indexState.indexBuffer = SDL_CreateGPUBuffer(device, &indexDescription);
         if (indexState.indexBuffer == nullptr) {
             return false;
@@ -90,7 +91,7 @@ inline void releaseStaticFluidStitchedIndexBuffer(SDL_GPUDevice* device,
 
     if (arenaState.vertexStorageBuffer == nullptr || arenaState.vertexCapacityCount < requiredVertices) {
         const SDL_GPUBufferCreateInfo vertexDescription{
-            SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+            SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
             targetVertices * static_cast<std::uint32_t>(sizeof(ArchetypeFluidGpuVertex)),
             0U,
         };

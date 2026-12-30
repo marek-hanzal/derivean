@@ -2,12 +2,13 @@
 
 #include "archetype-instances/constant/ArchetypeInstanceConstants.hpp"
 #include "archetype-instances/schema/ArchetypeInstanceDrawBucket.hpp"
+#include "archetype-instances/schema/ArchetypeInstanceGpuRecord.hpp"
 #include "archetype-instances/schema/ArchetypeInstanceMeshRange.hpp"
 #include "archetype-instances/schema/CompiledTileArchetypeInstances.hpp"
-#include "cascade-shadows/schema/CascadeShadowShaderUniforms.hpp"
 #include "cascade-shadows/schema/SurfaceDepthPassMode.hpp"
-#include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
+#include "visibility-buffer/schema/VisibilityChannelBindings.hpp"
+#include "visibility-buffer/schema/VisibilityDrawRecord.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <array>
@@ -23,28 +24,11 @@ namespace device {
 class GraphicsDevice;
 } // namespace device
 
-namespace world {
-class AtmosphereLookupTextures;
-class CascadeShadowRenderer;
-class ScreenSpaceAmbientOcclusion;
-class SurfaceLightingClipmap;
-class VolumetricCloudNoiseTextures;
-} // namespace world
-
 namespace archetypeInstances {
 
-// Optional 1x1 fallback samplers/textures used only when an individual atmospheric/shadow service is absent.
-struct ArchetypeInstanceFragmentFallbacks {
-    SDL_GPUSampler* linearClampSampler = nullptr;
-    SDL_GPUSampler* nearestClampSampler = nullptr;
-    SDL_GPUTexture* fallbackTexture2d = nullptr;
-    SDL_GPUTexture* fallbackTexture2dArray = nullptr;
-    SDL_GPUTexture* fallbackTexture3d = nullptr;
-};
-
-// Hardware-instanced GPU renderer for Layer 4 procedural untextured 3D micro-clutter (categories 1U..6U).
-// Owns the shared static base mesh vertex/index buffers, grow-only per-frame instance storage buffer, and depth/opaque
-// pipelines, issuing at most 1 hardware instanced draw call per category across all active near-field tiles.
+// Hardware-instanced GPU renderer for procedural untextured 3D micro-clutter (categories 1U..6U).
+// Owns shared static base mesh vertex/index buffers, grow-only per-frame instance storage buffer, shadow depth
+// pipeline, and Visibility Buffer Pass A draw submission (at most 1 instanced draw call per active category).
 class ArchetypeInstanceRenderer final {
   public:
     ArchetypeInstanceRenderer() = default;
@@ -68,17 +52,15 @@ class ArchetypeInstanceRenderer final {
                        const world::PlanetSurfaceUniforms& passUniforms,
                        world::SurfaceDepthPassMode depthPassMode) const noexcept;
 
-    void drawOpaque(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-                    const world::PlanetSurfaceUniforms& surfaceUniforms,
-                    const world::AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
-                    const world::CascadeShadowShaderUniforms& cascadeShadowUniforms,
-                    const world::SurfaceLightingClipmap* surfaceClipmap,
-                    const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
-                    const world::AtmosphereLookupTextures* atmosphereLookupTextures,
-                    const world::CascadeShadowRenderer* cascadeShadowRenderer,
-                    const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
-                    const ArchetypeInstanceFragmentFallbacks& fallbacks, bool useLinearHdrPipeline,
-                    bool reusePrepassDepth) const noexcept;
+    [[nodiscard]] std::uint32_t collectVisibilityDraws(
+        std::vector<visibilityBuffer::VisibilityDrawRecord>& drawRecordsInOut,
+        visibilityBuffer::VisibilityChannelBindings& channelBindingsInOut) const;
+
+    void drawVisibility(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
+                        const world::PlanetSurfaceUniforms& surfaceUniforms,
+                        SDL_GPUGraphicsPipeline* solidVisibilityPipeline,
+                        SDL_GPUGraphicsPipeline* doubleSidedVisibilityPipeline,
+                        std::uint32_t firstDrawIdentifier) const noexcept;
 
     void finishSubmission(bool wasSubmitted) noexcept;
 
@@ -143,12 +125,6 @@ class ArchetypeInstanceRenderer final {
     void resetFrameDrawState() noexcept;
 
     SDL_GPUDevice* device_ = nullptr;
-    SDL_GPUGraphicsPipeline* solidHdrDepthEqualPipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* solidSdrDepthEqualPipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* solidHdrDepthWritePipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* solidSdrDepthWritePipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* doubleSidedHdrPipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* doubleSidedSdrPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* shadowDepthPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* prepassDepthPipeline_ = nullptr;
 

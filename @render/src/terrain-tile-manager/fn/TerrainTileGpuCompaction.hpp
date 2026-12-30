@@ -191,7 +191,8 @@ template <typename FixedArenaType>
         arena.slotCapacityCount == 0U ? initialSlots : (arena.slotCapacityCount + growthStepSlots);
     const std::uint32_t nextSlotCapacity = std::min(maximumSlots, std::max(steppedSlots, requiredTotalSlots));
     const std::uint32_t nextVertexCapacity = nextSlotCapacity * verticesPerSlot;
-    const SDL_GPUBufferCreateInfo createInformation{SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+    const SDL_GPUBufferCreateInfo createInformation{SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ |
+                                                        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
                                                     nextVertexCapacity * elementStrideBytes, 0U};
     SDL_GPUBuffer* replacementBuffer = SDL_CreateGPUBuffer(device, &createInformation);
     if (replacementBuffer == nullptr) {

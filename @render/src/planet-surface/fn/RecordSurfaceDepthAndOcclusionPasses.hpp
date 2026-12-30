@@ -10,45 +10,45 @@
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "terrain-tile-manager/service/TerrainTileManager.hpp"
+#include "visibility-buffer/schema/VisibilityChannelBindings.hpp"
+#include "visibility-buffer/schema/VisibilityFrameUniforms.hpp"
+#include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 
 #include <SDL3/SDL_gpu.h>
+#include <chrono>
 #include <cstdint>
 
 namespace derivean::render::world {
 
-// Single opaque depth draw hook shared by 4-cascade shadows and the reversed-Z camera depth prepass.
-inline void recordOpaqueSurfaceDepthGeometry(SDL_GPURenderPass* depthRenderPass, SDL_GPUCommandBuffer* commandBuffer,
-                                             const PlanetSurfacePassInputs& inputs,
-                                             const PlanetSurfaceUniforms& passUniforms,
-                                             SurfaceDepthPassMode depthPassMode) noexcept {
-    if (inputs.terrainTileManager != nullptr) {
-        const bool hasTerrainForPass = (depthPassMode == SurfaceDepthPassMode::ShadowCascade)
-                                           ? inputs.terrainTileManager->hasShadowCastingTiles()
-                                           : inputs.terrainTileManager->hasDrawableDepthSolidTiles();
-        if (hasTerrainForPass) {
-            inputs.terrainTileManager->drawDepthOnly(depthRenderPass, commandBuffer, passUniforms, depthPassMode);
-        }
+// Single opaque depth draw hook used by 4-cascade directional shadow maps.
+inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass, SDL_GPUCommandBuffer* commandBuffer,
+                                              const PlanetSurfacePassInputs& inputs,
+                                              const PlanetSurfaceUniforms& passUniforms,
+                                              SurfaceDepthPassMode depthPassMode) noexcept {
+    if (inputs.terrainTileManager != nullptr && inputs.terrainTileManager->hasShadowCastingTiles()) {
+        inputs.terrainTileManager->drawDepthOnly(depthRenderPass, commandBuffer, passUniforms, depthPassMode);
     }
     if (inputs.dynamicVoxelRenderer != nullptr && inputs.dynamicVoxelRenderer->uploadedInstanceCount() != 0U) {
         inputs.dynamicVoxelRenderer->drawDepthOnly(depthRenderPass, commandBuffer, passUniforms, depthPassMode);
     }
 }
 
-// Encodes 4-cascade directional shadow maps (4.8 km), reversed-Z camera depth prepass (reused via LOADOP_LOAD +
-// COMPAREOP_EQUAL in Pass 1), and half-res compute GTAO before Pass 1.
-[[nodiscard]] inline bool recordSurfaceShadowPrepassAndOcclusion(
+// Encodes 4-cascade directional shadow maps (4.8 km), single-pass hardware Visibility Buffer rasterization (Pass A),
+// unified depth buffer synchronization (Pass B — merge point for Phase 2 SDF & Phase 3 Surfels), half-resolution
+// compute GTAO reading visibilityDepthBuffer directly (Pass C), and per-active-channel analytical surface resolve
+// (Pass D) prior to the Single Fullscreen Deferred Shading Pass (Pass E).
+[[nodiscard]] inline bool recordSurfaceShadowVisibilityAndOcclusion(
     const PlanetSurfacePassInputs& inputs, const PlanetSurfaceUniforms& surfaceUniforms,
-    std::uint32_t resolvedDepthWidthPixels, std::uint32_t resolvedDepthHeightPixels, bool hasDynamicVoxels,
-    CascadeShadowShaderUniforms& cascadeShadowUniformsOut, bool& depthPrepassExecutedOut) noexcept {
-    depthPrepassExecutedOut = false;
+    const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms, std::uint32_t resolvedDepthWidthPixels,
+    std::uint32_t resolvedDepthHeightPixels, bool hasOpaqueTerrain, bool hasDynamicVoxels,
+    CascadeShadowShaderUniforms& cascadeShadowUniformsOut, bool& visibilityResolvedOut) noexcept {
+    visibilityResolvedOut = false;
     const PlanetSurfaceDrawOptions& options = *inputs.drawOptions;
     const PlanetSurfacePreparedFrame& preparedFrame = *inputs.preparedFrame;
     const bool hasTerrainShadowCasters =
         inputs.terrainTileManager != nullptr && inputs.terrainTileManager->hasShadowCastingTiles();
-    const bool hasTerrainDepthSolid =
-        inputs.terrainTileManager != nullptr && inputs.terrainTileManager->hasDrawableDepthSolidTiles();
     const bool hasShadowGeometry = hasTerrainShadowCasters || hasDynamicVoxels;
-    const bool hasDepthPrepassGeometry = hasTerrainDepthSolid || hasDynamicVoxels;
+    const bool hasOpaqueGeometry = hasOpaqueTerrain || hasDynamicVoxels;
     const bool hasResolvedDepthExtent = resolvedDepthWidthPixels > 0U && resolvedDepthHeightPixels > 0U;
     const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
 
@@ -60,37 +60,81 @@ inline void recordOpaqueSurfaceDepthGeometry(SDL_GPURenderPass* depthRenderPass,
         shadowPlan.shaderUniforms.activeAndBlendParameters.x = 0.0f;
     }
 
-    const auto recordDepthGeometry = [&](SDL_GPURenderPass* depthPass, SDL_GPUCommandBuffer* commands,
-                                         const PlanetSurfaceUniforms& passUniforms,
-                                         SurfaceDepthPassMode depthPassMode) noexcept {
-        recordOpaqueSurfaceDepthGeometry(depthPass, commands, inputs, passUniforms, depthPassMode);
+    const auto recordShadowGeometry = [&](SDL_GPURenderPass* depthPass, SDL_GPUCommandBuffer* commands,
+                                          const PlanetSurfaceUniforms& passUniforms,
+                                          SurfaceDepthPassMode depthPassMode) noexcept {
+        recordOpaqueSurfaceShadowGeometry(depthPass, commands, inputs, passUniforms, depthPassMode);
     };
-
     if (inputs.cascadeShadowRenderer != nullptr &&
         !inputs.cascadeShadowRenderer->renderShadowCascades(inputs.commandBuffer, shadowPlan, surfaceUniforms,
-                                                            recordDepthGeometry)) {
+                                                            recordShadowGeometry)) {
         return false;
     }
 
-    if (hasDepthPrepassGeometry && inputs.cascadeShadowRenderer != nullptr) {
-        if (!inputs.cascadeShadowRenderer->recordDepthPrepass(inputs.commandBuffer, inputs.depthTarget,
-                                                              options.viewport, surfaceUniforms, recordDepthGeometry)) {
+    if (hasOpaqueGeometry && hasResolvedDepthExtent && inputs.visibilityBufferRenderer != nullptr) {
+        visibilityBuffer::VisibilityBufferRenderer& visibilityRenderer = *inputs.visibilityBufferRenderer;
+        if (!visibilityRenderer.ensureResources(resolvedDepthWidthPixels, resolvedDepthHeightPixels)) {
             return false;
         }
-        depthPrepassExecutedOut = true;
-    }
-
-    if (inputs.screenSpaceOcclusion != nullptr) {
-        if (depthPrepassExecutedOut && hasResolvedDepthExtent) {
-            if (!inputs.screenSpaceOcclusion->computeOcclusion(
-                    inputs.commandBuffer, inputs.depthTarget, resolvedDepthWidthPixels, resolvedDepthHeightPixels,
-                    options.viewport, preparedFrame.verticalFieldOfViewRadians, preparedFrame.aspectRatio,
-                    cascadeShadowNearPlaneMeters, farPlaneMeters)) {
+        auto& drawRecords = visibilityRenderer.scratchDrawRecords();
+        drawRecords.clear();
+        visibilityBuffer::VisibilityChannelBindings channelBindings{};
+        terrainTileManager::TerrainTileVisibilityDrawOffsets terrainDrawOffsets{};
+        if (hasOpaqueTerrain && inputs.terrainTileManager != nullptr) {
+            inputs.terrainTileManager->collectVisibilityDraws(drawRecords, channelBindings, terrainDrawOffsets);
+        }
+        std::uint32_t dynamicVoxelFirstDrawIdentifier = 0U;
+        if (hasDynamicVoxels && inputs.dynamicVoxelRenderer != nullptr) {
+            dynamicVoxelFirstDrawIdentifier =
+                inputs.dynamicVoxelRenderer->collectVisibilityDraws(drawRecords, channelBindings);
+        }
+        if (channelBindings.activeChannelMask != 0U && !drawRecords.empty()) {
+            if (!visibilityRenderer.uploadDrawRecords(inputs.commandBuffer, drawRecords)) {
                 return false;
             }
-        } else {
-            inputs.screenSpaceOcclusion->setInactive();
+            const auto visibilityStarted = std::chrono::steady_clock::now();
+            SDL_GPURenderPass* visibilityPass =
+                visibilityRenderer.beginVisibilityRenderPass(inputs.commandBuffer, options.viewport);
+            if (visibilityPass == nullptr) {
+                return false;
+            }
+            if (hasOpaqueTerrain && inputs.terrainTileManager != nullptr) {
+                inputs.terrainTileManager->drawVisibility(visibilityPass, inputs.commandBuffer, surfaceUniforms,
+                                                          visibilityRenderer.pipelines(), terrainDrawOffsets);
+            }
+            if (hasDynamicVoxels && inputs.dynamicVoxelRenderer != nullptr) {
+                inputs.dynamicVoxelRenderer->drawVisibility(
+                    visibilityPass, inputs.commandBuffer, surfaceUniforms,
+                    visibilityRenderer.pipelines().dynamicVoxelVisibilityPipeline, dynamicVoxelFirstDrawIdentifier);
+            }
+            SDL_EndGPURenderPass(visibilityPass);
+            visibilityRenderer.setLastVisibilityPassEncodeMilliseconds(
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - visibilityStarted)
+                    .count());
+
+            if (!visibilityRenderer.recordSyncVisibilityDepthPass(inputs.commandBuffer, cameraFrameUniforms)) {
+                return false;
+            }
+            // Exact merge point for Phase 2 GPU Sparse SDF Raymarching (#615) and Phase 3 3D Surfels (#616).
+
+            if (inputs.screenSpaceOcclusion != nullptr) {
+                if (!inputs.screenSpaceOcclusion->computeOcclusionFromVisibilityDepth(
+                        inputs.commandBuffer, visibilityRenderer.visibilityDepthBuffer(), resolvedDepthWidthPixels,
+                        resolvedDepthHeightPixels, options.viewport, preparedFrame.verticalFieldOfViewRadians,
+                        preparedFrame.aspectRatio, cascadeShadowNearPlaneMeters, farPlaneMeters)) {
+                    return false;
+                }
+            }
+            if (!visibilityRenderer.recordResolveVisibilitySurfacePass(inputs.commandBuffer, cameraFrameUniforms,
+                                                                       surfaceUniforms, channelBindings)) {
+                return false;
+            }
+            visibilityResolvedOut = true;
         }
+    }
+
+    if (!visibilityResolvedOut && inputs.screenSpaceOcclusion != nullptr) {
+        inputs.screenSpaceOcclusion->setInactive();
     }
 
     cascadeShadowUniformsOut = shadowPlan.shaderUniforms;

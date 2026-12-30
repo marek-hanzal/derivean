@@ -19,9 +19,8 @@ SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
     float cavityAmbientOcclusion, float combinedIndirectOcclusion, float organicVelvetFraction, float bedrockWeight,
     float snowIceCover, float moltenPlateWeight, float surfaceTemperatureKelvin, float3 materialCoordinatesMeters,
     float stratigraphicHeightMeters, uint4 surfaceGrid, float3 surfaceNormalUnit, float3 radialUpUnit,
-    float3 viewDirectionUnit, float eyeDistanceMeters, float3 worldPositionDerivativeX, float3 worldPositionDerivativeY,
-    float3 worldNormalDerivativeX, float3 worldNormalDerivativeY, float horizontalFootprintMeters,
-    float verticalFootprintMeters, float4 weatheringAndHazeParameters
+    float analyticalScaledCurvature, float horizontalFootprintMeters, float verticalFootprintMeters,
+    float4 weatheringAndHazeParameters
 ) {
     const float climaticMoisture = saturate(weatheringAndHazeParameters.x);
     const float climaticAridity = saturate(weatheringAndHazeParameters.y);
@@ -37,9 +36,7 @@ SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
     // 1. Curvature & cavity weathering + 2. Vertical weathering streaks gated on exposedRockMask > 1e-3 so
     // snowpack, glacial ice, and molten crust skip curvature and 3-octave 3D streak noise entirely.
     if (exposedRockMask > 1.0e-3) {
-        const float scaledCurvature = evaluateScreenSpaceSurfaceCurvature(
-            worldPositionDerivativeX, worldPositionDerivativeY, worldNormalDerivativeX, worldNormalDerivativeY,
-            surfaceNormalUnit, viewDirectionUnit, eyeDistanceMeters);
+        const float scaledCurvature = analyticalScaledCurvature;
         const float macroConvexity = smoothstep(0.06, 0.62, scaledCurvature);
         const float microConvexity =
             smoothstep(0.22, 0.72, combinedMicroHeight) * 0.32 +

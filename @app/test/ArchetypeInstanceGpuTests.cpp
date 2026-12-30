@@ -3,7 +3,6 @@
 #include "GpuContractTests.hpp"
 #include "SurfaceLightingFixtures.hpp"
 
-#include "archetype-fluid/fn/ArchetypeFluidResourceHelpers.hpp"
 #include "archetype-instances/constant/ArchetypeInstanceConstants.hpp"
 #include "archetype-instances/fn/CompileTileArchetypeInstances.hpp"
 #include "archetype-instances/service/ArchetypeInstanceRenderer.hpp"
@@ -13,6 +12,8 @@
 #include "runner/fn/ReadGpuImage.hpp"
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "visibility-buffer/fn/BuildVisibilityCameraFrameUniforms.hpp"
+#include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 
 #include <SDL3/SDL_surface.h>
 #include <algorithm>
@@ -32,6 +33,7 @@ using namespace render::archetypeInstances;
 [[nodiscard]] bool verifyAllSixCategoriesGpuRenderAndBudget(render::device::GraphicsDevice& graphicsDevice,
                                                             const std::filesystem::path& outputDirectory) {
     using namespace engine::surfaceExplorer;
+    using namespace render::visibilityBuffer;
     using namespace render::world;
 
     constexpr double planetRadiusMeters = 6'371'000.0;
@@ -106,27 +108,12 @@ using namespace render::archetypeInstances;
     ArchetypeInstanceRenderer renderer{};
     CascadeShadowRenderer shadowRenderer{};
     ScreenSpaceAmbientOcclusion occlusion{};
-    SDL_GPUDevice* device = graphicsDevice.deviceHandle();
-    SDL_GPUSampler* nearestSampler = render::archetypeFluid::createNearestClampFluidSampler(device);
-    constexpr SDL_GPUTextureUsageFlags fallbackUsage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    SDL_GPUTexture* fallbackTexture2d = render::archetypeFluid::createFluidTexture2d(
-        device, 1U, 1U, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, fallbackUsage);
-    SDL_GPUTexture* fallbackTexture2dArray =
-        render::archetypeFluid::createFallbackFluidTexture2dArray(device, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
-    SDL_GPUTexture* fallbackTexture3d =
-        render::archetypeFluid::createFallbackFluidTexture3d(device, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
+    VisibilityBufferRenderer visibilityRenderer{};
     SDL_GPUTexture* depthTarget = graphicsDevice.prepareDepthTarget(widthPixels, heightPixels);
     bool passed = renderer.initialize(graphicsDevice) && shadowRenderer.initialize(graphicsDevice) &&
-                  occlusion.initialize(graphicsDevice) && nearestSampler != nullptr && fallbackTexture2d != nullptr &&
-                  fallbackTexture2dArray != nullptr && fallbackTexture3d != nullptr && depthTarget != nullptr;
+                  occlusion.initialize(graphicsDevice) && visibilityRenderer.initialize(graphicsDevice) &&
+                  visibilityRenderer.ensureResources(widthPixels, heightPixels) && depthTarget != nullptr;
 
-    const ArchetypeInstanceFragmentFallbacks fallbacks{
-        .linearClampSampler = graphicsDevice.linearClampSampler(),
-        .nearestClampSampler = nearestSampler,
-        .fallbackTexture2d = fallbackTexture2d,
-        .fallbackTexture2dArray = fallbackTexture2dArray,
-        .fallbackTexture3d = fallbackTexture3d,
-    };
     const auto explorerView = readSurfaceExplorerView(explorer, planetRadiusMeters, nullptr);
     const glm::dvec3 viewUp = glm::cross(explorerView.right, explorerView.look);
     const SpaceSkyLayout skyLayout = makeDirectionalSunSkyLayout(glm::normalize(glm::dvec3{0.55, 0.62, 0.56}));
@@ -135,11 +122,17 @@ using namespace render::archetypeInstances;
     options.atmosphericScaleHeightMeters = 8'400.0f;
     options.liveSurfaceElapsedSeconds = 1.25;
     const float aspectRatio = static_cast<float>(widthPixels) / static_cast<float>(heightPixels);
+    const float verticalFieldOfViewRadians = 62.0f * 3.14159265f / 180.0f;
+    const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
     const PlanetSurfaceUniforms uniforms =
         buildPlanetSurfaceUniforms(explorer, explorerView, viewUp, planetRadiusMeters, aspectRatio,
-                                   62.0f * 3.14159265f / 180.0f, skyLayout, options, 1.0f);
+                                   verticalFieldOfViewRadians, skyLayout, options, 1.0f);
     const CascadeShadowFramePlan shadowPlan =
-        buildCascadeShadowFramePlan(explorerView, viewUp, 62.0f * 3.14159265f / 180.0f, aspectRatio, uniforms);
+        buildCascadeShadowFramePlan(explorerView, viewUp, verticalFieldOfViewRadians, aspectRatio, uniforms);
+    const VisibilityCameraFrameUniforms cameraFrameUniforms =
+        buildVisibilityCameraFrameUniforms(explorerView, viewUp, verticalFieldOfViewRadians, aspectRatio, 0.06f,
+                                           farPlaneMeters, widthPixels, heightPixels, std::nullopt);
+    const MagmaCrustShaderUniforms emptyMagmaUniforms{};
 
     std::vector<double> encodeTimesMilliseconds;
     PresentedFrame::Surface showcaseImage{nullptr, SDL_DestroySurface};
@@ -155,12 +148,36 @@ using namespace render::archetypeInstances;
                                              SurfaceDepthPassMode mode) noexcept {
                     renderer.drawDepthOnly(depthPass, depthCommands, passUniforms, mode);
                 };
-                if (!shadowRenderer.renderShadowCascades(commands, shadowPlan, uniforms, recordDepth) ||
-                    !shadowRenderer.recordDepthPrepass(commands, depthTarget, std::nullopt, uniforms, recordDepth) ||
-                    !occlusion.computeOcclusion(commands, depthTarget, widthPixels, heightPixels, std::nullopt,
-                                                62.0f * 3.14159265f / 180.0f, aspectRatio, 0.06f, 2000.0f)) {
+                if (!shadowRenderer.renderShadowCascades(commands, shadowPlan, uniforms, recordDepth)) {
                     return false;
                 }
+                auto& drawRecords = visibilityRenderer.scratchDrawRecords();
+                drawRecords.clear();
+                VisibilityChannelBindings channelBindings{};
+                const std::uint32_t firstDrawIdentifier = renderer.collectVisibilityDraws(drawRecords, channelBindings);
+                if (!visibilityRenderer.uploadDrawRecords(commands, drawRecords)) {
+                    return false;
+                }
+                SDL_GPURenderPass* visibilityPass =
+                    visibilityRenderer.beginVisibilityRenderPass(commands, std::nullopt);
+                if (visibilityPass == nullptr) {
+                    return false;
+                }
+                renderer.drawVisibility(visibilityPass, commands, uniforms,
+                                        visibilityRenderer.pipelines().archetypeInstanceSolidVisibilityPipeline,
+                                        visibilityRenderer.pipelines().archetypeInstanceDoubleSidedVisibilityPipeline,
+                                        firstDrawIdentifier);
+                SDL_EndGPURenderPass(visibilityPass);
+
+                if (!visibilityRenderer.recordSyncVisibilityDepthPass(commands, cameraFrameUniforms) ||
+                    !occlusion.computeOcclusionFromVisibilityDepth(
+                        commands, visibilityRenderer.visibilityDepthBuffer(), widthPixels, heightPixels, std::nullopt,
+                        verticalFieldOfViewRadians, aspectRatio, 0.06f, farPlaneMeters) ||
+                    !visibilityRenderer.recordResolveVisibilitySurfacePass(commands, cameraFrameUniforms, uniforms,
+                                                                           channelBindings)) {
+                    return false;
+                }
+
                 CascadeShadowShaderUniforms shadowUniforms = shadowPlan.shaderUniforms;
                 shadowUniforms.screenOcclusionCoordinateScaleAndActive = occlusion.samplingCoordinateScaleAndActive();
                 SDL_GPUColorTargetInfo colorInfo{.texture = colorTarget,
@@ -169,19 +186,21 @@ using namespace render::archetypeInstances;
                                                  .store_op = SDL_GPU_STOREOP_STORE};
                 SDL_GPUDepthStencilTargetInfo depthInfo{.texture = depthTarget,
                                                         .clear_depth = 0.0f,
-                                                        .load_op = SDL_GPU_LOADOP_LOAD,
+                                                        .load_op = SDL_GPU_LOADOP_CLEAR,
                                                         .store_op = SDL_GPU_STOREOP_DONT_CARE};
                 SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(commands, &colorInfo, 1U, &depthInfo);
                 if (pass == nullptr) {
                     return false;
                 }
-                renderer.drawOpaque(pass, commands, uniforms, nullptr, shadowUniforms, nullptr, nullptr, nullptr,
-                                    &shadowRenderer, &occlusion, fallbacks, false, true);
+                visibilityRenderer.recordDeferredSurfaceShadingDraw(
+                    pass, commands, cameraFrameUniforms, uniforms, nullptr, emptyMagmaUniforms, shadowUniforms, nullptr,
+                    nullptr, nullptr, &shadowRenderer, &occlusion, false, false);
                 SDL_EndGPURenderPass(pass);
                 return true;
             });
         renderer.finishSubmission(static_cast<bool>(rendered));
         shadowRenderer.finishSubmission(static_cast<bool>(rendered));
+        visibilityRenderer.finishSubmission(static_cast<bool>(rendered));
         passed &= static_cast<bool>(rendered);
         if (frameIndex > 0) {
             encodeTimesMilliseconds.push_back(renderer.lastDrawEncodeMilliseconds());
@@ -206,12 +225,6 @@ using namespace render::archetypeInstances;
         passed &= drawBudgetPassed;
     }
 
-    render::archetypeFluid::releaseFluidTextureIfValid(device, fallbackTexture2d);
-    render::archetypeFluid::releaseFluidTextureIfValid(device, fallbackTexture2dArray);
-    render::archetypeFluid::releaseFluidTextureIfValid(device, fallbackTexture3d);
-    if (device != nullptr && nearestSampler != nullptr) {
-        SDL_ReleaseGPUSampler(device, nearestSampler);
-    }
     return passed;
 }
 

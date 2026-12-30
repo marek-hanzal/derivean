@@ -3,8 +3,6 @@
 #include "cascade-shadows/fn/AcquireDepthOnlySurfacePipeline.hpp"
 #include "cascade-shadows/schema/SurfaceDepthPassMode.hpp"
 #include "device/service/GraphicsDevice.hpp"
-#include "planet-surface/fn/AcquireSurfaceDepthGraphicsPipeline.hpp"
-#include "surface-volumetric-terrain/fn/AcquireVolumetricTerrainPipelines.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -13,13 +11,6 @@
 #include <vector>
 
 namespace derivean::render::terrainTileManager {
-
-inline constexpr device::ShaderLoadSpecification cdlodTerrainVertexSpecification{
-    .resourcePath = "shader/terrain-tile/CdlodTerrain.vert",
-    .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-    .storageBufferCount = 1U,
-    .uniformBufferCount = 2U,
-};
 
 inline constexpr device::ShaderLoadSpecification cdlodTerrainDepthOnlyVertexSpecification{
     .resourcePath = "shader/terrain-tile/CdlodTerrainDepthOnly.vert",
@@ -35,34 +26,6 @@ inline constexpr device::ShaderLoadSpecification volumetricTerrainDepthOnlyVerte
     .uniformBufferCount = 2U,
 };
 
-inline constexpr device::ShaderLoadSpecification volumetricTerrainTerrestrialFroxelFragmentSpecification{
-    .resourcePath = "shader/planet-surface/VolumetricTerrainTerrestrialFroxel.frag",
-    .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-    .samplerCount = 10U,
-    .uniformBufferCount = 3U,
-};
-
-[[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireCdlodTerrainOpaquePipeline(
-    const device::GraphicsDevice& graphicsDevice, SDL_GPUTextureFormat requestedColorFormat, bool reusePrepassDepth) {
-    return world::acquireSurfaceDepthGraphicsPipeline(
-        graphicsDevice,
-        reusePrepassDepth ? "terrain-tile-cdlod-opaque-depth-equal" : "terrain-tile-cdlod-opaque-depth-write",
-        requestedColorFormat, cdlodTerrainVertexSpecification, world::volumetricTerrainFragmentSpecification,
-        !reusePrepassDepth, reusePrepassDepth ? SDL_GPU_COMPAREOP_EQUAL : SDL_GPU_COMPAREOP_GREATER,
-        SDL_GPU_CULLMODE_BACK);
-}
-
-[[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireCdlodTerrainTerrestrialFroxelPipeline(
-    const device::GraphicsDevice& graphicsDevice, SDL_GPUTextureFormat requestedColorFormat, bool reusePrepassDepth) {
-    return world::acquireSurfaceDepthGraphicsPipeline(
-        graphicsDevice,
-        reusePrepassDepth ? "terrain-tile-cdlod-terrestrial-froxel-depth-equal"
-                          : "terrain-tile-cdlod-terrestrial-froxel-depth-write",
-        requestedColorFormat, cdlodTerrainVertexSpecification, volumetricTerrainTerrestrialFroxelFragmentSpecification,
-        !reusePrepassDepth, reusePrepassDepth ? SDL_GPU_COMPAREOP_EQUAL : SDL_GPU_COMPAREOP_GREATER,
-        SDL_GPU_CULLMODE_BACK);
-}
-
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireCdlodTerrainDepthPipeline(
     const device::GraphicsDevice& graphicsDevice, world::SurfaceDepthPassMode depthPassMode) {
     return world::acquireDepthOnlySurfacePipeline(graphicsDevice, "terrain-tile-cdlod-minimal",
@@ -75,25 +38,6 @@ inline constexpr device::ShaderLoadSpecification volumetricTerrainTerrestrialFro
     return world::acquireDepthOnlySurfacePipeline(graphicsDevice, "planet-surface-volumetric-terrain-minimal",
                                                   volumetricTerrainDepthOnlyVertexSpecification, depthPassMode,
                                                   SDL_GPU_CULLMODE_BACK);
-}
-
-[[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireVolumetricTerrainPrepassEqualPipeline(
-    const device::GraphicsDevice& graphicsDevice, SDL_GPUTextureFormat requestedColorFormat) {
-    return world::acquireSurfaceDepthGraphicsPipeline(graphicsDevice, "planet-surface-volumetric-terrain-depth-equal",
-                                                      requestedColorFormat, world::volumetricTerrainVertexSpecification,
-                                                      world::volumetricTerrainFragmentSpecification, false,
-                                                      SDL_GPU_COMPAREOP_EQUAL, SDL_GPU_CULLMODE_BACK);
-}
-
-[[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireVolumetricTerrainTerrestrialFroxelPipeline(
-    const device::GraphicsDevice& graphicsDevice, SDL_GPUTextureFormat requestedColorFormat, bool reusePrepassDepth) {
-    return world::acquireSurfaceDepthGraphicsPipeline(
-        graphicsDevice,
-        reusePrepassDepth ? "planet-surface-volumetric-terrain-terrestrial-froxel-depth-equal"
-                          : "planet-surface-volumetric-terrain-terrestrial-froxel-depth-write",
-        requestedColorFormat, world::volumetricTerrainVertexSpecification,
-        volumetricTerrainTerrestrialFroxelFragmentSpecification, !reusePrepassDepth,
-        reusePrepassDepth ? SDL_GPU_COMPAREOP_EQUAL : SDL_GPU_COMPAREOP_GREATER, SDL_GPU_CULLMODE_BACK);
 }
 
 namespace detail {
@@ -109,7 +53,7 @@ struct OpaqueFluidDepthPipelineRegistry {
 }
 
 inline void registerOpaqueFluidDepthPipeline(SDL_GPUGraphicsPipeline* cdlodDepthPipeline,
-                                             SDL_GPUGraphicsPipeline* opaqueFluidDepthPipeline) noexcept {
+                                             SDL_GPUGraphicsPipeline* opaqueFluidDepthPipeline) {
     if (cdlodDepthPipeline == nullptr || opaqueFluidDepthPipeline == nullptr) {
         return;
     }

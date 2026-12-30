@@ -7,6 +7,7 @@
 #include "archetype-instances/schema/ArchetypeInstanceGpuRecord.hpp"
 #include "archetype-instances/schema/ArchetypeInstanceMeshRange.hpp"
 #include "archetype-instances/schema/CompiledTileArchetypeInstances.hpp"
+#include "device/fn/GpuStorageBufferHelpers.hpp"
 #include "device/fn/UploadDeviceBuffers.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 
@@ -53,35 +54,11 @@ inline void recordUploadedTileSignature(
                                                           SDL_GPUBuffer*& storageBufferInOut,
                                                           SDL_GPUTransferBuffer*& transferBufferInOut,
                                                           std::uint32_t& capacityCountInOut) {
-    if (capacityCountInOut >= requiredRecordCount && storageBufferInOut != nullptr && transferBufferInOut != nullptr) {
-        return true;
-    }
-    const std::uint32_t clampedRequired = std::min(requiredRecordCount, archetypeInstanceMaximumRecordCapacity);
-    const std::uint32_t nextCapacity =
-        std::min(archetypeInstanceMaximumRecordCapacity,
-                 std::bit_ceil(std::max(clampedRequired, archetypeInstanceInitialRecordCapacity)));
-    const std::uint32_t nextBytes = nextCapacity * static_cast<std::uint32_t>(sizeof(ArchetypeInstanceGpuRecord));
-    const SDL_GPUBufferCreateInfo storageInfo{SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, nextBytes, 0U};
-    const SDL_GPUTransferBufferCreateInfo transferInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, nextBytes, 0U};
-    SDL_GPUBuffer* nextStorage = SDL_CreateGPUBuffer(device, &storageInfo);
-    if (nextStorage == nullptr) {
-        return false;
-    }
-    SDL_GPUTransferBuffer* nextTransfer = SDL_CreateGPUTransferBuffer(device, &transferInfo);
-    if (nextTransfer == nullptr) {
-        SDL_ReleaseGPUBuffer(device, nextStorage);
-        return false;
-    }
-    if (transferBufferInOut != nullptr) {
-        SDL_ReleaseGPUTransferBuffer(device, transferBufferInOut);
-    }
-    if (storageBufferInOut != nullptr) {
-        SDL_ReleaseGPUBuffer(device, storageBufferInOut);
-    }
-    storageBufferInOut = nextStorage;
-    transferBufferInOut = nextTransfer;
-    capacityCountInOut = nextCapacity;
-    return true;
+    return device::ensureGrowingUploadStorageBuffer(
+        device, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
+        static_cast<std::uint32_t>(sizeof(ArchetypeInstanceGpuRecord)), archetypeInstanceInitialRecordCapacity,
+        archetypeInstanceMaximumRecordCapacity, requiredRecordCount, storageBufferInOut, transferBufferInOut,
+        capacityCountInOut);
 }
 
 [[nodiscard]] inline bool ensureStaticBaseMeshLibraryUploaded(
@@ -98,12 +75,14 @@ inline void recordUploadedTileSignature(
     }
     const auto vertexBytes = std::as_bytes(std::span{library.packedVertexWords});
     const auto indexBytes = std::as_bytes(std::span{library.triangleIndices});
-    SDL_GPUBuffer* vertexBuffer =
-        device::uploadGpuBuffer(device, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, vertexBytes, copyPass);
+    SDL_GPUBuffer* vertexBuffer = device::uploadGpuBuffer(
+        device, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, vertexBytes,
+        copyPass);
     if (vertexBuffer == nullptr) {
         return false;
     }
-    SDL_GPUBuffer* indexBuffer = device::uploadGpuBuffer(device, SDL_GPU_BUFFERUSAGE_INDEX, indexBytes, copyPass);
+    SDL_GPUBuffer* indexBuffer = device::uploadGpuBuffer(
+        device, SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, indexBytes, copyPass);
     if (indexBuffer == nullptr) {
         SDL_ReleaseGPUBuffer(device, vertexBuffer);
         return false;

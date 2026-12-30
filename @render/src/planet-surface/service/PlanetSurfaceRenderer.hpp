@@ -17,6 +17,7 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "terrain-tile-manager/service/TerrainTileManager.hpp"
+#include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -110,7 +111,23 @@ class PlanetSurfaceRenderer {
     }
 
     [[nodiscard]] double lastDepthPrepassEncodeMilliseconds() const noexcept {
-        return cascadeShadowRenderer_.lastDepthPrepassEncodeMilliseconds();
+        return visibilityBufferRenderer_.lastVisibilityPassEncodeMilliseconds();
+    }
+
+    [[nodiscard]] double lastVisibilityPassEncodeMilliseconds() const noexcept {
+        return visibilityBufferRenderer_.lastVisibilityPassEncodeMilliseconds();
+    }
+
+    [[nodiscard]] double lastVisibilityResolveEncodeMilliseconds() const noexcept {
+        return visibilityBufferRenderer_.lastResolvePassEncodeMilliseconds();
+    }
+
+    [[nodiscard]] double lastDeferredShadingEncodeMilliseconds() const noexcept {
+        return visibilityBufferRenderer_.lastDeferredShadingEncodeMilliseconds();
+    }
+
+    [[nodiscard]] std::size_t visibilityBufferAllocatedGpuBytes() const noexcept {
+        return visibilityBufferRenderer_.allocatedGpuBytes();
     }
 
     [[nodiscard]] double lastScreenSpaceOcclusionEncodeMilliseconds() const noexcept {
@@ -171,6 +188,7 @@ class PlanetSurfaceRenderer {
     HdrBloomPostProcess hdrBloom_{};
     CascadeShadowRenderer cascadeShadowRenderer_{};
     ScreenSpaceAmbientOcclusion screenSpaceOcclusion_{};
+    visibilityBuffer::VisibilityBufferRenderer visibilityBufferRenderer_{};
     terrainTileManager::TerrainTileManager terrainTileManager_{};
     DynamicSurfaceVoxelRenderer dynamicVoxelRenderer_{};
     VolumetricPlumeRenderer volumetricPlumeRenderer_{};

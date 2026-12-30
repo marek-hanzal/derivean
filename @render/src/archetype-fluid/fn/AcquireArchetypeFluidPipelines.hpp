@@ -7,9 +7,6 @@
 
 namespace derivean::render::archetypeFluid {
 
-[[nodiscard]] SDL_GPUGraphicsPipeline* acquireOpaqueFluidPipeline(const device::GraphicsDevice& graphicsDevice,
-                                                                  SDL_GPUTextureFormat requestedColorFormat);
-
 [[nodiscard]] SDL_GPUGraphicsPipeline* acquireOpaqueFluidDepthPipeline(const device::GraphicsDevice& graphicsDevice,
                                                                        world::SurfaceDepthPassMode depthPassMode);
 

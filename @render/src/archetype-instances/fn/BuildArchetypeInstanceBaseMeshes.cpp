@@ -198,6 +198,10 @@ ArchetypeInstanceMeshLibrary buildArchetypeInstanceMeshLibrary() {
         appendRoundedCobbleMesh({{1.00f, 0.62f, 0.85f}, -0.22f, 0.070f, -0.35f, 0x55D1B705U}, library);
     library.categoryRanges[resolveArchetypeInstanceCategoryIndex(archetypeInstanceCategoryGroundVegetationTuft)] =
         appendGroundVegetationTuftMesh(library);
+    // Keep the static 16-bit index buffer 4-byte aligned for compute visibility attribute resolution.
+    if ((library.triangleIndices.size() & 1U) != 0U) {
+        library.triangleIndices.push_back(0U);
+    }
 
     return library;
 }

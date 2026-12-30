@@ -30,40 +30,28 @@ float4 loadBoulderVertexWord(uint wordIndex) {
 #endif
 }
 
-float3 rotateByUnitQuaternion(float4 quaternion, float3 vectorValue) {
-    const float3 imaginary = quaternion.xyz;
-    const float3 crossPart = 2.0 * cross(imaginary, vectorValue);
-    return vectorValue + quaternion.w * crossPart + cross(imaginary, crossPart);
-}
-
+// Shadow-cascade vertex pull shader for dynamic surface voxel boulders.
+// Shares evaluateDynamicVoxelVertexTransform bit-for-bit with DynamicSurfaceVoxelVisibility.vert.slang.
 [shader("vertex")]
 DynamicSurfaceVoxelVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, uint instanceIdentifier : SV_InstanceID) {
     const uint instanceIndex = batchUniforms.firstInstanceOffset + instanceIdentifier;
     const uint recordBase = 4u * instanceIndex;
-    const float4 centerAndDiameterMeters = loadDynamicVoxelWord(recordBase);
-    const float4 orientationQuaternion = loadDynamicVoxelWord(recordBase + 1u);
-    const float4 albedoAndTemperature = loadDynamicVoxelWord(recordBase + 2u);
-    const float4 seedAndReserved = loadDynamicVoxelWord(recordBase + 3u);
-
     const uint vertexWordBase = 2u * vertexIdentifier;
-    const float4 localPositionAndTextureCoordinateU = loadBoulderVertexWord(vertexWordBase);
-    const float4 localUnitNormalAndTextureCoordinateV = loadBoulderVertexWord(vertexWordBase + 1u);
 
-    const float3 localObjectPositionMeters = localPositionAndTextureCoordinateU.xyz * centerAndDiameterMeters.w;
-    const float3 rotatedVertexMeters = rotateByUnitQuaternion(orientationQuaternion, localObjectPositionMeters);
-    const float3 rotatedNormalUnit =
-        normalize(rotateByUnitQuaternion(orientationQuaternion, localUnitNormalAndTextureCoordinateV.xyz));
-    const float3 eyeRelativePositionMeters = centerAndDiameterMeters.xyz + rotatedVertexMeters;
+    const DynamicSurfaceVoxelEvaluatedVertex evaluated = evaluateDynamicVoxelVertexTransform(
+        loadDynamicVoxelWord(recordBase), loadDynamicVoxelWord(recordBase + 1u),
+        loadDynamicVoxelWord(recordBase + 2u), loadDynamicVoxelWord(recordBase + 3u),
+        loadBoulderVertexWord(vertexWordBase), loadBoulderVertexWord(vertexWordBase + 1u));
 
     DynamicSurfaceVoxelVertexOutput output;
-    output.clipPosition = mul(uniforms.viewProjection, float4(eyeRelativePositionMeters, 1.0));
-    output.surfaceNormal = rotatedNormalUnit;
-    output.surfaceOffsetFromEyeMeters = eyeRelativePositionMeters;
-    output.matteAlbedo = max(albedoAndTemperature.xyz, float3(0.0, 0.0, 0.0));
+    output.clipPosition = mul(uniforms.viewProjection, float4(evaluated.eyeRelativePositionMeters, 1.0));
+    output.surfaceNormal = evaluated.rotatedNormalUnit;
+    output.surfaceOffsetFromEyeMeters = evaluated.eyeRelativePositionMeters;
+    output.matteAlbedo = evaluated.matteAlbedo;
     output.emissionRadianceAndTemperature = float4(
-        computePhysicalBlackbodyLinearColor(albedoAndTemperature.w) * referenceSilicateThermalEmissivity,
-        albedoAndTemperature.w);
-    output.localObjectPositionMeters = localObjectPositionMeters;
-    output.materialSeed = asuint(seedAndReserved.x) & 0x1FFFFFFFu;
+        computePhysicalBlackbodyLinearColor(evaluated.temperatureKelvin) * referenceSilicateThermalEmissivity,
+        evaluated.temperatureKelvin);
+    output.localObjectPositionMeters = evaluated.localObjectPositionMeters;
+    output.materialSeed = evaluated.materialSeed;
     return output;
 }

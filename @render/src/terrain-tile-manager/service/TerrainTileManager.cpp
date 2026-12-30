@@ -150,44 +150,25 @@ void TerrainTileManager::drawDepthOnly(SDL_GPURenderPass* renderPass, SDL_GPUCom
     archetypeInstanceRenderer_.drawDepthOnly(renderPass, commandBuffer, passUniforms, depthPassMode);
 }
 
-void TerrainTileManager::drawOpaque(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-                                    const world::PlanetSurfaceUniforms& surfaceUniforms,
-                                    const world::AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
-                                    const world::MagmaCrustShaderUniforms& magmaCrustUniforms,
-                                    const world::CascadeShadowShaderUniforms& cascadeShadowUniforms,
-                                    const world::SurfaceLightingClipmap* surfaceClipmap,
-                                    const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
-                                    const world::AtmosphereLookupTextures* atmosphereLookupTextures,
-                                    const world::CascadeShadowRenderer* cascadeShadowRenderer,
-                                    const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
-                                    bool useLinearHdrPipeline, bool reusePrepassDepth) const noexcept {
-    SDL_GPUGraphicsPipeline* cdlodPipeline =
-        reusePrepassDepth
-            ? (useLinearHdrPipeline ? pipelines_.cdlodHdrDepthEqualPipeline : pipelines_.cdlodSdrDepthEqualPipeline)
-            : (useLinearHdrPipeline ? pipelines_.cdlodHdrDepthWritePipeline : pipelines_.cdlodSdrDepthWritePipeline);
-    SDL_GPUGraphicsPipeline* volumetricPipeline =
-        reusePrepassDepth ? (useLinearHdrPipeline ? pipelines_.volumetricHdrDepthEqualPipeline
-                                                  : pipelines_.volumetricSdrDepthEqualPipeline)
-                          : (useLinearHdrPipeline ? pipelines_.volumetricHdrDepthWritePipeline
-                                                  : pipelines_.volumetricSdrDepthWritePipeline);
-    detail::recordTerrainTileOpaqueDraws(
-        renderPass, commandBuffer, cdlodPipeline, volumetricPipeline,
-        useLinearHdrPipeline ? pipelines_.opaqueFluidHdrPipeline : pipelines_.opaqueFluidSdrPipeline, gpuArenas_,
-        drawBatches_, pipelines_.fallbackView(), surfaceUniforms, atmosphereLookupUniforms, magmaCrustUniforms,
-        cascadeShadowUniforms, surfaceClipmap, volumetricCloudNoise, atmosphereLookupTextures, cascadeShadowRenderer,
-        screenSpaceOcclusion);
-    const auto fluidFallbacks = pipelines_.fallbackView();
-    const archetypeInstances::ArchetypeInstanceFragmentFallbacks instanceFallbacks{
-        .linearClampSampler = fluidFallbacks.linearClampSampler,
-        .nearestClampSampler = fluidFallbacks.nearestClampSampler,
-        .fallbackTexture2d = fluidFallbacks.fallbackColorTexture2d,
-        .fallbackTexture2dArray = fluidFallbacks.fallbackTexture2dArray,
-        .fallbackTexture3d = fluidFallbacks.fallbackTexture3d,
-    };
-    archetypeInstanceRenderer_.drawOpaque(renderPass, commandBuffer, surfaceUniforms, atmosphereLookupUniforms,
-                                          cascadeShadowUniforms, surfaceClipmap, volumetricCloudNoise,
-                                          atmosphereLookupTextures, cascadeShadowRenderer, screenSpaceOcclusion,
-                                          instanceFallbacks, useLinearHdrPipeline, reusePrepassDepth);
+void TerrainTileManager::collectVisibilityDraws(std::vector<visibilityBuffer::VisibilityDrawRecord>& drawRecordsInOut,
+                                                visibilityBuffer::VisibilityChannelBindings& channelBindingsInOut,
+                                                TerrainTileVisibilityDrawOffsets& drawOffsetsOut) const {
+    detail::collectTerrainTileVisibilityDraws(gpuArenas_, drawBatches_, drawRecordsInOut, channelBindingsInOut,
+                                              drawOffsetsOut);
+    drawOffsetsOut.archetypeInstanceFirstDrawIdentifier =
+        archetypeInstanceRenderer_.collectVisibilityDraws(drawRecordsInOut, channelBindingsInOut);
+}
+
+void TerrainTileManager::drawVisibility(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
+                                        const world::PlanetSurfaceUniforms& surfaceUniforms,
+                                        const visibilityBuffer::VisibilityBufferPipelineSet& visibilityPipelines,
+                                        const TerrainTileVisibilityDrawOffsets& drawOffsets) const noexcept {
+    detail::recordTerrainTileVisibilityDraws(renderPass, commandBuffer, visibilityPipelines, gpuArenas_, drawBatches_,
+                                             surfaceUniforms, drawOffsets);
+    archetypeInstanceRenderer_.drawVisibility(renderPass, commandBuffer, surfaceUniforms,
+                                              visibilityPipelines.archetypeInstanceSolidVisibilityPipeline,
+                                              visibilityPipelines.archetypeInstanceDoubleSidedVisibilityPipeline,
+                                              drawOffsets.archetypeInstanceFirstDrawIdentifier);
 }
 
 bool TerrainTileManager::drawTranslucentFluidPass(const TerrainTileTranslucentPassInputs& passInputs) noexcept {

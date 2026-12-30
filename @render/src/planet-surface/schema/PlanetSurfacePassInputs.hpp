@@ -15,6 +15,10 @@ namespace terrainTileManager {
 class TerrainTileManager;
 }
 
+namespace visibilityBuffer {
+class VisibilityBufferRenderer;
+}
+
 namespace world {
 
 class AtmosphereLookupTextures;
@@ -50,6 +54,7 @@ struct PlanetSurfacePassInputs {
     const VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;
     CascadeShadowRenderer* cascadeShadowRenderer = nullptr;
     ScreenSpaceAmbientOcclusion* screenSpaceOcclusion = nullptr;
+    visibilityBuffer::VisibilityBufferRenderer* visibilityBufferRenderer = nullptr;
     HdrBloomPostProcess* hdrBloomPostProcess = nullptr;
     const PlanetSurfacePreparedFrame* preparedFrame = nullptr;
     const engine::surfaceExplorer::SurfaceRelief* relief = nullptr;

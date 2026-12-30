@@ -3,9 +3,9 @@
 #include "cascade-shadows/fn/AcquireDepthOnlySurfacePipeline.hpp"
 #include "cascade-shadows/schema/SurfaceDepthPassMode.hpp"
 #include "device/service/GraphicsDevice.hpp"
-#include "planet-surface/fn/AcquireSurfaceDepthGraphicsPipeline.hpp"
 
 #include <SDL3/SDL_gpu.h>
+#include <cstdint>
 
 namespace derivean::render::world {
 
@@ -24,21 +24,6 @@ inline constexpr device::ShaderLoadSpecification dynamicSurfaceVoxelVertexSpecif
     .storageBufferCount = 2U,
     .uniformBufferCount = 2U,
 };
-
-[[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireDynamicSurfaceVoxelPipeline(
-    const device::GraphicsDevice& graphicsDevice, SDL_GPUTextureFormat requestedColorFormat, bool reusePrepassDepth) {
-    const device::ShaderLoadSpecification fragmentShaderSpecification{
-        .resourcePath = "shader/planet-surface/DynamicSurfaceVoxel.frag",
-        .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-        .samplerCount = 7U,
-        .uniformBufferCount = 3U,
-    };
-    return acquireSurfaceDepthGraphicsPipeline(
-        graphicsDevice,
-        reusePrepassDepth ? "planet-surface-dynamic-voxels-depth-equal" : "planet-surface-dynamic-voxels-depth-write",
-        requestedColorFormat, dynamicSurfaceVoxelVertexSpecification, fragmentShaderSpecification, !reusePrepassDepth,
-        reusePrepassDepth ? SDL_GPU_COMPAREOP_EQUAL : SDL_GPU_COMPAREOP_GREATER, SDL_GPU_CULLMODE_BACK);
-}
 
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireDynamicSurfaceVoxelDepthPipeline(
     const device::GraphicsDevice& graphicsDevice, SurfaceDepthPassMode depthPassMode) {

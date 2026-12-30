@@ -3,20 +3,17 @@
 #include "archetype-instances/constant/ArchetypeInstanceConstants.hpp"
 #include "archetype-instances/schema/ArchetypeInstanceDrawBucket.hpp"
 #include "archetype-instances/schema/ArchetypeInstanceGpuRecord.hpp"
+#include "archetype-instances/schema/ArchetypeInstanceMeshRange.hpp"
 #include "archetype-instances/schema/CompiledTileArchetypeInstances.hpp"
-#include "archetype-instances/service/ArchetypeInstanceRenderer.hpp"
-#include "cascade-shadows/service/CascadeShadowRenderer.hpp"
-#include "planet-surface/service/AtmosphereLookupTextures.hpp"
-#include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
-#include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
-#include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 
-#include <SDL3/SDL_gpu.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <glm/geometric.hpp>
+#include <glm/mat4x4.hpp>
+#include <glm/vec3.hpp>
 #include <span>
 
 namespace derivean::render::archetypeInstances::detail {
@@ -105,68 +102,6 @@ inline void copyBucketedTileInstancesToStaging(
             shadowWritten += copyCount;
         }
     }
-}
-
-inline void bindArchetypeInstanceFragmentResources(
-    SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-    const world::PlanetSurfaceUniforms& surfaceUniforms,
-    const world::AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
-    const world::CascadeShadowShaderUniforms& cascadeShadowUniforms,
-    const world::SurfaceLightingClipmap* surfaceClipmap,
-    const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
-    const world::AtmosphereLookupTextures* atmosphereLookupTextures,
-    const world::CascadeShadowRenderer* cascadeShadowRenderer,
-    const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
-    const ArchetypeInstanceFragmentFallbacks& fallbacks) noexcept {
-    if (surfaceClipmap != nullptr) {
-        surfaceClipmap->bind(renderPass);
-    } else if (fallbacks.fallbackTexture2dArray != nullptr && fallbacks.linearClampSampler != nullptr) {
-        const std::array<SDL_GPUTextureSamplerBinding, 3U> clipmapFallbacks{{
-            {fallbacks.fallbackTexture2dArray, fallbacks.linearClampSampler},
-            {fallbacks.fallbackTexture2dArray, fallbacks.linearClampSampler},
-            {fallbacks.fallbackTexture2dArray, fallbacks.linearClampSampler},
-        }};
-        SDL_BindGPUFragmentSamplers(renderPass, 0U, clipmapFallbacks.data(), 3U);
-    }
-    if (volumetricCloudNoise != nullptr) {
-        volumetricCloudNoise->bind(renderPass, 3U);
-    } else if (fallbacks.fallbackTexture3d != nullptr && fallbacks.linearClampSampler != nullptr) {
-        const std::array<SDL_GPUTextureSamplerBinding, 2U> cloudFallbacks{{
-            {fallbacks.fallbackTexture3d, fallbacks.linearClampSampler},
-            {fallbacks.fallbackTexture3d, fallbacks.linearClampSampler},
-        }};
-        SDL_BindGPUFragmentSamplers(renderPass, 3U, cloudFallbacks.data(), 2U);
-    }
-    if (atmosphereLookupTextures != nullptr) {
-        atmosphereLookupTextures->bind(renderPass, 5U);
-    } else if (fallbacks.fallbackTexture3d != nullptr && fallbacks.fallbackTexture2d != nullptr &&
-               fallbacks.linearClampSampler != nullptr) {
-        const std::array<SDL_GPUTextureSamplerBinding, 3U> atmosphereFallbacks{{
-            {fallbacks.fallbackTexture3d, fallbacks.linearClampSampler},
-            {fallbacks.fallbackTexture3d, fallbacks.linearClampSampler},
-            {fallbacks.fallbackTexture2d, fallbacks.linearClampSampler},
-        }};
-        SDL_BindGPUFragmentSamplers(renderPass, 5U, atmosphereFallbacks.data(), 3U);
-    }
-    if (cascadeShadowRenderer != nullptr) {
-        cascadeShadowRenderer->bindShadowMap(renderPass, 8U);
-    } else if (fallbacks.fallbackTexture2dArray != nullptr && fallbacks.nearestClampSampler != nullptr) {
-        const SDL_GPUTextureSamplerBinding shadowFallback{fallbacks.fallbackTexture2dArray,
-                                                          fallbacks.nearestClampSampler};
-        SDL_BindGPUFragmentSamplers(renderPass, 8U, &shadowFallback, 1U);
-    }
-    if (screenSpaceOcclusion != nullptr) {
-        screenSpaceOcclusion->bind(renderPass, 9U);
-    } else if (fallbacks.fallbackTexture2d != nullptr && fallbacks.linearClampSampler != nullptr) {
-        const SDL_GPUTextureSamplerBinding occlusionFallback{fallbacks.fallbackTexture2d, fallbacks.linearClampSampler};
-        SDL_BindGPUFragmentSamplers(renderPass, 9U, &occlusionFallback, 1U);
-    }
-
-    const world::AtmosphereLookupSamplingUniforms resolvedLookup =
-        atmosphereLookupUniforms != nullptr ? *atmosphereLookupUniforms : world::AtmosphereLookupSamplingUniforms{};
-    SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
-    SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &resolvedLookup, sizeof(resolvedLookup));
-    SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &cascadeShadowUniforms, sizeof(cascadeShadowUniforms));
 }
 
 [[nodiscard]] inline bool isShadowCascadeBeyondInstanceRange(const glm::mat4& lightViewProjection) noexcept {

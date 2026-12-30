@@ -1,13 +1,37 @@
-// Data-driven per-pixel triplanar procedural material shading for unified CDLOD and 3D Dual Contouring terrain:
+// Data-driven per-pixel triplanar procedural material shading for unified deferred terrain shading:
 // preserves authoritative CPU mineralogy chromaticity, perturbs normals via Mikkelsen (2010/2020) surface-gradient
 // projection, folds sub-pixel slope variance via Toksvig (2005), drives micro-basin-first wetness pooling (Lekner &
 // Dorf 1988), and populates micro-cavity AO, grazing-sun height micro-shadowing, velvet scatter, and crystal glints.
+// Operates strictly on analytical ray-differential footprints and curvature (ZERO ddx/ddy quad bleeding).
 #pragma once
 
 #include "planet-surface/SurfaceMicrostructureTable.slang"
 #include "planet-surface/SurfaceProceduralWeathering.slang"
 #include "planet-surface/SurfaceTriplanarMicrostructure.slang"
-#include "planet-surface/VolumetricTerrainCommon.slang"
+
+struct ResolvedTerrainMatterInputs {
+    float3 materialCoordinatesMeters;
+    float3 linearAlbedoRgb;
+    float bakedVolumetricOcclusion;
+    float4 primarySurfaceWeights;
+    float4 cryosphereAndSandWeights;
+    float4 bedrockLithologyWeights;
+    float roughness;
+    float wetness;
+    float stratigraphicBandPhase;
+    float surfaceTemperatureKelvin;
+    float moltenPlateWeight;
+    float waterContactProximity;
+    float stratigraphicHeightMeters;
+    float fractureProximity;
+    float horizontalFootprintMeters;
+    float verticalFootprintMeters;
+    float isotropicFootprintMeters;
+    float stratigraphicFootprintMeters;
+    float3 stratigraphicGradientDirectionChart;
+    float stratigraphicDipExposure;
+    float analyticalScaledCurvature;
+};
 
 struct VolumetricMatterShadingResult {
     float3 albedoRgb;
@@ -21,11 +45,9 @@ struct VolumetricMatterShadingResult {
 };
 
 VolumetricMatterShadingResult evaluateVolumetricMatterShading(
-    VolumetricTerrainVertexOutput input, float3 surfaceNormalUnit, float3 radialUpUnit, float3 viewDirectionUnit,
-    float3 sunDirectionUnit, float eyeDistanceMeters, float screenSpaceOcclusion, float3 materialDerivativeX,
-    float3 materialDerivativeY, float3 worldPositionDerivativeX, float3 worldPositionDerivativeY,
-    float3 worldNormalDerivativeX, float3 worldNormalDerivativeY, float stratigraphicOffsetDerivativeX,
-    float stratigraphicOffsetDerivativeY, uint4 surfaceGrid, float4 weatheringAndHazeParameters
+    ResolvedTerrainMatterInputs input, float3 surfaceNormalUnit, float3 radialUpUnit, float3 viewDirectionUnit,
+    float3 sunDirectionUnit, float eyeDistanceMeters, float screenSpaceOcclusion, uint4 surfaceGrid,
+    float4 weatheringAndHazeParameters
 ) {
     const float bedrockWeight = saturate(input.primarySurfaceWeights.x);
     const float snowFirnWeight = saturate(input.cryosphereAndSandWeights.x);
@@ -45,57 +67,25 @@ VolumetricMatterShadingResult evaluateVolumetricMatterShading(
         dot(viewDirectionUnit, eastTangentUnit), dot(viewDirectionUnit, radialUpUnit),
         dot(viewDirectionUnit, southTangentUnit));
 
-    // Pixel footprint in meters derived strictly from uniform screen-space derivatives passed from fragmentMain.
-    const float horizontalFootprintMeters =
-        max(max(length(materialDerivativeX.xz), length(materialDerivativeY.xz)), 1.0e-3);
-    const float verticalFootprintMeters = max(max(abs(materialDerivativeX.y), abs(materialDerivativeY.y)), 1.0e-3);
-    const float isotropicFootprintMeters = max(max(length(materialDerivativeX), length(materialDerivativeY)), 1.0e-3);
-
-    // Seamless 3D warped stratigraphic coordinate across Band A and Band B (0.0 offset preserves legacy parity).
-    const float stratigraphicHeightOffsetMeters = input.moltenCrustParameters.z;
-    const float vertexFractureProximity = saturate(input.moltenCrustParameters.w);
-    const bool hasCustomStratigraphicCoordinate =
-        abs(stratigraphicHeightOffsetMeters) > 1.0e-4 || abs(stratigraphicOffsetDerivativeX) > 1.0e-4 ||
-        abs(stratigraphicOffsetDerivativeY) > 1.0e-4;
-    const float stratigraphicHeightMeters = input.materialCoordinatesMeters.y + stratigraphicHeightOffsetMeters;
-    float stratigraphicFootprintMeters = verticalFootprintMeters;
-    float3 stratigraphicGradientDirectionChart = float3(0.0, 1.0, 0.0);
-    float stratigraphicDipExposure = 0.0;
-    if (hasCustomStratigraphicCoordinate) {
-        const float stratigraphicDerivativeX = materialDerivativeX.y + stratigraphicOffsetDerivativeX;
-        const float stratigraphicDerivativeY = materialDerivativeY.y + stratigraphicOffsetDerivativeY;
-        stratigraphicFootprintMeters =
-            max(max(abs(stratigraphicDerivativeX), abs(stratigraphicDerivativeY)), 1.0e-3);
-        const float3 crossY = cross(surfaceNormalChartUnit, materialDerivativeY);
-        const float3 crossX = cross(materialDerivativeX, surfaceNormalChartUnit);
-        const float determinant = dot(materialDerivativeX, crossY);
-        if (abs(determinant) > 1.0e-6) {
-            const float3 rawTangentGradient =
-                (stratigraphicDerivativeX * crossY + stratigraphicDerivativeY * crossX) / determinant;
-            const float gradientMagnitude = length(rawTangentGradient);
-            const float clampedMagnitude = min(gradientMagnitude, 1.25);
-            if (gradientMagnitude > 1.0e-5) {
-                stratigraphicGradientDirectionChart = rawTangentGradient * (clampedMagnitude / gradientMagnitude);
-                stratigraphicDipExposure = saturate(clampedMagnitude);
-            }
-        }
-    }
+    const float horizontalFootprintMeters = max(input.horizontalFootprintMeters, 1.0e-3);
+    const float verticalFootprintMeters = max(input.verticalFootprintMeters, 1.0e-3);
+    const float isotropicFootprintMeters = max(input.isotropicFootprintMeters, 1.0e-3);
+    const float stratigraphicFootprintMeters = max(input.stratigraphicFootprintMeters, 1.0e-3);
 
     const SurfaceMicrostructureParameters microstructureParameters = resolveBlendedSurfaceMicrostructure(
         input.primarySurfaceWeights, input.cryosphereAndSandWeights, input.bedrockLithologyWeights);
     const SurfaceTriplanarMicrostructureSample microstructure = evaluateSurfaceTriplanarMicrostructure(
         microstructureParameters, input.materialCoordinatesMeters, surfaceGrid, surfaceNormalChartUnit,
-        sunDirectionChartUnit, viewDirectionChartUnit, saturate(input.opticalStrataAndTemperature.z),
-        stratigraphicHeightMeters, stratigraphicGradientDirectionChart, stratigraphicDipExposure,
-        vertexFractureProximity, horizontalFootprintMeters, stratigraphicFootprintMeters, isotropicFootprintMeters,
-        eyeDistanceMeters, snowIceCover);
+        sunDirectionChartUnit, viewDirectionChartUnit, saturate(input.stratigraphicBandPhase),
+        input.stratigraphicHeightMeters, input.stratigraphicGradientDirectionChart,
+        saturate(input.stratigraphicDipExposure), saturate(input.fractureProximity), horizontalFootprintMeters,
+        stratigraphicFootprintMeters, isotropicFootprintMeters, eyeDistanceMeters, snowIceCover);
 
     // Preserve authoritative CPU mineralogy hue: strictly apply subtle multiplicative luminance/mineral breakup.
     const float albedoModulation =
         clamp(1.0 + microstructureParameters.albedoContrastAmplitude * microstructure.albedoGrainSignal, 0.74, 1.26);
-    float3 shadedAlbedo =
-        clamp(input.linearAlbedoAndBakedOcclusion.xyz * albedoModulation, float3(0.0015), float3(0.96));
-    float resolvedRoughness = clamp(input.opticalStrataAndTemperature.x + microstructure.roughnessDelta, 0.12, 0.97);
+    float3 shadedAlbedo = clamp(input.linearAlbedoRgb * albedoModulation, float3(0.0015), float3(0.96));
+    float resolvedRoughness = clamp(input.roughness + microstructure.roughnessDelta, 0.12, 0.97);
 
     // Micro-basin-first wetness response (Lekner & Dorf 1988): water pools in recessed micro-cavities first with
     // glossy specular film and smoothed micro-normals while raised mineral crests stay damp and rougher.
@@ -103,7 +93,7 @@ VolumetricMatterShadingResult evaluateVolumetricMatterShading(
     const float slopeGradient = rawUpwardCosine <= 0.05
         ? 10.0
         : (sqrt(max(1.0 - rawUpwardCosine * rawUpwardCosine, 0.0)) / rawUpwardCosine);
-    const float wetness = saturate(input.opticalStrataAndTemperature.y);
+    const float wetness = saturate(input.wetness);
     const float dryGroundWetness = wetness * (1.0 - snowIceCover);
     const float organicVelvetFraction = saturate(microstructureParameters.velvetScatterWeight);
     float effectiveFilmWetness = 0.0;
@@ -129,15 +119,14 @@ VolumetricMatterShadingResult evaluateVolumetricMatterShading(
 
     // Geometry-driven curvature wear, crevice accumulation, vertical mineral varnish streaks, and wet contact band.
     const float combinedStructuralOcclusion =
-        saturate(microstructure.cavityAmbientOcclusion * min(saturate(input.linearAlbedoAndBakedOcclusion.w), screenSpaceOcclusion));
+        saturate(microstructure.cavityAmbientOcclusion * min(saturate(input.bakedVolumetricOcclusion), screenSpaceOcclusion));
     const SurfaceProceduralWeatheringResult weathering = applyProceduralSurfaceWeathering(
         shadedAlbedo, resolvedRoughness, effectiveFilmWetness, wetNormalFlattening, wetness,
-        input.moltenCrustParameters.y, vertexFractureProximity, microstructure.combinedMicroHeight,
+        input.waterContactProximity, input.fractureProximity, microstructure.combinedMicroHeight,
         microstructure.cavityAmbientOcclusion, combinedStructuralOcclusion, organicVelvetFraction, bedrockWeight,
-        snowIceCover, saturate(input.moltenCrustParameters.x), input.opticalStrataAndTemperature.w,
-        input.materialCoordinatesMeters, stratigraphicHeightMeters, surfaceGrid, surfaceNormalUnit, radialUpUnit,
-        viewDirectionUnit, eyeDistanceMeters, worldPositionDerivativeX, worldPositionDerivativeY,
-        worldNormalDerivativeX, worldNormalDerivativeY, horizontalFootprintMeters, verticalFootprintMeters,
+        snowIceCover, saturate(input.moltenPlateWeight), input.surfaceTemperatureKelvin,
+        input.materialCoordinatesMeters, input.stratigraphicHeightMeters, surfaceGrid, surfaceNormalUnit, radialUpUnit,
+        input.analyticalScaledCurvature, horizontalFootprintMeters, verticalFootprintMeters,
         weatheringAndHazeParameters);
     shadedAlbedo = weathering.albedoRgb;
     resolvedRoughness = weathering.roughness;
@@ -166,8 +155,8 @@ VolumetricMatterShadingResult evaluateVolumetricMatterShading(
     const float physicalMicroGlint = evaluatePhysicalSurfaceMicroGlint(
         input.materialCoordinatesMeters, surfaceGrid, perturbedNormalUnit, eastTangentUnit, radialUpUnit,
         southTangentUnit, viewDirectionUnit, sunDirectionUnit, eyeDistanceMeters, isotropicFootprintMeters,
-        snowIceCover, effectiveFilmWetness, organicVelvetFraction, input.opticalStrataAndTemperature.w,
-        saturate(input.moltenCrustParameters.x));
+        snowIceCover, effectiveFilmWetness, organicVelvetFraction, input.surfaceTemperatureKelvin,
+        saturate(input.moltenPlateWeight));
 
     VolumetricMatterShadingResult result;
     result.albedoRgb = min(shadedAlbedo, float3(0.98, 0.98, 0.98));

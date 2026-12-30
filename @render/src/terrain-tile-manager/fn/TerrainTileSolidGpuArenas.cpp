@@ -141,7 +141,9 @@ bool stageVolumetricTilesIntoFreeRangeArena(
         while (!tryAcquireFreeElementRange(arena.freeVertexRanges, vertexCount, firstVertex)) {
             if (static_cast<std::uint64_t>(arena.vertexHighWaterCount) + vertexCount <=
                 volumetricSolidMaximumVertexCapacity) {
-                if (!growVolumetricGpuBuffer(device, streamer, arenaState, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+                if (!growVolumetricGpuBuffer(device, streamer, arenaState,
+                                             SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ |
+                                                 SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
                                              vertexStrideBytes, arena.vertexHighWaterCount + vertexCount,
                                              volumetricSolidInitialVertexCapacity, volumetricSolidMaximumVertexCapacity,
                                              arena.vertexHighWaterCount, arena.vertexStorageBuffer,
@@ -164,8 +166,9 @@ bool stageVolumetricTilesIntoFreeRangeArena(
         while (!tryAcquireFreeElementRange(arena.freeIndexRanges, indexCount, firstIndex)) {
             if (static_cast<std::uint64_t>(arena.indexHighWaterCount) + indexCount <=
                 volumetricSolidMaximumIndexCapacity) {
-                if (!growVolumetricGpuBuffer(device, streamer, arenaState, SDL_GPU_BUFFERUSAGE_INDEX, indexStrideBytes,
-                                             arena.indexHighWaterCount + indexCount,
+                if (!growVolumetricGpuBuffer(device, streamer, arenaState,
+                                             SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
+                                             indexStrideBytes, arena.indexHighWaterCount + indexCount,
                                              volumetricSolidInitialIndexCapacity, volumetricSolidMaximumIndexCapacity,
                                              arena.indexHighWaterCount, arena.indexBuffer, arena.retiredIndexBuffer,
                                              arena.indexCapacityCount)) {

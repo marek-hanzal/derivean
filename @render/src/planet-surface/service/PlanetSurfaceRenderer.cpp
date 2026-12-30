@@ -24,6 +24,7 @@ void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
     volumetricPlumeRenderer_.release();
     dynamicVoxelRenderer_.release();
     terrainTileManager_.release();
+    visibilityBufferRenderer_.release();
     screenSpaceOcclusion_.release();
     cascadeShadowRenderer_.release();
     surfaceClipmap_.release();
@@ -74,8 +75,8 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
     const device::GraphicsDevice& graphicsDevice = *graphicsDevice_;
     if (!skyRenderer_.initialize(graphicsDevice) || !surfaceClipmap_.initialize(graphicsDevice) ||
         !cascadeShadowRenderer_.initialize(graphicsDevice) || !screenSpaceOcclusion_.initialize(graphicsDevice) ||
-        !terrainTileManager_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice) ||
-        !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
+        !visibilityBufferRenderer_.initialize(graphicsDevice) || !terrainTileManager_.initialize(graphicsDevice) ||
+        !dynamicVoxelRenderer_.initialize(graphicsDevice) || !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
         !volumetricCloudNoise_.initialize(device_, activeWorkQueue) || !oceanWaveFieldTextures_.initialize(device_) ||
         !atmosphereLookupTextures_.initialize(graphicsDevice)) {
         releaseSurfaceResources();
@@ -151,6 +152,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
         .cascadeShadowRenderer = &cascadeShadowRenderer_,
         .screenSpaceOcclusion = &screenSpaceOcclusion_,
+        .visibilityBufferRenderer = &visibilityBufferRenderer_,
         .hdrBloomPostProcess = &hdrBloom_,
         .preparedFrame = &preparedFrame,
         .relief = relief,
@@ -183,6 +185,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     atmosphereLookupTextures_.finishSubmission(wasSubmitted);
     dynamicVoxelRenderer_.finishSubmission(wasSubmitted);
     cascadeShadowRenderer_.finishSubmission(wasSubmitted);
+    visibilityBufferRenderer_.finishSubmission(wasSubmitted);
 }
 
 } // namespace derivean::render::world

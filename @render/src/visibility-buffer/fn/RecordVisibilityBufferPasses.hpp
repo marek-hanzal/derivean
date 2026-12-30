@@ -1,0 +1,143 @@
+#pragma once
+
+#include "cascade-shadows/service/CascadeShadowRenderer.hpp"
+#include "planet-surface/service/AtmosphereLookupTextures.hpp"
+#include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
+#include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
+#include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
+#include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
+#include "visibility-buffer/fn/AcquireVisibilityBufferPipelines.hpp"
+#include "visibility-buffer/fn/VisibilityBufferResourceHelpers.hpp"
+#include "visibility-buffer/schema/VisibilityBufferResources.hpp"
+#include "visibility-buffer/schema/VisibilityChannelBindings.hpp"
+
+#include <SDL3/SDL_gpu.h>
+#include <array>
+#include <cstdint>
+#include <span>
+
+namespace derivean::render::visibilityBuffer::detail {
+
+[[nodiscard]] constexpr std::uint32_t computeVisibilityGroupCount(std::uint32_t extentPixels) noexcept {
+    return (extentPixels + visibilityComputeThreadGroupSize - 1U) / visibilityComputeThreadGroupSize;
+}
+
+inline void bindDeferredShadingSamplers(SDL_GPURenderPass* renderPass,
+                                        const world::SurfaceLightingClipmap* surfaceClipmap,
+                                        const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
+                                        const world::AtmosphereLookupTextures* atmosphereLookupTextures,
+                                        const world::CascadeShadowRenderer* cascadeShadowRenderer,
+                                        const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
+                                        const VisibilityFallbackTextures& fallbacks, SDL_GPUSampler* linearClampSampler,
+                                        SDL_GPUSampler* nearestClampSampler) noexcept {
+    if (surfaceClipmap != nullptr) {
+        surfaceClipmap->bind(renderPass);
+    } else {
+        const std::array<SDL_GPUTextureSamplerBinding, 3U> fallbackClipmap{{
+            {fallbacks.fallbackTexture2dArray, linearClampSampler},
+            {fallbacks.fallbackTexture2dArray, linearClampSampler},
+            {fallbacks.fallbackTexture2dArray, linearClampSampler},
+        }};
+        SDL_BindGPUFragmentSamplers(renderPass, 0U, fallbackClipmap.data(), 3U);
+    }
+    if (volumetricCloudNoise != nullptr) {
+        volumetricCloudNoise->bind(renderPass, 3U);
+    } else {
+        const std::array<SDL_GPUTextureSamplerBinding, 2U> fallbackClouds{{
+            {fallbacks.fallbackTexture3d, linearClampSampler},
+            {fallbacks.fallbackTexture3d, linearClampSampler},
+        }};
+        SDL_BindGPUFragmentSamplers(renderPass, 3U, fallbackClouds.data(), 2U);
+    }
+    if (atmosphereLookupTextures != nullptr) {
+        atmosphereLookupTextures->bind(renderPass, 5U);
+    } else {
+        const std::array<SDL_GPUTextureSamplerBinding, 3U> fallbackAtmosphere{{
+            {fallbacks.fallbackTexture3d, linearClampSampler},
+            {fallbacks.fallbackTexture3d, linearClampSampler},
+            {fallbacks.fallbackColorTexture2d, linearClampSampler},
+        }};
+        SDL_BindGPUFragmentSamplers(renderPass, 5U, fallbackAtmosphere.data(), 3U);
+    }
+    if (cascadeShadowRenderer != nullptr) {
+        cascadeShadowRenderer->bindShadowMap(renderPass, 8U);
+    } else {
+        const SDL_GPUTextureSamplerBinding fallbackShadow{fallbacks.fallbackTexture2dArray, nearestClampSampler};
+        SDL_BindGPUFragmentSamplers(renderPass, 8U, &fallbackShadow, 1U);
+    }
+    if (screenSpaceOcclusion != nullptr) {
+        screenSpaceOcclusion->bind(renderPass, 9U);
+    } else {
+        const SDL_GPUTextureSamplerBinding fallbackOcclusion{fallbacks.fallbackColorTexture2d, linearClampSampler};
+        SDL_BindGPUFragmentSamplers(renderPass, 9U, &fallbackOcclusion, 1U);
+    }
+}
+
+inline void dispatchResolveChannel(SDL_GPUComputePass* computePass, SDL_GPUComputePipeline* pipeline,
+                                   SDL_GPUTexture* visibilityPayloadTexture,
+                                   std::span<SDL_GPUBuffer* const> readOnlyStorageBuffers, std::uint32_t groupCountX,
+                                   std::uint32_t groupCountY) noexcept {
+    SDL_BindGPUComputePipeline(computePass, pipeline);
+    SDL_BindGPUComputeStorageTextures(computePass, 0U, &visibilityPayloadTexture, 1U);
+    SDL_BindGPUComputeStorageBuffers(computePass, 0U, readOnlyStorageBuffers.data(),
+                                     static_cast<std::uint32_t>(readOnlyStorageBuffers.size()));
+    SDL_DispatchGPUCompute(computePass, groupCountX, groupCountY, 1U);
+}
+
+inline void dispatchActiveVisibilityChannelResolves(SDL_GPUComputePass* computePass,
+                                                    const VisibilityBufferPipelineSet& pipelines,
+                                                    const VisibilityBufferResources& resources,
+                                                    SDL_GPUBuffer* drawRecordStorageBuffer,
+                                                    const VisibilityChannelBindings& channelBindings,
+                                                    std::uint32_t groupCountX, std::uint32_t groupCountY) noexcept {
+    if ((channelBindings.activeChannelMask & visibilityChannelBitMask(VisibilityChannelIdentifier::CdlodTerrain)) !=
+            0U &&
+        channelBindings.cdlodVertexBuffer != nullptr && channelBindings.cdlodIndexBuffer != nullptr) {
+        const std::array<SDL_GPUBuffer*, 4U> buffers{resources.visibilityDepthBuffer, drawRecordStorageBuffer,
+                                                     channelBindings.cdlodVertexBuffer,
+                                                     channelBindings.cdlodIndexBuffer};
+        dispatchResolveChannel(computePass, pipelines.resolveCdlodPipeline, resources.visibilityPayloadTexture, buffers,
+                               groupCountX, groupCountY);
+    }
+    if ((channelBindings.activeChannelMask &
+         visibilityChannelBitMask(VisibilityChannelIdentifier::VolumetricTerrain)) != 0U &&
+        channelBindings.volumetricVertexBuffer != nullptr && channelBindings.volumetricIndexBuffer != nullptr) {
+        const std::array<SDL_GPUBuffer*, 4U> buffers{resources.visibilityDepthBuffer, drawRecordStorageBuffer,
+                                                     channelBindings.volumetricVertexBuffer,
+                                                     channelBindings.volumetricIndexBuffer};
+        dispatchResolveChannel(computePass, pipelines.resolveVolumetricPipeline, resources.visibilityPayloadTexture,
+                               buffers, groupCountX, groupCountY);
+    }
+    if ((channelBindings.activeChannelMask &
+         visibilityChannelBitMask(VisibilityChannelIdentifier::ArchetypeInstance)) != 0U &&
+        channelBindings.archetypeInstanceRecordBuffer != nullptr &&
+        channelBindings.archetypeInstanceVertexBuffer != nullptr &&
+        channelBindings.archetypeInstanceIndexBuffer != nullptr) {
+        const std::array<SDL_GPUBuffer*, 5U> buffers{
+            resources.visibilityDepthBuffer, drawRecordStorageBuffer, channelBindings.archetypeInstanceRecordBuffer,
+            channelBindings.archetypeInstanceVertexBuffer, channelBindings.archetypeInstanceIndexBuffer};
+        dispatchResolveChannel(computePass, pipelines.resolveArchetypeInstancePipeline,
+                               resources.visibilityPayloadTexture, buffers, groupCountX, groupCountY);
+    }
+    if ((channelBindings.activeChannelMask & visibilityChannelBitMask(VisibilityChannelIdentifier::OpaqueFluid)) !=
+            0U &&
+        channelBindings.opaqueFluidVertexBuffer != nullptr && channelBindings.opaqueFluidIndexBuffer != nullptr) {
+        const std::array<SDL_GPUBuffer*, 4U> buffers{resources.visibilityDepthBuffer, drawRecordStorageBuffer,
+                                                     channelBindings.opaqueFluidVertexBuffer,
+                                                     channelBindings.opaqueFluidIndexBuffer};
+        dispatchResolveChannel(computePass, pipelines.resolveOpaqueFluidPipeline, resources.visibilityPayloadTexture,
+                               buffers, groupCountX, groupCountY);
+    }
+    if ((channelBindings.activeChannelMask &
+         visibilityChannelBitMask(VisibilityChannelIdentifier::DynamicSurfaceVoxel)) != 0U &&
+        channelBindings.dynamicVoxelRecordBuffer != nullptr && channelBindings.dynamicVoxelVertexBuffer != nullptr &&
+        channelBindings.dynamicVoxelIndexBuffer != nullptr) {
+        const std::array<SDL_GPUBuffer*, 5U> buffers{
+            resources.visibilityDepthBuffer, drawRecordStorageBuffer, channelBindings.dynamicVoxelRecordBuffer,
+            channelBindings.dynamicVoxelVertexBuffer, channelBindings.dynamicVoxelIndexBuffer};
+        dispatchResolveChannel(computePass, pipelines.resolveDynamicVoxelPipeline, resources.visibilityPayloadTexture,
+                               buffers, groupCountX, groupCountY);
+    }
+}
+
+} // namespace derivean::render::visibilityBuffer::detail

@@ -49,24 +49,6 @@ namespace {
 
 } // namespace
 
-SDL_GPUGraphicsPipeline* acquireOpaqueFluidPipeline(const device::GraphicsDevice& graphicsDevice,
-                                                    SDL_GPUTextureFormat requestedColorFormat) {
-    constexpr device::ShaderLoadSpecification vertexSpecification{
-        .resourcePath = "shader/archetype-fluid/ArchetypeOpaqueFluid.vert",
-        .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-        .storageBufferCount = 1U,
-        .uniformBufferCount = 2U,
-    };
-    constexpr device::ShaderLoadSpecification fragmentSpecification{
-        .resourcePath = "shader/archetype-fluid/ArchetypeOpaqueFluid.frag",
-        .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-        .samplerCount = 10U,
-        .uniformBufferCount = 4U,
-    };
-    return acquireDepthTestedFluidPipeline(graphicsDevice, "archetype-fluid-opaque", requestedColorFormat,
-                                           vertexSpecification, fragmentSpecification);
-}
-
 SDL_GPUGraphicsPipeline* acquireOpaqueFluidDepthPipeline(const device::GraphicsDevice& graphicsDevice,
                                                          world::SurfaceDepthPassMode depthPassMode) {
     constexpr device::ShaderLoadSpecification vertexSpecification{

@@ -121,7 +121,8 @@ inline void releaseStaticCdlodStitchedIndexBuffer(SDL_GPUDevice* device, CdlodSt
     const StaticCdlodStitchedIndexTable table = buildStaticCdlodStitchedIndexTable();
     const auto totalBytes = static_cast<std::uint32_t>(table.paddedIndices.size() * sizeof(std::uint16_t));
     if (indexState.indexBuffer == nullptr) {
-        const SDL_GPUBufferCreateInfo bufferInfo{.usage = SDL_GPU_BUFFERUSAGE_INDEX, .size = totalBytes};
+        const SDL_GPUBufferCreateInfo bufferInfo{
+            .usage = SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, .size = totalBytes};
         indexState.indexBuffer = SDL_CreateGPUBuffer(device, &bufferInfo);
         if (indexState.indexBuffer == nullptr) {
             return false;

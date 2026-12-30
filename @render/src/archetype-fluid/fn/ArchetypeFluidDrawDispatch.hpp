@@ -5,15 +5,10 @@
 #include "archetype-fluid/schema/ArchetypeFluidPassUniforms.hpp"
 #include "archetype-fluid/schema/TileFluidGpuArenaState.hpp"
 #include "archetype-fluid/service/ArchetypeFluidVertexWaveTextures.hpp"
-#include "cascade-shadows/schema/CascadeShadowShaderUniforms.hpp"
-#include "cascade-shadows/service/CascadeShadowRenderer.hpp"
-#include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
-#include "planet-surface/schema/MagmaCrustShaderUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
 #include "planet-surface/service/OceanWaveFieldTextures.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
-#include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "surface-explorer/schema/SurfaceExplorerView.hpp"
 
@@ -32,16 +27,6 @@ struct FluidFallbackSamplersAndTextures {
     SDL_GPUTexture* fallbackDepthTexture2d = nullptr;
     SDL_GPUTexture* fallbackTexture2dArray = nullptr;
     SDL_GPUTexture* fallbackTexture3d = nullptr;
-    SDL_GPUGraphicsPipeline* cdlodHdrDepthEqualPipeline = nullptr;
-    SDL_GPUGraphicsPipeline* cdlodSdrDepthEqualPipeline = nullptr;
-    SDL_GPUGraphicsPipeline* cdlodHdrDepthEqualFastFroxelPipeline = nullptr;
-    SDL_GPUGraphicsPipeline* cdlodSdrDepthEqualFastFroxelPipeline = nullptr;
-    SDL_GPUGraphicsPipeline* cdlodHdrDepthWriteFastFroxelPipeline = nullptr;
-    SDL_GPUGraphicsPipeline* cdlodSdrDepthWriteFastFroxelPipeline = nullptr;
-    SDL_GPUGraphicsPipeline* volumetricHdrDepthEqualFastFroxelPipeline = nullptr;
-    SDL_GPUGraphicsPipeline* volumetricSdrDepthEqualFastFroxelPipeline = nullptr;
-    SDL_GPUGraphicsPipeline* volumetricHdrDepthWriteFastFroxelPipeline = nullptr;
-    SDL_GPUGraphicsPipeline* volumetricSdrDepthWriteFastFroxelPipeline = nullptr;
 };
 
 [[nodiscard]] inline bool initializeFluidFallbackTexturesOnce(SDL_GPUCommandBuffer* commandBuffer,
@@ -92,90 +77,6 @@ struct FluidFallbackSamplersAndTextures {
     copyWidthPixelsInOut = widthPixels;
     copyHeightPixelsInOut = heightPixels;
     return true;
-}
-
-inline void recordOpaqueFluidDrawPass(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-                                      SDL_GPUGraphicsPipeline* pipeline, const TileFluidGpuArenaState& opaqueArena,
-                                      SDL_GPUBuffer* staticStitchedIndexBuffer,
-                                      std::span<const TileFluidDrawBatch> drawBatches,
-                                      const FluidFallbackSamplersAndTextures& fallbacks,
-                                      const world::PlanetSurfaceUniforms& surfaceUniforms,
-                                      const world::AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
-                                      const world::MagmaCrustShaderUniforms& magmaCrustUniforms,
-                                      const world::CascadeShadowShaderUniforms& cascadeShadowUniforms,
-                                      const world::SurfaceLightingClipmap* surfaceClipmap,
-                                      const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
-                                      const world::AtmosphereLookupTextures* atmosphereLookupTextures,
-                                      const world::CascadeShadowRenderer* cascadeShadowRenderer,
-                                      const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion) noexcept {
-    if (renderPass == nullptr || commandBuffer == nullptr || pipeline == nullptr || drawBatches.empty() ||
-        opaqueArena.vertexStorageBuffer == nullptr || staticStitchedIndexBuffer == nullptr) {
-        return;
-    }
-
-    SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
-    if (surfaceClipmap != nullptr) {
-        surfaceClipmap->bind(renderPass);
-    } else {
-        const std::array<SDL_GPUTextureSamplerBinding, 3U> fallbackClipmap{{
-            {fallbacks.fallbackTexture2dArray, fallbacks.linearClampSampler},
-            {fallbacks.fallbackTexture2dArray, fallbacks.linearClampSampler},
-            {fallbacks.fallbackTexture2dArray, fallbacks.linearClampSampler},
-        }};
-        SDL_BindGPUFragmentSamplers(renderPass, 0U, fallbackClipmap.data(), 3U);
-    }
-    if (volumetricCloudNoise != nullptr) {
-        volumetricCloudNoise->bind(renderPass, 3U);
-    } else {
-        const std::array<SDL_GPUTextureSamplerBinding, 2U> fallbackClouds{{
-            {fallbacks.fallbackTexture3d, fallbacks.linearClampSampler},
-            {fallbacks.fallbackTexture3d, fallbacks.linearClampSampler},
-        }};
-        SDL_BindGPUFragmentSamplers(renderPass, 3U, fallbackClouds.data(), 2U);
-    }
-    if (atmosphereLookupTextures != nullptr) {
-        atmosphereLookupTextures->bind(renderPass, 5U);
-    } else {
-        const std::array<SDL_GPUTextureSamplerBinding, 3U> fallbackAtmosphere{{
-            {fallbacks.fallbackTexture3d, fallbacks.linearClampSampler},
-            {fallbacks.fallbackTexture3d, fallbacks.linearClampSampler},
-            {fallbacks.fallbackColorTexture2d, fallbacks.linearClampSampler},
-        }};
-        SDL_BindGPUFragmentSamplers(renderPass, 5U, fallbackAtmosphere.data(), 3U);
-    }
-    if (cascadeShadowRenderer != nullptr) {
-        cascadeShadowRenderer->bindShadowMap(renderPass, 8U);
-    } else {
-        const SDL_GPUTextureSamplerBinding fallbackShadow{fallbacks.fallbackTexture2dArray,
-                                                          fallbacks.nearestClampSampler};
-        SDL_BindGPUFragmentSamplers(renderPass, 8U, &fallbackShadow, 1U);
-    }
-    if (screenSpaceOcclusion != nullptr) {
-        screenSpaceOcclusion->bind(renderPass, 9U);
-    } else {
-        const SDL_GPUTextureSamplerBinding fallbackOcclusion{fallbacks.fallbackColorTexture2d,
-                                                             fallbacks.linearClampSampler};
-        SDL_BindGPUFragmentSamplers(renderPass, 9U, &fallbackOcclusion, 1U);
-    }
-
-    const world::AtmosphereLookupSamplingUniforms resolvedLookup =
-        atmosphereLookupUniforms != nullptr ? *atmosphereLookupUniforms : world::AtmosphereLookupSamplingUniforms{};
-    SDL_PushGPUVertexUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
-    SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
-    SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &resolvedLookup, sizeof(resolvedLookup));
-    SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &magmaCrustUniforms, sizeof(magmaCrustUniforms));
-    SDL_PushGPUFragmentUniformData(commandBuffer, 3U, &cascadeShadowUniforms, sizeof(cascadeShadowUniforms));
-
-    SDL_GPUBuffer* vertexStorageBuffer = opaqueArena.vertexStorageBuffer;
-    SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &vertexStorageBuffer, 1U);
-    const SDL_GPUBufferBinding indexBinding{staticStitchedIndexBuffer, 0U};
-    SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-
-    for (const TileFluidDrawBatch& batch : drawBatches) {
-        const ArchetypeFluidBatchUniforms batchUniforms{batch.firstVertex, 0U, 0U, 0U};
-        SDL_PushGPUVertexUniformData(commandBuffer, 1U, &batchUniforms, sizeof(batchUniforms));
-        SDL_DrawGPUIndexedPrimitives(renderPass, batch.indexCount, 1U, batch.firstIndex, 0, 0U);
-    }
 }
 
 [[nodiscard]] inline bool recordTranslucentFluidDrawPass(

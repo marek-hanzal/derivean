@@ -1,5 +1,5 @@
-// Cohesive 263-line RAII GPU service owning the 8 instanced clutter PSOs, dirty-cached upload, and 6-bucket draw
-// passes.
+// Cohesive RAII GPU service (285 lines): owns static 6-category instanced clutter mesh buffers, per-frame instance
+// bucket compaction & upload, shadow-cascade depth draws, and Unified Visibility Buffer Pass A submission.
 #include "archetype-instances/service/ArchetypeInstanceRenderer.hpp"
 
 #include "archetype-instances/fn/AcquireArchetypeInstancePipelines.hpp"
@@ -7,7 +7,7 @@
 #include "archetype-instances/fn/ArchetypeInstanceGpuHelpers.hpp"
 #include "archetype-instances/fn/BuildArchetypeInstanceBaseMeshes.hpp"
 #include "device/service/GraphicsDevice.hpp"
-#include "hdr-bloom/constant/HdrBloomSettings.hpp"
+#include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
 
 #include <algorithm>
 #include <array>
@@ -28,31 +28,11 @@ bool ArchetypeInstanceRenderer::initialize(const device::GraphicsDevice& graphic
     if (device_ == nullptr) {
         return false;
     }
-    const SDL_GPUTextureFormat swapchainFormat = graphicsDevice.swapchainFormat();
-    const auto hdrFormat = world::hdrSceneTextureFormat;
-    solidHdrDepthEqualPipeline_ = acquireArchetypeInstanceSolidOpaquePipeline(graphicsDevice, hdrFormat, true);
-    solidSdrDepthEqualPipeline_ = acquireArchetypeInstanceSolidOpaquePipeline(graphicsDevice, swapchainFormat, true);
-    solidHdrDepthWritePipeline_ = acquireArchetypeInstanceSolidOpaquePipeline(graphicsDevice, hdrFormat, false);
-    solidSdrDepthWritePipeline_ = acquireArchetypeInstanceSolidOpaquePipeline(graphicsDevice, swapchainFormat, false);
-    doubleSidedHdrPipeline_ = acquireArchetypeInstanceDoubleSidedOpaquePipeline(graphicsDevice, hdrFormat);
-    doubleSidedSdrPipeline_ = acquireArchetypeInstanceDoubleSidedOpaquePipeline(graphicsDevice, swapchainFormat);
     shadowDepthPipeline_ =
         acquireArchetypeInstanceDepthPipeline(graphicsDevice, world::SurfaceDepthPassMode::ShadowCascade);
     prepassDepthPipeline_ =
         acquireArchetypeInstanceDepthPipeline(graphicsDevice, world::SurfaceDepthPassMode::CameraDepthPrepass);
-    const std::array<SDL_GPUGraphicsPipeline*, 8U> acquiredPipelines{{
-        solidHdrDepthEqualPipeline_,
-        solidSdrDepthEqualPipeline_,
-        solidHdrDepthWritePipeline_,
-        solidSdrDepthWritePipeline_,
-        doubleSidedHdrPipeline_,
-        doubleSidedSdrPipeline_,
-        shadowDepthPipeline_,
-        prepassDepthPipeline_,
-    }};
-    if (std::ranges::any_of(acquiredPipelines, [](SDL_GPUGraphicsPipeline* handle) {
-            return handle == nullptr;
-        })) {
+    if (shadowDepthPipeline_ == nullptr || prepassDepthPipeline_ == nullptr) {
         release();
         return false;
     }
@@ -64,8 +44,6 @@ void ArchetypeInstanceRenderer::release() noexcept {
     detail::releaseArchetypeInstanceGpuBuffers(device_, instanceTransferBuffer_, instanceStorageBuffer_,
                                                meshVertexStorageBuffer_, meshIndexBuffer_);
     device_ = nullptr;
-    solidHdrDepthEqualPipeline_ = solidSdrDepthEqualPipeline_ = solidHdrDepthWritePipeline_ = nullptr;
-    solidSdrDepthWritePipeline_ = doubleSidedHdrPipeline_ = doubleSidedSdrPipeline_ = nullptr;
     shadowDepthPipeline_ = prepassDepthPipeline_ = nullptr;
     meshCategoryRanges_ = {};
     staticMeshGpuBytes_ = 0U;
@@ -180,61 +158,105 @@ void ArchetypeInstanceRenderer::drawDepthOnly(SDL_GPURenderPass* renderPass, SDL
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - encodeStarted).count();
 }
 
-void ArchetypeInstanceRenderer::drawOpaque(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-                                           const world::PlanetSurfaceUniforms& surfaceUniforms,
-                                           const world::AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
-                                           const world::CascadeShadowShaderUniforms& cascadeShadowUniforms,
-                                           const world::SurfaceLightingClipmap* surfaceClipmap,
-                                           const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
-                                           const world::AtmosphereLookupTextures* atmosphereLookupTextures,
-                                           const world::CascadeShadowRenderer* cascadeShadowRenderer,
-                                           const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
-                                           const ArchetypeInstanceFragmentFallbacks& fallbacks,
-                                           bool useLinearHdrPipeline, bool reusePrepassDepth) const noexcept {
+std::uint32_t ArchetypeInstanceRenderer::collectVisibilityDraws(
+    std::vector<visibilityBuffer::VisibilityDrawRecord>& drawRecordsInOut,
+    visibilityBuffer::VisibilityChannelBindings& channelBindingsInOut) const {
+    const auto firstDrawIdentifier = static_cast<std::uint32_t>(drawRecordsInOut.size());
+    if (!hasCameraAnyInstances()) {
+        return firstDrawIdentifier;
+    }
+    const auto appendBucketRecord = [&](const ArchetypeInstanceDrawBucket& bucket) {
+        const std::uint32_t categoryIndex = resolveArchetypeInstanceCategoryIndex(bucket.categoryCode);
+        if (bucket.cameraInstanceCount == 0U || categoryIndex >= archetypeInstanceCategoryCount) {
+            return;
+        }
+        const ArchetypeInstanceMeshRange& meshRange = meshCategoryRanges_[categoryIndex];
+        if (meshRange.indexCount < 3U) {
+            return;
+        }
+        drawRecordsInOut.push_back(visibilityBuffer::VisibilityDrawRecord{
+            .firstVertexOrInstanceOffset = bucket.firstInstance,
+            .firstIndexOffset = meshRange.firstIndex,
+            .channelAndCategoryCode =
+                static_cast<std::uint32_t>(visibilityBuffer::VisibilityChannelIdentifier::ArchetypeInstance) |
+                (static_cast<std::uint32_t>(bucket.categoryCode) << 8U),
+            .observerAltitudeMeters = observerAltitudeMeters_,
+            .observerChartEastMeters = observerChartMeters_.x,
+            .observerChartSouthMeters = observerChartMeters_.y,
+        });
+    };
+    for (const ArchetypeInstanceDrawBucket& bucket : buckets_) {
+        if (!isArchetypeInstanceDoubleSidedCategory(bucket.categoryCode)) {
+            appendBucketRecord(bucket);
+        }
+    }
+    appendBucketRecord(buckets_[resolveArchetypeInstanceCategoryIndex(archetypeInstanceCategoryGroundVegetationTuft)]);
+    if (drawRecordsInOut.size() > firstDrawIdentifier) {
+        channelBindingsInOut.activeChannelMask |= visibilityBuffer::visibilityChannelBitMask(
+            visibilityBuffer::VisibilityChannelIdentifier::ArchetypeInstance);
+        channelBindingsInOut.archetypeInstanceRecordBuffer = instanceStorageBuffer_;
+        channelBindingsInOut.archetypeInstanceVertexBuffer = meshVertexStorageBuffer_;
+        channelBindingsInOut.archetypeInstanceIndexBuffer = meshIndexBuffer_;
+    }
+    return firstDrawIdentifier;
+}
+
+void ArchetypeInstanceRenderer::drawVisibility(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
+                                               const world::PlanetSurfaceUniforms& surfaceUniforms,
+                                               SDL_GPUGraphicsPipeline* solidVisibilityPipeline,
+                                               SDL_GPUGraphicsPipeline* doubleSidedVisibilityPipeline,
+                                               std::uint32_t firstDrawIdentifier) const noexcept {
     if (renderPass == nullptr || commandBuffer == nullptr || !hasCameraAnyInstances()) {
         return;
     }
     const auto encodeStarted = std::chrono::steady_clock::now();
-    const auto bindCommonResources = [&]() noexcept {
-        detail::bindArchetypeInstanceFragmentResources(
-            renderPass, commandBuffer, surfaceUniforms, atmosphereLookupUniforms, cascadeShadowUniforms, surfaceClipmap,
-            volumetricCloudNoise, atmosphereLookupTextures, cascadeShadowRenderer, screenSpaceOcclusion, fallbacks);
-        detail::bindArchetypeInstanceBaseGeometry(renderPass, commandBuffer, instanceStorageBuffer_,
-                                                  meshVertexStorageBuffer_, meshIndexBuffer_, surfaceUniforms);
+    std::uint32_t drawIdentifier = firstDrawIdentifier;
+    bool baseGeometryBound = false;
+    const auto ensureBaseGeometryBound = [&]() noexcept {
+        if (!baseGeometryBound) {
+            detail::bindArchetypeInstanceBaseGeometry(renderPass, commandBuffer, instanceStorageBuffer_,
+                                                      meshVertexStorageBuffer_, meshIndexBuffer_, surfaceUniforms);
+            baseGeometryBound = true;
+        }
+    };
+    const auto issueVisibilityBucket = [&](const ArchetypeInstanceDrawBucket& bucket) noexcept {
+        const std::uint32_t categoryIndex = resolveArchetypeInstanceCategoryIndex(bucket.categoryCode);
+        if (bucket.cameraInstanceCount == 0U || categoryIndex >= archetypeInstanceCategoryCount) {
+            return;
+        }
+        const ArchetypeInstanceMeshRange& meshRange = meshCategoryRanges_[categoryIndex];
+        if (meshRange.indexCount < 3U) {
+            return;
+        }
+        const visibilityBuffer::VisibilityDrawPushUniforms pushUniforms{
+            .packedChannelAndDrawHeader = visibilityBuffer::packVisibilityChannelHeader(
+                visibilityBuffer::VisibilityChannelIdentifier::ArchetypeInstance, drawIdentifier++),
+            .firstVertexOrInstanceOffset = bucket.firstInstance,
+            .categoryCodeOrPrimitiveBits = bucket.categoryCode,
+            .observerAltitudeMeters = observerAltitudeMeters_,
+            .observerChartEastMeters = observerChartMeters_.x,
+            .observerChartSouthMeters = observerChartMeters_.y,
+        };
+        SDL_PushGPUVertexUniformData(commandBuffer, 1U, &pushUniforms, sizeof(pushUniforms));
+        SDL_DrawGPUIndexedPrimitives(renderPass, meshRange.indexCount, bucket.cameraInstanceCount, meshRange.firstIndex,
+                                     0, 0U);
     };
 
-    bool commonResourcesBound = false;
-    if (hasCameraSolidInstances()) {
-        SDL_GPUGraphicsPipeline* solidPipeline =
-            reusePrepassDepth ? (useLinearHdrPipeline ? solidHdrDepthEqualPipeline_ : solidSdrDepthEqualPipeline_)
-                              : (useLinearHdrPipeline ? solidHdrDepthWritePipeline_ : solidSdrDepthWritePipeline_);
-        if (solidPipeline != nullptr) {
-            SDL_BindGPUGraphicsPipeline(renderPass, solidPipeline);
-            bindCommonResources();
-            commonResourcesBound = true;
-            for (const ArchetypeInstanceDrawBucket& bucket : buckets_) {
-                if (!isArchetypeInstanceDoubleSidedCategory(bucket.categoryCode)) {
-                    detail::issueArchetypeInstanceCategoryDraw(renderPass, commandBuffer, meshCategoryRanges_,
-                                                               observerChartMeters_, observerAltitudeMeters_, bucket,
-                                                               bucket.cameraInstanceCount);
-                }
+    if (hasCameraSolidInstances() && solidVisibilityPipeline != nullptr) {
+        SDL_BindGPUGraphicsPipeline(renderPass, solidVisibilityPipeline);
+        ensureBaseGeometryBound();
+        for (const ArchetypeInstanceDrawBucket& bucket : buckets_) {
+            if (!isArchetypeInstanceDoubleSidedCategory(bucket.categoryCode)) {
+                issueVisibilityBucket(bucket);
             }
         }
     }
     const auto& vegetationBucket =
         buckets_[resolveArchetypeInstanceCategoryIndex(archetypeInstanceCategoryGroundVegetationTuft)];
-    if (vegetationBucket.cameraInstanceCount > 0U) {
-        SDL_GPUGraphicsPipeline* doubleSidedPipeline =
-            useLinearHdrPipeline ? doubleSidedHdrPipeline_ : doubleSidedSdrPipeline_;
-        if (doubleSidedPipeline != nullptr) {
-            SDL_BindGPUGraphicsPipeline(renderPass, doubleSidedPipeline);
-            if (!commonResourcesBound) {
-                bindCommonResources();
-            }
-            detail::issueArchetypeInstanceCategoryDraw(renderPass, commandBuffer, meshCategoryRanges_,
-                                                       observerChartMeters_, observerAltitudeMeters_, vegetationBucket,
-                                                       vegetationBucket.cameraInstanceCount);
-        }
+    if (vegetationBucket.cameraInstanceCount > 0U && doubleSidedVisibilityPipeline != nullptr) {
+        SDL_BindGPUGraphicsPipeline(renderPass, doubleSidedVisibilityPipeline);
+        ensureBaseGeometryBound();
+        issueVisibilityBucket(vegetationBucket);
     }
     lastDrawEncodeMilliseconds_ +=
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - encodeStarted).count();

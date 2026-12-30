@@ -2,30 +2,33 @@
 
 #include "archetype-fluid/service/ArchetypeFluidVertexWaveTextures.hpp"
 #include "archetype-instances/service/ArchetypeInstanceRenderer.hpp"
-#include "cascade-shadows/schema/CascadeShadowShaderUniforms.hpp"
 #include "cascade-shadows/schema/SurfaceDepthPassMode.hpp"
 #include "column-hydrosphere/schema/OceanWaveGpuFieldSnapshot.hpp"
-#include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
-#include "planet-surface/schema/MagmaCrustShaderUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-explorer/schema/SurfaceExplorerView.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "terrain-tile-manager/fn/PlanCdlodTerrainQuadtree.hpp"
 #include "terrain-tile-manager/fn/ResolveActiveTerrainTiles.hpp"
+#include "terrain-tile-manager/fn/TerrainTileDrawDispatch.hpp"
 #include "terrain-tile-manager/fn/TerrainTileGpuArenas.hpp"
 #include "terrain-tile-manager/fn/TerrainTilePipelineSet.hpp"
 #include "terrain-tile-manager/fn/TerrainTileTranslucentDispatch.hpp"
+#include "terrain-tile-manager/fn/TerrainTileVisibilityDrawDispatch.hpp"
 #include "terrain-tile-manager/schema/CachedTerrainTileEntry.hpp"
 #include "terrain-tile-manager/schema/TerrainTileDrawBatches.hpp"
 #include "terrain-tile-manager/schema/TerrainTileFrameIdentity.hpp"
 #include "terrain-tile-manager/schema/TerrainTileGpuArenaState.hpp"
+#include "visibility-buffer/fn/AcquireVisibilityBufferPipelines.hpp"
+#include "visibility-buffer/schema/VisibilityChannelBindings.hpp"
+#include "visibility-buffer/schema/VisibilityDrawRecord.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_rect.h>
 #include <cstddef>
 #include <cstdint>
+#include <glm/vec3.hpp>
 #include <memory>
 #include <vector>
 
@@ -34,20 +37,11 @@ namespace device {
 class GraphicsDevice;
 } // namespace device
 
-namespace world {
-class AtmosphereLookupTextures;
-class CascadeShadowRenderer;
-class OceanWaveFieldTextures;
-class ScreenSpaceAmbientOcclusion;
-class SurfaceLightingClipmap;
-class VolumetricCloudNoiseTextures;
-} // namespace world
-
 namespace terrainTileManager {
 
 // Single unified owner of planetary surface terrain rendering from 0 m to the 524+ km horizon via a non-overlapping
 // 64x64 CDLOD geomorphing quadtree with near-field 3D Dual Contouring overhangs, companion FluidChannel rendering,
-// spatial-bounds stale-revision retention, and depth-prepass Early-Z reuse.
+// hardware-instanced micro-clutter, and Unified Visibility Buffer Pass A submission.
 class TerrainTileManager final {
   public:
     TerrainTileManager() = default;
@@ -70,21 +64,28 @@ class TerrainTileManager final {
                        const world::PlanetSurfaceUniforms& passUniforms,
                        world::SurfaceDepthPassMode depthPassMode) const noexcept;
 
-    void drawOpaque(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-                    const world::PlanetSurfaceUniforms& surfaceUniforms,
-                    const world::AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
-                    const world::MagmaCrustShaderUniforms& magmaCrustUniforms,
-                    const world::CascadeShadowShaderUniforms& cascadeShadowUniforms,
-                    const world::SurfaceLightingClipmap* surfaceClipmap,
-                    const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
-                    const world::AtmosphereLookupTextures* atmosphereLookupTextures,
-                    const world::CascadeShadowRenderer* cascadeShadowRenderer,
-                    const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion, bool useLinearHdrPipeline,
-                    bool reusePrepassDepth) const noexcept;
+    void collectVisibilityDraws(std::vector<visibilityBuffer::VisibilityDrawRecord>& drawRecordsInOut,
+                                visibilityBuffer::VisibilityChannelBindings& channelBindingsInOut,
+                                TerrainTileVisibilityDrawOffsets& drawOffsetsOut) const;
+
+    void drawVisibility(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
+                        const world::PlanetSurfaceUniforms& surfaceUniforms,
+                        const visibilityBuffer::VisibilityBufferPipelineSet& visibilityPipelines,
+                        const TerrainTileVisibilityDrawOffsets& drawOffsets) const noexcept;
 
     [[nodiscard]] bool drawTranslucentFluidPass(const TerrainTileTranslucentPassInputs& passInputs) noexcept;
 
     void finishSubmission(bool wasSubmitted) noexcept;
+
+    [[nodiscard]] bool allCameraTerrainFitsInsideDistanceSquared(const glm::vec3& eyeMeters,
+                                                                 float maximumDistanceSquared) const noexcept {
+        return detail::allCameraTerrainBatchesFitInsideDistanceSquared(drawBatches_, eyeMeters, maximumDistanceSquared);
+    }
+
+    [[nodiscard]] bool hasDrawableOpaqueFluidTiles() const noexcept {
+        return !drawBatches_.opaqueFluidBatches.empty() && gpuArenas_.opaqueFluidArena.vertexStorageBuffer != nullptr &&
+               gpuArenas_.staticFluidIndexState.indexBuffer != nullptr;
+    }
 
     [[nodiscard]] bool hasDrawableDepthSolidTiles() const noexcept {
         const bool hasCdlod = !drawBatches_.cameraCdlodBatches.empty() &&
@@ -102,10 +103,8 @@ class TerrainTileManager final {
     }
 
     [[nodiscard]] bool hasDrawableOpaqueTiles() const noexcept {
-        const bool hasOpaqueFluid = !drawBatches_.opaqueFluidBatches.empty() &&
-                                    gpuArenas_.opaqueFluidArena.vertexStorageBuffer != nullptr &&
-                                    gpuArenas_.staticFluidIndexState.indexBuffer != nullptr;
-        return hasDrawableDepthSolidTiles() || hasOpaqueFluid || archetypeInstanceRenderer_.hasCameraAnyInstances();
+        return hasDrawableDepthSolidTiles() || hasDrawableOpaqueFluidTiles() ||
+               archetypeInstanceRenderer_.hasCameraAnyInstances();
     }
 
     [[nodiscard]] bool hasDrawableTranslucentFluidTiles() const noexcept {
