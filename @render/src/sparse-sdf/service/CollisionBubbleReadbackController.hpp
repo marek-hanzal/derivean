@@ -37,7 +37,7 @@ class CollisionBubbleReadbackController final {
                                 double planetRadiusMeters, std::uint64_t sourceMatterRevision,
                                 std::uint64_t liveOverlayRevision, bool requireImmediateBlockingSync) noexcept;
 
-    // Executes queued 144 KB compute + SDL_DownloadFromGPUBuffer on a dedicated command buffer right after the main
+    // Executes queued 288 KiB compute + SDL_DownloadFromGPUBuffer on a dedicated command buffer right after the main
     // frame submits so ColumnContextClipmap is already resident on the GPU queue (zero frame stalls during movement!).
     void dispatchQueuedReadbackAfterSubmit(const SparseSdfGridUniforms& gridUniforms,
                                            SDL_GPUBuffer* columnContextClipmapBuffer, SDL_GPUBuffer* stackRecipesBuffer,

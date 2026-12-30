@@ -41,6 +41,7 @@ void PlanetControl::resetSurfaceState() {
     surfaceSession_.lastSurfaceCollisionMilliseconds = 0.0;
     surfaceSession_.lastHorizontalSpeedMetersPerSecond = 0.0;
     surfaceSession_.hasHorizontalMotionTimestamp = false;
+    surfaceSession_.pendingInitialVolumetricSettle = false;
     ++surfaceSession_.surfaceLandingGeneration;
     surfaceSession_.surface.surfaceLandingGeneration = surfaceSession_.surfaceLandingGeneration;
     ++surfaceSession_.surfaceRevision;
@@ -114,6 +115,7 @@ PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<core::Vecto
     settleSurfaceLanding(surface.explorer, radiusMeters, *surface.relief);
     surface.explorer.flying = initialFlying;
     surface.explorer.altitudeMeters = clampedStartAltitudeMeters;
+    surfaceSession_.pendingInitialVolumetricSettle = !initialFlying;
     ++surfaceSession_.surfaceLandingGeneration;
     surface.surfaceLandingGeneration = surfaceSession_.surfaceLandingGeneration;
     ++surfaceSession_.surfaceRevision;
@@ -127,6 +129,7 @@ PlanetControl::Result PlanetControl::leaveLocalSurface() {
     cancelAsynchronousSurfaceFlowCatchUp();
     surfaceSession_.lastHorizontalSpeedMetersPerSecond = 0.0;
     surfaceSession_.hasHorizontalMotionTimestamp = false;
+    surfaceSession_.pendingInitialVolumetricSettle = false;
     auto& surface = surfaceSession_.surface;
     if (!surface.active) {
         return {};

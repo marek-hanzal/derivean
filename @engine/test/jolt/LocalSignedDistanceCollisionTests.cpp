@@ -1,5 +1,6 @@
-// Cohesive local SDF collision and procedural rock mesh test suite: verifies binary16 trilinear SDF sampling, Surface
-// Nets arch navigation, revision invalidation, live-GPU retention/reprojection, SDF depenetration, and rock clasts.
+// Cohesive local SDF collision and procedural rock mesh test suite (1075 lines): verifies binary16 trilinear SDF
+// sampling, Surface Nets arch navigation, revision invalidation, live-GPU retention/reprojection, SDF depenetration,
+// grounded step/crest sprint continuity, and rock clasts.
 #include "jolt/LocalSignedDistanceCollisionTests.hpp"
 
 #include "jolt/service/JoltLibrary.hpp"
@@ -815,17 +816,35 @@ using namespace surfaceExplorer;
         return false;
     }
 
-    // 5. Missing coverage in live GPU mode holds safely for 1 frame instead of dropping to mismatched 2.5D relief!
+    // 5. Missing coverage in live GPU mode holds safely for 1 frame instead of dropping to mismatched 2.5D relief,
+    //    zeroing vertical velocity when grounded and preserving vertical fall velocity when ungrounded!
     const glm::dvec3 highSpireFeetMeters{0.0, 90.0, 0.0};
     explorer.grounded = true;
-    const SurfacePlayerCollisionResult holdStep =
+    const SurfacePlayerCollisionResult groundedHoldStep =
         collision.move(explorer, &planetaryRelief, planetRadiusMeters, highSpireFeetMeters, {3.0, 0.0, 0.0}, 0.0, -5.0,
                        false, 9.81, 1.0 / 60.0);
     if (!collision.hasActiveVolumetricTerrainCollision() ||
-        glm::length(holdStep.feetMeters - highSpireFeetMeters) > 1.0e-9 || holdStep.verticalMetersPerSecond != 0.0) {
+        glm::length(groundedHoldStep.feetMeters - highSpireFeetMeters) > 1.0e-9 ||
+        groundedHoldStep.verticalMetersPerSecond != 0.0 || !groundedHoldStep.onGround) {
         std::fprintf(stderr,
-                     "[FAIL] LocalSdfCollision: missing-coverage live GPU hold guard failed (active=%d y=%.2fm)\n",
-                     collision.hasActiveVolumetricTerrainCollision() ? 1 : 0, holdStep.feetMeters.y);
+                     "[FAIL] LocalSdfCollision: grounded live GPU hold guard failed (active=%d y=%.2fm v=%.2f)\n",
+                     collision.hasActiveVolumetricTerrainCollision() ? 1 : 0, groundedHoldStep.feetMeters.y,
+                     groundedHoldStep.verticalMetersPerSecond);
+        return false;
+    }
+    explorer.grounded = false;
+    const SurfacePlayerCollisionResult ungroundedHoldStep =
+        collision.move(explorer, &planetaryRelief, planetRadiusMeters, highSpireFeetMeters, {3.0, 0.0, 0.0}, 0.0, -7.5,
+                       false, 9.81, 1.0 / 60.0);
+    if (!collision.hasActiveVolumetricTerrainCollision() ||
+        glm::length(ungroundedHoldStep.feetMeters - highSpireFeetMeters) > 1.0e-9 ||
+        std::abs(ungroundedHoldStep.verticalMetersPerSecond - (-7.5)) > 1.0e-9 || ungroundedHoldStep.onGround) {
+        std::fprintf(
+            stderr,
+            "[FAIL] LocalSdfCollision: ungrounded live GPU hold guard failed to preserve fall velocity (active=%d "
+            "grounded=%d v=%.2f)\n",
+            collision.hasActiveVolumetricTerrainCollision() ? 1 : 0, ungroundedHoldStep.onGround ? 1 : 0,
+            ungroundedHoldStep.verticalMetersPerSecond);
         return false;
     }
     return true;
@@ -904,12 +923,153 @@ using namespace surfaceExplorer;
     return true;
 }
 
+[[nodiscard]] bool verifyContinuousGroundedStepAndBoulderCrestSprint() {
+    derivean::engine::jolt::JoltLibrary joltLibrary;
+    constexpr double planetRadiusMeters = 6'371'000.0;
+    SurfaceExplorer explorer = placeSurfaceExplorer({0.0, 1.0, 0.0});
+    static_cast<void>(alignTerrainChart(explorer, planetRadiusMeters));
+    explorer.flying = false;
+    explorer.grounded = true;
+    const SurfaceRelief flatReferenceRelief{};
+    const auto [sourceMatterRevision, liveOverlayRevision] = computeSurfaceCollisionRevisionPair(&flatReferenceRelief);
+
+    const auto buildFieldFromEvaluator = [&](std::uint64_t revision, auto&& evaluateDistanceMeters) {
+        auto field = std::make_shared<LocalSignedDistanceCollisionField>();
+        field->originChartMeters = {-12.0, -4.0, -12.0};
+        field->chartUp = explorer.up;
+        field->chartEast = explorer.east;
+        field->planetRadiusMeters = planetRadiusMeters;
+        field->voxelSpacingMeters = localCollisionFieldVoxelSpacingMeters;
+        field->samplesX = localCollisionFieldSamplesX;
+        field->samplesY = localCollisionFieldSamplesY;
+        field->samplesZ = localCollisionFieldSamplesZ;
+        field->fieldRevision = revision;
+        field->sourceMatterRevision = sourceMatterRevision;
+        field->liveOverlayRevision = liveOverlayRevision;
+        field->authoritativeGpuVolumetricField = true;
+        field->signedDistanceHalfValues.resize(localCollisionFieldTotalSampleCount);
+        for (std::uint32_t indexZ = 0U; indexZ < field->samplesZ; ++indexZ) {
+            const double southMeters =
+                field->originChartMeters.z + static_cast<double>(indexZ) * field->voxelSpacingMeters;
+            for (std::uint32_t indexY = 0U; indexY < field->samplesY; ++indexY) {
+                const double elevationMeters =
+                    field->originChartMeters.y + static_cast<double>(indexY) * field->voxelSpacingMeters;
+                for (std::uint32_t indexX = 0U; indexX < field->samplesX; ++indexX) {
+                    const double eastMeters =
+                        field->originChartMeters.x + static_cast<double>(indexX) * field->voxelSpacingMeters;
+                    const double distanceMeters = evaluateDistanceMeters(eastMeters, elevationMeters, southMeters);
+                    const std::size_t flatIndex =
+                        (static_cast<std::size_t>(indexZ) * field->samplesY + indexY) * field->samplesX + indexX;
+                    field->signedDistanceHalfValues[flatIndex] =
+                        encodeFloatToBinary16(static_cast<float>(distanceMeters));
+                }
+            }
+        }
+        field->valid = true;
+        return field;
+    };
+
+    // 1. Sprint (8.0 m/s, dt = 0.10 s = 0.80 m/substep) up a sharp 0.40 m 3D SDF step: Stage 1 straight-chord sweep
+    //    must NOT slice the step corner and snap the player backward!
+    const auto stepField =
+        buildFieldFromEvaluator(31U, [](double eastMeters, double elevationMeters, double southMeters) noexcept {
+            const double floorDistance = elevationMeters;
+            const glm::dvec3 plateauOffset =
+                glm::abs(glm::dvec3{eastMeters, elevationMeters, southMeters} - glm::dvec3{6.0, -1.8, 0.0}) -
+                glm::dvec3{6.0, 2.2, 12.0};
+            const double plateauDistance = glm::length(glm::max(plateauOffset, glm::dvec3{0.0})) +
+                                           std::min(std::max({plateauOffset.x, plateauOffset.y, plateauOffset.z}), 0.0);
+            return std::min(floorDistance, plateauDistance);
+        });
+    SurfacePlayerCollision stepCollision{};
+    stepCollision.setLocalSignedDistanceField(stepField);
+    glm::dvec3 stepFeetMeters{-1.2, 0.02, 0.0};
+    double stepVerticalVelocity = 0.0;
+    for (int stepIndex = 0; stepIndex < 6; ++stepIndex) {
+        const double previousEastMeters = stepFeetMeters.x;
+        explorer.chartMeters = {stepFeetMeters.x, stepFeetMeters.z};
+        const SurfacePlayerCollisionResult stepResult =
+            stepCollision.move(explorer, &flatReferenceRelief, planetRadiusMeters, stepFeetMeters, {8.0, 0.0, 0.0}, 0.0,
+                               stepVerticalVelocity, false, 9.81, 0.10);
+        if (stepResult.feetMeters.x <= previousEastMeters + 0.15) {
+            std::fprintf(stderr,
+                         "[FAIL] LocalSdfCollision: 0.40m step sprint stalled or snapped backward at step %d "
+                         "(x=%.3f -> %.3f y=%.3f)\n",
+                         stepIndex, previousEastMeters, stepResult.feetMeters.x, stepResult.feetMeters.y);
+            return false;
+        }
+        stepFeetMeters = stepResult.feetMeters;
+        stepVerticalVelocity = stepResult.verticalMetersPerSecond;
+        explorer.grounded = stepResult.onGround;
+    }
+    if (!explorer.grounded || stepFeetMeters.x < 2.5 || stepFeetMeters.y < 0.34 || stepFeetMeters.y > 0.52) {
+        std::fprintf(stderr,
+                     "[FAIL] LocalSdfCollision: 0.40m step sprint did not climb cleanly onto plateau (grounded=%d "
+                     "x=%.2fm y=%.3fm)\n",
+                     explorer.grounded ? 1 : 0, stepFeetMeters.x, stepFeetMeters.y);
+        return false;
+    }
+
+    // 2. Sprint (8.0 m/s, dt = 0.10 s = 0.80 m/substep) directly across an R = 1.0 m C1-smooth rounded convex 3D
+    //    boulder crest (circular R = 1.0 m arc for |x| <= 0.5 m peaking at y = 0.50 m, tangent 30-degree flanks) so
+    //    the straight chord over the crest passes > 0.08 m inside solid rock; continuous grounded traversal must glide
+    //    smoothly forward without backward snap!
+    const auto crestField =
+        buildFieldFromEvaluator(32U, [](double eastMeters, double elevationMeters, double) noexcept {
+            const double absoluteEastMeters = std::abs(eastMeters);
+            const double crestElevationMeters =
+                absoluteEastMeters <= 0.5
+                    ? (std::sqrt(std::max(1.0 - absoluteEastMeters * absoluteEastMeters, 0.0)) - 0.5)
+                    : std::max(0.0, (std::sqrt(0.75) - 0.5) - (0.5 / std::sqrt(0.75)) * (absoluteEastMeters - 0.5));
+            const double surfaceSlope =
+                absoluteEastMeters <= 0.5
+                    ? (absoluteEastMeters / std::sqrt(std::max(1.0 - absoluteEastMeters * absoluteEastMeters, 1.0e-4)))
+                    : (crestElevationMeters > 0.0 ? (0.5 / std::sqrt(0.75)) : 0.0);
+            return (elevationMeters - crestElevationMeters) / std::hypot(1.0, surfaceSlope);
+        });
+    SurfacePlayerCollision crestCollision{};
+    crestCollision.setLocalSignedDistanceField(crestField);
+    explorer.grounded = true;
+    glm::dvec3 crestFeetMeters{-0.45, 0.48, 0.0};
+    double crestVerticalVelocity = 0.0;
+    double maximumCrestElevationMeters = crestFeetMeters.y;
+    for (int stepIndex = 0; stepIndex < 6; ++stepIndex) {
+        const double previousEastMeters = crestFeetMeters.x;
+        explorer.chartMeters = {crestFeetMeters.x, crestFeetMeters.z};
+        const SurfacePlayerCollisionResult crestResult =
+            crestCollision.move(explorer, &flatReferenceRelief, planetRadiusMeters, crestFeetMeters, {8.0, 0.0, 0.0},
+                                0.0, crestVerticalVelocity, false, 9.81, 0.10);
+        if (crestResult.feetMeters.x <= previousEastMeters + 0.35) {
+            std::fprintf(stderr,
+                         "[FAIL] LocalSdfCollision: R=1.0m convex boulder crest sprint snapped backward at step %d "
+                         "(x=%.3f -> %.3f y=%.3f)\n",
+                         stepIndex, previousEastMeters, crestResult.feetMeters.x, crestResult.feetMeters.y);
+            return false;
+        }
+        crestFeetMeters = crestResult.feetMeters;
+        crestVerticalVelocity = crestResult.verticalMetersPerSecond;
+        explorer.grounded = crestResult.onGround;
+        maximumCrestElevationMeters = std::max(maximumCrestElevationMeters, crestFeetMeters.y);
+    }
+    if (crestFeetMeters.x < 3.0 || maximumCrestElevationMeters < 0.40) {
+        std::fprintf(
+            stderr,
+            "[FAIL] LocalSdfCollision: boulder crest sprint failed to clear R=1.0m crest (x=%.2fm maxY=%.3fm)\n",
+            crestFeetMeters.x, maximumCrestElevationMeters);
+        return false;
+    }
+    std::printf("[local-sdf-collision] PASS grounded-sprint=(stepEnd=(%.2fm,%.2fm) crestEndX=%.2fm crestPeakY=%.2fm)\n",
+                stepFeetMeters.x, stepFeetMeters.y, crestFeetMeters.x, maximumCrestElevationMeters);
+    return true;
+}
+
 bool checkLocalSignedDistanceCollisionAndRockMeshes() {
     return verifyBinary16AndTrilinearFieldSampling() && verifyArchSurfaceNetsAndJoltNavigation() &&
            verifyInvalidationAndChartFrameIdentityRejection() && verifyLocalFlowCollisionOverlayRevisionCoupling() &&
            verifyZeroCrossingFreeBubbleAndSculptedFallbackParity() &&
            verifyLiveGpuFlyToWalkAndNoTwoPointFiveDFallback() &&
-           verifySignedDistanceDepenetrationAndHighSpeedFallCatch() && verifyProceduralRockBoulderMeshes();
+           verifySignedDistanceDepenetrationAndHighSpeedFallCatch() &&
+           verifyContinuousGroundedStepAndBoulderCrestSprint() && verifyProceduralRockBoulderMeshes();
 }
 
 } // namespace derivean::engine::test

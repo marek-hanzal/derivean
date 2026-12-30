@@ -1,4 +1,4 @@
-// Cohesive application-layer PlanetControl facade (255 lines): owns PlanetRun plus viewport, map-cache, surface,
+// Cohesive application-layer PlanetControl facade (262 lines): owns PlanetRun plus viewport, map-cache, surface,
 // flow, hazard, and presentation states behind one synchronized command boundary.
 #pragma once
 
@@ -164,8 +164,15 @@ class PlanetControl final {
 
     void updateLocalSignedDistanceCollisionField(
         std::shared_ptr<const engine::surfaceExplorer::LocalSignedDistanceCollisionField> field) noexcept {
+        const bool validAuthoritativeGpuField =
+            field != nullptr && field->isReady() && field->authoritativeGpuVolumetricField;
         if (surfaceSession_.surfaceCollision != nullptr) {
             surfaceSession_.surfaceCollision->setLocalSignedDistanceField(std::move(field));
+        }
+        if (validAuthoritativeGpuField && surfaceSession_.pendingInitialVolumetricSettle &&
+            surfaceSession_.surface.active && !surfaceSession_.surface.explorer.flying) {
+            surfaceSession_.pendingInitialVolumetricSettle = false;
+            surfaceSession_.surface.explorer.grounded = false;
         }
     }
 

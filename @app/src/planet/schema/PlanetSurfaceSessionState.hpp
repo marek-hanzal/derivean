@@ -32,6 +32,7 @@ struct PlanetSurfaceSessionState {
     SurfaceRenderStatistics renderStatistics{};
     double lastSurfaceCollisionMilliseconds = 0.0;
     bool motionSteppedSinceLiveStep = false;
+    bool pendingInitialVolumetricSettle = false;
     double lastHorizontalSpeedMetersPerSecond = 0.0;
     std::chrono::steady_clock::time_point lastHorizontalMotionTimestamp{};
     bool hasHorizontalMotionTimestamp = false;

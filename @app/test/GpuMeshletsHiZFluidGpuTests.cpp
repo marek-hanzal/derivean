@@ -2,6 +2,8 @@
 
 #include "GpuMeshletsHiZFluidTestHelpers.hpp"
 #include "TerrainArchetypeShowcaseFixtures.hpp"
+#include "desktop/fn/StepDesktopSurfaceMotion.hpp"
+#include "planet/service/PlanetControl.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
@@ -14,11 +16,13 @@
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <glm/geometric.hpp>
 #include <numbers>
+#include <thread>
 
 namespace derivean::application::test {
 namespace {
@@ -653,6 +657,94 @@ namespace {
     return passed;
 }
 
+[[nodiscard]] bool verifyPendingInitialVolumetricSettleAndAirborneTrigger() {
+    using namespace engine::surfaceExplorer;
+
+    // 1. Verify StepDesktopSurfaceMotion airborne predicate triggers hands-off settling whenever !grounded,
+    //    even at negative/zero 2.5D altitude (e.g. carved 3D canyon) with zero WASD input.
+    SurfaceExplorer idleGroundedExplorer{};
+    idleGroundedExplorer.flying = false;
+    idleGroundedExplorer.grounded = true;
+    idleGroundedExplorer.altitudeMeters = 0.0;
+    idleGroundedExplorer.radialVelocityMetersPerSecond = 0.0;
+
+    SurfaceExplorer ungroundedCanyonExplorer = idleGroundedExplorer;
+    ungroundedCanyonExplorer.grounded = false;
+    ungroundedCanyonExplorer.altitudeMeters = -12.0;
+
+    SurfaceExplorer idleFlyingExplorer = ungroundedCanyonExplorer;
+    idleFlyingExplorer.flying = true;
+
+    const SurfaceMotion zeroMotion{};
+    const bool predicateValid = !shouldStepDesktopSurfaceExplorerMotion(idleGroundedExplorer, zeroMotion) &&
+                                shouldStepDesktopSurfaceExplorerMotion(ungroundedCanyonExplorer, zeroMotion) &&
+                                !shouldStepDesktopSurfaceExplorerMotion(idleFlyingExplorer, zeroMotion);
+
+    // 2. Verify PlanetControl sets pendingInitialVolumetricSettle on walking enterLocalSurface & teleportSurface,
+    //    leaves grounded untouched for headless non-GPU fields, and clears grounded once on the first authoritative GPU
+    //    SDF field so desktop motion settles onto 3D SDF terrain hands-off!
+    PlanetControl control;
+    engine::planetRun::Configuration configuration{};
+    configuration.seed = 636U;
+    configuration.surfaceRefinements = 2U;
+    configuration.stepCount = 100U;
+    configuration.targetStep = 0U;
+    if (!control.start(configuration)) {
+        return false;
+    }
+    const auto waitDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (std::chrono::steady_clock::now() < waitDeadline) {
+        static_cast<void>(control.pollBackgroundState());
+        const auto status = control.read();
+        if (status.snapshot != nullptr && status.phase != engine::planetRun::Phase::running) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    if (!control.enterLocalSurface(core::Vector3Double{0.0, 1.0, 0.0}, false, 0.0)) {
+        return false;
+    }
+    const bool groundedBeforeGpuField = control.surfaceState().explorer.grounded;
+    const auto makeField = [&](bool authoritativeGpu, std::uint64_t revision) {
+        auto field = std::make_shared<LocalSignedDistanceCollisionField>();
+        field->originChartMeters = {-12.0, -4.0, -12.0};
+        field->chartUp = control.surfaceState().explorer.up;
+        field->chartEast = control.surfaceState().explorer.east;
+        field->planetRadiusMeters = gpuMeshletsTestPlanetRadiusMeters;
+        field->fieldRevision = revision;
+        field->authoritativeGpuVolumetricField = authoritativeGpu;
+        field->signedDistanceHalfValues.assign(localCollisionFieldTotalSampleCount, encodeFloatToBinary16(1.0f));
+        field->valid = true;
+        return field;
+    };
+
+    // Headless non-GPU field must preserve grounded = true.
+    control.updateLocalSignedDistanceCollisionField(makeField(false, 1U));
+    const bool headlessPreservedGrounded = control.surfaceState().explorer.grounded;
+
+    // First authoritative GPU field triggers hands-off settle by clearing grounded = false.
+    control.updateLocalSignedDistanceCollisionField(makeField(true, 2U));
+    const bool gpuClearedGroundedOnLanding =
+        !control.surfaceState().explorer.grounded &&
+        shouldStepDesktopSurfaceExplorerMotion(control.surfaceState().explorer, zeroMotion);
+
+    // Stepping clears pendingInitialVolumetricSettle; subsequent GPU fields must NOT re-trigger ungrounded state.
+    const bool stepped = control.stepSurfaceMotion(zeroMotion, 1.0 / 60.0).has_value();
+    const bool teleported = control.teleportSurface(core::Vector3Double{1.0, 0.0, 0.0}).has_value();
+    const bool groundedAfterTeleportBeforeGpu = control.surfaceState().explorer.grounded;
+    control.updateLocalSignedDistanceCollisionField(makeField(true, 3U));
+    const bool gpuClearedGroundedAfterTeleport = !control.surfaceState().explorer.grounded;
+
+    const bool passed = predicateValid && groundedBeforeGpuField && headlessPreservedGrounded &&
+                        gpuClearedGroundedOnLanding && stepped && teleported && groundedAfterTeleportBeforeGpu &&
+                        gpuClearedGroundedAfterTeleport;
+    std::printf(
+        "  [gpu-636] volumetric-settle predicate=%d beforeGpu=%d headlessKept=%d landingSettle=%d teleportSettle=%d\n",
+        predicateValid ? 1 : 0, groundedBeforeGpuField ? 1 : 0, headlessPreservedGrounded ? 1 : 0,
+        gpuClearedGroundedOnLanding ? 1 : 0, gpuClearedGroundedAfterTeleport ? 1 : 0);
+    return passed;
+}
+
 } // namespace
 
 bool verifyGpuMeshletsHiZFluidGpu(render::device::GraphicsDevice& graphicsDevice) {
@@ -677,6 +769,7 @@ bool verifyGpuMeshletsHiZFluidGpu(render::device::GraphicsDevice& graphicsDevice
     passed &= verifyClipmapNullGuardAndNonPlanetaryFixture(graphicsDevice, skyTextures, options);
     passed &=
         verifyCollisionBubbleGpuReadbackEvenOddParity(graphicsDevice, skyTextures, ruggedRelief, sunlitSky, options);
+    passed &= verifyPendingInitialVolumetricSettleAndAirborneTrigger();
 
     skyTextures.release();
     return passed;

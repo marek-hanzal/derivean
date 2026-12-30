@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 #include "surface-player-collision/fn/RefreshLocalSignedDistanceCollisionBody.hpp"
@@ -70,11 +71,19 @@ inline void applyLocalSignedDistanceSafetyGuard(const LocalSignedDistanceCollisi
     };
 
     // Stage 1: Swept-segment entry catch prevents fast falls from tunneling straight across thin single-sided bridges.
+    // Skip straight-chord probing during continuous grounded traversal so WalkStairs steps (0.40-0.45 m) and convex
+    // boulder crests (R ~ 1 m) are never falsely clipped across the chord while Stage 2/3 still guard endpoint depth.
     bool sweptCrossingCaught = false;
     const glm::dvec3 travelMeters = resolved.feetMeters - startFeetMeters;
     const double travelLengthMeters = glm::length(travelMeters);
     const std::optional<SignedDistanceGradientSample> startSample = sampleInCurrentChart(startFeetMeters);
-    if (startSample && startSample->signedDistanceMeters >= -0.01 && travelLengthMeters > 1.0e-4) {
+    const double maximumGroundedStepDropMeters =
+        static_cast<double>(maximumWalkingStepHeightMeters + surfacePlayerSkinMeters) + 0.10;
+    const bool continuousGroundedTraversal =
+        resolved.startedOnGround && resolved.onGround &&
+        (resolved.feetMeters.y - startFeetMeters.y) >= -maximumGroundedStepDropMeters;
+    if (!continuousGroundedTraversal && startSample && startSample->signedDistanceMeters >= -0.01 &&
+        travelLengthMeters > 1.0e-4) {
         const double entryThresholdMeters = resolved.onGround ? -groundedSagittaToleranceMeters : 0.0;
         const double stepSpacingMeters = std::max(0.25 * field.voxelSpacingMeters, 0.05);
         const int segmentSamples =

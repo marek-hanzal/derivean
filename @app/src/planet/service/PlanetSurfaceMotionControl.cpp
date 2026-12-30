@@ -67,6 +67,9 @@ PlanetControl::Result PlanetControl::setSurfaceFlying(bool flying) {
     }
     if (surface.explorer.flying != flying) {
         engine::surfaceExplorer::toggleSurfaceFlight(surface.explorer);
+        if (surface.explorer.flying) {
+            surfaceSession_.pendingInitialVolumetricSettle = false;
+        }
         surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
         presentation_.prepared.reset();
     }
@@ -164,6 +167,7 @@ PlanetControl::Result PlanetControl::stepSurfaceMotion(const SurfaceMotion& moti
     advanceSurfaceExplorer(*surfaceSession_.surfaceCollision, surface.explorer, effectiveMotion, radiusMeters,
                            surface.localGravityMetersPerSecondSquared, maximumSurfaceAltitudeMeters, deltaSeconds,
                            surface.relief.get(), ensureInteractiveWorkQueue());
+    surfaceSession_.pendingInitialVolumetricSettle = false;
     if (deltaSeconds > 0.0) {
         surfaceSession_.motionSteppedSinceLiveStep = true;
     }

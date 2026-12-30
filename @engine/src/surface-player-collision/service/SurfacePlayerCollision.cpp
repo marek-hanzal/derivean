@@ -168,7 +168,7 @@ SurfacePlayerCollisionResult SurfacePlayerCollision::move(
             resources.patchState.valid = false;
             return SurfacePlayerCollisionResult{
                 .feetMeters = feetMeters,
-                .verticalMetersPerSecond = 0.0,
+                .verticalMetersPerSecond = explorer.grounded ? 0.0 : verticalMetersPerSecond,
                 .onGround = explorer.grounded,
                 .startedOnGround = explorer.grounded,
                 .impactSpeedMetersPerSecond = 0.0,

@@ -50,6 +50,7 @@ void PlanetControl::synchronizeSurfaceWithSnapshot(const engine::planetRun::Snap
         if (surfaceSession_.surfaceCollision) {
             surfaceSession_.surfaceCollision->invalidateTerrain();
         }
+        surfaceSession_.pendingInitialVolumetricSettle = !surface.explorer.flying;
     } else if (reliefChanged) {
         surface.relief = std::move(nextRelief);
     }
@@ -115,6 +116,7 @@ PlanetControl::Result PlanetControl::teleportSurface(core::Vector3Double unitDir
     if (surfaceSession_.surfaceCollision) {
         surfaceSession_.surfaceCollision->invalidateTerrain();
     }
+    surfaceSession_.pendingInitialVolumetricSettle = !surface.explorer.flying;
     ++surfaceSession_.surfaceLandingGeneration;
     surface.surfaceLandingGeneration = surfaceSession_.surfaceLandingGeneration;
     ++surfaceSession_.surfaceRevision;
@@ -149,6 +151,7 @@ PlanetControl::Result PlanetControl::teleportSurfaceAim() {
     if (surfaceSession_.surfaceCollision) {
         surfaceSession_.surfaceCollision->invalidateTerrain();
     }
+    surfaceSession_.pendingInitialVolumetricSettle = !surface.explorer.flying;
     if (destination->requiresLongRangeReanchor) {
         ++surfaceSession_.surfaceLandingGeneration;
         surface.surfaceLandingGeneration = surfaceSession_.surfaceLandingGeneration;
