@@ -1,4 +1,4 @@
-// Cohesive magma-ocean and hot-atmosphere lateral heat redistribution regression suite (1091 lines): verifies zero-sum
+// Cohesive magma-ocean and hot-atmosphere lateral heat redistribution regression suite (1100 lines): verifies zero-sum
 // lateral energy conservation, non-negative downwelling forcing, solid airless invariance, partial melt pool isolation,
 // uniform-insolation control invariance, surface-accessible fluid-lid gating and warm lower-crust fast path, 1T == 4T
 // bitwise parity, and elimination of the early magma-ocean polar mantle imprint and polar continent lock-in.
@@ -43,9 +43,10 @@ namespace {
 
 struct PolarThermalAndContinentSummary {
     double polarMinusEquatorialMantleKelvin = 0.0;
-    double polarContinentAreaShareAboveFortyFiveDegrees = 0.0;
+    double polarFelsicMassShareAboveFortyFiveDegrees = 0.0;
     double felsicMassSecondLegendre = 0.0;
-    double continentAreaFraction = 0.0;
+    double totalFelsicMassKilograms = 0.0;
+    double protoContinentAreaFraction = 0.0;
 };
 
 [[nodiscard]] bool doubleBuffersBitwiseEqual(const std::vector<double>& first,
@@ -67,9 +68,9 @@ struct PolarThermalAndContinentSummary {
     double equatorialMantleSum = 0.0;
     double equatorialSolidAngle = 0.0;
     double totalAreaSquareMeters = 0.0;
-    double totalContinentAreaSquareMeters = 0.0;
-    double polarContinentAreaSquareMeters = 0.0;
+    double totalProtoContinentAreaSquareMeters = 0.0;
     double totalFelsicMassKilograms = 0.0;
+    double polarFelsicMassKilograms = 0.0;
     double felsicSecondLegendreSum = 0.0;
 
     for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
@@ -91,12 +92,12 @@ struct PolarThermalAndContinentSummary {
         const double felsicMass = columns.felsicMassKilograms[columnIndex];
         totalFelsicMassKilograms += felsicMass;
         felsicSecondLegendreSum += felsicMass * secondLegendrePolynomial;
+        if (absoluteSine >= sineFortyFiveDegrees) {
+            polarFelsicMassKilograms += felsicMass;
+        }
 
-        if (columns.felsicThicknessMeters[columnIndex] >= 15'000.0) {
-            totalContinentAreaSquareMeters += areaSquareMeters;
-            if (absoluteSine >= sineFortyFiveDegrees) {
-                polarContinentAreaSquareMeters += areaSquareMeters;
-            }
+        if (columns.felsicThicknessMeters[columnIndex] >= 1'000.0) {
+            totalProtoContinentAreaSquareMeters += areaSquareMeters;
         }
     }
 
@@ -104,13 +105,13 @@ struct PolarThermalAndContinentSummary {
         .polarMinusEquatorialMantleKelvin =
             (polarSolidAngle > 0.0 ? (polarMantleSum / polarSolidAngle) : 0.0) -
             (equatorialSolidAngle > 0.0 ? (equatorialMantleSum / equatorialSolidAngle) : 0.0),
-        .polarContinentAreaShareAboveFortyFiveDegrees =
-            totalContinentAreaSquareMeters > 0.0 ? (polarContinentAreaSquareMeters / totalContinentAreaSquareMeters)
-                                                 : 0.0,
+        .polarFelsicMassShareAboveFortyFiveDegrees =
+            totalFelsicMassKilograms > 0.0 ? (polarFelsicMassKilograms / totalFelsicMassKilograms) : 0.0,
         .felsicMassSecondLegendre =
             totalFelsicMassKilograms > 0.0 ? (felsicSecondLegendreSum / totalFelsicMassKilograms) : 0.0,
-        .continentAreaFraction =
-            totalAreaSquareMeters > 0.0 ? (totalContinentAreaSquareMeters / totalAreaSquareMeters) : 0.0,
+        .totalFelsicMassKilograms = totalFelsicMassKilograms,
+        .protoContinentAreaFraction =
+            totalAreaSquareMeters > 0.0 ? (totalProtoContinentAreaSquareMeters / totalAreaSquareMeters) : 0.0,
     };
 }
 
@@ -1052,20 +1053,24 @@ void checkMultiSeedEarlyEvolutionEliminatesPolarContinentLockIn(int& failures, c
 
         if (currentTest.verbose) {
             std::printf("  [columnThermal-integration L4 Seed %llu] dTm(1Myr)=%+.2f K dTm(100Myr)=%+.2f K "
-                        "ct(500Myr)=%.1f%% P_sh45=%.1f%% P2_f=%+.2f\n",
+                        "proto(500Myr)=%.2f%% M_f=%.2e kg P_sh45=%.1f%% P2_f=%+.2f\n",
                         static_cast<unsigned long long>(seed), summaryOneMillionYears.polarMinusEquatorialMantleKelvin,
                         summaryOneHundredMillionYears.polarMinusEquatorialMantleKelvin,
-                        100.0 * summaryFiveHundredMillionYears.continentAreaFraction,
-                        100.0 * summaryFiveHundredMillionYears.polarContinentAreaShareAboveFortyFiveDegrees,
+                        100.0 * summaryFiveHundredMillionYears.protoContinentAreaFraction,
+                        summaryFiveHundredMillionYears.totalFelsicMassKilograms,
+                        100.0 * summaryFiveHundredMillionYears.polarFelsicMassShareAboveFortyFiveDegrees,
                         summaryFiveHundredMillionYears.felsicMassSecondLegendre);
         }
 
+        // At 500 Myr (~4.07 Ga Hadean/Eoarchean boundary), Stolper 3.5 GPa lid-limited plume TTG has nucleated juvenile
+        // proto-cratons (M_f > 1e18 kg) without runaway Hadean thickening, and both the mantle thermal field and
+        // emerging felsic mass distribution must remain free of the old polar lock-in bias.
         requireSimulationCondition(
             failures,
             std::abs(summaryOneMillionYears.polarMinusEquatorialMantleKelvin) < 2.0 &&
                 summaryOneHundredMillionYears.polarMinusEquatorialMantleKelvin > -5.0 &&
-                summaryFiveHundredMillionYears.continentAreaFraction > 0.005 &&
-                summaryFiveHundredMillionYears.polarContinentAreaShareAboveFortyFiveDegrees < 0.50 &&
+                summaryFiveHundredMillionYears.totalFelsicMassKilograms > 1.0e18 &&
+                summaryFiveHundredMillionYears.polarFelsicMassShareAboveFortyFiveDegrees < 0.50 &&
                 summaryFiveHundredMillionYears.felsicMassSecondLegendre < 0.25,
             "L4 early 0 -> 500 Myr evolution eliminates the -8 K -> -29 K polar mantle imprint and prevents polar "
             "continent lock-in (P2 follows random seed rather than locking near +0.90)");

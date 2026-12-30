@@ -32,10 +32,6 @@ inline void advanceColumnLithosphereAndKeelTileHighway(
     constexpr double minimumSquared = minimumLithosphereMeters * minimumLithosphereMeters;
     constexpr double moltenRatePerSecond = 1.0 / moltenLithosphereErosionTimescaleSeconds;
     constexpr double mohoShieldTransitionWidthMeters = 5'000.0;
-    constexpr double crustLockupRampLowerFraction = 0.32;
-    constexpr double crustLockupRampUpperFraction = 0.48;
-    constexpr double mantleLockupRampLowerFraction = 0.60;
-    constexpr double mantleLockupRampUpperFraction = 0.80;
     constexpr double activationOverThreeGasConstant =
         thermodynamics::forsteriteEquationOfState.solidActivationEnergyJoulesPerMole /
         (3.0 * material::universalGasConstantJoulesPerMoleKelvin);
@@ -81,10 +77,10 @@ inline void advanceColumnLithosphereAndKeelTileHighway(
         const double clampedCrustMeters = std::max(0.0, stratifiedCrustThicknessMeters[localIndex]);
         const double crustLiquidFraction = columns.surfaceLiquidFraction[columnIndex];
         const double mantleLiquidFraction = endMantleLiquidFractions[localIndex];
-        const double crustErosionMobility =
-            math::evaluateSmoothStep(crustLockupRampLowerFraction, crustLockupRampUpperFraction, crustLiquidFraction);
+        const double crustErosionMobility = math::evaluateSmoothStep(
+            crustLithosphereLockupRampLowerFraction, crustLithosphereLockupRampUpperFraction, crustLiquidFraction);
         const double mantleErosionMobility = math::evaluateSmoothStep(
-            mantleLockupRampLowerFraction, mantleLockupRampUpperFraction, mantleLiquidFraction);
+            mantleLithosphereLockupRampLowerFraction, mantleLithosphereLockupRampUpperFraction, mantleLiquidFraction);
         const double keelErosionRatePerSecond = mantleErosionMobility * moltenRatePerSecond;
 
         const double oceanicEquilibriumMeters =

@@ -96,6 +96,10 @@ using planetColumns::computeMaximumDecompressionSearchDepthMeters;
     const double baselineLogRatio =
         baselineTemperatureKelvin > 0.0 ? std::log(baselineTemperatureKelvin * inverseReferenceTemperature) : -1.0e30;
 
+    // Evaluate plume excess with Katz et al. (2003, Sec. 2.2) post-clinopyroxene-out orthopyroxene+olivine melting
+    // continuation so hot Archean plumes (T_p > 1,900 K) above F_cpx = 0.22 still differentiate excess melt relative to
+    // ambient Archean mantle while strictly vanishing at T_m <= T_baseline or thick lids H_L >= z_max (3.5 GPa Stolper
+    // neutral-buoyancy cutoff).
     if (!(lidLogCurve < baselineLogRatio)) {
         const double localSolidusDepth = detail::solveLogSpaceSolidusCrossingDepthMeters(
             localLogRatio, effectiveThermalLidMeters, maximumSearchDepthMeters, lidLogCurve, maximumDepthLogCurve,
@@ -105,14 +109,14 @@ using planetColumns::computeMaximumDecompressionSearchDepthMeters;
         }
         const double localMeltMeters = detail::integrateDecompressionColumnPairMeters(
             mantlePotentialTemperatureKelvin, 0.0, effectiveThermalLidMeters, localSolidusDepth, clampedBasalt,
-            clampedFelsic, surfaceGravityMetersPerSecondSquared, adiabatExponentPerMeter)[0U];
+            clampedFelsic, surfaceGravityMetersPerSecondSquared, adiabatExponentPerMeter, true)[0U];
         return std::clamp(localMeltMeters, 0.0, maximumDecompressionMeltExcessThicknessMeters);
     }
     if (!(maximumDepthLogCurve > baselineLogRatio)) {
         const auto pairMeltMeters = detail::integrateDecompressionColumnPairMeters(
             mantlePotentialTemperatureKelvin, baselineTemperatureKelvin, effectiveThermalLidMeters,
             maximumSearchDepthMeters, clampedBasalt, clampedFelsic, surfaceGravityMetersPerSecondSquared,
-            adiabatExponentPerMeter);
+            adiabatExponentPerMeter, true);
         return std::clamp(pairMeltMeters[0U] - pairMeltMeters[1U], 0.0, maximumDecompressionMeltExcessThicknessMeters);
     }
 
@@ -123,7 +127,7 @@ using planetColumns::computeMaximumDecompressionSearchDepthMeters;
         localSolidusDepth > effectiveThermalLidMeters
             ? detail::integrateDecompressionColumnPairMeters(
                   mantlePotentialTemperatureKelvin, 0.0, effectiveThermalLidMeters, localSolidusDepth, clampedBasalt,
-                  clampedFelsic, surfaceGravityMetersPerSecondSquared, adiabatExponentPerMeter)[0U]
+                  clampedFelsic, surfaceGravityMetersPerSecondSquared, adiabatExponentPerMeter, true)[0U]
             : 0.0;
     if (!(localMeltMeters > 0.0)) {
         return 0.0;
@@ -135,7 +139,7 @@ using planetColumns::computeMaximumDecompressionSearchDepthMeters;
         baselineSolidusDepth > effectiveThermalLidMeters
             ? detail::integrateDecompressionColumnPairMeters(
                   baselineTemperatureKelvin, 0.0, effectiveThermalLidMeters, baselineSolidusDepth, clampedBasalt,
-                  clampedFelsic, surfaceGravityMetersPerSecondSquared, adiabatExponentPerMeter)[0U]
+                  clampedFelsic, surfaceGravityMetersPerSecondSquared, adiabatExponentPerMeter, true)[0U]
             : 0.0;
     return std::clamp(localMeltMeters - baselineMeltMeters, 0.0, maximumDecompressionMeltExcessThicknessMeters);
 }

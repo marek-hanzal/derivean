@@ -59,4 +59,15 @@ inline constexpr double lithosphereThermalDiffusivitySquareMetersPerSecond =
 inline constexpr double moltenLithosphereErosionTimescaleSeconds =
     planetColumns::moltenLithosphereErosionTimescaleSeconds;
 
+// Compact-support C^1 rheological lock-up ramps separating shallow crustal melt (Costa et al. 2009 phi_c = 0.40)
+// from 3 GPa (~90 km) reference upper-mantle magma-ocean disaggregation: Early Archean solid-state komatiite plumes
+// (T_p ~ 1,950-2,040 K; Herzberg, Condie & Korenaga 2010) reach phi_m(3 GPa) ~ 0.48-0.65 while remaining sub-solidus
+// beneath 120-200 km cratonic keels (P_LAB ~ 4-6.5 GPa), so gating convective magma-ocean keel destruction across
+// [0.68, 0.85] (T_m ~ 2,053-2,140 K at 3 GPa) prevents hollow-ring Archean keel erosion while eroding zombie keels
+// cleanly over genuinely liquid magma oceans (T_m >= 2,140 K).
+inline constexpr double crustLithosphereLockupRampLowerFraction = 0.32;
+inline constexpr double crustLithosphereLockupRampUpperFraction = 0.48;
+inline constexpr double mantleLithosphereLockupRampLowerFraction = 0.68;
+inline constexpr double mantleLithosphereLockupRampUpperFraction = 0.85;
+
 } // namespace derivean::simulation::columnThermal

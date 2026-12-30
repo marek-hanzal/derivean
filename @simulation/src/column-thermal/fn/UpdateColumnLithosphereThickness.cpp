@@ -86,23 +86,12 @@ ColumnLithosphereThermalUpdate advanceColumnLithosphereAndKeelSmooth(
         };
     }
 
-    // Compact-support C^1 rheological lock-up gates:
-    //  - Crustal melt lock-up brackets Costa et al. (2009) phi_c = 0.40 ([0.32, 0.48]).
-    //  - Upper-mantle liquid fraction is evaluated at the 3 GPa (~90 km) reference peridotite solidus/liquidus
-    //    (1,703-2,217 K; Katz, Spiegelman & Langmuir 2003), where hot Early Archean solid-state convecting mantle and
-    //    komatiite plumes (T_p = 1,850-2,000 K; Herzberg, Condie & Korenaga 2010) reach phi_m(3 GPa) ~ 0.29-0.58 while
-    //    remaining sub-solidus at greater depth beneath a solid conductive lid. Gating convective magma-ocean lid/keel
-    //    destruction across [0.60, 0.80] (T_m ~ 2,011-2,114 K) prevents spurious 10 kyr thermostat quenching of Early
-    //    Archean plumes while blocking sub-Moho lid growth and eroding zombie keels over a genuinely liquid magma ocean
-    //    (T_m >= 2,115 K).
-    constexpr double crustLockupRampLowerFraction = 0.32;
-    constexpr double crustLockupRampUpperFraction = 0.48;
-    constexpr double mantleLockupRampLowerFraction = 0.60;
-    constexpr double mantleLockupRampUpperFraction = 0.80;
-    const double crustErosionMobility =
-        math::evaluateSmoothStep(crustLockupRampLowerFraction, crustLockupRampUpperFraction, crustLiquidFraction);
-    const double mantleErosionMobility =
-        math::evaluateSmoothStep(mantleLockupRampLowerFraction, mantleLockupRampUpperFraction, mantleLiquidFraction);
+    // Compact-support C^1 rheological lock-up gates defined in ColumnThermalConstants.hpp (Costa et al. 2009; Katz,
+    // Spiegelman & Langmuir 2003; Herzberg, Condie & Korenaga 2010): shared identically by scalar and Highway paths.
+    const double crustErosionMobility = math::evaluateSmoothStep(
+        crustLithosphereLockupRampLowerFraction, crustLithosphereLockupRampUpperFraction, crustLiquidFraction);
+    const double mantleErosionMobility = math::evaluateSmoothStep(
+        mantleLithosphereLockupRampLowerFraction, mantleLithosphereLockupRampUpperFraction, mantleLiquidFraction);
 
     // Autonomous continuous ODE for (H_keel, H_L^2):
     //   d(H_keel)/dt = -(m_m * r_molten) * H_keel

@@ -134,8 +134,9 @@ CellDifferentiationCommitResult commitCellDifferentiationColumnState(
         }
         const double survivingKeelLithosphereFloorMeters =
             columns.cratonicKeelThicknessMeters[selfCell] > 0.0
-                ? (updatedTotalCrustThicknessMeters + columns.cratonicKeelThicknessMeters[selfCell])
-                : updatedTotalCrustThicknessMeters;
+                ? std::min(planetColumns::maximumLithosphereThicknessMeters,
+                           updatedTotalCrustThicknessMeters + columns.cratonicKeelThicknessMeters[selfCell])
+                : std::min(planetColumns::maximumLithosphereThicknessMeters, updatedTotalCrustThicknessMeters);
         const double effectiveDecompressionThinningFloorMeters =
             std::min(planetColumns::maximumLithosphereThicknessMeters,
                      std::max(decompressionMeltLithosphereThinningFloorMeters, survivingKeelLithosphereFloorMeters));
@@ -146,6 +147,9 @@ CellDifferentiationCommitResult commitCellDifferentiationColumnState(
                 effectiveDecompressionThinningFloorMeters +
                 (columns.lithosphereThicknessMeters[selfCell] - effectiveDecompressionThinningFloorMeters) *
                     rejuvenationRetention;
+        } else if (columns.cratonicKeelThicknessMeters[selfCell] > 0.0) {
+            columns.lithosphereThicknessMeters[selfCell] =
+                std::max(columns.lithosphereThicknessMeters[selfCell], survivingKeelLithosphereFloorMeters);
         }
     }
 

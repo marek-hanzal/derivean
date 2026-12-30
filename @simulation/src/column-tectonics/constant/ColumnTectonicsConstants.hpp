@@ -164,12 +164,12 @@ inline constexpr double damageYieldWeakeningFraction = 0.85;
 inline constexpr double damageLocalizationSlipLengthMeters = 48'000.0;
 inline constexpr double cratonicSutureHealingTimescaleSeconds = 300.0e6 * chronology::secondsPerJulianYear;
 // Smooth conductive-to-ductile thin-lid shear-zone root annealing (Bercovici & Ricard 2012, 2014; Foley & Bercovici
-// 2014, EPSL 390:294-305): mature >= 28 km plates anchor the brittle-mylonitic shear-zone root at the 873.0 K olivine
-// brittle-ductile transition (~105-420 Myr Zener-pinned boundary inheritance), while thin thermal lids (unified H_L <
-// 28 km, smoothly ramped across [10, 28] km) couple smoothly toward convective asthenosphere temperatures so young
-// ridge flanks and thin Archean lids anneal diffuse background damage while active localized boundaries remain weak.
-inline constexpr double hotRidgeAnnealingThermalLidCutoffMeters = 28'000.0;
-inline constexpr double hotRidgeAnnealingThermalLidTransitionWidthMeters = 18'000.0;
+// 2014, GJI 199(1):580-603): mature >= 42 km plates anchor the brittle-mylonitic shear-zone root at the 873.0 K
+// olivine brittle-ductile transition (~105-420 Myr Zener-pinned inheritance), while thin lids (H_L in [10, 42] km,
+// including young ridge flanks and hot thin 24-40 km Archean oceanic lids) couple smoothly toward convective
+// asthenosphere temperatures so diffuse intraplate damage heals rapidly while localized boundaries remain weak.
+inline constexpr double hotRidgeAnnealingThermalLidCutoffMeters = 42'000.0;
+inline constexpr double hotRidgeAnnealingThermalLidTransitionWidthMeters = 32'000.0;
 inline constexpr double hotRidgeAnnealingRootTemperatureWeight = 0.35;
 inline constexpr double myloniteLocalizationDamageOnset = 0.55;
 inline constexpr double myloniteLocalizationDamageFull = 0.80;

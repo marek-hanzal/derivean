@@ -10,6 +10,7 @@
 #include "column-erosion/fn/EvolveColumnSurfaceErosion.hpp"
 #include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
 #include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
+#include "column-tectonics/constant/ColumnTectonicsMagmatismConstants.hpp"
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 #include "planet-columns/SeedPlanetColumnStratigraphyTestHelper.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -213,7 +214,8 @@ void checkGlacialDenudationMonotonicity(int& failures) {
         climate.equilibriumGlacierFraction[0U] = glacierFraction;
         climate.snowfallMassBalanceMetersPerSecond[0U] = snowBalanceMetersPerYear / chronology::secondsPerJulianYear;
         climate.valid = true;
-        static_cast<void>(columnErosion::evolveColumnSurfaceErosion(columns, interval, climate, {}));
+        const auto stepResult = columnErosion::evolveColumnSurfaceErosion(columns, interval, climate, {});
+        requireSimulationCondition(failures, stepResult.has_value(), "Glacial cover monotonicity step succeeds");
         return columns.glacialErosionDepthMeters[0U];
     };
 
@@ -264,7 +266,8 @@ void checkGlacialDenudationMonotonicity(int& failures) {
             .beginSeconds = time::ExactSeconds{0},
             .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(5.0e6 * chronology::secondsPerJulianYear)},
         };
-        static_cast<void>(columnErosion::evolveColumnSurfaceErosion(columns, longInterval, climate, {}));
+        const auto stepResult = columnErosion::evolveColumnSurfaceErosion(columns, longInterval, climate, {});
+        requireSimulationCondition(failures, stepResult.has_value(), "Soil-mantled glacial abrasion step succeeds");
         return columns.glacialErosionDepthMeters[0U];
     };
     const double bareGraniteGlacialDepth = measureSoilMantledGlacialDepthMeters(0.0);
@@ -334,7 +337,8 @@ void checkLithologyContrastAndDiagenesis(int& failures) {
             .beginSeconds = time::ExactSeconds{0},
             .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(5.0e4 * chronology::secondsPerJulianYear)},
         };
-        static_cast<void>(columnErosion::evolveColumnSurfaceErosion(columns, shortInterval, climate, {}));
+        const auto stepResult = columnErosion::evolveColumnSurfaceErosion(columns, shortInterval, climate, {});
+        requireSimulationCondition(failures, stepResult.has_value(), "Lithology fluvial incision step succeeds");
         return beforeSilicate - (columns.basaltMassKilograms[0U] + columns.felsicMassKilograms[0U]);
     };
     const double erodedSandstone = measurePeakErodedMass(2'000.0, 0.0, 1.0);
@@ -376,7 +380,8 @@ void checkLithologyContrastAndDiagenesis(int& failures) {
             .beginSeconds = time::ExactSeconds{0},
             .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(4.0e6 * chronology::secondsPerJulianYear)},
         };
-        static_cast<void>(columnErosion::evolveColumnSurfaceErosion(columns, incisionInterval, climate, {}));
+        const auto stepResult = columnErosion::evolveColumnSurfaceErosion(columns, incisionInterval, climate, {});
+        requireSimulationCondition(failures, stepResult.has_value(), "Humid carbonate incision step succeeds");
         const double erodedSilicate =
             silicateMassBefore - (columns.basaltMassKilograms[0U] + columns.felsicMassKilograms[0U]);
         return erodedSilicate / (silicateDensityBefore * cellArea);
@@ -499,8 +504,9 @@ void checkSpatialCarbonateEdificesAndEvaporites(int& failures) {
             columns.crustCarbonateCarbonDioxideMassKilograms[1U] == 0.0,
         "Spatial carbonate deposition targets warm shallow marine shelves with exact machine closure");
 
-    // 2. Constructive mafic & felsic volcanic edifices grow on extrusive differentiation (0.35 plume basalt, 0.15
-    //    subduction arc felsic, 0.0 deep-Moho plutonic anatexis) and erode proportionally on denudation.
+    // 2. Constructive mafic & felsic volcanic edifices grow on extrusive differentiation (0.15 plume basalt matching
+    //    stratigraphy extrusive partition, 0.15 subduction arc felsic, 0.0 deep-Moho plutonic anatexis) and erode
+    //    proportionally on denudation.
     auto edificePlanet = rockCycle::buildBaseRockCyclePlanet(3U, 290.0, false);
     if (edificePlanet) {
         auto& edificeColumns = *edificePlanet;
@@ -513,15 +519,24 @@ void checkSpatialCarbonateEdificesAndEvaporites(int& failures) {
         inputs.mantleChangeKilograms = -(inputs.basaltChangeKilograms + inputs.felsicChangeKilograms);
         static_cast<void>(
             columnTectonics::detail::commitCellDifferentiationColumnState(edificeColumns, 0U, inputs, 0.0, nullptr));
-        requireSimulationNear(failures, "Mafic edifice grows by 0.35 * decompression basalt",
-                              edificeColumns.maficVolcanicEdificeThicknessMeters[0U], 350.0, 1.0e-9, "m");
-        requireSimulationNear(failures, "Felsic edifice grows by 0.15 * incoming subduction arc felsic",
-                              edificeColumns.felsicVolcanicEdificeThicknessMeters[0U], 120.0, 1.0e-9, "m");
-        planetColumns::erodeColumnVolcanicEdifices(edificeColumns, 0U, 94.0);
+        const double expectedMaficEdificeMeters = 1'000.0 * columnTectonics::decompressionMeltExtrusiveEdificeFraction;
+        const double expectedFelsicEdificeMeters = 800.0 * columnTectonics::subductionArcExtrusiveEdificeFraction;
+        requireSimulationNear(failures, "Mafic edifice grows by extrusive fraction * decompression basalt",
+                              edificeColumns.maficVolcanicEdificeThicknessMeters[0U], expectedMaficEdificeMeters,
+                              1.0e-9, "m");
+        requireSimulationNear(failures, "Felsic edifice grows by extrusive fraction * incoming subduction arc felsic",
+                              edificeColumns.felsicVolcanicEdificeThicknessMeters[0U], expectedFelsicEdificeMeters,
+                              1.0e-9, "m");
+        const double denudationMeters = 54.0;
+        const double totalEdificeMeters = expectedMaficEdificeMeters + expectedFelsicEdificeMeters;
+        const double retentionFraction = 1.0 - (denudationMeters / totalEdificeMeters);
+        planetColumns::erodeColumnVolcanicEdifices(edificeColumns, 0U, denudationMeters);
         requireSimulationNear(failures, "Mafic edifice erodes proportionally on denudation",
-                              edificeColumns.maficVolcanicEdificeThicknessMeters[0U], 280.0, 1.0e-9, "m");
+                              edificeColumns.maficVolcanicEdificeThicknessMeters[0U],
+                              expectedMaficEdificeMeters * retentionFraction, 1.0e-9, "m");
         requireSimulationNear(failures, "Felsic edifice erodes proportionally on denudation",
-                              edificeColumns.felsicVolcanicEdificeThicknessMeters[0U], 96.0, 1.0e-9, "m");
+                              edificeColumns.felsicVolcanicEdificeThicknessMeters[0U],
+                              expectedFelsicEdificeMeters * retentionFraction, 1.0e-9, "m");
 
         // Deep-Moho lower-crustal anatexis (incomingArcFelsicMassKilograms == 0) crystallizes as plutonic batholiths:
         // conserved felsicMassKilograms increases 100%, while felsicVolcanicEdificeThicknessMeters adds exact 0.0 m.

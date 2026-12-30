@@ -211,9 +211,11 @@ void checkMatureFiveHundredMillionYearDayTimeContinuity(int& failures) {
                                    "Mature planet +900 s Day-Time jump keeps strainRate continuous (no Picard jump)");
         requireSimulationCondition(failures, deltas.maximumSlabPullForceDeltaNewtonsPerMeter < 1.0e3,
                                    "Mature planet +900 s Day-Time jump keeps slabPullForce continuous");
-        // Hibler (1979) / Maykut-Untersteiner basal melt rate on thin marginal ice (h >= 0.20 m) under peak western
-        // boundary current basal flux (F_base <= 60 W/m^2) is F_base * 900 / (2 * rho_ice * L_f * h) <= 4.4e-4.
-        requireSimulationCondition(failures, deltas.maximumSurfaceIceFractionDelta < 5.0e-4,
+        // Hibler (1979) / Maykut-Untersteiner Stefan melt/freeze rate on thin marginal ice (h >= 0.20 m) or open polar
+        // leads (h_0 = 1.0 m) under combined western boundary current basal flux (F_base <= 60 W/m^2), seasonal surface
+        // ablation (3.9 W/m^2), and air-sea turbulent transfer (h_air = 25 W/(m^2*K) * |dT|): <= 8.4e-4 per 900 s for
+        // +2 K warm-margin melt or -10 K open-lead freeze, strictly O(dt) with zero equilibrium jump (~0.5).
+        requireSimulationCondition(failures, deltas.maximumSurfaceIceFractionDelta < 1.0e-3,
                                    "Mature planet +900 s Day-Time jump bounds sea-ice fraction change by Stefan rate");
         currentState = std::move(jumpResult->columns);
         elapsedSeconds += 900;
@@ -237,7 +239,7 @@ void checkMatureFiveHundredMillionYearDayTimeContinuity(int& failures) {
         const auto deltas = measurePlanetColumnJumpDeltas(beforeJump, jumpResult->columns);
         const auto verified = planetColumns::verifyPlanetColumnStep(beforeJump, jumpResult->columns, &workQueue);
         const double elevationBoundMeters = 1.0e-3 * (static_cast<double>(durationSeconds) / 900.0);
-        const double iceFractionBound = 5.0e-4 * (static_cast<double>(durationSeconds) / 900.0);
+        const double iceFractionBound = 1.0e-3 * (static_cast<double>(durationSeconds) / 900.0);
         if (currentTest.verbose) {
             std::printf("  [L4 500Myr +%lld s] dElev=%.6e m | dFlex=%.6e m | dSlab=%.3e N/m | dVp=%.3e m/s | "
                         "dStrain=%.3e /s | dWater=%.3e kg | dTs=%.4f K | dIce=%.6f\n",

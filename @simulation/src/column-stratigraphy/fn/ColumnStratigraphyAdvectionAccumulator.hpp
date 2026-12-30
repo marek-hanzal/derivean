@@ -1,3 +1,4 @@
+// Cohesive single-pass linear stratigraphic horizon advection accumulator (256 lines).
 #pragma once
 
 #include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
@@ -9,6 +10,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace derivean::simulation::columnStratigraphy::detail {
 
@@ -226,15 +228,19 @@ struct WorkingHorizonAccumulator {
                                               static_cast<double>(maximumStratigraphicPorosityFraction)));
         }
         if (solidMassSum > 0.0) {
-            const double inverseSolidMass = 1.0 / solidMassSum;
-            result.cementationFraction = static_cast<float>(cementationWeightedSum * inverseSolidMass);
-            result.brittleDamageFraction = static_cast<float>(brittleDamageWeightedSum * inverseSolidMass);
-            result.fabricCoherenceFraction = static_cast<float>(fabricCoherenceWeightedSum * inverseSolidMass);
-            result.depositionLocalizationFraction =
-                static_cast<float>(depositionLocalizationWeightedSum * inverseSolidMass);
-            result.depositionTimeGigayears = preserveOlderProvenance
-                                                 ? oldestDepositionTimeGigayears
-                                                 : static_cast<float>(depositionTimeWeightedSum * inverseSolidMass);
+            // Avoid 1.0 / subnormal -> +inf causing 0.0 * +inf == NaN on trace subnormal advected horizon remainders.
+            const bool normalSolidMass = solidMassSum >= std::numeric_limits<double>::min();
+            const double inverseSolidMass = normalSolidMass ? (1.0 / solidMassSum) : 0.0;
+            const auto normalizeWeighted = [&](double weightedSum) noexcept {
+                return static_cast<float>(normalSolidMass ? (weightedSum * inverseSolidMass)
+                                                          : (weightedSum / solidMassSum));
+            };
+            result.cementationFraction = normalizeWeighted(cementationWeightedSum);
+            result.brittleDamageFraction = normalizeWeighted(brittleDamageWeightedSum);
+            result.fabricCoherenceFraction = normalizeWeighted(fabricCoherenceWeightedSum);
+            result.depositionLocalizationFraction = normalizeWeighted(depositionLocalizationWeightedSum);
+            result.depositionTimeGigayears =
+                preserveOlderProvenance ? oldestDepositionTimeGigayears : normalizeWeighted(depositionTimeWeightedSum);
             result.causalHistoryEventIdentifier = causalHistoryEventIdentifier;
             result.fabricStrikeRadians = strikeOrientation.finalizeAngleRadians(0.5);
             result.transportSourceAzimuthRadians = transportAzimuthOrientation.finalizeAngleRadians(1.0);

@@ -114,19 +114,30 @@ namespace detail {
     return 0.5 * (lowDepth + highDepth);
 }
 
-[[nodiscard]] inline double evaluateDecompressionNodeMeltFraction(double potentialTemperatureKelvin,
-                                                                  double adiabatFactor, double solidusKelvin,
-                                                                  double effectiveTemperatureSpan) noexcept {
-    // Clinopyroxene-out peridotite basaltic melt fertility bound F <= 0.22 (Katz, Spiegelman & Langmuir 2003).
-    return std::clamp(std::max(0.0, potentialTemperatureKelvin * adiabatFactor - solidusKelvin) /
-                          effectiveTemperatureSpan,
-                      0.0, maximumMantleBasaltMeltFertilityFraction);
+[[nodiscard]] inline double evaluateDecompressionNodeMeltFraction(
+    double potentialTemperatureKelvin, double adiabatFactor, double solidusKelvin, double effectiveTemperatureSpan,
+    bool includePostClinopyroxeneMelting = false) noexcept {
+    // Clinopyroxene-out peridotite basaltic melt fertility bound F_cpx = 0.22 (Katz, Spiegelman & Langmuir 2003,
+    // G-Cubed 4(9):1073, Sec. 2.2 Eq. 8-10): passive MORB caps at F_cpx, while hot Archean picritic/komatiitic plumes
+    // continue melting orthopyroxene + olivine above F_cpx at ~0.5x productivity up to F_max = 0.40 (Herzberg, Condie
+    // & Korenaga 2010, EPSL 292:79-88).
+    const double rawMeltFraction =
+        std::max(0.0, potentialTemperatureKelvin * adiabatFactor - solidusKelvin) / effectiveTemperatureSpan;
+    if (!includePostClinopyroxeneMelting || rawMeltFraction <= maximumMantleBasaltMeltFertilityFraction) {
+        return std::clamp(rawMeltFraction, 0.0, maximumMantleBasaltMeltFertilityFraction);
+    }
+    constexpr double postClinopyroxeneProductivityRatio = 0.50;
+    constexpr double maximumPlumePeridotiteMeltFraction = 0.40;
+    return std::min(maximumPlumePeridotiteMeltFraction,
+                    maximumMantleBasaltMeltFertilityFraction +
+                        postClinopyroxeneProductivityRatio *
+                            (rawMeltFraction - maximumMantleBasaltMeltFertilityFraction));
 }
 
 [[nodiscard]] inline std::array<double, 2U> integrateDecompressionColumnPairMeters(
     double primaryTemperatureKelvin, double secondaryTemperatureKelvin, double topDepthMeters, double bottomDepthMeters,
     double clampedBasaltMeters, double clampedFelsicMeters, double surfaceGravityMetersPerSecondSquared,
-    double adiabatExponentPerMeter) noexcept {
+    double adiabatExponentPerMeter, bool includePostClinopyroxeneMelting = false) noexcept {
     const auto& mantleEquation = thermodynamics::forsteriteEquationOfState;
     const double latentShiftKelvin =
         mantleEquation.latentHeatOfFusionJoulesPerKilogram / mantleEquation.specificHeatCapacityJoulesPerKilogramKelvin;
@@ -150,11 +161,13 @@ namespace detail {
         const double adiabatFactor = std::exp(adiabatExponentPerMeter * depthMeters);
         const double effectiveSpan = std::max(1.0, (liquidusKelvin - solidusKelvin) + latentShiftKelvin);
         const double weight = gaussWeights[nodeIndex];
-        primaryIntegral += weight * evaluateDecompressionNodeMeltFraction(primaryTemperatureKelvin, adiabatFactor,
-                                                                          solidusKelvin, effectiveSpan);
+        primaryIntegral +=
+            weight * evaluateDecompressionNodeMeltFraction(primaryTemperatureKelvin, adiabatFactor, solidusKelvin,
+                                                           effectiveSpan, includePostClinopyroxeneMelting);
         if (secondaryTemperatureKelvin > 0.0) {
-            secondaryIntegral += weight * evaluateDecompressionNodeMeltFraction(
-                                              secondaryTemperatureKelvin, adiabatFactor, solidusKelvin, effectiveSpan);
+            secondaryIntegral +=
+                weight * evaluateDecompressionNodeMeltFraction(secondaryTemperatureKelvin, adiabatFactor, solidusKelvin,
+                                                               effectiveSpan, includePostClinopyroxeneMelting);
         }
     }
     const double scale = densityRatio * halfSpan;

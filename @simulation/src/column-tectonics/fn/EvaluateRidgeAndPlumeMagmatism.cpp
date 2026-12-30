@@ -1,4 +1,4 @@
-// Cohesive passive MORB ridge magmatism, buoyant plume decompression melting, and Archean basalt-melting TTG (429
+// Cohesive passive MORB ridge magmatism, buoyant plume decompression melting, and Archean basalt-melting TTG (404
 // lines).
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 
@@ -168,10 +168,11 @@ void evaluateCellRidgeAndDecompressionMagmatism(const planetColumns::PlanetColum
     double postRidgeBasaltThickness = basaltThickness;
     if (parameters.ridgeRateFactor > 0.0 && extensionalDivergenceGate > 0.0 && lithosphereThickness > 1000.0 &&
         solidFraction > 0.10) {
-        // Thin pelagic/turbidite veneers and juvenile rifted/plume proto-cratons (< 5 km) on diverging crust do not
-        // suppress asthenospheric decompression replenishment, whereas mature continental crust (>= 24 km felsic)
-        // suppresses passive ridge basalt emplacement smoothly (White & McKenzie 1989; Huismans & Beaumont 2011).
-        const double continentalLidSuppressionWeight = math::evaluateSmoothStep(5'000.0, 24'000.0, felsicThickness);
+        // Thin pelagic/turbidite veneers (<= 2.5 km) on diverging oceanic crust do not suppress asthenospheric MORB
+        // replenishment, whereas thick continental crust (>= 18 km felsic) suppresses passive ridge basalt emplacement
+        // smoothly (White & McKenzie 1989; Huismans & Beaumont 2011).
+        const double continentalLidSuppressionWeight =
+            math::evaluateSmoothStep(subductableOceanicVeneerThicknessLimitMeters, 18'000.0, felsicThickness);
         const double effectiveRidgeOverburdenMeters =
             basaltThickness + continentalLidSuppressionWeight * felsicThickness;
         const double equilibriumReplenishMeters =
@@ -279,39 +280,15 @@ void evaluateCellRidgeAndDecompressionMagmatism(const planetColumns::PlanetColum
     delta.needsEclogiteDelamination = needsEclogiteDelamination;
 
     // 2. Buoyant mantle-upwelling & thinned-rift adiabatic decompression melting (White & McKenzie 1995; McKenzie &
-    //    Bickle 1988; Katz et al. 2003) plus Bedard (2006, GCA 70:1188-1214) catalytic restite-founder decompression
-    //    underplating beneath nucleated hot Archean plume proto-cratons (up to the 35 km Stolper neutral-buoyancy
-    //    crustal ceiling), drawing Katz (2003) latent heat conservatively from residual mantle.
+    //    Bickle 1988; Katz et al. 2003; Stolper et al. 1981 3.5 GPa lid cutoff): strictly respects lithospheric lid
+    //    overburden so thick cratonic tectospheres (> ~108 km) shut off decompression melting cleanly while drawing
+    //    Katz (2003) latent heat conservatively from residual mantle.
     if (!needsBasaltSubduction && !needsEclogiteDelamination) {
-        const double buoyantDecompressionGap =
+        const double missingDecompressionBasalt =
             decompressionExcessMeters > 0.0
                 ? std::min(decompressionExcessMeters,
                            std::max(0.0, plumeEmplacementTargetBasaltMeters - postRidgeBasaltThickness))
                 : 0.0;
-        double catalyticArcheanUnderplateMeters = 0.0;
-        constexpr double catalyticProtoCratonFelsicCutoffMeters = 24'000.0;
-        if (parameters.archeanCratonRateFactor > 0.0 && parameters.decompressionMeltRateFactor > 0.0 &&
-            felsicThickness > 100.0 && felsicThickness < catalyticProtoCratonFelsicCutoffMeters &&
-            lithosphereThickness > 1000.0 && mantleTemperature > archeanTtgMinimumMantleTemperatureKelvin) {
-            const double archeanTemperatureGate = math::evaluateSmoothStep01(
-                (mantleTemperature - archeanTtgMinimumMantleTemperatureKelvin) / archeanTtgTemperatureRampKelvin);
-            const double effectivePlumeExcessThresholdKelvin = std::clamp(
-                archeanTtgPlumeStandardDeviationMultiplier * parameters.mantleTemperatureStandardDeviationKelvin,
-                archeanTtgMinimumPlumeExcessFloorKelvin, archeanTtgPlumeExcessThresholdKelvin);
-            const double effectivePlumeExcessRampKelvin =
-                std::clamp(0.75 * effectivePlumeExcessThresholdKelvin, 4.0, archeanTtgPlumeExcessRampKelvin);
-            const double plumeUpwellingGate = math::evaluateSmoothStep01(
-                ((mantleTemperature - parameters.meanMantleTemperatureKelvin) - effectivePlumeExcessThresholdKelvin) /
-                effectivePlumeExcessRampKelvin);
-            const double catalyticFelsicTaper =
-                1.0 - math::evaluateSmoothStep(18'000.0, catalyticProtoCratonFelsicCutoffMeters, felsicThickness);
-            const double catalyticGate = archeanTemperatureGate * plumeUpwellingGate * catalyticFelsicTaper;
-            if (catalyticGate > 1.0e-4) {
-                catalyticArcheanUnderplateMeters =
-                    catalyticGate * std::max(0.0, maximumPlumeBasaltCeilingMeters - postRidgeBasaltThickness);
-            }
-        }
-        const double missingDecompressionBasalt = std::max(buoyantDecompressionGap, catalyticArcheanUnderplateMeters);
         if (missingDecompressionBasalt > 0.0 && solidFraction > 0.10) {
             const double remainingMantleMass = std::max(0.0, mantleMass + delta.mantleMassDeltaKilograms);
             const double remainingMantleEnergy = std::max(0.0, mantleInternalEnergy + delta.mantleEnergyDeltaJoules);
@@ -369,11 +346,9 @@ void evaluateCellArcheanCratonNucleation(const planetColumns::PlanetColumns& col
     const double mohoPressureGate = math::evaluateSmoothStep(archeanTtgMinimumMohoPressurePascals,
                                                              archeanTtgFullMohoPressurePascals, mohoPressurePascals);
     // Localize Archean TTG strictly to hot buoyant mantle-plume oceanic plateaus (T_m - T_mean >= max(4.5 K,
-    // min(1.75 * sigma_Tm, 32 K)), tracking the top ~2.5% upwelling plume cores across early convective spin-up and
-    // mature Archean convection while keeping uniform/Hadean seafloor at exact 0.0) or deep garnet-amphibolite
-    // thickened mafic sagduction roots (P_basalt > 0.86..1.02 GPa, ~30.2..35.8 km basalt; Moyen & Martin 2012; Rapp &
-    // Watson 1995; Bedard 2006) so ambient 25 km Archean seafloor and drifting continents over thin lower basalt remain
-    // strictly untouched.
+    // min(1.75 * sigma_Tm, 52 K)), keeping uniform/Hadean seafloor at exact 0.0) or deep garnet-amphibolite thickened
+    // mafic sagduction roots (P_basalt > 1.05..1.35 GPa, ~36..46 km basalt; Moyen & Martin 2012; Rapp & Watson 1995;
+    // Bedard 2006) so ambient 25 km Archean seafloor and thermally blanketed continents remain strictly untouched.
     const double effectivePlumeExcessThresholdKelvin =
         std::clamp(archeanTtgPlumeStandardDeviationMultiplier * parameters.mantleTemperatureStandardDeviationKelvin,
                    archeanTtgMinimumPlumeExcessFloorKelvin, archeanTtgPlumeExcessThresholdKelvin);

@@ -91,7 +91,7 @@ void applyCellDifferentiationStratigraphyMutations(planetColumns::PlanetColumns&
                                                    const CellDifferentiationCommitInputs& commitInputs,
                                                    CellDifferentiationCommitResult& commitResult) noexcept {
     const float timeGigayears = commitInputs.emplacementTimeGigayears;
-    constexpr double intraplateIntrusiveBasementFraction = 0.85;
+    constexpr double intraplateIntrusiveBasementFraction = 1.0 - decompressionMeltExtrusiveEdificeFraction;
     bool stratigraphyMutated = false;
     if (commitInputs.ridgeEmplacedMassKilograms > 0.0) {
         columnStratigraphy::emplaceBasalCrustIntoColumnStratigraphy(
