@@ -6,7 +6,6 @@
 #include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
 #include "surface-bolides/schema/ActiveSurfaceBolideState.hpp"
 #include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
-#include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-location-marker/schema/SurfaceLocationMarker.hpp"
@@ -37,8 +36,8 @@ struct PlanetSurfaceFrame {
     double localGravityMetersPerSecondSquared = 9.81;
     std::uint64_t surfaceRevision = 0U;
     std::uint64_t surfaceLandingGeneration = 0U;
+    std::size_t activeTerrainTileCount = 0U;
     engine::surfaceExplorer::SurfaceExplorer explorer{};
-    engine::surfaceExplorer::SurfaceChunkStream chunkStream{};
     std::shared_ptr<const engine::surfaceExplorer::SurfaceRelief> relief;
     std::optional<render::world::SurfaceLocationMarker> playerMarker{};
     std::shared_ptr<const std::vector<engine::surfaceBolides::DynamicSurfaceVoxelInstance>> dynamicVoxels;

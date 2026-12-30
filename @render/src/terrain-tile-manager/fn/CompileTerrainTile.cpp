@@ -9,7 +9,6 @@
 #include "surface-volumetric-terrain/fn/PlanVolumetricTerrainBricks.hpp"
 #include "surface-volumetric-terrain/fn/SampleVolumetricTerrainColumn.hpp"
 #include "surface-volumetric-terrain/fn/VolumetricTerrainBrickCulling.hpp"
-#include "surface-volumetric-terrain/schema/VolumetricHorizontalFootprintPlan.hpp"
 #include "surface-volumetric-terrain/schema/VolumetricTerrainBrickKey.hpp"
 #include "terrain-tile-manager/constant/TerrainTileManagerConstants.hpp"
 #include "terrain-tile-manager/fn/ApplyFluidContactCapillaryBand.hpp"
@@ -57,19 +56,15 @@ void compileNearFieldDualContouringTile(const TerrainTileBoundsKey& boundsKey,
         for (std::int32_t eastSub = 0; eastSub < 2; ++eastSub) {
             const std::int32_t subWest = boundsKey.westMeters + eastSub * subEdgeMeters;
             const std::int32_t subNorth = boundsKey.northMeters + southSub * subEdgeMeters;
-            std::uint32_t triangleHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
-            const VolumetricHorizontalFootprintPlan footprintPlan = evaluateVolumetricHorizontalFootprintPlan(
-                explorer, planetary, planetRadiusMeters, subWest, subNorth, subEdgeUnsigned, triangleHint, &relief);
-            ownsConsolidatedSeaIce = ownsConsolidatedSeaIce || footprintPlan.hasConsolidatedSeaIce ||
-                                     footprintPlan.hasPlanetaryConsolidatedSeaIce;
-            if (!footprintPlan.valid) {
-                continue;
-            }
             const VolumetricTerrainColumnGrid columnGrid = sampleVolumetricTerrainColumnGrid(
                 explorer, planetary, planetRadiusMeters, subWest, subNorth, subEdgeUnsigned, &relief);
             if (!columnGrid.valid) {
                 continue;
             }
+            ownsConsolidatedSeaIce = ownsConsolidatedSeaIce || columnGrid.hasPlanetaryConsolidatedSeaIce ||
+                                     std::ranges::any_of(columnGrid.anchorColumns, [](const auto& anchor) noexcept {
+                                         return anchor.consolidatedSeaIce;
+                                     });
             const std::vector<VolumetricTerrainBrickKey> slabKeys =
                 planVolumetricTerrainBricksFromColumnGrid(columnGrid, 0U);
             for (const VolumetricTerrainBrickKey& slabKey : slabKeys) {

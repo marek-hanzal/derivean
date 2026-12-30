@@ -1,0 +1,60 @@
+#pragma once
+
+#include "desktop/fn/DrawDesktop.hpp"
+#include "desktop/schema/DesktopScene.hpp"
+
+namespace derivean::application::detail {
+
+template <typename DrawBackgroundFn, typename ClearTargetFn>
+[[nodiscard]] inline DesktopFrameResult drawDesktopDirectSwapchain(render::device::GraphicsDevice& graphicsDevice,
+                                                                   ui::DiagnosticHud& desktop, SDL_GPUDevice* device,
+                                                                   SDL_Window* window, DesktopScene* scene,
+                                                                   DrawBackgroundFn&& drawBackground,
+                                                                   ClearTargetFn&& clearScreen) {
+    const std::uint32_t width = desktop.widthPixels();
+    const std::uint32_t height = desktop.heightPixels();
+    const bool visible = scene && !desktop.setupVisible();
+    SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(device);
+    if (!commands) {
+        return DesktopFrameResult::Failed;
+    }
+    SDL_GPUTexture* swapchainTexture = nullptr;
+    std::uint32_t swapchainWidth = 0U;
+    std::uint32_t swapchainHeight = 0U;
+    if (!SDL_WaitAndAcquireGPUSwapchainTexture(commands, window, &swapchainTexture, &swapchainWidth,
+                                               &swapchainHeight)) {
+        SDL_CancelGPUCommandBuffer(commands);
+        return DesktopFrameResult::Failed;
+    }
+    if (!swapchainTexture || swapchainWidth != width || swapchainHeight != height) {
+        const bool submitted = SDL_SubmitGPUCommandBuffer(commands);
+        if (swapchainTexture && scene) {
+            scene->planet.invalidatePresentation();
+        }
+        return submitted ? DesktopFrameResult::Retry : DesktopFrameResult::Failed;
+    }
+    const bool backgroundDrawn = (scene && visible)
+                                     ? drawBackground(graphicsDevice, commands, swapchainTexture, width, height, *scene)
+                                     : clearScreen(commands, swapchainTexture);
+    const bool drawn = backgroundDrawn && desktop.renderOverlay(commands, swapchainTexture);
+    bool submitted = false;
+    const auto submitDirect = [&](bool accepted) {
+        submitted = SDL_SubmitGPUCommandBuffer(commands);
+        return submitted && accepted && drawn;
+    };
+    bool published = false;
+    if (scene) {
+        published = scene->planet.publish(scene->prepared, visible, submitDirect).has_value();
+        scene->globeBuffers.finishSubmission(submitted);
+        scene->surfaceRenderer.finishSubmission(submitted);
+    } else {
+        published = submitDirect(true);
+    }
+    desktop.finishFrameSubmission(submitted);
+    if (!submitted || !drawn) {
+        return DesktopFrameResult::Failed;
+    }
+    return published ? DesktopFrameResult::Complete : DesktopFrameResult::Retry;
+}
+
+} // namespace derivean::application::detail

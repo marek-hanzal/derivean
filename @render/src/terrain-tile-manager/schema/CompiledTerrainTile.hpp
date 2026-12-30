@@ -37,7 +37,16 @@ struct CompiledTerrainTile {
     bool hasFluidGeometry = false;
     bool hasArchetypeInstances = false;
     bool hasCurvedBounds = false;
+    bool cpuGeometryReleasedAfterUpload = false;
     bool valid = false;
+
+    void releaseUploadedCpuGeometry() noexcept {
+        std::vector<CdlodTerrainGpuVertex>{}.swap(cdlodSolidVertices);
+        std::vector<world::VolumetricTerrainGpuVertex>{}.swap(volumetricSolidVertices);
+        std::vector<std::uint16_t>{}.swap(volumetricSolidPaddedIndices);
+        std::vector<archetypeFluid::ArchetypeFluidGpuVertex>{}.swap(fluidTile.vertices);
+        cpuGeometryReleasedAfterUpload = true;
+    }
 };
 
 } // namespace derivean::render::terrainTileManager

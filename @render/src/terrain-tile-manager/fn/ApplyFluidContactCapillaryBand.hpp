@@ -23,6 +23,7 @@ namespace derivean::render::terrainTileManager::detail {
 // (exact 0.40 m quantization steps across 0..6.0 m; 0 encodes dry / no nearby liquid water).
 inline constexpr float capillaryWaterContactMaximumRangeMeters = 6.0f;
 inline constexpr float capillaryWaterContactMinimumTemperatureKelvin = 272.5f;
+inline constexpr std::int32_t capillaryDilationMaximumTileEdgeMeters = 128;
 
 [[nodiscard]] inline float computeWaterContactProximityChannel(float vertexElevationMeters,
                                                                float waterSurfaceElevationMeters,
@@ -67,9 +68,10 @@ struct DilatedTileWaterSurfaceGrid {
 };
 
 // Extracts active liquid-water elevations from the tile's 33x33 fluid surface mesh and dilates them by 2 cells across
-// adjacent dry shoreline/gorge bank cells so steep vertical walls immediately above water know exact local water level.
+// adjacent dry shoreline/gorge bank cells on near-field tiles (edgeMeters <= 128 m) so steep vertical walls immediately
+// above water know exact local water level without smearing water kilometers inland on coarse LOD tiles.
 [[nodiscard]] inline DilatedTileWaterSurfaceGrid buildDilatedTileWaterSurfaceGrid(
-    const archetypeFluid::CompiledArchetypeFluidTile& fluidTile) noexcept {
+    const archetypeFluid::CompiledArchetypeFluidTile& fluidTile, std::int32_t tileEdgeMeters) noexcept {
     DilatedTileWaterSurfaceGrid grid{};
     if (!fluidTile.hasFluid || fluidTile.passKind != archetypeFluid::ArchetypeFluidPassKind::Translucent ||
         fluidTile.vertices.size() < archetypeFluid::archetypeFluidSurfaceVertexCountPerTile) {
@@ -77,6 +79,7 @@ struct DilatedTileWaterSurfaceGrid {
     }
 
     constexpr std::size_t surfaceNodeCount = archetypeFluid::archetypeFluidSurfaceVertexCountPerTile;
+    std::size_t liquidWaterNodeCount = 0U;
     for (std::size_t nodeIndex = 0U; nodeIndex < surfaceNodeCount; ++nodeIndex) {
         const archetypeFluid::ArchetypeFluidGpuVertex& vertex = fluidTile.vertices[nodeIndex];
         const float fluidDepthMeters = vertex.chartPositionAndDepthMeters.w;
@@ -89,9 +92,11 @@ struct DilatedTileWaterSurfaceGrid {
             grid.elevationMeters[nodeIndex] = vertex.chartPositionAndDepthMeters.y;
             grid.hasWater[nodeIndex] = 1U;
             grid.anyLiquidWater = true;
+            ++liquidWaterNodeCount;
         }
     }
-    if (!grid.anyLiquidWater) {
+    if (!grid.anyLiquidWater || liquidWaterNodeCount == surfaceNodeCount ||
+        tileEdgeMeters > capillaryDilationMaximumTileEdgeMeters) {
         return grid;
     }
 
@@ -186,32 +191,39 @@ struct DilatedTileWaterSurfaceGrid {
     return true;
 }
 
+inline void applyWaterContactProximityToPackedVertex(const DilatedTileWaterSurfaceGrid& waterGrid,
+                                                     const TerrainTileBoundsKey& boundsKey, float eastMeters,
+                                                     float elevationMeters, float southMeters,
+                                                     float packedTemperatureWord, float packedAlbedoWord,
+                                                     float& packedMaterialWordInOut) noexcept {
+    float localWaterElevationMeters = 0.0f;
+    if (!sampleDilatedWaterSurfaceElevationMeters(waterGrid, boundsKey, eastMeters, southMeters,
+                                                  localWaterElevationMeters)) {
+        return;
+    }
+    const float temperatureKelvin = world::unpackSurfaceTemperatureKelvinFromSafeFloat(packedTemperatureWord);
+    const bool isMoltenPlate = world::unpackSurfaceMagmaMoltenPlateFlagFromSafeFloat(packedTemperatureWord);
+    const float snowIceCover = world::unpackSurfaceSnowIceCoverFromSafeFloat(packedAlbedoWord);
+    const float proximity = computeWaterContactProximityChannel(elevationMeters, localWaterElevationMeters,
+                                                                temperatureKelvin, snowIceCover, isMoltenPlate);
+    packedMaterialWordInOut = mergeWaterContactProximityIntoMaterialWord(packedMaterialWordInOut, proximity);
+}
+
 inline void applyFluidContactCapillaryBandToCdlodVertices(const TerrainTileBoundsKey& boundsKey,
                                                           const archetypeFluid::CompiledArchetypeFluidTile& fluidTile,
                                                           std::span<CdlodTerrainGpuVertex> vertices) noexcept {
     if (vertices.empty()) {
         return;
     }
-    const DilatedTileWaterSurfaceGrid waterGrid = buildDilatedTileWaterSurfaceGrid(fluidTile);
+    const DilatedTileWaterSurfaceGrid waterGrid = buildDilatedTileWaterSurfaceGrid(fluidTile, boundsKey.edgeMeters);
     if (!waterGrid.anyLiquidWater) {
         return;
     }
     for (CdlodTerrainGpuVertex& vertex : vertices) {
-        float localWaterElevationMeters = 0.0f;
-        if (!sampleDilatedWaterSurfaceElevationMeters(waterGrid, boundsKey, vertex.positionAndCoarseElevation.x,
-                                                      vertex.positionAndCoarseElevation.z, localWaterElevationMeters)) {
-            continue;
-        }
-        const float temperatureKelvin =
-            world::unpackSurfaceTemperatureKelvinFromSafeFloat(vertex.packedMatterThermalAndAlbedo.y);
-        const bool isMoltenPlate =
-            world::unpackSurfaceMagmaMoltenPlateFlagFromSafeFloat(vertex.packedMatterThermalAndAlbedo.y);
-        const float snowIceCover = world::unpackSurfaceSnowIceCoverFromSafeFloat(vertex.packedMatterThermalAndAlbedo.z);
-        const float proximity =
-            computeWaterContactProximityChannel(vertex.positionAndCoarseElevation.y, localWaterElevationMeters,
-                                                temperatureKelvin, snowIceCover, isMoltenPlate);
-        vertex.packedMatterThermalAndAlbedo.x =
-            mergeWaterContactProximityIntoMaterialWord(vertex.packedMatterThermalAndAlbedo.x, proximity);
+        applyWaterContactProximityToPackedVertex(
+            waterGrid, boundsKey, vertex.positionAndCoarseElevation.x, vertex.positionAndCoarseElevation.y,
+            vertex.positionAndCoarseElevation.z, vertex.packedMatterThermalAndAlbedo.y,
+            vertex.packedMatterThermalAndAlbedo.z, vertex.packedMatterThermalAndAlbedo.x);
     }
 }
 
@@ -221,28 +233,15 @@ inline void applyFluidContactCapillaryBandToVolumetricVertices(
     if (vertices.empty()) {
         return;
     }
-    const DilatedTileWaterSurfaceGrid waterGrid = buildDilatedTileWaterSurfaceGrid(fluidTile);
+    const DilatedTileWaterSurfaceGrid waterGrid = buildDilatedTileWaterSurfaceGrid(fluidTile, boundsKey.edgeMeters);
     if (!waterGrid.anyLiquidWater) {
         return;
     }
     for (world::VolumetricTerrainGpuVertex& vertex : vertices) {
-        float localWaterElevationMeters = 0.0f;
-        if (!sampleDilatedWaterSurfaceElevationMeters(waterGrid, boundsKey, vertex.positionChartAndPackedMaterial.x,
-                                                      vertex.positionChartAndPackedMaterial.z,
-                                                      localWaterElevationMeters)) {
-            continue;
-        }
-        const float temperatureKelvin =
-            world::unpackSurfaceTemperatureKelvinFromSafeFloat(vertex.octahedralNormalAndThermalAlbedo.z);
-        const bool isMoltenPlate =
-            world::unpackSurfaceMagmaMoltenPlateFlagFromSafeFloat(vertex.octahedralNormalAndThermalAlbedo.z);
-        const float snowIceCover =
-            world::unpackSurfaceSnowIceCoverFromSafeFloat(vertex.octahedralNormalAndThermalAlbedo.w);
-        const float proximity =
-            computeWaterContactProximityChannel(vertex.positionChartAndPackedMaterial.y, localWaterElevationMeters,
-                                                temperatureKelvin, snowIceCover, isMoltenPlate);
-        vertex.positionChartAndPackedMaterial.w =
-            mergeWaterContactProximityIntoMaterialWord(vertex.positionChartAndPackedMaterial.w, proximity);
+        applyWaterContactProximityToPackedVertex(
+            waterGrid, boundsKey, vertex.positionChartAndPackedMaterial.x, vertex.positionChartAndPackedMaterial.y,
+            vertex.positionChartAndPackedMaterial.z, vertex.octahedralNormalAndThermalAlbedo.z,
+            vertex.octahedralNormalAndThermalAlbedo.w, vertex.positionChartAndPackedMaterial.w);
     }
 }
 

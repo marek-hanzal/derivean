@@ -1,9 +1,6 @@
 #pragma once
 
-#include "archetype-fluid/schema/ArchetypeFluidGpuVertex.hpp"
-#include "surface-volumetric-terrain/schema/VolumetricTerrainGpuVertex.hpp"
-#include "terrain-tile-manager/schema/CdlodTerrainGpuVertex.hpp"
-#include "terrain-tile-manager/schema/CompiledTerrainTile.hpp"
+#include "terrain-tile-manager/constant/TerrainTileManagerConstants.hpp"
 #include "terrain-tile-manager/schema/TerrainTileGpuArenaState.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -12,8 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <memory>
-#include <span>
+#include <vector>
 
 namespace derivean::render::terrainTileManager::detail {
 
@@ -21,162 +17,191 @@ namespace derivean::render::terrainTileManager::detail {
     return (byteCount + 15U) & ~15U;
 }
 
-[[nodiscard]] inline bool ensureUploadTransferBuffer(SDL_GPUDevice* device, SDL_GPUTransferBuffer*& transferBufferInOut,
-                                                     std::uint32_t& transferCapacityBytesInOut,
-                                                     std::uint32_t requiredBytes) noexcept {
-    if (transferBufferInOut != nullptr && transferCapacityBytesInOut >= requiredBytes) {
+// Single-pass coalesced GPU upload streamer backed by ONE shared <= 4 MiB SDL_GPUTransferBuffer.
+// Coalesces buffer-growth SDL_CopyGPUBufferToBuffer commands and all 4 arena vertex/index uploads into ONE CopyPass.
+class CoalescedGpuUploadStreamer {
+  public:
+    CoalescedGpuUploadStreamer(SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer,
+                               TerrainTileGpuArenaState& arenaState) noexcept
+        : device_(device), commandBuffer_(commandBuffer), arenaState_(arenaState) {
+    }
+
+    ~CoalescedGpuUploadStreamer() {
+        if (mappedPointer_ != nullptr && arenaState_.sharedUploadTransferBuffer != nullptr) {
+            SDL_UnmapGPUTransferBuffer(device_, arenaState_.sharedUploadTransferBuffer);
+            mappedPointer_ = nullptr;
+        }
+        if (activeCopyPass_ != nullptr) {
+            SDL_EndGPUCopyPass(activeCopyPass_);
+            activeCopyPass_ = nullptr;
+        }
+    }
+
+    CoalescedGpuUploadStreamer(const CoalescedGpuUploadStreamer&) = delete;
+    CoalescedGpuUploadStreamer& operator=(const CoalescedGpuUploadStreamer&) = delete;
+
+    [[nodiscard]] SDL_GPUCopyPass* ensureCopyPassOpen() noexcept {
+        if (activeCopyPass_ == nullptr) {
+            activeCopyPass_ = SDL_BeginGPUCopyPass(commandBuffer_);
+        }
+        return activeCopyPass_;
+    }
+
+    [[nodiscard]] bool copyBufferOnGpu(SDL_GPUBuffer* sourceBuffer, SDL_GPUBuffer* destinationBuffer,
+                                       std::uint32_t byteCount) noexcept {
+        if (byteCount == 0U || sourceBuffer == nullptr || destinationBuffer == nullptr) {
+            return true;
+        }
+        if (!flushPendingUploads()) {
+            return false;
+        }
+        SDL_GPUCopyPass* copyPass = ensureCopyPassOpen();
+        if (copyPass == nullptr) {
+            return false;
+        }
+        const SDL_GPUBufferLocation sourceLocation{sourceBuffer, 0U};
+        const SDL_GPUBufferLocation destinationLocation{destinationBuffer, 0U};
+        SDL_CopyGPUBufferToBuffer(copyPass, &sourceLocation, &destinationLocation, byteCount, false);
         return true;
     }
-    const std::uint32_t capacityBytes = std::bit_ceil(std::max<std::uint32_t>(requiredBytes, 65'536U));
-    const SDL_GPUTransferBufferCreateInfo createInformation{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, capacityBytes, 0U};
-    SDL_GPUTransferBuffer* replacementTransfer = SDL_CreateGPUTransferBuffer(device, &createInformation);
-    if (replacementTransfer == nullptr) {
-        return false;
-    }
-    if (transferBufferInOut != nullptr) {
-        SDL_ReleaseGPUTransferBuffer(device, transferBufferInOut);
-    }
-    transferBufferInOut = replacementTransfer;
-    transferCapacityBytesInOut = capacityBytes;
-    return true;
-}
 
-[[nodiscard]] inline bool ensureGrowOnlyGpuBuffer(SDL_GPUDevice* device, SDL_GPUBufferUsageFlags usageFlags,
-                                                  std::uint32_t elementStrideBytes, std::uint32_t requiredElements,
-                                                  std::uint32_t initialElements, std::uint32_t maximumElements,
-                                                  SDL_GPUBuffer*& gpuBufferInOut,
-                                                  std::uint32_t& capacityElementsInOut) noexcept {
-    const std::uint32_t targetElements =
-        std::min(maximumElements, std::bit_ceil(std::max(requiredElements, initialElements)));
-    if (requiredElements > targetElements) {
-        return false;
-    }
-    if (gpuBufferInOut != nullptr && capacityElementsInOut >= requiredElements) {
+    [[nodiscard]] bool stageUpload(SDL_GPUBuffer* destinationBuffer, std::uint32_t destinationByteOffset,
+                                   const void* sourceBytes, std::uint32_t byteCount) {
+        if (byteCount == 0U) {
+            return true;
+        }
+        if (destinationBuffer == nullptr || sourceBytes == nullptr) {
+            return false;
+        }
+        if (!ensureSharedTransferBuffer(std::min(byteCount, maximumSharedTerrainTileTransferBytes))) {
+            return false;
+        }
+
+        const auto* cursor = static_cast<const std::uint8_t*>(sourceBytes);
+        std::uint32_t remainingBytes = byteCount;
+        std::uint32_t currentDestinationOffset = destinationByteOffset;
+        while (remainingBytes > 0U) {
+            const std::uint32_t alignedOffset = alignUpToSixteenBytes(stagingCursorBytes_);
+            if (mappedPointer_ != nullptr && alignedOffset >= arenaState_.sharedUploadTransferCapacityBytes) {
+                if (!flushPendingUploads()) {
+                    return false;
+                }
+            }
+            if (mappedPointer_ == nullptr) {
+                mappedPointer_ = static_cast<std::uint8_t*>(
+                    SDL_MapGPUTransferBuffer(device_, arenaState_.sharedUploadTransferBuffer, true));
+                if (mappedPointer_ == nullptr) {
+                    return false;
+                }
+                stagingCursorBytes_ = 0U;
+            }
+            const std::uint32_t writeOffset = alignUpToSixteenBytes(stagingCursorBytes_);
+            const std::uint32_t availableBytes = arenaState_.sharedUploadTransferCapacityBytes - writeOffset;
+            const std::uint32_t chunkBytes = std::min(remainingBytes, availableBytes & ~3U);
+            if (chunkBytes == 0U) {
+                if (!flushPendingUploads()) {
+                    return false;
+                }
+                continue;
+            }
+            std::memcpy(mappedPointer_ + writeOffset, cursor, chunkBytes);
+            pendingRegions_.push_back(PendingCopyRegion{
+                .destinationBuffer = destinationBuffer,
+                .destinationOffsetBytes = currentDestinationOffset,
+                .transferOffsetBytes = writeOffset,
+                .byteCount = chunkBytes,
+            });
+            stagingCursorBytes_ = writeOffset + chunkBytes;
+            cursor += chunkBytes;
+            currentDestinationOffset += chunkBytes;
+            remainingBytes -= chunkBytes;
+            totalUploadedBytes_ += chunkBytes;
+        }
         return true;
     }
-    const SDL_GPUBufferCreateInfo createInformation{usageFlags, targetElements * elementStrideBytes, 0U};
-    SDL_GPUBuffer* replacementBuffer = SDL_CreateGPUBuffer(device, &createInformation);
-    if (replacementBuffer == nullptr) {
-        return false;
-    }
-    if (gpuBufferInOut != nullptr) {
-        SDL_ReleaseGPUBuffer(device, gpuBufferInOut);
-    }
-    gpuBufferInOut = replacementBuffer;
-    capacityElementsInOut = targetElements;
-    return true;
-}
 
-template <typename VertexType, typename ArenaType, typename VertexSpanAccessor>
-[[nodiscard]] inline bool uploadContiguousVertexOnlyTiles(
-    SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer, ArenaType& arena,
-    std::span<const std::shared_ptr<const CompiledTerrainTile>> tiles, std::uint32_t destinationFirstVertex,
-    bool cycleDestinationBuffers, VertexSpanAccessor&& accessVertices, std::size_t& uploadedBytesOut) noexcept {
-    uploadedBytesOut = 0U;
-    std::uint32_t totalVertices = 0U;
-    for (const auto& tile : tiles) {
-        totalVertices += static_cast<std::uint32_t>(accessVertices(*tile).size());
-    }
-    const std::uint32_t vertexBytes = totalVertices * static_cast<std::uint32_t>(sizeof(VertexType));
-    if (vertexBytes == 0U) {
+    [[nodiscard]] bool finalize() noexcept {
+        if (!flushPendingUploads()) {
+            return false;
+        }
+        if (activeCopyPass_ != nullptr) {
+            SDL_EndGPUCopyPass(activeCopyPass_);
+            activeCopyPass_ = nullptr;
+        }
         return true;
     }
-    if (!ensureUploadTransferBuffer(device, arena.transferBuffer, arena.transferCapacityBytes, vertexBytes)) {
-        return false;
-    }
-    void* mappedMemory = SDL_MapGPUTransferBuffer(device, arena.transferBuffer, true);
-    if (mappedMemory == nullptr) {
-        return false;
-    }
-    auto* vertexCursor = static_cast<VertexType*>(mappedMemory);
-    for (const auto& tile : tiles) {
-        const auto vertices = accessVertices(*tile);
-        std::memcpy(vertexCursor, vertices.data(), vertices.size() * sizeof(VertexType));
-        vertexCursor += vertices.size();
-    }
-    SDL_UnmapGPUTransferBuffer(device, arena.transferBuffer);
 
-    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
-    if (copyPass == nullptr) {
-        return false;
+    [[nodiscard]] std::size_t totalUploadedBytes() const noexcept {
+        return totalUploadedBytes_;
     }
-    const SDL_GPUTransferBufferLocation vertexSource{arena.transferBuffer, 0U};
-    const SDL_GPUBufferRegion vertexDestination{
-        arena.vertexStorageBuffer,
-        destinationFirstVertex * static_cast<std::uint32_t>(sizeof(VertexType)),
-        vertexBytes,
+
+  private:
+    struct PendingCopyRegion {
+        SDL_GPUBuffer* destinationBuffer = nullptr;
+        std::uint32_t destinationOffsetBytes = 0U;
+        std::uint32_t transferOffsetBytes = 0U;
+        std::uint32_t byteCount = 0U;
     };
-    SDL_UploadToGPUBuffer(copyPass, &vertexSource, &vertexDestination, cycleDestinationBuffers);
-    SDL_EndGPUCopyPass(copyPass);
 
-    uploadedBytesOut = static_cast<std::size_t>(vertexBytes);
-    return true;
-}
-
-[[nodiscard]] inline bool uploadContiguousVolumetricTiles(
-    SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer,
-    TerrainTileGpuArenaState::VolumetricSolidArena& volumetricArena,
-    std::span<const std::shared_ptr<const CompiledTerrainTile>> tiles, std::uint32_t destinationFirstVertex,
-    std::uint32_t destinationFirstIndex, bool cycleDestinationBuffers, std::size_t& uploadedBytesOut) noexcept {
-    uploadedBytesOut = 0U;
-    std::uint32_t totalVertices = 0U;
-    std::uint32_t totalPaddedIndices = 0U;
-    for (const auto& tile : tiles) {
-        totalVertices += static_cast<std::uint32_t>(tile->volumetricSolidVertices.size());
-        totalPaddedIndices += static_cast<std::uint32_t>(tile->volumetricSolidPaddedIndices.size());
-    }
-    const std::uint32_t vertexBytes =
-        totalVertices * static_cast<std::uint32_t>(sizeof(world::VolumetricTerrainGpuVertex));
-    const std::uint32_t indexBytes = totalPaddedIndices * static_cast<std::uint32_t>(sizeof(std::uint16_t));
-    if (vertexBytes == 0U || indexBytes == 0U) {
+    [[nodiscard]] bool ensureSharedTransferBuffer(std::uint32_t minimumRequiredBytes) noexcept {
+        const std::uint32_t targetCapacity =
+            std::min(maximumSharedTerrainTileTransferBytes,
+                     std::bit_ceil(std::max<std::uint32_t>(minimumRequiredBytes, 262'144U)));
+        if (arenaState_.sharedUploadTransferBuffer != nullptr &&
+            arenaState_.sharedUploadTransferCapacityBytes >= targetCapacity) {
+            return true;
+        }
+        if (!flushPendingUploads()) {
+            return false;
+        }
+        const SDL_GPUTransferBufferCreateInfo createInformation{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, targetCapacity, 0U};
+        SDL_GPUTransferBuffer* replacement = SDL_CreateGPUTransferBuffer(device_, &createInformation);
+        if (replacement == nullptr) {
+            return false;
+        }
+        if (arenaState_.sharedUploadTransferBuffer != nullptr) {
+            SDL_ReleaseGPUTransferBuffer(device_, arenaState_.sharedUploadTransferBuffer);
+        }
+        arenaState_.sharedUploadTransferBuffer = replacement;
+        arenaState_.sharedUploadTransferCapacityBytes = targetCapacity;
         return true;
     }
-    const std::uint32_t indexStagingOffsetBytes = alignUpToSixteenBytes(vertexBytes);
-    const std::uint32_t totalStagingBytes = indexStagingOffsetBytes + indexBytes;
-    if (!ensureUploadTransferBuffer(device, volumetricArena.transferBuffer, volumetricArena.transferCapacityBytes,
-                                    totalStagingBytes)) {
-        return false;
-    }
-    void* mappedMemory = SDL_MapGPUTransferBuffer(device, volumetricArena.transferBuffer, true);
-    if (mappedMemory == nullptr) {
-        return false;
-    }
-    auto* baseBytes = static_cast<std::uint8_t*>(mappedMemory);
-    auto* vertexCursor = reinterpret_cast<world::VolumetricTerrainGpuVertex*>(baseBytes);
-    auto* indexCursor = reinterpret_cast<std::uint16_t*>(baseBytes + indexStagingOffsetBytes);
-    for (const auto& tile : tiles) {
-        std::memcpy(vertexCursor, tile->volumetricSolidVertices.data(),
-                    tile->volumetricSolidVertices.size() * sizeof(world::VolumetricTerrainGpuVertex));
-        vertexCursor += tile->volumetricSolidVertices.size();
-        std::memcpy(indexCursor, tile->volumetricSolidPaddedIndices.data(),
-                    tile->volumetricSolidPaddedIndices.size() * sizeof(std::uint16_t));
-        indexCursor += tile->volumetricSolidPaddedIndices.size();
-    }
-    SDL_UnmapGPUTransferBuffer(device, volumetricArena.transferBuffer);
 
-    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
-    if (copyPass == nullptr) {
-        return false;
+    [[nodiscard]] bool flushPendingUploads() noexcept {
+        if (mappedPointer_ != nullptr) {
+            SDL_UnmapGPUTransferBuffer(device_, arenaState_.sharedUploadTransferBuffer);
+            mappedPointer_ = nullptr;
+        }
+        if (pendingRegions_.empty()) {
+            stagingCursorBytes_ = 0U;
+            return true;
+        }
+        SDL_GPUCopyPass* copyPass = ensureCopyPassOpen();
+        if (copyPass == nullptr) {
+            pendingRegions_.clear();
+            stagingCursorBytes_ = 0U;
+            return false;
+        }
+        for (const PendingCopyRegion& region : pendingRegions_) {
+            const SDL_GPUTransferBufferLocation source{arenaState_.sharedUploadTransferBuffer,
+                                                       region.transferOffsetBytes};
+            const SDL_GPUBufferRegion destination{region.destinationBuffer, region.destinationOffsetBytes,
+                                                  region.byteCount};
+            SDL_UploadToGPUBuffer(copyPass, &source, &destination, false);
+        }
+        pendingRegions_.clear();
+        stagingCursorBytes_ = 0U;
+        return true;
     }
-    const SDL_GPUTransferBufferLocation vertexSource{volumetricArena.transferBuffer, 0U};
-    const SDL_GPUBufferRegion vertexDestination{
-        volumetricArena.vertexStorageBuffer,
-        destinationFirstVertex * static_cast<std::uint32_t>(sizeof(world::VolumetricTerrainGpuVertex)),
-        vertexBytes,
-    };
-    SDL_UploadToGPUBuffer(copyPass, &vertexSource, &vertexDestination, cycleDestinationBuffers);
 
-    const SDL_GPUTransferBufferLocation indexSource{volumetricArena.transferBuffer, indexStagingOffsetBytes};
-    const SDL_GPUBufferRegion indexDestination{
-        volumetricArena.indexBuffer,
-        destinationFirstIndex * static_cast<std::uint32_t>(sizeof(std::uint16_t)),
-        indexBytes,
-    };
-    SDL_UploadToGPUBuffer(copyPass, &indexSource, &indexDestination, cycleDestinationBuffers);
-    SDL_EndGPUCopyPass(copyPass);
-
-    uploadedBytesOut = static_cast<std::size_t>(vertexBytes) + static_cast<std::size_t>(indexBytes);
-    return true;
-}
+    SDL_GPUDevice* device_ = nullptr;
+    SDL_GPUCommandBuffer* commandBuffer_ = nullptr;
+    TerrainTileGpuArenaState& arenaState_;
+    SDL_GPUCopyPass* activeCopyPass_ = nullptr;
+    std::uint8_t* mappedPointer_ = nullptr;
+    std::uint32_t stagingCursorBytes_ = 0U;
+    std::size_t totalUploadedBytes_ = 0U;
+    std::vector<PendingCopyRegion> pendingRegions_;
+};
 
 } // namespace derivean::render::terrainTileManager::detail

@@ -24,7 +24,8 @@ struct VolumetricSupportSubDrawRange {
 // 64-byte GPU records bucketed by category.
 void compileCdlodTileArchetypeInstances(
     std::int32_t tileWestMeters, std::int32_t tileNorthMeters, std::int32_t tileEdgeMeters, std::uint32_t tileLodLevel,
-    std::uint32_t tileCellsPerSide, const engine::surfaceExplorer::SurfaceExplorer& explorer, double planetRadiusMeters,
+    std::uint32_t tileCellsPerSide, const engine::surfaceExplorer::SurfaceExplorer& explorer,
+    const engine::surfaceExplorer::SurfaceRelief& relief, double planetRadiusMeters,
     std::span<const engine::terrainArchetypes::WorldArchetypeContext> interiorContexts,
     std::span<const double> haloFineElevations, std::uint32_t haloGridSide, double vertexSpacingMeters,
     CompiledTileArchetypeInstances& compiledOut);

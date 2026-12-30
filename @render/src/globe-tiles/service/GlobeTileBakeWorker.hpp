@@ -6,6 +6,7 @@
 
 #include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -55,7 +56,7 @@ class GlobeTileBakeWorker final {
     std::shared_ptr<const engine::surfaceExplorer::AuthoritativeCrustalReliefData> activeRelief_;
     std::uint64_t activeSourceRevision_ = 0U;
     double activeMeanSurfaceRadiusMeters_ = 6.371e6;
-    std::vector<GlobeTileKey> pendingQueue_;
+    std::deque<GlobeTileKey> pendingQueue_;
     std::optional<GlobeTileKey> inFlightTileKey_;
     std::uint64_t inFlightGeneration_ = 0U;
     std::vector<BakedGlobeTileData> completedTiles_;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "desktop/schema/DesktopScene.hpp"
+#include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <span>
@@ -43,15 +44,15 @@ namespace derivean::application {
     };
     const double surfaceRadiusMeters = frame.status.snapshot ? frame.status.snapshot->reference.meanSurfaceRadiusMeters
                                                              : frame.surfaceMap->meanSurfaceRadiusMeters;
-    const bool drawn = scene.surfaceRenderer.draw(commands, screen, depthTarget, scene.skyTextures,
-                                                  frame.surface.explorer, frame.surface.chunkStream,
-                                                  surfaceRadiusMeters, static_cast<float>(frame.aspectRatio),
-                                                  frame.spaceSky, frame.surface.relief.get(), options);
+    static const engine::surfaceExplorer::SurfaceChunkStream emptyChunkStream{};
+    const bool drawn = scene.surfaceRenderer.draw(
+        commands, screen, depthTarget, scene.skyTextures, frame.surface.explorer, emptyChunkStream, surfaceRadiusMeters,
+        static_cast<float>(frame.aspectRatio), frame.spaceSky, frame.surface.relief.get(), options);
     if (drawn) {
         const auto& tileManager = scene.surfaceRenderer.terrainTileManager();
         scene.planet.recordSurfaceRenderStats(SurfaceRenderStatistics{
-            .visibleChunkCount = scene.surfaceRenderer.visibleChunkCount(),
-            .heightfieldChunkCount = scene.surfaceRenderer.heightfieldChunkCount(),
+            .visibleChunkCount = tileManager.activeTileCount(),
+            .heightfieldChunkCount = static_cast<std::uint32_t>(tileManager.activeCdlodTileCount()),
             .activeVolumetricTileCount = tileManager.activeVolumetricTileCount(),
             .activeFluidTileCount = tileManager.activeFluidTileCount(),
             .activeTerrainTriangleCount = tileManager.activeTriangleCount(),

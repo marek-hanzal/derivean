@@ -32,7 +32,8 @@ void planAndCompileDesiredTerrainTiles(
     planCdlodTerrainQuadtree(explorer, relief, planetRadiusMeters, surfaceUniforms, tileCacheInOut,
                              hysteresisStateInOut, desiredCameraTilesOut, desiredShadowOnlyTilesOut);
 
-    std::vector<DesiredTerrainTile> prioritizedDesired;
+    std::vector<DesiredTerrainTile>& prioritizedDesired = hysteresisStateInOut.prioritizedDesiredScratch;
+    prioritizedDesired.clear();
     prioritizedDesired.reserve(desiredCameraTilesOut.size() + desiredShadowOnlyTilesOut.size());
     prioritizedDesired.insert(prioritizedDesired.end(), desiredCameraTilesOut.begin(), desiredCameraTilesOut.end());
     prioritizedDesired.insert(prioritizedDesired.end(), desiredShadowOnlyTilesOut.begin(),
@@ -50,15 +51,26 @@ void planAndCompileDesiredTerrainTiles(
         .liveOverlayRevision = frameIdentity.liveOverlayRevision,
     };
 
-    std::vector<DesiredTerrainTile> missingOrStaleDesired;
+    std::vector<DesiredTerrainTile>& missingOrStaleDesired = hysteresisStateInOut.missingOrStaleDesiredScratch;
+    missingOrStaleDesired.clear();
     missingOrStaleDesired.reserve(prioritizedDesired.size());
-    hotBoundsOut.reserve(prioritizedDesired.size() * 2U + 16U);
+    if (hotBoundsOut.bucket_count() < prioritizedDesired.size() * 2U + 16U) {
+        hotBoundsOut.reserve(prioritizedDesired.size() * 2U + 16U);
+    }
     for (const DesiredTerrainTile& desired : prioritizedDesired) {
         hotBoundsOut.insert(desired.boundsKey);
-        if (const auto cacheIterator = tileCacheInOut.find(desired.boundsKey);
-            cacheIterator != tileCacheInOut.end() && cacheIterator->second.tile &&
-            cacheIterator->second.tile->contentRevision == targetRevision) {
-            cacheIterator->second.lastUsedFrame = currentFrameNumber;
+        const auto gpuIterator = gpuArenas.residentTiles.find(desired.boundsKey);
+        const bool residentOnGpu = gpuIterator != gpuArenas.residentTiles.end() &&
+                                   gpuIterator->second.atomicallyResident &&
+                                   gpuIterator->second.contentRevision == targetRevision;
+        const auto cacheIterator = tileCacheInOut.find(desired.boundsKey);
+        const bool validInCpuCache = cacheIterator != tileCacheInOut.end() && cacheIterator->second.tile &&
+                                     cacheIterator->second.tile->contentRevision == targetRevision &&
+                                     (residentOnGpu || !cacheIterator->second.tile->cpuGeometryReleasedAfterUpload);
+        if (residentOnGpu || validInCpuCache) {
+            if (cacheIterator != tileCacheInOut.end()) {
+                cacheIterator->second.lastUsedFrame = currentFrameNumber;
+            }
         } else {
             missingOrStaleDesired.push_back(desired);
         }
@@ -105,7 +117,8 @@ void planAndCompileDesiredTerrainTiles(
     uploadCandidatesOut.reserve(prioritizedDesired.size());
     for (const DesiredTerrainTile& desired : prioritizedDesired) {
         const auto cacheIterator = tileCacheInOut.find(desired.boundsKey);
-        if (cacheIterator == tileCacheInOut.end() || !cacheIterator->second.tile) {
+        if (cacheIterator == tileCacheInOut.end() || !cacheIterator->second.tile ||
+            cacheIterator->second.tile->cpuGeometryReleasedAfterUpload) {
             continue;
         }
         const auto gpuIterator = gpuArenas.residentTiles.find(desired.boundsKey);

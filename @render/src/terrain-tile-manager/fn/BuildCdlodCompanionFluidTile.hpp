@@ -33,7 +33,7 @@ inline void populateCdlodCompanionFluidNode(
     double southMeters, std::uint32_t fluidEastIndex, std::uint32_t fluidSouthIndex,
     std::array<archetypeFluid::detail::SampledFluidNode, archetypeFluid::archetypeFluidSurfaceVertexCountPerTile>&
         fluidNodesInOut,
-    bool& anyFluidNodeInOut, float& minimumFluidIceCoverInOut,
+    bool& anyFluidNodeInOut, float& maximumFluidMeltFractionInOut, float& minimumFluidIceCoverInOut,
     const engine::terrainArchetypes::ArchetypeCachedPointSample* cachedPoint = nullptr) noexcept {
     using namespace engine::terrainArchetypes;
     const std::size_t fluidSlot = archetypeFluid::detail::fluidGridSlotIndex(fluidEastIndex, fluidSouthIndex);
@@ -57,10 +57,9 @@ inline void populateCdlodCompanionFluidNode(
             context.worldPositionMeters, context, regionalWeights,
             archetypeFluid::archetypeFluidCanonicalFilterWidthMeters, tileEdgeMeters, cachedPoint);
     }
-    float unusedMaximumMeltFraction = 0.0f;
     archetypeFluid::detail::populateSampledFluidNode(
         context, fluidSample, context.hasWater ? context.solidSeabedElevationMeters : sculptedTerrainElevationMeters,
-        explorer, eastMeters, southMeters, fluidNode, anyFluidNodeInOut, unusedMaximumMeltFraction,
+        explorer, eastMeters, southMeters, fluidNode, anyFluidNodeInOut, maximumFluidMeltFractionInOut,
         minimumFluidIceCoverInOut);
 }
 

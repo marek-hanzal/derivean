@@ -1,6 +1,5 @@
 #include "planet/fn/SurfaceFlowSessionOperations.hpp"
 #include "planet/service/PlanetControl.hpp"
-#include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/fn/SurfaceExplorerSmoothing.hpp"
@@ -151,7 +150,6 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
                                collisionStepSeconds, surface.relief.get(), ensureInteractiveWorkQueue());
         surfaceSession_.lastSurfaceCollisionMilliseconds =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - collisionStart).count();
-        updateSurfaceChunkStream(surface.chunkStream, surface.explorer.chartMeters, surface.explorer.altitudeMeters);
     }
     applySurfaceExplorerGroundReadings(surface, radiusMeters);
     surface.surfaceRevision = ++surfaceSession_.surfaceRevision;

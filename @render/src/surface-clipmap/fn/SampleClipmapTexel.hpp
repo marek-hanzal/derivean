@@ -220,15 +220,8 @@ inline void sampleSurfaceClipmapTexel(
                            referenceSilicateThermalEmissivity;
     }
 
-    destinationFourHalfs[0] =
-        encodeSinglePrecisionToHalfBits(static_cast<float>(elevationMeters - baseElevationMeters));
-    destinationFourHalfs[1] = encodeSinglePrecisionToHalfBits(emissionRadiance.r);
-    destinationFourHalfs[2] = encodeSinglePrecisionToHalfBits(emissionRadiance.g);
-    destinationFourHalfs[3] = encodeSinglePrecisionToHalfBits(emissionRadiance.b);
-    destinationAlbedoFourBytes[0] = encodeLinearAlbedoChannelByte(matteAlbedo.r);
-    destinationAlbedoFourBytes[1] = encodeLinearAlbedoChannelByte(matteAlbedo.g);
-    destinationAlbedoFourBytes[2] = encodeLinearAlbedoChannelByte(matteAlbedo.b);
-    destinationAlbedoFourBytes[3] = 255U;
+    encodeClipmapTexelChannelsSimd(static_cast<float>(elevationMeters - baseElevationMeters), emissionRadiance,
+                                   matteAlbedo, destinationFourHalfs, destinationAlbedoFourBytes);
 }
 
 } // namespace derivean::render::world

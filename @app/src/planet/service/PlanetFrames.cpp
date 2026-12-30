@@ -138,6 +138,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
         frame->surface = surfaceSession_.surface;
         frame->surface.surfaceRevision = surfaceSession_.surfaceRevision;
         frame->surface.surfaceLandingGeneration = surfaceSession_.surfaceLandingGeneration;
+        frame->surface.activeTerrainTileCount = surfaceSession_.renderStatistics.visibleChunkCount;
         const double balanceMeanSurfaceTemperatureKelvin = status.snapshot->balance.meanSurfaceTemperatureKelvin;
         const double meanSurfaceTemperatureKelvin =
             (std::isfinite(balanceMeanSurfaceTemperatureKelvin) && balanceMeanSurfaceTemperatureKelvin > 0.0)
@@ -226,6 +227,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
         frame->surface = surfaceSession_.surface;
         frame->surface.surfaceRevision = surfaceSession_.surfaceRevision;
         frame->surface.surfaceLandingGeneration = surfaceSession_.surfaceLandingGeneration;
+        frame->surface.activeTerrainTileCount = surfaceSession_.renderStatistics.visibleChunkCount;
         const auto fallbackObservation = engine::surfaceSession::evaluatePlanetSkyObservation(
             {}, viewport_.view, surfaceSession_.surface.active, surfaceSession_.surface.mapOverlayOpen,
             surfaceSession_.surface.localElapsedSeconds, surfaceSession_.surface.explorer,

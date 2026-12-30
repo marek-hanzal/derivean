@@ -15,6 +15,7 @@ struct CompiledTileArchetypeInstances {
     std::vector<ArchetypeInstanceGpuRecord> records;
     std::array<std::uint32_t, archetypeInstanceCategoryCount> categoryOffsets{};
     std::array<std::uint32_t, archetypeInstanceCategoryCount> categoryCounts{};
+    std::uint64_t contentSerial = 0U;
 
     [[nodiscard]] bool empty() const noexcept {
         return records.empty();
@@ -24,6 +25,7 @@ struct CompiledTileArchetypeInstances {
         records.clear();
         categoryOffsets = {};
         categoryCounts = {};
+        contentSerial = 0U;
     }
 };
 

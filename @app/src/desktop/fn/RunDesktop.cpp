@@ -111,28 +111,36 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
             if (redraw || !connection) {
                 return nullptr;
             }
-            if (window && frame.identity() && frame.identity()->planet &&
-                frame.identity()->planet.get() != scene.planet.presented()) {
-                return nullptr;
-            }
-            if (!window) {
-                if (!graphics &&
-                    ((!SDL_WasInit(SDL_INIT_VIDEO) && !SDL_InitSubSystem(SDL_INIT_VIDEO)) || !initializeGraphics())) {
+            if (window) {
+                PresentedFrame onDemandCapture;
+                if (drawDesktop(*graphics, *desktop, &onDemandCapture, &scene) != DesktopFrameResult::Complete) {
                     return nullptr;
                 }
-                constexpr int maximumProgressiveConvergenceFrames = 64;
-                for (int convergenceFrame = 0; convergenceFrame < maximumProgressiveConvergenceFrames;
-                     ++convergenceFrame) {
-                    if (drawDesktop(*graphics, *desktop, &frame, &scene) != DesktopFrameResult::Complete) {
-                        return nullptr;
-                    }
-                    const bool globeTilesPending = hasPendingGlobeTileStreaming();
-                    if (!hasPendingSurfaceStreaming() && !globeTilesPending) {
-                        break;
-                    }
-                    if (globeTilesPending) {
-                        scene.globeBuffers.waitForPendingGlobeTiles();
-                    }
+                if (onDemandCapture.identity() && onDemandCapture.identity()->planet &&
+                    onDemandCapture.identity()->planet.get() != scene.planet.presented()) {
+                    return nullptr;
+                }
+                nlohmann::json capturedResult = connection->capture(onDemandCapture);
+                if (auto retired = onDemandCapture.invalidate(); retired) {
+                    scene.planet.retireOffMainThread(std::move(retired->planet));
+                }
+                return capturedResult;
+            }
+            if (!graphics &&
+                ((!SDL_WasInit(SDL_INIT_VIDEO) && !SDL_InitSubSystem(SDL_INIT_VIDEO)) || !initializeGraphics())) {
+                return nullptr;
+            }
+            constexpr int maximumProgressiveConvergenceFrames = 64;
+            for (int convergenceFrame = 0; convergenceFrame < maximumProgressiveConvergenceFrames; ++convergenceFrame) {
+                if (drawDesktop(*graphics, *desktop, &frame, &scene) != DesktopFrameResult::Complete) {
+                    return nullptr;
+                }
+                const bool globeTilesPending = hasPendingGlobeTileStreaming();
+                if (!hasPendingSurfaceStreaming() && !globeTilesPending) {
+                    break;
+                }
+                if (globeTilesPending) {
+                    scene.globeBuffers.waitForPendingGlobeTiles();
                 }
             }
             return connection->capture(frame);
@@ -181,7 +189,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         }
 
         if (window && redraw && !(SDL_GetWindowFlags(window) & concealedWindow)) {
-            const auto outcome = drawDesktop(*graphics, *desktop, &frame, &scene);
+            const auto outcome = drawDesktop(*graphics, *desktop, nullptr, &scene);
             if (outcome == DesktopFrameResult::Failed) {
                 std::fprintf(stderr, "[desktop] Frame failed: %s\n", SDL_GetError());
                 scene.releaseRenderResources();

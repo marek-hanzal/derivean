@@ -51,6 +51,8 @@ void CascadeShadowRenderer::release() noexcept {
     nearestClampSampler_ = nullptr;
     hasInitializedShadowTexture_ = false;
     hasPendingShadowTextureInitialization_ = false;
+    pendingRenderedCascadeMask_ = 0U;
+    invalidateCachedCascadeStates();
     lastShadowCascadesActive_ = false;
     lastShadowPassEncodeMilliseconds_ = 0.0;
     lastDepthPrepassEncodeMilliseconds_ = 0.0;
@@ -59,7 +61,14 @@ void CascadeShadowRenderer::release() noexcept {
 void CascadeShadowRenderer::finishSubmission(bool wasSubmitted) noexcept {
     if (wasSubmitted && hasPendingShadowTextureInitialization_) {
         hasInitializedShadowTexture_ = true;
+    } else if (!wasSubmitted && pendingRenderedCascadeMask_ != 0U) {
+        for (std::uint32_t cascadeIndex = 0U; cascadeIndex < cascadeShadowLayerCount; ++cascadeIndex) {
+            if ((pendingRenderedCascadeMask_ & static_cast<std::uint8_t>(1U << cascadeIndex)) != 0U) {
+                cachedCascadeStates_[cascadeIndex].valid = false;
+            }
+        }
     }
+    pendingRenderedCascadeMask_ = 0U;
     hasPendingShadowTextureInitialization_ = false;
 }
 

@@ -114,7 +114,6 @@ PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<core::Vecto
     settleSurfaceLanding(surface.explorer, radiusMeters, *surface.relief);
     surface.explorer.flying = initialFlying;
     surface.explorer.altitudeMeters = clampedStartAltitudeMeters;
-    surface.chunkStream = {};
     ++surfaceSession_.surfaceLandingGeneration;
     surface.surfaceLandingGeneration = surfaceSession_.surfaceLandingGeneration;
     ++surfaceSession_.surfaceRevision;

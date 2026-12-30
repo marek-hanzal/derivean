@@ -115,6 +115,7 @@ CascadeShadowFramePlan buildCascadeShadowFramePlan(const engine::surfaceExplorer
         plan.boundingSphereRadiiMeters[cascadeIndex] = boundingRadiusMeters;
         plan.worldUnitsPerTexel[cascadeIndex] = worldUnitsPerTexel;
         plan.snappedLightCentersMeters[cascadeIndex] = {snappedCenterLightX, snappedCenterLightY};
+        plan.snappedLightDepthCentersMeters[cascadeIndex] = snappedCenterLightZ;
         sliceNearMeters = sliceFarMeters;
     }
 

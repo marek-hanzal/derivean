@@ -7,6 +7,7 @@
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "terrain-tile-manager/constant/TerrainTileManagerConstants.hpp"
 #include "terrain-tile-manager/schema/CachedTerrainTileEntry.hpp"
+#include "terrain-tile-manager/schema/TerrainTileDrawBatches.hpp"
 #include "terrain-tile-manager/schema/TerrainTileGpuArenaState.hpp"
 #include "terrain-tile-manager/schema/TerrainTileGpuSlot.hpp"
 
@@ -135,25 +136,24 @@ inline void buildDynamicStitchedFluidBatches(
     std::span<const TerrainTileGpuSlot* const> emittedTiles, archetypeFluid::ArchetypeFluidPassKind passKind,
     const std::array<archetypeFluid::FluidStitchedIndexRange, archetypeFluid::archetypeFluidCoarseEdgeVariantCount>&
         variantRanges,
+    TerrainTileBoundsSet& fluidBoundsScratch, std::vector<const TerrainTileGpuSlot*>& matchingSlotsScratch,
     std::vector<archetypeFluid::TileFluidDrawBatch>& batchesOut) {
     batchesOut.clear();
-    TerrainTileBoundsSet fluidBoundsSet;
-    fluidBoundsSet.reserve(emittedTiles.size() * 2U + 16U);
-    std::vector<const TerrainTileGpuSlot*> matchingSlots;
-    matchingSlots.reserve(emittedTiles.size());
+    fluidBoundsScratch.clear();
+    matchingSlotsScratch.clear();
     for (const TerrainTileGpuSlot* slot : emittedTiles) {
         if (slot->fluidSlot.resident && slot->fluidSlot.passKind == passKind) {
-            fluidBoundsSet.insert(slot->boundsKey);
-            matchingSlots.push_back(slot);
+            fluidBoundsScratch.insert(slot->boundsKey);
+            matchingSlotsScratch.push_back(slot);
         }
     }
-    if (matchingSlots.empty()) {
+    if (matchingSlotsScratch.empty()) {
         return;
     }
 
-    batchesOut.reserve(matchingSlots.size());
-    for (const TerrainTileGpuSlot* slot : matchingSlots) {
-        const std::uint8_t effectiveMask = computeDynamicCoarseEdgesMask(slot->boundsKey, fluidBoundsSet);
+    batchesOut.reserve(matchingSlotsScratch.size());
+    for (const TerrainTileGpuSlot* slot : matchingSlotsScratch) {
+        const std::uint8_t effectiveMask = computeDynamicCoarseEdgesMask(slot->boundsKey, fluidBoundsScratch);
         const auto& range = variantRanges[effectiveMask & 0x0FU];
         if (range.indexCount >= 3U) {
             batchesOut.push_back(
@@ -177,11 +177,64 @@ inline void appendResidentTileArchetypeInstancesIfWithinRange(
     if (horizontalDistance > maximumHorizontalDistanceMeters) {
         return;
     }
-    if (const auto iterator = gpuArenas.residentTilePayloads.find(boundsKey);
-        iterator != gpuArenas.residentTilePayloads.end() && iterator->second &&
-        iterator->second->hasArchetypeInstances && !iterator->second->archetypeInstances.empty()) {
-        instanceTilesOut.push_back(&iterator->second->archetypeInstances);
+    if (const auto iterator = gpuArenas.residentArchetypeInstances.find(boundsKey);
+        iterator != gpuArenas.residentArchetypeInstances.end() && iterator->second && !iterator->second->empty()) {
+        instanceTilesOut.push_back(iterator->second.get());
     }
+}
+
+[[nodiscard]] inline TerrainTileGpuSlot* findAtomicallyResidentSlot(TerrainTileGpuArenaState& gpuArenas,
+                                                                    const TerrainTileBoundsKey& boundsKey,
+                                                                    std::uint64_t currentFrameNumber) noexcept {
+    const auto iterator = gpuArenas.residentTiles.find(boundsKey);
+    if (iterator == gpuArenas.residentTiles.end() || !iterator->second.atomicallyResident) {
+        return nullptr;
+    }
+    iterator->second.lastUsedFrame = currentFrameNumber;
+    return &iterator->second;
+}
+
+[[nodiscard]] inline bool collectResidentDescendantSlotsRecursive(const TerrainTileBoundsKey& parentBounds,
+                                                                  int remainingDepth,
+                                                                  TerrainTileGpuArenaState& gpuArenas,
+                                                                  std::uint64_t currentFrameNumber,
+                                                                  std::vector<TerrainTileGpuSlot*>& resolvedSlotsOut) {
+    if (remainingDepth <= 0 || parentBounds.edgeMeters < 2 * cdlodBaseTileEdgeMeters) {
+        return false;
+    }
+    const std::int32_t childEdgeMeters = parentBounds.edgeMeters / 2;
+    const std::size_t initialCount = resolvedSlotsOut.size();
+    for (int southQuadrant = 0; southQuadrant < 2; ++southQuadrant) {
+        for (int eastQuadrant = 0; eastQuadrant < 2; ++eastQuadrant) {
+            const TerrainTileBoundsKey childBounds{parentBounds.westMeters + eastQuadrant * childEdgeMeters,
+                                                   parentBounds.northMeters + southQuadrant * childEdgeMeters,
+                                                   childEdgeMeters};
+            if (TerrainTileGpuSlot* residentChild =
+                    findAtomicallyResidentSlot(gpuArenas, childBounds, currentFrameNumber)) {
+                resolvedSlotsOut.push_back(residentChild);
+            } else if (!collectResidentDescendantSlotsRecursive(childBounds, remainingDepth - 1, gpuArenas,
+                                                                currentFrameNumber, resolvedSlotsOut)) {
+                resolvedSlotsOut.resize(initialCount);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+[[nodiscard]] inline TerrainTileDrawBatches::CdlodDrawBatch makeCdlodDrawBatch(
+    const TerrainTileGpuSlot& slot, const CdlodStitchedIndexRange& range) noexcept {
+    const double ringRadiusMeters = computeCdlodSplitRadiusMeters(slot.boundsKey.edgeMeters);
+    return TerrainTileDrawBatches::CdlodDrawBatch{
+        slot.cdlodSolidSlot.firstVertex,
+        range.firstIndex,
+        range.indexCount,
+        static_cast<float>(ringRadiusMeters * cdlodMorphStartFraction),
+        static_cast<float>(ringRadiusMeters * cdlodMorphEndFraction),
+        slot.minimumCurvedMeters,
+        slot.maximumCurvedMeters,
+        slot.hasCurvedBounds,
+    };
 }
 
 } // namespace derivean::render::terrainTileManager::detail

@@ -11,7 +11,7 @@
 namespace derivean::render::terrainTileManager {
 
 struct CachedTerrainTileEntry {
-    std::shared_ptr<const CompiledTerrainTile> tile;
+    std::shared_ptr<CompiledTerrainTile> tile;
     std::uint64_t lastUsedFrame = 0U;
 };
 

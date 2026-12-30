@@ -17,6 +17,7 @@ struct CascadeShadowFramePlan {
     std::array<double, cascadeShadowLayerCount> boundingSphereRadiiMeters{};
     std::array<double, cascadeShadowLayerCount> worldUnitsPerTexel{};
     std::array<glm::dvec2, cascadeShadowLayerCount> snappedLightCentersMeters{};
+    std::array<double, cascadeShadowLayerCount> snappedLightDepthCentersMeters{};
 };
 
 } // namespace derivean::render::world

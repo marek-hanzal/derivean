@@ -40,7 +40,7 @@ inline constexpr std::uint32_t cdlodMaximumVolumetricHybridLodLevel = 1U;
 inline constexpr std::int32_t cdlodMaximumVolumetricHybridEdgeMeters = 32;
 inline constexpr float cdlodVolumetricOverhangAmplitudeThresholdMeters = 0.20f;
 inline constexpr double cdlodShadowCasterCutoffRadiusMeters = 256.0;
-inline constexpr double cdlodFarShadowCasterCutoffRadiusMeters = 9'600.0;
+inline constexpr double cdlodFarShadowCasterCutoffRadiusMeters = 4'800.0;
 inline constexpr std::int32_t cdlodShadowCasterMaximumEdgeMeters = 2'048;
 inline constexpr double cdlodQuadtreeTeleportResetMeters = 1'024.0;
 
@@ -59,28 +59,31 @@ inline constexpr double cdlodQuadtreeTeleportResetMeters = 1'024.0;
 // CPU cache and progressive frame build/upload budgets sized for responsive 64x64 CDLOD streaming.
 inline constexpr std::uint32_t terrainTileWarmupBuildBudgetPerFrame = 64U;
 inline constexpr std::uint32_t terrainTileSteadyBuildBudgetPerFrame = 32U;
-inline constexpr std::size_t terrainTileMaximumCachedCount = 4'096U;
+inline constexpr std::size_t terrainTileMaximumCachedCount = 2'048U;
 
-// Grow-only GPU arena capacities (CdlodSolid vertex-only arena + near-field VolumetricDualContouring + companion
-// fluid).
-inline constexpr std::uint32_t cdlodSolidInitialVertexCapacity = 2'097'152U;
-inline constexpr std::uint32_t cdlodSolidMaximumVertexCapacity = 8'388'608U;
-inline constexpr std::size_t cdlodSolidMaximumResidentTiles = 1'920U;
+// O(1) fixed-slot free-list GPU arena capacities (CDLOD 4,225 verts/slot, Fluid 1,217 verts/slot) + coalesced
+// free-range VolumetricDualContouring arena + shared <= 4 MiB upload staging buffer.
+inline constexpr std::uint32_t cdlodSolidInitialSlotCapacity = 256U;
+inline constexpr std::uint32_t cdlodSolidSlotGrowthStep = 256U;
+inline constexpr std::size_t cdlodSolidMaximumResidentTiles = 2'048U;
+inline constexpr std::uint32_t cdlodSolidInitialVertexCapacity = cdlodSolidInitialSlotCapacity * cdlodTileVertexCount;
+inline constexpr std::uint32_t cdlodSolidMaximumVertexCapacity =
+    static_cast<std::uint32_t>(cdlodSolidMaximumResidentTiles) * cdlodTileVertexCount;
 
-inline constexpr std::uint32_t volumetricSolidInitialVertexCapacity = 524'288U;
+inline constexpr std::uint32_t volumetricSolidInitialVertexCapacity = 131'072U;
 inline constexpr std::uint32_t volumetricSolidMaximumVertexCapacity = 4'194'304U;
-inline constexpr std::uint32_t volumetricSolidInitialIndexCapacity = 2'097'152U;
+inline constexpr std::uint32_t volumetricSolidInitialIndexCapacity = 524'288U;
 inline constexpr std::uint32_t volumetricSolidMaximumIndexCapacity = 16'777'216U;
 inline constexpr std::size_t volumetricSolidMaximumResidentTiles = 1'024U;
 
-inline constexpr std::uint32_t fluidInitialVertexCapacity = 524'288U;
-inline constexpr std::uint32_t fluidMaximumVertexCapacity = 4'194'304U;
+inline constexpr std::uint32_t fluidInitialSlotCapacity = 64U;
+inline constexpr std::uint32_t fluidSlotGrowthStep = 128U;
 inline constexpr std::size_t fluidMaximumResidentTiles = 2'048U;
 
 inline constexpr double defaultTerrainTileUploadBudgetMilliseconds =
     world::maximumProgressiveSurfaceGpuUploadMilliseconds;
 inline constexpr std::size_t progressiveTerrainTileUploadByteCap = 4'194'304U;
-inline constexpr double arenaCompactionRetainedCapacityFraction = 0.65;
+inline constexpr std::uint32_t maximumSharedTerrainTileTransferBytes = 4'194'304U;
 
 inline constexpr int maximumFallbackDescendantDepth = 2;
 inline constexpr int maximumFallbackAncestorLevels = 4;

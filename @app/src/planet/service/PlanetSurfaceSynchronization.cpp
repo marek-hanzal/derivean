@@ -1,7 +1,6 @@
 #include "planet/fn/BuildSurfacePlayerMarker.hpp"
 #include "planet/fn/SurfaceFlowSessionOperations.hpp"
 #include "planet/service/PlanetControl.hpp"
-#include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/ApplySurfaceAimTeleport.hpp"
@@ -60,7 +59,6 @@ void PlanetControl::synchronizeSurfaceWithSnapshot(const engine::planetRun::Snap
     synchronizeLiveBolideState(snapshot);
     synchronizeLiveSeismicState(snapshot);
     applySurfaceExplorerGroundReadings(surface, radiusMeters);
-    updateSurfaceChunkStream(surface.chunkStream, surface.explorer.chartMeters, surface.explorer.altitudeMeters);
     surface.playerMarker = buildSurfacePlayerMarker(surface.explorer, radiusMeters);
     const auto direction = surfaceExplorerDirection(surface.explorer, radiusMeters);
     const double playerRadius = radiusMeters + surface.groundElevationMeters + surface.explorer.altitudeMeters;
@@ -114,7 +112,6 @@ PlanetControl::Result PlanetControl::teleportSurface(core::Vector3Double unitDir
     surface.explorer.altitudeMeters = std::min(preservedAltitude, maximumSurfaceAltitudeMeters);
     surface.mapOverlayOpen = false;
     surface.flatMap = false;
-    surface.chunkStream = {};
     if (surfaceSession_.surfaceCollision) {
         surfaceSession_.surfaceCollision->invalidateTerrain();
     }
@@ -153,7 +150,6 @@ PlanetControl::Result PlanetControl::teleportSurfaceAim() {
         surfaceSession_.surfaceCollision->invalidateTerrain();
     }
     if (destination->requiresLongRangeReanchor) {
-        surface.chunkStream = {};
         ++surfaceSession_.surfaceLandingGeneration;
         surface.surfaceLandingGeneration = surfaceSession_.surfaceLandingGeneration;
     }

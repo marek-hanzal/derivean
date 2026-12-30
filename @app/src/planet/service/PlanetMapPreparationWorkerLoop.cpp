@@ -24,7 +24,7 @@ struct PrimaryPreparationJobResult {
     const render::world::PlanetSurfaceMapBuildOptions& buildOptions, core::WorkQueue* workQueue) {
     PrimaryPreparationJobResult result{};
     result.surfaceMap = render::world::buildPlanetSurfaceMap(snapshot, workQueue, buildOptions);
-    if (buildOptions.buildAllDiagnosticLayers) {
+    if (buildOptions.buildAllDiagnosticLayers || !buildOptions.fastOrbitalLivePlayback) {
         result.pointOfInterestCatalog =
             std::make_shared<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>(
                 engine::planetPointOfInterest::extractPlanetPointsOfInterest(snapshot, planetSeed, true, workQueue));
@@ -56,7 +56,8 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
         }
         const PreparationRequest& candidate = *pendingRequest_;
         if (candidate.immediate || candidate.buildOptions.buildAllDiagnosticLayers ||
-            candidate.generation != lastLiveMapGeneration || candidate.runIdentity != lastLiveMapRunIdentity ||
+            !candidate.buildOptions.fastOrbitalLivePlayback || candidate.generation != lastLiveMapGeneration ||
+            candidate.runIdentity != lastLiveMapRunIdentity ||
             candidate.buildOptions.fastOrbitalLivePlayback != lastLiveFastOrbitalPlayback ||
             candidate.buildOptions.activeOverlayMode != lastLiveOverlayMode ||
             candidate.buildOptions.activeVectorOverlayMode != lastLiveVectorOverlayMode) {
@@ -118,19 +119,21 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
         }
 
         PrimaryPreparationJobResult primary{};
-        const bool buildPointsOfInterestNow = request.buildOptions.buildAllDiagnosticLayers;
+        const bool buildPointsOfInterestNow =
+            request.buildOptions.buildAllDiagnosticLayers || !request.buildOptions.fastOrbitalLivePlayback;
         // Run live-stepping orbital maps strictly on this single Utility worker thread so PlanetRun keeps all P-cores;
-        // paused full-diagnostic builds lease the shared Utility WorkQueue without spawning a competing thread pool.
+        // paused full-relief builds lease the shared Utility WorkQueue without spawning a competing thread pool.
         if (request.snapshot) {
             engine::workerPool::SharedUtilityWorkQueueLease utilityWorkQueueLease{};
-            if (request.buildOptions.buildAllDiagnosticLayers) {
+            if (buildPointsOfInterestNow) {
                 utilityWorkQueueLease = engine::workerPool::tryAcquireSharedUtilityWorkQueueLease();
             }
             primary = executePrimaryPreparationJob(*request.snapshot, request.planetSeed, request.buildOptions,
                                                    utilityWorkQueueLease.workQueue());
         }
 
-        if (!request.buildOptions.buildAllDiagnosticLayers && !request.immediate) {
+        if (request.buildOptions.fastOrbitalLivePlayback && !request.buildOptions.buildAllDiagnosticLayers &&
+            !request.immediate) {
             lastLiveMapCompletionTime = std::chrono::steady_clock::now();
             hasLastLiveMapCompletion = true;
             lastLiveMapGeneration = request.generation;

@@ -28,6 +28,8 @@
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
+#include <optional>
 #include <vector>
 
 namespace derivean::render::terrainTileManager::detail {
@@ -89,7 +91,8 @@ inline void interpolateCdlodCoarseMorphTarget(std::uint32_t eastIndex, std::uint
     const engine::terrainArchetypes::ArchetypeLodContext& lodContext, double planetRadiusMeters,
     double vertexSpacingMeters, const engine::terrainArchetypes::ArchetypeCachedPointSample* cachedPoint = nullptr,
     const engine::terrainArchetypes::PreparedBolideTileCraterList* preparedBolideCraters = nullptr,
-    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState = nullptr) noexcept {
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState = nullptr,
+    const glm::vec4* precomputedOctahedralPair = nullptr) noexcept {
     using namespace engine::terrainArchetypes;
     static_cast<void>(lodContext);
     const ArchetypeIdentifier primary = weights.primaryIdentifier;
@@ -106,6 +109,8 @@ inline void interpolateCdlodCoarseMorphTarget(std::uint32_t eastIndex, std::uint
     std::uint8_t secondaryMatterClass = engine::surfaceVolumetricTerrain::volumetricMatterIgneousGranite;
     float secondaryMatterBlend = 0.0f;
     bool authoritativeMoltenPlate = false;
+    const bool fullGeologicalStackOverride =
+        cachedPoint != nullptr && cachedPoint->hasGeologicalFieldSample && cachedPoint->geologicalStackWeight >= 0.999f;
 
     if (!weights.isFallback && primary == ArchetypeIdentifier::MoltenSilicateOcean) {
         linearAlbedoRgb = chilledSilicateCrustAlbedoRgb;
@@ -113,14 +118,14 @@ inline void interpolateCdlodCoarseMorphTarget(std::uint32_t eastIndex, std::uint
         authoritativeMoltenPlate = true;
         primaryMatterClass = engine::surfaceVolumetricTerrain::volumetricMatterMoltenSilicateCrust;
         secondaryMatterClass = engine::surfaceVolumetricTerrain::volumetricMatterMaficCrystalline;
-    } else if (!weights.isFallback && primary == ArchetypeIdentifier::LiquidWaterOcean && primaryWeight > 0.995f) {
+    } else if (!fullGeologicalStackOverride && !weights.isFallback &&
+               primary == ArchetypeIdentifier::LiquidWaterOcean && primaryWeight > 0.995f) {
         const glm::vec3 drySeabedAlbedoRgb = engine::terrainArchetypes::detail::evaluateDataDrivenLithologyAlbedoRgb(
             context.basaltFraction, context.felsicFraction, context.carbonateFraction,
             context.biogenicCarbonateFraction);
-        const glm::vec3 submergedSeabedAlbedoRgb = engine::terrainArchetypes::detail::sanitizeLinearAlbedoRgb(
-            engine::surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(drySeabedAlbedoRgb, 1.0));
         ArchetypeVolumeSample volumeSample{
-            .linearAlbedoRgb = submergedSeabedAlbedoRgb,
+            .linearAlbedoRgb = engine::terrainArchetypes::detail::sanitizeLinearAlbedoRgb(
+                engine::surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(drySeabedAlbedoRgb, 1.0)),
             .roughness = submergedSeabedRoughness,
             .temperatureKelvin = static_cast<float>(engine::terrainArchetypes::detail::sanitizeFiniteDouble(
                 context.surfaceTemperatureKelvin, defaultSurfaceTemperatureKelvin)),
@@ -129,19 +134,18 @@ inline void interpolateCdlodCoarseMorphTarget(std::uint32_t eastIndex, std::uint
                 engine::terrainArchetypes::detail::sanitizeClampedUnitDouble(context.biogenicCarbonateFraction)),
             .isFallbackGrey = false,
         };
-        const ArchetypeFluidSample oceanFluidMarker{
-            .hasFluid = engine::terrainArchetypes::detail::sanitizeNonNegativeDouble(context.waterDepthMeters) >=
-                        liquidWaterMinimumDepthMeters,
-            .isFallback = false,
-        };
-        applyLiveSurficialArchetypeModifiers(context, weights, oceanFluidMarker, volumeSample);
+        const bool hasOceanWater = engine::terrainArchetypes::detail::sanitizeNonNegativeDouble(
+                                       context.waterDepthMeters) >= liquidWaterMinimumDepthMeters;
+        applyLiveSurficialArchetypeModifiers(context, weights, ArchetypeFluidSample{.hasFluid = hasOceanWater},
+                                             volumeSample);
         linearAlbedoRgb = volumeSample.linearAlbedoRgb;
         roughness = volumeSample.roughness;
         wetness = volumeSample.wetnessFraction;
         snowIceCover = volumeSample.snowIceCoverFraction;
         temperatureKelvin = volumeSample.temperatureKelvin;
         stratigraphicBandPhase = volumeSample.stratigraphicBandPhase;
-    } else if (!weights.isFallback && isCdlodSculptedLandArchetype(primary) && primaryWeight > 0.995f) {
+    } else if (!fullGeologicalStackOverride && !weights.isFallback && isCdlodSculptedLandArchetype(primary) &&
+               primaryWeight > 0.995f) {
         const core::Vector3Double worldPosition =
             core::scaleVector(context.unitDirection, planetRadiusMeters + fineElevation);
         const double upwardCosine = std::clamp(static_cast<double>(fineNormal.y), -1.0, 1.0);
@@ -176,7 +180,7 @@ inline void interpolateCdlodCoarseMorphTarget(std::uint32_t eastIndex, std::uint
         primaryMatterClass = volumeSample.primaryMatterClass;
         secondaryMatterClass = volumeSample.secondaryMatterClass;
         secondaryMatterBlend = volumeSample.secondaryMatterBlend;
-    } else if (!weights.isFallback) {
+    } else if (!fullGeologicalStackOverride && !weights.isFallback) {
         const core::Vector3Double worldPosition =
             core::scaleVector(context.unitDirection, planetRadiusMeters + fineElevation);
         const double upwardCosine = std::clamp(static_cast<double>(fineNormal.y), -1.0, 1.0);
@@ -226,14 +230,15 @@ inline void interpolateCdlodCoarseMorphTarget(std::uint32_t eastIndex, std::uint
     const float packedTemperatureWord = world::packSurfaceTemperatureAndAttributesToSafeFloat(
         temperatureKelvin, opticalProperties, authoritativeMoltenPlate);
     const float packedAlbedoWord = world::packSurfaceMatteAlbedoToSafeFloat(linearAlbedoRgb, 0.0f, snowIceCover);
-    const glm::vec2 fineOctahedralNormal = world::encodeOctahedralChartUnitNormal(fineNormal);
-    const glm::vec2 coarseOctahedralNormal = world::encodeOctahedralChartUnitNormal(coarseNormal);
+    const glm::vec4 fineAndCoarseOctahedral = precomputedOctahedralPair != nullptr
+                                                  ? *precomputedOctahedralPair
+                                                  : glm::vec4{world::encodeOctahedralChartUnitNormal(fineNormal),
+                                                              world::encodeOctahedralChartUnitNormal(coarseNormal)};
 
     return CdlodTerrainGpuVertex{
         .positionAndCoarseElevation = {static_cast<float>(eastMeters), static_cast<float>(fineElevation),
                                        static_cast<float>(southMeters), static_cast<float>(coarseElevation)},
-        .fineAndCoarseOctahedralNormals = {fineOctahedralNormal.x, fineOctahedralNormal.y, coarseOctahedralNormal.x,
-                                           coarseOctahedralNormal.y},
+        .fineAndCoarseOctahedralNormals = fineAndCoarseOctahedral,
         .packedMatterThermalAndAlbedo = {packedMaterialWord, packedTemperatureWord, packedAlbedoWord,
                                          stratigraphicHeightOffsetMeters},
     };

@@ -1,20 +1,28 @@
+#include "camera/fn/CameraOperations.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "lunar-observation/fn/ObserveMoon.hpp"
 #include "mcp/fn/SurfaceMcpTools.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
+#include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
+#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-session/fn/EvaluatePlanetSkyObservation.hpp"
+#include "terrain-tile-manager/fn/PlanCdlodTerrainQuadtree.hpp"
 
 #include <cstdint>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/trigonometric.hpp>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace derivean::application {
 
 nlohmann::json describeSurfaceStateMcp(const PlanetControl& planet,
                                        const std::shared_ptr<const engine::planetRun::Snapshot>& snapshot) {
     const auto& surface = planet.surfaceState();
+    std::size_t activeTileCount = planet.surfaceVisibleChunkCount();
     nlohmann::json data{
         {"active", surface.active},
         {"flatMap", surface.flatMap},
@@ -23,8 +31,9 @@ nlohmann::json describeSurfaceStateMcp(const PlanetControl& planet,
         {"altitudeMeters", surface.explorer.altitudeMeters},
         {"groundElevationMeters", surface.groundElevationMeters},
         {"cruiseMetersPerSecond", surface.cruiseMetersPerSecond},
-        {"streamedChunkCount", surface.chunkStream.chunks.size()},
-        {"visibleChunkCount", planet.surfaceVisibleChunkCount()},
+        {"activeTileCount", activeTileCount},
+        {"streamedChunkCount", activeTileCount},
+        {"visibleChunkCount", activeTileCount},
         {"heightfieldChunkCount", planet.surfaceHeightfieldChunkCount()},
         {"activeVolumetricTileCount", planet.surfaceRenderStatistics().activeVolumetricTileCount},
         {"activeFluidTileCount", planet.surfaceRenderStatistics().activeFluidTileCount},
@@ -40,6 +49,28 @@ nlohmann::json describeSurfaceStateMcp(const PlanetControl& planet,
             simulation::sphere::computeGeographicCoordinatesDegrees({direction.x, direction.y, direction.z});
         const auto view =
             engine::surfaceExplorer::readSurfaceExplorerView(surface.explorer, radiusMeters, surface.relief.get());
+        if (activeTileCount == 0U && surface.relief != nullptr) {
+            const float farPlaneMeters =
+                4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
+            const glm::mat4 projection =
+                engine::camera::computeReversedZProjectionMatrix(glm::radians(60.0f), 1.6f, 0.06f, farPlaneMeters);
+            const render::world::PlanetSurfaceUniforms queryUniforms{
+                .viewProjection =
+                    projection * glm::lookAt(glm::vec3{0.0f}, glm::vec3(view.look), glm::vec3(view.radialUp)),
+                .eyeMetersAndRadius = {glm::vec3(view.eyeMeters), static_cast<float>(radiusMeters)},
+                .localSunAndCellsPerSide = {glm::vec3{0.0f, 1.0f, 0.0f}, 64.0f},
+            };
+            const render::terrainTileManager::TerrainTileCpuCacheMap emptyTileCache{};
+            render::terrainTileManager::CdlodQuadtreeHysteresisState queryHysteresis{};
+            std::vector<render::terrainTileManager::DesiredTerrainTile> desiredCameraTiles;
+            std::vector<render::terrainTileManager::DesiredTerrainTile> desiredShadowOnlyTiles;
+            render::terrainTileManager::planCdlodTerrainQuadtree(surface.explorer, *surface.relief, radiusMeters,
+                                                                 queryUniforms, emptyTileCache, queryHysteresis,
+                                                                 desiredCameraTiles, desiredShadowOnlyTiles);
+            activeTileCount = desiredCameraTiles.size();
+            data["activeTileCount"] = activeTileCount;
+            data["streamedChunkCount"] = activeTileCount;
+        }
         const auto lookWorld = engine::surfaceExplorer::surfaceDirectionToWorld(surface.explorer, view.look);
         data["latitudeDegrees"] = geographic.latitudeDegrees;
         data["longitudeDegrees"] = geographic.longitudeDegrees;

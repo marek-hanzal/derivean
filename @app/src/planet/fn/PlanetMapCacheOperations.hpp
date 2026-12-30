@@ -125,8 +125,7 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
         }
         return;
     }
-    const bool activeMapViewReady =
-        activeOverlayReadyOnCachedMap && (isLiveStepping || mapCache.surfaceMap->allDiagnosticLayersBuilt);
+    const bool activeMapViewReady = activeOverlayReadyOnCachedMap;
     const bool needsPointsOfInterestNow =
         !isLiveStepping && (mapCache.pointOfInterestRunIdentity != status.runIdentity ||
                             mapCache.pointOfInterestRevision != revision || !mapCache.pointOfInterestCatalog);
@@ -143,11 +142,10 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
         mapCache.mapPreparationWorker = std::make_unique<PlanetMapPreparationWorker>();
     }
     if (allowAsynchronousPreparation || isLiveStepping) {
-        // During live Deep-Time stepping, build ONLY the active overlay in fast orbital mode (skipping climate/wave/
-        // drainage PDE solves and crater indexing unless Precipitation/Aridity is viewed). Once paused, immediately
-        // upgrade to full process relief, all diagnostic layers, and POIs on the background worker.
+        // Build only the currently selected diagnostic layer lazily (saving 81..325 MB of unused RGBA map layers);
+        // once paused, upgrade to full process relief, POIs, and archetype pins on the background worker.
         const render::world::PlanetSurfaceMapBuildOptions asynchronousBuildOptions{
-            .buildAllDiagnosticLayers = !isLiveStepping,
+            .buildAllDiagnosticLayers = false,
             .fastOrbitalLivePlayback = !requireFullProcessRelief,
             .activeOverlayMode = activeOverlayMode,
             .activeVectorOverlayMode = view.vectorOverlay,
@@ -157,7 +155,7 @@ inline void synchronizePlanetMapCache(PlanetMapCacheState& mapCache, const engin
                                                      status.snapshot, asynchronousBuildOptions);
     } else {
         const render::world::PlanetSurfaceMapBuildOptions exactBuildOptions{
-            .buildAllDiagnosticLayers = true,
+            .buildAllDiagnosticLayers = false,
             .fastOrbitalLivePlayback = false,
             .activeOverlayMode = activeOverlayMode,
             .activeVectorOverlayMode = view.vectorOverlay,

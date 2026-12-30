@@ -14,6 +14,7 @@
 #include "terrain-tile-manager/fn/BuildCdlodCompanionFluidTile.hpp"
 #include "terrain-tile-manager/fn/InternalCdlodElevationHelpers.hpp"
 #include "terrain-tile-manager/fn/PackCdlodHeightfieldVertex.hpp"
+#include "terrain-tile-manager/fn/SimdCdlodNormals.hpp"
 #include "three-band-terrain/fn/InternalBandBReliefAnalysis.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
@@ -53,9 +54,9 @@ void compileCdlodHeightfieldTile(const TerrainTileBoundsKey& boundsKey, const Ar
     thread_local std::vector<WorldArchetypeContext> interiorContexts;
     thread_local std::vector<RegionalArchetypeWeights> interiorWeights;
     thread_local std::vector<ArchetypeCachedPointSample> interiorCachedPoints;
-    thread_local std::vector<double> haloFineElevations;
-    thread_local std::vector<double> coarseHaloElevations;
-    thread_local std::vector<glm::vec3> coarseEvenNormals;
+    thread_local std::vector<double> haloFineElevations, coarseHaloElevations, coarseElevations;
+    thread_local std::vector<glm::vec3> coarseEvenNormals, fineNormals;
+    thread_local std::vector<glm::vec4> encodedOctahedralPairs;
     thread_local PreparedBolideTileCraterList preparedBolideCraters;
     interiorContexts.resize(cdlodTileVertexCount);
     interiorWeights.resize(cdlodTileVertexCount);
@@ -146,9 +147,11 @@ void compileCdlodHeightfieldTile(const TerrainTileBoundsKey& boundsKey, const Ar
             if ((eastIndex & 1U) == 0U && (southIndex & 1U) == 0U) {
                 double coarseElevation = fineElevation;
                 const float primaryWeight = weights.weights[archetypeIdentifierIndex(weights.primaryIdentifier)];
+                const bool geologicalStackFilterInvariant =
+                    !interiorCachedPoints[interiorSlot].hasGeologicalFieldSample ||
+                    vertexSpacingMeters >= archetypeThreeDimensionalCutoffFilterMeters;
                 const bool pureLandInvariant =
-                    isSculptedLand && primaryWeight > 0.995f &&
-                    !interiorCachedPoints[interiorSlot].hasGeologicalFieldSample &&
+                    isSculptedLand && primaryWeight > 0.995f && geologicalStackFilterInvariant &&
                     coarseSpacingMeters <= archetypeMinimumNyquistFadeStartMeters(weights.primaryIdentifier);
                 if (coarseFilterDiffers && !pureLandInvariant &&
                     (isSculptedLand || (weights.primaryIdentifier == ArchetypeIdentifier::MoltenSilicateOcean &&
@@ -187,13 +190,16 @@ void compileCdlodHeightfieldTile(const TerrainTileBoundsKey& boundsKey, const Ar
         }
     }
 
-    detail::computeCdlodCoarseEvenNormals(coarseHaloElevations, coarseSpacingMeters, coarseEvenNormals);
+    detail::computeCdlodCoarseEvenNormalsSimd(coarseHaloElevations, coarseSpacingMeters, coarseEvenNormals);
+    detail::computeCdlodFineAndCoarseMorphBatchSimd(haloFineElevations, haloGridSide, coarseHaloElevations,
+                                                    coarseEvenNormals, vertexSpacingMeters, fineNormals,
+                                                    coarseElevations, encodedOctahedralPairs);
 
     thread_local std::array<archetypeFluid::detail::SampledFluidNode,
                             archetypeFluid::archetypeFluidSurfaceVertexCountPerTile>
         fluidNodes{};
     bool anyFluidNode = false;
-    float minimumFluidIceCover = 1.0f;
+    float maximumFluidMeltFraction = 0.0f, minimumFluidIceCover = 1.0f;
     const auto* activePackBolideList = preparedBolideCraters.valid ? &preparedBolideCraters : nullptr;
     compiledOut.cdlodSolidVertices.resize(cdlodTileVertexCount);
     for (std::uint32_t southIndex = 0U; southIndex < cdlodTileGridPointsPerSide; ++southIndex) {
@@ -201,25 +207,18 @@ void compileCdlodHeightfieldTile(const TerrainTileBoundsKey& boundsKey, const Ar
         for (std::uint32_t eastIndex = 0U; eastIndex < cdlodTileGridPointsPerSide; ++eastIndex) {
             const double eastMeters = originEastMeters + static_cast<double>(eastIndex) * vertexSpacingMeters;
             const std::size_t slot = static_cast<std::size_t>(southIndex) * cdlodTileGridPointsPerSide + eastIndex;
-            const std::size_t haloCenter = static_cast<std::size_t>(southIndex + 1U) * haloGridSide + (eastIndex + 1U);
-            const double fineElevation = haloFineElevations[haloCenter];
-            const glm::vec3 fineNormal = detail::computeCdlodCentralDifferenceNormal(
-                haloFineElevations[haloCenter - 1U], haloFineElevations[haloCenter + 1U],
-                haloFineElevations[haloCenter - haloGridSide], haloFineElevations[haloCenter + haloGridSide],
-                2.0 * vertexSpacingMeters);
-            double coarseElevation = fineElevation;
-            glm::vec3 coarseNormal = fineNormal;
-            detail::interpolateCdlodCoarseMorphTarget(eastIndex, southIndex, coarseHaloElevations, coarseEvenNormals,
-                                                      coarseElevation, coarseNormal);
+            const double fineElevation =
+                haloFineElevations[static_cast<std::size_t>(southIndex + 1U) * haloGridSide + (eastIndex + 1U)];
             compiledOut.cdlodSolidVertices[slot] = detail::packCdlodHeightfieldVertex(
-                eastMeters, southMeters, fineElevation, coarseElevation, fineNormal, coarseNormal,
-                interiorContexts[slot], interiorWeights[slot], lodContext, planetRadiusMeters, vertexSpacingMeters,
-                &interiorCachedPoints[slot], activePackBolideList, stratigraphyState);
+                eastMeters, southMeters, fineElevation, coarseElevations[slot], fineNormals[slot],
+                glm::vec3{0.0f, 1.0f, 0.0f}, interiorContexts[slot], interiorWeights[slot], lodContext,
+                planetRadiusMeters, vertexSpacingMeters, &interiorCachedPoints[slot], activePackBolideList,
+                stratigraphyState, &encodedOctahedralPairs[slot]);
             if ((eastIndex & 1U) == 0U && (southIndex & 1U) == 0U) {
-                detail::populateCdlodCompanionFluidNode(interiorContexts[slot], interiorWeights[slot], fineElevation,
-                                                        boundsKey.edgeMeters, explorer, eastMeters, southMeters,
-                                                        eastIndex / 2U, southIndex / 2U, fluidNodes, anyFluidNode,
-                                                        minimumFluidIceCover, &interiorCachedPoints[slot]);
+                detail::populateCdlodCompanionFluidNode(
+                    interiorContexts[slot], interiorWeights[slot], fineElevation, boundsKey.edgeMeters, explorer,
+                    eastMeters, southMeters, eastIndex / 2U, southIndex / 2U, fluidNodes, anyFluidNode,
+                    maximumFluidMeltFraction, minimumFluidIceCover, &interiorCachedPoints[slot]);
             }
         }
     }
@@ -234,16 +233,17 @@ void compileCdlodHeightfieldTile(const TerrainTileBoundsKey& boundsKey, const Ar
         compiledOut.hasCurvedBounds = true;
     }
     if (anyFluidNode) {
-        detail::finalizeCdlodCompanionFluidTile(boundsKey, planetRadiusMeters, fluidNodes, 0.0f, minimumFluidIceCover,
-                                                compiledOut.fluidTile, compiledOut.minimumCurvedMeters,
-                                                compiledOut.maximumCurvedMeters, compiledOut.hasCurvedBounds,
-                                                compiledOut.cdlodSolidVertices);
+        detail::finalizeCdlodCompanionFluidTile(boundsKey, planetRadiusMeters, fluidNodes, maximumFluidMeltFraction,
+                                                minimumFluidIceCover, compiledOut.fluidTile,
+                                                compiledOut.minimumCurvedMeters, compiledOut.maximumCurvedMeters,
+                                                compiledOut.hasCurvedBounds, compiledOut.cdlodSolidVertices);
         compiledOut.hasFluidGeometry = compiledOut.fluidTile.hasFluid && !compiledOut.fluidTile.vertices.empty();
     }
     archetypeInstances::compileCdlodTileArchetypeInstances(
         boundsKey.westMeters, boundsKey.northMeters, boundsKey.edgeMeters,
-        computeCdlodLodLevelForEdgeMeters(boundsKey.edgeMeters), cdlodTileCellsPerSide, explorer, planetRadiusMeters,
-        interiorContexts, haloFineElevations, haloGridSide, vertexSpacingMeters, compiledOut.archetypeInstances);
+        computeCdlodLodLevelForEdgeMeters(boundsKey.edgeMeters), cdlodTileCellsPerSide, explorer, relief,
+        planetRadiusMeters, interiorContexts, haloFineElevations, haloGridSide, vertexSpacingMeters,
+        compiledOut.archetypeInstances);
     compiledOut.hasArchetypeInstances = !compiledOut.archetypeInstances.empty();
 }
 

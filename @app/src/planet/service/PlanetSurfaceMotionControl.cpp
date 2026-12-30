@@ -179,7 +179,9 @@ PlanetControl::Result PlanetControl::stepSurfaceMotion(const SurfaceMotion& moti
     surfaceSession_.hasHorizontalMotionTimestamp = true;
     ++surfaceSession_.surfaceRevision;
     synchronizeSurfaceWithSnapshot(snapshot);
-    refreshSurfaceSelection(snapshot);
+    if (viewport_.inspectorVisible) {
+        refreshSurfaceSelection(snapshot);
+    }
     presentation_.prepared.reset();
     return {};
 }

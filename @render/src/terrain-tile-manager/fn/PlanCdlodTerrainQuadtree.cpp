@@ -71,8 +71,11 @@ void planCdlodTerrainQuadtree(const engine::surfaceExplorer::SurfaceExplorer& ex
     const std::int32_t rootMinimumSouth = snappedCenterSouth - cdlodRootHalfExtentMeters;
     const std::int32_t rootMaximumSouth = snappedCenterSouth + cdlodRootHalfExtentMeters;
 
-    detail::SplitNodeSet activeSplits;
-    activeSplits.reserve(std::max<std::size_t>(hysteresisStateInOut.sortedPreviousSplitKeys.size() + 64U, 1024U));
+    detail::SplitNodeSet& activeSplits = hysteresisStateInOut.activeSplitsScratch;
+    activeSplits.clear();
+    if (activeSplits.bucket_count() < 1024U) {
+        activeSplits.reserve(std::max<std::size_t>(hysteresisStateInOut.sortedPreviousSplitKeys.size() + 64U, 1024U));
+    }
     for (std::int32_t north = rootMinimumSouth; north < rootMaximumSouth; north += cdlodRootHalfExtentMeters) {
         for (std::int32_t west = rootMinimumEast; west < rootMaximumEast; west += cdlodRootHalfExtentMeters) {
             detail::collectSplitNodes(activeSplits, observerChart, observerAltitude, west, north,
@@ -80,7 +83,7 @@ void planCdlodTerrainQuadtree(const engine::surfaceExplorer::SurfaceExplorer& ex
         }
     }
     detail::enforceTwoToOneQuadtreeBalance(activeSplits, rootMinimumEast, rootMaximumEast, rootMinimumSouth,
-                                           rootMaximumSouth);
+                                           rootMaximumSouth, hysteresisStateInOut.balanceQueueScratch);
 
     hysteresisStateInOut.sortedPreviousSplitKeys.assign(activeSplits.begin(), activeSplits.end());
     std::ranges::sort(hysteresisStateInOut.sortedPreviousSplitKeys);
@@ -90,7 +93,8 @@ void planCdlodTerrainQuadtree(const engine::surfaceExplorer::SurfaceExplorer& ex
     hysteresisStateInOut.rootOriginSouthMeters = snappedCenterSouth;
     hysteresisStateInOut.initialized = true;
 
-    std::vector<TerrainTileBoundsKey> allLeaves;
+    std::vector<TerrainTileBoundsKey>& allLeaves = hysteresisStateInOut.allLeavesScratch;
+    allLeaves.clear();
     allLeaves.reserve(activeSplits.size() * 3U + 16U);
     for (std::int32_t north = rootMinimumSouth; north < rootMaximumSouth; north += cdlodRootHalfExtentMeters) {
         for (std::int32_t west = rootMinimumEast; west < rootMaximumEast; west += cdlodRootHalfExtentMeters) {

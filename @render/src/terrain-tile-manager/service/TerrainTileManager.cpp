@@ -3,7 +3,6 @@
 #include "archetype-fluid/fn/ArchetypeFluidDrawDispatch.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "planet-surface/fn/BuildOceanWaveFieldFrameData.hpp"
-#include "stratified-continuum/fn/EnsureNearFieldStratifiedTiles.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-volumetric-terrain/fn/PlanVisibleVolumetricChunks.hpp"
 #include "terrain-tile-manager/fn/TerrainTileDrawDispatch.hpp"
@@ -95,9 +94,6 @@ bool TerrainTileManager::prepareAndUploadFrame(
     }
 
     ++frameCounter_;
-    static_cast<void>(engine::stratifiedContinuum::ensureNearFieldStratifiedMatterVolumeTiles(
-        relief, engine::surfaceExplorer::surfaceGroundDirection(explorer, planetRadiusMeters), planetRadiusMeters,
-        workQueue, allowProgressiveStreaming ? 1U : 5U, &hasPendingNearFieldStratifiedTiles_));
     synchronizeFrameIdentity(explorer, *relief, planetRadiusMeters, landingGeneration);
 
     planAndCompileDesiredTerrainTiles(explorer, *relief, planetRadiusMeters, surfaceUniforms, activeFrameIdentity_,
@@ -206,6 +202,15 @@ bool TerrainTileManager::drawTranslucentFluidPass(const TerrainTileTranslucentPa
 
 void TerrainTileManager::finishSubmission(bool wasSubmitted) noexcept {
     finishTerrainTileGpuArenaSubmission(gpuArenas_, wasSubmitted);
+    if (wasSubmitted && !gpuArenas_.newlyCommittedBounds.empty()) {
+        for (const TerrainTileBoundsKey& committedBounds : gpuArenas_.newlyCommittedBounds) {
+            if (const auto iterator = tileCache_.find(committedBounds);
+                iterator != tileCache_.end() && iterator->second.tile) {
+                iterator->second.tile->releaseUploadedCpuGeometry();
+            }
+        }
+        gpuArenas_.newlyCommittedBounds.clear();
+    }
     vertexWaveTextures_.finishSubmission(wasSubmitted);
     archetypeInstanceRenderer_.finishSubmission(wasSubmitted);
     pipelines_.fallbackTexturesInitialized =

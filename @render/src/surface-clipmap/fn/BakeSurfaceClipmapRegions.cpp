@@ -7,7 +7,10 @@
 #include "surface-clipmap/fn/SampleClipmapTexel.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
+#include <hwy/highway.h>
+
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -42,10 +45,26 @@ void refreshRingEmissionFlags(std::span<const SurfaceClipmapGridRegionTask> task
         }
         const auto& texels = rings[ringIndex].texelsHalfFloat;
         rings[ringIndex].hasEmission = false;
-        for (std::size_t index = 0U; index < texels.size(); index += channelsPerTexel) {
-            if (texels[index + 1U] != 0U || texels[index + 2U] != 0U || texels[index + 3U] != 0U) {
+        namespace highway = hwy::HWY_NAMESPACE;
+        const highway::FixedTag<std::uint16_t, 8> half8Tag;
+        alignas(16) constexpr std::array<std::uint16_t, 8U> emissionChannelMask{0U, 0x7FFFU, 0x7FFFU, 0x7FFFU,
+                                                                                0U, 0x7FFFU, 0x7FFFU, 0x7FFFU};
+        const auto maskVector = highway::Load(half8Tag, emissionChannelMask.data());
+        std::size_t index = 0U;
+        for (; index + 8U <= texels.size(); index += 8U) {
+            const auto chunk = highway::And(highway::LoadU(half8Tag, texels.data() + index), maskVector);
+            if (!highway::AllTrue(half8Tag, highway::Eq(chunk, highway::Zero(half8Tag)))) {
                 rings[ringIndex].hasEmission = true;
                 break;
+            }
+        }
+        if (!rings[ringIndex].hasEmission) {
+            for (; index < texels.size(); index += channelsPerTexel) {
+                if ((texels[index + 1U] & 0x7FFFU) != 0U || (texels[index + 2U] & 0x7FFFU) != 0U ||
+                    (texels[index + 3U] & 0x7FFFU) != 0U) {
+                    rings[ringIndex].hasEmission = true;
+                    break;
+                }
             }
         }
     }

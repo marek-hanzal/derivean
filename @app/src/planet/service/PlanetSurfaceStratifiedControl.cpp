@@ -40,7 +40,7 @@ void PlanetControl::advanceLiveStratifiedDaytimeForStep(const engine::planetRun:
         .liveBolideCraterLedger =
             liveHazards_.liveBolideSystem ? liveHazards_.liveBolideSystem->craterLedger.get() : nullptr,
         .liveSeismicSystem = liveHazards_.liveSeismicSystem.get(),
-        .ensureNearFieldTiles = true,
+        .ensureNearFieldTiles = false,
         .advanceSurfaceFlowHydrodynamics = false,
         .surfaceFlowSubstepCount = 1U,
         .workQueue = ensureInteractiveWorkQueue(),

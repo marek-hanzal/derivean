@@ -13,8 +13,21 @@
 
 namespace derivean::render::terrainTileManager {
 
+struct DesiredTerrainTile {
+    TerrainTileBoundsKey boundsKey{};
+    engine::terrainArchetypes::ArchetypeLodContext lodContext{};
+    double horizontalDistanceMeters = 0.0;
+    double streamPriorityDistanceMeters = 0.0;
+    bool isCameraVisible = true;
+};
+
 struct CdlodQuadtreeHysteresisState {
     std::vector<TerrainTileBoundsKey> sortedPreviousSplitKeys;
+    TerrainTileBoundsSet activeSplitsScratch;
+    std::vector<TerrainTileBoundsKey> balanceQueueScratch;
+    std::vector<TerrainTileBoundsKey> allLeavesScratch;
+    std::vector<DesiredTerrainTile> prioritizedDesiredScratch;
+    std::vector<DesiredTerrainTile> missingOrStaleDesiredScratch;
     glm::dvec2 lastObserverChartMeters{0.0, 0.0};
     double lastObserverAltitudeMeters = 0.0;
     std::int32_t rootOriginEastMeters = 0;
@@ -23,20 +36,17 @@ struct CdlodQuadtreeHysteresisState {
 
     void clear() noexcept {
         sortedPreviousSplitKeys.clear();
+        activeSplitsScratch.clear();
+        balanceQueueScratch.clear();
+        allLeavesScratch.clear();
+        prioritizedDesiredScratch.clear();
+        missingOrStaleDesiredScratch.clear();
         lastObserverChartMeters = {0.0, 0.0};
         lastObserverAltitudeMeters = 0.0;
         rootOriginEastMeters = 0;
         rootOriginSouthMeters = 0;
         initialized = false;
     }
-};
-
-struct DesiredTerrainTile {
-    TerrainTileBoundsKey boundsKey{};
-    engine::terrainArchetypes::ArchetypeLodContext lodContext{};
-    double horizontalDistanceMeters = 0.0;
-    double streamPriorityDistanceMeters = 0.0;
-    bool isCameraVisible = true;
 };
 
 // Builds a balanced 2:1 64x64 CDLOD quadtree from 16 m (LOD 0) out to 262,144 m (LOD 14, 524+ km horizon) with 25%

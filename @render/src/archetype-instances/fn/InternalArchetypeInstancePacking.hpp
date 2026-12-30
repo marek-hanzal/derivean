@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -127,6 +128,7 @@ inline void finalizeBucketedTileInstances(
     if (totalRecordCount == 0U) {
         return;
     }
+    static std::atomic<std::uint64_t> nextContentSerial{0U};
     compiledOut.records.reserve(totalRecordCount);
     std::uint32_t runningOffset = 0U;
     for (std::size_t categoryIndex = 0U; categoryIndex < archetypeInstanceCategoryCount; ++categoryIndex) {
@@ -136,6 +138,7 @@ inline void finalizeBucketedTileInstances(
         compiledOut.records.insert(compiledOut.records.end(), categoryList.begin(), categoryList.end());
         runningOffset += static_cast<std::uint32_t>(categoryList.size());
     }
+    compiledOut.contentSerial = nextContentSerial.fetch_add(1U, std::memory_order_relaxed) + 1U;
 }
 
 } // namespace derivean::render::archetypeInstances::detail

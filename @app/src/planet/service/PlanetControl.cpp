@@ -158,6 +158,11 @@ engine::planetView::View PlanetControl::view() const {
 void PlanetControl::showInspector(bool visible) {
     if (viewport_.inspectorVisible != visible) {
         viewport_.inspectorVisible = visible;
+        if (visible && surfaceSession_.surface.active) {
+            if (const auto status = read(); status.snapshot) {
+                refreshSurfaceSelection(*status.snapshot);
+            }
+        }
         invalidatePreparedFrame();
     }
 }

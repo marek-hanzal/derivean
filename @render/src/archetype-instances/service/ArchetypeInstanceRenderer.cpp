@@ -1,3 +1,5 @@
+// Cohesive 263-line RAII GPU service owning the 8 instanced clutter PSOs, dirty-cached upload, and 6-bucket draw
+// passes.
 #include "archetype-instances/service/ArchetypeInstanceRenderer.hpp"
 
 #include "archetype-instances/fn/AcquireArchetypeInstancePipelines.hpp"
@@ -27,23 +29,30 @@ bool ArchetypeInstanceRenderer::initialize(const device::GraphicsDevice& graphic
         return false;
     }
     const SDL_GPUTextureFormat swapchainFormat = graphicsDevice.swapchainFormat();
-    solidHdrDepthEqualPipeline_ =
-        acquireArchetypeInstanceSolidOpaquePipeline(graphicsDevice, world::hdrSceneTextureFormat, true);
+    const auto hdrFormat = world::hdrSceneTextureFormat;
+    solidHdrDepthEqualPipeline_ = acquireArchetypeInstanceSolidOpaquePipeline(graphicsDevice, hdrFormat, true);
     solidSdrDepthEqualPipeline_ = acquireArchetypeInstanceSolidOpaquePipeline(graphicsDevice, swapchainFormat, true);
-    solidHdrDepthWritePipeline_ =
-        acquireArchetypeInstanceSolidOpaquePipeline(graphicsDevice, world::hdrSceneTextureFormat, false);
+    solidHdrDepthWritePipeline_ = acquireArchetypeInstanceSolidOpaquePipeline(graphicsDevice, hdrFormat, false);
     solidSdrDepthWritePipeline_ = acquireArchetypeInstanceSolidOpaquePipeline(graphicsDevice, swapchainFormat, false);
-    doubleSidedHdrPipeline_ =
-        acquireArchetypeInstanceDoubleSidedOpaquePipeline(graphicsDevice, world::hdrSceneTextureFormat);
+    doubleSidedHdrPipeline_ = acquireArchetypeInstanceDoubleSidedOpaquePipeline(graphicsDevice, hdrFormat);
     doubleSidedSdrPipeline_ = acquireArchetypeInstanceDoubleSidedOpaquePipeline(graphicsDevice, swapchainFormat);
     shadowDepthPipeline_ =
         acquireArchetypeInstanceDepthPipeline(graphicsDevice, world::SurfaceDepthPassMode::ShadowCascade);
     prepassDepthPipeline_ =
         acquireArchetypeInstanceDepthPipeline(graphicsDevice, world::SurfaceDepthPassMode::CameraDepthPrepass);
-    if (solidHdrDepthEqualPipeline_ == nullptr || solidSdrDepthEqualPipeline_ == nullptr ||
-        solidHdrDepthWritePipeline_ == nullptr || solidSdrDepthWritePipeline_ == nullptr ||
-        doubleSidedHdrPipeline_ == nullptr || doubleSidedSdrPipeline_ == nullptr || shadowDepthPipeline_ == nullptr ||
-        prepassDepthPipeline_ == nullptr) {
+    const std::array<SDL_GPUGraphicsPipeline*, 8U> acquiredPipelines{{
+        solidHdrDepthEqualPipeline_,
+        solidSdrDepthEqualPipeline_,
+        solidHdrDepthWritePipeline_,
+        solidSdrDepthWritePipeline_,
+        doubleSidedHdrPipeline_,
+        doubleSidedSdrPipeline_,
+        shadowDepthPipeline_,
+        prepassDepthPipeline_,
+    }};
+    if (std::ranges::any_of(acquiredPipelines, [](SDL_GPUGraphicsPipeline* handle) {
+            return handle == nullptr;
+        })) {
         release();
         return false;
     }
@@ -55,14 +64,15 @@ void ArchetypeInstanceRenderer::release() noexcept {
     detail::releaseArchetypeInstanceGpuBuffers(device_, instanceTransferBuffer_, instanceStorageBuffer_,
                                                meshVertexStorageBuffer_, meshIndexBuffer_);
     device_ = nullptr;
-    solidHdrDepthEqualPipeline_ = solidSdrDepthEqualPipeline_ = nullptr;
-    solidHdrDepthWritePipeline_ = solidSdrDepthWritePipeline_ = nullptr;
-    doubleSidedHdrPipeline_ = doubleSidedSdrPipeline_ = nullptr;
+    solidHdrDepthEqualPipeline_ = solidSdrDepthEqualPipeline_ = solidHdrDepthWritePipeline_ = nullptr;
+    solidSdrDepthWritePipeline_ = doubleSidedHdrPipeline_ = doubleSidedSdrPipeline_ = nullptr;
     shadowDepthPipeline_ = prepassDepthPipeline_ = nullptr;
     meshCategoryRanges_ = {};
     staticMeshGpuBytes_ = 0U;
-    hasPendingStaticMeshUpload_ = false;
     instanceCapacityCount_ = 0U;
+    uploadedCameraTileSignatures_.clear();
+    uploadedShadowTileSignatures_.clear();
+    hasPendingStaticMeshUpload_ = hasValidGpuInstanceBuffer_ = hasPendingInstanceUpload_ = false;
     resetFrameDrawState();
 }
 
@@ -77,10 +87,21 @@ bool ArchetypeInstanceRenderer::uploadFrameTileInstances(
     SDL_GPUCommandBuffer* commandBuffer, std::span<const CompiledTileArchetypeInstances* const> cameraVisibleTiles,
     std::span<const CompiledTileArchetypeInstances* const> shadowOnlyTiles, glm::vec2 observerChartMeters,
     float observerAltitudeMeters) {
-    resetFrameDrawState();
+    lastUploadedBytes_ = 0U;
+    lastUploadMilliseconds_ = lastDrawEncodeMilliseconds_ = 0.0;
     observerChartMeters_ = observerChartMeters;
     observerAltitudeMeters_ = std::max(observerAltitudeMeters, 0.0f);
     if (device_ == nullptr || commandBuffer == nullptr || (cameraVisibleTiles.empty() && shadowOnlyTiles.empty())) {
+        resetFrameDrawState();
+        uploadedCameraTileSignatures_.clear();
+        uploadedShadowTileSignatures_.clear();
+        hasValidGpuInstanceBuffer_ = false;
+        return true;
+    }
+    if (hasValidGpuInstanceBuffer_ && instanceStorageBuffer_ != nullptr && meshVertexStorageBuffer_ != nullptr &&
+        meshIndexBuffer_ != nullptr &&
+        detail::matchesUploadedTileSignature(cameraVisibleTiles, uploadedCameraTileSignatures_) &&
+        detail::matchesUploadedTileSignature(shadowOnlyTiles, uploadedShadowTileSignatures_)) {
         return true;
     }
 
@@ -88,37 +109,24 @@ bool ArchetypeInstanceRenderer::uploadFrameTileInstances(
     std::array<ArchetypeInstanceDrawBucket, archetypeInstanceCategoryCount> stagedBuckets{};
     const std::uint32_t totalRecordCount =
         detail::planCategoryInstanceBuckets(cameraVisibleTiles, shadowOnlyTiles, stagedBuckets);
+    const auto abortUpload = [&]() noexcept {
+        resetFrameDrawState();
+        uploadedCameraTileSignatures_.clear();
+        uploadedShadowTileSignatures_.clear();
+        hasValidGpuInstanceBuffer_ = false;
+    };
     if (totalRecordCount == 0U) {
+        abortUpload();
         return true;
     }
-    if (!detail::ensureInstanceGpuBufferCapacity(device_, totalRecordCount, instanceStorageBuffer_,
-                                                 instanceTransferBuffer_, instanceCapacityCount_)) {
+    std::uint32_t byteCount = 0U;
+    if (!detail::stageAndUploadInstanceRecordBuffer(
+            device_, commandBuffer, cameraVisibleTiles, shadowOnlyTiles, stagedBuckets, totalRecordCount,
+            instanceStorageBuffer_, instanceTransferBuffer_, instanceCapacityCount_, meshVertexStorageBuffer_,
+            meshIndexBuffer_, meshCategoryRanges_, staticMeshGpuBytes_, hasPendingStaticMeshUpload_, byteCount)) {
+        abortUpload();
         return false;
     }
-
-    void* mappedMemory = SDL_MapGPUTransferBuffer(device_, instanceTransferBuffer_, true);
-    if (mappedMemory == nullptr) {
-        return false;
-    }
-    detail::copyBucketedTileInstancesToStaging(cameraVisibleTiles, shadowOnlyTiles, stagedBuckets,
-                                               static_cast<ArchetypeInstanceGpuRecord*>(mappedMemory));
-    SDL_UnmapGPUTransferBuffer(device_, instanceTransferBuffer_);
-
-    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
-    if (copyPass == nullptr) {
-        return false;
-    }
-    if (!detail::ensureStaticBaseMeshLibraryUploaded(device_, copyPass, meshVertexStorageBuffer_, meshIndexBuffer_,
-                                                     meshCategoryRanges_, staticMeshGpuBytes_,
-                                                     hasPendingStaticMeshUpload_)) {
-        SDL_EndGPUCopyPass(copyPass);
-        return false;
-    }
-    const std::uint32_t byteCount = totalRecordCount * static_cast<std::uint32_t>(sizeof(ArchetypeInstanceGpuRecord));
-    const SDL_GPUTransferBufferLocation sourceLocation{instanceTransferBuffer_, 0U};
-    const SDL_GPUBufferRegion destinationRegion{instanceStorageBuffer_, 0U, byteCount};
-    SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &destinationRegion, true);
-    SDL_EndGPUCopyPass(copyPass);
 
     buckets_ = stagedBuckets;
     uploadedInstanceCount_ = totalRecordCount;
@@ -126,6 +134,10 @@ bool ArchetypeInstanceRenderer::uploadFrameTileInstances(
     detail::summarizeActiveInstanceDrawCounts(buckets_, meshCategoryRanges_, cameraTotalInstanceCount_,
                                               cameraSolidInstanceCount_, shadowCastingInstanceCount_,
                                               activeDrawCallCount_, activeTriangleCount_);
+    detail::recordUploadedTileSignature(cameraVisibleTiles, uploadedCameraTileSignatures_);
+    detail::recordUploadedTileSignature(shadowOnlyTiles, uploadedShadowTileSignatures_);
+    hasValidGpuInstanceBuffer_ = true;
+    hasPendingInstanceUpload_ = true;
     lastUploadMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - uploadStarted).count();
     return true;
@@ -191,6 +203,7 @@ void ArchetypeInstanceRenderer::drawOpaque(SDL_GPURenderPass* renderPass, SDL_GP
                                                   meshVertexStorageBuffer_, meshIndexBuffer_, surfaceUniforms);
     };
 
+    bool commonResourcesBound = false;
     if (hasCameraSolidInstances()) {
         SDL_GPUGraphicsPipeline* solidPipeline =
             reusePrepassDepth ? (useLinearHdrPipeline ? solidHdrDepthEqualPipeline_ : solidSdrDepthEqualPipeline_)
@@ -198,6 +211,7 @@ void ArchetypeInstanceRenderer::drawOpaque(SDL_GPURenderPass* renderPass, SDL_GP
         if (solidPipeline != nullptr) {
             SDL_BindGPUGraphicsPipeline(renderPass, solidPipeline);
             bindCommonResources();
+            commonResourcesBound = true;
             for (const ArchetypeInstanceDrawBucket& bucket : buckets_) {
                 if (!isArchetypeInstanceDoubleSidedCategory(bucket.categoryCode)) {
                     detail::issueArchetypeInstanceCategoryDraw(renderPass, commandBuffer, meshCategoryRanges_,
@@ -214,7 +228,9 @@ void ArchetypeInstanceRenderer::drawOpaque(SDL_GPURenderPass* renderPass, SDL_GP
             useLinearHdrPipeline ? doubleSidedHdrPipeline_ : doubleSidedSdrPipeline_;
         if (doubleSidedPipeline != nullptr) {
             SDL_BindGPUGraphicsPipeline(renderPass, doubleSidedPipeline);
-            bindCommonResources();
+            if (!commonResourcesBound) {
+                bindCommonResources();
+            }
             detail::issueArchetypeInstanceCategoryDraw(renderPass, commandBuffer, meshCategoryRanges_,
                                                        observerChartMeters_, observerAltitudeMeters_, vegetationBucket,
                                                        vegetationBucket.cameraInstanceCount);
@@ -226,20 +242,22 @@ void ArchetypeInstanceRenderer::drawOpaque(SDL_GPURenderPass* renderPass, SDL_GP
 
 void ArchetypeInstanceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     if (!wasSubmitted) {
-        resetFrameDrawState();
+        if (hasPendingInstanceUpload_) {
+            resetFrameDrawState();
+            uploadedCameraTileSignatures_.clear();
+            uploadedShadowTileSignatures_.clear();
+            hasValidGpuInstanceBuffer_ = false;
+        }
         if (hasPendingStaticMeshUpload_ && device_ != nullptr) {
-            if (meshVertexStorageBuffer_ != nullptr) {
-                SDL_ReleaseGPUBuffer(device_, meshVertexStorageBuffer_);
-            }
-            if (meshIndexBuffer_ != nullptr) {
-                SDL_ReleaseGPUBuffer(device_, meshIndexBuffer_);
-            }
-            meshVertexStorageBuffer_ = meshIndexBuffer_ = nullptr;
+            SDL_GPUTransferBuffer* unusedTransfer = nullptr;
+            SDL_GPUBuffer* unusedStorage = nullptr;
+            detail::releaseArchetypeInstanceGpuBuffers(device_, unusedTransfer, unusedStorage, meshVertexStorageBuffer_,
+                                                       meshIndexBuffer_);
             meshCategoryRanges_ = {};
             staticMeshGpuBytes_ = 0U;
         }
     }
-    hasPendingStaticMeshUpload_ = false;
+    hasPendingInstanceUpload_ = hasPendingStaticMeshUpload_ = false;
 }
 
 } // namespace derivean::render::archetypeInstances

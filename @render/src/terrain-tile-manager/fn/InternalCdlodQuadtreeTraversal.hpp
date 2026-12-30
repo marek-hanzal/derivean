@@ -82,17 +82,18 @@ inline void collectSplitNodes(SplitNodeSet& activeSplits, glm::dvec2 observerCha
 
 inline void enforceTwoToOneQuadtreeBalance(SplitNodeSet& activeSplits, std::int32_t rootMinimumEast,
                                            std::int32_t rootMaximumEast, std::int32_t rootMinimumSouth,
-                                           std::int32_t rootMaximumSouth) {
-    std::vector<TerrainTileBoundsKey> queue(activeSplits.begin(), activeSplits.end());
+                                           std::int32_t rootMaximumSouth,
+                                           std::vector<TerrainTileBoundsKey>& queueScratch) {
+    queueScratch.assign(activeSplits.begin(), activeSplits.end());
     constexpr std::array<std::pair<std::int32_t, std::int32_t>, 4U> cardinalOffsets{{
         {-1, 0},
         {1, 0},
         {0, -1},
         {0, 1},
     }};
-    while (!queue.empty()) {
-        const TerrainTileBoundsKey splitNode = queue.back();
-        queue.pop_back();
+    while (!queueScratch.empty()) {
+        const TerrainTileBoundsKey splitNode = queueScratch.back();
+        queueScratch.pop_back();
         if (splitNode.edgeMeters >= cdlodRootHalfExtentMeters) {
             continue;
         }
@@ -110,7 +111,7 @@ inline void enforceTwoToOneQuadtreeBalance(SplitNodeSet& activeSplits, std::int3
                 .edgeMeters = parentEdge,
             };
             if (activeSplits.insert(neighborParent).second) {
-                queue.push_back(neighborParent);
+                queueScratch.push_back(neighborParent);
             }
         }
     }

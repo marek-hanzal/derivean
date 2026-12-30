@@ -1,10 +1,12 @@
 #pragma once
 
 #include "archetype-instances/constant/ArchetypeInstanceConstants.hpp"
+#include "archetype-instances/fn/ArchetypeInstanceGpuHelpers.hpp"
 #include "archetype-instances/fn/BuildArchetypeInstanceBaseMeshes.hpp"
 #include "archetype-instances/schema/ArchetypeInstanceDrawBucket.hpp"
 #include "archetype-instances/schema/ArchetypeInstanceGpuRecord.hpp"
 #include "archetype-instances/schema/ArchetypeInstanceMeshRange.hpp"
+#include "archetype-instances/schema/CompiledTileArchetypeInstances.hpp"
 #include "device/fn/UploadDeviceBuffers.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 
@@ -16,8 +18,36 @@
 #include <cstdint>
 #include <glm/vec2.hpp>
 #include <span>
+#include <utility>
+#include <vector>
 
 namespace derivean::render::archetypeInstances::detail {
+
+[[nodiscard]] inline bool matchesUploadedTileSignature(
+    std::span<const CompiledTileArchetypeInstances* const> currentTiles,
+    const std::vector<std::pair<const CompiledTileArchetypeInstances*, std::uint64_t>>& cachedSignature) noexcept {
+    if (currentTiles.size() != cachedSignature.size()) {
+        return false;
+    }
+    for (std::size_t index = 0U; index < currentTiles.size(); ++index) {
+        const CompiledTileArchetypeInstances* pointer = currentTiles[index];
+        const std::uint64_t serial = pointer != nullptr ? pointer->contentSerial : 0U;
+        if (pointer != cachedSignature[index].first || serial != cachedSignature[index].second) {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline void recordUploadedTileSignature(
+    std::span<const CompiledTileArchetypeInstances* const> sourceTiles,
+    std::vector<std::pair<const CompiledTileArchetypeInstances*, std::uint64_t>>& destinationSignature) {
+    destinationSignature.clear();
+    destinationSignature.reserve(sourceTiles.size());
+    for (const CompiledTileArchetypeInstances* pointer : sourceTiles) {
+        destinationSignature.emplace_back(pointer, pointer != nullptr ? pointer->contentSerial : 0U);
+    }
+}
 
 [[nodiscard]] inline bool ensureInstanceGpuBufferCapacity(SDL_GPUDevice* device, std::uint32_t requiredRecordCount,
                                                           SDL_GPUBuffer*& storageBufferInOut,
@@ -141,6 +171,46 @@ inline void issueArchetypeInstanceCategoryDraw(
     };
     SDL_PushGPUVertexUniformData(commandBuffer, 1U, &batchUniforms, sizeof(batchUniforms));
     SDL_DrawGPUIndexedPrimitives(renderPass, meshRange.indexCount, instanceCount, meshRange.firstIndex, 0, 0U);
+}
+
+[[nodiscard]] inline bool stageAndUploadInstanceRecordBuffer(
+    SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer,
+    std::span<const CompiledTileArchetypeInstances* const> cameraVisibleTiles,
+    std::span<const CompiledTileArchetypeInstances* const> shadowOnlyTiles,
+    const std::array<ArchetypeInstanceDrawBucket, archetypeInstanceCategoryCount>& stagedBuckets,
+    std::uint32_t totalRecordCount, SDL_GPUBuffer*& instanceStorageBufferInOut,
+    SDL_GPUTransferBuffer*& instanceTransferBufferInOut, std::uint32_t& instanceCapacityCountInOut,
+    SDL_GPUBuffer*& meshVertexStorageBufferInOut, SDL_GPUBuffer*& meshIndexBufferInOut,
+    std::array<ArchetypeInstanceMeshRange, archetypeInstanceCategoryCount>& meshCategoryRangesInOut,
+    std::size_t& staticMeshGpuBytesInOut, bool& hasPendingStaticMeshUploadInOut, std::uint32_t& uploadedBytesOut) {
+    if (!ensureInstanceGpuBufferCapacity(device, totalRecordCount, instanceStorageBufferInOut,
+                                         instanceTransferBufferInOut, instanceCapacityCountInOut)) {
+        return false;
+    }
+    void* mappedMemory = SDL_MapGPUTransferBuffer(device, instanceTransferBufferInOut, true);
+    if (mappedMemory == nullptr) {
+        return false;
+    }
+    copyBucketedTileInstancesToStaging(cameraVisibleTiles, shadowOnlyTiles, stagedBuckets,
+                                       static_cast<ArchetypeInstanceGpuRecord*>(mappedMemory));
+    SDL_UnmapGPUTransferBuffer(device, instanceTransferBufferInOut);
+
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    if (copyPass == nullptr) {
+        return false;
+    }
+    if (!ensureStaticBaseMeshLibraryUploaded(device, copyPass, meshVertexStorageBufferInOut, meshIndexBufferInOut,
+                                             meshCategoryRangesInOut, staticMeshGpuBytesInOut,
+                                             hasPendingStaticMeshUploadInOut)) {
+        SDL_EndGPUCopyPass(copyPass);
+        return false;
+    }
+    uploadedBytesOut = totalRecordCount * static_cast<std::uint32_t>(sizeof(ArchetypeInstanceGpuRecord));
+    const SDL_GPUTransferBufferLocation sourceLocation{instanceTransferBufferInOut, 0U};
+    const SDL_GPUBufferRegion destinationRegion{instanceStorageBufferInOut, 0U, uploadedBytesOut};
+    SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &destinationRegion, true);
+    SDL_EndGPUCopyPass(copyPass);
+    return true;
 }
 
 } // namespace derivean::render::archetypeInstances::detail

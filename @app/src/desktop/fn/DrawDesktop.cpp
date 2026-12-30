@@ -1,5 +1,6 @@
 #include "desktop/fn/DrawDesktop.hpp"
 
+#include "desktop/fn/DrawDesktopDirectSwapchain.hpp"
 #include "desktop/fn/DrawDesktopSurfaceScene.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "hdr-bloom/constant/HdrBloomSettings.hpp"
@@ -64,12 +65,6 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
     if (!ensureSceneRenderResources(graphicsDevice, scene)) {
         return false;
     }
-    SDL_GPUGraphicsPipeline* pipeline =
-        render::world::acquireThermalGlobePipeline(graphicsDevice, graphicsDevice.swapchainFormat());
-    if (pipeline == nullptr) {
-        return false;
-    }
-
     const auto& frame = *scene.prepared;
     const bool drawPlanetGlobe = planetVisible && frame.surfaceMap != nullptr;
     if (drawPlanetGlobe && frame.surface.active && !frame.surface.mapOverlayOpen) {
@@ -95,8 +90,13 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
             ? render::world::acquireThermalGlobePipeline(graphicsDevice, render::world::hdrSceneTextureFormat)
             : nullptr;
     const bool drawWithHdrBloom = hdrSceneTarget != nullptr && hdrPipeline != nullptr;
+    SDL_GPUGraphicsPipeline* activePipeline =
+        drawWithHdrBloom ? hdrPipeline
+                         : render::world::acquireThermalGlobePipeline(graphicsDevice, graphicsDevice.swapchainFormat());
+    if (activePipeline == nullptr) {
+        return false;
+    }
     SDL_GPUTexture* activeTarget = drawWithHdrBloom ? hdrSceneTarget : screen;
-    SDL_GPUGraphicsPipeline* activePipeline = drawWithHdrBloom ? hdrPipeline : pipeline;
 
     if (drawPlanetGlobe) {
         if (!render::world::drawThermalGlobe(commands, activeTarget, activePipeline, scene.skyTextures,
@@ -144,6 +144,17 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
     }
     if (scene && !prepareScene(*scene, desktop, window != nullptr)) {
         return DesktopFrameResult::Failed;
+    }
+    if (capture == nullptr && window != nullptr) {
+        return detail::drawDesktopDirectSwapchain(
+            graphicsDevice, desktop, device, window, scene,
+            [](render::device::GraphicsDevice& activeGraphics, SDL_GPUCommandBuffer* activeCommands,
+               SDL_GPUTexture* activeTarget, std::uint32_t targetWidth, std::uint32_t targetHeight,
+               DesktopScene& activeScene) {
+                return drawOrbitalScene(activeGraphics, activeCommands, activeTarget, targetWidth, targetHeight,
+                                        activeScene, true);
+            },
+            clearTarget);
     }
 
     PresentedFrame temporary;

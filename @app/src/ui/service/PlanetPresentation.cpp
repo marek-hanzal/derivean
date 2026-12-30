@@ -87,8 +87,9 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
         frame.surface.flashlightMode == render::world::SurfaceFlashlightMode::Off
             ? std::string{}
             : std::format("  |  Light: {}", render::world::surfaceFlashlightModeLabel(frame.surface.flashlightMode));
-    const std::size_t streamChunks = frame.surface.chunkStream.chunks.size();
-    const std::string chunkText = std::format("{} chunks", streamChunks);
+    const std::size_t activeTileCount =
+        planet_ != nullptr ? planet_->surfaceVisibleChunkCount() : frame.surface.activeTerrainTileCount;
+    const std::string chunkText = std::format("{} tiles", activeTileCount);
     const std::string liveClockText = frame.surface.liveTimePlaying
                                           ? (frame.surface.localElapsedSeconds >= 0.5
                                                  ? std::format("LIVE +{:.0f}s", frame.surface.localElapsedSeconds)

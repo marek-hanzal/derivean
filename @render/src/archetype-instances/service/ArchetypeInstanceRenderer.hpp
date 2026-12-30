@@ -15,6 +15,8 @@
 #include <cstdint>
 #include <glm/vec2.hpp>
 #include <span>
+#include <utility>
+#include <vector>
 
 namespace derivean::render {
 namespace device {
@@ -159,6 +161,11 @@ class ArchetypeInstanceRenderer final {
     SDL_GPUBuffer* instanceStorageBuffer_ = nullptr;
     SDL_GPUTransferBuffer* instanceTransferBuffer_ = nullptr;
     std::uint32_t instanceCapacityCount_ = 0U;
+
+    std::vector<std::pair<const CompiledTileArchetypeInstances*, std::uint64_t>> uploadedCameraTileSignatures_;
+    std::vector<std::pair<const CompiledTileArchetypeInstances*, std::uint64_t>> uploadedShadowTileSignatures_;
+    bool hasValidGpuInstanceBuffer_ = false;
+    bool hasPendingInstanceUpload_ = false;
 
     std::array<ArchetypeInstanceDrawBucket, archetypeInstanceCategoryCount> buckets_{};
     glm::vec2 observerChartMeters_{0.0f, 0.0f};
