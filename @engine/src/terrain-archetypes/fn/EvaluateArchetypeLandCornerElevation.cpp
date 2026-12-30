@@ -62,9 +62,9 @@ void storeCachedPointSample(ArchetypeCachedPointSample* cachedPointOut, Archetyp
         const double temperature =
             detail::sanitizeFiniteDouble(worldContext.surfaceTemperatureKelvin, silicateSolidusTemperatureKelvin);
         const double liquid = detail::sanitizeClampedUnitDouble(worldContext.surfaceLiquidFraction);
-        return detail::evaluateMoltenCrustSlabFieldSample(surfaceMeters, planetRadiusMeters, worldContext.planetSeed,
-                                                          temperature, liquid,
-                                                          std::clamp(clampedDetailBudget * nyquist, 0.0, 1.0))
+        return detail::evaluateMoltenCrustSlabFieldSample(
+                   surfaceMeters, planetRadiusMeters, worldContext.planetSeed, temperature, liquid,
+                   std::clamp(clampedDetailBudget * nyquist, 0.0, 1.0), safeFilterWidthMeters)
             .reliefMeters;
     }
     case ArchetypeIdentifier::LiquidWaterOcean: {

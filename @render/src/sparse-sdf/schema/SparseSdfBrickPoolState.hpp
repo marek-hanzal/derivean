@@ -18,6 +18,8 @@ struct SparseSdfRingResidentTable {
     std::vector<std::uint32_t> slotByWrappedIndex;
     std::vector<glm::ivec3> coordinateByWrappedIndex;
     std::vector<std::uint8_t> populatedByWrappedIndex;
+    std::vector<std::uint8_t> dirtyIndirectionMarks;
+    std::vector<std::uint32_t> dirtyWrappedIndices;
 };
 
 struct ActiveSparseSdfBrickRecord {
@@ -48,6 +50,8 @@ struct SparseSdfBrickPoolState {
     float activeBricksMaximumElevationMeters = 1.0e6f;
     float minimumDistanceToActiveBrickMeters = 1.0e6f;
     bool hasPendingProgressiveBricks = false;
+    bool hasPendingRingThreeBricks = false;
+    bool ringThreeWarmedUp = false;
     bool warmedUp = false;
     bool initialized = false;
 };

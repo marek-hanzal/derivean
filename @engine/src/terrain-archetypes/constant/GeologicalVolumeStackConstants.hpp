@@ -63,13 +63,13 @@ inline constexpr std::array<GeologicalConstituentPropertyRow, geologicalConstitu
             .roughness = surfaceExplorer::felsicGraniteRoughness,
             .volumetricMatterClass = surfaceExplorer::surfaceMatterClassIgneousGranite,
         },
-        // 2: Coarse siliciclastic lithology (sandstone / arenite / conglomerate).
+        // 2: Coarse siliciclastic lithology (muted warm sandstone / arenite / conglomerate).
         {
             .grainDensityKilogramsPerCubicMeter =
                 simulation::columnStratigraphy::coarseClasticGrainDensityKilogramsPerCubicMeter,
             .intrinsicHardness = 0.72f,
             .intrinsicBrittleness = 0.74f,
-            .linearAlbedoRgb = surfaceExplorer::aridSandstoneOchreAlbedoRgb,
+            .linearAlbedoRgb = glm::vec3{0.40f, 0.33f, 0.24f},
             .roughness = surfaceExplorer::aridSandstoneOchreRoughness,
             .volumetricMatterClass = surfaceExplorer::surfaceMatterClassSandstoneSedimentary,
         },

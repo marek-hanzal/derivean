@@ -73,9 +73,11 @@ DifferentialErosionResult evaluateDifferentialErosion3D(SparseSdfGridUniforms gr
     float sculptedDistance = baseSignedDistanceMeters +
                              (recessDepthMeters - protrusionMeters - precipitateLipMeters) * carvingGate *
                                  verticalEnvelope;
-    result.undercutRecessWeight = saturate(recessDepthMeters / max(recipe.pass2And3Carving.z, 0.5)) * cliffWallGate;
+    result.undercutRecessWeight =
+        saturate(recessDepthMeters / max(recipe.pass2And3Carving.z, 0.5)) * cliffWallGate * bandACarvingEnvelope;
     result.ledgeProtrusionWeight = saturate((protrusionMeters + precipitateLipMeters) /
-                                            max(recipe.pass2And3Carving.w + maximumLipOverhang, 0.5)) * cliffWallGate;
+                                            max(recipe.pass2And3Carving.w + maximumLipOverhang, 0.5)) *
+                                   cliffWallGate * bandACarvingEnvelope;
 
     // Stress-locked 3D basal arch / rock window aperture carved strictly beneath competent caprock lintels.
     const float archHeightMeters = recipe.pass3OverhangAndArch.z;

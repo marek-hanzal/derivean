@@ -188,3 +188,14 @@ float evaluateClipmapWaveShelterFromColumnContext(SparseSdfGridUniforms gridUnif
         gridUniforms, clipmapBuffer, chartPositionMeters, obstacleThresholdElevationMeters, upwindRight);
     return 0.50 * centerExposure + 0.25 * leftExposure + 0.25 * rightExposure;
 }
+
+bool trySampleActiveFluidNeighborElevation(SparseSdfGridUniforms gridUniforms,
+                                           ColumnContextClipmapBuffer clipmapBuffer, float2 chartPositionMeters,
+                                           out float fluidElevationMetersOut, out uint columnFlagsOut) {
+    const FluidClipmapCellSample cell = sampleFluidClipmapCell(gridUniforms, clipmapBuffer, chartPositionMeters);
+    const bool hasFluid =
+        cell.fluidChannels.w > 0.015 || ((cell.columnFlags & sparseSdfColumnFlagHasActiveFluidSurface) != 0u);
+    fluidElevationMetersOut = cell.fluidSurfaceElevationMeters;
+    columnFlagsOut = cell.columnFlags;
+    return hasFluid;
+}

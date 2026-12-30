@@ -50,7 +50,7 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
 #endif
     const float rawSolarFacing = dot(surfaceNormalUnit, sunDirectionUnit);
     const bool sparseSdfConeActive =
-        (sparseSdfGrid.clipmapDimensionsAndCounts.w & 1u) != 0u && eyeDistanceMeters < 125.0;
+        (sparseSdfGrid.clipmapDimensionsAndCounts.w & 1u) != 0u && eyeDistanceMeters < 128.0;
     const float3 localEastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - radialUpUnit * radialUpUnit.x);
     const float3 localSouthTangentUnit = cross(localEastTangentUnit, radialUpUnit);
     const float3 surfaceNormalChartUnit = float3(
@@ -67,7 +67,8 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
         // distant ridges (>5 m) still cast full 4.8 km macro shadows and 3D SDF cone tracing supplies exact 0..64 m shadows!
         const bool isSparseSdfOrSurfelSurface =
             channelIdentifier == visibilityChannelSparseSignedDistanceField || isThreeDimensionalSurfel;
-        const float macroCascadeBiasMeters = (isSparseSdfOrSurfelSurface && sparseSdfConeActive) ? 2.5 : 0.0;
+        const float sdfConeBiasFade = sparseSdfConeActive ? (1.0 - smoothstep(95.0, 128.0, eyeDistanceMeters)) : 0.0;
+        const float macroCascadeBiasMeters = isSparseSdfOrSurfelSurface ? (2.5 * sdfConeBiasFade) : 0.0;
         const float3 macroShadowSurfaceOffset =
             surfaceOffsetFromEyeMeters + (radialUpUnit + sunDirectionUnit) * macroCascadeBiasMeters;
         const float macroShadowElevationMeters = surfaceElevationMeters + macroCascadeBiasMeters;

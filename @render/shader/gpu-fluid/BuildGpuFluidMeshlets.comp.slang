@@ -1,7 +1,8 @@
-// GPU Compute Fluid Patch Synthesizer (283 lines): synthesizes 8x8-quad fluid meshlets (81 surface + 32 downward
-// perimeter skirt vertices) across 0.5 m .. 524 km directly from ColumnContextClipmap (zero CPU fluid meshing!),
-// applying upwind clipmap topographic wave sheltering, classifying empty / translucent / opaque fluid meshlets,
-// clamping dry shoreline banks, snapping 2:1 outer LOD borders, and parallel-reducing curved bounding spheres.
+// Cohesive GPU Compute Fluid Patch Synthesizer (288 lines): synthesizes 8x8-quad fluid meshlets (81 surface + 32
+// downward perimeter skirt vertices) across 0.5 m .. 524 km directly from ColumnContextClipmap (zero CPU fluid
+// meshing!), applying upwind clipmap topographic wave sheltering, classifying empty / translucent / opaque fluid
+// meshlets, pulling dry shoreline banks via border-invariant world-space 8-neighbors, snapping 2:1 outer LOD borders,
+// and parallel-reducing curved bounding spheres.
 #include "gpu-fluid/GpuFluidClipmapSampling.slang"
 #include "gpu-fluid/GpuFluidMeshletShared.slang"
 #include "planet-surface/PlanetChartProjectionCommon.slang"
@@ -87,6 +88,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         const bool nodeIsNonConsolidatedWater = nodeHasFluid && !nodeIsMolten && !nodeIsConsolidatedSeaIce;
         sharedFluidElevations[slot] = cell.fluidSurfaceElevationMeters;
         sharedBedElevations[slot] = cell.solidBedElevationMeters;
+        sharedNodeFlags[slot] = columnFlags;
         sharedFluidPresence[slot] = nodeHasFluid ? max(presence, 0.02) : 0.0;
         sharedFluidDepths[slot] = nodeHasFluid ? max(cell.waterDepthMeters, 0.0) : 0.0;
         sharedMeltFractions[slot] = intrinsicMelt;
@@ -102,15 +104,8 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         }
         sharedOpticsAndVelocity[slot] = cell.fluidOpticsAndVelocity;
         sharedWaveAndDirection[slot] = resolvedWaveAndDirection;
-        sharedNodeFlags[slot] = columnFlags;
         if (nodeHasFluid) {
-            localFluidMask |= 1u;
-        }
-        if (nodeIsMolten) {
-            localFluidMask |= 2u;
-        }
-        if (nodeIsNonConsolidatedWater) {
-            localFluidMask |= 4u;
+            localFluidMask |= 1u | (nodeIsMolten ? 2u : 0u) | (nodeIsNonConsolidatedWater ? 4u : 0u);
         }
     }
     sharedThreadFluidFlags[linearThread] = localFluidMask;
@@ -135,7 +130,8 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         return;
     }
 
-    // Pass 2: Pull dry bank vertices adjacent to wet nodes smoothly onto local shoreline reference elevation.
+    // Pass 2: Pull dry bank vertices adjacent to wet nodes onto local shoreline level using border-invariant
+    // world-space 8-neighbors (off-meshlet border neighbors query ColumnContextClipmap -> bitwise-identical borders).
     for (uint slot = linearThread; slot < gpuTerrainMeshletSurfaceVertexCount; slot += 64u) {
         if (sharedFluidPresence[slot] > 0.015) {
             continue;
@@ -147,17 +143,30 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         uint neighborTerrestrial = 0u;
         for (int deltaSouth = -1; deltaSouth <= 1; ++deltaSouth) {
             for (int deltaEast = -1; deltaEast <= 1; ++deltaEast) {
-                const int neighborEast = eastIndex + deltaEast;
-                const int neighborSouth = southIndex + deltaSouth;
-                if ((deltaEast == 0 && deltaSouth == 0) || neighborEast < 0 || neighborEast > 8 ||
-                    neighborSouth < 0 || neighborSouth > 8) {
+                if (deltaEast == 0 && deltaSouth == 0) {
                     continue;
                 }
-                const uint neighborSlot = uint(neighborSouth) * 9u + uint(neighborEast);
-                if (sharedFluidPresence[neighborSlot] > 0.015) {
-                    wetElevationSum += sharedFluidElevations[neighborSlot];
-                    wetWeightSum += 1.0;
-                    neighborTerrestrial |= (sharedNodeFlags[neighborSlot] & sparseSdfColumnFlagIsTerrestrialFluid);
+                const int neighborEast = eastIndex + deltaEast;
+                const int neighborSouth = southIndex + deltaSouth;
+                if (neighborEast >= 0 && neighborEast <= 8 && neighborSouth >= 0 && neighborSouth <= 8) {
+                    const uint neighborSlot = uint(neighborSouth) * 9u + uint(neighborEast);
+                    if (sharedFluidPresence[neighborSlot] > 0.015) {
+                        wetElevationSum += sharedFluidElevations[neighborSlot];
+                        wetWeightSum += 1.0;
+                        neighborTerrestrial |= (sharedNodeFlags[neighborSlot] & sparseSdfColumnFlagIsTerrestrialFluid);
+                    }
+                } else {
+                    float neighborElevation = 0.0;
+                    uint neighborFlags = 0u;
+                    const float2 neighborChart = float2(
+                        meshletWestMeters + float(neighborEast) * vertexSpacingMeters,
+                        meshletNorthMeters + float(neighborSouth) * vertexSpacingMeters);
+                    if (trySampleActiveFluidNeighborElevation(gridUniforms, columnContextClipmap, neighborChart,
+                                                              neighborElevation, neighborFlags)) {
+                        wetElevationSum += neighborElevation;
+                        wetWeightSum += 1.0;
+                        neighborTerrestrial |= (neighborFlags & sparseSdfColumnFlagIsTerrestrialFluid);
+                    }
                 }
             }
         }
@@ -166,7 +175,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
             sharedFluidElevations[slot] =
                 neighborTerrestrial != 0u ? min(targetElevation, sharedBedElevations[slot] - 0.05) : targetElevation;
         } else {
-            sharedFluidElevations[slot] = min(sharedFluidElevations[slot], sharedBedElevations[slot]);
+            sharedFluidElevations[slot] = min(sharedFluidElevations[slot], sharedBedElevations[slot] - 0.05);
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -212,16 +221,12 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         const uint nextEast = eastIndex < 8u ? (eastIndex + 1u) : 8u;
         const uint previousSouth = southIndex > 0u ? (southIndex - 1u) : 0u;
         const uint nextSouth = southIndex < 8u ? (southIndex + 1u) : 8u;
-        const float spanEast = max(float(nextEast - previousEast) * vertexSpacingMeters, 1.0e-3);
-        const float spanSouth = max(float(nextSouth - previousSouth) * vertexSpacingMeters, 1.0e-3);
-        const float slopeEast =
-            (sharedFluidElevations[southIndex * 9u + nextEast] -
-             sharedFluidElevations[southIndex * 9u + previousEast]) /
-            spanEast;
-        const float slopeSouth =
-            (sharedFluidElevations[nextSouth * 9u + eastIndex] -
-             sharedFluidElevations[previousSouth * 9u + eastIndex]) /
-            spanSouth;
+        const float slopeEast = (sharedFluidElevations[southIndex * 9u + nextEast] -
+                                 sharedFluidElevations[southIndex * 9u + previousEast]) /
+                                max(float(nextEast - previousEast) * vertexSpacingMeters, 1.0e-3);
+        const float slopeSouth = (sharedFluidElevations[nextSouth * 9u + eastIndex] -
+                                  sharedFluidElevations[previousSouth * 9u + eastIndex]) /
+                                 max(float(nextSouth - previousSouth) * vertexSpacingMeters, 1.0e-3);
         const float3 chartNormalUnit = normalize(float3(-slopeEast, 1.0, -slopeSouth));
 
         fluidMeshletVertices[baseVertex + slot] = packGpuFluidMeshletVertex(

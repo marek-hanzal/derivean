@@ -1,4 +1,4 @@
-// Cohesive per-surfel culling & screen-tile binning kernel (271 lines) dispatched indirectly over visible Band A
+// Cohesive per-surfel culling & screen-tile binning kernel (272 lines) dispatched indirectly over visible Band A
 // bricks (64 threads/brick): enforces multi-ring partition-of-unity cross-fade, prefix-ordered deterministic distance &
 // grazing thinning, wind sway, frustum + current-frame Hi-Z cull, and Path A small vs Path B 16x16 tile binning.
 #include "gpu-surfels/GpuSurfelProjection.slang"
@@ -85,7 +85,8 @@ float computeRingBoxEdgeMarginMeters(SparseSdfGridUniforms grid, uint ringIndex,
         const int3 wrapped = wrapSparseSdfIndirectionCoordinatePowerOfTwo(brickCoordinate, ringIndex);
         const int wrappedZ = wrapped.z + int(ringIndex * grid.atlasGridDimensionsAndReserved.w);
         const uint slotValue = sparseSdfIndirectionClipmap.Load(int4(wrapped.x, wrapped.y, wrappedZ, 0));
-        residentSlotAvailableOut = (slotValue != sparseSdfBrickFallbackCoarserSentinel);
+        residentSlotAvailableOut =
+            (slotValue != sparseSdfBrickFallbackCoarserSentinel && slotValue != sparseSdfBrickUnbakedHeightfieldSentinel);
     }
     return edgeMarginMeters;
 }

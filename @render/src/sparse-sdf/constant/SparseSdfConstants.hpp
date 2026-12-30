@@ -62,6 +62,7 @@ inline constexpr std::array<SparseSdfRingConfiguration, sparseSdfRingCount> spar
 inline constexpr std::uint32_t sparseSdfBrickEmptyAirSentinel = 0xFFFFFFFFU;
 inline constexpr std::uint32_t sparseSdfBrickSolidInteriorSentinel = 0xFFFFFFFEU;
 inline constexpr std::uint32_t sparseSdfBrickFallbackCoarserSentinel = 0xFFFFFFFDU;
+inline constexpr std::uint32_t sparseSdfBrickUnbakedHeightfieldSentinel = 0xFFFFFFFCU;
 
 // Unified 7-ring toroidal 2D ColumnContextClipmap (power-of-two 128x128 rings for single-cycle bitmask wrap;
 // covers 0.5 m .. 1,048 km radius, shared across Band A Sparse SDF, Band B/C GPU Meshlets, GPU Fluid, and GPU
@@ -76,7 +77,7 @@ inline constexpr std::uint32_t sparseSdfClipmapTotalCellCount =
 inline constexpr std::uint32_t sparseSdfClipmapTransferBufferBytes = 3U * 1024U * 1024U;
 inline constexpr std::uint32_t sparseSdfGridUniformTransferBufferBytes = 512U;
 inline constexpr std::array<float, sparseSdfClipmapRingCount> sparseSdfClipmapRingCellSpacingsMeters{
-    0.5f, 3.0f, 16.0f, 96.0f, 512.0f, 4096.0f, 16384.0f,
+    0.5f, 2.0f, 8.0f, 48.0f, 256.0f, 2048.0f, 16384.0f,
 };
 
 // Dual 512-slot ping-pong epochs fit within the 10-bit (0..1023) packedMetadata indices so preserved outer clipmap
@@ -93,9 +94,9 @@ inline constexpr std::uint32_t sparseSdfLocalFlowBaselineRingCount = 3U;
 inline constexpr std::uint32_t sparseSdfLocalFlowBaselineCellCount =
     sparseSdfLocalFlowBaselineRingCount * sparseSdfClipmapCellsPerRing;
 
-// Band A raymarching outer sphere and Band A<->B GPU meshlet inner cutout overlap (135..150 m smooth seam).
+// Band A raymarching outer sphere and Band A<->B GPU meshlet inner cutout handoff (100..130 m -> 135 m -> 142 m).
 inline constexpr float sparseSdfBandACutoutRadiusMeters = 135.0f;
-inline constexpr float sparseSdfBandAOuterRadiusMeters = 150.0f;
+inline constexpr float sparseSdfBandAOuterRadiusMeters = 142.0f;
 
 // 3-frame CPU free-list quarantine prevents overwriting atlas bricks still referenced by in-flight GPU frames.
 inline constexpr std::uint32_t sparseSdfSlotEvictionQuarantineFrames = 3U;

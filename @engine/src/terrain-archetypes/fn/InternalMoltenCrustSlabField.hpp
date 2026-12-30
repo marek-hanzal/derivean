@@ -45,7 +45,8 @@ struct MoltenCrustSlabFieldSample {
 // subducting plate edges (-0.8 to -1.5 m with molten overflow), and open incandescent upwelling pools.
 [[nodiscard]] inline MoltenCrustSlabFieldSample evaluateMoltenCrustSlabFieldSample(
     const core::Vector3Double& queryPositionMeters, double planetRadiusMeters, std::uint64_t planetSeed,
-    double bulkTemperatureKelvin, double liquidFraction, double clampedDetailBudget) noexcept {
+    double bulkTemperatureKelvin, double liquidFraction, double clampedDetailBudget,
+    double horizontalFilterWidthMeters = 0.25) noexcept {
     const double resolvedRadiusMeters = (std::isfinite(planetRadiusMeters) && planetRadiusMeters > 0.0)
                                             ? planetRadiusMeters
                                             : defaultPlanetRadiusMeters;
@@ -64,9 +65,9 @@ struct MoltenCrustSlabFieldSample {
     const core::Vector3Double surfaceRoughnessNoise = evaluateMoltenCrustVectorNoiseThreeDimensional(
         spherePositionMeters, moltenCrustSurfaceRoughnessScaleMeters, planetSeed ^ moltenCrustRoughnessSeedSalt);
 
-    const MoltenCrustHierarchyPlateSample hierarchy =
-        evaluateMoltenCrustHierarchyPlateSample(spherePositionMeters, radialUpUnit, planetSeed, riftOpenness,
-                                                clampedDetailBudget, domainWarp, surfaceRoughnessNoise);
+    const MoltenCrustHierarchyPlateSample hierarchy = evaluateMoltenCrustHierarchyPlateSample(
+        spherePositionMeters, radialUpUnit, planetSeed, riftOpenness, clampedDetailBudget, domainWarp,
+        surfaceRoughnessNoise, horizontalFilterWidthMeters);
 
     const double solidCrustMask = std::clamp(hierarchy.slabElevationFactor * superheatSurvival, 0.0, 1.0);
     const double reliefMeters = std::lerp(hierarchy.recessFloorElevationMeters, hierarchy.slabTopElevationMeters,

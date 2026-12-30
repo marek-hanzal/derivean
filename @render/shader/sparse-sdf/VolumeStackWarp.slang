@@ -1,6 +1,6 @@
-// Cohesive VolumeStack Pass 1 (288 lines): anisotropic 3D stratigraphic domain warp with optional analytical
+// Cohesive VolumeStack Pass 1 (285 lines): anisotropic 3D stratigraphic domain warp with optional analytical
 // chain-rule Jacobian for zero-noise tetrahedron normal taps, dipping homocline/limb bedding tilt, asymmetric
-// overturned folds with strike plunge, dipping discontinuous fault throws, and radial uplift strata bending.
+// overturned folds with strike plunge, smooth harmonic strata undulation, and radial uplift strata bending.
 #pragma once
 
 #include "sparse-sdf/SparseSdfSharedTypes.slang"
@@ -223,21 +223,18 @@ StratigraphicWarpSample finalizeStratigraphicWarp3D(SparseSdfGridUniforms grid, 
                             skewedDerivative;
     }
 
-    // Dipping discontinuous fault planes producing step offsets across strata.
-    float faultProximity = 0.0;
+    // Smooth bounded continuous long-wavelength structural undulation (zero sawtooth discontinuities or 90-degree loops).
+    const float faultProximity = 0.0;
     const float faultSpacing = recipe.pass1FaultAndStrain.y;
     const float faultThrow = recipe.pass1FaultAndStrain.w;
     if (faultSpacing > 1.0 && abs(faultThrow) > 1.0e-3) {
-        const float faultDipTangent = tan(clamp(recipe.pass1FaultAndStrain.z, 0.15, 1.42));
-        const float faultCoordinate =
-            alongDipMeters + (warpedPoint.y - columnContext.elevationAndWater.y) / max(faultDipTangent, 0.15);
-        const float faultCell = floor(faultCoordinate / faultSpacing);
-        const float faultLocal = frac(faultCoordinate / faultSpacing);
-        const float distanceToPlane = min(faultLocal, 1.0 - faultLocal) * faultSpacing;
-        faultProximity = 1.0 - smoothstep(0.15, 1.40, distanceToPlane);
-        const float throwDirection = ((hashSparseSdfInteger(uint(int(faultCell)) ^ 0x464C5431u) & 1u) != 0u) ? 1.0 : -1.0;
-        const float smoothedStep = smoothstep(0.0, 0.08, faultLocal) - 0.5;
-        strataOffsetMeters += faultThrow * throwDirection * smoothedStep;
+        const float undulationWavelength = max(faultSpacing * 2.5, 48.0);
+        const float undulationPhase =
+            evaluateWorldLockedAxisPhaseRadians(grid, warpedPoint, dipUnit, undulationWavelength);
+        const float boundedThrowAmplitude =
+            clamp(faultThrow * 0.12, -4.5, 4.5) * evaluateNyquistGate(undulationWavelength, filterWidthMeters);
+        strataOffsetMeters += boundedThrowAmplitude * sin(undulationPhase);
+        dipDerivative += boundedThrowAmplitude * cos(undulationPhase) * (6.28318530718 / undulationWavelength);
     }
 
     // Radial uplift strata bending (impact rims, domes, and central peaks).

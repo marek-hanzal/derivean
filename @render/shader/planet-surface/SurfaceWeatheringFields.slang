@@ -63,77 +63,12 @@ float evaluateLedgeAnchoredCascadeEnvelope(float warpedStratigraphicHeightMeters
     return topLipOnset * downwardTaper * ledgeStrength * nyquistWeight;
 }
 
-// Planet-fixed, radial-up-aligned vertical desert varnish / mineral runoff streak field (Potter & Rossman 1977)
-// evaluated in rebase-invariant 3D anisotropic cliff coordinates with strict ddx/ddy Nyquist band-limiting.
+// Disabled vertical varnish streak primitive (returns 0.0 to eliminate dark ink filaments and abs(noise) loops).
 float evaluateVerticalMineralRunoffStreaks(
     float3 materialCoordinatesMeters, float stratigraphicHeightMeters, uint4 surfaceGrid, float upwardCosine,
     float horizontalFootprintMeters, float verticalFootprintMeters
 ) {
-    const float cliffSlopeMask = 1.0 - smoothstep(0.26, 0.75, upwardCosine);
-    if (cliffSlopeMask <= 1.0e-3) {
-        return 0.0;
-    }
-
-    const float macroBandWeight = evaluateNyquistAttenuationWeight(24.0, horizontalFootprintMeters);
-    const float mesoBandWeight = evaluateNyquistAttenuationWeight(7.2, horizontalFootprintMeters);
-    const float fineBandWeight = evaluateNyquistAttenuationWeight(2.2, horizontalFootprintMeters);
-    if (macroBandWeight <= 1.0e-3 && mesoBandWeight <= 1.0e-3 && fineBandWeight <= 1.0e-3) {
-        return 0.0;
-    }
-
-    const float cellsPerMeter = float(max(surfaceGrid.z, 1u));
-    const float2 horizontalVoxelCoordinates = materialCoordinatesMeters.xz * cellsPerMeter;
-    const float2 horizontalVoxelFloor = floor(horizontalVoxelCoordinates);
-    const float2 horizontalVoxelFraction = horizontalVoxelCoordinates - horizontalVoxelFloor;
-    const uint2 biasedHorizontalCell =
-        asuint(int2(horizontalVoxelFloor)) + surfaceGrid.xy + uint2(0x40000000u, 0x40000000u);
-
-    // Vertically compressed radial-elevation coordinates stretch streaks strictly along radialUpUnit at all azimuths.
-    const float compressedVerticalVoxel = materialCoordinatesMeters.y * (0.14 * cellsPerMeter);
-    const float verticalFloor = floor(compressedVerticalVoxel);
-    const float verticalFraction = compressedVerticalVoxel - verticalFloor;
-    const uint biasedVerticalCell = asuint(int(verticalFloor)) + 0x40000000u;
-    const uint3 stretchedCell = uint3(biasedHorizontalCell.x, biasedVerticalCell, biasedHorizontalCell.y);
-    const float3 stretchedFraction = float3(horizontalVoxelFraction.x, verticalFraction, horizontalVoxelFraction.y);
-
-    float macroStreakNoise = 0.0;
-    float mesoStreakNoise = 0.0;
-    float fineStreakNoise = 0.0;
-    if (macroBandWeight > 1.0e-3) {
-        macroStreakNoise = evaluateRebaseInvariantScalarOctaveThreeDimensional(
-            stretchedCell, stretchedFraction, 1u, 6u, uint3(823u, 149u, 1997u));
-    }
-    if (mesoBandWeight > 1.0e-3) {
-        mesoStreakNoise = evaluateRebaseInvariantScalarOctaveThreeDimensional(
-            stretchedCell, stretchedFraction, 3u, 6u, uint3(1367u, 509u, 2741u));
-    }
-    if (fineBandWeight > 1.0e-3) {
-        fineStreakNoise = evaluateRebaseInvariantScalarOctaveThreeDimensional(
-            stretchedCell, stretchedFraction, 5u, 5u, uint3(2131u, 911u, 3517u));
-    }
-
-    const float combinedColumnSignal =
-        macroStreakNoise * (0.58 * macroBandWeight) + mesoStreakNoise * (0.46 * mesoBandWeight) +
-        fineStreakNoise * (0.28 * fineBandWeight);
-    const float columnRibbonMask = smoothstep(0.03, 0.42, combinedColumnSignal);
-    // Pinched vertical seepage filaments accentuate dark manganese/iron-oxide desert varnish tapestries on steep walls.
-    const float rawMesoFilament = saturate(1.0 - abs(mesoStreakNoise) * 2.8);
-    const float mesoFilament =
-        (rawMesoFilament * rawMesoFilament) * mesoBandWeight * smoothstep(-0.18, 0.25, macroStreakNoise * macroBandWeight);
-    const float fineDripMask =
-        smoothstep(0.10, 0.46, mesoStreakNoise * mesoBandWeight * 0.72 + fineStreakNoise * fineBandWeight * 0.54);
-
-    const float warpedStratigraphicHeightMeters = stratigraphicHeightMeters + 2.8 * macroStreakNoise * macroBandWeight;
-    const float macroLedgeCascade = evaluateLedgeAnchoredCascadeEnvelope(
-        warpedStratigraphicHeightMeters, 28.0, 0.5 + 0.5 * mesoStreakNoise, verticalFootprintMeters, 613u);
-    const float mesoLedgeCascade = evaluateLedgeAnchoredCascadeEnvelope(
-        warpedStratigraphicHeightMeters, 11.0, 0.5 + 0.5 * fineStreakNoise, verticalFootprintMeters, 1297u);
-    const float ledgeAnchorMask = saturate(max(macroLedgeCascade, mesoLedgeCascade * 0.88));
-
-    const float combinedStreaks = saturate(
-        columnRibbonMask * (0.48 + 0.52 * ledgeAnchorMask) +
-        (mesoFilament * 0.58 + fineDripMask * 0.34) * (0.36 + 0.64 * ledgeAnchorMask));
-    return combinedStreaks * cliffSlopeMask;
+    return 0.0;
 }
 
 // Physically-based discrete stochastic microfacet normal perturbation glint (Jakob et al. 2014) gated strictly on

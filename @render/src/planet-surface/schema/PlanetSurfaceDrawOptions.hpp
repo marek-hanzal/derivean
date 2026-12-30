@@ -17,6 +17,8 @@ namespace derivean::render::world {
 struct PlanetSurfaceDrawOptions {
     bool allowProgressiveChunkStreaming = false;
     bool allowStaggeredClipmapReset = true;
+    // Temporarily disabled by default in production while preserving the #616 3D surfel pipeline & GPU contract tests.
+    bool enableThreeDimensionalSurfels = false;
     SurfaceFlashlightMode flashlightMode = SurfaceFlashlightMode::Off;
     float surfaceAtmosphericPressureScale = 0.0f;
     float atmosphericScaleHeightMeters = 8400.0f;

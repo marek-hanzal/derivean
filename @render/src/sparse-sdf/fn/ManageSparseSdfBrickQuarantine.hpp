@@ -78,6 +78,13 @@ inline void quarantineSparseSdfBrickSlot(SparseSdfBrickPoolState& poolState, std
         poolState.quarantineReleaseFrames[bucketIndex], currentFrameNumber + sparseSdfSlotEvictionQuarantineFrames);
 }
 
+inline void markSparseSdfWrappedIndexDirty(SparseSdfRingResidentTable& ring, std::uint32_t wrappedFlatIndex) {
+    if (wrappedFlatIndex < ring.dirtyIndirectionMarks.size() && ring.dirtyIndirectionMarks[wrappedFlatIndex] == 0U) {
+        ring.dirtyIndirectionMarks[wrappedFlatIndex] = 1U;
+        ring.dirtyWrappedIndices.push_back(wrappedFlatIndex);
+    }
+}
+
 inline void evictAllSparseSdfRingSlots(SparseSdfBrickPoolState& poolState, std::uint64_t currentFrameNumber) {
     for (const ActiveSparseSdfBrickRecord& record : poolState.activeBricks) {
         const std::size_t bucketIndex =
@@ -87,6 +94,9 @@ inline void evictAllSparseSdfRingSlots(SparseSdfBrickPoolState& poolState, std::
             poolState.quarantineReleaseFrames[bucketIndex], currentFrameNumber + sparseSdfSlotEvictionQuarantineFrames);
         if (record.slotIndex < poolState.activeBrickIndexBySlot.size()) {
             poolState.activeBrickIndexBySlot[record.slotIndex] = sparseSdfInvalidActiveBrickIndex;
+        }
+        if (record.ringIndex < sparseSdfRingCount) {
+            markSparseSdfWrappedIndexDirty(poolState.rings[record.ringIndex], record.wrappedFlatIndex);
         }
     }
     poolState.activeBricks.clear();
@@ -100,6 +110,8 @@ inline void evictAllSparseSdfRingSlots(SparseSdfBrickPoolState& poolState, std::
     poolState.activeBricksMinimumElevationMeters = -1.0e6f;
     poolState.activeBricksMaximumElevationMeters = 1.0e6f;
     poolState.minimumDistanceToActiveBrickMeters = 1.0e6f;
+    poolState.hasPendingRingThreeBricks = false;
+    poolState.ringThreeWarmedUp = false;
     poolState.warmedUp = false;
 }
 

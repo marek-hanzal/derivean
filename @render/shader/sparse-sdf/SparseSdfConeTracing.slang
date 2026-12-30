@@ -10,11 +10,11 @@ float evaluateSparseSdfConeSoftShadow(SparseSdfGridUniforms grid, Sampler3D bric
                                       Texture3D<uint> indirectionClipmap, float3 hitChartPointMeters,
                                       float3 hitChartNormalUnit, float3 sunDirectionChartUnit,
                                       float eyeDistanceMeters) {
-    if ((grid.clipmapDimensionsAndCounts.w & 1u) == 0u || eyeDistanceMeters > 125.0 ||
+    if ((grid.clipmapDimensionsAndCounts.w & 1u) == 0u || eyeDistanceMeters > 128.0 ||
         sunDirectionChartUnit.y <= 0.01) {
         return 1.0;
     }
-    const float distanceFade = 1.0 - smoothstep(100.0, 125.0, eyeDistanceMeters);
+    const float distanceFade = 1.0 - smoothstep(95.0, 128.0, eyeDistanceMeters);
     if (distanceFade <= 1.0e-3) {
         return 1.0;
     }
@@ -47,7 +47,8 @@ float evaluateSparseSdfConeSoftShadow(SparseSdfGridUniforms grid, Sampler3D bric
         if (!query.valid) {
             break;
         }
-        if (query.slotIndex == sparseSdfBrickEmptyAirSentinel) {
+        if (query.slotIndex == sparseSdfBrickEmptyAirSentinel ||
+            query.slotIndex == sparseSdfBrickUnbakedHeightfieldSentinel) {
             const float slabExit =
                 computeBrickSlabExitDistanceMetersFast(samplePoint, sunDirectionChartUnit, inverseSunDirection,
                                                        query.brickCoordinate, query.brickEdgeMeters);
@@ -96,10 +97,10 @@ float evaluateSparseSdfConeSoftShadow(SparseSdfGridUniforms grid, Sampler3D bric
 float evaluateSparseSdfConeAmbientOcclusion(SparseSdfGridUniforms grid, Sampler3D brickAtlas,
                                             Texture3D<uint> indirectionClipmap, float3 hitChartPointMeters,
                                             float3 hitChartNormalUnit, float eyeDistanceMeters) {
-    if ((grid.clipmapDimensionsAndCounts.w & 1u) == 0u || eyeDistanceMeters > 125.0) {
+    if ((grid.clipmapDimensionsAndCounts.w & 1u) == 0u || eyeDistanceMeters > 128.0) {
         return 1.0;
     }
-    const float distanceFade = 1.0 - smoothstep(100.0, 125.0, eyeDistanceMeters);
+    const float distanceFade = 1.0 - smoothstep(95.0, 128.0, eyeDistanceMeters);
     if (distanceFade <= 1.0e-3) {
         return 1.0;
     }
@@ -125,7 +126,8 @@ float evaluateSparseSdfConeAmbientOcclusion(SparseSdfGridUniforms grid, Sampler3
         const uint minimumRing = max(resolveFirstCandidateSparseSdfRing(grid, probePoint), tapIndex);
         const SparseSdfRingQuery query =
             sampleSparseSdfBrickPool(grid, brickAtlas, indirectionClipmap, probePoint, minimumRing);
-        if (!query.valid || query.slotIndex == sparseSdfBrickEmptyAirSentinel) {
+        if (!query.valid || query.slotIndex == sparseSdfBrickEmptyAirSentinel ||
+            query.slotIndex == sparseSdfBrickUnbakedHeightfieldSentinel) {
             continue;
         }
         const float deficit = saturate((radius - max(query.signedDistanceMeters, 0.0)) / radius);

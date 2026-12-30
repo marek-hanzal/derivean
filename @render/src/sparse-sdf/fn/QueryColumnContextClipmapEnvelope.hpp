@@ -48,8 +48,8 @@ inline void queryColumnContextElevationEnvelopeMeters(const ColumnContextClipmap
         const std::uint32_t mask = ring.gridSide - 1U;
         float minimumElevation = std::numeric_limits<float>::infinity();
         float maximumElevation = -std::numeric_limits<float>::infinity();
-        float maximumUpward = 1.75f;
-        float maximumDownward = 1.75f;
+        float maximumUpward = 0.50f;
+        float maximumDownward = 0.50f;
         for (std::int32_t gridIndexZ = minimumGridZ; gridIndexZ <= maximumGridZ; ++gridIndexZ) {
             const std::uint32_t wrapZ = static_cast<std::uint32_t>(ring.originCellZ + gridIndexZ) & mask;
             const std::uint32_t rowBase = ring.bufferBaseCellOffset + wrapZ * ring.gridSide;

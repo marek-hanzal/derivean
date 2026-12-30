@@ -35,28 +35,28 @@ struct SurfaceMicrostructureParameters {
 // bedrock, 4: evaporite crust, 5: angular talus scree, 6: desiccated soil and clay, 7: aeolian sand,
 // 8: organic humus moss and turf, 9: wind-scoured snow and firn, 10: faceted glacial blue ice.
 static const SurfaceMicrostructureParameters surfaceMicrostructureTable[11] = {
-    // 0: Felsic crystalline bedrock (craggy granite ribs, steep tectonic joints, zero sedimentary horizontal stripes).
-    { 1.00, 0.90, 0.80, 0.00, 0.84, 0.36, 0.00, 0.72, 0.32, 0.16, 0.15, 0.04, 0.00 },
-    // 1: Clastic stratified bedrock (crisp horizontal sandstone/shale bedding ledges + vertical orthogonal joints).
-    { 0.96, 0.88, 0.78, 0.92, 0.78, 0.34, 0.00, 0.74, 0.33, 0.16, 0.18, 0.02, 0.00 },
-    // 2: Mafic fractured bedrock (steep angular blocky/columnar jointing, crisp dark crevices, strong facet relief).
-    { 0.96, 0.94, 0.86, 0.04, 0.96, 0.52, 0.00, 0.88, 0.40, 0.18, 0.21, 0.02, 0.00 },
-    // 3: Carbonate layered bedrock (stepped travertine/limestone bedding terraces + karst dissolution joints).
-    { 0.82, 0.84, 0.74, 0.80, 0.58, 0.28, 0.00, 0.68, 0.30, 0.16, 0.15, 0.00, 0.00 },
-    // 4: Evaporite crust (polygonal salt pressure ridges and crystalline crust grain).
-    { 0.42, 0.64, 0.72, 0.00, 0.46, 0.78, 0.06, 0.48, 0.20, 0.16, 0.13, 0.24, 0.00 },
-    // 5: Angular talus scree (loose jumbled rock clasts, inter-clast shadow pockets, crisp clast tone contrast).
-    { 0.64, 0.94, 1.00, 0.00, 0.52, 0.94, 0.00, 0.78, 0.38, 0.18, 0.19, 0.00, 0.00 },
-    // 6: Desiccated soil and clay (organic/mineral crumb texture, shallow silt micro-rills, gentle relief).
-    { 0.48, 0.62, 0.74, 0.00, 0.20, 0.62, 0.04, 0.42, 0.20, 0.14, 0.14, 0.00, 0.08 },
-    // 7: Aeolian sand (branching wind ripples, fine quartz grain, soft stoss/lee trough micro-shading).
-    { 0.36, 0.52, 0.68, 0.00, 0.00, 0.20, 0.94, 0.38, 0.08, 0.10, 0.08, 0.12, 0.00 },
-    // 8: Organic humus, moss, and turf (tufted matte litter/moss clumps, velvety grazing scatter, soft micro-cavities).
-    { 0.46, 0.66, 0.86, 0.00, 0.00, 0.60, 0.00, 0.46, 0.24, 0.12, 0.16, 0.00, 1.00 },
-    // 9: Wind-scoured snow and firn (subtle organic sastrugi drifts, velvety wind hollows, sunlit ice-crystal sparkle).
-    { 0.48, 0.54, 0.46, 0.00, 0.00, 0.14, 0.64, 0.28, 0.11, 0.13, 0.05, 0.94, 0.00 },
-    // 10: Faceted glacial blue ice (scalloped ablation facets, crisp internal stress fractures, glossy fracture sheen).
-    { 0.62, 0.74, 0.66, 0.00, 0.58, 0.28, 0.28, 0.48, 0.24, 0.22, 0.13, 0.70, 0.00 },
+    // 0: Felsic crystalline bedrock (crisp ink-free angular granite facets + natural mineral grain).
+    { 0.90, 0.82, 0.72, 0.00, 0.64, 0.30, 0.00, 0.54, 0.12, 0.11, 0.10, 0.04, 0.00 },
+    // 1: Clastic stratified bedrock (crisp sedimentary bedding ledges + clean angular sandstone facets).
+    { 0.88, 0.80, 0.70, 0.80, 0.72, 0.28, 0.00, 0.60, 0.12, 0.11, 0.12, 0.02, 0.00 },
+    // 2: Mafic fractured bedrock (clean columnar basalt facet relief without comic-book black cell borders).
+    { 0.90, 0.86, 0.76, 0.00, 0.92, 0.38, 0.00, 0.68, 0.14, 0.12, 0.11, 0.02, 0.00 },
+    // 3: Carbonate layered bedrock (natural limestone bedding + subtle cleavage facets).
+    { 0.78, 0.76, 0.68, 0.68, 0.54, 0.24, 0.00, 0.50, 0.11, 0.10, 0.09, 0.00, 0.00 },
+    // 4: Evaporite crust (subtle mineral crust grain + crystal sparkle).
+    { 0.40, 0.56, 0.64, 0.00, 0.00, 0.48, 0.06, 0.32, 0.09, 0.10, 0.06, 0.24, 0.00 },
+    // 5: Angular talus scree (loose angular rock clast facets without black contour pockets).
+    { 0.62, 0.84, 0.88, 0.00, 0.55, 0.62, 0.00, 0.52, 0.13, 0.11, 0.09, 0.00, 0.00 },
+    // 6: Desiccated soil and clay (soft mineral/organic crumb grain).
+    { 0.46, 0.58, 0.66, 0.00, 0.00, 0.42, 0.04, 0.28, 0.09, 0.09, 0.07, 0.00, 0.08 },
+    // 7: Aeolian sand (branching wind ripples, fine quartz grain, soft trough shading).
+    { 0.34, 0.48, 0.58, 0.00, 0.00, 0.16, 0.82, 0.24, 0.06, 0.08, 0.05, 0.12, 0.00 },
+    // 8: Organic humus, moss, and turf (soft matte litter/moss clumps, velvety grazing scatter).
+    { 0.44, 0.60, 0.74, 0.00, 0.00, 0.44, 0.00, 0.30, 0.10, 0.08, 0.07, 0.00, 1.00 },
+    // 9: Wind-scoured snow and firn (subtle organic sastrugi drifts, sunlit ice-crystal sparkle).
+    { 0.44, 0.50, 0.42, 0.00, 0.00, 0.12, 0.56, 0.22, 0.06, 0.08, 0.04, 0.94, 0.00 },
+    // 10: Faceted glacial blue ice (clean ablation facets + subtle sparkle).
+    { 0.56, 0.66, 0.58, 0.00, 0.35, 0.22, 0.24, 0.38, 0.10, 0.12, 0.06, 0.70, 0.00 },
 };
 
 void accumulateMicrostructureRow(uint rowIndex, float weight, inout SurfaceMicrostructureParameters accumulated) {

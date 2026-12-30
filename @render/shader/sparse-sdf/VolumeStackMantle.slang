@@ -230,8 +230,8 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
         result.snowIceCover = 1.0;
     }
 
-    // Fissure and undercut overhang ambient darkening.
-    const float creviceShade = lerp(1.0, 0.56, saturate(fractureResult.fractureProximity * 0.80 +
+    // Calm crevice shading inside carved Band A fissures and undercuts (fades cleanly to 1.0 by 130 m).
+    const float creviceShade = lerp(1.0, 0.90, saturate(fractureResult.fractureProximity * 0.65 +
                                                         erosionResult.undercutRecessWeight * 0.35));
     albedo *= creviceShade;
 

@@ -1,4 +1,4 @@
-// Cohesive fluid-only ColumnContextClipmap cell updater (291 lines): patches live shallow-water and molten fluid
+// Cohesive fluid-only ColumnContextClipmap cell updater (302 lines): patches live shallow-water and molten fluid
 // channels onto cached column cells without re-evaluating static planetary solid terrain or stratigraphy.
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
 
@@ -238,21 +238,31 @@ bool updateColumnContextCellFluidOnly(GpuColumnContextCell& cellInOut, const Bas
         liquidFraction = std::clamp(liquidFraction + blendWeight * (targetLiquid - liquidFraction), 0.0, 1.0);
     }
 
-    const bool hasActiveMelt =
-        baseline.isMolten && (liquidFraction > moltenSilicateMinimumLiquidFraction ||
-                              static_cast<double>(surfaceTemperatureKelvin) >= silicateSolidusTemperatureKelvin);
+    // Ambient MoltenSilicateOcean columns shade crust plates + rifts via UnifiedArchetypeMagmaShading without Channel 4
+    // overlap; reserve GpuOpaqueFluid strictly for active !ambientOnly local-flow melt sheets rising above solid land.
+    const bool hasActiveMeltOverSolidLand =
+        !baseline.isMolten && blended.mobileDepthMeters > 0.05f &&
+        (liquidFraction > moltenSilicateMinimumLiquidFraction ||
+         static_cast<double>(surfaceTemperatureKelvin) >= silicateSolidusTemperatureKelvin);
+    const double resolvedSolidBedMeters =
+        hasActiveMeltOverSolidLand
+            ? std::min(updatedSolidBed,
+                       updatedMacroElevation - blendWeight * static_cast<double>(blended.mobileDepthMeters))
+            : updatedSolidBed;
     const double referenceCrustDepth =
         std::clamp(static_cast<double>(baseline.crustalTotalThicknessMeters), moltenMinimumCrustReferenceMeters,
                    moltenMaximumFluidDepthReferenceMeters);
     const double effectiveMeltFraction =
-        hasActiveMelt ? std::clamp(std::max(liquidFraction,
-                                            engine::terrainArchetypes::detail::evaluateHermiteSmoothStep(
-                                                silicateSolidusTemperatureKelvin, silicateLiquidusTemperatureKelvin,
-                                                static_cast<double>(surfaceTemperatureKelvin))),
-                                   0.0, 1.0)
-                      : 0.0;
+        hasActiveMeltOverSolidLand
+            ? std::clamp(
+                  std::max(liquidFraction, engine::terrainArchetypes::detail::evaluateHermiteSmoothStep(
+                                               silicateSolidusTemperatureKelvin, silicateLiquidusTemperatureKelvin,
+                                               static_cast<double>(surfaceTemperatureKelvin))),
+                  0.0, 1.0)
+            : 0.0;
     const bool isOpaqueMelt = effectiveMeltFraction > static_cast<double>(detail::opaqueMeltFractionThreshold);
-    const bool emitMeltFluid = hasActiveMelt && (!isOpaqueMelt || updatedMacroElevation > updatedSolidBed + 0.05);
+    const bool emitMeltFluid =
+        hasActiveMeltOverSolidLand && (!isOpaqueMelt || updatedMacroElevation > resolvedSolidBedMeters + 0.05);
     const double meltDepth =
         emitMeltFluid ? std::max(moltenMinimumFluidDepthMeters, effectiveMeltFraction * referenceCrustDepth) : 0.0;
     const float coolingCrustSkin = static_cast<float>((baseline.packedFluidChannels >> 16U) & 0xFFU) * (1.0f / 255.0f);
@@ -264,15 +274,16 @@ bool updateColumnContextCellFluidOnly(GpuColumnContextCell& cellInOut, const Bas
         }
     }
     const float clipmapSurface = (emitMeltFluid && isOpaqueMelt)
-                                     ? static_cast<float>(std::max(updatedSolidBed, updatedMacroElevation))
-                                     : static_cast<float>(updatedSolidBed);
+                                     ? static_cast<float>(std::max(resolvedSolidBedMeters, updatedMacroElevation))
+                                     : static_cast<float>(resolvedSolidBedMeters);
     if (surfaceTemperatureKelvin >= detail::clipmapThermalEmissionThresholdKelvin) {
         columnFlags |= sparseSdfColumnFlagHasHighEmission;
     }
 
-    cellInOut.elevationAndWater.x = static_cast<float>(updatedSolidBed);
+    cellInOut.elevationAndWater.x = static_cast<float>(resolvedSolidBedMeters);
     cellInOut.elevationAndWater.y = static_cast<float>(updatedMacroElevation);
-    cellInOut.elevationAndWater.z = static_cast<float>(emitMeltFluid ? updatedMacroElevation : updatedSolidBed);
+    cellInOut.elevationAndWater.z =
+        static_cast<float>((emitMeltFluid || baseline.isMolten) ? updatedMacroElevation : resolvedSolidBedMeters);
     cellInOut.tectonicAndClimate.z = surfaceTemperatureKelvin;
     cellInOut.fluidOpticsAndVelocity = {moltenSilicateOpticalAbsorptionRgb.x, moltenSilicateOpticalAbsorptionRgb.y,
                                         moltenSilicateOpticalAbsorptionRgb.z, flowSpeed};

@@ -126,6 +126,10 @@ SparseSdfRingQuery sampleSparseSdfBrickPool(SparseSdfGridUniforms grid, Sampler3
             result.signedDistanceMeters = -brickEdgeMeters * 0.50;
             return result;
         }
+        if (slotValue == sparseSdfBrickUnbakedHeightfieldSentinel || slotValue >= sparseSdfTotalBrickSlotCapacity) {
+            result.signedDistanceMeters = brickEdgeMeters * 0.50;
+            return result;
+        }
         const float3 localCellCoordinate = (brickSpacePosition - float3(brickCoordinate)) * 8.0;
         const float3 atlasTextureCoordinates =
             computeSparseSdfAtlasTextureCoordinates(slotValue, localCellCoordinate);
@@ -159,7 +163,7 @@ SparseSdfRingQuery sampleSparseSdfBrickPoolCached(SparseSdfGridUniforms grid, Sa
     }
     const SparseSdfRingQuery query =
         sampleSparseSdfBrickPool(grid, brickAtlas, indirectionClipmap, chartPointMeters, minimumRingIndex);
-    if (query.valid && query.slotIndex < sparseSdfBrickFallbackCoarserSentinel) {
+    if (query.valid && query.slotIndex < sparseSdfTotalBrickSlotCapacity) {
         cacheInOut.valid = true;
         cacheInOut.ringIndex = query.ringIndex;
         cacheInOut.brickCoordinate = query.brickCoordinate;

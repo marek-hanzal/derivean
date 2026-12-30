@@ -170,9 +170,10 @@ ResolvedSurfaceSample evaluateVolumeStackSurfaceSampleFromCenterCache(
     const float horizontalFootprintMeters = clamp(safeConeRadius / normalUpAbs, 1.0e-3, 64.0);
     const float verticalFootprintMeters = clamp(safeConeRadius / max(length(hitChartNormalUnit.xz), 0.18), 1.0e-3, 64.0);
 
-    const float bakedCreviceOcclusion = saturate(1.0 - 0.32 * fractureResult.fractureProximity -
-                                                 0.22 * erosionResult.undercutRecessWeight -
-                                                 0.18 * erosionResult.archWallWeight);
+    const float bakedCreviceOcclusion =
+        clamp(1.0 - 0.08 * fractureResult.fractureProximity - 0.06 * erosionResult.undercutRecessWeight -
+                  0.05 * erosionResult.archWallWeight,
+              0.86, 1.0);
 
     const uint packedMatterClasses =
         (mantleResult.primaryMatterClass & 0xFu) |

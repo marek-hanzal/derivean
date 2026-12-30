@@ -38,13 +38,14 @@ namespace derivean::engine::terrainArchetypes::detail {
     const double temperatureKelvin =
         sanitizeFiniteDouble(worldContext.surfaceTemperatureKelvin, silicateSolidusTemperatureKelvin);
     const double liquidFraction = sanitizeClampedUnitDouble(worldContext.surfaceLiquidFraction);
-    const double effectiveSlabDetailBudget = std::clamp(
-        1.0 - evaluateHermiteSmoothStep(moltenCrustReliefFilterFadeStartMeters, moltenCrustReliefFilterFadeEndMeters,
-                                        sanitizeNonNegativeDouble(horizontalFilterWidthMeters)),
-        0.0, 1.0);
+    const double safeFilterWidthMeters = sanitizeNonNegativeDouble(horizontalFilterWidthMeters);
+    const double effectiveSlabDetailBudget =
+        std::clamp(1.0 - evaluateHermiteSmoothStep(moltenCrustReliefFilterFadeStartMeters,
+                                                   moltenCrustReliefFilterFadeEndMeters, safeFilterWidthMeters),
+                   0.0, 1.0);
     const MoltenCrustSlabFieldSample slabSample = evaluateMoltenCrustSlabFieldSample(
         queryPositionMeters, worldContext.planetRadiusMeters, worldContext.planetSeed, temperatureKelvin,
-        liquidFraction, effectiveSlabDetailBudget);
+        liquidFraction, effectiveSlabDetailBudget, safeFilterWidthMeters);
 
     LocalFeatureArchetypeResult result{};
     result.volume = ArchetypeVolumeSample{

@@ -54,9 +54,10 @@ struct ResolvedColumnContextFluidState {
     const double resolvedFluidDepthMeters = (!isOpaqueMeltFluid && context.hasWater && context.waterDepthMeters > 0.0)
                                                 ? context.waterDepthMeters
                                                 : std::max(0.0, fluidSample.fluidDepthMeters);
-    const bool emitActiveFluidSurface =
-        fluidSample.hasFluid && (!isOpaqueMeltFluid || resolvedFluidElevationMeters > solidBedMeters + 0.05);
-    const bool isOpaqueFluid = emitActiveFluidSurface && (isOpaqueMeltFluid || hasConsolidatedSeaIce);
+    // Ambient MoltenSilicateOcean columns are shaded continuously across 0..524 km on Band A SDF + Band B/C GPU
+    // Terrain Meshlets via UnifiedArchetypeMagmaShading, so never emit overlapping Channel 4 GpuOpaqueFluid for them.
+    const bool emitActiveFluidSurface = fluidSample.hasFluid && !isMolten && !isOpaqueMeltFluid;
+    const bool isOpaqueFluid = emitActiveFluidSurface && hasConsolidatedSeaIce;
     const bool isTerrestrialFluid =
         !isOpaqueMeltFluid && !context.hasWater &&
         (emitActiveFluidSurface || (fluidSample.opticalAbsorptionRgb.r + fluidSample.opticalAbsorptionRgb.g +
@@ -69,9 +70,11 @@ struct ResolvedColumnContextFluidState {
     state.fluidTemperatureKelvin =
         fluidSample.fluidTemperatureKelvin > 1.0f ? fluidSample.fluidTemperatureKelvin : stack.surfaceTemperatureKelvin;
     state.storedFluidSurfaceElevationMeters =
-        context.hasNearbyWaterSurface && std::isfinite(context.waterSurfaceReferenceElevationMeters)
+        (context.hasNearbyWaterSurface && std::isfinite(context.waterSurfaceReferenceElevationMeters))
             ? context.waterSurfaceReferenceElevationMeters
-            : solidBedMeters;
+            : ((fluidSample.hasFluid && isMolten && std::isfinite(resolvedFluidElevationMeters))
+                   ? resolvedFluidElevationMeters
+                   : solidBedMeters);
 
     float fluidCoolingOrAeration = 0.0f;
     if (emitActiveFluidSurface) {

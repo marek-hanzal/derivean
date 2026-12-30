@@ -93,10 +93,9 @@ VoronoiRockFacetSample evaluateVoronoiPlaneFacets(int2 baseCell, float2 localFra
 
 void accumulateVoronoiAxisProjection(
     int axisIndex, float axisWeight, uint3 biasedVoxelCell, float3 voxelFraction, float cellsPerMeter,
-    float cellSizeMeters, float2 warpOffsetCells, uint scaleSalt, float crackWidthFraction, float facetTiltStrength,
-    float bevelSlopeStrength, float cavityWeight, float toneWeight,
-    inout float heightAccumulated, inout float3 gradientAccumulated, inout float fractureCavitySignal,
-    inout float facetToneAccumulated
+    float cellSizeMeters, float2 warpOffsetCells, uint scaleSalt, float bevelWidthFraction, float facetTiltStrength,
+    float bevelSlopeStrength, float toneWeight,
+    inout float heightAccumulated, inout float3 gradientAccumulated, inout float facetToneAccumulated
 ) {
     if (axisWeight <= 1.0e-3) {
         return;
@@ -112,20 +111,22 @@ void accumulateVoronoiAxisProjection(
     const VoronoiRockFacetSample facet = evaluateVoronoiPlaneFacets(
         int2(floorCoordinate), rawCoordinate - floorCoordinate, scaleSalt + uint(axisIndex) * 97u);
 
-    const float crackProfile = 1.0 - smoothstep(0.0, crackWidthFraction, facet.edgeDistance);
-    const float bevelRamp = 1.0 - smoothstep(0.0, crackWidthFraction * 2.2, facet.edgeDistance);
+    // Ink-free angular rock cleavage facet normal tilt (zero dark crack outlines or Voronoi cell-border ink).
+    const float facetInteriorWeight = smoothstep(0.0, 0.14, facet.edgeDistance);
+    const float softFacetBevel =
+        (1.0 - smoothstep(0.02, bevelWidthFraction * 2.2, facet.edgeDistance)) * smoothstep(0.0, 0.03, facet.edgeDistance);
     const float2 planeGradient =
-        facet.cellTiltPlane * facetTiltStrength - facet.bevelGradientPlane * (bevelSlopeStrength * bevelRamp);
+        facet.cellTiltPlane * (facetTiltStrength * facetInteriorWeight) -
+        facet.bevelGradientPlane * (bevelSlopeStrength * softFacetBevel);
 
     const float3 chartGradient = axisIndex == 1
         ? float3(planeGradient.x, 0.0, planeGradient.y)
         : (axisIndex == 0 ? float3(0.0, planeGradient.y, planeGradient.x)
                           : float3(planeGradient.x, planeGradient.y, 0.0));
 
-    heightAccumulated += (0.20 * facet.cellToneSigned - 0.45 * crackProfile) * axisWeight;
+    heightAccumulated += (0.16 * facet.cellToneSigned * facetInteriorWeight) * axisWeight;
     gradientAccumulated += chartGradient * axisWeight;
-    fractureCavitySignal += crackProfile * cavityWeight * axisWeight;
-    facetToneAccumulated += (facet.cellToneSigned * 0.55 - crackProfile * 0.65) * toneWeight * axisWeight;
+    facetToneAccumulated += (facet.cellToneSigned * 0.42 * facetInteriorWeight) * toneWeight * axisWeight;
 }
 
 void accumulateStratigraphicBeddingField(
@@ -144,8 +145,7 @@ void accumulateStratigraphicBeddingField(
         2.8 * macroField.x * macroBandWeight + 0.45 * mediumFieldPrimary.x * mediumBandWeight;
     const float3 strataWarpGradient =
         2.8 * macroField.yzw * macroBandWeight + 0.45 * mediumFieldPrimary.yzw * mediumBandWeight;
-    const float warpedElevationMeters =
-        stratigraphicHeightMeters + strataWarpMeters + (stratigraphicBandPhase - 0.5) * 6.0;
+    const float warpedElevationMeters = stratigraphicHeightMeters + strataWarpMeters;
     const float wallBeddingStrength = beddingAnisotropy * beddingExposureShare;
 
     const float macroStrataNyquist = evaluateNyquistAttenuationWeight(9.5, stratigraphicFootprintMeters);
@@ -157,24 +157,24 @@ void accumulateStratigraphicBeddingField(
     if (macroStrataNyquist > 1.0e-3) {
         const float2 macroBed = evaluateStratigraphicBedProfileOneDimensional(warpedElevationMeters, 9.5, 41u);
         strataValue += macroBed.x * 0.52 * macroStrataNyquist;
-        strataVerticalSlope += macroBed.y * 1.95 * macroStrataNyquist;
+        strataVerticalSlope += macroBed.y * 1.65 * macroStrataNyquist;
     }
     if (mesoStrataNyquist > 1.0e-3) {
         const float2 mesoBed = evaluateStratigraphicBedProfileOneDimensional(warpedElevationMeters, 2.4, 157u);
-        strataValue += mesoBed.x * 0.34 * mesoStrataNyquist;
-        strataVerticalSlope += mesoBed.y * 0.72 * mesoStrataNyquist;
+        strataValue += mesoBed.x * 0.32 * mesoStrataNyquist;
+        strataVerticalSlope += mesoBed.y * 0.62 * mesoStrataNyquist;
     }
     if (fineStrataNyquist > 1.0e-3) {
         const float2 fineBed = evaluateStratigraphicBedProfileOneDimensional(warpedElevationMeters, 0.52, 389u);
-        strataValue += fineBed.x * 0.16 * fineStrataNyquist;
-        strataVerticalSlope += fineBed.y * 0.20 * fineStrataNyquist;
+        strataValue += fineBed.x * 0.14 * fineStrataNyquist;
+        strataVerticalSlope += fineBed.y * 0.18 * fineStrataNyquist;
     }
 
-    const float3 bedGradient = (stratigraphicGradientDirectionChart + strataWarpGradient * 0.35) * strataVerticalSlope;
-    heightAccumulated += strataValue * (0.32 * wallBeddingStrength);
+    const float3 bedGradient = (stratigraphicGradientDirectionChart + strataWarpGradient * 0.25) * strataVerticalSlope;
+    heightAccumulated += strataValue * (0.20 * wallBeddingStrength);
     gradientAccumulated += bedGradient * wallBeddingStrength;
     beddingAlbedoSignalOut = strataValue * wallBeddingStrength;
-    beddingCavitySignalOut = (1.0 - smoothstep(-0.58, 0.12, strataValue)) * wallBeddingStrength;
+    beddingCavitySignalOut = (1.0 - smoothstep(-0.58, 0.12, strataValue)) * wallBeddingStrength * 0.45;
 }
 
 // Organic wind-sculpted sastrugi and sand drift relief using non-periodic wind-stretched 3D gradient noise

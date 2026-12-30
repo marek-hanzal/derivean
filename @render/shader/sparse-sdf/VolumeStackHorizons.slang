@@ -171,7 +171,7 @@ StratigraphicHorizonSample evaluateStratigraphicHorizonsAndBracket3D(
     const float activeTop = activeHorizon.depthThicknessHardnessBrittleness.x;
     const float activeThickness = max(activeHorizon.depthThicknessHardnessBrittleness.y, 0.10);
     const float contactWidth =
-        min(max(lerp(0.55, 0.14, activeUnconformity), filterWidthMeters * 0.65), activeThickness * 0.49);
+        min(max(lerp(1.80, 0.75, activeUnconformity), filterWidthMeters * 0.65), activeThickness * 0.49);
 
     bracketOut.valid = true;
     bracketOut.activeTopMeters = activeTop;
@@ -250,16 +250,16 @@ StratigraphicHorizonSample evaluateStratigraphicHorizonsAndBracket3D(
     result.hardness = saturate(hardness + subResistance * 0.24 * hardnessContrast);
     result.brittleness = saturate(brittleness + subResistance * 0.20 * brittlenessContrast);
     if (evaluateOptics) {
-        const float bedLuminanceModulation = lerp(1.0, lerp(0.84, 1.12, bandPhase), subStrataNyquist);
-        const float partingDarkening = lerp(1.0, 0.66, partingSeam * saturate(hardnessContrast * 0.85));
+        const float bedLuminanceModulation = lerp(1.0, lerp(0.95, 1.05, bandPhase), subStrataNyquist);
+        const float partingDarkening = 1.0;
         result.linearAlbedoRgb =
             clamp(albedoRgb * (bedLuminanceModulation * partingDarkening), float3(0.008), float3(0.95));
-        result.roughness = saturate(roughness + partingSeam * 0.08);
+        result.roughness = saturate(roughness);
         result.primaryMatterClass = activeMatterClass;
         result.secondaryMatterClass = secondaryMatterClass;
         result.secondaryMatterBlend = saturate(secondaryBlend);
         result.stratigraphicBandPhase = bandPhase;
-        result.partingSeamIntensity = partingSeam;
+        result.partingSeamIntensity = 0.0;
     }
     return result;
 }

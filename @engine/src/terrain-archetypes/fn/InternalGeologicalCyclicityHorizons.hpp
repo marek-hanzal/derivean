@@ -85,7 +85,7 @@ inline void populateConservedCyclicFallbackHorizons(const WorldArchetypeContext&
                                                         : glm::mix(surfaceExplorer::aridSandstoneOchreAlbedoRgb,
                                                                    surfaceExplorer::redbedSandstoneAlbedoRgb, 0.62f);
                 const float tintBlend = static_cast<float>(
-                    std::clamp(static_cast<double>(row.oxidationTintWeight) * aridityOxidation * 0.72, 0.0, 0.72));
+                    std::clamp(static_cast<double>(row.oxidationTintWeight) * aridityOxidation * 0.25, 0.0, 0.25));
                 horizon.linearAlbedoRgb =
                     sanitizeLinearAlbedoRgb(glm::mix(horizon.linearAlbedoRgb, oxidizedTargetRgb, tintBlend));
             }

@@ -83,7 +83,7 @@ VolumetricMatterShadingResult evaluateVolumetricMatterShading(
 
     // Preserve authoritative CPU mineralogy hue: strictly apply subtle multiplicative luminance/mineral breakup.
     const float albedoModulation =
-        clamp(1.0 + microstructureParameters.albedoContrastAmplitude * microstructure.albedoGrainSignal, 0.74, 1.26);
+        clamp(1.0 + microstructureParameters.albedoContrastAmplitude * microstructure.albedoGrainSignal, 0.86, 1.14);
     float3 shadedAlbedo = clamp(input.linearAlbedoRgb * albedoModulation, float3(0.0015), float3(0.96));
     float resolvedRoughness = clamp(input.roughness + microstructure.roughnessDelta, 0.12, 0.97);
 

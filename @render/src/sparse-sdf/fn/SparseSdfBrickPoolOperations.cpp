@@ -1,4 +1,4 @@
-// Cohesive 4-ring Sparse SDF Brick Pool streaming planner (313 lines): power-of-two indirection wrapping, out-of-window
+// Cohesive 4-ring Sparse SDF Brick Pool streaming planner (329 lines): power-of-two indirection wrapping, out-of-window
 // brick eviction into the 3-frame quarantine, coarse-to-fine allocation, and O(1) active brick bounds/proximity update.
 #include "sparse-sdf/fn/SparseSdfBrickPoolOperations.hpp"
 
@@ -24,12 +24,10 @@ namespace {
 }
 
 void evictOutOfWindowActiveRingBricks(SparseSdfBrickPoolState& poolState, std::uint32_t ringIndex,
-                                      glm::ivec3 targetOrigin, std::uint64_t currentFrameNumber,
-                                      std::vector<SparseSdfIndirectionUpdate>& indirectionUpdatesOut) {
+                                      glm::ivec3 targetOrigin, std::uint64_t currentFrameNumber) {
     auto& ring = poolState.rings[ringIndex];
     const auto activeHorizontal = static_cast<std::int32_t>(ring.horizontalDimension);
     const auto activeVertical = static_cast<std::int32_t>(ring.verticalDimension);
-    const std::uint32_t zSliceOffset = ringIndex * sparseSdfIndirectionZSliceStride;
     std::size_t index = 0U;
     while (index < poolState.activeBricks.size()) {
         const ActiveSparseSdfBrickRecord record = poolState.activeBricks[index];
@@ -45,18 +43,27 @@ void evictOutOfWindowActiveRingBricks(SparseSdfBrickPoolState& poolState, std::u
         }
         ring.slotByWrappedIndex[record.wrappedFlatIndex] = sparseSdfBrickEmptyAirSentinel;
         ring.populatedByWrappedIndex[record.wrappedFlatIndex] = 0U;
-        const std::uint32_t wrappedX =
-            wrapRingCoordinatePowerOfTwo(record.brickCoordinate.x, ring.wrapHorizontalDimension);
-        const std::uint32_t wrappedY =
-            wrapRingCoordinatePowerOfTwo(record.brickCoordinate.y, ring.wrapVerticalDimension);
-        const std::uint32_t wrappedZ =
-            wrapRingCoordinatePowerOfTwo(record.brickCoordinate.z, ring.wrapHorizontalDimension);
-        indirectionUpdatesOut.push_back(SparseSdfIndirectionUpdate{
-            .texelCoordinateAndValue = {wrappedX, wrappedY, wrappedZ + zSliceOffset, sparseSdfBrickEmptyAirSentinel},
-        });
+        markSparseSdfWrappedIndexDirty(ring, record.wrappedFlatIndex);
         // quarantineSparseSdfBrickSlot swap-pops activeBricks[index], so re-inspect index without incrementing.
         quarantineSparseSdfBrickSlot(poolState, record.slotIndex, currentFrameNumber);
     }
+}
+
+void flushDeduplicatedRingIndirectionUpdates(SparseSdfRingResidentTable& ring, std::uint32_t ringIndex,
+                                             std::vector<SparseSdfIndirectionUpdate>& indirectionUpdatesOut) {
+    const std::uint32_t zSliceOffset = ringIndex * sparseSdfIndirectionZSliceStride;
+    for (const std::uint32_t wrappedFlatIndex : ring.dirtyWrappedIndices) {
+        ring.dirtyIndirectionMarks[wrappedFlatIndex] = 0U;
+        const std::uint32_t wrappedX = wrappedFlatIndex % ring.wrapHorizontalDimension;
+        const std::uint32_t sliceIndex = wrappedFlatIndex / ring.wrapHorizontalDimension;
+        const std::uint32_t wrappedY = sliceIndex % ring.wrapVerticalDimension;
+        const std::uint32_t wrappedZ = sliceIndex / ring.wrapVerticalDimension;
+        indirectionUpdatesOut.push_back(SparseSdfIndirectionUpdate{
+            .texelCoordinateAndValue = {wrappedX, wrappedY, wrappedZ + zSliceOffset,
+                                        ring.slotByWrappedIndex[wrappedFlatIndex]},
+        });
+    }
+    ring.dirtyWrappedIndices.clear();
 }
 
 } // namespace
@@ -85,6 +92,8 @@ void resetSparseSdfBrickPool(SparseSdfBrickPoolState& poolState) {
         ring.slotByWrappedIndex.assign(cellCount, sparseSdfBrickEmptyAirSentinel);
         ring.coordinateByWrappedIndex.assign(cellCount, glm::ivec3{0, 0, 0});
         ring.populatedByWrappedIndex.assign(cellCount, 0U);
+        ring.dirtyIndirectionMarks.assign(cellCount, 0U);
+        ring.dirtyWrappedIndices.clear();
         poolState.ringOrigins[ringIndex] = glm::ivec3{0, 0, 0};
         poolState.ringInitialized[ringIndex] = false;
     }
@@ -93,6 +102,8 @@ void resetSparseSdfBrickPool(SparseSdfBrickPoolState& poolState) {
     poolState.activeBricksMaximumElevationMeters = 1.0e6f;
     poolState.minimumDistanceToActiveBrickMeters = 1.0e6f;
     poolState.hasPendingProgressiveBricks = false;
+    poolState.hasPendingRingThreeBricks = false;
+    poolState.ringThreeWarmedUp = false;
     poolState.warmedUp = false;
     poolState.initialized = true;
 }
@@ -109,6 +120,7 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
     indirectionUpdatesOut.clear();
     bakeJobsOut.clear();
     poolState.hasPendingProgressiveBricks = false;
+    poolState.hasPendingRingThreeBricks = false;
 
     if (forceFullRebuild) {
         // Evict all currently allocated bricks into the 3-frame quarantine so we never overwrite in-flight GPU slots.
@@ -154,14 +166,13 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
         poolState.ringInitialized[ringIndex] = true;
         if (originShifted && (ring.wrapHorizontalDimension != ring.horizontalDimension ||
                               ring.wrapVerticalDimension != ring.verticalDimension)) {
-            evictOutOfWindowActiveRingBricks(poolState, ringIndex, targetOrigin, currentFrameNumber,
-                                             indirectionUpdatesOut);
+            evictOutOfWindowActiveRingBricks(poolState, ringIndex, targetOrigin, currentFrameNumber);
         }
 
         const std::uint32_t zSliceOffset = ringIndex * sparseSdfIndirectionZSliceStride;
         const std::uint32_t deferredFallbackSentinel = ringIndex + 1U < sparseSdfRingCount
                                                            ? sparseSdfBrickFallbackCoarserSentinel
-                                                           : sparseSdfBrickEmptyAirSentinel;
+                                                           : sparseSdfBrickUnbakedHeightfieldSentinel;
         for (std::uint32_t localIndexZ = 0U; localIndexZ < ring.horizontalDimension; ++localIndexZ) {
             const std::int32_t brickIndexZ = targetOrigin.z + static_cast<std::int32_t>(localIndexZ);
             const std::uint32_t wrappedZ = wrapRingCoordinatePowerOfTwo(brickIndexZ, ring.wrapHorizontalDimension);
@@ -204,25 +215,27 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
                     const bool outsideBandAVerticalReach =
                         brickMinimumY > observerChartMeters.y + bandAVerticalReachMeters ||
                         brickMaximumY < observerChartMeters.y - bandAVerticalReachMeters;
-                    const float upwardPadding = upwardMargin + 1.5f * voxelSize + 0.5f * brickEdge;
-                    const float downwardPadding = downwardMargin + 1.5f * voxelSize + 0.5f * brickEdge;
+                    const float upwardPadding = upwardMargin + 1.5f * voxelSize + 0.25f * brickEdge;
+                    const float downwardPadding = downwardMargin + 1.5f * voxelSize + 0.25f * brickEdge;
 
                     const std::uint32_t previousSlot = ring.slotByWrappedIndex[wrappedFlatIndex];
-                    if (outsideBandAVerticalReach || brickMinimumY > maximumElevationMeters + upwardPadding ||
-                        brickMaximumY < minimumElevationMeters - downwardPadding) {
-                        // Coarse pre-pass surface cull: pure empty air or deep bedrock brick -> 0 pool slots allocated!
-                        const std::uint32_t culledSentinel = brickMinimumY > maximumElevationMeters + upwardPadding
-                                                                 ? sparseSdfBrickEmptyAirSentinel
-                                                                 : sparseSdfBrickSolidInteriorSentinel;
+                    const bool strictlyAboveTerrain = brickMinimumY > maximumElevationMeters + upwardPadding;
+                    const bool strictlyBelowTerrain = brickMaximumY < minimumElevationMeters - downwardPadding;
+                    if (strictlyAboveTerrain || strictlyBelowTerrain || outsideBandAVerticalReach) {
+                        // Coarse pre-pass surface cull: strictly above terrain -> EmptyAir, strictly below ->
+                        // SolidInterior, otherwise outside Band A reach -> UnbakedHeightfield (never fake SolidInterior
+                        // on tall ridges or EmptyAir on out-of-reach terrain!).
+                        const std::uint32_t culledSentinel =
+                            strictlyAboveTerrain ? sparseSdfBrickEmptyAirSentinel
+                                                 : (strictlyBelowTerrain ? sparseSdfBrickSolidInteriorSentinel
+                                                                         : sparseSdfBrickUnbakedHeightfieldSentinel);
                         if (previousSlot < sparseSdfTotalBrickSlotCapacity) {
                             quarantineSparseSdfBrickSlot(poolState, previousSlot, currentFrameNumber);
                         }
                         ring.slotByWrappedIndex[wrappedFlatIndex] = culledSentinel;
                         ring.coordinateByWrappedIndex[wrappedFlatIndex] = brickCoordinate;
                         ring.populatedByWrappedIndex[wrappedFlatIndex] = 1U;
-                        indirectionUpdatesOut.push_back(SparseSdfIndirectionUpdate{
-                            .texelCoordinateAndValue = {wrappedX, wrappedY, wrappedZ + zSliceOffset, culledSentinel},
-                        });
+                        markSparseSdfWrappedIndexDirty(ring, wrappedFlatIndex);
                         continue;
                     }
 
@@ -231,15 +244,15 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
                     // as Slot 0!
                     if (scheduledBakes >= bakeBudget || poolState.freeSlotIndices.empty()) {
                         poolState.hasPendingProgressiveBricks = true;
+                        if (ringIndex + 1U == sparseSdfRingCount) {
+                            poolState.hasPendingRingThreeBricks = true;
+                        }
                         if (previousSlot < sparseSdfTotalBrickSlotCapacity) {
                             quarantineSparseSdfBrickSlot(poolState, previousSlot, currentFrameNumber);
                         }
                         ring.slotByWrappedIndex[wrappedFlatIndex] = deferredFallbackSentinel;
                         ring.populatedByWrappedIndex[wrappedFlatIndex] = 0U;
-                        indirectionUpdatesOut.push_back(SparseSdfIndirectionUpdate{
-                            .texelCoordinateAndValue = {wrappedX, wrappedY, wrappedZ + zSliceOffset,
-                                                        deferredFallbackSentinel},
-                        });
+                        markSparseSdfWrappedIndexDirty(ring, wrappedFlatIndex);
                         continue;
                     }
 
@@ -254,6 +267,7 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
                     ring.slotByWrappedIndex[wrappedFlatIndex] = allocatedSlot;
                     ring.coordinateByWrappedIndex[wrappedFlatIndex] = brickCoordinate;
                     ring.populatedByWrappedIndex[wrappedFlatIndex] = 1U;
+                    markSparseSdfWrappedIndexDirty(ring, wrappedFlatIndex);
                     registerActiveSparseSdfBrick(poolState, ActiveSparseSdfBrickRecord{
                                                                 .brickCoordinate = brickCoordinate,
                                                                 .slotIndex = allocatedSlot,
@@ -261,9 +275,6 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
                                                                 .wrappedFlatIndex = wrappedFlatIndex,
                                                                 .brickEdgeMeters = brickEdge,
                                                             });
-                    indirectionUpdatesOut.push_back(SparseSdfIndirectionUpdate{
-                        .texelCoordinateAndValue = {wrappedX, wrappedY, wrappedZ + zSliceOffset, allocatedSlot},
-                    });
                     bakeJobsOut.push_back(SparseSdfBrickBakeJob{
                         .brickOriginAndRing = {brickIndexX, brickIndexY, brickIndexZ,
                                                static_cast<std::int32_t>(ringIndex)},
@@ -273,6 +284,11 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
                 }
             }
         }
+        // Emit strictly ONE indirection update per changed wrapped texel so eviction and allocation NEVER race on GPU!
+        flushDeduplicatedRingIndirectionUpdates(ring, ringIndex, indirectionUpdatesOut);
+    }
+    if (!poolState.hasPendingRingThreeBricks) {
+        poolState.ringThreeWarmedUp = true;
     }
     if (!poolState.hasPendingProgressiveBricks) {
         poolState.warmedUp = true;

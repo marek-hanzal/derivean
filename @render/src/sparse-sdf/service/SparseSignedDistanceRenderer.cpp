@@ -137,11 +137,17 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
             ++brickPoolGeneration_;
         }
     } else if (identityChanged) {
-        resetSparseSdfBrickPool(brickPoolState_);
+        // Evict with 3-frame slot quarantine so in-flight GPU atlas slots are never overwritten on chart reanchor.
+        if (brickPoolState_.initialized) {
+            evictAllSparseSdfRingSlots(brickPoolState_, frameCounter_);
+        } else {
+            resetSparseSdfBrickPool(brickPoolState_);
+        }
         ++brickPoolGeneration_;
     }
 
-    const bool bandAActive = bandAEligible && brickPoolState_.activeAllocatedSlotCount > 0U &&
+    const bool ringThreeReady = brickPoolState_.ringThreeWarmedUp || !brickPoolState_.hasPendingRingThreeBricks;
+    const bool bandAActive = bandAEligible && ringThreeReady && brickPoolState_.activeAllocatedSlotCount > 0U &&
                              brickPoolState_.minimumDistanceToActiveBrickMeters <= sparseSdfBandAOuterRadiusMeters;
     activeGridUniforms_ =
         detail::buildSparseSdfGridUniforms(explorer, *relief, planetRadiusMeters, surfaceUniforms, observerChartMeters,

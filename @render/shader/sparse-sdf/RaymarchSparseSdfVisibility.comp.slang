@@ -1,7 +1,8 @@
-// Band A (0..150 m) GPU Sparse 3D SDF Compute Raymarcher Pass 1 into #614 Unified Visibility Buffer Channel 6:
+// Band A (0..142 m) GPU Sparse 3D SDF Compute Raymarcher Pass 1 into #614 Unified Visibility Buffer Channel 6:
 // decoupled low-register sphere-tracer (zero VolumeStack/stratigraphy register pressure -> maximum GPU occupancy)
-// with sky-slab early-out, last-brick indirection cache, first-candidate-ring DDA empty-brick skipping,
-// HW trilinear sphere tracing (Hart 1996), field-only [125..148 m] Band A<->B convergence, and 5-step secant refinement.
+// with upward sky-slab early-out, last-brick indirection cache, first-candidate-ring DDA empty-brick skipping,
+// analytical heightfield SDF fallback on unbaked/vertical-exit/solid-interior bricks (zero sky holes or cube faces),
+// conservative 0.62x sphere tracing, [100..130 m] Band A<->B convergence, and bracketed 5-step secant refinement.
 #include "planet-surface/PlanetChartProjectionCommon.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
 #include "sparse-sdf/SparseSdfRaymarchCommon.slang"
@@ -27,24 +28,35 @@ Texture3D<uint> sparseSdfIndirectionClipmap;
 WTexture2D<uint2> visibilityPayloadTexture;
 #endif
 
+float evaluateAnalyticalHeightfieldSdfMeters(float3 chartPointMeters) {
+    const float2 elevationAndSlope =
+        sampleColumnElevationAndSlope(gridUniforms, columnContextClipmap, chartPointMeters.xz);
+    const float slopeGradient = max(elevationAndSlope.y, 0.0);
+    return (chartPointMeters.y - elevationAndSlope.x) * rsqrt(1.0 + slopeGradient * slopeGradient);
+}
+
 float blendBrickSdfWithBandAConvergence(float3 chartPointMeters, float brickSignedDistanceMeters) {
     const float carvingEnvelope = computeBandACarvingEnvelope(gridUniforms, chartPointMeters);
     if (carvingEnvelope >= 0.9999) {
         return brickSignedDistanceMeters;
     }
-    const float2 elevationAndSlope = sampleColumnElevationAndSlope(gridUniforms, columnContextClipmap, chartPointMeters.xz);
-    const float slopeGradient = max(elevationAndSlope.y, 0.0);
-    const float baseHeightfieldDistanceMeters =
-        (chartPointMeters.y - elevationAndSlope.x) * rsqrt(1.0 + slopeGradient * slopeGradient);
+    const float baseHeightfieldDistanceMeters = evaluateAnalyticalHeightfieldSdfMeters(chartPointMeters);
     return lerp(baseHeightfieldDistanceMeters, brickSignedDistanceMeters, carvingEnvelope);
 }
 
-float evaluatePoolDistanceScalar(float3 chartPointMeters, float rayDistanceMeters,
-                                 inout SparseSdfIndirectionCache indirectionCache) {
+float evaluateRaymarchDistanceScalar(float3 chartPointMeters, float rayDistanceMeters, bool forceAnalyticalHeightfield,
+                                     inout SparseSdfIndirectionCache indirectionCache) {
+    if (forceAnalyticalHeightfield) {
+        return evaluateAnalyticalHeightfieldSdfMeters(chartPointMeters);
+    }
     const uint firstRing = resolveFirstCandidateSparseSdfRing(gridUniforms, chartPointMeters);
     const SparseSdfRingQuery query = sampleSparseSdfBrickPoolCached(
         gridUniforms, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, chartPointMeters, firstRing, indirectionCache);
-    return rayDistanceMeters > 124.0
+    if (!query.valid || query.slotIndex == sparseSdfBrickUnbakedHeightfieldSentinel ||
+        query.slotIndex == sparseSdfBrickSolidInteriorSentinel) {
+        return evaluateAnalyticalHeightfieldSdfMeters(chartPointMeters);
+    }
+    return rayDistanceMeters > 96.0
                ? blendBrickSdfWithBandAConvergence(chartPointMeters, query.signedDistanceMeters)
                : query.signedDistanceMeters;
 }
@@ -74,7 +86,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     const float nearPlaneMeters = max(cameraFrame.viewLookAndNearPlaneMeters.w, 0.05);
     const float farPlaneMeters = max(cameraFrame.viewRightScaledAndFarPlaneMeters.w, 100.0);
-    const float bandAOuterRadiusMeters = max(gridUniforms.chartSouthWorldAndBandAOuter.w, 150.0);
+    const float bandAOuterRadiusMeters = max(gridUniforms.chartSouthWorldAndBandAOuter.w, 142.0);
 
     const uint pixelLinearIndex = pixelCoordinate.y * targetWidth + pixelCoordinate.x;
     const uint existingDepthBits = visibilityDepthBuffer[pixelLinearIndex];
@@ -82,8 +94,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     if (existingDepthBits != 0u) {
         const float existingLinearDepthMeters =
             convertVisibilityDepthToLinearMeters(asfloat(existingDepthBits), nearPlaneMeters, farPlaneMeters);
-        const float existingRayDistanceMeters = existingLinearDepthMeters * length(rayFrame.centerRay);
-        maximumRayDistanceMeters = min(maximumRayDistanceMeters, existingRayDistanceMeters + 0.02);
+        maximumRayDistanceMeters = min(maximumRayDistanceMeters, existingLinearDepthMeters * length(rayFrame.centerRay) + 0.02);
     }
     if (maximumRayDistanceMeters <= nearPlaneMeters) {
         return;
@@ -92,100 +103,119 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float3 inverseRayDirection = computeSafeInverseRayDirection(rayDirectionChartUnit);
     float rayDistanceMeters = nearPlaneMeters;
     if (gridUniforms.activeBrickVerticalBoundsAndLapseRate.z > 0.5) {
-        const float slabMinimumY = gridUniforms.activeBrickVerticalBoundsAndLapseRate.x;
         const float slabMaximumY = gridUniforms.activeBrickVerticalBoundsAndLapseRate.y;
-        if (abs(rayDirectionChartUnit.y) < 1.0e-5) {
-            if (rayOriginChartMeters.y < slabMinimumY || rayOriginChartMeters.y > slabMaximumY) {
+        if (rayOriginChartMeters.y > slabMaximumY) {
+            if (rayDirectionChartUnit.y >= -1.0e-5) {
                 return;
             }
-        } else {
-            const float slabDistanceA = (slabMinimumY - rayOriginChartMeters.y) * inverseRayDirection.y;
-            const float slabDistanceB = (slabMaximumY - rayOriginChartMeters.y) * inverseRayDirection.y;
-            const float slabEntryDistance = min(slabDistanceA, slabDistanceB);
-            const float slabExitDistance = max(slabDistanceA, slabDistanceB);
-            if (slabExitDistance < rayDistanceMeters || slabEntryDistance > maximumRayDistanceMeters) {
+            const float entryDistance = (slabMaximumY - rayOriginChartMeters.y) * inverseRayDirection.y;
+            if (entryDistance > maximumRayDistanceMeters) {
                 return;
             }
-            rayDistanceMeters = max(rayDistanceMeters, slabEntryDistance);
-            maximumRayDistanceMeters = min(maximumRayDistanceMeters, slabExitDistance);
-            if (rayDistanceMeters >= maximumRayDistanceMeters) {
-                return;
-            }
+            rayDistanceMeters = max(rayDistanceMeters, entryDistance);
         }
     }
 
-    // Hierarchical DDA brick skip + conservative sphere tracing across cascaded 4-ring Sparse SDF Brick Pool.
     float previousRayDistanceMeters = rayDistanceMeters;
     float previousSdfMeters = 1.0;
     bool foundHit = false;
+    bool hitUsedHeightfieldFallback = false;
     uint hitRingIndex = 0u;
+    float hitToleranceAtBreakMeters = 0.004;
     SparseSdfIndirectionCache indirectionCache = makeEmptySparseSdfIndirectionCache();
 
     [loop]
-    for (uint stepIndex = 0u; stepIndex < 160u; ++stepIndex) {
-        if (rayDistanceMeters >= maximumRayDistanceMeters) {
-            break;
-        }
+    for (uint stepIndex = 0u; stepIndex < 224u && rayDistanceMeters < maximumRayDistanceMeters; ++stepIndex) {
         const float3 samplePoint = rayOriginChartMeters + rayDirectionChartUnit * rayDistanceMeters;
-        const uint firstRing = resolveFirstCandidateSparseSdfRing(gridUniforms, samplePoint);
         const SparseSdfRingQuery query = sampleSparseSdfBrickPoolCached(
-            gridUniforms, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, samplePoint, firstRing, indirectionCache);
-        if (!query.valid) {
-            break;
-        }
-        if (query.slotIndex == sparseSdfBrickEmptyAirSentinel) {
-            const float exitStep = computeBrickSlabExitDistanceMetersFast(
-                samplePoint, rayDirectionChartUnit, inverseRayDirection, query.brickCoordinate, query.brickEdgeMeters);
+            gridUniforms, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, samplePoint,
+            resolveFirstCandidateSparseSdfRing(gridUniforms, samplePoint), indirectionCache);
+        const bool useAnalyticalFallback =
+            !query.valid || query.slotIndex == sparseSdfBrickUnbakedHeightfieldSentinel ||
+            query.slotIndex == sparseSdfBrickSolidInteriorSentinel;
+        if (!useAnalyticalFallback && query.slotIndex == sparseSdfBrickEmptyAirSentinel) {
             previousRayDistanceMeters = rayDistanceMeters;
             previousSdfMeters = max(query.brickEdgeMeters * 0.5, 0.25);
-            rayDistanceMeters += exitStep;
+            rayDistanceMeters += computeBrickSlabExitDistanceMetersFast(
+                samplePoint, rayDirectionChartUnit, inverseRayDirection, query.brickCoordinate, query.brickEdgeMeters);
             continue;
         }
-        if (query.slotIndex == sparseSdfBrickSolidInteriorSentinel) {
-            if (stepIndex == 0u) {
-                // Camera started inside a coarse solid-interior envelope; step forward instead of blanking the screen.
-                rayDistanceMeters += max(query.voxelSizeMeters, 0.25);
+
+        const float sdfMeters = useAnalyticalFallback
+                                    ? evaluateAnalyticalHeightfieldSdfMeters(samplePoint)
+                                    : (rayDistanceMeters > 96.0
+                                           ? blendBrickSdfWithBandAConvergence(samplePoint, query.signedDistanceMeters)
+                                           : query.signedDistanceMeters);
+        const float hitToleranceMeters = 0.002 + 0.00075 * rayDistanceMeters;
+        if (sdfMeters <= hitToleranceMeters) {
+            if (stepIndex == 0u && sdfMeters < -0.25) {
+                rayDistanceMeters += max(useAnalyticalFallback ? 0.25 : query.voxelSizeMeters, 0.25);
                 continue;
             }
             foundHit = true;
-            hitRingIndex = query.ringIndex;
-            break;
-        }
-
-        const float sdfMeters =
-            rayDistanceMeters > 124.0
-                ? blendBrickSdfWithBandAConvergence(samplePoint, query.signedDistanceMeters)
-                : query.signedDistanceMeters;
-        const float hitToleranceMeters = 0.002 + 0.00075 * rayDistanceMeters;
-        if (sdfMeters <= hitToleranceMeters) {
-            foundHit = true;
-            hitRingIndex = query.ringIndex;
+            hitUsedHeightfieldFallback = useAnalyticalFallback;
+            hitRingIndex = query.valid ? query.ringIndex : (sparseSdfRingCount - 1u);
+            hitToleranceAtBreakMeters = hitToleranceMeters;
             break;
         }
         previousRayDistanceMeters = rayDistanceMeters;
         previousSdfMeters = sdfMeters;
-        const float minimumStep = max(query.voxelSizeMeters * 0.22, 0.025);
-        rayDistanceMeters += max(sdfMeters * 0.88, minimumStep);
+        const float voxelSizeMeters = useAnalyticalFallback ? 0.5 : query.voxelSizeMeters;
+        const float minimumStep = max(voxelSizeMeters * 0.18, 0.015 * (1.0 + 0.02 * rayDistanceMeters));
+        rayDistanceMeters += max(sdfMeters * 0.62, minimumStep);
     }
 
+    if (!foundHit && rayDistanceMeters < maximumRayDistanceMeters) {
+        const float rescueStep = max((maximumRayDistanceMeters - rayDistanceMeters) * (1.0 / 16.0), 0.25);
+        [loop]
+        for (uint rescueIndex = 0u; rescueIndex < 16u && rayDistanceMeters < maximumRayDistanceMeters; ++rescueIndex) {
+            const float rescueSdf =
+                evaluateAnalyticalHeightfieldSdfMeters(rayOriginChartMeters + rayDirectionChartUnit * rayDistanceMeters);
+            const float rescueTolerance = 0.02 + 0.001 * rayDistanceMeters;
+            if (rescueSdf <= rescueTolerance) {
+                foundHit = true;
+                hitUsedHeightfieldFallback = true;
+                hitRingIndex = sparseSdfRingCount - 1u;
+                hitToleranceAtBreakMeters = rescueTolerance;
+                break;
+            }
+            previousRayDistanceMeters = rayDistanceMeters;
+            previousSdfMeters = rescueSdf;
+            rayDistanceMeters += max(rescueSdf * 0.62, rescueStep);
+        }
+    }
     if (!foundHit) {
         return;
     }
 
-    // 5-step secant + bisection root refinement on hardware-trilinear R16_FLOAT brick pool.
     float lowDistance = previousRayDistanceMeters;
     float highDistance = rayDistanceMeters;
     float lowValue = max(previousSdfMeters, 0.0);
-    float highValue = evaluatePoolDistanceScalar(rayOriginChartMeters + rayDirectionChartUnit * highDistance,
-                                                 highDistance, indirectionCache);
+    float highValue = evaluateRaymarchDistanceScalar(
+        rayOriginChartMeters + rayDirectionChartUnit * highDistance, highDistance, hitUsedHeightfieldFallback,
+        indirectionCache);
+    if (highValue >= 0.0) {
+        const float probeDistance =
+            min(highDistance + max(hitToleranceAtBreakMeters * 1.5, 0.01), maximumRayDistanceMeters);
+        const float probeValue = evaluateRaymarchDistanceScalar(
+            rayOriginChartMeters + rayDirectionChartUnit * probeDistance, probeDistance, hitUsedHeightfieldFallback,
+            indirectionCache);
+        if (probeValue < highValue) {
+            lowDistance = highDistance;
+            lowValue = highValue;
+            highDistance = probeDistance;
+            highValue = probeValue;
+        }
+    }
     if (highValue < 0.0 && lowValue > 0.0) {
         [unroll]
         for (uint refineIndex = 0u; refineIndex < 5u; ++refineIndex) {
             const float denominator = lowValue - highValue;
-            const float secantFraction = denominator > 1.0e-5 ? clamp(lowValue / denominator, 0.15, 0.85) : 0.5;
-            const float midDistance = lerp(lowDistance, highDistance, secantFraction);
-            const float midValue = evaluatePoolDistanceScalar(
-                rayOriginChartMeters + rayDirectionChartUnit * midDistance, midDistance, indirectionCache);
+            const float midDistance =
+                lerp(lowDistance, highDistance, denominator > 1.0e-5 ? clamp(lowValue / denominator, 0.15, 0.85) : 0.5);
+            const float midValue = evaluateRaymarchDistanceScalar(
+                rayOriginChartMeters + rayDirectionChartUnit * midDistance, midDistance, hitUsedHeightfieldFallback,
+                indirectionCache);
             if (midValue > 0.0) {
                 lowDistance = midDistance;
                 lowValue = midValue;
@@ -202,15 +232,9 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float3 hitEyeRelativeMeters = projectPlanetChartPointToEyeRelativeMeters(
         surfaceUniforms, hitChartPointMeters.xz, hitChartPointMeters.y, hitOutwardUnit);
     const float4 clipPosition = mul(surfaceUniforms.viewProjection, float4(hitEyeRelativeMeters, 1.0));
-    if (clipPosition.w <= 1.0e-5) {
-        return;
-    }
-    const float hitDeviceDepth = clipPosition.z / clipPosition.w;
-    if (hitDeviceDepth <= 0.0) {
-        return;
-    }
+    const float hitDeviceDepth = clipPosition.w > 1.0e-5 ? (clipPosition.z / clipPosition.w) : 0.0;
     const uint hitDepthBits = asuint(hitDeviceDepth);
-    if (hitDepthBits <= existingDepthBits) {
+    if (hitDeviceDepth <= 0.0 || hitDepthBits <= existingDepthBits) {
         return;
     }
 

@@ -123,7 +123,7 @@ FractureBreakupResult evaluateFractureBreakupFromCache3D(SparseSdfGridUniforms g
                                                          float3 offsetFromCenterMeters) {
     FractureBreakupResult result;
     result.signedDistanceMeters = currentSignedDistanceMeters;
-    result.fractureProximity = warpSample.faultProximity;
+    result.fractureProximity = warpSample.faultProximity * bandACarvingEnvelope;
 
     const float fractureAperture = max(recipe.pass4FracturePrimary.w, 0.0);
     const float activeWeight = saturate(columnContext.gatesAndExposure.z) * bandACarvingEnvelope;
@@ -199,7 +199,7 @@ FractureBreakupResult evaluateFractureBreakup3D(SparseSdfGridUniforms grid, floa
         abs(currentSignedDistanceMeters) >= 9.0) {
         FractureBreakupResult passthrough;
         passthrough.signedDistanceMeters = currentSignedDistanceMeters;
-        passthrough.fractureProximity = warpSample.faultProximity;
+        passthrough.fractureProximity = warpSample.faultProximity * bandACarvingEnvelope;
         return passthrough;
     }
     const FractureCenterCache cache = prepareFractureCenterCache3D(grid, chartPointMeters, recipe, warpSample, false);

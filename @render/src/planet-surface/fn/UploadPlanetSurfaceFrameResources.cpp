@@ -54,10 +54,14 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
         }
 
         if (inputs.gpuSurfelRenderer != nullptr) {
-            if (!inputs.gpuSurfelRenderer->prepareAndScatterFrame(inputs.commandBuffer, sdfRenderer)) {
-                return false;
+            if (inputs.drawOptions->enableThreeDimensionalSurfels) {
+                if (!inputs.gpuSurfelRenderer->prepareAndScatterFrame(inputs.commandBuffer, sdfRenderer)) {
+                    return false;
+                }
+                accumulatedGpuUploadMilliseconds += inputs.gpuSurfelRenderer->lastScatterEncodeMilliseconds();
+            } else {
+                inputs.gpuSurfelRenderer->setInactiveForCurrentFrame();
             }
-            accumulatedGpuUploadMilliseconds += inputs.gpuSurfelRenderer->lastScatterEncodeMilliseconds();
         }
     }
 

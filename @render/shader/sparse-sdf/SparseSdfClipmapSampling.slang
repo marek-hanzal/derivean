@@ -166,6 +166,17 @@ GpuColumnContextCell sampleColumnContextCellWithFluidSupport(SparseSdfGridUnifor
     return fineCell;
 }
 
+GpuColumnContextCell sampleExactRingColumnContextCell(SparseSdfGridUniforms grid,
+                                                      ColumnContextClipmapBuffer clipmapBuffer, float2 chartXZ,
+                                                      uint ringIndex) {
+    const SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCornersForExactRing(grid, chartXZ, ringIndex);
+    const GpuColumnContextCell cell00 = loadColumnContextCellFromBuffer(clipmapBuffer, corners.index00);
+    const GpuColumnContextCell cell10 = loadColumnContextCellFromBuffer(clipmapBuffer, corners.index10);
+    const GpuColumnContextCell cell01 = loadColumnContextCellFromBuffer(clipmapBuffer, corners.index01);
+    const GpuColumnContextCell cell11 = loadColumnContextCellFromBuffer(clipmapBuffer, corners.index11);
+    return blendColumnContextCells(cell00, cell10, cell01, cell11, corners.bilinearFraction);
+}
+
 GpuColumnContextCell sampleColumnContextCell(SparseSdfGridUniforms grid, ColumnContextClipmapBuffer clipmapBuffer,
                                              float2 chartXZ) {
     float unusedFluidSupportElevationMeters = 0.0;

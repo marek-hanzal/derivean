@@ -5,6 +5,7 @@
 #include "gpu-meshlets/GpuTerrainMeshletShared.slang"
 #include "planet-surface/PlanetChartProjectionCommon.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
+#include "sparse-sdf/VolumeStackCornerHorizonBlend.slang"
 #include "sparse-sdf/VolumeStackEvaluate.slang"
 #include "visibility-buffer/VisibilityBarycentricCommon.slang"
 
@@ -116,46 +117,34 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         chartNormalLength > 1.0e-5 ? (hitChartNormalRaw / chartNormalLength) : float3(0.0, 1.0, 0.0);
     const float3 hitOutwardUnit = normalize(outward0 * weights.x + outward1 * weights.y + outward2 * weights.z);
 
-    // Analytical Rusinkiewicz (2004) curvature from triangle normal derivatives (zero ddx/ddy quad bleeding).
-    const float3 normalDerivativeX =
-        vertex0.chartNormalAndSlope.xyz * differentials.barycentricDerivativeX.x +
-        vertex1.chartNormalAndSlope.xyz * differentials.barycentricDerivativeX.y +
-        vertex2.chartNormalAndSlope.xyz * differentials.barycentricDerivativeX.z;
-    const float3 normalDerivativeY =
-        vertex0.chartNormalAndSlope.xyz * differentials.barycentricDerivativeY.x +
-        vertex1.chartNormalAndSlope.xyz * differentials.barycentricDerivativeY.y +
-        vertex2.chartNormalAndSlope.xyz * differentials.barycentricDerivativeY.z;
-    const float3 chartDerivativeX =
-        vertex0.chartPositionAndSkirt.xyz * differentials.barycentricDerivativeX.x +
-        vertex1.chartPositionAndSkirt.xyz * differentials.barycentricDerivativeX.y +
-        vertex2.chartPositionAndSkirt.xyz * differentials.barycentricDerivativeX.z;
-    const float3 chartDerivativeY =
-        vertex0.chartPositionAndSkirt.xyz * differentials.barycentricDerivativeY.x +
-        vertex1.chartPositionAndSkirt.xyz * differentials.barycentricDerivativeY.y +
-        vertex2.chartPositionAndSkirt.xyz * differentials.barycentricDerivativeY.z;
-    const float denominatorX = max(dot(chartDerivativeX, chartDerivativeX), 1.0e-4);
-    const float denominatorY = max(dot(chartDerivativeY, chartDerivativeY), 1.0e-4);
-    const float meanCurvature =
-        0.5 * (dot(normalDerivativeX, chartDerivativeX) / denominatorX +
-               dot(normalDerivativeY, chartDerivativeY) / denominatorY);
     const float eyeDistanceMeters = max(length(differentials.hitPositionEyeRelativeMeters), 1.0e-3);
-    const float raySpreadPerMeter =
-        max(length(rayFrame.rayDerivativeX), length(rayFrame.rayDerivativeY)) / max(length(rayFrame.centerRay), 1.0e-5);
-    const float pixelConeRadiusMeters = max(eyeDistanceMeters * raySpreadPerMeter, 1.0e-3);
-    const float analyticalScaledCurvature =
-        clamp(-meanCurvature * clamp(pixelConeRadiusMeters * 2.5, 0.5, 14.0), -1.5, 1.5);
+    float pixelConeRadiusMeters = 1.0e-3;
+    ColumnContextMetadataCorners metadataCorners;
+    GpuGeologicalStackRecipe recipe;
+    uint stratigraphyIndex = 0u;
+    const GpuColumnContextCell columnContext = resolveVisibilityColumnContextAndConeRadius(
+        gridUniforms, columnContextClipmap, stackRecipes, rayFrame, eyeDistanceMeters, hitChartPointMeters.xz,
+        pixelConeRadiusMeters, metadataCorners, recipe, stratigraphyIndex);
 
-    const GpuColumnContextCell columnContext =
-        sampleColumnContextCell(gridUniforms, columnContextClipmap, hitChartPointMeters.xz);
-    const uint packedMetadata = columnContext.packedMetadata;
-    const GpuGeologicalStackRecipe recipe = loadGeologicalStackRecipeFromBuffer(stackRecipes, packedMetadata & 0x3FFu);
-    const uint stratigraphyIndex = (packedMetadata >> 10u) & 0x3FFu;
+    VolumeStackTetrahedronCache cache;
+    cache.centerWarpSample =
+        evaluateStratigraphicWarp3D(gridUniforms, hitChartPointMeters, columnContext, recipe, pixelConeRadiusMeters);
+    StratigraphicHorizonSample horizonSample = evaluateStratigraphicHorizons3D(
+        stratigraphyRecords, stratigraphyIndex, columnContext, recipe,
+        cache.centerWarpSample.stratigraphicDepthBelowReferenceMeters, pixelConeRadiusMeters, true);
+    horizonSample = blendStratigraphicHorizonSampleAcrossMetadataCorners(
+        stratigraphyRecords, columnContext, recipe, cache.centerWarpSample.stratigraphicDepthBelowReferenceMeters,
+        pixelConeRadiusMeters, metadataCorners, horizonSample);
+    cache.centerHorizonBracket = makeEmptyStratigraphicHorizonBracket();
+    cache.fractureCache =
+        prepareFractureCenterCache3D(gridUniforms, hitChartPointMeters, recipe, cache.centerWarpSample, false);
+    cache.mantleSlowModulators =
+        evaluateSurficialMantleSlowModulators3D(gridUniforms, hitChartPointMeters, columnContext, recipe, 0.0, false);
 
     float unusedCenterDistance = 0.0;
-    const ResolvedSurfaceSample resolvedSample = evaluateVolumeStackSurfaceSample(
-        surfaceUniforms, gridUniforms, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, eyeDistanceMeters,
-        pixelConeRadiusMeters, analyticalScaledCurvature, columnContext, recipe, stratigraphyRecords, stratigraphyIndex,
-        pixelConeRadiusMeters, 0.0, unusedCenterDistance, visibilityChannelGpuTerrainMeshlet);
+    const ResolvedSurfaceSample resolvedSample = evaluateVolumeStackSurfaceSampleFromCenterCache(
+        gridUniforms, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, pixelConeRadiusMeters, 0.0,
+        columnContext, recipe, cache, horizonSample, 0.0, unusedCenterDistance, visibilityChannelGpuTerrainMeshlet);
 
     resolvedSurfaceBuffer[pixelLinearIndex] = resolvedSample;
 }

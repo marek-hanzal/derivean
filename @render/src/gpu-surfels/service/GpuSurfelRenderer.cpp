@@ -57,6 +57,13 @@ void GpuSurfelRenderer::release() noexcept {
     scratchFullScatterJobs_.clear();
 }
 
+void GpuSurfelRenderer::setInactiveForCurrentFrame() noexcept {
+    activeForCurrentFrame_ = false;
+    lastScatteredBrickCount_ = 0U;
+    lastScatterEncodeMilliseconds_ = 0.0;
+    lastRasterEncodeMilliseconds_ = 0.0;
+}
+
 bool GpuSurfelRenderer::prepareAndScatterFrame(SDL_GPUCommandBuffer* commandBuffer,
                                                const sparseSdf::SparseSignedDistanceRenderer& sparseSdfRenderer) {
     activeForCurrentFrame_ = false;

@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite (380 lines) for Phase 3 (#616) 3D Surfels & Portable Compute Software Rasterizer:
+// Cohesive GPU contract test suite (381 lines) for Phase 3 (#616) 3D Surfels & Portable Compute Software Rasterizer:
 // verifies positive surfel coverage on forest & pillars, bitwise 1T == NT frame determinism, close-range 16x16
 // tile-binning + ellipsoid depth offset at 1.5 m, grounded 2560x1440 (-0.80 rad pitch, 1.65 m eye) foreground density
 // with zero bald ring, 5120x2880 (57,600 tiles) HiDPI VRAM budget (<= 128 MiB), distance-sweep Toksvig temporal
@@ -158,6 +158,7 @@ bool verifyGpuSurfelRasterizerGpu(render::device::GraphicsDevice& graphicsDevice
     constexpr std::uint32_t heightPixels = 720U;
     auto options = makeClearDaylightDrawOptions();
     options.allowProgressiveChunkStreaming = false;
+    options.enableThreeDimensionalSurfels = true;
     options.depthTargetWidthPixels = widthPixels;
     options.depthTargetHeightPixels = heightPixels;
 

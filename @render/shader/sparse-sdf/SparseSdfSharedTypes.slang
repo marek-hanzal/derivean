@@ -15,6 +15,7 @@ static const uint sparseSdfMaximumHorizons = 16u;
 static const uint sparseSdfBrickEmptyAirSentinel = 0xFFFFFFFFu;
 static const uint sparseSdfBrickSolidInteriorSentinel = 0xFFFFFFFEu;
 static const uint sparseSdfBrickFallbackCoarserSentinel = 0xFFFFFFFDu;
+static const uint sparseSdfBrickUnbakedHeightfieldSentinel = 0xFFFFFFFCu;
 
 static const uint sparseSdfColumnFlagHasWater = 1u;
 static const uint sparseSdfColumnFlagMoltenPlate = 2u;
@@ -133,8 +134,8 @@ float3 computeSparseSdfAtlasTextureCoordinates(uint slotIndex, float3 localCellC
                   1.0 / float(sparseSdfAtlasBricksZ * sparseSdfBrickAtlasStride));
 }
 
-// Smoothly attenuates non-monotonic 3D overhangs/undercuts to 0.0 across [125..148 m] so Band A SDF rays exiting the
-// 150 m sphere converge seamlessly onto Band B's exact height/slope surface with zero sky holes or silhouette snaps.
+// Smoothly attenuates non-monotonic 3D overhangs/undercuts to 0.0 across [100..130 m] (strictly BEFORE the 135 m
+// Band B cutout!) so Band A and Band B evaluate the exact same heightfield across [130..142 m] with zero seam or morph.
 float computeBandACarvingEnvelope(SparseSdfGridUniforms grid, float3 chartPointMeters) {
     const float cutoutRadius = grid.chartUpWorldAndBandACutout.w;
     if (cutoutRadius <= 1.0) {
@@ -142,8 +143,8 @@ float computeBandACarvingEnvelope(SparseSdfGridUniforms grid, float3 chartPointM
     }
     const float3 deltaObserver = chartPointMeters - grid.observerChartAndElapsedSeconds.xyz;
     const float observerDistanceMeters = length(deltaObserver);
-    const float fadeStart = max(cutoutRadius - 10.0, 40.0);
-    const float fadeEnd = min(max(grid.chartSouthWorldAndBandAOuter.w - 2.0, fadeStart + 8.0), cutoutRadius + 13.0);
+    const float fadeStart = max(cutoutRadius - 35.0, 40.0);
+    const float fadeEnd = max(cutoutRadius - 5.0, fadeStart + 8.0);
     return 1.0 - smoothstep(fadeStart, fadeEnd, observerDistanceMeters);
 }
 

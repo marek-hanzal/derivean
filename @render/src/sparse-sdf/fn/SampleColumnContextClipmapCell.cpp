@@ -1,4 +1,4 @@
-// Cohesive ColumnContextClipmap cell sampler (301 lines): evaluates planetary/synthetic elevation, archetypes,
+// Cohesive ColumnContextClipmap cell sampler (302 lines): evaluates planetary/synthetic elevation, archetypes,
 // geological stack recipe, stratigraphy horizons, surficial cover, and fluid state into one 64-byte GPU cell.
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
 
@@ -275,10 +275,11 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
 
     const float slopeGate = std::clamp((stack.localSlopeGradient - 0.20f) / 0.55f, 0.0f, 1.0f);
     if (!skipBandARecipeAndStratigraphy && resolvedRecipe.active && stackWeight > 1.0e-3f) {
-        const float mantleDeposit = static_cast<float>(std::max(
-            {0.0, output.recipe.talusDepositThicknessMeters, output.recipe.soilMantleCapThicknessMeters,
-             output.recipe.snowAccumulationThicknessMeters,
-             output.recipe.cryosphereIceMantleThicknessMeters * static_cast<double>(stack.localCryosphereIceMask)}));
+        const float mantleDeposit = static_cast<float>(std::max(0.0, output.recipe.talusDepositThicknessMeters) +
+                                                       std::max(0.0, output.recipe.soilMantleCapThicknessMeters) +
+                                                       std::max(0.0, output.recipe.snowAccumulationThicknessMeters) +
+                                                       std::max(0.0, output.recipe.cryosphereIceMantleThicknessMeters) *
+                                                           static_cast<double>(stack.localCryosphereIceMask));
         const float protrusion = static_cast<float>(std::max(0.0, output.recipe.hardLedgeProtrusionMeters) +
                                                     std::max(0.0, output.recipe.precipitateTerraceLipOverhangMeters)) *
                                  slopeGate;
@@ -289,11 +290,11 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
             (output.recipe.basalArchApertureHeightMeters > 0.5 && slopeGate > 0.15f)
                 ? static_cast<float>(std::min(output.recipe.basalArchApertureHeightMeters, 12.0)) * slopeGate
                 : 0.0f;
-        output.upwardMarginMeters = std::clamp(std::max(mantleDeposit, protrusion) + 1.75f, 1.75f, 14.0f);
-        output.downwardMarginMeters = std::clamp(recess + archAllowance + 1.75f, 1.75f, 18.0f);
+        output.upwardMarginMeters = std::clamp(protrusion + mantleDeposit + 2.0f, 2.0f, 18.0f);
+        output.downwardMarginMeters = std::clamp(recess + archAllowance + 2.0f, 2.0f, 20.0f);
     } else {
-        output.upwardMarginMeters = 1.75f;
-        output.downwardMarginMeters = 1.75f;
+        output.upwardMarginMeters = 0.50f;
+        output.downwardMarginMeters = 0.50f;
     }
     return output;
 }

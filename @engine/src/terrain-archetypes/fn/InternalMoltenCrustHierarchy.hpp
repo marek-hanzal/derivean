@@ -111,7 +111,11 @@ struct MoltenCrustHierarchyPlateSample {
 [[nodiscard]] inline MoltenCrustHierarchyPlateSample evaluateMoltenCrustHierarchyPlateSample(
     const core::Vector3Double& spherePositionMeters, const core::Vector3Double& radialUpUnit, std::uint64_t planetSeed,
     double riftOpenness, double clampedDetailBudget, const core::Vector3Double& domainWarp,
-    const core::Vector3Double& surfaceRoughnessNoise) noexcept {
+    const core::Vector3Double& surfaceRoughnessNoise, double horizontalFilterWidthMeters = 0.25) noexcept {
+    const double safeFilterWidthMeters = sanitizeNonNegativeDouble(horizontalFilterWidthMeters);
+    const double effectiveSlabWallWidthMeters = std::max(moltenCrustSlabWallWidthMeters, 1.5 * safeFilterWidthMeters);
+    const double effectiveSecondarySlabWallWidthMeters =
+        std::max(moltenCrustSecondarySlabWallWidthMeters, 1.5 * safeFilterWidthMeters);
     const MoltenCrustConvectiveRegimeSample regime =
         evaluateMoltenCrustConvectiveRegime(spherePositionMeters, planetSeed);
     const auto cellUnit = [](std::uint64_t hash, std::uint64_t salt) noexcept {
@@ -141,14 +145,14 @@ struct MoltenCrustHierarchyPlateSample {
         shieldHit.edgeDistanceMeters -
         (moltenCrustPrimaryRiftMaximumHalfWidthMeters * 1.08 * regimeRiftMultiplier * riftOpenness + poolErosionMeters);
     const double shieldSlabFactor =
-        evaluateHermiteSmoothStep(0.0, moltenCrustSlabWallWidthMeters * 1.25, shieldInsetMeters);
+        evaluateHermiteSmoothStep(0.0, effectiveSlabWallWidthMeters * 1.25, shieldInsetMeters);
 
     const double raftInsetMeters =
         raftHit.edgeDistanceMeters -
         (moltenCrustPrimaryRiftMaximumHalfWidthMeters * regimeRiftMultiplier * riftOpenness + 0.80 * poolErosionMeters);
     const double carvedMediumSlabFactor =
-        1.0 - effectiveMediumBreakup *
-                  (1.0 - evaluateHermiteSmoothStep(0.0, moltenCrustSlabWallWidthMeters, raftInsetMeters));
+        1.0 -
+        effectiveMediumBreakup * (1.0 - evaluateHermiteSmoothStep(0.0, effectiveSlabWallWidthMeters, raftInsetMeters));
 
     double founderSlabFactor = 1.0;
     double founderTiltMeters = 0.0;
@@ -165,8 +169,8 @@ struct MoltenCrustHierarchyPlateSample {
             (moltenCrustPrimaryRiftMaximumHalfWidthMeters * 0.70 * riftModulation * riftOpenness +
              0.32 * poolErosionMeters);
         founderSlabFactor =
-            1.0 - founderActivation * (1.0 - evaluateHermiteSmoothStep(0.0, moltenCrustSecondarySlabWallWidthMeters,
-                                                                       founderInsetMeters));
+            1.0 - founderActivation *
+                      (1.0 - evaluateHermiteSmoothStep(0.0, effectiveSecondarySlabWallWidthMeters, founderInsetMeters));
         founderTiltMeters =
             evaluateRigidSlabTiltOffsetMeters(founderHit.localCellOffsetMeters, radialUpUnit, founderHit.cellHash, 0.30,
                                               0.55 * moltenCrustSubFractureScaleMeters);
@@ -197,7 +201,7 @@ struct MoltenCrustHierarchyPlateSample {
     const double activeInsetMeters =
         std::lerp(shieldInsetMeters, std::min(shieldInsetMeters, raftInsetMeters), effectiveMediumBreakup);
     const double resolvedInsetMeters = std::lerp(activeInsetMeters, activeFounderInsetMeters, founderActivation);
-    const double rimNormalized = (resolvedInsetMeters - (moltenCrustSlabWallWidthMeters + 1.40)) / 2.00;
+    const double rimNormalized = (resolvedInsetMeters - (effectiveSlabWallWidthMeters + 1.40)) / 2.00;
     const double rimPressureRidge =
         std::abs(rimNormalized) < 1.0 ? ((1.0 - rimNormalized * rimNormalized) * (1.0 - rimNormalized * rimNormalized))
                                       : 0.0;

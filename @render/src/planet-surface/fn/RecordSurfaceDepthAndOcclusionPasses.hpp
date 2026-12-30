@@ -1,4 +1,4 @@
-// Cohesive pass-recording header (285 lines): sequences 4-cascade GPU macro shadows, 2-pass Reversed-Z Hi-Z
+// Cohesive pass-recording header (286 lines): sequences 4-cascade GPU macro shadows, 2-pass Reversed-Z Hi-Z
 // Visibility Buffer opaque rasterization (Band A Sparse SDF + Band A 3D Surfels + Band B/C GPU Meshlets + Opaque
 // Fluid + Dynamic Voxels), analytical Visibility Buffer compute resolve, and SSAO depth-normal generation.
 #pragma once
@@ -230,7 +230,8 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
 
             // Phase 3 (#616) Band A 3D Surfels: Frustum + Current-Frame Hi-Z cull -> 2-subpass 32-bit small-surfel
             // rasterizer + 16x16 screen-tile groupshared large-surfel rasterizer -> Channel 7 resolve BEFORE GTAO!
-            const bool hasGpuSurfels = hasSparseSdfBandA && inputs.gpuSurfelRenderer != nullptr &&
+            const bool hasGpuSurfels = options.enableThreeDimensionalSurfels && hasSparseSdfBandA &&
+                                       inputs.gpuSurfelRenderer != nullptr &&
                                        inputs.gpuSurfelRenderer->isActiveForCurrentFrame();
             if (hasGpuSurfels) {
                 if (!visibilityRenderer.ensureSurfelWinnerBuffer() ||

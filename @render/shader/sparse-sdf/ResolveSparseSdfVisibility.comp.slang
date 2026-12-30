@@ -3,6 +3,7 @@
 // tag for Channel 7 3D Surfels), reusing Pass 1's analytical domain-warp Jacobian, Pass 2's cached center horizon
 // bracket, Pass 3/5 slow modulators, and Pass 4 precomputed world joint planes across all 4 tetrahedron normal taps.
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
+#include "sparse-sdf/VolumeStackCornerHorizonBlend.slang"
 #include "sparse-sdf/VolumeStackEvaluate.slang"
 #include "visibility-buffer/VisibilityBarycentricCommon.slang"
 
@@ -63,23 +64,25 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         surfaceUniforms, hitChartPointMeters.xz, hitChartPointMeters.y, hitOutwardUnit);
 
     const float eyeDistanceMeters = max(length(hitEyeRelativeMeters), 1.0e-4);
-    const float raySpreadPerMeter =
-        max(length(rayFrame.rayDerivativeX), length(rayFrame.rayDerivativeY)) / max(length(rayFrame.centerRay), 1.0e-5);
-    const float pixelConeRadiusMeters = max(eyeDistanceMeters * raySpreadPerMeter, 1.0e-3);
-
-    const GpuColumnContextCell columnContext =
-        sampleColumnContextCell(gridUniforms, columnContextClipmap, hitChartPointMeters.xz);
-    const uint packedMetadata = columnContext.packedMetadata;
-    const GpuGeologicalStackRecipe recipe = loadGeologicalStackRecipeFromBuffer(stackRecipes, packedMetadata & 0x3FFu);
-    const uint stratigraphyIndex = (packedMetadata >> 10u) & 0x3FFu;
+    float pixelConeRadiusMeters = 1.0e-3;
+    ColumnContextMetadataCorners metadataCorners;
+    GpuGeologicalStackRecipe recipe;
+    uint stratigraphyIndex = 0u;
+    const GpuColumnContextCell columnContext = resolveVisibilityColumnContextAndConeRadius(
+        gridUniforms, columnContextClipmap, stackRecipes, rayFrame, eyeDistanceMeters, hitChartPointMeters.xz,
+        pixelConeRadiusMeters, metadataCorners, recipe, stratigraphyIndex);
 
     const float hitBandACarvingEnvelope = computeBandACarvingEnvelope(gridUniforms, hitChartPointMeters);
     StratigraphicHorizonSample centerHorizonSample;
     const VolumeStackTetrahedronCache centerCache = prepareVolumeStackTetrahedronCache(
         gridUniforms, hitChartPointMeters, columnContext, recipe, stratigraphyRecords, stratigraphyIndex,
         pixelConeRadiusMeters, hitBandACarvingEnvelope, centerHorizonSample);
+    centerHorizonSample = blendStratigraphicHorizonSampleAcrossMetadataCorners(
+        stratigraphyRecords, columnContext, recipe,
+        centerCache.centerWarpSample.stratigraphicDepthBelowReferenceMeters, pixelConeRadiusMeters, metadataCorners,
+        centerHorizonSample);
 
-    const float gradientStepMeters = clamp(max(pixelConeRadiusMeters * 1.15, 0.04), 0.04, 0.45);
+    const float gradientStepMeters = clamp(max(pixelConeRadiusMeters * 1.35, 0.08), 0.08, 0.55);
     const float3 tetraOffsetZero = float3(1.0, -1.0, -1.0);
     const float3 tetraOffsetOne = float3(-1.0, -1.0, 1.0);
     const float3 tetraOffsetTwo = float3(-1.0, 1.0, -1.0);
@@ -120,27 +123,10 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float3 hitChartNormalUnit = normalLength > 1.0e-5 ? (rawNormalChart / normalLength) : float3(0.0, 1.0, 0.0);
 
     float centerDistanceMeters = 0.0;
-    ResolvedSurfaceSample resolvedSample = evaluateVolumeStackSurfaceSampleFromCenterCache(
+    const ResolvedSurfaceSample resolvedSample = evaluateVolumeStackSurfaceSampleFromCenterCache(
         gridUniforms, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, pixelConeRadiusMeters, 0.0,
         columnContext, recipe, centerCache, centerHorizonSample, hitBandACarvingEnvelope, centerDistanceMeters,
         visibilityChannelSparseSignedDistanceField);
-
-    const float overhangEnvelope = max(recipe.pass3OverhangAndArch.x, 12.0) + max(recipe.pass4And5Talus.w, 0.0) +
-                                   max(recipe.pass5Cryosphere.y, 0.0) + 6.0;
-    const float stencilCenterDistance =
-        (hitBandACarvingEnvelope < 0.9999 ||
-         abs(hitChartPointMeters.y - columnContext.elevationAndWater.x) > overhangEnvelope)
-            ? evaluateVolumeStackSignedDistanceFromCenterCache(
-                  gridUniforms, hitChartPointMeters, float3(0.0, 0.0, 0.0), centerCache, columnContext, recipe,
-                  stratigraphyRecords, stratigraphyIndex, pixelConeRadiusMeters, hitBandACarvingEnvelope)
-            : centerDistanceMeters;
-    const float sdfLaplacian =
-        (0.25 * (sampleDistanceZero + sampleDistanceOne + sampleDistanceTwo + sampleDistanceThree) -
-         stencilCenterDistance) /
-        max(gradientStepMeters * gradientStepMeters, 1.0e-4);
-    const float analyticalScaledCurvature = clamp(-sdfLaplacian * 0.45, -1.5, 1.5);
-    const float2 stratigraphicOffsetAndUnused = unpackHalf2Words(resolvedSample.word1.y);
-    resolvedSample.word1.y = packHalf2Words(float2(stratigraphicOffsetAndUnused.x, analyticalScaledCurvature));
 
     resolvedSurfaceBuffer[pixelLinearIndex] = resolvedSample;
 }

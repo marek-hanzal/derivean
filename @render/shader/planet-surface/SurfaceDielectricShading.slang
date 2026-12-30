@@ -28,10 +28,11 @@ float evaluateSpecularAmbientOcclusion(float normalDotView, float visibility, fl
                     clampedVisibility);
 }
 
-// Chan (2018) analytical micro-shadowing for direct light inside micro-cavities across all view distances.
+// Softened Chan (2018) analytical micro-shadowing preserving natural crevice fill without crushing sun to black ink.
 float evaluateChanAnalyticalMicroShadow(float normalDotLight, float cavityAmbientOcclusion) {
     const float aperture = 2.0 * cavityAmbientOcclusion * cavityAmbientOcclusion;
-    return saturate(saturate(normalDotLight) + aperture - 1.0);
+    const float rawShadow = saturate(saturate(normalDotLight) + aperture - 1.0);
+    return clamp(lerp(1.0, rawShadow, 0.30), 0.75, 1.0);
 }
 
 // Lightweight directional albedo fit for Kulla-Conty (2017) / Turquin (2019) multi-scatter GGX energy compensation.

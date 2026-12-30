@@ -44,6 +44,7 @@ class GpuSurfelRenderer final {
 
     [[nodiscard]] bool prepareAndScatterFrame(SDL_GPUCommandBuffer* commandBuffer,
                                               const sparseSdf::SparseSignedDistanceRenderer& sparseSdfRenderer);
+    void setInactiveForCurrentFrame() noexcept;
 
     [[nodiscard]] bool recordSurfelVisibilityPasses(
         SDL_GPUCommandBuffer* commandBuffer, const visibilityBuffer::VisibilityBufferResources& visibilityResources,

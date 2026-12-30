@@ -71,13 +71,15 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
                                        slotY * sparseSdfBrickAtlasStride,
                                        slotZ * sparseSdfBrickAtlasStride);
 
+    // Use a canonical ring-independent filter width across all 4 Band A rings so +-16/+-32/+-64 m cascade seams match.
+    const float canonicalBakeFilterWidthMeters = 0.25;
     [loop]
     for (uint localY = 0u; localY < sparseSdfBrickAtlasStride; ++localY) {
         const float elevationMeters = brickOriginChartMeters.y + float(localY) * voxelSizeMeters;
         const float3 chartPointMeters = float3(eastMeters, elevationMeters, southMeters);
         const float signedDistanceMeters = evaluateVolumeStackSignedDistanceMeters(
             gridUniforms, chartPointMeters, columnContext, recipe, stratigraphyRecords, stratigraphyIndex,
-            voxelSizeMeters, 1.0);
+            canonicalBakeFilterWidthMeters, 1.0);
         const uint3 targetTexel = atlasBaseTexel + uint3(groupThreadIdentifier.x, localY, groupThreadIdentifier.y);
         sparseSdfBrickAtlas.Store(targetTexel, clamp(signedDistanceMeters, -32000.0, 32000.0));
     }
