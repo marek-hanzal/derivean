@@ -8,7 +8,7 @@
 
 namespace derivean::application::catalog {
 
-inline constexpr std::size_t catalogShaderStageCount = 5U;
+inline constexpr std::size_t catalogShaderStageCount = 6U;
 
 struct CatalogShaderCompileOutcome {
     bool succeeded = false;
@@ -16,6 +16,7 @@ struct CatalogShaderCompileOutcome {
     bool recompiledBakeVolume = false;
     bool recompiledRaymarch = false;
     bool recompiledResolveLandform = false;
+    bool recompiledResolveColumns = false;
     bool recompiledShadeFragment = false;
     double elapsedMilliseconds = 0.0;
     std::string diagnosticMessage{};
@@ -23,6 +24,7 @@ struct CatalogShaderCompileOutcome {
     std::vector<std::uint8_t> bakeVolumeBytecode{};
     std::vector<std::uint8_t> raymarchBytecode{};
     std::vector<std::uint8_t> resolveLandformBytecode{};
+    std::vector<std::uint8_t> resolveColumnsBytecode{};
     std::vector<std::uint8_t> shadeFragmentBytecode{};
     std::array<bool, catalogShaderStageCount> compiledStageMask{};
     std::array<std::filesystem::file_time_type, catalogShaderStageCount> candidateStageTimestamps{};

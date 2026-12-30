@@ -1,7 +1,12 @@
+// Cohesive CatalogTurntableRenderer lifecycle and 5-pass frame dispatch (284 lines): owns SDL_GPU pipelines,
+// the 192^3 baked specimen volume, the production #632 ProceduralPbrTextureCache lifecycle, and compute/render passes.
+
 #include "service/CatalogTurntableRenderer.hpp"
 
 #include "fn/CatalogShaderResources.hpp"
 #include "fn/CatalogTurntablePipelines.hpp"
+#include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
+#include "surface-explorer/schema/SurfaceExplorer.hpp"
 
 #include <cstring>
 #include <format>
@@ -9,7 +14,12 @@
 namespace derivean::application::catalog {
 namespace {
 
-constexpr std::uint32_t specimenVolumeDimension = 128U;
+constexpr std::uint32_t specimenVolumeDimension = 192U;
+constexpr std::uint32_t specimenVolumeSliceStride = 32U;
+constexpr std::uint32_t specimenVolumeSliceGroups = specimenVolumeDimension / specimenVolumeSliceStride;
+constexpr std::uint32_t volumeModeDirectPrimitive = 0U;
+constexpr std::uint32_t volumeModeLandformStack = 1U;
+constexpr std::uint32_t volumeModePrismaticColumns = 2U;
 constexpr CatalogComputePipelineLayout raymarchLayout{1U, 0U, 0U, 1U, 2U};
 
 [[nodiscard]] bool copyEmbeddedShaderBytes(std::string_view shaderKey, std::vector<std::uint8_t>& destinationOut,
@@ -45,7 +55,15 @@ bool CatalogTurntableRenderer::initialize(const render::device::GraphicsDevice& 
         !copyEmbeddedShaderBytes("catalog/CatalogTurntableRaymarch.comp", activeRaymarchBytecode_, errorMessageOut) ||
         !copyEmbeddedShaderBytes("catalog/CatalogTurntableResolveLandform.comp", activeResolveLandformBytecode_,
                                  errorMessageOut) ||
+        !copyEmbeddedShaderBytes("catalog/CatalogTurntableResolveColumns.comp", activeResolveColumnsBytecode_,
+                                 errorMessageOut) ||
         !copyEmbeddedShaderBytes("catalog/CatalogTurntableShade.frag", activeShadeBytecode_, errorMessageOut)) {
+        shutdown();
+        return false;
+    }
+
+    if (!proceduralPbrTextureCache_.initialize(graphicsDevice)) {
+        errorMessageOut = "Failed to initialize production ProceduralPbrTextureCache.";
         shutdown();
         return false;
     }
@@ -94,8 +112,9 @@ void CatalogTurntableRenderer::shutdown() noexcept {
         return;
     }
     SDL_WaitForGPUIdle(gpuDevice_);
+    proceduralPbrTextureCache_.release();
     for (SDL_GPUComputePipeline** pipelineSlot :
-         {&bakeVolumePipeline_, &raymarchPipeline_, &resolveLandformPipeline_}) {
+         {&bakeVolumePipeline_, &raymarchPipeline_, &resolveLandformPipeline_, &resolveColumnsPipeline_}) {
         if (*pipelineSlot != nullptr) {
             SDL_ReleaseGPUComputePipeline(gpuDevice_, *pipelineSlot);
             *pipelineSlot = nullptr;
@@ -122,21 +141,28 @@ void CatalogTurntableRenderer::shutdown() noexcept {
     geometrySampleCapacityPixels_ = 0U;
     stratigraphyUploaded_ = false;
     bakedVolumeValid_ = false;
+    lastFrameBakedSpecimenVolume_ = false;
     gpuDevice_ = nullptr;
 }
 
-bool CatalogTurntableRenderer::bakeLandformVolumeIfNeeded(SDL_GPUCommandBuffer* commandBuffer,
+void CatalogTurntableRenderer::finishFrameSubmission(bool wasSubmitted) noexcept {
+    proceduralPbrTextureCache_.finishSubmission(wasSubmitted);
+}
+
+bool CatalogTurntableRenderer::bakeSpecimenVolumeIfNeeded(SDL_GPUCommandBuffer* commandBuffer,
                                                           const CatalogTurntableFrameUniforms& frameUniforms,
                                                           const CatalogSpecimenGeologicalUniforms& geologicalUniforms) {
+    lastFrameBakedSpecimenVolume_ = false;
     const std::uint32_t kind = frameUniforms.specimenConfiguration.x;
     const std::uint32_t materialKey =
         (frameUniforms.specimenConfiguration.y << 1U) | (frameUniforms.specimenConfiguration.z & 1U);
+    const std::uint32_t volumeMode = frameUniforms.specimenConfiguration.w;
+    std::string ignoredError;
+    if (!ensureVolumeBakeAndResolvePipelines(volumeMode, ignoredError)) {
+        return false;
+    }
     if (bakedVolumeValid_ && bakedSpecimenKind_ == kind && bakedMaterialOverride_ == materialKey) {
         return true;
-    }
-    std::string ignoredError;
-    if (!ensureLandformPipelinesInitialized(ignoredError)) {
-        return false;
     }
     SDL_GPUStorageTextureReadWriteBinding volumeBinding{
         .texture = specimenVolumeTexture_, .mip_level = 0U, .layer = 0U, .cycle = true};
@@ -148,12 +174,14 @@ bool CatalogTurntableRenderer::bakeLandformVolumeIfNeeded(SDL_GPUCommandBuffer* 
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &frameUniforms, sizeof(frameUniforms));
     SDL_PushGPUComputeUniformData(commandBuffer, 1U, &geologicalUniforms, sizeof(geologicalUniforms));
     SDL_BindGPUComputeStorageBuffers(bakePass, 0U, &stratigraphyBuffer_, 1U);
-    SDL_DispatchGPUCompute(bakePass, specimenVolumeDimension / 8U, specimenVolumeDimension / 8U, 1U);
+    SDL_DispatchGPUCompute(bakePass, specimenVolumeDimension / 8U, specimenVolumeDimension / 8U,
+                           specimenVolumeSliceGroups);
     SDL_EndGPUComputePass(bakePass);
 
     bakedSpecimenKind_ = kind;
     bakedMaterialOverride_ = materialKey;
     bakedVolumeValid_ = true;
+    lastFrameBakedSpecimenVolume_ = true;
     return true;
 }
 
@@ -169,12 +197,24 @@ bool CatalogTurntableRenderer::recordFrame(SDL_GPUCommandBuffer* commandBuffer, 
     }
     const auto viewportWidth = static_cast<std::uint32_t>(turntableViewportRectangle.w);
     const auto viewportHeight = static_cast<std::uint32_t>(turntableViewportRectangle.h);
-    const bool isLandform = frameUniforms.specimenConfiguration.w != 0U;
+    const std::uint32_t volumeMode = frameUniforms.specimenConfiguration.w;
     if (!ensureGeometrySampleBufferCapacity(viewportWidth, viewportHeight) ||
         !uploadStratigraphyIfNeeded(commandBuffer, stratigraphyRecord)) {
         return false;
     }
-    if (isLandform && !bakeLandformVolumeIfNeeded(commandBuffer, frameUniforms, geologicalUniforms)) {
+
+    // Warm production #632 ProceduralPbrTextureCache (all 13 canonical matter classes with full Toksvig mip chains).
+    const engine::surfaceExplorer::SurfaceExplorer neutralExplorer{};
+    render::world::PlanetSurfaceUniforms neutralSurfaceUniforms{};
+    neutralSurfaceUniforms.surfaceWeatheringAndValleyHazeParameters = {0.0f, 0.0f, 0.0f, 0.0f};
+    if (!proceduralPbrTextureCache_.prepareFrame(commandBuffer, neutralExplorer, 6'371'000.0, nullptr,
+                                                 neutralSurfaceUniforms, false)) {
+        return false;
+    }
+
+    lastFrameBakedSpecimenVolume_ = false;
+    if (volumeMode != volumeModeDirectPrimitive &&
+        !bakeSpecimenVolumeIfNeeded(commandBuffer, frameUniforms, geologicalUniforms)) {
         return false;
     }
 
@@ -192,22 +232,26 @@ bool CatalogTurntableRenderer::recordFrame(SDL_GPUCommandBuffer* commandBuffer, 
     SDL_DispatchGPUCompute(raymarchPass, (viewportWidth + 7U) / 8U, (viewportHeight + 7U) / 8U, 1U);
     SDL_EndGPUComputePass(raymarchPass);
 
-    // Pass 3: Landform Hit-Pixel Analytical VolumeStack Surface Resolve (skipped on primitives!).
-    if (isLandform) {
+    // Pass 3: Hit-Pixel Analytical Surface Resolve (dedicated zero-spill columnar PSO OR general landform PSO).
+    if (volumeMode == volumeModePrismaticColumns || volumeMode == volumeModeLandformStack) {
         SDL_GPUStorageBufferReadWriteBinding resolveBinding{.buffer = geometrySampleBuffer_, .cycle = false};
         SDL_GPUComputePass* resolvePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &resolveBinding, 1U);
         if (resolvePass == nullptr) {
             return false;
         }
-        SDL_BindGPUComputePipeline(resolvePass, resolveLandformPipeline_);
-        SDL_BindGPUComputeStorageBuffers(resolvePass, 0U, &stratigraphyBuffer_, 1U);
+        if (volumeMode == volumeModePrismaticColumns) {
+            SDL_BindGPUComputePipeline(resolvePass, resolveColumnsPipeline_);
+        } else {
+            SDL_BindGPUComputePipeline(resolvePass, resolveLandformPipeline_);
+            SDL_BindGPUComputeStorageBuffers(resolvePass, 0U, &stratigraphyBuffer_, 1U);
+        }
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &frameUniforms, sizeof(frameUniforms));
         SDL_PushGPUComputeUniformData(commandBuffer, 1U, &geologicalUniforms, sizeof(geologicalUniforms));
         SDL_DispatchGPUCompute(resolvePass, (viewportWidth + 7U) / 8U, (viewportHeight + 7U) / 8U, 1U);
         SDL_EndGPUComputePass(resolvePass);
     }
 
-    // Pass 4: Deferred PBR Microstructure + Dielectric Shading + AgX Punchy Display Transform.
+    // Pass 4: Deferred Production #632 PBR Cache + Dielectric Shading + AgX Punchy Display Transform.
     SDL_GPUColorTargetInfo colorTarget{};
     colorTarget.texture = colorTargetTexture;
     colorTarget.clear_color = {0.043f, 0.067f, 0.090f, 1.0f};
@@ -226,8 +270,12 @@ bool CatalogTurntableRenderer::recordFrame(SDL_GPUCommandBuffer* commandBuffer, 
     SDL_SetGPUViewport(renderPass, &viewport);
     SDL_SetGPUScissor(renderPass, &turntableViewportRectangle);
     SDL_BindGPUGraphicsPipeline(renderPass, shadePipeline_);
-    SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &frameUniforms, sizeof(frameUniforms));
+    proceduralPbrTextureCache_.bindFragmentSamplers(renderPass, 0U);
     SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, &geometrySampleBuffer_, 1U);
+    SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &frameUniforms, sizeof(frameUniforms));
+    const render::proceduralPbrCache::ProceduralPbrCacheUniforms& pbrUniforms =
+        proceduralPbrTextureCache_.cacheUniforms();
+    SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &pbrUniforms, sizeof(pbrUniforms));
     SDL_DrawGPUPrimitives(renderPass, 3U, 1U, 0U, 0U);
     SDL_EndGPURenderPass(renderPass);
     return true;

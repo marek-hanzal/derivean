@@ -198,6 +198,7 @@ bool CatalogApplication::recordTurntableAndOverlay(SDL_GPUCommandBuffer* command
     if (!recorded) {
         SDL_CancelGPUCommandBuffer(commandBuffer);
     }
+    turntableRenderer_.finishFrameSubmission(submitted);
     if (!hideUserInterface) {
         userInterface_.finishFrameSubmission(submitted);
     }

@@ -25,6 +25,7 @@ constexpr std::array<CatalogShaderStageSpecification, catalogShaderStageCount> c
     {"CatalogBakeSpecimenVolume.comp.slang", "compute", "computeMain"},
     {"CatalogTurntableRaymarch.comp.slang", "compute", "computeMain"},
     {"CatalogTurntableResolveLandform.comp.slang", "compute", "computeMain"},
+    {"CatalogTurntableResolveColumns.comp.slang", "compute", "computeMain"},
     {"CatalogTurntableShade.frag.slang", "fragment", "fragmentMain"},
 }};
 
@@ -185,7 +186,7 @@ CatalogShaderCompileOutcome CatalogShaderCompiler::compileFromDisk(bool forceAll
     }
     if (!anyDirty) {
         // Explicit user hot-reload with no dirty files recompiles the deferred shade stage live (< 450 ms).
-        compileFlags[4U] = true;
+        compileFlags[5U] = true;
     }
 
     std::array<LaunchedShaderCompileProcess, catalogShaderStageCount> launchedProcesses{};
@@ -198,12 +199,12 @@ CatalogShaderCompileOutcome CatalogShaderCompiler::compileFromDisk(bool forceAll
         }
     }
 
-    bool* outcomeFlags[catalogShaderStageCount] = {&outcome.recompiledVertex, &outcome.recompiledBakeVolume,
-                                                   &outcome.recompiledRaymarch, &outcome.recompiledResolveLandform,
-                                                   &outcome.recompiledShadeFragment};
+    bool* outcomeFlags[catalogShaderStageCount] = {
+        &outcome.recompiledVertex,          &outcome.recompiledBakeVolume,     &outcome.recompiledRaymarch,
+        &outcome.recompiledResolveLandform, &outcome.recompiledResolveColumns, &outcome.recompiledShadeFragment};
     std::vector<std::uint8_t>* outcomeBytes[catalogShaderStageCount] = {
-        &outcome.vertexBytecode, &outcome.bakeVolumeBytecode, &outcome.raymarchBytecode,
-        &outcome.resolveLandformBytecode, &outcome.shadeFragmentBytecode};
+        &outcome.vertexBytecode,          &outcome.bakeVolumeBytecode,     &outcome.raymarchBytecode,
+        &outcome.resolveLandformBytecode, &outcome.resolveColumnsBytecode, &outcome.shadeFragmentBytecode};
 
     bool allSucceeded = true;
     std::string combinedErrors;

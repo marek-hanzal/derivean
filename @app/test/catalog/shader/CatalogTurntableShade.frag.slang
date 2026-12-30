@@ -1,19 +1,28 @@
-// Pass 2 (Deferred PBR + AgX Display): shades Pass 1 GeometrySamples via 100% production @render/shader/
-// SurfaceVolumetricMatterShading, SurfaceDielectricShading, and 16.5 EV AgX Punchy display transform.
+// Pass 4 (Deferred #632 PBR Cache + AgX Display): shades Pass 2/3 GeometrySamples via 100% production @render/shader/
+// ProceduralPbrTextureCache triplanar Toksvig tiles, DeferredTerrainMatterShading (with Height-Blend + porosity
+// Lekner & Dorf wetness + procedural weathering), SurfaceDielectricShading, and 16.5 EV AgX Punchy display transform.
 
 #define DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
 
+#include "procedural-pbr-cache/ProceduralPbrCacheTypes.slang"
 #include "visibility-buffer/DeferredSurfaceChannelShading.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "CatalogTurntableFrameTypes.slang"
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<CatalogTurntableFrameUniforms> frameUniforms : register(b0, space3);
-ByteAddressBuffer geometrySamples : register(t0, space2);
+ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms : register(b1, space3);
+ByteAddressBuffer geometrySamples : register(t2, space2);
 #else
 ConstantBuffer<CatalogTurntableFrameUniforms> frameUniforms;
+ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms;
 StructuredBuffer<CatalogTurntableGeometrySample> geometrySamples;
 #endif
+
+[[vk::binding(0, 2)]] Sampler2DArray proceduralPbrAlbedoHeightArray : register(t0, space2) : register(s0, space2);
+[[vk::binding(1, 2)]] Sampler2DArray proceduralPbrNormalRoughnessOcclusionArray : register(t1, space2) : register(s1, space2);
+
+#include "visibility-buffer/DeferredTerrainMatterShading.slang"
 
 struct CatalogTurntableFragmentInput {
     float4 clipPosition : SV_Position;
@@ -119,14 +128,32 @@ float4 fragmentMain(CatalogTurntableFragmentInput input) : SV_Target {
         } else {
             const float3 radialUpUnit = float3(0.0, 1.0, 0.0);
             const float3 sunDirectionUnit = frameUniforms.sunDirectionAndElevationSine.xyz;
+            // Shift triplanar material coordinates away from (0, 0, 0) so centered symmetric specimens (spheres/slabs)
+            // never straddle the x == z triplanar mirror plane while keeping 1:1 world-meter PBR tile scaling.
+            const float3 materialSampleCoordinatesMeters = hitPointMeters + float3(17.3, 0.0, -11.7);
             ResolvedTerrainMatterInputs terrainInputs = unpackResolvedTerrainMatterInputs(
-                geometrySample.surfaceSample, hitPointMeters, geometricNormalUnit, radialUpUnit);
+                geometrySample.surfaceSample, materialSampleCoordinatesMeters, geometricNormalUnit, radialUpUnit);
             terrainInputs.wetness = max(terrainInputs.wetness, saturate(frameUniforms.sunIrradianceOverPiAndWetness.w));
 
-            const VolumetricMatterShadingResult matterShading = evaluateVolumetricMatterShading(
-                terrainInputs, geometricNormalUnit, radialUpUnit, viewDirectionUnit, sunDirectionUnit,
-                eyeDistanceMeters, ambientOcclusion, frameUniforms.surfaceGrid,
-                frameUniforms.weatheringAndHazeParameters);
+            const uint packedMatterClasses = geometrySample.surfaceSample.word1.z;
+            const uint primaryMatterClass = packedMatterClasses & 0xFu;
+            const uint secondaryMatterClass = (packedMatterClasses >> 4u) & 0xFu;
+            const float secondaryMatterBlend = float((packedMatterClasses >> 8u) & 0xFFu) * (1.0 / 255.0);
+            const bool cachedSlotReady =
+                proceduralPbrCacheUniforms.cacheStatusAndCounts.x != 0u &&
+                proceduralPbrCacheUniforms
+                    .matterClassSlotAndScale[min(primaryMatterClass, proceduralPbrMatterClassCount - 1u)]
+                    .x >= 0.0;
+
+            const VolumetricMatterShadingResult matterShading = cachedSlotReady
+                ? evaluateCachedProceduralTerrainMatterShading(
+                      terrainInputs, primaryMatterClass, secondaryMatterClass, secondaryMatterBlend,
+                      geometricNormalUnit, radialUpUnit, viewDirectionUnit, sunDirectionUnit, eyeDistanceMeters,
+                      ambientOcclusion, frameUniforms.surfaceGrid, frameUniforms.weatheringAndHazeParameters)
+                : evaluateVolumetricMatterShading(
+                      terrainInputs, geometricNormalUnit, radialUpUnit, viewDirectionUnit, sunDirectionUnit,
+                      eyeDistanceMeters, ambientOcclusion, frameUniforms.surfaceGrid,
+                      frameUniforms.weatheringAndHazeParameters);
 
             const float upwardBlend = 0.5 + 0.5 * dot(matterShading.perturbedNormalUnit, radialUpUnit);
             const float3 skyHemisphereIrradiance = lerp(

@@ -9,9 +9,12 @@ namespace derivean::application::catalog {
 namespace {
 
 constexpr std::uint32_t geometrySampleByteStride = 64U;
+constexpr std::uint32_t volumeModeLandformStack = 1U;
+constexpr std::uint32_t volumeModePrismaticColumns = 2U;
 constexpr CatalogComputePipelineLayout bakeVolumeLayout{0U, 1U, 1U, 0U, 2U};
 constexpr CatalogComputePipelineLayout raymarchLayout{1U, 0U, 0U, 1U, 2U};
 constexpr CatalogComputePipelineLayout resolveLandformLayout{0U, 1U, 0U, 1U, 2U};
+constexpr CatalogComputePipelineLayout resolveColumnsLayout{0U, 0U, 0U, 1U, 2U};
 
 [[nodiscard]] bool areStratigraphyRecordsEqual(const render::sparseSdf::GpuColumnStratigraphyRecord& left,
                                                const render::sparseSdf::GpuColumnStratigraphyRecord& right) noexcept {
@@ -85,7 +88,8 @@ bool CatalogTurntableRenderer::uploadStratigraphyIfNeeded(
     return true;
 }
 
-bool CatalogTurntableRenderer::ensureLandformPipelinesInitialized(std::string& errorMessageOut) {
+bool CatalogTurntableRenderer::ensureVolumeBakeAndResolvePipelines(std::uint32_t volumeMode,
+                                                                   std::string& errorMessageOut) {
     if (bakeVolumePipeline_ == nullptr) {
         bakeVolumePipeline_ = createCatalogComputePipeline(gpuDevice_, activeBakeVolumeBytecode_, bakeVolumeLayout,
                                                            "BakeVolume", errorMessageOut);
@@ -93,10 +97,17 @@ bool CatalogTurntableRenderer::ensureLandformPipelinesInitialized(std::string& e
             return false;
         }
     }
-    if (resolveLandformPipeline_ == nullptr) {
+    if (volumeMode == volumeModeLandformStack && resolveLandformPipeline_ == nullptr) {
         resolveLandformPipeline_ = createCatalogComputePipeline(
             gpuDevice_, activeResolveLandformBytecode_, resolveLandformLayout, "ResolveLandform", errorMessageOut);
         if (resolveLandformPipeline_ == nullptr) {
+            return false;
+        }
+    }
+    if (volumeMode == volumeModePrismaticColumns && resolveColumnsPipeline_ == nullptr) {
+        resolveColumnsPipeline_ = createCatalogComputePipeline(gpuDevice_, activeResolveColumnsBytecode_,
+                                                               resolveColumnsLayout, "ResolveColumns", errorMessageOut);
+        if (resolveColumnsPipeline_ == nullptr) {
             return false;
         }
     }
@@ -112,16 +123,13 @@ bool CatalogTurntableRenderer::applyHotReload(const CatalogShaderCompileOutcome&
     SDL_GPUComputePipeline* nextBake = nullptr;
     SDL_GPUComputePipeline* nextRaymarch = nullptr;
     SDL_GPUComputePipeline* nextResolve = nullptr;
+    SDL_GPUComputePipeline* nextResolveColumns = nullptr;
     SDL_GPUGraphicsPipeline* nextShade = nullptr;
     auto releasePartial = [&]() noexcept {
-        if (nextBake != nullptr) {
-            SDL_ReleaseGPUComputePipeline(gpuDevice_, nextBake);
-        }
-        if (nextRaymarch != nullptr) {
-            SDL_ReleaseGPUComputePipeline(gpuDevice_, nextRaymarch);
-        }
-        if (nextResolve != nullptr) {
-            SDL_ReleaseGPUComputePipeline(gpuDevice_, nextResolve);
+        for (SDL_GPUComputePipeline* pipeline : {nextBake, nextRaymarch, nextResolve, nextResolveColumns}) {
+            if (pipeline != nullptr) {
+                SDL_ReleaseGPUComputePipeline(gpuDevice_, pipeline);
+            }
         }
     };
 
@@ -144,6 +152,14 @@ bool CatalogTurntableRenderer::applyHotReload(const CatalogShaderCompileOutcome&
         nextResolve = createCatalogComputePipeline(gpuDevice_, compileOutcome.resolveLandformBytecode,
                                                    resolveLandformLayout, "ResolveLandform", errorMessageOut);
         if (nextResolve == nullptr) {
+            releasePartial();
+            return false;
+        }
+    }
+    if (compileOutcome.recompiledResolveColumns) {
+        nextResolveColumns = createCatalogComputePipeline(gpuDevice_, compileOutcome.resolveColumnsBytecode,
+                                                          resolveColumnsLayout, "ResolveColumns", errorMessageOut);
+        if (nextResolveColumns == nullptr) {
             releasePartial();
             return false;
         }
@@ -174,6 +190,7 @@ bool CatalogTurntableRenderer::applyHotReload(const CatalogShaderCompileOutcome&
         SDL_ReleaseGPUComputePipeline(gpuDevice_, raymarchPipeline_);
         raymarchPipeline_ = nextRaymarch;
         activeRaymarchBytecode_ = compileOutcome.raymarchBytecode;
+        bakedVolumeValid_ = false;
     }
     if (nextResolve != nullptr) {
         if (resolveLandformPipeline_ != nullptr) {
@@ -181,6 +198,14 @@ bool CatalogTurntableRenderer::applyHotReload(const CatalogShaderCompileOutcome&
         }
         resolveLandformPipeline_ = nextResolve;
         activeResolveLandformBytecode_ = compileOutcome.resolveLandformBytecode;
+    }
+    if (nextResolveColumns != nullptr) {
+        if (resolveColumnsPipeline_ != nullptr) {
+            SDL_ReleaseGPUComputePipeline(gpuDevice_, resolveColumnsPipeline_);
+        }
+        resolveColumnsPipeline_ = nextResolveColumns;
+        activeResolveColumnsBytecode_ = compileOutcome.resolveColumnsBytecode;
+        bakedVolumeValid_ = false;
     }
     if (nextShade != nullptr) {
         SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, shadePipeline_);

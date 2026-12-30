@@ -172,6 +172,7 @@ rule("embed-catalog-shaders")
             { file = "CatalogBakeSpecimenVolume.comp.slang", stage = "compute", entry = "computeMain", key = "catalog/CatalogBakeSpecimenVolume.comp" },
             { file = "CatalogTurntableRaymarch.comp.slang", stage = "compute", entry = "computeMain", key = "catalog/CatalogTurntableRaymarch.comp" },
             { file = "CatalogTurntableResolveLandform.comp.slang", stage = "compute", entry = "computeMain", key = "catalog/CatalogTurntableResolveLandform.comp" },
+            { file = "CatalogTurntableResolveColumns.comp.slang", stage = "compute", entry = "computeMain", key = "catalog/CatalogTurntableResolveColumns.comp" },
             { file = "CatalogTurntableShade.frag.slang", stage = "fragment", entry = "fragmentMain", key = "catalog/CatalogTurntableShade.frag" },
         }
 

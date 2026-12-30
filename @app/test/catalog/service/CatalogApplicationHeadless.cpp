@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -52,7 +53,22 @@ int CatalogApplication::runHeadlessRenderAll(const CatalogRuntimeOptions& option
         for (const CatalogSpecimenKind kind : specimensToRender) {
             const CatalogSpecimenDescriptor& descriptor = lookupCatalogSpecimen(kind);
             selectSpecimen(kind);
+            constexpr float degreesToRadians = std::numbers::pi_v<float> / 180.0f;
+            if (options.cameraDistanceOverrideMeters) {
+                cameraState_.distanceMeters = std::max(0.55f, *options.cameraDistanceOverrideMeters);
+            }
+            if (options.cameraAzimuthOverrideDegrees) {
+                cameraState_.azimuthRadians = *options.cameraAzimuthOverrideDegrees * degreesToRadians;
+            }
+            if (options.cameraElevationOverrideDegrees) {
+                cameraState_.elevationRadians =
+                    std::clamp(*options.cameraElevationOverrideDegrees * degreesToRadians, -0.18f, 1.44f);
+            }
+            if (options.cameraTargetHeightOverrideMeters) {
+                cameraState_.targetMeters.y = *options.cameraTargetHeightOverrideMeters;
+            }
 
+            const auto warmupStartClock = std::chrono::steady_clock::now();
             if (!renderToOffscreenFrame(captureFrame, options.viewportWidthPixels, options.viewportHeightPixels,
                                         options.hideUserInterface)) {
                 std::fprintf(stderr, "[catalog-headless] Warm-up render failed for %s\n",
@@ -61,6 +77,10 @@ int CatalogApplication::runHeadlessRenderAll(const CatalogRuntimeOptions& option
                 continue;
             }
             SDL_WaitForGPUIdle(graphicsDevice_.deviceHandle());
+            const double warmupBakeMilliseconds =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - warmupStartClock).count();
+            const bool bakedVolumeOnSwitch = turntableRenderer_.lastFrameBakedSpecimenVolume();
+            const bool pbrCacheReady = turntableRenderer_.proceduralPbrCacheReady();
 
             const std::uint32_t timedFrameCount = std::max(options.benchmarkFramesPerSpecimen, 1U);
             const auto benchmarkStartClock = std::chrono::steady_clock::now();
@@ -107,13 +127,16 @@ int CatalogApplication::runHeadlessRenderAll(const CatalogRuntimeOptions& option
                 allPassed = false;
                 continue;
             }
-            if (!metrics.passesNonBlankCheck) {
+            if (!metrics.passesNonBlankCheck || !pbrCacheReady) {
                 allPassed = false;
             }
-            std::fprintf(stdout, "  %-26s | %6.2f ms/frame (%6.1f FPS) | luminance mean=%.3f std=%.3f | %s -> %s\n",
-                         std::string(descriptor.identifier).c_str(), averageFrameMilliseconds, averageFramesPerSecond,
-                         metrics.meanLuminance, metrics.standardDeviationLuminance,
-                         metrics.passesNonBlankCheck ? "PASS" : "FAIL", outputPath.string().c_str());
+            std::fprintf(
+                stdout,
+                "  %-26s | %6.2f ms/frame (%6.1f FPS) | bake=%5.1f ms (%s) | pbr=%d | lum=%.3f/%.3f | %s -> %s\n",
+                std::string(descriptor.identifier).c_str(), averageFrameMilliseconds, averageFramesPerSecond,
+                warmupBakeMilliseconds, bakedVolumeOnSwitch ? "192^3" : "direct", pbrCacheReady ? 1 : 0,
+                metrics.meanLuminance, metrics.standardDeviationLuminance,
+                (metrics.passesNonBlankCheck && pbrCacheReady) ? "PASS" : "FAIL", outputPath.string().c_str());
         }
     }
 

@@ -59,8 +59,9 @@ struct CatalogComputePipelineLayout {
     fragmentCreateDescription.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
     fragmentCreateDescription.entrypoint = "fragmentMain";
     fragmentCreateDescription.format = render::device::embeddedGpuShaderFormat;
+    fragmentCreateDescription.num_samplers = 2U;
     fragmentCreateDescription.num_storage_buffers = 1U;
-    fragmentCreateDescription.num_uniform_buffers = 1U;
+    fragmentCreateDescription.num_uniform_buffers = 2U;
 
     SDL_GPUShader* vertexShader = SDL_CreateGPUShader(gpuDevice, &vertexCreateDescription);
     SDL_GPUShader* fragmentShader = SDL_CreateGPUShader(gpuDevice, &fragmentCreateDescription);

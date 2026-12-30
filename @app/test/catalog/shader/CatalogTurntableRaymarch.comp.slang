@@ -1,5 +1,6 @@
-// Pass 2 (Fast Raymarch + Shadow + AO Compute): zero VolumeStack ALU in the march loop!
-// Traces analytic rock/material primitives directly OR hardware-trilinear 128^3 baked VolumeStack Sampler3D at 150+ FPS.
+// Cohesive Pass 2 (Fast Raymarch + Shadow + AO Compute, 293 lines): zero VolumeStack ALU in the march loop!
+// Traces lightweight primitives directly OR hardware-trilinear 192^3 baked Sampler3D at 120-250+ FPS, and applies
+// 2-step hit-surface analytical refinement on baked heavy primitives (FacetedCliffBlock / FracturedMaterialBlock).
 
 #include "CatalogTurntablePrimitives.slang"
 
@@ -40,7 +41,7 @@ float evaluateStudioPlinthSignedDistanceMeters(float3 pointMeters) {
 }
 
 float evaluateFastSpecimenSignedDistanceMeters(float3 pointMeters) {
-    if (frameUniforms.specimenConfiguration.w != 0u) {
+    if (frameUniforms.specimenConfiguration.w != catalogVolumeModeDirectPrimitive) {
         return sampleBakedSpecimenVolumeMeters(pointMeters);
     }
     return evaluateCatalogPrimitiveSpecimen(frameUniforms, geologicalUniforms, pointMeters).signedDistanceMeters;
@@ -65,6 +66,29 @@ float3 computeFastNormalUnit(float3 pointMeters, bool isPlinth, float epsilonMet
     return gradientLength > 1.0e-6 ? (gradient / gradientLength) : float3(0.0, 1.0, 0.0);
 }
 
+float3 computeAnalyticalPrimitiveForwardNormalUnit(float3 hitPointMeters, float centerDistanceMeters,
+                                                   float3 rayDirectionUnit, float epsilonMeters) {
+    const float3 axisSign = float3(rayDirectionUnit.x <= 0.0 ? 1.0 : -1.0, rayDirectionUnit.y <= 0.0 ? 1.0 : -1.0,
+                                   rayDirectionUnit.z <= 0.0 ? 1.0 : -1.0);
+    const float sampleX =
+        evaluateCatalogPrimitiveSpecimen(frameUniforms, geologicalUniforms,
+                                         hitPointMeters + float3(axisSign.x * epsilonMeters, 0.0, 0.0))
+            .signedDistanceMeters;
+    const float sampleY =
+        evaluateCatalogPrimitiveSpecimen(frameUniforms, geologicalUniforms,
+                                         hitPointMeters + float3(0.0, axisSign.y * epsilonMeters, 0.0))
+            .signedDistanceMeters;
+    const float sampleZ =
+        evaluateCatalogPrimitiveSpecimen(frameUniforms, geologicalUniforms,
+                                         hitPointMeters + float3(0.0, 0.0, axisSign.z * epsilonMeters))
+            .signedDistanceMeters;
+    const float3 gradient =
+        (float3(sampleX, sampleY, sampleZ) - float3(centerDistanceMeters, centerDistanceMeters, centerDistanceMeters)) *
+        axisSign;
+    const float gradientLength = length(gradient);
+    return gradientLength > 1.0e-6 ? (gradient / gradientLength) : float3(0.0, 1.0, 0.0);
+}
+
 float evaluateFastSoftShadowVisibility(float3 hitPointMeters, float3 surfaceNormalUnit, float voxelSizeMeters) {
     const float3 sunDirectionUnit = frameUniforms.sunDirectionAndElevationSine.xyz;
     if (dot(surfaceNormalUnit, sunDirectionUnit) <= -0.06) {
@@ -74,16 +98,16 @@ float evaluateFastSoftShadowVisibility(float3 hitPointMeters, float3 surfaceNorm
     const float maximumSpan = max(halfExtents.x, max(halfExtents.y, halfExtents.z)) * 2.4;
     const float3 boxMinimum = float3(-halfExtents.x - 0.5, -0.05, -halfExtents.z - 0.5);
     const float3 boxMaximum = float3(halfExtents.x + 0.5, halfExtents.y * 2.0 + 0.5, halfExtents.z + 0.5);
-    const bool isLandform = frameUniforms.specimenConfiguration.w != 0u;
+    const bool usesBakedVolume = frameUniforms.specimenConfiguration.w != catalogVolumeModeDirectPrimitive;
     const float normalBiasMeters =
-        isLandform ? max(voxelSizeMeters * 1.35, 0.14) : clamp(maximumSpan * 0.004, 0.012, 0.08);
+        usesBakedVolume ? max(voxelSizeMeters * 1.35, 0.14) : clamp(maximumSpan * 0.004, 0.012, 0.08);
     const float3 shadowOrigin = hitPointMeters + surfaceNormalUnit * normalBiasMeters;
     float boxEntry = 0.0;
     float boxExit = 0.0;
     if (!intersectCatalogBoundingBox(shadowOrigin, sunDirectionUnit, boxMinimum, boxMaximum, boxEntry, boxExit)) {
         return 1.0;
     }
-    const float minimumStep = isLandform ? max(voxelSizeMeters * 0.55, 0.08) : clamp(maximumSpan * 0.005, 0.012, 0.10);
+    const float minimumStep = usesBakedVolume ? max(voxelSizeMeters * 0.55, 0.08) : clamp(maximumSpan * 0.005, 0.012, 0.10);
     const float maximumRayDistance = min(boxExit, maximumSpan);
     float rayDistance = max(boxEntry, minimumStep);
     float shadowVisibility = 1.0;
@@ -97,7 +121,7 @@ float evaluateFastSoftShadowVisibility(float3 hitPointMeters, float3 surfaceNorm
             return 0.0;
         }
         shadowVisibility = min(shadowVisibility, saturate(6.0 * distance / rayDistance));
-        rayDistance += max(distance * (isLandform ? 0.55 : 0.90), minimumStep);
+        rayDistance += max(distance * (usesBakedVolume ? 0.55 : 0.90), minimumStep);
     }
     return saturate(shadowVisibility);
 }
@@ -116,7 +140,7 @@ float evaluateFastAmbientOcclusion(float3 hitPointMeters, float3 surfaceNormalUn
         occlusionAccumulator += tapWeight * max(probeDistance - nearestObstacle, 0.0) / max(probeDistance, 1.0e-3);
         tapWeight *= 0.62;
     }
-    return clamp(1.0 - occlusionAccumulator * 0.65, 0.38, 1.0);
+    return clamp(1.0 - occlusionAccumulator * 0.65, 0.40, 1.0);
 }
 
 [numthreads(8, 8, 1)]
@@ -151,11 +175,16 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     float exitDistance = 0.0;
     if (intersectCatalogBoundingBox(rayOrigin, rayDirectionUnit, sceneBoxMinimum, sceneBoxMaximum, entryDistance,
                                     exitDistance)) {
-        const bool isLandform = frameUniforms.specimenConfiguration.w != 0u;
+        const uint volumeMode = frameUniforms.specimenConfiguration.w;
+        const bool usesBakedVolume = volumeMode != catalogVolumeModeDirectPrimitive;
+        const bool isLandform =
+            volumeMode == catalogVolumeModeLandformStack || volumeMode == catalogVolumeModePrismaticColumns;
         const float voxelSizeMeters =
             (max(halfExtents.x, max(halfExtents.y, halfExtents.z)) * 2.0 + 2.0 * catalogVolumePaddingMeters) /
             float(catalogSpecimenVolumeDimension - 1u);
-        const float maximumLandformStep = voxelSizeMeters * 0.60;
+        const bool isPrismaticColumns = volumeMode == catalogVolumeModePrismaticColumns;
+        const float maximumBakedStep = voxelSizeMeters * (isPrismaticColumns ? 0.85 : 0.60);
+        const float bakedStepScale = isPrismaticColumns ? 0.78 : 0.52;
         const float coneAnglePerPixel = (2.0 * verticalHalfTangent) / float(viewportHeight);
         float rayDistance = entryDistance;
         float previousDistance = entryDistance;
@@ -194,14 +223,14 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                 break;
             }
             previousDistance = rayDistance;
-            const float rawStep = nearestDistance * (isLandform ? 0.52 : 0.90);
+            const float rawStep = nearestDistance * (usesBakedVolume ? bakedStepScale : 0.90);
             const float boundedStep =
-                (isLandform && nearestDistance < voxelSizeMeters * 3.5) ? min(rawStep, maximumLandformStep) : rawStep;
+                (usesBakedVolume && nearestDistance < voxelSizeMeters * 3.5) ? min(rawStep, maximumBakedStep) : rawStep;
             rayDistance += max(boundedStep, hitThreshold);
         }
 
         if (hitSurface) {
-            const float3 hitPoint = rayOrigin + rayDirectionUnit * rayDistance;
+            float3 hitPoint = rayOrigin + rayDirectionUnit * rayDistance;
             const float pixelConeRadius = max(rayDistance * coneAnglePerPixel, 0.0012);
             if (hitPlinth) {
                 const float3 plinthNormal =
@@ -214,21 +243,45 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                 outputSample.geometricNormalAndLightingFactors = float4(
                     plinthNormal, asfloat(packUnorm8x4Words(float4(shadowVisibility, contactOcclusion, 1.0, 0.0))));
             } else {
-                const float normalEpsilon = isLandform ? max(voxelSizeMeters * 0.65, 0.02)
-                                                       : clamp(rayDistance * 0.0012, 0.002, 0.025);
+                const float normalEpsilon = usesBakedVolume ? max(voxelSizeMeters * 0.65, 0.02)
+                                                            : clamp(rayDistance * 0.0012, 0.002, 0.025);
                 float3 normalUnit = computeFastNormalUnit(hitPoint, false, normalEpsilon);
-                const float normalDotView = dot(normalUnit, -rayDirectionUnit);
-                if (normalDotView < 0.06) {
-                    normalUnit = normalize(normalUnit - rayDirectionUnit * (0.06 - normalDotView));
+                if (!isLandform) {
+                    if (volumeMode == catalogVolumeModeBakedPrimitive) {
+                        // 2-step hit-surface analytical snap onto razor-sharp procedural primitive edges.
+                        [loop]
+                        for (uint snapIndex = 0u; snapIndex < 2u; ++snapIndex) {
+                            const float exactDistance =
+                                evaluateCatalogPrimitiveSpecimen(frameUniforms, geologicalUniforms, hitPoint)
+                                    .signedDistanceMeters;
+                            if (abs(exactDistance) <= 0.002) {
+                                break;
+                            }
+                            rayDistance += clamp(exactDistance * 0.75, -voxelSizeMeters * 1.5, voxelSizeMeters * 1.5);
+                            hitPoint = rayOrigin + rayDirectionUnit * rayDistance;
+                        }
+                    }
+                    const CatalogPrimitiveEvaluation primitive =
+                        evaluateCatalogPrimitiveSpecimen(frameUniforms, geologicalUniforms, hitPoint);
+                    if (volumeMode == catalogVolumeModeBakedPrimitive) {
+                        normalUnit = computeAnalyticalPrimitiveForwardNormalUnit(
+                            hitPoint, primitive.signedDistanceMeters, rayDirectionUnit,
+                            clamp(rayDistance * 0.0010, 0.002, 0.014));
+                    }
+                    const float normalDotView = dot(normalUnit, -rayDirectionUnit);
+                    if (normalDotView < 0.06) {
+                        normalUnit = normalize(normalUnit - rayDirectionUnit * (0.06 - normalDotView));
+                    }
+                    outputSample.surfaceSample =
+                        buildCatalogPrimitiveResolvedSurfaceSample(frameUniforms, primitive, normalUnit, pixelConeRadius);
+                } else {
+                    const float normalDotView = dot(normalUnit, -rayDirectionUnit);
+                    if (normalDotView < 0.06) {
+                        normalUnit = normalize(normalUnit - rayDirectionUnit * (0.06 - normalDotView));
+                    }
                 }
                 const float shadowVisibility = evaluateFastSoftShadowVisibility(hitPoint, normalUnit, voxelSizeMeters);
                 const float ambientOcclusion = evaluateFastAmbientOcclusion(hitPoint, normalUnit);
-                if (!isLandform) {
-                    const CatalogPrimitiveEvaluation primitive =
-                        evaluateCatalogPrimitiveSpecimen(frameUniforms, geologicalUniforms, hitPoint);
-                    outputSample.surfaceSample =
-                        buildCatalogPrimitiveResolvedSurfaceSample(frameUniforms, primitive, normalUnit, pixelConeRadius);
-                }
                 outputSample.hitPointAndEyeDistanceMeters = float4(hitPoint, rayDistance);
                 outputSample.geometricNormalAndLightingFactors = float4(
                     normalUnit, asfloat(packUnorm8x4Words(float4(shadowVisibility, ambientOcclusion, 0.5, 0.0))));

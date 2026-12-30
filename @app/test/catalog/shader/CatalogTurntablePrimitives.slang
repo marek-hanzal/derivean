@@ -5,14 +5,7 @@
 #include "planet-surface/SurfaceMatterClassTable.slang"
 #include "sparse-sdf/VolumeStackFacetedCliffBlocks.slang"
 #include "sparse-sdf/VolumeStackFracture.slang"
-#include "CatalogTurntableFrameTypes.slang"
-
-// Matches C++ CatalogSpecimenGeologicalUniforms (768 bytes, 48 x 16B std140).
-struct CatalogSpecimenGeologicalUniforms {
-    SparseSdfGridUniforms grid;
-    GpuColumnContextCell columnContext;
-    GpuGeologicalStackRecipe recipe;
-};
+#include "CatalogTurntableGeologicalSchema.slang"
 
 struct CatalogPrimitiveEvaluation {
     float signedDistanceMeters;
@@ -21,15 +14,6 @@ struct CatalogPrimitiveEvaluation {
     float mineralTintBias;
     float stratigraphicBandPhase;
 };
-
-float3 evaluateCatalogWetSurfaceAlbedoRgb(float3 dryAlbedoRgb, float wetnessFraction) {
-    const float clampedWetness = saturate(wetnessFraction);
-    if (clampedWetness <= 1.0e-4) {
-        return dryAlbedoRgb;
-    }
-    const float3 darkened = dryAlbedoRgb * lerp(float3(0.42, 0.40, 0.38), float3(0.72, 0.70, 0.68), dryAlbedoRgb);
-    return lerp(dryAlbedoRgb, darkened, clampedWetness);
-}
 
 CatalogPrimitiveEvaluation evaluateCatalogPrimitiveSpecimen(CatalogTurntableFrameUniforms frameUniforms,
                                                             CatalogSpecimenGeologicalUniforms geologicalUniforms,
@@ -97,22 +81,30 @@ CatalogPrimitiveEvaluation evaluateCatalogPrimitiveSpecimen(CatalogTurntableFram
         const float3 standingPoint = chartPointMeters - float3(-0.28, 1.75, -0.12);
         const float3 tiltedStanding = float3(standingPoint.x - 0.10 * standingPoint.y,
                                              standingPoint.z + 0.06 * standingPoint.y, standingPoint.y);
-        float standingPrism = evaluateHexagonalPrismSignedDistanceMeters(tiltedStanding, 0.68, 1.95) - 0.016;
+        float standingPrism = evaluateHexagonalPrismSignedDistanceMeters(tiltedStanding, 0.68, 1.95) - 0.012;
         const float obliqueBreakPlane =
             dot(chartPointMeters - float3(-0.28, 3.22, -0.12), normalize(float3(0.32, 1.0, -0.24)));
-        standingPrism = polynomialSmoothMax(standingPrism, obliqueBreakPlane, 0.022);
-        const float crossJointDistance = abs(chartPointMeters.y - 1.55 + 0.06 * chartPointMeters.x);
-        standingPrism += 0.024 * (1.0 - smoothstep(0.0, 0.055, crossJointDistance));
+        standingPrism = polynomialSmoothMax(standingPrism, obliqueBreakPlane, 0.018);
+
+        // Crisp tilted V-notch transverse cleavage crack with subtle lateral drum step (zero smooth torus ring).
+        const float signedCrackDistance =
+            chartPointMeters.y - 1.58 + 0.11 * standingPoint.x - 0.07 * standingPoint.z;
+        const float regularizedCrackDistance = sqrt(signedCrackDistance * signedCrackDistance + 2.25e-6);
+        const float vNotchFactor = saturate(1.0 - regularizedCrackDistance / 0.018);
+        const float lateralDrumStep =
+            lerp(-0.008, 0.009, smoothstep(-0.018, 0.018, signedCrackDistance)) *
+            saturate(dot(normalize(tiltedStanding.xy + float2(1.0e-4, 0.0)), normalize(float2(0.82, -0.57))));
+        standingPrism += 0.022 * vNotchFactor + lateralDrumStep;
 
         const float3 fallenOffset = chartPointMeters - float3(0.88, 0.56, 0.48);
         const float3 axisZ = normalize(float3(0.76, 0.14, 0.63));
         const float3 axisX = buildSafeOrthonormalTangent(axisZ, float3(0.0, 1.0, 0.0));
         const float3 axisY = cross(axisZ, axisX);
         const float3 fallenLocal = float3(dot(fallenOffset, axisX), dot(fallenOffset, axisY), dot(fallenOffset, axisZ));
-        const float fallenSegment = evaluateHexagonalPrismSignedDistanceMeters(fallenLocal, 0.58, 0.88) - 0.015;
+        const float fallenSegment = evaluateHexagonalPrismSignedDistanceMeters(fallenLocal, 0.58, 0.88) - 0.012;
         evaluation.signedDistanceMeters =
-            polynomialSmoothMax(min(standingPrism, fallenSegment), -chartPointMeters.y, 0.018);
-        evaluation.fractureProximity = saturate((1.0 - smoothstep(0.0, 0.09, crossJointDistance)) * 0.72);
+            polynomialSmoothMax(min(standingPrism, fallenSegment), -chartPointMeters.y, 0.014);
+        evaluation.fractureProximity = saturate(vNotchFactor * 0.88);
     } else if (specimenKind == catalogSpecimenMaterialSphere) {
         const float sphereDistance = length(chartPointMeters - float3(0.0, 1.48, 0.0)) - 1.35;
         const float collarDistance = evaluateCylinderSignedDistanceMeters(
@@ -165,19 +157,18 @@ ResolvedSurfaceSample buildCatalogPrimitiveResolvedSurfaceSample(CatalogTurntabl
     const float wetness = saturate(frameUniforms.sunIrradianceOverPiAndWetness.w);
     const float3 mineralTintRgb = lerp(float3(0.92, 0.96, 1.06), float3(1.08, 1.03, 0.93),
                                        saturate(0.5 + 0.5 * primitiveEvaluation.mineralTintBias));
-    const float creviceShade = lerp(1.0, 0.86, saturate(primitiveEvaluation.fractureProximity * 0.72));
-    float3 linearAlbedo = opticalRow.primaryLinearAlbedoRgb * mineralTintRgb * creviceShade *
-                          clamp(primitiveEvaluation.albedoModulation, 0.80, 1.45);
-    linearAlbedo =
-        evaluateCatalogWetSurfaceAlbedoRgb(linearAlbedo, wetness * (1.0 - opticalRow.cryosphereCoverFlag * 0.85));
-    const float roughness =
-        lerp(opticalRow.primaryRoughness, 0.22, wetness * 0.65 * (1.0 - opticalRow.cryosphereCoverFlag));
+    const float creviceShade = lerp(1.0, 0.82, saturate(primitiveEvaluation.fractureProximity * 0.80));
+    // Keep base linear albedo & roughness strictly dry here so production #632 applyPorosityDrivenSurfaceWetness
+    // applies Lekner & Dorf darkening and recessed micro-basin puddles exactly once in Pass 4.
+    const float3 linearAlbedo = opticalRow.primaryLinearAlbedoRgb * mineralTintRgb * creviceShade *
+                                clamp(primitiveEvaluation.albedoModulation, 0.78, 1.45);
+    const float roughness = opticalRow.primaryRoughness;
 
     const float safeConeRadius = max(pixelConeRadiusMeters, 1.0e-3);
     const float horizontalFootprintMeters = clamp(safeConeRadius / max(abs(surfaceNormalUnit.y), 0.18), 1.0e-3, 64.0);
     const float verticalFootprintMeters =
         clamp(safeConeRadius / max(length(surfaceNormalUnit.xz), 0.18), 1.0e-3, 64.0);
-    const float bakedOcclusion = clamp(1.0 - 0.10 * primitiveEvaluation.fractureProximity, 0.84, 1.0);
+    const float bakedOcclusion = clamp(1.0 - 0.16 * primitiveEvaluation.fractureProximity, 0.78, 1.0);
     const uint packedMatterClasses = (matterClass & 0xFu) | ((matterClass & 0xFu) << 4u);
 
     ResolvedSurfaceSample sample;

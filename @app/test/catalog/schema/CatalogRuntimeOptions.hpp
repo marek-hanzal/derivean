@@ -10,6 +10,10 @@ namespace derivean::application::catalog {
 struct CatalogRuntimeOptions {
     std::optional<std::filesystem::path> renderAllOutputDirectory{};
     std::optional<std::string> singleSpecimenIdentifier{};
+    std::optional<float> cameraDistanceOverrideMeters{};
+    std::optional<float> cameraAzimuthOverrideDegrees{};
+    std::optional<float> cameraElevationOverrideDegrees{};
+    std::optional<float> cameraTargetHeightOverrideMeters{};
     bool hideUserInterface = false;
     bool benchmarkHotReload = false;
     std::uint32_t viewportWidthPixels = 1440U;

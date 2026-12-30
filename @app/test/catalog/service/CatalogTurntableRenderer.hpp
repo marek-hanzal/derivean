@@ -1,6 +1,7 @@
 #pragma once
 
 #include "device/service/GraphicsDevice.hpp"
+#include "procedural-pbr-cache/service/ProceduralPbrTextureCache.hpp"
 #include "schema/CatalogShaderCompileOutcome.hpp"
 #include "schema/CatalogSpecimenGeologicalUniforms.hpp"
 #include "schema/CatalogTurntableFrameUniforms.hpp"
@@ -15,10 +16,10 @@
 namespace derivean::application::catalog {
 
 // RAII 4-stage Band-A-style SDL_GPU turntable renderer:
-// 1. One-time 128^3 R16_FLOAT VolumeStack bake per landform change (~6 ms),
-// 2. Fast Raymarch + Soft Shadow + 5-tap AO compute (primitives direct OR hardware-trilinear Sampler3D),
-// 3. Landform hit-pixel analytical VolumeStack resolve (skipped on primitives/sky/plinth),
-// 4. Deferred production VolumetricMatterShading + DielectricSolidSurfaceRadiance + AgX fragment pass.
+// 1. One-time 192^3 R16_FLOAT SDF brick bake per specimen switch / hot-reload + #632 ProceduralPbrTextureCache,
+// 2. Fast Raymarch + Soft Shadow + 5-tap AO compute (primitives direct OR hardware-trilinear 192^3 Sampler3D),
+// 3. Dedicated zero-spill columnar OR general landform hit-pixel analytical resolve (skipped on primitives/sky/plinth),
+// 4. Deferred production #632 PBR Cache triplanar shading + DielectricSolidSurfaceRadiance + AgX fragment pass.
 class CatalogTurntableRenderer {
   public:
     CatalogTurntableRenderer() = default;
@@ -38,13 +39,24 @@ class CatalogTurntableRenderer {
                                    const render::sparseSdf::GpuColumnStratigraphyRecord& stratigraphyRecord,
                                    SDL_Rect turntableViewportRectangle);
 
+    void finishFrameSubmission(bool wasSubmitted) noexcept;
+
+    [[nodiscard]] bool lastFrameBakedSpecimenVolume() const noexcept {
+        return lastFrameBakedSpecimenVolume_;
+    }
+
+    [[nodiscard]] bool proceduralPbrCacheReady() const noexcept {
+        return proceduralPbrTextureCache_.isInitialized() &&
+               proceduralPbrTextureCache_.cacheUniforms().cacheStatusAndCounts.x != 0U;
+    }
+
   private:
-    [[nodiscard]] bool ensureLandformPipelinesInitialized(std::string& errorMessageOut);
+    [[nodiscard]] bool ensureVolumeBakeAndResolvePipelines(std::uint32_t volumeMode, std::string& errorMessageOut);
     [[nodiscard]] bool ensureGeometrySampleBufferCapacity(std::uint32_t viewportWidthPixels,
                                                           std::uint32_t viewportHeightPixels);
     [[nodiscard]] bool uploadStratigraphyIfNeeded(SDL_GPUCommandBuffer* commandBuffer,
                                                   const render::sparseSdf::GpuColumnStratigraphyRecord& stratigraphy);
-    [[nodiscard]] bool bakeLandformVolumeIfNeeded(SDL_GPUCommandBuffer* commandBuffer,
+    [[nodiscard]] bool bakeSpecimenVolumeIfNeeded(SDL_GPUCommandBuffer* commandBuffer,
                                                   const CatalogTurntableFrameUniforms& frameUniforms,
                                                   const CatalogSpecimenGeologicalUniforms& geologicalUniforms);
 
@@ -55,6 +67,7 @@ class CatalogTurntableRenderer {
     SDL_GPUComputePipeline* bakeVolumePipeline_ = nullptr;
     SDL_GPUComputePipeline* raymarchPipeline_ = nullptr;
     SDL_GPUComputePipeline* resolveLandformPipeline_ = nullptr;
+    SDL_GPUComputePipeline* resolveColumnsPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* shadePipeline_ = nullptr;
 
     SDL_GPUTexture* specimenVolumeTexture_ = nullptr;
@@ -63,10 +76,13 @@ class CatalogTurntableRenderer {
     SDL_GPUBuffer* geometrySampleBuffer_ = nullptr;
     std::uint32_t geometrySampleCapacityPixels_ = 0U;
 
+    render::proceduralPbrCache::ProceduralPbrTextureCache proceduralPbrTextureCache_{};
+
     std::vector<std::uint8_t> activeVertexBytecode_{};
     std::vector<std::uint8_t> activeBakeVolumeBytecode_{};
     std::vector<std::uint8_t> activeRaymarchBytecode_{};
     std::vector<std::uint8_t> activeResolveLandformBytecode_{};
+    std::vector<std::uint8_t> activeResolveColumnsBytecode_{};
     std::vector<std::uint8_t> activeShadeBytecode_{};
 
     render::sparseSdf::GpuColumnStratigraphyRecord uploadedStratigraphy_{};
@@ -74,6 +90,7 @@ class CatalogTurntableRenderer {
     std::uint32_t bakedSpecimenKind_ = 0xFFFFFFFFU;
     std::uint32_t bakedMaterialOverride_ = 0xFFFFFFFFU;
     bool bakedVolumeValid_ = false;
+    bool lastFrameBakedSpecimenVolume_ = false;
 };
 
 } // namespace derivean::application::catalog

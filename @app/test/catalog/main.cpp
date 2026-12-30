@@ -21,6 +21,10 @@ void printCatalogUsage() {
                  "  --width <pixels>       Viewport width in pixels (default: 1440)\n"
                  "  --height <pixels>      Viewport height in pixels (default: 900)\n"
                  "  --frames <count>       Benchmark frames per specimen in --render-all mode (default: 12)\n"
+                 "  --camera-distance <m>  Override default camera distance in meters\n"
+                 "  --camera-azimuth <deg> Override default camera azimuth in degrees\n"
+                 "  --camera-elevation <d> Override default camera elevation in degrees\n"
+                 "  --camera-target-y <m>  Override default camera target height in meters\n"
                  "  --benchmark-reload     Also benchmark live slangc hot-reload during --render-all\n"
                  "  --help                 Print this usage summary\n");
 }
@@ -51,6 +55,14 @@ void printCatalogUsage() {
         } else if (argument == "--frames" && index + 1 < argumentCount) {
             optionsOut.benchmarkFramesPerSpecimen =
                 static_cast<std::uint32_t>(std::max(1L, std::strtol(argumentValues[++index], nullptr, 10)));
+        } else if (argument == "--camera-distance" && index + 1 < argumentCount) {
+            optionsOut.cameraDistanceOverrideMeters = std::strtof(argumentValues[++index], nullptr);
+        } else if (argument == "--camera-azimuth" && index + 1 < argumentCount) {
+            optionsOut.cameraAzimuthOverrideDegrees = std::strtof(argumentValues[++index], nullptr);
+        } else if (argument == "--camera-elevation" && index + 1 < argumentCount) {
+            optionsOut.cameraElevationOverrideDegrees = std::strtof(argumentValues[++index], nullptr);
+        } else if (argument == "--camera-target-y" && index + 1 < argumentCount) {
+            optionsOut.cameraTargetHeightOverrideMeters = std::strtof(argumentValues[++index], nullptr);
         } else {
             std::fprintf(stderr, "[catalog] Unknown or incomplete argument: %s\n", argumentValues[index]);
             return false;

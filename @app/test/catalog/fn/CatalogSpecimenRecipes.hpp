@@ -138,15 +138,26 @@ inline void clearSurficialCover(engine::terrainArchetypes::GeologicalStackRecipe
     case CatalogSpecimenKind::PrismaticColumnCluster:
         recipe = foldedThrustBedrockRecipe;
         recipe.stratigraphicReferenceTopOffsetMeters = 18.0;
+        recipe.foldAmplitudeMeters = 0.0;
+        recipe.faultSpacingMeters = 0.0;
+        recipe.faultThrowMeters = 0.0;
+        recipe.domainWarpMacroAmplitudeMeters = 0.0;
+        recipe.domainWarpMesoAmplitudeMeters = 0.0;
+        recipe.domainWarpMicroAmplitudeMeters = 0.0;
+        recipe.softLayerRecessDepthMeters = 0.0;
+        recipe.hardLedgeProtrusionMeters = 0.0;
+        recipe.conjugateJointSetCount = 0U;
+        recipe.fractureApertureMeters = 0.0;
+        recipe.facetedPolyhedralBlockWeight = 0.0;
         recipe.columnarCoolingJointWeight = 1.0;
         recipe.columnarCoolingCellRadiusMeters = 0.56;
-        recipe.columnarCoolingFanTiltStrength = 0.46;
-        recipe.columnarStepFractureSpacingMeters = 1.28;
+        recipe.columnarCoolingFanTiltStrength = 0.42;
+        recipe.columnarStepFractureSpacingMeters = 1.24;
         recipe.sharpEdgeBevelMeters = 0.032;
-        recipe.talusDepositThicknessMeters = 0.10;
+        recipe.talusDepositThicknessMeters = 0.0;
         detail::clearSurficialCover(recipe);
         grid.anchorWorldWholeMetersAndSeedLow = {4, 0, -3, 314159};
-        columnContext.macroCoupling = {0.0f, 0.22f, 0.0f, 0.0f};
+        columnContext.macroCoupling = {0.0f, 0.0f, 0.0f, 0.0f};
         break;
     case CatalogSpecimenKind::StratifiedCanyonWall:
         recipe = stratifiedEscarpmentRecipe;

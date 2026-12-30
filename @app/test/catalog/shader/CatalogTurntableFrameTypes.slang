@@ -15,7 +15,18 @@ static const uint catalogSpecimenMaterialSphere = 8u;
 static const uint catalogSpecimenMaterialSlab = 9u;
 static const uint catalogSpecimenFracturedMaterialBlock = 10u;
 
-static const uint catalogSpecimenVolumeDimension = 128u;
+// specimenConfiguration.w volume dispatch modes:
+//   0 = direct analytical primitive raymarch,
+//   1 = baked 192^3 VolumeStack landform + general analytical surface resolve,
+//   2 = baked 192^3 prismatic column cluster + dedicated zero-spill columnar surface resolve,
+//   3 = baked 192^3 heavy procedural primitive + hit-surface analytical refinement.
+static const uint catalogVolumeModeDirectPrimitive = 0u;
+static const uint catalogVolumeModeLandformStack = 1u;
+static const uint catalogVolumeModePrismaticColumns = 2u;
+static const uint catalogVolumeModeBakedPrimitive = 3u;
+
+static const uint catalogSpecimenVolumeDimension = 192u;
+static const uint catalogSpecimenVolumeSliceStride = 32u;
 static const float catalogVolumePaddingMeters = 0.75;
 
 // Matches C++ CatalogTurntableFrameUniforms (256 bytes, 16 x 16B std140).

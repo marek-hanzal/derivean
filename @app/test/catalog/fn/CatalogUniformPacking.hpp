@@ -31,6 +31,20 @@ namespace derivean::application::catalog {
                                                 : specimen.defaultMatterClass;
     const CatalogMatterOpticalDefaults activeOptics = lookupCatalogMatterOpticalDefaults(activeMatterClass);
 
+    const std::uint32_t volumeMode = [&]() noexcept -> std::uint32_t {
+        if (specimenKind == CatalogSpecimenKind::PrismaticColumnCluster) {
+            return 2U;
+        }
+        if (specimen.usesVolumeStackLandform) {
+            return 1U;
+        }
+        if (specimenKind == CatalogSpecimenKind::FacetedCliffBlock ||
+            specimenKind == CatalogSpecimenKind::FracturedMaterialBlock) {
+            return 3U;
+        }
+        return 0U;
+    }();
+
     return CatalogTurntableFrameUniforms{
         .cameraOriginAndVerticalHalfTangent = {cameraBasis.originMeters, verticalHalfTangent},
         .cameraForwardAndExposureScale = {cameraBasis.forwardUnit, lighting.cameraExposureScale},
@@ -51,7 +65,7 @@ namespace derivean::application::catalog {
                 static_cast<std::uint32_t>(specimenKind),
                 activeMatterClass,
                 hasMaterialOverride ? 1U : 0U,
-                specimen.usesVolumeStackLandform ? 1U : 0U,
+                volumeMode,
             },
         .surfaceGrid = {0U, 0U, static_cast<std::uint32_t>(engine::surfaceExplorer::surfaceCellsPerMeter), 0U},
         .weatheringAndHazeParameters = {1.0f, 1.0f, 0.0f, 0.0f},
